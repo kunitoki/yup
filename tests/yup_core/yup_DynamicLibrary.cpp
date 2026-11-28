@@ -143,4 +143,27 @@ TEST (DynamicLibraryTests, OpenEmptyString)
 #endif
 }
 
+TEST (DynamicLibraryTests, ReleaseDetachesWithoutClosing)
+{
+    DynamicLibrary lib;
+
+    EXPECT_EQ (lib.release(), nullptr);
+
+#if YUP_APPLE
+    ASSERT_TRUE (lib.open ("/usr/lib/libSystem.dylib"));
+#elif YUP_LINUX || YUP_ANDROID
+    ASSERT_TRUE (lib.open ("libc.so.6") || lib.open ("libc.so"));
+#elif YUP_WINDOWS
+    ASSERT_TRUE (lib.open ("kernel32.dll"));
+#endif
+
+    auto* handle = lib.getNativeHandle();
+    ASSERT_NE (handle, nullptr);
+
+    EXPECT_EQ (lib.release(), handle);
+    EXPECT_EQ (lib.getNativeHandle(), nullptr);
+    EXPECT_EQ (lib.getFunction ("malloc"), nullptr);
+    EXPECT_NO_THROW (lib.close());
+}
+
 #endif // ! YUP_WASM
