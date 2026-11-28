@@ -30,11 +30,9 @@ namespace
 //==============================================================================
 
 /** Returns vkGetInstanceProcAddr from the system Vulkan loader, opened once for the
-    process and kept, or nullptr when there is no loader. */
+    process and never closed, or nullptr when there is no loader. */
 PFN_vkGetInstanceProcAddr getSystemInstanceProcAddr()
 {
-    static DynamicLibrary vulkanLibrary;
-
     static const auto getInstanceProcAddr = []() -> PFN_vkGetInstanceProcAddr
     {
         const char* const names[] = {
@@ -52,14 +50,18 @@ PFN_vkGetInstanceProcAddr getSystemInstanceProcAddr()
 
         for (const auto* name : names)
         {
+            DynamicLibrary vulkanLibrary;
+
             if (! vulkanLibrary.open (name))
                 continue;
 
             if (auto* function = vulkanLibrary.getFunction ("vkGetInstanceProcAddr"))
+            {
+                vulkanLibrary.release();
                 return reinterpret_cast<PFN_vkGetInstanceProcAddr> (function);
+            }
         }
 
-        vulkanLibrary.close();
         return nullptr;
     }();
 

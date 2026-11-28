@@ -84,6 +84,18 @@ public:
     /** Releases the currently-open DLL, or has no effect if none was open. */
     void close();
 
+    /** Detaches the currently-open DLL from this object without closing it.
+
+        The library stays loaded for the rest of the process and this object is left unopened.
+
+        Use this for a library that is kept for the whole lifetime of the process, instead of
+        holding a static DynamicLibrary: closing a library from a static destructor is unsafe
+        inside a plugin, where on Linux it can unload the plugin while its destructor is running.
+
+        @returns the native handle of the detached library, or nullptr if none was open.
+    */
+    void* release() noexcept { return std::exchange (handle, nullptr); }
+
     /** Tries to find a named function in the currently-open DLL, and returns a pointer to it.
         If no library is open, or if the function isn't found, this will return a null pointer.
     */

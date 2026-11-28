@@ -102,19 +102,27 @@ private:
     CURLSymbols() = default;
 
 #if YUP_LOAD_CURL_SYMBOLS_LAZILY
-    static DynamicLibrary& getLibcurl()
+    // libcurl is never closed: a dlclose from a static destructor can unload the plugin running it
+    static void* getLibcurl()
     {
         const ScopedLock sl (getLibcurlLock());
-        static DynamicLibrary libcurl;
+        static void* libcurl = nullptr;
 
-        if (libcurl.getNativeHandle() == nullptr)
+        if (libcurl == nullptr)
+        {
             for (auto libName : { "libcurl.so",
                                   "libcurl.so.4",
                                   "libcurl.so.3",
                                   "libcurl-gnutls.so.4",
                                   "libcurl-gnutls.so.3" })
-                if (libcurl.open (libName))
+            {
+                if (DynamicLibrary library; library.open (libName))
+                {
+                    libcurl = library.release();
                     break;
+                }
+            }
+        }
 
         return libcurl;
     }
@@ -122,7 +130,8 @@ private:
     template <typename FuncPtr>
     bool loadSymbol (FuncPtr& dst, const char* name)
     {
-        dst = reinterpret_cast<FuncPtr> (getLibcurl().getFunction (name));
+        auto* libcurl = getLibcurl();
+        dst = libcurl != nullptr ? reinterpret_cast<FuncPtr> (dlsym (libcurl, name)) : nullptr;
         return (dst != nullptr);
     }
 #endif
