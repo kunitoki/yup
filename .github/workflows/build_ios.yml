@@ -53,7 +53,7 @@ jobs:
         cmake --build ${{ runner.workspace }}/build --config Release --target SDL3-static
     - name: Cache Configure
       id: cache-build
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.workspace }}/build
         key: ios-build-${{ github.sha }}-${{ github.run_id }}
@@ -78,7 +78,7 @@ jobs:
       with:
         key: ios-tests-${{ matrix.config }}
         max-size: ${{ fromJson(env.CCACHE_SIZE_TESTS)[matrix.config] }}
-    - uses: actions/cache/restore@v5
+    - uses: actions/cache/restore@v6
       id: cache-restore
       with:
         path: ${{ runner.workspace }}/build
@@ -111,7 +111,7 @@ jobs:
       with:
         key: ios-example-${{ matrix.example }}
         max-size: ${{ fromJson(env.CCACHE_SIZE_EXAMPLES)[matrix.example] || env.CCACHE_SIZE_EXAMPLE }}
-    - uses: actions/cache/restore@v5
+    - uses: actions/cache/restore@v6
       id: cache-restore
       with:
         path: ${{ runner.workspace }}/build
