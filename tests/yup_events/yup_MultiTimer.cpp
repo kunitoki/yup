@@ -95,7 +95,8 @@ TEST_F (MultiTimerTests, CopyDoesNotTakeTheRunningTimers)
     timer.stopTimer (1);
 }
 
-#if YUP_MODAL_LOOPS_PERMITTED && ! YUP_WASM
+// Emscripten has no modal loop: MessageManager::runDispatchLoopUntil exits the process there
+#if YUP_MODAL_LOOPS_PERMITTED && ! YUP_EMSCRIPTEN
 TEST_F (MultiTimerTests, CallbackTellsTheIDOfTheTimerThatFired)
 {
     timer.startTimer (7, 5);

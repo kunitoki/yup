@@ -37,7 +37,7 @@ protected:
 
     void runDispatchLoopUntil (int millisecondsToRunFor = 10)
     {
-#if YUP_MODAL_LOOPS_PERMITTED
+#if YUP_MODAL_LOOPS_PERMITTED && ! YUP_EMSCRIPTEN
         MessageManager::getInstance()->runDispatchLoopUntil (millisecondsToRunFor);
 #endif
     }
@@ -58,7 +58,8 @@ TEST_F (ActionBroadcasterTests, MessagesAreNotDeliveredSynchronously)
     broadcaster.removeAllActionListeners();
 }
 
-#if YUP_MODAL_LOOPS_PERMITTED
+// Emscripten has no modal loop: MessageManager::runDispatchLoopUntil exits the process there
+#if YUP_MODAL_LOOPS_PERMITTED && ! YUP_EMSCRIPTEN
 TEST_F (ActionBroadcasterTests, DeliversTheMessageToEveryListener)
 {
     ActionBroadcaster broadcaster;

@@ -25,7 +25,8 @@
 
 using namespace yup;
 
-#if YUP_MODAL_LOOPS_PERMITTED
+// Emscripten has no modal loop: MessageManager::runDispatchLoopUntil exits the process there
+#if YUP_MODAL_LOOPS_PERMITTED && ! YUP_EMSCRIPTEN
 class MessageListenerTests : public ::testing::Test
 {
 protected:
