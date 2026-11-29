@@ -77,6 +77,9 @@ Slider { id: cutoff; class: "knob large"; }
 | `A B`, `A > B` | `B` inside `A`, or directly inside it |
 | `A, B` | Components matching either `A` or `B` (each branch keeps its own specificity) |
 
+A value is compared as it is written in a document: `[lit=true]` matches a
+boolean property that is true, and `[level=1]` a number worth 1.
+
 Parts combine as in CSS: `Row.toolbar > TextButton:hover` or
 `ComboBox:hover:enabled, ComboBox:open`. Pseudo-elements, `:not()` and sibling
 combinators are not supported.

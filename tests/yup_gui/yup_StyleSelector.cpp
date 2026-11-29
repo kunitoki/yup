@@ -101,6 +101,27 @@ TEST_F (StyleSelectorTests, MatchesAttributeSelectors)
     EXPECT_FALSE (parse ("[title=\"other\"]").matches (component));
 }
 
+TEST_F (StyleSelectorTests, AttributeSelectorsCompareBooleansAndNumbersAsWritten)
+{
+    Component component ("panel");
+    component.setProperty (Identifier ("lit"), true);
+    component.setProperty (Identifier ("level"), 1.0);
+    component.setProperty (Identifier ("title"), "1e");
+
+    EXPECT_TRUE (parse ("[lit=true]").matches (component));
+    EXPECT_FALSE (parse ("[lit=false]").matches (component));
+    EXPECT_TRUE (parse ("[lit!=false]").matches (component));
+    EXPECT_TRUE (parse ("[lit=1]").matches (component));
+
+    EXPECT_TRUE (parse ("[level=1]").matches (component));
+    EXPECT_FALSE (parse ("[level=2]").matches (component));
+    EXPECT_TRUE (parse ("[level!=2]").matches (component));
+
+    // A text that looks like a number stays a text
+    EXPECT_TRUE (parse ("[title=\"1e\"]").matches (component));
+    EXPECT_FALSE (parse ("[title=\"1\"]").matches (component));
+}
+
 TEST_F (StyleSelectorTests, MatchesDescendantAndChildCombinators)
 {
     Component root ("root");

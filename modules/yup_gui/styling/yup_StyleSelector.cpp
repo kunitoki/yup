@@ -59,6 +59,22 @@ bool isStateProperty (const Component& component, const Identifier& name)
     return descriptor != nullptr && descriptor->isState;
 }
 
+// A value is compared as a document writes it: a boolean as true or false, and a number by what it is worth, so
+// that 1 is 1.0. Their text, "1" for true, still matches.
+bool hasAttributeValue (const var& value, const String& expected)
+{
+    if (value.isVoid())
+        return false;
+
+    if (value.isBool() && expected == (static_cast<bool> (value) ? "true" : "false"))
+        return true;
+
+    if ((value.isInt() || value.isInt64() || value.isDouble()) && expected.isNotEmpty() && expected.containsOnly ("0123456789.+-eE"))
+        return static_cast<double> (value) == expected.getDoubleValue();
+
+    return value.toString() == expected;
+}
+
 } // namespace
 
 //==============================================================================
@@ -423,8 +439,7 @@ bool StyleSelector::Compound::matches (const Component& component, const Compone
             continue;
         }
 
-        const auto value = component.findProperty (attribute.name);
-        const bool equal = value.isVoid() ? false : value.toString() == attribute.value;
+        const bool equal = hasAttributeValue (component.findProperty (attribute.name), attribute.value);
 
         if (equal != (attribute.op == AttributeOperator::equals))
             return false;
