@@ -21,6 +21,10 @@
 
 #include "../mocks/yup_events.h"
 
+#include "yup_ActionBroadcaster.cpp"
+#include "yup_LockingAsyncUpdater.cpp"
+#include "yup_MessageListener.cpp"
+#include "yup_MultiTimer.cpp"
 #include "yup_Timer.cpp"
 #include "yup_MessageManager.cpp"
 #include "yup_InterprocessConnection.cpp"

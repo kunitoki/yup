@@ -286,6 +286,60 @@ protected:
         return MouseEvent (buttons, KeyModifiers(), positionInSource, source);
     }
 
+    /** Counts the paths a component paints, with no GPU. */
+    class PathCounter final : public rive::Renderer
+    {
+    public:
+        using rive::Renderer::drawImage;
+        using rive::Renderer::drawImageMesh;
+
+        void save() override {}
+
+        void restore() override {}
+
+        void transform (const rive::Mat2D&) override {}
+
+        void drawPath (rive::RenderPath*, rive::RenderPaint*) override { ++numPaths; }
+
+        void clipPath (rive::RenderPath*) override {}
+
+        void drawImage (const rive::RenderImage*, rive::ImageSampler, rive::BlendMode, float) override {}
+
+        void drawImageMesh (const rive::RenderImage*,
+                            rive::ImageSampler,
+                            rive::rcp<rive::RenderBuffer>,
+                            rive::rcp<rive::RenderBuffer>,
+                            rive::rcp<rive::RenderBuffer>,
+                            uint32_t,
+                            uint32_t,
+                            rive::BlendMode,
+                            float) override {}
+
+        void modulateOpacity (float) override {}
+
+        int numPaths = 0;
+    };
+
+    /** Returns how many paths the canvas or one of its nodes is painted with by the default theme. */
+    static int countPathsPaintedByTheDefaultTheme (Component& target)
+    {
+        const auto oldTheme = ApplicationTheme::getGlobalTheme();
+        ApplicationTheme::setGlobalTheme (createThemeVersion1());
+
+        auto context = GraphicsContext::createContext (GpuPlatform::Headless, {});
+        PathCounter counter;
+
+        {
+            Graphics g (*context, counter);
+            g.setDrawingArea (target.getLocalBounds());
+            target.paint (g);
+        }
+
+        ApplicationTheme::setGlobalTheme (oldTheme);
+
+        return counter.numPaths;
+    }
+
     std::shared_ptr<AudioGraphProcessor> graph;
     std::shared_ptr<AudioGraphModel> model;
     std::unique_ptr<AudioGraphComponent> component;
@@ -1086,4 +1140,39 @@ TEST_F (AudioGraphComponentTests, UndoManagerRestoresGraphBoundaryNodeMove)
 
     EXPECT_TRUE (undoManager.redo());
     expectPointNear (graphInputView->getBounds().getPosition(), component->canvasToScreen ({ -95.0f, 85.0f }));
+}
+
+//==============================================================================
+// Theme painting
+//==============================================================================
+
+TEST_F (AudioGraphComponentTests, ThemePaintsAConnectionAsTwoHalves)
+{
+    const auto nodeID = addProcessorNode();
+    addNodeView (nodeID, { 100.0f, 50.0f });
+
+    auto inputView = std::make_unique<TestNodeView> (AudioGraphNodeID::invalid(), "Graph Input", 0, 1);
+    component->setGraphInputView (std::move (inputView), { -120.0f, 50.0f });
+
+    const auto numCanvasPaths = countPathsPaintedByTheDefaultTheme (*component);
+    EXPECT_GT (numCanvasPaths, 0);
+
+    const AudioGraphConnection connection { AudioGraphEndpoint::graphInput (0),
+                                            AudioGraphEndpoint::nodeInput (nodeID, 0) };
+    ASSERT_TRUE (model->addConnection (connection).wasOk());
+    ASSERT_TRUE (graph->commitChanges().wasOk());
+
+    // Each half takes the color of the end it starts from
+    EXPECT_EQ (numCanvasPaths + 2, countPathsPaintedByTheDefaultTheme (*component));
+}
+
+TEST_F (AudioGraphComponentTests, ThemePaintsThePortsAndParameterRowsOfANode)
+{
+    auto* plain = addNodeView (addProcessorNode(), { 100.0f, 50.0f });
+    auto* full = addNodeView (addProcessorNode(), { 400.0f, 50.0f }, 3, 2, 3);
+
+    const auto numPlainPaths = countPathsPaintedByTheDefaultTheme (*plain);
+    EXPECT_GT (numPlainPaths, 0);
+
+    EXPECT_GT (countPathsPaintedByTheDefaultTheme (*full), numPlainPaths);
 }

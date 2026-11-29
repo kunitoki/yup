@@ -308,6 +308,36 @@ TEST_F (AudioChannelSetTest, GetChannelTypeFromAbbreviation)
     EXPECT_EQ (AudioChannelSet::getChannelTypeFromAbbreviation ("XYZ"), AudioChannelSet::unknown);
 }
 
+TEST_F (AudioChannelSetTest, AbbreviationsRoundTripForSpeakerChannelTypes)
+{
+    for (const auto type : { AudioChannelSet::left, AudioChannelSet::right, AudioChannelSet::centre, AudioChannelSet::LFE, AudioChannelSet::leftSurround, AudioChannelSet::rightSurround, AudioChannelSet::leftCentre, AudioChannelSet::rightCentre, AudioChannelSet::centreSurround, AudioChannelSet::leftSurroundRear, AudioChannelSet::rightSurroundRear, AudioChannelSet::topMiddle, AudioChannelSet::topFrontLeft, AudioChannelSet::topFrontCentre, AudioChannelSet::topFrontRight, AudioChannelSet::topRearLeft, AudioChannelSet::topRearCentre, AudioChannelSet::topRearRight, AudioChannelSet::wideLeft, AudioChannelSet::wideRight, AudioChannelSet::LFE2, AudioChannelSet::leftSurroundSide, AudioChannelSet::rightSurroundSide, AudioChannelSet::topSideLeft, AudioChannelSet::topSideRight, AudioChannelSet::bottomFrontLeft, AudioChannelSet::bottomFrontCentre, AudioChannelSet::bottomFrontRight, AudioChannelSet::proximityLeft, AudioChannelSet::proximityRight, AudioChannelSet::bottomSideLeft, AudioChannelSet::bottomSideRight, AudioChannelSet::bottomRearLeft, AudioChannelSet::bottomRearCentre, AudioChannelSet::bottomRearRight })
+    {
+        const auto abbreviation = AudioChannelSet::getAbbreviatedChannelTypeName (type);
+
+        EXPECT_FALSE (abbreviation.isEmpty());
+        EXPECT_EQ (type, AudioChannelSet::getChannelTypeFromAbbreviation (abbreviation)) << abbreviation;
+    }
+}
+
+TEST_F (AudioChannelSetTest, AmbisonicChannelNamesRoundTripForEveryChannelNumber)
+{
+    const auto seventhOrder = AudioChannelSet::ambisonic (7);
+    ASSERT_EQ (64, seventhOrder.size());
+
+    for (int channelNumber = 0; channelNumber < seventhOrder.size(); ++channelNumber)
+    {
+        const auto type = seventhOrder.getTypeOfChannel (channelNumber);
+        const auto abbreviation = "ACN" + String (channelNumber);
+
+        EXPECT_EQ (abbreviation, AudioChannelSet::getAbbreviatedChannelTypeName (type));
+        EXPECT_EQ (type, AudioChannelSet::getChannelTypeFromAbbreviation (abbreviation)) << abbreviation;
+
+        // The first order channels are named W, Y, Z and X instead
+        if (channelNumber >= 4)
+            EXPECT_EQ ("Ambisonic " + String (channelNumber), AudioChannelSet::getChannelTypeName (type));
+    }
+}
+
 // =============================================================================
 // Speaker Arrangement String Tests
 // =============================================================================
@@ -391,6 +421,16 @@ TEST_F (AudioChannelSetTest, GetDescription)
     EXPECT_EQ (AudioChannelSet::ambisonic (2).getDescription(), "2nd Order Ambisonics");
     EXPECT_EQ (AudioChannelSet::ambisonic (3).getDescription(), "3rd Order Ambisonics");
     EXPECT_EQ (AudioChannelSet::ambisonic (4).getDescription(), "4th Order Ambisonics");
+}
+
+TEST_F (AudioChannelSetTest, UnnamedSpeakerLayoutIsUnknownAndNotAmbisonic)
+{
+    AudioChannelSet set;
+    set.addChannel (AudioChannelSet::left);
+    set.addChannel (AudioChannelSet::topMiddle);
+
+    EXPECT_EQ (set.getDescription(), "Unknown");
+    EXPECT_EQ (-1, set.getAmbisonicOrder());
 }
 
 // =============================================================================

@@ -632,7 +632,12 @@ private:
 
     static String hex (uint32_t value, int digits)
     {
-        String result = "0x";
+        return "0x" + hexDigits (value, digits);
+    }
+
+    static String hexDigits (uint32_t value, int digits)
+    {
+        String result;
 
         for (int i = digits - 1; i >= 0; --i)
         {
@@ -981,7 +986,7 @@ private:
                 if (kind == YdspWasmEmitter::exportKindFunc)
                     line += "(func $" + String (static_cast<int> (index)) + "))";
                 else
-                    line += "0x" + hex (index, 8) + ")";
+                    line += hex (index, 8) + ")";
 
                 indentLine (result, line, 1);
             }
@@ -1083,7 +1088,7 @@ private:
                     for (int i = 0; i < 8; ++i)
                         bits |= static_cast<uint64_t> (readByte (p)) << (i * 8);
 
-                    line += " " + hex (static_cast<uint32_t> (bits >> 32), 8) + hex (static_cast<uint32_t> (bits), 8);
+                    line += " " + hex (static_cast<uint32_t> (bits >> 32), 8) + hexDigits (static_cast<uint32_t> (bits), 8);
                     indentLine (result, line, depth);
                     break;
                 }

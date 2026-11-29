@@ -41,6 +41,7 @@
 #include "yup_YdspSchedulerTests.cpp"
 #include "yup_YdspWasmBackendTests.cpp"
 #include "yup_YdspWasmTests.cpp"
+#include "yup_YdspWasmTextTests.cpp"
 
 #if ! YUP_WASM
 #include "yup_YdspAsmJitCodegenTests.cpp"

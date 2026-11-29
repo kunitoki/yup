@@ -683,6 +683,10 @@ AudioChannelSet::ChannelType AudioChannelSet::getChannelTypeFromAbbreviation (co
         return bottomFrontCentre;
     if (abbr == "Bfr")
         return bottomFrontRight;
+    if (abbr == "Pl")
+        return proximityLeft;
+    if (abbr == "Pr")
+        return proximityRight;
     if (abbr == "Bsl")
         return bottomSideLeft;
     if (abbr == "Bsr")

@@ -285,7 +285,7 @@ BiquadCoefficients<CoeffType> FilterDesigner<CoeffType>::designZoelzer (
     }
     else if (filterMode.test (FilterMode::peak))
     {
-        const auto V = dbToGain (gain);
+        const auto V = dbToGain (std::abs (gain));
 
         if (gain >= static_cast<CoeffType> (0.0))
         {
@@ -310,7 +310,7 @@ BiquadCoefficients<CoeffType> FilterDesigner<CoeffType>::designZoelzer (
     }
     else if (filterMode.test (FilterMode::lowshelf))
     {
-        const auto V = dbToGain (gain);
+        const auto V = dbToGain (std::abs (gain));
         const auto sqrtV = std::sqrt (V);
 
         if (gain >= static_cast<CoeffType> (0.0))
@@ -336,28 +336,28 @@ BiquadCoefficients<CoeffType> FilterDesigner<CoeffType>::designZoelzer (
     }
     else if (filterMode.test (FilterMode::highshelf))
     {
-        const auto V = dbToGain (gain);
+        const auto V = dbToGain (std::abs (gain));
         const auto sqrtV = std::sqrt (V);
 
         if (gain >= static_cast<CoeffType> (0.0))
         {
-            // Boost - derived from reference comments
-            coeffs.b0 = V * K2 + sqrtV * K / q + static_cast<CoeffType> (1.0);
-            coeffs.b1 = static_cast<CoeffType> (2.0) * (V * K2 - static_cast<CoeffType> (1.0));
-            coeffs.b2 = V * K2 - sqrtV * K / q + static_cast<CoeffType> (1.0);
-            coeffs.a0 = K2 + K / q + static_cast<CoeffType> (1.0);
+            // Boost
+            coeffs.b0 = V + sqrtV * K / q + K2;
+            coeffs.b1 = static_cast<CoeffType> (2.0) * (K2 - V);
+            coeffs.b2 = V - sqrtV * K / q + K2;
+            coeffs.a0 = static_cast<CoeffType> (1.0) + K / q + K2;
             coeffs.a1 = static_cast<CoeffType> (2.0) * (K2 - static_cast<CoeffType> (1.0));
-            coeffs.a2 = K2 - K / q + static_cast<CoeffType> (1.0);
+            coeffs.a2 = static_cast<CoeffType> (1.0) - K / q + K2;
         }
         else
         {
-            // Cut - derived from reference comments
-            coeffs.b0 = K2 + K / q + static_cast<CoeffType> (1.0);
+            // Cut
+            coeffs.b0 = static_cast<CoeffType> (1.0) + K / q + K2;
             coeffs.b1 = static_cast<CoeffType> (2.0) * (K2 - static_cast<CoeffType> (1.0));
-            coeffs.b2 = K2 - K / q + static_cast<CoeffType> (1.0);
-            coeffs.a0 = V * K2 + sqrtV * K / q + static_cast<CoeffType> (1.0);
-            coeffs.a1 = static_cast<CoeffType> (2.0) * (V * K2 - static_cast<CoeffType> (1.0));
-            coeffs.a2 = V * K2 - sqrtV * K / q + static_cast<CoeffType> (1.0);
+            coeffs.b2 = static_cast<CoeffType> (1.0) - K / q + K2;
+            coeffs.a0 = V + sqrtV * K / q + K2;
+            coeffs.a1 = static_cast<CoeffType> (2.0) * (K2 - V);
+            coeffs.a2 = V - sqrtV * K / q + K2;
         }
     }
     else if (filterMode.test (FilterMode::allpass))
