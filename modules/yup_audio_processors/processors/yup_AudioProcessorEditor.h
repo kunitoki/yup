@@ -138,7 +138,8 @@ public:
     /** Returns the parameter controlled at a position, or nullptr when there is none.
 
         Hosts use this to find the control under the mouse, for example to assign it to a hardware
-        controller (VST3 IParameterFinder). Override it to report the parameter of your controls.
+        controller (VST3 IParameterFinder) or to handle their automation shortcuts on it (Pro Tools, in
+        AAX). Override it to report the parameter of your controls.
 
         @param position  The position, in editor coordinates.
     */

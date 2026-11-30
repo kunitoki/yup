@@ -85,8 +85,9 @@ Other builder settings map to format features where they exist:
 
 Host automation arrives in two forms in `processBlock`: the last value of the block is stored
 in the parameter before the call, and every change is listed with its sample offset in
-`context.params`. CLAP modulation is only in `context.params`. See
-[Sample-accurate automation](processors.md#sample-accurate-automation).
+`context.params`. CLAP modulation is only in `context.params`. AAX has no sample offsets: Pro Tools
+automation is stored in the parameter at the start of the block it belongs to, and `context.params`
+stays empty. See [Sample-accurate automation](processors.md#sample-accurate-automation).
 
 ## State compatibility
 
@@ -151,7 +152,9 @@ through `getConstrainedSize()`. See
 [Resizable editors](../build-system/building-plugins.md#resizable-editors).
 
 `getHostContext()` gives the editor host services when the format offers them, such as the
-host parameter context menu in VST3 and CLAP.
+host parameter context menu in VST3 and CLAP. Override `getParameterAt()` to tell the host which
+parameter a control edits: Pro Tools needs it for its automation shortcuts, see the
+[format notes](../build-system/building-plugins.md#format-notes).
 
 ## Host detection and quirks
 

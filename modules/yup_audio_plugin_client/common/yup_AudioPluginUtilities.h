@@ -21,8 +21,13 @@
 
 #pragma once
 
+#include <atomic>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 //==============================================================================
 namespace yup
@@ -124,6 +129,124 @@ public:
 
 private:
     std::optional<float> hostScale;
+};
+
+/** The component a plugin wrapper places in the host view: the editor with its resize corner on top.
+
+    The editor always fills the holder, and an editor resizing itself resizes the holder, so wrappers listen
+    to the holder to tell the host about size changes. Editors returning true from
+    AudioProcessorEditor::shouldShowResizableCorner() get a ResizableCorner that resizes the holder.
+*/
+class WrapperEditorHolder final
+    : public Component
+    , private ComponentListener
+{
+public:
+    explicit WrapperEditorHolder (std::unique_ptr<AudioProcessorEditor> editorToWrap)
+        : processorEditor (std::move (editorToWrap))
+    {
+        jassert (processorEditor != nullptr);
+
+        addAndMakeVisible (*processorEditor);
+
+        if (processorEditor->shouldShowResizableCorner())
+        {
+            resizableCorner = std::make_unique<ResizableCorner>();
+            resizableCorner->constrainSize = [this] (Size<float> size)
+            {
+                return processorEditor->getConstrainedSize (size.to<int>()).to<float>();
+            };
+            addAndMakeVisible (*resizableCorner);
+        }
+
+        processorEditor->addComponentListener (this);
+    }
+
+    ~WrapperEditorHolder() override
+    {
+        processorEditor->removeComponentListener (this);
+        resizableCorner.reset();
+        removeChildComponent (processorEditor.get());
+    }
+
+    /** Returns the wrapped editor. */
+    AudioProcessorEditor& getEditor() const noexcept { return *processorEditor; }
+
+    void resized() override
+    {
+        processorEditor->setBounds (getLocalBounds());
+    }
+
+    void contentScaleChanged (float dpiScale) override
+    {
+        processorEditor->contentScaleChanged (dpiScale);
+    }
+
+private:
+    void componentResized (Component& component) override
+    {
+        const auto editorSize = component.getBounds().getSize();
+        if (editorSize != getBounds().getSize())
+            setSize (editorSize);
+    }
+
+    std::unique_ptr<AudioProcessorEditor> processorEditor;
+    std::unique_ptr<ResizableCorner> resizableCorner;
+
+    YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WrapperEditorHolder)
+};
+
+/** Lets a host take over mouse gestures in a plugin editor before its components see them.
+
+    Every mouse press in the window of the holder is offered to the callback, with the parameter under the
+    pointer (AudioProcessorEditor::getParameterAt, nullptr when there is none). When the callback returns true
+    the host owns the gesture: the press, its drags and its release never reach the components.
+
+    Create and destroy it on the message thread, while the windowing subsystem is running.
+*/
+class WrapperHostMouseGestures final : private DesktopInputFilter
+{
+public:
+    /** Returns true when the host handled the press on the given parameter. */
+    using MouseDownCallback = std::function<bool (const AudioParameter::Ptr& parameter, const MouseEvent& event)>;
+
+    WrapperHostMouseGestures (WrapperEditorHolder& holder, MouseDownCallback onMouseDown)
+        : holder (holder)
+        , onMouseDown (std::move (onMouseDown))
+    {
+        Desktop::getInstance()->addInputFilter (this);
+    }
+
+    ~WrapperHostMouseGestures() override
+    {
+        Desktop::getInstance()->removeInputFilter (this);
+    }
+
+private:
+    bool mouseEventFiltered (InputEventType type, Component& rootComponent, const MouseEvent& event) override
+    {
+        if (&rootComponent != &holder)
+            return false;
+
+        if (type == InputEventType::mouseDown)
+        {
+            const auto& editor = holder.getEditor();
+            hostOwnsGesture = onMouseDown (editor.getParameterAt (event.getPosition() - editor.getPosition()), event);
+            return hostOwnsGesture;
+        }
+
+        if (! hostOwnsGesture || (type != InputEventType::mouseDrag && type != InputEventType::mouseUp))
+            return false;
+
+        hostOwnsGesture = type != InputEventType::mouseUp;
+        return true;
+    }
+
+    WrapperEditorHolder& holder;
+    MouseDownCallback onMouseDown;
+    bool hostOwnsGesture = false;
+
+    YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WrapperHostMouseGestures)
 };
 
 #if YUP_LINUX
@@ -578,5 +701,248 @@ inline void endActiveParameterGestures (AudioProcessor* processor)
             parameter->endChangeGesture();
     }
 }
+
+/** Delivers host automation to the processor with the audio block it belongs to.
+
+    Some hosts announce automated parameter values ahead of the audio they apply to, then tell the audio
+    thread, block by block, how far it may apply them: Pro Tools calls the AAX data model on its automation
+    thread and delivers a packet posted from there together with the matching buffer. Host threads stage the
+    announced values and queue them under a sequence number, which the wrapper sends through the host. The
+    audio thread consumes every value up to the sequence that reached it.
+
+    stage(), applyStaged(), queueStaged(), applyPending() and hasStalled() lock and belong to non realtime
+    threads, any of them. consume() never blocks or allocates. The apply callbacks take the parameter index
+    and the normalized value, and must be safe on the thread the method is called from.
+*/
+class WrapperAutomationQueue
+{
+public:
+    WrapperAutomationQueue() = default;
+
+    /** Sizes the queue, call before any other method runs.
+
+        @param numParameters  the number of processor parameters
+        @param capacity       the number of queued values held until the audio thread consumes them
+    */
+    void prepare (int numParameters, int capacity = 4096)
+    {
+        const ScopedLock lock (hostLock);
+
+        stagedValues.assign (static_cast<size_t> (numParameters), {});
+        stagedIndices.clear();
+        stagedIndices.reserve (static_cast<size_t> (numParameters));
+        supersededBelow.assign (static_cast<size_t> (numParameters), 0);
+
+        // An AbstractFifo keeps one slot free
+        changes.assign (static_cast<size_t> (capacity) + 1, {});
+        fifo.setTotalSize (static_cast<int> (changes.size()));
+
+        lastSequence = 0;
+        consumedSequence.store (0);
+        isWatching = false;
+    }
+
+    /** Remembers a value announced by the host, replacing the one staged before for the parameter. */
+    void stage (int parameterIndex, float normalizedValue)
+    {
+        const ScopedLock lock (hostLock);
+
+        if (! isPositiveAndBelow (parameterIndex, static_cast<int> (stagedValues.size())))
+            return;
+
+        auto& staged = stagedValues[static_cast<size_t> (parameterIndex)];
+        if (! std::exchange (staged.isStaged, true))
+            stagedIndices.push_back (parameterIndex);
+
+        staged.value = normalizedValue;
+    }
+
+    /** Applies the staged values now, for changes that are not automation playback.
+
+        Values of the same parameters still waiting in the queue are dropped, they are older.
+
+        @returns the sequence number of the values queued last.
+    */
+    template <class Apply>
+    int64 applyStaged (Apply&& apply)
+    {
+        const ScopedLock lock (hostLock);
+        applyStagedValues (apply);
+
+        return lastSequence;
+    }
+
+    /** Queues the staged values under a new sequence number for the audio thread.
+
+        Values that do not fit in the queue are applied now.
+
+        @returns the sequence number to send to the audio thread, unchanged when nothing was queued.
+    */
+    template <class Apply>
+    int64 queueStaged (Apply&& apply)
+    {
+        const ScopedLock lock (hostLock);
+
+        int start1, size1, start2, size2;
+        fifo.prepareToWrite (static_cast<int> (stagedIndices.size()), start1, size1, start2, size2);
+
+        const auto numQueued = size1 + size2;
+        if (numQueued > 0)
+            ++lastSequence;
+
+        for (int i = 0; i < numQueued; ++i)
+        {
+            const auto parameterIndex = stagedIndices[static_cast<size_t> (i)];
+            auto& staged = stagedValues[static_cast<size_t> (parameterIndex)];
+
+            changes[static_cast<size_t> (i < size1 ? start1 + i : start2 + i - size1)] = { lastSequence, parameterIndex, staged.value };
+            staged.isStaged = false;
+        }
+
+        // Published in one step, so the audio thread never sees half a batch
+        fifo.finishedWrite (numQueued);
+        stagedIndices.erase (stagedIndices.begin(), stagedIndices.begin() + numQueued);
+
+        // What did not fit lands early rather than never
+        applyStagedValues (apply);
+
+        return lastSequence;
+    }
+
+    /** Applies every queued and staged value now, oldest first.
+
+        Use it before loading state, which then wins, and when hasStalled() reports that nothing consumes
+        the queue.
+    */
+    template <class Apply>
+    void applyPending (Apply&& apply)
+    {
+        const ScopedLock lock (hostLock);
+
+        {
+            const SpinLock::ScopedLockType consumeScope (consumeLock);
+            consumeUpTo (std::numeric_limits<int64>::max(), apply);
+        }
+
+        applyStagedValues (apply);
+    }
+
+    /** Returns true once values have been pending for the stall time with none of them consumed.
+
+        Call it periodically: the audio thread is then not running, or the host never delivered the sequence.
+
+        @param nowMs        the current time in milliseconds, e.g. Time::getMillisecondCounter()
+        @param stallTimeMs  how long values may stay pending without progress
+    */
+    bool hasStalled (uint32 nowMs, uint32 stallTimeMs = 1000)
+    {
+        const ScopedLock lock (hostLock);
+
+        const auto consumed = consumedSequence.load (std::memory_order_relaxed);
+        const auto isPending = ! stagedIndices.empty() || fifo.getNumReady() > 0;
+
+        if (! isPending || ! isWatching || consumed != watchedSequence)
+        {
+            isWatching = isPending;
+            watchedSequence = consumed;
+            watchStartMs = nowMs;
+            return false;
+        }
+
+        return nowMs - watchStartMs >= stallTimeMs;
+    }
+
+    /** Applies the queued values up to the sequence the host delivered with the current block. Audio thread.
+
+        When a host thread is superseding or flushing values right now, they are left for the next block.
+    */
+    template <class Apply>
+    void consume (int64 deliveredSequence, Apply&& apply)
+    {
+        if (fifo.getNumReady() == 0)
+            return;
+
+        const SpinLock::ScopedTryLockType consumeScope (consumeLock);
+        if (consumeScope.isLocked())
+            consumeUpTo (deliveredSequence, apply);
+    }
+
+private:
+    struct Change
+    {
+        int64 sequence = 0;
+        int parameterIndex = 0;
+        float value = 0.0f;
+    };
+
+    struct StagedValue
+    {
+        float value = 0.0f;
+        bool isStaged = false;
+    };
+
+    // Needs consumeLock
+    template <class Apply>
+    void consumeUpTo (int64 deliveredSequence, Apply& apply)
+    {
+        for (;;)
+        {
+            int start1, size1, start2, size2;
+            fifo.prepareToRead (1, start1, size1, start2, size2);
+            if (size1 + size2 == 0)
+                return;
+
+            const auto change = changes[static_cast<size_t> (size1 > 0 ? start1 : start2)];
+            if (change.sequence > deliveredSequence)
+                return;
+
+            fifo.finishedRead (1);
+
+            if (change.sequence >= supersededBelow[static_cast<size_t> (change.parameterIndex)])
+                apply (change.parameterIndex, change.value);
+
+            consumedSequence.store (change.sequence, std::memory_order_relaxed);
+        }
+    }
+
+    // Needs hostLock
+    template <class Apply>
+    void applyStagedValues (Apply& apply)
+    {
+        {
+            // Waits for the audio thread to finish a batch, so an older value cannot land after these
+            const SpinLock::ScopedLockType consumeScope (consumeLock);
+
+            for (const auto parameterIndex : stagedIndices)
+                supersededBelow[static_cast<size_t> (parameterIndex)] = lastSequence + 1;
+        }
+
+        for (const auto parameterIndex : stagedIndices)
+        {
+            auto& staged = stagedValues[static_cast<size_t> (parameterIndex)];
+            staged.isStaged = false;
+            apply (parameterIndex, staged.value);
+        }
+
+        stagedIndices.clear();
+    }
+
+    CriticalSection hostLock;
+    std::vector<StagedValue> stagedValues;
+    std::vector<int> stagedIndices;
+    int64 lastSequence = 0;
+    bool isWatching = false;
+    int64 watchedSequence = 0;
+    uint32 watchStartMs = 0;
+
+    SpinLock consumeLock;
+    std::vector<int64> supersededBelow;
+
+    AbstractFifo fifo { 1 };
+    std::vector<Change> changes;
+    std::atomic<int64> consumedSequence { 0 };
+
+    YUP_DECLARE_NON_COPYABLE (WrapperAutomationQueue)
+};
 
 } // namespace yup

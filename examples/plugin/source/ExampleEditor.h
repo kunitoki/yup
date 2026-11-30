@@ -51,6 +51,8 @@ public:
 
     bool shouldPreserveAspectRatio() const override { return true; }
 
+    yup::AudioParameter::Ptr getParameterAt (yup::Point<float> position) const override;
+
     //==============================================================================
     void resized() override;
     void paint (yup::Graphics& g) override;

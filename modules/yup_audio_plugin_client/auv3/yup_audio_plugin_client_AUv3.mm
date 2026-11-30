@@ -2029,6 +2029,7 @@ struct AUAudioUnitSubclass final : public ObjCClass<AUAudioUnit>
 
 class AudioPluginViewControllerv3
     : public AudioProcessorBase::Listener
+    , private ComponentListener
 {
 public:
     explicit AudioPluginViewControllerv3 (AUViewController<AUAudioUnitFactory>* vc)
@@ -2041,24 +2042,18 @@ public:
 
     ~AudioPluginViewControllerv3() override
     {
-        YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "destroying view controller: controller=" << describePointer (this) << ", editor=" << describePointer (editor) << ", processor=" << describePointer (processor));
+        YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "destroying view controller: controller=" << describePointer (this) << ", editor=" << describePointer (editorHolder.get()) << ", processor=" << describePointer (processor));
 
         if (processor != nullptr)
         {
             yup::endActiveParameterGestures (processor);
             processor->removeListener (this);
         }
-
-        if (editor != nullptr)
-        {
-            delete editor;
-            editor = nullptr;
-        }
     }
 
     void loadView()
     {
-        YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "loadView requested: processor=" << describePointer (processor) << ", editor=" << describePointer (editor));
+        YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "loadView requested: processor=" << describePointer (processor) << ", editor=" << describePointer (editorHolder.get()));
         createEditorIfNeeded();
     }
 
@@ -2066,16 +2061,18 @@ public:
     {
         if ([myself view] != nil)
         {
-            if (editor != nullptr)
+            if (editorHolder != nullptr)
             {
                 const auto bounds = [[myself view] bounds];
 
-                YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "resizing editor to view bounds: width=" << String (static_cast<double> (NSWidth (bounds))) << ", height=" << String (static_cast<double> (NSHeight (bounds))) << ", editor=" << describePointer (editor));
+                YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "resizing editor to view bounds: width=" << String (static_cast<double> (NSWidth (bounds))) << ", height=" << String (static_cast<double> (NSHeight (bounds))) << ", editor=" << describePointer (editorHolder.get()));
 
-                editor->setBounds ({ 0.0f,
-                                     0.0f,
-                                     static_cast<float> (NSWidth (bounds)),
-                                     static_cast<float> (NSHeight (bounds)) });
+                const ScopedValueSetter<bool> scope (resizingFromHost, true);
+
+                editorHolder->setBounds ({ 0.0f,
+                                           0.0f,
+                                           static_cast<float> (NSWidth (bounds)),
+                                           static_cast<float> (NSHeight (bounds)) });
             }
             else
             {
@@ -2133,40 +2130,59 @@ public:
     AudioProcessor* getProcessor() const { return processor; }
 
 private:
+    // The editor resized itself or its corner was dragged: hosts follow the preferred content size
+    void componentResized (Component& component) override
+    {
+        const auto size = component.getSize();
+        if (resizingFromHost || size == preferredSize.getSize())
+            return;
+
+        preferredSize = { size.getWidth(), size.getHeight() };
+
+        const auto contentSize = getPreferredContentSize();
+        [myself setPreferredContentSize:contentSize];
+
+        if ([[myself view] superview] == nil)
+            [[myself view] setFrameSize:contentSize];
+    }
+
     void createEditorIfNeeded()
     {
         // Already created, or no processor available yet
-        if (editor != nullptr || processor == nullptr)
+        if (editorHolder != nullptr || processor == nullptr)
         {
-            YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "createEditorIfNeeded skipped: editor=" << describePointer (editor) << ", processor=" << describePointer (processor));
+            YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "createEditorIfNeeded skipped: editor=" << describePointer (editorHolder.get()) << ", processor=" << describePointer (processor));
             return;
         }
 
         if (processor->hasEditor())
         {
             windowing.ensureInitialised();
-            editor = processor->createEditor();
+            std::unique_ptr<AudioProcessorEditor> editor (processor->createEditor());
 
             if (editor != nullptr)
             {
                 editor->setSize (editor->getConstrainedSize (editor->getInitialSize()).to<float>());
                 preferredSize = { editor->getWidth(), editor->getHeight() };
 
-                YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "created editor: preferredWidth=" << String (preferredSize.getWidth()) << ", preferredHeight=" << String (preferredSize.getHeight()) << ", editor=" << describePointer (editor));
+                YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "created editor: preferredWidth=" << String (preferredSize.getWidth()) << ", preferredHeight=" << String (preferredSize.getHeight()) << ", editor=" << describePointer (editor.get()));
 
                 NSView* view = [[NSView alloc] initWithFrame:NSMakeRect (0, 0, preferredSize.getWidth(), preferredSize.getHeight())];
                 [myself setView:view];
 
-                editor->setVisible (true);
+                editorHolder = std::make_unique<WrapperEditorHolder> (std::move (editor));
+                editorHolder->setSize ({ preferredSize.getWidth(), preferredSize.getHeight() });
+                editorHolder->addComponentListener (this);
+                editorHolder->setVisible (true);
 
                 auto options = ComponentNative::Options()
                                    .withFlags (ComponentNative::defaultFlags & ~ComponentNative::decoratedWindow);
 
-                YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "attaching editor to native view: editor=" << describePointer (editor) << ", view=" << describePointer ((__bridge void*) view));
+                YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "attaching editor to native view: editor=" << describePointer (editorHolder.get()) << ", view=" << describePointer ((__bridge void*) view));
 
-                editor->addToDesktop (options, (__bridge void*) view);
+                editorHolder->addToDesktop (options, (__bridge void*) view);
 
-                YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "editor attached to native view: isOnDesktop=" << String (editor->isOnDesktop() ? "true" : "false"));
+                YUP_MODULE_DBG (PLUGIN_CLIENT_AUV3, "editor attached to native view: isOnDesktop=" << String (editorHolder->isOnDesktop() ? "true" : "false"));
             }
             else
             {
@@ -2182,8 +2198,9 @@ private:
     AUViewController<AUAudioUnitFactory>* myself = nil;
     WrapperWindowing windowing;
     AudioProcessor* processor = nullptr;
-    AudioProcessorEditor* editor = nullptr;
+    std::unique_ptr<WrapperEditorHolder> editorHolder;
     Rectangle<float> preferredSize { 1.0f, 1.0f };
+    bool resizingFromHost = false;
 };
 
 } // namespace yup

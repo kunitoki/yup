@@ -943,3 +943,281 @@ TEST_F (UpdatePluginHostTypeTests, DeclaresHostDetectedFromReportedName)
     updatePluginHostType ("Bitwig Studio");
     EXPECT_TRUE (AudioProcessor::getHostType().isBitwigStudio());
 }
+
+//==============================================================================
+// WrapperEditorHolder / WrapperHostMouseGestures
+
+class WrapperEditorHolderTests : public ::testing::Test
+{
+protected:
+    class TestEditor final : public AudioProcessorEditor
+    {
+    public:
+        explicit TestEditor (bool resizable)
+            : resizable (resizable)
+        {
+        }
+
+        bool isResizable() const override { return resizable; }
+
+        Size<int> getPreferredSize() const override { return { 400, 300 }; }
+
+        AudioParameter::Ptr getParameterAt (Point<float> position) const override
+        {
+            lastQueriedPosition = position;
+            return parameterUnderPointer;
+        }
+
+        AudioParameter::Ptr parameterUnderPointer;
+        mutable Point<float> lastQueriedPosition;
+
+    private:
+        bool resizable = false;
+    };
+
+    std::unique_ptr<WrapperEditorHolder> makeHolder (bool resizable)
+    {
+        auto newEditor = std::make_unique<TestEditor> (resizable);
+        editor = newEditor.get();
+        return std::make_unique<WrapperEditorHolder> (std::move (newEditor));
+    }
+
+    bool send (WrapperEditorHolder& root, DesktopInputFilter::InputEventType type, Point<float> position = {})
+    {
+        return Desktop::getInstance()->filterMouseEvent (type, root, MouseEvent().withButtons (MouseEvent::leftButton).withPosition (position));
+    }
+
+    UtilitiesTestProcessor processor;
+    TestEditor* editor = nullptr;
+};
+
+TEST_F (WrapperEditorHolderTests, AddsCornerOnlyForResizableEditors)
+{
+    EXPECT_EQ (2, makeHolder (true)->getNumChildComponents());
+    EXPECT_EQ (1, makeHolder (false)->getNumChildComponents());
+}
+
+TEST_F (WrapperEditorHolderTests, EditorFillsHolder)
+{
+    auto holder = makeHolder (true);
+    holder->setSize ({ 500.0f, 350.0f });
+
+    EXPECT_EQ (Rectangle<float> (0.0f, 0.0f, 500.0f, 350.0f), editor->getBounds());
+}
+
+TEST_F (WrapperEditorHolderTests, HolderFollowsEditorResizingItself)
+{
+    auto holder = makeHolder (true);
+    holder->setSize ({ 500.0f, 350.0f });
+
+    editor->setSize ({ 320.0f, 240.0f });
+
+    EXPECT_EQ (Size<float> (320.0f, 240.0f), holder->getSize());
+}
+
+TEST_F (WrapperEditorHolderTests, HostTakesPressWithItsDragAndRelease)
+{
+    auto holder = makeHolder (true);
+    WrapperHostMouseGestures gestures (*holder, [] (const AudioParameter::Ptr&, const MouseEvent&)
+    {
+        return true;
+    });
+
+    EXPECT_TRUE (send (*holder, DesktopInputFilter::InputEventType::mouseDown));
+    EXPECT_TRUE (send (*holder, DesktopInputFilter::InputEventType::mouseDrag));
+    EXPECT_FALSE (send (*holder, DesktopInputFilter::InputEventType::mouseMove));
+    EXPECT_TRUE (send (*holder, DesktopInputFilter::InputEventType::mouseUp));
+
+    EXPECT_FALSE (send (*holder, DesktopInputFilter::InputEventType::mouseDrag));
+    EXPECT_FALSE (send (*holder, DesktopInputFilter::InputEventType::mouseUp));
+}
+
+TEST_F (WrapperEditorHolderTests, EditorKeepsPressTheHostDeclines)
+{
+    auto holder = makeHolder (true);
+    auto hostTakesIt = true;
+    WrapperHostMouseGestures gestures (*holder, [&hostTakesIt] (const AudioParameter::Ptr&, const MouseEvent&)
+    {
+        return hostTakesIt;
+    });
+
+    // A press the host took whose release never arrived must not leak into the next one
+    EXPECT_TRUE (send (*holder, DesktopInputFilter::InputEventType::mouseDown));
+
+    hostTakesIt = false;
+    EXPECT_FALSE (send (*holder, DesktopInputFilter::InputEventType::mouseDown));
+    EXPECT_FALSE (send (*holder, DesktopInputFilter::InputEventType::mouseDrag));
+    EXPECT_FALSE (send (*holder, DesktopInputFilter::InputEventType::mouseUp));
+}
+
+TEST_F (WrapperEditorHolderTests, HostIsOfferedTheParameterUnderThePointer)
+{
+    auto holder = makeHolder (true);
+    editor->parameterUnderPointer = processor.getParameters()[1];
+
+    AudioParameter::Ptr offered;
+    WrapperHostMouseGestures gestures (*holder, [&offered] (const AudioParameter::Ptr& parameter, const MouseEvent&)
+    {
+        offered = parameter;
+        return false;
+    });
+
+    send (*holder, DesktopInputFilter::InputEventType::mouseDown, { 30.0f, 40.0f });
+
+    EXPECT_EQ (processor.getParameters()[1], offered);
+    EXPECT_EQ (Point<float> (30.0f, 40.0f), editor->lastQueriedPosition);
+}
+
+TEST_F (WrapperEditorHolderTests, OtherWindowsAreNotOfferedToTheHost)
+{
+    auto holder = makeHolder (true);
+    auto otherWindow = makeHolder (true);
+
+    auto numOffers = 0;
+    WrapperHostMouseGestures gestures (*holder, [&numOffers] (const AudioParameter::Ptr&, const MouseEvent&)
+    {
+        ++numOffers;
+        return true;
+    });
+
+    EXPECT_FALSE (send (*otherWindow, DesktopInputFilter::InputEventType::mouseDown));
+    EXPECT_EQ (0, numOffers);
+}
+
+//==============================================================================
+// WrapperAutomationQueue
+
+class WrapperAutomationQueueTests : public ::testing::Test
+{
+protected:
+    using Applied = std::vector<std::pair<int, float>>;
+
+    void SetUp() override { queue.prepare (3, 8); }
+
+    int64 queueBatch (std::initializer_list<std::pair<int, float>> values)
+    {
+        for (const auto& value : values)
+            queue.stage (value.first, value.second);
+
+        return queue.queueStaged (apply);
+    }
+
+    Applied consume (int64 deliveredSequence)
+    {
+        applied.clear();
+        queue.consume (deliveredSequence, apply);
+        return applied;
+    }
+
+    WrapperAutomationQueue queue;
+    Applied applied;
+    std::function<void (int, float)> apply = [this] (int parameterIndex, float value)
+    {
+        applied.emplace_back (parameterIndex, value);
+    };
+};
+
+TEST_F (WrapperAutomationQueueTests, QueuedValueWaitsForItsSequence)
+{
+    const auto sequence = queueBatch ({ { 0, 0.5f } });
+
+    EXPECT_EQ (1, sequence);
+    EXPECT_TRUE (applied.empty());
+    EXPECT_TRUE (consume (sequence - 1).empty());
+    EXPECT_EQ (Applied ({ { 0, 0.5f } }), consume (sequence));
+    EXPECT_TRUE (consume (sequence).empty());
+}
+
+TEST_F (WrapperAutomationQueueTests, BatchesApplyInOrderUpToTheDeliveredSequence)
+{
+    queueBatch ({ { 0, 0.1f }, { 1, 0.2f } });
+    const auto second = queueBatch ({ { 0, 0.3f } });
+    const auto third = queueBatch ({ { 1, 0.4f } });
+
+    EXPECT_EQ (Applied ({ { 0, 0.1f }, { 1, 0.2f }, { 0, 0.3f } }), consume (second));
+    EXPECT_EQ (Applied ({ { 1, 0.4f } }), consume (third));
+}
+
+TEST_F (WrapperAutomationQueueTests, LastStagedValueOfAParameterWins)
+{
+    const auto sequence = queueBatch ({ { 0, 0.1f }, { 0, 0.9f } });
+
+    EXPECT_EQ (Applied ({ { 0, 0.9f } }), consume (sequence));
+}
+
+TEST_F (WrapperAutomationQueueTests, NothingStagedKeepsTheSequence)
+{
+    const auto sequence = queueBatch ({ { 0, 0.5f } });
+
+    EXPECT_EQ (sequence, queue.queueStaged (apply));
+}
+
+TEST_F (WrapperAutomationQueueTests, ImmediateChangeSupersedesQueuedAutomationOfItsParameter)
+{
+    const auto sequence = queueBatch ({ { 0, 0.1f }, { 1, 0.2f } });
+
+    queue.stage (0, 0.7f);
+    queue.applyStaged (apply);
+    EXPECT_EQ (Applied ({ { 0, 0.7f } }), applied);
+
+    EXPECT_EQ (Applied ({ { 1, 0.2f } }), consume (sequence));
+}
+
+TEST_F (WrapperAutomationQueueTests, AutomationQueuedAfterAnImmediateChangeStillLands)
+{
+    queue.stage (0, 0.7f);
+    queue.applyStaged (apply);
+
+    EXPECT_EQ (Applied ({ { 0, 0.2f } }), consume (queueBatch ({ { 0, 0.2f } })));
+}
+
+TEST_F (WrapperAutomationQueueTests, PendingValuesLandOnDemandOldestFirst)
+{
+    const auto sequence = queueBatch ({ { 0, 0.1f } });
+    queue.stage (0, 0.2f);
+    queue.stage (1, 0.3f);
+
+    queue.applyPending (apply);
+    EXPECT_EQ (Applied ({ { 0, 0.1f }, { 0, 0.2f }, { 1, 0.3f } }), applied);
+
+    EXPECT_TRUE (consume (sequence).empty());
+}
+
+TEST_F (WrapperAutomationQueueTests, ValuesThatDoNotFitLandAtOnce)
+{
+    queue.prepare (3, 2);
+
+    const auto sequence = queueBatch ({ { 0, 0.1f }, { 1, 0.2f }, { 2, 0.3f } });
+    EXPECT_EQ (Applied ({ { 2, 0.3f } }), applied);
+
+    EXPECT_EQ (Applied ({ { 0, 0.1f }, { 1, 0.2f } }), consume (sequence));
+}
+
+TEST_F (WrapperAutomationQueueTests, StallsOnceNothingIsConsumedForTheStallTime)
+{
+    EXPECT_FALSE (queue.hasStalled (0));
+    EXPECT_FALSE (queue.hasStalled (5000));
+
+    const auto first = queueBatch ({ { 0, 0.1f } });
+    queueBatch ({ { 0, 0.2f } });
+
+    EXPECT_FALSE (queue.hasStalled (6000));
+    EXPECT_FALSE (queue.hasStalled (6999));
+
+    // The audio thread making progress restarts the wait
+    consume (first);
+    EXPECT_FALSE (queue.hasStalled (7000));
+    EXPECT_FALSE (queue.hasStalled (7999));
+    EXPECT_TRUE (queue.hasStalled (8000));
+
+    queue.applyPending (apply);
+    EXPECT_FALSE (queue.hasStalled (20000));
+}
+
+TEST_F (WrapperAutomationQueueTests, StagedValuesNeverQueuedAlsoStall)
+{
+    queue.stage (0, 0.5f);
+
+    EXPECT_FALSE (queue.hasStalled (100));
+    EXPECT_TRUE (queue.hasStalled (1100));
+}

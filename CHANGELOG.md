@@ -50,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `yup_gui` is now an optional dependency of `yup_audio_plugin_host`: without it plugins are still scanned, loaded and processed, and instances report no editor. See the new headless audio page of the documentation.
 - Fixed LV2 plugins blocking the audio thread: `run()` try-locks the process lock like the other wrappers, no longer reserves the parameter change buffer on its first call and no longer calls the parameter listeners when the host sets a value. Suspended LV2 plugins now output silence instead of passing their input through.
 - Fixed LV2 plugins crashing the host after it unloaded them once a `Timer` had run (in the processor or the editor): each instance now holds a `ScopedYupInitialiser_GUI` like the other wrappers, so YUP and its timer thread shut down with the last instance.
+- AAX: host automation now reaches the processor with the audio block it belongs to instead of ahead of it, edits and gestures made in the editor are reported to Pro Tools so automation can be written from the plugin window, and the Pro Tools automation shortcuts (automation menu, show automation lane) work on the controls reported by `AudioProcessorEditor::getParameterAt()` and are ignored elsewhere in the editor. AAX and AUv3 editors get the wrapper `ResizableCorner`, and an AAX editor resizing itself resizes the Pro Tools window.
 
 ### Core
 

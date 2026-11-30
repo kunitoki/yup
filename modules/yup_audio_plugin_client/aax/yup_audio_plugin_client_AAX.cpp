@@ -109,6 +109,7 @@ struct YupAlgorithmContext
     int32_t* isPrepared = nullptr;
     float* const* meterTapBuffers = nullptr;
     int32_t* sideChainBuffers = nullptr;
+    int64* parameterSequence = nullptr;
 };
 
 enum YupAlgorithmField
@@ -123,6 +124,7 @@ enum YupAlgorithmField
     fieldPreparedFlag = AAX_FIELD_INDEX (YupAlgorithmContext, isPrepared),
     fieldMeterTaps = AAX_FIELD_INDEX (YupAlgorithmContext, meterTapBuffers),
     fieldSideChain = AAX_FIELD_INDEX (YupAlgorithmContext, sideChainBuffers),
+    fieldParameterSequence = AAX_FIELD_INDEX (YupAlgorithmContext, parameterSequence),
 };
 
 //==============================================================================
@@ -470,6 +472,7 @@ private:
 class YupAAX_Processor
     : public AAX_CEffectParameters
     , private AudioProcessorBase::Listener
+    , private AudioParameter::Listener
 {
 public:
     static AAX_CEffectParameters* AAX_CALLBACK Create()
@@ -502,6 +505,7 @@ public:
             return;
 
         processor->removeListener (this);
+        removeParameterListeners();
         endActiveParameterGestures (processor.get());
     }
 
@@ -512,6 +516,10 @@ public:
     AAX_Result Uninitialize() override
     {
         YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "Uninitialize requested: wrapper=" << describePointer (this) << ", isPrepared=" << String (isPrepared ? "true" : "false"));
+
+        // Gestures still open are released while the host can be told
+        endActiveParameterGestures (processor.get());
+        removeParameterListeners();
 
         if (isPrepared && processor != nullptr)
         {
@@ -551,6 +559,7 @@ public:
         }
 
         addAudioProcessorParameters();
+        addParameterListeners();
 
         YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "EffectInit completed");
         return AAX_SUCCESS;
@@ -564,10 +573,41 @@ public:
     {
         const auto result = AAX_CEffectParameters::UpdateParameterNormalizedValue (paramID, value, source);
 
-        if (result == AAX_SUCCESS && ! inParameterChangedCallback.get())
-            setAudioProcessorParameter (paramID, static_cast<float> (value));
+        // Pro Tools announces automation ahead of its audio: GenerateCoefficients decides when the value lands
+        if (auto* param = result == AAX_SUCCESS ? getParamForID (paramID) : nullptr)
+            automation.stage (param->getIndexInContainer(), static_cast<float> (value));
 
         return result;
+    }
+
+    AAX_Result GenerateCoefficients() override
+    {
+        const auto result = AAX_CEffectParameters::GenerateCoefficients();
+
+        auto* controller = Controller();
+        if (controller == nullptr)
+            return result;
+
+        AAX_CTransportCounter timestamp = 0;
+        const auto isAutomation = controller->GetCurrentAutomationTimestamp (&timestamp) == AAX_SUCCESS && timestamp != 0;
+
+        const auto sequence = isAutomation ? automation.queueStaged (writeHostValue) : automation.applyStaged (writeHostValue);
+
+        if (lastPostedSequence.exchange (sequence) != sequence
+            && controller->PostPacket (fieldParameterSequence, &sequence, sizeof (sequence)) != AAX_SUCCESS)
+        {
+            automation.applyPending (writeHostValue);
+        }
+
+        return result;
+    }
+
+    AAX_Result TimerWakeup() override
+    {
+        if (automation.hasStalled (Time::getMillisecondCounter()))
+            automation.applyPending (writeHostValue);
+
+        return AAX_CEffectParameters::TimerWakeup();
     }
 
     AAX_Result GetParameterValueFromString (AAX_CParamID paramID, double* result, const AAX_IString& text) const override
@@ -745,6 +785,8 @@ public:
         {
             YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "GetChunkSize requested");
 
+            automation.applyStaged (writeHostValue);
+
             MemoryBlock processorState;
             const auto result = processor->saveStateIntoMemory (processorState);
 
@@ -806,6 +848,8 @@ public:
         if (chunkID == YupPlugin_AAX_ChunkID)
         {
             YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "SetChunk requested: bytes=" << String (static_cast<int> (chunk->fSize)));
+
+            automation.applyPending (writeHostValue);
 
             MemoryBlock rawData (chunk->fData, static_cast<size_t> (chunk->fSize));
             auto state = readWrapperBypassState (rawData, YupPlugin_AAX_ChunkMagic, YupPlugin_AAX_ChunkVersion);
@@ -972,8 +1016,11 @@ public:
                   int32_t bypassFlag,
                   AAX_IMIDINode* midiNodeIn,
                   AAX_IMIDINode* midiNodeOut,
-                  float* const* meterTapBuffers)
+                  float* const* meterTapBuffers,
+                  int64 parameterSequence)
     {
+        automation.consume (parameterSequence, writeHostValue);
+
         const bool currentlyBypassed = (bypassFlag != 0);
         setBypassed (currentlyBypassed);
 
@@ -1012,9 +1059,68 @@ public:
 
     AudioProcessor& getAudioProcessor() noexcept { return *processor; }
 
+    /** Returns the AAX ID of a processor parameter, empty when the host does not know it (meters). */
+    String getAaxParamID (const AudioParameter& parameter) const
+    {
+        const auto parameters = processor->getParameters();
+        const auto index = parameter.getIndexInContainer();
+
+        if (! isPositiveAndBelow (index, static_cast<int> (parameters.size())) || parameters[index].get() != &parameter)
+            return {};
+
+        if (&parameter == processor->getBypassParameter().get())
+            return cDefaultMasterBypassID;
+
+        return parameter.isMeter() ? String() : getAaxParamIDFromIndex (index);
+    }
+
     void ensureWindowingInitialised() { windowing.ensureInitialised(); }
 
 private:
+    //==========================================================================
+    // AudioParameter::Listener - edits made in the plugin, reported to the host
+    //==========================================================================
+
+    void parameterValueChanged (const AudioParameter::Ptr& parameter, int) override
+    {
+        if (parameter->isReadOnly())
+            return;
+
+        if (const auto paramID = getAaxParamID (*parameter); paramID.isNotEmpty())
+            AAX_CEffectParameters::SetParameterNormalizedValue (paramID.toRawUTF8(), static_cast<double> (parameter->getNormalizedValue()));
+    }
+
+    void parameterGestureBegin (const AudioParameter::Ptr& parameter, int) override
+    {
+        if (const auto paramID = getAaxParamID (*parameter); paramID.isNotEmpty())
+            TouchParameter (paramID.toRawUTF8());
+    }
+
+    void parameterGestureEnd (const AudioParameter::Ptr& parameter, int) override
+    {
+        if (const auto paramID = getAaxParamID (*parameter); paramID.isNotEmpty())
+            ReleaseParameter (paramID.toRawUTF8());
+    }
+
+    void addParameterListeners()
+    {
+        removeParameterListeners();
+
+        for (const auto& parameter : processor->getParameters())
+        {
+            parameter->addListener (this);
+            listenedParameters.push_back (parameter);
+        }
+    }
+
+    void removeParameterListeners()
+    {
+        for (auto& parameter : listenedParameters)
+            parameter->removeListener (this);
+
+        listenedParameters.clear();
+    }
+
     //==========================================================================
     // AudioProcessorBase::Listener
     //==========================================================================
@@ -1086,6 +1192,8 @@ private:
 
         const auto parameters = processor->getParameters();
         const auto bypassParameter = processor->getBypassParameter();
+
+        automation.prepare (static_cast<int> (parameters.size()));
 
         for (size_t i = 0; i < parameters.size(); ++i)
         {
@@ -1182,11 +1290,7 @@ private:
         const auto it = paramMap.find (hash);
 
         if (it != paramMap.end() && it->second != nullptr)
-        {
-            inParameterChangedCallback = true;
             it->second->setNormalizedValue (value);
-            inParameterChangedCallback = false;
-        }
     }
 
     void resyncParameterValues()
@@ -1201,11 +1305,9 @@ private:
 
             const auto aaxParamID = getAaxParamIDFromIndex (static_cast<int> (i));
 
-            inParameterChangedCallback = true;
             SetParameterNormalizedValue (
                 aaxParamID.toRawUTF8(),
                 static_cast<double> (parameters[i]->getNormalizedValue()));
-            inParameterChangedCallback = false;
         }
     }
 
@@ -1331,6 +1433,20 @@ private:
         MemoryBlock data;
     };
 
+    // Writes a value sent by the host, from any thread. A parameter being edited in the plugin keeps its value
+    struct HostValueWriter
+    {
+        void operator() (int parameterIndex, float normalizedValue) const
+        {
+            auto& parameter = *owner.processor->getParameters()[parameterIndex];
+
+            if (! parameter.isReadOnly() && ! parameter.isPerformingChangeGesture())
+                parameter.setNormalizedValue (normalizedValue);
+        }
+
+        YupAAX_Processor& owner;
+    };
+
     ScopedYupInitialiser_GUI scopeInitialiser;
     WrapperWindowing windowing;
 
@@ -1359,9 +1475,13 @@ private:
 
     std::unordered_map<int32_t, AudioParameter*> paramMap;
     std::vector<AudioParameter*> aaxMeters;
+    std::vector<AudioParameter::Ptr> listenedParameters;
+
+    mutable WrapperAutomationQueue automation;
+    HostValueWriter writeHostValue { *this };
+    std::atomic<int64> lastPostedSequence { -1 };
 
     mutable ThreadLocalValue<ChunkMemoryBlock> chunkData;
-    ThreadLocalValue<bool> inParameterChangedCallback;
 
     // AAX native algorithm buffers are at most 1024 samples
     static constexpr int maxAaxBufferSize = 1024;
@@ -1375,7 +1495,32 @@ private:
 // YupAAX_GUI
 //==============================================================================
 
-class YupAAX_GUI : public AAX_CEffectGUI
+/** Offers a mouse press in the editor to the host, returns true when the editor must not see it.
+
+    Pro Tools handles its automation shortcuts (automation menu, show automation lane) on the controls of
+    automatable parameters. The same clicks are swallowed everywhere else in the editor, so they never
+    trigger something different depending on what they hit.
+*/
+static bool handleAaxEditorMouseDown (AAX_IViewContainer& viewContainer, const String& aaxParamID, const MouseEvent& event)
+{
+    // The host reports the modifiers itself: it hides the Windows key from the plugin window
+    uint32_t modifiers = 0;
+    if (viewContainer.GetModifiers (&modifiers) != AAX_SUCCESS)
+        modifiers = 0;
+
+    if (event.isRightButtonDown())
+        modifiers |= AAX_eModifiers_SecondaryButton;
+
+    if (aaxParamID.isNotEmpty() && viewContainer.HandleParameterMouseDown (aaxParamID.toRawUTF8(), modifiers) == AAX_SUCCESS)
+        return true;
+
+    return (modifiers & AAX_eModifiers_Command) != 0
+        && (modifiers & (AAX_eModifiers_Control | AAX_eModifiers_SecondaryButton)) != 0;
+}
+
+class YupAAX_GUI
+    : public AAX_CEffectGUI
+    , private ComponentListener
 {
 public:
     static AAX_CEffectGUI* AAX_CALLBACK Create()
@@ -1390,7 +1535,7 @@ public:
 
     ~YupAAX_GUI() override
     {
-        YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "destroying effect GUI: gui=" << describePointer (this) << ", editor=" << describePointer (editorComponent.get()));
+        YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "destroying effect GUI: gui=" << describePointer (this) << ", editor=" << describePointer (editorHolder.get()));
         DeleteViewContainer();
     }
 
@@ -1402,21 +1547,14 @@ public:
     {
         YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "CreateViewContents requested: gui=" << describePointer (this));
 
-        auto* params = GetEffectParameters();
-        if (params == nullptr)
-        {
-            YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "CreateViewContents failed: effect parameters are null");
-            return;
-        }
-
-        auto* yupParams = dynamic_cast<YupAAX_Processor*> (params);
+        auto* yupParams = getProcessorWrapper();
         if (yupParams == nullptr)
         {
-            YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "CreateViewContents failed: effect parameters are not a YUP processor");
+            YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "CreateViewContents failed: effect parameters are missing or not a YUP processor");
             return;
         }
 
-        if (editorComponent != nullptr)
+        if (editorHolder != nullptr)
         {
             YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "CreateViewContents skipped: editor already exists");
             return;
@@ -1427,15 +1565,18 @@ public:
 
         if (audioProcessor.hasEditor())
         {
-            editorComponent.reset (audioProcessor.createEditor());
+            std::unique_ptr<AudioProcessorEditor> editor (audioProcessor.createEditor());
 
-            if (editorComponent == nullptr)
+            if (editor == nullptr)
             {
                 YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "processor returned null editor");
             }
             else
             {
-                YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "created editor: preferredSize=" << editorComponent->getPreferredSize().toString() << ", editor=" << describePointer (editorComponent.get()));
+                YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "created editor: preferredSize=" << editor->getPreferredSize().toString() << ", editor=" << describePointer (editor.get()));
+
+                editorHolder = std::make_unique<WrapperEditorHolder> (std::move (editor));
+                editorHolder->addComponentListener (this);
             }
         }
         else
@@ -1446,12 +1587,12 @@ public:
 
     void CreateViewContainer() override
     {
-        YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "CreateViewContainer requested: gui=" << describePointer (this) << ", editor=" << describePointer (editorComponent.get()));
+        YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "CreateViewContainer requested: gui=" << describePointer (this) << ", editor=" << describePointer (editorHolder.get()));
 
-        if (editorComponent == nullptr)
+        if (editorHolder == nullptr)
             CreateViewContents();
 
-        if (editorComponent == nullptr)
+        if (editorHolder == nullptr)
         {
             YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "CreateViewContainer failed: editor is null");
             return;
@@ -1473,35 +1614,47 @@ public:
             return;
         }
 
+        auto& editor = editorHolder->getEditor();
+
         ComponentNative::Flags flags =
             ComponentNative::defaultFlags & ~ComponentNative::decoratedWindow;
 
-        if (editorComponent->shouldRenderContinuous())
+        if (editor.shouldRenderContinuous())
             flags.set (ComponentNative::renderContinuous);
 
         auto options = ComponentNative::Options()
                            .withFlags (flags)
-                           .withResizableWindow (editorComponent->isResizable());
+                           .withResizableWindow (editor.isResizable());
 
-        const auto initialSize = editorComponent->getConstrainedSize (editorComponent->getInitialSize());
-        editorComponent->setSize ({ static_cast<float> (initialSize.getWidth()),
-                                    static_cast<float> (initialSize.getHeight()) });
+        hostSize = editor.getConstrainedSize (editor.getInitialSize()).to<float>();
+        editorHolder->setSize (hostSize);
 
-        editorComponent->addToDesktop (options, nativeView);
-        editorComponent->setVisible (true);
-        editorComponent->attachedToNative();
+        editorHolder->addToDesktop (options, nativeView);
+        editorHolder->setVisible (true);
+        editor.attachedToNative();
 
-        YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "editor attached to native view: bounds=" << editorComponent->getBounds().toString() << ", resizable=" << String (editorComponent->isResizable() ? "true" : "false") << ", renderContinuous=" << String (editorComponent->shouldRenderContinuous() ? "true" : "false") << ", isOnDesktop=" << String (editorComponent->isOnDesktop() ? "true" : "false"));
+        hostMouseGestures = std::make_unique<WrapperHostMouseGestures> (*editorHolder, [this] (const AudioParameter::Ptr& parameter, const MouseEvent& event)
+        {
+            auto* container = GetViewContainer();
+            auto* yupParams = getProcessorWrapper();
+            if (container == nullptr || yupParams == nullptr)
+                return false;
+
+            return handleAaxEditorMouseDown (*container, parameter != nullptr ? yupParams->getAaxParamID (*parameter) : String(), event);
+        });
+
+        YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "editor attached to native view: bounds=" << editorHolder->getBounds().toString() << ", resizable=" << String (editor.isResizable() ? "true" : "false") << ", renderContinuous=" << String (editor.shouldRenderContinuous() ? "true" : "false") << ", isOnDesktop=" << String (editorHolder->isOnDesktop() ? "true" : "false"));
     }
 
     void DeleteViewContainer() override
     {
-        if (editorComponent != nullptr)
+        if (editorHolder != nullptr)
         {
-            YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "DeleteViewContainer destroying editor: editor=" << describePointer (editorComponent.get()));
+            YUP_MODULE_DBG (PLUGIN_CLIENT_AAX, "DeleteViewContainer destroying editor: editor=" << describePointer (editorHolder.get()));
 
-            editorComponent->removeFromDesktop();
-            editorComponent.reset();
+            hostMouseGestures.reset();
+            editorHolder->removeFromDesktop();
+            editorHolder.reset();
         }
     }
 
@@ -1513,16 +1666,18 @@ public:
         size->horz = 0.0f;
         size->vert = 0.0f;
 
-        if (editorComponent != nullptr)
+        if (editorHolder != nullptr)
         {
-            if (editorComponent->isResizable() && editorComponent->getWidth() != 0)
+            const auto& editor = editorHolder->getEditor();
+
+            if (editor.isResizable() && editor.getWidth() != 0)
             {
-                size->horz = static_cast<float> (editorComponent->getWidth());
-                size->vert = static_cast<float> (editorComponent->getHeight());
+                size->horz = static_cast<float> (editor.getWidth());
+                size->vert = static_cast<float> (editor.getHeight());
             }
             else
             {
-                const auto initialSize = editorComponent->getConstrainedSize (editorComponent->getInitialSize());
+                const auto initialSize = editor.getConstrainedSize (editor.getInitialSize());
                 size->horz = static_cast<float> (initialSize.getWidth());
                 size->vert = static_cast<float> (initialSize.getHeight());
             }
@@ -1540,8 +1695,33 @@ public:
     }
 
 private:
+    YupAAX_Processor* getProcessorWrapper()
+    {
+        return dynamic_cast<YupAAX_Processor*> (GetEffectParameters());
+    }
+
+    // The editor resized itself or its corner was dragged: the host window has to follow
+    void componentResized (Component& component) override
+    {
+        auto* viewContainer = GetViewContainer();
+        const auto size = component.getSize();
+
+        if (viewContainer == nullptr || size == hostSize)
+            return;
+
+        const auto previousSize = std::exchange (hostSize, size);
+
+        if (AAX_Point newSize (size.getHeight(), size.getWidth()); viewContainer->SetViewSize (newSize) != AAX_SUCCESS)
+        {
+            hostSize = previousSize;
+            component.setSize (previousSize);
+        }
+    }
+
     ScopedYupInitialiser_Windowing scopeInitialiser;
-    std::unique_ptr<AudioProcessorEditor> editorComponent;
+    std::unique_ptr<WrapperEditorHolder> editorHolder;
+    std::unique_ptr<WrapperHostMouseGestures> hostMouseGestures;
+    Size<float> hostSize;
 };
 
 //==============================================================================
@@ -1576,7 +1756,8 @@ void AAX_CALLBACK yupAAXAlgorithmCallback (void* const instancesBegin[], const v
             ctx->bypass != nullptr ? *ctx->bypass : 0,
             ctx->midiNodeIn,
             ctx->midiNodeOut,
-            ctx->meterTapBuffers);
+            ctx->meterTapBuffers,
+            ctx->parameterSequence != nullptr ? *ctx->parameterSequence : std::numeric_limits<int64>::max());
     }
 }
 
@@ -1679,6 +1860,7 @@ static void getPlugInDescription (AAX_IEffectDescriptor& descriptor)
     aaxCheck (compDesc->AddAudioOut (fieldAudioOut));
     aaxCheck (compDesc->AddAudioBufferLength (fieldBufferSize));
     aaxCheck (compDesc->AddDataInPort (fieldBypass, sizeof (int32_t)));
+    aaxCheck (compDesc->AddDataInPort (fieldParameterSequence, sizeof (int64), AAX_eDataInPortType_Buffered));
 
     if (hasSideChain)
         aaxCheck (compDesc->AddSideChainIn (fieldSideChain));
