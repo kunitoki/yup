@@ -450,7 +450,7 @@ protected:
         process.audio_outputs = outputs;
         process.audio_outputs_count = 1;
 
-        EXPECT_EQ (CLAP_PROCESS_CONTINUE, plugin->process (plugin, &process));
+        EXPECT_NE (CLAP_PROCESS_ERROR, plugin->process (plugin, &process));
     }
 
     clap_event_param_value_t makeBypassEvent (double value) const

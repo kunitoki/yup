@@ -357,6 +357,9 @@ if (YUP_PLATFORM_DESKTOP AND TARGET ${plugin_client_target_name})
         target_link_libraries (${plugin_client_target_name} PRIVATE clap)
         target_sources (${plugin_client_target_name} PRIVATE
             "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_clap.cpp")
+        set_source_files_properties (
+            "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_clap.cpp"
+            PROPERTIES HEADER_FILE_ONLY FALSE)
     endif()
 
     target_sources (${plugin_client_target_name} PRIVATE
@@ -369,6 +372,9 @@ if (YUP_PLATFORM_DESKTOP AND TARGET ${plugin_client_target_name})
         target_link_libraries (${plugin_client_target_name} PRIVATE sdk)
         target_sources (${plugin_client_target_name} PRIVATE
             "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_vst3.cpp")
+        set_source_files_properties (
+            "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_vst3.cpp"
+            PROPERTIES HEADER_FILE_ONLY FALSE)
         if (TARGET sdk_hosting)
             target_link_libraries (${plugin_client_target_name} PRIVATE sdk_hosting)
         endif()

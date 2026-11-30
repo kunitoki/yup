@@ -728,7 +728,7 @@ protected:
 
     Steinberg::Vst::ParamID getBypassParameterID() const
     {
-        return static_cast<Steinberg::Vst::ParamID> (getVST3BypassParameterID (*processor));
+        return static_cast<Steinberg::Vst::ParamID> (getBypassHostParameterID (*processor));
     }
 
     // Runs one process block with a single parameter change on the bypass tag
