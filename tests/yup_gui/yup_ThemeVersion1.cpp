@@ -415,3 +415,238 @@ TEST_F (ThemeVersion1GeometryTests, PaintsEveryPartARegisteredTypeDeclares)
     // Those of the buttons, the combo box, the label, the image, the editors and the rows
     EXPECT_GE (numParts, 14);
 }
+
+//==============================================================================
+class ThemeVersion1PaintTests : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        oldTheme = ApplicationTheme::getGlobalTheme();
+        ApplicationTheme::setGlobalTheme (createThemeVersion1());
+
+        context = GraphicsContext::createContext (GpuPlatform::Headless, {});
+    }
+
+    void TearDown() override
+    {
+        ApplicationTheme::setGlobalTheme (oldTheme.get());
+    }
+
+    /** Counts the paths a component paints, with no GPU. */
+    class PathCounter final : public rive::Renderer
+    {
+    public:
+        using rive::Renderer::drawImage;
+        using rive::Renderer::drawImageMesh;
+
+        void save() override {}
+
+        void restore() override {}
+
+        void transform (const rive::Mat2D&) override {}
+
+        void drawPath (rive::RenderPath*, rive::RenderPaint*) override { ++numPaths; }
+
+        void clipPath (rive::RenderPath*) override {}
+
+        void drawImage (const rive::RenderImage*, rive::ImageSampler, rive::BlendMode, float) override {}
+
+        void drawImageMesh (const rive::RenderImage*,
+                            rive::ImageSampler,
+                            rive::rcp<rive::RenderBuffer>,
+                            rive::rcp<rive::RenderBuffer>,
+                            rive::rcp<rive::RenderBuffer>,
+                            uint32_t,
+                            uint32_t,
+                            rive::BlendMode,
+                            float) override {}
+
+        void modulateOpacity (float) override {}
+
+        int numPaths = 0;
+    };
+
+    /** Returns how many paths the theme paints a component with. */
+    int countPaths (Component& component)
+    {
+        PathCounter counter;
+
+        {
+            Graphics g (*context, counter);
+            g.setDrawingArea (component.getLocalBounds());
+            component.paint (g);
+        }
+
+        return counter.numPaths;
+    }
+
+    static std::vector<MidiKeyboardComponent::ScrollButton*> findScrollButtons (const MidiKeyboardComponent& keyboard)
+    {
+        std::vector<MidiKeyboardComponent::ScrollButton*> buttons;
+
+        for (int i = 0; i < keyboard.getNumChildComponents(); ++i)
+        {
+            if (auto* button = dynamic_cast<MidiKeyboardComponent::ScrollButton*> (keyboard.getChildComponent (i)))
+                buttons.push_back (button);
+        }
+
+        return buttons;
+    }
+
+    ApplicationTheme::Ptr oldTheme;
+    std::unique_ptr<GraphicsContext> context;
+};
+
+TEST_F (ThemeVersion1PaintTests, PaintsEverySliderType)
+{
+    for (const auto type : { Slider::LinearHorizontal, Slider::LinearVertical, Slider::LinearBarHorizontal, Slider::LinearBarVertical, Slider::Rotary, Slider::RotaryHorizontalDrag, Slider::RotaryVerticalDrag, Slider::IncDecButtons, Slider::TwoValueHorizontal, Slider::TwoValueVertical })
+    {
+        Slider slider (type);
+        slider.setRange (0.0, 10.0, 1.0);
+        slider.setValue (4.0, NotificationType::dontSendNotification);
+        slider.setBounds (0.0f, 0.0f, 120.0f, 120.0f);
+
+        EXPECT_GT (countPaths (slider), 0) << static_cast<int> (type);
+    }
+}
+
+TEST_F (ThemeVersion1PaintTests, TwoValueSliderAddsTheSelectedRangeAndTheSecondThumb)
+{
+    Slider slider (Slider::LinearHorizontal);
+    slider.setRange (0.0, 10.0);
+    slider.setBounds (0.0f, 0.0f, 200.0f, 30.0f);
+
+    const auto numPathsWithOneValue = countPaths (slider);
+
+    for (const auto type : { Slider::TwoValueHorizontal, Slider::TwoValueVertical })
+    {
+        slider.setSliderType (type);
+        slider.setMinValue (2.0, NotificationType::dontSendNotification);
+        slider.setMaxValue (8.0, NotificationType::dontSendNotification);
+
+        EXPECT_EQ (numPathsWithOneValue + 2, countPaths (slider));
+    }
+}
+
+TEST_F (ThemeVersion1PaintTests, ResizableCornerPaintsThreeGripLines)
+{
+    ResizableCorner corner ("corner");
+    corner.setBounds (0.0f, 0.0f, 16.0f, 16.0f);
+
+    EXPECT_EQ (3, countPaths (corner));
+}
+
+TEST_F (ThemeVersion1PaintTests, JoystickGrabbedByItsThumbPaintsNoGuides)
+{
+    JoystickComponent joystick;
+    joystick.setBounds (0.0f, 0.0f, 120.0f, 120.0f);
+
+    joystick.setGrabMode (JoystickComponent::GrabMode::thumb);
+    EXPECT_EQ (1, countPaths (joystick));
+
+    joystick.setGrabMode (JoystickComponent::GrabMode::anywhere);
+    EXPECT_GT (countPaths (joystick), 1);
+}
+
+TEST_F (ThemeVersion1PaintTests, ResizableDividerPaintsItsGripAsAPillOrThreeDots)
+{
+    for (const auto orientation : { ResizableDivider::Orientation::vertical, ResizableDivider::Orientation::horizontal })
+    {
+        ResizableDivider divider (orientation);
+
+        if (orientation == ResizableDivider::Orientation::vertical)
+            divider.setBounds (0.0f, 0.0f, 12.0f, 120.0f);
+        else
+            divider.setBounds (0.0f, 0.0f, 120.0f, 12.0f);
+
+        divider.setGripStyle (ResizableDivider::GripStyle::none);
+        const auto numLinePaths = countPaths (divider);
+
+        divider.setGripStyle (ResizableDivider::GripStyle::pill);
+        EXPECT_EQ (numLinePaths + 1, countPaths (divider));
+
+        divider.setGripStyle (ResizableDivider::GripStyle::dots);
+        EXPECT_EQ (numLinePaths + 3, countPaths (divider));
+    }
+}
+
+TEST_F (ThemeVersion1PaintTests, ListBoxPaintsItsBackgroundAndOutline)
+{
+    ListBox listBox;
+    listBox.setBounds (0.0f, 0.0f, 200.0f, 300.0f);
+
+    EXPECT_EQ (2, countPaths (listBox));
+}
+
+TEST_F (ThemeVersion1PaintTests, PaintsTabBarsOfEveryVariantAndOrientation)
+{
+    for (const auto variant : { TabBar::Variant::pill, TabBar::Variant::underline })
+    {
+        for (const auto orientation : { TabBar::Orientation::horizontal, TabBar::Orientation::vertical })
+        {
+            TabBar bar;
+            bar.setVariant (variant);
+            bar.setOrientation (orientation);
+            bar.addTab ("one", "One");
+            bar.addTab ("two", "Two");
+            bar.setBounds (0.0f, 0.0f, 240.0f, 240.0f);
+
+            EXPECT_GT (countPaths (bar), 0);
+        }
+    }
+}
+
+TEST_F (ThemeVersion1PaintTests, HiddenScrollBarPaintsNothing)
+{
+    ScrollBar scrollBar (ScrollBar::Orientation::vertical);
+    scrollBar.setRangeLimits (0.0, 100.0);
+    scrollBar.setCurrentRange (20.0, 40.0);
+    scrollBar.setBounds (0.0f, 0.0f, 12.0f, 200.0f);
+
+    scrollBar.setVisibilityMode (ScrollBar::VisibilityMode::alwaysVisible);
+    EXPECT_GT (countPaths (scrollBar), 0);
+
+    scrollBar.setVisibilityMode (ScrollBar::VisibilityMode::alwaysHidden);
+    EXPECT_EQ (0, countPaths (scrollBar));
+}
+
+TEST_F (ThemeVersion1PaintTests, MidiKeyboardPaintsEveryVisibleKeyInEachOrientation)
+{
+    for (const auto orientation : { MidiKeyboardComponent::horizontalKeyboard, MidiKeyboardComponent::verticalKeyboardFacingLeft, MidiKeyboardComponent::verticalKeyboardFacingRight })
+    {
+        MidiKeyboardState state;
+        MidiKeyboardComponent keyboard (state, orientation);
+
+        if (orientation == MidiKeyboardComponent::horizontalKeyboard)
+            keyboard.setBounds (0.0f, 0.0f, 1000.0f, 120.0f);
+        else
+            keyboard.setBounds (0.0f, 0.0f, 120.0f, 1000.0f);
+
+        state.noteOn (1, 60, 1.0f);
+        state.noteOn (1, 61, 1.0f);
+
+        const auto numVisibleKeys = keyboard.getHighestVisibleKey() - keyboard.getLowestVisibleKey() + 1;
+        ASSERT_GT (numVisibleKeys, 0);
+
+        EXPECT_GE (countPaths (keyboard), numVisibleKeys) << static_cast<int> (orientation);
+    }
+}
+
+TEST_F (ThemeVersion1PaintTests, MidiKeyboardScrollButtonsPaintTheirBackgroundAndArrow)
+{
+    for (const auto orientation : { MidiKeyboardComponent::horizontalKeyboard, MidiKeyboardComponent::verticalKeyboardFacingLeft, MidiKeyboardComponent::verticalKeyboardFacingRight })
+    {
+        MidiKeyboardState state;
+        MidiKeyboardComponent keyboard (state, orientation);
+        keyboard.setBounds (0.0f, 0.0f, 400.0f, 400.0f);
+        keyboard.setScrollButtonsVisible (true);
+        keyboard.setVisibleRange (48, 72);
+
+        const auto buttons = findScrollButtons (keyboard);
+        ASSERT_EQ (2u, buttons.size());
+
+        for (auto* button : buttons)
+            EXPECT_EQ (2, countPaths (*button)) << static_cast<int> (orientation);
+    }
+}

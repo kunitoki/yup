@@ -44,6 +44,11 @@ protected:
         nyquist = sampleRate * 0.5;
     }
 
+    static double magnitudeAt (const BiquadCoefficients<double>& coeffs, double frequencyInHz)
+    {
+        return std::abs (coeffs.getComplexResponse (frequencyInHz, sampleRate));
+    }
+
     double frequency;
     double qFactor;
     double gainDb;
@@ -717,4 +722,130 @@ print("All plots generated successfully!")
     std::cout << "- fir_lowpass_blackman_10000hz.txt\n";
     std::cout << "- plot_fir_responses.py\n\n";
     std::cout << "Run: python3 plot_fir_responses.py (requires numpy, matplotlib, scipy)\n";
+}
+
+//==============================================================================
+// Zoelzer Filter Tests
+//==============================================================================
+TEST_F (FilterDesignerTests, ZoelzerLowpassPassesLowFrequenciesWithGainQAtTheCutoff)
+{
+    const auto coeffs = FilterDesigner<double>::designZoelzerLowpass (frequency, qFactor, sampleRate);
+
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, 10.0), 1.0e-3);
+    EXPECT_NEAR (qFactor, magnitudeAt (coeffs, frequency), 1.0e-6);
+    EXPECT_LT (magnitudeAt (coeffs, 20000.0), 1.0e-3);
+}
+
+TEST_F (FilterDesignerTests, ZoelzerHighpassPassesHighFrequenciesWithGainQAtTheCutoff)
+{
+    const auto coeffs = FilterDesigner<double>::designZoelzerHighpass (frequency, qFactor, sampleRate);
+
+    EXPECT_LT (magnitudeAt (coeffs, 10.0), 1.0e-3);
+    EXPECT_NEAR (qFactor, magnitudeAt (coeffs, frequency), 1.0e-6);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, 20000.0), 1.0e-3);
+}
+
+TEST_F (FilterDesignerTests, ZoelzerBandpassPeaksAtQWithConstantSkirtGainAndAtUnityWithConstantPeakGain)
+{
+    const auto constantSkirt = FilterDesigner<double>::designZoelzerBandpassCsg (frequency, 4.0, sampleRate);
+    const auto constantPeak = FilterDesigner<double>::designZoelzerBandpassCpg (frequency, 4.0, sampleRate);
+
+    EXPECT_NEAR (4.0, magnitudeAt (constantSkirt, frequency), 1.0e-6);
+    EXPECT_NEAR (1.0, magnitudeAt (constantPeak, frequency), 1.0e-6);
+
+    for (const auto& coeffs : { constantSkirt, constantPeak })
+    {
+        EXPECT_LT (magnitudeAt (coeffs, 10.0), magnitudeAt (coeffs, frequency) * 0.1);
+        EXPECT_LT (magnitudeAt (coeffs, 20000.0), magnitudeAt (coeffs, frequency) * 0.1);
+    }
+}
+
+TEST_F (FilterDesignerTests, ZoelzerNotchRemovesTheCenterFrequencyOnly)
+{
+    const auto coeffs = FilterDesigner<double>::designZoelzerNotch (frequency, qFactor, sampleRate);
+
+    EXPECT_LT (magnitudeAt (coeffs, frequency), 1.0e-6);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, 10.0), 1.0e-3);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, 20000.0), 1.0e-3);
+}
+
+TEST_F (FilterDesignerTests, ZoelzerAllpassKeepsTheMagnitudeAndInvertsThePhaseAtTheCenter)
+{
+    const auto coeffs = FilterDesigner<double>::designZoelzerAllpass (frequency, qFactor, sampleRate);
+
+    for (const auto testFrequency : { 10.0, frequency, 5000.0, 20000.0 })
+        EXPECT_NEAR (1.0, magnitudeAt (coeffs, testFrequency), 1.0e-9) << testFrequency;
+
+    EXPECT_NEAR (-1.0, coeffs.getComplexResponse (frequency, sampleRate).real(), 1.0e-9);
+}
+
+TEST_F (FilterDesignerTests, ZoelzerPeakingBoostsTheCenterFrequencyByItsGain)
+{
+    const auto coeffs = FilterDesigner<double>::designZoelzerPeaking (frequency, qFactor, gainDb, sampleRate);
+
+    EXPECT_NEAR (dbToGain (gainDb), magnitudeAt (coeffs, frequency), 1.0e-6);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, 10.0), 1.0e-3);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, 20000.0), 1.0e-3);
+}
+
+TEST_F (FilterDesignerTests, ZoelzerLowShelfBoostsTheLowEndByItsGain)
+{
+    const auto coeffs = FilterDesigner<double>::designZoelzerLowShelf (frequency, qFactor, gainDb, sampleRate);
+
+    EXPECT_NEAR (dbToGain (gainDb), magnitudeAt (coeffs, 0.0), 1.0e-9);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, nyquist), 1.0e-9);
+}
+
+TEST_F (FilterDesignerTests, ZoelzerPeakingCutsTheCenterFrequencyByANegativeGain)
+{
+    const auto coeffs = FilterDesigner<double>::designZoelzerPeaking (frequency, qFactor, -gainDb, sampleRate);
+
+    EXPECT_NEAR (dbToGain (-gainDb), magnitudeAt (coeffs, frequency), 1.0e-6);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, 10.0), 1.0e-3);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, 20000.0), 1.0e-3);
+}
+
+TEST_F (FilterDesignerTests, ZoelzerLowShelfCutsTheLowEndByANegativeGain)
+{
+    const auto coeffs = FilterDesigner<double>::designZoelzerLowShelf (frequency, qFactor, -gainDb, sampleRate);
+
+    EXPECT_NEAR (dbToGain (-gainDb), magnitudeAt (coeffs, 0.0), 1.0e-9);
+    EXPECT_NEAR (1.0, magnitudeAt (coeffs, nyquist), 1.0e-9);
+}
+
+TEST_F (FilterDesignerTests, ZoelzerHighShelfChangesTheHighEndByItsGain)
+{
+    for (const auto gain : { gainDb, -gainDb })
+    {
+        const auto coeffs = FilterDesigner<double>::designZoelzerHighShelf (frequency, qFactor, gain, sampleRate);
+
+        EXPECT_NEAR (dbToGain (gain), magnitudeAt (coeffs, nyquist), 1.0e-9) << gain;
+        EXPECT_NEAR (1.0, magnitudeAt (coeffs, 0.0), 1.0e-9) << gain;
+    }
+}
+
+TEST_F (FilterDesignerTests, ZoelzerCutUndoesABoostOfTheSameGain)
+{
+    using Designer = FilterDesigner<double>;
+
+    for (const auto testFrequency : { 50.0, 500.0, frequency, 5000.0, 15000.0 })
+    {
+        EXPECT_NEAR (1.0,
+                     magnitudeAt (Designer::designZoelzerPeaking (frequency, qFactor, gainDb, sampleRate), testFrequency)
+                         * magnitudeAt (Designer::designZoelzerPeaking (frequency, qFactor, -gainDb, sampleRate), testFrequency),
+                     1.0e-9)
+            << testFrequency;
+
+        EXPECT_NEAR (1.0,
+                     magnitudeAt (Designer::designZoelzerLowShelf (frequency, qFactor, gainDb, sampleRate), testFrequency)
+                         * magnitudeAt (Designer::designZoelzerLowShelf (frequency, qFactor, -gainDb, sampleRate), testFrequency),
+                     1.0e-9)
+            << testFrequency;
+
+        EXPECT_NEAR (1.0,
+                     magnitudeAt (Designer::designZoelzerHighShelf (frequency, qFactor, gainDb, sampleRate), testFrequency)
+                         * magnitudeAt (Designer::designZoelzerHighShelf (frequency, qFactor, -gainDb, sampleRate), testFrequency),
+                     1.0e-9)
+            << testFrequency;
+    }
 }

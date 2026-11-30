@@ -317,7 +317,7 @@ function (yup_audio_plugin_copy_bundle target_name plugin_type plugin_product_na
         set (plugin_target_path "$ENV{HOME}/Library/Audio/Plug-Ins/AppExtensions")
     elseif ("${plugin_type}" STREQUAL "aax")
         set (target_file_name "${plugin_product_name}.aaxplugin")
-        set (plugin_target_path "$ENV{HOME}/Library/Application Support/Avid/Audio/Plug-Ins")
+        set (plugin_target_path "/Library/Application Support/Avid/Audio/Plug-Ins")
     else()
         set (target_file_name "${plugin_product_name}.${plugin_type}")
         set (plugin_target_path "$ENV{HOME}/Library/Audio/Plug-Ins/${plugin_type_upper}")

@@ -114,6 +114,10 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::lerpF:
         case YdspIrOp::fmaF:
         case YdspIrOp::fmsubF:
+        case YdspIrOp::asinhF:
+        case YdspIrOp::acoshF:
+        case YdspIrOp::atanhF:
+        case YdspIrOp::roundF:
         case YdspIrOp::selectB:
         case YdspIrOp::movF:
         case YdspIrOp::movI:

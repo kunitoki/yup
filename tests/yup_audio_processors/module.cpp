@@ -35,4 +35,5 @@
 #include "yup_ParameterChangeQueue.cpp"
 #include "yup_PluginHostType.cpp"
 #include "yup_SpectralBridge.cpp"
+#include "yup_SpectralProcessor.cpp"
 #include "yup_StandalonePluginHost.cpp"

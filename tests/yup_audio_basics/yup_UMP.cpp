@@ -416,6 +416,146 @@ TEST_F (UniversalMidiPacketTest, Midi2ToMidi1NoteOffConversion)
     checkMidi2ToMidi1Conversion (midi2, midi1);
 }
 
+TEST_F (UniversalMidiPacketTest, Midi2ToMidi1PolyPressureConversion)
+{
+    Packets midi2;
+    midi2.add (PacketX2 { 0x49af0520, 0x80dcba98 });
+
+    Packets midi1;
+    midi1.add (PacketX1 { 0x29af0540 });
+
+    checkMidi2ToMidi1Conversion (midi2, midi1);
+}
+
+TEST_F (UniversalMidiPacketTest, Midi2ToMidi1ControlChangeConversions)
+{
+    {
+        Packets midi2;
+        midi2.add (PacketX2 { 0x40b10700, 0xffffffff });
+
+        Packets midi1;
+        midi1.add (PacketX1 { 0x20b1077f });
+
+        checkMidi2ToMidi1Conversion (midi2, midi1);
+    }
+
+    // Bank select and (N)RPN controllers only exist as dedicated MIDI 2 messages, so they are dropped
+    for (const auto controller : { 0, 6, 32, 38, 98, 99, 100, 101 })
+    {
+        Packets midi2;
+        midi2.add (PacketX2 { 0x40b00000u | (uint32_t (controller) << 8), 0x80000000 });
+
+        checkMidi2ToMidi1Conversion (midi2, {});
+    }
+}
+
+TEST_F (UniversalMidiPacketTest, Midi2ToMidi1ChannelPressureConversion)
+{
+    Packets midi2;
+    midi2.add (PacketX2 { 0x4bd50000, 0xffffffff });
+
+    Packets midi1;
+    midi1.add (PacketX1 { 0x2bd57f00 });
+
+    checkMidi2ToMidi1Conversion (midi2, midi1);
+}
+
+TEST_F (UniversalMidiPacketTest, Midi2ToMidi1RegisteredAndAssignableControllersExpandToFourControlChanges)
+{
+    {
+        Packets midi2;
+        midi2.add (PacketX2 { 0x40210106, 0x80000000 });
+
+        Packets midi1;
+        midi1.add (PacketX1 { 0x20b16501 });
+        midi1.add (PacketX1 { 0x20b16406 });
+        midi1.add (PacketX1 { 0x20b10640 });
+        midi1.add (PacketX1 { 0x20b12600 });
+
+        checkMidi2ToMidi1Conversion (midi2, midi1);
+    }
+
+    {
+        Packets midi2;
+        midi2.add (PacketX2 { 0x40327f01, 0xffffffff });
+
+        Packets midi1;
+        midi1.add (PacketX1 { 0x20b2637f });
+        midi1.add (PacketX1 { 0x20b26201 });
+        midi1.add (PacketX1 { 0x20b2067f });
+        midi1.add (PacketX1 { 0x20b2267f });
+
+        checkMidi2ToMidi1Conversion (midi2, midi1);
+    }
+}
+
+TEST_F (UniversalMidiPacketTest, Midi2ToMidi1ProgramChangeConversions)
+{
+    {
+        // A valid bank is sent as bank select controllers before the program change
+        Packets midi2;
+        midi2.add (PacketX2 { 0x41c30001, 0x56001234 });
+
+        Packets midi1;
+        midi1.add (PacketX1 { 0x21b30012 });
+        midi1.add (PacketX1 { 0x21b32034 });
+        midi1.add (PacketX1 { 0x21c35600 });
+
+        checkMidi2ToMidi1Conversion (midi2, midi1);
+    }
+
+    {
+        Packets midi2;
+        midi2.add (PacketX2 { 0x41c30000, 0x56001234 });
+
+        Packets midi1;
+        midi1.add (PacketX1 { 0x21c35600 });
+
+        checkMidi2ToMidi1Conversion (midi2, midi1);
+    }
+}
+
+TEST_F (UniversalMidiPacketTest, Midi2ToMidi1PitchBendConversions)
+{
+    {
+        Packets midi2;
+        midi2.add (PacketX2 { 0x40e80000, 0x80000000 });
+
+        Packets midi1;
+        midi1.add (PacketX1 { 0x20e80040 });
+
+        checkMidi2ToMidi1Conversion (midi2, midi1);
+    }
+
+    {
+        Packets midi2;
+        midi2.add (PacketX2 { 0x40e80000, 0xffffffff });
+
+        Packets midi1;
+        midi1.add (PacketX1 { 0x20e87f7f });
+
+        checkMidi2ToMidi1Conversion (midi2, midi1);
+    }
+}
+
+TEST_F (UniversalMidiPacketTest, Midi2ToMidi1DropsMessagesWithoutMidi1Equivalent)
+{
+    Packets midi2;
+    midi2.add (PacketX2 { 0x40603c00, 0x80000000 }); // per-note pitch bend
+    midi2.add (PacketX2 { 0x40f03c00, 0x00000000 }); // per-note management
+
+    checkMidi2ToMidi1Conversion (midi2, {});
+}
+
+TEST_F (UniversalMidiPacketTest, Midi2ToMidi1PassesThroughOtherMessageTypes)
+{
+    Packets packets;
+    packets.add (PacketX1 { 0x10f80000 });
+    packets.add (PacketX1 { 0x20904040 });
+
+    checkMidi2ToMidi1Conversion (packets, packets);
+}
+
 TEST_F (UniversalMidiPacketTest, WideningConversionsWork)
 {
     // This is similar to the 'slow' example code from the MIDI 2.0 spec
@@ -490,6 +630,62 @@ TEST_F (UniversalMidiPacketTest, WideningConversionsWork)
     {
         const auto rand = (uint8_t) random.nextInt (0x80);
         EXPECT_EQ (Conversion::scaleTo16 (rand), baselineScale7To16 (rand));
+    }
+
+    EXPECT_EQ (Conversion::scaleTo16 ((uint16_t) 0x0000), 0x0000);
+    EXPECT_EQ (Conversion::scaleTo16 ((uint16_t) 0x0a0a), 0x2828);
+    EXPECT_EQ (Conversion::scaleTo16 ((uint16_t) 0x2000), 0x8000);
+    EXPECT_EQ (Conversion::scaleTo16 ((uint16_t) 0x2b57), 0xad5d);
+    EXPECT_EQ (Conversion::scaleTo16 ((uint16_t) 0x3fff), 0xffff);
+
+    for (auto i = 0; i != 100; ++i)
+    {
+        const auto rand = (uint16_t) random.nextInt (0x4000);
+        EXPECT_EQ (Conversion::scaleTo16 (rand), baselineScale14To16 (rand));
+    }
+
+    EXPECT_EQ (Conversion::scaleTo32 ((uint8_t) 0x00), 0x00000000u);
+    EXPECT_EQ (Conversion::scaleTo32 ((uint8_t) 0x0a), 0x14000000u);
+    EXPECT_EQ (Conversion::scaleTo32 ((uint8_t) 0x40), 0x80000000u);
+    EXPECT_EQ (Conversion::scaleTo32 ((uint8_t) 0x57), 0xaebaebaeu);
+    EXPECT_EQ (Conversion::scaleTo32 ((uint8_t) 0x7f), 0xffffffffu);
+
+    for (auto i = 0; i != 100; ++i)
+    {
+        const auto rand = (uint8_t) random.nextInt (0x80);
+        EXPECT_EQ (Conversion::scaleTo32 (rand), baselineScale7To32 (rand));
+    }
+
+    EXPECT_EQ (Conversion::scaleTo32 ((uint16_t) 0x0000), 0x00000000u);
+    EXPECT_EQ (Conversion::scaleTo32 ((uint16_t) 0x0a0a), 0x28280000u);
+    EXPECT_EQ (Conversion::scaleTo32 ((uint16_t) 0x2000), 0x80000000u);
+    EXPECT_EQ (Conversion::scaleTo32 ((uint16_t) 0x2b57), 0xad5d6aebu);
+    EXPECT_EQ (Conversion::scaleTo32 ((uint16_t) 0x3fff), 0xffffffffu);
+
+    for (auto i = 0; i != 100; ++i)
+    {
+        const auto rand = (uint16_t) random.nextInt (0x4000);
+        EXPECT_EQ (Conversion::scaleTo32 (rand), baselineScale14To32 (rand));
+    }
+}
+
+TEST_F (UniversalMidiPacketTest, NarrowingConversionsUndoWidening)
+{
+    for (int value = 0; value != 0x80; ++value)
+    {
+        const auto word7Bit = (uint8_t) value;
+
+        EXPECT_EQ (Conversion::scaleTo7 (Conversion::scaleTo8 (word7Bit)), word7Bit);
+        EXPECT_EQ (Conversion::scaleTo7 (Conversion::scaleTo16 (word7Bit)), word7Bit);
+        EXPECT_EQ (Conversion::scaleTo7 (Conversion::scaleTo32 (word7Bit)), word7Bit);
+    }
+
+    for (int value = 0; value != 0x4000; ++value)
+    {
+        const auto word14Bit = (uint16_t) value;
+
+        EXPECT_EQ (Conversion::scaleTo14 (Conversion::scaleTo16 (word14Bit)), word14Bit);
+        EXPECT_EQ (Conversion::scaleTo14 (Conversion::scaleTo32 (word14Bit)), word14Bit);
     }
 }
 

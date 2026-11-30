@@ -287,3 +287,187 @@ TEST_F (MPEInstrumentTest, TimbreChangeModifiesCorrectNote)
     EXPECT_EQ (test.getNote (3, 60).timbre.as7BitInt(), 64);
     EXPECT_EQ (test.getNote (4, 61).timbre.as7BitInt(), 100);
 }
+
+TEST_F (MPEInstrumentTest, PressureTracksTheLowestNoteOfTheChannel)
+{
+    MPEInstrument test;
+    test.setZoneLayout (testLayout);
+    test.setPressureTrackingMode (MPEInstrument::lowestNoteOnChannel);
+
+    test.noteOn (3, 60, MPEValue::from7BitInt (100));
+    test.noteOn (3, 62, MPEValue::from7BitInt (100));
+    test.noteOn (3, 61, MPEValue::from7BitInt (100));
+
+    test.pressure (3, MPEValue::from7BitInt (99));
+
+    EXPECT_EQ (test.getNote (3, 60).pressure.as7BitInt(), 99);
+    EXPECT_EQ (test.getNote (3, 62).pressure.as7BitInt(), 0);
+    EXPECT_EQ (test.getNote (3, 61).pressure.as7BitInt(), 0);
+}
+
+TEST_F (MPEInstrumentTest, TimbreTracksTheHighestNoteOfTheChannel)
+{
+    MPEInstrument test;
+    test.setZoneLayout (testLayout);
+    test.setTimbreTrackingMode (MPEInstrument::highestNoteOnChannel);
+
+    test.noteOn (3, 60, MPEValue::from7BitInt (100));
+    test.noteOn (3, 62, MPEValue::from7BitInt (100));
+    test.noteOn (3, 61, MPEValue::from7BitInt (100));
+
+    test.timbre (3, MPEValue::from7BitInt (99));
+
+    EXPECT_EQ (test.getNote (3, 60).timbre.as7BitInt(), 64);
+    EXPECT_EQ (test.getNote (3, 62).timbre.as7BitInt(), 99);
+    EXPECT_EQ (test.getNote (3, 61).timbre.as7BitInt(), 64);
+}
+
+TEST_F (MPEInstrumentTest, PitchbendTracksAllNotesOfTheChannel)
+{
+    MPEInstrument test;
+    test.setZoneLayout (testLayout);
+    test.setPitchbendTrackingMode (MPEInstrument::allNotesOnChannel);
+
+    test.noteOn (3, 60, MPEValue::from7BitInt (100));
+    test.noteOn (3, 62, MPEValue::from7BitInt (100));
+    test.noteOn (4, 61, MPEValue::from7BitInt (100));
+
+    test.pitchbend (3, MPEValue::from14BitInt (9000));
+
+    EXPECT_EQ (test.getNote (3, 60).pitchbend.as14BitInt(), 9000);
+    EXPECT_EQ (test.getNote (3, 62).pitchbend.as14BitInt(), 9000);
+    EXPECT_EQ (test.getNote (4, 61).pitchbend.as14BitInt(), 8192);
+}
+
+TEST_F (MPEInstrumentTest, MasterChannelPressureAppliesToTheNotesOfItsZoneOnly)
+{
+    MPEInstrument test;
+    test.setZoneLayout (testLayout);
+
+    test.noteOn (3, 60, MPEValue::from7BitInt (100));
+    test.noteOn (4, 61, MPEValue::from7BitInt (100));
+    test.noteOn (12, 62, MPEValue::from7BitInt (100));
+
+    test.pressure (1, MPEValue::from7BitInt (33));
+
+    EXPECT_EQ (test.getNote (3, 60).pressure.as7BitInt(), 33);
+    EXPECT_EQ (test.getNote (4, 61).pressure.as7BitInt(), 33);
+    EXPECT_EQ (test.getNote (12, 62).pressure.as7BitInt(), 0);
+}
+
+TEST_F (MPEInstrumentTest, MasterChannelPitchbendAddsToTheTotalWithoutChangingTheNoteOwnPitchbend)
+{
+    MPEInstrument test;
+    test.setZoneLayout (testLayout);
+    test.noteOn (3, 60, MPEValue::from7BitInt (100));
+
+    InstrumentListener listener;
+    test.addListener (&listener);
+
+    // The master pitchbend range of a zone is 2 semitones by default
+    test.pitchbend (1, MPEValue::from14BitInt (16383));
+
+    const auto note = test.getNote (3, 60);
+    EXPECT_EQ (note.pitchbend.as14BitInt(), 8192);
+    EXPECT_NEAR (2.0, note.totalPitchbendInSemitones, 1.0e-6);
+    EXPECT_EQ (listener.lastNotePitchbendChanged.initialNote, 60);
+}
+
+TEST_F (MPEInstrumentTest, PressureAndTimbreControllersCombineIntoFourteenBitValues)
+{
+    MPEInstrument test;
+    test.setZoneLayout (testLayout);
+    test.noteOn (3, 60, MPEValue::from7BitInt (100));
+
+    // Without the least significant byte, the most significant one is a 7 bit value
+    test.processNextMidiEvent (MidiMessage::controllerEvent (3, 70, 100));
+    test.processNextMidiEvent (MidiMessage::controllerEvent (3, 74, 20));
+    EXPECT_EQ (test.getNote (3, 60).pressure.as7BitInt(), 100);
+    EXPECT_EQ (test.getNote (3, 60).timbre.as7BitInt(), 20);
+
+    test.processNextMidiEvent (MidiMessage::controllerEvent (3, 102, 0x7f));
+    test.processNextMidiEvent (MidiMessage::controllerEvent (3, 70, 0x40));
+    EXPECT_EQ (test.getNote (3, 60).pressure.as14BitInt(), 0x7f + (0x40 << 7));
+
+    test.processNextMidiEvent (MidiMessage::controllerEvent (3, 106, 0x01));
+    test.processNextMidiEvent (MidiMessage::controllerEvent (3, 74, 0x20));
+    EXPECT_EQ (test.getNote (3, 60).timbre.as14BitInt(), 0x01 + (0x20 << 7));
+}
+
+TEST_F (MPEInstrumentTest, AllNotesOffOnAMasterChannelReleasesTheNotesOfItsZone)
+{
+    MPEInstrument test;
+    test.setZoneLayout (testLayout);
+
+    test.noteOn (3, 60, MPEValue::from7BitInt (100));
+    test.noteOn (4, 61, MPEValue::from7BitInt (100));
+    test.noteOn (12, 62, MPEValue::from7BitInt (100));
+
+    InstrumentListener listener;
+    test.addListener (&listener);
+
+    test.processNextMidiEvent (MidiMessage::allNotesOff (1));
+
+    EXPECT_EQ (test.getNumPlayingNotes(), 1);
+    EXPECT_EQ (listener.noteReleasedCallCounter, 2);
+    EXPECT_EQ (listener.lastNoteReleased.keyState, MPENote::off);
+    EXPECT_TRUE (test.getNote (12, 62).isValid());
+}
+
+TEST_F (MPEInstrumentTest, FindsNotesByIndexIDAndRecency)
+{
+    MPEInstrument test;
+    test.setZoneLayout (testLayout);
+
+    test.noteOn (3, 60, MPEValue::from7BitInt (100));
+    test.noteOn (3, 64, MPEValue::from7BitInt (100));
+    test.noteOn (4, 62, MPEValue::from7BitInt (100));
+
+    const auto first = test.getNote (3, 60);
+    const auto last = test.getNote (4, 62);
+
+    EXPECT_EQ (test.getNote (0).initialNote, 60);
+    EXPECT_EQ (test.getNote (2).initialNote, 62);
+
+    EXPECT_EQ (test.getNoteWithID (first.noteID).initialNote, 60);
+    EXPECT_FALSE (test.getNoteWithID (0).isValid());
+
+    EXPECT_EQ (test.getMostRecentNote (3).initialNote, 64);
+    EXPECT_FALSE (test.getMostRecentNote (5).isValid());
+
+    EXPECT_EQ (test.getMostRecentNoteOtherThan (last).initialNote, 64);
+    EXPECT_EQ (test.getMostRecentNoteOtherThan (first).initialNote, 62);
+}
+
+TEST_F (MPEInstrumentTest, LegacyModeUsesItsChannelAndPitchbendRanges)
+{
+    MPEInstrument test;
+    EXPECT_FALSE (test.isLegacyModeEnabled());
+
+    test.enableLegacyMode (12, Range<int> (1, 9));
+
+    EXPECT_TRUE (test.isLegacyModeEnabled());
+    EXPECT_EQ (test.getLegacyModeChannelRange(), Range<int> (1, 9));
+    EXPECT_EQ (test.getLegacyModePitchbendRange(), 12);
+
+    // Channels outside of the range play no notes
+    test.noteOn (9, 60, MPEValue::from7BitInt (100));
+    EXPECT_EQ (test.getNumPlayingNotes(), 0);
+
+    test.noteOn (8, 60, MPEValue::from7BitInt (100));
+    EXPECT_EQ (test.getNumPlayingNotes(), 1);
+
+    // The whole pitchbend range is the one of the legacy mode
+    test.pitchbend (8, MPEValue::from14BitInt (16383));
+    EXPECT_NEAR (12.0, test.getNote (8, 60).totalPitchbendInSemitones, 1.0e-6);
+
+    // Changing a range releases the notes
+    test.setLegacyModeChannelRange (Range<int> (1, 17));
+    EXPECT_EQ (test.getNumPlayingNotes(), 0);
+    EXPECT_EQ (test.getLegacyModeChannelRange(), Range<int> (1, 17));
+
+    test.noteOn (16, 60, MPEValue::from7BitInt (100));
+    test.setLegacyModePitchbendRange (24);
+    EXPECT_EQ (test.getNumPlayingNotes(), 0);
+    EXPECT_EQ (test.getLegacyModePitchbendRange(), 24);
+}

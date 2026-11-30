@@ -4420,6 +4420,113 @@ TEST (YdspOptimizerTests, ConstantFoldingDoesNotMaterialiseAnUnknownConversion)
     EXPECT_EQ (0, fn.blocks[0].insts[1].a);
 }
 
+TEST (YdspOptimizerTests, ConstantFoldingEvaluatesUnaryFloatFunctions)
+{
+    struct Case
+    {
+        YdspIrOp op;
+        double input;
+        double expected;
+    };
+
+    const Case cases[] {
+        { YdspIrOp::absF, -2.5, 2.5 },
+        { YdspIrOp::sqrtF, 9.0, 3.0 },
+        { YdspIrOp::floorF, -2.25, -3.0 },
+        { YdspIrOp::ceilF, 2.25, 3.0 },
+        { YdspIrOp::rintF, 3.5, 4.0 }, // rint rounds halfway cases to even
+        { YdspIrOp::rintF, 2.5, 2.0 },
+        { YdspIrOp::roundF, 2.5, 3.0 }, // round rounds them away from zero
+        { YdspIrOp::roundF, -2.5, -3.0 },
+        { YdspIrOp::sinF, 0.0, 0.0 },
+        { YdspIrOp::cosF, 0.0, 1.0 },
+        { YdspIrOp::tanF, 0.0, 0.0 },
+        { YdspIrOp::asinF, 1.0, 1.5707963267948966 },
+        { YdspIrOp::acosF, 1.0, 0.0 },
+        { YdspIrOp::atanF, 1.0, 0.7853981633974483 },
+        { YdspIrOp::sinhF, 0.0, 0.0 },
+        { YdspIrOp::coshF, 0.0, 1.0 },
+        { YdspIrOp::tanhF, 0.0, 0.0 },
+        { YdspIrOp::expF, 0.0, 1.0 },
+        { YdspIrOp::logF, 1.0, 0.0 },
+        { YdspIrOp::log10F, 1000.0, 3.0 },
+        { YdspIrOp::asinhF, 1.0, 0.881373587019543 },
+        { YdspIrOp::acoshF, 2.0, 1.3169578969248166 },
+        { YdspIrOp::atanhF, 0.5, 0.5493061443340549 },
+        { YdspIrOp::signF, -4.0, -1.0 },
+        { YdspIrOp::signF, 4.0, 1.0 },
+        { YdspIrOp::signF, 0.0, 0.0 },
+    };
+
+    for (const auto& item : cases)
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        YdspIrFunction fn;
+        fn.valueTypes = { YdspValueType::float64Type, YdspValueType::float64Type };
+        YdspIrBlock block;
+        block.insts = { ydspInst (YdspIrOp::constF, 0), ydspInst (item.op, 1, 0) };
+        block.insts[0].fvalue = item.input;
+        fn.blocks.push_back (std::move (block));
+
+        ASSERT_TRUE (optimizer.constantFolding (fn));
+
+        const auto& result = fn.blocks[0].insts[1];
+        EXPECT_EQ (YdspIrOp::constF, result.op);
+        EXPECT_NEAR (item.expected, result.fvalue, 1.0e-12) << "op " << static_cast<int> (item.op) << " of " << item.input;
+        EXPECT_EQ (-1, result.a);
+    }
+}
+
+TEST (YdspOptimizerTests, ConstantFoldingEvaluatesFloatFunctionsOfSeveralConstants)
+{
+    struct Case
+    {
+        YdspIrOp op;
+        double a;
+        double b;
+        double c;
+        int numOperands;
+        double expected;
+    };
+
+    const Case cases[] {
+        { YdspIrOp::powF, 2.0, 10.0, 0.0, 2, 1024.0 },
+        { YdspIrOp::minF, 3.0, -1.0, 0.0, 2, -1.0 },
+        { YdspIrOp::maxF, 3.0, -1.0, 0.0, 2, 3.0 },
+        { YdspIrOp::fmodF, 7.5, 2.0, 0.0, 2, 1.5 },
+        { YdspIrOp::atan2F, 1.0, 1.0, 0.0, 2, 0.7853981633974483 },
+        { YdspIrOp::clampF, 5.0, 0.0, 2.0, 3, 2.0 },
+        { YdspIrOp::lerpF, 2.0, 6.0, 0.25, 3, 3.0 },
+        { YdspIrOp::fmaF, 2.0, 3.0, 4.0, 3, 10.0 },
+    };
+
+    for (const auto& item : cases)
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        YdspIrFunction fn;
+        fn.valueTypes = { YdspValueType::float64Type, YdspValueType::float64Type, YdspValueType::float64Type, YdspValueType::float64Type };
+        YdspIrBlock block;
+        block.insts = {
+            ydspInst (YdspIrOp::constF, 0),
+            ydspInst (YdspIrOp::constF, 1),
+            ydspInst (YdspIrOp::constF, 2),
+            ydspInst (item.op, 3, 0, 1, item.numOperands == 3 ? 2 : -1),
+        };
+        block.insts[0].fvalue = item.a;
+        block.insts[1].fvalue = item.b;
+        block.insts[2].fvalue = item.c;
+        fn.blocks.push_back (std::move (block));
+
+        ASSERT_TRUE (optimizer.constantFolding (fn));
+
+        const auto& result = fn.blocks[0].insts[3];
+        EXPECT_EQ (YdspIrOp::constF, result.op);
+        EXPECT_NEAR (item.expected, result.fvalue, 1.0e-12) << "op " << static_cast<int> (item.op);
+    }
+}
+
 TEST (YdspOptimizerTests, CopyPropagationDoesNotRetargetATerminatorPastARedefinition)
 {
     YdspDiagnostics diagnostics;
@@ -4473,6 +4580,23 @@ TEST (YdspOptimizerTests, DeadCodeWorklistRemovesLongDependencyChains)
     EXPECT_TRUE (optimizer.deadCodeElimination (fn));
     EXPECT_TRUE (instructions.empty());
     EXPECT_FALSE (optimizer.deadCodeElimination (fn));
+}
+
+TEST (YdspOptimizerTests, DeadCodeEliminationRemovesUnusedRoundingAndInverseHyperbolicCalls)
+{
+    for (const auto op : { YdspIrOp::roundF, YdspIrOp::asinhF, YdspIrOp::acoshF, YdspIrOp::atanhF })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        YdspIrFunction fn;
+        fn.valueTypes.assign (2, YdspValueType::float32Type);
+        fn.blocks.resize (1);
+        fn.blocks[0].insts = { ydspInst (YdspIrOp::loadParam, 0, 0), ydspInst (op, 1, 0) };
+
+        // The call goes, and with it the parameter that only it read
+        EXPECT_TRUE (optimizer.deadCodeElimination (fn)) << static_cast<int> (op);
+        EXPECT_TRUE (fn.blocks[0].insts.empty()) << static_cast<int> (op);
+    }
 }
 
 TEST (YdspOptimizerTests, DeadCodeWorklistPreservesAllDefinitionsOfATerminatorCondition)

@@ -82,7 +82,7 @@ ignore:
   - "tools/**/*"
   - "cmake/**/*"
   - "docs/**/*"
-  - "modules/*/native/**/*"
+  - "modules/*/native/**"
 
 comment:
   layout: "header, reach, diff, flags, components, files, footer"
