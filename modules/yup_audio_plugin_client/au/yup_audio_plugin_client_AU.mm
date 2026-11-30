@@ -1674,65 +1674,6 @@ private:
 namespace yup
 {
 
-/** The component placed on the desktop for the host view, holding the editor and its resizable corner on top. */
-class AudioPluginEditorAU final
-    : public Component
-    , private ComponentListener
-{
-public:
-    explicit AudioPluginEditorAU (std::unique_ptr<AudioProcessorEditor> editorToWrap)
-        : processorEditor (std::move (editorToWrap))
-    {
-        jassert (processorEditor != nullptr);
-
-        addAndMakeVisible (*processorEditor);
-
-        if (processorEditor->shouldShowResizableCorner())
-        {
-            resizableCorner = std::make_unique<ResizableCorner>();
-            resizableCorner->constrainSize = [this] (Size<float> size)
-            {
-                return processorEditor->getConstrainedSize (size.to<int>()).to<float>();
-            };
-            addAndMakeVisible (*resizableCorner);
-        }
-
-        processorEditor->addComponentListener (this);
-    }
-
-    ~AudioPluginEditorAU() override
-    {
-        processorEditor->removeComponentListener (this);
-        resizableCorner.reset();
-        removeChildComponent (processorEditor.get());
-    }
-
-    AudioProcessorEditor& getEditor() const noexcept { return *processorEditor; }
-
-    void resized() override
-    {
-        processorEditor->setBounds (getLocalBounds());
-    }
-
-    void contentScaleChanged (float dpiScale) override
-    {
-        processorEditor->contentScaleChanged (dpiScale);
-    }
-
-private:
-    void componentResized (Component& component) override
-    {
-        const auto editorSize = component.getBounds().getSize();
-        if (editorSize != getBounds().getSize())
-            setSize (editorSize);
-    }
-
-    std::unique_ptr<AudioProcessorEditor> processorEditor;
-    std::unique_ptr<ResizableCorner> resizableCorner;
-
-    YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioPluginEditorAU)
-};
-
 //==============================================================================
 /** The state behind the NSView handed to the host, which owns it through an ivar.
 
@@ -1787,7 +1728,7 @@ public:
 
         [view setAutoresizingMask:processorEditor->isResizable() ? (NSViewWidthSizable | NSViewHeightSizable) : NSViewNotSizable];
 
-        editorComponent = std::make_unique<AudioPluginEditorAU> (std::move (processorEditor));
+        editorComponent = std::make_unique<WrapperEditorHolder> (std::move (processorEditor));
         editorComponent->addComponentListener (this);
 
         [view setFrameSize:NSMakeSize (initialSize.getWidth(), initialSize.getHeight())];
@@ -2064,7 +2005,7 @@ private:
     __unsafe_unretained NSView* view = nil;
     AudioPluginProcessorAU* processorWrapper = nullptr;
     AudioProcessor* processor = nullptr;
-    std::unique_ptr<AudioPluginEditorAU> editorComponent;
+    std::unique_ptr<WrapperEditorHolder> editorComponent;
     __weak NSView* observedHostView = nil;
     id hostViewObserver = nil;
     NSSize lastHostViewSize = NSZeroSize;

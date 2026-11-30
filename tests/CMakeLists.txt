@@ -374,6 +374,15 @@ if (YUP_PLATFORM_DESKTOP AND TARGET ${plugin_client_target_name})
         endif()
     endif()
 
+    if (TARGET yup_audio_plugin_client_aaxsdk)
+        target_link_libraries (${plugin_client_target_name} PRIVATE yup_audio_plugin_client_aaxsdk)
+        target_sources (${plugin_client_target_name} PRIVATE
+            "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_aax.cpp")
+        set_source_files_properties (
+            "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_aax.cpp"
+            PROPERTIES HEADER_FILE_ONLY FALSE)
+    endif()
+
     if (YUP_PLATFORM_MAC AND TARGET base-sdk-auv2)
         target_link_libraries (${plugin_client_target_name} PRIVATE base-sdk-auv2)
         target_sources (${plugin_client_target_name} PRIVATE

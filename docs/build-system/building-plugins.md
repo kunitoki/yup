@@ -121,7 +121,7 @@ extern "C" yup::AudioProcessor* createPluginProcessor()
 
 ### Resizable editors
 
-When `isResizable()` returns true, the CLAP, VST3 and AU wrappers place a
+When `isResizable()` returns true, the CLAP, VST3, AU, AUv3, LV2 and AAX wrappers place a
 `yup::ResizableCorner` on top of the editor, in its bottom-right corner, so users can resize
 it even in hosts without resizable plugin windows. The corner belongs to the wrapper, not to the
 editor, so it is drawn outside any effect the editor applies to its own content. Override
@@ -171,7 +171,7 @@ Processors can describe themselves to hosts through optional overrides and metad
 - **Presets**: processor presets are the VST3 program list (with a program change parameter), the AU and
   AUv3 factory presets. AUv3 hosts can also save user presets.
 - **Editor and host**: override `AudioProcessorEditor::getParameterAt()` to report the parameter under
-  the mouse (VST3 `IParameterFinder`). `getHostContext()` returns the wrapper services when the host
+  the mouse (VST3 `IParameterFinder`, Pro Tools automation shortcuts in AAX). `getHostContext()` returns the wrapper services when the host
   offers them, for example `showParameterContextMenu()` to show the host menu for a parameter on right
   click (VST3 `IComponentHandler3`, CLAP `context-menu`).
 
@@ -185,6 +185,13 @@ Processors can describe themselves to hosts through optional overrides and metad
   points) and non-automatable parameters are written to the TTL.
 - **AU**: MIDI output reaches hosts through the MIDI output callback, and parameter values convert to and
   from strings.
+- **AAX**: Pro Tools announces automation ahead of the audio it applies to, so the wrapper holds each value
+  until the block it belongs to and stores it in the parameter before `processBlock`. Edits and change
+  gestures made in the editor are reported to Pro Tools, so automation can be written from the plugin
+  window. The Pro Tools automation shortcuts act on the controls reported by `getParameterAt()`:
+  Cmd+Ctrl+Opt+click or Cmd+Opt+right-click opens the automation menu, Cmd+Ctrl+click or Cmd+right-click
+  shows the automation lane (Ctrl and Win replace Cmd and Ctrl on Windows). The same clicks do nothing
+  anywhere else in the editor, so they never trigger something different.
 
 ## Building with CMake
 

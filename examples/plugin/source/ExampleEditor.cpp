@@ -69,6 +69,16 @@ float ExampleEditor::getScaleFactor() const
 ExampleEditor::~ExampleEditor() = default;
 
 //==============================================================================
+yup::AudioParameter::Ptr ExampleEditor::getParameterAt (yup::Point<float> position) const
+{
+    for (const auto& knob : knobs)
+        if (knob.slider.getBounds().contains (position))
+            return knob.parameter;
+
+    return nullptr;
+}
+
+//==============================================================================
 void ExampleEditor::bindKnob (Knob& knob, const yup::String& parameterID, const yup::String& caption)
 {
     knob.parameter = processor.getParameterByID (parameterID);

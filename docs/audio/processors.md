@@ -352,7 +352,7 @@ wrapper and destroyed before the processor, so it can safely hold a reference to
 | `shouldPreserveAspectRatio()` | Constrain resizing to `getPreferredAspectRatioSize()` |
 | `shouldShowResizableCorner()` | Show the wrapper's resize corner, defaults to `isResizable()` |
 | `shouldRenderContinuous()` | Repaint every frame instead of on demand |
-| `getParameterAt()` | Parameter under the mouse, for host lookups |
+| `getParameterAt()` | Parameter under the mouse, for host lookups and Pro Tools automation shortcuts |
 
 `getConstrainedSize()` applies these rules to a requested size. To reopen at the size the
 user left, store the size in the processor state and return it from `getInitialSize()`.
