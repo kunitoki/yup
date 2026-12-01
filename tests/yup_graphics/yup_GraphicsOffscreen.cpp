@@ -797,13 +797,13 @@ protected:
     }
 
     /** Draws into a transparent size x size canvas and returns its RGBA pixels, or nothing on failure. */
-    static std::vector<uint8> render (const std::function<void (Graphics&)>& draw, const GpuFrameDescriptor& frameDesc = {})
+    static std::vector<uint8> render (const std::function<void (Graphics&)>& draw, const GpuFrameDescriptor& frameDesc = {}, float scale = 1.0f)
     {
         auto canvas = GpuCanvas::create (*gpuContext, size, size);
         if (canvas == nullptr)
             return {};
 
-        draw (canvas->beginDraw (frameDesc));
+        draw (canvas->beginDraw (frameDesc, scale));
 
         std::vector<uint8> pixels (static_cast<std::size_t> (size * size * 4));
         if (! canvas->commit() || ! canvas->readPixels (pixels.data(), pixels.size()))
@@ -1987,6 +1987,89 @@ TEST_F (GraphicsGpuPixelTests, TransparencyLayerCommitDrawsTheLayer)
 
     EXPECT_GT (channelAt (pixels, 12, 12, 2), 200);
     EXPECT_LT (alphaAt (pixels, 48, 48), 50);
+}
+
+TEST_F (GraphicsGpuPixelTests, ATransparencyLayerHasThePixelsOfTheDevice)
+{
+    // A bar half a unit wide, which is one pixel at two pixels a unit, drawn through a layer
+    const auto drawBar = [] (Graphics& g)
+    {
+        auto layer = g.beginTransparencyLayer ({ 0.0f, 0.0f, 16.0f, 16.0f });
+        ASSERT_TRUE (layer.isValid());
+
+        layer.getGraphics().setFillColor (Color (0xFFFF0000));
+        layer.getGraphics().fillRect (Rectangle<float> (4.5f, 0.0f, 0.5f, 16.0f));
+
+        EXPECT_TRUE (layer.commit());
+    };
+
+    const auto expectOnePixelWide = [] (const std::vector<uint8>& pixels, const char* what)
+    {
+        ASSERT_EQ (pixels.size(), static_cast<std::size_t> (size * size * 4)) << what;
+
+        EXPECT_EQ (alphaAt (pixels, 8, 8), 0) << what;
+        EXPECT_EQ (alphaAt (pixels, 9, 8), 255) << what;
+        EXPECT_EQ (alphaAt (pixels, 10, 8), 0) << what;
+    };
+
+    // The scale of the display, and a transform, both make a unit two pixels
+    expectOnePixelWide (render (drawBar, {}, 2.0f), "at the scale of the display");
+
+    expectOnePixelWide (render ([&drawBar] (Graphics& g)
+    {
+        g.setTransform (AffineTransform::scaling (2.0f));
+        drawBar (g);
+    }),
+                        "under a transform");
+}
+
+TEST_F (GraphicsGpuPixelTests, ATransparencyLayerCoversAnAreaThatIsNotWholePixels)
+{
+    // Half a pixel past the bar is part of the area: the layer is neither squeezed into it nor cut short
+    const auto pixels = render ([] (Graphics& g)
+    {
+        auto layer = g.beginTransparencyLayer ({ 2.0f, 2.0f, 20.5f, 20.5f });
+        ASSERT_TRUE (layer.isValid());
+
+        layer.getGraphics().setFillColor (Color (0xFF00FF00));
+        layer.getGraphics().fillRect (Rectangle<float> (0.0f, 0.0f, 20.0f, 20.0f));
+
+        EXPECT_TRUE (layer.commit());
+    });
+    ASSERT_EQ (pixels.size(), static_cast<std::size_t> (size * size * 4));
+
+    EXPECT_EQ (alphaAt (pixels, 1, 10), 0);
+    EXPECT_EQ (alphaAt (pixels, 2, 10), 255);
+    EXPECT_EQ (alphaAt (pixels, 21, 10), 255);
+    EXPECT_EQ (alphaAt (pixels, 22, 10), 0);
+}
+
+TEST_F (GraphicsGpuPixelTests, TheMasksOfATransparencyLayerHaveThePixelsOfTheDevice)
+{
+    if (! layerMasksApply)
+        GTEST_SKIP() << "Layer masks do not apply on this device";
+
+    // The layer is filled, and only shows through a mask one pixel wide
+    const auto pixels = render ([] (Graphics& g)
+    {
+        auto layer = g.beginTransparencyLayer ({ 0.0f, 0.0f, 16.0f, 16.0f }, 1.0f, true);
+        ASSERT_TRUE (layer.isValid());
+
+        layer.getGraphics().setFillColor (Color (0xFFFF0000));
+        layer.getGraphics().fillRect (Rectangle<float> (0.0f, 0.0f, 16.0f, 16.0f));
+
+        auto* mask = layer.addMask (LayerMaskMode::Alpha);
+        ASSERT_NE (nullptr, mask);
+        mask->setFillColor (Colors::white);
+        mask->fillRect (Rectangle<float> (4.5f, 0.0f, 0.5f, 16.0f));
+
+        EXPECT_TRUE (layer.commit());
+    }, {}, 2.0f);
+    ASSERT_EQ (pixels.size(), static_cast<std::size_t> (size * size * 4));
+
+    EXPECT_EQ (alphaAt (pixels, 8, 8), 0);
+    EXPECT_EQ (alphaAt (pixels, 9, 8), 255);
+    EXPECT_EQ (alphaAt (pixels, 10, 8), 0);
 }
 
 TEST_F (GraphicsGpuPixelTests, EachAddMaskCreatesAnotherMask)
