@@ -543,3 +543,54 @@ TEST_F (FilterGraphTests, ShaderReadingNoPictureMakesItsOwnFromItsUniforms)
 }
 
 #endif // YUP_ENABLE_SHADER_TRANSPILER
+
+TEST_F (FilterGraphTests, ASourceToldSoKeepsOnlyWhatItsFilterMade)
+{
+    const auto moved = [] (float distance)
+    {
+        return FilterGraph::Primitive { .type = FilterGraph::Type::offset, .offset = { distance, 0.0f } };
+    };
+
+    // The content is kept by default: another filter runs on it again
+    render ({ moved (8.0f) });
+    render ({ moved (16.0f) });
+    EXPECT_EQ (source.paintCount, 1);
+    EXPECT_TRUE (source.keepsContent());
+
+    source.releaseResources();
+    source.setKeepsContent (false);
+    source.paintCount = 0;
+
+    // What the filter made is painted with again and again, with the content drawn once
+    const auto first = render ({ moved (8.0f) });
+    const auto again = render ({ moved (8.0f) });
+    EXPECT_EQ (source.paintCount, 1);
+    EXPECT_EQ (first, again);
+    EXPECT_GT (alphaAt (first, 44, 32), 200);
+    EXPECT_LT (alphaAt (first, 26, 32), 50);
+
+    // Another filter needs the content: it is drawn again, then kept while the filter goes on changing
+    const auto further = render ({ moved (16.0f) });
+    EXPECT_EQ (source.paintCount, 2);
+    EXPECT_GT (alphaAt (further, 52, 32), 200);
+    EXPECT_LT (alphaAt (further, 34, 32), 50);
+
+    render ({ moved (4.0f) });
+    render ({ moved (2.0f) });
+    EXPECT_EQ (source.paintCount, 2);
+
+    // Painted with as it is for a while, the content is let go of again
+    for (int paint = 0; paint < 5; ++paint)
+        render ({ moved (2.0f) });
+
+    EXPECT_EQ (source.paintCount, 2);
+
+    render ({ moved (8.0f) });
+    EXPECT_EQ (source.paintCount, 3);
+
+    // Content that changes is drawn again, as it is when it is kept
+    source.markDirty();
+    const auto redrawn = render ({ moved (8.0f) });
+    EXPECT_EQ (source.paintCount, 4);
+    EXPECT_EQ (redrawn, first);
+}

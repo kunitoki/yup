@@ -231,11 +231,6 @@ struct DrawingStyle::Node
         bool isGivenTime = false;
     };
 
-    const CompiledExpression& getProgram() const noexcept
-    {
-        return kind == Kind::shape ? drawing.getProgram() : program;
-    }
-
     bool hasMarkers() const noexcept
     {
         return std::any_of (markers.begin(), markers.end(), [] (int marker) { return marker >= 0; });
@@ -261,11 +256,16 @@ struct DrawingStyle::Node
     String type;
     String id;
 
-    CompiledExpression program;
+    // The group the node is evaluated with, none for a node its element gives nothing to evaluate, and whether it
+    // is run as the rows of a repeat. A shape, an image and an SVG also have what the style keeps of them
     ExpressionDrawing drawing;
     int slot = -1;
+    int cache = -1;
     bool repeated = false;
     bool svgInlineOnly = false;
+
+    // Whether everything the node is evaluated for was known when compiling: it then never changes
+    bool isConstant = true;
 
     // Repeats holding containers: they are drawn turn after turn, and this is where the index of the turn is kept
     int loopLevel = -1;
@@ -320,7 +320,15 @@ struct DrawingStyle::Node
     std::vector<std::unique_ptr<Node>> masks;
     std::vector<std::unique_ptr<Node>> clipShapes;
 
-    /* An input of the program fed from a drawing property: its value, or whether it is set. */
+};
+
+/* The elements evaluated together: one program, with what the style feeds it. Those of the drawing make one
+   group, and what is evaluated at another time, or more than once, makes its own: the elements a repeat runs
+   as its rows, what a repeat draws turn after turn, a pattern, a marker, and what each of them and a filtered
+   layer hold. A group none of whose elements has anything to evaluate has no program. */
+struct DrawingStyle::Group
+{
+    /* An input of a program fed from a drawing property: its value, or whether it is set. */
     struct PropertyInput
     {
         int input = -1;
@@ -328,13 +336,15 @@ struct DrawingStyle::Node
         bool isSet = false;
     };
 
-    /* An input of the program fed by the style: the bounds of a level, a pattern, or the index of a turn. */
+    /* An input of a program fed by the style: the bounds of a level, a pattern, or the index of a turn. */
     struct StyleInput
     {
         int input = -1;
         int index = -1;
     };
 
+    CompiledExpression program;
+    bool repeated = false;
     std::vector<PropertyInput> properties;
     std::vector<StyleInput> levels;
     std::vector<StyleInput> patterns;
@@ -347,7 +357,11 @@ struct DrawingStyle::Compiled
     std::vector<std::unique_ptr<Node>> nodes;
     std::vector<std::unique_ptr<Node>> patterns;
     std::vector<std::unique_ptr<Node>> markers;
-    std::vector<const Node*> evaluated;
+    std::vector<Group> groups;
+
+    /* The shapes, and the images and SVGs, a style keeps something of. */
+    int numShapes = 0;
+    int numMedia = 0;
     std::map<String, const ExpressionType*> symbols;
     std::vector<ComponentProperty> properties;
     String name;
@@ -391,17 +405,36 @@ struct DrawingStyle::Compiled
     int numLoops = 0;
 };
 
-/* The evaluation state of one evaluated node, per style instance. */
+/* The evaluation state of one group, per style instance. */
 struct DrawingStyle::Slot
 {
     std::unique_ptr<ExpressionState> state;
     DrawingScope::BoundInputs inputs;
-    ExpressionDrawing::Cache cache;
+
+    // The revisions of the patterns the group paints with, added up, as they were when it was last prepared
+    uint32 patternRevisions = 0;
+
+    // The paint the group was last given the component for, and last evaluated for, and the levels and the turns
+    // as it was last given them
+    uint32 fedSerial = 0;
+    uint32 preparedSerial = 0;
+    uint32 evaluatedSerial = 0;
+    uint32 contextSerial = 0;
+
+    // Whether what it holds may have changed, as it was last asked, and when
+    uint32 checkedSerial = 0;
+    bool hasChanged = false;
+
+    // The rows of a repeat: how many of them its shapes last took from the state, none once it is evaluated
+    // for something else
+    int collectedRows = -1;
+};
+
+/* The pictures an image or an SVG element has loaded, per style instance. */
+struct DrawingStyle::Media
+{
     std::map<String, Image, detail::SourceOrder> imageCache;
     std::map<String, std::shared_ptr<Drawable>, detail::SourceOrder> svgCache;
-
-    // The revisions of the patterns the node paints with, added up, as they were when it was last prepared
-    uint32 patternRevisions = 0;
 };
 
 /* What a style keeps for a shader it runs: the shader its resolver found and, for one it paints, the texture it was drawn
@@ -515,7 +548,7 @@ struct DrawingStyle::DocumentLink final : ComponentDocument::Listener
 };
 
 //==============================================================================
-/* Lowers a drawing tree into one program per element, failing with the path of the offending element. */
+/* Lowers a drawing tree into the programs of its groups of elements, failing with the path of the offending element. */
 class DrawingStyle::Compiler
 {
 public:
@@ -557,7 +590,9 @@ public:
             scope.frame->symbols["objectBounds"] = { objectBoundsSymbol };
 
             expansions.push_back (drawing);
+            currentGroup = addGroup (false);
             compileDrawing (drawing, path, std::move (scope), nullptr, result.nodes);
+            finishGroups();
             result.name = name;
             result.hasViewBox = drawing.hasProperty ("viewBox");
             result.numLevels = numLevels;
@@ -644,6 +679,9 @@ private:
         String label;
         DataTree element;
         Identifier property;
+
+        // The let of the drawing it declares, when it is one: a group declares each once, for all its elements
+        int let = -1;
     };
 
     using Statements = std::vector<Statement>;
@@ -1177,10 +1215,73 @@ private:
         });
     }
 
-    template <class T>
-    static ExpressionOutput<T> findOutput (const CompiledExpression& program, StringRef name)
+    /* What the statements of an element assign in the program of its group, by the names they assign, and the
+       type of the last. */
+    struct NodeOutputs
     {
-        return program.findTypedOutput<T> (name);
+        int find (StringRef name) const
+        {
+            for (const auto& [known, index] : named)
+                if (known == name)
+                    return index;
+
+            return -1;
+        }
+
+        CompiledExpression program;
+        std::vector<std::pair<String, int>> named;
+        const ExpressionType* lastType = nullptr;
+    };
+
+    template <class T>
+    static ExpressionOutput<T> findOutput (const NodeOutputs& outputs, StringRef name)
+    {
+        const auto index = outputs.find (name);
+        const auto* type = index >= 0 ? outputs.program.getOutputType (index) : nullptr;
+
+        return type != nullptr && type->is<T>() ? ExpressionOutput<T> { index } : ExpressionOutput<T> {};
+    }
+
+    /* A group being compiled: its program, the lets it has declared, and the pattern or the filtered layer its
+       elements are drawn for, if any. */
+    struct GroupBuild
+    {
+        GroupBuild (const ExpressionContext& contextToUse, Node* ownerToUse, bool isRepeated)
+            : builder (contextToUse)
+            , owner (ownerToUse)
+            , repeated (isRepeated)
+        {
+        }
+
+        ExpressionProgramBuilder builder;
+        std::vector<bool> declaredLets;
+        Node* owner = nullptr;
+        bool repeated = false;
+    };
+
+    /* Compiles what follows into a group of its own, until it goes. */
+    struct GroupScope
+    {
+        explicit GroupScope (Compiler& compilerToUse, bool repeated = false)
+            : compiler (compilerToUse)
+            , previous (compilerToUse.currentGroup)
+        {
+            compiler.currentGroup = compiler.addGroup (repeated);
+        }
+
+        ~GroupScope()
+        {
+            compiler.currentGroup = previous;
+        }
+
+        Compiler& compiler;
+        const int previous;
+    };
+
+    int addGroup (bool repeated)
+    {
+        groups.push_back (std::make_unique<GroupBuild> (context, pattern, repeated));
+        return static_cast<int> (groups.size()) - 1;
     }
 
     //==============================================================================
@@ -1316,6 +1417,7 @@ private:
         for (const auto index : selectedLets)
         {
             statements.push_back (lets[static_cast<size_t> (index)].statement);
+            statements.back().let = index;
             letIsSelected[static_cast<size_t> (index)] = false;
         }
 
@@ -1344,52 +1446,161 @@ private:
         return String (text).trimStart();
     }
 
-    /* Maps a compiler error to the element property the statement that failed comes from. */
-    static Error locateError (const String& error,
-                              int failedStatement,
-                              const Statements& statements,
-                              const String& path,
-                              const DataTree& fallbackElement,
-                              const Identifier& fallbackProperty = {})
+    /* Adds statements to the program of a group: the lets of the drawing once for the group, where every element
+       after finds them, and the others in a scope, so that the next element assigns the same outputs anew. What a
+       discarded scope assigns is taken back: its statements are only compiled for the problems they have. */
+    NodeOutputs addStatements (GroupBuild& group, const Statements& statements, const DataTree& fallbackElement, bool discards)
     {
-        if (isPositiveAndBelow (failedStatement, static_cast<int> (statements.size())))
-        {
-            const auto& origin = statements[static_cast<size_t> (failedStatement)];
-            return {
-                origin.label + ": " + withoutPosition (error),
-                origin.element.isValid() ? origin.element : fallbackElement,
-                origin.property
-            };
-        }
-
-        return { path + ": " + error, fallbackElement, fallbackProperty };
-    }
-
-    /* Compiles the statements as the program they make, straight from their expressions. */
-    CompiledExpression compileStatements (const Statements& statements,
-                                          const String& path,
-                                          const DataTree& fallbackElement,
-                                          const Identifier& fallbackProperty = {},
-                                          StringArray* referencedSymbols = nullptr)
-    {
-        std::vector<Expression> nodes;
-        nodes.reserve (statements.size());
+        NodeOutputs outputs { group.builder.getProgram(), {}, nullptr };
+        bool isInScope = false;
 
         for (const auto& statement : statements)
-            nodes.push_back (statement.node);
+        {
+            if (statement.let >= 0)
+            {
+                // The lets come before what reads them
+                jassert (! isInScope);
 
-        const auto program = Expression::block (std::move (nodes));
+                if (group.declaredLets.size() < lets.size())
+                    group.declaredLets.resize (lets.size(), false);
 
-        if (referencedSymbols != nullptr)
-            *referencedSymbols = program.getReferencedSymbols();
+                if (group.declaredLets[static_cast<size_t> (statement.let)])
+                    continue;
 
-        int failedStatement = -1;
-        auto compiled = CompiledExpression::compile (program, context, failedStatement);
+                group.declaredLets[static_cast<size_t> (statement.let)] = true;
+            }
+            else if (! std::exchange (isInScope, true))
+            {
+                group.builder.beginScope();
+            }
 
-        if (compiled.failed())
-            throw locateError (compiled.getErrorMessage(), failedStatement, statements, path, fallbackElement, fallbackProperty);
+            const auto added = group.builder.add (statement.node);
 
-        return compiled.getReference();
+            if (added.failed())
+            {
+                throw Error {
+                    statement.label + ": " + withoutPosition (added.getErrorMessage()),
+                    statement.element.isValid() ? statement.element : fallbackElement,
+                    statement.property
+                };
+            }
+
+            if (const auto index = added.getValue(); index >= 0)
+            {
+                outputs.named.emplace_back (outputs.program.getOutputName (index), index);
+                outputs.lastType = outputs.program.getOutputType (index);
+            }
+        }
+
+        if (isInScope && discards)
+            group.builder.discardScope();
+        else if (isInScope)
+            group.builder.endScope();
+
+        return outputs;
+    }
+
+    /* Compiles the statements of an element into the program of its group, and tells the node what it is evaluated
+       with: the elements a repeat runs as its rows are in a group of theirs. */
+    NodeOutputs compileNode (Node& node, const Statements& statements, const DataTree& element)
+    {
+        auto& group = *groups[static_cast<size_t> (currentGroup)];
+        auto outputs = addStatements (group, statements, element, false);
+
+        if (! outputs.named.empty())
+        {
+            node.slot = currentGroup;
+            node.repeated = group.repeated;
+
+            node.isConstant = std::all_of (outputs.named.begin(), outputs.named.end(), [&outputs] (const auto& output)
+            {
+                return outputs.program.isOutputConstant (output.second);
+            });
+        }
+
+        return outputs;
+    }
+
+    /* Compiles statements for the problems they have, and returns the type of the last value they assign. The lets
+       of the drawing they read stay declared for the elements of the group. */
+    const ExpressionType* checkStatements (const Statements& statements, const DataTree& element)
+    {
+        return addStatements (*groups[static_cast<size_t> (currentGroup)], statements, element, true).lastType;
+    }
+
+    /* Finishes the programs of the groups, and tells what the style feeds each of them. The tile of a pattern, and
+       what a filtered layer draws, is kept while the elements drawn for it only read what it sets itself. */
+    void finishGroups()
+    {
+        result.groups.resize (groups.size());
+
+        for (size_t index = 0; index < groups.size(); ++index)
+        {
+            auto& group = *groups[index];
+            auto& built = result.groups[index];
+            built.repeated = group.repeated;
+
+            // A group with nothing to evaluate has no program
+            auto finished = group.builder.build();
+            if (finished.failed())
+                continue;
+
+            built.program = finished.getReference();
+            const auto& program = built.program;
+
+            for (int i = 0; i < program.getNumInputs(); ++i)
+            {
+                if (! program.usesInput (i))
+                    continue;
+
+                const auto name = program.getInputName (i);
+                bool keepsTile = false;
+
+                if (const auto found = propertyInputs.find (name); found != propertyInputs.end())
+                {
+                    built.properties.push_back ({ i, found->second.property, found->second.isSet });
+                }
+                else if (const auto level = parseIndexedName (name, levelPrefix); level >= 0)
+                {
+                    built.levels.push_back ({ i, level });
+                    keepsTile = group.owner != nullptr && level >= group.owner->boundsLevel;
+                }
+                else if (const auto pattern = parseIndexedName (name, patternPrefix); pattern >= 0)
+                {
+                    // Kept as long as the tile painted with is: told once every group is known
+                    built.patterns.push_back ({ i, pattern });
+                    keptWith.emplace_back (group.owner, result.patterns[(size_t) pattern].get());
+                    keepsTile = true;
+                }
+                else if (const auto loop = parseIndexedName (name, loopPrefix); loop >= 0)
+                {
+                    // A pattern is never inside a repeat, so the turns its elements read are those of its own repeats
+                    built.loops.push_back ({ i, loop });
+                    keepsTile = true;
+                }
+                else
+                {
+                    keepsTile = name == "_index";
+                }
+
+                if (group.owner != nullptr && ! keepsTile)
+                    group.owner->isStatic = false;
+            }
+        }
+
+        for (bool hasChanged = true; hasChanged;)
+        {
+            hasChanged = false;
+
+            for (const auto& [owner, other] : keptWith)
+            {
+                if (owner != nullptr && owner->isStatic && ! other->isStatic)
+                {
+                    owner->isStatic = false;
+                    hasChanged = true;
+                }
+            }
+        }
     }
 
     /* Declares a let under an internal name, so it can't clash with the outputs the elements assign, and returns its index. */
@@ -1409,7 +1620,7 @@ private:
         const auto index = static_cast<int> (lets.size());
         const auto symbol = letSymbol (index);
 
-        lets.push_back ({ { Expression::let (symbol, value.expression), label, element, property }, value.uses.lets });
+        lets.push_back ({ { Expression::let (symbol, value.expression), label, element, property, index }, value.uses.lets });
         symbols[name] = { symbol, index, true };
         return index;
     }
@@ -1425,53 +1636,6 @@ private:
     static String letSymbol (int index)
     {
         return "_let" + String (index);
-    }
-
-    void addSlot (Node& node, bool repeated)
-    {
-        node.slot = (int) result.evaluated.size();
-        node.repeated = repeated;
-        result.evaluated.push_back (&node);
-
-        const auto& program = node.getProgram();
-
-        for (int i = 0; i < program.getNumInputs(); ++i)
-        {
-            if (! program.usesInput (i))
-                continue;
-
-            // The tile of a pattern is kept while its elements only read what the pattern itself sets
-            const auto name = program.getInputName (i);
-            bool keepsTile = false;
-
-            if (const auto found = propertyInputs.find (name); found != propertyInputs.end())
-            {
-                node.properties.push_back ({ i, found->second.property, found->second.isSet });
-            }
-            else if (const auto level = parseIndexedName (name, levelPrefix); level >= 0)
-            {
-                node.levels.push_back ({ i, level });
-                keepsTile = pattern != nullptr && level >= pattern->boundsLevel;
-            }
-            else if (const auto index = parseIndexedName (name, patternPrefix); index >= 0)
-            {
-                node.patterns.push_back ({ i, index });
-                keepsTile = result.patterns[(size_t) index]->isStatic;
-            }
-            else if (const auto loop = parseIndexedName (name, loopPrefix); loop >= 0)
-            {
-                // A pattern is never inside a repeat, so the turns its elements read are those of its own repeats
-                node.loops.push_back ({ i, loop });
-                keepsTile = true;
-            }
-            else
-            {
-                keepsTile = name == "_index";
-            }
-
-            if (pattern != nullptr && ! keepsTile)
-                pattern->isStatic = false;
-        }
     }
 
     /* The answers about the component decide whether another component can share the compilation, so
@@ -1639,13 +1803,7 @@ private:
         auto statements = selectLets (value.uses);
         statements.push_back ({ value.expression, label, element, property });
 
-        const auto program = compileStatements (statements, label, element, property);
-        const ExpressionType* actual = nullptr;
-
-        for (int i = 0; i < program.getNumOutputs(); ++i)
-            if (program.getOutputName (i) == "result")
-                actual = program.getOutputType (i);
-
+        const auto* actual = checkStatements (statements, element);
         jassert (actual != nullptr);
 
         const auto* expected = drawingScope.getExpressionType (type, ComponentProperty::Type::any);
@@ -1721,7 +1879,7 @@ private:
 
                 auto check = selectLets (usesOfLet (let));
                 check.push_back ({ Expression::symbol (letSymbol (let)), path + ".value", element, "value" });
-                compileStatements (check, path + ".value", element, "value");
+                checkStatements (check, element);
                 continue;
             }
 
@@ -1742,6 +1900,8 @@ private:
                 if (*sinks.filter != nullptr)
                     fail (path + ": a 'layer' is drawn through a single 'filter'", element);
 
+                // The filter is evaluated where its layer is: what the layer holds is not drawn again for it
+                const ScopedValueSetter<int> evaluating (currentGroup, filterGroup);
                 *sinks.filter = compileFilter (element, path, scope);
                 continue;
             }
@@ -1880,7 +2040,7 @@ private:
 
         auto check = selectLets (usesOfLet (let));
         check.push_back ({ Expression::output ("_color", Expression::symbol (letSymbol (let))), path + ".color", element, "color" });
-        compileStatements (check, path + ".color", element, "color");
+        checkStatements (check, element);
 
         return inner;
     }
@@ -1941,10 +2101,10 @@ private:
         }
 
         statements.insert (statements.end(), checks.begin(), checks.end());
-        compileStatements (statements, path, element);
+        checkStatements (statements, element);
     }
 
-    /* Compiles properties of an element into the program of its node, after the statements it always needs. */
+    /* Compiles properties of an element into the program of its group, after the statements it always needs. */
     void compileProperties (Node& node, const DataTree& element, const String& path, const Scope& scope, const std::vector<PropertyEntry>& properties, Statements assignments = {})
     {
         compileProperties (node, element, path, scope, properties, std::move (assignments), Uses());
@@ -1977,23 +2137,23 @@ private:
         auto statements = selectLets (uses);
         statements.insert (statements.end(), assignments.begin(), assignments.end());
 
-        node.program = compileStatements (statements, path, element);
-        node.visible = findOutput<bool> (node.program, "visible");
-        node.opacity = findOutput<float> (node.program, "opacity");
-        node.blend = findOutput<BlendMode> (node.program, "blend");
-        node.transform = findOutput<AffineTransform> (node.program, "transform");
-        node.area = findOutput<Rectangle<float>> (node.program, "_area");
-        node.viewBox = findOutput<Rectangle<float>> (node.program, "_viewBox");
-        node.fitting = findOutput<Fitting> (node.program, "_fitting");
-        node.justification = findOutput<Justification::Flags> (node.program, "_justification");
-        node.size = findOutput<Size<float>> (node.program, "_size");
-        node.reference = findOutput<Point<float>> (node.program, "_reference");
-        node.angle = findOutput<float> (node.program, "_angle");
-        node.clip = findOutput<Rectangle<float>> (node.program, "clip");
-        node.clipPath = findOutput<Path> (node.program, "clipPath");
-        node.maskPath = findOutput<Path> (node.program, "_maskPath");
-        node.maskMode = findOutput<LayerMaskMode> (node.program, "_maskMode");
-        addSlot (node, false);
+        lastOutputs = compileNode (node, statements, element);
+        const auto& outputs = lastOutputs;
+        node.visible = findOutput<bool> (outputs, "visible");
+        node.opacity = findOutput<float> (outputs, "opacity");
+        node.blend = findOutput<BlendMode> (outputs, "blend");
+        node.transform = findOutput<AffineTransform> (outputs, "transform");
+        node.area = findOutput<Rectangle<float>> (outputs, "_area");
+        node.viewBox = findOutput<Rectangle<float>> (outputs, "_viewBox");
+        node.fitting = findOutput<Fitting> (outputs, "_fitting");
+        node.justification = findOutput<Justification::Flags> (outputs, "_justification");
+        node.size = findOutput<Size<float>> (outputs, "_size");
+        node.reference = findOutput<Point<float>> (outputs, "_reference");
+        node.angle = findOutput<float> (outputs, "_angle");
+        node.clip = findOutput<Rectangle<float>> (outputs, "clip");
+        node.clipPath = findOutput<Path> (outputs, "clipPath");
+        node.maskPath = findOutput<Path> (outputs, "_maskPath");
+        node.maskMode = findOutput<LayerMaskMode> (outputs, "_maskMode");
     }
 
     std::unique_ptr<Node> compileGroup (const DataTree& element, const String& path, const Scope& outerScope)
@@ -2237,10 +2397,11 @@ private:
     }
 
     /* Finds the outputs of the program of a node holding the values of the properties of the shader it runs. */
-    static void bindUniforms (Node& node)
+    void bindUniforms (Node& node) const
     {
+        // The outputs are those the node was just compiled with, none when it has nothing to evaluate
         for (const auto& property : node.shader->properties)
-            node.shader->outputs.push_back (node.program.findOutput (uniformPrefix + property.name.toString()));
+            node.shader->outputs.push_back (node.slot >= 0 ? lastOutputs.find (uniformPrefix + property.name.toString()) : -1);
     }
 
     /* Paints a shader found by name in the bounds of where it is used: what its block declares is set as the properties
@@ -2289,10 +2450,17 @@ private:
         node->boundsLevel = numLevels++;
 
         static const auto properties = makePropertyEntries ({ "tile:_area", "viewBox:_viewBox", "fitting:_fitting", "justification:_justification", "transform" });
-        compileProperties (*node, element, path, scope, properties);
+
+        // Where its tiles are is evaluated once per paint, whatever is being drawn when it is first painted with,
+        // and its tile when it is drawn: each is a group of its own
+        {
+            const GroupScope placing (*this);
+            compileProperties (*node, element, path, scope, properties);
+        }
 
         {
             const ScopedValueSetter<Node*> compiling (pattern, node.get());
+            const GroupScope tile (*this);
             compileElements (element, path, enterLevel (scope, node->boundsLevel), Placement::normal, node->children);
         }
 
@@ -2335,8 +2503,16 @@ private:
         else if (units.isNotEmpty() && units != "strokeWidth")
             fail (path + ".units: expected 'strokeWidth' or 'userSpace'", element, "units");
 
-        compileProperties (*node, element, path, scope, *properties, std::move (defaults));
-        compileElements (element, path, enterLevel (scope, node->boundsLevel), Placement::normal, node->children);
+        // A marker is evaluated for every shape it is drawn on, and what it holds for the bounds it is given there
+        {
+            const GroupScope placing (*this);
+            compileProperties (*node, element, path, scope, *properties, std::move (defaults));
+        }
+
+        {
+            const GroupScope content (*this);
+            compileElements (element, path, enterLevel (scope, node->boundsLevel), Placement::normal, node->children);
+        }
 
         result.markers.push_back (std::move (node));
         return (int) result.markers.size() - 1;
@@ -2382,12 +2558,16 @@ private:
         }
 
         {
+            // What a filtered layer holds is a group of its own, which tells when it has to be drawn again
             const ScopedValueSetter<Node*> compiling (pattern, isFiltered ? node.get() : pattern);
+            const ScopedValueSetter<int> filtering (filterGroup, currentGroup);
+            const std::optional<GroupScope> content (isFiltered ? std::optional<GroupScope> (std::in_place, *this) : std::nullopt);
             compileElements (element, path, scope.enter(), Placement::normal, node->children, { &node->masks, &node->clipShapes, &node->filter });
         }
 
-        if (isFiltered && ! node->isStatic && outerPattern != nullptr)
-            outerPattern->isStatic = false;
+        // The tile the layer is part of is kept only while what the layer draws is: told once every group is known
+        if (isFiltered)
+            keptWith.emplace_back (outerPattern, node.get());
 
         if (isFiltered && (! node->masks.empty() || element.hasProperty ("mask")))
             fail (path + ": a 'layer' with a 'filter' can't be masked, put it inside the masked 'layer'", element);
@@ -2526,11 +2706,11 @@ private:
 
         auto statements = selectLets (uses);
         statements.insert (statements.end(), assignments.begin(), assignments.end());
-        node->program = compileStatements (statements, path, element);
+        const auto outputs = compileNode (*node, statements, element);
 
-        const auto number = [&node] (const char* name)
+        const auto number = [&outputs] (const char* name)
         {
-            return findOutput<float> (node->program, "_" + String (name));
+            return findOutput<float> (outputs, "_" + String (name));
         };
 
         primitive.deviation = number ("deviation");
@@ -2544,10 +2724,10 @@ private:
         primitive.saturate = number ("saturate");
         primitive.hueRotate = number ("hueRotate");
         primitive.coefficients = { number ("k1"), number ("k2"), number ("k3"), number ("k4") };
-        primitive.offset = findOutput<Point<float>> (node->program, "_offset");
-        primitive.position = findOutput<Point<float>> (node->program, "_position");
-        primitive.color = findOutput<Color> (node->program, "_color");
-        primitive.mode = findOutput<BlendMode> (node->program, "blend");
+        primitive.offset = findOutput<Point<float>> (outputs, "_offset");
+        primitive.position = findOutput<Point<float>> (outputs, "_position");
+        primitive.color = findOutput<Color> (outputs, "_color");
+        primitive.mode = findOutput<BlendMode> (outputs, "blend");
 
         // A value of another type leaves its output not found
         const auto expect = [&] (const char* property, bool wasFound, const char* type)
@@ -2561,7 +2741,6 @@ private:
         expect ("color", primitive.color.isValid(), "color");
         expect ("mode", primitive.mode.isValid(), "blend mode");
 
-        addSlot (*node, false);
         return node;
     }
 
@@ -2607,8 +2786,7 @@ private:
             auto statements = selectLets (uses);
             statements.insert (statements.end(), assignments.begin(), assignments.end());
 
-            node->program = compileStatements (statements, path, element);
-            addSlot (*node, false);
+            lastOutputs = compileNode (*node, statements, element);
         }
 
         bindUniforms (*node);
@@ -2728,19 +2906,20 @@ private:
         auto node = std::make_unique<Node>();
         node->kind = kind;
         node->svgInlineOnly = inlineOnly;
-        node->program = compileStatements (statements, path, element);
-        node->area = findOutput<Rectangle<float>> (node->program, "_area");
-        node->source = findOutput<String> (node->program, "_source");
-        node->fitting = findOutput<Fitting> (node->program, "_fitting");
-        node->justification = findOutput<Justification::Flags> (node->program, "_justification");
-        node->opacity = findOutput<float> (node->program, "opacity");
-        node->blend = findOutput<BlendMode> (node->program, "blend");
-        node->tint = findOutput<Color> (node->program, "tint");
-        node->transform = findOutput<AffineTransform> (node->program, "transform");
-        node->clip = findOutput<Rectangle<float>> (node->program, "clip");
-        node->clipPath = findOutput<Path> (node->program, "clipPath");
-        node->visible = findOutput<bool> (node->program, "visible");
-        addSlot (*node, repeated);
+        node->cache = result.numMedia++;
+
+        const auto outputs = compileNode (*node, statements, element);
+        node->area = findOutput<Rectangle<float>> (outputs, "_area");
+        node->source = findOutput<String> (outputs, "_source");
+        node->fitting = findOutput<Fitting> (outputs, "_fitting");
+        node->justification = findOutput<Justification::Flags> (outputs, "_justification");
+        node->opacity = findOutput<float> (outputs, "opacity");
+        node->blend = findOutput<BlendMode> (outputs, "blend");
+        node->tint = findOutput<Color> (outputs, "tint");
+        node->transform = findOutput<AffineTransform> (outputs, "transform");
+        node->clip = findOutput<Rectangle<float>> (outputs, "clip");
+        node->clipPath = findOutput<Path> (outputs, "clipPath");
+        node->visible = findOutput<bool> (outputs, "visible");
         return node;
     }
 
@@ -2809,19 +2988,18 @@ private:
         node->kind = Node::Kind::part;
         node->part = Identifier (name);
         node->placesPart = element.hasProperty ("bounds");
-        node->program = compileStatements (statements, path, element);
-        node->area = findOutput<Rectangle<float>> (node->program, "_area");
-        node->fill = findOutput<Color> (node->program, "fill");
-        node->stroke = findOutput<Color> (node->program, "stroke");
-        node->strokeWidth = findOutput<float> (node->program, "strokeWidth");
-        node->opacity = findOutput<float> (node->program, "opacity");
-        node->blend = findOutput<BlendMode> (node->program, "blend");
-        node->tint = findOutput<Color> (node->program, "tint");
-        node->transform = findOutput<AffineTransform> (node->program, "transform");
-        node->clip = findOutput<Rectangle<float>> (node->program, "clip");
-        node->clipPath = findOutput<Path> (node->program, "clipPath");
-        node->visible = findOutput<bool> (node->program, "visible");
-        addSlot (*node, false);
+        const auto outputs = compileNode (*node, statements, element);
+        node->area = findOutput<Rectangle<float>> (outputs, "_area");
+        node->fill = findOutput<Color> (outputs, "fill");
+        node->stroke = findOutput<Color> (outputs, "stroke");
+        node->strokeWidth = findOutput<float> (outputs, "strokeWidth");
+        node->opacity = findOutput<float> (outputs, "opacity");
+        node->blend = findOutput<BlendMode> (outputs, "blend");
+        node->tint = findOutput<Color> (outputs, "tint");
+        node->transform = findOutput<AffineTransform> (outputs, "transform");
+        node->clip = findOutput<Rectangle<float>> (outputs, "clip");
+        node->clipPath = findOutput<Path> (outputs, "clipPath");
+        node->visible = findOutput<bool> (outputs, "visible");
         return node;
     }
 
@@ -2846,21 +3024,17 @@ private:
         statements.push_back ({ Expression::output ("_start", first), path + ".from", element, "from" });
         statements.push_back ({ Expression::output ("_end", Expression::call ("int", { to.expression })), path + ".to", element, "to" });
 
-        StringArray referencedSymbols;
-        node->program = compileStatements (statements, path, element, {}, &referencedSymbols);
-        node->start = findOutput<int> (node->program, "_start");
-        node->end = findOutput<int> (node->program, "_end");
+        const auto outputs = compileNode (*node, statements, element);
+        node->start = findOutput<int> (outputs, "_start");
+        node->end = findOutput<int> (outputs, "_end");
 
-        const bool hasRuntimeInputs = std::any_of (referencedSymbols.begin(), referencedSymbols.end(), [&] (const String& symbol)
-        {
-            return node->program.findInput (symbol) >= 0;
-        });
+        // A range that is known when compiling is counted now
+        const auto constantStart = outputs.program.getConstantOutput (node->start);
+        const auto constantEnd = outputs.program.getConstantOutput (node->end);
 
-        if (! hasRuntimeInputs)
+        if (constantStart.has_value() && constantEnd.has_value())
         {
-            ExpressionState constantState (node->program, 1);
-            constantState.evaluate();
-            const auto count = static_cast<int64> (constantState.get (node->end)) - static_cast<int64> (constantState.get (node->start));
+            const auto count = static_cast<int64> (*constantEnd) - static_cast<int64> (*constantStart);
 
             if (count > maxRepeatCount)
                 fail (path + ": repeat count (" + String (count) + ") exceeds the maximum of " + String (maxRepeatCount), element, "to");
@@ -2877,12 +3051,13 @@ private:
         if (isLoop)
             node->loopLevel = numLoops++;
 
-        addSlot (*node, false);
-
         auto inner = scope.enter();
         declare (inner, name, { first + Expression::symbol (isLoop ? loopPrefix + String (node->loopLevel) : String ("_index")), from.uses }, path, path + ".from", element, "from");
 
+        // What is drawn turn after turn is evaluated at every turn, and the shapes run as the rows of the repeat
+        // for all its rows at once: a group of its own either way, which only evaluates what the repeat holds
         const ScopedValueSetter<int> repeating (repeatDepth, repeatDepth + 1);
+        const GroupScope evaluating (*this, ! isLoop);
         compileElements (element, path, std::move (inner), isLoop ? Placement::loop : Placement::repeat, node->children);
         return node;
     }
@@ -3061,26 +3236,31 @@ private:
         statements.insert (statements.end(), std::make_move_iterator (own.begin()), std::make_move_iterator (own.end()));
         statements.insert (statements.end(), std::make_move_iterator (paint.begin()), std::make_move_iterator (paint.end()));
 
-        auto created = ExpressionDrawing::create (compileStatements (statements, path, element));
+        auto node = std::make_unique<Node>();
+        const auto outputs = compileNode (*node, statements, element);
+
+        auto created = ExpressionDrawing::create (outputs.program, [&outputs] (StringRef name)
+        {
+            return outputs.find (name);
+        });
+
         if (created.failed())
             fail (path + ": " + created.getErrorMessage(), element);
 
-        auto node = std::make_unique<Node>();
         node->drawing = std::move (created.getReference());
+        node->cache = result.numShapes++;
         node->markers = markers;
 
         if (node->hasMarkers())
         {
-            const auto& program = node->drawing.getProgram();
-            node->visible = findOutput<bool> (program, "visible");
-            node->opacity = findOutput<float> (program, "opacity");
-            node->strokeWidth = findOutput<float> (program, "strokeWidth");
-            node->transform = findOutput<AffineTransform> (program, "transform");
-            node->clip = findOutput<Rectangle<float>> (program, "clip");
-            node->clipPath = findOutput<Path> (program, "clipPath");
+            node->visible = findOutput<bool> (outputs, "visible");
+            node->opacity = findOutput<float> (outputs, "opacity");
+            node->strokeWidth = findOutput<float> (outputs, "strokeWidth");
+            node->transform = findOutput<AffineTransform> (outputs, "transform");
+            node->clip = findOutput<Rectangle<float>> (outputs, "clip");
+            node->clipPath = findOutput<Path> (outputs, "clipPath");
         }
 
-        addSlot (*node, repeated);
         return node;
     }
 
@@ -3100,6 +3280,15 @@ private:
     int numLevels = 1;
     int numLoops = 0;
     int repeatDepth = 0;
+
+    // The groups being compiled, the one the elements go to, and what is kept only as long as something else is
+    std::vector<std::unique_ptr<GroupBuild>> groups;
+    std::vector<std::pair<Node*, const Node*>> keptWith;
+    int currentGroup = -1;
+    int filterGroup = -1;
+
+    // What the node compiled last assigns, for the shader it runs to find its uniforms
+    NodeOutputs lastOutputs;
 };
 
 //==============================================================================
@@ -3312,7 +3501,9 @@ ResultValue<DrawingStyle::Ptr> DrawingStyle::create (Component& target,
 void DrawingStyle::instantiate (std::shared_ptr<const Compiled> compiledToUse, const ShaderResolver& shaderResolver)
 {
     compiled = std::move (compiledToUse);
-    slots = std::make_unique<Slot[]> (compiled->evaluated.size());
+    slots = std::make_unique<Slot[]> (compiled->groups.size());
+    shapeCaches = std::make_unique<ExpressionDrawing::Cache[]> ((size_t) compiled->numShapes);
+    media = std::make_unique<Media[]> ((size_t) compiled->numMedia);
     shaderStates = std::make_unique<ShaderState[]> (compiled->shaders.size());
     propertyValues.resize (compiled->properties.size());
     propertyArrays.resize (compiled->properties.size());
@@ -3324,7 +3515,19 @@ void DrawingStyle::instantiate (std::shared_ptr<const Compiled> compiledToUse, c
         patternSources.push_back (std::make_unique<PatternSource> (*this, *pattern));
 
     for (const auto* layer : compiled->filtered)
-        filterSources.push_back (std::make_unique<FilterSource> (*this, *layer));
+    {
+        auto& source = *filterSources.emplace_back (std::make_unique<FilterSource> (*this, *layer));
+
+        // A layer that is drawn once and filtered once only keeps what the filter made of it. One whose
+        // elements or whose filter may change keeps what it draws too, for the filter to run on it again
+        const bool isFilterConstant = layer->filter != nullptr
+                                   && std::all_of (layer->filter->children.begin(), layer->filter->children.end(), [] (const auto& primitive)
+        {
+            return primitive->isConstant && primitive->shader == nullptr;
+        });
+
+        source.setKeepsContent (! (layer->isStatic && isFilterConstant));
+    }
 
     // The compilation is shared with styles finding other shaders under the same names, so each keeps the ones it found
     bool isGivenTime = false;
@@ -3342,18 +3545,25 @@ void DrawingStyle::instantiate (std::shared_ptr<const Compiled> compiledToUse, c
     if (auto* target = targetComponent.get(); target != nullptr && isGivenTime)
         frameAttachment.emplace (*target, bindFront (&DrawingStyle::advance, this));
 
-    for (size_t i = 0; i < compiled->evaluated.size(); ++i)
+    for (size_t i = 0; i < compiled->groups.size(); ++i)
     {
-        const auto& node = *compiled->evaluated[i];
+        const auto& group = compiled->groups[i];
         auto& slot = slots[i];
 
-        slot.state = std::make_unique<ExpressionState> (node.getProgram(), node.repeated ? 64 : 1);
-        slot.inputs = scope.bindInputs (node.getProgram());
+        if (group.program.getNumOutputs() == 0)
+            continue;
 
-        if (node.repeated)
+        // The rows of a repeat are told by their index alone: what does not read it is kept once for them all
+        const int rowInputs[] { getDrawingBaseContext().index.index };
+
+        slot.state = group.repeated ? std::make_unique<ExpressionState> (group.program, 64, rowInputs)
+                                    : std::make_unique<ExpressionState> (group.program, 1);
+        slot.inputs = scope.bindInputs (group.program);
+
+        if (group.repeated)
             slot.state->bindRowIndex (getDrawingBaseContext().index);
 
-        for (const auto& dependency : scope.getDependencies (node.getProgram()))
+        for (const auto& dependency : scope.getDependencies (group.program))
         {
             if (dependency.component == nullptr)
                 continue;
@@ -3530,8 +3740,8 @@ void DrawingStyle::setImageResolver (ImageResolver newResolver)
     imageResolver = std::move (newResolver);
 
     // The images found so far, and what was drawn with them, may not be what the resolver gives
-    for (size_t i = 0; i < compiled->evaluated.size(); ++i)
-        slots[i].imageCache.clear();
+    for (int i = 0; i < compiled->numMedia; ++i)
+        media[(size_t) i].imageCache.clear();
 
     redrawPictures();
 }
@@ -3558,10 +3768,10 @@ void DrawingStyle::followDocument (ComponentDocument* document)
     if (documentLink == nullptr || ! documentLink->follow (document))
         return;
 
-    for (size_t i = 0; i < compiled->evaluated.size(); ++i)
+    for (int i = 0; i < compiled->numMedia; ++i)
     {
-        slots[i].imageCache.clear();
-        slots[i].svgCache.clear();
+        media[(size_t) i].imageCache.clear();
+        media[(size_t) i].svgCache.clear();
     }
 }
 
@@ -3575,8 +3785,8 @@ void DrawingStyle::forgetPictures (const String& path)
 
     size_t numForgotten = 0;
 
-    for (size_t i = 0; i < compiled->evaluated.size(); ++i)
-        numForgotten += std::erase_if (slots[i].imageCache, isRead) + std::erase_if (slots[i].svgCache, isRead);
+    for (int i = 0; i < compiled->numMedia; ++i)
+        numForgotten += std::erase_if (media[(size_t) i].imageCache, isRead) + std::erase_if (media[(size_t) i].svgCache, isRead);
 
     if (numForgotten > 0)
         redrawPictures();
@@ -3615,7 +3825,7 @@ Rectangle<float> DrawingStyle::readComponent (const Component& component)
     const auto bounds = component.getLocalBounds();
 
     ++paintSerial;
-    levelBounds.front() = bounds;
+    setLevelBounds (0, bounds);
 
     return bounds;
 }
@@ -3708,7 +3918,7 @@ bool DrawingStyle::enterGroupBounds (const Node& node, Slot& slot, AffineTransfo
                     : AffineTransform::translation (area.getX(), area.getY());
     }
 
-    levelBounds[(size_t) node.boundsLevel] = childBounds;
+    setLevelBounds (node.boundsLevel, childBounds);
     return true;
 }
 
@@ -3746,17 +3956,26 @@ Rectangle<float> DrawingStyle::measureNode (const Node& node,
 
     if (node.kind == Node::Kind::shape)
     {
-        const auto outline = node.drawing.getOutline (*slot->state, numRows);
+        const auto outline = getShapeOutline (node, *slot, numRows, true);
         auto bounds = outline.getBoundsTransformed (transform);
 
         // Shapes turning the same way add up under the non-zero rule, however they overlap
         if (measuredOutline != nullptr)
             measuredOutline->appendPath (outline.isClockwise() ? outline : outline.reversed(), transform);
 
-        const auto glyphs = node.drawing.getLabelBounds (*slot->state, numRows, &context.font).transformed (transform);
+        const auto labelBounds = [&] (bool ofGlyphs)
+        {
+            if (! node.repeated)
+                return node.drawing.getEvaluatedLabelBounds (*slot->state, &context.font, ofGlyphs);
+
+            slot->collectedRows = -1;
+            return node.drawing.getLabelBounds (*slot->state, numRows, &context.font, ofGlyphs);
+        };
+
+        const auto glyphs = labelBounds (true).transformed (transform);
 
         if (bounds.isEmpty())
-            bounds = node.drawing.getLabelBounds (*slot->state, numRows, &context.font, false).transformed (transform);
+            bounds = labelBounds (false).transformed (transform);
 
         measured[index].bounds = bounds;
         measured[index].textBounds = glyphs;
@@ -3770,7 +3989,7 @@ Rectangle<float> DrawingStyle::measureNode (const Node& node,
 
         for (int startRow = 0; startRow < numRows;)
         {
-            const auto numEvaluated = slot->state->evaluateBlock (startRow, numRows - startRow);
+            const auto numEvaluated = evaluateRows (node, *slot, startRow, numRows);
             if (numEvaluated <= 0)
                 break;
 
@@ -3804,13 +4023,8 @@ Rectangle<float> DrawingStyle::measureNode (const Node& node,
         return Rectangle<float>();
     };
 
-    if (slot != nullptr)
-    {
-        slot->state->evaluate();
-
-        if (node.visible.isValid() && ! slot->state->get (node.visible))
-            return skip();
-    }
+    if (slot != nullptr && node.visible.isValid() && ! slot->state->get (node.visible))
+        return skip();
 
     Rectangle<float> bounds;
 
@@ -3838,7 +4052,7 @@ Rectangle<float> DrawingStyle::measureNode (const Node& node,
 
             for (int turn = 0; turn < count; ++turn)
             {
-                loopIndices[(size_t) node.loopLevel] = turn;
+                setLoopIndex (node.loopLevel, turn);
 
                 // An element is told once: what a turn draws is added to what the turns before it drew
                 std::vector<ElementBounds> drawn;
@@ -3944,8 +4158,6 @@ void DrawingStyle::measureFilterShaders (const Node& filterNode,
     if (filterSlot == nullptr)
         return;
 
-    filterSlot->state->evaluate();
-
     const auto region = filterSlot->state->get (filterNode.area);
 
     for (const auto& child : filterNode.children)
@@ -3953,72 +4165,190 @@ void DrawingStyle::measureFilterShaders (const Node& filterNode,
             measured.push_back ({ child->path, child->type, child->id, region.transformed (transform), {}, numRows, readFilterUniforms (*child, context, region, transform, 1.0f) });
 }
 
-/* Gives the state of a node what its program reads, but the turns of the repeats around it: the component, the font,
-   the properties of the drawing, the bounds of the levels below a given one and the patterns defined below it.
-   Returns the revisions of the patterns the node paints with, added up. */
-uint32 DrawingStyle::feedInputs (const Node& node, Slot& slot, const PaintContext& context, int numLevels)
+/* Makes a rectangle the bounds of a level, and a turn the index of a repeat: the groups reading them are given
+   them again once one is another. */
+void DrawingStyle::setLevelBounds (int level, const Rectangle<float>& bounds)
 {
-    const auto& base = getDrawingBaseContext();
+    auto& current = levelBounds[(size_t) level];
+
+    if (current == bounds)
+        return;
+
+    current = bounds;
+    ++contextSerial;
+}
+
+void DrawingStyle::setLoopIndex (int loop, int turn)
+{
+    auto& current = loopIndices[(size_t) loop];
+
+    if (current == turn)
+        return;
+
+    current = turn;
+    ++contextSerial;
+}
+
+/* Gives the state of a group what its program reads, but the turns of the repeats around it: the component, the
+   font and the properties of the drawing, once per paint, then the bounds of the levels below a given one and the
+   patterns defined below it. Returns the revisions of the patterns the group paints with, added up. */
+uint32 DrawingStyle::feedInputs (const Group& group, Slot& slot, const PaintContext& context, int numLevels)
+{
+    auto& state = *slot.state;
+
+    if (slot.fedSerial != paintSerial)
+    {
+        const auto& base = getDrawingBaseContext();
+
+        slot.fedSerial = paintSerial;
+        state.set (base.bounds, levelBounds.front());
+        state.set (base.font, context.font);
+        scope.updateInputs (slot.inputs, state);
+
+        for (const auto& input : group.properties)
+        {
+            const auto& value = propertyValues[(size_t) input.property];
+            const auto& property = compiled->properties[(size_t) input.property];
+
+            if (input.isSet)
+                state.set (ExpressionInput<bool> { input.input }, ! value.isVoid());
+            else if (const auto& series = propertySeries[(size_t) input.property])
+                DrawingScope::bindArrayView (state, input.input, property.elementType, *series);
+            else if (property.type == ComponentProperty::Type::array)
+                propertyArrays[(size_t) input.property].attach (state, input.input);
+            else if (! value.isVoid())
+                DrawingScope::setInputValue (state, input.input, property.type, property.elementType, value, propertyArrays[(size_t) input.property]);
+        }
+    }
+
+    for (const auto& input : group.levels)
+        if (input.index < numLevels)
+            state.set (ExpressionInput<Rectangle<float>> { input.input }, levelBounds[(size_t) input.index]);
+
     uint32 patternRevisions = 0;
 
-    slot.state->set (base.bounds, levelBounds.front());
-    slot.state->set (base.font, context.font);
-    scope.updateInputs (slot.inputs, *slot.state);
-
-    for (const auto& input : node.levels)
-        if (input.index < numLevels)
-            slot.state->set (ExpressionInput<Rectangle<float>> { input.input }, levelBounds[(size_t) input.index]);
-
-    for (const auto& input : node.patterns)
+    for (const auto& input : group.patterns)
     {
         auto& pattern = *patternSources[(size_t) input.index];
 
         if (pattern.node.boundsLevel < numLevels)
-            slot.state->set (ExpressionInput<PatternPaint> { input.input }, preparePattern (input.index, context).paint);
+            state.set (ExpressionInput<PatternPaint> { input.input }, preparePattern (input.index, context).paint);
 
         patternRevisions += pattern.revision;
-    }
-
-    for (const auto& input : node.properties)
-    {
-        const auto& value = propertyValues[(size_t) input.property];
-        const auto& property = compiled->properties[(size_t) input.property];
-
-        if (input.isSet)
-            slot.state->set (ExpressionInput<bool> { input.input }, ! value.isVoid());
-        else if (const auto& series = propertySeries[(size_t) input.property])
-            DrawingScope::bindArrayView (*slot.state, input.input, property.elementType, *series);
-        else if (property.type == ComponentProperty::Type::array)
-            propertyArrays[(size_t) input.property].attach (*slot.state, input.input);
-        else if (! value.isVoid())
-            DrawingScope::setInputValue (*slot.state, input.input, property.type, property.elementType, value, propertyArrays[(size_t) input.property]);
     }
 
     return patternRevisions;
 }
 
+/* Returns the state of the group a node is evaluated with, given what it reads and evaluated: once per paint, and
+   again when the style set a level or a turn it reads to something else. The rows of a repeat are evaluated by
+   what draws them. */
 DrawingStyle::Slot* DrawingStyle::prepare (const Node& node, const PaintContext& context)
 {
     if (node.slot < 0)
         return nullptr;
 
+    const auto& group = compiled->groups[(size_t) node.slot];
     auto& slot = slots[(size_t) node.slot];
+    auto& state = *slot.state;
 
-    slot.patternRevisions = feedInputs (node, slot, context, compiled->numLevels);
+    if (slot.preparedSerial != paintSerial || slot.contextSerial != contextSerial)
+    {
+        slot.preparedSerial = paintSerial;
+        slot.contextSerial = contextSerial;
+        slot.patternRevisions = feedInputs (group, slot, context, compiled->numLevels);
 
-    for (const auto& input : node.loops)
-        slot.state->set (ExpressionInput<int> { input.input }, loopIndices[(size_t) input.index]);
+        for (const auto& input : group.loops)
+            state.set (ExpressionInput<int> { input.input }, loopIndices[(size_t) input.index]);
+    }
+
+    if (! group.repeated && (slot.evaluatedSerial != paintSerial || state.hasChangedInputs()))
+    {
+        slot.evaluatedSerial = paintSerial;
+        state.evaluate();
+    }
 
     return &slot;
 }
 
+/* Evaluates rows of a node run as the rows of a repeat, and returns how many were. A node evaluated with its group
+   has its one row evaluated already. */
+int DrawingStyle::evaluateRows (const Node& node, Slot& slot, int startRow, int numRows)
+{
+    if (node.repeated)
+    {
+        slot.collectedRows = -1;
+        return slot.state->evaluateBlock (startRow, numRows - startRow);
+    }
+
+    jassert (numRows == 1);
+    return startRow == 0 ? 1 : 0;
+}
+
+Path DrawingStyle::getShapeOutline (const Node& node, Slot& slot, int numRows, bool applyTransforms)
+{
+    if (! node.repeated)
+        return node.drawing.getEvaluatedOutline (*slot.state, applyTransforms);
+
+    slot.collectedRows = -1;
+    return node.drawing.getOutline (*slot.state, numRows, applyTransforms);
+}
+
+/* Draws what a repeat of shapes holds for its rows. The rows are evaluated once for all the shapes, each taking
+   its own from every block of them, then each element is drawn for all its rows, in its turn. While the group
+   reads what it read when the rows were last taken, they are not evaluated: the shapes draw the ones they kept. */
+void DrawingStyle::drawRows (Graphics& g, const Node& repeat, const PaintContext& context, int numRows)
+{
+    Slot* rows = nullptr;
+
+    for (const auto& child : repeat.children)
+        if (auto* slot = prepare (*child, context); slot != nullptr && child->kind == Node::Kind::shape)
+            rows = slot;
+
+    if (rows != nullptr && ! (rows->collectedRows == numRows && rows->state->isUpToDate()))
+    {
+        for (int startRow = 0; startRow < numRows;)
+        {
+            const auto numEvaluated = rows->state->evaluateBlock (startRow, numRows - startRow);
+            if (numEvaluated <= 0)
+                break;
+
+            bool hasTakenRows = false;
+
+            for (const auto& child : repeat.children)
+                if (child->kind == Node::Kind::shape)
+                    hasTakenRows = child->drawing.collectRows (*rows->state, startRow, numRows, shapeCaches[(size_t) child->cache]) || hasTakenRows;
+
+            // The first block told every shape that its rows are the ones it kept
+            if (! hasTakenRows)
+                break;
+
+            startRow += numEvaluated;
+        }
+    }
+
+    drawNodes (g, repeat.children, context, numRows);
+
+    // What else the repeat holds was evaluated for the same rows
+    if (rows != nullptr)
+        rows->collectedRows = numRows;
+}
+
 /* Tells whether the elements of a tile or of a filtered layer may draw something else than they did the last time
-   they were drawn, without evaluating them: they can't while each of their programs still reads what it was last
+   they were drawn, without evaluating them: they can't while each of their groups still reads what it was last
    evaluated with, which was when they were drawn. Whatever evaluates them elsewhere, as measuring or drawing a
    layer without its filter do, has to mark what is kept of them. Only what comes from around them is given to
    their programs: the levels from the given one on, the patterns defined there and the turns of the repeats, none
    of which is around a tile or a filtered layer, are made of what the elements before them read. What a repeat
    draws turn after turn is told for all its turns. */
+bool DrawingStyle::hasContentChangedSince (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels)
+{
+    // Each group is asked anew
+    ++checkSerial;
+
+    return hasContentChanged (nodes, context, numLevels, false);
+}
+
 bool DrawingStyle::hasContentChanged (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels, bool isDrawnByTurns)
 {
     // The ones that always may are found before anything is given to the programs of the others
@@ -4040,11 +4370,27 @@ bool DrawingStyle::hasContentChanged (const Node& node, const PaintContext& cont
 
     if (node.slot >= 0)
     {
+        const auto& group = compiled->groups[(size_t) node.slot];
         auto& slot = slots[(size_t) node.slot];
         const auto& state = *slot.state;
 
-        // The tile of a pattern drawn again since the node was drawn changes what the node paints
-        if (feedInputs (node, slot, context, numLevels) != slot.patternRevisions || ! state.isUpToDate())
+        // A group is asked once for all its elements. The tile of a pattern drawn again since the group was
+        // drawn changes what it paints, and so does one that would be drawn again
+        if (slot.checkedSerial != checkSerial)
+        {
+            slot.checkedSerial = checkSerial;
+            slot.hasChanged = feedInputs (group, slot, context, numLevels) != slot.patternRevisions || ! state.isUpToDate();
+
+            for (const auto& input : group.patterns)
+            {
+                const auto& pattern = *compiled->patterns[(size_t) input.index];
+
+                if (! slot.hasChanged && pattern.boundsLevel >= numLevels)
+                    slot.hasChanged = hasContentChanged (pattern, context, numLevels, false);
+            }
+        }
+
+        if (slot.hasChanged)
             return true;
 
         // What the node holds was not drawn then, and would not be now. A state evaluated turn after turn only
@@ -4055,14 +4401,6 @@ bool DrawingStyle::hasContentChanged (const Node& node, const PaintContext& cont
 
         if (isHidden && ! isDrawnByTurns)
             return false;
-    }
-
-    for (const auto& input : node.patterns)
-    {
-        const auto& pattern = *compiled->patterns[(size_t) input.index];
-
-        if (pattern.boundsLevel >= numLevels && hasContentChanged (pattern, context, numLevels, false))
-            return true;
     }
 
     const bool holdsTurns = isDrawnByTurns || node.loopLevel >= 0;
@@ -4085,7 +4423,6 @@ DrawingStyle::PatternSource& DrawingStyle::preparePattern (int index, const Pain
 
     const auto& node = source.node;
     auto& state = *prepare (node, context)->state;
-    state.evaluate();
 
     const auto tile = state.get (node.area);
     const auto contentBounds = node.viewBox.isValid() ? state.get (node.viewBox) : tile.withZeroPosition();
@@ -4103,7 +4440,7 @@ DrawingStyle::PatternSource& DrawingStyle::preparePattern (int index, const Pain
                      && contentBounds == source.contentBounds
                      && contentTransform == source.contentTransform
                      && context.font == source.font
-                     && (node.isStatic || ! hasContentChanged (node.children, context, node.boundsLevel, false));
+                     && (node.isStatic || ! hasContentChangedSince (node.children, context, node.boundsLevel));
 
     if (! isKept)
     {
@@ -4135,7 +4472,7 @@ void DrawingStyle::drawPattern (Graphics& g, PatternSource& source)
     const PaintContext context { *paintFont, source.tile.withZeroPosition(), g.getTransform() };
 
     g.setTransform (source.contentTransform.followedBy (g.getTransform()));
-    levelBounds[(size_t) source.node.boundsLevel] = source.contentBounds;
+    setLevelBounds (source.node.boundsLevel, source.contentBounds);
 
     // The repeats of a tile are its own, whatever is being drawn when the tile is asked for
     const ScopedValueSetter<int> turns (numLoopTurns, 1);
@@ -4146,12 +4483,11 @@ void DrawingStyle::drawPattern (Graphics& g, PatternSource& source)
 void DrawingStyle::drawMarkers (Graphics& g, const Node& node, Slot& slot, const PaintContext& context)
 {
     auto& state = *slot.state;
-    state.evaluate();
 
     if (node.visible.isValid() && ! state.get (node.visible))
         return;
 
-    const PathMarkers placements (node.drawing.getOutline (state, 1, false));
+    const PathMarkers placements (getShapeOutline (node, slot, 1, false));
     const std::array<Span<const PathMarkers::Placement>, 3> vertices { placements.getStarts(), placements.getMids(), placements.getEnds() };
 
     const auto savedState = g.saveState();
@@ -4176,7 +4512,6 @@ void DrawingStyle::drawMarkers (Graphics& g, const Node& node, Slot& slot, const
 
         const auto& marker = *compiled->markers[(size_t) node.markers[i]];
         auto& markerState = *prepare (marker, context)->state;
-        markerState.evaluate();
 
         PathMarkers::Shape shape;
         shape.reference = markerState.get (marker.reference);
@@ -4189,7 +4524,7 @@ void DrawingStyle::drawMarkers (Graphics& g, const Node& node, Slot& slot, const
         if (marker.angle.isValid())
             shape.angle = markerState.get (marker.angle);
 
-        levelBounds[(size_t) marker.boundsLevel] = shape.viewBox.value_or (Rectangle<float> (Point<float>(), shape.size));
+        setLevelBounds (marker.boundsLevel, shape.viewBox.value_or (Rectangle<float> (Point<float>(), shape.size)));
 
         for (auto placement : vertices[i])
         {
@@ -4214,12 +4549,10 @@ Path DrawingStyle::collectOutline (const std::vector<std::unique_ptr<Node>>& sha
 
         if (shape->kind == Node::Kind::shape)
         {
-            const auto shapeOutline = shape->drawing.getOutline (*slot->state, numRows);
+            const auto shapeOutline = getShapeOutline (*shape, *slot, numRows, true);
             outline.appendPath (shapeOutline.isClockwise() ? shapeOutline : shapeOutline.reversed());
             continue;
         }
-
-        slot->state->evaluate();
 
         const auto count = jlimit<int64> (0, maxRepeatCount, (int64) slot->state->get (shape->end) - slot->state->get (shape->start));
         if (count > 0)
@@ -4262,7 +4595,13 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
 
     if (node.kind == Node::Kind::shape)
     {
-        node.drawing.draw (g, *slot->state, numRows, &context.font, &slot->cache);
+        // The rows of a repeat were taken from its state by drawRows, the others were evaluated with their group
+        auto& cache = shapeCaches[(size_t) node.cache];
+
+        if (node.repeated)
+            node.drawing.drawCollected (g, &context.font, cache);
+        else
+            node.drawing.drawEvaluated (g, *slot->state, &context.font, &cache);
 
         if (node.hasMarkers())
             drawMarkers (g, node, *slot, context);
@@ -4277,7 +4616,7 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
 
         for (int startRow = 0; startRow < numRows;)
         {
-            const auto numEvaluated = slot->state->evaluateBlock (startRow, numRows - startRow);
+            const auto numEvaluated = evaluateRows (node, *slot, startRow, numRows);
             if (numEvaluated <= 0)
                 break;
 
@@ -4332,10 +4671,10 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
 
                 if (node.kind == Node::Kind::svg)
                 {
-                    if (const auto drawable = resolveDrawingSvg (slot->svgCache, src, node.svgInlineOnly, target))
+                    if (const auto drawable = resolveDrawingSvg (media[(size_t) node.cache].svgCache, src, node.svgInlineOnly, target))
                         drawable->paint (g, targetArea, fitting, justification);
                 }
-                else if (const auto& image = resolveDrawingImage (slot->imageCache, src, target, imageResolver); image.isValid())
+                else if (const auto& image = resolveDrawingImage (media[(size_t) node.cache].imageCache, src, target, imageResolver); image.isValid())
                 {
                     detail::drawFittedImage (g, image, targetArea, fitting, justification);
                 }
@@ -4347,13 +4686,8 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
         return;
     }
 
-    if (slot != nullptr)
-    {
-        slot->state->evaluate();
-
-        if (node.visible.isValid() && ! slot->state->get (node.visible))
-            return;
-    }
+    if (slot != nullptr && node.visible.isValid() && ! slot->state->get (node.visible))
+        return;
 
     switch (node.kind)
     {
@@ -4364,7 +4698,7 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
             if (node.loopLevel < 0)
             {
                 if (count > 0)
-                    drawNodes (g, node.children, context, count);
+                    drawRows (g, node, context, count);
 
                 break;
             }
@@ -4374,7 +4708,7 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
 
             for (int turn = 0; turn < count; ++turn)
             {
-                loopIndices[(size_t) node.loopLevel] = turn;
+                setLoopIndex (node.loopLevel, turn);
                 drawNodes (g, node.children, context, numRows);
             }
 
@@ -4513,8 +4847,6 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
                         auto* maskSlot = prepare (*maskNode, context);
                         if (maskSlot != nullptr)
                         {
-                            maskSlot->state->evaluate();
-
                             if (maskNode->visible.isValid() && ! maskSlot->state->get (maskNode->visible))
                                 continue;
                         }
@@ -4674,9 +5006,6 @@ ShaderUniforms DrawingStyle::readFilterUniforms (const Node& node,
 {
     auto* slot = prepare (node, context);
 
-    if (slot != nullptr)
-        slot->state->evaluate();
-
     return prepareShader (node, slot, region, transform, contextScale, std::numeric_limits<int>::max()).uniforms;
 }
 
@@ -4802,8 +5131,6 @@ bool DrawingStyle::drawFilteredLayer (Graphics& g, const Node& node, const Paint
     if (filterSlot == nullptr)
         return false;
 
-    filterSlot->state->evaluate();
-
     const auto region = filterSlot->state->get (filterNode.area);
     if (region.isEmpty())
         return false;
@@ -4828,7 +5155,6 @@ bool DrawingStyle::drawFilteredLayer (Graphics& g, const Node& node, const Paint
         else if (auto* slot = prepare (*child, context))
         {
             auto& state = *slot->state;
-            state.evaluate();
 
             const auto read = [&state] (const ExpressionOutput<float>& output, float& value)
             {
@@ -4887,7 +5213,7 @@ bool DrawingStyle::drawFilteredLayer (Graphics& g, const Node& node, const Paint
                      && inherited == source->paint
                      && numLoopTurns == source->numLoopTurns
                      && context.font == source->font
-                     && (node.isStatic || ! hasContentChanged (node.children, context, node.boundsLevel, false));
+                     && (node.isStatic || ! hasContentChangedSince (node.children, context, node.boundsLevel));
 
     if (! isKept)
     {

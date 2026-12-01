@@ -53,5 +53,6 @@
 #include "language/yup_Expression.h"
 #include "compiler/yup_ExpressionContext.h"
 #include "compiler/yup_CompiledExpression.h"
+#include "compiler/yup_ExpressionProgramBuilder.h"
 #include "runtime/yup_ExpressionState.h"
 #include "runtime/yup_ExpressionCache.h"

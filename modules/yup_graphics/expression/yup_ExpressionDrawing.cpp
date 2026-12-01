@@ -159,9 +159,12 @@ void paintWithDrawingOpacity (Graphics& g, const std::optional<float>& opacity, 
 }
 
 template <class T>
-void findDrawingOutput (const CompiledExpression& program, const char* name, ExpressionOutput<T>& output)
+void findDrawingOutput (const CompiledExpression& program, const ExpressionDrawing::OutputLookup& findOutput, const char* name, ExpressionOutput<T>& output)
 {
-    output = program.findTypedOutput<T> (name);
+    const auto index = findOutput (name);
+    const auto* type = index >= 0 ? program.getOutputType (index) : nullptr;
+
+    output = type != nullptr && type->is<T>() ? ExpressionOutput<T> { index } : ExpressionOutput<T> {};
 }
 
 template <class T>
@@ -201,30 +204,66 @@ struct ExpressionDrawing::DrawBuffers
         mixed
     };
 
-    struct Style
+    /* What few styles have. It is kept out of them, as it is large and a recorded shape keeps its style: a style
+       having none of it has no room for it. */
+    struct RareStyle
+    {
+        std::optional<ColorGradient> fillGradient, strokeGradient;
+        std::optional<PatternPaint> fillPattern, strokePattern;
+        std::optional<StrokeDashPattern> strokeDash;
+        std::optional<Path> clipPath;
+
+        bool operator== (const RareStyle& other) const = default;
+
+        bool isEmpty() const noexcept
+        {
+            return ! (fillGradient || strokeGradient || fillPattern || strokePattern || strokeDash || clipPath);
+        }
+    };
+
+    /* What most styles are made of. */
+    struct CommonStyle
     {
         bool shouldFill = false;
         bool shouldStroke = false;
         std::optional<Color> fill, stroke, tint;
-        std::optional<ColorGradient> fillGradient, strokeGradient;
-        std::optional<PatternPaint> fillPattern, strokePattern;
         std::optional<float> strokeWidth, miterLimit, strokeDashOffset, opacity, fillOpacity, strokeOpacity, feather;
-        std::optional<StrokeDashPattern> strokeDash;
         std::optional<StrokeCap> cap;
         std::optional<StrokeJoin> join;
         std::optional<StrokePosition> strokePosition;
         std::optional<BlendMode> blend;
         std::optional<AffineTransform> transform;
         std::optional<Rectangle<float>> clip;
-        std::optional<Path> clipPath;
 
-        bool operator== (const Style& other) const = default;
+        bool operator== (const CommonStyle& other) const = default;
+    };
 
-        bool hasFill() const noexcept { return fill.has_value() || fillGradient.has_value() || fillPattern.has_value(); }
+    struct Style : CommonStyle
+    {
+        /* What the style has of what few have, nothing of it when it has none. */
+        const RareStyle& getRare() const noexcept
+        {
+            static const RareStyle none;
+            return rare != nullptr ? *rare : none;
+        }
 
-        bool hasStroke() const noexcept { return stroke.has_value() || strokeGradient.has_value() || strokePattern.has_value(); }
+        /* Gives the style what few have, which styles copied from it share. */
+        void setRare (RareStyle newRare)
+        {
+            rare = newRare.isEmpty() ? nullptr : std::make_shared<const RareStyle> (std::move (newRare));
+        }
 
-        bool hasDash() const noexcept { return strokeDash.has_value() && ! strokeDash->isEmpty(); }
+        bool operator== (const Style& other) const
+        {
+            return CommonStyle::operator== (other)
+                && (rare == other.rare || (rare != nullptr && other.rare != nullptr && *rare == *other.rare));
+        }
+
+        bool hasFill() const noexcept { return fill.has_value() || getRare().fillGradient.has_value() || getRare().fillPattern.has_value(); }
+
+        bool hasStroke() const noexcept { return stroke.has_value() || getRare().strokeGradient.has_value() || getRare().strokePattern.has_value(); }
+
+        bool hasDash() const noexcept { return getRare().strokeDash.has_value() && ! getRare().strokeDash->isEmpty(); }
 
         bool isFillOnly() const noexcept { return shouldFill && ! shouldStroke; }
 
@@ -232,7 +271,7 @@ struct ExpressionDrawing::DrawBuffers
 
         bool canMergeOverlapping() const noexcept
         {
-            if (shouldFill == shouldStroke || fillGradient || strokeGradient || fillPattern || strokePattern)
+            if (shouldFill == shouldStroke || getRare().fillGradient || getRare().strokeGradient || getRare().fillPattern || getRare().strokePattern)
                 return false;
 
             if (shouldStroke && hasDash())
@@ -254,18 +293,20 @@ struct ExpressionDrawing::DrawBuffers
         // A pattern stays on the Graphics until its state is restored, so it has to be
         bool changesGraphicsState() const noexcept
         {
-            return clip.has_value() || clipPath.has_value() || transform.has_value() || opacity.has_value()
-                || fillPattern.has_value() || strokePattern.has_value();
+            return clip.has_value() || getRare().clipPath.has_value() || transform.has_value() || opacity.has_value()
+                || getRare().fillPattern.has_value() || getRare().strokePattern.has_value();
         }
 
         void apply (Graphics& g) const
         {
+            const auto& few = getRare();
+
             // Clips are in the coordinates of the drawing, the row transform only moves the shapes
             if (clip)
                 g.setClipPath (*clip);
 
-            if (clipPath)
-                g.setClipPath (*clipPath);
+            if (few.clipPath)
+                g.setClipPath (*few.clipPath);
 
             if (transform)
                 g.setTransform (transform->followedBy (g.getTransform()));
@@ -276,23 +317,23 @@ struct ExpressionDrawing::DrawBuffers
             if (fill)
                 g.setFillColor (*fill);
 
-            if (fillGradient)
-                g.setFillColorGradient (*fillGradient);
+            if (few.fillGradient)
+                g.setFillColorGradient (*few.fillGradient);
 
             if (stroke)
                 g.setStrokeColor (*stroke);
 
-            if (strokeGradient)
-                g.setStrokeColorGradient (*strokeGradient);
+            if (few.strokeGradient)
+                g.setStrokeColorGradient (*few.strokeGradient);
 
             // Patterns are set after the transform they are rasterized for, and replace the colors
             constexpr ImageSampling tiled { ImageWrap::Repeat, ImageWrap::Repeat, ImageFilter::Linear };
 
-            if (fillPattern)
-                g.setFillSource (*fillPattern->source, fillPattern->transform, tiled);
+            if (few.fillPattern)
+                g.setFillSource (*few.fillPattern->source, few.fillPattern->transform, tiled);
 
-            if (strokePattern)
-                g.setStrokeSource (*strokePattern->source, strokePattern->transform, tiled);
+            if (few.strokePattern)
+                g.setStrokeSource (*few.strokePattern->source, few.strokePattern->transform, tiled);
 
             if (strokeWidth)
                 g.setStrokeWidth (*strokeWidth);
@@ -318,6 +359,8 @@ struct ExpressionDrawing::DrawBuffers
             if (blend)
                 g.setBlendMode (*blend);
         }
+
+        std::shared_ptr<const RareStyle> rare;
     };
 
     struct Settings
@@ -445,19 +488,21 @@ struct ExpressionDrawing::DrawBuffers
             , path (std::move (shape))
         {
             if (style.shouldStroke && style.hasDash())
-                dashedPath = path->createDashed (style.strokeDash->asSpan(), style.strokeDashOffset.value_or (0.0f));
+                dashedPath = std::make_unique<Path> (path.createDashed (style.getRare().strokeDash->asSpan(), style.strokeDashOffset.value_or (0.0f)));
         }
 
         Operation (Style labelStyle, Text labelText)
             : style (std::move (labelStyle))
-            , label (std::move (labelText))
+            , label (std::make_unique<Text> (std::move (labelText)))
         {
         }
 
+        // A shape, with its dashes when it is stroked with some, or a label: what few operations have is kept out
+        // of them, as a cache keeps the ones it recorded
         Style style;
-        std::optional<Path> path;
-        std::optional<Path> dashedPath;
-        std::optional<Text> label;
+        Path path;
+        std::unique_ptr<Path> dashedPath;
+        std::unique_ptr<Text> label;
 
         void draw (Graphics& g, const Font* labelFont) const
         {
@@ -469,18 +514,17 @@ struct ExpressionDrawing::DrawBuffers
 
             style.apply (g);
 
-            if (path)
-            {
-                if (style.shouldFill)
-                    paintWithDrawingOpacity (g, style.fillOpacity, [&] { g.fillPath (*path); });
-
-                if (style.shouldStroke)
-                    paintWithDrawingOpacity (g, style.strokeOpacity, [&] { g.strokePath (dashedPath ? *dashedPath : *path); });
-            }
-            else if (label)
+            if (label != nullptr)
             {
                 label->draw (g, labelFont, style.fillOpacity, style.strokeOpacity);
+                return;
             }
+
+            if (style.shouldFill)
+                paintWithDrawingOpacity (g, style.fillOpacity, [&] { g.fillPath (path); });
+
+            if (style.shouldStroke)
+                paintWithDrawingOpacity (g, style.strokeOpacity, [&] { g.strokePath (dashedPath != nullptr ? *dashedPath : path); });
         }
     };
 
@@ -530,20 +574,31 @@ struct ExpressionDrawing::DrawBuffers
             if (numEvaluated <= 0)
                 break;
 
-            Lanes lanes {};
-
-            forEachDrawingField ([&state] (const char*, const auto& output, auto& values)
-            {
-                values = state.getLanes (output).data();
-            }, outputs, lanes);
-
-            for (int lane = 0; lane < numEvaluated; ++lane)
-                addRow (lanes, lane);
-
+            addEvaluatedLanes (outputs, state);
             startRow += numEvaluated;
         }
 
         finish();
+    }
+
+    /* Adds the rows a state was last evaluated for. */
+    void addEvaluatedRows (const Outputs& outputs, const ExpressionState& state)
+    {
+        addEvaluatedLanes (outputs, state);
+        finish();
+    }
+
+    void addEvaluatedLanes (const Outputs& outputs, const ExpressionState& state)
+    {
+        Lanes lanes {};
+
+        forEachDrawingField ([&state] (const char*, const auto& output, auto& values)
+        {
+            values = state.getLanes (output).data();
+        }, outputs, lanes);
+
+        for (int lane = 0; lane < state.getNumEvaluatedRows(); ++lane)
+            addRow (lanes, lane);
     }
 
     void finish()
@@ -835,13 +890,8 @@ void ExpressionDrawing::DrawBuffers::addRow (const Lanes& lanes, int lane)
     style.fill = getOptionalOutput (lanes.fill);
     style.stroke = getOptionalOutput (lanes.stroke);
     style.tint = getOptionalOutput (lanes.tint);
-    style.fillGradient = getOptionalOutput (lanes.fillGradient);
-    style.strokeGradient = getOptionalOutput (lanes.strokeGradient);
-    style.fillPattern = getOptionalOutput (lanes.fillPattern);
-    style.strokePattern = getOptionalOutput (lanes.strokePattern);
     style.strokeWidth = getOptionalOutput (lanes.strokeWidth);
     style.miterLimit = getOptionalOutput (lanes.strokeMiterLimit);
-    style.strokeDash = getOptionalOutput (lanes.strokeDash);
     style.strokeDashOffset = getOptionalOutput (lanes.strokeDashOffset);
     style.opacity = getOptionalOutput (lanes.opacity);
     style.fillOpacity = getOptionalOutput (lanes.fillOpacity);
@@ -853,14 +903,23 @@ void ExpressionDrawing::DrawBuffers::addRow (const Lanes& lanes, int lane)
     style.blend = getOptionalOutput (lanes.blend);
     style.transform = getOptionalOutput (lanes.transform);
     style.clip = getOptionalOutput (lanes.clip);
-    style.clipPath = getOptionalOutput (lanes.clipPath);
+
+    RareStyle rare;
+    rare.fillGradient = getOptionalOutput (lanes.fillGradient);
+    rare.strokeGradient = getOptionalOutput (lanes.strokeGradient);
+    rare.fillPattern = getOptionalOutput (lanes.fillPattern);
+    rare.strokePattern = getOptionalOutput (lanes.strokePattern);
+    rare.strokeDash = getOptionalOutput (lanes.strokeDash);
+    rare.clipPath = getOptionalOutput (lanes.clipPath);
 
     // A pattern without a source paints nothing, like no pattern at all
-    if (style.fillPattern && style.fillPattern->source == nullptr)
-        style.fillPattern.reset();
+    if (rare.fillPattern && rare.fillPattern->source == nullptr)
+        rare.fillPattern.reset();
 
-    if (style.strokePattern && style.strokePattern->source == nullptr)
-        style.strokePattern.reset();
+    if (rare.strokePattern && rare.strokePattern->source == nullptr)
+        rare.strokePattern.reset();
+
+    style.setRare (std::move (rare));
 
     style.shouldFill = style.hasFill() || ! style.hasStroke();
     style.shouldStroke = style.hasStroke();
@@ -915,17 +974,20 @@ void ExpressionDrawing::DrawBuffers::addRow (const Lanes& lanes, int lane)
         lineStyle.shouldFill = false;
         lineStyle.shouldStroke = true;
 
+        auto lineRare = style.getRare();
+
         if (! style.hasStroke())
         {
             lineStyle.stroke = style.fill;
-            lineStyle.strokeGradient = style.fillGradient;
-            lineStyle.strokePattern = style.fillPattern;
+            lineRare.strokeGradient = lineRare.fillGradient;
+            lineRare.strokePattern = lineRare.fillPattern;
             lineStyle.strokeOpacity = style.fillOpacity;
         }
 
         lineStyle.fill.reset();
-        lineStyle.fillGradient.reset();
-        lineStyle.fillPattern.reset();
+        lineRare.fillGradient.reset();
+        lineRare.fillPattern.reset();
+        lineStyle.setRare (std::move (lineRare));
 
         // Lines are only stroked, so their bounds are never used for merging
         addShape (lineStyle, ShapeKind::line, {}, true, [&] (Path& p)
@@ -937,9 +999,14 @@ void ExpressionDrawing::DrawBuffers::addRow (const Lanes& lanes, int lane)
 
     if (const auto* shape = getDrawingOutput (lanes.path); shape != nullptr && ! shape->isEmpty())
     {
+        // A path that is a shape by itself is the one the row gave, which a copy shares: only what is merged
+        // with others is made again
         addShape (style, ShapeKind::path, shape->getBounds(), shape->isUsingNonZeroWinding(), [&] (Path& p)
         {
-            p.appendPath (*shape);
+            if (p.isEmpty())
+                p = *shape;
+            else
+                p.appendPath (*shape);
         });
     }
 
@@ -986,7 +1053,14 @@ struct ExpressionDrawing::Cache::Data
     std::shared_ptr<const Outputs> outputs;
     std::optional<DrawBuffers::Settings> settings;
     int numRows = 0;
-    Fields<ExpressionDrawingColumn> snapshot;
+
+    // The versions of the outputs, added up, as their rows were last drawn or taken
+    uint64 version = 0;
+
+    // The rows taken block after block, which are drawn once they all are: none for the rows drawn from where
+    // the state has them
+    std::unique_ptr<Fields<ExpressionDrawingColumn>> snapshot;
+
     std::vector<DrawBuffers::Operation> operations;
     std::vector<DrawBuffers::Polyline> polylines;
 
@@ -995,6 +1069,12 @@ struct ExpressionDrawing::Cache::Data
     bool wasRebuilt = false;
     bool outputsChanged = false;
     bool isRecorded = false;
+
+    // The rows taken since they were last drawn: how many, whether they are others than the ones before, and
+    // whether the blocks being given are known to hold the ones kept
+    int collectedRows = 0;
+    bool collectedChanged = false;
+    bool isKeepingRows = false;
 };
 
 ExpressionDrawing::Cache::Cache()
@@ -1044,11 +1124,19 @@ ResultValue<ExpressionDrawing> ExpressionDrawing::create (StringRef text, const 
 
 ResultValue<ExpressionDrawing> ExpressionDrawing::create (const CompiledExpression& program)
 {
+    return create (program, [&program] (StringRef name)
+    {
+        return program.findOutput (name);
+    });
+}
+
+ResultValue<ExpressionDrawing> ExpressionDrawing::create (const CompiledExpression& program, const OutputLookup& findOutput)
+{
     auto found = std::make_shared<Outputs>();
 
-    forEachDrawingField ([&program] (const char* name, auto& output)
+    forEachDrawingField ([&] (const char* name, auto& output)
     {
-        findDrawingOutput (program, name, output);
+        findDrawingOutput (program, findOutput, name, output);
     }, *found);
 
     const int numLabelPlacements = (found->labelRect.isValid() ? 1 : 0) + (found->labelAnchor.isValid() ? 1 : 0);
@@ -1076,57 +1164,176 @@ ResultValue<ExpressionDrawing> ExpressionDrawing::create (const CompiledExpressi
 //==============================================================================
 void ExpressionDrawing::draw (Graphics& g, ExpressionState& state, int numRows, const Font* labelFont, Cache* cache) const
 {
+    drawRows (g, state, std::addressof (state), numRows, labelFont, cache);
+}
+
+void ExpressionDrawing::drawEvaluated (Graphics& g, const ExpressionState& state, const Font* labelFont, Cache* cache) const
+{
+    drawRows (g, state, nullptr, state.getNumEvaluatedRows(), labelFont, cache);
+}
+
+/* Draws the rows of a state: evaluated here block after block, or the ones of the block it was last evaluated for. */
+void ExpressionDrawing::drawRows (Graphics& g, const ExpressionState& state, ExpressionState* stateToEvaluate, int numRows, const Font* labelFont, Cache* cache) const
+{
+    if (cache == nullptr)
+    {
+        const auto savedState = g.saveState();
+        const DrawBuffers::Settings settings (g, labelFont != nullptr || outputs->labelFont.isValid());
+
+        // Only a series has points to lose to the pixels it is drawn across
+        DrawBuffers buffers (settings, g, labelFont, nullptr, outputs->vertex.isValid() ? getDrawingPixelsPerUnit (g) : 0.0f);
+
+        if (stateToEvaluate != nullptr)
+            buffers.addRows (*outputs, *stateToEvaluate, numRows);
+        else
+            buffers.addEvaluatedRows (*outputs, state);
+
+        return;
+    }
+
+    auto& data = *cache->data;
+
+    // The rows of an evaluated state are read where they are: what tells them from the ones drawn before is the
+    // version of the outputs, and nothing is kept of them but what they draw
+    if (stateToEvaluate == nullptr)
+    {
+        const auto version = getVersion (state);
+        const bool hasChanged = data.outputs != outputs || data.version != version || data.snapshot != nullptr;
+
+        data.outputs = outputs;
+        data.version = version;
+        data.snapshot.reset();
+
+        drawRecorded (g, labelFont, data, hasChanged, numRows, [&] (DrawBuffers& buffers)
+        {
+            buffers.addEvaluatedLanes (*outputs, state);
+        });
+
+        return;
+    }
+
+    // The rows evaluated block after block are taken into the cache, then drawn from it. Once the first block
+    // tells they are the ones kept, the others are not evaluated
+    if (numRows <= 0)
+        data.collectedRows = 0;
+
+    for (int startRow = 0; startRow < numRows;)
+    {
+        const auto numEvaluated = stateToEvaluate->evaluateBlock (startRow, numRows - startRow);
+
+        if (numEvaluated <= 0 || ! collectRows (state, startRow, numRows, *cache))
+            break;
+
+        startRow += numEvaluated;
+    }
+
+    drawCollected (g, labelFont, *cache);
+}
+
+/* The versions of the outputs of the drawing, added up: another number once one of them may have changed. */
+uint64 ExpressionDrawing::getVersion (const ExpressionState& state) const
+{
+    uint64 version = 0;
+
+    forEachDrawingField ([&] (const char*, const auto& output)
+    {
+        if (output.isValid())
+            version += state.getOutputVersion (output);
+    }, *outputs);
+
+    return version;
+}
+
+bool ExpressionDrawing::collectRows (const ExpressionState& state, int startRow, int numRows, Cache& cache) const
+{
+    auto& data = *cache.data;
+
+    if (startRow == 0)
+    {
+        const auto version = getVersion (state);
+
+        // Rows computed from what they were computed from when they were last taken are the ones kept
+        data.isKeepingRows = data.snapshot != nullptr
+                          && data.outputs == outputs
+                          && data.version == version
+                          && data.collectedRows == numRows;
+
+        if (data.isKeepingRows)
+            return false;
+
+        if (data.outputs != outputs || data.snapshot == nullptr)
+            data.collectedChanged = true;
+
+        if (data.snapshot == nullptr)
+            data.snapshot = std::make_unique<Fields<ExpressionDrawingColumn>>();
+
+        data.outputs = outputs;
+        data.version = version;
+
+        forEachDrawingField ([&data, numRows] (const char*, const auto& output, auto& column)
+        {
+            if (output.isValid() && column.reserve (numRows))
+                data.collectedChanged = true;
+        }, *outputs, *data.snapshot);
+    }
+    else if (data.isKeepingRows)
+    {
+        return false;
+    }
+
+    // Rows computed again may be what they were, as the ones read from an array that did not change
+    forEachDrawingField ([&] (const char*, const auto& output, auto& column)
+    {
+        if (column.update (state.getLanes (output), startRow))
+            data.collectedChanged = true;
+    }, *outputs, *data.snapshot);
+
+    data.collectedRows = startRow + state.getNumEvaluatedRows();
+    return true;
+}
+
+void ExpressionDrawing::drawCollected (Graphics& g, const Font* labelFont, Cache& cache) const
+{
+    auto& data = *cache.data;
+
+    drawRecorded (g, labelFont, data, std::exchange (data.collectedChanged, false), data.snapshot != nullptr ? data.collectedRows : 0, [&] (DrawBuffers& buffers)
+    {
+        DrawBuffers::Lanes lanes {};
+
+        forEachDrawingField ([] (const char*, const auto& output, const auto& column, auto& values)
+        {
+            values = output.isValid() ? column.values.get() : nullptr;
+        }, *outputs, *data.snapshot, lanes);
+
+        for (int row = 0; row < data.numRows; ++row)
+            buffers.addRow (lanes, row);
+    });
+}
+
+/* Draws rows through a cache: built again from the rows, which are added to the buffers it is given, when they
+   changed, when there are more or fewer of them or when the Graphics draws them another way, else as they were
+   recorded. */
+template <class AddRows>
+void ExpressionDrawing::drawRecorded (Graphics& g, const Font* labelFont, Cache::Data& data, bool rowsChanged, int numRows, AddRows&& addRows) const
+{
     const auto savedState = g.saveState();
     const DrawBuffers::Settings settings (g, labelFont != nullptr || outputs->labelFont.isValid());
 
     // Only a series has points to lose to the pixels it is drawn across
     const auto pixelsPerUnit = outputs->vertex.isValid() ? getDrawingPixelsPerUnit (g) : 0.0f;
 
-    if (cache == nullptr)
-    {
-        DrawBuffers (settings, g, labelFont, nullptr, pixelsPerUnit).addRows (*outputs, state, numRows);
-        return;
-    }
-
-    auto& data = *cache->data;
-
     // Polylines reduced to the pixels of a smaller scale lack the points a larger one shows
-    bool hasChanged = data.outputs != outputs
-                   || data.settings != settings
-                   || (data.reducedPixelsPerUnit > 0.0f && pixelsPerUnit > data.reducedPixelsPerUnit);
+    const bool outputsChanged = rowsChanged
+                             || data.numRows != numRows
+                             || data.settings != settings
+                             || (data.reducedPixelsPerUnit > 0.0f && pixelsPerUnit > data.reducedPixelsPerUnit);
 
-    data.outputs = outputs;
     data.settings = settings;
-
-    forEachDrawingField ([&hasChanged, numRows] (const char*, const auto& output, auto& column)
-    {
-        if (output.isValid() && column.reserve (numRows))
-            hasChanged = true;
-    }, *outputs, data.snapshot);
-
-    int startRow = 0;
-
-    while (startRow < numRows)
-    {
-        const auto numEvaluated = state.evaluateBlock (startRow, numRows - startRow);
-        if (numEvaluated <= 0)
-            break;
-
-        forEachDrawingField ([&] (const char*, const auto& output, auto& column)
-        {
-            if (column.update (state.getLanes (output), startRow))
-                hasChanged = true;
-        }, *outputs, data.snapshot);
-
-        startRow += numEvaluated;
-    }
-
-    const bool outputsChanged = hasChanged || data.numRows != startRow;
 
     // Outputs changing on consecutive draws are animated: recording them would only be thrown away
     const bool shouldRecord = ! (outputsChanged && data.outputsChanged);
 
-    data.numRows = startRow;
+    data.numRows = numRows;
     data.outputsChanged = outputsChanged;
     data.wasRebuilt = outputsChanged || ! data.isRecorded;
 
@@ -1135,19 +1342,10 @@ void ExpressionDrawing::draw (Graphics& g, ExpressionState& state, int numRows, 
         data.operations.clear();
         data.isRecorded = shouldRecord;
 
-        DrawBuffers::Lanes lanes {};
-
-        forEachDrawingField ([] (const char*, const auto& output, const auto& column, auto& values)
-        {
-            values = output.isValid() ? column.values.get() : nullptr;
-        }, *outputs, data.snapshot, lanes);
-
         DrawBuffers buffers (settings, g, labelFont, shouldRecord ? &data.operations : nullptr, pixelsPerUnit);
         buffers.setPolylineStorage (data.polylines);
 
-        for (int row = 0; row < data.numRows; ++row)
-            buffers.addRow (lanes, row);
-
+        addRows (buffers);
         buffers.finish();
 
         data.reducedPixelsPerUnit = shouldRecord && buffers.hasReducedPolylines() ? pixelsPerUnit : 0.0f;
@@ -1171,6 +1369,20 @@ Rectangle<float> ExpressionDrawing::getLabelBounds (ExpressionState& state, int 
 {
     Rectangle<float> bounds;
     DrawBuffers (bounds, labelFont, ofGlyphs).addRows (*outputs, state, numRows);
+    return bounds;
+}
+
+Path ExpressionDrawing::getEvaluatedOutline (const ExpressionState& state, bool applyTransforms) const
+{
+    Path outline;
+    DrawBuffers (outline, applyTransforms).addEvaluatedRows (*outputs, state);
+    return outline;
+}
+
+Rectangle<float> ExpressionDrawing::getEvaluatedLabelBounds (const ExpressionState& state, const Font* labelFont, bool ofGlyphs) const
+{
+    Rectangle<float> bounds;
+    DrawBuffers (bounds, labelFont, ofGlyphs).addEvaluatedRows (*outputs, state);
     return bounds;
 }
 

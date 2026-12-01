@@ -389,8 +389,10 @@ public:
 private:
     //==============================================================================
     struct Node;
+    struct Group;
     struct Compiled;
     struct Slot;
+    struct Media;
     struct ShaderState;
     struct ShaderPicture;
     struct PaintContext;
@@ -406,8 +408,13 @@ private:
 
     void instantiate (std::shared_ptr<const Compiled> compiledToUse, const ShaderResolver& shaderResolver);
     void advance (double elapsedSeconds);
-    uint32 feedInputs (const Node& node, Slot& slot, const PaintContext& context, int numLevels);
+    void setLevelBounds (int level, const Rectangle<float>& bounds);
+    void setLoopIndex (int loop, int turn);
+    uint32 feedInputs (const Group& group, Slot& slot, const PaintContext& context, int numLevels);
     Slot* prepare (const Node& node, const PaintContext& context);
+    int evaluateRows (const Node& node, Slot& slot, int startRow, int numRows);
+    Path getShapeOutline (const Node& node, Slot& slot, int numRows, bool applyTransforms);
+    bool hasContentChangedSince (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels);
     bool hasContentChanged (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels, bool isDrawnByTurns);
     bool hasContentChanged (const Node& node, const PaintContext& context, int numLevels, bool isDrawnByTurns);
     PatternSource& preparePattern (int index, const PaintContext& context);
@@ -416,6 +423,7 @@ private:
     Path collectOutline (const std::vector<std::unique_ptr<Node>>& shapes, const PaintContext& context, int numRows);
     void applyClips (Graphics& g, const Node& node, Slot* slot, const PaintContext& context, int numRows);
     void drawNodes (Graphics& g, const std::vector<std::unique_ptr<Node>>& children, const PaintContext& context, int numRows);
+    void drawRows (Graphics& g, const Node& repeat, const PaintContext& context, int numRows);
     Rectangle<float> readComponent (const Component& component);
     bool enterGroupBounds (const Node& node, Slot& slot, AffineTransform& mapping, std::optional<Rectangle<float>>& clip);
     Rectangle<float> measureNodes (const std::vector<std::unique_ptr<Node>>& children, const PaintContext& context, const AffineTransform& transform, int numRows, std::vector<ElementBounds>& measured);
@@ -443,6 +451,8 @@ private:
     DrawingScope scope;
     std::shared_ptr<const Compiled> compiled;
     std::unique_ptr<Slot[]> slots;
+    std::unique_ptr<ExpressionDrawing::Cache[]> shapeCaches;
+    std::unique_ptr<Media[]> media;
     std::unique_ptr<ShaderState[]> shaderStates;
     std::vector<Rectangle<float>> levelBounds;
     std::vector<int> loopIndices;
@@ -455,6 +465,8 @@ private:
     const Component* paintedComponent = nullptr;
     Path* measuredOutline = nullptr;
     uint32 paintSerial = 0;
+    uint32 contextSerial = 1;
+    uint32 checkSerial = 0;
     std::vector<var> propertyValues;
     std::vector<DrawingScope::ArrayInput> propertyArrays;
     std::vector<std::optional<ComponentArrayView>> propertySeries;

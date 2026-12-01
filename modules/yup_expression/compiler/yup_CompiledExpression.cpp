@@ -208,6 +208,12 @@ struct ExpressionCompiler
         if (program.outputs.empty())
             fail (root, "The expression has no outputs");
 
+        finish();
+    }
+
+    /* Removes what no output needs and fuses what is left, once every statement is compiled. */
+    void finish()
+    {
         removeUnusedCode();
 
         if (fuseInstructions())
@@ -215,9 +221,13 @@ struct ExpressionCompiler
 
         if (fuseInPlaceChains())
             removeUnusedCode();
+
+        pureInstructions.clear();
+        constantRegisters.clear();
     }
 
-    void compileStatement (const Expression& statement)
+    /* Compiles a statement, and returns the index of the output it assigns, -1 for a let. */
+    int compileStatement (const Expression& statement)
     {
         switch (statement.getKind())
         {
@@ -225,38 +235,31 @@ struct ExpressionCompiler
                 if (findLocal (statement.getName()) != nullptr)
                     fail (statement, "'" + statement.getName() + "' is already defined");
 
-                locals.emplace_back (statement.getName(), compile (statement.getInput (0)));
-                break;
+                addLocal (statement.getName(), compile (statement.getInput (0)));
+                return -1;
 
             case Kind::output:
-            {
-                // Bare enumeration values shared by several enumerations resolve to the type of the output
-                expectedType = context.findOutputType (statement.getName());
-                auto value = compile (statement.getInput (0));
-                expectedType = nullptr;
-
-                addOutput (statement.getName(), std::move (value), statement);
-                break;
-            }
+                return addOutput (statement.getName(), compileOutputValue (statement), statement);
 
             default:
-                addOutput ("result", compile (statement), statement);
                 break;
         }
+
+        return addOutput ("result", compile (statement), statement);
     }
 
-    void addOutput (const String& name, Value value, const Expression& where)
+    Value compileOutputValue (const Expression& statement)
     {
-        if (context.findInput (name) >= 0)
-            fail (where, "Cannot assign to the input '" + name + "'");
+        // Bare enumeration values shared by several enumerations resolve to the type of the output
+        expectedType = context.findOutputType (statement.getName());
+        auto value = compile (statement.getInput (0));
+        expectedType = nullptr;
 
-        for (const auto& output : program.outputs)
-            if (output.name == name)
-                fail (where, "The output '" + name + "' is already assigned");
+        return value;
+    }
 
-        if (findLocal (name) != nullptr)
-            fail (where, "'" + name + "' is already defined");
-
+    Value convertForOutput (const String& name, Value value, const Expression& where)
+    {
         if (const auto* declaredType = context.findOutputType (name))
         {
             if (conversionCost (value, declaredType) < 0)
@@ -265,9 +268,60 @@ struct ExpressionCompiler
             value = convert (value, declaredType, where);
         }
 
+        return value;
+    }
+
+    int addOutput (const String& name, Value value, const Expression& where)
+    {
+        if (context.findInput (name) >= 0)
+            fail (where, "Cannot assign to the input '" + name + "'");
+
+        // The outputs of the scopes closed before are no longer in reach, so their names are free again
+        for (auto output = program.outputs.begin() + scopeOutputsStart; output != program.outputs.end(); ++output)
+            if (output->name == name)
+                fail (where, "The output '" + name + "' is already assigned");
+
+        if (findLocal (name) != nullptr)
+            fail (where, "'" + name + "' is already defined");
+
+        value = convertForOutput (name, std::move (value), where);
         value.isAbstract = false;
         program.outputs.push_back ({ name, value.type, value.reg });
-        locals.emplace_back (name, value);
+        addLocal (name, value);
+
+        return static_cast<int> (program.outputs.size()) - 1;
+    }
+
+    //==============================================================================
+    /* What is declared from here on is forgotten by endScope, so that the next scope can declare it again. */
+    void beginScope()
+    {
+        jassert (scopeLocalsStart < 0);
+
+        scopeLocalsStart = static_cast<int> (locals.size());
+        scopeOutputsStart = static_cast<std::ptrdiff_t> (program.outputs.size());
+    }
+
+    void endScope (bool discardsOutputs)
+    {
+        jassert (scopeLocalsStart >= 0);
+
+        // What computed the outputs taken back is removed with what no output needs, once the program is finished
+        if (discardsOutputs)
+            program.outputs.resize (static_cast<size_t> (scopeOutputsStart));
+
+        locals.resize (static_cast<size_t> (scopeLocalsStart));
+        scopeLocalsStart = -1;
+        scopeOutputsStart = static_cast<std::ptrdiff_t> (program.outputs.size());
+    }
+
+    void addLocal (const String& name, Value value)
+    {
+        // The ones of a scope are few and go with it: only the others are worth an index
+        if (scopeLocalsStart < 0)
+            localIndex[name] = locals.size();
+
+        locals.emplace_back (name, std::move (value));
     }
 
     //==============================================================================
@@ -474,9 +528,14 @@ struct ExpressionCompiler
 
     const Value* findLocal (const String& name) const
     {
-        for (auto it = locals.rbegin(); it != locals.rend(); ++it)
-            if (it->first == name)
-                return &it->second;
+        const auto numIndexed = scopeLocalsStart >= 0 ? static_cast<size_t> (scopeLocalsStart) : locals.size();
+
+        for (auto index = locals.size(); index-- > numIndexed;)
+            if (locals[index].first == name)
+                return &locals[index].second;
+
+        if (const auto found = localIndex.find (name); found != localIndex.end())
+            return &locals[found->second].second;
 
         return nullptr;
     }
@@ -493,6 +552,8 @@ struct ExpressionCompiler
 
         namedExpressionStack.push_back (index);
         auto savedLocals = std::exchange (locals, {});
+        auto savedLocalIndex = std::exchange (localIndex, {});
+        const auto savedScopeStart = std::exchange (scopeLocalsStart, -1);
 
         Value value;
 
@@ -506,7 +567,7 @@ struct ExpressionCompiler
                     fail (e, "The sub-expression '" + name + "' can't assign outputs");
 
                 if (statement.getKind() == Kind::let)
-                    locals.emplace_back (statement.getName(), compile (statement.getInput (0)));
+                    addLocal (statement.getName(), compile (statement.getInput (0)));
                 else
                     value = compile (statement);
             }
@@ -520,6 +581,8 @@ struct ExpressionCompiler
         }
 
         locals = std::move (savedLocals);
+        localIndex = std::move (savedLocalIndex);
+        scopeLocalsStart = savedScopeStart;
         namedExpressionStack.pop_back();
         namedExpressionValues[index] = value;
         return value;
@@ -1087,17 +1150,33 @@ struct ExpressionCompiler
         for (const auto& arg : args)
             inputs.push_back (arg.reg);
 
+        // A computation made before is not made again: found by what it is made of, however long the program
+        size_t key = 0;
+
         if (isPure)
         {
-            for (const auto& instruction : program.code)
+            key = std::hash<const void*>() (reinterpret_cast<const void*> (thunk)) ^ (std::hash<const void*>() (state.get()) << 1);
+
+            for (const auto reg : inputs)
+                key = key * 31 + static_cast<size_t> (reg);
+
+            const auto [first, last] = pureInstructions.equal_range (key);
+
+            for (auto found = first; found != last; ++found)
             {
-                if (instruction.isPure && instruction.thunk == thunk && instruction.state == state && instruction.inputs == inputs)
+                const auto& instruction = program.code[found->second];
+
+                if (instruction.thunk == thunk && instruction.state == state && instruction.inputs == inputs)
                     return { instruction.output, resultType };
             }
         }
 
         const auto output = addRegister (resultType);
         program.code.push_back ({ thunk, inPlaceThunk, std::move (state), output, std::move (inputs), isPure });
+
+        if (isPure)
+            pureInstructions.emplace (key, program.code.size() - 1);
+
         return { output, resultType };
     }
 
@@ -1112,8 +1191,35 @@ struct ExpressionCompiler
 
     int addRegister (const ExpressionType* type, std::shared_ptr<void> constant = {}, int count = 1)
     {
+        // A constant written again is the one written before, so what is computed from it is found again too
+        const bool isShared = constant != nullptr && count == 1 && type->isTriviallyCopyable();
+        size_t key = std::hash<const void*>() (type);
+
+        if (isShared)
+        {
+            const auto* bytes = static_cast<const uint8*> (constant.get());
+
+            for (size_t index = 0; index < type->getSize(); ++index)
+                key = (key ^ bytes[index]) * 1099511628211ull;
+
+            const auto [first, last] = constantRegisters.equal_range (key);
+
+            for (auto found = first; found != last; ++found)
+            {
+                const auto& known = program.registers[(size_t) found->second];
+
+                if (known.type == type && std::memcmp (known.constant.get(), bytes, type->getSize()) == 0)
+                    return found->second;
+            }
+        }
+
         program.registers.push_back ({ type, std::move (constant), count });
-        return (int) program.registers.size() - 1;
+        const auto reg = (int) program.registers.size() - 1;
+
+        if (isShared)
+            constantRegisters.emplace (key, reg);
+
+        return reg;
     }
 
     const void* getConstant (const Value& value) const noexcept
@@ -1432,6 +1538,11 @@ struct ExpressionCompiler
     const ExpressionContext& context;
     Program& program;
     std::vector<std::pair<String, Value>> locals;
+    std::unordered_map<String, size_t> localIndex;
+    std::unordered_multimap<size_t, size_t> pureInstructions;
+    std::unordered_multimap<size_t, int> constantRegisters;
+    int scopeLocalsStart = -1;
+    std::ptrdiff_t scopeOutputsStart = 0;
     std::unordered_map<int, Value> namedExpressionValues;
     std::vector<int> namedExpressionStack;
     const ExpressionType* expectedType = nullptr;
@@ -1550,6 +1661,22 @@ bool CompiledExpression::isConstant() const noexcept
     {
         return program->registers[(size_t) output.reg].constant != nullptr;
     });
+}
+
+const void* CompiledExpression::findConstantOutput (int index, std::type_index type) const
+{
+    if (! isPositiveAndBelow (index, getNumOutputs()))
+        return nullptr;
+
+    const auto& output = program->outputs[(size_t) index];
+
+    return output.type->getCppType() == type ? program->registers[(size_t) output.reg].constant.get() : nullptr;
+}
+
+bool CompiledExpression::isOutputConstant (int index) const
+{
+    return isPositiveAndBelow (index, getNumOutputs())
+        && program->registers[(size_t) program->outputs[(size_t) index].reg].constant != nullptr;
 }
 
 bool CompiledExpression::isAllocationFree() const noexcept

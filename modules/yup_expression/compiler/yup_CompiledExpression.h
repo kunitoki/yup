@@ -167,6 +167,21 @@ public:
     bool usesInput (int index) const;
 
     //==============================================================================
+    /** Returns the value of an output that was folded to a constant when compiling, or nothing for an output
+        that is computed when evaluating.
+    */
+    template <class T>
+    std::optional<T> getConstantOutput (ExpressionOutput<T> output) const
+    {
+        if (const auto* value = findConstantOutput (output.index, typeid (T)))
+            return *static_cast<const T*> (value);
+
+        return std::nullopt;
+    }
+
+    /** Returns true if the output at the given index was folded to a constant when compiling. */
+    bool isOutputConstant (int index) const;
+
     /** Returns true if every output was folded to a constant. */
     bool isConstant() const noexcept;
 
@@ -183,8 +198,11 @@ public:
 private:
     struct Program;
     friend struct ExpressionCompiler;
+    friend class ExpressionProgramBuilder;
     friend class ExpressionState;
     friend class ExpressionCache;
+
+    const void* findConstantOutput (int index, std::type_index type) const;
 
     std::shared_ptr<const Program> program;
 };

@@ -629,6 +629,9 @@ layer {
   read the component next to an `image`, an `svg` read from a file or a shape
   with markers. The filter only runs again when the picture or one of its values
   changes. It needs a GPU: without one the layer is drawn as it is.
+- A layer whose picture never changes, with a filter made of plain values, only
+  keeps what the filter made of it. Any other keeps its picture too, so that a
+  filter that animates does not have it drawn again.
 - A layer with a `filter` can't have a `mask`: put it inside the masked layer.
 - A `use` in a filter names a shader, never a drawing. Its properties are
   expressions, its `resolution` and `scale` are in pixels of the screen, and it

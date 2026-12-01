@@ -27,41 +27,46 @@ ExpressionState::ExpressionState (const CompiledExpression& compiledProgram, int
     : program (compiledProgram)
     , blockSize (jmax (1, maxBlockSize))
 {
+    initialise();
+
+    // Every register holds a value per lane
+    allocateLanes (std::vector<int> (program.program->registers.size(), blockSize));
+}
+
+ExpressionState::ExpressionState (const CompiledExpression& compiledProgram, int maxBlockSize, Span<const int> rowInputs)
+    : program (compiledProgram)
+    , blockSize (jmax (1, maxBlockSize))
+{
+    initialise();
+
     const auto& p = *program.program;
 
-    // Every register holds a value per lane, followed by its previous uniform value
-    const auto numValues = blockSize + 1;
+    // What is read per row once the given inputs are holds a value per lane, the rest a single one
+    for (const auto index : rowInputs)
+        if (isPositiveAndBelow (index, (int) p.inputs.size()) && p.inputs[(size_t) index].reg >= 0)
+            isVarying[(size_t) p.inputs[(size_t) index].reg] = 1;
 
-    constexpr size_t baseAlignment = 64;
-    std::vector<size_t> offsets;
-    size_t totalSize = 0;
+    classifyCalls();
 
-    for (const auto& reg : p.registers)
-    {
-        const auto alignment = jmax ((size_t) 16, reg.type->getAlignment());
-        totalSize = (totalSize + alignment - 1) / alignment * alignment;
-        offsets.push_back (totalSize);
-        totalSize += reg.type->getSize() * (size_t) (numValues * reg.count);
-    }
+    std::vector<int> needed (p.registers.size(), 1);
 
-    storage = std::make_unique<uint8[]> (totalSize + baseAlignment);
-    auto* base = storage.get() + (baseAlignment - (reinterpret_cast<uintptr_t> (storage.get()) % baseAlignment)) % baseAlignment;
+    for (size_t reg = 0; reg < needed.size(); ++reg)
+        if (needsLanes (reg))
+            needed[reg] = blockSize;
 
-    for (size_t i = 0; i < p.registers.size(); ++i)
-    {
-        const auto& reg = p.registers[i];
-        lanes.push_back (base + offsets[i]);
-        reg.type->construct (lanes.back(), numValues * reg.count);
+    allocateLanes (needed);
+}
 
-        if (reg.constant != nullptr)
-            reg.type->copy (lanes.back(), reg.type->getSize(), reg.constant.get(), 0, blockSize);
-    }
-
+void ExpressionState::initialise()
+{
+    const auto& p = *program.program;
     const auto numRegisters = p.registers.size();
+
+    lanes.resize (numRegisters, nullptr);
     isVarying.resize (numRegisters, 0);
     isDirty.resize (numRegisters, 0);
     needsBroadcast.resize (numRegisters, 0);
-    isChanged.resize (numRegisters, 1);
+    changedAt.resize (numRegisters, evaluationSerial);
     broadcastRegisters.reserve (numRegisters);
     volatileRegisters.reserve (p.inputs.size());
     uniformCalls.reserve (p.code.size());
@@ -82,17 +87,16 @@ ExpressionState::ExpressionState (const CompiledExpression& compiledProgram, int
 
         for (auto reg : instruction.inputs)
         {
-            arguments.push_back (lanes[(size_t) reg]);
+            arguments.push_back (nullptr);
             argumentRegisters.push_back (reg);
         }
 
-        const auto* outputType = p.registers[(size_t) instruction.output].type;
-
+        // Where the values are is told once they are allocated
         calls.push_back ({ instruction.thunk,
                            instruction.state.get(),
-                           lanes[(size_t) instruction.output],
-                           lanes[(size_t) instruction.output] + outputType->getSize() * (size_t) blockSize,
-                           outputType,
+                           nullptr,
+                           nullptr,
+                           p.registers[(size_t) instruction.output].type,
                            args,
                            argRegisters,
                            (int) instruction.inputs.size(),
@@ -103,12 +107,93 @@ ExpressionState::ExpressionState (const CompiledExpression& compiledProgram, int
     }
 }
 
+/* Gives every register room for a number of lanes, at least the ones it has, followed by its previous uniform
+   value. What the registers hold moves with them. */
+void ExpressionState::allocateLanes (const std::vector<int>& neededLanes)
+{
+    const auto& registers = program.program->registers;
+
+    constexpr size_t baseAlignment = 64;
+    std::vector<size_t> offsets (registers.size());
+    std::vector<int> newNumLanes (registers.size());
+    size_t totalSize = 0;
+
+    bool hasEveryLane = true;
+
+    for (size_t i = 0; i < registers.size(); ++i)
+    {
+        const auto& reg = registers[i];
+
+        // The elements of an array made by the program are kept for every row
+        const auto currentNumLanes = lanes[i] != nullptr ? getNumLanes (i) : 0;
+
+        newNumLanes[i] = reg.count > 1 ? blockSize : jmax (currentNumLanes, jlimit (1, blockSize, neededLanes[i]));
+        hasEveryLane = hasEveryLane && newNumLanes[i] == blockSize;
+
+        const auto alignment = jmax ((size_t) 16, reg.type->getAlignment());
+        totalSize = (totalSize + alignment - 1) / alignment * alignment;
+        offsets[i] = totalSize;
+        totalSize += reg.type->getSize() * (size_t) ((newNumLanes[i] + 1) * reg.count);
+    }
+
+    auto newStorage = std::make_unique<uint8[]> (totalSize + baseAlignment);
+    auto* base = newStorage.get() + (baseAlignment - (reinterpret_cast<uintptr_t> (newStorage.get()) % baseAlignment)) % baseAlignment;
+
+    for (size_t i = 0; i < registers.size(); ++i)
+    {
+        const auto& reg = registers[i];
+        const auto size = reg.type->getSize();
+        auto* values = base + offsets[i];
+
+        reg.type->construct (values, (newNumLanes[i] + 1) * reg.count);
+
+        if (auto* previous = lanes[i])
+        {
+            const auto previousNumLanes = getNumLanes (i);
+
+            if (newNumLanes[i] == previousNumLanes)
+            {
+                reg.type->copy (values, size, previous, size, (previousNumLanes + 1) * reg.count);
+            }
+            else
+            {
+                reg.type->copy (values, size, previous, size, previousNumLanes);
+                reg.type->copy (values + size * (size_t) newNumLanes[i], size, previous + size * (size_t) previousNumLanes, size, 1);
+            }
+
+            reg.type->destroy (previous, (previousNumLanes + 1) * reg.count);
+        }
+
+        if (reg.constant != nullptr)
+            reg.type->copy (values, size, reg.constant.get(), 0, newNumLanes[i]);
+
+        lanes[i] = values;
+    }
+
+    storage = std::move (newStorage);
+
+    // Nothing is kept of how many lanes each register has when they all have every one
+    if (hasEveryLane)
+        numLanes.clear();
+    else
+        numLanes = std::move (newNumLanes);
+
+    for (size_t i = 0; i < arguments.size(); ++i)
+        arguments[i] = lanes[(size_t) argumentRegisters[i]];
+
+    for (auto& call : calls)
+    {
+        call.output = lanes[(size_t) call.outputRegister];
+        call.previousOutput = lanes[(size_t) call.outputRegister] + call.outputType->getSize() * (size_t) getNumLanes ((size_t) call.outputRegister);
+    }
+}
+
 ExpressionState::~ExpressionState()
 {
     const auto& p = *program.program;
 
     for (size_t i = 0; i < p.registers.size(); ++i)
-        p.registers[i].type->destroy (lanes[i], (blockSize + 1) * p.registers[i].count);
+        p.registers[i].type->destroy (lanes[i], (getNumLanes (i) + 1) * p.registers[i].count);
 }
 
 //==============================================================================
@@ -165,6 +250,7 @@ void* ExpressionState::prepareInput (int index, std::type_index type, const void
     isDirty[(size_t) reg] = 1;
     needsBroadcast[(size_t) reg] = 1;
     uniformsChanged = true;
+    inputsChanged = true;
     return lanes[(size_t) reg];
 }
 
@@ -227,6 +313,60 @@ void ExpressionState::updateSchedule() noexcept
     if (rowIndexRegister >= 0)
         isVarying[(size_t) rowIndexRegister] = 1;
 
+    classifyCalls();
+
+    // A register read per row that was not known to be is given its lanes now
+    if (blockSize > 1)
+    {
+        bool lacksLanes = false;
+
+        for (size_t reg = 0; reg < numLanes.size() && ! lacksLanes; ++reg)
+            lacksLanes = needsLanes (reg) && numLanes[reg] < blockSize;
+
+        if (lacksLanes)
+        {
+            std::vector<int> needed (lanes.size(), 1);
+
+            for (size_t reg = 0; reg < needed.size(); ++reg)
+                if (needsLanes (reg))
+                    needed[reg] = blockSize;
+
+            allocateLanes (needed);
+        }
+    }
+
+    broadcastRegisters.clear();
+
+    for (size_t reg = 0; reg < needsBroadcast.size(); ++reg)
+    {
+        if (needsBroadcast[reg] != 0 && p.registers[reg].constant == nullptr)
+            broadcastRegisters.push_back ((int) reg);
+    }
+
+    // Array elements can change in place, so anything reading them is computed again on every evaluation
+    volatileRegisters.clear();
+
+    for (const auto& input : p.inputs)
+    {
+        if (input.reg >= 0 && input.type->getElementType() != nullptr && isVarying[(size_t) input.reg] == 0)
+            volatileRegisters.push_back (input.reg);
+    }
+
+    std::fill (isDirty.begin(), isDirty.end(), 1);
+    std::fill (needsBroadcast.begin(), needsBroadcast.end(), 1);
+
+    scheduleChanged = false;
+    uniformsChanged = true;
+    forceUniformCalls = true;
+}
+
+/* Tells the calls made per row from the ones made once, from the registers known to be read per row: what a call
+   made per row writes is read per row too. needsBroadcast is left telling the registers holding one value that
+   is read per row, by such a call or as an output. */
+void ExpressionState::classifyCalls() noexcept
+{
+    const auto& p = *program.program;
+
     // Registers read per row (by varying calls or as outputs) must hold uniform values in every lane
     std::vector<uint8>& isBroadcast = needsBroadcast;
     std::fill (isBroadcast.begin(), isBroadcast.end(), 0);
@@ -260,30 +400,6 @@ void ExpressionState::updateSchedule() noexcept
 
     for (const auto& output : p.outputs)
         isBroadcast[(size_t) output.reg] = isVarying[(size_t) output.reg] == 0;
-
-    broadcastRegisters.clear();
-
-    for (size_t reg = 0; reg < isBroadcast.size(); ++reg)
-    {
-        if (isBroadcast[reg] != 0 && p.registers[reg].constant == nullptr)
-            broadcastRegisters.push_back ((int) reg);
-    }
-
-    // Array elements can change in place, so anything reading them is computed again on every evaluation
-    volatileRegisters.clear();
-
-    for (const auto& input : p.inputs)
-    {
-        if (input.reg >= 0 && input.type->getElementType() != nullptr && isVarying[(size_t) input.reg] == 0)
-            volatileRegisters.push_back (input.reg);
-    }
-
-    std::fill (isDirty.begin(), isDirty.end(), 1);
-    std::fill (needsBroadcast.begin(), needsBroadcast.end(), 1);
-
-    scheduleChanged = false;
-    uniformsChanged = true;
-    forceUniformCalls = true;
 }
 
 void ExpressionState::runUniformCalls() noexcept
@@ -309,13 +425,13 @@ void ExpressionState::runUniformCalls() noexcept
 
     if (forceUniformCalls)
     {
-        std::fill (isChanged.begin(), isChanged.end(), 1);
+        std::fill (changedAt.begin(), changedAt.end(), evaluationSerial);
     }
     else
     {
         for (size_t reg = 0; reg < isDirty.size(); ++reg)
             if (isDirty[reg] != 0)
-                isChanged[reg] = 1;
+                changedAt[reg] = evaluationSerial;
     }
 
     std::fill (isDirty.begin(), isDirty.end(), 0);
@@ -354,7 +470,8 @@ void ExpressionState::evaluate (int row) noexcept
 
 int ExpressionState::evaluateBlock (int startRow, int numRows) noexcept
 {
-    std::fill (isChanged.begin(), isChanged.end(), 0);
+    // What changes from here on is told from what changed before by the evaluation it changed in
+    ++evaluationSerial;
     return runBlock (startRow, numRows);
 }
 
@@ -368,10 +485,12 @@ int ExpressionState::runBlock (int startRow, int numRows) noexcept
     if (scheduleChanged)
         updateSchedule();
 
+    // What a column holds may be something else at every evaluation
     for (const auto& column : inputColumns)
     {
         const auto size = column.type->getSize();
         column.type->copy (lanes[(size_t) column.reg], size, column.data + (size_t) startRow * column.stride, column.stride, numRows);
+        changedAt[(size_t) column.reg] = evaluationSerial;
     }
 
     if (rowIndexRegister >= 0)
@@ -384,6 +503,8 @@ int ExpressionState::runBlock (int startRow, int numRows) noexcept
 
     if (uniformsChanged)
         runUniformCalls();
+
+    inputsChanged = false;
 
     if (numRows > 1)
     {
@@ -400,10 +521,19 @@ int ExpressionState::runBlock (int startRow, int numRows) noexcept
         }
     }
 
+    // What is computed per row may have changed when what it reads has, and at every evaluation when it is not
+    // made of what it reads alone
     for (auto index : varyingCalls)
     {
         const auto& call = calls[(size_t) index];
         call.thunk (call.state, call.output, call.args, numRows);
+
+        auto changed = call.isPure ? uint32 (0) : evaluationSerial;
+
+        for (int i = 0; i < call.numInputs; ++i)
+            changed = jmax (changed, changedAt[(size_t) call.inputRegisters[i]]);
+
+        changedAt[(size_t) call.outputRegister] = changed;
     }
 
     for (const auto& column : outputColumns)
@@ -418,7 +548,7 @@ int ExpressionState::runBlock (int startRow, int numRows) noexcept
 
 void ExpressionState::evaluateRows (int numRows) noexcept
 {
-    std::fill (isChanged.begin(), isChanged.end(), 0);
+    ++evaluationSerial;
 
     for (int row = 0; row < numRows;)
     {
@@ -443,7 +573,20 @@ bool ExpressionState::hasOutputChanged (int outputIndex) const noexcept
     }
 
     const auto reg = (size_t) outputs[(size_t) outputIndex].reg;
-    return isChanged[reg] != 0 || isVarying[reg] != 0;
+    return changedAt[reg] == evaluationSerial || isVarying[reg] != 0;
+}
+
+uint32 ExpressionState::getOutputVersion (int outputIndex) const noexcept
+{
+    const auto& outputs = program.program->outputs;
+
+    if (! isPositiveAndBelow (outputIndex, (int) outputs.size()))
+    {
+        jassertfalse; // The handle doesn't belong to this program
+        return 0;
+    }
+
+    return changedAt[(size_t) outputs[(size_t) outputIndex].reg];
 }
 
 bool ExpressionState::hasChanged() const noexcept
@@ -472,8 +615,9 @@ const void* ExpressionState::getOutputLanes (int index, std::type_index type, in
         return nullptr;
     }
 
+    // A register holding one value has it in its first lane: an output has them all once it is evaluated
     const auto& output = outputs[(size_t) index];
-    return lanes[(size_t) output.reg] + (size_t) lane * output.type->getSize();
+    return lanes[(size_t) output.reg] + (size_t) (lane < getNumLanes ((size_t) output.reg) ? lane : 0) * output.type->getSize();
 }
 
 var ExpressionState::getVar (int outputIndex, int lane) const
@@ -483,7 +627,8 @@ var ExpressionState::getVar (int outputIndex, int lane) const
     if (type == nullptr || ! isPositiveAndBelow (lane, blockSize))
         return {};
 
-    const auto* value = lanes[(size_t) program.program->outputs[(size_t) outputIndex].reg] + (size_t) lane * type->getSize();
+    const auto reg = (size_t) program.program->outputs[(size_t) outputIndex].reg;
+    const auto* value = lanes[reg] + (size_t) (lane < getNumLanes (reg) ? lane : 0) * type->getSize();
 
     if (type == &ExpressionType::boolType())
         return *reinterpret_cast<const bool*> (value);

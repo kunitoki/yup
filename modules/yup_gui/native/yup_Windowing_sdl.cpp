@@ -182,6 +182,51 @@ SDLComponentNative::SDLComponentNative (Component& component,
         {
             try { canvas.setPointerCapture (event.pointerId); } catch (e) {}
         });
+
+        // A button released where the page gets no pointerup (another frame or window) stays down for SDL, so the first
+        // event telling it is up releases it where it was last held, ahead of the SDL listeners that would drag with it
+        var heldButtons = 0;
+        var heldX = 0;
+        var heldY = 0;
+
+        var trackHeldButtons = function (event)
+        {
+            if (event.pointerType !== "mouse")
+                return;
+
+            if (event.buttons === 0 && event.type !== "pointerup")
+            {
+                for (var bit = 0; bit < 5; ++bit)
+                {
+                    if ((heldButtons & (1 << bit)) === 0)
+                        continue;
+
+                    heldButtons &= ~(1 << bit);
+                    canvas.dispatchEvent (new PointerEvent ("pointerup", {
+                        pointerId: event.pointerId,
+                        pointerType: "mouse",
+                        bubbles: true,
+                        button: bit === 1 ? 2 : bit === 2 ? 1 : bit,
+                        buttons: heldButtons,
+                        clientX: heldX,
+                        clientY: heldY
+                    }));
+                }
+            }
+
+            heldButtons = event.buttons;
+
+            if (heldButtons !== 0)
+            {
+                heldX = event.clientX;
+                heldY = event.clientY;
+            }
+        };
+
+        "pointerdown pointermove pointerup pointerenter pointerleave pointercancel lostpointercapture".split (" ").forEach (function (type)
+        {
+            canvas.addEventListener (type, trackHeldButtons, true);
+        });
     }, SDL_GetStringProperty (SDL_GetWindowProperties (window), SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, "#canvas"));
     // clang-format on
 #endif

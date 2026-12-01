@@ -164,6 +164,21 @@ public:
     */
     static ResultValue<ExpressionDrawing> create (const CompiledExpression& program);
 
+    /** Tells the index of the output of a program a name of the table above is assigned to, or -1 for none. */
+    using OutputLookup = std::function<int (StringRef name)>;
+
+    /** Wraps a program whose outputs are found by a lookup instead of by their names.
+
+        Use it for one of the drawings a single program holds, each assigning the outputs of the table to
+        outputs of its own: see ExpressionProgramBuilder, whose scopes make several outputs of one name, told
+        apart by their indices. Such a drawing is drawn with drawEvaluated, from the state evaluated once for
+        all of them.
+
+        @param program     The program holding the outputs, which may still be the one a builder is making.
+        @param findOutput  The outputs of this drawing in the program, by their names in the table.
+    */
+    static ResultValue<ExpressionDrawing> create (const CompiledExpression& program, const OutputLookup& findOutput);
+
     /** Registers the graphics types and declares the expected types of the drawing outputs on a context. */
     static void declareOutputs (ExpressionContext& context);
 
@@ -177,9 +192,15 @@ public:
         Pass the same cache to every draw of a drawing: when the outputs of all the rows, the number of rows
         and the merging conditions of the Graphics (opacity, feather, blend mode, tint, stroke position) match
         the previous draw, the cached shapes are drawn again as they are, which saves building their paths
-        and lets the renderer reuse them. Programs are still evaluated on every draw. A polyline kept with
-        fewer vertices than its rows gave it, for the pixels it was drawn across, is built again when the
-        Graphics draws it at a larger scale.
+        and lets the renderer reuse them. A polyline kept with fewer vertices than its rows gave it, for the
+        pixels it was drawn across, is built again when the Graphics draws it at a larger scale.
+
+        What tells that the outputs match is their version (see ExpressionState::getOutputVersion): nothing is
+        compared, and nothing is kept of the outputs, when the rows are drawn from an evaluated state with
+        drawEvaluated. Rows evaluated block after block, by draw or for collectRows, are kept by the cache until
+        they are all there: once the first block tells that nothing they are computed from changed, the other
+        blocks are not evaluated, and rows that were computed again are compared with the ones kept, so that the
+        ones read from an array that stayed the same are not built again.
 
         Outputs that change on consecutive draws (animations) are drawn without being recorded, so they
         cost no more than drawing without a cache; once they stop changing, the next draw records the
@@ -223,6 +244,13 @@ public:
     */
     void draw (Graphics& g, ExpressionState& state, int numRows = 1, const Font* labelFont = nullptr, Cache* cache = nullptr) const;
 
+    /** Draws the rows a state was last evaluated for, without evaluating it.
+
+        Use it when the state is evaluated by someone else, as one evaluated once for the many drawings its
+        program holds: draw would evaluate it again for each of them.
+    */
+    void drawEvaluated (Graphics& g, const ExpressionState& state, const Font* labelFont = nullptr, Cache* cache = nullptr) const;
+
     /** Evaluates rows 0 to numRows - 1 and returns their geometry, without drawing it.
 
         The path holds the rectangles, ellipses, points, lines, paths and polylines draw would paint,
@@ -252,12 +280,66 @@ public:
     */
     Rectangle<float> getLabelBounds (ExpressionState& state, int numRows = 1, const Font* labelFont = nullptr, bool ofGlyphs = true) const;
 
+    /** Takes into a cache the block of rows a state was last evaluated for, without drawing them.
+
+        Use it with drawCollected to draw several drawings whose rows are evaluated by one state, as the ones
+        an ExpressionProgramBuilder made into one program: the state is evaluated block after block once for
+        all of them, each takes its rows from every block, and each is then drawn in its turn.
+
+        @code
+        for (int startRow = 0; startRow < numRows;)
+        {
+            const auto numEvaluated = state.evaluateBlock (startRow, numRows - startRow);
+
+            for (auto& shape : shapes)
+                shape.drawing.collectRows (state, startRow, numRows, shape.cache);
+
+            startRow += numEvaluated;
+        }
+
+        for (auto& shape : shapes)
+            shape.drawing.drawCollected (g, &font, shape.cache);
+        @endcode
+
+        The first block tells whether the rows are still computed from what the ones kept were: they are
+        then the ones kept, and neither it nor the blocks after it are taken. Once every drawing tells so, the
+        other blocks need not be evaluated.
+
+        @param state     The state, evaluated for the rows from startRow on.
+        @param startRow  The first row of the block, 0 for the first block of the rows.
+        @param numRows   The number of rows of all the blocks.
+        @param cache     The cache of this drawing, which keeps the rows.
+
+        @returns False when the rows are known to be the ones the cache keeps.
+    */
+    bool collectRows (const ExpressionState& state, int startRow, int numRows, Cache& cache) const;
+
+    /** Draws the rows last taken into a cache by collectRows, as draw does with the same cache.
+
+        Drawn again with no rows taken since, the rows are the ones drawn before.
+    */
+    void drawCollected (Graphics& g, const Font* labelFont, Cache& cache) const;
+
+    /** Returns the geometry of the rows a state was last evaluated for, as getOutline does, without evaluating it. */
+    Path getEvaluatedOutline (const ExpressionState& state, bool applyTransforms = true) const;
+
+    /** Returns the area the labels of the rows a state was last evaluated for cover, as getLabelBounds does,
+        without evaluating it.
+    */
+    Rectangle<float> getEvaluatedLabelBounds (const ExpressionState& state, const Font* labelFont = nullptr, bool ofGlyphs = true) const;
+
 private:
     template <template <class> class Field>
     struct Fields;
     struct DrawBuffers;
 
     using Outputs = Fields<ExpressionOutput>;
+
+    void drawRows (Graphics& g, const ExpressionState& state, ExpressionState* stateToEvaluate, int numRows, const Font* labelFont, Cache* cache) const;
+    uint64 getVersion (const ExpressionState& state) const;
+
+    template <class AddRows>
+    void drawRecorded (Graphics& g, const Font* labelFont, Cache::Data& data, bool rowsChanged, int numRows, AddRows&& addRows) const;
 
     CompiledExpression program;
     std::shared_ptr<const Outputs> outputs;

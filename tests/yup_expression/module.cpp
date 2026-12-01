@@ -24,4 +24,5 @@
 #include "yup_ExpressionBenchmark.cpp"
 #include "yup_ExpressionCache.cpp"
 #include "yup_ExpressionContext.cpp"
+#include "yup_ExpressionProgramBuilder.cpp"
 #include "yup_ExpressionState.cpp"

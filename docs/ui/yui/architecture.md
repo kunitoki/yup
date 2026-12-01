@@ -284,6 +284,30 @@ A `DrawingStyle` is a `ComponentStyle` that compiles and paints a drawing tree.
 Components painted by the same drawing share one immutable compilation and keep
 their own evaluation state, so ten knobs compile the drawing once.
 
+The elements of a drawing are compiled into one program, evaluated in one
+state per component: a `let` is computed once for every element reading it,
+the component is read once per paint, and a paint with nothing changed
+evaluates nothing. What is evaluated at another time, or more than once, is a
+program of its own: the shapes a `repeat` runs as its rows, what a `repeat`
+draws turn after turn, a pattern, a marker, and what each of them and a
+filtered layer hold. Such a group also tells, without evaluating it, whether
+the tile or the layer kept of it has to be drawn again.
+
+A filtered layer keeps the raster of its content and the one its filter wrote.
+When the content is static and every value of the filter is a constant of the
+program, with no shader, the style tells the `PaintSource` to let go of the
+first (`setKeepsContent (false)`): nothing of such a layer can animate, so
+nothing is drawn again for it. Every other layer keeps both.
+
+A shape keeps what it last drew, and draws it again while the outputs it is
+made of have the version they had: nothing is compared, and nothing is kept of
+the outputs themselves but for the rows of a `repeat`.
+
+The rows of a `repeat` are evaluated once for all its shapes, each taking its
+own from every block of rows before being drawn in its turn, and not at all
+while the repeat reads what it read when they last were. Their state keeps a
+value per row only for what depends on the index of the row.
+
 ```mermaid
 flowchart LR
     source[("drawing knob")]:::ext

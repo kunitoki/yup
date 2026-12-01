@@ -90,6 +90,24 @@ if (state.hasChanged (layout))
     applyLayout (state.get (layout));
 ```
 
+`hasChanged` tells of the last evaluation alone. When a state is evaluated more
+than once between two looks at an output, as a state shared by several readers
+is, `getOutputVersion (output)` tells what all of them did: a number that only
+grows, and is another one once the output may have another value. Keep it with
+what is made of the output, and make that again when it is another:
+
+```cpp
+if (const auto version = state.getOutputVersion (layout); version != appliedVersion)
+{
+    applyLayout (state.get (layout));
+    appliedVersion = version;
+}
+```
+
+An output computed per row has another version once something it is computed
+from changed, and at every evaluation when it reads a bound column, an array
+per row or a function that is not pure.
+
 A `CompiledExpression`
 is immutable and can be shared between threads; use one `ExpressionState` per
 thread.
@@ -126,6 +144,21 @@ state.evaluateRows ((int) samples.size());
 ```
 
 Inputs not bound to a column keep the value given with `set` for all rows.
+
+A state keeps a value per row of a block for everything its program computes.
+Told which inputs are read per row, it keeps a single one for what does not
+depend on them, which saves most of its memory when a long program is
+evaluated over many rows for a few values of each:
+
+```cpp
+const int perRow[] { index.index };
+ExpressionState state (program, 64, perRow);
+state.bindRowIndex (index);
+```
+
+The results are the same. An input bound per row that was not told is still
+read per row: the state then allocates again at its next evaluation, which a
+state made without the list never does.
 
 ## Language
 
@@ -246,6 +279,47 @@ auto compiled = CompiledExpression::compile (program, context, failedStatement);
 if (compiled.failed() && failedStatement >= 0)
     report (origins[failedStatement], compiled.getErrorMessage());
 ```
+
+### One program from many statements
+
+`ExpressionProgramBuilder` takes the statements one at a time, when the code
+making the program does not know them all at once: each `add` fails with its
+own error and leaves the builder as it was, and returns the index of the
+output the statement assigns.
+
+A scope lets the same statements be added again and again into the one
+program, as for each element of a document assigning `width` and `fill`: what
+is declared and assigned between `beginScope()` and `endScope()` is out of
+reach once the scope ends. Outputs of one name are then told apart by their
+index, and what several scopes compute alike is computed once.
+
+```cpp
+ExpressionProgramBuilder builder (context);
+builder.add (Expression::parse ("let half = x / 2").getValue());
+
+std::vector<ExpressionOutput<float>> widths;
+
+for (const auto& element : elements)
+{
+    builder.beginScope();
+
+    if (const auto added = builder.add (element.widthStatement); added.wasOk())
+        widths.push_back ({ added.getValue() });
+    else
+        report (element, added.getErrorMessage());
+
+    builder.endScope();
+}
+
+auto program = builder.build();     // one program, one ExpressionState for all the elements
+```
+
+`discardScope()` ends a scope and takes back what it assigned: it is how
+statements are compiled only for the problems they have, or for the type of
+an output, read from `getProgram()` while the scope is open.
+`getConstantOutput()` tells the value of an output that was folded to a
+constant, and `ExpressionState::hasChangedInputs()` whether a state evaluated
+once for everything reading it was given something else since.
 
 ## The context
 

@@ -3646,12 +3646,13 @@ protected:
         const auto kept = paintAndRead (component, 2, 2);
         EXPECT_EQ (kept.color, Color (0xffff0000));
 
-        // Telling that the rectangle is the same reads the component, and drawing it again reads it once more
+        // What is drawn again shows what it now reads. The component is read once by a paint, whether the paint
+        // only tells that the rectangle is the same or draws it again
         const auto expectDrawnAgain = [&] (int x, int y, Color expected, const char* change)
         {
             const auto changed = paintAndRead (component, x, y);
             EXPECT_EQ (changed.color, expected) << change;
-            EXPECT_GT (changed.numLevelReads, kept.numLevelReads) << change;
+            EXPECT_EQ (changed.numLevelReads, kept.numLevelReads) << change;
 
             const auto same = paintAndRead (component, x, y);
             EXPECT_EQ (same.color, expected) << change;
@@ -3680,6 +3681,94 @@ protected:
 
     static constexpr const char* readingFill = "enabled ? (level > 0.5 ? shade : palette.accent) : #0000ff";
 };
+
+TEST_F (DrawingStyleKeptContentTest, APaintReadsTheComponentOnceForAllItsElements)
+{
+    CountingComponent component;
+
+    // Every element reads the level, through a let or by itself: they are evaluated together
+    ASSERT_NO_FATAL_FAILURE (setDrawing (component, R"yui(
+        drawing {
+            let lit: level > 0.5;
+
+            rect { bounds: rect (0, 0, 4, 4); fill: lit ? #ff0000 : #0000ff; }
+            rect { bounds: rect (4, 0, 4, 4); fill: level > 0.5 ? #00ff00 : #0000ff; opacity: level; }
+            group { opacity: level; ellipse { bounds: rect (0, 4, 4, 4); fill: lit ? #ffff00 : #0000ff; } }
+        })yui"));
+
+    const auto first = paintAndRead (component, 2, 2);
+    EXPECT_EQ (first.color, Color (0xffff0000));
+    EXPECT_EQ (first.numLevelReads, 1);
+
+    component.level = 0.25f;
+    const auto changed = paintAndRead (component, 2, 2);
+    EXPECT_EQ (changed.color, Color (0xff0000ff));
+    EXPECT_EQ (changed.numLevelReads, 1);
+
+    component.setStyle (nullptr);
+}
+
+TEST_F (DrawingStyleKeptContentTest, WhatIsDrawnTurnAfterTurnReadsTheComponentOnce)
+{
+    CountingComponent component;
+
+    // The turns are given their index, not the component again
+    ASSERT_NO_FATAL_FAILURE (setDrawing (component, R"yui(
+        drawing {
+            repeat i in 0 .. 4 {
+                group { opacity: level; rect { bounds: rect (i * 4, 0, 4, 4); fill: level > 0.5 ? #ff0000 : #0000ff; } }
+            }
+        })yui"));
+
+    const auto painted = paintAndRead (component, 14, 2);
+    EXPECT_EQ (painted.color, Color (0xffff0000));
+    EXPECT_EQ (painted.numLevelReads, 1);
+
+    component.setStyle (nullptr);
+}
+
+TEST_F (DrawingStyleKeptContentTest, TheShapesOfARepeatFollowWhatItsRowsRead)
+{
+    CountingComponent component;
+
+    // Two shapes run as the rows of one repeat, which has a row less while the level is low
+    ASSERT_NO_FATAL_FAILURE (setDrawing (component, R"yui(
+        drawing {
+            repeat i in 0 .. (level > 0.5 ? 3 : 2) {
+                rect { bounds: rect (i * 4, 0, 4, 4); fill: level > 0.5 ? #ff0000 : #0000ff; }
+                rect { bounds: rect (i * 4, 4, 4, 4); fill: level > 0.5 ? #00ff00 : #0000ff; }
+            }
+        })yui"));
+
+    // The component is read once for the range and once for all the rows of both shapes, also when the rows are
+    // the ones last drawn
+    for (int paint = 0; paint < 2; ++paint)
+    {
+        const auto first = paintAndRead (component, 10, 2);
+        EXPECT_EQ (first.color, Color (0xffff0000)) << paint;
+        EXPECT_EQ (first.numLevelReads, 2) << paint;
+        EXPECT_EQ (paintAndRead (component, 10, 6).color, Color (0xff00ff00)) << paint;
+    }
+
+    component.level = 0.25f;
+    EXPECT_EQ (paintAndRead (component, 6, 2).color, Color (0xff0000ff));
+    EXPECT_EQ (paintAndRead (component, 6, 6).color, Color (0xff0000ff));
+    EXPECT_EQ (paintAndRead (component, 10, 2).color.getAlpha(), 0);
+
+    component.level = 1.0f;
+    EXPECT_EQ (paintAndRead (component, 10, 2).color, Color (0xffff0000));
+    EXPECT_EQ (paintAndRead (component, 10, 6).color, Color (0xff00ff00));
+
+    // Measuring evaluates the rows for something else than drawing them: they are drawn right after it
+    component.level = 0.25f;
+    auto* style = dynamic_cast<DrawingStyle*> (component.getStyle().get());
+    ASSERT_NE (style, nullptr);
+    EXPECT_FALSE (style->measureElements (component).empty());
+    EXPECT_EQ (paintAndRead (component, 6, 6).color, Color (0xff0000ff));
+    EXPECT_EQ (paintAndRead (component, 10, 6).color.getAlpha(), 0);
+
+    component.setStyle (nullptr);
+}
 
 TEST_F (DrawingStyleKeptContentTest, ATileIsKeptUntilWhatItsElementsReadChanges)
 {

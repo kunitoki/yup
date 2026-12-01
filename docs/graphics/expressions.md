@@ -188,12 +188,11 @@ g.setClipPath (clipShapes.getReference().getOutline (state, numRows));
 
 ### Caching shapes
 
-Pass an `ExpressionDrawing::Cache` to `draw` to keep the shapes it builds. The
-program still runs on every draw, but while the outputs of every row, the number
-of rows and the merging conditions (opacity, feather, blend mode, tint, stroke
-position) stay the same,
-the cached shapes are drawn again instead of being rebuilt, and the renderer can
-reuse them:
+Pass an `ExpressionDrawing::Cache` to `draw` to keep the shapes it builds. While
+the outputs of every row, the number of rows and the merging conditions
+(opacity, feather, blend mode, tint, stroke position) stay the same, the cached
+shapes are drawn again instead of being rebuilt, and the renderer can reuse
+them:
 
 ```cpp
 ExpressionDrawing::Cache cache; // one per drawing, kept alongside it
@@ -201,6 +200,14 @@ ExpressionDrawing::Cache cache; // one per drawing, kept alongside it
 // In paint
 bars.getReference().draw (g, state, (int) data.size(), nullptr, &cache);
 ```
+
+What tells that the outputs stayed the same is their
+[version](../core/expressions.md#compile-once-evaluate-many-times), so nothing
+is compared: once the first block of rows tells that nothing they are computed
+from changed, the other blocks are not even evaluated. Rows that were computed
+again are compared with the ones the cache keeps, so a chart reading an array
+that did not change is not rebuilt either. A cache drawn with `drawEvaluated`
+keeps nothing of the outputs, only what they draw.
 
 `cache.wasRebuilt()` reports whether the last draw had to rebuild. Outputs that
 change on consecutive draws, like animations, are drawn without being recorded,
@@ -227,6 +234,48 @@ auto drawing = ExpressionDrawing::create (program.getReference());
 
 `declareOutputs` makes values like `strokeWidth = 2` convert to the expected
 output types. Outputs with an unexpected type are ignored.
+
+One program can hold many drawings, each assigning `rect`, `fill` and the
+others in a scope of an
+[`ExpressionProgramBuilder`](../core/expressions.md#one-program-from-many-statements).
+Each is wrapped with the outputs that are its own, found by a lookup instead of
+by name, and drawn from the state evaluated once for all of them:
+
+```cpp
+auto drawing = ExpressionDrawing::create (builder.getProgram(), [&] (yup::StringRef name)
+{
+    return findOutputOfThisShape (name);    // the index add() returned for it, or -1
+});
+
+state.evaluate();                               // once, for every drawing of the program
+drawing.getReference().drawEvaluated (g, state, &font, &cache);
+```
+
+`getEvaluatedOutline()` and `getEvaluatedLabelBounds()` read the same state
+without evaluating it either.
+
+Drawings sharing a state that draw many rows take them block by block with
+`collectRows()`, into the cache of each, and are then drawn in their turn with
+`drawCollected()`: the rows are evaluated once for all of them, and the
+drawings are still painted one after the other.
+
+```cpp
+for (int startRow = 0; startRow < numRows;)
+{
+    const auto numEvaluated = state.evaluateBlock (startRow, numRows - startRow);
+
+    for (auto& shape : shapes)
+        shape.drawing.collectRows (state, startRow, numRows, shape.cache);
+
+    startRow += numEvaluated;
+}
+
+for (auto& shape : shapes)
+    shape.drawing.drawCollected (g, &font, shape.cache);
+```
+
+Drawn again with no rows taken since, a drawing paints the ones it kept, so the
+rows need not be evaluated while `state.isUpToDate()`.
 
 The `ExpressionChart` page of the graphics example shows animated bars, a curve
 and star markers built with paths, driven by expressions.

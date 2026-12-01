@@ -74,6 +74,27 @@ public:
     /** Creates a state for a program, able to evaluate up to blockSize rows at once. */
     explicit ExpressionState (const CompiledExpression& program, int blockSize = 64);
 
+    /** Creates a state that keeps a value per row only for what changes from a row to the next.
+
+        A state keeps, for every value of its program, one per row of a block. Told the inputs that will be
+        read per row, it keeps a single one for what does not depend on them, which is most of a program
+        evaluated over many rows for a few values of each: a fraction of the memory, for the same results.
+
+        @code
+        const int perRow[] { row.index };
+        ExpressionState state (program, 64, perRow);
+        state.bindRowIndex (row);
+        @endcode
+
+        An input bound per row that was not given here is still read per row: the state then allocates again,
+        the first time it is evaluated, which a state made with the other constructor never does.
+
+        @param program    The program to evaluate.
+        @param blockSize  The maximum number of rows evaluated at once.
+        @param rowInputs  The indices of the inputs that will be bound with bindColumn or bindRowIndex.
+    */
+    ExpressionState (const CompiledExpression& program, int blockSize, Span<const int> rowInputs);
+
     /** Destructor. */
     ~ExpressionState();
 
@@ -200,6 +221,34 @@ public:
     /** Returns true if any output may have changed in the last evaluation. */
     bool hasChanged() const noexcept;
 
+    /** Returns a number that is another one once an output may have another value.
+
+        Unlike hasChanged it tells the changes of all the evaluations since it was last read, and so whether
+        what was made of an output still holds when the state was evaluated more than once in between, as a
+        state shared by several readers is. It is the same while the output is given the value it had, and
+        only grows. An output computed per row has another number once something it is computed from changed:
+        for the same rows it then has the same values. What is read from a bound column, from an array read
+        per row or from a function that is not pure has another number at every evaluation.
+
+        @code
+        state.evaluate();
+
+        if (const auto version = state.getOutputVersion (fill); version != drawnVersion)
+        {
+            rebuildWhatTheFillPaints();
+            drawnVersion = version;
+        }
+        @endcode
+    */
+    template <class T>
+    uint32 getOutputVersion (ExpressionOutput<T> output) const noexcept
+    {
+        return getOutputVersion (output.index);
+    }
+
+    /** Returns the version of the output at the given index. */
+    uint32 getOutputVersion (int outputIndex) const noexcept;
+
     /** Returns true if evaluating the rows of the last evaluation again would give the outputs it gave.
 
         It tells whether what was made of the outputs still holds, without evaluating them. It is true
@@ -220,6 +269,17 @@ public:
         @endcode
     */
     bool isUpToDate() const noexcept;
+
+    /** Returns true if an input was set to another value, or a binding changed, since the last evaluation,
+        and before the first one.
+
+        Unlike isUpToDate() it tells nothing of what changes by itself, as the elements of an array: it is how
+        a state evaluated once for everything reading its outputs is known to need another evaluation.
+    */
+    bool hasChangedInputs() const noexcept { return scheduleChanged || inputsChanged; }
+
+    /** Returns the number of rows of the last evaluated block, 0 before the first evaluation. */
+    int getNumEvaluatedRows() const noexcept { return numEvaluatedRows; }
 
     //==============================================================================
     /** Sets an input of a built-in type from a var. */
@@ -258,6 +318,11 @@ private:
     const void* getOutputLanes (int index, std::type_index type, int lane) const noexcept;
     int findInputRegister (int index, std::type_index type) const;
     bool unbindRegister (int reg);
+    void initialise();
+    void allocateLanes (const std::vector<int>& neededLanes);
+    void classifyCalls() noexcept;
+    bool needsLanes (size_t reg) const noexcept { return isVarying[reg] != 0 || needsBroadcast[reg] != 0; }
+    int getNumLanes (size_t reg) const noexcept { return numLanes.empty() ? blockSize : numLanes[reg]; }
     void updateSchedule() noexcept;
     void runUniformCalls() noexcept;
     bool runUniformCall (const Call& call) noexcept;
@@ -267,7 +332,10 @@ private:
     int blockSize = 0;
     std::unique_ptr<uint8[]> storage;
     std::vector<uint8*> lanes;
-    std::vector<uint8> isVarying, isDirty, needsBroadcast, isChanged;
+    std::vector<int> numLanes;
+    std::vector<uint8> isVarying, isDirty, needsBroadcast;
+    std::vector<uint32> changedAt;
+    uint32 evaluationSerial = 1;
     std::vector<const void*> arguments;
     std::vector<int> argumentRegisters;
     std::vector<Call> calls;
@@ -275,6 +343,7 @@ private:
     std::vector<Column> inputColumns, outputColumns;
     int rowIndexRegister = -1, numEvaluatedRows = 0;
     bool scheduleChanged = true, uniformsChanged = true, forceUniformCalls = true;
+    bool inputsChanged = true;
     bool hasImpureCalls = false;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ExpressionState)
