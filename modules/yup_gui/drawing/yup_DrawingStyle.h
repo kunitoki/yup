@@ -386,6 +386,23 @@ public:
     */
     std::optional<Size<float>> getContentSize (const Component& component) override;
 
+    //==============================================================================
+    /** Returns how many rasters the style keeps of the tiles of its patterns and of its filtered layers.
+
+        Each pattern and each filtered layer has one once it is painted with, and one more for each
+        turn of a `repeat` around it giving it something else to draw. The ones a paint did not use are
+        let go of when it ends.
+    */
+    int getNumKeptRasters() const noexcept;
+
+    /** Returns how many times the style drew the elements of a tile or of a filtered layer into a raster
+        since it was created.
+
+        A paint draws none while the elements read what they read when their rasters were made, which
+        makes this the way to tell what a paint cost.
+    */
+    int getNumRastersDrawn() const noexcept { return numRastersDrawn; }
+
 private:
     //==============================================================================
     struct Node;
@@ -396,8 +413,14 @@ private:
     struct ShaderState;
     struct ShaderPicture;
     struct PaintContext;
+    struct Surroundings;
     struct PatternSource;
+    struct PatternSources;
     struct FilterSource;
+    struct FilterSources;
+    enum class KeptFit;
+    template <class Source>
+    struct KeptSources;
     struct DocumentLink;
     class Compiler;
     class CompiledCache;
@@ -410,13 +433,15 @@ private:
     void advance (double elapsedSeconds);
     void setLevelBounds (int level, const Rectangle<float>& bounds);
     void setLoopIndex (int loop, int turn);
-    uint32 feedInputs (const Group& group, Slot& slot, const PaintContext& context, int numLevels);
+    void feedComponent (const Group& group, Slot& slot, const PaintContext& context);
     Slot* prepare (const Node& node, const PaintContext& context);
     int evaluateRows (const Node& node, Slot& slot, int startRow, int numRows);
     Path getShapeOutline (const Node& node, Slot& slot, int numRows, bool applyTransforms);
-    bool hasContentChangedSince (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels);
-    bool hasContentChanged (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels, bool isDrawnByTurns);
-    bool hasContentChanged (const Node& node, const PaintContext& context, int numLevels, bool isDrawnByTurns);
+    bool isContentChanged (const Node& node, const PaintContext& context, uint32& askedSerial);
+    bool hasContentChanged (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels, uint32 lastAsked);
+    bool hasContentChanged (const Node& node, const PaintContext& context, int numLevels, uint32 lastAsked);
+    bool isDrawnWith (const Node& node, const Surroundings& kept, const PaintContext& context);
+    void keepSurroundings (const Node& node, Surroundings& kept, const PaintContext& context);
     PatternSource& preparePattern (int index, const PaintContext& context);
     void drawPattern (Graphics& g, PatternSource& source);
     void drawMarkers (Graphics& g, const Node& node, Slot& slot, const PaintContext& context);
@@ -440,6 +465,7 @@ private:
     const Component* getPaintedComponent() const;
     bool drawFilteredLayer (Graphics& g, const Node& node, const PaintContext& context, int numRows);
     void drawFilteredContent (Graphics& g, FilterSource& source);
+    void drawFilteredLayersAgain();
     void followDocument (ComponentDocument* document);
     void forgetPictures (const String& path);
     void redrawPictures();
@@ -457,16 +483,18 @@ private:
     std::vector<Rectangle<float>> levelBounds;
     std::vector<int> loopIndices;
     int numLoopTurns = 1;
-    std::vector<std::unique_ptr<PatternSource>> patternSources;
+    std::unique_ptr<PatternSources[]> patternSources;
     ImageResolver imageResolver;
     std::unique_ptr<DocumentLink> documentLink;
-    std::vector<std::unique_ptr<FilterSource>> filterSources;
+    std::unique_ptr<FilterSources[]> filterSources;
     const Font* paintFont = nullptr;
     const Component* paintedComponent = nullptr;
     Path* measuredOutline = nullptr;
     uint32 paintSerial = 0;
     uint32 contextSerial = 1;
     uint32 checkSerial = 0;
+    uint32 numRevisions = 0;
+    int numRastersDrawn = 0;
     std::vector<var> propertyValues;
     std::vector<DrawingScope::ArrayInput> propertyArrays;
     std::vector<std::optional<ComponentArrayView>> propertySeries;

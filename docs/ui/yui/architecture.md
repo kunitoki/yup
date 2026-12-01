@@ -299,6 +299,21 @@ program, with no shader, the style tells the `PaintSource` to let go of the
 first (`setKeepsContent (false)`): nothing of such a layer can animate, so
 nothing is drawn again for it. Every other layer keeps both.
 
+A style keeps a raster for each thing a pattern or a filtered layer is drawn
+with in a paint, found by what it was drawn with: the tile or the region, the
+font, the paint around it, and what its elements read from around them, which
+the compiler lists (the turns of the repeats, the bounds of the groups and the
+tiles of the patterns around it). Outside a `repeat` that is one raster. Inside
+one, the turns drawing the same share a raster, the others have one each, and
+the ones a paint did not use are let go of when it ends. A raster a paint
+used is never drawn again in that paint, since what is painted with it is
+only drawn when the frame ends. What the elements read of the component is
+asked once per paint, for all the rasters: their groups are given the
+component, not evaluated, and a group that was told to have changed and was
+not evaluated since, as one that is not visible, has nothing new to tell.
+`DrawingStyle::getNumKeptRasters` and `getNumRastersDrawn` tell what a paint
+kept and what it drew.
+
 A shape keeps what it last drew, and draws it again while the outputs it is
 made of have the version they had: nothing is compared, and nothing is kept of
 the outputs themselves but for the rows of a `repeat`.

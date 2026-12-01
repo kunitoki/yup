@@ -1,4 +1,4 @@
-// size: 480 172
+// size: 560 172
 drawing Scale {
     repeat i in 0 .. 41 {
         line { from: point (4 + i * 5, bounds.height); to: point (4 + i * 5, bounds.height - (i % 5 == 0 ? 28 : 14));
@@ -22,9 +22,26 @@ drawing Ring {
     }
 }
 
+drawing Meter {
+    property lit: integer = 6;
+
+    repeat i in 0 .. 8 {
+        let bar: rect (10 + i * 16, 14, 10, bounds.height - 28);
+
+        rect { bounds: bar; cornerRadius: 3; fill: palette.outline; }
+
+        layer {
+            visible: i < lit;
+            filter { bounds: bar.enlarged (9); blur { deviation: 3; result: halo; } composite { in: source; in2: halo; } }
+            rect { bounds: bar; cornerRadius: 3; fill: hsl (0.38 - i * 0.05, 0.8, 0.55); }
+        }
+    }
+}
+
 style {
     .scale { drawing: Scale; }
     .ring  { drawing: Ring; }
+    .meter { drawing: Meter; }
 }
 
 Row {
@@ -32,4 +49,5 @@ Row {
 
     Component { class: scale; preferredWidth: 212; preferredHeight: 44; }
     Component { class: ring;  preferredWidth: 124; preferredHeight: 124; }
+    Component { class: meter; preferredWidth: 146; preferredHeight: 84; }
 }
