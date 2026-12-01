@@ -1692,7 +1692,9 @@ TEST_F (CodeTokeniserRuleTests, BuiltInYuiScopes)
                       "    .knob:hover { color: rgba(0, 0, 0, 0.5); }\n"
                       "    ComboBox:hover:enabled,\n"
                       "    .open { cursor: hand; }\n"
-                      "    tint: palette.accent.darker (0.1),\n");
+                      "    tint: palette.accent.darker (0.1),\n"
+                      "    .row:nth-child(2n+1):not(.selected) + Label { opacity: 1; }\n"
+                      "    onPress: (e) => if (e.right) { take (); }\n");
 
     EXPECT_EQ (String ("keyword"), scopeOf (0, "component"));
     EXPECT_EQ (String ("type.class"), scopeOf (0, "LabeledKnob"));
@@ -1715,6 +1717,12 @@ TEST_F (CodeTokeniserRuleTests, BuiltInYuiScopes)
     EXPECT_EQ (String ("type.selector"), scopeOf (5, ".open"));
     EXPECT_EQ (String ("identifier.property"), scopeOf (6, "tint"));
     EXPECT_EQ (String ("identifier.function"), scopeOf (6, "darker"));
+
+    // What a selector holds between parentheses does not end it, and what a condition reads is no class
+    EXPECT_EQ (String ("type.selector"), scopeOf (7, ".row"));
+    EXPECT_EQ (String ("type.selector"), scopeOf (7, ":nth-child"));
+    EXPECT_EQ (String ("type.selector"), scopeOf (7, ":not"));
+    EXPECT_NE (String ("type.selector"), scopeOf (8, ".right"));
 }
 
 TEST_F (CodeTokeniserRuleTests, BuiltInYuiScopesTheNameOfAShader)

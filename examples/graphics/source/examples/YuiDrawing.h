@@ -145,6 +145,7 @@ private:
             { "Skins", "", { "skins.yui" } },
             { "Layout", "", { "layout.yui" } },
             { "Styles", "", { "styles.yui" } },
+            { "Animation", "", { "animation.yui" } },
             { "Bindings", "", { "bindings.yui" } },
             { "Input", "", { "input.yui" } },
             { "Drawing", "", { "drawing.yui" } },

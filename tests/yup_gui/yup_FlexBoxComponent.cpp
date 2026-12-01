@@ -350,3 +350,45 @@ TEST_F (FlexBoxComponentTests, FitsTheContentOfTheChildrenGivenNoSize)
     title.setContent ({ 120.0f, 12.0f });
     EXPECT_FLOAT_EQ (column.findPropertyAs<float> (Identifier ("preferredWidth")), 130.0f);
 }
+
+TEST_F (FlexBoxComponentTests, AContainerGivenNoSizeTakesTheSizeItsChildrenNeed)
+{
+    ColumnComponent column;
+    RowComponent row;
+    Measured measured;
+    Component grower;
+
+    row.setGap (4.0f);
+    row.setPadding (EdgeSpacing<float> (2.0f));
+    row.addAndMakeVisible (measured);
+    row.addAndMakeVisible (grower);
+    grower.setProperty (Identifier ("flexGrow"), 1.0);
+
+    column.addAndMakeVisible (row);
+    column.addAndMakeVisible (first);
+    first.setProperty (Identifier ("flexGrow"), 1.0);
+    column.setBounds (0, 0, 100, 100);
+
+    // As tall as what it holds with its padding, and stretched across the column as any child is
+    EXPECT_EQ (row.getBounds(), Rectangle<float> (0.0f, 0.0f, 100.0f, 16.0f));
+    EXPECT_EQ (measured.getBounds(), Rectangle<float> (2.0f, 2.0f, 30.0f, 12.0f));
+    EXPECT_EQ (grower.getBounds(), Rectangle<float> (36.0f, 2.0f, 62.0f, 12.0f));
+    EXPECT_EQ (first.getBounds(), Rectangle<float> (0.0f, 16.0f, 100.0f, 84.0f));
+
+    // It follows what it holds
+    measured.setContent ({ 30.0f, 20.0f });
+    EXPECT_EQ (row.getHeight(), 24.0f);
+    EXPECT_EQ (first.getY(), 24.0f);
+
+    // Not stretched, it is as wide as what it holds too: a child telling no size counts for nothing
+    column.setProperty (Identifier ("align"), "start");
+    EXPECT_EQ (row.getBounds(), Rectangle<float> (0.0f, 0.0f, 38.0f, 24.0f));
+
+    // A container whose children tell nothing keeps the size it has
+    RowComponent plain;
+    plain.setSize ({ 50.0f, 20.0f });
+    plain.addAndMakeVisible (second);
+    column.addAndMakeVisible (plain);
+
+    EXPECT_EQ (plain.getSize(), Size<float> (50.0f, 20.0f));
+}

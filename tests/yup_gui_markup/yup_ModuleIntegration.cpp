@@ -278,7 +278,7 @@ protected:
     /** The pages the modules at hand can show: the audio widgets and the compiler of shaders are optional. */
     static StringArray getPages()
     {
-        StringArray pages { "filter/ui.yui", "widgets.yui", "layout.yui", "styles.yui", "bindings.yui", "input.yui", "drawing.yui", "series.yui", "skins.yui" };
+        StringArray pages { "filter/ui.yui", "widgets.yui", "layout.yui", "styles.yui", "animation.yui", "bindings.yui", "input.yui", "drawing.yui", "series.yui", "skins.yui" };
 
 #if YUP_MODULE_AVAILABLE_yup_audio_gui
         pages.add ("audio.yui");

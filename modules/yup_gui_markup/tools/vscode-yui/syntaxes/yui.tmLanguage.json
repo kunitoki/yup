@@ -100,9 +100,9 @@
     },
     "selectors": {
       "patterns": [
-        { "name": "entity.other.attribute-name.id.yui", "match": "#[A-Za-z_][A-Za-z0-9_]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))" },
-        { "name": "entity.other.attribute-name.class.yui", "match": "\\.[A-Za-z_][A-Za-z0-9_]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))" },
-        { "name": "entity.other.attribute-name.pseudo-class.yui", "match": ":[A-Za-z][A-Za-z0-9_-]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))" }
+        { "name": "entity.other.attribute-name.id.yui", "match": "#[A-Za-z_][A-Za-z0-9_]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)" },
+        { "name": "entity.other.attribute-name.class.yui", "match": "\\.[A-Za-z_][A-Za-z0-9_]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)" },
+        { "name": "entity.other.attribute-name.pseudo-class.yui", "match": ":[A-Za-z][A-Za-z0-9_-]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)" }
       ]
     },
     "property-names": {

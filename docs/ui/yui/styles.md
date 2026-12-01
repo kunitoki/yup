@@ -74,15 +74,42 @@ Slider { id: cutoff; class: "knob large"; }
 | `:checked`, `:dragging`, ... | Any boolean state property of the component's type |
 | `[label]` | Components having the property |
 | `[sliderType=rotary]`, `[text!="Off"]` | Components whose property has, or hasn't, the value |
+| `[width>600]`, `[value<=0.5]` | Components whose property is a number less (`<`, `<=`) or more (`>`, `>=`) than the one written |
+| `:first-child`, `:last-child`, `:only-child` | The first, the last or the only child of its parent |
+| `:nth-child(3)`, `:nth-child(odd)`, `:nth-child(even)`, `:nth-child(3n+1)`, `:nth-last-child(2)` | The children at the places `a * n + b` of their parent (`n` is 0, 1, 2, ...), counted from 1, from the first or from the last |
+| `:not(.muted)`, `:not(:hover, :pressed)` | Components that are none of what the parentheses hold |
 | `A B`, `A > B` | `B` inside `A`, or directly inside it |
+| `A + B`, `A ~ B` | `B` right after `A`, or anywhere after it, among the children of the same parent |
 | `A, B` | Components matching either `A` or `B` (each branch keeps its own specificity) |
 
 A value is compared as it is written in a document: `[lit=true]` matches a
 boolean property that is true, and `[level=1]` a number worth 1.
 
-Parts combine as in CSS: `Row.toolbar > TextButton:hover` or
-`ComboBox:hover:enabled, ComboBox:open`. Pseudo-elements, `:not()` and sibling
-combinators are not supported.
+Parts combine as in CSS: `Row.toolbar > TextButton:hover`,
+`ComboBox:hover:enabled, ComboBox:open`, `.row:nth-child(even):not(.selected)`
+or `ToggleButton:checked + Label`.
+
+- A place counts every child of the parent, as they are written in the
+  document, the ones a `repeat` makes and the hidden ones included.
+- `:not()` holds what a single component is: no combinator. It is as specific
+  as the most specific of what it holds.
+- `width`, `height`, `x` and `y` are properties as any other, so
+  `[width>600]` gives a container one style when it is wide and another when
+  it is narrow. A rule reading them is matched again each time the component
+  is resized.
+- Pseudo-elements are not supported.
+
+```yui
+style {
+    .steps > :nth-child(even)             { backgroundColor: palette.accent.withAlpha (0.3); }
+    .steps > :first-child,
+    .steps > :last-child                  { backgroundColor: palette.accent; }
+    ToggleButton:checked + Label          { textFillColor: palette.accent; }
+    ToggleButton:not(:checked) ~ .follows { opacity: 0.3; }
+    .picks > TextButton:not(.primary)     { opacity: 0.5; }
+    .sidebar[width<200] Label             { visible: false; }
+}
+```
 
 ```yui
 style {
@@ -115,8 +142,8 @@ Row {
 A rule overrides a rule with a lower specificity (IDs count most, then classes,
 attributes and pseudo-classes, then types), and a later rule overrides an
 earlier one with the same specificity. Components are restyled when their
-classes, states, IDs, parents or the properties a selector reads change, once
-per frame.
+classes, states, IDs, parents, the properties a selector reads or, for the
+rules reading it, their place among their siblings change, once per frame.
 
 `Component::setHovered` and `Component::setPressed` put a component in the
 `:hover` and `:pressed` states with no pointer, which is how a tool or a test

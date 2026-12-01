@@ -1472,6 +1472,10 @@ void Component::sendChildrenChanged()
 {
     const BailOutChecker bailOutChecker (this);
 
+    // A stylesheet may style a child by where it is among the others
+    if (auto* context = findStyleContext())
+        context->childrenChanged (*this);
+
     childrenChanged();
 
     if (bailOutChecker.shouldBailOut())
@@ -2013,7 +2017,7 @@ void Component::addStyleClass (const Identifier& styleClass)
 
     styleClasses.add (styleClass);
 
-    markStyleDirty();
+    sendStyleClassesChanged();
 }
 
 void Component::removeStyleClass (const Identifier& styleClass)
@@ -2023,7 +2027,7 @@ void Component::removeStyleClass (const Identifier& styleClass)
 
     styleClasses.removeAllInstancesOf (styleClass);
 
-    markStyleDirty();
+    sendStyleClassesChanged();
 }
 
 bool Component::hasStyleClass (const Identifier& styleClass) const
@@ -2038,7 +2042,7 @@ void Component::setStyleClasses (const Array<Identifier>& newStyleClasses)
 
     styleClasses = newStyleClasses;
 
-    markStyleDirty();
+    sendStyleClassesChanged();
 }
 
 const Array<Identifier>& Component::getStyleClasses() const noexcept
@@ -2211,6 +2215,12 @@ void Component::markStyleDirty()
 {
     if (auto* context = findStyleContext())
         context->markDirty (*this);
+}
+
+void Component::sendStyleClassesChanged()
+{
+    if (auto* context = findStyleContext())
+        context->classesChanged (*this);
 }
 
 //==============================================================================

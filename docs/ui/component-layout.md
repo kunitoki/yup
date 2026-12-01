@@ -60,7 +60,8 @@ yup::FlexItem (child, 100.0f, 0.0f)       // 100 wide, genuinely 0 tall
 
 An `auto` size is the size of the component's **content**, what
 `Component::getContentSize()` answers: the text of a `Label`, of a `TextButton`
-and of a `ToggleButton`, the `viewBox` of the drawing painting a component, or
+and of a `ToggleButton`, the `viewBox` of the drawing painting a component,
+what the children of a `FlexBoxComponent` or of a `StackComponent` need, or
 whatever a component of yours returns from its override. A component answering
 nothing falls back to its **current bounds**. `FlexBox` asks it for an auto
 size on either axis, `StackLayout` for an axis the item is not stretched on;

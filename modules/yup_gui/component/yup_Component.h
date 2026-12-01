@@ -2322,6 +2322,7 @@ protected:
         by a `:checked` rule, after the state changed.
     */
     void markStyleDirty();
+    void sendStyleClassesChanged();
 
     /** @internal This is used by subclasses to simplify sending notifications. */
     template <class F>

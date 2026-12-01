@@ -851,6 +851,7 @@ covering one area:
 | Skins | `skins.yui` | The same controls painted by drawings, from their geometry and their `part` elements, a menu from its item series |
 | Layout | `layout.yui` | `Row`, `Column`, `FlexBox`, `Grid`, `Stack`, item properties, and items as large as their text or their drawing |
 | Styles | `styles.yui` | Selectors, tokens, scoped palettes, transitions, animations, effects |
+| Animation | `animation.yui` | Transitions and `@keyframes` on components (colors, geometry, opacity, transform) and on the properties drawings are made from |
 | Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, composite components and the place of their children, handlers, `repeat`, `if` |
 | Input | `input.yui` | Pointer, key and drop signals with their events, `take`, `drag`, a menu, hit shapes, drag and drop |
 | Drawing | `drawing.yui` | Shapes, paints, text, scopes, filters, patterns and markers |

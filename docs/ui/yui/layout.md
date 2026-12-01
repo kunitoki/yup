@@ -113,7 +113,8 @@ An item given no size takes the size of its content, when it has one:
 | `Label` | Its text on one line, in its font |
 | `TextButton`, `ToggleButton` | Its text, with room around it: the height that shows the text at the size of the font |
 | A component painted by a `drawing` with a `viewBox` | The size of the `viewBox` |
-| Anything else | None: the item keeps the size it has, so give it a `preferredWidth` and a `preferredHeight`, or let it grow |
+| `Row`, `Column`, `FlexBox`, `Stack` | What its children need, with its `gap` and its `padding`: each child at its preferred size or at the size of its content, and nothing for a child that tells neither |
+| Anything else, a `Grid` included | None: the item keeps the size it has, so give it a `preferredWidth` and a `preferredHeight`, or let it grow |
 
 - In a `Row`, a `Column` and a `FlexBox` it is the size along the direction of
   an item that does not grow (`flexGrow: 0`, the default), and the size across
@@ -121,7 +122,12 @@ An item given no size takes the size of its content, when it has one:
   `stretch`). An item still shrinks below it when the container lacks room.
 - In a `Stack` it is the size along each direction the item is not stretched
   in.
-- A container with `fitContent` measures its children with it.
+- A container given no size is as large as its content where the layout it is
+  in asks for it, so a `Row` of a label and a slider in a `Column` is as tall
+  as the label, and a `Row` of buttons in a `Row` as wide as the buttons.
+  `fitContent` is for a container nothing lays out, or one in a `Grid`: it sets
+  the preferred size of the container, and counts a child that tells no size
+  for the size it has.
 - A `Grid` does not ask for it: its items fill their cells.
 - The layout follows a text that changes: a `preferredWidth` keeps a value
   readout from moving what is beside it.

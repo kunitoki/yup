@@ -363,8 +363,8 @@ constexpr auto yuiDefinitionJson = R"json({
         "root": { "rules": [
             { "match": "#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3,4})\\b", "scope": "number.color" },
             { "match": "#[A-Za-z_][\\w-]*", "scope": "type.selector" },
-            { "match": "\\.[A-Za-z_][\\w-]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))", "scope": "type.selector" },
-            { "match": ":[A-Za-z][\\w-]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))", "scope": "type.selector" },
+            { "match": "\\.[A-Za-z_][\\w-]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)", "scope": "type.selector" },
+            { "match": ":[A-Za-z][\\w-]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)", "scope": "type.selector" },
             { "match": "@[A-Za-z][\\w-]*", "scope": "keyword" },
             { "match": "\\b(drawing|shader|palette|component|pattern|marker|use)(\\s+)([A-Za-z_]\\w*)", "scope": "whitespace", "captures": { "1": "keyword", "3": "type.class" } },
             { "match": "\\b(property)(\\s+)(?:(alias)(\\s+))?([A-Za-z_]\\w*)", "scope": "whitespace", "captures": { "1": "keyword", "3": "keyword", "5": "identifier.property" } },

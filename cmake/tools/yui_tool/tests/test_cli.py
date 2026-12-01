@@ -33,7 +33,8 @@ AUDIO = ('Column {\n'
 UNDECLARED_PROPERTY = "Column {\n    Slider { id: a; mysterySetting: 123; }\n}\n"
 STYLE_ONLY = "style {\n    .knob { trackWidth: 4; }\n}\n"
 STYLE_ERROR = "style {\n    Slider::before { opacity: 1; }\n}\n"
-NO_HEIGHT = 'Column {\n    Row { id: bar;\n        Label { text: "Lost"; }\n    }\n}\n'
+# A row of what tells no size has none in a column: a label would give it the height of its text
+NO_HEIGHT = 'Column {\n    Row { id: bar;\n        Slider { }\n    }\n}\n'
 HOVER = ("palette Signal {\n    colors: #ff0000, #00ff00;\n    background: #ff0000;\n}\n\n"
          "style {\n    #panel:hover { palette: Signal; }\n}\n\nComponent { id: panel; }\n")
 HALVES = ("drawing Fill {\n    property tone: color = #ff0000;\n    rect { bounds: bounds; fill: tone; }\n}\n\n"
@@ -1703,6 +1704,7 @@ class YuiToolCliTests(unittest.TestCase):
         styles = json.loads(self.call("yui_schema", topic="styles")[1])
         self.assertIn("transition", styles["declarations"])
         self.assertIn("hover", styles["pseudoClasses"])
+        self.assertTrue({"first-child", "nth-child", "not"} <= set(styles["pseudoClasses"]))
         self.assertIn("accent", styles["paletteRoles"])
 
         expressions = json.loads(self.call("yui_schema", topic="expressions")[1])
