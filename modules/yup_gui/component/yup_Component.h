@@ -1344,9 +1344,10 @@ public:
 
     /** Called on the parent when something changing how a direct child is laid out changes.
 
-        This happens when the child's visibility changes, or when one of its layout item properties
+        This happens when the child's visibility changes, when one of its layout item properties
         (`flexGrow`, `margin`, `gridArea`, ...) is set, removed or computed differently by a
-        stylesheet. Layout containers override it to lay their children out again.
+        stylesheet, or when the size of its content changes (see contentSizeChanged). Layout
+        containers override it to lay their children out again.
 
         @param child The direct child whose layout changed.
 
@@ -1362,6 +1363,28 @@ public:
         @see childLayoutChanged, ComponentProperty::layoutEffect
     */
     virtual void layoutPropertyChanged();
+
+    /** Returns the size the content of the component needs, when the component can tell one.
+
+        A layout asks it for a child that is given no size. A Label, a TextButton and a ToggleButton answer
+        the size of their text, and a component a style is set on answers what the style tells
+        (see ComponentStyle::getContentSize), which for a drawing is the size of its `viewBox`. That is
+        what the default implementation does.
+
+        @return The size, or nothing for a component that can't tell one: a layout then takes the size it has.
+
+        @see contentSizeChanged, FlexBox, StackLayout, LayoutComponent::setFitContent
+    */
+    virtual std::optional<Size<float>> getContentSize() const;
+
+    /** Tells the parent that getContentSize() may answer another size, for a layout to place the component again.
+
+        The parent hears it as childLayoutChanged(). A component overriding getContentSize() calls it when
+        what it measures changes.
+
+        @see getContentSize, childLayoutChanged
+    */
+    void contentSizeChanged();
 
     /** Called on a child when its index amongst its parent's children changes.
 
@@ -2375,6 +2398,7 @@ private:
     void internalSafeAreaChanged();
     void internalUserTriedToCloseWindow();
     void internalHierarchyChanged();
+    void sendChildrenChanged();
     void internalVisibilityChanged();
     void internalAttachedToNative();
     void internalDetachedFromNative();

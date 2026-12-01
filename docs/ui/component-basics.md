@@ -929,13 +929,18 @@ is ignored when the object is registered as a listener.
 
 ## Component listeners
 
-Attach a `ComponentListener` to observe lifecycle events and paint metrics:
+Attach a `ComponentListener` to observe what happens to a component from
+outside it, with no subclass:
 
 ```cpp
 struct MyListener : public ComponentListener
 {
     void componentMoved (Component& c) override       { /* ... */ }
     void componentResized (Component& c) override     { /* ... */ }
+    void componentVisibilityChanged (Component& c) override      { /* c.isShowing() */ }
+    void componentChildrenChanged (Component& c) override        { /* ... */ }
+    void componentParentHierarchyChanged (Component& c) override { /* ... */ }
+    void componentPropertyChanged (Component& c, const Identifier& name) override { /* ... */ }
     void componentBeingDeleted (Component& c) override { /* ... */ }
     void componentPaintCompleted (Component& c,
                                    const ComponentPaintMetrics& m) override
@@ -946,6 +951,20 @@ struct MyListener : public ComponentListener
 
 comp.addComponentListener (&listener);
 ```
+
+| Callback | Called when |
+|---|---|
+| `componentMoved`, `componentResized` | The position or the size changes |
+| `componentVisibilityChanged` | The component starts or stops showing, because it or a component it is in is made visible or hidden |
+| `componentChildrenChanged` | A child is added, removed or moved among the others |
+| `componentParentHierarchyChanged` | The component, or one it is in, is added to a parent, removed from one or moved among its children |
+| `componentPropertyChanged` | A property changes, told by name: a stored one (`setProperty`, `setColor`) or a state such as `enabled`, `visible`, `focused`, `hovered`, `pressed`, `opacity`, `transform` and those of each widget (`value`, `text`, `checked`, ...) |
+| `componentBeingDeleted` | The component is about to be deleted |
+| `componentPaintCompleted` | A paint of the component ends, with what it measured |
+
+A listener may delete the component it is told about. The pointer and the
+gestures of a component are followed with `addMouseListener` and
+`addGestureListener`.
 
 ```{seealso}
 [Component paint profiling](component-profiling.md)

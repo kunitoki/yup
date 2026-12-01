@@ -106,8 +106,8 @@ public:
             tracks and the gaps have been accounted for.
 
             Note the divergence from CSS: there, `1fr` means `minmax(auto, 1fr)`
-            and so never shrinks below its contents. YUP has no way to measure
-            an item's content yet, so the floor stays at 0 and the division is
+            and so never shrinks below its contents. A Grid does not measure
+            the content of its items, so the floor stays at 0 and the division is
             purely proportional. Use `minmax (px (n), fr (1))` when a floor
             matters. */
         static TrackInfo fr (float fraction);
@@ -129,7 +129,7 @@ public:
 
             Note the divergence from CSS: `fit-content()` is defined as
             `minmax(auto, max-content)` clamped by the argument, and both of
-            those are content measurements YUP cannot make. This resolves as
+            those are content measurements a Grid does not make. This resolves as
             `minmax (px (0), px (maximumSize))`. */
         static TrackInfo fitContent (float maximumSize);
 
@@ -226,8 +226,8 @@ public:
         placed item, and rows the template declares as TrackInfo::auto_().
 
         Note that this makes `auto_()` a synonym for `px (autoRows)` rather than
-        CSS's content-driven `auto`: sizing a track to its contents needs a
-        content-measurement hook that YUP does not have yet. */
+        CSS's content-driven `auto`: a Grid does not measure the content of its
+        items. */
     float autoRows = 40.0f;
 
     /** The width used for any column track that is not a fixed or fractional
@@ -237,8 +237,8 @@ public:
         a placed item, and columns the template declares as TrackInfo::auto_().
 
         Note that this makes `auto_()` a synonym for `px (autoColumns)` rather
-        than CSS's content-driven `auto`: sizing a track to its contents needs a
-        content-measurement hook that YUP does not have yet. */
+        than CSS's content-driven `auto`: a Grid does not measure the content of
+        its items. */
     float autoColumns = 100.0f;
 
     /** The gap between both rows and columns, as in the CSS `gap` shorthand.

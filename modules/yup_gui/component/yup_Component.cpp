@@ -1363,7 +1363,7 @@ void Component::addChildComponent (Component* component, int index)
             if (bailOutChecker.shouldBailOut())
                 return;
 
-            childrenChanged();
+            sendChildrenChanged();
         }
     }
     else
@@ -1385,7 +1385,7 @@ void Component::addChildComponent (Component* component, int index)
         if (bailOutChecker.shouldBailOut())
             return;
 
-        childrenChanged();
+        sendChildrenChanged();
     }
 }
 
@@ -1459,7 +1459,7 @@ void Component::removeChildComponent (int index)
     if (bailOutChecker.shouldBailOut())
         return;
 
-    childrenChanged();
+    sendChildrenChanged();
 }
 
 void Component::removeAllChildren()
@@ -1468,14 +1468,34 @@ void Component::removeAllChildren()
         removeChildComponent (children.size() - 1);
 }
 
+void Component::sendChildrenChanged()
+{
+    const BailOutChecker bailOutChecker (this);
+
+    childrenChanged();
+
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    componentListeners.callChecked (bailOutChecker, &ComponentListener::componentChildrenChanged, *this);
+}
+
 void Component::internalHierarchyChanged()
 {
     if (auto* context = findStyleContext())
         context->markDirty (*this);
 
+    auto bailOutChecker = BailOutChecker (this);
+
     parentHierarchyChanged();
 
-    auto bailOutChecker = BailOutChecker (this);
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    componentListeners.callChecked (bailOutChecker, &ComponentListener::componentParentHierarchyChanged, *this);
+
+    if (bailOutChecker.shouldBailOut())
+        return;
 
     for (int index = children.size(); --index >= 0;)
     {
@@ -1500,6 +1520,17 @@ void Component::childrenChanged() {}
 void Component::childLayoutChanged ([[maybe_unused]] Component& child) {}
 
 void Component::layoutPropertyChanged() {}
+
+std::optional<Size<float>> Component::getContentSize() const
+{
+    return style != nullptr ? style->getContentSize (*this) : std::nullopt;
+}
+
+void Component::contentSizeChanged()
+{
+    if (parentComponent != nullptr)
+        parentComponent->childLayoutChanged (*this);
+}
 
 void Component::indexInParentChildrenChanged ([[maybe_unused]] int oldIndex, [[maybe_unused]] int newIndex) {}
 
@@ -1928,6 +1959,12 @@ void Component::setStyle (ComponentStyle::Ptr newStyle)
     auto bailOutChecker = BailOutChecker (this);
 
     styleChanged();
+
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    // A style may tell the size of what it paints
+    contentSizeChanged();
 
     if (bailOutChecker.shouldBailOut())
         return;
@@ -4036,9 +4073,17 @@ void Component::internalVisibilityChanged()
     // What changed while the component was not showing asked for no repaint, so what it keeps of its subtree is painted again
     markEffectCanvasDirty();
 
+    auto bailOutChecker = BailOutChecker (this);
+
     visibilityChanged();
 
-    auto bailOutChecker = BailOutChecker (this);
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    componentListeners.callChecked (bailOutChecker, &ComponentListener::componentVisibilityChanged, *this);
+
+    if (bailOutChecker.shouldBailOut())
+        return;
 
     for (int index = children.size(); --index >= 0;)
     {

@@ -172,6 +172,7 @@
 #include "effects/yup_ComponentEffectRegistry.h"
 #include "themes/yup_ThemePalette.h"
 #include "themes/yup_TextLayoutCache.h"
+#include "themes/yup_TextSizeCache.h"
 #include "component/yup_ComponentStyle.h"
 #include "component/yup_ComponentPaintMetrics.h"
 #include "component/yup_ComponentListener.h"

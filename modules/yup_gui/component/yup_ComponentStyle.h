@@ -70,6 +70,22 @@ public:
         return std::nullopt;
     }
 
+    /** Returns the size what the style paints is made for, which a layout gives a component that has no size.
+
+        A style telling none, as the default implementation does, leaves the size to the component.
+
+        @param component The component the style paints.
+
+        @return The size, or nothing when the style paints at any size alike.
+
+        @see Component::getContentSize
+    */
+    virtual std::optional<Size<float>> getContentSize (const Component& component)
+    {
+        ignoreUnused (component);
+        return std::nullopt;
+    }
+
     //==============================================================================
     /** Creates a style for a specific component type with a custom paint callback.
 

@@ -639,6 +639,9 @@ void registerYupGuiBindings (py::module_& m)
         .def (py::init<>())
         .def ("componentMoved", &ComponentListener::componentMoved, "component"_a)
         .def ("componentResized", &ComponentListener::componentResized, "component"_a)
+        .def ("componentVisibilityChanged", &ComponentListener::componentVisibilityChanged, "component"_a)
+        .def ("componentChildrenChanged", &ComponentListener::componentChildrenChanged, "component"_a)
+        .def ("componentParentHierarchyChanged", &ComponentListener::componentParentHierarchyChanged, "component"_a)
         .def ("componentBeingDeleted", &ComponentListener::componentBeingDeleted, "component"_a)
         .def ("componentPaintCompleted", &ComponentListener::componentPaintCompleted, "component"_a, "metrics"_a);
 

@@ -161,6 +161,24 @@ protected:
     */
     bool selectValueOnClick();
 
+    /** Returns the size a button showing a text needs: tall enough to show the text at the height of the default
+        font of the theme, and wider than the text by that height. A button with a text answers it
+        from getContentSize().
+
+        @param text  The text the button shows.
+    */
+    Size<float> getContentSizeForText (const String& text) const;
+
+    /** Tells the layout the button is in when the size getContentSizeForText() told is not the one of the text
+        any more. A button with a text calls it when the text changes.
+
+        @param text  The text the button now shows.
+    */
+    void textSizeChanged (const String& text);
+
+    /** The part of the height of a button its text is at most as tall as. */
+    static constexpr float textHeightProportion = 0.6f;
+
     static const Identifier textPropertyId;
     static const Identifier checkedPropertyId;
     static const Identifier radioGroupPropertyId;
@@ -168,6 +186,7 @@ protected:
 private:
     void setSelectionState (var& state, const Identifier& name, const var& newValue);
 
+    mutable TextSizeCache textSize;
     var value;
     var selection;
     var offValue;

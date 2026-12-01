@@ -1698,6 +1698,98 @@ TEST_F (ComponentMockTest, ComponentListenerReceivesBeingDeletedCallback)
     EXPECT_EQ (componentAddress, listener.lastDeletedComponent);
 }
 
+TEST_F (ComponentMockTest, ComponentListenerFollowsTheHierarchyAndWhatShows)
+{
+    struct Listener : ComponentListener
+    {
+        void componentVisibilityChanged (Component& component) override { tell ("visibility", component); }
+
+        void componentChildrenChanged (Component& component) override { tell ("children", component); }
+
+        void componentParentHierarchyChanged (Component& component) override { tell ("hierarchy", component); }
+
+        void tell (const String& event, const Component& component) { events.add (event + " " + component.getComponentID()); }
+
+        String take() { return std::exchange (events, {}).joinIntoString (", "); }
+
+        StringArray events;
+    };
+
+    Listener listener;
+    Component parent ("parent"), child ("child"), inner ("inner"), other ("other");
+
+    for (auto* component : { &parent, &child, &inner, &other })
+        component->addComponentListener (&listener);
+
+    // A component is told its new parent, with what it holds, and the parent its new child
+    child.addAndMakeVisible (inner);
+    EXPECT_EQ (listener.take(), String ("hierarchy inner, children child"));
+
+    parent.addChildComponent (child);
+    EXPECT_EQ (listener.take(), String ("hierarchy child, hierarchy inner, children parent"));
+
+    // What shows is told down the components that are visible
+    parent.setVisible (true);
+    EXPECT_EQ (listener.take(), String ("visibility parent"));
+
+    child.setVisible (true);
+    EXPECT_EQ (listener.take(), String ("visibility child, visibility inner"));
+
+    parent.setVisible (false);
+    EXPECT_EQ (listener.take(), String ("visibility parent, visibility child, visibility inner"));
+
+    // A child moved among the others is a change of the children too
+    parent.addChildComponent (other);
+    listener.take();
+
+    child.toFront (false);
+    EXPECT_EQ (listener.take(), String ("hierarchy child, hierarchy inner, children parent"));
+
+    parent.removeChildComponent (child);
+    EXPECT_EQ (listener.take(), String ("hierarchy child, hierarchy inner, children parent"));
+
+    // A listener that is removed hears nothing more
+    parent.removeComponentListener (&listener);
+    parent.removeChildComponent (other);
+    EXPECT_EQ (listener.take(), String ("hierarchy other"));
+}
+
+TEST_F (ComponentMockTest, AComponentListenerMayDeleteTheComponentItIsToldAbout)
+{
+    struct Listener : ComponentListener
+    {
+        void componentVisibilityChanged (Component&) override { owned.reset(); }
+
+        void componentChildrenChanged (Component&) override { owned.reset(); }
+
+        void componentParentHierarchyChanged (Component&) override { owned.reset(); }
+
+        std::unique_ptr<Component> owned;
+    };
+
+    Component parent, child;
+
+    for (int event = 0; event < 3; ++event)
+    {
+        Listener listener;
+        listener.owned = std::make_unique<Component>();
+        listener.owned->addChildComponent (child);
+
+        WeakReference<Component> deleted (listener.owned.get());
+        deleted->addComponentListener (&listener);
+
+        if (event == 0)
+            deleted->setVisible (true);
+        else if (event == 1)
+            deleted->removeChildComponent (child);
+        else
+            parent.addChildComponent (*deleted);
+
+        EXPECT_EQ (deleted.get(), nullptr) << event;
+        EXPECT_EQ (child.getParentComponent(), nullptr) << event;
+    }
+}
+
 TEST_F (ComponentMockTest, RemovedComponentListenerDoesNotReceiveBeingDeletedCallback)
 {
     RecordingComponentListener listener;

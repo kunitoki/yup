@@ -29,6 +29,20 @@ using namespace yup;
 class FlexBoxComponentTests : public ::testing::Test
 {
 protected:
+    /** A component telling the size of its content, as a label tells the one of its text. */
+    struct Measured : Component
+    {
+        std::optional<Size<float>> getContentSize() const override { return content; }
+
+        void setContent (Size<float> newContent)
+        {
+            content = newContent;
+            contentSizeChanged();
+        }
+
+        Size<float> content { 30.0f, 12.0f };
+    };
+
     Component first { "first" };
     Component second { "second" };
 };
@@ -281,4 +295,58 @@ TEST_F (FlexBoxComponentTests, FitsOnlyTheAxesItIsAskedTo)
     second.setVisible (false);
 
     EXPECT_FLOAT_EQ (row.findPropertyAs<float> (Identifier ("preferredWidth")), 100.0f);
+}
+
+TEST_F (FlexBoxComponentTests, AChildGivenNoSizeTakesTheSizeOfItsContent)
+{
+    RowComponent row;
+    Measured measured;
+
+    row.addAndMakeVisible (measured);
+    row.addAndMakeVisible (first);
+    first.setProperty (Identifier ("flexGrow"), 1.0);
+
+    row.setBounds (0, 0, 100, 40);
+
+    // Along the row it is as long as its content, across it is stretched as any child is
+    EXPECT_EQ (measured.getBounds(), Rectangle<float> (0.0f, 0.0f, 30.0f, 40.0f));
+    EXPECT_EQ (first.getBounds(), Rectangle<float> (30.0f, 0.0f, 70.0f, 40.0f));
+
+    // Not stretched, it is as tall as its content
+    row.setProperty (Identifier ("align"), "center");
+    EXPECT_EQ (measured.getBounds(), Rectangle<float> (0.0f, 14.0f, 30.0f, 12.0f));
+
+    // The row lays out again when the content is another
+    measured.setContent ({ 50.0f, 20.0f });
+    EXPECT_EQ (measured.getBounds(), Rectangle<float> (0.0f, 10.0f, 50.0f, 20.0f));
+    EXPECT_EQ (first.getX(), 50.0f);
+
+    // A size given to it wins, and one that grows starts from nothing
+    measured.setProperty (Identifier ("preferredWidth"), 20.0);
+    EXPECT_EQ (measured.getWidth(), 20.0f);
+
+    measured.setProperty (Identifier ("preferredWidth"), -1.0);
+    measured.setProperty (Identifier ("flexGrow"), 1.0);
+    EXPECT_EQ (measured.getWidth(), 50.0f);
+    EXPECT_EQ (first.getWidth(), 50.0f);
+}
+
+TEST_F (FlexBoxComponentTests, FitsTheContentOfTheChildrenGivenNoSize)
+{
+    ColumnComponent column;
+    Measured title, body;
+
+    body.content = { 80.0f, 40.0f };
+
+    column.addAndMakeVisible (title);
+    column.addAndMakeVisible (body);
+    column.setGap (4.0f);
+    column.setPadding (EdgeSpacing<float> (5.0f));
+    column.setFitContent (true);
+
+    EXPECT_FLOAT_EQ (column.findPropertyAs<float> (Identifier ("preferredWidth")), 90.0f);
+    EXPECT_FLOAT_EQ (column.findPropertyAs<float> (Identifier ("preferredHeight")), 66.0f);
+
+    title.setContent ({ 120.0f, 12.0f });
+    EXPECT_FLOAT_EQ (column.findPropertyAs<float> (Identifier ("preferredWidth")), 130.0f);
 }

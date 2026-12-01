@@ -210,6 +210,15 @@ class RecordingListener(yup.ComponentListener):
     def componentResized(self, component):
         self.log.append("resized")
 
+    def componentVisibilityChanged(self, component):
+        self.log.append("visibility")
+
+    def componentChildrenChanged(self, component):
+        self.log.append("children")
+
+    def componentParentHierarchyChanged(self, component):
+        self.log.append("hierarchy")
+
 
 def test_listener_receives_resized():
     log = []
@@ -229,6 +238,19 @@ def test_listener_receives_moved():
     component.setBounds(10.0, 15.0, 30.0, 20.0)
 
     assert log == ["resized", "moved"]
+
+
+def test_listener_receives_what_happens_to_the_hierarchy():
+    log = []
+    parent = yup.Component()
+    child = yup.Component()
+    parent.addComponentListener(RecordingListener(log))
+
+    parent.addChildComponent(child)
+    parent.setVisible(True)
+    parent.removeChildComponent(child)
+
+    assert log == ["children", "visibility", "children"]
 
 
 def test_listener_stops_receiving_after_removal():

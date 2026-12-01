@@ -377,6 +377,15 @@ public:
     */
     std::optional<Path> getOutline (const Component& component) override;
 
+    /** Returns the size of the `viewBox` of the drawing, which is the size it is drawn for.
+
+        A layout gives it to a component painted by the drawing that has no size. A drawing with no
+        `viewBox` draws in whatever bounds it gets, and tells nothing.
+
+        @param component  The component the drawing paints.
+    */
+    std::optional<Size<float>> getContentSize (const Component& component) override;
+
 private:
     //==============================================================================
     struct Node;

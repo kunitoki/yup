@@ -352,6 +352,9 @@ struct DrawingStyle::Compiled
     std::vector<ComponentProperty> properties;
     String name;
 
+    /* Whether the drawing has a view box: the first of its nodes is then the group mapping it to the bounds. */
+    bool hasViewBox = false;
+
     /* The parts of the component the drawing places, with whether each could be given bounds when compiling. */
     std::map<String, bool> parts;
 
@@ -549,6 +552,7 @@ public:
             expansions.push_back (drawing);
             compileDrawing (drawing, path, std::move (scope), nullptr, result.nodes);
             result.name = name;
+            result.hasViewBox = drawing.hasProperty ("viewBox");
             result.numLevels = numLevels;
             result.numLoops = numLoops;
         }
@@ -3632,6 +3636,27 @@ std::optional<Path> DrawingStyle::getOutline (const Component& component)
     measureElements (component);
 
     return outline;
+}
+
+std::optional<Size<float>> DrawingStyle::getContentSize (const Component& component)
+{
+    if (! compiled->hasViewBox || compiled->nodes.empty() || ! compiled->nodes.front()->viewBox.isValid())
+        return std::nullopt;
+
+    const auto theme = ApplicationTheme::getGlobalTheme();
+    const auto font = theme != nullptr ? theme->getDefaultFont() : Font();
+    const auto bounds = readComponent (component);
+    const auto& root = *compiled->nodes.front();
+
+    const ScopedValueSetter<const Font*> painting (paintFont, std::addressof (font));
+    const ScopedValueSetter<const Component*> painted (paintedComponent, std::addressof (component));
+
+    auto* slot = prepare (root, { font, bounds, {} });
+    if (slot == nullptr)
+        return std::nullopt;
+
+    const auto viewBox = slot->state->get (root.viewBox);
+    return viewBox.isEmpty() ? std::nullopt : std::make_optional (viewBox.getSize());
 }
 
 /* Evaluates the rectangle a group draws what it holds in, and makes it the bounds of what it holds. Returns false

@@ -236,6 +236,7 @@
 #include "layout/yup_StackComponent.cpp"
 #include "layout/yup_WindowComponent.cpp"
 #include "themes/yup_ThemePalette.cpp"
+#include "themes/yup_TextSizeCache.cpp"
 #include "themes/yup_ApplicationTheme.cpp"
 
 //==============================================================================

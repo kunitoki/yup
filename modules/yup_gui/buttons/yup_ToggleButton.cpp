@@ -108,6 +108,7 @@ void ToggleButton::setButtonText (String newText)
     if (buttonText != newText)
     {
         buttonText = newText;
+        textSizeChanged (buttonText);
         notifyPropertyChanged (textPropertyId);
         resized();
     }
@@ -136,9 +137,17 @@ void ToggleButton::resized()
             modifier.setHorizontalAlign (StyledText::center);
             modifier.setVerticalAlign (StyledText::middle);
             modifier.clear();
-            modifier.appendText (buttonText, font.withHeight (jmin (font.getHeight(), getHeight() * 0.6f)));
+            modifier.appendText (buttonText, font.withHeight (jmin (font.getHeight(), getHeight() * textHeightProportion)));
         }
     }
+}
+
+std::optional<Size<float>> ToggleButton::getContentSize() const
+{
+    if (const auto size = Component::getContentSize())
+        return size;
+
+    return getContentSizeForText (buttonText);
 }
 
 //==============================================================================

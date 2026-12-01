@@ -239,22 +239,8 @@ Font TabButton::getFont (bool forSelectedTab) const
 
 float TabButton::getTextWidth() const
 {
-    const auto font = getFont (true);
-
-    if (! textMeasure.has_value() || textMeasure->text != text || textMeasure->font != font)
-    {
-        auto styledText = StyledText();
-        {
-            auto modifier = styledText.startUpdate();
-            modifier.setWrap (StyledText::noWrap);
-            modifier.appendText (text, font);
-        }
-
-        // Rounded up so the text never gets shortened in a tab of exactly its preferred length.
-        textMeasure = TextMeasure { text, font, std::ceil (styledText.getComputedTextBounds().getWidth()) + 1.0f };
-    }
-
-    return textMeasure->width;
+    // Rounded up so the text never gets shortened in a tab of exactly its preferred length.
+    return std::ceil (textSize.getSize (text, getFont (true)).getWidth()) + 1.0f;
 }
 
 //==============================================================================

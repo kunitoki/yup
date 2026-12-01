@@ -195,8 +195,8 @@ def test_signal_is_described():
 def test_unknown_signal_is_not_found():
     info = slider_info()
 
-    assert info.findSignal("onClick") is None
-    assert not info.hasSignal("onClick")
+    assert info.findSignal("onMissing") is None
+    assert not info.hasSignal("onMissing")
 
 
 def test_signals_are_inherited_from_the_base_type():

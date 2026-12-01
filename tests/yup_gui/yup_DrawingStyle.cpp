@@ -1998,6 +1998,38 @@ TEST_F (DrawingStyleTest, TheOutlineOfWhatIsPaintedTakesThePointerOfAComponent)
     EXPECT_TRUE (slider.hitTest (30.0f, 44.0f));
 }
 
+TEST_F (DrawingStyleTest, TheViewBoxOfADrawingIsTheSizeOfTheContentOfAComponent)
+{
+    const auto parsed = YuiParser::parse (R"yui(
+        drawing Icon { viewBox: rect (4, 4, 48, 24); rect { bounds: bounds; fill: #ffffff; } }
+        drawing Fill { rect { bounds: bounds; fill: #ffffff; } }
+        )yui");
+    ASSERT_TRUE (parsed.wasOk()) << parsed.diagnostics.front().toString();
+
+    Component icon;
+    EXPECT_FALSE (icon.getContentSize().has_value());
+
+    auto style = DrawingStyle::create (icon, parsed.document.getChild (0));
+    ASSERT_TRUE (style.wasOk()) << style.getErrorMessage();
+    icon.setStyle (style.getReference());
+
+    EXPECT_EQ (icon.getContentSize(), std::make_optional (Size<float> (48.0f, 24.0f)));
+
+    // A row gives it that size, and takes it back with the drawing
+    RowComponent row;
+    row.setProperty (Identifier ("align"), "start");
+    row.addAndMakeVisible (icon);
+    row.setBounds (0, 0, 200, 100);
+    EXPECT_EQ (icon.getBounds(), Rectangle<float> (0.0f, 0.0f, 48.0f, 24.0f));
+
+    // A drawing with no view box paints in any bounds: the component keeps the size it has
+    auto fill = DrawingStyle::create (icon, parsed.document.getChild (1));
+    ASSERT_TRUE (fill.wasOk()) << fill.getErrorMessage();
+    icon.setStyle (fill.getReference());
+
+    EXPECT_FALSE (icon.getContentSize().has_value());
+}
+
 TEST_F (DrawingStyleTest, AStateTheDrawingReadsRepaintsItsComponent)
 {
     const auto parsed = YuiParser::parse (R"yui(

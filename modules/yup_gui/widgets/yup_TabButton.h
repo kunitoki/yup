@@ -226,13 +226,6 @@ public:
 private:
     friend class TabBar;
 
-    struct TextMeasure
-    {
-        String text;
-        Font font;
-        float width = 0.0f;
-    };
-
     void setSelected (bool shouldBeSelected);
     void contentChanged();
     void updateLayout();
@@ -257,7 +250,7 @@ private:
 
     // The heavier font of the selected tab with the font of the theme it was made from, and what the text measures in it
     mutable Font selectedFontSource, selectedFont;
-    mutable std::optional<TextMeasure> textMeasure;
+    mutable TextSizeCache textSize;
     mutable TextLayoutCache textLayoutCache;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TabButton)

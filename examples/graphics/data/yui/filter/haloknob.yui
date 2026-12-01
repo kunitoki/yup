@@ -7,6 +7,11 @@
 // while the knob is dragged.
 drawing HaloKnob {
     property haloGlow: number = 0.6;
+    property normalized: number = 0.0;
+    property thumbColor: color = #ffffff;
+    property textColor: color = #ffffff;
+    property trackColor: color = #ffffff;
+    property label: string = "knob";
 
     let size: min (bounds.width, bounds.height);
     let c: bounds.center;
@@ -46,7 +51,7 @@ drawing HaloKnob {
 
     text { id: min; bounds: labelBox.withCenter (polar (c, r * 1.16, a0)); text: "MIN"; font: labelFont; fill: ink; }
     text { id: max; bounds: labelBox.withCenter (polar (c, r * 1.16, a0 + sweep)); text: "MAX"; font: labelFont; fill: ink; }
-    text { id: name; bounds: labelBox.withCenter (polar (c, r * 1.05, 90deg)); text: parent.label; font: labelFont; fill: ink; }
+    text { id: name; bounds: labelBox.withCenter (polar (c, r * 1.05, 90deg)); text: label; font: labelFont; fill: ink; }
 
     // The dome sits on a wide ambient shadow and a tight contact one
     circle { id: ambient; center: c.translated (0, knobRadius * 0.16); radius: knobRadius * 0.98;

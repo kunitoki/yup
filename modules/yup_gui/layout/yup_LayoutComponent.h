@@ -113,7 +113,8 @@ public:
     /** Makes the container as large as its children need, plus its padding.
 
         The container measures its visible children, each at its preferred size or, without one, at
-        its current size, with their margins and the gap, and sets the result as its own
+        the size of its content (see Component::getContentSize) or else its current size, with
+        their margins and the gap, and sets the result as its own
         `preferredWidth` and `preferredHeight`, which the layout it is in then gives it. Fitting
         containers inside one another measure from the innermost out.
 
@@ -244,7 +245,7 @@ protected:
     virtual std::optional<Size<float>> measureContent() const { return std::nullopt; }
 
     /** Returns the size a child takes when its container is measured: its preferred size or,
-        without one, its current size, with its margins.
+        without one, the size of its content or else its current size, with its margins.
     */
     static Size<float> getMeasuredItemSize (const Component& child);
 

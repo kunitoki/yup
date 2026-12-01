@@ -349,6 +349,21 @@ struct PyComponentListener : Base
         PYBIND11_OVERRIDE (void, Base, componentResized, component);
     }
 
+    void componentVisibilityChanged (yup::Component& component) override
+    {
+        PYBIND11_OVERRIDE (void, Base, componentVisibilityChanged, component);
+    }
+
+    void componentChildrenChanged (yup::Component& component) override
+    {
+        PYBIND11_OVERRIDE (void, Base, componentChildrenChanged, component);
+    }
+
+    void componentParentHierarchyChanged (yup::Component& component) override
+    {
+        PYBIND11_OVERRIDE (void, Base, componentParentHierarchyChanged, component);
+    }
+
     void componentBeingDeleted (yup::Component& component) override
     {
         PYBIND11_OVERRIDE (void, Base, componentBeingDeleted, component);

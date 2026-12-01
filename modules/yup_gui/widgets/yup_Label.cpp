@@ -110,6 +110,7 @@ void Label::setText (String newText, NotificationType notification)
     text = std::move (newText);
     textDirty = true;
     invalidateCache();
+    textSizeChanged();
 
     notifyPropertyChanged (LabelIds::text);
 }
@@ -128,6 +129,7 @@ void Label::setFont (Font newFont)
 
     font = std::move (newFont);
     invalidateCache();
+    textSizeChanged();
 }
 
 void Label::resetFont()
@@ -137,6 +139,7 @@ void Label::resetFont()
 
     font.reset();
     invalidateCache();
+    textSizeChanged();
 }
 
 //==============================================================================
@@ -240,6 +243,33 @@ void Label::invalidateCache()
 {
     needsUpdate = true;
     repaint();
+}
+
+//==============================================================================
+
+std::optional<Size<float>> Label::getContentSize() const
+{
+    if (const auto size = Component::getContentSize())
+        return size;
+
+    // Rounded up, as a text wider than its label by a fraction is drawn smaller to fit
+    const auto size = textSize.getSize (text, getFontToMeasure());
+    return Size<float> (std::ceil (size.getWidth()), std::ceil (size.getHeight()));
+}
+
+Font Label::getFontToMeasure() const
+{
+    if (font.has_value())
+        return *font;
+
+    const auto theme = ApplicationTheme::getGlobalTheme();
+    return theme != nullptr ? theme->getDefaultFont() : Font();
+}
+
+void Label::textSizeChanged()
+{
+    if (textSize.hasSizeChanged (text, getFontToMeasure()))
+        contentSizeChanged();
 }
 
 } // namespace yup

@@ -85,7 +85,7 @@ and `fitHeight` from `LayoutComponent`:
 - `gap`: spacing in logical pixels between adjacent items or tracks.
 - `fitContent`: `true` makes the container as large as its children need, plus
   its padding. It measures its visible children, each at its `preferredWidth`
-  and `preferredHeight` or, without them, at its current size, with their
+  and `preferredHeight` or, without them, at the size of its content, with their
   margins and the gap, and sets the result as its own preferred size, which the
   layout it is in gives it. Fitting containers inside one another measure from
   the innermost out. `Row`, `Column` and `FlexBox` (as one line) and `Stack`
@@ -99,13 +99,32 @@ Row {
     fitContent: true;
     padding: 4;
     gap: 8;
-    TextButton { text: "Play"; preferredWidth: 56; preferredHeight: 24; }
-    TextButton { text: "Stop"; preferredWidth: 56; preferredHeight: 24; }
+    TextButton { text: "Play"; }
+    TextButton { text: "Stop"; }
 }
 ```
 
-A widget does not measure its text or its drawing: give the children a
-preferred size, or a size of their own, for a container to fit them.
+### The size of the content
+
+An item given no size takes the size of its content, when it has one:
+
+| Item | The size of its content |
+|---|---|
+| `Label` | Its text on one line, in its font |
+| `TextButton`, `ToggleButton` | Its text, with room around it: the height that shows the text at the size of the font |
+| A component painted by a `drawing` with a `viewBox` | The size of the `viewBox` |
+| Anything else | None: the item keeps the size it has, so give it a `preferredWidth` and a `preferredHeight`, or let it grow |
+
+- In a `Row`, a `Column` and a `FlexBox` it is the size along the direction of
+  an item that does not grow (`flexGrow: 0`, the default), and the size across
+  it of an item that is not stretched (`align` or `alignSelf` other than
+  `stretch`). An item still shrinks below it when the container lacks room.
+- In a `Stack` it is the size along each direction the item is not stretched
+  in.
+- A container with `fitContent` measures its children with it.
+- A `Grid` does not ask for it: its items fill their cells.
+- The layout follows a text that changes: a `preferredWidth` keeps a value
+  readout from moving what is beside it.
 
 ### `FlexBox`, `Row` and `Column`
 

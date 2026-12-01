@@ -267,9 +267,18 @@ Size<float> LayoutComponent::getMeasuredItemSize (const Component& child)
     const auto preferredWidth = getItemNumber (child, Properties::preferredWidthId);
     const auto preferredHeight = getItemNumber (child, Properties::preferredHeightId);
     const auto margin = getItemMargin (child);
+    auto size = Size<float> (preferredWidth, preferredHeight);
 
-    return { (preferredWidth >= 0.0f ? preferredWidth : child.getWidth()) + margin.getLeft() + margin.getRight(),
-             (preferredHeight >= 0.0f ? preferredHeight : child.getHeight()) + margin.getTop() + margin.getBottom() };
+    if (preferredWidth < 0.0f || preferredHeight < 0.0f)
+    {
+        const auto content = child.getContentSize().value_or (child.getSize());
+
+        size = { preferredWidth >= 0.0f ? preferredWidth : content.getWidth(),
+                 preferredHeight >= 0.0f ? preferredHeight : content.getHeight() };
+    }
+
+    return { size.getWidth() + margin.getLeft() + margin.getRight(),
+             size.getHeight() + margin.getTop() + margin.getBottom() };
 }
 
 EdgeSpacing<float> LayoutComponent::parseSpacing (const var& value)

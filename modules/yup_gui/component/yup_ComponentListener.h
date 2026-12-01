@@ -28,7 +28,15 @@ class Component;
 
 //==============================================================================
 
-/** A base class for receiving component lifecycle and paint measurement events. */
+/** A base class for receiving what happens to a component: where it is, what it holds and is held by,
+    whether it shows, the properties it changes and how long it takes to paint.
+
+    What a component tells by name reaches componentPropertyChanged(): among others `enabled`, also when
+    an ancestor is what was disabled, `focused`, `hovered`, `pressed`, `opacity` and `transform`. The
+    pointer is followed with a MouseListener and gestures with a GestureListener.
+
+    @see Component::addComponentListener
+*/
 class YUP_API ComponentListener
 {
 public:
@@ -43,6 +51,35 @@ public:
 
     /** Called when a component's size changes. */
     virtual void componentResized (Component& component)
+    {
+        ignoreUnused (component);
+    }
+
+    /** Called when a component starts or stops showing: it is made visible or hidden, or one of the
+        components it is in is.
+
+        @see Component::isShowing, Component::visibilityChanged
+    */
+    virtual void componentVisibilityChanged (Component& component)
+    {
+        ignoreUnused (component);
+    }
+
+    /** Called when a child is added to a component, removed from it or moved among its children.
+
+        @see Component::childrenChanged
+    */
+    virtual void componentChildrenChanged (Component& component)
+    {
+        ignoreUnused (component);
+    }
+
+    /** Called when a component, or one of the components it is in, is added to a parent, removed from
+        one or moved among the children of the one it has.
+
+        @see Component::parentHierarchyChanged
+    */
+    virtual void componentParentHierarchyChanged (Component& component)
     {
         ignoreUnused (component);
     }
