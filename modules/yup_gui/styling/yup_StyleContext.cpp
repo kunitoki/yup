@@ -550,6 +550,13 @@ void StyleContext::propertyChanged (Component& component, const Identifier& name
 {
     static const Identifier paletteProperty ("palette");
 
+    // What was compiled called the functions the components had: it is compiled again with the ones they are given
+    if (name == PropertyFunctions::getPropertyId())
+    {
+        resetCompiledValues();
+        return;
+    }
+
     if (styleSheet != nullptr && styleSheet->watchesProperty (name))
     {
         // A state the rules read on the component they match alone leaves its descendants to what its restyle changes

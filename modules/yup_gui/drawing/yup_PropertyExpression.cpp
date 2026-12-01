@@ -447,15 +447,37 @@ ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compile (Co
     expression->scope->setComponentResolver (std::move (resolver));
     expression->scope->setLocals (locals);
 
+    // The functions the component is given are no code of their own: a call gives way to what its function is made
+    // of. A text that does not parse is left to be told about as any other is
+    std::optional<Expression> inlined;
+    String functionsKey;
+
+    if (const auto functions = PropertyFunctions::find (component); functions != nullptr && functions->mayBeCalledBy (text))
+    {
+        const auto trimmed = text.trim();
+        int offset = 0;
+
+        if (const auto parsed = Expression::parseExpression (trimmed, offset); parsed.wasOk() && offset == static_cast<int> (trimmed.getNumBytesAsUTF8()))
+        {
+            auto result = functions->inlineCalls (parsed.getReference());
+
+            if (result.failed())
+                return makeResultValueFail (result.getErrorMessage());
+
+            inlined = std::move (result.getReference());
+            functionsKey = "\nfunctions " + String (functions->getSerial());
+        }
+    }
+
     const bool loadsFonts = text.contains ("font");
-    const auto key = String (type.has_value() ? static_cast<int> (*type) : -1) + "\n" + (loadsFonts ? baseDirectory.getFullPathName() : String()) + "\n" + text;
+    const auto key = String (type.has_value() ? static_cast<int> (*type) : -1) + "\n" + (loadsFonts ? baseDirectory.getFullPathName() : String()) + "\n" + text + functionsKey;
 
     auto& cache = ProgramCache::getInstance();
     expression->program = cache.find (key, *expression->scope);
 
     if (expression->program == nullptr)
     {
-        auto compiled = compileProgram (*expression->scope, text, type, loadsFonts, baseDirectory);
+        auto compiled = compileProgram (*expression->scope, text, type, loadsFonts, baseDirectory, inlined.has_value() ? std::addressof (*inlined) : nullptr);
 
         if (compiled.failed())
             return makeResultValueFail (compiled.getErrorMessage());
@@ -477,7 +499,8 @@ ResultValue<std::shared_ptr<const PropertyExpression::Program>> PropertyExpressi
                                                                                                    const String& text,
                                                                                                    std::optional<ComponentProperty::Type> type,
                                                                                                    bool loadsFonts,
-                                                                                                   const File& baseDirectory)
+                                                                                                   const File& baseDirectory,
+                                                                                                   const Expression* inlined)
 {
     auto program = std::make_shared<Program>();
 
@@ -512,7 +535,9 @@ ResultValue<std::shared_ptr<const PropertyExpression::Program>> PropertyExpressi
     });
 
     const String expressionText = (type == ComponentProperty::Type::transform && text.trim() == "none") ? String ("transform()") : text;
-    auto compiled = CompiledExpression::compile (String (outputName) + " = (" + expressionText + "\n);\n", context);
+    auto compiled = inlined != nullptr
+                      ? CompiledExpression::compile (Expression::block ({ Expression::output (outputName, *inlined) }), context)
+                      : CompiledExpression::compile (String (outputName) + " = (" + expressionText + "\n);\n", context);
     if (compiled.failed())
         return makeResultValueFail (compiled.getErrorMessage());
 

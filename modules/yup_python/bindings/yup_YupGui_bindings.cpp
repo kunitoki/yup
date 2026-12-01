@@ -2734,8 +2734,14 @@ void registerYupGuiBindings (py::module_& m)
         .def ("beginGesture", &BindingProvider::beginGesture, "name"_a,
               "Called when a continuous edit of a property starts, for example when a knob is pressed.")
         .def ("endGesture", &BindingProvider::endGesture, "name"_a)
+        .def ("getNumItems", &BindingProvider::getNumItems, "list"_a,
+              "Returns how many records a list of the provider holds, or None for a name that is no list.")
+        .def ("getItem", &BindingProvider::getItem, "list"_a, "index"_a, py::return_value_policy::reference_internal,
+              "Returns a record of a list, a provider of its own values, or None past the end of the list. A Python subclass keeps its records, and returns the same object for a record for as long as it is in the list.")
         .def ("notifyValueChanged", &PyBindingProvider<>::notifyValueChanged, "name"_a,
-              "Tells the bound interfaces that a value changed. Call it for every change, whoever made it.");
+              "Tells the bound interfaces that a value changed. Call it for every change, whoever made it.")
+        .def ("notifyListChanged", &PyBindingProvider<>::notifyListChanged, "list"_a,
+              "Tells the bound interfaces that records were added to a list, removed from it or moved in it.");
 
     // ============================================================================================ yup::DataTreeBindingProvider
 

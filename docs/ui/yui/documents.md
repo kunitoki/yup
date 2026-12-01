@@ -239,6 +239,51 @@ Row {
   <img class="dark-only rounded" src="../../_static/images/ui/yui/documents_tokens_dark.jpg#gh-dark-mode-only" alt="Three buttons whose gap, corner radius and one color come from the tokens of the document" width="560">
 </p>
 
+## Functions
+
+A `function` statement names a formula the expressions of the document use
+more than once:
+
+```yui
+tokens { property unit: string = "dB"; }
+
+function decibels (level): lerp (-60.0, 6.0, level);
+function readout (level): format ("%.1f ", decibels (level)) + unit;
+
+style {
+    Slider { trackWidth: 4 + (decibels (value) + 60) / 11; }
+}
+
+Row {
+    Slider { id: gain; value: 0.25; flexGrow: 1; }
+    Label  { text: readout (gain.value); }
+}
+```
+
+- It is a name, parameters and one expression of them:
+  `function name (first, second): expression;`, among the blocks of a
+  document. A file that is imported brings its functions with it.
+- It is called from any expression of the document: a property or a binding
+  of a component, a handler, a rule of the stylesheet, a drawing.
+- It is no code of its own: where it is called, the call is replaced by its
+  expression, with the arguments in place of the parameters. So it is worth
+  whatever its expression is, a number, a text or a color, and what it reads
+  besides its parameters, as the token `unit` above, is read where it is
+  called and followed as if it were written there.
+- A function calls the others, not itself. One given the name of a built-in
+  function is called in its place.
+- A call giving another number of arguments than the function takes is
+  reported where it is written.
+
+From C++, `PropertyFunctions` holds such functions and `attachTo()` gives them
+to a component and to what it holds, with no document:
+
+```cpp
+yup::PropertyFunctions::Ptr functions = new yup::PropertyFunctions();
+functions->add ("decibels", { "level" }, "lerp (-60, 6, level)");
+functions->attachTo (editor);
+```
+
 ## Composite components
 
 A `component` block declares a new type made of other components:
@@ -707,6 +752,127 @@ A tool or a test with no message loop calls
 `document.applyPendingChanges()` to have the components made again at once. It
 applies the changes made to the tree of the document too.
 
+### Over the records of a list
+
+`repeat name in model.list { ... }` makes the components it holds once for
+each record of a list of a model, such as the tracks of a session:
+
+```yui
+Column {
+    repeat track in session.tracks {
+        Row {
+            Label  { text: track.name; }
+            Slider { value <=> track.volume; enabled: ! track.muted; }
+            ToggleButton { text: "Mute"; checked <=> track.muted; }
+
+            repeat clip in track.clips {
+                TextButton { text: clip.name; onClick: action ("clip", track.name, clip.name); }
+            }
+        }
+    }
+}
+```
+
+- A record is read and written as a model is, by the name the repeat gives
+  it: in expressions, in links with `<=>`, in handlers with `set`. What it
+  holds follows the values of the record as they change.
+- A record has lists of its own, which a `repeat` inside runs over, with the
+  records around it still in reach.
+- What is made for a record is kept with it. When records are added, removed
+  or moved, the components of the ones still there are the ones they had,
+  with what they show, placed where their records now are.
+- A list with no record makes nothing. A name that is no list of the model,
+  or of the record, is reported: a record with no clips has an empty list of
+  them.
+- The limit of 1024 turns holds for the records too.
+- `repeat track, place in session.tracks` names the place of each record in
+  its list too, an integer from 0, read as the index of a range is.
+
+Written in a `ListBox`, components are its rows, one each, which the list
+scrolls and selects. A row is as tall as its `preferredHeight`, or as its
+content needs, or else as the `rowSize` of the list, and `rowSpacing` is the
+space between two rows:
+
+```yui
+ListBox {
+    id: strips; rowSpacing: 4;
+
+    repeat track, place in session.tracks {
+        Row {
+            preferredHeight: 48;
+
+            Label  { text: format ("%d", place + 1); }
+            Label  { text: track.name; }
+            Slider { value <=> track.volume; flexGrow: 1; }
+        }
+    }
+}
+
+Label { text: strips.selectedRow < 0 ? "no track" : format ("track %d", strips.selectedRow + 1); }
+```
+
+A press on a row selects it, a press on a control it holds too. Every row is
+made, whether it is in view or not: a list of thousands of plain texts is
+better given as `items`.
+
+Written in a `TreeView`, `TreeItem` elements are its items, and the `TreeItem`
+elements inside one are the items under it. Lists of records inside one
+another make a tree:
+
+```yui
+TreeView {
+    repeat track in session.tracks {
+        TreeItem {
+            open: true;
+
+            Label { text: track.name; flexGrow: 1; }
+            Label { text: format ("%.0f %%", track.volume * 100); }
+
+            repeat clip in track.clips {
+                TreeItem { text: clip.name; }
+            }
+        }
+    }
+}
+```
+
+- What else a `TreeItem` holds is shown in its row, after the indentation and
+  the button opening the item, laid out as a `Row` lays it out. An item
+  holding nothing shows its `text`, as the tree paints it.
+- `open` tells whether the items under it are shown. It is set, linked with
+  `<=>` and matched by a style rule as `:open`, and follows the user opening
+  and closing the item. `selected` tells whether the item is selected, and is
+  matched as `:selected`.
+- A row is as tall as the `preferredHeight` of its item, or as what the item
+  holds needs and no less than the `defaultItemHeight` of the tree.
+- An item is kept with its record: moved with it, it stays open and selected.
+- As for a `ListBox`, every item is made, whether its row is in view or not.
+
+In C++ a list is what a `BindingProvider` answers `getNumItems()` and
+`getItem()` for, each record being a provider of its own, and tells with
+`notifyListChanged()` when its records change. With a
+`DataTreeBindingProvider` a list is a child of the tree, and its records the
+children of that child:
+
+```cpp
+yup::DataTree track ("track");
+track.beginTransaction().setProperty ("name", "Kick");
+track.beginTransaction().setProperty ("volume", 0.8);
+track.beginTransaction().addChild (yup::DataTree ("clips"));
+
+yup::DataTree tracks ("tracks");
+tracks.beginTransaction().addChild (track);
+
+yup::DataTree session ("session");
+session.beginTransaction().addChild (tracks);
+
+yup::DataTreeBindingProvider provider (session);
+document.setModel ("session", provider);
+
+// Later: the document gets a strip for it
+tracks.beginTransaction().addChild (anotherTrack);
+```
+
 ## Conditional components
 
 `if (condition) { ... }` makes the components it holds while its condition
@@ -852,7 +1018,8 @@ covering one area:
 | Layout | `layout.yui` | `Row`, `Column`, `FlexBox`, `Grid`, `Stack`, item properties, and items as large as their text or their drawing |
 | Styles | `styles.yui` | Selectors, tokens, scoped palettes, transitions, animations, effects |
 | Animation | `animation.yui` | Transitions and `@keyframes` on components (colors, geometry, opacity, transform) and on the properties drawings are made from |
-| Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, composite components and the place of their children, handlers, `repeat`, `if` |
+| Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, functions, composite components and the place of their children, handlers, `repeat`, `if` |
+| Lists | `lists.yui` | A `repeat` over the tracks of a model and over the clips of each track, strips kept with their records as the rows of a `ListBox` and as the items of a `TreeView`, actions adding, removing and moving them |
 | Input | `input.yui` | Pointer, key and drop signals with their events, `take`, `drag`, a menu, hit shapes, drag and drop |
 | Drawing | `drawing.yui` | Shapes, paints, text, scopes, filters, patterns and markers |
 | Series | `series.yui` | `vertex` lines, areas and bands, `sample`, `min`, `max` and `mean` |

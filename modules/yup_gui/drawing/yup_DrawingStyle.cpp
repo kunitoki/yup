@@ -355,6 +355,9 @@ struct DrawingStyle::Compiled
     /* Whether the drawing has a view box: the first of its nodes is then the group mapping it to the bounds. */
     bool hasViewBox = false;
 
+    /* The functions its expressions were given (see PropertyFunctions), told by their number, 0 for none. */
+    uint64 functionsSerial = 0;
+
     /* The parts of the component the drawing places, with whether each could be given bounds when compiling. */
     std::map<String, bool> parts;
 
@@ -520,13 +523,16 @@ public:
               const DrawingScope& drawingScopeToUse,
               const DrawingResolver& drawingResolverToUse,
               const ShaderResolver& shaderResolverToUse,
+              const PropertyFunctions* functionsToUse,
               Compiled& resultToBuild)
         : context (contextToUse)
         , drawingScope (drawingScopeToUse)
         , drawingResolver (drawingResolverToUse)
         , shaderResolver (shaderResolverToUse)
+        , functions (functionsToUse)
         , result (resultToBuild)
     {
+        result.functionsSerial = functions != nullptr ? functions->getSerial() : 0;
     }
 
     Result compile (const DataTree& drawing, DataTreeDiagnostic* failure = nullptr)
@@ -547,6 +553,7 @@ public:
             const auto path = name.isNotEmpty() ? name : String ("drawing");
 
             Scope scope;
+            scope.functions = functions;
             scope.frame->symbols["objectBounds"] = { objectBoundsSymbol };
 
             expansions.push_back (drawing);
@@ -732,12 +739,16 @@ private:
             Scope inner (frame);
             inner.inherited = inherited;
             inner.boundsLevel = boundsLevel;
+            inner.functions = functions;
             return inner;
         }
 
         std::shared_ptr<Frame> frame;
         std::map<String, Inherited> inherited;
         int boundsLevel = 0;
+
+        // The functions the expressions call, which give way to what they are made of
+        const PropertyFunctions* functions = nullptr;
     };
 
     /* A property compiled into the program of an element: the output it is written to, and the
@@ -1238,6 +1249,14 @@ private:
 
         if (offset != (int) text.getNumBytesAsUTF8())
             fail (label + ": unexpected text after the expression", element, property);
+
+        if (scope.functions != nullptr && scope.functions->mayBeCalledBy (text))
+        {
+            parsed = scope.functions->inlineCalls (parsed.getReference());
+
+            if (parsed.failed())
+                fail (label + ": " + parsed.getErrorMessage(), element, property);
+        }
 
         Value value { parsed.getReference(), {} };
         StringArray renamed;
@@ -2074,6 +2093,7 @@ private:
 
         // The body starts from the names of where the drawing is defined, not from the ones of where it is used
         Scope body (closure);
+        body.functions = functions;
         body.inherited = scope.inherited;
         body.boundsLevel = node->boundsLevel;
 
@@ -3068,6 +3088,7 @@ private:
     const DrawingScope& drawingScope;
     const DrawingResolver& drawingResolver;
     const ShaderResolver& shaderResolver;
+    const PropertyFunctions* functions;
     Compiled& result;
     std::map<String, PropertyInput> propertyInputs;
     std::vector<DataTree> expansions;
@@ -3146,7 +3167,8 @@ public:
     std::shared_ptr<const Compiled> find (const DataTree& drawing,
                                           const DrawingScope& scope,
                                           const DrawingResolver& drawingResolver,
-                                          const ShaderResolver& shaderResolver)
+                                          const ShaderResolver& shaderResolver,
+                                          uint64 functionsSerial)
     {
         const auto shape = getShape (drawing);
 
@@ -3162,6 +3184,7 @@ public:
             auto candidate = it->shape == shape ? it->compiled.lock() : nullptr;
 
             if (candidate != nullptr
+                && candidate->functionsSerial == functionsSerial
                 && it->drawing.isEquivalentTo (drawing)
                 && std::all_of (candidate->symbols.begin(), candidate->symbols.end(), [&] (const auto& symbol)
                 {
@@ -3266,14 +3289,16 @@ ResultValue<DrawingStyle::Ptr> DrawingStyle::create (Component& target,
     DrawingStyle::Ptr style (new DrawingStyle (target, std::move (componentResolver)));
     style->drawingTree = drawing;
 
+    const auto functions = PropertyFunctions::find (target);
+
     auto& cache = CompiledCache::getInstance();
-    auto compiled = cache.find (drawing, style->scope, drawingResolver, shaderResolver);
+    auto compiled = cache.find (drawing, style->scope, drawingResolver, shaderResolver, functions != nullptr ? functions->getSerial() : 0);
 
     if (compiled == nullptr)
     {
         auto result = std::make_shared<Compiled>();
 
-        if (const auto compiledResult = Compiler (style->context, style->scope, drawingResolver, shaderResolver, *result).compile (drawing, failure); compiledResult.failed())
+        if (const auto compiledResult = Compiler (style->context, style->scope, drawingResolver, shaderResolver, functions.get(), *result).compile (drawing, failure); compiledResult.failed())
             return makeResultValueFail (compiledResult.getErrorMessage());
 
         cache.add (drawing, result);

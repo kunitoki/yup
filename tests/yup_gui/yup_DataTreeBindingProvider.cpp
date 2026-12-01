@@ -191,3 +191,83 @@ TEST_F (DataTreeBindingProviderTests, FindsIndividualPropertiesAndHandlesMissing
     ASSERT_TRUE (drive.has_value());
     EXPECT_EQ (drive->type, ComponentProperty::Type::number);
 }
+
+TEST_F (DataTreeBindingProviderTests, ExposesTheChildrenOfItsTreeAsListsOfRecords)
+{
+    struct ListListener : BindingProvider::Listener
+    {
+        void bindingValueChanged (BindingProvider&, const Identifier& name) override { changes.add ("value " + name.toString()); }
+
+        void bindingListChanged (BindingProvider&, const Identifier& list) override { changes.add ("list " + list.toString()); }
+
+        String take() { return std::exchange (changes, {}).joinIntoString (", "); }
+
+        StringArray changes;
+    };
+
+    const auto makeTrack = [] (const String& name)
+    {
+        DataTree track ("track");
+        track.beginTransaction().setProperty ("name", name);
+        return track;
+    };
+
+    DataTree tracks ("tracks");
+    auto kick = makeTrack ("Kick");
+    auto snare = makeTrack ("Snare");
+    tracks.beginTransaction().addChild (kick);
+    tracks.beginTransaction().addChild (snare);
+    tree.beginTransaction().addChild (tracks);
+
+    DataTreeBindingProvider provider (tree);
+    ListListener listener;
+    provider.addListener (&listener);
+
+    // A child of the tree is a list, its children the records
+    EXPECT_EQ (provider.getNumItems ("tracks"), std::make_optional (2));
+    EXPECT_FALSE (provider.getNumItems ("missing").has_value());
+    EXPECT_EQ (provider.getItem ("tracks", 2), nullptr);
+    EXPECT_EQ (provider.getItem ("missing", 0), nullptr);
+
+    // A record is a provider of its own values, the same one for as long as it is in the list
+    auto* first = provider.getItem ("tracks", 0);
+    ASSERT_NE (first, nullptr);
+    EXPECT_EQ (first->getValue ("name").toString(), String ("Kick"));
+    EXPECT_EQ (provider.getItem ("tracks", 0), first);
+
+    ListListener recordListener;
+    first->addListener (&recordListener);
+
+    first->setValue ("name", "Kick 2");
+    EXPECT_EQ (kick.getProperty ("name").toString(), String ("Kick 2"));
+    EXPECT_EQ (recordListener.take(), String ("value name"));
+    EXPECT_EQ (listener.take(), String());
+
+    // Records added, moved and removed are told of the list, and a record keeps its provider where it goes
+    auto hat = makeTrack ("Hat");
+    tracks.beginTransaction().addChild (hat, 0);
+    EXPECT_EQ (listener.take(), String ("list tracks"));
+    EXPECT_EQ (provider.getNumItems ("tracks"), std::make_optional (3));
+    EXPECT_EQ (provider.getItem ("tracks", 1), first);
+
+    tracks.beginTransaction().moveChild (0, 2);
+    EXPECT_EQ (listener.take(), String ("list tracks"));
+    EXPECT_EQ (provider.getItem ("tracks", 0), first);
+
+    first->removeListener (&recordListener);
+    tracks.beginTransaction().removeChild (kick);
+    EXPECT_EQ (listener.take(), String ("list tracks"));
+    EXPECT_EQ (provider.getItem ("tracks", 0)->getValue ("name").toString(), String ("Snare"));
+
+    // A record has lists of its own
+    DataTree clips ("clips");
+    clips.beginTransaction().addChild (makeTrack ("Intro"));
+    snare.beginTransaction().addChild (clips);
+    EXPECT_EQ (listener.take(), String());
+
+    auto* record = provider.getItem ("tracks", 0);
+    EXPECT_EQ (record->getNumItems ("clips"), std::make_optional (1));
+    EXPECT_EQ (record->getItem ("clips", 0)->getValue ("name").toString(), String ("Intro"));
+
+    provider.removeListener (&listener);
+}

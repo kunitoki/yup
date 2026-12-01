@@ -181,7 +181,7 @@ TEST_F (YuiParserTest, ReportsErrorsWithLineAndColumn)
     EXPECT_EQ (parseError ("drawing Knob {\n    circle { radius: 4 }\n}"), "2:24: Expected ';'");
     EXPECT_EQ (parseError ("drawing {"), "1:10: Expected '}'");
     EXPECT_EQ (parseError ("drawing { rect { bounds: 1 +* 2; } }"), "1:29: Unexpected character '*'");
-    EXPECT_EQ (parseError ("widget { }"), "1:1: Unknown block 'widget', expected 'import', 'drawing', 'shader', 'palette', 'style', 'tokens', 'component' or a component instance");
+    EXPECT_EQ (parseError ("widget { }"), "1:1: Unknown block 'widget', expected 'import', 'drawing', 'shader', 'palette', 'style', 'tokens', 'function', 'component' or a component instance");
     EXPECT_EQ (parseError ("drawing { rect { fill: a; fill: b; } }"), "1:27: The property 'fill' is already set");
     EXPECT_EQ (parseError ("drawing { repeat i 0 .. 3 { } }"), "1:20: Expected 'in'");
     EXPECT_EQ (parseError ("drawing { let r 4; }"), "1:17: Expected ':'");
@@ -607,6 +607,40 @@ TEST_F (YuiParserTest, ParsesConditionsAmongComponents)
     const auto again = YuiParser::parse (YuiWriter::write (result.document));
     ASSERT_TRUE (again.wasOk()) << again.diagnostics.front().toString();
     EXPECT_EQ (readChain (again.document), readChain (result.document));
+
+    // A repeat runs over a range or over a list, written back as it is
+    const auto indexed = YuiParser::parse ("Column { repeat track, place in session.tracks { Label { } } }");
+    ASSERT_TRUE (indexed.wasOk()) << indexed.diagnostics.front().toString();
+    EXPECT_EQ (indexed.document.getChild (0).getChild (0).getProperty ("index").toString(), String ("place"));
+    EXPECT_TRUE (YuiWriter::write (indexed.document).contains ("repeat track, place in session.tracks {"));
+    EXPECT_EQ (parseError ("Column { repeat a, b in 0 .. 4 { Label { } } }"), "1:18: A repeat over a range has one name, the one of its integers");
+
+    const auto lists = YuiParser::parse ("Column { repeat track in session.tracks { Label { } } repeat i in 0 .. 4 { Label { } } }");
+    ASSERT_TRUE (lists.wasOk()) << lists.diagnostics.front().toString();
+
+    const auto overList = lists.document.getChild (0).getChild (0);
+    EXPECT_EQ (overList.getProperty ("list").toString(), String ("session.tracks"));
+    EXPECT_FALSE (overList.hasProperty ("from"));
+    EXPECT_FALSE (lists.document.getChild (0).getChild (1).hasProperty ("list"));
+    EXPECT_TRUE (YuiWriter::write (lists.document).contains ("repeat track in session.tracks {"));
+    EXPECT_TRUE (YuiParser::parse (YuiWriter::write (lists.document)).document.isEquivalentTo (lists.document));
+
+    // A function is a name, parameters and an expression, written back as it is
+    const auto functions = YuiParser::parse ("function lerpTo (low, high, at): low + (high - low) * at;\nfunction unit(): 8;\nComponent { }");
+    ASSERT_TRUE (functions.wasOk()) << functions.diagnostics.front().toString();
+
+    const auto first = functions.document.getChild (0);
+    EXPECT_EQ (first.getType().toString(), String ("function"));
+    EXPECT_EQ (first.getProperty ("name").toString(), String ("lerpTo"));
+    EXPECT_EQ (first.getProperty ("parameters").toString(), String ("low, high, at"));
+    EXPECT_EQ (first.getProperty ("value").toString(), String ("low + (high - low) * at"));
+    EXPECT_EQ (functions.document.getChild (1).getProperty ("parameters").toString(), String());
+    EXPECT_TRUE (YuiWriter::write (functions.document).contains ("function lerpTo (low, high, at): low + (high - low) * at;"));
+    EXPECT_TRUE (YuiParser::parse (YuiWriter::write (functions.document)).document.isEquivalentTo (functions.document));
+
+    EXPECT_EQ (parseError ("function f (a, a): a;\nComponent { }"), "1:16: The parameter 'a' is declared more than once");
+    EXPECT_EQ (parseError ("function f (a) a;\nComponent { }"), "1:16: Expected ':'");
+    EXPECT_EQ (parseError ("function f (a): ;\nComponent { }"), "1:17: Expected the expression of the function");
 
     // The place of the children of a declared component is a statement of its own, written back as it is
     const auto slotted = YuiParser::parse ("component Panel : Column { Label { } Row { children; } }\nPanel { Slider { } }");

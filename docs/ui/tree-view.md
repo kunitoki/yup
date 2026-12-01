@@ -191,6 +191,43 @@ the left and puts buttons to add and remove widgets on the right. Read
 `isSelected()` on the item when painting, to follow the selection: rows are
 refreshed when it changes.
 
+## Items made of components
+
+`TreeItemComponent` is an item that is a component: the `TreeItemComponent`
+objects it is given are its sub-items, and the other components it holds are
+what its row shows, laid out as a `RowComponent` lays them out. With nothing
+to show it has the built-in look, with its text. `setItemComponents()` shows
+them under a root that has no row, with no `TreeViewItem` to write:
+
+```cpp
+yup::TreeItemComponent sources, mainFile, docs;
+sources.setText ("Sources");
+mainFile.setText ("main.cpp");
+docs.addAndMakeVisible (docsLabel);     // shown in the row of the item
+
+std::vector<yup::TreeItemComponent*> files { &mainFile };
+sources.setSubItems (files);
+sources.setOpen (true);
+
+std::vector<yup::TreeItemComponent*> items { &sources, &docs };
+treeView.setItemComponents (items);
+```
+
+- The tree does not own the components. One that is deleted loses its row,
+  and one whose row is out of view, or closed, is kept inside the item
+  holding it, where it shows nothing.
+- Given again in another order, the items keep their rows, with what is open
+  and selected.
+- `isOpen()` and `isSelected()` follow the tree, and report their changes as
+  the `open` and `selected` properties.
+- A row is as tall as the `preferredHeight` of its item, or as what the item
+  holds needs and no less than `getDefaultItemHeight()`.
+- A press on a row selects it, also when it lands on a control the item
+  holds.
+
+This is what the `TreeItem` elements a `.yui` document writes in a `TreeView`
+become, see [Over the records of a list](yui/documents.md#over-the-records-of-a-list).
+
 ## Drag and drop
 
 Items are dragged out when their `getDragSourceDescription()` returns something:

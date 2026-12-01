@@ -156,3 +156,90 @@ def test_document_keeps_a_python_provider_alive():
     load(document, SYNTH)
 
     assert document.findById("knob").getProperty("value") == pytest.approx(0.3)
+
+
+# ==============================================================================
+# The lists of records of a Python provider
+# ==============================================================================
+
+class TrackRecord(yup.BindingProvider):
+    """A record of a list: a provider of its own values."""
+
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    def getProperties(self):
+        return [yup.BindingProvider.Property("name", yup.ComponentProperty.Type.string)]
+
+    def getValue(self, name):
+        return self.name
+
+    def setValue(self, name, value):
+        self.name = value
+        self.notifyValueChanged(name)
+
+
+class SessionProvider(yup.BindingProvider):
+    """A model with a list of records, which it keeps."""
+
+    def __init__(self, *names):
+        super().__init__()
+        self.tracks = [TrackRecord(name) for name in names]
+
+    def getProperties(self):
+        return []
+
+    def getValue(self, name):
+        return None
+
+    def setValue(self, name, value):
+        pass
+
+    def getNumItems(self, name):
+        return len(self.tracks) if str(name) == "tracks" else None
+
+    def getItem(self, name, index):
+        return self.tracks[index] if str(name) == "tracks" and 0 <= index < len(self.tracks) else None
+
+
+TRACKS = """
+    Column {
+        id: mixer;
+
+        repeat track in session.tracks {
+            Label { text: track.name; }
+        }
+    }"""
+
+
+def track_names(document):
+    mixer = document.findById("mixer")
+
+    return [mixer.getChildComponent(index).getProperty("text") for index in range(mixer.getNumChildComponents())]
+
+
+def test_python_provider_gives_a_document_its_lists_of_records():
+    provider = SessionProvider("Kick", "Snare")
+
+    document = yup.YuiDocument()
+    document.setModel("session", provider)
+    load(document, TRACKS)
+
+    assert track_names(document) == ["Kick", "Snare"]
+
+    # A record tells its own changes, the provider those of the list.
+    provider.tracks[0].setValue("name", "Kick 2")
+    assert track_names(document) == ["Kick 2", "Snare"]
+
+    provider.tracks.insert(0, TrackRecord("Hat"))
+    provider.notifyListChanged("tracks")
+    document.applyPendingChanges()
+
+    assert track_names(document) == ["Hat", "Kick 2", "Snare"]
+
+    del provider.tracks[1:]
+    provider.notifyListChanged("tracks")
+    document.applyPendingChanges()
+
+    assert track_names(document) == ["Hat"]

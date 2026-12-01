@@ -307,6 +307,25 @@ public:
     */
     void setItems (const StringArray& newItems);
 
+    /** Shows components as the rows of the list, one each, in their order.
+
+        A model owned by the list is installed, replacing any model set before: this is what the
+        components a `.yui` document writes in a `ListBox` become, a `repeat` over the records of a
+        model giving a row to each record. The components are not owned, and one that is deleted is
+        a row no longer. While it is a row a component is inside the list, in the row showing it or,
+        out of view, kept where nothing shows, so what it reads of the components around the list
+        stays in its reach. A row is as long as the `preferredHeight` of its component (the
+        `preferredWidth` in a horizontal list) or, without one, as its content needs, and takes the
+        row size of the list when it tells neither.
+
+        Each component is made to leave the pointer to what it holds (see
+        Component::setWantsMouseEvents), so a press between its controls selects the row and
+        scrolls the list. A press on a control it holds selects the row too.
+
+        @param newRows  The component of each row, in order
+    */
+    void setRowComponents (Span<Component* const> newRows);
+
     /** Returns the texts shown by @ref setItems.
 
         @return The texts of the rows, or an empty array when another model is set
@@ -905,9 +924,13 @@ private:
 
     //==============================================================================
     struct ItemsModel;
+    struct ComponentRowsModel;
+
+    void keepRowComponent (Component& component);
 
     ListBoxModel* model = nullptr;
     std::unique_ptr<ItemsModel> itemsModel;
+    std::unique_ptr<ComponentRowsModel> componentRowsModel;
     Orientation orientation = Orientation::vertical;
     SelectionMode selectionMode = SelectionMode::single;
 

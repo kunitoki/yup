@@ -1,0 +1,94 @@
+// Lists: a repeat over the records of a list of a model. `session` is given to the document
+// by the application, with a list of tracks, each a record with its values and a list of
+// clips of its own. A record is read and written as a model is, by the name the repeat
+// gives it, and a strip is kept with its record: add, remove or turn the tracks around and
+// each strip stays the one of its track. Written in a ListBox, the strips are its rows: it
+// scrolls them and selects one. Written in a TreeView as TreeItem elements, the tracks are
+// its items and the clips of each the items inside it: an item stays open, and selected,
+// wherever its track goes.
+tokens {
+    property spacing: number = 8;
+}
+
+function percent (level): format ("%.0f %%", level * 100);
+
+// How loud a track is, and whether it is heard
+drawing Level {
+    property level: number = 0;
+    property muted: boolean = false;
+
+    rect { bounds: bounds; cornerRadius: bounds.width / 2; fill: palette.outline; }
+    rect { bounds: rect (bounds.x, bounds.bottom - bounds.height * level, bounds.width, bounds.height * level);
+           cornerRadius: bounds.width / 2; fill: palette.accent; opacity: muted ? 0.25 : 1; }
+}
+
+style {
+    .caption { textFillColor: palette.textMuted; }
+    .readout { textFillColor: palette.accent; }
+    .level   { drawing: Level; }
+    .place   { textFillColor: palette.textMuted; }
+
+    ListBox  { backgroundColor: palette.background.withAlpha (0); }
+
+    // An item tells that it is selected, and that it is open
+    TreeItem:selected .name { textFillColor: palette.accent; }
+}
+
+Column {
+    padding: 12;
+    gap: spacing;
+
+    Row {
+        gap: spacing;
+
+        TextButton { text: "Add a track"; onClick: action ("addTrack"); }
+        TextButton { text: "Remove the last"; onClick: action ("removeTrack"); }
+        TextButton { text: "Turn around"; onClick: action ("rotateTracks"); }
+        Slider { value <=> session.tempo; minimum: 60; maximum: 180; interval: 1; flexGrow: 1; }
+        Label { class: readout; text: format ("%.0f bpm", session.tempo); preferredWidth: 64; }
+    }
+
+    Row {
+        gap: spacing; flexGrow: 1;
+
+        // Each row is what the repeat makes for a track, as tall as it asks, with its place among the tracks
+        ListBox {
+            id: strips; rowSpacing: 4; flexGrow: 1;
+
+            repeat track, place in session.tracks {
+                Row {
+                    padding: 8; gap: spacing; preferredHeight: 52;
+
+                    Label { class: place; text: format ("%d", place + 1); preferredWidth: 14; }
+                    Component { class: level; level: track.volume; muted: track.muted; preferredWidth: 6; }
+                    Label { text: track.name; preferredWidth: 56; }
+                    ToggleButton { text: "Mute"; checked <=> track.muted; alignSelf: center; }
+                    Slider { value <=> track.volume; enabled: ! track.muted; flexGrow: 1; }
+                    Label { class: readout; text: percent (track.volume); preferredWidth: 44; }
+                }
+            }
+        }
+
+        // The same tracks as the items of a tree. What an item holds is its row, and the items it holds are
+        // inside it: the clips of the track, a list of each record
+        TreeView {
+            id: outline; preferredWidth: 190;
+
+            repeat track in session.tracks {
+                TreeItem {
+                    open: true; gap: spacing; padding: "0 8 0 0";
+
+                    Label { class: name; text: track.name; flexGrow: 1; }
+                    Label { class: readout; text: track.muted ? "muted" : percent (track.volume); }
+
+                    repeat clip in track.clips {
+                        TreeItem { text: clip.name; }
+                    }
+                }
+            }
+        }
+    }
+
+    Label { class: caption; text: strips.selectedRow < 0 ? "Click a strip to select it. Move a slider, then add a track or turn them around: each strip keeps what it shows"
+                                                         : format ("Track %d is selected", strips.selectedRow + 1); }
+}

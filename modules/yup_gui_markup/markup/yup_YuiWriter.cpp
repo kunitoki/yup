@@ -83,6 +83,10 @@ private:
         {
             writeElement (type, block, 0, {}, &YuiTextWriter::writeDeclaredMember);
         }
+        else if (type == "function")
+        {
+            writeLine (0, "function " + text (block, "name") + " (" + text (block, "parameters") + "): " + text (block, "value") + ";");
+        }
         else if (type == "style")
         {
             writeElement (type, block, 0, {}, &YuiTextWriter::writeStyleMember);
@@ -169,8 +173,9 @@ private:
         }
         else if (type == "repeat")
         {
-            const auto header = "repeat " + text (element, "name") + " in " + text (element, "from") + " .. " + text (element, "to");
-            writeElement (header, element, depth, { "name", "from", "to" }, &YuiTextWriter::writeBodyMember);
+            const auto source = element.hasProperty ("list") ? text (element, "list") : text (element, "from") + " .. " + text (element, "to");
+            const auto names = text (element, "name") + (element.hasProperty ("index") ? ", " + text (element, "index") : String());
+            writeElement ("repeat " + names + " in " + source, element, depth, { "name", "from", "to", "list", "index" }, &YuiTextWriter::writeBodyMember);
         }
         else if (type == "children")
         {

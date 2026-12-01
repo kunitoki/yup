@@ -37,6 +37,17 @@ namespace yup
     Label { text: format ("cutoff %.2f", params.cutoff); }
     @endcode
 
+    Besides its values a provider may expose lists of records, such as the tracks of a session or
+    the presets of a bank. A record is a provider of its own values, and of its own lists when
+    records hold others, so a document reads and writes it as it does a model, once for each
+    record:
+
+    @code
+    repeat track in session.tracks {
+        Row { Label { text: track.name; } Slider { value <=> track.volume; } }
+    }
+    @endcode
+
     Implementations report every change of a value with @ref notifyValueChanged, whoever made
     it, so bound components stay up to date. A continuous edit, such as dragging a knob, is
     wrapped in @ref beginGesture and @ref endGesture, which lets the provider group it into one
@@ -74,6 +85,12 @@ public:
 
         /** Called after a value of the provider changed. */
         virtual void bindingValueChanged (BindingProvider& provider, const Identifier& name) = 0;
+
+        /** Called after records were added to a list of the provider, removed from it or moved in it. */
+        virtual void bindingListChanged (BindingProvider& provider, const Identifier& list)
+        {
+            ignoreUnused (provider, list);
+        }
 
         /** Called when the provider is about to be destroyed. */
         virtual void bindingProviderBeingDeleted (BindingProvider& provider)
@@ -150,6 +167,32 @@ public:
     }
 
     //==============================================================================
+    /** Returns how many records a list of the provider holds, or nothing for a name that is no list.
+
+        @param list  The name the list is read with, as `tracks` in `session.tracks`.
+    */
+    virtual std::optional<int> getNumItems (const Identifier& list) const
+    {
+        ignoreUnused (list);
+        return std::nullopt;
+    }
+
+    /** Returns a record of a list, as the provider of its values, or nullptr past the end of the list.
+
+        The record belongs to this provider. It is the same object for as long as the record is in
+        the list, wherever it is moved to: that is how what was made for a record is known to be
+        made for it still when the list changes.
+
+        @param list   The name of the list.
+        @param index  The place of the record in it, from 0.
+    */
+    virtual BindingProvider* getItem (const Identifier& list, int index)
+    {
+        ignoreUnused (list, index);
+        return nullptr;
+    }
+
+    //==============================================================================
     /** Adds a listener, which must be removed before it is destroyed. */
     void addListener (Listener* listener) { listeners.add (listener); }
 
@@ -164,6 +207,17 @@ protected:
         listeners.call ([&] (Listener& listener)
         {
             listener.bindingValueChanged (*this, name);
+        });
+    }
+
+    /** Tells the listeners that records were added to a list, removed from it or moved in it. A value
+        of a record changing is told by the record.
+    */
+    void notifyListChanged (const Identifier& list)
+    {
+        listeners.call ([&] (Listener& listener)
+        {
+            listener.bindingListChanged (*this, list);
         });
     }
 

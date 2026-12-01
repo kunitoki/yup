@@ -770,7 +770,7 @@ void addStatements (Completions& found, const std::vector<YuiToolSource>& source
 {
     if (chain.empty())
     {
-        for (const auto* keyword : { "import", "tokens", "palette", "drawing", "shader", "component", "style" })
+        for (const auto* keyword : { "import", "tokens", "function", "palette", "drawing", "shader", "component", "style" })
             found.add (keyword, "keyword");
 
         addTypes (found, sources);

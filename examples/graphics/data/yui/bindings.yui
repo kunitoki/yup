@@ -2,13 +2,18 @@
 // what it reads, `<=>` links two properties both ways, tokens are read by name everywhere, a
 // composite component has properties, an alias and a signal of its own, a handler runs calls
 // when a signal fires, a repeat makes as many components as its range tells, and a condition
-// makes the ones it holds while it holds. Expressions cut, search and join texts and lists.
+// makes the ones it holds while it holds. Expressions cut, search and join texts and lists,
+// and call the functions the document declares for the formulas it uses more than once.
 // Every row of the page is a `Section`: a composite that says with `children;` where what
 // is written at each of its uses goes.
 tokens {
     property spacing: number = 8;
     property unit: string = "dB";
 }
+
+// A formula written once: where it is called, the call is what it is made of
+function decibels (level): lerp (-60.0, 6.0, level);
+function percent (level): format ("%.0f %%", level * 100);
 
 // A slider with its name and its value, declared once. `value` is the value of the slider
 // inside, `onMoved` is emitted with it in percent.
@@ -22,7 +27,7 @@ component Fader : Row {
 
     Label  { class: caption; text: root.label; preferredWidth: 64; }
     Slider { id: slider; flexGrow: 1; onValueChanged: (v) => root.onMoved (v * 100); }
-    Label  { class: readout; text: format ("%.0f %%", slider.value * 100); preferredWidth: 56; }
+    Label  { class: readout; text: percent (slider.value); preferredWidth: 56; }
 }
 
 // A title over a row. What a use holds is made in the row, where `children;` is written,
@@ -48,10 +53,10 @@ Column {
     gap: spacing;
 
     Section {
-        title: "An expression follows what it reads";
+        title: "An expression follows what it reads, here through the function decibels";
 
         Slider { id: gain; value: 0.25; flexGrow: 1; }
-        Label  { class: readout; text: format ("%.1f ", lerp (-60.0, 6.0, gain.value)) + unit; preferredWidth: 72; }
+        Label  { class: readout; text: format ("%.1f ", decibels (gain.value)) + unit; preferredWidth: 72; }
         SwitchButton { id: bypass; preferredWidth: 56; }
         TextButton { text: bypass.checked ? "Bypassed" : "Active"; enabled: ! bypass.checked; preferredWidth: 88; }
     }

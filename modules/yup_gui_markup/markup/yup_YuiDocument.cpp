@@ -177,7 +177,7 @@ struct GrammarProperty
 // An element of the grammar, which is what a document is written with around its components
 struct GrammarNode
 {
-    static constexpr int maxProperties = 3;
+    static constexpr int maxProperties = 5;
 
     const char* type = nullptr;
     GrammarProperty properties[maxProperties];
@@ -199,7 +199,7 @@ constexpr std::array<const char*, NumFirst + NumSecond> joinGrammarNames (const 
     return names;
 }
 
-constexpr std::array documentChildren { "import", "tokens", "palette", "style", "drawing", "shader", "component" };
+constexpr std::array documentChildren { "import", "tokens", "function", "palette", "style", "drawing", "shader", "component" };
 constexpr std::array styleChildren { "rule", "palette", "drawing", "keyframes", "property" };
 constexpr std::array ruleChildren { "declaration", "property" };
 constexpr std::array propertyChild { "property" };
@@ -229,6 +229,7 @@ constexpr GrammarNode grammarNodes[] = {
     { "yui", {}, documentChildren },
     { "import", { { "path", true, "Imported .yui path." } }, {}, 0 },
     { "tokens", {}, propertyChild },
+    { "function", { { "name", true, "Function name." }, { "parameters", false, "Parameter names, separated by commas." }, { "value", true, "The expression of the parameters the function is worth." } }, {}, 0 },
     { "palette", { { "name", true, "Palette name." }, { "colors", false, "Seed color list." }, { "mode", false, "Palette mode (dark or light)." } }, {}, 0 },
     { "style", {}, styleChildren },
     { "rule", { { "selector", true, "CSS-like rule selector." } }, ruleChildren },
@@ -243,7 +244,7 @@ constexpr GrammarNode grammarNodes[] = {
     { "drawing", { { "name" } }, drawingChildren },
     { "shader", { { "name", true, "Shader name." }, { "fragment", false, "Path of the fragment shader, GLSL source or a compiled bundle." }, { "material", false, "Path of a material function for 3D meshes." } }, propertyChild },
     { "let", { { "name", true }, { "value", true } }, {}, 0 },
-    { "repeat", { { "name", true }, { "from", true }, { "to", true } }, drawingBodyChildren },
+    { "repeat", { { "name", true }, { "from", false, "First integer of the range." }, { "to", false, "The integer after the last of the range." }, { "list", false, "A list of records of a model, in place of the range." }, { "index", false, "The name of the place of a record in its list." } }, drawingBodyChildren },
     { "if", { { "condition" }, { "else" } } },
     { "children", {}, {}, 0 },
     { "group", {}, drawingBodyChildren },
@@ -364,6 +365,18 @@ std::optional<DataTreeDiagnostic> validateGrammarNodes (const DataTreeSchema& sc
 
         if (node.hasProperty ("else") && siblings.isValid() && (before.getType() != conditionType || ! before.hasProperty ("condition")))
             return DataTreeDiagnostic { .message = "An 'else' follows the block of an 'if'", .element = node };
+    }
+
+    // A repeat runs over the integers of a range or, among components, over the records of a list
+    if (nodeType == repeatType)
+    {
+        const bool hasRange = node.hasProperty ("from") && node.hasProperty ("to");
+
+        if (node.hasProperty ("list") ? (node.hasProperty ("from") || node.hasProperty ("to")) : ! hasRange)
+            return DataTreeDiagnostic { .message = "A repeat runs over a range, written 'from .. to', or over a list", .element = node };
+
+        if (node.hasProperty ("list") && ! isAmongComponents)
+            return DataTreeDiagnostic { .message = "A repeat over a list makes components: a drawing repeats over a range", .element = node, .property = "list" };
     }
 
     // A repeat among components holds components, as a condition does, where the one of a drawing holds what a drawing does

@@ -102,6 +102,19 @@ const ComponentTypeInfo& TreeView::getClassTypeInfo()
                                      &TreeView::setSelectionMode,
                                      "How many items can be selected at once.")
                                  .signal ("onSelectionChanged", &TreeView::onSelectionChanged, "Emitted when the selected items change.")
+                                 .childAttacher ([] (Component& parent, Component& child)
+                                 {
+                                     // An item is inside the tree from the start, to have a row once the others are made
+                                     if (dynamic_cast<TreeItemComponent*> (&child) != nullptr)
+                                         static_cast<TreeView&> (parent).getItemComponents().getStore().addChildComponent (child);
+                                     else
+                                         parent.addAndMakeVisible (child);
+                                 })
+                                 .childArranger ([] (Component& parent, Span<Component* const> children)
+                                 {
+                                     const auto items = TreeItemComponent::findItems (children);
+                                     static_cast<TreeView&> (parent).setItemComponents (items);
+                                 })
                                  .build();
 
     return info;
@@ -378,6 +391,34 @@ void TreeView::setItems (const StringArray& newItems)
 StringArray TreeView::getItems() const
 {
     return itemsRoot != nullptr ? itemPaths : StringArray();
+}
+
+void TreeView::setItemComponents (Span<TreeItemComponent* const> newItems)
+{
+    const auto isShowingThem = itemComponents != nullptr && itemComponents->getTreeViewItem() != nullptr;
+
+    // A tree given no component to show keeps the items it has
+    if (newItems.empty() && ! isShowingThem)
+        return;
+
+    getItemComponents().setSubItems (newItems);
+
+    if (isShowingThem)
+        return;
+
+    setRootItem (itemComponents->createNode());
+    setRootItemVisible (false);
+}
+
+TreeItemComponent& TreeView::getItemComponents()
+{
+    if (itemComponents == nullptr)
+    {
+        itemComponents = std::make_unique<TreeItemComponent>();
+        addChildComponent (*itemComponents);
+    }
+
+    return *itemComponents;
 }
 
 void TreeView::setRootItem (std::unique_ptr<TreeViewItem> newRootItem)

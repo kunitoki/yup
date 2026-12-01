@@ -992,6 +992,7 @@ struct PyBindingProvider : Base
     using Base::Base;
 
     // Protected in BindingProvider, and what a Python subclass reports its changes with.
+    using Base::notifyListChanged;
     using Base::notifyValueChanged;
 
     std::vector<yup::BindingProvider::Property> getProperties() const override
@@ -1022,6 +1023,17 @@ struct PyBindingProvider : Base
     void endGesture (const yup::Identifier& name) override
     {
         PYBIND11_OVERRIDE (void, Base, endGesture, name);
+    }
+
+    std::optional<int> getNumItems (const yup::Identifier& list) const override
+    {
+        PYBIND11_OVERRIDE (std::optional<int>, Base, getNumItems, list);
+    }
+
+    // The record is an object the Python provider keeps: it is only borrowed here
+    yup::BindingProvider* getItem (const yup::Identifier& list, int index) override
+    {
+        PYBIND11_OVERRIDE (yup::BindingProvider*, Base, getItem, list, index);
     }
 };
 

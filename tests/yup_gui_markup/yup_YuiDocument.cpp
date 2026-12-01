@@ -105,6 +105,50 @@ TEST_F (YuiDocumentTests, LoadsTheInterfaceAndAttachesItsStyleSheet)
     EXPECT_DOUBLE_EQ (static_cast<double> (knob->findProperty (Identifier ("trackWidth"))), 6.0);
 }
 
+TEST_F (YuiDocumentTests, TheRulesAndTheDrawingsOfTheStyleSheetCallTheFunctionsOfTheDocument)
+{
+    YuiDocument document;
+    const auto result = document.loadFromString (R"yui(
+        function steps (count): count * 10;
+
+        drawing Bar { rect { bounds: rect (0, 0, steps (3), 4); fill: #ffffff; } }
+
+        style {
+            .knob { trackWidth: steps (2) + 1; }
+            .bar  { drawing: Bar; }
+        }
+
+        Component {
+            Slider { id: knob; class: knob; }
+            Component { id: bar; class: bar; }
+        })yui");
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+
+    document.getRoot()->getStyleContext()->restyleNow();
+    EXPECT_TRUE (document.getRoot()->getStyleContext()->getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getRoot()->getStyleContext()->getDiagnostics());
+
+    EXPECT_DOUBLE_EQ (static_cast<double> (document.findById<Slider> ("knob")->findProperty (Identifier ("trackWidth"))), 21.0);
+
+    auto* bar = document.findById<Component> ("bar");
+    const auto style = dynamic_cast<DrawingStyle*> (bar->getStyle().get());
+    ASSERT_NE (style, nullptr);
+    EXPECT_FLOAT_EQ (style->measureElements (*bar).back().bounds.getWidth(), 30.0f);
+
+    // Given other functions, the components are styled with them
+    PropertyFunctions::Ptr others = new PropertyFunctions();
+    ASSERT_TRUE (others->add ("steps", { "count" }, "count * 100").wasOk());
+    others->attachTo (*document.getRoot());
+
+    document.getRoot()->getStyleContext()->restyleNow();
+    EXPECT_DOUBLE_EQ (static_cast<double> (document.findById<Slider> ("knob")->findProperty (Identifier ("trackWidth"))), 201.0);
+
+    const auto restyled = dynamic_cast<DrawingStyle*> (bar->getStyle().get());
+    ASSERT_NE (restyled, nullptr);
+    EXPECT_FLOAT_EQ (restyled->measureElements (*bar).back().bounds.getWidth(), 300.0f);
+}
+
 TEST_F (YuiDocumentTests, CachesToTextureTheComponentsAnElementOrAStyleRuleAsksTo)
 {
     YuiDocument document;
@@ -1771,11 +1815,11 @@ TEST_F (YuiDocumentTests, TheSchemaDescribesTheGrammarAndTheComponentTypes)
     };
 
     // Each element of the grammar once, and each registered type
-    EXPECT_EQ (schema->getNodeTypeNames().size(), 55 + static_cast<int> (ComponentTypeRegistry::getInstance().getRegisteredTypes().size()));
+    EXPECT_EQ (schema->getNodeTypeNames().size(), 56 + static_cast<int> (ComponentTypeRegistry::getInstance().getRegisteredTypes().size()));
 
     // The document holds its blocks, then the components of every type
     const auto inDocument = childrenOf ("yui").allowedTypes;
-    const StringArray blocks ({ "import", "tokens", "palette", "style", "drawing", "shader", "component" });
+    const StringArray blocks ({ "import", "tokens", "function", "palette", "style", "drawing", "shader", "component" });
     ASSERT_GT (inDocument.size(), blocks.size());
 
     for (int index = 0; index < blocks.size(); ++index)

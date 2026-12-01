@@ -187,6 +187,7 @@
 #include "effects/yup_ShaderProperty.h"
 #include "effects/yup_ShaderEffect.h"
 #include "drawing/yup_DrawingScope.h"
+#include "drawing/yup_PropertyFunctions.h"
 #include "drawing/yup_PropertyExpression.h"
 #include "drawing/yup_DrawingStyle.h"
 #include "binding/yup_BindingProvider.h"
@@ -257,6 +258,7 @@
 #include "layout/yup_GridComponent.h"
 #include "layout/yup_StackComponent.h"
 #include "layout/yup_WindowComponent.h"
+#include "widgets/yup_TreeItemComponent.h"
 
 //==============================================================================
 

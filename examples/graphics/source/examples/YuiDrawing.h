@@ -135,6 +135,7 @@ private:
         const char* folder;
         std::vector<const char*> files;
         bool usesParams = false;
+        bool usesSession = false;
     };
 
     static const std::vector<Example>& getExamples()
@@ -147,6 +148,7 @@ private:
             { "Styles", "", { "styles.yui" } },
             { "Animation", "", { "animation.yui" } },
             { "Bindings", "", { "bindings.yui" } },
+            { "Lists", "", { "lists.yui" }, false, true },
             { "Input", "", { "input.yui" } },
             { "Drawing", "", { "drawing.yui" } },
             { "Series", "", { "series.yui" } },
@@ -275,6 +277,15 @@ private:
             document.setAction ("undo", [this] (const yup::Array<yup::var>&) { undoManager.undo(); });
         }
 
+        // The Lists run over the tracks of a model owned by the page too, which the actions of the document change
+        if (example.usesSession)
+        {
+            document.setModel ("session", sessionProvider);
+            document.setAction ("addTrack", [this] (const yup::Array<yup::var>&) { addTrack(); });
+            document.setAction ("removeTrack", [this] (const yup::Array<yup::var>&) { removeTrack(); });
+            document.setAction ("rotateTracks", [this] (const yup::Array<yup::var>&) { rotateTracks(); });
+        }
+
         // The actions a document raises are shown as they are called
         document.setFallbackAction ([this] (const yup::String& name, const yup::Array<yup::var>& arguments)
         {
@@ -365,6 +376,74 @@ private:
             const auto name = defaults.getPropertyName (i);
             transaction.setProperty (name, defaults.getProperty (name));
         }
+    }
+
+    // A track of the session: a record with its values and the list of its clips
+    static yup::DataTree makeTrack (const yup::String& name, double volume, const yup::StringArray& clipNames)
+    {
+        yup::DataTree clips ("clips");
+
+        for (const auto& clipName : clipNames)
+        {
+            yup::DataTree clip ("clip");
+            clip.beginTransaction().setProperty ("name", clipName);
+            clips.beginTransaction().addChild (clip);
+        }
+
+        yup::DataTree track ("track");
+
+        auto transaction = track.beginTransaction();
+        transaction.setProperty ("name", name);
+        transaction.setProperty ("volume", volume);
+        transaction.setProperty ("muted", false);
+        transaction.addChild (clips);
+
+        return track;
+    }
+
+    static yup::DataTree makeSession()
+    {
+        yup::DataTree tracks ("tracks");
+
+        {
+            auto transaction = tracks.beginTransaction();
+            transaction.addChild (makeTrack ("Kick", 0.8, { "Intro", "Verse" }));
+            transaction.addChild (makeTrack ("Snare", 0.6, { "Verse" }));
+            transaction.addChild (makeTrack ("Hat", 0.45, {}));
+            transaction.addChild (makeTrack ("Bass", 0.7, { "Intro", "Verse", "Outro" }));
+        }
+
+        yup::DataTree tree ("session");
+
+        auto transaction = tree.beginTransaction();
+        transaction.setProperty ("tempo", 120);
+        transaction.addChild (tracks);
+
+        return tree;
+    }
+
+    void addTrack()
+    {
+        auto tracks = session.getChildWithName ("tracks");
+
+        if (tracks.getNumChildren() < maxTracks)
+            tracks.beginTransaction().addChild (makeTrack ("Track " + yup::String (++numTracksAdded), 0.5, { "Take" }));
+    }
+
+    void removeTrack()
+    {
+        auto tracks = session.getChildWithName ("tracks");
+
+        if (tracks.getNumChildren() > 0)
+            tracks.beginTransaction().removeChild (tracks.getNumChildren() - 1);
+    }
+
+    void rotateTracks()
+    {
+        auto tracks = session.getChildWithName ("tracks");
+
+        if (tracks.getNumChildren() > 1)
+            tracks.beginTransaction().moveChild (0, tracks.getNumChildren() - 1);
     }
 
     // The text of a document or of what it imports as it was last loaded, and of a shader as the document reads
@@ -469,6 +548,12 @@ private:
     yup::DataTree params = makeParams();
     yup::UndoManager undoManager;
     yup::DataTreeBindingProvider provider { params, &undoManager };
+
+    // The model of the Lists, whose tracks the actions of the document add, remove and turn around
+    static constexpr int maxTracks = 7;
+    yup::DataTree session = makeSession();
+    yup::DataTreeBindingProvider sessionProvider { session };
+    int numTracksAdded = 0;
 
     // What the audio widgets show outlives the view holding them
     yup::MidiKeyboardState keyboardState;

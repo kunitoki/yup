@@ -1884,6 +1884,80 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertTrue({"action", "take", "if"} <= labels("if (e.right) { }", 2))
         self.assertNotIn("Slider", labels("if (e.right) { }", 2))
 
+    def test_a_document_calls_the_functions_it_declares(self):
+        functions = ('tokens { property unit: number = 10; }\n\n'
+                     'function steps (count): count * unit;\n'
+                     'function decibels (level): lerp (-60, 6, level);\n\n'
+                     'drawing Bar { rect { bounds: rect (0, 0, steps (3), 4); fill: #ffffff; } }\n\n'
+                     'style {\n    .knob { trackWidth: steps (0.4); }\n}\n\n'
+                     'Column {\n'
+                     '    Slider { id: gain; class: knob; value: params.gain; preferredHeight: 20; }\n'
+                     '    Label { id: readout; text: format ("%.0f dB", decibels (gain.value)); preferredHeight: 20; }\n'
+                     '    Component { id: bar; drawing: Bar; preferredHeight: 20; }\n'
+                     '}\n')
+        self.write("ui.yui", functions)
+
+        # What a function names its parameters is no model: the one its argument reads is what lacks
+        checked = json.loads(self.call("yui_check", file="ui.yui")[1])
+        self.assertEqual(checked["missingModels"], {"params": {"gain": 0}})
+
+        self.write("ui.models.json", json.dumps({"params": {"gain": 1}}))
+        self.assertEqual(self.invoke("lint", "ui.yui").returncode, 0)
+
+        failed, text, _ = self.call("yui_inspect", file="ui.yui", size="200x100")
+        self.assertFalse(failed, text)
+        readout = json.loads(text)["root"]["children"][1]
+        self.assertEqual((readout["id"], readout["text"]), ("readout", "6 dB"))
+
+        # A call giving another number of arguments is told where it is written
+        self.write("ui.yui", functions.replace("decibels (gain.value)", "decibels (gain.value, 2)"))
+        result = self.invoke("lint", "ui.yui")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("'decibels' takes 1 argument, not 2", result.stdout + result.stderr)
+
+        # It is declared among the blocks of a document
+        self.assertIn("function", {item["label"] for item in self.ask("complete", "ui.yui", "--at", "99:99")["items"]})
+
+    def test_a_repeat_runs_over_the_records_of_a_list_of_a_model(self):
+        self.write("ui.yui", 'Column {\n'
+                             '    repeat track in session.tracks {\n'
+                             '        Row {\n'
+                             '            Label { text: track.name; preferredWidth: 60; }\n'
+                             '            Slider { value <=> track.volume; flexGrow: 1; }\n'
+                             '            ToggleButton { text: "M"; checked <=> track.muted; }\n'
+                             '            repeat clip in track.clips { Label { text: clip.name; } }\n'
+                             '        }\n'
+                             '    }\n'
+                             '    Label { text: format ("%d bpm", session.tempo); }\n'
+                             '}\n')
+
+        # What lacks is the list, with one record holding what the document reads of each, down the lists of a record
+        checked = json.loads(self.call("yui_check", file="ui.yui")[1])
+        self.assertEqual(checked["missingModels"], {"session": {"tempo": 0,
+                                                                "tracks": [{"name": "", "volume": 0, "muted": False, "clips": [{"name": ""}]}]}})
+
+        # A list of a models file is an array of objects, one for each record
+        self.write("ui.models.json", json.dumps({"session": {"tempo": 120, "tracks": [
+            {"name": "Kick", "volume": 0.5, "muted": False, "clips": [{"name": "Intro"}, {"name": "Verse"}]},
+            {"name": "Snare", "volume": 0.25, "muted": True, "clips": []}]}}))
+
+        self.assertEqual(self.invoke("lint", "ui.yui").returncode, 0)
+
+        failed, text, _ = self.call("yui_inspect", file="ui.yui", size="300x120")
+        self.assertFalse(failed, text)
+        rows = json.loads(text)["root"]["children"]
+        self.assertEqual([child["type"] for child in rows], ["Row", "Row", "Label"])
+        self.assertEqual([child.get("text") for child in rows[0]["children"]], ["Kick", None, "M", "Intro", "Verse"])
+        self.assertEqual(rows[2]["text"], "120 bpm")
+
+        # The records of the file that lack what the document reads are given it, and stay the ones of the file
+        self.write("ui.models.json", json.dumps({"session": {"tempo": 120, "tracks": [{"name": "Kick"}, {"name": "Snare"}]}}))
+        checked = json.loads(self.call("yui_check", file="ui.yui")[1])
+        self.assertEqual(checked["missingModels"], {"session": {"tracks": [{"volume": 0, "muted": False, "clips": [{"name": ""}]}]}})
+
+        failed, text, _ = self.call("yui_inspect", file="ui.yui", size="300x120")
+        self.assertEqual([child["type"] for child in json.loads(text)["root"]["children"]], ["Row", "Row", "Label"])
+
     def test_mcp_follows_what_buttons_select_and_handlers_set(self):
         self.write("ui.yui", SELECTED)
 

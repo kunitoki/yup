@@ -112,6 +112,7 @@ public:
             { "palette", &YuiTextParser::parsePalette },
             { "style", &YuiTextParser::parseStyle },
             { "tokens", &YuiTextParser::parseTokens },
+            { "function", &YuiTextParser::parseFunction },
             { "component", &YuiTextParser::parseComponent }
         };
 
@@ -359,6 +360,43 @@ private:
 
         transaction.commit();
         return tokens;
+    }
+
+    /* `function name (first, second): expression;`, a formula the expressions of the document call by its name. */
+    DataTree parseFunction()
+    {
+        const auto name = parseIdentifier ("Expected the name of the function");
+        StringArray parameters;
+
+        expect ("(");
+
+        while (! match (")"))
+        {
+            if (! parameters.isEmpty())
+                expect (",");
+
+            skipWhitespace();
+
+            const auto start = position;
+            const auto parameter = parseIdentifier ("Expected the name of a parameter");
+
+            if (parameters.contains (parameter))
+                throw Error { start, "The parameter '" + parameter + "' is declared more than once" };
+
+            parameters.add (parameter);
+        }
+
+        expect (":");
+        skipWhitespace();
+
+        const auto start = position;
+        const auto value = parseRawValue();
+
+        if (value.isEmpty())
+            throw Error { start, "Expected the expression of the function" };
+
+        expect (";");
+        return DataTree ("function", { { "name", name }, { "parameters", parameters.joinIntoString (", ") }, { "value", value } });
     }
 
     DataTree parseComponent()
@@ -930,12 +968,35 @@ private:
     DataTree parseRepeat()
     {
         const auto name = parseIdentifier ("Expected the name of the repeat index");
+
+        // The records of a list can be given the name of their place too: `repeat track, i in session.tracks`
+        const auto indexStart = position;
+        const auto index = match (",") ? parseIdentifier ("Expected the name of the index of the records") : String();
+
         expectKeyword ("in");
         const auto from = parseExpressionText();
-        expect ("..");
-        const auto to = parseExpressionText();
 
-        DataTree repeat ("repeat", { { "name", name }, { "from", from }, { "to", to } });
+        // The integers of a range, or the records of a list of a model
+        DataTree repeat ("repeat", { { "name", name } });
+
+        if (match (".."))
+        {
+            if (index.isNotEmpty())
+                throw Error { indexStart, "A repeat over a range has one name, the one of its integers" };
+
+            auto transaction = repeat.beginTransaction();
+            transaction.setProperty ("from", from);
+            transaction.setProperty ("to", parseExpressionText());
+        }
+        else
+        {
+            auto transaction = repeat.beginTransaction();
+            transaction.setProperty ("list", from);
+
+            if (index.isNotEmpty())
+                transaction.setProperty ("index", index);
+        }
+
         parseBody (repeat);
         return repeat;
     }

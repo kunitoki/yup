@@ -45,6 +45,7 @@ A file is a sequence of blocks, in any order:
 | `palette Name { ... }` | A palette derived from source colors | [Stylesheets](styles.md#palettes) |
 | `style { ... }` | Rules and `@keyframes` | [Stylesheets](styles.md) |
 | `tokens { ... }` | Typed values shared by the document | [Tokens](documents.md#tokens) |
+| `function name (a, b): expression;` | A formula the expressions of the document call | [Functions](documents.md#functions) |
 | `component Name : Base { ... }` | A new component type | [Composite components](documents.md#composite-components) |
 | `Type { ... }` | The root component instance, at most one per document, imports included | [Complete UIs](documents.md) |
 
@@ -100,9 +101,11 @@ TabComponent {
 }
 ```
 
-Lists have no children either, they are filled from their `items` property
-(the items of a `TreeView` are paths, `"Sources/main.cpp"` being an item
-inside another);
+Lists are filled from their `items` property (the items of a `TreeView` are
+paths, `"Sources/main.cpp"` being an item inside another), or from what is
+written in them: components are the rows of a `ListBox` and `TreeItem`
+elements the items of a `TreeView`, see
+[Over the records of a list](documents.md#over-the-records-of-a-list);
 `Image` displays a raster or SVG file (`source`, `fitting`, `justification`,
 `imageOpacity`), and `Window` can serve as the root element to carry window
 metadata (`title`, `resizable`, `fullScreen`):

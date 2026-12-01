@@ -27,6 +27,10 @@ DataTreeBindingProvider::DataTreeBindingProvider (DataTree treeToUse, UndoManage
     , undoManager (undoManagerToUse)
 {
     tree.addListener (this);
+
+    // A tree tells what happens to it, not to what it holds: each list is listened to for its records
+    for (int i = 0; i < tree.getNumChildren(); ++i)
+        tree.getChild (i).addListener (this);
 }
 
 ComponentProperty::Type DataTreeBindingProvider::inferType (const var& value)
@@ -47,6 +51,9 @@ DataTreeBindingProvider::~DataTreeBindingProvider()
 {
     activeGesture.reset();
     tree.removeListener (this);
+
+    for (int i = 0; i < tree.getNumChildren(); ++i)
+        tree.getChild (i).removeListener (this);
 }
 
 //==============================================================================
@@ -117,10 +124,69 @@ void DataTreeBindingProvider::endGesture (const Identifier&)
 
 //==============================================================================
 
+std::optional<int> DataTreeBindingProvider::getNumItems (const Identifier& list) const
+{
+    const auto records = tree.getChildWithName (list);
+    return records.isValid() ? std::make_optional (records.getNumChildren()) : std::nullopt;
+}
+
+BindingProvider* DataTreeBindingProvider::getItem (const Identifier& list, int index)
+{
+    const auto record = tree.getChildWithName (list).getChild (index);
+
+    if (! record.isValid())
+        return nullptr;
+
+    for (const auto& known : records)
+        if (known.first == record)
+            return known.second.get();
+
+    return records.emplace_back (record, std::make_unique<DataTreeBindingProvider> (record, undoManager)).second.get();
+}
+
+//==============================================================================
+
 void DataTreeBindingProvider::propertyChanged (DataTree& changedTree, const Identifier& property)
 {
     if (changedTree == tree)
         notifyValueChanged (property);
+}
+
+void DataTreeBindingProvider::childAdded (DataTree& parent, DataTree& child)
+{
+    if (parent == tree)
+        child.addListener (this);
+
+    listChanged (parent, child);
+}
+
+void DataTreeBindingProvider::childRemoved (DataTree& parent, DataTree& child, [[maybe_unused]] int formerIndex)
+{
+    if (parent == tree)
+        child.removeListener (this);
+
+    // A record taken out of its list, and the ones of a list taken out of the tree, are no longer exposed
+    std::erase_if (records, [&] (const auto& known)
+    {
+        return known.first == child || (parent == tree && known.first.getParent() == child);
+    });
+
+    listChanged (parent, child);
+}
+
+void DataTreeBindingProvider::childMoved (DataTree& parent, DataTree& child, [[maybe_unused]] int oldIndex, [[maybe_unused]] int newIndex)
+{
+    listChanged (parent, child);
+}
+
+/* A list is a child of the tree, and its records the children of that child: a list added or removed is told as one
+   changing too, as it then has other records. */
+void DataTreeBindingProvider::listChanged (const DataTree& parent, const DataTree& child)
+{
+    if (parent == tree)
+        notifyListChanged (child.getType());
+    else if (parent.getParent() == tree)
+        notifyListChanged (parent.getType());
 }
 
 } // namespace yup

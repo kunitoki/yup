@@ -98,6 +98,22 @@ it when there is one: `yup_yui_tool lint ui/main.yui` reads
 every tool of an agent follows this rule. A models file that can't be read is
 an error of the arguments (exit code `2`).
 
+A list of records, which a `repeat name in model.list` runs over, is written
+as an array of objects, one for each record, with the lists of a record
+inside it. An array with nothing in it is a list with no record:
+
+```json
+{
+    "session": {
+        "tempo": 120,
+        "tracks": [
+            { "name": "Kick", "volume": 0.8, "muted": false, "clips": [ { "name": "Intro" } ] },
+            { "name": "Snare", "volume": 0.6, "muted": true, "clips": [] }
+        ]
+    }
+}
+```
+
 ### Machine readable output
 
 `--json` prints the problems to the standard output instead, for editors and

@@ -338,10 +338,59 @@ struct YuiBuilder::ChangeUpdater final : AsyncUpdater
 };
 
 //==============================================================================
+/* Has the components of a repeat made again when records are added to its list, removed from it or moved in it. */
+struct YuiBuilder::ListWatcher final : BindingProvider::Listener
+{
+    explicit ListWatcher (YuiBuilder& ownerToUse)
+        : owner (ownerToUse)
+    {
+    }
+
+    ~ListWatcher() override
+    {
+        clear();
+    }
+
+    void watch (BindingProvider& provider)
+    {
+        const auto isWatched = std::any_of (watched.begin(), watched.end(), [&provider] (const auto& known)
+        {
+            return known.get() == std::addressof (provider);
+        });
+
+        if (isWatched)
+            return;
+
+        provider.addListener (this);
+        watched.emplace_back (std::addressof (provider));
+    }
+
+    void clear()
+    {
+        for (const auto& provider : watched)
+            if (provider != nullptr)
+                provider->removeListener (this);
+
+        watched.clear();
+    }
+
+    void bindingValueChanged (BindingProvider&, const Identifier&) override {}
+
+    void bindingListChanged (BindingProvider&, const Identifier&) override
+    {
+        owner.rangeChanged();
+    }
+
+    YuiBuilder& owner;
+    std::vector<WeakReference<BindingProvider>> watched;
+};
+
+//==============================================================================
 
 YuiBuilder::YuiBuilder()
     : treeWatcher (std::make_unique<TreeWatcher> (*this))
     , changeUpdater (std::make_unique<ChangeUpdater> (*this))
+    , listWatcher (std::make_unique<ListWatcher> (*this))
 {
     registerYuiComponentTypes();
 
@@ -401,6 +450,7 @@ Result YuiBuilder::build (const DataTree& document)
     auto previousDeclaredProperties = std::exchange (declaredProperties, {});
     auto previousTokens = std::exchange (tokens, {});
     auto previousTokensInfo = std::move (tokensInfo);
+    auto previousFunctions = std::exchange (functions, nullptr);
     diagnostics.clear();
 
     auto root = document;
@@ -434,6 +484,7 @@ Result YuiBuilder::build (const DataTree& document)
         declaredProperties = std::move (previousDeclaredProperties);
         tokens = std::move (previousTokens);
         tokensInfo = std::move (previousTokensInfo);
+        functions = std::move (previousFunctions);
 
         if (treeWatcher != nullptr)
             treeWatcher->resetRoot (previousWatchedRoot);
@@ -455,6 +506,16 @@ Result YuiBuilder::build (const DataTree& document)
     {
         diagnostics.erase (diagnostics.begin() + numDeclarationDiagnostics, diagnostics.end());
         resetBindings();
+
+        // The records no turn was made for the last time are no longer read by anything
+        std::erase_if (recordModels, [this] (const auto& model)
+        {
+            return ! usedRecords.contains (model.first);
+        });
+
+        usedRecords.clear();
+        listWatcher->clear();
+        arrangedChildren.clear();
 
         for (auto& [name, model] : models)
             model->refreshProperties();
@@ -509,6 +570,7 @@ Result YuiBuilder::build (const DataTree& document)
                 previousComponents.pop_back();
 
             previousByHash.clear();
+            arrangeChildren();
         }
 
         if (! bindRanges())
@@ -642,6 +704,12 @@ void YuiBuilder::clear()
     declaredProperties.clear();
     tokens.clear();
     tokensInfo.reset();
+    functions = nullptr;
+    listWatcher->clear();
+    recordModels.clear();
+    usedRecords.clear();
+    arrangedChildren.clear();
+    arrangedParents.clear();
     diagnostics.clear();
 }
 
@@ -860,6 +928,23 @@ void YuiBuilder::collectDeclarations (const DataTree& document)
         {
             for (const auto& token : element)
                 tokens.push_back (token);
+
+            continue;
+        }
+
+        if (kind == "function")
+        {
+            if (functions == nullptr)
+                functions = new PropertyFunctions();
+
+            auto parameters = StringArray::fromTokens (element.getProperty ("parameters").toString(), ",", "");
+            parameters.trim();
+            parameters.removeEmptyStrings();
+
+            const auto added = functions->add (element.getProperty ("name").toString(), parameters, element.getProperty ("value").toString());
+
+            if (added.failed())
+                report (added.getErrorMessage(), element);
 
             continue;
         }
@@ -1155,6 +1240,10 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
 
     pending.push_back (std::move (values));
 
+    // The root is given the functions of the document before what it holds is made
+    if (parent == nullptr)
+        applyFunctions (*component);
+
     for (const auto& child : element)
     {
         if (child.getType() == bindType || child.getType() == changedType)
@@ -1262,8 +1351,15 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
 
     int first = 0;
     int64 count = 0;
+    const bool isList = repeat.hasProperty ("list");
+    std::vector<BindingProvider*> records;
 
-    if (isCondition)
+    if (isList)
+    {
+        records = findRecords (repeat, scope);
+        count = static_cast<int64> (records.size());
+    }
+    else if (isCondition)
     {
         auto holds = readCondition (repeat);
 
@@ -1320,28 +1416,38 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
     for (int offset = 0; offset < count; ++offset)
     {
         const auto index = first + offset;
-        const auto ownTurn = turn.isEmpty() ? String (index) : turn + "/" + String (index);
+
+        // A turn is told by its integer or by the record it is made for, so what was made for a record is kept
+        // with it wherever the record goes in its list
+        const auto turnName = isList ? "r" + String::toHexString (static_cast<int64> (reinterpret_cast<pointer_sized_int> (records[static_cast<size_t> (offset)]))) : String (index);
+        const auto ownTurn = turn.isEmpty() ? turnName : turn + "/" + turnName;
 
         auto& turnScope = *scopes.emplace_back (std::make_shared<Scope>());
         turnScope.outer = &scope;
         turnScope.indexNames = scope.indexNames;
         turnScope.indexValues = scope.indexValues;
 
-        // A condition has no index: what it holds reads the ones around it
-        if (isCondition)
+        // A condition has no index: what it holds reads the ones around it. A list has one when the repeat names
+        // it, and its record is read as a model is, by the name the repeat gives it
+        const auto indexName = isList ? repeat.getProperty ("index").toString() : name;
+
+        if (isList)
+            turnScope.ids[name] = std::addressof (getRecordModel (*records[static_cast<size_t> (offset)]));
+
+        if (isCondition || indexName.isEmpty())
         {
             turnScope.locals = scope.locals;
         }
         else
         {
             // An index hides one of the same name around it
-            if (const auto hidden = turnScope.indexNames.indexOf (name); hidden >= 0)
+            if (const auto hidden = turnScope.indexNames.indexOf (indexName); hidden >= 0)
             {
                 turnScope.indexNames.remove (hidden);
                 turnScope.indexValues.remove (hidden);
             }
 
-            turnScope.indexNames.add (name);
+            turnScope.indexNames.add (indexName);
             turnScope.indexValues.add (index);
 
             std::vector<ComponentSignal::Argument> indices;
@@ -1375,6 +1481,76 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
     }
 }
 
+/* Finds the records a repeat runs over: those of the list of a model, or of a record of a repeat around it. */
+std::vector<BindingProvider*> YuiBuilder::findRecords (const DataTree& repeat, const Scope& scope)
+{
+    const auto source = repeat.getProperty ("list").toString().trim();
+    const auto owner = source.upToLastOccurrenceOf (".", false, false);
+    const auto list = source.fromLastOccurrenceOf (".", false, false);
+
+    const bool isNamed = owner.isNotEmpty() && list.isNotEmpty() && owner != source
+                      && source.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.");
+
+    auto* model = isNamed ? dynamic_cast<BindingModel*> (resolve (scope, owner)) : nullptr;
+    auto* provider = model != nullptr ? model->getProvider() : nullptr;
+    const auto numRecords = provider != nullptr ? provider->getNumItems (Identifier (list)) : std::nullopt;
+
+    if (! numRecords.has_value())
+    {
+        report ("'" + source + "' is not a list of a model: a repeat runs over a range, written 'from .. to', or over 'model.list'", repeat, "list");
+        return {};
+    }
+
+    listWatcher->watch (*provider);
+
+    std::vector<BindingProvider*> records;
+
+    for (int index = 0; index < *numRecords; ++index)
+        if (auto* record = provider->getItem (Identifier (list), index))
+            records.push_back (record);
+
+    return records;
+}
+
+BindingModel& YuiBuilder::getRecordModel (BindingProvider& record)
+{
+    usedRecords.insert (std::addressof (record));
+
+    auto& model = recordModels[std::addressof (record)];
+
+    // A model left by a record that is gone is not the one of another found where it was
+    if (model == nullptr || model->getProvider() != std::addressof (record))
+        model = std::make_unique<BindingModel> (record);
+
+    return *model;
+}
+
+/* Tells the containers that take their children in an order the ones this build made for them, and the ones the
+   build before gave some that they have none now. */
+void YuiBuilder::arrangeChildren()
+{
+    for (const auto& parent : arrangedParents)
+    {
+        const auto isGiven = std::any_of (arrangedChildren.begin(), arrangedChildren.end(), [&parent] (const auto& entry)
+        {
+            return entry.first == parent.get();
+        });
+
+        if (parent != nullptr && ! isGiven)
+            parent->getTypeInfo().arrangeChildren (*parent, {});
+    }
+
+    arrangedParents.clear();
+
+    for (const auto& [parent, children] : arrangedChildren)
+    {
+        parent->getTypeInfo().arrangeChildren (*parent, children);
+        arrangedParents.emplace_back (parent);
+    }
+
+    arrangedChildren.clear();
+}
+
 std::unique_ptr<Component> YuiBuilder::reuseComponent (const DataTree& element, Component* parent, const ComponentTypeInfo& type, const String& turn)
 {
     const auto hash = hashRecord (element, parent, turn);
@@ -1400,6 +1576,20 @@ void YuiBuilder::placeChild (Component& parent, Component& child, bool isReused)
 {
     const auto& parentType = parent.getTypeInfo();
     const auto previous = std::exchange (lastPlaced[&parent], Placed { &child });
+
+    // A container told its children in their order is, once they are all made
+    if (parentType.hasChildArranger())
+    {
+        auto known = std::find_if (arrangedChildren.begin(), arrangedChildren.end(), [&parent] (const auto& entry)
+        {
+            return entry.first == &parent;
+        });
+
+        if (known == arrangedChildren.end())
+            known = arrangedChildren.insert (known, { &parent, {} });
+
+        known->second.push_back (&child);
+    }
 
     if (! isReused)
     {
@@ -1481,6 +1671,15 @@ void YuiBuilder::applyIdentity (Component& component, const DataTree& element, S
     else
         for (const auto& styleClass : classes)
             component.addStyleClass (styleClass);
+}
+
+/* Gives the root the functions of the document, before anything inside it compiles an expression calling them. */
+void YuiBuilder::applyFunctions (Component& root)
+{
+    if (functions != nullptr)
+        functions->attachTo (root);
+    else
+        PropertyFunctions::detachFrom (root);
 }
 
 void YuiBuilder::applyTokens (Component& root, Scope& scope)

@@ -462,6 +462,7 @@ private:
 
     struct TreeWatcher;
     struct ChangeUpdater;
+    struct ListWatcher;
 
     //==============================================================================
     void collectDeclarations (const DataTree& document);
@@ -477,12 +478,16 @@ private:
     bool bindRanges();
     void treeMutated();
     void rangeChanged();
+    std::vector<BindingProvider*> findRecords (const DataTree& repeat, const Scope& scope);
+    BindingModel& getRecordModel (BindingProvider& record);
     std::unique_ptr<Component> reuseComponent (const DataTree& element, Component* parent, const ComponentTypeInfo& type, const String& turn);
     void placeChild (Component& parent, Component& child, bool isReused);
+    void arrangeChildren();
     void setComponentInitializer (ComponentInitializer initializer);
     bool initialize (Component& component, bool onlyWithId) const;
     void applyIdentity (Component& component, const DataTree& element, Scope& scope, bool isUseSite);
     void applyTokens (Component& root, Scope& scope);
+    void applyFunctions (Component& root);
     void applyValues (const AppliedValues& previous);
     void resetValue (Component& component, const ComponentTypeInfo& type, const Identifier& name, PristineInstances& pristine);
     const std::vector<Identifier>& declarationOrderOf (const ComponentTypeInfo& type);
@@ -519,6 +524,7 @@ private:
     std::map<Identifier, ComponentProperty> declaredProperties;
     std::unique_ptr<ComponentTypeInfo> tokensInfo;
     std::vector<DataTree> tokens;
+    PropertyFunctions::Ptr functions;
     std::vector<Pending> pending;
     std::vector<Connection> connections;
     std::vector<std::unique_ptr<YuiPropertyWatcher>> watchers;
@@ -526,6 +532,17 @@ private:
     InPlaceTextEditor valueEditor;
     std::unique_ptr<TreeWatcher> treeWatcher;
     std::unique_ptr<ChangeUpdater> changeUpdater;
+
+    // The lists the repeats run over, and the records they made a turn for in the build under way, each exposed as
+    // a model the turn reads by the name the repeat gives it
+    std::unique_ptr<ListWatcher> listWatcher;
+    std::map<BindingProvider*, std::unique_ptr<BindingModel>> recordModels;
+    std::set<BindingProvider*> usedRecords;
+
+    // The children made for the containers that are told them in their order, as the rows of a list, in the build
+    // under way, and the containers told some the last time
+    std::vector<std::pair<Component*, std::vector<Component*>>> arrangedChildren;
+    std::vector<WeakReference<Component>> arrangedParents;
     std::map<String, Action> actions;
     FallbackAction fallbackAction;
     std::vector<ComponentInitializer> initializers;

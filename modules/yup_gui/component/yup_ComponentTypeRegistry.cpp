@@ -111,6 +111,7 @@ void registerBuiltInComponentTypes()
             ListBox::getClassTypeInfo(),
             TreeViewRow::getClassTypeInfo(),
             TreeView::getClassTypeInfo(),
+            TreeItemComponent::getClassTypeInfo(),
             Viewport::getClassTypeInfo(),
             TabButton::getClassTypeInfo(),
             TabBar::getClassTypeInfo(),

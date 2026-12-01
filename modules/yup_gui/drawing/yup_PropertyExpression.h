@@ -137,7 +137,8 @@ private:
                                                                        const String& text,
                                                                        std::optional<ComponentProperty::Type> type,
                                                                        bool loadsFonts,
-                                                                       const File& baseDirectory);
+                                                                       const File& baseDirectory,
+                                                                       const Expression* inlined = nullptr);
 
     static ResultValue<std::unique_ptr<PropertyExpression>> compileArrayLiteral (Component& component,
                                                                                  const String& text,
