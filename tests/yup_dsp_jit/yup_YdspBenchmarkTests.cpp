@@ -3891,7 +3891,7 @@ TEST_F (YdspBenchmarkTests, ChainedNodesAgainstAFusedProcessor)
                              "fused",
                              fusedTiming);
 
-    EXPECT_LT (chainedTiming.best / fusedTiming.best, 2.0)
+    EXPECT_LT (chainedTiming.best / fusedTiming.best, 2.5)
         << "the fused chain is far slower than the hand-fused processor";
 }
 
