@@ -240,8 +240,11 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
         const auto* set = info != nullptr && diagnostic.property.isValid() ? info->findProperty (diagnostic.property) : nullptr;
         const auto text = element.isValid() && diagnostic.property.isValid() ? element.getProperty (diagnostic.property).toString() : String();
 
+        // The condition of an `if` is read as holding or not
+        const auto expected = element.isValid() && element.getType().toString() == "if" ? Expected { Reading::boolean } : expectedBy (set);
+
         if (auto parsed = Expression::parse (text); parsed.wasOk())
-            findUsage (parsed.getReference(), name.upToFirstOccurrenceOf (".", false, false) + "." + name.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (".", false, false), expectedBy (set), usage);
+            findUsage (parsed.getReference(), name.upToFirstOccurrenceOf (".", false, false) + "." + name.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (".", false, false), expected, usage);
     }
     else
     {
@@ -259,6 +262,10 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
     // The end of a repeat is given one turn, so what its body reads is found too
     if (element.isValid() && element.getType().toString() == "repeat" && ! usage.isList && usage.reading != Reading::boolean && usage.reading != Reading::text)
         sample = 1;
+
+    // A condition is given as holding, for the same reason
+    if (element.isValid() && element.getType().toString() == "if" && ! usage.isList && usage.reading == Reading::boolean)
+        sample = true;
 
     return MissingProperty { model, property, usage.isList ? var (Array<var> { sample }) : sample };
 }

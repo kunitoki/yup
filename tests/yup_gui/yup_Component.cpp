@@ -3121,25 +3121,13 @@ TEST_F (ComponentTest, DisabledComponentsOnlyReceiveTheEndOfMouseInteractions)
     child->removeMouseListener (&listener);
 }
 
-TEST_F (ComponentTest, AListenerTakingADoubleClickHasItInPlaceOfTheComponent)
+TEST_F (ComponentTest, AHandlerOfADoubleClickHasItInPlaceOfTheComponentUnlessItPassesIt)
 {
     struct ClickedComponent : Component
     {
         void mouseDoubleClick (const MouseEvent&) override { ++doubleClicks; }
 
         int doubleClicks = 0;
-    };
-
-    struct TakingListener : ComponentListener
-    {
-        bool componentDoubleClicked (Component&, const MouseEvent&) override
-        {
-            ++doubleClicks;
-            return takes;
-        }
-
-        int doubleClicks = 0;
-        bool takes = true;
     };
 
     struct CountingListener : MouseListener
@@ -3152,36 +3140,54 @@ TEST_F (ComponentTest, AListenerTakingADoubleClickHasItInPlaceOfTheComponent)
     ClickedComponent clicked;
     clicked.setVisible (true);
 
-    TakingListener taking;
     CountingListener mouse;
-    clicked.addComponentListener (&taking);
     clicked.addMouseListener (&mouse);
+
+    int handled = 0;
+    bool passes = false;
+
+    const auto* signal = clicked.getTypeInfo().findSignal ("onDoubleClick");
+    ASSERT_NE (signal, nullptr);
+
+    signal->connect (clicked, [&] (const Array<var>& arguments)
+    {
+        ++handled;
+
+        if (passes)
+            arguments[0].getDynamicObject()->setProperty ("taken", false);
+    });
 
     const MouseEvent event (MouseEvent::leftButton, KeyModifiers(), Point<float> (10.0f, 10.0f));
 
-    // The component is not told a double click a listener takes, and the mouse listeners are
+    // The component is not told a double click a handler takes, and the mouse listeners are
     ComponentHelper::triggerMouseDoubleClick (clicked, event);
-    EXPECT_EQ (taking.doubleClicks, 1);
+    EXPECT_EQ (handled, 1);
     EXPECT_EQ (clicked.doubleClicks, 0);
     EXPECT_EQ (mouse.doubleClicks, 1);
 
-    // One a listener leaves is the component's, as with no listener
-    taking.takes = false;
+    // One a handler passes on is the component's too, as with no handler
+    passes = true;
     ComponentHelper::triggerMouseDoubleClick (clicked, event);
-    EXPECT_EQ (taking.doubleClicks, 2);
+    EXPECT_EQ (handled, 2);
     EXPECT_EQ (clicked.doubleClicks, 1);
     EXPECT_EQ (mouse.doubleClicks, 2);
 
     // A disabled component is double clicked for no one
-    taking.takes = true;
+    passes = false;
     clicked.setEnabled (false);
     ComponentHelper::triggerMouseDoubleClick (clicked, event);
-    EXPECT_EQ (taking.doubleClicks, 2);
+    EXPECT_EQ (handled, 2);
     EXPECT_EQ (clicked.doubleClicks, 1);
     EXPECT_EQ (mouse.doubleClicks, 2);
 
+    // With no handler the double click is the component's again
+    clicked.setEnabled (true);
+    signal->connect (clicked, nullptr);
+    ComponentHelper::triggerMouseDoubleClick (clicked, event);
+    EXPECT_EQ (handled, 2);
+    EXPECT_EQ (clicked.doubleClicks, 2);
+
     clicked.removeMouseListener (&mouse);
-    clicked.removeComponentListener (&taking);
 }
 
 TEST_F (ComponentTest, AComponentHiddenWhilePressedStillGetsTheRelease)
@@ -5687,4 +5693,103 @@ TEST_F (ComponentPropertySourceTests, AnUnknownPropertyHasNoSource)
     EXPECT_EQ (source.layer, Component::PropertySource::Layer::unset);
     EXPECT_EQ (source.component, nullptr);
     EXPECT_TRUE (source.value.isVoid());
+}
+
+//==============================================================================
+
+class ComponentHitShapeTests : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        root.setVisible (true);
+        root.setBounds (0.0f, 0.0f, 200.0f, 100.0f);
+        target.setBounds (10.0f, 10.0f, 80.0f, 80.0f);
+        root.addAndMakeVisible (target);
+    }
+
+    Component root;
+    Component target;
+    PointerSimulator pointer { root };
+};
+
+TEST_F (ComponentHitShapeTests, TheHitShapeDecidesWhatTakesThePointer)
+{
+    // The corners of the bounds are outside the ellipse fitting them
+    target.setHitShape (Component::HitShape::ellipse);
+    EXPECT_EQ (pointer.moveTo ({ 50.0f, 50.0f }), &target);
+    EXPECT_EQ (pointer.moveTo ({ 13.0f, 13.0f }), &root);
+
+    // With no shape the pointer goes to what holds the component
+    target.setHitShape (Component::HitShape::none);
+    EXPECT_EQ (pointer.moveTo ({ 50.0f, 50.0f }), &root);
+
+    target.setProperty ("hitShape", "bounds");
+    EXPECT_EQ (target.getHitShape(), Component::HitShape::bounds);
+    EXPECT_EQ (pointer.moveTo ({ 13.0f, 13.0f }), &target);
+    EXPECT_EQ (target.getProperty ("hitShape").toString(), String ("bounds"));
+}
+
+TEST_F (ComponentHitShapeTests, TheHitShapeOfADrawingIsTheOutlineItsStyleTells)
+{
+    struct TriangleStyle : ComponentStyle
+    {
+        void paint (Graphics&, const ApplicationTheme&, const Component&) override {}
+
+        std::optional<Path> getOutline (const Component& component) override
+        {
+            const auto bounds = component.getLocalBounds();
+
+            Path triangle;
+            triangle.addTriangle (bounds.getTopLeft(), bounds.getTopRight(), bounds.getBottomLeft());
+            return triangle;
+        }
+    };
+
+    target.setHitShape (Component::HitShape::drawing);
+
+    // A component with no style telling an outline keeps its bounds
+    EXPECT_EQ (pointer.moveTo ({ 80.0f, 80.0f }), &target);
+
+    target.setStyle (new TriangleStyle());
+    EXPECT_EQ (pointer.moveTo ({ 20.0f, 20.0f }), &target);
+    EXPECT_EQ (pointer.moveTo ({ 80.0f, 80.0f }), &root);
+}
+
+TEST_F (ComponentHitShapeTests, TheOutlineOfADrawingIsKeptUntilTheComponentIsRepainted)
+{
+    struct LeftHalfStyle : ComponentStyle
+    {
+        void paint (Graphics&, const ApplicationTheme&, const Component&) override {}
+
+        std::optional<Path> getOutline (const Component& component) override
+        {
+            ++numAsked;
+
+            Path half;
+            half.addRectangle (component.getLocalBounds().withWidth (component.getWidth() * 0.5f));
+            return half;
+        }
+
+        int numAsked = 0;
+    };
+
+    ReferenceCountedObjectPtr<LeftHalfStyle> style (new LeftHalfStyle());
+
+    target.setHitShape (Component::HitShape::drawing);
+    target.setStyle (style);
+
+    EXPECT_EQ (pointer.moveTo ({ 20.0f, 50.0f }), &target);
+    EXPECT_EQ (pointer.moveTo ({ 30.0f, 50.0f }), &target);
+    EXPECT_EQ (pointer.moveTo ({ 70.0f, 50.0f }), &root);
+    EXPECT_EQ (style->numAsked, 1);
+
+    target.repaint();
+    EXPECT_EQ (pointer.moveTo ({ 30.0f, 50.0f }), &target);
+    EXPECT_EQ (style->numAsked, 2);
+
+    // The outline follows the bounds: the left half is now 20 wide
+    target.setBounds (10.0f, 10.0f, 40.0f, 80.0f);
+    EXPECT_EQ (pointer.moveTo ({ 40.0f, 50.0f }), &root);
+    EXPECT_EQ (pointer.moveTo ({ 20.0f, 50.0f }), &target);
 }

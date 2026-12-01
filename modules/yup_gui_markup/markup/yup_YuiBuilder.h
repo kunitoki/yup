@@ -25,7 +25,7 @@ namespace yup
 {
 
 class YuiPropertyWatcher;
-class YuiDoubleClickWatcher;
+class YuiValueDrag;
 class YuiHandlerArguments;
 
 //==============================================================================
@@ -521,7 +521,7 @@ private:
     std::vector<Pending> pending;
     std::vector<Connection> connections;
     std::vector<std::unique_ptr<YuiPropertyWatcher>> watchers;
-    std::vector<std::unique_ptr<YuiDoubleClickWatcher>> doubleClickWatchers;
+    std::vector<std::unique_ptr<YuiValueDrag>> valueDrags;
     InPlaceTextEditor valueEditor;
     std::unique_ptr<TreeWatcher> treeWatcher;
     std::unique_ptr<ChangeUpdater> changeUpdater;

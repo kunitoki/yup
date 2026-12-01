@@ -55,6 +55,21 @@ public:
     */
     virtual void paint (Graphics& g, const ApplicationTheme& theme, const Component& component) = 0;
 
+    /** Returns the outline of what the style paints for a component, in the coordinates of the component.
+
+        It is the area taking the pointer for a component whose hit shape is Component::HitShape::drawing.
+        A style telling none, as the default implementation does, leaves the component its bounds.
+
+        @param component The component the style paints.
+
+        @return The outline, or nothing when the style can't tell it.
+    */
+    virtual std::optional<Path> getOutline (const Component& component)
+    {
+        ignoreUnused (component);
+        return std::nullopt;
+    }
+
     //==============================================================================
     /** Creates a style for a specific component type with a custom paint callback.
 

@@ -1086,7 +1086,8 @@ component paints, not its children.
   or knobs that all move together, are slower cached. It also takes the memory
   of a texture the size of the component.
 - The drawing is painted again when its component is repainted: when one of
-  its properties changes, when it is resized, when it or a parent is enabled or
+  its properties or one of the states the drawing reads changes, when it is
+  resized, when it or a parent is enabled or
   disabled or given a palette, and when a property the drawing reads from
   another component changes. It is also painted again when the application
   theme changes. A property the drawing only inherits from a parent does not

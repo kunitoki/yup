@@ -35,19 +35,18 @@ slider.setFineDragModifiers (KeyModifiers::shiftMask); // ...while Shift is held
 slider.setResetModifiers (KeyModifiers::altMask);      // Alt+click brings the default value back
 ```
 
-A double click does the same, unless a `ComponentListener` takes it by
-returning true from `componentDoubleClicked`, which any component can be
-listened for. `InPlaceTextEditor` is what to open then: a single line
-`TextEditor` over a component, in the interface that component is in. Return,
-a press elsewhere and the loss of the keyboard focus commit, Escape cancels:
+A double click does the same, unless a handler of the `onDoubleClick` signal,
+which every component has, takes it in place of the component.
+`InPlaceTextEditor` is what to open then: a single line `TextEditor` over a
+component, in the interface that component is in. Return, a press elsewhere
+and the loss of the keyboard focus commit, Escape cancels:
 
 ```cpp
-bool componentDoubleClicked (Component&, const MouseEvent&) override
+slider.getTypeInfo().findSignal ("onDoubleClick")->connect (slider, [this] (const Array<var>&)
 {
     editor.onCommit = [this] (const String& text) { slider.setValue (text.getDoubleValue()); };
     editor.open (valueLabel, String (slider.getValue()));
-    return true;
-}
+});
 ```
 
 A `TextEditor` tells the same with `onReturnKey`, `onEscapeKey` and

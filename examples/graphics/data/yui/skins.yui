@@ -1,0 +1,294 @@
+// Skins: the widgets of the Widgets page, each in a look of its own painted by a drawing. A
+// widget tells its drawing where things are: a slider its track, a stepper its two buttons and
+// the one pressed, a switch and a scroll bar where their thumb is, a tab bar where its
+// indicator slides, a row of a list where its text goes, and a popup menu its items as series
+// read with one index. What a drawing has no shape for - the text a widget laid out, its caret
+// and its selection, the image it was given - is painted by the theme where a `part` element
+// places it. The widgets still do everything else: layout, input, values, animation.
+
+//==============================================================================
+// Sliders, from the geometry they tell
+drawing Fader {
+    let y: trackBounds.centerY;
+    let x: trackBounds.x + normalized * trackBounds.width;
+
+    line { from: point (trackBounds.x, y); to: point (trackBounds.right, y); stroke: palette.outline; strokeWidth: 4; cap: round; }
+    line { from: point (trackBounds.x, y); to: point (x, y); stroke: palette.accent; strokeWidth: 4; cap: round; }
+    circle { id: thumb; center: point (x, y); radius: dragging ? 9 : 7; fill: palette.text; }
+}
+
+drawing Dial {
+    let c: trackBounds.center;
+    let r: min (trackBounds.width, trackBounds.height) / 2 - 3;
+    let angle: lerp (135deg, 405deg, normalized);
+
+    arc { center: c; radius: r; from: 135deg; to: 405deg; stroke: palette.outline; strokeWidth: 3; cap: round; }
+    arc { id: sweep; center: c; radius: r; from: 135deg; to: angle; stroke: palette.accent; strokeWidth: 3; cap: round; }
+    line { from: polar (c, r * 0.3, angle); to: polar (c, r * 0.75, angle); stroke: palette.text; strokeWidth: 2; cap: round; }
+}
+
+// The two thumbs of a slider of two values are where its values are along the track
+drawing Range {
+    let y: trackBounds.centerY;
+    let low: trackBounds.x + minNormalized * trackBounds.width;
+    let high: trackBounds.x + maxNormalized * trackBounds.width;
+
+    line { from: point (trackBounds.x, y); to: point (trackBounds.right, y); stroke: palette.outline; strokeWidth: 4; cap: round; }
+    line { from: point (low, y); to: point (high, y); stroke: palette.accent; strokeWidth: 4; cap: round; }
+    circle { id: lower; center: point (low, y); radius: 7; fill: palette.text; }
+    circle { id: upper; center: point (high, y); radius: 7; fill: palette.text; }
+}
+
+drawing Stepper {
+    rect { bounds: trackBounds; cornerRadius: 6; fill: palette.surface; }
+    rect { id: minus; bounds: decrementBounds.reduced (2); cornerRadius: 5; fill: pressedStep < 0 ? palette.accent : palette.surfaceRaised; }
+    rect { id: plus; bounds: incrementBounds.reduced (2); cornerRadius: 5; fill: pressedStep > 0 ? palette.accent : palette.surfaceRaised; }
+
+    text { bounds: decrementBounds; text: "-"; fill: palette.text; justification: center; }
+    text { bounds: incrementBounds; text: "+"; fill: palette.text; justification: center; }
+    text { bounds: rect (decrementBounds.right, trackBounds.y, incrementBounds.x - decrementBounds.right, trackBounds.height);
+           text: format ("%.0f", value); fill: palette.text; justification: center; }
+}
+
+drawing Switch {
+    let slot: trackBounds.reduced (4);
+
+    rect { bounds: slot; cornerRadius: slot.height / 2; fill: checked ? palette.accent : palette.surfaceRaised; }
+    ellipse { id: handle; bounds: thumbBounds.reduced (4); fill: palette.text; }
+}
+
+drawing Grip {
+    rect { bounds: trackBounds; cornerRadius: 3; fill: palette.surface; }
+    rect { id: grip; bounds: thumbBounds.reduced (3); cornerRadius: 3;
+           fill: dragging ? palette.accent : (thumbHovered ? palette.text : palette.textMuted); }
+}
+
+//==============================================================================
+// Texts, placed among the shapes by the parts of their widget
+
+// An editor with no frame: a tinted band over a thick underline, its text in the accent color
+drawing Field {
+    rect { id: band; bounds: bounds; cornerRadius: 3; fill: palette.accent.withAlpha (focused ? 0.2 : 0.08); }
+    line { id: underline; from: point (bounds.x, bounds.bottom - 1.5); to: point (bounds.right, bounds.bottom - 1.5);
+           stroke: focused ? palette.accent : palette.outline; strokeWidth: 3; }
+
+    part selection { fill: palette.text.withAlpha (0.3); }
+    part text { fill: palette.accent; }
+    part caret { fill: palette.text; }
+}
+
+// A pill filled with a gradient of the accent color, whose text sinks with it when pressed
+drawing Pill {
+    let body: bounds.reduced (2);
+    let sink: pressed ? 1.5 : 0.0;
+
+    rect { id: shade; bounds: body.translated (0, 2); cornerRadius: body.height / 2; fill: palette.accent.darker (0.6); }
+    rect { id: face; bounds: body.translated (0, sink); cornerRadius: body.height / 2;
+           fillGradient: linearGradient (palette.accent.brighter (hovered ? 0.5 : 0.25), body.topLeft, palette.accent.darker (0.2), body.bottomLeft); }
+
+    part text { fill: palette.onAccent; transform: transform.translation (0, sink); }
+}
+
+// A check box: the text stays where the button puts it, a transform moves it aside of the box
+drawing Check {
+    let square: rect (bounds.x + 6, bounds.centerY - 8, 16, 16);
+
+    rect { id: box; bounds: square; cornerRadius: 4; fill: checked ? palette.accent : palette.surface;
+           stroke: checked ? palette.accent : palette.outline; strokeWidth: 1.5; }
+
+    path { id: tick; data: path().moveTo (square.x + 3.5, square.centerY).lineTo (square.x + 7, square.bottom - 4.5).lineTo (square.right - 3, square.y + 4.5);
+           stroke: palette.onAccent; strokeWidth: 2; cap: round; join: round; visible: checked; }
+
+    part text { fill: checked ? palette.accent : palette.textMuted; transform: transform.translation (14, 0); }
+}
+
+// A part in a repeat is painted once for each turn: the text of the label over a shadow of itself
+drawing Embossed {
+    repeat i in 0 .. 3 {
+        part text { fill: palette.accent; opacity: 0.2 + 0.15 * i; transform: transform.translation (3 - i, 3 - i); }
+    }
+
+    part text { fill: palette.text; }
+}
+
+//==============================================================================
+// A menu: the chip that opens it, and the popup, which is a component of its own
+
+// The text of a ComboBox fits any area, so it takes `bounds`
+drawing Choice {
+    rect { id: chip; bounds: bounds.reduced (1); cornerRadius: bounds.height / 2; fill: open ? palette.accent.darker (0.25) : palette.accent; }
+
+    part text { bounds: rect (bounds.x + 14, bounds.y, bounds.width - 46, bounds.height); fill: palette.onAccent; }
+
+    circle { id: badge; center: point (bounds.right - 16, bounds.centerY); radius: 8; fill: palette.onAccent; }
+    line { from: point (bounds.right - 20, bounds.centerY - 2); to: point (bounds.right - 16, bounds.centerY + 2);
+           stroke: palette.accent; strokeWidth: 1.5; cap: round; }
+    line { from: point (bounds.right - 16, bounds.centerY + 2); to: point (bounds.right - 12, bounds.centerY - 2);
+           stroke: palette.accent; strokeWidth: 1.5; cap: round; }
+}
+
+// The items of a menu are not components: the menu tells them as series of the same length
+drawing ChoiceMenu {
+    rect { id: sheet; bounds: bounds; cornerRadius: 12; fill: palette.accent; }
+
+    repeat i in 0 .. len (itemTexts) {
+        rect { id: highlight; bounds: itemBounds[i].reduced (4, 1); cornerRadius: (itemBounds[i].height - 2) / 2; fill: palette.onAccent;
+               visible: itemHovered[i] && itemEnabled[i] && ! itemSeparator[i]; }
+
+        line { from: point (itemBounds[i].x + 12, itemBounds[i].centerY); to: point (itemBounds[i].right - 12, itemBounds[i].centerY);
+               stroke: palette.onAccent.withAlpha (0.4); visible: itemSeparator[i]; }
+
+        circle { id: tick; center: point (itemBounds[i].x + 14, itemBounds[i].centerY); radius: 3;
+                 fill: itemHovered[i] ? palette.accent : palette.onAccent; visible: itemTicked[i]; }
+
+        text { id: item; bounds: rect (itemBounds[i].x + 24, itemBounds[i].y, itemBounds[i].width - 32, itemBounds[i].height);
+               text: itemTexts[i]; justification: centerLeft;
+               fill: itemHovered[i] ? palette.accent : palette.onAccent; visible: ! itemSeparator[i]; }
+    }
+}
+
+//==============================================================================
+// Lists and pages
+
+drawing ListRow {
+    rect { id: back; bounds: bounds.reduced (2, 1); cornerRadius: 4;
+           fill: selected ? palette.accent : (hovered ? palette.outline : palette.surface); }
+
+    part icon { }
+    text { id: label; bounds: textBounds; text: text; justification: centerLeft; fill: selected ? palette.onAccent : palette.text; }
+}
+
+drawing Tabs {
+    rect { bounds: bounds; cornerRadius: 6; fill: palette.surface; }
+    rect { id: indicator; bounds: indicatorBounds.reduced (2); cornerRadius: 5; fill: palette.accent; }
+}
+
+drawing Tab {
+    text { id: label; bounds: textBounds; text: text; justification: center;
+           fill: selected ? palette.onAccent : (hovered ? palette.text : palette.textMuted); }
+}
+
+// An image in a disc: placed in an area of the drawing, clipped to it and tinted until the pointer is over it
+drawing Framed {
+    let disc: bounds.reduced (4).largestFittingSquare();
+
+    circle { id: plate; center: disc.center; radius: disc.width / 2; fill: palette.accent.withAlpha (0.2); }
+    part image { bounds: disc.reduced (6); clipPath: path().addRoundedRectangle (disc, disc.width / 2); tint: hovered ? #ffffff : palette.accent; }
+    circle { id: ring; center: disc.center; radius: disc.width / 2; fill: none; stroke: palette.accent; strokeWidth: 3; }
+}
+
+// What a CodeEditor shows is one part, here under a dashed frame with a badge over its corner
+drawing CodeFrame {
+    let badge: rect (bounds.right - 60, bounds.bottom - 22, 54, 16);
+
+    part content { }
+
+    rect { id: frame; bounds: bounds.reduced (1.5); cornerRadius: 4; fill: none; stroke: palette.accent; strokeWidth: 3; dash: dash (8, 5); }
+    rect { id: tag; bounds: badge; cornerRadius: 8; fill: palette.accent; }
+    text { bounds: badge; text: "drawing"; fill: palette.onAccent; }
+}
+
+//==============================================================================
+style {
+    .caption { textFillColor: palette.textMuted; }
+    .readout { textFillColor: palette.accent; }
+
+    .fader    { drawing: Fader; cursor: hand; }
+    .dial     { drawing: Dial; cursor: resizeUpDown; }
+    .range    { drawing: Range; cursor: hand; }
+    .stepper  { drawing: Stepper; }
+    .field    { drawing: Field; }
+    .pill     { drawing: Pill; cursor: hand; }
+    .check    { drawing: Check; cursor: hand; }
+    .embossed { drawing: Embossed; }
+    .choice   { drawing: Choice; cursor: hand; }
+    .framed   { drawing: Framed; }
+    .code     { drawing: CodeFrame; }
+
+    // The menu of the chip: styled through the ComboBox that opens it
+    .choice > PopupMenu { drawing: ChoiceMenu; cornerRadius: 12; shadow: 0 6 16 #00000050; }
+
+    // Every one of a type, whatever holds it
+    SwitchButton { drawing: Switch; }
+    ScrollBar    { drawing: Grip; }
+    ListBoxItem  { drawing: ListRow; }
+    TabBar       { drawing: Tabs; }
+    TabButton    { drawing: Tab; }
+}
+
+component Skinned : Row {
+    property name: string = "";
+
+    gap: 8;
+    preferredHeight: 32;
+
+    Label { class: caption; text: root.name; preferredWidth: 64; }
+}
+
+Column {
+    padding: 12;
+    gap: 8;
+
+    Skinned {
+        name: "Slider";
+        Slider { id: fader; class: fader; value: 0.6; flexGrow: 1; }
+        Slider { class: dial; sliderType: rotaryVerticalDrag; value <=> fader.value; preferredWidth: 36; }
+        Label  { class: readout; text: format ("%.2f", fader.value); preferredWidth: 64; }
+    }
+
+    Skinned {
+        name: "Range";
+        Slider { id: range; class: range; sliderType: twoValueHorizontal; minValue: 0.2; maxValue: 0.8; flexGrow: 1; }
+        Label  { class: readout; text: format ("%.1f - %.1f", range.minValue, range.maxValue); preferredWidth: 64; }
+    }
+
+    Skinned {
+        name: "Stepper";
+        Slider { id: stepper; class: stepper; sliderType: incDecButtons; minimum: 0; maximum: 10; interval: 1; value: 4; flexGrow: 1; }
+        SwitchButton { id: toggle; checked: true; preferredWidth: 56; }
+        Label  { class: readout; text: toggle.checked ? "on" : "off"; preferredWidth: 64; }
+    }
+
+    Skinned {
+        name: "Texts";
+        TextEditor   { class: field; text: "Type here"; flexGrow: 2; }
+        TextButton   { class: pill; text: "Button"; flexGrow: 1; onClick: action ("clicked", "pill"); }
+        ToggleButton { class: check; text: "Check"; checked: true; flexGrow: 1; }
+        Label        { class: embossed; text: "Label"; preferredWidth: 64; }
+    }
+
+    Skinned {
+        name: "Menu";
+        ComboBox { id: choice; class: choice; items: ["Lowpass", "Bandpass", "Highpass", "Notch"]; selectedIndex: 0; flexGrow: 1; }
+        Label    { class: readout; text: choice.text; preferredWidth: 64; }
+    }
+
+    Row {
+        gap: 8;
+        flexGrow: 1;
+
+        ListBox { id: list; items: ["Kick", "Snare", "Hat", "Clap", "Tom", "Ride", "Crash"]; selectedRow: 2; flexGrow: 1; }
+
+        Viewport {
+            flexGrow: 1;
+
+            Column {
+                width: 150;
+                height: 420;
+                gap: 4;
+
+                repeat i in 0 .. 12 {
+                    Label { text: format ("Line %d", i + 1); flexGrow: 1; }
+                }
+            }
+        }
+
+        TabComponent {
+            selectedTab: "image";
+            flexGrow: 2;
+
+            Column { id: image; title: "Image"; Image { class: framed; source: "../logo.png"; fitting: scaleToFit; flexGrow: 1; } }
+            Column { id: code; title: "Code"; CodeEditor { class: code; syntax: yui; text: "Slider { value: 0.5; }"; minimapVisible: false; flexGrow: 1; } }
+        }
+    }
+}

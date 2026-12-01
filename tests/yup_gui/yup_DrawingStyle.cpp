@@ -1953,6 +1953,83 @@ TEST_F (DrawingStyleTest, MeasuresWhereTheElementsLand)
     EXPECT_EQ (measured[2].id, String ("dot"));
 }
 
+TEST_F (DrawingStyleTest, TheOutlineOfWhatIsPaintedTakesThePointerOfAComponent)
+{
+    const auto parsed = YuiParser::parse (R"yui(
+        drawing Dial {
+            circle { center: point (24, 24); radius: 12; fill: #ffffff; }
+
+            group {
+                transform: transform.translation (30, 0);
+                rect { bounds: rect (0, 0, 10, 10); fill: #ffffff; }
+            }
+
+            rect { bounds: rect (0, 40, bounds.width * normalized, 8); fill: #ffffff; }
+            text { bounds: rect (0, 0, 20, 10); text: "Hi"; fill: #ffffff; }
+        })yui");
+    ASSERT_TRUE (parsed.wasOk()) << parsed.diagnostics.front().toString();
+
+    Slider slider (Slider::RotaryVerticalDrag);
+    configure (slider);
+
+    auto style = DrawingStyle::create (slider, parsed.document.getChildWithName ("drawing"));
+    ASSERT_TRUE (style.wasOk()) << style.getErrorMessage();
+
+    slider.setStyle (style.getReference());
+
+    // With its bounds as its shape the component takes the pointer anywhere in them
+    EXPECT_TRUE (slider.hitTest (2.0f, 20.0f));
+
+    slider.setHitShape (Component::HitShape::drawing);
+
+    // A shape takes the pointer where it is painted, under the transform of the group it is in
+    EXPECT_TRUE (slider.hitTest (24.0f, 24.0f));
+    EXPECT_FALSE (slider.hitTest (2.0f, 20.0f));
+    EXPECT_TRUE (slider.hitTest (35.0f, 5.0f));
+
+    // A text has no outline
+    EXPECT_FALSE (slider.hitTest (5.0f, 5.0f));
+
+    // The outline follows what the drawing reads of the component
+    EXPECT_TRUE (slider.hitTest (10.0f, 44.0f));
+    EXPECT_FALSE (slider.hitTest (30.0f, 44.0f));
+
+    slider.setValue (1.0, dontSendNotification);
+    EXPECT_TRUE (slider.hitTest (30.0f, 44.0f));
+}
+
+TEST_F (DrawingStyleTest, AStateTheDrawingReadsRepaintsItsComponent)
+{
+    const auto parsed = YuiParser::parse (R"yui(
+        drawing Face {
+            rect { bounds: bounds; fill: hovered ? #ffffff : #000000; }
+        })yui");
+    ASSERT_TRUE (parsed.wasOk()) << parsed.diagnostics.front().toString();
+
+    Component window, shown;
+    auto* native = new StubComponentNative (window, ComponentNative::defaultFlags);
+    yup::ComponentTestHelper<Component>::attachNative (window, native);
+
+    window.setBounds (0.0f, 0.0f, 64.0f, 64.0f);
+    window.setVisible (true);
+    window.addAndMakeVisible (shown);
+    shown.setBounds (0.0f, 0.0f, 32.0f, 32.0f);
+
+    auto style = DrawingStyle::create (shown, parsed.document.getChildWithName ("drawing"));
+    ASSERT_TRUE (style.wasOk()) << style.getErrorMessage();
+
+    shown.setStyle (style.getReference());
+
+    native->repaintAreas.clearQuick();
+    shown.setHovered (true);
+    EXPECT_GT (native->getRepaintAreas().getNumRectangles(), 0);
+
+    // A state the drawing does not read leaves the component as it is painted
+    native->repaintAreas.clearQuick();
+    shown.setPressed (true);
+    EXPECT_EQ (native->getRepaintAreas().getNumRectangles(), 0);
+}
+
 TEST_F (DrawingStyleTest, MeasuringFollowsTheStateOfTheComponent)
 {
     const auto parsed = YuiParser::parse (R"yui(

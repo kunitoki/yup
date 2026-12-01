@@ -244,6 +244,7 @@ constexpr GrammarNode grammarNodes[] = {
     { "shader", { { "name", true, "Shader name." }, { "fragment", false, "Path of the fragment shader, GLSL source or a compiled bundle." }, { "material", false, "Path of a material function for 3D meshes." } }, propertyChild },
     { "let", { { "name", true }, { "value", true } }, {}, 0 },
     { "repeat", { { "name", true }, { "from", true }, { "to", true } }, drawingBodyChildren },
+    { "if", { { "condition" }, { "else" } } },
     { "group", {}, drawingBodyChildren },
     { "mask", {}, drawingBodyChildren },
     { "viewport", {}, drawingBodyChildren },
@@ -340,9 +341,27 @@ std::optional<DataTreeDiagnostic> validateGrammarNodes (const DataTreeSchema& sc
 
     const auto nodeType = node.getType();
     static const Identifier repeatType ("repeat");
+    static const Identifier conditionType ("if");
 
-    // A repeat among components holds components, where the one of a drawing holds what a drawing does
-    const auto repeatsComponents = isAmongComponents && nodeType == repeatType;
+    // A condition makes or leaves out components, so it is written among those of an element. One after an `else` follows
+    // the condition it is the other side of
+    if (nodeType == conditionType)
+    {
+        if (! isAmongComponents)
+            return DataTreeDiagnostic { .message = "An 'if' is written among the components of an element", .element = node };
+
+        if (! node.hasProperty ("condition") && ! node.hasProperty ("else"))
+            return DataTreeDiagnostic { .message = "Required property 'condition' is missing on 'if'", .element = node };
+
+        const auto siblings = node.getParent();
+        const auto before = siblings.isValid() ? siblings.getChild (siblings.indexOf (node) - 1) : DataTree();
+
+        if (node.hasProperty ("else") && siblings.isValid() && (before.getType() != conditionType || ! before.hasProperty ("condition")))
+            return DataTreeDiagnostic { .message = "An 'else' follows the block of an 'if'", .element = node };
+    }
+
+    // A repeat among components holds components, as a condition does, where the one of a drawing holds what a drawing does
+    const auto repeatsComponents = isAmongComponents && (nodeType == repeatType || nodeType == conditionType);
 
     if (schema.hasNodeType (nodeType))
     {
@@ -368,8 +387,8 @@ std::optional<DataTreeDiagnostic> validateGrammarNodes (const DataTreeSchema& sc
         {
             for (const auto& child : node)
             {
-                if (child.getType() != repeatType && ! detail::isYuiComponentElement (child))
-                    return DataTreeDiagnostic { .message = "A repeat of components holds components and other repeats, not '" + child.getType().toString() + "'", .element = child };
+                if (child.getType() != repeatType && child.getType() != conditionType && ! detail::isYuiComponentElement (child))
+                    return DataTreeDiagnostic { .message = (nodeType == conditionType ? "An 'if' holds" : "A repeat of components holds") + String (" components, repeats and conditions, not '") + child.getType().toString() + "'", .element = child };
             }
         }
         else if (nodeType.toString() != "yui" && nodeType.toString() != "component")
@@ -425,7 +444,6 @@ DataTreeSchema::Ptr YuiDocument::createSchema()
         props->setProperty ("class", makeSchemaProperty ("string", false, "Space-separated style classes."));
         props->setProperty ("palette", makeSchemaProperty ("string", false, "Scoped palette name or 'none'."));
         props->setProperty ("drawing", makeSchemaProperty ("string", false, "Instance drawing name or 'none'."));
-        props->setProperty ("onDoubleClick", makeSchemaProperty ("string", false, "Handler run when the component is double clicked, in place of what it does itself."));
 
         for (const auto* current = typeInfo; current != nullptr; current = current->getBaseTypeInfo())
         {

@@ -30,6 +30,8 @@ using namespace yup;
 
 #if YUP_MAC
 
+#include <malloc/malloc.h>
+
 /** What painting, restyling and rebuilding an interface cost, measured by hand: disabled in the
     normal suites. Run them with "just perf_2d", which also records their baseline and compares
     with it, or one of them with "just perf_2d run Release PaintBenchmarkTests.DISABLED_<name>".
@@ -179,6 +181,168 @@ protected:
         Component root { "root" };
         std::vector<std::unique_ptr<Component>> components;
     };
+
+    /** A component with a label, which the drawings of the knobs read from what holds their slider. */
+    struct Labeled : Component
+    {
+        Labeled()
+        {
+            setOpaque (false);
+            setVisible (true);
+        }
+
+        const ComponentTypeInfo& getDefaultTypeInfo() const override
+        {
+            static const ComponentTypeInfo info = ComponentTypeBuilder<Labeled> ("PaintBenchmarkLabeled")
+                .property ("label", &Labeled::getLabel, &Labeled::setLabel, String(), "The label of what the component holds.")
+                .build();
+            return info;
+        }
+
+        const String& getLabel() const noexcept { return label; }
+
+        void setLabel (const String& newLabel) { label = newLabel; }
+
+        String label { "GAIN" };
+    };
+
+    /** A drawing the baseline of the drawing engine is measured with. */
+    struct Subject
+    {
+        String name;
+        DataTree drawing;
+        bool isKnob = false; // painted by sliders reading their value, or by a plain component
+    };
+
+    /** The drawings of the baseline: two knobs of the filter example, and an SVG imported as a drawing. */
+    static std::vector<Subject> loadSubjects()
+    {
+        const auto data = File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory().getChildFile ("examples/graphics/data");
+        std::vector<Subject> subjects;
+
+        const auto add = [&subjects] (const String& name, const String& text, bool isKnob)
+        {
+            const auto parsed = YuiParser::parse (text);
+            EXPECT_TRUE (parsed.wasOk()) << name << ": " << DataTreeDiagnostic::join (parsed.diagnostics);
+
+            if (parsed.wasOk())
+                subjects.push_back ({ name, parsed.document.getChildWithName ("drawing"), isKnob });
+        };
+
+        for (const auto* name : { "knob", "flutedknob" })
+            add (name, data.getChildFile ("yui/filter").getChildFile (String (name) + ".yui").loadFileAsString(), true);
+
+        const auto svg = SVGParser::parse (data.getChildFile ("svg/car.svg"));
+        EXPECT_TRUE (svg != nullptr) << "car.svg";
+
+        if (svg != nullptr)
+        {
+            auto imported = YuiSvgImporter::importSvg (*svg, YuiSvgImporter::Options());
+            EXPECT_TRUE (imported.wasOk()) << "car.svg";
+
+            if (imported.wasOk())
+                add ("car.svg", imported.toText(), false);
+        }
+
+        return subjects;
+    }
+
+    /** Components painted by a drawing each: sliders in a grid of four columns for a knob, components over
+        each other for a picture. */
+    struct Stage
+    {
+        Stage (const Subject& subject, int numInstances)
+            : cellSize (subject.isKnob ? 96.0f : 480.0f)
+            , numColumns (subject.isKnob ? 4 : 1)
+        {
+            const auto numRows = subject.isKnob ? (numInstances + numColumns - 1) / numColumns : 1;
+            host.setBounds (0.0f, 0.0f, cellSize * static_cast<float> (numColumns), cellSize * static_cast<float> (numRows));
+
+            for (int i = 0; i < numInstances; ++i)
+            {
+                if (subject.isKnob)
+                {
+                    auto slider = std::make_unique<Slider> (Slider::RotaryVerticalDrag);
+                    slider->setRange (0.0, 1.0, 0.0);
+                    sliders.push_back (slider.get());
+                    components.push_back (std::move (slider));
+                }
+                else
+                {
+                    components.push_back (std::make_unique<Drawn> (cellSize, cellSize));
+                }
+
+                host.addAndMakeVisible (*components.back());
+            }
+
+            resize (1.0f);
+            setValues (0.5);
+        }
+
+        ~Stage()
+        {
+            for (auto& component : components)
+                component->setStyle (nullptr);
+        }
+
+        /** Gives each component a style of a drawing. Returns false when one can't be made. */
+        bool applyDrawing (const DataTree& drawing)
+        {
+            for (auto& component : components)
+            {
+                const auto created = DrawingStyle::create (*component, drawing);
+
+                if (created.failed())
+                {
+                    ADD_FAILURE() << created.getErrorMessage();
+                    return false;
+                }
+
+                component->setStyle (created.getReference());
+            }
+
+            return true;
+        }
+
+        /** Gives the components a part of their cell, 1 for the whole of it. */
+        void resize (float scale)
+        {
+            for (size_t i = 0; i < components.size(); ++i)
+            {
+                const auto column = sliders.empty() ? 0 : static_cast<int> (i) % numColumns;
+                const auto row = sliders.empty() ? 0 : static_cast<int> (i) / numColumns;
+
+                components[i]->setBounds (static_cast<float> (column) * cellSize, static_cast<float> (row) * cellSize, cellSize * scale, cellSize * scale);
+            }
+        }
+
+        void setValues (double value)
+        {
+            for (auto* slider : sliders)
+                slider->setValue (value, dontSendNotification);
+        }
+
+        float cellSize;
+        int numColumns;
+        Labeled host;
+        std::vector<std::unique_ptr<Component>> components;
+        std::vector<Slider*> sliders;
+    };
+
+    /** What the heap holds, read from the allocator: every thread counts. */
+    struct HeapUse
+    {
+        int64 bytes = 0;
+        int64 blocks = 0;
+    };
+
+    static HeapUse readHeap()
+    {
+        malloc_statistics_t statistics {};
+        malloc_zone_statistics (nullptr, &statistics);
+
+        return { static_cast<int64> (statistics.size_in_use), static_cast<int64> (statistics.blocks_in_use) };
+    }
 
     /** Sets the drawing of a `.yui` text as the style of a component. */
     static void setDrawing (Component& component, const String& text)
@@ -899,6 +1063,188 @@ TEST_F (PaintBenchmarkTests, DISABLED_DocumentLoadTimes)
     };
 
     timeRows ({ { "document first load of 256 labels", load } });
+}
+
+/** What an instance of a drawing keeps on the heap, for the three drawings of the baseline: 32 styles made
+    after the one that compiled their drawing, which they share, then painted once. Printed, not timed:
+    the heap is the one of the process, so what its other threads allocate meanwhile is counted, and what
+    the first paint adds includes what the canvas keeps of the frame. The sizes are also written beside
+    the rows of YUP_PERF_OUTPUT when it is set, in a file of their own: they are no times, so they are in
+    no baseline. */
+TEST_F (PaintBenchmarkTests, DISABLED_DrawingStyleInstanceSizes)
+{
+    static constexpr int numInstances = 32;
+
+    Array<var> sizes;
+
+    for (const auto& subject : loadSubjects())
+    {
+        Stage first (subject, 1);
+        const auto beforeCompiling = readHeap();
+        ASSERT_TRUE (first.applyDrawing (subject.drawing));
+        const auto compiled = readHeap();
+
+        Stage stage (subject, numInstances);
+
+        // Painted before its drawings are set, so the canvas and what the theme keeps are not counted with them
+        GpuCanvas::Ptr canvas;
+
+        if (gpuContext != nullptr)
+            canvas = makeCanvas (stage.host);
+
+        if (canvas != nullptr)
+            paintFrame (stage.host, *canvas);
+
+        const auto before = readHeap();
+        ASSERT_TRUE (stage.applyDrawing (subject.drawing));
+        const auto created = readHeap();
+
+        std::cout << "\n"
+                  << subject.name << ": " << String ((created.bytes - before.bytes) / numInstances) << " bytes in "
+                  << String ((created.blocks - before.blocks) / numInstances) << " blocks for an instance, "
+                  << String (compiled.bytes - beforeCompiling.bytes) << " bytes in " << String (compiled.blocks - beforeCompiling.blocks)
+                  << " blocks for the compilation with its first instance";
+
+        var size (new DynamicObject());
+        auto& properties = *size.getDynamicObject();
+        properties.setProperty ("name", subject.name);
+        properties.setProperty ("instanceBytes", (created.bytes - before.bytes) / numInstances);
+        properties.setProperty ("instanceBlocks", (created.blocks - before.blocks) / numInstances);
+        properties.setProperty ("compilationBytes", compiled.bytes - beforeCompiling.bytes);
+        properties.setProperty ("compilationBlocks", compiled.blocks - beforeCompiling.blocks);
+
+        if (canvas != nullptr)
+        {
+            paintFrame (stage.host, *canvas);
+            const auto painted = readHeap();
+
+            std::cout << ", " << String ((painted.bytes - before.bytes) / numInstances) << " bytes in "
+                      << String ((painted.blocks - before.blocks) / numInstances) << " blocks once painted";
+
+            properties.setProperty ("paintedBytes", (painted.bytes - before.bytes) / numInstances);
+            properties.setProperty ("paintedBlocks", (painted.blocks - before.blocks) / numInstances);
+        }
+
+        std::cout << std::endl;
+        sizes.add (size);
+    }
+
+    if (const auto outputPath = SystemStats::getEnvironmentVariable ("YUP_PERF_OUTPUT", {}); File::isAbsolutePath (outputPath))
+    {
+        const File output (outputPath);
+        const auto written = output.getSiblingFile (output.getFileNameWithoutExtension() + "-sizes.json");
+
+        if (written.replaceWithText (JSON::toString (var (sizes))))
+            std::cout << "\nWrote " << written.getFullPathName() << std::endl;
+        else
+            ADD_FAILURE() << "Could not write " << written.getFullPathName();
+    }
+}
+
+/** The drawings of the baseline painted again and again: 16 knobs, and one imported picture, with nothing
+    changed, with the value of the knobs changed before every paint, and resized before every paint. */
+TEST_F (PaintBenchmarkTests, DISABLED_DrawingStylePaintTimes)
+{
+    if (gpuContext == nullptr)
+        GTEST_SKIP() << "No Metal GPU context available";
+
+    const auto subjects = loadSubjects();
+    std::vector<std::unique_ptr<Stage>> stages;
+    std::vector<Row> rows;
+
+    for (const auto& subject : subjects)
+    {
+        auto& stage = *stages.emplace_back (std::make_unique<Stage> (subject, subject.isKnob ? 16 : 1));
+        ASSERT_TRUE (stage.applyDrawing (subject.drawing));
+
+        const auto canvas = makeCanvas (stage.host);
+        ASSERT_NE (canvas, nullptr);
+
+        const auto paint = [this, &stage, canvas] (int) { paintFrame (stage.host, *canvas); };
+        const auto what = subject.isKnob ? "16 " + subject.name + " drawings" : subject.name + " drawing";
+
+        // Each row starts from the same size and value, whichever row ran before it
+        rows.push_back ({ what + ", nothing changed", paint, [&stage] (int)
+                          {
+                              stage.resize (1.0f);
+                              stage.setValues (0.5);
+                          } });
+
+        if (subject.isKnob)
+        {
+            rows.push_back ({ what + ", value changed", paint, [&stage] (int iteration)
+                              {
+                                  stage.resize (1.0f);
+                                  stage.setValues (0.5 + 0.4 * std::sin (0.1 * static_cast<double> (iteration)));
+                              } });
+        }
+
+        rows.push_back ({ what + ", resized", paint, [&stage] (int iteration)
+                          {
+                              stage.setValues (0.5);
+                              stage.resize (iteration % 2 == 0 ? 1.0f : 0.9f);
+                          } });
+    }
+
+    timeRows (rows);
+}
+
+/** Making a style of each drawing of the baseline: nothing keeps the compilation of a drawing once its
+    last style is gone, so each iteration compiles the drawing and makes an instance of it. */
+TEST_F (PaintBenchmarkTests, DISABLED_DrawingStyleCompileTimes)
+{
+    const auto subjects = loadSubjects();
+    std::vector<std::unique_ptr<Stage>> stages;
+    std::vector<Row> rows;
+
+    for (const auto& subject : subjects)
+    {
+        auto& stage = *stages.emplace_back (std::make_unique<Stage> (subject, 1));
+
+        rows.push_back ({ subject.name + " drawing compile", [&stage, drawing = subject.drawing] (int)
+                          {
+                              const auto created = DrawingStyle::create (*stage.components.front(), drawing);
+                              EXPECT_TRUE (created.wasOk()) << (created.failed() ? created.getErrorMessage() : String());
+                          } });
+    }
+
+    timeRows (rows);
+}
+
+/** A document of 256 components with two bindings each reading one value of a model: what evaluating
+    the 512 bindings and writing their properties costs when that value changes. */
+TEST_F (PaintBenchmarkTests, DISABLED_BindingEvaluationTimes)
+{
+    DataTree model ("mixer");
+    model.beginTransaction().setProperty ("level", 0.0);
+
+    DataTreeBindingProvider mixer (model, nullptr);
+
+    YuiDocument document;
+    document.setModel ("mix", mixer);
+
+    const auto loaded = document.loadFromString (R"yui(
+        Component {
+            id: row;
+            repeat i in 0 .. 256 { Component { x: mix.level * i; opacity: 0.25 + mix.level * 0.5; } }
+        })yui");
+
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+
+    const auto* row = document.findById ("row");
+    ASSERT_NE (row, nullptr);
+    ASSERT_EQ (row->getNumChildComponents(), 256);
+
+    // The bindings follow the model as it changes, with no build of the document
+    model.beginTransaction().setProperty ("level", 0.5);
+    ASSERT_FLOAT_EQ (row->getChildComponent (10)->getX(), 5.0f);
+
+    timeRows ({ { "512 bindings of a model value that changed", [&model] (int iteration)
+                  {
+                      model.beginTransaction().setProperty ("level", iteration % 2 == 0 ? 0.25 : 0.75);
+                  } } });
+
+    EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
 }
 
 #endif // YUP_MAC

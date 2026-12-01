@@ -2606,13 +2606,15 @@ void registerYupGuiBindings (py::module_& m)
     py::class_<ComponentSignal::Argument> (classComponentSignal, "Argument")
         .def_readonly ("name", &ComponentSignal::Argument::name)
         .def_readonly ("type", &ComponentSignal::Argument::type)
-        .def_readonly ("elementType", &ComponentSignal::Argument::elementType);
+        .def_readonly ("elementType", &ComponentSignal::Argument::elementType)
+        .def_readonly ("fields", &ComponentSignal::Argument::fields, "The members of the value, when it is an object, as the event of onPress is.");
 
     // connect is not exposed: handlers are attached from .yui, or through the widget's own callback.
     classComponentSignal
         .def_readonly ("name", &ComponentSignal::name, "The name of the signal, as used in .yui files.")
         .def_readonly ("description", &ComponentSignal::description)
-        .def_readonly ("arguments", &ComponentSignal::arguments, "The arguments the signal is emitted with, in order.");
+        .def_readonly ("arguments", &ComponentSignal::arguments, "The arguments the signal is emitted with, in order.")
+        .def_readonly ("canBeTaken", &ComponentSignal::canBeTaken, "Whether a handler can take what the signal tells from the component.");
 
     // ============================================================================================ yup::ComponentTypeInfo
 

@@ -36,6 +36,7 @@ YUP_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wdeprecated-declarations")
 #include <rive/renderer/rive_renderer.hpp>
 #include <rive/renderer/render_context_impl.hpp>
 #include <rive/math/mat4.hpp>
+#include <rive/math/hit_test.hpp>
 #include <rive/renderer/rive_render_image.hpp>
 #include <rive/text/font_hb.hpp>
 #include <rive/renderer/ore/ore_context.hpp>

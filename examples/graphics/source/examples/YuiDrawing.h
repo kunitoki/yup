@@ -142,14 +142,13 @@ private:
         static const std::vector<Example> examples {
             { "Filter", "filter", { "ui.yui", "components.yui", "scope.yui", "knob.yui", "haloknob.yui", "flutedknob.yui", "brushedknob.yui", "palette.yui", "style.yui" }, true },
             { "Widgets", "", { "widgets.yui" } },
-            { "Lists", "", { "lists.yui" } },
+            { "Skins", "", { "skins.yui" } },
             { "Layout", "", { "layout.yui" } },
             { "Styles", "", { "styles.yui" } },
             { "Bindings", "", { "bindings.yui" } },
+            { "Input", "", { "input.yui" } },
             { "Drawing", "", { "drawing.yui" } },
             { "Series", "", { "series.yui" } },
-            { "Parts", "", { "parts.yui" } },
-            { "Controls", "", { "controls.yui" } },
             { "Audio", "", { "audio.yui" } },
             { "Shaders", "", { "shaders.yui", "fx/spectrum.frag" } }
         };

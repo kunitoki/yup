@@ -36,30 +36,30 @@ TEST_F (YuiHandlerTests, ParsesSingleCallArrowParametersAndCallBlocks)
     const auto single = YuiHandler::parse ("action (\"save\", 1 + 2)");
     ASSERT_TRUE (single.wasOk()) << single.getErrorMessage();
     EXPECT_TRUE (single.getReference().argumentNames.isEmpty());
-    ASSERT_EQ (single.getReference().calls.size(), 1u);
-    EXPECT_TRUE (single.getReference().calls[0].target.isEmpty());
-    EXPECT_EQ (single.getReference().calls[0].name, "action");
-    EXPECT_EQ (single.getReference().calls[0].arguments.size(), 2u);
+    ASSERT_EQ (single.getReference().statements.size(), 1u);
+    EXPECT_TRUE (single.getReference().statements[0].call.target.isEmpty());
+    EXPECT_EQ (single.getReference().statements[0].call.name, "action");
+    EXPECT_EQ (single.getReference().statements[0].call.arguments.size(), 2u);
 
     const auto arrow = YuiHandler::parse ("(value) => root.onChanged (value * 2.0)");
     ASSERT_TRUE (arrow.wasOk()) << arrow.getErrorMessage();
     EXPECT_EQ (arrow.getReference().argumentNames, StringArray ({ "value" }));
-    ASSERT_EQ (arrow.getReference().calls.size(), 1u);
-    EXPECT_EQ (arrow.getReference().calls[0].target, "root");
-    EXPECT_EQ (arrow.getReference().calls[0].name, "onChanged");
-    EXPECT_EQ (arrow.getReference().calls[0].arguments.size(), 1u);
+    ASSERT_EQ (arrow.getReference().statements.size(), 1u);
+    EXPECT_EQ (arrow.getReference().statements[0].call.target, "root");
+    EXPECT_EQ (arrow.getReference().statements[0].call.name, "onChanged");
+    EXPECT_EQ (arrow.getReference().statements[0].call.arguments.size(), 1u);
 
     const auto block = YuiHandler::parse ("(index, label) => { action (\"pick\", label); bus.select (index); }");
     ASSERT_TRUE (block.wasOk()) << block.getErrorMessage();
     EXPECT_EQ (block.getReference().argumentNames, StringArray ({ "index", "label" }));
-    ASSERT_EQ (block.getReference().calls.size(), 2u);
-    EXPECT_EQ (block.getReference().calls[0].name, "action");
-    EXPECT_EQ (block.getReference().calls[1].target, "bus");
-    EXPECT_EQ (block.getReference().calls[1].name, "select");
+    ASSERT_EQ (block.getReference().statements.size(), 2u);
+    EXPECT_EQ (block.getReference().statements[0].call.name, "action");
+    EXPECT_EQ (block.getReference().statements[1].call.target, "bus");
+    EXPECT_EQ (block.getReference().statements[1].call.name, "select");
 
     const auto empty = YuiHandler::parse ("(a) => { }");
     ASSERT_TRUE (empty.wasOk()) << empty.getErrorMessage();
-    EXPECT_TRUE (empty.getReference().calls.empty());
+    EXPECT_TRUE (empty.getReference().statements.empty());
 }
 
 TEST_F (YuiHandlerTests, TakesCommentsWhereverTheParserDoes)
@@ -71,18 +71,56 @@ TEST_F (YuiHandlerTests, TakesCommentsWhereverTheParserDoes)
     const auto arrow = YuiHandler::parse (parsed.document.getChild (0).getProperty ("onValueChanged").toString());
     ASSERT_TRUE (arrow.wasOk()) << arrow.getErrorMessage();
     EXPECT_EQ (arrow.getReference().argumentNames, StringArray ({ "v" }));
-    ASSERT_EQ (arrow.getReference().calls.size(), 1u);
-    EXPECT_EQ (arrow.getReference().calls[0].name, "action");
-    EXPECT_EQ (arrow.getReference().calls[0].arguments.size(), 2u);
+    ASSERT_EQ (arrow.getReference().statements.size(), 1u);
+    EXPECT_EQ (arrow.getReference().statements[0].call.name, "action");
+    EXPECT_EQ (arrow.getReference().statements[0].call.arguments.size(), 2u);
 
     const auto block = YuiHandler::parse ("(index, /* the text */ label) /* then */ => /* both */ { action (\"pick\", label); /* and */ bus.select (index); }");
     ASSERT_TRUE (block.wasOk()) << block.getErrorMessage();
     EXPECT_EQ (block.getReference().argumentNames, StringArray ({ "index", "label" }));
-    ASSERT_EQ (block.getReference().calls.size(), 2u);
-    EXPECT_EQ (block.getReference().calls[1].name, "select");
+    ASSERT_EQ (block.getReference().statements.size(), 2u);
+    EXPECT_EQ (block.getReference().statements[1].call.name, "select");
 
     // A parenthesis that starts no names is not taken for them
     EXPECT_TRUE (YuiHandler::parse ("(a b) => action (a)").failed());
+}
+
+TEST_F (YuiHandlerTests, ParsesConditionsWithTheStatementsOfEachSide)
+{
+    const auto parsed = YuiHandler::parse ("(e) => if (e.right) { take (); action (\"menu\"); } else if (e.alt) set (root.value, 0.5); else drag (root.value);");
+    ASSERT_TRUE (parsed.wasOk()) << parsed.getErrorMessage();
+
+    const auto& statements = parsed.getReference().statements;
+    ASSERT_EQ (statements.size(), 1u);
+    ASSERT_TRUE (statements[0].condition.has_value());
+    EXPECT_EQ (statements[0].condition->toString(), "e.right");
+
+    ASSERT_EQ (statements[0].then.size(), 2u);
+    EXPECT_EQ (statements[0].then[0].call.name, "take");
+    EXPECT_EQ (statements[0].then[1].call.name, "action");
+
+    // An `else if` is a condition in the other side of the first
+    ASSERT_EQ (statements[0].otherwise.size(), 1u);
+    const auto& second = statements[0].otherwise[0];
+    ASSERT_TRUE (second.condition.has_value());
+    ASSERT_EQ (second.then.size(), 1u);
+    EXPECT_EQ (second.then[0].call.name, "set");
+    ASSERT_EQ (second.otherwise.size(), 1u);
+    EXPECT_EQ (second.otherwise[0].call.name, "drag");
+
+    // A condition among the calls of a block, and one with no other side
+    const auto block = YuiHandler::parse ("{ action (\"a\"); if (x > 1) action (\"b\"); action (\"c\"); }");
+    ASSERT_TRUE (block.wasOk()) << block.getErrorMessage();
+    ASSERT_EQ (block.getReference().statements.size(), 3u);
+    EXPECT_FALSE (block.getReference().statements[0].condition.has_value());
+    EXPECT_TRUE (block.getReference().statements[1].condition.has_value());
+    EXPECT_TRUE (block.getReference().statements[1].otherwise.empty());
+    EXPECT_EQ (block.getReference().statements[2].call.name, "action");
+
+    // A name starting as a keyword is no keyword
+    const auto named = YuiHandler::parse ("iffy.onDone ()");
+    ASSERT_TRUE (named.wasOk()) << named.getErrorMessage();
+    EXPECT_EQ (named.getReference().statements[0].call.target, "iffy");
 }
 
 TEST_F (YuiHandlerTests, RejectsMalformedHandlerSyntax)
@@ -92,6 +130,11 @@ TEST_F (YuiHandlerTests, RejectsMalformedHandlerSyntax)
     EXPECT_TRUE (YuiHandler::parse ("(a, a) => action (a)").failed());
     EXPECT_TRUE (YuiHandler::parse ("(a) => { notACall; }").failed());
     EXPECT_TRUE (YuiHandler::parse ("action (1) extra").failed());
+    EXPECT_TRUE (YuiHandler::parse ("if e.right take ()").failed());
+    EXPECT_TRUE (YuiHandler::parse ("if (e.right take ()").failed());
+    EXPECT_TRUE (YuiHandler::parse ("if (e.right) notACall;").failed());
+    EXPECT_TRUE (YuiHandler::parse ("if (e.right) take () else pass ()").failed());
+    EXPECT_TRUE (YuiHandler::parse ("{ action (1);").failed());
 }
 
 TEST_F (YuiHandlerTests, HandlerArgumentsExposeSignalValuesByNameAndPropertyWatcherFiresOnChanges)

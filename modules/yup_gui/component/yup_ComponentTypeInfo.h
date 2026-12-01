@@ -749,6 +749,12 @@ public:
         return *this;
     }
 
+    ComponentTypeBuilder& addSignals (std::vector<ComponentSignal> sigs)
+    {
+        std::move (sigs.begin(), sigs.end(), std::back_inserter (signals));
+        return *this;
+    }
+
     template <class U, class... Args>
         requires std::derived_from<T, U>
     ComponentTypeBuilder& signal (Identifier name,

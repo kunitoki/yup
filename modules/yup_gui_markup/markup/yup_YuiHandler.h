@@ -26,7 +26,9 @@ namespace yup
 {
 
 //==============================================================================
-/** A parsed `.yui` handler: optional argument names, then one call or a block of calls.
+/** A parsed `.yui` handler: optional argument names, then one statement or a block of statements.
+
+    A statement is a call, or a condition choosing between two statements.
 
     @code
     onClick: action ("save");
@@ -34,6 +36,7 @@ namespace yup
     onDoubleClick: edit (knob.value);
     onValueChanged: (v) => action ("gain", v * 2);
     onPicked: (index, name) => { action ("pick", name); root.onChanged (index); }
+    onPress: (e) => if (e.right) { take (); action ("menu"); } else drag (root.value);
     @endcode
 */
 struct YuiHandler
@@ -46,11 +49,27 @@ struct YuiHandler
         std::vector<Expression> arguments;
     };
 
+    /** One statement: a call, or a condition with the statements run when it holds and when it doesn't. */
+    struct Statement
+    {
+        /** The call, for a statement that has no condition. */
+        Call call;
+
+        /** The condition of `if (condition) ... else ...`, evaluated each time the handler runs. */
+        std::optional<Expression> condition;
+
+        /** The statements run when the condition holds. */
+        std::vector<Statement> then;
+
+        /** The statements run when the condition doesn't hold, those after `else`. */
+        std::vector<Statement> otherwise;
+    };
+
     /** The names given to the arguments of the signal, by position. */
     StringArray argumentNames;
 
-    /** The calls, run in order. */
-    std::vector<Call> calls;
+    /** The statements, run in order. */
+    std::vector<Statement> statements;
 
     /** Parses the text of a handler, the message of a failure carrying no position. */
     static ResultValue<YuiHandler> parse (const String& text);
@@ -90,18 +109,57 @@ private:
 };
 
 //==============================================================================
-/** Runs a handler when a component is double clicked, in place of what the component does itself on a double click. */
-class YuiDoubleClickWatcher final : private ComponentListener
+/** Drives a property from a formula while a press on a component lasts, as `drag (knob.value, ...)` does in a handler of `onPress`.
+
+    The formula is evaluated at each move of the pointer and its value written to the property. It reads, after
+    the values it is made with, `start`, the value the property had when the press began, `dx` and `dy`, how far the
+    pointer went since on the screen, and `shift`, `ctrl`, `alt` and `command`, the keys held now. When a key
+    changes, the value so far becomes `start` and the distances count from there, so a formula never jumps.
+*/
+class YuiValueDrag final : private MouseListener
 {
 public:
-    YuiDoubleClickWatcher (Component& component, ComponentSignal::Handler handler);
-    ~YuiDoubleClickWatcher() override;
+    /** Starts following the press under way on a component.
+
+        @param pressed      The component pressed, whose drags and release are followed.
+        @param target       The component holding the property.
+        @param property     The property written.
+        @param formula      The value of the property, compiled with the locals.
+        @param locals       The names the formula reads: those of the values given here, then `start`, `dx`, `dy`,
+                            `shift`, `ctrl`, `alt` and `command`.
+        @param localValues  The values of the first names, as the handler starting the drag had them.
+    */
+    YuiValueDrag (Component& pressed,
+                  Component& target,
+                  const Identifier& property,
+                  std::shared_ptr<PropertyExpression> formula,
+                  std::shared_ptr<YuiHandlerArguments> locals,
+                  Array<var> localValues);
+
+    ~YuiValueDrag() override;
+
+    /** Returns true once the press is released. */
+    bool isFinished() const noexcept { return finished; }
 
 private:
-    bool componentDoubleClicked (Component& clicked, const MouseEvent& event) override;
+    void mouseDown (const MouseEvent& event) override;
+    void mouseDrag (const MouseEvent& event) override;
+    void mouseUp (const MouseEvent& event) override;
+    void anchorAt (Point<float> screenPosition, const MouseEvent& event);
 
-    WeakReference<Component> component;
-    ComponentSignal::Handler handler;
+    WeakReference<Component> pressed;
+    WeakReference<Component> target;
+    Identifier property;
+    std::shared_ptr<PropertyExpression> formula;
+    std::shared_ptr<YuiHandlerArguments> locals;
+    Array<var> localValues;
+    var start;
+    Point<float> anchor;
+    Point<float> last;
+    KeyModifiers modifiers;
+    int touchIndex = -1;
+    bool isAnchored = false;
+    bool finished = false;
 };
 
 } // namespace yup

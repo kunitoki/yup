@@ -290,7 +290,8 @@ properties and signals from C++.
 ## Handlers and actions
 
 A property named after a signal is a handler, run every time the signal is
-emitted. It holds one call, or a block of calls run in order:
+emitted. It holds one call, a block of calls run in order, or a condition
+choosing between them:
 
 ```yui
 TextButton { text: "Reset"; onClick: action ("reset"); }
@@ -299,6 +300,7 @@ Label      { text: "Cutoff"; onDoubleClick: edit (params.cutoff); }
 Slider     { onValueChanged: action ("changed", "Cutoff", value); }
 Slider     { onValueChanged: (v) => root.onChanged (v * 100); }
 TextButton { onClick: { action ("save"); root.onDone (); } }
+Slider     { onValueChanged: (v) => if (v > 0.9) action ("hot"); else action ("fine"); }
 ```
 
 - `action ("name", arguments...)` runs the function registered with
@@ -318,6 +320,11 @@ TextButton { onClick: { action ("save"); root.onDone (); } }
   fewer arguments than the signal has.
 - `{ call; call; }` runs each call in order, `{ }` does nothing. The `;` after
   a block is optional.
+- `if (condition) statement else statement` runs one statement or the other,
+  each a call, a block or another `if`. The condition is a boolean expression
+  evaluated when the signal fires, and the `else` is optional.
+- `take ()`, `pass ()`, `drag (...)` and `startDrag (...)` are the calls of the
+  pointer, key and drop signals, see [Input and behavior](input.md).
 
 Arguments are expressions evaluated when the signal fires, against the
 component the handler is written on, so `value` above is the slider's current
@@ -326,7 +333,7 @@ after loading.
 
 | Component      | Signal                  | Arguments          |
 |----------------|-------------------------|--------------------|
-| any            | `onDoubleClick`         |                    |
+| any            | `onPress`, `onDrag`, `onRelease`, `onClick`, `onDoubleClick` and the other [input signals](input.md#the-signals-of-every-component) | an event |
 | `TextButton`   | `onClick`               |                    |
 | `ToggleButton` | `onClick`               |                    |
 | `SwitchButton` | `onClick`               |                    |
@@ -339,11 +346,14 @@ after loading.
 | `ListBox`      | `onSelectionChanged`    |                    |
 | `TabComponent` | `onTabChanged`          | `tab` (string, id) |
 
-`onDoubleClick` is a signal of every component. Its handler runs in place of
-what the component does itself on a double click, so a `Slider` with one no
-longer goes back to its default value, and it does not run while the component
-is disabled. A single line `TextEditor` keeps Return and Escape only while
-`onReturnKey` and `onEscapeKey` have a handler.
+Every component has the signals of the pointer, the keys and what is dropped
+on it, each emitted with an event: see [Input and behavior](input.md). A
+button keeps its own `onClick`, which has no event. The handler of
+`onDoubleClick` runs in place of what the component does itself on a double
+click, so a `Slider` with one no longer goes back to its default value, unless
+the handler calls `pass ()`. None runs while the component is disabled. A
+single line `TextEditor` keeps Return and Escape only while `onReturnKey` and
+`onEscapeKey` have a handler.
 
 `changed property: handler;` runs a handler whenever a property of the element
 changes, from the user, code or a binding, with the new value as its argument:
@@ -667,6 +677,44 @@ A tool or a test with no message loop calls
 `document.applyPendingChanges()` to have the components made again at once. It
 applies the changes made to the tree of the document too.
 
+## Conditional components
+
+`if (condition) { ... }` makes the components it holds while its condition
+holds, where it is written among the children of its parent. `else if` and
+`else` follow it with the components made otherwise:
+
+```yui
+Column {
+    ToggleButton { id: advanced; text: "Advanced"; }
+
+    if (advanced.checked) {
+        Slider { value <=> params.detune; }
+        Slider { value <=> params.spread; }
+    }
+    else if (params.voices > 1) {
+        Label { text: format ("%d voices", params.voices); }
+    }
+    else {
+        Label { text: "Mono"; }
+    }
+}
+```
+
+- Where `visible: false` hides a component that is still made, laid out and
+  bound, a condition that does not hold makes nothing: no component, no
+  binding, no handler.
+- The condition reads whatever an expression reads. When it changes, the
+  components are made again once the change is over, as for a `repeat`: those
+  still described are kept as they are, the others are added or removed.
+- The first condition of a chain that holds has its block made, the `else`
+  with no condition when none does.
+- An `id` in a block is local to it, as in a `repeat`: what the block holds
+  reads it, nothing outside does and `findById` does not find it. The ids
+  around the block are read from inside, and so is the index of a `repeat`
+  the condition is written in.
+- A block holds components, `repeat`s and other conditions. A drawing has no
+  `if`: its elements have `visible`.
+
 ## Exclusive buttons and steppers
 
 Buttons with the same `radioGroup` in the same parent are exclusive: turning
@@ -769,15 +817,14 @@ covering one area:
 
 | Page | File | Shows |
 | --- | --- | --- |
-| Widgets | `widgets.yui` | Every control with the readout of what it tells |
-| Lists | `lists.yui` | `ListBox`, `TreeView`, `Viewport`, `TabComponent`, `CodeEditor` |
+| Widgets | `widgets.yui` | Every control as the theme paints it, with the readout of what it tells: buttons, sliders, editors, `ListBox`, `TreeView`, `TabComponent`, `Viewport`, `CodeEditor` |
+| Skins | `skins.yui` | The same controls painted by drawings, from their geometry and their `part` elements, a menu from its item series |
 | Layout | `layout.yui` | `Row`, `Column`, `FlexBox`, `Grid`, `Stack` and item properties |
 | Styles | `styles.yui` | Selectors, tokens, scoped palettes, transitions, animations, effects |
-| Bindings | `bindings.yui` | Expressions, links, composite components, handlers, `repeat` |
+| Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, composite components, handlers, `repeat`, `if` |
+| Input | `input.yui` | Pointer, key and drop signals with their events, `take`, `drag`, a menu, hit shapes, drag and drop |
 | Drawing | `drawing.yui` | Shapes, paints, text, scopes, filters, patterns and markers |
-| Series | `series.yui` | `vertex` lines, areas and bands, `sample`, `min` and `max` |
-| Parts | `parts.yui` | The `part` elements of editors, buttons, labels and images |
-| Controls | `controls.yui` | Widgets painted whole from their geometry, a menu from its item series |
+| Series | `series.yui` | `vertex` lines, areas and bands, `sample`, `min`, `max` and `mean` |
 | Audio | `audio.yui` | The analyzer, the meter and the keyboard painted from what they tell |
 | Shaders | `shaders.yui` | A series sampled by a shader as a texture |
 

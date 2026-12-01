@@ -1,7 +1,8 @@
 // Series: many numbers drawn as one line, one area or a row of bars. A `vertex` is one point
 // of a line, a `repeat` gives the others. The numbers are the `values` of a component, an
-// array a drawing reads with values[i], len(), sample(), min() and max(). The sliders set how
-// the charts read them: `gain` scales the numbers, `smoothing` curves the lines.
+// array a drawing reads with values[i], len(), sample(), min() and max(), and an expression
+// with sum() and mean(). The sliders set how the charts read them: `gain` scales the numbers,
+// `smoothing` curves the lines.
 component Chart : Component {
     property values: number[] = [0.12, 0.3, 0.26, 0.55, 0.48, 0.8, 0.62, 0.9, 0.7, 0.52, 0.6, 0.34, 0.4, 0.2, 0.28, 0.1];
     property gain: number = 1;
@@ -131,6 +132,7 @@ Column {
         Label  { class: caption; text: "smooth"; preferredWidth: 52; }
         Slider { id: smoothing; value: 0.5; flexGrow: 1; }
         Label  { class: readout; text: format ("%.2f", smoothing.value); preferredWidth: 40; }
+        Label  { class: caption; text: format ("%d values, mean %.2f", len (line.values), mean (line.values) * gain.value); preferredWidth: 136; }
     }
 
     Grid {

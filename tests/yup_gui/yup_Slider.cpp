@@ -1008,27 +1008,56 @@ TEST_F (SliderLinearTest, AClickWithTheResetModifierBringsTheDefaultValueBackAnd
     pointer.release();
 }
 
-TEST_F (SliderLinearTest, ADoubleClickAListenerTakesDoesNotBringTheDefaultValueBack)
+TEST_F (SliderLinearTest, ADoubleClickAHandlerTakesDoesNotBringTheDefaultValueBack)
 {
-    struct TakingListener : ComponentListener
-    {
-        bool componentDoubleClicked (Component&, const MouseEvent&) override { return true; }
-    };
-
     slider.setDefaultValue (0.25);
     slider.setValue (0.75);
 
     // A press on the thumb leaves the value where it is
     const auto thumb = slider.getThumbBounds().getCenter();
 
-    TakingListener taking;
-    slider.addComponentListener (&taking);
+    const auto* signal = slider.getTypeInfo().findSignal ("onDoubleClick");
+    ASSERT_NE (signal, nullptr);
+
+    signal->connect (slider, [] (const Array<var>&) {});
     pointer.doubleClick (thumb);
     EXPECT_DOUBLE_EQ (slider.getValue(), 0.75);
 
-    slider.removeComponentListener (&taking);
+    signal->connect (slider, nullptr);
     pointer.doubleClick (thumb);
     EXPECT_DOUBLE_EQ (slider.getValue(), 0.25);
+}
+
+TEST_F (SliderLinearTest, APressAHandlerTakesLeavesTheValueAlone)
+{
+    slider.setValue (0.75);
+
+    const auto* signal = slider.getTypeInfo().findSignal ("onPress");
+    ASSERT_NE (signal, nullptr);
+
+    signal->connect (slider, [] (const Array<var>& arguments)
+    {
+        if (arguments[0]["right"])
+            arguments[0].getDynamicObject()->setProperty ("taken", true);
+    });
+
+    const auto track = slider.getTrackBounds();
+    const Point<float> start (track.getX() + track.getWidth() * 0.75f, track.getCenterY());
+    const Point<float> end (track.getX() + track.getWidth() * 0.25f, track.getCenterY());
+
+    pointer.moveTo (start);
+    pointer.press (MouseEvent::rightButton);
+    pointer.moveTo (end);
+    pointer.release();
+
+    EXPECT_DOUBLE_EQ (slider.getValue(), 0.75);
+    EXPECT_FALSE (slider.isCurrentlyBeingDragged());
+
+    // The left button is still the slider's
+    pointer.drag (start, end);
+    EXPECT_LT (slider.getValue(), 0.5);
+
+    signal->connect (slider, nullptr);
 }
 
 TEST_F (SliderLinearTest, TheThumbIsCenteredWhereTheValueIsAlongTheTrack)

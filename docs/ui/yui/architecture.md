@@ -424,9 +424,13 @@ flowchart LR
   handler runs document actions, sets properties of components and models or
   emits signals declared by composites, reading the signal's arguments through
   the names it gives them. `changed property:` handlers run the same way when a
-  property changes, and `onDoubleClick` ones when a component is double
-  clicked: the builder keeps a `ComponentListener` for each, the one of a
-  double click taking it in place of the component.
+  property changes: the builder keeps a `ComponentListener` for each.
+- The signals of the pointer, the gestures, the keys and the drops are declared
+  by the type info of `Component`, so every type has them. A component keeps
+  their handlers in a `ComponentInputSignals`, made for the first one
+  connected, and tells it each event before handling it itself: a handler
+  taking the event has the component skip what it does. See
+  [Input and behavior](input.md).
 - An `edit (...)` call opens the one `InPlaceTextEditor` of the builder over a
   component, inside the document root. The text it opens with and the value of
   what is typed come from the expressions of the call, else from the provider

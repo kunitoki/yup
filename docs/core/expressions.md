@@ -172,14 +172,30 @@ area * 2                      // trailing expression: output named 'result'
   `from` up to `to`, which is left out: a range holds at least the value it
   starts at, so one narrower than a value still reads it. Positions and
   indices outside the array read its ends, and an empty array gives 0.
+  `sum (values)` adds them up, in their type, and `mean (values)` is their
+  average, a `float`.
+- **Searching and joining arrays**: `indexOf (values, value)` is the index of
+  the first value equal to one, -1 when there is none, and
+  `contains (values, value)` tells whether there is one, for the arrays whose
+  values compare. `join (values, ", ")` is the text of the values of an array
+  of numbers or of strings, with a text between them.
+- **Texts**: `len (text)`, `upper (text)`, `lower (text)`, `trim (text)`,
+  `contains (text, part)`, `startsWith (text, part)`, `endsWith (text, part)`,
+  `indexOf (text, part)`, -1 when the part is not there, and
+  `replace (text, from, to)`, which replaces every `from`.
 - **Safety**: integer division or modulo by zero yields 0 and integer overflow
   wraps. `?:`, `&&` and `||` evaluate both sides, so functions should be pure.
 - **Built-in functions**: `sin cos tan asin acos atan atan2 sqrt pow exp log log2
   log10 abs floor ceil round trunc sign fmod min max clamp lerp mix map smoothstep
-  hypot deg rad len`, and the constants `pi`, `tau`, `e`.
-- **Formatting**: `format ("%.1f dB", gain)` formats up to three numbers with a
-  printf subset (flags `-+ #0`, width, precision and `d i e E f F g G`); `%%`
-  prints a percent sign.
+  hypot deg rad len`, and the constants `pi`, `tau`, `e`, which a symbol of the
+  same name hides, declared in the context or told by its resolver.
+- **Formatting**: `format ("%s: %.1f dB", name, gain)` formats up to three
+  values, numbers and texts, with a printf subset (flags `-+ #0`, width,
+  precision and `d i e E f F g G` for a number, `s` for a text); `%%` prints a
+  percent sign. `%s` pads a text to its width and cuts it to its precision. A
+  number where a text is asked is written as it is, a whole number in full and
+  any other with six digits, and a text where a number is asked is the number
+  it starts with.
 
 ### Expressions embedded in text
 

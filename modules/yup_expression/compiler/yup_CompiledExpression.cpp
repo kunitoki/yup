@@ -353,7 +353,8 @@ struct ExpressionCompiler
     //==============================================================================
     Value compileSymbol (const String& name, const Expression& e)
     {
-        for (auto lookup : { &ExpressionCompiler::findSymbol, &ExpressionCompiler::resolveSymbol, &ExpressionCompiler::findEnumValue })
+        // The built-in constants come after what the context and its resolver name, so a symbol named `e` hides Euler's number
+        for (auto lookup : { &ExpressionCompiler::findSymbol, &ExpressionCompiler::resolveSymbol, &ExpressionCompiler::findBuiltinConstant, &ExpressionCompiler::findEnumValue })
         {
             for (auto length = name.length(); length > 0; length = name.substring (0, length).lastIndexOfChar ('.'))
             {
@@ -427,6 +428,11 @@ struct ExpressionCompiler
             }
         }
 
+        return std::nullopt;
+    }
+
+    std::optional<Value> findBuiltinConstant (const String& name, const Expression&)
+    {
         if (name == "pi")
             return makeConstant (MathConstants<double>::pi, true);
 
@@ -559,6 +565,34 @@ struct ExpressionCompiler
 
             return emit (thunk, {}, args[0].type->getElementType(), { args[0], from, to }, true);
         }
+
+        if ((name == "sum" || name == "mean") && args.size() == 1 && args[0].type->getSumThunk() != nullptr)
+        {
+            return name == "sum" ? emit (args[0].type->getSumThunk(), {}, args[0].type->getElementType(), args, true)
+                                 : emit (args[0].type->getMeanThunk(), {}, &ExpressionType::floatType(), args, true);
+        }
+
+        // Where a value is in an array, rather than a text in another
+        if ((name == "indexOf" || name == "contains") && args.size() == 2 && args[0].type->getFindThunk() != nullptr)
+        {
+            const auto value = convert (args[1], args[0].type->getElementType(), e);
+            const auto index = emit (args[0].type->getFindThunk(), {}, &ExpressionType::intType(), { args[0], value }, true);
+
+            return name == "indexOf" ? index : callOperator (ExpressionOperator::greaterOrEqual, { index, makeConstant (0) }, e);
+        }
+
+        if (name == "join" && args.size() == 2 && args[0].type->getJoinThunk() != nullptr)
+        {
+            const auto separator = convert (args[1], &ExpressionType::stringType(), e);
+
+            return emit (args[0].type->getJoinThunk(), {}, &ExpressionType::stringType(), { args[0], separator }, true);
+        }
+
+        if ((name == "sum" || name == "mean") && findFunctions (name).empty())
+            fail (e, "'" + name + "' takes an array of numbers");
+
+        if (name == "join" && findFunctions (name).empty())
+            fail (e, "'join' takes an array of numbers or of strings, then the text between its values");
 
         if ((name == "min" || name == "max") && args.size() > 2)
         {

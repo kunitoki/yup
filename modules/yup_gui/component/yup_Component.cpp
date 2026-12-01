@@ -46,6 +46,10 @@ struct ComponentIds
     static inline const Identifier hovered { "hovered" };
     static inline const Identifier pressed { "pressed" };
     static inline const Identifier palette { "palette" };
+    static inline const Identifier hitShape { "hitShape" };
+    static inline const Identifier wantsKeyboardFocus { "wantsKeyboardFocus" };
+    static inline const Identifier dropTypes { "dropTypes" };
+    static inline const Identifier dropHovered { "dropHovered" };
 };
 
 /** Returns the axis-aligned bounding box of the corners of a rectangle mapped through @a mapPoint. */
@@ -384,7 +388,7 @@ void Component::sendEnablementChanged()
 
     // What the component keeps of its painting shows the state it had: the repaint of the one that state was set on
     // does not reach it
-    flags.cachedTextureStale = true;
+    markPaintStale();
     markEffectCanvasDirty();
 
     notifyPropertyChanged (ComponentIds::enabled);
@@ -1135,7 +1139,7 @@ void Component::repaint (const Rectangle<float>& rect)
 {
     jassert (! isRepainting.load (std::memory_order_relaxed)); // You are likely repainting from paint !
 
-    flags.cachedTextureStale = true;
+    markPaintStale();
 
     if (rect.isEmpty() || ! isShowing())
         return;
@@ -1518,7 +1522,52 @@ int Component::getIndexOfChildComponent (Component* component) const
 
 bool Component::hitTest (float x, float y)
 {
-    return getLocalBounds().contains (x, y);
+    const auto bounds = getLocalBounds();
+
+    if (hitShape == HitShape::none || ! bounds.contains (x, y))
+        return false;
+
+    if (hitShape == HitShape::ellipse)
+    {
+        const auto dx = (x - bounds.getCenterX()) / (bounds.getWidth() * 0.5f);
+        const auto dy = (y - bounds.getCenterY()) / (bounds.getHeight() * 0.5f);
+
+        return dx * dx + dy * dy <= 1.0f;
+    }
+
+    if (hitShape == HitShape::drawing && style != nullptr)
+    {
+        // Kept until the component is to be painted again: the pointer asks at each of its moves
+        if (hitOutline == nullptr)
+            if (auto outline = style->getOutline (*this))
+                hitOutline = std::make_unique<Path> (std::move (*outline));
+
+        if (hitOutline != nullptr)
+            return hitOutline->contains ({ x, y });
+    }
+
+    return true;
+}
+
+// What the component keeps of what it paints is of what it was: the texture it is cached to, and the outline taking the pointer
+void Component::markPaintStale() noexcept
+{
+    flags.cachedTextureStale = true;
+    hitOutline.reset();
+}
+
+void Component::setHitShape (HitShape newHitShape)
+{
+    if (hitShape == newHitShape)
+        return;
+
+    hitShape = newHitShape;
+    notifyPropertyChanged (ComponentIds::hitShape);
+}
+
+Component::HitShape Component::getHitShape() const noexcept
+{
+    return hitShape;
 }
 
 Component* Component::findComponentAt (const Point<float>& p)
@@ -1619,7 +1668,11 @@ MouseCursor Component::getMouseCursor() const
 
 void Component::setWantsKeyboardFocus (bool wantsFocus)
 {
+    if (flags.wantsKeyboardFocus == wantsFocus)
+        return;
+
     flags.wantsKeyboardFocus = wantsFocus;
+    notifyPropertyChanged (ComponentIds::wantsKeyboardFocus);
 }
 
 bool Component::getWantsKeyboardFocus() const
@@ -1781,7 +1834,15 @@ Component* Component::findGestureTargetAt (const Point<float>& position, Gesture
 {
     auto* target = findComponentAtForMouseEvent (position);
 
-    while (target != nullptr && ! hasBitValueSet (target->wantedGestures, gestureType))
+    // A handler of a gesture signal wants its gesture as the component asking for it does
+    const auto wants = [gestureType] (const Component& component)
+    {
+        const auto handled = component.inputSignals != nullptr ? component.inputSignals->getGestures() : GestureType::none;
+
+        return hasBitValueSet (component.wantedGestures | handled, gestureType);
+    };
+
+    while (target != nullptr && ! wants (*target))
         target = (target == this) ? nullptr : target->getParentComponent();
 
     return target;
@@ -2153,11 +2214,14 @@ bool Component::paintPart (Graphics& g, const Identifier& partName, const Rectan
     return part != nullptr && ApplicationTheme::paintComponentPart (g, *this, partName, part->isPlaceable ? area : part->getArea (*this));
 }
 
+//==============================================================================
+
 const ComponentTypeInfo& Component::getClassTypeInfo()
 {
     using Type = ComponentProperty::Type;
     using LayoutEffect = ComponentProperty::LayoutEffect;
     const auto& selfAlignments = detail::layoutSelfAlignmentNames();
+    const StringArray hitShapes { "bounds", "ellipse", "drawing", "none" };
 
     static const auto info = ComponentTypeBuilder<Component> (Identifier ("Component"))
                                  .factory ([]
@@ -2196,6 +2260,38 @@ const ComponentTypeInfo& Component::getClassTypeInfo()
                                  .state (ComponentIds::focused, &Component::isFocused, false)
                                  .state (ComponentIds::hovered, &Component::isHovered, false)
                                  .state (ComponentIds::pressed, &Component::isPressed, false)
+                                 .state (ComponentIds::dropHovered, [] (const Component& c) { return c.inputSignals != nullptr && c.inputSignals->isDropHovered(); }, false, "Whether a drag the component takes is over it.")
+                                 .property (ComponentIds::wantsKeyboardFocus, &Component::getWantsKeyboardFocus, &Component::setWantsKeyboardFocus, false, "Whether the component takes the keyboard focus, on a click or from code, and so gets the keys.")
+                                 .property (
+                                     ComponentIds::dropTypes,
+                                     [] (const Component& c) { return c.inputSignals != nullptr ? c.inputSignals->getDropTypes() : StringArray(); },
+                                     [] (Component& c, const StringArray& types)
+                                     {
+                                         if (c.inputSignals == nullptr && types.isEmpty())
+                                             return;
+
+                                         ComponentInputSignals::getOrCreate (c).setDropTypes (types);
+                                         c.notifyPropertyChanged (ComponentIds::dropTypes);
+                                     },
+                                     {},
+                                     "The types of the drags the drop handlers of the component take: those given to startDrag, and files and text. All of them when empty.")
+                                 .addProperty (ComponentProperty {
+                                     .name = ComponentIds::hitShape,
+                                     .type = Type::enumeration,
+                                     .defaultValue = "bounds",
+                                     .getter = [hitShapes] (const Component& c)
+                                     {
+                                         return var (hitShapes[static_cast<int> (c.getHitShape())]);
+                                     },
+                                     .setter = [hitShapes] (Component& c, const var& v)
+                                     {
+                                         if (const auto index = hitShapes.indexOf (v.toString()); index >= 0)
+                                             c.setHitShape (static_cast<HitShape> (index));
+                                     },
+                                     .isInherited = false,
+                                     .enumValues = hitShapes,
+                                     .description = "The area of the component that takes the pointer: its bounds, the ellipse fitting them, what its drawing paints, or nothing." })
+                                 .addSignals (ComponentInputSignals::makeSignals())
                                  .layoutProperty ("flexGrow", Type::number, 0.0, LayoutEffect::parent, "How much of the free space along the main axis the item takes.")
                                  .layoutProperty ("flexShrink", Type::number, 1.0, LayoutEffect::parent, "How much the item shrinks when the main axis overflows.")
                                  .layoutProperty ("flexBasis", Type::number, -1.0, LayoutEffect::parent, "The initial main size of the item, negative for automatic.")
@@ -3055,7 +3151,7 @@ void Component::invalidateCanvasesIfThemeChanged()
         return;
 
     // What the component keeps of its painting was painted with the theme as it was
-    flags.cachedTextureStale = true;
+    markPaintStale();
     subtreeDirty = true;
     markEffectCanvasDirty();
 }
@@ -3405,6 +3501,14 @@ void Component::internalMouseEnter (const MouseEvent& event)
 
     auto bailOutChecker = BailOutChecker (this);
 
+    if (inputSignals != nullptr)
+    {
+        inputSignals->hovered (ComponentInputSignals::enter, event);
+
+        if (bailOutChecker.shouldBailOut())
+            return;
+    }
+
     mouseEnter (event);
 
     if (bailOutChecker.shouldBailOut())
@@ -3428,6 +3532,14 @@ void Component::internalMouseExit (const MouseEvent& event)
     updateMouseCursor();
 
     auto bailOutChecker = BailOutChecker (this);
+
+    if (inputSignals != nullptr && isEnabled())
+    {
+        inputSignals->hovered (ComponentInputSignals::exit, event);
+
+        if (bailOutChecker.shouldBailOut())
+            return;
+    }
 
     mouseExit (event);
 
@@ -3458,7 +3570,13 @@ void Component::internalMouseDown (const MouseEvent& event)
     if (bailOutChecker.shouldBailOut())
         return;
 
-    mouseDown (event);
+    const auto isTaken = inputSignals != nullptr && inputSignals->pressed (bailOutChecker, event);
+
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    if (! isTaken)
+        mouseDown (event);
 
     if (bailOutChecker.shouldBailOut())
         return;
@@ -3479,6 +3597,14 @@ void Component::internalMouseMove (const MouseEvent& event)
         return;
 
     auto bailOutChecker = BailOutChecker (this);
+
+    if (inputSignals != nullptr)
+    {
+        inputSignals->hovered (ComponentInputSignals::move, event);
+
+        if (bailOutChecker.shouldBailOut())
+            return;
+    }
 
     mouseMove (event);
 
@@ -3502,7 +3628,13 @@ void Component::internalMouseDrag (const MouseEvent& event)
 
     auto bailOutChecker = BailOutChecker (this);
 
-    mouseDrag (event);
+    const auto isTaken = inputSignals != nullptr && inputSignals->dragged (event);
+
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    if (! isTaken)
+        mouseDrag (event);
 
     if (bailOutChecker.shouldBailOut())
         return;
@@ -3522,7 +3654,13 @@ void Component::internalMouseUp (const MouseEvent& event)
 
     auto bailOutChecker = BailOutChecker (this);
 
-    mouseUp (event);
+    const auto isTaken = inputSignals != nullptr && inputSignals->released (bailOutChecker, *this, event);
+
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    if (! isTaken)
+        mouseUp (event);
 
     if (bailOutChecker.shouldBailOut())
         return;
@@ -3539,13 +3677,7 @@ void Component::internalMouseDoubleClick (const MouseEvent& event)
 
     auto bailOutChecker = BailOutChecker (this);
 
-    // A listener taking the double click has it in place of the component
-    bool isTaken = false;
-
-    componentListeners.callChecked (bailOutChecker, [&] (ComponentListener& listener)
-    {
-        isTaken = listener.componentDoubleClicked (*this, event) || isTaken;
-    });
+    const auto isTaken = inputSignals != nullptr && inputSignals->doubleClicked (event);
 
     if (bailOutChecker.shouldBailOut())
         return;
@@ -3577,7 +3709,12 @@ void Component::internalMouseWheel (const MouseEvent& event, const MouseWheelDat
         const auto componentEvent = event.withPosition (component->getLocalPoint (this, event.getPosition()))
                                          .withSourceComponent (component);
 
-        if (component->mouseWheel (componentEvent, wheelData)
+        const auto isTaken = component->inputSignals != nullptr && component->inputSignals->wheeled (componentEvent, wheelData);
+
+        if (isTaken
+            || componentBailOutChecker.shouldBailOut()
+            || bailOutChecker.shouldBailOut()
+            || component->mouseWheel (componentEvent, wheelData)
             || componentBailOutChecker.shouldBailOut()
             || bailOutChecker.shouldBailOut())
             break;
@@ -3624,6 +3761,14 @@ void Component::internalGesture (const GestureEvent& event)
 
     auto bailOutChecker = BailOutChecker (this);
 
+    if (inputSignals != nullptr)
+    {
+        inputSignals->gestured (event);
+
+        if (bailOutChecker.shouldBailOut())
+            return;
+    }
+
     (this->*callback) (event);
 
     if (bailOutChecker.shouldBailOut())
@@ -3634,16 +3779,25 @@ void Component::internalGesture (const GestureEvent& event)
 
 //==============================================================================
 
+bool Component::internalDragAndDrop (DropPhase phase, const DragAndDropSourceDetails& details)
+{
+    const auto signal = static_cast<ComponentInputSignals::Signal> (ComponentInputSignals::dropEnter + static_cast<int> (phase));
+
+    return inputSignals != nullptr && inputSignals->dropped (*this, signal, details);
+}
+
+//==============================================================================
+
 bool Component::internalKeyDown (const KeyPress& keys, const Point<float>& position)
 {
-    return dispatchKey (keys, position, &Component::keyDown);
+    return dispatchKey (keys, position, true);
 }
 
 //==============================================================================
 
 bool Component::internalKeyUp (const KeyPress& keys, const Point<float>& position)
 {
-    return dispatchKey (keys, position, &Component::keyUp);
+    return dispatchKey (keys, position, false);
 }
 
 //==============================================================================
@@ -4122,7 +4276,7 @@ AffineTransform Component::getTransformToScreen() const
 
 //==============================================================================
 
-bool Component::dispatchKey (const KeyPress& keys, const Point<float>& position, KeyHandler handler)
+bool Component::dispatchKey (const KeyPress& keys, const Point<float>& position, bool isDown)
 {
     for (auto* component = this; component != nullptr; component = component->parentComponent)
     {
@@ -4131,7 +4285,10 @@ bool Component::dispatchKey (const KeyPress& keys, const Point<float>& position,
 
         auto bailOutChecker = BailOutChecker (component);
 
-        if ((component->*handler) (keys, position) || bailOutChecker.shouldBailOut())
+        if ((component->inputSignals != nullptr && component->inputSignals->keyed (keys, isDown)) || bailOutChecker.shouldBailOut())
+            return true;
+
+        if ((isDown ? component->keyDown (keys, position) : component->keyUp (keys, position)) || bailOutChecker.shouldBailOut())
             return true;
     }
 

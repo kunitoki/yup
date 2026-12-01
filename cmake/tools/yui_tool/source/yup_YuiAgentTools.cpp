@@ -112,7 +112,9 @@ var describeEvents()
     const auto event = var::object ({ { "type", "object" },
                                       { "properties", var::object ({ { "id", describeText ("The id of the component.") },
                                                                      { "path", describeText ("The path yui_inspect gives the component, for one with no id.") },
-                                                                     { "type", var::object ({ { "type", "string" }, { "enum", var (StringArray { "click", "doubleClick", "drag", "wheel", "hover" }) } }) },
+                                                                     { "type", var::object ({ { "type", "string" }, { "enum", var (StringArray { "click", "doubleClick", "longPress", "drag", "wheel", "hover", "press", "release" }) } }) },
+                                                                     { "button", var::object ({ { "type", "string" }, { "enum", var (StringArray { "left", "right", "middle" }) }, { "description", "The button a click, a long press, a drag or a press presses, the left one when not given." } }) },
+                                                                     { "modifiers", var::object ({ { "type", "array" }, { "items", var::object ({ { "type", "string" }, { "enum", var (StringArray { "shift", "ctrl", "alt", "command" }) } }) }, { "description", "The keys held during a click, a long press, a drag or a press." } }) },
                                                                      { "at", point ("Where in the component, as [x, y] from its top left. Its middle when not given.") },
                                                                      { "by", point ("How far a drag goes, as [dx, dy].") },
                                                                      { "to", point ("Where a drag ends, as [x, y] from the top left of the component.") },
@@ -402,13 +404,57 @@ Result playEvents (const var& arguments, YuiToolView& view, PointerSimulator& po
         const auto position = bounds.getTopLeft() + at;
         Component* received = nullptr;
 
+        // The button pressed and the keys held with it, the left one and none when not told
+        auto button = MouseEvent::leftButton;
+        int keys = 0;
+
+        if (const auto name = entry["button"].toString(); name.isNotEmpty())
+        {
+            if (name != "left" && name != "right" && name != "middle")
+                return Result::fail ("the 'button' of an event is left, right or middle");
+
+            button = name == "right" ? MouseEvent::rightButton : (name == "middle" ? MouseEvent::middleButton : MouseEvent::leftButton);
+        }
+
+        if (const auto* held = entry["modifiers"].getArray())
+        {
+            for (const auto& key : *held)
+            {
+                const auto name = key.toString();
+
+                if (name != "shift" && name != "ctrl" && name != "alt" && name != "command")
+                    return Result::fail ("the 'modifiers' of an event are shift, ctrl, alt and command");
+
+                keys |= name == "shift" ? KeyModifiers::shiftMask
+                      : name == "ctrl" ? KeyModifiers::controlMask
+                      : name == "alt" ? KeyModifiers::altMask
+                      : KeyModifiers::commandMask;
+            }
+        }
+
+        const KeyModifiers modifiers (keys);
+
         if (type == "click")
         {
-            received = pointer.click (position);
+            received = pointer.click (position, button, modifiers);
+        }
+        else if (type == "press")
+        {
+            pointer.moveTo (position);
+            received = pointer.press (button, modifiers);
+        }
+        else if (type == "release")
+        {
+            pointer.moveTo (position);
+            received = pointer.release();
         }
         else if (type == "doubleClick")
         {
             received = pointer.doubleClick (position);
+        }
+        else if (type == "longPress")
+        {
+            received = pointer.longPress (position, button, modifiers);
         }
         else if (type == "hover")
         {
@@ -419,9 +465,9 @@ Result playEvents (const var& arguments, YuiToolView& view, PointerSimulator& po
             Point<float> to, by;
 
             if (readPoint (entry["to"], to))
-                received = pointer.drag (position, bounds.getTopLeft() + to);
+                received = pointer.drag (position, bounds.getTopLeft() + to, 8, button, modifiers);
             else if (readPoint (entry["by"], by))
-                received = pointer.drag (position, position + by);
+                received = pointer.drag (position, position + by, 8, button, modifiers);
             else
                 return Result::fail ("a drag tells where it goes: 'by' as [dx, dy], or 'to' as [x, y] in the component");
         }
@@ -436,7 +482,7 @@ Result playEvents (const var& arguments, YuiToolView& view, PointerSimulator& po
         }
         else
         {
-            return Result::fail ("the 'type' of an event is click, doubleClick, drag, wheel or hover");
+            return Result::fail ("the 'type' of an event is click, doubleClick, longPress, drag, wheel, hover, press or release");
         }
 
         auto told = var::object ({ { "type", type } });

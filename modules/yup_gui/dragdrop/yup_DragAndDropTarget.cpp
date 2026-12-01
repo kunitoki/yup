@@ -108,13 +108,14 @@ bool DragAndDropTarget::dispatchItemDrop (Component& topmostComponent,
     {
         if (current->isVisible() && current->isEnabled())
         {
-            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
-            {
-                details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
+            details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
 
+            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
                 if (queryInterestedInDragSource (*target, details) && performItemDrop (*target, details))
                     return true;
-            }
+
+            if (current->internalDragAndDrop (Component::DropPhase::drop, details))
+                return true;
         }
     }
 
@@ -134,13 +135,13 @@ void DragAndDropTarget::dispatchItemDragEnter (Component& topmostComponent,
     {
         if (current->isVisible() && current->isEnabled())
         {
-            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
-            {
-                details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
+            details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
 
+            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
                 if (queryInterestedInDragSource (*target, details))
                     notifyItemDragEnter (*target, details);
-            }
+
+            current->internalDragAndDrop (Component::DropPhase::enter, details);
         }
     }
 }
@@ -156,13 +157,13 @@ void DragAndDropTarget::dispatchItemDragMove (Component& topmostComponent,
     {
         if (current->isVisible() && current->isEnabled())
         {
-            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
-            {
-                details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
+            details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
 
+            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
                 if (queryInterestedInDragSource (*target, details))
                     notifyItemDragMove (*target, details);
-            }
+
+            current->internalDragAndDrop (Component::DropPhase::move, details);
         }
     }
 }
@@ -178,10 +179,10 @@ void DragAndDropTarget::dispatchItemDragExit (Component& topmostComponent,
         if (current->isVisible() && current->isEnabled())
         {
             if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
-            {
                 if (queryInterestedInDragSource (*target, details))
                     notifyItemDragExit (*target, details);
-            }
+
+            current->internalDragAndDrop (Component::DropPhase::exit, details);
         }
     }
 }

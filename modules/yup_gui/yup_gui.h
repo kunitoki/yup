@@ -206,6 +206,7 @@
 #include "dragdrop/yup_DragAndDropSource.h"
 #include "dragdrop/yup_DragAndDropManager.h"
 #include "menus/yup_PopupMenu.h"
+#include "menus/yup_MenuComponent.h"
 #include "buttons/yup_Button.h"
 #include "buttons/yup_TextButton.h"
 #include "buttons/yup_ToggleButton.h"

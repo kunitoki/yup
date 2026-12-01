@@ -754,9 +754,14 @@ class YuiToolCliTests(unittest.TestCase):
         signals = {entry["name"]: entry for entry in slider["signals"]}
         self.assertEqual([argument["name"] for argument in signals["onValueChanged"]["arguments"]], ["value"])
 
-        # The signal of every component is told once, for the type they all derive from, with the new properties of a slider
+        # The signals of every component are told once, for the type they all derive from, each with the fields of its event
         self.assertNotIn("onDoubleClick", signals)
-        self.assertEqual([entry["name"] for entry in base["signals"]], ["onDoubleClick"])
+        shared = {entry["name"]: entry for entry in base["signals"]}
+        self.assertTrue({"onPress", "onDrag", "onRelease", "onClick", "onDoubleClick", "onWheel", "onKeyPress", "onDrop"} <= set(shared))
+        fields = {field["name"]: field["type"] for field in shared["onDrag"]["arguments"][0]["fields"]}
+        self.assertEqual(fields["dx"], "number")
+        self.assertEqual(fields["right"], "boolean")
+        self.assertEqual(fields["position"], "point")
         self.assertEqual(properties["fineDragModifier"]["values"], ["none", "shift", "ctrl", "alt", "command"])
         self.assertEqual(properties["fineDragModifier"]["default"], "shift")
         self.assertEqual(properties["resetModifier"]["default"], "alt")
@@ -1359,6 +1364,32 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(ask("hover", 'fragment: "fx/crt'), {})
         self.assertEqual(ask("definition", 'fragment: "fx/crt'), {})
 
+    def test_complete_tells_the_fields_of_the_event_a_handler_names(self):
+        handlers = ('Column {\n'
+                    '    Slider { onPress: (e) => if (e.) take (); }\n'
+                    '    Slider { onDrag: (e) => { action ("moved", e.); } }\n'
+                    '    Slider { onValueChanged: (v) => action ("a", v.); }\n'
+                    '    Slider { onPress: (e) => { } }\n'
+                    '}\n')
+        self.write("handlers.yui", handlers)
+
+        def labels(marker, inside=0):
+            found = self.ask("complete", "handlers.yui", "--at", self.place(handlers, marker, inside))
+            return {item["label"]: item for item in found["items"]}
+
+        # After the name a handler gives the event of its signal: the fields of that event
+        pressed = labels("if (e.")
+        self.assertEqual((pressed["x"]["detail"], pressed["right"]["detail"], pressed["position"]["detail"]), ("number", "boolean", "point"))
+        self.assertEqual(pressed["x"]["kind"], "field")
+        self.assertNotIn("dx", pressed)
+        self.assertIn("dx", labels('"moved", e.'))
+
+        # An argument that is a value has none
+        self.assertEqual(labels('"a", v.'), {})
+
+        # In the block of a handler: what it can call
+        self.assertTrue({"action", "set", "take", "drag", "if"} <= set(labels("(e) => { }", 2)))
+
     def test_complete_tells_the_shaders_and_what_they_take(self):
         self.write("fx.yui", SHADERS)
 
@@ -1714,6 +1745,34 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(tuple(int.from_bytes(scaled[offset:offset + 4], "big") for offset in (16, 20)), (16, 16))
         self.assertTrue(self.call("yui_render", file="ui.yui", scale=9)[0])
 
+    def test_mcp_plays_the_button_and_the_keys_of_a_pointer_event(self):
+        self.write("ui.yui", 'Component {\n'
+                             '    width: 200; height: 100;\n'
+                             '    Component { id: pad; x: 0; y: 0; width: 100; height: 100;\n'
+                             '                onPress: (e) => if (e.right && e.shift) action ("menu", e.x); else if (e.middle) action ("middle", 0);\n'
+                             '                onLongPress: (e) => action ("held", e.x);\n'
+                             '                onRelease: (e) => action ("released", e.x - e.startX); }\n'
+                             '}\n')
+
+        def play(*events):
+            failed, text, _ = self.call("yui_inspect", file="ui.yui", events=list(events))
+            self.assertFalse(failed, text)
+            return [(action["name"], action["arguments"]) for action in json.loads(text)["actions"]]
+
+        # The handlers of the interface read the button pressed and the keys held
+        self.assertEqual(play({"id": "pad", "type": "click"}), [("released", [0])])
+        self.assertEqual(play({"id": "pad", "type": "click", "at": [20, 30], "button": "right", "modifiers": ["shift"]}), [("menu", [20]), ("released", [0])])
+        self.assertEqual(play({"id": "pad", "type": "drag", "by": [40, 0], "button": "middle"})[0], ("middle", [0]))
+
+        # A long press is not waited for
+        self.assertEqual(play({"id": "pad", "type": "longPress", "at": [20, 30]}), [("held", [20]), ("released", [0])])
+
+        # A press and its release are two events, with what is between them
+        self.assertEqual(play({"id": "pad", "type": "press", "at": [10, 10]}, {"id": "pad", "type": "release", "at": [60, 10]}), [("released", [50])])
+
+        for events in ([{"id": "pad", "type": "click", "button": "fourth"}], [{"id": "pad", "type": "click", "modifiers": ["hyper"]}]):
+            self.assertTrue(self.call("yui_inspect", file="ui.yui", events=events)[0], events)
+
     def test_mcp_plays_pointer_events_and_tells_what_they_did(self):
         self.write("ui.yui", INTERACTIVE)
         self.write("ui.models.json", json.dumps({"model": {"power": False, "gain": 0.25}}))
@@ -1774,6 +1833,38 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(len(steps(told)), 4)
         self.assertEqual(told["changed"], {"seq": {"wide": [False, True], "steps": {"3": [False, True]}}})
         self.assertEqual([(action["name"], action["arguments"]) for action in told["actions"]], [("step", [3])])
+
+    def test_mcp_follows_the_conditions_components_are_made_by(self):
+        conditional = ('Column {\n'
+                       '    if (ui.advanced) {\n'
+                       '        Slider { onPress: (e) => { if (e.right) { } } }\n'
+                       '    }\n'
+                       '    else { Label { text: "plain"; } }\n'
+                       '}\n')
+        self.write("ui.yui", conditional)
+
+        # What a condition reads is found lacking as holding, so that what its block reads is found too
+        self.assertEqual(json.loads(self.call("yui_check", file="ui.yui")[1])["missingModels"], {"ui": {"advanced": True}})
+
+        def children(advanced):
+            self.write("ui.models.json", json.dumps({"ui": {"advanced": advanced}}))
+            failed, text, _ = self.call("yui_inspect", file="ui.yui")
+            self.assertFalse(failed, text)
+            return [child["type"] for child in json.loads(text)["root"]["children"]]
+
+        self.assertEqual(children(True), ["Slider"])
+        self.assertEqual(children(False), ["Label"])
+
+        def labels(marker, inside=0):
+            found = self.ask("complete", "ui.yui", "--at", self.place(conditional, marker, inside))
+            return {item["label"] for item in found["items"]}
+
+        # In the block of a condition: what the element around it holds
+        self.assertTrue({"Slider", "gap", "if", "repeat"} <= labels("if (ui.advanced) {"))
+
+        # In the block of a condition of a handler: what a handler calls
+        self.assertTrue({"action", "take", "if"} <= labels("if (e.right) { }", 2))
+        self.assertNotIn("Slider", labels("if (e.right) { }", 2))
 
     def test_mcp_follows_what_buttons_select_and_handlers_set(self):
         self.write("ui.yui", SELECTED)

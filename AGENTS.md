@@ -30,8 +30,9 @@ Copyright line for new files: `Copyright (c) 2026 - kunitoki@gmail.com`.
 12. Update `docs/` with effective and user targeted documentation (no extensive internal details if not needed).
 13. Update `website/` descriptions and modules if they change.
 14. Add a **brief** `CHANGELOG.md` entry when the change warrants it. Changes for unreleased features should not get a new entry. Keep order and structure.
-15. Surgical edits: every changed line traces to the request. Don't reformat or refactor adjacent code; do clean up orphans your own change created.
-16. Avoid the use of em-dashes, just use `-`.
+15. Show every `.yui` feature or fix in the YUI demo (`examples/graphics/data/yui`, listed in `examples/graphics/source/examples/YuiDrawing.h`): extend the page it belongs to rather than adding one, merge pages that overlap and keep them good-looking.
+16. Surgical edits: every changed line traces to the request. Don't reformat or refactor adjacent code; do clean up orphans your own change created.
+17. Avoid the use of em-dashes, just use `-`.
 
 ## Style
 

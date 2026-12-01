@@ -1,7 +1,7 @@
 // Drawing: the elements a drawing is written with, one component for each group of them. The
 // drawings are the ones of the documentation, scaled to their component by a viewBox: shapes,
 // paints, text, scopes (group, layer, mask, clip), filters, repeats, nested drawings, patterns
-// and markers. Nothing here reads a widget: see series.yui, parts.yui and controls.yui for that.
+// and markers. Nothing here reads a widget: see series.yui and skins.yui for that.
 
 // Every shape, each with a fill or a stroke.
 drawing Shapes {

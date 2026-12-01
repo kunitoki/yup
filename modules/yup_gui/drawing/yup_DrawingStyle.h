@@ -365,6 +365,18 @@ public:
     */
     std::vector<ElementBounds> measureElements (const Component& component);
 
+    /** Returns the outline of the shapes the drawing paints for a component, with the areas of its images.
+
+        It is what takes the pointer of a component whose hit shape is Component::HitShape::drawing.
+        The shapes are those measureElements() tells, under the transforms of the groups and the
+        viewports around them: a text has no outline, and neither has what a shader or a part paints.
+        The drawing is evaluated each time this is called, as it is to be painted: a component
+        keeps the outline until it is repainted.
+
+        @param component  The component the drawing paints.
+    */
+    std::optional<Path> getOutline (const Component& component) override;
+
 private:
     //==============================================================================
     struct Node;
@@ -432,6 +444,7 @@ private:
     std::vector<std::unique_ptr<FilterSource>> filterSources;
     const Font* paintFont = nullptr;
     const Component* paintedComponent = nullptr;
+    Path* measuredOutline = nullptr;
     uint32 paintSerial = 0;
     std::vector<var> propertyValues;
     std::vector<DrawingScope::ArrayInput> propertyArrays;

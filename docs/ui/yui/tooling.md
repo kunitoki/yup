@@ -222,6 +222,10 @@ palette roles and the names of the `colors.` constants. Editors build their comp
 
 - `properties` and `signals` are the ones the type declares itself. The others
   come from its `base`, which the root type doesn't have.
+- An argument of a signal that is an object, as the event of `onPress`, lists
+  its members as `fields`, each with a `name` and a `type`. A signal whose
+  handler can take what it tells from the component has `canBeTaken`. See
+  [Input and behavior](input.md).
 - `description` tells what the type is, when the type says so, as the elements
   of a 3D scene do.
 - `type` is `number`, `integer`, `boolean`, `string`, `color`, `point`,
@@ -432,7 +436,9 @@ known, a `detail` and a `documentation`: the component types and the
 properties and signals of the one the place is in, the elements and properties
 of a drawing, the values of an enumeration, the drawings, shaders and palettes
 declared, the properties of the shader a rule or a `use` names, the colors
-after `palette.`, the tokens after `tokens.` and the properties of a model.
+after `palette.`, the tokens after `tokens.`, the properties of a model, the
+fields of an event after the name its handler gives it, and the calls a block
+of a handler holds.
 Without `--models`, the `<name>.models.json` next to the file is used.
 
 `definition` answers the `file`, `line` and `column` what is named at the place
@@ -552,10 +558,22 @@ is replaced. The image is still returned.
 ```
 
 `events` are played in order before `yui_inspect` tells the layout or
-`yui_render` draws. A `type` is `click`, `doubleClick`, `drag`, `wheel` or
-`hover`, on a component named by its `id` or its `path`. `at` is a point in
-the component, its middle when not given. A drag goes `by` a distance or `to`
-a point of the component, and a wheel turns by a `delta`.
+`yui_render` draws. A `type` is `click`, `doubleClick`, `longPress`, `drag`,
+`wheel`, `hover`, `press` or `release`, on a component named by its `id` or
+its `path`. A long press is not waited for.
+`at` is a point in the component, its middle when not given. A drag goes `by`
+a distance or `to` a point of the component, and a wheel turns by a `delta`.
+
+A click, a long press, a drag and a press take a `button`, `left` when not given, `right` or
+`middle`, and the `modifiers` held, a list of `shift`, `ctrl`, `alt` and
+`command`, which the [handlers](input.md) of the interface read. A `press`
+holds its button until a `release`, so what is between them is shown pressed:
+
+```json
+"events": [ { "id": "knob", "type": "click", "button": "right" },
+            { "id": "knob", "type": "drag", "by": [0, -40], "modifiers": ["shift"] },
+            { "id": "pad", "type": "press", "at": [10, 10] } ]
+```
 
 An event goes where a pointer at that place would, so the answer tells what
 it did:

@@ -577,6 +577,73 @@ TEST_F (YuiParserTest, ParsesHandlerArgumentsBlocksAndChangedHandlers)
     EXPECT_EQ (parseError ("Column { onClick: { action (\"a\");"), "1:34: Expected '}'");
 }
 
+TEST_F (YuiParserTest, ParsesConditionsAmongComponents)
+{
+    const auto result = YuiParser::parse ("Column {\n"
+                                          "    if (params.advanced) { Slider { id: detune; } }\n"
+                                          "    else if (params.mode == 2) { Label { } }\n"
+                                          "    else { Component { } }\n"
+                                          "    Label { }\n"
+                                          "}");
+
+    ASSERT_TRUE (result.wasOk()) << result.diagnostics.front().toString();
+
+    const auto readChain = [] (const DataTree& document)
+    {
+        StringArray chain;
+
+        for (const auto& child : document.getChildWithName ("Column"))
+            chain.add (child.getType().toString() + (child.hasProperty ("else") ? " else" : "") + (child.hasProperty ("condition") ? " (" + child.getProperty ("condition").toString() + ")" : "")
+                       + " " + String (child.getNumChildren()));
+
+        return chain.joinIntoString (", ");
+    };
+
+    // Each block is an element of its own, the ones after an `else` marked as such, where they are written
+    EXPECT_EQ (readChain (result.document), "if (params.advanced) 1, if else (params.mode == 2) 1, if else 1, Label 0");
+    EXPECT_EQ (result.document.getChildWithName ("Column").getChild (0).getChild (0).getType().toString(), "Slider");
+
+    // What is written back parses to the same blocks
+    const auto again = YuiParser::parse (YuiWriter::write (result.document));
+    ASSERT_TRUE (again.wasOk()) << again.diagnostics.front().toString();
+    EXPECT_EQ (readChain (again.document), readChain (result.document));
+
+    EXPECT_EQ (parseError ("Column { else { Label { } } }"), "1:10: An 'else' follows the block of an 'if'");
+    EXPECT_EQ (parseError ("Column { if () { Label { } } }"), "1:14: Unexpected character ')'");
+    EXPECT_EQ (parseError ("Column { if (a) { Label { } } else Label { } }"), "1:36: Expected '{'");
+}
+
+TEST_F (YuiParserTest, ParsesConditionsInHandlers)
+{
+    const auto result = YuiParser::parse ("Column {\n"
+                                          "    onPress: (e) => if (e.right) { take (); action (\"menu\"); } else if (e.alt) pass (); else drag (self.opacity);\n"
+                                          "    onWheel: if (hovered) { action (\"a\"); }\n"
+                                          "    onClick: { if (enabled) action (\"b\"); action (\"c\"); }\n"
+                                          "    gap: 4;\n"
+                                          "}");
+
+    ASSERT_TRUE (result.wasOk()) << result.diagnostics.front().toString();
+
+    const auto column = result.document.getChildWithName ("Column");
+    EXPECT_EQ (column.getProperty ("onPress").toString(), "(e) => if (e.right) { take (); action (\"menu\"); } else if (e.alt) pass (); else drag (self.opacity)");
+    EXPECT_EQ (column.getProperty ("onWheel").toString(), "if (hovered) { action (\"a\"); }");
+    EXPECT_EQ (column.getProperty ("onClick").toString(), "{ if (enabled) action (\"b\"); action (\"c\"); }");
+    EXPECT_EQ (column.getProperty ("gap").toString(), "4");
+
+    // What is written back parses to the same handlers
+    const auto again = YuiParser::parse (YuiWriter::write (result.document));
+    ASSERT_TRUE (again.wasOk()) << again.diagnostics.front().toString();
+    EXPECT_EQ (again.document.getChildWithName ("Column").getProperty ("onPress").toString(), column.getProperty ("onPress").toString());
+
+    // A name starting as the keyword is a value like any other
+    const auto named = YuiParser::parse ("Column { gap: iffy * 2; }");
+    ASSERT_TRUE (named.wasOk()) << named.diagnostics.front().toString();
+    EXPECT_EQ (named.document.getChildWithName ("Column").getProperty ("gap").toString(), "iffy * 2");
+
+    EXPECT_EQ (parseError ("Column { onPress: if e.right take (); }"), "1:22: Expected '('");
+    EXPECT_EQ (parseError ("Column { onPress: if (e.right) take () else pass (); }"), "1:40: Expected ';'");
+}
+
 TEST_F (YuiParserTest, ParsesPropertyDeclarationsInStyleRules)
 {
     const auto result = YuiParser::parse ("style { Slider.knob { property glow: number = 0; transition: glow 150ms; } }");

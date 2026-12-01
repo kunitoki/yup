@@ -1771,7 +1771,7 @@ TEST_F (YuiDocumentTests, TheSchemaDescribesTheGrammarAndTheComponentTypes)
     };
 
     // Each element of the grammar once, and each registered type
-    EXPECT_EQ (schema->getNodeTypeNames().size(), 53 + static_cast<int> (ComponentTypeRegistry::getInstance().getRegisteredTypes().size()));
+    EXPECT_EQ (schema->getNodeTypeNames().size(), 54 + static_cast<int> (ComponentTypeRegistry::getInstance().getRegisteredTypes().size()));
 
     // The document holds its blocks, then the components of every type
     const auto inDocument = childrenOf ("yui").allowedTypes;

@@ -92,6 +92,9 @@ void DragAndDropManager::finishNativeDrag (std::optional<DragAndDropAction> perf
         if (source->onDragEnded)
             source->onDragEnded (data, action);
     }
+
+    if (auto* component = sourceComponentRef.get(); component != nullptr && component->inputSignals != nullptr)
+        component->inputSignals->dragEnded (data, performed.value_or (DragAndDropAction::none) != DragAndDropAction::none);
 }
 
 bool DragAndDropManager::beginSession (DragAndDropSource& source, Component& component, DragAndDropSource::DragOptions&& options)
@@ -121,6 +124,7 @@ bool DragAndDropManager::beginSession (DragAndDropSource& source, Component& com
 void DragAndDropManager::endSession (DragAndDropAction performed)
 {
     const auto data = currentData;
+    const auto sourceComponentRef = sourceComponent;
 
     Desktop::getInstance()->removeGlobalMouseListener (this);
 
@@ -149,6 +153,10 @@ void DragAndDropManager::endSession (DragAndDropAction performed)
     hoveredComponent = nullptr;
     externalDragData = {};
     cancelled = false;
+
+    // The handler of the signal is told once the session is over, as it may start another or remove the component
+    if (auto* component = sourceComponentRef.get(); component != nullptr && component->inputSignals != nullptr)
+        component->inputSignals->dragEnded (data, performed != DragAndDropAction::none);
 }
 
 void DragAndDropManager::cancelDrag()

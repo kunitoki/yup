@@ -739,6 +739,25 @@ private:
             {
                 transaction.addChild (mark (parseRepeat(), start));
             }
+            else if (name == "if" && ! insideDrawing && lookingAt ("("))
+            {
+                transaction.addChild (mark (parseCondition (false), start));
+
+                // The blocks made when the conditions before them do not hold, up to the one with no condition
+                for (auto isLast = false; ! isLast && lookingAtWord ("else");)
+                {
+                    const auto elseStart = position;
+                    position += 4;
+
+                    const auto block = parseCondition (true);
+                    isLast = ! block.hasProperty ("condition");
+                    transaction.addChild (mark (block, elseStart));
+                }
+            }
+            else if (name == "else" && ! lookingAt (":"))
+            {
+                throw Error { start, "An 'else' follows the block of an 'if'" };
+            }
             else if (insideDrawing && isNamedDrawingBlock (name) && lookingAtIdentifier())
             {
                 transaction.addChild (mark (parseNamedDrawingBlock (name), start));
@@ -787,7 +806,8 @@ private:
         return DataTree ("changed", { { "property", property }, { "handler", parseValueText() } });
     }
 
-    // A value, or a handler: optional argument names `(a, b) =>`, then a call or a block of calls `{ a (); b (); }`
+    // A value, or a handler: optional argument names `(a, b) =>`, then a call, a block of statements
+    // `{ a (); b (); }` or a condition `if (c) a (); else b ();`
     String parseValueText()
     {
         skipWhitespace();
@@ -800,7 +820,7 @@ private:
 
         skipWhitespace();
 
-        if (text[position] != '{')
+        if (text[position] != '{' && ! lookingAtWord ("if"))
         {
             const auto value = parseExpressionText();
             const auto result = hasArgumentNames ? String::fromUTF8 (text + start, position - start).trimEnd() : value;
@@ -808,17 +828,56 @@ private:
             return result;
         }
 
-        ++position;
+        const auto end = skipStatement();
 
-        while (nextMember())
+        // A value is kept without the `;` it ends with, as the one of a call is
+        auto result = String::fromUTF8 (text + start, end - start);
+
+        if (result.endsWithChar (';'))
+            result = result.dropLastCharacters (1).trimEnd();
+
+        match (";");
+        return result;
+    }
+
+    // A statement of a handler: a call, a block of statements, or a condition choosing between two statements.
+    // Returns where it ends, which is before what looking for an `else` skips
+    int skipStatement()
+    {
+        const ScopedValueSetter<int> nesting (nestingDepth, nestingDepth + 1);
+
+        if (nestingDepth > detail::maxYuiNestingDepth)
+            throw Error { position, "Statements are nested more than " + String (detail::maxYuiNestingDepth) + " deep" };
+
+        if (match ("{"))
+        {
+            while (nextMember())
+                skipStatement();
+
+            return position;
+        }
+
+        if (! lookingAtWord ("if"))
         {
             parseExpressionText();
             expect (";");
+            return position;
         }
 
-        const auto result = String::fromUTF8 (text + start, position - start);
-        match (";");
-        return result;
+        position += 2;
+        expect ("(");
+        parseExpressionText();
+        expect (")");
+
+        auto end = skipStatement();
+
+        if (lookingAtWord ("else"))
+        {
+            position += 4;
+            end = skipStatement();
+        }
+
+        return end;
     }
 
     // Skips `(name, ...) =>`, returning false when the text isn't that
@@ -873,6 +932,32 @@ private:
         DataTree repeat ("repeat", { { "name", name }, { "from", from }, { "to", to } });
         parseBody (repeat);
         return repeat;
+    }
+
+    // The block of `if (condition) { ... }`, or the one following an `else`: `else if (condition) { ... }` or `else { ... }`
+    DataTree parseCondition (bool isElse)
+    {
+        DataTree condition ("if");
+
+        {
+            auto transaction = condition.beginTransaction();
+
+            if (isElse)
+                transaction.setProperty ("else", "true");
+
+            if (! isElse || lookingAtWord ("if"))
+            {
+                if (isElse)
+                    position += 2;
+
+                expect ("(");
+                transaction.setProperty ("condition", parseExpressionText());
+                expect (")");
+            }
+        }
+
+        parseBody (condition);
+        return condition;
     }
 
     // Values are kept as written, the expression parser only finds where they end. A value starting
@@ -958,6 +1043,15 @@ private:
     {
         skipWhitespace();
         return std::strncmp (text + position, token, std::strlen (token)) == 0;
+    }
+
+    bool lookingAtWord (const char* word)
+    {
+        if (! lookingAt (word))
+            return false;
+
+        const auto next = text[position + (int) std::strlen (word)];
+        return ! isIdentifierStart (next) && ! CharacterFunctions::isDigit (next);
     }
 
     bool lookingAtIdentifier()

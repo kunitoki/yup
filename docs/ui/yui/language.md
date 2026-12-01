@@ -220,7 +220,9 @@ A `component` block also declares:
 `from` to `to - 1`, see [Scopes](drawing.md#scopes). A `let` only exists
 inside drawings. A `repeat` among components makes the components it holds
 once per integer, see [Repeating
-components](documents.md#repeating-components).
+components](documents.md#repeating-components), and `if (condition) { ... }`
+makes them while its condition holds, see [Conditional
+components](documents.md#conditional-components).
 
 Inside a drawing, `drawing Name { ... }`, `pattern Name { ... }` and
 `marker Name { ... }` define a drawing, a tile and a marker for the elements
@@ -239,9 +241,11 @@ bindings](documents.md#two-way-bindings).
 
 A property named after a signal is a handler: a call, either an action
 registered by the application, a property to set or to edit as text, or a
-signal of the enclosing component, or a block of calls. `(a, b) =>` names the
-signal's arguments, and `changed property: handler;` runs a handler when a
-property changes. Every component has the signal `onDoubleClick`:
+signal of the enclosing component, a block of calls, or a condition written
+`if (condition) statement else statement`. `(a, b) =>` names the signal's
+arguments, and `changed property: handler;` runs a handler when a property
+changes. Every component has signals for the pointer, the keys and what is
+dropped on it, whose argument is an event read by its fields:
 
 ```yui
 TextButton { text: "Reset"; onClick: action ("reset"); }
@@ -250,9 +254,13 @@ Label      { text: "Cutoff"; onDoubleClick: edit (params.cutoff); }
 Slider     { onValueChanged: (v) => root.onChanged (v); }
 TextButton { onClick: { action ("save"); root.onDone (); } }
 Slider     { changed value: (v) => action ("log", v); }
+Component  { onPress: (e) => if (e.right) { take (); action ("menu", e.x, e.y); } else drag (self.opacity); }
 ```
 
-See [Handlers and actions](documents.md#handlers-and-actions) and
+`if` and `else` are keywords: a value can't start with them.
+
+See [Handlers and actions](documents.md#handlers-and-actions),
+[Input and behavior](input.md) and
 [Editing a value as text](documents.md#editing-a-value-as-text).
 
 ## Imports

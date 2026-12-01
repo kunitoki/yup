@@ -294,3 +294,19 @@ TEST (KeyPressTests, ModifiersCombinations)
     EXPECT_TRUE (press.getModifiers().isControlDown());
     EXPECT_FALSE (press.getModifiers().isAltDown());
 }
+
+TEST (KeyPressTests, KeyNames)
+{
+    EXPECT_EQ (String ("a"), KeyPress (KeyPress::textAKey).getKeyName());
+    EXPECT_EQ (String ("z"), KeyPress (KeyPress::textZKey).getKeyName());
+    EXPECT_EQ (String ("7"), KeyPress (KeyPress::number7Key).getKeyName());
+    EXPECT_EQ (String ("-"), KeyPress (KeyPress::minusKey).getKeyName());
+    EXPECT_EQ (String ("space"), KeyPress (KeyPress::spaceKey).getKeyName());
+    EXPECT_EQ (String ("return"), KeyPress (KeyPress::enterKey).getKeyName());
+    EXPECT_EQ (String ("pageDown"), KeyPress (KeyPress::pageDownKey).getKeyName());
+    EXPECT_EQ (String ("f12"), KeyPress (KeyPress::f12Key).getKeyName());
+    EXPECT_EQ (String ("kp3"), KeyPress (KeyPress::kp3Key).getKeyName());
+    EXPECT_EQ (String ("kpAdd"), KeyPress (KeyPress::kpAddKey).getKeyName());
+    EXPECT_TRUE (KeyPress().getKeyName().isEmpty());
+    EXPECT_TRUE (KeyPress (KeyPress::world1Key).getKeyName().isEmpty());
+}

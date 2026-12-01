@@ -91,11 +91,15 @@ public:
     void leave();
 
     //==============================================================================
-    /** Moves the pointer to a position, then presses and releases the left button.
+    /** Moves the pointer to a position, then presses and releases a button.
+
+        @param position   Where the button is pressed and released.
+        @param button     The button, the left one when not given.
+        @param modifiers  The keys held during the click.
 
         @returns The component clicked, or nullptr.
     */
-    Component* click (Point<float> position);
+    Component* click (Point<float> position, MouseEvent::Buttons button = MouseEvent::leftButton, KeyModifiers modifiers = {});
 
     /** Clicks twice at a position, the second click being a double click.
 
@@ -103,15 +107,30 @@ public:
     */
     Component* doubleClick (Point<float> position);
 
-    /** Presses the left button at a position, moves to another in steps and releases it.
+    /** Presses a button at a position, holds it still as long as a long press takes and releases it.
 
-        @param from      Where the button is pressed.
-        @param to        Where it is released.
-        @param numSteps  How many moves are made between the two, at least one.
+        The time is not waited for: the component pressed is told it went by, which emits its
+        `onLongPress` signal. No click follows, as none follows a long press.
+
+        @param position   Where the button is pressed and released.
+        @param button     The button, the left one when not given.
+        @param modifiers  The keys held during the press.
+
+        @returns The component pressed, or nullptr.
+    */
+    Component* longPress (Point<float> position, MouseEvent::Buttons button = MouseEvent::leftButton, KeyModifiers modifiers = {});
+
+    /** Presses a button at a position, moves to another in steps and releases it.
+
+        @param from       Where the button is pressed.
+        @param to         Where it is released.
+        @param numSteps   How many moves are made between the two, at least one.
+        @param button     The button, the left one when not given.
+        @param modifiers  The keys held during the drag.
 
         @returns The component dragged, or nullptr.
     */
-    Component* drag (Point<float> from, Point<float> to, int numSteps = 8);
+    Component* drag (Point<float> from, Point<float> to, int numSteps = 8, MouseEvent::Buttons button = MouseEvent::leftButton, KeyModifiers modifiers = {});
 
     /** Moves the pointer to a position without a move event, as a wheel does, and turns the wheel.
 
@@ -122,6 +141,21 @@ public:
                  does not use it, or nullptr.
     */
     Component* wheel (Point<float> position, Point<float> delta);
+
+    /** Changes the keys held, as pressing or releasing one does while the pointer stays where it
+        is: the next event tells them. A release lets them all go.
+
+        @param newModifiers  The keys held from now on.
+    */
+    void setModifiers (KeyModifiers newModifiers) noexcept { modifiers = newModifiers; }
+
+    /** Sends a gesture to the component wanting it under where it is, as a window does.
+
+        @param event  The gesture, at a position of the top level component.
+
+        @returns The component the gesture was sent to, or nullptr when none wants it there.
+    */
+    Component* gesture (const GestureEvent& event);
 
     //==============================================================================
     /** Returns where the pointer is. */

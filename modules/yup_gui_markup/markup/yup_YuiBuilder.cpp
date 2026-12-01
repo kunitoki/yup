@@ -74,16 +74,22 @@ const Identifier& drawingProperty()
     return identifier;
 }
 
-const Identifier& doubleClickSignal()
-{
-    static const Identifier identifier ("onDoubleClick");
-    return identifier;
-}
-
 const Identifier& repeatType()
 {
     static const Identifier identifier ("repeat");
     return identifier;
+}
+
+const Identifier& conditionType()
+{
+    static const Identifier identifier ("if");
+    return identifier;
+}
+
+// What makes the components it holds a number of times: a repeat, and a condition, which makes them once or not at all
+bool isRepeatedBlock (const DataTree& element)
+{
+    return element.getType() == repeatType() || element.getType() == conditionType();
 }
 
 constexpr int maxRepeatedComponents = 1024;
@@ -600,14 +606,14 @@ bool YuiBuilder::bindRanges()
 
     for (auto& range : ranges)
     {
-        const auto bindEnd = [&] (const Identifier& name, const char* end, const var& used)
+        const auto bindEnd = [&] (const Identifier& name, const char* end, const var& used, ComponentProperty::Type type = ComponentProperty::Type::integer)
         {
-            const auto bound = bindings.bind (*range.parent, name, range.element.getProperty (end).toString(), ComponentProperty::Type::integer, resolverFor (*range.scope), nullptr, range.scope->locals.get());
+            const auto bound = bindings.bind (*range.parent, name, range.element.getProperty (end).toString(), type, resolverFor (*range.scope), nullptr, range.scope->locals.get());
 
             if (bound.failed())
             {
-                report (String ("repeat.") + end + ": " + bound.getErrorMessage(), range.element, Identifier (end));
-                range.parent->setProperty (name, 0);
+                report (range.element.getType().toString() + "." + end + ": " + bound.getErrorMessage(), range.element, Identifier (end));
+                range.parent->setProperty (name, type == ComponentProperty::Type::boolean ? var (false) : var (0));
             }
 
             // An end is an integer, so it only changes when the repeat has other turns to run
@@ -616,8 +622,16 @@ bool YuiBuilder::bindRanges()
                 rangeChanged();
             }));
 
-            return range.parent->getProperty (name) != used;
+            // One that was not known is now, whatever it is: nothing, which is no value, compares equal to zero and to false
+            return used.isVoid() || range.parent->getProperty (name) != used;
         };
+
+        // A condition is a range of one turn or none, whose end is whether it holds
+        if (range.element.getType() == conditionType())
+        {
+            hasChanged |= bindEnd (range.toName, "condition", range.usedTo, ComponentProperty::Type::boolean);
+            continue;
+        }
 
         hasChanged |= bindEnd (range.fromName, "from", range.usedFrom);
         hasChanged |= bindEnd (range.toName, "to", range.usedTo);
@@ -666,7 +680,7 @@ void YuiBuilder::resetBindings()
     pending.clear();
     connections.clear();
     watchers.clear();
-    doubleClickWatchers.clear();
+    valueDrags.clear();
     valueEditor.close();
 
     for (auto& [name, model] : models)
@@ -1072,8 +1086,8 @@ Result YuiBuilder::checkChildTypes (const DataTree& parent)
 {
     for (const auto& child : parent)
     {
-        // What a repeat holds are children of the element the repeat is in
-        const auto isRepeat = child.getType() == repeatType();
+        // What a repeat or a condition holds are children of the element it is in
+        const auto isRepeat = isRepeatedBlock (child);
 
         if (! isRepeat && ! detail::isYuiComponentElement (child))
             continue;
@@ -1168,7 +1182,7 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
         if (child.getType() == bindType || child.getType() == changedType)
             continue;
 
-        if (child.getType() == repeatType())
+        if (isRepeatedBlock (child))
         {
             createRepeated (child, *component, scope, {});
             continue;
@@ -1188,8 +1202,10 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
 
 void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scope& scope, const String& turn)
 {
+    const auto isCondition = repeat.getType() == conditionType();
     const auto name = repeat.getProperty ("name").toString();
-    const auto key = "__repeat_" + makeElementKey (repeat) + (turn.isNotEmpty() ? "_" + turn.replaceCharacter ('/', '_') : String());
+    const auto turnKey = turn.isNotEmpty() ? "_" + turn.replaceCharacter ('/', '_') : String();
+    const auto key = "__repeat_" + makeElementKey (repeat) + turnKey;
     const Identifier fromName (key + "_from");
     const Identifier toName (key + "_to");
 
@@ -1203,16 +1219,70 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
         return text.isNotEmpty() && text.containsOnly ("0123456789") ? var (text.getIntValue()) : var();
     };
 
-    const auto from = readEnd (fromName, "from");
-    const auto to = readEnd (toName, "to");
+    const auto makeConditionName = [&turnKey] (const DataTree& block)
+    {
+        return Identifier ("__if_" + makeElementKey (block) + turnKey);
+    };
 
-    ranges.push_back ({ &parent, &scope, repeat, fromName, toName, from, to });
+    // Whether the condition of a block holds: as it was when it was last known, else as it is written when that is
+    // `true` or `false`. A block with none, the last of its chain, always does
+    const auto readCondition = [&] (const DataTree& block) -> var
+    {
+        if (! block.hasProperty ("condition"))
+            return true;
 
-    if (from.isVoid() || to.isVoid())
-        return;
+        if (const auto known = parent.getProperty (makeConditionName (block)); ! known.isVoid())
+            return static_cast<bool> (known);
 
-    const auto first = static_cast<int> (from);
-    auto count = static_cast<int64> (static_cast<int> (to)) - first;
+        const auto text = block.getProperty ("condition").toString().trim();
+        return text == "true" ? var (true) : (text == "false" ? var (false) : var());
+    };
+
+    int first = 0;
+    int64 count = 0;
+
+    if (isCondition)
+    {
+        auto holds = readCondition (repeat);
+
+        if (repeat.hasProperty ("condition"))
+            ranges.push_back ({ &parent, &scope, repeat, {}, makeConditionName (repeat), {}, holds });
+
+        // A block after an `else` is made when none of the conditions before it holds: not before each of them is known
+        const auto siblings = repeat.getParent();
+        auto block = repeat;
+
+        for (auto index = siblings.indexOf (repeat); block.hasProperty ("else") && index > 0 && (holds.isVoid() || static_cast<bool> (holds));)
+        {
+            block = siblings.getChild (--index);
+
+            if (block.getType() != conditionType())
+                break;
+
+            if (const auto before = readCondition (block); before.isVoid())
+                holds = var();
+            else if (static_cast<bool> (before))
+                holds = false;
+        }
+
+        if (holds.isVoid())
+            return;
+
+        count = static_cast<bool> (holds) ? 1 : 0;
+    }
+    else
+    {
+        const auto from = readEnd (fromName, "from");
+        const auto to = readEnd (toName, "to");
+
+        ranges.push_back ({ &parent, &scope, repeat, fromName, toName, from, to });
+
+        if (from.isVoid() || to.isVoid())
+            return;
+
+        first = static_cast<int> (from);
+        count = static_cast<int64> (static_cast<int> (to)) - first;
+    }
 
     // Repeats inside one another run their turns together, so they share what one of them may run
     const auto limit = maxRepeatedComponents / numRepeatTurns;
@@ -1235,27 +1305,35 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
         turnScope.indexNames = scope.indexNames;
         turnScope.indexValues = scope.indexValues;
 
-        // An index hides one of the same name around it
-        if (const auto hidden = turnScope.indexNames.indexOf (name); hidden >= 0)
+        // A condition has no index: what it holds reads the ones around it
+        if (isCondition)
         {
-            turnScope.indexNames.remove (hidden);
-            turnScope.indexValues.remove (hidden);
+            turnScope.locals = scope.locals;
         }
+        else
+        {
+            // An index hides one of the same name around it
+            if (const auto hidden = turnScope.indexNames.indexOf (name); hidden >= 0)
+            {
+                turnScope.indexNames.remove (hidden);
+                turnScope.indexValues.remove (hidden);
+            }
 
-        turnScope.indexNames.add (name);
-        turnScope.indexValues.add (index);
+            turnScope.indexNames.add (name);
+            turnScope.indexValues.add (index);
 
-        std::vector<ComponentSignal::Argument> indices;
+            std::vector<ComponentSignal::Argument> indices;
 
-        for (const auto& indexName : turnScope.indexNames)
-            indices.push_back ({ Identifier (indexName), ComponentProperty::Type::integer });
+            for (const auto& indexName : turnScope.indexNames)
+                indices.push_back ({ Identifier (indexName), ComponentProperty::Type::integer });
 
-        turnScope.locals = std::make_shared<YuiHandlerArguments> (turnScope.indexNames, indices);
-        turnScope.locals->setValues (turnScope.indexValues);
+            turnScope.locals = std::make_shared<YuiHandlerArguments> (turnScope.indexNames, indices);
+            turnScope.locals->setValues (turnScope.indexValues);
+        }
 
         for (const auto& child : repeat)
         {
-            if (child.getType() == repeatType())
+            if (isRepeatedBlock (child))
             {
                 createRepeated (child, parent, turnScope, ownTurn);
             }
@@ -1513,10 +1591,6 @@ void YuiBuilder::resetValue (Component& component, const ComponentTypeInfo& type
         return;
     }
 
-    // What ran its handler went with the bindings
-    if (name == doubleClickSignal())
-        return;
-
     const auto* descriptor = typeInfo.findProperty (name);
 
     if (descriptor == nullptr && name == paletteProperty())
@@ -1641,22 +1715,6 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
     if (const auto* signal = typeInfo.findSignal (name))
     {
         connectHandler (component, *signal, value, scope);
-        return ApplyOutcome::live;
-    }
-
-    // A signal of every component, unless its type declares one of the name: it is emitted by a listener
-    // kept here, which takes the double click in place of the component
-    if (name == doubleClickSignal())
-    {
-        const ComponentSignal signal {
-            .name = name,
-            .connect = [this] (Component& target, ComponentSignal::Handler handler)
-            {
-                doubleClickWatchers.push_back (std::make_unique<YuiDoubleClickWatcher> (target, std::move (handler)));
-            }
-        };
-
-        connectHandler (component, signal, value, scope);
         return ApplyOutcome::live;
     }
 
@@ -1985,20 +2043,25 @@ void YuiBuilder::applyChanged (Component& component, const Value& change, Scope&
 
 void YuiBuilder::connectHandler (Component& component, const ComponentSignal& signal, const Value& value, Scope& scope)
 {
+    using Type = ComponentProperty::Type;
+
+    static const Identifier takenProperty ("taken");
+
     const auto fail = [&] (const String& message)
     {
         report (component, signal.name, message, value);
+        return false;
     };
 
     const auto parsed = YuiHandler::parse (value.text);
 
     if (parsed.failed())
-        return fail (parsed.getErrorMessage());
+        return (void) fail (parsed.getErrorMessage());
 
     const auto& handler = parsed.getReference();
 
     if (handler.argumentNames.size() > static_cast<int> (signal.arguments.size()))
-        return fail ("expected at most " + String (static_cast<int> (signal.arguments.size())) + " argument names");
+        return (void) fail ("expected at most " + String (static_cast<int> (signal.arguments.size())) + " argument names");
 
     // The names the handler gives the arguments of the signal, then the indices of the repeats it is in, which an
     // argument of the same name hides
@@ -2015,31 +2078,94 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             continue;
 
         localNames.add (indexName);
-        localTypes.push_back ({ Identifier (indexName), ComponentProperty::Type::integer });
+        localTypes.push_back ({ Identifier (indexName), Type::integer });
         indices.add (scope.indexValues[i]);
     }
 
     auto locals = std::make_shared<YuiHandlerArguments> (localNames, localTypes);
 
+    // An argument that is an object, as the event of a press, is read through the name the handler gives it, as
+    // an element is through its id: `e.x`
+    struct EventArgument
+    {
+        String name;
+        int index = 0;
+        std::vector<Identifier> fieldNames;
+        std::shared_ptr<YuiHandlerArguments> fields;
+    };
+
+    auto events = std::make_shared<std::vector<EventArgument>>();
+
+    for (int i = 0; i < handler.argumentNames.size(); ++i)
+    {
+        const auto& fields = signal.arguments[static_cast<std::size_t> (i)].fields;
+
+        if (fields.empty())
+            continue;
+
+        EventArgument event { handler.argumentNames[i], i };
+        StringArray names;
+
+        for (const auto& field : fields)
+        {
+            event.fieldNames.push_back (field.name);
+            names.add (field.name.toString());
+        }
+
+        event.fields = std::make_shared<YuiHandlerArguments> (names, fields);
+        events->push_back (std::move (event));
+    }
+
+    const DrawingScope::ComponentResolver resolver = [events, inner = resolverFor (scope)] (const String& name) -> Component*
+    {
+        for (const auto& event : *events)
+            if (event.name == name)
+                return event.fields.get();
+
+        return inner (name);
+    };
+
     struct Step
     {
+        enum class Kind
+        {
+            action,
+            write,
+            emitSignal,
+            edit,
+            take,
+            pass,
+            valueDrag,
+            startDrag,
+            condition
+        };
+
+        Kind kind = Kind::action;
         String actionName;
         WeakReference<Component> target;
-        Identifier emitted;
-        Identifier written;
+
+        // The signal emitted, or the property written, edited or dragged
+        Identifier name;
         std::vector<std::shared_ptr<PropertyExpression>> values;
 
-        // An edit: what its editor opens over, the text it opens with, and the value of the text typed, which
-        // is read with the names it is given
-        bool isEdit = false;
+        // An edit: what its editor opens over, the text it opens with, and the value of the text typed. That
+        // value, and the formula of a drag, the first of its values, are read with the names of `typed`
         WeakReference<Component> anchor;
-        ComponentProperty::Type editedType = ComponentProperty::Type::any;
+        Type editedType = Type::any;
         std::shared_ptr<PropertyExpression> shown;
         std::shared_ptr<PropertyExpression> parsed;
         std::shared_ptr<YuiHandlerArguments> typed;
+
+        // A condition, and the steps of each of its sides
+        std::shared_ptr<PropertyExpression> condition;
+        std::vector<Step> then;
+        std::vector<Step> otherwise;
     };
 
-    auto steps = std::make_shared<std::vector<Step>>();
+    const auto compile = [&] (const String& text, std::optional<Type> type, Component* localsToUse)
+    {
+        return PropertyExpression::compile (component, text, type, resolver, localsToUse, baseDirectory);
+    };
 
     const auto namesProperty = [] (const Expression& argument)
     {
@@ -2071,28 +2197,52 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
         }
 
         step.target = target;
-        step.written = path->second;
+        step.name = path->second;
         return property;
     };
 
-    for (const auto& call : handler.calls)
+    // The names a value is read with beside those of the handler, as the text typed in an edit
+    const auto makeLocalsWith = [&] (std::initializer_list<ComponentSignal::Argument> more)
     {
-        Step step;
+        auto names = localNames;
+        auto types = localTypes;
+
+        for (const auto& argument : more)
+        {
+            names.add (argument.name.toString());
+            types.push_back (argument);
+        }
+
+        return std::make_shared<YuiHandlerArguments> (names, types);
+    };
+
+    // The signals of every component a call is for: a drag follows a press, and a drag and drop starts during one
+    const auto isSignalOfEveryComponent = [&] (std::initializer_list<const char*> names)
+    {
+        return std::any_of (names.begin(), names.end(), [&] (const char* name)
+        {
+            return &signal == Component::getClassTypeInfo().findSignal (Identifier (name));
+        });
+    };
+
+    const auto compileCall = [&] (const YuiHandler::Call& call, Step& step) -> bool
+    {
         std::size_t firstArgument = 0;
         const ComponentSignal* emitted = nullptr;
-        std::optional<ComponentProperty::Type> writtenType;
+        std::optional<Type> writtenType;
+        const auto isBare = call.target.isEmpty();
 
         // An edit opens over the component its handler is on, or over the one it is called on, unless that one
         // declares a signal of the name
         Component* editAnchor = nullptr;
 
         if (call.name == "edit")
-            editAnchor = call.target.isEmpty() ? &component : resolveComponent (scope, call.target, &component);
+            editAnchor = isBare ? &component : resolveComponent (scope, call.target, &component);
 
-        if (editAnchor != nullptr && call.target.isNotEmpty() && findDeclaredSignal (*editAnchor, Identifier (call.name)) != nullptr)
+        if (editAnchor != nullptr && ! isBare && findDeclaredSignal (*editAnchor, Identifier (call.name)) != nullptr)
             editAnchor = nullptr;
 
-        if (call.target.isEmpty() && call.name == "action")
+        if (isBare && call.name == "action")
         {
             if (call.arguments.empty()
                 || call.arguments[0].getKind() != Expression::Kind::constant
@@ -2102,7 +2252,7 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             step.actionName = call.arguments[0].getConstantValue().toString();
             firstArgument = 1;
         }
-        else if (call.target.isEmpty() && call.name == "set")
+        else if (isBare && call.name == "set")
         {
             if (call.arguments.size() != 2 || ! namesProperty (call.arguments[0]))
                 return fail ("set expects the property to write, as element.property, then its value");
@@ -2110,12 +2260,71 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             const auto* property = findWritten (call.arguments[0], step);
 
             if (property == nullptr)
-                return;
+                return false;
 
             if (ComponentProperty::isExpressionType (property->type))
                 writtenType = property->type;
 
+            step.kind = Step::Kind::write;
             firstArgument = 1;
+        }
+        else if (isBare && (call.name == "take" || call.name == "pass"))
+        {
+            if (! call.arguments.empty())
+                return fail (call.name + " expects no argument");
+
+            if (! signal.canBeTaken)
+                return fail ("nothing is taken from the component in a handler of '" + signal.name.toString() + "', so " + call.name + " does nothing");
+
+            step.kind = call.name == "take" ? Step::Kind::take : Step::Kind::pass;
+        }
+        else if (isBare && call.name == "drag")
+        {
+            if (! isSignalOfEveryComponent ({ "onPress" }))
+                return fail ("drag follows a press: it is called in a handler of onPress");
+
+            if ((call.arguments.size() != 1 && call.arguments.size() != 2) || ! namesProperty (call.arguments[0]))
+                return fail ("drag expects the property to drag, as element.property, then its value while the pointer moves, or the property alone");
+
+            const auto* property = findWritten (call.arguments[0], step);
+
+            if (property == nullptr)
+                return false;
+
+            if (property->type != Type::number && property->type != Type::integer)
+                return fail ("'" + call.arguments[0].getName() + "' is not dragged: drag takes a number or an integer");
+
+            // The value is read with where the drag started, how far the pointer went and the keys held
+            step.kind = Step::Kind::valueDrag;
+            step.typed = makeLocalsWith ({ { Identifier ("start"), property->type },
+                                           { Identifier ("dx"), Type::number },
+                                           { Identifier ("dy"), Type::number },
+                                           { Identifier ("shift"), Type::boolean },
+                                           { Identifier ("ctrl"), Type::boolean },
+                                           { Identifier ("alt"), Type::boolean },
+                                           { Identifier ("command"), Type::boolean } });
+
+            const auto formula = call.arguments.size() == 2 ? call.arguments[1].toString()
+                                                            : String ("clamp (start + (dx - dy) * (shift ? 0.0005 : 0.005), 0, 1)");
+
+            auto compiled = compile (formula, property->type, step.typed.get());
+
+            if (compiled.failed())
+                return fail (compiled.getErrorMessage());
+
+            step.values.push_back (std::move (compiled.getReference()));
+            firstArgument = call.arguments.size();
+        }
+        else if (isBare && call.name == "startDrag")
+        {
+            if (! isSignalOfEveryComponent ({ "onPress", "onDrag", "onLongPress" }))
+                return fail ("startDrag starts during a press: it is called in a handler of onPress, onDrag or onLongPress");
+
+            if (call.arguments.size() != 2)
+                return fail ("startDrag expects the type of what is dragged, which the dropTypes of a component name, then its value");
+
+            step.kind = Step::Kind::startDrag;
+            writtenType = Type::string;
         }
         else if (editAnchor != nullptr)
         {
@@ -2125,20 +2334,18 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             const auto* property = findWritten (call.arguments[0], step);
 
             if (property == nullptr)
-                return;
+                return false;
 
-            if (property->type != ComponentProperty::Type::number
-                && property->type != ComponentProperty::Type::integer
-                && property->type != ComponentProperty::Type::string)
+            if (property->type != Type::number && property->type != Type::integer && property->type != Type::string)
                 return fail ("'" + call.arguments[0].getName() + "' is not edited as a text: edit takes a number, an integer or a string");
 
-            step.isEdit = true;
+            step.kind = Step::Kind::edit;
             step.anchor = editAnchor;
             step.editedType = property->type;
 
             if (call.arguments.size() == 3)
             {
-                auto shown = PropertyExpression::compile (component, call.arguments[1].toString(), std::nullopt, resolverFor (scope), locals.get(), baseDirectory);
+                auto shown = compile (call.arguments[1].toString(), std::nullopt, locals.get());
 
                 if (shown.failed())
                     return fail (shown.getErrorMessage());
@@ -2146,55 +2353,48 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
                 step.shown = std::move (shown.getReference());
 
                 // What was typed is read as `text`, and the number it starts with as `input`
-                auto typedNames = localNames;
-                auto typedTypes = localTypes;
+                step.typed = makeLocalsWith ({ { Identifier ("text"), Type::string }, { Identifier ("input"), Type::number } });
 
-                typedNames.add ("text");
-                typedTypes.push_back ({ Identifier ("text"), ComponentProperty::Type::string });
-                typedNames.add ("input");
-                typedTypes.push_back ({ Identifier ("input"), ComponentProperty::Type::number });
+                auto typedValue = compile (call.arguments[2].toString(), property->type, step.typed.get());
 
-                step.typed = std::make_shared<YuiHandlerArguments> (typedNames, typedTypes);
+                if (typedValue.failed())
+                    return fail (typedValue.getErrorMessage());
 
-                auto parsed = PropertyExpression::compile (component, call.arguments[2].toString(), property->type, resolverFor (scope), step.typed.get(), baseDirectory);
-
-                if (parsed.failed())
-                    return fail (parsed.getErrorMessage());
-
-                step.parsed = std::move (parsed.getReference());
+                step.parsed = std::move (typedValue.getReference());
             }
 
             firstArgument = call.arguments.size();
         }
         else
         {
-            const auto callee = call.target.isEmpty() ? call.name : call.target + "." + call.name;
-            auto* target = call.target.isNotEmpty() ? resolve (scope, call.target, &component) : nullptr;
+            const auto callee = isBare ? call.name : call.target + "." + call.name;
+            auto* target = ! isBare ? resolve (scope, call.target, &component) : nullptr;
 
             if (target == nullptr)
                 return fail ("unknown function '" + callee + "'");
 
-            step.emitted = Identifier (call.name);
-            emitted = findDeclaredSignal (*target, step.emitted);
+            step.name = Identifier (call.name);
+            emitted = findDeclaredSignal (*target, step.name);
 
             if (emitted == nullptr)
                 return fail ("'" + callee + "' is not a signal declared by a component");
 
+            step.kind = Step::Kind::emitSignal;
             step.target = target;
         }
 
         // The arguments are evaluated each time the signal is emitted, typed as the emitted signal declares them, or as
-        // the property written
+        // the property written. Of what is dragged and dropped the type is a text, and the value whatever it is
         for (std::size_t i = firstArgument; i < call.arguments.size(); ++i)
         {
             const auto argIndex = i - firstArgument;
-            auto type = writtenType;
+            auto type = step.kind == Step::Kind::startDrag && argIndex > 0 ? std::nullopt : writtenType;
 
             if (emitted != nullptr && argIndex < emitted->arguments.size())
                 if (const auto declared = emitted->arguments[argIndex].type; ComponentProperty::isExpressionType (declared))
                     type = declared;
 
-            auto compiled = PropertyExpression::compile (component, call.arguments[i].toString(), type, resolverFor (scope), locals.get(), baseDirectory);
+            auto compiled = compile (call.arguments[i].toString(), type, locals.get());
 
             if (compiled.failed())
                 return fail (compiled.getErrorMessage());
@@ -2202,112 +2402,284 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             step.values.push_back (std::move (compiled.getReference()));
         }
 
-        steps->push_back (std::move (step));
-    }
+        return true;
+    };
 
-    signal.connect (component, [this, locals, numArguments, indices, madeFor = scope.weak_from_this(), steps = std::shared_ptr<const std::vector<Step>> (std::move (steps))] (const Array<var>& signalArguments)
+    // An event is read by the fields its signal declares: told here, as a name like `e` or `pi` is otherwise the
+    // constant of the expressions
+    const std::function<bool (const Expression&)> readsEventFields = [&] (const Expression& expression)
+    {
+        if (expression.getKind() == Expression::Kind::symbol)
+        {
+            const auto& name = expression.getName();
+            const auto eventName = name.upToFirstOccurrenceOf (".", false, false);
+            const auto fieldName = name.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (".", false, false);
+
+            for (const auto& event : *events)
+            {
+                if (event.name != eventName)
+                    continue;
+
+                if (fieldName.isEmpty())
+                    return fail ("'" + eventName + "' is read by its fields, as " + eventName + "." + event.fieldNames.front().toString());
+
+                const auto isField = std::any_of (event.fieldNames.begin(), event.fieldNames.end(), [&] (const Identifier& field)
+                {
+                    return field.toString() == fieldName;
+                });
+
+                if (! isField)
+                    return fail ("'" + eventName + "." + fieldName + "' is not a field of the event of '" + signal.name.toString() + "'");
+            }
+
+            return true;
+        }
+
+        for (int i = 0; i < expression.getNumInputs(); ++i)
+            if (! readsEventFields (expression.getInput (i)))
+                return false;
+
+        return true;
+    };
+
+    const std::function<bool (const std::vector<YuiHandler::Statement>&, std::vector<Step>&)> compileStatements =
+        [&] (const std::vector<YuiHandler::Statement>& statements, std::vector<Step>& compiledSteps)
+    {
+        for (const auto& statement : statements)
+        {
+            Step step;
+
+            if (statement.condition.has_value())
+            {
+                if (! readsEventFields (*statement.condition))
+                    return false;
+
+                auto condition = compile (statement.condition->toString(), Type::boolean, locals.get());
+
+                if (condition.failed())
+                    return fail (condition.getErrorMessage());
+
+                step.kind = Step::Kind::condition;
+                step.condition = std::move (condition.getReference());
+
+                if (! compileStatements (statement.then, step.then) || ! compileStatements (statement.otherwise, step.otherwise))
+                    return false;
+            }
+            else if (! std::all_of (statement.call.arguments.begin(), statement.call.arguments.end(), readsEventFields)
+                     || ! compileCall (statement.call, step))
+            {
+                return false;
+            }
+
+            compiledSteps.push_back (std::move (step));
+        }
+
+        return true;
+    };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+
+    if (! compileStatements (handler.statements, *steps))
+        return;
+
+    signal.connect (component, [this, locals, events, numArguments, indices, source = WeakReference<Component> (&component), madeFor = scope.weak_from_this(), steps = std::shared_ptr<const std::vector<Step>> (std::move (steps))] (const Array<var>& signalArguments)
     {
         // A call may have the document built again, which destroys this function while it runs: what it reads is held here
         auto& owner = *this;
         const auto heldLocals = locals;
+        const auto heldEvents = events;
         const auto heldSteps = steps;
         const auto heldScope = madeFor;
+        const auto heldSource = source;
 
         auto localValues = signalArguments;
         localValues.resize (numArguments);
         localValues.addArray (indices);
 
-        for (const auto& step : *heldSteps)
-        {
-            // The scope goes with the build the handler was made by, and the calls left are of an interface that is gone
-            if (heldScope.expired())
-                return;
+        auto* event = ! signalArguments.isEmpty() ? signalArguments.getReference (0).getDynamicObject() : nullptr;
 
-            // Set for each call, as a call emitting a signal can run this handler again
+        // Set for each call, as a call emitting a signal can run this handler again
+        const auto setLocals = [&]
+        {
             heldLocals->setValues (localValues);
 
-            auto callArguments = signalArguments;
-
-            if (! step.values.empty())
+            for (const auto& argument : *heldEvents)
             {
-                callArguments.clearQuick();
+                Array<var> fieldValues;
 
-                for (const auto& argument : step.values)
-                    callArguments.add (argument->evaluate());
+                if (const auto* object = signalArguments[argument.index].getDynamicObject())
+                    for (const auto& name : argument.fieldNames)
+                        fieldValues.add (object->getProperty (name));
+
+                argument.fields->setValues (fieldValues);
             }
+        };
 
-            if (step.isEdit)
+        // Returns false once the scope is gone with the build the handler was made by: the calls left are of an
+        // interface that is no more
+        const std::function<bool (const std::vector<Step>&)> run = [&] (const std::vector<Step>& stepsToRun)
+        {
+            for (const auto& step : stepsToRun)
             {
-                auto* target = step.target.get();
-                auto* anchor = step.anchor.get();
+                if (heldScope.expired())
+                    return false;
 
-                // Nothing is edited of a component that is disabled, as a control that is locked
-                if (target == nullptr || anchor == nullptr || ! target->isEnabled())
-                    continue;
+                setLocals();
 
-                const auto text = step.shown != nullptr ? toEditedText (step.shown->evaluate())
-                                                        : readEditedText (owner.bindings, *target, step.written);
-
-                owner.valueEditor.onCommit = [&owner, heldScope, heldSteps, &step, localValues] (const String& typed)
+                if (step.kind == Step::Kind::condition)
                 {
-                    auto* edited = step.target.get();
+                    if (! run (step.condition->evaluate() ? step.then : step.otherwise))
+                        return false;
 
-                    if (heldScope.expired() || edited == nullptr || ! edited->isEnabled())
-                        return;
+                    continue;
+                }
 
-                    var value;
+                if (step.kind == Step::Kind::take || step.kind == Step::Kind::pass)
+                {
+                    if (event != nullptr)
+                        event->setProperty (takenProperty, step.kind == Step::Kind::take);
 
-                    if (step.parsed != nullptr)
+                    continue;
+                }
+
+                if (step.kind == Step::Kind::valueDrag)
+                {
+                    auto* pressed = heldSource.get();
+                    auto* target = step.target.get();
+
+                    std::erase_if (owner.valueDrags, [] (const auto& drag)
                     {
-                        auto typedValues = localValues;
-                        typedValues.add (typed);
-                        typedValues.add (readLeadingNumber (typed).value_or (0.0));
+                        return drag->isFinished();
+                    });
 
-                        step.typed->setValues (typedValues);
-                        value = step.parsed->evaluate();
-                    }
-                    else
+                    if (pressed != nullptr && target != nullptr && target->isEnabled())
+                        owner.valueDrags.push_back (std::make_unique<YuiValueDrag> (*pressed, *target, step.name, step.values.front(), step.typed, localValues));
+
+                    continue;
+                }
+
+                auto callArguments = signalArguments;
+
+                if (! step.values.empty())
+                {
+                    callArguments.clearQuick();
+
+                    for (const auto& argument : step.values)
+                        callArguments.add (argument->evaluate());
+                }
+
+                if (step.kind == Step::Kind::startDrag)
+                {
+                    struct DragSource final : DragAndDropSource
                     {
-                        value = readEditedValue (owner.bindings, *edited, step.written, step.editedType, typed);
-                    }
+                    };
 
-                    // The write goes through the property, which keeps the value in what it takes, as a slider its range
-                    if (! value.isVoid())
-                        edited->setProperty (step.written, value);
-                };
+                    auto* dragged = heldSource.get();
 
-                // Where the popups of the anchor go, or in the root when that is outside the document, whose styles
-                // would not reach the editor
-                auto* parent = anchor->getPopupParentComponent();
-                auto* root = owner.getRoot();
-                auto* ancestor = parent;
+                    if (dragged == nullptr || DragAndDropManager::getInstance()->isDragging())
+                        continue;
 
-                while (ancestor != nullptr && ancestor != root)
-                    ancestor = ancestor->getParentComponent();
+                    DynamicObject::Ptr payload (new DynamicObject());
+                    payload->setProperty ("type", callArguments[0].toString());
+                    payload->setProperty ("value", callArguments[1]);
 
-                owner.valueEditor.open (*anchor, text, ancestor != nullptr ? parent : root);
+                    DragAndDropSource::DragOptions options;
+                    options.withData (DragAndDropData().withNativeObject (var (payload.get())));
+
+                    const auto position = event != nullptr ? VariantConverter<Point<float>>::fromVar (event->getProperty ("position"))
+                                                           : dragged->getLocalBounds().getCenter();
+
+                    // The component stays where it is: a picture of it follows the pointer, held where it was pressed, in
+                    // the window that painted it
+                    if (auto* native = dragged->getNativeComponent())
+                        if (auto* graphicsContext = native->getGraphicsContext())
+                            if (const auto picture = dragged->snapshotToImage (*graphicsContext); picture.isValid())
+                                options.withDragImage (picture, position).withImageInTopLevelComponent (true);
+
+                    // A finger keeps the drag it started, where it is on the screen
+                    if (const auto touchIndex = event != nullptr ? static_cast<int> (event->getProperty ("touchIndex")) : -1; touchIndex >= 0)
+                        options.withTouchPointer (touchIndex, dragged->localToScreen (position));
+
+                    DragSource dragSource;
+                    DragAndDropManager::getInstance()->startDragging (dragSource, *dragged, std::move (options));
+                }
+                else if (step.kind == Step::Kind::edit)
+                {
+                    auto* target = step.target.get();
+                    auto* anchor = step.anchor.get();
+
+                    // Nothing is edited of a component that is disabled, as a control that is locked
+                    if (target == nullptr || anchor == nullptr || ! target->isEnabled())
+                        continue;
+
+                    const auto text = step.shown != nullptr ? toEditedText (step.shown->evaluate())
+                                                            : readEditedText (owner.bindings, *target, step.name);
+
+                    owner.valueEditor.onCommit = [&owner, heldScope, heldSteps, &step, localValues] (const String& typed)
+                    {
+                        auto* edited = step.target.get();
+
+                        if (heldScope.expired() || edited == nullptr || ! edited->isEnabled())
+                            return;
+
+                        var value;
+
+                        if (step.parsed != nullptr)
+                        {
+                            auto typedValues = localValues;
+                            typedValues.add (typed);
+                            typedValues.add (readLeadingNumber (typed).value_or (0.0));
+
+                            step.typed->setValues (typedValues);
+                            value = step.parsed->evaluate();
+                        }
+                        else
+                        {
+                            value = readEditedValue (owner.bindings, *edited, step.name, step.editedType, typed);
+                        }
+
+                        // The write goes through the property, which keeps the value in what it takes, as a slider its range
+                        if (! value.isVoid())
+                            edited->setProperty (step.name, value);
+                    };
+
+                    // Where the popups of the anchor go, or in the root when that is outside the document, whose styles
+                    // would not reach the editor
+                    auto* parent = anchor->getPopupParentComponent();
+                    auto* root = owner.getRoot();
+                    auto* ancestor = parent;
+
+                    while (ancestor != nullptr && ancestor != root)
+                        ancestor = ancestor->getParentComponent();
+
+                    owner.valueEditor.open (*anchor, text, ancestor != nullptr ? parent : root);
+                }
+                else if (step.kind == Step::Kind::write)
+                {
+                    if (auto* target = step.target.get())
+                        target->setProperty (step.name, callArguments[0]);
+                }
+                else if (step.kind == Step::Kind::emitSignal)
+                {
+                    if (auto* target = step.target.get())
+                        owner.emit (*target, step.name, callArguments);
+                }
+                else if (const auto found = owner.actions.find (step.actionName); found != owner.actions.end())
+                {
+                    const auto action = found->second;
+                    action (callArguments);
+                }
+                else if (owner.fallbackAction != nullptr)
+                {
+                    const auto action = owner.fallbackAction;
+                    action (step.actionName, callArguments);
+                }
             }
-            else if (step.written.isValid())
-            {
-                if (auto* target = step.target.get())
-                    target->setProperty (step.written, callArguments[0]);
-            }
-            else if (step.actionName.isEmpty())
-            {
-                if (auto* target = step.target.get())
-                    owner.emit (*target, step.emitted, callArguments);
-            }
-            else if (const auto found = owner.actions.find (step.actionName); found != owner.actions.end())
-            {
-                const auto action = found->second;
-                action (callArguments);
-            }
-            else if (owner.fallbackAction != nullptr)
-            {
-                const auto action = owner.fallbackAction;
-                action (step.actionName, callArguments);
-            }
-        }
+
+            return true;
+        };
+
+        run (*heldSteps);
     });
 }
 

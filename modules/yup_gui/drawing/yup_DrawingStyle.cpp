@@ -3326,8 +3326,13 @@ void DrawingStyle::instantiate (std::shared_ptr<const Compiled> compiledToUse, c
 
         for (const auto& dependency : scope.getDependencies (node.getProgram()))
         {
-            if (dependency.component == nullptr || dependency.component == targetComponent.get())
+            if (dependency.component == nullptr)
                 continue;
+
+            // The component repaints when one of its properties is set, which a state of it, as `hovered`, is not
+            if (dependency.component == targetComponent.get())
+                if (const auto* own = dependency.component->getTypeInfo().findProperty (dependency.property); own == nullptr || ! own->isState)
+                    continue;
 
             const auto isKnown = std::any_of (dependencies.begin(), dependencies.end(), [&] (const auto& known)
             {
@@ -3618,6 +3623,17 @@ std::vector<DrawingStyle::ElementBounds> DrawingStyle::measureElements (const Co
     return measured;
 }
 
+std::optional<Path> DrawingStyle::getOutline (const Component& component)
+{
+    Path outline;
+    outline.setUsingNonZeroWinding (true);
+
+    const ScopedValueSetter<Path*> collecting (measuredOutline, std::addressof (outline));
+    measureElements (component);
+
+    return outline;
+}
+
 /* Evaluates the rectangle a group draws what it holds in, and makes it the bounds of what it holds. Returns false
    when there is nothing to draw in. A group mapping what it holds gives the mapping, and the area it is clipped to. */
 bool DrawingStyle::enterGroupBounds (const Node& node, Slot& slot, AffineTransform& mapping, std::optional<Rectangle<float>>& clip)
@@ -3680,7 +3696,13 @@ Rectangle<float> DrawingStyle::measureNode (const Node& node,
 
     if (node.kind == Node::Kind::shape)
     {
-        auto bounds = node.drawing.getOutline (*slot->state, numRows).getBoundsTransformed (transform);
+        const auto outline = node.drawing.getOutline (*slot->state, numRows);
+        auto bounds = outline.getBoundsTransformed (transform);
+
+        // Shapes turning the same way add up under the non-zero rule, however they overlap
+        if (measuredOutline != nullptr)
+            measuredOutline->appendPath (outline.isClockwise() ? outline : outline.reversed(), transform);
+
         const auto glyphs = node.drawing.getLabelBounds (*slot->state, numRows, &context.font).transformed (transform);
 
         if (bounds.isEmpty())
@@ -3713,6 +3735,9 @@ Rectangle<float> DrawingStyle::measureNode (const Node& node,
 
                 const auto area = areaLanes[lane].transformed (transformLanes != nullptr ? transformLanes[lane].followedBy (transform) : transform);
                 bounds = bounds.isEmpty() ? area : bounds.unionWith (area);
+
+                if (measuredOutline != nullptr)
+                    measuredOutline->addRectangle (area);
             }
 
             startRow += numEvaluated;

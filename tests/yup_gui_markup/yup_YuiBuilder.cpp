@@ -1045,6 +1045,134 @@ TEST_F (YuiBuilderTests, ARepeatFollowsTheModelItsRangeReads)
     EXPECT_EQ (builder.findById ("row")->getNumChildComponents(), 1);
 }
 
+TEST_F (YuiBuilderTests, AConditionMakesItsComponentsWhileItHolds)
+{
+    DataTree tree ("settings");
+    tree.beginTransaction().setProperty ("advanced", false);
+    tree.beginTransaction().setProperty ("mode", 0);
+
+    DataTreeBindingProvider settings (tree, nullptr);
+
+    YuiBuilder builder;
+    builder.setModel ("params", settings);
+
+    const auto result = builder.build (parse (R"yui(
+        Column {
+            id: list;
+
+            Label { text: "first"; }
+
+            if (params.advanced) { Slider { } TextButton { } }
+            else if (params.mode == 2) { ToggleButton { } }
+            else { Label { text: "plain"; } }
+
+            Label { text: "last"; }
+        })yui"));
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    const auto listTypes = [&]
+    {
+        StringArray types;
+        const auto* list = builder.findById ("list");
+
+        for (int i = 0; i < list->getNumChildComponents(); ++i)
+            types.add (list->getChildComponent (i)->getTypeInfo().getTypeName().toString());
+
+        return types.joinIntoString (" ");
+    };
+
+    // No condition holds: the block of the last `else` is made, where the conditions are written
+    EXPECT_EQ (listTypes(), "Label Label Label");
+    EXPECT_EQ (dynamic_cast<Label*> (builder.findById ("list")->getChildComponent (1))->getText(), String ("plain"));
+
+    auto* first = builder.findById ("list")->getChildComponent (0);
+    auto* last = builder.findById ("list")->getChildComponent (2);
+
+    // A condition that changes is applied once the change is over, and the components around it are kept
+    tree.beginTransaction().setProperty ("advanced", true);
+    EXPECT_EQ (listTypes(), "Label Label Label");
+
+    builder.applyPendingChanges();
+    EXPECT_EQ (listTypes(), "Label Slider TextButton Label");
+    EXPECT_EQ (builder.findById ("list")->getChildComponent (0), first);
+    EXPECT_EQ (builder.findById ("list")->getChildComponent (3), last);
+
+    // The first condition that holds wins over the ones after it
+    tree.beginTransaction().setProperty ("mode", 2);
+    builder.applyPendingChanges();
+    EXPECT_EQ (listTypes(), "Label Slider TextButton Label");
+
+    tree.beginTransaction().setProperty ("advanced", false);
+    builder.applyPendingChanges();
+    EXPECT_EQ (listTypes(), "Label ToggleButton Label");
+
+    tree.beginTransaction().setProperty ("mode", 0);
+    builder.applyPendingChanges();
+    EXPECT_EQ (listTypes(), "Label Label Label");
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+}
+
+TEST_F (YuiBuilderTests, AConditionInsideARepeatReadsItsIndexAndKeepsItsIdsToItself)
+{
+    YuiBuilder builder;
+
+    const auto result = builder.build (parse (R"yui(
+        Column {
+            id: list;
+
+            repeat i in 0 .. 4 {
+                if (i % 2 == 0) {
+                    Label { id: even; text: format ("%d", i); }
+                    Label { text: even.text + "!"; }
+                }
+            }
+
+            Label { text: even.text; }
+        })yui"));
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+
+    const auto* list = builder.findById ("list");
+    ASSERT_EQ (list->getNumChildComponents(), 5);
+
+    const auto text = [list] (int index)
+    {
+        return dynamic_cast<Label*> (list->getChildComponent (index))->getText();
+    };
+
+    EXPECT_EQ (text (0), String ("0"));
+    EXPECT_EQ (text (1), String ("0!"));
+    EXPECT_EQ (text (2), String ("2"));
+    EXPECT_EQ (text (3), String ("2!"));
+
+    // An id in a condition is seen by what the condition holds, and by nothing outside it
+    EXPECT_EQ (builder.findById ("even"), nullptr);
+    ASSERT_EQ (builder.getDiagnostics().size(), 1u) << DataTreeDiagnostic::join (builder.getDiagnostics());
+    EXPECT_TRUE (builder.getDiagnostics().front().message.contains ("even")) << builder.getDiagnostics().front().message;
+}
+
+TEST_F (YuiBuilderTests, AConditionIsHeldToWhatItCanHold)
+{
+    YuiBuilder builder;
+
+    // A condition written as true or false needs no value to be read
+    ASSERT_TRUE (builder.build (parse ("Column { id: list; if (true) { Label { } } if (false) { Label { } } else { Slider { } } }")).wasOk());
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+    ASSERT_EQ (builder.findById ("list")->getNumChildComponents(), 2);
+    EXPECT_NE (dynamic_cast<Slider*> (builder.findById ("list")->getChildComponent (1)), nullptr);
+
+    // An unknown type is told as anywhere else
+    EXPECT_TRUE (builder.build (parse ("Column { if (true) { Unknown { } } }")).failed());
+
+    // A condition that can't be read is a problem, and holds nothing
+    ASSERT_TRUE (builder.build (parse ("Column { id: list; if (nobody.value) { Label { } } }")).wasOk());
+    EXPECT_EQ (builder.findById ("list")->getNumChildComponents(), 0);
+    ASSERT_FALSE (builder.getDiagnostics().empty());
+    EXPECT_TRUE (builder.getDiagnostics().front().message.contains ("if.condition")) << builder.getDiagnostics().front().message;
+}
+
 TEST_F (YuiBuilderTests, ARepeatIsHeldToWhatItCanHold)
 {
     YuiBuilder builder;
@@ -2168,6 +2296,373 @@ TEST_F (YuiBuilderTests, ADoubleClickRunsTheHandlerOfAnyComponentInPlaceOfWhatIt
     pointer.doubleClick ({ 100.0f, 30.0f });
     EXPECT_EQ (clicked.size(), 2);
     EXPECT_DOUBLE_EQ (dial->getValue(), 0.25);
+}
+
+TEST_F (YuiBuilderTests, AHandlerReadsTheEventOfAPointerSignalAndChoosesWhatToRunFromIt)
+{
+    YuiBuilder builder;
+    StringArray calls;
+    var clickEvent;
+
+    for (const auto* name : { "menu", "plain", "pressed", "dragged" })
+    {
+        builder.setAction (name, [&calls, name] (const Array<var>& arguments)
+        {
+            StringArray values;
+
+            for (const auto& argument : arguments)
+                values.add (argument.isBool() ? String (static_cast<bool> (argument) ? "true" : "false") : String (roundToInt (static_cast<double> (argument))));
+
+            calls.add (String (name) + " " + values.joinIntoString (" "));
+        });
+    }
+
+    // An action given no argument gets the event itself
+    builder.setAction ("clicked", [&] (const Array<var>& arguments)
+    {
+        clickEvent = arguments[0];
+    });
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            width: 200; height: 100;
+
+            Slider { id: dial; x: 0; y: 0; width: 200; height: 40; sliderType: linearHorizontal; value: 0.75;
+                     onPress: (e) => if (e.right) { take (); action ("menu", e.x); } else if (! e.shift) action ("plain", 1); }
+
+            Component { id: pad; x: 0; y: 50; width: 200; height: 50;
+                        onPress: (e) => action ("pressed", e.x, e.y, e.shift);
+                        onDrag: (e) => action ("dragged", e.dx, e.dy);
+                        onClick: action ("clicked"); }
+        })yui"))
+                     .wasOk());
+
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    auto* dial = builder.findById<Slider> ("dial");
+    ASSERT_NE (dial, nullptr);
+
+    builder.getRoot()->setVisible (true);
+    PointerSimulator pointer (*builder.getRoot());
+
+    // A right press is taken from the slider, which neither starts a drag nor moves
+    pointer.moveTo ({ 150.0f, 20.0f });
+    pointer.press (MouseEvent::rightButton);
+    pointer.moveTo ({ 50.0f, 20.0f });
+    pointer.release();
+
+    EXPECT_EQ (calls.joinIntoString (", "), "menu 150");
+    EXPECT_DOUBLE_EQ (dial->getValue(), 0.75);
+
+    // A left one is the slider's, and the other side of the condition runs
+    pointer.drag ({ 150.0f, 20.0f }, { 50.0f, 20.0f });
+
+    EXPECT_EQ (calls.joinIntoString (", "), "menu 150, plain 1");
+    EXPECT_LT (dial->getValue(), 0.5);
+
+    // With the key neither side runs
+    pointer.moveTo ({ 150.0f, 20.0f });
+    pointer.press (MouseEvent::leftButton, KeyModifiers::shiftMask);
+    pointer.release();
+
+    EXPECT_EQ (calls.size(), 2);
+
+    // The fields are those of each signal, in the coordinates of the component
+    calls.clear();
+    pointer.moveTo ({ 30.0f, 70.0f });
+    pointer.press (MouseEvent::leftButton, KeyModifiers::shiftMask);
+    pointer.moveTo ({ 45.0f, 75.0f });
+    pointer.release();
+
+    EXPECT_EQ (calls.joinIntoString (", "), "pressed 30 20 true, dragged 15 5");
+    EXPECT_TRUE (clickEvent.isVoid());
+
+    pointer.click ({ 30.0f, 70.0f });
+
+    ASSERT_NE (clickEvent.getDynamicObject(), nullptr);
+    EXPECT_EQ (static_cast<int> (clickEvent["clicks"]), 1);
+    EXPECT_TRUE (static_cast<bool> (clickEvent["left"]));
+}
+
+TEST_F (YuiBuilderTests, ReportsTheCallsAHandlerOfAPointerSignalCantMake)
+{
+    YuiBuilder builder;
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            Component { onDrag: (e) => take (); }
+            Component { onPress: (e) => action ("x", e.nope); }
+            Component { onRelease: (e) => drag (self.opacity); }
+            Component { onPress: (e) => drag (self.title); }
+            Component { onPress: (e) => drag (self.id); }
+            Component { onPress: (e) => if (e.x) take (); }
+            Component { onPress: take (1); }
+            TextButton { onClick: startDrag ("sample", 1); }
+            Slider { onValueChanged: (v) => pass (); }
+            Component { onPress: (e) => action ("x", e); }
+        })yui"))
+                     .wasOk());
+
+    const auto& diagnostics = builder.getDiagnostics();
+    ASSERT_EQ (diagnostics.size(), 10u) << DataTreeDiagnostic::join (diagnostics);
+
+    EXPECT_TRUE (diagnostics[0].message.contains ("nothing is taken from the component in a handler of 'onDrag'")) << diagnostics[0].message;
+    EXPECT_TRUE (diagnostics[1].message.contains ("'e.nope' is not a field of the event of 'onPress'")) << diagnostics[1].message;
+    EXPECT_TRUE (diagnostics[2].message.contains ("drag follows a press")) << diagnostics[2].message;
+    EXPECT_TRUE (diagnostics[3].message.contains ("'self.title' is not dragged")) << diagnostics[3].message;
+    EXPECT_TRUE (diagnostics[4].message.contains ("'self.id' is read-only")) << diagnostics[4].message;
+    EXPECT_TRUE (diagnostics[6].message.contains ("take expects no argument")) << diagnostics[6].message;
+    EXPECT_TRUE (diagnostics[7].message.contains ("startDrag starts during a press")) << diagnostics[7].message;
+    EXPECT_TRUE (diagnostics[8].message.contains ("nothing is taken from the component in a handler of 'onValueChanged'")) << diagnostics[8].message;
+    EXPECT_TRUE (diagnostics[9].message.contains ("'e' is read by its fields, as e.x")) << diagnostics[9].message;
+}
+
+TEST_F (YuiBuilderTests, ADragStartedByAPressDrivesAPropertyFromItsFormula)
+{
+    YuiBuilder builder;
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        component Knob : Component {
+            property value: number = 0.5;
+            property step: integer = 2;
+
+            onPress: (e) => if (e.right) drag (root.step, clamp (start + int (dx / 10), 0, 8));
+                            else drag (root.value, clamp (start - dy * (shift ? 0.001 : 0.01), 0, 1));
+        }
+
+        Component {
+            width: 200; height: 200;
+
+            Knob { id: knob; x: 0; y: 0; width: 200; height: 200; }
+        })yui"))
+                     .wasOk());
+
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    auto* knob = builder.findById ("knob");
+    ASSERT_NE (knob, nullptr);
+
+    const auto value = [knob]
+    {
+        return static_cast<double> (knob->getProperty ("value"));
+    };
+
+    builder.getRoot()->setVisible (true);
+    PointerSimulator pointer (*builder.getRoot());
+
+    pointer.moveTo ({ 100.0f, 100.0f });
+    pointer.press();
+    EXPECT_NEAR (value(), 0.5, 1e-6);
+
+    // The value is the formula of where the drag started and how far the pointer went
+    pointer.moveTo ({ 100.0f, 80.0f });
+    EXPECT_NEAR (value(), 0.7, 1e-6);
+
+    pointer.moveTo ({ 130.0f, 90.0f });
+    EXPECT_NEAR (value(), 0.6, 1e-6);
+
+    // A key pressed during the drag leaves the value where it is, and the drag goes on from there
+    pointer.setModifiers (KeyModifiers::shiftMask);
+    pointer.moveTo ({ 130.0f, 90.0f });
+    EXPECT_NEAR (value(), 0.6, 1e-6);
+
+    pointer.moveTo ({ 130.0f, 40.0f });
+    EXPECT_NEAR (value(), 0.65, 1e-6);
+
+    // The formula keeps the value in its range
+    pointer.setModifiers ({});
+    pointer.moveTo ({ 130.0f, -100.0f });
+    EXPECT_NEAR (value(), 1.0, 1e-6);
+
+    // Released, the pointer moves the value no more
+    pointer.release();
+    pointer.moveTo ({ 130.0f, 150.0f });
+    EXPECT_NEAR (value(), 1.0, 1e-6);
+
+    // The other side of the condition drags another property, in steps
+    pointer.moveTo ({ 100.0f, 100.0f });
+    pointer.press (MouseEvent::rightButton);
+    pointer.moveTo ({ 135.0f, 100.0f });
+
+    EXPECT_EQ (static_cast<int> (knob->getProperty ("step")), 5);
+    EXPECT_NEAR (value(), 1.0, 1e-6);
+
+    pointer.moveTo ({ 300.0f, 100.0f });
+    EXPECT_EQ (static_cast<int> (knob->getProperty ("step")), 8);
+    pointer.release();
+}
+
+TEST_F (YuiBuilderTests, ADragOfAPropertyAloneGoesFromZeroToOneAndIsOneGestureOfItsModel)
+{
+    RecordingProvider provider;
+
+    YuiBuilder builder;
+    builder.setModel ("synth", provider);
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        component Knob : Component {
+            property value: number = 0;
+
+            onPress: (e) => { take (); drag (root.value); }
+        }
+
+        Component {
+            width: 200; height: 200;
+
+            Knob { id: knob; x: 0; y: 0; width: 200; height: 200; value <=> synth.gain; }
+        })yui"))
+                     .wasOk());
+
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    builder.getRoot()->setVisible (true);
+    PointerSimulator pointer (*builder.getRoot());
+
+    // Up and right for more, 200 pixels for the whole range
+    pointer.moveTo ({ 100.0f, 100.0f });
+    pointer.press();
+    pointer.moveTo ({ 100.0f, 80.0f });
+    pointer.moveTo ({ 120.0f, 60.0f });
+    pointer.release();
+
+    EXPECT_NEAR (static_cast<double> (provider.gain), 0.8, 1e-6);
+    EXPECT_EQ (provider.gestures.joinIntoString (", "), "begin gain, end gain");
+}
+
+TEST_F (YuiBuilderTests, AHandlerOpensTheMenuWrittenInAComponent)
+{
+    YuiBuilder builder;
+    int resets = 0;
+
+    builder.setAction ("reset", [&] (const Array<var>&)
+    {
+        ++resets;
+    });
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            width: 200; height: 100;
+
+            Component {
+                id: pad; x: 0; y: 0; width: 100; height: 100;
+
+                Menu {
+                    id: menu;
+                    MenuItem { text: "Reset"; onClick: action ("reset"); }
+                    MenuItem { text: "Hidden"; visible: false; }
+                    MenuSeparator { }
+                    Menu { text: "More"; MenuItem { text: "Inner"; } }
+                }
+
+                onPress: (e) => if (e.right) { take (); set (menu.open, true); }
+            }
+        })yui"))
+                     .wasOk());
+
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    auto* menu = builder.findById<MenuComponent> ("menu");
+    ASSERT_NE (menu, nullptr);
+
+    builder.getRoot()->setVisible (true);
+    PointerSimulator pointer (*builder.getRoot());
+
+    // A left press opens nothing, a right one the menu
+    pointer.click ({ 50.0f, 50.0f });
+    EXPECT_FALSE (menu->isOpen());
+
+    pointer.moveTo ({ 50.0f, 50.0f });
+    pointer.press (MouseEvent::rightButton);
+    pointer.release();
+
+    ASSERT_TRUE (menu->isOpen());
+
+    const auto popup = menu->getPopupMenu();
+    ASSERT_NE (popup.get(), nullptr);
+    EXPECT_EQ (popup->getNumItems(), 3);
+
+    // The item chosen runs its handler, and the menu is closed
+    const auto center = (*popup->begin())->area.getCenter();
+    const auto click = MouseEvent (MouseEvent::leftButton, KeyModifiers(), center).withLastMouseDownPosition (center);
+
+    popup->mouseDown (click);
+    popup->mouseUp (click);
+
+    EXPECT_EQ (resets, 1);
+    EXPECT_FALSE (menu->isOpen());
+
+    PopupMenu::dismissAllPopups();
+}
+
+TEST_F (YuiBuilderTests, AHandlerStartsADragAnotherComponentTakesTheDropOf)
+{
+    YuiBuilder builder;
+    StringArray dropped;
+
+    builder.setAction ("dropped", [&] (const Array<var>& arguments)
+    {
+        dropped.add (arguments[0].toString() + " " + String (roundToInt (static_cast<double> (arguments[1]))) + " " + String (roundToInt (static_cast<double> (arguments[2]))));
+    });
+
+    StringArray ended;
+
+    builder.setAction ("ended", [&] (const Array<var>& arguments)
+    {
+        ended.add (arguments[0].toString() + (static_cast<bool> (arguments[1]) ? " dropped" : " left"));
+    });
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            width: 200; height: 100;
+
+            Component { id: source; x: 0; y: 0; width: 100; height: 100; onPress: (e) => startDrag ("sample", 7);
+                        onDragEnd: (e) => action ("ended", e.type, e.dropped); }
+
+            Component { id: target; x: 100; y: 0; width: 100; height: 100; dropTypes: ["sample"];
+                        onDrop: (e) => action ("dropped", e.type, e.number, e.x); }
+        })yui"))
+                     .wasOk());
+
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    auto* source = builder.findById ("source");
+    auto* target = builder.findById ("target");
+    ASSERT_NE (source, nullptr);
+    ASSERT_NE (target, nullptr);
+
+    builder.getRoot()->setVisible (true);
+    PointerSimulator pointer (*builder.getRoot());
+    auto& manager = *DragAndDropManager::getInstance();
+
+    pointer.moveTo ({ 50.0f, 50.0f });
+    pointer.press();
+
+    // The press started a drag of the component, carrying the type and the value of the call
+    ASSERT_TRUE (manager.isDragging());
+    EXPECT_EQ (manager.getCurrentDragSourceComponent(), source);
+    EXPECT_EQ (manager.getCurrentDragData().getNativeObject()["type"].toString(), String ("sample"));
+
+    // The component is not what follows the pointer: it stays where it is
+    EXPECT_EQ (source->getParentComponent(), builder.getRoot());
+
+    // Where the manager finds the component under the pointer, it is given the drop
+    EXPECT_TRUE (DragAndDropTarget::dispatchItemDrop (*target, manager.getCurrentDragData(), { 130.0f, 50.0f }));
+    EXPECT_EQ (dropped.joinIntoString (", "), "sample 7 30");
+
+    // A component taking other types leaves the drop to what holds it
+    target->setProperty ("dropTypes", var (StringArray { "files" }));
+    EXPECT_FALSE (DragAndDropTarget::dispatchItemDrop (*target, manager.getCurrentDragData(), { 130.0f, 50.0f }));
+    EXPECT_EQ (dropped.size(), 1);
+
+    // A session ends on a release of the pointer it follows
+    pointer.release();
+    manager.cancelDrag();
+    Desktop::getInstance()->handleGlobalMouseUp (MouseEvent (MouseEvent::noButtons, KeyModifiers(), Point<float>(), nullptr).withTouchIndex (manager.getCurrentDragTouchIndex()));
+    EXPECT_FALSE (manager.isDragging());
+    EXPECT_EQ (source->getParentComponent(), builder.getRoot());
+
+    // The component the drag started from is told how it ended
+    EXPECT_EQ (ended.joinIntoString (", "), "sample left");
 }
 
 TEST_F (YuiBuilderTests, AnEditHandlerEditsAPropertyAsTextOverTheComponentItIsGiven)
