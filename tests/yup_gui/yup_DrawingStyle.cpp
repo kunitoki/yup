@@ -739,8 +739,10 @@ TEST_F (DrawingStyleLanguageTest, ObjectBoundsIsOnlyReadByThePaintOfShapes)
     EXPECT_EQ (createYuiError ("drawing { let size: objectBounds; }"), "drawing/let[0].value: " + message);
     EXPECT_EQ (createYuiError ("drawing { rect { bounds: objectBounds; } }"), "drawing/rect[0].bounds: " + message);
     EXPECT_EQ (createYuiError ("drawing { layer { opacity: objectBounds.width; } }"), "drawing/layer[0].opacity: " + message);
-    EXPECT_EQ (createYuiError ("drawing { text { anchor: bounds.center; text: \"a\"; fill: objectBounds.width > 4 ? #f00 : #00f; } }"),
-               "drawing/text[0]: 'objectBounds' is not available to a text placed from an 'anchor'");
+
+    // A text placed from an anchor has the bounds its font lays it out in, whatever places it
+    EXPECT_EQ (createYuiError ("drawing { text { anchor: bounds.center; text: \"a\"; fill: objectBounds.width > 4 ? #f00 : #00f; } }"), String());
+    EXPECT_EQ (createYuiError ("drawing { group { fill: objectBounds.width > 4 ? #f00 : #00f; text { anchor: bounds.center; text: \"a\"; textAnchor: enabled ? middle : end; letterSpacing: 1; font: defaultFont.withHeight (9); } } }"), String());
 }
 
 TEST_F (DrawingStyleLanguageTest, UsePaintsDrawingsDefinedInsideOrFoundByName)
@@ -911,10 +913,9 @@ TEST_F (DrawingStyleLanguageTest, ClipsToTheShapesOfAClipPath)
                String());
 
     EXPECT_EQ (createYuiError ("drawing { clipPath { rect { bounds: bounds; } } }"), "drawing/clipPath[0]: a 'clipPath' can only appear inside a 'clip' or a 'layer'");
-    EXPECT_EQ (createYuiError ("drawing { clip { clipPath { text { bounds: bounds; text: \"a\"; } } } }"), "drawing/clip[0]/clipPath[0]/text[0]: a 'text' has no outline to clip to");
+    EXPECT_EQ (createYuiError ("drawing { clip { clipPath { text { bounds: bounds; text: \"a\"; } } } }"), String());
     EXPECT_EQ (createYuiError ("drawing { clip { clipPath { group {} } } }"), "drawing/clip[0]/clipPath[0]/group[0]: a 'group' has no outline to clip to");
-    EXPECT_EQ (createYuiError ("drawing { clip { clipPath { repeat i in 0 .. 2 { text { bounds: bounds; text: \"a\"; } } } } }"),
-               "drawing/clip[0]/clipPath[0]/repeat[0]/text[0]: a 'text' has no outline to clip to");
+    EXPECT_EQ (createYuiError ("drawing { clip { clipPath { repeat i in 0 .. 2 { text { anchor: point (i * 8, 8); text: \"a\"; } } } } }"), String());
 }
 
 TEST_F (DrawingStyleLanguageTest, DrawsLayersThroughTheFilterTheyHold)
@@ -1677,6 +1678,64 @@ TEST_F (DrawingStyleGpuTest, AFilteredLayerInARepeatFollowsTheMarkersOfItsTurn)
     EXPECT_EQ (image.getPixelColor (6, 12), Color (0xff0000ff));
 }
 
+TEST_F (DrawingStyleGpuTest, ATextClipsToItsGlyphsAndPaintsWithItsBounds)
+{
+    const auto font = Font::loadFontFromFile (File (__FILE__).getParentDirectory().getParentDirectory().getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf"));
+    ASSERT_TRUE (font.wasOk()) << font.getErrorMessage();
+    theme->setDefaultFont (font.getValue().withHeight (40.0f).withAxisValue ("wght", 900.0f));
+
+    const auto countPixels = [] (const Image& image, Color color)
+    {
+        int numPixels = 0;
+
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 0; x < image.getWidth(); ++x)
+                numPixels += image.getPixelColor (x, y) == color ? 1 : 0;
+
+        return numPixels;
+    };
+
+    const auto renderWide = [] (const String& text)
+    {
+        DrawnComponent component (parseYui (text));
+        component.setBounds (0.0f, 0.0f, 64.0f, 48.0f);
+        return component.snapshotToImage (*gpuContext);
+    };
+
+    // What a clip holds is only painted inside the glyphs of the text it clips to
+    const auto clipped = renderWide (R"yui(
+        drawing {
+            clip {
+                clipPath { text { anchor: point (2, 40); text: "abcd"; } }
+                rect { bounds: bounds; fill: #ff0000; }
+            }
+        })yui");
+    ASSERT_TRUE (clipped.isValid());
+
+    const auto drawn = renderWide (R"yui(drawing { text { anchor: point (2, 40); text: "abcd"; fill: #ff0000; } })yui");
+    ASSERT_TRUE (drawn.isValid());
+
+    const auto numClipped = countPixels (clipped, Color (0xffff0000));
+    EXPECT_GT (numClipped, 20);
+    EXPECT_LT (numClipped, 64 * 48 / 2);
+    EXPECT_NEAR (numClipped, countPixels (drawn, Color (0xffff0000)), 24);
+
+    // The bounds a text placed from an anchor paints with are the ones its font tells for what places it
+    const auto painted = renderWide (R"yui(
+        drawing {
+            let placed: defaultFont.textBounds ("abcd", point (32, 40), textAnchor.middle, 1);
+
+            text {
+                anchor: point (32, 40); text: "abcd"; textAnchor: middle; letterSpacing: 1;
+                fill: objectBounds == placed ? #00ff00 : #0000ff;
+            }
+        })yui");
+    ASSERT_TRUE (painted.isValid());
+
+    EXPECT_GT (countPixels (painted, Color (0xff00ff00)), 20);
+    EXPECT_EQ (countPixels (painted, Color (0xff0000ff)), 0);
+}
+
 TEST_F (DrawingStyleGpuTest, LayersAreDrawnThroughTheirFilter)
 {
     // The red square is moved four pixels to the right, and what leaves the bounds of the filter is lost
@@ -2072,6 +2131,10 @@ TEST_F (DrawingStyleTest, TheOutlineOfWhatIsPaintedTakesThePointerOfAComponent)
         })yui");
     ASSERT_TRUE (parsed.wasOk()) << parsed.diagnostics.front().toString();
 
+    const auto font = Font::loadFontFromFile (File (__FILE__).getParentDirectory().getParentDirectory().getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf"));
+    ASSERT_TRUE (font.wasOk()) << font.getErrorMessage();
+    theme->setDefaultFont (font.getValue().withHeight (8.0f));
+
     Slider slider (Slider::RotaryVerticalDrag);
     configure (slider);
 
@@ -2090,8 +2153,9 @@ TEST_F (DrawingStyleTest, TheOutlineOfWhatIsPaintedTakesThePointerOfAComponent)
     EXPECT_FALSE (slider.hitTest (2.0f, 20.0f));
     EXPECT_TRUE (slider.hitTest (35.0f, 5.0f));
 
-    // A text has no outline
-    EXPECT_FALSE (slider.hitTest (5.0f, 5.0f));
+    // A text takes the pointer over the box of its glyphs, not over the rest of the rectangle it is fitted in
+    EXPECT_TRUE (slider.hitTest (10.0f, 5.0f));
+    EXPECT_FALSE (slider.hitTest (0.5f, 0.5f));
 
     // The outline follows what the drawing reads of the component
     EXPECT_TRUE (slider.hitTest (10.0f, 44.0f));

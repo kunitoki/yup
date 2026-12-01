@@ -280,6 +280,17 @@ public:
     */
     Rectangle<float> getLabelBounds (ExpressionState& state, int numRows = 1, const Font* labelFont = nullptr, bool ofGlyphs = true) const;
 
+    /** Evaluates rows 0 to numRows - 1 and returns the outlines of the glyphs of their labels, without drawing them.
+
+        They are where the labels are drawn, with the `transform` of each row: what getOutline() is for
+        the shapes. Use it to clip to a text, or to fill it as a path.
+
+        @param state      A state created from getProgram().
+        @param numRows    The number of rows to evaluate.
+        @param labelFont  The font of the labels that assign none to `labelFont`. Labels with no font have no outline.
+    */
+    Path getLabelOutline (ExpressionState& state, int numRows = 1, const Font* labelFont = nullptr) const;
+
     /** Takes into a cache the block of rows a state was last evaluated for, without drawing them.
 
         Use it with drawCollected to draw several drawings whose rows are evaluated by one state, as the ones
@@ -327,6 +338,11 @@ public:
         without evaluating it.
     */
     Rectangle<float> getEvaluatedLabelBounds (const ExpressionState& state, const Font* labelFont = nullptr, bool ofGlyphs = true) const;
+
+    /** Returns the outlines of the glyphs of the labels of the rows a state was last evaluated for, as
+        getLabelOutline does, without evaluating it.
+    */
+    Path getEvaluatedLabelOutline (const ExpressionState& state, const Font* labelFont = nullptr) const;
 
 private:
     template <template <class> class Field>

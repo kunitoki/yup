@@ -211,6 +211,34 @@ text { anchor: point (432, 40); textAnchor: middle; letterSpacing: 3; text: "anc
   <img class="dark-only rounded" src="../../_static/images/ui/yui/drawing_text_dark.jpg#gh-dark-mode-only" alt="A text centered in its bounds, one justified to their bottom right, and one centered on an anchor point of its baseline" width="640">
 </p>
 
+A font also tells where a text placed from an anchor lands, and gives its
+glyphs as a path. `font.textBounds (text, anchor)` is the box of the text, to
+size something to it, and `font.textOutline (text, anchor)` its glyphs, to
+fill as any `path` is, with a gradient or a pattern. Both take the `textAnchor`
+and the `letterSpacing` after the anchor, the anchor written with its type as
+`textAnchor.middle`. A `text` inside a `clipPath` clips to its glyphs:
+
+```yui
+let sunset: linearGradient (#ff8800, point (0, 0), palette.accent, point (1, 0));
+path { data: big.textOutline ("gradient", point (79, 42), textAnchor.middle); fillGradient: sunset.mappedTo (objectBounds); }
+
+let tag: small.textBounds ("sized to its text", point (255, 38), textAnchor.middle);
+rect { bounds: tag.enlarged (10, 4); cornerRadius: 12; fill: palette.accent.withAlpha (0.2); stroke: palette.accent; }
+text { anchor: point (255, 38); textAnchor: middle; text: "sized to its text"; font: small; fill: palette.text; }
+
+clip {
+    clipPath { text { anchor: point (432, 42); textAnchor: middle; text: "clipped"; font: big; } }
+    rect { bounds: rect (356, 4, 152, 56); fillPattern: Stripes; }
+}
+```
+
+<p align="center">
+  <img class="light-only rounded" src="../../_static/images/ui/yui/drawing_text-outlines_light.jpg#gh-light-mode-only" alt="A text filled with a gradient, a rounded box sized to the text it holds, and stripes cut to the letters of a text" width="640">
+  <img class="dark-only rounded" src="../../_static/images/ui/yui/drawing_text-outlines_dark.jpg#gh-dark-mode-only" alt="A text filled with a gradient, a rounded box sized to the text it holds, and stripes cut to the letters of a text" width="640">
+</p>
+
+Both are computed again only when the font, the text or what places it changes.
+
 ## Named colors
 
 `colors.<name>` is one of the `Colors` constants, spelled as in C++
@@ -593,8 +621,8 @@ clip {
 </p>
 
 The outlines of the shapes of a `clipPath` are added up, and several `clipPath`
-blocks intersect. A `clipPath` holds shapes, `let`s and `repeat`s; a `text` has
-no outline to clip to.
+blocks intersect. A `clipPath` holds shapes, `let`s and `repeat`s. A `text` is a
+shape there: what the clip holds shows through its glyphs.
 
 ## Filters
 
@@ -1124,16 +1152,10 @@ component paints, not its children.
 
 ## Limitations
 
-- A semi-transparent or masked `layer` is rendered offscreen at the logical size
-  of the component, so it can look soft on high-density displays.
 - A `repeat` can't hold a `use` painting a shader: the shader draws the
   repetition itself.
 - A filtered `layer` and a `pattern` inside a `repeat` keep a picture for each
   turn drawing something else, so their memory grows with the turns.
-- The tile of a `pattern` is an image: it is drawn at the size it has in the
-  component, and looks soft when the shape it fills is scaled up much further.
-- Text has no outline: it can't be part of a `clipPath`, and has no
-  `objectBounds` when placed from an `anchor`.
 - A drawing has no time of its own: what moves is a property of the component,
   as the `phase` of a `ProgressBar`, or a property a stylesheet animates with
   a transition. A shader painted by a `use` is given the time.

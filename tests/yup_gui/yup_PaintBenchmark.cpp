@@ -682,6 +682,40 @@ TEST_F (PaintBenchmarkTests, DISABLED_FilteredLayerPaintTimes)
     timeRows ({ { "filtered layer 256x256", [&] (int) { paintFrame (component, *canvas); } } });
 }
 
+/** Drawings whose shapes are faded together by a layer, and shown through a mask, painted again and again:
+    a layer is drawn offscreen at every paint, with the pixels its area takes on the device. */
+TEST_F (PaintBenchmarkTests, DISABLED_LayerPaintTimes)
+{
+    if (gpuContext == nullptr)
+        GTEST_SKIP() << "No Metal GPU context available";
+
+    Drawn faded (256.0f, 256.0f);
+    ASSERT_NO_FATAL_FAILURE (setDrawing (faded, R"yui(
+        drawing Faded {
+            layer {
+                opacity: 0.5;
+                rect { bounds: bounds.reduced (48); fill: palette.accent; cornerRadius: 16; }
+                circle { center: bounds.center; radius: bounds.width / 4; fill: palette.text; }
+            }
+        })yui"));
+
+    Drawn masked (256.0f, 256.0f);
+    ASSERT_NO_FATAL_FAILURE (setDrawing (masked, R"yui(
+        drawing Masked {
+            layer {
+                mask { circle { center: bounds.center; radius: bounds.width / 3; fill: #ffffff; } }
+                rect { bounds: bounds.reduced (48); fill: palette.accent; cornerRadius: 16; }
+                circle { center: bounds.center; radius: bounds.width / 4; fill: palette.text; }
+            }
+        })yui"));
+
+    const auto canvas = makeCanvas (faded);
+    ASSERT_NE (canvas, nullptr);
+
+    timeRows ({ { "faded layer 256x256", [&] (int) { paintFrame (faded, *canvas); } },
+                { "masked layer 256x256", [&] (int) { paintFrame (masked, *canvas); } } });
+}
+
 /** An area under a polyline of 2048 points, a `repeat` of `vertex` elements with a `base` reading a
     series of the component, painted while the series changes before every paint. */
 TEST_F (PaintBenchmarkTests, DISABLED_SeriesPolylinePaintTimes)

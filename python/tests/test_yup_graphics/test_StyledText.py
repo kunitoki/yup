@@ -88,6 +88,23 @@ def test_computed_bounds_after_update():
 
 #==================================================================================================
 
+def test_outline_is_where_the_text_is_drawn():
+    font = _load_any_font()
+    text = yup.StyledText()
+
+    modifier = text.startUpdate()
+    modifier.appendText("hello", font)
+    del modifier
+
+    area = yup.Rectangle[float](10.0, 20.0, 200.0, 50.0)
+    outline = text.getOutline(area).getBounds()
+
+    assert outline.getWidth() > 0.0
+    assert outline.getX() >= 9.0
+    assert outline.getY() >= 19.0
+
+#==================================================================================================
+
 def test_caret_and_selection_helpers():
     font = _load_any_font()
     text = yup.StyledText()

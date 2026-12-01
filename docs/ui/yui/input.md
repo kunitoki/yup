@@ -189,8 +189,9 @@ style {
 
 - With `drawing`, the shapes are the ones the drawing paints now, under the
   transforms of its groups and viewports, and the areas of its images. A text
-  has no outline, nor has what a shader or a part paints. The outline is
-  made once, then again after the component is repainted.
+  takes the pointer over the box of its glyphs, and what a shader or a part
+  paints has no outline. The outline is made once, then again after the
+  component is repainted.
 - With `none`, what the component holds takes no pointer either.
 - A widget with a shape of its own keeps it: a `SwitchButton`, a
   `JoystickComponent` and the elements of a [3D scene](scenes.md).

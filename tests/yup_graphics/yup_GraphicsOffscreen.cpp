@@ -1924,6 +1924,50 @@ TEST_F (GraphicsGpuPixelTests, EllipsisOverflowClipsTextToItsArea)
     EXPECT_GT (countVisiblePixelsInRows (unclipped, 20, size), 100);
 }
 
+TEST_F (GraphicsGpuPixelTests, TheOutlineOfATextFillsWhatTheTextDoes)
+{
+    auto font = loadTestFont ("Linefont-VariableFont_wdth,wght.ttf");
+    ASSERT_TRUE (font.wasOk()) << font.getErrorMessage();
+
+    StyledText text;
+
+    {
+        auto modifier = text.startUpdate();
+        modifier.setMaxSize ({ 64.0f, 64.0f });
+        modifier.setHorizontalAlign (StyledText::center);
+        modifier.setVerticalAlign (StyledText::middle);
+        modifier.appendText ("abcd", font.getValue().withHeight (56.0f).withAxisValue ("wght", 900.0f));
+    }
+
+    const Rectangle<float> area (0.0f, 0.0f, 64.0f, 64.0f);
+
+    const auto drawn = render ([&] (Graphics& g)
+    {
+        g.setFillColor (Color (0xFFFF0000));
+        g.fillFittedText (text, area);
+    });
+
+    const auto outlined = render ([&] (Graphics& g)
+    {
+        g.setFillColor (Color (0xFFFF0000));
+        g.fillPath (text.getOutline (area));
+    });
+
+    ASSERT_EQ (drawn.size(), static_cast<std::size_t> (size * size * 4));
+    ASSERT_EQ (outlined.size(), drawn.size());
+
+    int numVisible = 0, numDifferent = 0;
+
+    for (std::size_t i = 3; i < drawn.size(); i += 4)
+    {
+        numVisible += drawn[i] > 32 ? 1 : 0;
+        numDifferent += std::abs (static_cast<int> (drawn[i]) - static_cast<int> (outlined[i])) > 16 ? 1 : 0;
+    }
+
+    EXPECT_GT (numVisible, 20);
+    EXPECT_EQ (numDifferent, 0);
+}
+
 TEST_F (GraphicsGpuPixelTests, FeatheredTextFillLeavesColoredRunsSharp)
 {
     auto font = loadTestFont ("Linefont-VariableFont_wdth,wght.ttf");

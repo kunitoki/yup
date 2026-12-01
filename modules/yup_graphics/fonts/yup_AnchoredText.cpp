@@ -66,4 +66,9 @@ const StyledText& AnchoredText::getStyledText() const noexcept
     return *styledText;
 }
 
+Path AnchoredText::getOutline() const
+{
+    return isEmpty() ? Path() : styledText->getOutline (bounds);
+}
+
 } // namespace yup

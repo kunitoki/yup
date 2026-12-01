@@ -254,6 +254,19 @@ g.fillFittedText (title.getStyledText(), title.getBounds());
 
 An optional last argument adds letter spacing.
 
+### The outlines of the glyphs
+
+`getOutline` gives the glyphs of a laid out text as a `Path`, where the text is
+drawn: to clip to a text, to fill it as a path, or to tell what its ink covers.
+A `StyledText` is given the area it is drawn in, an `AnchoredText` knows its own:
+
+```cpp
+g.setClipPath (title.getOutline());                // an AnchoredText
+g.fillPath (text.getOutline (area));               // what g.fillFittedText (text, area) fills
+```
+
+Glyphs drawn from pictures, as color emoji, have no outline.
+
 ## Color emoji
 
 Characters missing from a text's font are shaped with a process-wide fallback font, so emoji

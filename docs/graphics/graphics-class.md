@@ -395,7 +395,10 @@ if (layer.isValid())
 </p>
 
 Inside the layer, coordinates are layer-local: the target area's top-left is
-`(0, 0)`.
+`(0, 0)`. The layer has the pixels its area takes on the screen where it is
+begun, with the scale of the display and the transform of the Graphics, so
+what is drawn through a layer is as sharp as what is drawn without one. One
+larger than 4096 x 4096 pixels has fewer.
 
 A layer can also be masked. Pass `enableMasking` when beginning it, then draw the
 mask into the Graphics `addMask()` returns, which has the layer's size and

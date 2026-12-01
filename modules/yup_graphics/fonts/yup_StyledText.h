@@ -219,6 +219,14 @@ public:
     */
     Point<float> getOffset (const Rectangle<float>& area) const;
 
+    /** Returns the outlines of the glyphs, where Graphics::fillFittedText() draws them in an area.
+
+        Glyphs drawn from pictures, as color emoji, have no outline.
+
+        @param area The area the text is drawn into.
+    */
+    Path getOutline (const Rectangle<float>& area) const;
+
     //==============================================================================
     /** Returns the number of color glyphs (emoji) in the text, drawn in their own colors. */
     int getNumColorGlyphs() const;

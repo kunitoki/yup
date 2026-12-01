@@ -212,7 +212,7 @@ constexpr std::array drawingBodyChildren {
     "rect", "ellipse", "circle", "line", "arc", "path", "polygon", "star", "vertex", "part", "text", "image", "svg"
 };
 
-constexpr std::array clipPathChildren { "let", "repeat", "rect", "ellipse", "circle", "line", "arc", "path", "polygon", "star", "vertex" };
+constexpr std::array clipPathChildren { "let", "repeat", "rect", "ellipse", "circle", "line", "arc", "path", "polygon", "star", "vertex", "text" };
 constexpr std::array filterPrimitives { "blur", "offset", "flood", "colorMatrix", "composite", "blend", "morphology", "lighting", "displacement", "dropShadow" };
 
 constexpr auto drawingChildren = joinGrammarNames (propertyChild, drawingBodyChildren);

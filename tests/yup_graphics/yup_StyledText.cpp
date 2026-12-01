@@ -1797,3 +1797,39 @@ TEST_F (StyledTextLayoutTests, DetachesRenderPathWhenExternallyRetainedDuringCle
     EXPECT_NE (inFlightUpdatePath.get(), text.getRenderStyles()[0]->path.get());
 }
 
+
+// ==============================================================================
+// Outline Tests
+// ==============================================================================
+
+TEST (StyledTextTests, TheOutlineOfTheGlyphsIsWhereTheTextIsDrawn)
+{
+    StyledText text;
+
+    {
+        auto modifier = text.startUpdate();
+        modifier.setMaxSize ({ 200.0f, 60.0f });
+        modifier.setVerticalAlign (StyledText::bottom);
+        modifier.appendText ("Hello", loadStyledTextTestFont (20.0f));
+    }
+
+    const Rectangle<float> area (10.0f, 20.0f, 200.0f, 60.0f);
+    const auto bounds = text.getOutline (area).getBounds();
+
+    // The glyphs are inside the area, at the bottom of it
+    ASSERT_FALSE (bounds.isEmpty());
+    EXPECT_TRUE (area.enlarged (1.0f).contains (bounds));
+    EXPECT_GT (bounds.getY(), area.getCenterY());
+
+    // They follow the area
+    const auto moved = text.getOutline (area.translated (5.0f, 7.0f)).getBounds();
+    EXPECT_NEAR (moved.getX(), bounds.getX() + 5.0f, 0.01f);
+    EXPECT_NEAR (moved.getY(), bounds.getY() + 7.0f, 0.01f);
+    EXPECT_NEAR (moved.getWidth(), bounds.getWidth(), 0.01f);
+}
+
+TEST (StyledTextTests, AnEmptyTextHasNoOutline)
+{
+    StyledText text;
+    EXPECT_TRUE (text.getOutline ({ 0.0f, 0.0f, 100.0f, 20.0f }).isEmpty());
+}

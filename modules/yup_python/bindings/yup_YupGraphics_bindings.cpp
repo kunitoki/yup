@@ -2043,6 +2043,7 @@ void registerYupGraphicsBindings (py::module_& m)
         .def ("getComputedTextBounds", &StyledText::getComputedTextBounds)
         .def ("getNumColorGlyphs", &StyledText::getNumColorGlyphs)
         .def ("getOffset", &StyledText::getOffset, "area"_a)
+        .def ("getOutline", &StyledText::getOutline, "area"_a)
 
         .def ("getGlyphIndexAtPosition", &StyledText::getGlyphIndexAtPosition, "position"_a)
         .def ("getCaretBounds", &StyledText::getCaretBounds, "characterIndex"_a)

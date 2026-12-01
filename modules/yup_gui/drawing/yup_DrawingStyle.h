@@ -369,7 +369,8 @@ public:
 
         It is what takes the pointer of a component whose hit shape is Component::HitShape::drawing.
         The shapes are those measureElements() tells, under the transforms of the groups and the
-        viewports around them: a text has no outline, and neither has what a shader or a part paints.
+        viewports around them. A text gives the box of its glyphs, and what a shader or a part paints
+        has no outline.
         The drawing is evaluated each time this is called, as it is to be painted: a component
         keeps the outline until it is repainted.
 
@@ -437,6 +438,7 @@ private:
     Slot* prepare (const Node& node, const PaintContext& context);
     int evaluateRows (const Node& node, Slot& slot, int startRow, int numRows);
     Path getShapeOutline (const Node& node, Slot& slot, int numRows, bool applyTransforms);
+    Path getLabelOutline (const Node& node, Slot& slot, int numRows, const Font& font);
     bool isContentChanged (const Node& node, const PaintContext& context, uint32& askedSerial);
     bool hasContentChanged (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels, uint32 lastAsked);
     bool hasContentChanged (const Node& node, const PaintContext& context, int numLevels, uint32 lastAsked);

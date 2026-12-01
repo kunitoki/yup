@@ -3261,6 +3261,27 @@ private:
         return node;
     }
 
+    /* The bounds of a text placed from its anchor: where its font lays it out, which its paints read as their
+       `objectBounds`. An anchor written by its name alone is given the type it is of, as only an output tells it. */
+    static Expression makeAnchoredTextBounds (const std::map<String, Expression>& placement)
+    {
+        static const StringArray anchorNames { "start", "middle", "end" };
+        static const std::vector<Expression> anchors { Expression::symbol ("textAnchor.start"), Expression::symbol ("textAnchor.middle"), Expression::symbol ("textAnchor.end") };
+        static const auto textBounds = parseStatic ("_font.textBounds (_text, _anchor, _textAnchor, _letterSpacing)");
+
+        const auto find = [&placement] (const char* output, const Expression& fallback)
+        {
+            const auto found = placement.find (output);
+            return found != placement.end() ? found->second : fallback;
+        };
+
+        const std::vector<Expression> values { find ("labelFont", Expression::symbol ("defaultFont")),
+                                               find ("labelTextAnchor", anchors.front()).withReplacedSymbols (anchorNames, anchors),
+                                               find ("labelLetterSpacing", Expression (0.0f)) };
+
+        return textBounds.withReplacedSymbols ({ "_font", "_textAnchor", "_letterSpacing" }, values);
+    }
+
     std::unique_ptr<Node> compileShape (const DataTree& element, const String& path, const Scope& outerScope, bool repeated)
     {
         const auto type = element.getType().toString();
@@ -3269,9 +3290,6 @@ private:
 
         if (shape == nullptr)
             fail (path + ": unknown element '" + type + "'", element);
-
-        if (isText && collectsOutlines)
-            fail (path + ": a 'text' has no outline to clip to", element);
 
         if (isText && element.hasProperty ("anchor") && element.hasProperty ("bounds"))
             fail (path + ": specify either 'bounds' or 'anchor', not both", element, "anchor");
@@ -3305,8 +3323,14 @@ private:
         std::array<int, 3> markers { -1, -1, -1 };
         bool hasFill = false, hasStroke = false;
 
+        // What places a text from its anchor beside its geometry, for the bounds its paints read
+        std::map<String, Expression> placement;
+
         const auto addPaint = [&] (const String& property, const String& output, const Expression& value, const DataTree& origin, const Identifier& originProperty)
         {
+            if (isText)
+                placement.insert_or_assign (output, value);
+
             paint.push_back ({ Expression::output (output, value), path + "." + property, origin, originProperty });
             hasFill = hasFill || isFillPaint (property);
             hasStroke = hasStroke || (isText ? output == "labelStroke" : isStrokePaint (property));
@@ -3404,17 +3428,13 @@ private:
             paint.push_back ({ Expression::output ("fill", transparent), path, element });
         }
 
-        if (uses.objectBounds && ! shape->objectBounds.has_value() && ! shape->shapePath.has_value())
-        {
-            fail (path + (isVertex ? ": 'objectBounds' is not available to a 'vertex', which is one point of its line"
-                                   : ": 'objectBounds' is not available to a text placed from an 'anchor'"),
-                  element);
-        }
+        if (uses.objectBounds && isVertex)
+            fail (path + ": 'objectBounds' is not available to a 'vertex', which is one point of its line", element);
 
         if (! shape->shapePath.has_value())
         {
             if (uses.objectBounds)
-                own.push_back ({ Expression::let (objectBoundsSymbol, *shape->objectBounds), path, element });
+                own.push_back ({ Expression::let (objectBoundsSymbol, shape->objectBounds.has_value() ? *shape->objectBounds : makeAnchoredTextBounds (placement)), path, element });
 
             for (const auto& statement : shape->lowering)
                 own.push_back ({ statement, path, element });
@@ -4190,6 +4210,10 @@ Rectangle<float> DrawingStyle::measureNode (const Node& node,
 
         const auto glyphs = labelBounds (true).transformed (transform);
 
+        // A text takes the pointer over the box of its glyphs: glyph by glyph it would be hard to press
+        if (measuredOutline != nullptr && ! glyphs.isEmpty())
+            measuredOutline->addRectangle (glyphs);
+
         if (bounds.isEmpty())
             bounds = labelBounds (false).transformed (transform);
 
@@ -4497,6 +4521,15 @@ Path DrawingStyle::getShapeOutline (const Node& node, Slot& slot, int numRows, b
 
     slot.collectedRows = -1;
     return node.drawing.getOutline (*slot.state, numRows, applyTransforms);
+}
+
+Path DrawingStyle::getLabelOutline (const Node& node, Slot& slot, int numRows, const Font& font)
+{
+    if (! node.repeated)
+        return node.drawing.getEvaluatedLabelOutline (*slot.state, std::addressof (font));
+
+    slot.collectedRows = -1;
+    return node.drawing.getLabelOutline (*slot.state, numRows, std::addressof (font));
 }
 
 /* Draws what a repeat of shapes holds for its rows. The rows are evaluated once for all the shapes, each taking
@@ -4824,8 +4857,11 @@ Path DrawingStyle::collectOutline (const std::vector<std::unique_ptr<Node>>& sha
 
         if (shape->kind == Node::Kind::shape)
         {
-            const auto shapeOutline = getShapeOutline (*shape, *slot, numRows, true);
-            outline.appendPath (shapeOutline.isClockwise() ? shapeOutline : shapeOutline.reversed());
+            // A text is clipped to through its glyphs. Either turns the way the others do, to add up with them
+            for (const auto& shapeOutline : { getShapeOutline (*shape, *slot, numRows, true), getLabelOutline (*shape, *slot, numRows, context.font) })
+                if (! shapeOutline.isEmpty())
+                    outline.appendPath (shapeOutline.isClockwise() ? shapeOutline : shapeOutline.reversed());
+
             continue;
         }
 

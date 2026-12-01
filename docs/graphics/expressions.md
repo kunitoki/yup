@@ -18,7 +18,7 @@ visualizations, or any data-driven vector content.
 | `color` | `Color` | `#ff8800`, `#f80`, `#ff880080` (literals), `color (0xffff0000)`, `rgb`, `rgba` (0-255 ints or 0-1 floats), `hsl`, `hsla` | `r g b a hue saturation luminance` (0-1), `withAlpha withMultipliedAlpha brighter darker contrasting inverted mix` |
 | `transform` | `AffineTransform` | `transform ()`, `transform (a, b, c, d, tx, ty)` (the values of an SVG `matrix`), `transform.translation`, `transform.rotation`, `transform.scaling`, `transform.shearing` | `translated rotated scaled followedBy inverted` |
 | `path` | `Path` | `path ()`, `path ("M 0 0 L 10 10 Z")` (SVG path data) | `bounds length isEmpty`, `pointAt` (0-1 along the path) `moveTo lineTo quadTo cubicTo close addRectangle addRoundedRectangle addEllipse addLine addArc addTriangle addPolygon addStar appendPath transformed scaledToFit withRoundedCorners withNonZeroWinding` |
-| `font` | `Font` | `font ()` (empty, usually provided as an input) | `height isEmpty`, `withHeight withAxisValue` |
+| `font` | `Font` | `font ()` (empty, usually provided as an input) | `height isEmpty`, `withHeight withAxisValue`, `textBounds textOutline` (the box and the glyphs of a text placed from a point of its baseline: `font.textOutline ("Gain", point (10, 40), textAnchor.middle, 1)`) |
 | `gradient` | `ColorGradient` | `linearGradient (color, point, color, point)`, `radialGradient (color, center, color, edge)` or `(color, center, color, radius)`, `angularGradient (color, center, color, direction)` | `withStop (color, delta)` (adds a stop between the ends), `withAlpha withMultipliedAlpha withTransform`, `withSpread (spread)`, `mappedTo (rect)` |
 | `pattern` | `PatternPaint` | `pattern ()` (no paint, usually provided as an input) | `isEmpty` |
 
@@ -179,12 +179,15 @@ state.set (dots, PatternPaint { &dotsSource, AffineTransform::translation (4.0f,
 `getOutline (state, numRows)` evaluates the rows and returns the shapes `draw`
 would paint as one `Path`, without drawing them: use it to clip to the shapes of
 a drawing, or to place content along them. Rows that are not visible are
-skipped, labels have no outline, and the `transform` of every row is applied
-unless the last argument is `false`:
+skipped, and the `transform` of every row is applied unless the last argument
+is `false`:
 
 ```cpp
 g.setClipPath (clipShapes.getReference().getOutline (state, numRows));
 ```
+
+The labels are not part of it: `getLabelOutline (state, numRows, &font)` returns
+the outlines of their glyphs, where they are drawn.
 
 ### Caching shapes
 

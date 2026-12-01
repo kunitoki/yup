@@ -458,6 +458,15 @@ struct ExpressionDrawing::DrawBuffers
             return fittedText->getComputedTextBounds().translated (area.getX() + offset.getX(), area.getY() + offset.getY());
         }
 
+        /* The outlines of its glyphs, where they are drawn. */
+        Path getOutline (const Font* defaultFont) const
+        {
+            if (! prepare (defaultFont))
+                return {};
+
+            return anchorPoint ? anchoredText.getOutline() : fittedText->getOutline (area);
+        }
+
         void draw (Graphics& g, const Font* defaultFont, const std::optional<float>& fillOpacity, const std::optional<float>& strokeOpacity) const
         {
             if (! prepare (defaultFont))
@@ -560,6 +569,13 @@ struct ExpressionDrawing::DrawBuffers
         : labelFont (font)
         , labelBounds (std::addressof (labelBoundsToBuild))
         , measuresGlyphs (shouldMeasureGlyphs)
+    {
+    }
+
+    /* Collects the outlines of the glyphs of the labels instead of drawing them. */
+    DrawBuffers (Path& labelOutlineToBuild, const Font* font)
+        : labelFont (font)
+        , labelOutline (std::addressof (labelOutlineToBuild))
     {
     }
 
@@ -675,6 +691,8 @@ private:
             operation.draw (*g, labelFont);
         else if (labelBounds != nullptr && operation.label)
             addLabelBounds (*operation.label, operation.style);
+        else if (labelOutline != nullptr && operation.label)
+            labelOutline->appendPath (operation.label->getOutline (labelFont), operation.style.transform.value_or (AffineTransform()));
     }
 
     void addLabelBounds (const Text& label, const Style& style)
@@ -853,6 +871,7 @@ private:
     Path* outline = nullptr;
     bool appliesTransforms = true;
     Rectangle<float>* labelBounds = nullptr;
+    Path* labelOutline = nullptr;
     bool measuresGlyphs = true;
 
     Path batch;
@@ -1019,7 +1038,7 @@ void ExpressionDrawing::DrawBuffers::addRow (const Lanes& lanes, int lane)
                    getOptionalOutput (lanes.series).value_or (0));
     }
 
-    if ((settings.hasLabelFont || labelBounds != nullptr) && lanes.label != nullptr)
+    if ((settings.hasLabelFont || labelBounds != nullptr || labelOutline != nullptr) && lanes.label != nullptr)
     {
         flush();
 
@@ -1370,6 +1389,26 @@ Rectangle<float> ExpressionDrawing::getLabelBounds (ExpressionState& state, int 
     Rectangle<float> bounds;
     DrawBuffers (bounds, labelFont, ofGlyphs).addRows (*outputs, state, numRows);
     return bounds;
+}
+
+Path ExpressionDrawing::getLabelOutline (ExpressionState& state, int numRows, const Font* labelFont) const
+{
+    Path outline;
+
+    if (outputs->label.isValid())
+        DrawBuffers (outline, labelFont).addRows (*outputs, state, numRows);
+
+    return outline;
+}
+
+Path ExpressionDrawing::getEvaluatedLabelOutline (const ExpressionState& state, const Font* labelFont) const
+{
+    Path outline;
+
+    if (outputs->label.isValid())
+        DrawBuffers (outline, labelFont).addEvaluatedRows (*outputs, state);
+
+    return outline;
 }
 
 Path ExpressionDrawing::getEvaluatedOutline (const ExpressionState& state, bool applyTransforms) const

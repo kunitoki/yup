@@ -1132,6 +1132,24 @@ Rectangle<float> StyledText::getComputedTextBounds() const
 
 //==============================================================================
 
+Path StyledText::getOutline (const Rectangle<float>& area) const
+{
+    jassert (! isDirty);
+    if (isDirty)
+        return {};
+
+    // The horizontal alignment is already in the glyph paths
+    const auto origin = AffineTransform::translation (area.getX(), area.getY() + getOffset (area).getY());
+
+    Path outline;
+    outline.setUsingNonZeroWinding (true);
+
+    for (const auto* style : renderStyles)
+        outline.appendPath (rive::ref_rcp (static_cast<rive::RiveRenderPath*> (style->path.get())), origin);
+
+    return outline;
+}
+
 Point<float> StyledText::getOffset (const Rectangle<float>& area) const
 {
     jassert (! isDirty);

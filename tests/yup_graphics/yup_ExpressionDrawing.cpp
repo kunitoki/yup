@@ -1077,6 +1077,43 @@ TEST_F (ExpressionDrawingTests, LabelBoundsTellWhereTheLabelsLand)
     EXPECT_TRUE (shapes.getReference().getLabelBounds (shapesState, 1, &font).isEmpty());
 }
 
+TEST_F (ExpressionDrawingTests, LabelOutlinesAreTheGlyphsWhereTheLabelsAreDrawn)
+{
+    const auto font = loadTestFont (10.0f);
+
+    auto fitted = ExpressionDrawing::create (R"(
+        labelRect = rect (10 + row * 100, 20, 80, 40);
+        label = "abc";
+        transform = transform.translation (0, 50);
+    )", context);
+    ASSERT_TRUE (fitted.wasOk()) << fitted.getErrorMessage().toStdString();
+
+    ExpressionState state (fitted.getReference().getProgram());
+    state.bindRowIndex (row);
+
+    // The glyphs of both rows, inside the area their labels cover
+    const auto glyphs = fitted.getReference().getLabelOutline (state, 2, &font).getBounds();
+    const auto covered = fitted.getReference().getLabelBounds (state, 2, &font);
+
+    ASSERT_FALSE (glyphs.isEmpty());
+    EXPECT_TRUE (covered.enlarged (1.0f).contains (glyphs));
+    EXPECT_GT (glyphs.getWidth(), 100.0f);
+    EXPECT_GT (glyphs.getY(), 70.0f);
+
+    // The rows a state was evaluated for give the same
+    state.evaluateBlock (0, 2);
+    EXPECT_EQ (fitted.getReference().getEvaluatedLabelOutline (state, &font).getBounds(), glyphs);
+
+    // Without a font there is no label, and a drawing of shapes has none either
+    EXPECT_TRUE (fitted.getReference().getLabelOutline (state, 2).isEmpty());
+
+    auto shapes = ExpressionDrawing::create ("rect = rect (0, 0, 10, 10);", context);
+    ASSERT_TRUE (shapes.wasOk());
+
+    ExpressionState shapesState (shapes.getReference().getProgram());
+    EXPECT_TRUE (shapes.getReference().getLabelOutline (shapesState, 1, &font).isEmpty());
+}
+
 TEST_F (ExpressionDrawingTests, LabelBoundsFollowTheAnchorAndTheTransform)
 {
     const auto font = loadTestFont (10.0f);
