@@ -353,7 +353,7 @@ struct ExpressionCompiler
     //==============================================================================
     Value compileSymbol (const String& name, const Expression& e)
     {
-        // The built-in constants come after what the context and its resolver name, so a symbol named `e` hides Euler's number
+        // The built-in constants come after what the context and its resolver name, so a symbol named `pi` hides the constant
         for (auto lookup : { &ExpressionCompiler::findSymbol, &ExpressionCompiler::resolveSymbol, &ExpressionCompiler::findBuiltinConstant, &ExpressionCompiler::findEnumValue })
         {
             for (auto length = name.length(); length > 0; length = name.substring (0, length).lastIndexOfChar ('.'))
@@ -438,9 +438,6 @@ struct ExpressionCompiler
 
         if (name == "tau")
             return makeConstant (MathConstants<double>::twoPi, true);
-
-        if (name == "e")
-            return makeConstant (MathConstants<double>::euler, true);
 
         return std::nullopt;
     }

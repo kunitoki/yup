@@ -344,6 +344,24 @@ protected:
         return { static_cast<int64> (statistics.size_in_use), static_cast<int64> (statistics.blocks_in_use) };
     }
 
+    /** Writes sizes beside the rows of YUP_PERF_OUTPUT when it is set, in a file of their own named with a suffix:
+        they are no times, so they are in no baseline. */
+    static void writeSizes (const char* suffix, const Array<var>& sizes)
+    {
+        const auto outputPath = SystemStats::getEnvironmentVariable ("YUP_PERF_OUTPUT", {});
+
+        if (! File::isAbsolutePath (outputPath))
+            return;
+
+        const File output (outputPath);
+        const auto written = output.getSiblingFile (output.getFileNameWithoutExtension() + suffix + ".json");
+
+        if (written.replaceWithText (JSON::toString (var (sizes))))
+            std::cout << "\nWrote " << written.getFullPathName() << std::endl;
+        else
+            ADD_FAILURE() << "Could not write " << written.getFullPathName();
+    }
+
     /** Sets the drawing of a `.yui` text as the style of a component. */
     static void setDrawing (Component& component, const String& text)
     {
@@ -1129,16 +1147,84 @@ TEST_F (PaintBenchmarkTests, DISABLED_DrawingStyleInstanceSizes)
         sizes.add (size);
     }
 
-    if (const auto outputPath = SystemStats::getEnvironmentVariable ("YUP_PERF_OUTPUT", {}); File::isAbsolutePath (outputPath))
-    {
-        const File output (outputPath);
-        const auto written = output.getSiblingFile (output.getFileNameWithoutExtension() + "-sizes.json");
+    writeSizes ("-sizes", sizes);
+}
 
-        if (written.replaceWithText (JSON::toString (var (sizes))))
-            std::cout << "\nWrote " << written.getFullPathName() << std::endl;
-        else
-            ADD_FAILURE() << "Could not write " << written.getFullPathName();
+/** What a binding keeps on the heap, and what compiling it costs: 256 property expressions of one text, each
+    compiled against a component of its own, for a number, a text and a color. The sizes are printed and written
+    as those of the drawings are (see DISABLED_DrawingStyleInstanceSizes), once compiled and once evaluated. */
+TEST_F (PaintBenchmarkTests, DISABLED_PropertyExpressionSizes)
+{
+    static constexpr int numExpressions = 256;
+
+    struct Case
+    {
+        const char* name;
+        const char* text;
+        ComponentProperty::Type type;
+    };
+
+    const Case cases[] = { { "number", "0.25 + opacity * 0.5", ComponentProperty::Type::number },
+                           { "text", "format (\"%.1f\", width)", ComponentProperty::Type::string },
+                           { "color", "palette.accent.withAlpha (opacity)", ComponentProperty::Type::color } };
+
+    std::vector<std::unique_ptr<Component>> components;
+
+    for (int i = 0; i < numExpressions; ++i)
+        components.push_back (std::make_unique<Component>());
+
+    Array<var> sizes;
+    std::vector<Row> rows;
+
+    for (const auto& tested : cases)
+    {
+        // The first one pays for what every one of them shares
+        const auto first = PropertyExpression::compile (*components.front(), tested.text, tested.type);
+        ASSERT_TRUE (first.wasOk()) << first.getErrorMessage();
+
+        std::vector<std::unique_ptr<PropertyExpression>> expressions;
+        expressions.reserve (numExpressions);
+
+        const auto before = readHeap();
+
+        for (auto& component : components)
+        {
+            auto compiled = PropertyExpression::compile (*component, tested.text, tested.type);
+            ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
+            expressions.push_back (std::move (compiled.getReference()));
+        }
+
+        const auto compiled = readHeap();
+
+        for (auto& expression : expressions)
+            expression->evaluate();
+
+        const auto evaluated = readHeap();
+
+        std::cout << "\n"
+                  << tested.name << " binding: " << String ((compiled.bytes - before.bytes) / numExpressions) << " bytes in "
+                  << String ((compiled.blocks - before.blocks) / numExpressions) << " blocks once compiled, "
+                  << String ((evaluated.bytes - before.bytes) / numExpressions) << " bytes in "
+                  << String ((evaluated.blocks - before.blocks) / numExpressions) << " blocks once evaluated" << std::endl;
+
+        var size (new DynamicObject());
+        auto& properties = *size.getDynamicObject();
+        properties.setProperty ("name", tested.name);
+        properties.setProperty ("compiledBytes", (compiled.bytes - before.bytes) / numExpressions);
+        properties.setProperty ("compiledBlocks", (compiled.blocks - before.blocks) / numExpressions);
+        properties.setProperty ("evaluatedBytes", (evaluated.bytes - before.bytes) / numExpressions);
+        properties.setProperty ("evaluatedBlocks", (evaluated.blocks - before.blocks) / numExpressions);
+        sizes.add (size);
+
+        rows.push_back ({ String ("256 ") + tested.name + " bindings of one text compiled", [&components, tested] (int)
+                          {
+                              for (auto& component : components)
+                                  EXPECT_TRUE (PropertyExpression::compile (*component, tested.text, tested.type).wasOk());
+                          } });
     }
+
+    writeSizes ("-binding-sizes", sizes);
+    timeRows (rows);
 }
 
 /** The drawings of the baseline painted again and again: 16 knobs, and one imported picture, with nothing

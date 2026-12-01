@@ -128,7 +128,16 @@ public:
     std::vector<DrawingScope::Dependency> getDependencies() const;
 
 private:
-    explicit PropertyExpression (ExpressionContext contextToUse = {});
+    struct Program;
+    class ProgramCache;
+
+    PropertyExpression();
+
+    static ResultValue<std::shared_ptr<const Program>> compileProgram (const DrawingScope& scope,
+                                                                       const String& text,
+                                                                       std::optional<ComponentProperty::Type> type,
+                                                                       bool loadsFonts,
+                                                                       const File& baseDirectory);
 
     static ResultValue<std::unique_ptr<PropertyExpression>> compileArrayLiteral (Component& component,
                                                                                  const String& text,
@@ -142,9 +151,8 @@ private:
     ComponentProperty::Type elementType = ComponentProperty::Type::any;
     var literal; // The value of a text that is only a number, a boolean or a string, which then has no program
     std::vector<std::unique_ptr<PropertyExpression>> elements;
-    ExpressionContext context;
     std::optional<DrawingScope> scope;
-    CompiledExpression program;
+    std::shared_ptr<const Program> program; // Shared by the expressions of the same text whose scopes resolve its names alike
     std::optional<ExpressionState> state;
     DrawingScope::BoundInputs inputs;
     bool paletteDependent = false;

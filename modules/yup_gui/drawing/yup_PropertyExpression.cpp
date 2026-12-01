@@ -52,6 +52,14 @@ const ExpressionContext& getPropertyExpressionBaseContext()
     return context;
 }
 
+// What the scope of an expression looks its types up in once its program is compiled: a copy of the base context
+// that no scope installs itself in, so every expression shares it instead of keeping one of its own
+ExpressionContext& getPropertyExpressionScopeContext()
+{
+    static ExpressionContext context = getPropertyExpressionBaseContext();
+    return context;
+}
+
 // A font file is loaded once, and again when it changes. A file that can't be loaded gives the theme font
 Font loadFontFile (const String& path, const File& baseDirectory)
 {
@@ -309,10 +317,95 @@ var readValueOutput (const CompiledExpression& program,
 
 //==============================================================================
 
-PropertyExpression::PropertyExpression (ExpressionContext contextToUse)
-    : context (std::move (contextToUse))
+/* What the expressions of one text share: its program, the type of its value, and what its compiler asked of the
+   scope it was compiled in. Another scope that answers the same is one the program was compiled for as well.
+*/
+struct PropertyExpression::Program
 {
-}
+    CompiledExpression compiled;
+    ComponentProperty::Type type = ComponentProperty::Type::number;
+    ComponentProperty::Type elementType = ComponentProperty::Type::any;
+
+    // Each name asked, with the type it was told: nullptr for a name the scope does not know
+    std::vector<std::pair<String, const ExpressionType*>> answers;
+};
+
+/* The programs in use, by what they were compiled from. Weak entries, so a program goes away with its last
+   expression.
+*/
+class PropertyExpression::ProgramCache
+{
+public:
+    static ProgramCache& getInstance()
+    {
+        static ProgramCache cache;
+        return cache;
+    }
+
+    std::shared_ptr<const Program> find (const String& key, const DrawingScope& scope)
+    {
+        const std::scoped_lock scopedLock (lock);
+        const auto found = entries.find (key);
+
+        if (found == entries.end())
+            return nullptr;
+
+        auto& programs = found->second;
+
+        std::erase_if (programs, [] (const auto& program)
+        {
+            return program.expired();
+        });
+
+        for (const auto& entry : programs)
+        {
+            const auto program = entry.lock();
+
+            const auto isAnsweredAlike = std::all_of (program->answers.begin(), program->answers.end(), [&scope] (const auto& answer)
+            {
+                return scope.resolveSymbol (answer.first) == answer.second;
+            });
+
+            if (isAnsweredAlike)
+                return program;
+        }
+
+        if (programs.empty())
+            entries.erase (found);
+
+        return nullptr;
+    }
+
+    void add (const String& key, const std::shared_ptr<const Program>& program)
+    {
+        const std::scoped_lock scopedLock (lock);
+
+        // The texts no expression is left of are forgotten now and then, as nothing looks them up again
+        if (++numAdded % 256 == 0)
+        {
+            std::erase_if (entries, [] (auto& entry)
+            {
+                std::erase_if (entry.second, [] (const auto& program)
+                {
+                    return program.expired();
+                });
+
+                return entry.second.empty();
+            });
+        }
+
+        entries[key].push_back (program);
+    }
+
+private:
+    std::mutex lock;
+    std::unordered_map<String, std::vector<std::weak_ptr<const Program>>> entries;
+    int numAdded = 0;
+};
+
+//==============================================================================
+
+PropertyExpression::PropertyExpression() = default;
 
 ExpressionContext PropertyExpression::createContext (const File& baseDirectory)
 {
@@ -347,12 +440,51 @@ ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compile (Co
     if (! isMadeOfNumbers && text.trimStart().startsWithChar ('['))
         return compileArrayLiteral (component, text, type, std::move (resolver), locals, baseDirectory);
 
-    std::unique_ptr<PropertyExpression> expression (new PropertyExpression (getPropertyExpressionBaseContext()));
+    std::unique_ptr<PropertyExpression> expression (new PropertyExpression());
     expression->source = text;
 
-    // Adding functions copies the shared declarations, so only the texts that can load a font pay for it
-    if (text.contains ("font"))
-        addFontFiles (expression->context, baseDirectory);
+    expression->scope.emplace (component, getPropertyExpressionScopeContext());
+    expression->scope->setComponentResolver (std::move (resolver));
+    expression->scope->setLocals (locals);
+
+    const bool loadsFonts = text.contains ("font");
+    const auto key = String (type.has_value() ? static_cast<int> (*type) : -1) + "\n" + (loadsFonts ? baseDirectory.getFullPathName() : String()) + "\n" + text;
+
+    auto& cache = ProgramCache::getInstance();
+    expression->program = cache.find (key, *expression->scope);
+
+    if (expression->program == nullptr)
+    {
+        auto compiled = compileProgram (*expression->scope, text, type, loadsFonts, baseDirectory);
+
+        if (compiled.failed())
+            return makeResultValueFail (compiled.getErrorMessage());
+
+        expression->program = std::move (compiled.getReference());
+        cache.add (key, expression->program);
+    }
+
+    expression->type = expression->program->type;
+    expression->elementType = expression->program->elementType;
+    expression->state.emplace (expression->program->compiled, 1);
+    expression->inputs = expression->scope->bindInputs (expression->program->compiled);
+    expression->paletteDependent = expression->inputs.readsPalette();
+
+    return makeResultValueOk (std::move (expression));
+}
+
+ResultValue<std::shared_ptr<const PropertyExpression::Program>> PropertyExpression::compileProgram (const DrawingScope& scope,
+                                                                                                   const String& text,
+                                                                                                   std::optional<ComponentProperty::Type> type,
+                                                                                                   bool loadsFonts,
+                                                                                                   const File& baseDirectory)
+{
+    auto program = std::make_shared<Program>();
+
+    auto context = getPropertyExpressionBaseContext();
+
+    if (loadsFonts)
+        addFontFiles (context, baseDirectory);
 
     const bool hasFixedScalarType = type.has_value()
                                  && *type != ComponentProperty::Type::array
@@ -360,25 +492,35 @@ ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compile (Co
 
     if (hasFixedScalarType)
     {
-        expression->type = *type;
-        declareValueOutput (expression->context, *type);
+        program->type = *type;
+        declareValueOutput (context, *type);
     }
 
-    expression->scope.emplace (component, expression->context);
-    expression->scope->setComponentResolver (std::move (resolver));
-    expression->scope->setLocals (locals);
-    expression->scope->install();
+    context.setSymbolResolver ([&scope, &answers = program->answers] (const String& name)
+    {
+        const auto* answer = scope.resolveSymbol (name);
+
+        const auto isKnown = std::any_of (answers.begin(), answers.end(), [&name] (const auto& known)
+        {
+            return known.first == name;
+        });
+
+        if (! isKnown)
+            answers.emplace_back (name, answer);
+
+        return answer;
+    });
 
     const String expressionText = (type == ComponentProperty::Type::transform && text.trim() == "none") ? String ("transform()") : text;
-    auto compiled = CompiledExpression::compile (String (outputName) + " = (" + expressionText + "\n);\n", expression->context);
+    auto compiled = CompiledExpression::compile (String (outputName) + " = (" + expressionText + "\n);\n", context);
     if (compiled.failed())
         return makeResultValueFail (compiled.getErrorMessage());
 
-    expression->program = compiled.getReference();
+    program->compiled = compiled.getReference();
 
     if (! hasFixedScalarType)
     {
-        const auto* outputType = expression->program.getOutputType (0);
+        const auto* outputType = program->compiled.getOutputType (0);
         jassert (outputType != nullptr);
 
         if (outputType == nullptr)
@@ -386,12 +528,12 @@ ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compile (Co
 
         if (const auto* elem = outputType->getElementType())
         {
-            const auto matchedElement = findMatchingExpressionType (*expression->scope, *elem);
+            const auto matchedElement = findMatchingExpressionType (scope, *elem);
             if (! matchedElement.has_value())
                 return makeResultValueFail ("Unsupported array element type '" + elem->getName() + "'");
 
-            expression->type = ComponentProperty::Type::array;
-            expression->elementType = *matchedElement;
+            program->type = ComponentProperty::Type::array;
+            program->elementType = *matchedElement;
         }
         else if (type == ComponentProperty::Type::array)
         {
@@ -399,11 +541,11 @@ ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compile (Co
         }
         else if (outputType->is<float>() || outputType->is<double>() || outputType->is<int>())
         {
-            expression->type = ComponentProperty::Type::number;
+            program->type = ComponentProperty::Type::number;
         }
-        else if (const auto matched = findMatchingExpressionType (*expression->scope, *outputType))
+        else if (const auto matched = findMatchingExpressionType (scope, *outputType))
         {
-            expression->type = *matched;
+            program->type = *matched;
         }
         else
         {
@@ -411,11 +553,7 @@ ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compile (Co
         }
     }
 
-    expression->state.emplace (expression->program, 1);
-    expression->inputs = expression->scope->bindInputs (expression->program);
-    expression->paletteDependent = expression->inputs.readsPalette();
-
-    return makeResultValueOk (std::move (expression));
+    return makeResultValueOk (std::shared_ptr<const Program> (std::move (program)));
 }
 
 ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compileArrayLiteral (Component& component,
@@ -627,7 +765,7 @@ var PropertyExpression::evaluate()
     scope->updateInputs (inputs, *state);
     state->evaluate();
 
-    return readValueOutput (program, *state, type, elementType);
+    return readValueOutput (program->compiled, *state, type, elementType);
 }
 
 bool PropertyExpression::hasInputs() const noexcept
@@ -654,7 +792,7 @@ std::vector<DrawingScope::Dependency> PropertyExpression::getDependencies() cons
         return dependencies;
     }
 
-    return scope->getDependencies (program);
+    return scope->getDependencies (program->compiled);
 }
 
 } // namespace yup

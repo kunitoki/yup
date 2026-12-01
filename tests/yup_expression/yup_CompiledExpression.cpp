@@ -542,12 +542,12 @@ TEST_F (CompiledExpressionTests, ResolvedSymbolsHideBuiltinConstants)
 {
     context.setSymbolResolver ([this] (const String& name) -> const ExpressionType*
     {
-        return name == "e" || name == "e.right" ? context.getType<float>() : nullptr;
+        return name == "pi" || name == "pi.right" ? context.getType<float>() : nullptr;
     });
 
-    const auto program = compile ("e + e.right + tau");
-    const auto plain = program.getInput<float> ("e");
-    const auto dotted = program.getInput<float> ("e.right");
+    const auto program = compile ("pi + pi.right + tau");
+    const auto plain = program.getInput<float> ("pi");
+    const auto dotted = program.getInput<float> ("pi.right");
     ASSERT_TRUE (plain.wasOk());
     ASSERT_TRUE (dotted.wasOk());
 
@@ -559,7 +559,11 @@ TEST_F (CompiledExpressionTests, ResolvedSymbolsHideBuiltinConstants)
 
     // Named by nothing, the constants are what they were
     context.setSymbolResolver (nullptr);
-    EXPECT_DOUBLE_EQ (MathConstants<double>::euler, (double) evaluate ("e"));
+    EXPECT_DOUBLE_EQ (MathConstants<double>::pi, (double) evaluate ("pi"));
+
+    // Euler's number is no constant: `e` is a name as any other, the one handlers give an event
+    EXPECT_TRUE (compileError ("e + 1").contains ("Unknown symbol 'e'"));
+    EXPECT_NEAR (MathConstants<double>::euler, (double) evaluate ("exp (1)"), 1.0e-6);
 }
 
 TEST_F (CompiledExpressionTests, EnumValues)

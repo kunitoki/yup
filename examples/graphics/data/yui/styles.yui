@@ -76,7 +76,7 @@ Column {
 
     Label { class: caption; text: "Selectors"; preferredHeight: 14; }
     Row {
-        class: bar; gap: 6; flexGrow: 1;
+        class: bar; gap: 8; flexGrow: 2;
 
         TextButton   { text: "Type"; flexGrow: 1; }
         TextButton   { text: ".class"; class: primary; flexGrow: 1; }
@@ -110,7 +110,7 @@ Column {
 
     Label { class: caption; text: "Shadows, glows and filters"; preferredHeight: 14; }
     Row {
-        padding: 6; gap: 16; flexGrow: 2;
+        gap: 16; flexGrow: 2; paintMargin: 16;
 
         TextButton { text: "shadow"; class: shadow; flexGrow: 1; }
         TextButton { text: "glow"; class: glow; flexGrow: 1; }

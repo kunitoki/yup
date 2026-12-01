@@ -147,7 +147,7 @@ private:
     floor ceil round trunc sign fmod min max clamp lerp mix map smoothstep hypot deg rad len format`,
     those of texts `upper lower trim contains startsWith endsWith indexOf replace`, those of arrays
     `sample sum mean indexOf contains join`, the casts `int float double bool string`, and the
-    constants `pi e tau`. `format (pattern, a [, b [, c]])` formats up to three values, numbers or
+    constants `pi tau`. `format (pattern, a [, b [, c]])` formats up to three values, numbers or
     texts, with the printf conversions `%d %i %f %e %g` for a number and `%s` for a text (flags,
     width and precision included) and `%%`, other conversions are copied as text.
 
@@ -397,7 +397,7 @@ public:
     /** Sets a callback asked about unknown symbols while compiling, so symbols can be declared lazily.
 
         Declared symbols always win, and a resolved name hides the built-in constant of the same
-        name: `e` is then what the resolver tells, not Euler's number. For a dotted name like `theme.font.height` the resolver is
+        name: `pi` is then what the resolver tells, not the constant. For a dotted name like `theme.font.height` the resolver is
         asked for `theme.font.height`, then `theme.font`, then `theme`, and the remaining segments
         are member accesses. A resolved name becomes an input of the compiled program only: find it
         with CompiledExpression::getInput and set it on the ExpressionState like any other input.

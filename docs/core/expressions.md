@@ -187,8 +187,9 @@ area * 2                      // trailing expression: output named 'result'
   wraps. `?:`, `&&` and `||` evaluate both sides, so functions should be pure.
 - **Built-in functions**: `sin cos tan asin acos atan atan2 sqrt pow exp log log2
   log10 abs floor ceil round trunc sign fmod min max clamp lerp mix map smoothstep
-  hypot deg rad len`, and the constants `pi`, `tau`, `e`, which a symbol of the
-  same name hides, declared in the context or told by its resolver.
+  hypot deg rad len`, and the constants `pi` and `tau`, which a symbol of the
+  same name hides, declared in the context or told by its resolver. Euler's
+  number is `exp (1)`.
 - **Formatting**: `format ("%s: %.1f dB", name, gain)` formats up to three
   values, numbers and texts, with a printf subset (flags `-+ #0`, width,
   precision and `d i e E f F g G` for a number, `s` for a text); `%%` prints a

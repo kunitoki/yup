@@ -2405,8 +2405,8 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
         return true;
     };
 
-    // An event is read by the fields its signal declares: told here, as a name like `e` or `pi` is otherwise the
-    // constant of the expressions
+    // An event is read by the fields its signal declares: told here, with the name the handler gives it, where the
+    // expression reading it would only tell an unknown symbol
     const std::function<bool (const Expression&)> readsEventFields = [&] (const Expression& expression)
     {
         if (expression.getKind() == Expression::Kind::symbol)
