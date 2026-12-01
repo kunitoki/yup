@@ -1874,6 +1874,100 @@ TEST_F (YuiBuilderTests, DeclaresTransformProperties)
     EXPECT_EQ (VariantConverter<AffineTransform>::fromVar ((*steps)[1]), AffineTransform::translation (3.0f, 4.0f));
 }
 
+TEST_F (YuiBuilderTests, ADeclaredComponentTellsWhereTheChildrenOfItsUsesGo)
+{
+    YuiBuilder builder;
+
+    const auto result = builder.build (parse (R"yui(
+        component Panel : Column {
+            property title: string = "";
+            property expanded: boolean = true;
+
+            Label { text: root.title; }
+            Row { id: content; if (root.expanded) { children; } }
+            Label { text: "footer"; }
+        }
+
+        // The children of its uses go through to the panel it is made of
+        component Titled : Panel {
+            title: "titled";
+            children;
+        }
+
+        Column {
+            Panel {
+                id: mix; title: "mix";
+                Slider { id: level; value: 0.25; }
+                Label { text: format ("%.2f", level.value); }
+            }
+
+            Panel { id: closed; expanded: false; Slider { } }
+            Titled { id: titled; TextButton { } }
+            Label { id: outside; text: format ("%.2f", level.value); }
+        })yui"));
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    const auto describe = [] (const Component* component)
+    {
+        StringArray types;
+
+        for (int i = 0; i < component->getNumChildComponents(); ++i)
+            types.add (component->getChildComponent (i)->getTypeInfo().getTypeName().toString());
+
+        return types.joinIntoString (" ");
+    };
+
+    // The children written at the use are in the row the body has for them, between the labels of the body
+    auto* mix = builder.findById ("mix");
+    ASSERT_NE (mix, nullptr);
+    EXPECT_EQ (describe (mix), "Label Row Label");
+    EXPECT_EQ (describe (mix->getChildComponent (1)), "Slider Label");
+
+    // They are made in the scope of the use: their ids are seen there, and they read one another
+    auto* level = builder.findById ("level");
+    ASSERT_NE (level, nullptr);
+    EXPECT_EQ (level->getParentComponent(), mix->getChildComponent (1));
+    EXPECT_EQ (dynamic_cast<Label*> (mix->getChildComponent (1)->getChildComponent (1))->getText(), String ("0.25"));
+    EXPECT_EQ (dynamic_cast<Label*> (builder.findById ("outside"))->getText(), String ("0.25"));
+
+    // A condition around their place makes them or not
+    auto* closed = builder.findById ("closed");
+    EXPECT_EQ (describe (closed->getChildComponent (1)), "");
+
+    closed->setProperty ("expanded", true);
+    builder.applyPendingChanges();
+    EXPECT_EQ (describe (builder.findById ("closed")->getChildComponent (1)), "Slider");
+
+    // A component made of another passes them on
+    EXPECT_EQ (describe (builder.findById ("titled")->getChildComponent (1)), "TextButton");
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+}
+
+TEST_F (YuiBuilderTests, TheChildrenOfADeclaredComponentHaveOnePlace)
+{
+    YuiBuilder builder;
+
+    // With no place told they follow what the body holds
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        component Plain : Column { Label { } }
+        Plain { id: plain; Slider { } }
+        )yui")).wasOk());
+    EXPECT_NE (dynamic_cast<Slider*> (builder.findById ("plain")->getChildComponent (1)), nullptr);
+
+    // A second place is a problem, and so is one outside the body of a component
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        component Twice : Column { Row { children; } Row { children; } }
+        Column { id: root; Twice { Slider { } } children; }
+        )yui")).wasOk());
+
+    const auto& diagnostics = builder.getDiagnostics();
+    ASSERT_EQ (diagnostics.size(), 2u) << DataTreeDiagnostic::join (diagnostics);
+    EXPECT_TRUE (diagnostics[0].message.contains ("go to one place")) << diagnostics[0].message;
+    EXPECT_TRUE (diagnostics[1].message.contains ("in the body of a 'component' block")) << diagnostics[1].message;
+}
+
 TEST_F (YuiBuilderTests, NestsDeclaredComponents)
 {
     YuiBuilder builder;

@@ -350,7 +350,9 @@ classDiagram
 ```
 
 Each live binding in `BindingGraph` keeps one property up to date from a
-`PropertyExpression` and remembers the properties it read. `BindingGraph`,
+`PropertyExpression` and remembers the properties it read. The expressions of
+one text share the program compiled from it, as the ones a `repeat` makes do:
+each keeps only the values it reads and the one it gives. `BindingGraph`,
 `DrawingStyle` and `StyleContext` share `DependencyObserver` to listen to every
 component involved and re-evaluate only what depends on the changed property:
 

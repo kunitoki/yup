@@ -350,7 +350,7 @@ constexpr auto yuiDefinitionJson = R"json({
     "blockComment": { "start": "/*", "end": "*/" },
     "strings": { "delimiters": ["\""], "escape": "\\", "multiLine": false },
     "numbers": { "hex": false, "binary": false, "float": true, "exponent": true, "suffix": false },
-    "keywords": ["import", "tokens", "drawing", "shader", "palette", "style", "component", "property", "alias", "signal", "let", "repeat", "in", "changed", "if", "else"],
+    "keywords": ["import", "tokens", "drawing", "shader", "palette", "style", "component", "property", "alias", "signal", "let", "repeat", "in", "changed", "if", "else", "children"],
     "types": ["number", "integer", "boolean", "string", "color", "point", "rectangle", "transform", "font", "any", "bool", "int", "float", "double"],
     "operators": ["<=>", "=>", "..", "&&", "||", "==", "!=", "<=", ">=", "?", ":", ";", ",", ".", "(", ")", "[", "]", "{", "}", "+", "-", "*", "/", "%", "<", ">", "!", "=", "#", "@"],
     "wordSets": {

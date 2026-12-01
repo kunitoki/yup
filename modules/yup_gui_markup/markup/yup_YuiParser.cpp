@@ -739,6 +739,12 @@ private:
             {
                 transaction.addChild (mark (parseRepeat(), start));
             }
+            else if (name == "children" && ! insideDrawing && lookingAt (";"))
+            {
+                // Where the body of a declared component has the children written at each of its uses
+                expect (";");
+                transaction.addChild (mark (DataTree ("children"), start));
+            }
             else if (name == "if" && ! insideDrawing && lookingAt ("("))
             {
                 transaction.addChild (mark (parseCondition (false), start));

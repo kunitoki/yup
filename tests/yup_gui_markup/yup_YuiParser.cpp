@@ -608,6 +608,17 @@ TEST_F (YuiParserTest, ParsesConditionsAmongComponents)
     ASSERT_TRUE (again.wasOk()) << again.diagnostics.front().toString();
     EXPECT_EQ (readChain (again.document), readChain (result.document));
 
+    // The place of the children of a declared component is a statement of its own, written back as it is
+    const auto slotted = YuiParser::parse ("component Panel : Column { Label { } Row { children; } }\nPanel { Slider { } }");
+    ASSERT_TRUE (slotted.wasOk()) << slotted.diagnostics.front().toString();
+
+    const auto written = YuiWriter::write (slotted.document);
+    EXPECT_TRUE (written.contains ("children;")) << written;
+
+    const auto rewritten = YuiParser::parse (written);
+    ASSERT_TRUE (rewritten.wasOk()) << rewritten.diagnostics.front().toString();
+    EXPECT_TRUE (rewritten.document.getChildWithName ("component").getChild (0).getChild (1).getChildWithName ("children").isValid()) << written;
+
     EXPECT_EQ (parseError ("Column { else { Label { } } }"), "1:10: An 'else' follows the block of an 'if'");
     EXPECT_EQ (parseError ("Column { if () { Label { } } }"), "1:14: Unexpected character ')'");
     EXPECT_EQ (parseError ("Column { if (a) { Label { } } else Label { } }"), "1:36: Expected '{'");

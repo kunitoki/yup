@@ -1216,10 +1216,19 @@ TEST_F (PaintBenchmarkTests, DISABLED_PropertyExpressionSizes)
         properties.setProperty ("evaluatedBlocks", (evaluated.blocks - before.blocks) / numExpressions);
         sizes.add (size);
 
-        rows.push_back ({ String ("256 ") + tested.name + " bindings of one text compiled", [&components, tested] (int)
+        // Kept until the next iteration, as the bindings of a document are while it is shown
+        rows.push_back ({ String ("256 ") + tested.name + " bindings of one text compiled", [&components, tested, kept = std::make_shared<std::vector<std::unique_ptr<PropertyExpression>>>()] (int)
                           {
+                              kept->clear();
+
                               for (auto& component : components)
-                                  EXPECT_TRUE (PropertyExpression::compile (*component, tested.text, tested.type).wasOk());
+                              {
+                                  auto compiled = PropertyExpression::compile (*component, tested.text, tested.type);
+                                  EXPECT_TRUE (compiled.wasOk());
+
+                                  if (compiled.wasOk())
+                                      kept->push_back (std::move (compiled.getReference()));
+                              }
                           } });
     }
 

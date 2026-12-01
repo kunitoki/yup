@@ -473,6 +473,7 @@ private:
     Result checkChildTypes (const DataTree& parent);
     Component& createComponent (const DataTree& element, Component* parent, Scope& scope, const DataTree& recordElement, const String& turn = {});
     void createRepeated (const DataTree& repeat, Component& parent, Scope& scope, const String& turn);
+    void placeChildren (const DataTree& marker, Component& parent, const String& turn);
     bool bindRanges();
     void treeMutated();
     void rangeChanged();
@@ -537,6 +538,17 @@ private:
     bool hasPendingTreeChange = false;
     bool hasPendingRangeChange = false;
     int numRepeatTurns = 1;
+
+    // The uses of declared components whose body is being made: the children written at a use go where the body
+    // says with `children;`, in the scope of the use
+    struct ChildrenSlot
+    {
+        DataTree use;
+        Scope* scope = nullptr;
+        DataTree marker;
+    };
+
+    std::vector<ChildrenSlot> childrenSlots;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YuiBuilder)
 };

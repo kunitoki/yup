@@ -1293,6 +1293,10 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual((declared["caption"]["detail"], declared["turned"]["kind"]), ("string", "signal"))
         self.assertIn("value", declared)
 
+        # The body of a component declared tells where the children of its uses go, which nothing else does
+        self.assertEqual(self.labels("signal turned (amount);\n")["children"]["kind"], "keyword")
+        self.assertNotIn("children", declared)
+
         # In a drawing: what an element holds and takes, and the drawings it can use
         shape = self.labels("        ra")
         self.assertTrue({"radius", "center", "fill"} <= set(shape))

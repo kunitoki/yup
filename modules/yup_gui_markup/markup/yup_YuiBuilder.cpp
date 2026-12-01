@@ -50,46 +50,18 @@ void registerYuiComponentTypes()
 namespace
 {
 
-const Identifier& idProperty()
-{
-    static const Identifier identifier ("id");
-    return identifier;
-}
-
-const Identifier& classProperty()
-{
-    static const Identifier identifier ("class");
-    return identifier;
-}
-
-const Identifier& paletteProperty()
-{
-    static const Identifier identifier ("palette");
-    return identifier;
-}
-
-const Identifier& drawingProperty()
-{
-    static const Identifier identifier ("drawing");
-    return identifier;
-}
-
-const Identifier& repeatType()
-{
-    static const Identifier identifier ("repeat");
-    return identifier;
-}
-
-const Identifier& conditionType()
-{
-    static const Identifier identifier ("if");
-    return identifier;
-}
+const Identifier idProperty ("id");
+const Identifier classProperty ("class");
+const Identifier paletteProperty ("palette");
+const Identifier drawingProperty ("drawing");
+const Identifier repeatType ("repeat");
+const Identifier conditionType ("if");
+const Identifier childrenType ("children");
 
 // What makes the components it holds a number of times: a repeat, and a condition, which makes them once or not at all
 bool isRepeatedBlock (const DataTree& element)
 {
-    return element.getType() == repeatType() || element.getType() == conditionType();
+    return element.getType() == repeatType || element.getType() == conditionType;
 }
 
 constexpr int maxRepeatedComponents = 1024;
@@ -238,10 +210,10 @@ std::size_t declarationRankOf (const std::vector<Identifier>& order, const Ident
     if (const auto declared = std::find (order.begin(), order.end(), name); declared != order.end())
         return static_cast<std::size_t> (declared - order.begin());
 
-    if (name == paletteProperty())
+    if (name == paletteProperty)
         return std::numeric_limits<std::size_t>::max() - 2;
 
-    if (name == drawingProperty())
+    if (name == drawingProperty)
         return std::numeric_limits<std::size_t>::max() - 1;
 
     return std::numeric_limits<std::size_t>::max();
@@ -627,7 +599,7 @@ bool YuiBuilder::bindRanges()
         };
 
         // A condition is a range of one turn or none, whose end is whether it holds
-        if (range.element.getType() == conditionType())
+        if (range.element.getType() == conditionType)
         {
             hasChanged |= bindEnd (range.toName, "condition", range.usedTo, ComponentProperty::Type::boolean);
             continue;
@@ -1104,6 +1076,7 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
     const auto typeName = element.getType();
     const auto& key = recordElement.isValid() ? recordElement : element;
     Component* component = nullptr;
+    bool areChildrenPlaced = false;
 
     if (const auto found = composites.find (typeName); found != composites.end())
     {
@@ -1113,7 +1086,12 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
         auto& bodyScope = *scopes.emplace_back (std::make_shared<Scope>());
         const auto declarationsIndex = static_cast<std::ptrdiff_t> (pending.size());
 
+        // The body tells where the children written here go, when it has a place for them
+        childrenSlots.push_back ({ element, &scope, {} });
         component = &createComponent (composite.body, parent, bodyScope, key, turn);
+        areChildrenPlaced = childrenSlots.back().marker.isValid();
+        childrenSlots.pop_back();
+
         bodyScope.root = component;
         component->setTypeInfo (composite.info.get());
 
@@ -1157,7 +1135,7 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
     {
         const auto name = element.getPropertyName (i);
 
-        if (name != idProperty() && name != classProperty())
+        if (name != idProperty && name != classProperty)
             values.values.push_back ({ name, element.getProperty (name).toString(), element, name });
     }
 
@@ -1182,6 +1160,16 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
         if (child.getType() == bindType || child.getType() == changedType)
             continue;
 
+        // The body of the component made them where it has their place
+        if (areChildrenPlaced && (isRepeatedBlock (child) || child.getType() == childrenType || detail::isYuiComponentElement (child)))
+            continue;
+
+        if (child.getType() == childrenType)
+        {
+            placeChildren (child, *component, {});
+            continue;
+        }
+
         if (isRepeatedBlock (child))
         {
             createRepeated (child, *component, scope, {});
@@ -1200,9 +1188,43 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
     return *component;
 }
 
+void YuiBuilder::placeChildren (const DataTree& marker, Component& parent, const String& turn)
+{
+    if (childrenSlots.empty())
+    {
+        report ("'children' is written in the body of a 'component' block", marker);
+        return;
+    }
+
+    // What is made here is of the use, not of the body: a `children` among it is of the component the use is in
+    auto slot = std::move (childrenSlots.back());
+    childrenSlots.pop_back();
+
+    if (slot.marker.isValid() && slot.marker != marker)
+    {
+        report ("The children of a component go to one place: 'children' is written once in its body", marker);
+    }
+    else
+    {
+        slot.marker = marker;
+
+        for (const auto& child : slot.use)
+        {
+            if (child.getType() == childrenType)
+                placeChildren (child, parent, turn);
+            else if (isRepeatedBlock (child))
+                createRepeated (child, parent, *slot.scope, turn);
+            else if (detail::isYuiComponentElement (child))
+                createComponent (child, &parent, *slot.scope, {}, turn);
+        }
+    }
+
+    childrenSlots.push_back (std::move (slot));
+}
+
 void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scope& scope, const String& turn)
 {
-    const auto isCondition = repeat.getType() == conditionType();
+    const auto isCondition = repeat.getType() == conditionType;
     const auto name = repeat.getProperty ("name").toString();
     const auto turnKey = turn.isNotEmpty() ? "_" + turn.replaceCharacter ('/', '_') : String();
     const auto key = "__repeat_" + makeElementKey (repeat) + turnKey;
@@ -1256,7 +1278,7 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
         {
             block = siblings.getChild (--index);
 
-            if (block.getType() != conditionType())
+            if (block.getType() != conditionType)
                 break;
 
             if (const auto before = readCondition (block); before.isVoid())
@@ -1333,7 +1355,11 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
 
         for (const auto& child : repeat)
         {
-            if (isRepeatedBlock (child))
+            if (child.getType() == childrenType)
+            {
+                placeChildren (child, parent, ownTurn);
+            }
+            else if (isRepeatedBlock (child))
             {
                 createRepeated (child, parent, turnScope, ownTurn);
             }
@@ -1415,14 +1441,14 @@ void YuiBuilder::applyIdentity (Component& component, const DataTree& element, S
 {
     String id;
 
-    if (element.hasProperty (idProperty()))
+    if (element.hasProperty (idProperty))
     {
-        const auto names = readNames (element.getProperty (idProperty()).toString());
+        const auto names = readNames (element.getProperty (idProperty).toString());
 
         if (names.has_value() && names->size() == 1)
             id = (*names)[0];
         else
-            report (element.getType().toString() + ".id: expected a name, such as knob", element, idProperty());
+            report (element.getType().toString() + ".id: expected a name, such as knob", element, idProperty);
     }
 
     // A kept component loses the identity it had, unless it's a composite instance keeping the one of its body
@@ -1431,7 +1457,7 @@ void YuiBuilder::applyIdentity (Component& component, const DataTree& element, S
         component.setComponentID (id);
 
         if (! scope.ids.emplace (id, &component).second)
-            report ("The id '" + id + "' is used more than once", element, idProperty());
+            report ("The id '" + id + "' is used more than once", element, idProperty);
     }
     else if (! isUseSite)
     {
@@ -1440,14 +1466,14 @@ void YuiBuilder::applyIdentity (Component& component, const DataTree& element, S
 
     Array<Identifier> classes;
 
-    if (const auto names = readNames (element.getProperty (classProperty()).toString()))
+    if (const auto names = readNames (element.getProperty (classProperty).toString()))
     {
         for (const auto& styleClass : *names)
             classes.add (Identifier (styleClass));
     }
     else
     {
-        report (element.getType().toString() + ".class: expected a name or names in a string, such as \"knob large\"", element, classProperty());
+        report (element.getType().toString() + ".class: expected a name or names in a string, such as \"knob large\"", element, classProperty);
     }
 
     if (! isUseSite)
@@ -1507,7 +1533,7 @@ void YuiBuilder::refreshThemePalettes()
         if (values == applied.end())
             continue;
 
-        const auto value = values->second.find (paletteProperty());
+        const auto value = values->second.find (paletteProperty);
 
         if (value == values->second.end())
             continue;
@@ -1593,13 +1619,13 @@ void YuiBuilder::resetValue (Component& component, const ComponentTypeInfo& type
 
     const auto* descriptor = typeInfo.findProperty (name);
 
-    if (descriptor == nullptr && name == paletteProperty())
+    if (descriptor == nullptr && name == paletteProperty)
     {
         component.setPalette (std::nullopt);
         return;
     }
 
-    if (descriptor == nullptr && name == drawingProperty())
+    if (descriptor == nullptr && name == drawingProperty)
     {
         component.setStyle (nullptr);
         return;
@@ -1760,7 +1786,7 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
         return ApplyOutcome::failed;
     }
 
-    if (descriptor == nullptr && name == paletteProperty())
+    if (descriptor == nullptr && name == paletteProperty)
     {
         const auto paletteName = value.text.unquoted().trim();
 
@@ -1780,7 +1806,7 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
         return ApplyOutcome::failed;
     }
 
-    if (descriptor == nullptr && name == drawingProperty())
+    if (descriptor == nullptr && name == drawingProperty)
     {
         const auto drawingName = value.text.unquoted().trim();
 

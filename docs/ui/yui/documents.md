@@ -279,6 +279,36 @@ classes add to the block's, and children are added after the block's own:
 LabeledKnob { label: "RESO"; class: accent; value <=> params.resonance; }
 ```
 
+### A place for children
+
+`children;` in the block says where the children written at each use go,
+instead of after the block's own:
+
+```yui
+component Section : Column {
+    property title: string = "";
+
+    Label { text: root.title; }
+    Row { gap: 8; children; }
+}
+
+Section {
+    title: "Filter";
+
+    Slider { id: cutoff; }
+    Label  { text: format ("%.2f", cutoff.value); }
+}
+```
+
+- It is written once, among the components of the block: in the block itself
+  or in any component it holds, also inside a `repeat` or an `if`, which makes
+  the children as many times, or only while the condition holds.
+- The children stay those of the document: their IDs are seen where the
+  component is used (`cutoff` above), and `root` is not the `Section`.
+- A component made of another one passes its children on by writing
+  `children;` among the children of that one:
+  `component Card : Section { title: "Card"; children; }`.
+
 <p align="center">
   <img class="light-only rounded" src="../../_static/images/ui/yui/documents_composite_light.jpg#gh-light-mode-only" alt="Three instances of a composite component made of a rotary slider and a label" width="560">
   <img class="dark-only rounded" src="../../_static/images/ui/yui/documents_composite_dark.jpg#gh-dark-mode-only" alt="Three instances of a composite component made of a rotary slider and a label" width="560">
@@ -821,7 +851,7 @@ covering one area:
 | Skins | `skins.yui` | The same controls painted by drawings, from their geometry and their `part` elements, a menu from its item series |
 | Layout | `layout.yui` | `Row`, `Column`, `FlexBox`, `Grid`, `Stack` and item properties |
 | Styles | `styles.yui` | Selectors, tokens, scoped palettes, transitions, animations, effects |
-| Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, composite components, handlers, `repeat`, `if` |
+| Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, composite components and the place of their children, handlers, `repeat`, `if` |
 | Input | `input.yui` | Pointer, key and drop signals with their events, `take`, `drag`, a menu, hit shapes, drag and drop |
 | Drawing | `drawing.yui` | Shapes, paints, text, scopes, filters, patterns and markers |
 | Series | `series.yui` | `vertex` lines, areas and bands, `sample`, `min`, `max` and `mean` |

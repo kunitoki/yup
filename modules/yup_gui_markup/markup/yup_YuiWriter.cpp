@@ -172,6 +172,10 @@ private:
             const auto header = "repeat " + text (element, "name") + " in " + text (element, "from") + " .. " + text (element, "to");
             writeElement (header, element, depth, { "name", "from", "to" }, &YuiTextWriter::writeBodyMember);
         }
+        else if (type == "children")
+        {
+            writeLine (depth, "children;");
+        }
         else if (type == "if")
         {
             const auto condition = element.hasProperty ("condition") ? "if (" + text (element, "condition") + ")" : String();

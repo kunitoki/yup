@@ -852,6 +852,10 @@ void addStatements (Completions& found, const std::vector<YuiToolSource>& source
     for (const auto* keyword : { "repeat", "if" })
         found.add (keyword, "keyword");
 
+    // The body of a component declared tells where the children of its uses go
+    if (topKeyword == "component")
+        found.add ("children", "keyword");
+
     addTypes (found, sources);
     addTypeMembers (found, sources, findTypeName (*element));
     addPickedMembers (found, sources, *element);

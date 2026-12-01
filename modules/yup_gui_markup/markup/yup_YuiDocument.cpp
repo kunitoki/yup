@@ -245,6 +245,7 @@ constexpr GrammarNode grammarNodes[] = {
     { "let", { { "name", true }, { "value", true } }, {}, 0 },
     { "repeat", { { "name", true }, { "from", true }, { "to", true } }, drawingBodyChildren },
     { "if", { { "condition" }, { "else" } } },
+    { "children", {}, {}, 0 },
     { "group", {}, drawingBodyChildren },
     { "mask", {}, drawingBodyChildren },
     { "viewport", {}, drawingBodyChildren },
@@ -342,6 +343,11 @@ std::optional<DataTreeDiagnostic> validateGrammarNodes (const DataTreeSchema& sc
     const auto nodeType = node.getType();
     static const Identifier repeatType ("repeat");
     static const Identifier conditionType ("if");
+    static const Identifier childrenType ("children");
+
+    // The place of the children of a declared component is one among the components of its body
+    if (nodeType == childrenType && ! isAmongComponents)
+        return DataTreeDiagnostic { .message = "'children' is written among the components of the body of a 'component' block", .element = node };
 
     // A condition makes or leaves out components, so it is written among those of an element. One after an `else` follows
     // the condition it is the other side of
@@ -387,7 +393,7 @@ std::optional<DataTreeDiagnostic> validateGrammarNodes (const DataTreeSchema& sc
         {
             for (const auto& child : node)
             {
-                if (child.getType() != repeatType && child.getType() != conditionType && ! detail::isYuiComponentElement (child))
+                if (child.getType() != repeatType && child.getType() != conditionType && child.getType() != childrenType && ! detail::isYuiComponentElement (child))
                     return DataTreeDiagnostic { .message = (nodeType == conditionType ? "An 'if' holds" : "A repeat of components holds") + String (" components, repeats and conditions, not '") + child.getType().toString() + "'", .element = child };
             }
         }

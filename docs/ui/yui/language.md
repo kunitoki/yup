@@ -211,7 +211,9 @@ A `component` block also declares:
 
 - `property alias name <=> id.property;`, exposing a property of a part;
 - `signal name (argument: type, ...);`, a signal its parts emit with
-  `root.name (...)`.
+  `root.name (...)`;
+- `children;`, the place among its components where the children written at
+  each use go, see [A place for children](documents.md#a-place-for-children).
 
 ## Scopes in drawings
 
