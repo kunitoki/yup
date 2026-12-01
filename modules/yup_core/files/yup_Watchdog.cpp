@@ -47,7 +47,7 @@ void Watchdog::watchFolder (const File& folder)
     if (it != watched.end())
         return;
 
-    watched[folder.getFullPathName()] = std::make_shared<Impl> (weak_from_this(), folder);
+    watched[folder.getFullPathName()] = std::make_shared<Impl> (*this, folder);
 }
 
 void Watchdog::unwatchFolder (const File& folder)

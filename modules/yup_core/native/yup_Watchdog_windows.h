@@ -25,8 +25,8 @@ namespace yup
 class Watchdog::Impl final
 {
 public:
-    Impl (std::weak_ptr<Watchdog> owner, const File& folder)
-        : owner (std::move (owner))
+    Impl (Watchdog& owner, const File& folder)
+        : owner (owner)
         , folder (folder)
     {
         WCHAR path[_MAX_PATH] = { 0 };
@@ -126,12 +126,11 @@ private:
             if (bytesOut == 0)
                 continue;
 
-            if (! parseNotifications (buffer.data(), bytesOut, lastRenamedPath))
-                break;
+            parseNotifications (buffer.data(), bytesOut, lastRenamedPath);
         }
     }
 
-    bool parseNotifications (uint8_t* data, DWORD bytesOut, std::optional<File>& lastRenamedPath)
+    void parseNotifications (uint8_t* data, DWORD bytesOut, std::optional<File>& lastRenamedPath)
     {
         // The last notification of the buffer has no next one
         const auto next = [] (const FILE_NOTIFY_INFORMATION* fni) -> const FILE_NOTIFY_INFORMATION*
@@ -207,21 +206,12 @@ private:
 
         if (! events.empty())
         {
-            if (auto lockedOwner = owner.lock())
-            {
-                lockedOwner->enqueueEvents (std::move (events));
-                events.clear();
-            }
-            else
-            {
-                return false;
-            }
+            owner.enqueueEvents (std::move (events));
+            events.clear();
         }
-
-        return true;
     }
 
-    std::weak_ptr<Watchdog> owner;
+    Watchdog& owner;
     const File folder;
     std::vector<Watchdog::Event> events;
     std::thread thread;

@@ -330,6 +330,42 @@ TEST_F (WatchdogTests, KeepsReportingTheChangesOfAWatchedFolder)
     EXPECT_TRUE (waitForEvents());
 }
 
+TEST_F (WatchdogTests, IsLetGoOfWhileTheFolderKeepsChanging)
+{
+    // A thread keeps writing in the folder while watchers of it come and go: one that is gone is told nothing more
+    std::atomic_bool shouldStop = false;
+
+    std::thread writer ([this, &shouldStop]
+    {
+        for (int i = 0; ! shouldStop; ++i)
+        {
+            testFolder.getChildFile ("changing" + String (i % 8) + ".txt").replaceWithText (String (i));
+            Thread::sleep (1);
+        }
+    });
+
+    for (int i = 0; i < 40; ++i)
+    {
+        auto watchdog = Watchdog::createInstance (std::chrono::milliseconds (0));
+        ASSERT_NE (watchdog, nullptr);
+
+        watchdog->watchFolder (testFolder);
+
+        // Some are let go of at once, the others while changes are being told
+        Thread::sleep (i % 4 * 40);
+        watchdog->dispatchEvents (nullptr);
+
+        if (i % 2 == 0)
+            watchdog->unwatchFolder (testFolder);
+    }
+
+    // What a watcher that is gone would still be told arrives while nothing watches
+    Thread::sleep (300);
+
+    shouldStop = true;
+    writer.join();
+}
+
 TEST_F (WatchdogTests, WatchNonExistentFolder)
 {
     auto watchdog = Watchdog::createInstance (std::chrono::milliseconds (100));

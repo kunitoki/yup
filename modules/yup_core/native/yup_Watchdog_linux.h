@@ -25,8 +25,8 @@ namespace yup
 class Watchdog::Impl final
 {
 public:
-    Impl (std::weak_ptr<Watchdog> owner, const File& folder)
-        : owner (std::move (owner))
+    Impl (Watchdog& owner, const File& folder)
+        : owner (owner)
         , folder (folder)
     {
         fd = inotify_init();
@@ -234,15 +234,14 @@ private:
                 for (const auto& event : events)
                     updatePathFromEvent (event);
 
-                if (auto lockedOwner = owner.lock())
-                    lockedOwner->enqueueEvents (std::move (events));
+                owner.enqueueEvents (std::move (events));
 
                 events.clear();
             }
         }
     }
 
-    std::weak_ptr<Watchdog> owner;
+    Watchdog& owner;
     const File folder;
     std::vector<Watchdog::Event> events;
     std::thread thread;

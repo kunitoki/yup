@@ -96,12 +96,10 @@ static void printEventFlags(FSEventStreamEventFlags flags)
 class Watchdog::Impl final
 {
    public:
-    Impl(std::weak_ptr<Watchdog> owner, const File& folder)
-        : owner(std::move(owner)), folder(folder)
+    Impl(Watchdog& owner, const File& folder)
+        : owner(owner), folder(folder)
     {
-        NSString* newPath = [NSString stringWithUTF8String:folder.getFullPathName().toRawUTF8()];
-
-        paths = [NSArray arrayWithObject:newPath];
+        NSString* path = [NSString stringWithUTF8String:folder.getFullPathName().toRawUTF8()];
 
         context.version = 0l;
         context.info = this;
@@ -109,11 +107,11 @@ class Watchdog::Impl final
         context.release = nil;
         context.copyDescription = nil;
 
-        dispatch_queue_t queue = dispatch_queue_create("org.yup.watchdog", DISPATCH_QUEUE_SERIAL);
+        queue = dispatch_queue_create("org.yup.watchdog", DISPATCH_QUEUE_SERIAL);
 
         stream = FSEventStreamCreate(
             kCFAllocatorDefault, callback, &context,
-            (__bridge CFArrayRef)paths,
+            (__bridge CFArrayRef) @[ path ],
             kFSEventStreamEventIdSinceNow, 0.1,
             kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagFileEvents);
 
@@ -126,14 +124,18 @@ class Watchdog::Impl final
 
     ~Impl()
     {
-        if (stream != nullptr)
-        {
-            FSEventStreamFlushSync(stream);
-            FSEventStreamStop(stream);
-            FSEventStreamSetDispatchQueue(stream, nullptr);
-            FSEventStreamInvalidate(stream);
-            FSEventStreamRelease(stream);
-        }
+        if (stream == nullptr)
+            return;
+
+        // The stream is invalidated while it is still on its queue, which is what takes it off: one taken off
+        // before can't be invalidated, and goes on calling back once this is gone
+        FSEventStreamStop(stream);
+        FSEventStreamInvalidate(stream);
+
+        // A callback that already started is waited for: nothing calls back after it
+        dispatch_sync(queue, ^{});
+
+        FSEventStreamRelease(stream);
     }
 
     static void callback(
@@ -150,8 +152,8 @@ class Watchdog::Impl final
         if (implementation == nullptr)
             return;
 
-        implementation->events.clear();
-        implementation->events.reserve(numEvents);
+        std::vector<Watchdog::Event> events;
+        events.reserve(numEvents);
 
         char** files = reinterpret_cast<char**>(eventPaths);
         auto lastRenamedPath = std::optional<File>{};
@@ -203,7 +205,7 @@ class Watchdog::Impl final
                 if (event == Watchdog::EventType::file_renamed)
                     otherPath = std::exchange(lastRenamedPath, std::optional<File>{});
 
-                implementation->events.emplace_back(event, path, otherPath);
+                events.emplace_back(event, path, otherPath);
             }
         }
 
@@ -213,24 +215,17 @@ class Watchdog::Impl final
             if (lastRenamedPath->exists())
                 newEventType = Watchdog::EventType::file_deleted;
 
-            implementation->events.emplace_back(newEventType, *lastRenamedPath);
+            events.emplace_back(newEventType, *lastRenamedPath);
         }
 
-        if (!implementation->events.empty())
-        {
-            if (auto lockedOwner = implementation->owner.lock())
-            {
-                lockedOwner->enqueueEvents(std::move(implementation->events));
-                implementation->events.clear();
-            }
-        }
+        if (!events.empty())
+            implementation->owner.enqueueEvents(std::move(events));
     }
 
-    std::weak_ptr<Watchdog> owner;
+    Watchdog& owner;
     const File folder;
-    std::vector<Watchdog::Event> events;
 
-    NSArray* paths = nil;
+    dispatch_queue_t queue = nil;
     FSEventStreamRef stream = nil;
     struct FSEventStreamContext context;
 };
