@@ -312,7 +312,10 @@ A part of the interface is drawn in place of all of it with:
 `--guides <id|path>[,<id|path>...]` draws guides over the components named:
 the bounds of each, the area it paints when it has a
 [paint margin](styles.md), dotted, and its distances to the bounds of what
-holds it.
+holds it. What a [`Scene3D`](scenes.md) shows is outlined where the scene shows
+it: a part of the scene by the box around the meshes it draws, with its size in
+the units of the scene, or by a cross where it is when it draws none, and a
+component shown on a mesh by its bounds as the mesh shows them.
 
 A [`Scene3D`](scenes.md) is drawn until it shows its final picture, for 64
 frames at most, after which a warning tells that it is still changing. What is
@@ -504,7 +507,7 @@ to date with its size and its states, and their transitions at their end.
   part of the interface included.
 - `guides` draws guides over the components it lists by id or path, as
   `--guides` does: their bounds, their paint margin and their distances to
-  what holds them.
+  what holds them, and the parts of a scene where the scene shows them.
 
 The interface is laid out at its size whatever part of it is drawn.
 
@@ -831,7 +834,10 @@ The toolbar of the preview chooses what it shows and how:
 - **Guides**: the bounds of the components clicked in the preview, or of the
   one the caret of the editor is in, with their paint margin, dotted, and
   their distances to what holds them. While they show, a click picks a
-  component instead of reaching the interface, with the shift key for several;
+  component instead of reaching the interface, with the shift key for several.
+  In a [`Scene3D`](scenes.md) a click picks the part of the scene under it,
+  outlined by the box around its meshes, or the component a mesh shows there:
+  clicking that one again picks the part showing it;
 - **Statistics**: how the interface is drawn, told once a second: the frames a
   second, the time painting one takes on the processor, how much of the panel
   the last one painted again, the pixels and the GPU it is drawn with, and the

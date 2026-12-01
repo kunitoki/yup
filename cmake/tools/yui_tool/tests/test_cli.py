@@ -1031,6 +1031,18 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(self.render("ui.yui", "--guides", "first,1", "--scale", "1"), (100, 80))
         self.assertNotEqual((self.root / "out.png").read_bytes(), plain)
 
+    def test_render_draws_guides_where_a_scene_shows_its_parts(self):
+        self.write("scene.yui", SCENE.replace("GEOMETRY", "id: square; " + QUAD))
+        self.render("scene.yui", "--size", "64x64", "--scale", "1")
+        plain = (self.root / "out.png").read_bytes()
+        corner = self.first_pixel()
+
+        # The square is outlined where the scene shows it. As a component it has the area of its scene, whose corner
+        # stays as it is
+        self.render("scene.yui", "--size", "64x64", "--scale", "1", "--guides", "square")
+        self.assertNotEqual((self.root / "out.png").read_bytes(), plain)
+        self.assertLess(self.first_pixel()[2], corner[2] + 64)
+
     def test_render_draws_a_scene_once_it_has_settled(self):
         self.write("scene.yui", SCENE.replace("GEOMETRY", QUAD))
         self.assertEqual(self.render("scene.yui", "--size", "64x64", "--scale", "1"), (64, 64))

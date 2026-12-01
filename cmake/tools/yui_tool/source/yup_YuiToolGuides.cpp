@@ -23,9 +23,16 @@
 #include "yup_YuiToolGuides.h"
 #include "yup_YuiToolView.h"
 
+#if YUP_MODULE_AVAILABLE_yup_renderer
+#include <yup_renderer/yup_renderer.h>
+#endif
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
+#include <optional>
+#include <utility>
 
 using namespace yup;
 
@@ -68,6 +75,187 @@ bool isInside (const Component& component, const Component& root)
 String describeLength (float length)
 {
     return std::abs (length - std::round (length)) < 0.05f ? String (roundToInt (length)) : String (length, 1);
+}
+
+// What outlines a component where a scene shows it, in the guides
+struct SceneOutline
+{
+    Path lines;            // Empty when nothing of it shows
+    String name;           // The part of a model a node is bound to, which a node is told by when it has one
+    String size;           // Its size, as it is told after its name
+    Rectangle<float> area; // The one of the scene, which the lines stay in
+};
+
+// What shows a component in place of its layout, as a part of a scene shows the components written inside it on its mesh,
+// or nullptr for a component its layout places
+Component* findCompositor (Component& component, const Component& root)
+{
+    for (auto* held = &component; held != nullptr && held != &root; held = held->getParentComponent())
+        if (held->isManuallyComposited())
+            return held->getParentComponent();
+
+    return nullptr;
+}
+
+// Where an interface shows a point of one of its components, or nothing for a point that what shows the component does not
+std::optional<Point<float>> findShownPoint (const Component& component, const Component& root, Point<float> point)
+{
+    std::optional<Point<float>> shown = point;
+
+    for (const auto* held = &component; shown.has_value() && held != nullptr && held != &root; held = held->getParentComponent())
+        shown = held->getParentPointFromLocal (*shown);
+
+    return shown;
+}
+
+// The bounds of a component as its compositor shows them: a mesh may bend its sides, and show only a part of them
+SceneOutline findShownOutline (const Component& component, const Component& compositor, const Component& root, Point<float> origin)
+{
+    constexpr int steps = 8;
+
+    const auto bounds = component.getLocalBounds();
+    const Point<float> corners[] { bounds.getTopLeft(), bounds.getTopRight(), bounds.getBottomRight(), bounds.getBottomLeft() };
+    SceneOutline outline;
+
+    for (size_t side = 0; side < std::size (corners); ++side)
+    {
+        const auto& end = corners[(side + 1) % std::size (corners)];
+        std::optional<Point<float>> last;
+
+        for (int step = 0; step <= steps; ++step)
+        {
+            const auto shown = findShownPoint (component, root, corners[side].lerp (end, static_cast<float> (step) / steps));
+
+            if (shown.has_value() && last.has_value())
+                outline.lines.addLine (*last - origin, *shown - origin);
+
+            last = shown;
+        }
+    }
+
+    outline.size = describeLength (bounds.getWidth()) + " x " + describeLength (bounds.getHeight());
+    outline.area = compositor.getLocalBounds().translated (findYuiToolOrigin (compositor, root) - origin);
+
+    return outline;
+}
+
+#if YUP_MODULE_AVAILABLE_yup_renderer
+
+// Where the area a scene takes shows a point of its clip space
+Point<float> findClipPoint (const std::array<float, 4>& clip, const Rectangle<float>& area)
+{
+    return { area.getX() + (clip[0] / clip[3] + 1.0f) * 0.5f * area.getWidth(),
+             area.getY() + (1.0f - clip[1] / clip[3]) * 0.5f * area.getHeight() };
+}
+
+// A part of a scene where the scene shows it: the box around the meshes it draws with the parts inside it, the one
+// SceneRenderer::setBoundsOverlay() outlines, or a cross where it is for a part drawing none, as a light
+SceneOutline findNodeOutline (const Entity& entity, const SceneComponent& view, const Rectangle<float>& area, float pixel)
+{
+    SceneOutline outline;
+    outline.area = area;
+
+    if (! entity.isValid())
+        return outline;
+
+    const auto toClip = view.getViewProjection();
+    const auto box = entity.computeWorldBounds();
+
+    if (box.isEmpty())
+    {
+        const auto place = entity.getWorldMatrix().transformPoint (Vector3<float>());
+        const auto clip = toClip.transformPoint4 (place.getX(), place.getY(), place.getZ(), 1.0f);
+
+        if (clip[3] > 0.0f)
+        {
+            const auto center = findClipPoint (clip, area);
+            const auto reach = 5.0f * pixel;
+
+            outline.lines.addLine (center.translated (-reach, 0.0f), center.translated (reach, 0.0f));
+            outline.lines.addLine (center.translated (0.0f, -reach), center.translated (0.0f, reach));
+        }
+
+        return outline;
+    }
+
+    std::array<std::array<float, 4>, 8> corners;
+    auto farthest = 0.0f;
+
+    for (size_t index = 0; index < corners.size(); ++index)
+    {
+        const auto corner = box.getCorner (static_cast<int> (index));
+
+        corners[index] = toClip.transformPoint4 (corner.getX(), corner.getY(), corner.getZ(), 1.0f);
+        farthest = jmax (farthest, corners[index][3]);
+    }
+
+    // An edge joins two corners that differ along one axis. It is cut short of the camera, where it would be shown
+    // without end, and left out behind it
+    const auto nearest = farthest * 0.01f;
+
+    for (size_t index = 0; index < corners.size(); ++index)
+    {
+        for (size_t axis = 1; axis < corners.size(); axis <<= 1)
+        {
+            if ((index & axis) != 0)
+                continue;
+
+            auto from = corners[index];
+            auto to = corners[index | axis];
+
+            if (from[3] < to[3])
+                std::swap (from, to);
+
+            if (from[3] <= nearest)
+                continue;
+
+            if (to[3] < nearest)
+            {
+                const auto cut = (from[3] - nearest) / (from[3] - to[3]);
+
+                for (size_t part = 0; part < to.size(); ++part)
+                    to[part] = from[part] + (to[part] - from[part]) * cut;
+            }
+
+            outline.lines.addLine (findClipPoint (from, area), findClipPoint (to, area));
+        }
+    }
+
+    const auto size = box.getSize();
+
+    outline.size = String (size.getX(), 2) + " x " + String (size.getY(), 2) + " x " + String (size.getZ(), 2);
+
+    return outline;
+}
+
+#endif
+
+// What outlines a component a scene shows, a part of the scene or a component on one of its meshes, or nothing for a
+// component its layout places
+std::optional<SceneOutline> findSceneOutline (Component& component, const Component& root, Point<float> origin, float pixel)
+{
+#if YUP_MODULE_AVAILABLE_yup_renderer
+    // A material is shown as the part of the scene it is the material of
+    auto* part = dynamic_cast<SceneMaterialComponent*> (&component) != nullptr ? component.getParentComponent() : &component;
+
+    if (const auto* node = dynamic_cast<const SceneNodeComponent*> (part))
+    {
+        if (const auto* view = SceneComponent::findFor (*part))
+        {
+            auto outline = findNodeOutline (node->getEntity(), *view, view->getLocalBounds().translated (findYuiToolOrigin (*view, root) - origin), pixel);
+            outline.name = node->getNodeName();
+
+            return outline;
+        }
+    }
+#else
+    ignoreUnused (pixel);
+#endif
+
+    if (const auto* compositor = findCompositor (component, root))
+        return findShownOutline (component, *compositor, root, origin);
+
+    return std::nullopt;
 }
 
 } // namespace
@@ -176,6 +364,14 @@ void YuiToolGuides::paintDistance (Graphics& g, const Font& font, Point<float> f
                                         : from.translated (3.0f * pixel, length * 0.5f - 7.0f * pixel));
 }
 
+void YuiToolGuides::paintName (Graphics& g, const Font& font, const String& name, const Rectangle<float>& bounds)
+{
+    // Above the component, or inside it where there is no room above
+    const auto room = 16.0f * pixel;
+
+    paintLabel (g, font, name, { bounds.getX(), bounds.getY() >= room ? bounds.getY() - room : bounds.getY() + 2.0f * pixel });
+}
+
 void YuiToolGuides::paint (Graphics& g)
 {
     const auto* root = document != nullptr ? document->getRoot() : nullptr;
@@ -191,10 +387,37 @@ void YuiToolGuides::paint (Graphics& g)
 
     for (const auto& shown : hasPicked ? picked : atCaret)
     {
-        const auto* component = shown.get();
+        auto* component = shown.get();
 
         if (component == nullptr || ! isInside (*component, *root))
             continue;
+
+        // What a scene shows has no place in the layout: it is outlined where the scene shows it, and not at all where it does not
+        if (const auto outline = findSceneOutline (*component, *root, origin, pixel))
+        {
+            const auto shownBounds = outline->lines.getBounds().intersection (outline->area);
+
+            if (shownBounds.isEmpty())
+                continue;
+
+            areas.push_back (shownBounds);
+
+            {
+                const auto savedState = g.saveState();
+
+                g.setClipPath (outline->area);
+                g.setStrokeColor (boundsColor);
+                g.strokePath (outline->lines);
+            }
+
+            auto name = describeYuiToolName (*component);
+
+            if (outline->name.isNotEmpty())
+                name << " " << outline->name.quoted();
+
+            paintName (g, font, name + "  " + outline->size, shownBounds);
+            continue;
+        }
 
         const auto place = findYuiToolOrigin (*component, *root) - origin;
         const auto bounds = component->getLocalBounds().translated (place);
@@ -229,10 +452,7 @@ void YuiToolGuides::paint (Graphics& g)
 
         name << "  " << describeLength (bounds.getWidth()) << " x " << describeLength (bounds.getHeight());
 
-        // Above the component, or inside it where there is no room above
-        const auto room = 16.0f * pixel;
-
-        paintLabel (g, font, name, { bounds.getX(), bounds.getY() >= room ? bounds.getY() - room : bounds.getY() + 2.0f * pixel });
+        paintName (g, font, name, bounds);
     }
 
     // Only what changed under the guides is painted again: once what they show moved, they are painted whole
@@ -261,8 +481,17 @@ void YuiToolGuides::mouseDown (const MouseEvent& event)
     while (hit != nullptr && hit != root && ! document->getBuilder().findElementFor (hit).isValid())
         hit = hit->getParentComponent();
 
+    const auto isAdding = event.getModifiers().isShiftDown();
+
+    // The components a mesh shows may cover it: a click on the one shown picks the part of the scene showing it
+    if (hit != nullptr && ! isAdding && hasPicked && picked.size() == 1 && picked.front() == hit)
+    {
+        if (auto* compositor = findCompositor (*hit, *root))
+            hit = compositor;
+    }
+
     // With the shift key what is shown stays, and the component is added to it or taken away
-    auto chosen = event.getModifiers().isShiftDown() ? (hasPicked ? picked : atCaret) : Components();
+    auto chosen = isAdding ? (hasPicked ? picked : atCaret) : Components();
 
     if (hit != nullptr)
     {

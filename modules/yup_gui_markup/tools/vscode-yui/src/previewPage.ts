@@ -324,7 +324,7 @@ export function previewPage (nonce: string, module: PreviewModule | undefined): 
         <button id="themeDark" class="icon" aria-label="Dark theme" title="Dark theme. Click it again to follow the color theme of the editor">${icon (icons.dark)}</button>
     </div>
     <button id="modelsToggle" class="icon" aria-label="Models" title="Models: show the values of the models the interface binds to, to fake them">${icon (icons.models)}</button>
-    <button id="guidesToggle" class="icon" aria-label="Guides" title="Guides: show the bounds of the components clicked here, or of the one the caret of the editor is in, with their paint margin and their distances to what holds them. While they show, a click picks a component, with the shift key for several">${icon (icons.guides)}</button>
+    <button id="guidesToggle" class="icon" aria-label="Guides" title="Guides: show the bounds of the components clicked here, or of the one the caret of the editor is in, with their paint margin and their distances to what holds them. While they show, a click picks a component, with the shift key for several. In a 3D scene it picks the part of the scene under it, or the component a mesh shows there: click that one again for the part showing it">${icon (icons.guides)}</button>
     <button id="statsToggle" class="icon" aria-label="Statistics" title="Statistics: tell how the interface is drawn, the frames a second, the time painting takes and the components taking the longest. Measuring costs a little while it is on">${icon (icons.stats)}</button>
     <button id="refresh" class="icon" aria-label="Refresh" title="Refresh: show the document again">${icon (icons.refresh)}</button>
 </div>
