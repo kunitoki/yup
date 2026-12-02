@@ -88,6 +88,7 @@ public:
 
     AlphaMode alphaMode = AlphaMode::opaque;             ///< How alpha is used.
     float alphaCutoff = 0.5f;                            ///< Threshold for AlphaMode::mask.
+    int blendOrder = 0;                                  ///< With AlphaMode::blend, when the surface is drawn among the blended ones: lower values first, whatever their distance, and equal ones back to front.
     bool doubleSided = false;                            ///< True to draw back faces too, with flipped normals.
 
 private:

@@ -759,6 +759,7 @@ const ComponentTypeInfo& SceneMaterialComponent::getClassTypeInfo()
         addFactor ("emissiveStrength", &Material::emissiveStrength, "The multiplier of the emitted light, above 1 for emitters brighter than white.");
         addAlphaMode();
         addFactor ("alphaCutoff", &Material::alphaCutoff, "The alpha below which a masked surface is cut out.");
+        addFactor ("blendOrder", &Material::blendOrder, "When a blended surface is drawn among the blended ones: lower values first, whatever their distance, and equal ones back to front.");
         addFactor ("doubleSided", &Material::doubleSided, "Whether the back faces are drawn too.");
         addFactor ("ior", &Material::ior, "The index of refraction of a non-metal, which tells how much it reflects seen from the front: 4% at 1.5, everything at 0.");
         addFactor ("specular", &Material::specularFactor, "The strength of the reflections of a non-metal, from 0 for none to 1.");

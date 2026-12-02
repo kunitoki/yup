@@ -165,6 +165,12 @@ drawn after that with forward shading, over the shaded image. On the raster tier
 every material is drawn with forward shading. Both paths shade with the same
 model, so a material looks the same on either tier.
 
+**Blended materials** are drawn from the farthest to the nearest, by the center
+of the bounds of each primitive, and write no depth. A large surface lying under
+small ones, as a decal across a panel under its clear buttons, is then drawn
+over them from some angles: `Material::blendOrder` comes before the distance,
+lower values first, so a `blendOrder` of -1 always draws the decal first.
+
 Image quality:
 
 - **MSAA** antialiases geometry edges with 4 samples per pixel by default.

@@ -496,6 +496,7 @@ TEST_F (SceneMaterialComponentTests, PropertiesAreTheFactorsOfTheMaterial)
             emissiveStrength: 3;
             alphaMode: blend;
             alphaCutoff: 0.3;
+            blendOrder: -2;
             doubleSided: true;
             clearcoat: 0.6;
             clearcoatRoughness: 0.1;
@@ -532,6 +533,7 @@ TEST_F (SceneMaterialComponentTests, PropertiesAreTheFactorsOfTheMaterial)
     EXPECT_FLOAT_EQ (material->emissiveStrength, 3.0f);
     EXPECT_EQ (material->alphaMode, Material::AlphaMode::blend);
     EXPECT_FLOAT_EQ (material->alphaCutoff, 0.3f);
+    EXPECT_EQ (material->blendOrder, -2);
     EXPECT_TRUE (material->doubleSided);
     EXPECT_FLOAT_EQ (material->clearcoatFactor, 0.6f);
     EXPECT_FLOAT_EQ (material->clearcoatRoughnessFactor, 0.1f);
