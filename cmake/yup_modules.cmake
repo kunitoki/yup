@@ -789,8 +789,9 @@ function (yup_add_module module_path modules_definitions module_group)
         _yup_message (FATAL_ERROR "Module header ${module_header} in module ${module_path} not found")
     endif()
 
-    # ==== Add module as library
-    add_library (${module_name} INTERFACE)
+    # ==== Add module as library, built only when a target links it: an interface
+    # library with sources is otherwise part of `all`, dragging in its shader bundles
+    add_library (${module_name} INTERFACE EXCLUDE_FROM_ALL)
     set_target_properties (${module_name} PROPERTIES FOLDER "${module_group}")
 
     # ==== Parse module declaration string
