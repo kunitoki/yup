@@ -202,6 +202,15 @@ TEST_F (FileTests, FileSystemRoots)
     EXPECT_GT (numRootsExisting, 0);
 }
 
+TEST_F (FileTests, AFileThatDoesNotExistIsNotHidden)
+{
+    const auto missing = File::getSpecialLocation (File::tempDirectory)
+                             .getChildFile ("YUP_FileTests_missing_" + String::toHexString (Random::getSystemRandom().nextInt()) + ".txt");
+
+    ASSERT_FALSE (missing.exists());
+    EXPECT_FALSE (missing.isHidden());
+}
+
 TEST_F (FileTests, VolumeInformation)
 {
     File home (File::getSpecialLocation (File::userHomeDirectory));
