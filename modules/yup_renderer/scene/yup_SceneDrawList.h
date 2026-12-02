@@ -36,6 +36,8 @@ namespace yup
 
     Opaque and masked items are sorted by pipeline state (double-sided, then mirrored) and then
     by material, to limit state changes. Blended items are sorted back to front, so they are drawn over what is behind them.
+    Their distance is the one of the center of their bounds, which tells little of a large surface
+    lying under small ones, as a decal: Material::blendOrder comes before it, lower values first.
     Items equal in what they are sorted by keep the order they were collected in, so the order of
     the opaque items does not follow the camera.
 
@@ -194,7 +196,7 @@ public:
     */
     Span<const DrawItem> getForwardOpaqueItems() const noexcept { return { opaqueItems.data() + numDeferredItems, opaqueItems.size() - numDeferredItems }; }
 
-    /** Returns the blended items, sorted from the farthest to the nearest. */
+    /** Returns the blended items, sorted by Material::blendOrder and then from the farthest to the nearest. */
     Span<const DrawItem> getBlendItems() const noexcept { return blendItems; }
 
     /** Returns the lights. */

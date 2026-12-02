@@ -49,7 +49,7 @@ namespace yup
     keyframes, which restyle the meshes: `baseColor`, `baseColorTexture`, `metallic`,
     `roughness`, `metallicRoughnessTexture`, `normalTexture`, `normalScale`, `occlusionTexture`,
     `occlusionStrength`, `emissive`, `emissiveTexture`, `emissiveStrength`, `alphaMode`,
-    `alphaCutoff`, `doubleSided`, `ior`, `specular`, `specularColor`, `clearcoat`,
+    `alphaCutoff`, `blendOrder`, `doubleSided`, `ior`, `specular`, `specularColor`, `clearcoat`,
     `clearcoatRoughness`, `sheenColor` and `sheenRoughness`.
 
     The colors are colors of the interface, sRGB encoded: the material gets them as the linear

@@ -296,6 +296,7 @@ whole model, and directly inside the `Scene3D` the one of the whole scene.
 | `emissiveTexture`, `emissiveStrength` | string, number | `""`, `1` | The image of the emitted light, and its multiplier. |
 | `alphaMode` | `opaque`, `mask`, `blend` | `opaque` | Whether the alpha is ignored, cuts the surface out below `alphaCutoff`, or blends it over what is behind. |
 | `alphaCutoff` | number | `0.5` | The alpha below which a masked surface is cut out. |
+| `blendOrder` | integer | `0` | When a blended surface is drawn among the blended ones: lower values first. |
 | `doubleSided` | boolean | `false` | Whether the back faces are drawn too. |
 | `ior` | number | `1.5` | The index of refraction of a non-metal, which tells how much it reflects seen from the front: 4% at `1.5`, everything at `0`. |
 | `specular`, `specularColor` | number, color | `1`, `#ffffff` | The strength of the reflections of a non-metal, from 0 to 1, and the color tinting them. |
@@ -307,6 +308,10 @@ whole model, and directly inside the `Scene3D` the one of the whole scene.
   plain colored surface `metallic: 0`.
 - A `Material3D` on a model replaces the materials of the file, textures
   included: it is not blended with them.
+- Blended meshes are drawn from the farthest to the nearest, by the middle of
+  each mesh. A large one lying under small ones, as a decal across a panel
+  under its clear buttons, is then drawn over them from some angles: give it
+  `blendOrder: -1` and it is always drawn first.
 - Every property is styleable, so a class, a state and a transition restyle the
   meshes. The first `Material3D` of an element is the one used.
 

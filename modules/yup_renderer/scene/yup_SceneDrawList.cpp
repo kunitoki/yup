@@ -166,6 +166,9 @@ void SceneDrawList::build (const Entity& root, const Matrix4& view, const BuildO
 
     std::stable_sort (blendItems.begin(), blendItems.end(), [] (const DrawItem& a, const DrawItem& b)
     {
+        if (a.material->blendOrder != b.material->blendOrder)
+            return a.material->blendOrder < b.material->blendOrder;
+
         return a.viewDistance > b.viewDistance;
     });
 }

@@ -269,6 +269,38 @@ TEST_F (SceneDrawListTests, BlendItemsAreSortedBackToFront)
     EXPECT_GT (drawList.getBlendItems()[0].viewDistance, drawList.getBlendItems()[2].viewDistance);
 }
 
+TEST_F (SceneDrawListTests, BlendOrderComesBeforeTheDistance)
+{
+    auto decal = makeMaterial ("decal", Material::AlphaMode::blend);
+    decal->blendOrder = -1;
+    auto glass = makeMaterial ("glass", Material::AlphaMode::blend);
+    auto overlay = makeMaterial ("overlay", Material::AlphaMode::blend);
+    overlay->blendOrder = 1;
+
+    // The decal is the nearest and the overlay the farthest: the distance alone would draw them the other way around
+    const std::pair<Material::Ptr, float> parts[] = { { overlay, -20.0f }, { glass, -5.0f }, { decal, -2.0f }, { glass, -10.0f } };
+
+    for (const auto& [material, z] : parts)
+    {
+        auto entity = makeEntity (String (z));
+        entity.getOrAttach<TransformNode>().setPosition ({ 0.0f, 0.0f, z });
+        entity.attach<MeshNode> (makeTriangle (material));
+    }
+
+    // Camera at the origin looking down -Z
+    drawList.build (root, Matrix4());
+
+    const auto items = drawList.getBlendItems();
+    ASSERT_EQ (items.size(), 4u);
+
+    EXPECT_EQ (items[0].material, decal.get());
+    EXPECT_EQ (items[1].material, glass.get());
+    EXPECT_NEAR (items[1].world.transformPoint ({}).getZ(), -10.0f, 1.0e-5f);
+    EXPECT_EQ (items[2].material, glass.get());
+    EXPECT_NEAR (items[2].world.transformPoint ({}).getZ(), -5.0f, 1.0e-5f);
+    EXPECT_EQ (items[3].material, overlay.get());
+}
+
 TEST_F (SceneDrawListTests, OpaqueItemsAreGroupedByPipelineThenMaterial)
 {
     auto singleA = makeMaterial ("singleA");

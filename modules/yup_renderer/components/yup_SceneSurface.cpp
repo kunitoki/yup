@@ -67,6 +67,7 @@ void copySceneMaterialLook (const Material& source, Material& target)
     target.sheenRoughnessFactor = source.sheenRoughnessFactor;
     target.alphaMode = source.alphaMode;
     target.alphaCutoff = source.alphaCutoff;
+    target.blendOrder = source.blendOrder;
     target.doubleSided = source.doubleSided;
 }
 

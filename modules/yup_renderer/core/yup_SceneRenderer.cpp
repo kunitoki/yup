@@ -57,6 +57,7 @@ void addMaterialSignature (FrameSignature& signature, const Material& material)
     signature.addFloat (material.occlusionStrength);
     signature.addFloat (material.alphaCutoff);
     signature.addBits (static_cast<uint64> (material.alphaMode));
+    signature.addBits (static_cast<uint32> (material.blendOrder));
     signature.addBits (material.doubleSided ? 1u : 0u);
     signature.addFloat (material.emissiveStrength);
     signature.addFloat (material.ior);
