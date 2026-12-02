@@ -306,7 +306,10 @@ void registerYupExpressionBindings (py::module_& m)
         {
             return index ? self.hasOutputChanged (*index) : self.hasChanged();
         }, "index"_a = py::none())
-        .def ("isUpToDate", &ExpressionState::isUpToDate);
+        .def ("isUpToDate", &ExpressionState::isUpToDate)
+        .def ("getOutputVersion", [] (const ExpressionState& self, int index) { return self.getOutputVersion (index); }, "index"_a)
+        .def ("hasChangedInputs", &ExpressionState::hasChangedInputs)
+        .def ("getNumEvaluatedRows", &ExpressionState::getNumEvaluatedRows);
 
     // clang-format on
 }

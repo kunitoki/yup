@@ -25,8 +25,8 @@ namespace yup
 class Watchdog::Impl final
 {
 public:
-    Impl (std::weak_ptr<Watchdog> owner, const File& folder)
-        : owner (std::move (owner))
+    Impl (Watchdog& owner, const File& folder)
+        : owner (owner)
         , folder (folder)
     {
         fd = inotify_init();
@@ -181,7 +181,15 @@ private:
                 notifyEvent = reinterpret_cast<const inotify_event*> (ptr);
                 ptr += sizeof (struct inotify_event) + notifyEvent->len;
 
-                auto path = folder.getChildFile (String::fromUTF8 (notifyEvent->name));
+                // The name is the one in the folder the event is of, which is the watched one or one below it
+                const auto watched = std::find_if (watchDescriptors.begin(), watchDescriptors.end(), [notifyEvent] (const auto& entry)
+                {
+                    return entry.second == notifyEvent->wd;
+                });
+
+                const auto directory = watched != watchDescriptors.end() ? File (watched->first) : folder;
+
+                auto path = directory.getChildFile (String::fromUTF8 (notifyEvent->name));
                 if (path.isHidden())
                     continue;
 
@@ -234,15 +242,14 @@ private:
                 for (const auto& event : events)
                     updatePathFromEvent (event);
 
-                if (auto lockedOwner = owner.lock())
-                    lockedOwner->enqueueEvents (std::move (events));
+                owner.enqueueEvents (std::move (events));
 
                 events.clear();
             }
         }
     }
 
-    std::weak_ptr<Watchdog> owner;
+    Watchdog& owner;
     const File folder;
     std::vector<Watchdog::Event> events;
     std::thread thread;

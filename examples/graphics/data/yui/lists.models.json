@@ -1,0 +1,11 @@
+{
+    "session": {
+        "tempo": 120,
+        "tracks": [
+            { "name": "Kick", "volume": 0.8, "muted": false, "clips": [ { "name": "Intro" }, { "name": "Verse" } ] },
+            { "name": "Snare", "volume": 0.6, "muted": false, "clips": [ { "name": "Verse" } ] },
+            { "name": "Hat", "volume": 0.45, "muted": true, "clips": [] },
+            { "name": "Bass", "volume": 0.7, "muted": false, "clips": [ { "name": "Intro" }, { "name": "Verse" }, { "name": "Outro" } ] }
+        ]
+    }
+}

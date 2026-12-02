@@ -504,6 +504,45 @@ void StyleContext::markDirty (Component& component)
     addDirtyComponent (component, true);
 }
 
+void StyleContext::classesChanged (Component& component)
+{
+    markDirty (component);
+
+    if (styleSheet != nullptr && styleSheet->watchesSiblings())
+        addDirtySiblingsAfter (component);
+}
+
+void StyleContext::childrenChanged (Component& parent)
+{
+    if (styleSheet != nullptr && styleSheet->watchesSiblingOrder())
+        addDirtyComponent (parent, true);
+}
+
+/* What a component is selects the siblings after it through a `+` or a `~`, with what they hold. The siblings of the
+   root are not of this context. */
+void StyleContext::addDirtySiblingsAfter (Component& component)
+{
+    auto* parent = &component != &root ? component.getParentComponent() : nullptr;
+
+    if (parent == nullptr)
+        return;
+
+    const auto first = parent->getIndexOfChildComponent (&component) + 1;
+
+    // Many siblings changing together would each list the ones after it: their parent stands for them all
+    static constexpr int maxSiblingsListed = 8;
+
+    if (parent->getNumChildComponents() - first > maxSiblingsListed)
+    {
+        addDirtyComponent (*parent, true);
+        return;
+    }
+
+    for (int i = first; i < parent->getNumChildComponents(); ++i)
+        if (auto* sibling = parent->getChildComponent (i))
+            addDirtyComponent (*sibling, true);
+}
+
 void StyleContext::addDirtyComponent (Component& component, bool withDescendants)
 {
     // The frame that follows restyles the component before it is painted
@@ -522,10 +561,20 @@ void StyleContext::propertyChanged (Component& component, const Identifier& name
 {
     static const Identifier paletteProperty ("palette");
 
+    // What was compiled called the functions the components had: it is compiled again with the ones they are given
+    if (name == PropertyFunctions::getPropertyId())
+    {
+        resetCompiledValues();
+        return;
+    }
+
     if (styleSheet != nullptr && styleSheet->watchesProperty (name))
     {
         // A state the rules read on the component they match alone leaves its descendants to what its restyle changes
         addDirtyComponent (component, styleSheet->watchesPropertyForDescendants (name) || ! isOwnStyleState (component, name));
+
+        if (styleSheet->watchesPropertyForSiblings (name))
+            addDirtySiblingsAfter (component);
     }
     else if (! isRestyling && name == paletteProperty)
     {

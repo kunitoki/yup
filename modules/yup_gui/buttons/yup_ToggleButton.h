@@ -108,6 +108,8 @@ public:
     /** @internal */
     void resized() override;
     /** @internal */
+    std::optional<Size<float>> getContentSize() const override;
+    /** @internal */
     void clicked() override;
     /** @internal */
     void focusGained() override;

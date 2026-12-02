@@ -2699,3 +2699,34 @@ TEST (PathTests, GetClockwiseRenderPathCachesAndInvalidatesOnMutation)
     ASSERT_NE (evenOddRing, nullptr);
     EXPECT_NE (evenOddRing, nonZeroRing);
 }
+
+TEST (PathTests, ContainsFollowsShapeAndWindingRule)
+{
+    Path ellipse;
+    ellipse.addEllipse (0.0f, 0.0f, 100.0f, 50.0f);
+
+    EXPECT_TRUE (ellipse.contains ({ 50.0f, 25.0f }));
+    EXPECT_TRUE (ellipse.contains ({ 2.0f, 25.0f }));
+    EXPECT_FALSE (ellipse.contains ({ 3.0f, 3.0f }));
+    EXPECT_FALSE (ellipse.contains ({ 150.0f, 25.0f }));
+
+    Path ring;
+    ring.addRectangle (0.0f, 0.0f, 20.0f, 20.0f);
+    ring.addRectangle (5.0f, 5.0f, 10.0f, 10.0f);
+
+    ring.setUsingNonZeroWinding (false);
+    EXPECT_TRUE (ring.contains ({ 2.0f, 2.0f }));
+    EXPECT_FALSE (ring.contains ({ 10.0f, 10.0f }));
+
+    ring.setUsingNonZeroWinding (true);
+    EXPECT_TRUE (ring.contains ({ 10.0f, 10.0f }));
+}
+
+TEST (PathTests, ContainsNothingWithoutArea)
+{
+    Path line;
+    line.moveTo (0.0f, 0.0f).lineTo (10.0f, 10.0f);
+
+    EXPECT_FALSE (Path().contains ({ 0.0f, 0.0f }));
+    EXPECT_FALSE (line.contains ({ 5.0f, 5.0f }));
+}

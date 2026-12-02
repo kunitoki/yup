@@ -666,7 +666,7 @@ std::vector<GpuPlatform> getPreferredGraphicsApis()
     return { GpuPlatform::Vulkan, GpuPlatform::OpenGLES };
 
 #elif YUP_EMSCRIPTEN && RIVE_WEBGPU
-    return { GpuPlatform::WebGPU };
+    return { GpuPlatform::WebGPU, GpuPlatform::OpenGLES };
 
 #else
     return { GpuPlatform::OpenGLES };
@@ -723,9 +723,10 @@ GpuDevice::VulkanOptions makeVulkanOptions (SDL_Window* window)
 #endif
 
 /** Returns true if windows can render with the given API. Vulkan needs a loader and a
-    device meeting the renderer's requirements, and this must be known before the window
-    exists: an Android window accepts a single producer, so it cannot try one API and
-    then switch to another. */
+    device meeting the renderer's requirements, WebGPU a browser providing a device, and
+    this must be known before the window exists: an Android window accepts a single
+    producer and a canvas a single kind of context, so neither can try one API and then
+    switch to another. */
 bool isGraphicsApiSupported (GpuPlatform api)
 {
 #if YUP_RIVE_USE_VULKAN

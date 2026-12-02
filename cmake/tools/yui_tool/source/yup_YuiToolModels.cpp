@@ -23,6 +23,84 @@
 
 using namespace yup;
 
+namespace
+{
+
+// A list of records is written as an array of objects, each with the values of a record
+bool isListOfRecords (const var& value)
+{
+    const auto* elements = value.getArray();
+
+    return elements != nullptr && ! elements->isEmpty() && std::all_of (elements->begin(), elements->end(), [] (const var& element)
+    {
+        return element.getDynamicObject() != nullptr;
+    });
+}
+
+// Makes the tree a provider exposes of an object of a models file: its values as properties, and each of its
+// lists as a child holding a child for each record
+DataTree makeModelTree (const Identifier& type, const DynamicObject& values)
+{
+    DataTree tree (type);
+    auto transaction = tree.beginTransaction();
+
+    for (const auto& property : values.getProperties())
+    {
+        if (! isListOfRecords (property.value))
+        {
+            transaction.setProperty (property.name, property.value);
+
+            // An array with nothing in it is as well a list with no record
+            if (const auto* elements = property.value.getArray(); elements != nullptr && elements->isEmpty())
+                transaction.addChild (DataTree (property.name));
+
+            continue;
+        }
+
+        DataTree list (property.name);
+
+        {
+            auto records = list.beginTransaction();
+
+            for (const auto& record : *property.value.getArray())
+                records.addChild (makeModelTree ("record", *record.getDynamicObject()));
+        }
+
+        transaction.addChild (list);
+    }
+
+    return tree;
+}
+
+var writeModelTree (const DataTree& tree)
+{
+    auto* values = new DynamicObject();
+
+    for (int index = 0; index < tree.getNumProperties(); ++index)
+    {
+        const auto name = tree.getPropertyName (index);
+        values->setProperty (name, tree.getProperty (name));
+    }
+
+    for (const auto& list : tree)
+    {
+        // An array with nothing in it was written as one already
+        if (list.getNumChildren() == 0 && tree.hasProperty (list.getType()))
+            continue;
+
+        Array<var> records;
+
+        for (const auto& record : list)
+            records.add (writeModelTree (record));
+
+        values->setProperty (list.getType(), var (records));
+    }
+
+    return var (values);
+}
+
+} // namespace
+
 //==============================================================================
 
 YuiToolModels::~YuiToolModels()
@@ -72,15 +150,7 @@ Result YuiToolModels::loadValues (const var& parsed)
         if (properties == nullptr)
             return Result::fail ("model '" + model.name.toString() + "' must be an object of properties and sample values");
 
-        DataTree tree ("model");
-
-        {
-            auto transaction = tree.beginTransaction();
-
-            for (const auto& property : properties->getProperties())
-                transaction.setProperty (property.name, property.value);
-        }
-
+        auto tree = makeModelTree ("model", *properties);
         tree.addListener (this);
 
         names.add (model.name.toString());
@@ -116,16 +186,7 @@ var YuiToolModels::toJson() const
 
     for (int index = 0; index < names.size(); ++index)
     {
-        const auto& tree = trees[static_cast<std::size_t> (index)];
-        auto* properties = new DynamicObject();
-
-        for (int property = 0; property < tree.getNumProperties(); ++property)
-        {
-            const auto name = tree.getPropertyName (property);
-            properties->setProperty (name, tree.getProperty (name));
-        }
-
-        models->setProperty (names[index], var (properties));
+        models->setProperty (names[index], writeModelTree (trees[static_cast<std::size_t> (index)]));
     }
 
     return var (models);

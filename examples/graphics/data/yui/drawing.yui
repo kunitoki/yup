@@ -1,7 +1,7 @@
 // Drawing: the elements a drawing is written with, one component for each group of them. The
 // drawings are the ones of the documentation, scaled to their component by a viewBox: shapes,
-// paints, text, scopes (group, layer, mask, clip), filters, repeats, nested drawings, patterns
-// and markers. Nothing here reads a widget: see series.yui, parts.yui and controls.yui for that.
+// paints, text and its glyphs, scopes (group, layer, mask, clip), filters, repeats, nested drawings, patterns
+// and markers. Nothing here reads a widget: see series.yui and skins.yui for that.
 
 // Every shape, each with a fill or a stroke.
 drawing Shapes {
@@ -73,6 +73,36 @@ drawing Texts {
     text { bounds: rect (4, 64, 150, 16);   text: "bounds";                font: label; fill: palette.textMuted; }
     text { bounds: rect (180, 64, 150, 16); text: "justification";         font: label; fill: palette.textMuted; }
     text { bounds: rect (356, 64, 152, 16); text: "anchor, letterSpacing"; font: label; fill: palette.textMuted; }
+}
+
+// The glyphs of a text: as a path to fill, as a box to size something to, and as what a clip cuts to.
+drawing Lettering {
+    viewBox: rect (0, 0, 512, 82);
+    let big: defaultFont.withHeight (26).withAxisValue ("wght", 800);
+    let small: defaultFont.withHeight (13);
+    let label: defaultFont.withHeight (12);
+
+    // The glyphs of a text as a path, filled with a gradient mapped to their box
+    let sunset: linearGradient (#ff8800, point (0, 0), palette.accent, point (1, 0));
+    path { data: big.textOutline ("gradient", point (79, 42), middle); fillGradient: sunset.mappedTo (objectBounds); }
+
+    // A box sized to a text placed from its anchor
+    let tag: small.textBounds ("sized to its text", point (255, 38), middle);
+    rect { bounds: tag.enlarged (10, 4); cornerRadius: 12; fill: palette.accent.withAlpha (0.2); stroke: palette.accent; }
+    text { anchor: point (255, 38); textAnchor: middle; text: "sized to its text"; font: small; fill: palette.text; }
+
+    // A pattern cut to the glyphs of a text
+    pattern Stripes { tile: rect (0, 0, 6, 6); transform: transform.rotation (45deg);
+                      rect { bounds: rect (0, 0, 6, 3); fill: palette.accent; } rect { bounds: rect (0, 3, 6, 3); fill: palette.text; } }
+
+    clip {
+        clipPath { text { anchor: point (432, 42); textAnchor: middle; text: "clipped"; font: big; } }
+        rect { bounds: rect (356, 4, 152, 56); fillPattern: Stripes; }
+    }
+
+    text { bounds: rect (4, 64, 150, 16);   text: "textOutline";    font: label; fill: palette.textMuted; }
+    text { bounds: rect (180, 64, 150, 16); text: "textBounds";     font: label; fill: palette.textMuted; }
+    text { bounds: rect (356, 64, 152, 16); text: "clipPath, text"; font: label; fill: palette.textMuted; }
 }
 
 // Scopes: a group, a layer, a mask and a clip around the same nested drawing.
@@ -157,6 +187,23 @@ drawing Ring {
     }
 }
 
+// A repeat holding a layer: each turn is drawn through the filter, with what it reads of its index.
+drawing Meter {
+    property lit: integer = 6;
+
+    repeat i in 0 .. 8 {
+        let bar: rect (10 + i * 16, 14, 10, bounds.height - 28);
+
+        rect { bounds: bar; cornerRadius: 3; fill: palette.outline; }
+
+        layer {
+            visible: i < lit;
+            filter { bounds: bar.enlarged (9); blur { deviation: 3; result: halo; } composite { in: source; in2: halo; } }
+            rect { bounds: bar; cornerRadius: 3; fill: hsl (0.38 - i * 0.05, 0.8, 0.55); }
+        }
+    }
+}
+
 // A pattern tiled as a fill, and markers along a path.
 drawing Chart {
     viewBox: rect (0, 0, 24, 24);
@@ -237,11 +284,14 @@ style {
     .shapes  { drawing: Shapes; }
     .paint   { drawing: Paint; }
     .texts   { drawing: Texts; }
+    .lettering { drawing: Lettering; }
     .scopes  { drawing: Scopes; }
     .filters { drawing: Filters; }
     .scale   { drawing: Scale; }
     .ring    { drawing: Ring; lit: 8; }
     .ring:hover { lit: 12; }
+    .meter   { drawing: Meter; lit: 6; }
+    .meter:hover { lit: 8; }
     .chart   { drawing: Chart; }
     .cut     { drawing: Cut; }
     .badge   { drawing: Badge; }
@@ -256,6 +306,7 @@ Column {
     Component { class: shapes; flexGrow: 3; }
     Component { class: paint; flexGrow: 2; }
     Component { class: texts; flexGrow: 2; }
+    Component { class: lettering; flexGrow: 2; }
     Component { class: scopes; flexGrow: 2; }
     Component { class: filters; flexGrow: 2; }
 
@@ -264,6 +315,7 @@ Column {
 
         Component { class: scale; preferredWidth: 212; preferredHeight: 44; }
         Component { class: ring; preferredWidth: 96; preferredHeight: 96; }
+        Component { class: meter; preferredWidth: 146; preferredHeight: 72; }
     }
 
     Row {

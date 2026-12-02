@@ -489,7 +489,9 @@ deformed mesh cost.
 
 A node takes the pointer where what it shows is the nearest thing under it, to
 the triangle. It is then a component like any other for the mouse: it has the
-`:hover` and `:pressed` states, a `cursor:`, a tooltip and `onClick`.
+`:hover` and `:pressed` states, a `cursor:`, a tooltip, `onClick` and the
+[input signals](input.md) of every component, such as `onPress` and `onDrag`
+with their event.
 
 ```yui
 style {
@@ -1016,8 +1018,8 @@ all of these before the application runs.
   rotation the model gave it, but for `turn` and `travel`.
 - **Rotations are Euler angles.** A part standing on a slope is turned around
   its own axis with `turn`, or by a `Node3D` inside it.
-- **Events set no value.** A click raises an action or a signal: a state that
-  a click toggles lives in a widget, or in the application.
+- **A click of a node tells no event.** `onClick` raises an action, a signal
+  or a `set (...)`: read the button and the keys in `onPress` and `onRelease`.
 - **A `Mesh3D` has one material**, no tangents of its own, and is built again
   when one of its arrays changes.
 

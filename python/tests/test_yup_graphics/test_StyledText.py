@@ -88,6 +88,23 @@ def test_computed_bounds_after_update():
 
 #==================================================================================================
 
+def test_outline_is_where_the_text_is_drawn():
+    font = _load_any_font()
+    text = yup.StyledText()
+
+    modifier = text.startUpdate()
+    modifier.appendText("hello", font)
+    del modifier
+
+    area = yup.Rectangle[float](10.0, 20.0, 200.0, 50.0)
+    outline = text.getOutline(area).getBounds()
+
+    assert outline.getWidth() > 0.0
+    assert outline.getX() >= 9.0
+    assert outline.getY() >= 19.0
+
+#==================================================================================================
+
 def test_caret_and_selection_helpers():
     font = _load_any_font()
     text = yup.StyledText()
@@ -112,3 +129,21 @@ def test_align_from_justification():
 
 def test_repr_reports_emptiness():
     assert repr(yup.StyledText()).endswith("(empty)")
+
+#==================================================================================================
+
+def test_anchored_text_is_placed_from_a_point_of_its_baseline():
+    font = _load_any_font().withHeight(20.0)
+
+    assert yup.AnchoredText().isEmpty()
+
+    start = yup.AnchoredText("hello", font, yup.Point[float](100.0, 50.0))
+    middle = yup.AnchoredText("hello", font, yup.Point[float](100.0, 50.0), yup.AnchoredText.Anchor.middle)
+
+    assert not start.isEmpty()
+    assert start.getBounds().getX() == 100.0
+    assert middle.getBounds().getX() < 100.0
+
+    outline = start.getOutline().getBounds()
+    assert outline.getWidth() > 0.0
+    assert outline.getY() < 50.0

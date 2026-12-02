@@ -172,6 +172,15 @@ delivered to the component behind instead. An override can only take area away:
 a point outside the component's bounds never reaches it, because its parent
 rejects the point before `hitTest()` is consulted.
 
+A component that does not override `hitTest()` picks its area with
+`setHitShape()`, the `hitShape` property of `.yui` documents:
+
+```cpp
+knob.setHitShape (Component::HitShape::ellipse);    // the corners of the bounds let the pointer through
+gauge.setHitShape (Component::HitShape::drawing);   // what its ComponentStyle tells with getOutline()
+caption.setHitShape (Component::HitShape::none);    // nothing: the pointer goes to what is behind
+```
+
 ### Lifecycle callbacks
 
 Override these to react to tree changes:
@@ -660,6 +669,10 @@ The first flag controls whether this component receives mouse events on itself.
 The second controls whether its children can receive them (useful for
 mouse-blocking overlays).
 
+A `.yui` document handles the same events with the signals of every component,
+`onPress`, `onDrag`, `onRelease` and the others, and can take a press or the
+wheel from a widget: see [Input and behavior](yui/input.md).
+
 Mouse button and movement events go only to the component under the mouse. The
 wheel goes further: it starts at the component under the pointer and travels up
 the parent hierarchy until a component handles it. Return `true` to consume the
@@ -689,16 +702,20 @@ tests use it:
 PointerSimulator pointer (panel); // the component a window would show, visible
 
 pointer.click (button.getBounds().getCenter());
+pointer.click (knob.getBounds().getCenter(), MouseEvent::rightButton, KeyModifiers::shiftMask);
 pointer.drag ({ 20.0f, 55.0f }, { 180.0f, 55.0f });
+pointer.longPress ({ 100.0f, 55.0f }); // tells the `onLongPress` signal with no wait
 pointer.wheel ({ 100.0f, 55.0f }, { 0.0f, 1.0f });
+pointer.gesture (GestureEvent (GestureType::pinch, GestureEvent::Phase::changed).withPosition ({ 100.0f, 55.0f }).withScale (1.5f, 1.1f));
 
 auto* hovered = pointer.getComponentUnderPointer();
 ```
 
 Positions are in the coordinates of the component given to the constructor,
 and each call returns the component that got the event. `moveTo`, `press` and
-`release` do one step at a time. Keyboard focus and popups need a window: a
-click gives no focus, and a menu it asks for does not open.
+`release` do one step at a time, and `setModifiers` changes the keys held
+during a press. Keyboard focus and popups need a window: a click gives no
+focus, and a menu it asks for does not open.
 
 ### Multitouch (any platform with touch hardware)
 
@@ -912,13 +929,18 @@ is ignored when the object is registered as a listener.
 
 ## Component listeners
 
-Attach a `ComponentListener` to observe lifecycle events and paint metrics:
+Attach a `ComponentListener` to observe what happens to a component from
+outside it, with no subclass:
 
 ```cpp
 struct MyListener : public ComponentListener
 {
     void componentMoved (Component& c) override       { /* ... */ }
     void componentResized (Component& c) override     { /* ... */ }
+    void componentVisibilityChanged (Component& c) override      { /* c.isShowing() */ }
+    void componentChildrenChanged (Component& c) override        { /* ... */ }
+    void componentParentHierarchyChanged (Component& c) override { /* ... */ }
+    void componentPropertyChanged (Component& c, const Identifier& name) override { /* ... */ }
     void componentBeingDeleted (Component& c) override { /* ... */ }
     void componentPaintCompleted (Component& c,
                                    const ComponentPaintMetrics& m) override
@@ -929,6 +951,20 @@ struct MyListener : public ComponentListener
 
 comp.addComponentListener (&listener);
 ```
+
+| Callback | Called when |
+|---|---|
+| `componentMoved`, `componentResized` | The position or the size changes |
+| `componentVisibilityChanged` | The component starts or stops showing, because it or a component it is in is made visible or hidden |
+| `componentChildrenChanged` | A child is added, removed or moved among the others |
+| `componentParentHierarchyChanged` | The component, or one it is in, is added to a parent, removed from one or moved among its children |
+| `componentPropertyChanged` | A property changes, told by name: a stored one (`setProperty`, `setColor`) or a state such as `enabled`, `visible`, `focused`, `hovered`, `pressed`, `opacity`, `transform` and those of each widget (`value`, `text`, `checked`, ...) |
+| `componentBeingDeleted` | The component is about to be deleted |
+| `componentPaintCompleted` | A paint of the component ends, with what it measured |
+
+A listener may delete the component it is told about. The pointer and the
+gestures of a component are followed with `addMouseListener` and
+`addGestureListener`.
 
 ```{seealso}
 [Component paint profiling](component-profiling.md)

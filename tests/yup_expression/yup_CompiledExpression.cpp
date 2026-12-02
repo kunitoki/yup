@@ -341,7 +341,7 @@ TEST_F (CompiledExpressionTests, FormatsNumbers)
     EXPECT_EQ (String ("  2.5|7   |%"), evaluate ("format (\"%5.1f|%-4d|%%\", x, n)", 2.5f, 7).toString());
     EXPECT_EQ (String ("1 0"), evaluate ("format (\"%d %d\", 1)").toString());
     EXPECT_EQ (String ("0"), evaluate ("format (\"%d\", -0.4)").toString());
-    EXPECT_EQ (String ("%s 1"), evaluate ("format (\"%s %d\", 1)").toString());
+    EXPECT_EQ (String ("%q 1"), evaluate ("format (\"%q %d\", 1)").toString());
     EXPECT_EQ (String ("1, 2, 3"), evaluate ("format (\"%g, %g, %g\", 1, 2, 3)").toString());
     EXPECT_TRUE (compile ("format (\"%.1f\", 2)").isConstant());
 }
@@ -538,6 +538,34 @@ TEST_F (CompiledExpressionTests, ResolvesUnknownSymbolsLazily)
     EXPECT_EQ (String ("other"), asked[0]);
 }
 
+TEST_F (CompiledExpressionTests, ResolvedSymbolsHideBuiltinConstants)
+{
+    context.setSymbolResolver ([this] (const String& name) -> const ExpressionType*
+    {
+        return name == "pi" || name == "pi.right" ? context.getType<float>() : nullptr;
+    });
+
+    const auto program = compile ("pi + pi.right + tau");
+    const auto plain = program.getInput<float> ("pi");
+    const auto dotted = program.getInput<float> ("pi.right");
+    ASSERT_TRUE (plain.wasOk());
+    ASSERT_TRUE (dotted.wasOk());
+
+    ExpressionState state (program);
+    state.set (plain.getValue(), 1.0f);
+    state.set (dotted.getValue(), 2.0f);
+    state.evaluate();
+    EXPECT_FLOAT_EQ (3.0f + MathConstants<float>::twoPi, (float) state.getVar (0));
+
+    // Named by nothing, the constants are what they were
+    context.setSymbolResolver (nullptr);
+    EXPECT_DOUBLE_EQ (MathConstants<double>::pi, (double) evaluate ("pi"));
+
+    // Euler's number is no constant: `e` is a name as any other, the one handlers give an event
+    EXPECT_TRUE (compileError ("e + 1").contains ("Unknown symbol 'e'"));
+    EXPECT_NEAR (MathConstants<double>::euler, (double) evaluate ("exp (1)"), 1.0e-6);
+}
+
 TEST_F (CompiledExpressionTests, EnumValues)
 {
     enum class Cap { butt, round, square };
@@ -648,6 +676,91 @@ TEST_F (CompiledExpressionTests, SamplesArraysBetweenTheirValues)
     state.bindArray (values, data, 0);
     state.evaluate();
     EXPECT_FLOAT_EQ (0.0f, (float) state.getVar (2));
+}
+
+TEST_F (CompiledExpressionTests, FormatsTextsAmongNumbers)
+{
+    EXPECT_EQ (String ("gain: 2.5 dB"), evaluate ("format (\"%s: %.1f %s\", \"gain\", x, \"dB\")", 2.5f).toString());
+
+    // A text is padded to its width and cut to its precision
+    EXPECT_EQ (String ("[ab   |   ab|a]"), evaluate ("format (\"[%-5s|%5s|%.1s]\", \"ab\", \"ab\", \"ab\")").toString());
+
+    // A number where a text is asked is written as it is, a text where a number is asked is the number it holds
+    EXPECT_EQ (String ("5 2.5 7"), evaluate ("format (\"%s %s %d\", n, x, \"7.9\")", 2.5f, 5).toString());
+
+    // A text that is not given is empty
+    EXPECT_EQ (String ("a ."), evaluate ("format (\"%s %s.\", \"a\")").toString());
+}
+
+TEST_F (CompiledExpressionTests, StringFunctions)
+{
+    EXPECT_EQ (String ("HELLO"), evaluate ("upper (\"Hello\")").toString());
+    EXPECT_EQ (String ("hello"), evaluate ("lower (\"Hello\")").toString());
+    EXPECT_EQ (String ("a b"), evaluate ("trim (\"  a b \\n\")").toString());
+
+    EXPECT_TRUE ((bool) evaluate ("contains (\"filter cutoff\", \"cut\")"));
+    EXPECT_FALSE ((bool) evaluate ("contains (\"filter\", \"x\")"));
+    EXPECT_TRUE ((bool) evaluate ("startsWith (\"filter\", \"fil\") && endsWith (\"filter\", \"ter\")"));
+    EXPECT_FALSE ((bool) evaluate ("startsWith (\"filter\", \"ter\")"));
+
+    EXPECT_EQ (7, (int) evaluate ("indexOf (\"filter cutoff\", \"cut\")"));
+    EXPECT_EQ (-1, (int) evaluate ("indexOf (\"filter\", \"x\")"));
+
+    EXPECT_EQ (String ("a-b-c"), evaluate ("replace (\"a b c\", \" \", \"-\")").toString());
+
+    // Nothing to find leaves the text as it is
+    EXPECT_EQ (String ("abc"), evaluate ("replace (\"abc\", \"\", \"-\")").toString());
+}
+
+TEST_F (CompiledExpressionTests, AddsUpAndAveragesArrays)
+{
+    const float data[] = { 3.0f, -1.0f, 7.0f, 2.0f };
+
+    const auto program = compile ("total = sum (values); average = mean (values)");
+    ExpressionState state (program);
+    state.bindArray (values, data, 4);
+
+    state.evaluate();
+    EXPECT_FLOAT_EQ (11.0f, (float) state.getVar (0));
+    EXPECT_FLOAT_EQ (2.75f, (float) state.getVar (1));
+    EXPECT_EQ (&ExpressionType::floatType(), program.getOutputType (0));
+
+    // An empty array adds up to nothing
+    state.bindArray (values, data, 0);
+    state.evaluate();
+    EXPECT_FLOAT_EQ (0.0f, (float) state.getVar (0));
+    EXPECT_FLOAT_EQ (0.0f, (float) state.getVar (1));
+
+    EXPECT_FLOAT_EQ (6.0f, (float) evaluate ("sum ([1, 2, 3])"));
+    EXPECT_FLOAT_EQ (2.0f, (float) evaluate ("mean ([1, 2, 3])"));
+
+    EXPECT_TRUE (compileError ("sum (x)").contains ("'sum' takes an array of numbers"));
+}
+
+TEST_F (CompiledExpressionTests, FindsValuesInArraysAndJoinsThem)
+{
+    const float data[] = { 3.0f, -1.0f, 2.5f };
+
+    ExpressionState state (compile ("at = indexOf (values, 2.5); none = indexOf (values, x); has = contains (values, -1); lacks = contains (values, x); joined = join (values, \", \")"));
+    state.bindArray (values, data, 3);
+    state.set (x, 4.0f);
+
+    state.evaluate();
+    EXPECT_EQ (2, (int) state.getVar (0));
+    EXPECT_EQ (-1, (int) state.getVar (1));
+    EXPECT_TRUE ((bool) state.getVar (2));
+    EXPECT_FALSE ((bool) state.getVar (3));
+    EXPECT_EQ (String ("3, -1, 2.5"), state.getVar (4).toString());
+
+    // Texts are found and joined as numbers are
+    context.addArrayType<String>();
+
+    EXPECT_EQ (1, (int) evaluate ("indexOf ([\"kick\", \"snare\"], \"snare\")"));
+    EXPECT_FALSE ((bool) evaluate ("contains ([\"kick\", \"snare\"], \"hat\")"));
+    EXPECT_EQ (String ("kick + snare"), evaluate ("join ([\"kick\", \"snare\"], \" + \")").toString());
+
+    EXPECT_TRUE (compileError ("contains (values, \"kick\")").contains ("Cannot convert 'string' to 'float'"));
+    EXPECT_TRUE (compileError ("join (x, \"-\")").contains ("'join' takes an array"));
 }
 
 TEST_F (CompiledExpressionTests, ReadsTheExtremesOfARangeOfAnArray)

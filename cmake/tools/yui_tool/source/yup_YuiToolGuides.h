@@ -32,10 +32,16 @@
 /** Guides drawn over an interface: the bounds of some of its components, the area each of them
     paints when it has a paint margin, dotted, and its distances to the bounds of what holds it.
 
+    What a `Scene3D` shows is outlined where the scene shows it: a part of the scene by the box
+    around the meshes it draws with the parts inside it, or by a cross where it is when it draws
+    none, as a light, and a component shown on a mesh by its bounds as the mesh shows them. A
+    node bound to a part of a model is told with the name of that part, as `Node3D "Knob"`.
+
     The component is placed over what shows the interface. While it is visible it takes the
     pointer from the interface: a click picks the component under it, and with the shift key
-    adds it to those picked, or takes it away. Until one is picked, the component shown is the
-    one the caret of an editor is in.
+    adds it to those picked, or takes it away. The components a mesh shows may cover it: a click
+    on the one shown picks the part of the scene showing it. Until one is picked, the component
+    shown is the one the caret of an editor is in.
 
     The guides follow the components they show as these move or change size.
 */
@@ -86,6 +92,7 @@ private:
     float getLabelWidth (const yup::String& text) const;
     void paintDistance (yup::Graphics& g, const yup::Font& font, yup::Point<float> from, float length, bool isAcross);
     void paintLabel (yup::Graphics& g, const yup::Font& font, const yup::String& text, yup::Point<float> topLeft);
+    void paintName (yup::Graphics& g, const yup::Font& font, const yup::String& name, const yup::Rectangle<float>& bounds);
 
     yup::YuiDocument* document = nullptr;
     yup::File input;

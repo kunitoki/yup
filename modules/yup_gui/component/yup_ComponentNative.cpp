@@ -162,6 +162,12 @@ ComponentNative::Options& ComponentNative::Options::withRepaintMode (RepaintMode
     return *this;
 }
 
+ComponentNative::Options& ComponentNative::Options::withCanvasId (const String& newCanvasId) noexcept
+{
+    emscriptenCanvasId = newCanvasId;
+    return *this;
+}
+
 //==============================================================================
 
 ComponentNative::ComponentNative (Component& newComponent, const Flags& newFlags)

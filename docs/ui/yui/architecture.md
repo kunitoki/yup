@@ -284,6 +284,45 @@ A `DrawingStyle` is a `ComponentStyle` that compiles and paints a drawing tree.
 Components painted by the same drawing share one immutable compilation and keep
 their own evaluation state, so ten knobs compile the drawing once.
 
+The elements of a drawing are compiled into one program, evaluated in one
+state per component: a `let` is computed once for every element reading it,
+the component is read once per paint, and a paint with nothing changed
+evaluates nothing. What is evaluated at another time, or more than once, is a
+program of its own: the shapes a `repeat` runs as its rows, what a `repeat`
+draws turn after turn, a pattern, a marker, and what each of them and a
+filtered layer hold. Such a group also tells, without evaluating it, whether
+the tile or the layer kept of it has to be drawn again.
+
+A filtered layer keeps the raster of its content and the one its filter wrote.
+When the content is static and every value of the filter is a constant of the
+program, with no shader, the style tells the `PaintSource` to let go of the
+first (`setKeepsContent (false)`): nothing of such a layer can animate, so
+nothing is drawn again for it. Every other layer keeps both.
+
+A style keeps a raster for each thing a pattern or a filtered layer is drawn
+with in a paint, found by what it was drawn with: the tile or the region, the
+font, the paint around it, and what its elements read from around them, which
+the compiler lists (the turns of the repeats, the bounds of the groups and the
+tiles of the patterns around it). Outside a `repeat` that is one raster. Inside
+one, the turns drawing the same share a raster, the others have one each, and
+the ones a paint did not use are let go of when it ends. A raster a paint
+used is never drawn again in that paint, since what is painted with it is
+only drawn when the frame ends. What the elements read of the component is
+asked once per paint, for all the rasters: their groups are given the
+component, not evaluated, and a group that was told to have changed and was
+not evaluated since, as one that is not visible, has nothing new to tell.
+`DrawingStyle::getNumKeptRasters` and `getNumRastersDrawn` tell what a paint
+kept and what it drew.
+
+A shape keeps what it last drew, and draws it again while the outputs it is
+made of have the version they had: nothing is compared, and nothing is kept of
+the outputs themselves but for the rows of a `repeat`.
+
+The rows of a `repeat` are evaluated once for all its shapes, each taking its
+own from every block of rows before being drawn in its turn, and not at all
+while the repeat reads what it read when they last were. Their state keeps a
+value per row only for what depends on the index of the row.
+
 ```mermaid
 flowchart LR
     source[("drawing knob")]:::ext
@@ -350,7 +389,9 @@ classDiagram
 ```
 
 Each live binding in `BindingGraph` keeps one property up to date from a
-`PropertyExpression` and remembers the properties it read. `BindingGraph`,
+`PropertyExpression` and remembers the properties it read. The expressions of
+one text share the program compiled from it, as the ones a `repeat` makes do:
+each keeps only the values it reads and the one it gives. `BindingGraph`,
 `DrawingStyle` and `StyleContext` share `DependencyObserver` to listen to every
 component involved and re-evaluate only what depends on the changed property:
 
@@ -424,9 +465,13 @@ flowchart LR
   handler runs document actions, sets properties of components and models or
   emits signals declared by composites, reading the signal's arguments through
   the names it gives them. `changed property:` handlers run the same way when a
-  property changes, and `onDoubleClick` ones when a component is double
-  clicked: the builder keeps a `ComponentListener` for each, the one of a
-  double click taking it in place of the component.
+  property changes: the builder keeps a `ComponentListener` for each.
+- The signals of the pointer, the gestures, the keys and the drops are declared
+  by the type info of `Component`, so every type has them. A component keeps
+  their handlers in a `ComponentInputSignals`, made for the first one
+  connected, and tells it each event before handling it itself: a handler
+  taking the event has the component skip what it does. See
+  [Input and behavior](input.md).
 - An `edit (...)` call opens the one `InPlaceTextEditor` of the builder over a
   component, inside the document root. The text it opens with and the value of
   what is typed come from the expressions of the call, else from the provider

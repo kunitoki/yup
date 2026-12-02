@@ -183,7 +183,8 @@ const fail = (reason) => {
     }, 1600);
 };
 
-// Without WebGPU or cross-origin isolation the page shows the stills of the works through the
+// The demos draw with WebGPU, and with WebGL2 where the browser gives no WebGPU device. Without
+// either, or without cross-origin isolation, the page shows the stills of the works through the
 // words instead, with no error: only opening a work needs the live demos.
 const showStills = () => {
     running = false;
@@ -209,8 +210,11 @@ const waitForWindow = () => {
     body.classList.add("ready");
 };
 
+let webGL2;
+const hasWebGL2 = () => webGL2 ??= document.createElement("canvas").getContext("webgl2") != null;
+
 const startYup = () => {
-    if (!navigator.gpu) {
+    if (!navigator.gpu && !hasWebGL2()) {
         showStills();
         return;
     }
@@ -225,7 +229,26 @@ const startYup = () => {
         canvas: document.getElementById("canvas"),
         preRun: [
             () => {
+                if (!window.Module.yupPrefersWebGPU)
+                    return;
+
                 addRunDependency("webgpu-device");
+
+                // Without a device the demos draw with WebGL2, which they then need the browser to have
+                const startWithoutWebGPU = (reason) => {
+                    console.warn(`WebGPU is not available (${reason}), falling back to WebGL2`);
+
+                    if (hasWebGL2())
+                        removeRunDependency("webgpu-device");
+                    else
+                        showStills();
+                };
+
+                if (!navigator.gpu) {
+                    startWithoutWebGPU("the browser does not support it");
+                    return;
+                }
+
                 let requestedCompatibility = false;
                 navigator.gpu.requestAdapter().then((adapter) => {
                     if (adapter != null)
@@ -235,17 +258,14 @@ const startYup = () => {
                     requestedCompatibility = true;
                     return navigator.gpu.requestAdapter({ featureLevel: "compatibility" });
                 }).then((adapter) => {
-                    if (adapter == null) throw new Error("WebGPU: no adapter");
+                    if (adapter == null) throw new Error("no adapter");
                     return adapter.requestDevice();
                 }).then((device) => {
                     // An adapter returned for a compatibility request may still give a full (core) device
                     window.Module.webGPUCompatibilityMode = requestedCompatibility && !device.features.has("core-features-and-limits");
                     window.Module.preinitializedWebGPUDevice = device;
                     removeRunDependency("webgpu-device");
-                }).catch((e) => {
-                    console.error(`WebGPU initialization failed: ${e}`);
-                    showStills();
-                });
+                }, startWithoutWebGPU);
             },
         ],
         postRun: [waitForWindow],

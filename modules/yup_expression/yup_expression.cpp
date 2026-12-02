@@ -36,5 +36,6 @@
 #include "language/yup_Expression.cpp"
 #include "compiler/yup_ExpressionContext.cpp"
 #include "compiler/yup_CompiledExpression.cpp"
+#include "compiler/yup_ExpressionProgramBuilder.cpp"
 #include "runtime/yup_ExpressionState.cpp"
 #include "runtime/yup_ExpressionCache.cpp"

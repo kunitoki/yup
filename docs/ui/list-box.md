@@ -75,6 +75,26 @@ Presses on a row's interactive children (buttons, sliders) belong to those
 children. Call `setWantsMouseEvents (false, true)` on the row component itself so
 that pressing its empty areas still selects and scrolls the list.
 
+### Components as rows
+
+`setRowComponents()` shows components you already have as the rows, one each,
+with no model to write. The list installs a model of its own, does not own the
+components, and gives each row the `preferredHeight` of its component, or what
+its content needs, or else the row size of the list. A row follows its
+component when that size changes later:
+
+```cpp
+std::vector<yup::Component*> rows { &header, &firstCard, &secondCard };
+listBox.setRowComponents (rows);
+```
+
+A press on a row selects it, also when it lands on a control the row holds,
+which gets the press too. Every component exists whether its row is in view
+or not, so this suits lists of tens or hundreds of rich rows, not thousands of
+plain ones. It is what the
+components a `.yui` document writes in a `ListBox` become, see
+[Over the records of a list](yui/documents.md#over-the-records-of-a-list).
+
 ## Sizes, spacing and header
 
 | Call | Effect |

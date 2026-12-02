@@ -1,0 +1,42 @@
+// size: 480 128
+drawing KnobFace {
+    let c: bounds.center;
+    let r: min (bounds.width, bounds.height) / 2 - 4;
+    let angle: lerp (135deg, 405deg, value);
+
+    circle { center: c; radius: r; fill: palette.surface; stroke: focused ? palette.accent : palette.outline; strokeWidth: 2; }
+    arc { center: c; radius: r - 6; from: 135deg; to: angle; stroke: palette.accent; strokeWidth: 3; cap: round; }
+    line { from: polar (c, r * 0.3, angle); to: polar (c, r * 0.65, angle); stroke: palette.text; strokeWidth: 2; cap: round; }
+}
+
+component Knob : Component {
+    property value: number = 0.5;
+
+    drawing: KnobFace;
+    hitShape: ellipse;
+    wantsKeyboardFocus: true;
+
+    Menu {
+        id: menu;
+        MenuItem { text: "Reset"; onClick: set (root.value, 0.5); }
+        MenuItem { text: "MIDI learn"; onClick: action ("learn"); }
+    }
+
+    onPress: (e) => {
+        if (e.right) { take (); set (menu.open, true); }
+        else if (e.alt) set (root.value, 0.5);
+        else drag (root.value, clamp (start - dy * (shift ? 0.0005 : 0.005), 0, 1));
+    }
+
+    onDoubleClick: edit (root.value);
+    onWheel:    (e) => { take (); set (root.value, clamp (root.value + e.deltaY * 0.02, 0, 1)); }
+    onKeyPress: (e) => if (e.key == "up") { take (); set (root.value, min (root.value + 0.01, 1)); }
+}
+
+Row {
+    gap: 16;
+
+    Knob { value: 0.15; flexGrow: 1; }
+    Knob { value: 0.5;  flexGrow: 1; }
+    Knob { value: 0.85; flexGrow: 1; }
+}

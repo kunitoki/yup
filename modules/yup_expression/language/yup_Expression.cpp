@@ -1228,6 +1228,79 @@ Expression Expression::renamed (StringRef oldName, const String& newName, String
     return make (n.kind, n.op, n.name, n.value, std::move (inputs), n.line, n.column);
 }
 
+Expression Expression::withReplacedSymbols (const StringArray& names, Span<const Expression> replacements) const
+{
+    jassert (names.size() == static_cast<int> (replacements.size()));
+
+    StringArray bound;
+    return replaced (names, replacements, bound);
+}
+
+Expression Expression::replaced (const StringArray& names, Span<const Expression> replacements, StringArray& bound) const
+{
+    const auto& n = *node;
+
+    if (n.kind == Kind::symbol)
+    {
+        const auto first = getFirstSymbolSegment (n.name);
+        const auto index = bound.contains (first) ? -1 : names.indexOf (first);
+
+        if (! isPositiveAndBelow (index, static_cast<int> (replacements.size())))
+            return *this;
+
+        const auto& replacement = replacements[static_cast<size_t> (index)];
+        const auto members = n.name.substring (first.length());
+
+        // A name stays a name, and anything else has its members read one after the other
+        if (replacement.getKind() == Kind::symbol)
+            return make (n.kind, n.op, replacement.getName() + members, n.value, {}, n.line, n.column);
+
+        auto result = replacement;
+
+        for (const auto& member : StringArray::fromTokens (members, ".", ""))
+            if (member.isNotEmpty())
+                result = make (Kind::member, ExpressionOperator::none, member, {}, { result }, n.line, n.column);
+
+        return result;
+    }
+
+    if (n.inputs.empty())
+        return *this;
+
+    std::vector<Expression> inputs;
+    inputs.reserve (n.inputs.size());
+
+    for (const auto& input : n.inputs)
+        inputs.push_back (input.replaced (names, replacements, bound));
+
+    if (n.kind == Kind::let || n.kind == Kind::output)
+        bound.add (n.name);
+
+    return make (n.kind, n.op, n.name, n.value, std::move (inputs), n.line, n.column);
+}
+
+Expression Expression::withReplacedCalls (const std::function<std::optional<Expression> (const Expression& call)>& replace) const
+{
+    const auto& n = *node;
+
+    if (n.inputs.empty() && n.kind != Kind::call)
+        return *this;
+
+    std::vector<Expression> inputs;
+    inputs.reserve (n.inputs.size());
+
+    for (const auto& input : n.inputs)
+        inputs.push_back (input.withReplacedCalls (replace));
+
+    auto rebuilt = make (n.kind, n.op, n.name, n.value, std::move (inputs), n.line, n.column);
+
+    if (n.kind == Kind::call)
+        if (auto replacement = replace (rebuilt))
+            return std::move (*replacement);
+
+    return rebuilt;
+}
+
 //==============================================================================
 ResultValue<double> Expression::evaluate() const
 {

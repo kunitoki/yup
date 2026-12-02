@@ -69,7 +69,7 @@ protected:
     void performLayout (Rectangle<float> area) override;
 
     /** @internal */
-    std::optional<Size<float>> measureContent() const override;
+    std::optional<Size<float>> measureContent (Span<const Size<float>> itemSizes) const override;
 
 private:
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlexBoxComponent)

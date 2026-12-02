@@ -380,6 +380,35 @@ TEST_F (DragAndDropManagerSessionTests, AMouseUpWithNothingUnderTheCursorPerform
     EXPECT_EQ (nullptr, manager().getCurrentDragTarget());
 }
 
+TEST_F (DragAndDropManagerSessionTests, TheComponentADragStartedFromIsToldOfItsEndByItsSignal)
+{
+    int numEnded = 0;
+    var lastEvent;
+    bool wasDraggingWhenTold = true;
+
+    const auto* signal = source.getTypeInfo().findSignal ("onDragEnd");
+    ASSERT_NE (signal, nullptr);
+
+    signal->connect (source, [&] (const Array<var>& arguments)
+    {
+        ++numEnded;
+        lastEvent = arguments[0];
+        wasDraggingWhenTold = manager().isDragging();
+    });
+
+    startSession();
+    EXPECT_EQ (0, numEnded);
+
+    Desktop::getInstance()->handleGlobalMouseUp (screenEventAt ({ 40.0f, 30.0f }));
+
+    // Nothing was under the pointer: the drag ended with no drop, and the session was over when it was told
+    EXPECT_EQ (1, numEnded);
+    EXPECT_FALSE (static_cast<bool> (lastEvent["dropped"]));
+    EXPECT_EQ (lastEvent["type"].toString(), String ("text"));
+    EXPECT_EQ (lastEvent["text"].toString(), String ("payload"));
+    EXPECT_FALSE (wasDraggingWhenTold);
+}
+
 TEST_F (DragAndDropManagerSessionTests, CancellingOnlyTakesEffectOnTheNextMouseUp)
 {
     startSession();
@@ -664,6 +693,24 @@ TEST_F (DragAndDropManagerDropTests, AGhostInsideTheWindowDoesNotHideTheTargetBe
     Desktop::getInstance()->handleGlobalMouseUp (screenEventAt (overTarget()));
     EXPECT_EQ (1, target.dropCount);
     EXPECT_EQ ("hosted", target.lastDropData.getText());
+}
+
+TEST_F (DragAndDropManagerDropTests, TheSignalOfTheSourceTellsADropThatWasTaken)
+{
+    var lastEvent;
+
+    const auto* signal = source.getTypeInfo().findSignal ("onDragEnd");
+    ASSERT_NE (signal, nullptr);
+
+    signal->connect (source, [&] (const Array<var>& arguments)
+    {
+        lastEvent = arguments[0];
+    });
+
+    Desktop::getInstance()->handleGlobalMouseUp (screenEventAt (overTarget()));
+
+    EXPECT_EQ (1, target.dropCount);
+    EXPECT_TRUE (static_cast<bool> (lastEvent["dropped"]));
 }
 
 TEST_F (DragAndDropManagerDropTests, ShiftAsksForAMoveInsteadOfACopy)

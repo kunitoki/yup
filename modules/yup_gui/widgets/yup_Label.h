@@ -132,10 +132,14 @@ public:
     void resized() override;
     /** @internal */
     void styleChanged() override;
+    /** @internal */
+    std::optional<Size<float>> getContentSize() const override;
 
 private:
     void prepareText();
     void invalidateCache();
+    Font getFontToMeasure() const;
+    void textSizeChanged();
 
     String text;
     StyledText styledText;
@@ -147,6 +151,7 @@ private:
     Justification preparedJustification { Justification::left };
     bool needsUpdate = true;
     bool textDirty = true;
+    mutable TextSizeCache textSize;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Label)
 };

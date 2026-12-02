@@ -33,6 +33,18 @@ namespace yup
     `string`, arrays as `array`, and anything else as `any`. Properties added to the tree later
     are exposed dynamically as well.
 
+    Each child of the tree is a list, read by the type of the child, and the children of that child
+    are its records, each exposed the same way with its own properties and lists:
+
+    @code
+    DataTree session ("session");
+    DataTree tracks ("tracks");
+    // ... add a child with `name` and `volume` properties to `tracks` for each track ...
+    session.beginTransaction().addChild (tracks);
+
+    // `repeat track in session.tracks { Label { text: track.name; } }`
+    @endcode
+
     Changes made through the UI are written in a transaction of the tree, recorded by the undo
     manager when one is given. Each gesture, such as a knob drag, runs inside a scoped undo
     transaction from @ref beginGesture to @ref endGesture, so undoing reverts the whole drag at
@@ -84,10 +96,18 @@ public:
     void beginGesture (const Identifier& name) override;
     /** @internal */
     void endGesture (const Identifier& name) override;
+    /** @internal */
+    std::optional<int> getNumItems (const Identifier& list) const override;
+    /** @internal */
+    BindingProvider* getItem (const Identifier& list, int index) override;
 
 private:
     //==============================================================================
     void propertyChanged (DataTree& changedTree, const Identifier& property) override;
+    void childAdded (DataTree& parent, DataTree& child) override;
+    void childRemoved (DataTree& parent, DataTree& child, int formerIndex) override;
+    void childMoved (DataTree& parent, DataTree& child, int oldIndex, int newIndex) override;
+    void listChanged (const DataTree& parent, const DataTree& child);
 
     static ComponentProperty::Type inferType (const var& value);
     static Property makeProperty (const Identifier& name, const var& value);
@@ -95,6 +115,9 @@ private:
     DataTree tree;
     UndoManager* undoManager = nullptr;
     std::optional<UndoManager::ScopedTransaction> activeGesture;
+
+    // The records asked for, each kept with the tree it exposes for as long as that tree is in one of the lists
+    std::vector<std::pair<DataTree, std::unique_ptr<DataTreeBindingProvider>>> records;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DataTreeBindingProvider)
 };

@@ -7,6 +7,12 @@
 // (the label). 'shadowLift' scales the drop shadow, so the knob can sink in when pressed.
 drawing FlutedKnob {
     property shadowLift: number = 1;
+    property normalized: number = 0.0;
+    property thumbColor: color = #ffffff;
+    property textColor: color = #ffffff;
+    property trackColor: color = #ffffff;
+    property backgroundColor: color = #181717;
+    property label: string = "knob";
 
     let size: min (bounds.width, bounds.height);
     let c: bounds.center;
@@ -52,7 +58,7 @@ drawing FlutedKnob {
     }
 
     text { id: name; bounds: rect (0, 0, r * 0.6, r * 0.16).withCenter (polar (c, r * 1.07, 90deg));
-           text: parent.label; font: defaultFont.withHeight (r * 0.1); fill: ink; }
+           text: label; font: defaultFont.withHeight (r * 0.1); fill: ink; }
 
     // A long soft shadow below that follows the lift, and a tight one around the base
     circle { id: ambient; center: c.translated (0, knobRadius * 0.2 * shadowLift); radius: knobRadius * 0.97;

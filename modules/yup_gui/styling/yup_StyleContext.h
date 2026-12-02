@@ -122,6 +122,21 @@ public:
     */
     void propertyChanged (Component& component, const Identifier& name);
 
+    /** Marks a component and its descendants dirty after its style classes changed, with the siblings
+        after it when a selector of the sheet reads them through a `+` or a `~`.
+
+        @param component The component given or losing a class.
+    */
+    void classesChanged (Component& component);
+
+    /** Marks a component and its descendants dirty after one of its children was added, removed or
+        moved, when a selector of the sheet reads where a component is among its siblings
+        (`:first-child`, `:nth-child()`, `+`, `~`).
+
+        @param parent The component whose children changed.
+    */
+    void childrenChanged (Component& parent);
+
     //==============================================================================
     /** Restyles whatever is dirty, follows palette changes and advances the transitions and
         animations.
@@ -332,6 +347,7 @@ private:
     void forEachManaged (Component& component, Fn&& fn);
 
     void addDirtyComponent (Component& component, bool withDescendants);
+    void addDirtySiblingsAfter (Component& component);
     bool isInsidePopup (const Component& component) const noexcept;
     bool restyleSubtree (Component& component, const DeclarationMap& inherited, bool descendantsOnlyWhenChanged = false);
     bool applyToComponent (Component& component, const DeclarationMap& inherited, DeclarationMap& extended);

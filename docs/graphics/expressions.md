@@ -18,7 +18,7 @@ visualizations, or any data-driven vector content.
 | `color` | `Color` | `#ff8800`, `#f80`, `#ff880080` (literals), `color (0xffff0000)`, `rgb`, `rgba` (0-255 ints or 0-1 floats), `hsl`, `hsla` | `r g b a hue saturation luminance` (0-1), `withAlpha withMultipliedAlpha brighter darker contrasting inverted mix` |
 | `transform` | `AffineTransform` | `transform ()`, `transform (a, b, c, d, tx, ty)` (the values of an SVG `matrix`), `transform.translation`, `transform.rotation`, `transform.scaling`, `transform.shearing` | `translated rotated scaled followedBy inverted` |
 | `path` | `Path` | `path ()`, `path ("M 0 0 L 10 10 Z")` (SVG path data) | `bounds length isEmpty`, `pointAt` (0-1 along the path) `moveTo lineTo quadTo cubicTo close addRectangle addRoundedRectangle addEllipse addLine addArc addTriangle addPolygon addStar appendPath transformed scaledToFit withRoundedCorners withNonZeroWinding` |
-| `font` | `Font` | `font ()` (empty, usually provided as an input) | `height isEmpty`, `withHeight withAxisValue` |
+| `font` | `Font` | `font ()` (empty, usually provided as an input) | `height isEmpty`, `withHeight withAxisValue`, `textBounds textOutline` (the box and the glyphs of a text placed from a point of its baseline: `font.textOutline ("Gain", point (10, 40), middle, 1)`) |
 | `gradient` | `ColorGradient` | `linearGradient (color, point, color, point)`, `radialGradient (color, center, color, edge)` or `(color, center, color, radius)`, `angularGradient (color, center, color, direction)` | `withStop (color, delta)` (adds a stop between the ends), `withAlpha withMultipliedAlpha withTransform`, `withSpread (spread)`, `mappedTo (rect)` |
 | `pattern` | `PatternPaint` | `pattern ()` (no paint, usually provided as an input) | `isEmpty` |
 
@@ -179,21 +179,23 @@ state.set (dots, PatternPaint { &dotsSource, AffineTransform::translation (4.0f,
 `getOutline (state, numRows)` evaluates the rows and returns the shapes `draw`
 would paint as one `Path`, without drawing them: use it to clip to the shapes of
 a drawing, or to place content along them. Rows that are not visible are
-skipped, labels have no outline, and the `transform` of every row is applied
-unless the last argument is `false`:
+skipped, and the `transform` of every row is applied unless the last argument
+is `false`:
 
 ```cpp
 g.setClipPath (clipShapes.getReference().getOutline (state, numRows));
 ```
 
+The labels are not part of it: `getLabelOutline (state, numRows, &font)` returns
+the outlines of their glyphs, where they are drawn.
+
 ### Caching shapes
 
-Pass an `ExpressionDrawing::Cache` to `draw` to keep the shapes it builds. The
-program still runs on every draw, but while the outputs of every row, the number
-of rows and the merging conditions (opacity, feather, blend mode, tint, stroke
-position) stay the same,
-the cached shapes are drawn again instead of being rebuilt, and the renderer can
-reuse them:
+Pass an `ExpressionDrawing::Cache` to `draw` to keep the shapes it builds. While
+the outputs of every row, the number of rows and the merging conditions
+(opacity, feather, blend mode, tint, stroke position) stay the same, the cached
+shapes are drawn again instead of being rebuilt, and the renderer can reuse
+them:
 
 ```cpp
 ExpressionDrawing::Cache cache; // one per drawing, kept alongside it
@@ -201,6 +203,14 @@ ExpressionDrawing::Cache cache; // one per drawing, kept alongside it
 // In paint
 bars.getReference().draw (g, state, (int) data.size(), nullptr, &cache);
 ```
+
+What tells that the outputs stayed the same is their
+[version](../core/expressions.md#compile-once-evaluate-many-times), so nothing
+is compared: once the first block of rows tells that nothing they are computed
+from changed, the other blocks are not even evaluated. Rows that were computed
+again are compared with the ones the cache keeps, so a chart reading an array
+that did not change is not rebuilt either. A cache drawn with `drawEvaluated`
+keeps nothing of the outputs, only what they draw.
 
 `cache.wasRebuilt()` reports whether the last draw had to rebuild. Outputs that
 change on consecutive draws, like animations, are drawn without being recorded,
@@ -227,6 +237,48 @@ auto drawing = ExpressionDrawing::create (program.getReference());
 
 `declareOutputs` makes values like `strokeWidth = 2` convert to the expected
 output types. Outputs with an unexpected type are ignored.
+
+One program can hold many drawings, each assigning `rect`, `fill` and the
+others in a scope of an
+[`ExpressionProgramBuilder`](../core/expressions.md#one-program-from-many-statements).
+Each is wrapped with the outputs that are its own, found by a lookup instead of
+by name, and drawn from the state evaluated once for all of them:
+
+```cpp
+auto drawing = ExpressionDrawing::create (builder.getProgram(), [&] (yup::StringRef name)
+{
+    return findOutputOfThisShape (name);    // the index add() returned for it, or -1
+});
+
+state.evaluate();                               // once, for every drawing of the program
+drawing.getReference().drawEvaluated (g, state, &font, &cache);
+```
+
+`getEvaluatedOutline()` and `getEvaluatedLabelBounds()` read the same state
+without evaluating it either.
+
+Drawings sharing a state that draw many rows take them block by block with
+`collectRows()`, into the cache of each, and are then drawn in their turn with
+`drawCollected()`: the rows are evaluated once for all of them, and the
+drawings are still painted one after the other.
+
+```cpp
+for (int startRow = 0; startRow < numRows;)
+{
+    const auto numEvaluated = state.evaluateBlock (startRow, numRows - startRow);
+
+    for (auto& shape : shapes)
+        shape.drawing.collectRows (state, startRow, numRows, shape.cache);
+
+    startRow += numEvaluated;
+}
+
+for (auto& shape : shapes)
+    shape.drawing.drawCollected (g, &font, shape.cache);
+```
+
+Drawn again with no rows taken since, a drawing paints the ones it kept, so the
+rows need not be evaluated while `state.isUpToDate()`.
 
 The `ExpressionChart` page of the graphics example shows animated bars, a curve
 and star markers built with paths, driven by expressions.

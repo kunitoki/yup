@@ -98,6 +98,22 @@ it when there is one: `yup_yui_tool lint ui/main.yui` reads
 every tool of an agent follows this rule. A models file that can't be read is
 an error of the arguments (exit code `2`).
 
+A list of records, which a `repeat name in model.list` runs over, is written
+as an array of objects, one for each record, with the lists of a record
+inside it. An array with nothing in it is a list with no record:
+
+```json
+{
+    "session": {
+        "tempo": 120,
+        "tracks": [
+            { "name": "Kick", "volume": 0.8, "muted": false, "clips": [ { "name": "Intro" } ] },
+            { "name": "Snare", "volume": 0.6, "muted": true, "clips": [] }
+        ]
+    }
+}
+```
+
 ### Machine readable output
 
 `--json` prints the problems to the standard output instead, for editors and
@@ -222,6 +238,10 @@ palette roles and the names of the `colors.` constants. Editors build their comp
 
 - `properties` and `signals` are the ones the type declares itself. The others
   come from its `base`, which the root type doesn't have.
+- An argument of a signal that is an object, as the event of `onPress`, lists
+  its members as `fields`, each with a `name` and a `type`. A signal whose
+  handler can take what it tells from the component has `canBeTaken`. See
+  [Input and behavior](input.md).
 - `description` tells what the type is, when the type says so, as the elements
   of a 3D scene do.
 - `type` is `number`, `integer`, `boolean`, `string`, `color`, `point`,
@@ -308,7 +328,10 @@ A part of the interface is drawn in place of all of it with:
 `--guides <id|path>[,<id|path>...]` draws guides over the components named:
 the bounds of each, the area it paints when it has a
 [paint margin](styles.md), dotted, and its distances to the bounds of what
-holds it.
+holds it. What a [`Scene3D`](scenes.md) shows is outlined where the scene shows
+it: a part of the scene by the box around the meshes it draws, with its size in
+the units of the scene, or by a cross where it is when it draws none, and a
+component shown on a mesh by its bounds as the mesh shows them.
 
 A [`Scene3D`](scenes.md) is drawn until it shows its final picture, for 64
 frames at most, after which a warning tells that it is still changing. What is
@@ -432,7 +455,9 @@ known, a `detail` and a `documentation`: the component types and the
 properties and signals of the one the place is in, the elements and properties
 of a drawing, the values of an enumeration, the drawings, shaders and palettes
 declared, the properties of the shader a rule or a `use` names, the colors
-after `palette.`, the tokens after `tokens.` and the properties of a model.
+after `palette.`, the tokens after `tokens.`, the properties of a model, the
+fields of an event after the name its handler gives it, and the calls a block
+of a handler holds.
 Without `--models`, the `<name>.models.json` next to the file is used.
 
 `definition` answers the `file`, `line` and `column` what is named at the place
@@ -498,7 +523,7 @@ to date with its size and its states, and their transitions at their end.
   part of the interface included.
 - `guides` draws guides over the components it lists by id or path, as
   `--guides` does: their bounds, their paint margin and their distances to
-  what holds them.
+  what holds them, and the parts of a scene where the scene shows them.
 
 The interface is laid out at its size whatever part of it is drawn.
 
@@ -552,10 +577,22 @@ is replaced. The image is still returned.
 ```
 
 `events` are played in order before `yui_inspect` tells the layout or
-`yui_render` draws. A `type` is `click`, `doubleClick`, `drag`, `wheel` or
-`hover`, on a component named by its `id` or its `path`. `at` is a point in
-the component, its middle when not given. A drag goes `by` a distance or `to`
-a point of the component, and a wheel turns by a `delta`.
+`yui_render` draws. A `type` is `click`, `doubleClick`, `longPress`, `drag`,
+`wheel`, `hover`, `press` or `release`, on a component named by its `id` or
+its `path`. A long press is not waited for.
+`at` is a point in the component, its middle when not given. A drag goes `by`
+a distance or `to` a point of the component, and a wheel turns by a `delta`.
+
+A click, a long press, a drag and a press take a `button`, `left` when not given, `right` or
+`middle`, and the `modifiers` held, a list of `shift`, `ctrl`, `alt` and
+`command`, which the [handlers](input.md) of the interface read. A `press`
+holds its button until a `release`, so what is between them is shown pressed:
+
+```json
+"events": [ { "id": "knob", "type": "click", "button": "right" },
+            { "id": "knob", "type": "drag", "by": [0, -40], "modifiers": ["shift"] },
+            { "id": "pad", "type": "press", "at": [10, 10] } ]
+```
 
 An event goes where a pointer at that place would, so the answer tells what
 it did:
@@ -813,7 +850,10 @@ The toolbar of the preview chooses what it shows and how:
 - **Guides**: the bounds of the components clicked in the preview, or of the
   one the caret of the editor is in, with their paint margin, dotted, and
   their distances to what holds them. While they show, a click picks a
-  component instead of reaching the interface, with the shift key for several;
+  component instead of reaching the interface, with the shift key for several.
+  In a [`Scene3D`](scenes.md) a click picks the part of the scene under it,
+  outlined by the box around its meshes, or the component a mesh shows there:
+  clicking that one again picks the part showing it;
 - **Statistics**: how the interface is drawn, told once a second: the frames a
   second, the time painting one takes on the processor, how much of the panel
   the last one painted again, the pixels and the GPU it is drawn with, and the

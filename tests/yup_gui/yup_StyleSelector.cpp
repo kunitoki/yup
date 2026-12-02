@@ -122,6 +122,169 @@ TEST_F (StyleSelectorTests, AttributeSelectorsCompareBooleansAndNumbersAsWritten
     EXPECT_FALSE (parse ("[title=\"1\"]").matches (component));
 }
 
+TEST_F (StyleSelectorTests, AttributeSelectorsOrderNumbers)
+{
+    Component component ("panel");
+    component.setProperty (Identifier ("level"), 0.5);
+    component.setProperty (Identifier ("title"), "loud");
+    component.setSize ({ 640.0f, 20.0f });
+
+    EXPECT_TRUE (parse ("[level>0.25]").matches (component));
+    EXPECT_FALSE (parse ("[level>0.5]").matches (component));
+    EXPECT_TRUE (parse ("[level>=0.5]").matches (component));
+    EXPECT_TRUE (parse ("[level < 1]").matches (component));
+    EXPECT_FALSE (parse ("[level<0.5]").matches (component));
+    EXPECT_TRUE (parse ("[level<=0.5][level>=0.5]").matches (component));
+
+    // The size of a component is a property as any other
+    EXPECT_TRUE (parse ("[width>600]").matches (component));
+    EXPECT_FALSE (parse ("[width>600][height>=40]").matches (component));
+
+    // What is no number is neither less nor more, and a property that is not set is none
+    EXPECT_FALSE (parse ("[title>0]").matches (component));
+    EXPECT_FALSE (parse ("[title<=0]").matches (component));
+    EXPECT_FALSE (parse ("[missing<1]").matches (component));
+
+    EXPECT_TRUE (StyleSelector::parse ("[level>high]").failed());
+    EXPECT_TRUE (StyleSelector::parse ("[level>]").failed());
+    EXPECT_TRUE (parse ("[level>1]").getReferencedProperties().contains (Identifier ("level")));
+}
+
+TEST_F (StyleSelectorTests, NotMatchesWhatNoneOfItsCompoundsMatch)
+{
+    Slider slider (Slider::LinearHorizontal, "gain");
+    slider.addStyleClass (Identifier ("knob"));
+
+    EXPECT_TRUE (parse ("Slider:not(.muted)").matches (slider));
+    EXPECT_FALSE (parse ("Slider:not(.knob)").matches (slider));
+    EXPECT_FALSE (parse (":not(Slider)").matches (slider));
+    EXPECT_TRUE (parse (":not(TextButton)").matches (slider));
+    EXPECT_FALSE (parse (":not(#gain)").matches (slider));
+    EXPECT_TRUE (parse (":not(:disabled)").matches (slider));
+    EXPECT_TRUE (parse (":not( .muted , :disabled )").matches (slider));
+    EXPECT_FALSE (parse (":not(.muted, .knob)").matches (slider));
+    EXPECT_TRUE (parse (":not(.muted.knob)").matches (slider));
+    EXPECT_TRUE (parse (".knob:not(:not(Slider))").matches (slider));
+
+    slider.setEnabled (false);
+    EXPECT_FALSE (parse (":not(:disabled)").matches (slider));
+    EXPECT_FALSE (parse (":not(.muted, :disabled)").matches (slider));
+
+    // It counts as the most specific of what it holds, and what it reads restyles as what a compound reads does
+    EXPECT_EQ (parse ("Slider:not(.muted)").getSpecificity(), 101);
+    EXPECT_EQ (parse (":not(.muted, #gain, Slider)").getSpecificity(), 10000);
+    EXPECT_TRUE (parse (":not(:hover)").getReferencedProperties().contains (Identifier ("hovered")));
+    EXPECT_FALSE (parse ("Slider:not(:hover)").selectsDescendantsBy (Identifier ("hovered")));
+    EXPECT_TRUE (parse (".row:not(:hover) Slider").selectsDescendantsBy (Identifier ("hovered")));
+    EXPECT_TRUE (parse ("Slider:not([title])").selectsDescendantsBy (Identifier ("title")));
+
+    // What it holds is not required of a component, so it does not tell which rules can match one
+    EXPECT_FALSE (parse (":not(Slider.knob#gain)").getSubjectType().isValid());
+
+    for (const auto* text : { ":not", ":not()", ":not(.a", ":not(.a > .b)", ":not(.a .b)", ":hover(.a)" })
+        EXPECT_TRUE (StyleSelector::parse (text).failed()) << text;
+}
+
+TEST_F (StyleSelectorTests, MatchesThePlaceAmongTheChildrenOfTheParent)
+{
+    Component parent ("parent");
+    Component children[5];
+
+    for (auto& child : children)
+        parent.addChildComponent (child);
+
+    const auto places = [&] (const String& text)
+    {
+        const auto selector = parse (text);
+        String matched;
+
+        for (int i = 0; i < 5; ++i)
+            if (selector.matches (children[i]))
+                matched << (i + 1);
+
+        return matched;
+    };
+
+    EXPECT_EQ (places (":first-child"), String ("1"));
+    EXPECT_EQ (places (":last-child"), String ("5"));
+    EXPECT_EQ (places (":only-child"), String());
+    EXPECT_EQ (places (":nth-child(2)"), String ("2"));
+    EXPECT_EQ (places (":nth-child(odd)"), String ("135"));
+    EXPECT_EQ (places (":nth-child(even)"), String ("24"));
+    EXPECT_EQ (places (":nth-child(2n+1)"), String ("135"));
+    EXPECT_EQ (places (":nth-child( 3n )"), String ("3"));
+    EXPECT_EQ (places (":nth-child(n+4)"), String ("45"));
+    EXPECT_EQ (places (":nth-child(-n + 2)"), String ("12"));
+    EXPECT_EQ (places (":nth-child(n)"), String ("12345"));
+    EXPECT_EQ (places (":nth-last-child(2)"), String ("4"));
+    EXPECT_EQ (places (":nth-last-child(-n+2)"), String ("45"));
+    EXPECT_EQ (places (":not(:first-child):not(:last-child)"), String ("234"));
+    EXPECT_EQ (places ("Component:nth-child(odd):not(:nth-child(3))"), String ("15"));
+
+    // The only child of its parent, and a component with no parent, are the first and the last
+    Component alone;
+    children[0].addChildComponent (alone);
+    EXPECT_TRUE (parse (":only-child").matches (alone));
+    EXPECT_TRUE (parse (":first-child:last-child").matches (parent));
+
+    EXPECT_EQ (parse ("Component:first-child").getSpecificity(), 101);
+    EXPECT_TRUE (parse (".row:first-child").dependsOnSiblingOrder());
+    EXPECT_TRUE (parse (":not(:nth-child(2))").dependsOnSiblingOrder());
+    EXPECT_FALSE (parse (".row:first-child").hasSiblingCombinators());
+    EXPECT_FALSE (parse (".row > .cell").dependsOnSiblingOrder());
+
+    for (const auto* text : { ":nth-child", ":nth-child()", ":nth-child(two)", ":nth-child(2n+)", ":nth-child(n2)", ":nth-child(2", ":first-child(1)" })
+        EXPECT_TRUE (StyleSelector::parse (text).failed()) << text;
+}
+
+TEST_F (StyleSelectorTests, MatchesSiblingCombinators)
+{
+    Component parent ("parent");
+    Component title ("title"), first ("first"), second ("second"), inner ("inner");
+
+    for (auto* child : { &title, &first, &second })
+        parent.addChildComponent (child);
+
+    second.addChildComponent (inner);
+    title.addStyleClass (Identifier ("title"));
+
+    // The sibling right before it
+    EXPECT_TRUE (parse (".title + Component").matches (first));
+    EXPECT_FALSE (parse (".title + Component").matches (second));
+    EXPECT_FALSE (parse (".title + Component").matches (title));
+    EXPECT_TRUE (parse (".title+#first").matches (first));
+
+    // Any sibling before it
+    EXPECT_TRUE (parse (".title ~ Component").matches (first));
+    EXPECT_TRUE (parse (".title ~ Component").matches (second));
+    EXPECT_FALSE (parse (".title ~ Component").matches (title));
+    EXPECT_FALSE (parse ("#second ~ Component").matches (first));
+
+    // With the other combinators, on either side
+    EXPECT_TRUE (parse ("#parent > .title ~ #second #inner").matches (inner));
+    EXPECT_TRUE (parse (".title + * + * > #inner").matches (inner));
+    EXPECT_FALSE (parse (".title + * > #inner").matches (inner));
+    EXPECT_FALSE (parse (".title ~ #inner").matches (inner));
+
+    // The siblings of the component the stylesheet is on are not its to read
+    EXPECT_FALSE (parse (".title ~ #second").matches (second, &second));
+
+    // What a component before a `+` or a `~` is selects the siblings after it
+    const auto checked = parse ("ToggleButton:checked + Label");
+    EXPECT_TRUE (checked.hasSiblingCombinators());
+    EXPECT_TRUE (checked.dependsOnSiblingOrder());
+    EXPECT_TRUE (checked.selectsSiblingsBy (Identifier ("checked")));
+    EXPECT_FALSE (checked.selectsDescendantsBy (Identifier ("checked")));
+    EXPECT_TRUE (parse ("#a:not(:hover) ~ Label Slider").selectsSiblingsBy (Identifier ("hovered")));
+    EXPECT_TRUE (parse ("#a ~ Label").selectsSiblingsBy (Identifier ("id")));
+    EXPECT_FALSE (parse ("ToggleButton + Label:hover").selectsSiblingsBy (Identifier ("hovered")));
+    EXPECT_FALSE (parse (".row:hover > ToggleButton + Label").selectsSiblingsBy (Identifier ("hovered")));
+    EXPECT_FALSE (parse (".row > Label").hasSiblingCombinators());
+
+    for (const auto* text : { "+ Label", "Label +", "Label + + Label", "Label ~ > Label" })
+        EXPECT_TRUE (StyleSelector::parse (text).failed()) << text;
+}
+
 TEST_F (StyleSelectorTests, MatchesDescendantAndChildCombinators)
 {
     Component root ("root");
@@ -284,6 +447,11 @@ TEST_F (StyleSelectorTests, ParsesCommaSeparatedSelectorLists)
     EXPECT_EQ (selectors[2].toString(), "#cutoff");
     EXPECT_EQ (selectors[2].getSpecificity(), 10000);
 
+    const auto withNegations = StyleSelector::parseList ("Slider:not(.a, .b), Label:nth-child(2n+1)");
+    ASSERT_TRUE (withNegations.wasOk()) << withNegations.getErrorMessage();
+    ASSERT_EQ (withNegations.getReference().size(), 2u);
+    EXPECT_EQ (withNegations.getReference()[0].toString(), "Slider:not(.a, .b)");
+
     const auto withQuotedComma = StyleSelector::parseList ("Label[text=\"Hello, world\"], Slider[title='a, b']");
     ASSERT_TRUE (withQuotedComma.wasOk()) << withQuotedComma.getErrorMessage();
     ASSERT_EQ (withQuotedComma.getReference().size(), 2u);
@@ -302,9 +470,13 @@ TEST_F (StyleSelectorTests, ListsThePseudoClassesOfEveryComponent)
 {
     const auto names = StyleSelector::getPseudoClassNames();
 
-    for (const auto* name : { "root", "hover", "pressed", "focus", "focus-within", "disabled", "enabled" })
+    for (const auto* name : { "root", "hover", "pressed", "focus", "focus-within", "disabled", "enabled", "first-child", "last-child", "only-child", "nth-child", "nth-last-child", "not" })
         EXPECT_TRUE (names.contains (name)) << name;
 
+    // The ones taking an argument are given one
     for (const auto& name : names)
-        EXPECT_TRUE (StyleSelector::parse ("Slider:" + name).wasOk()) << name.toStdString();
+    {
+        const auto argument = name == "not" ? "(.muted)" : (name.startsWith ("nth-") ? "(2n+1)" : "");
+        EXPECT_TRUE (StyleSelector::parse ("Slider:" + name + argument).wasOk()) << name.toStdString();
+    }
 }

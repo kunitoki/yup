@@ -24,6 +24,8 @@
 namespace yup
 {
 
+class TreeItemComponent;
+
 //==============================================================================
 /**
     A component that shows a hierarchy of TreeViewItem objects as an indented, scrollable list.
@@ -101,6 +103,20 @@ public:
         @return The paths, or an empty array when the root item was set another way
     */
     StringArray getItems() const;
+
+    /** Shows components as the items of the tree, each with the sub-items it was given.
+
+        The items replace the root item set before, under a root that has no row. This is what the `TreeItem`
+        elements written in a `TreeView` of `.yui` are given to, so that the items of a tree are made by a
+        document, as from the lists of records of a model. The components stay the ones of whoever made them, and
+        are kept inside the tree while they are its items. Given again in another order, each keeps its row with
+        what is open and selected.
+
+        @param newItems  The top level items, in the order they are shown
+
+        @see TreeItemComponent
+    */
+    void setItemComponents (Span<TreeItemComponent* const> newItems);
 
     /** Shows or hides the root item's row.
 
@@ -357,8 +373,8 @@ private:
     //==============================================================================
     // Called by TreeViewItem.
     void subItemAdded (TreeViewItem& parent, int index);
-    void subItemRemoving (TreeViewItem& item);
-    void subItemsClearing (TreeViewItem& parent);
+    int subItemRemoving (TreeViewItem& parent, int index);
+    bool subItemsClearing (TreeViewItem& parent);
     void subItemsChanged (TreeViewItem& parent);
     void subItemMoved (TreeViewItem& parent, int newIndex);
     void setItemOpen (TreeViewItem& item, bool shouldBeOpen);
@@ -408,16 +424,21 @@ private:
     void finishAnimation();
 
     void sendSelectionNotifications();
+    bool tellLeavingItemsDeselected (TreeViewItem& parent, const TreeViewItem* subItem);
 
     std::optional<DropTarget> findDropTarget (const DragAndDropSourceDetails& details) const;
     void updateDragState (const DragAndDropSourceDetails& details);
     void clearDragState();
     void updateFrameAttachment();
+    TreeItemComponent& getItemComponents();
 
     //==============================================================================
     std::unique_ptr<TreeListModel> model;
     std::unique_ptr<TreeListBox> list;
     std::unique_ptr<TreeViewItem> rootItem;
+
+    /** The item that has the components given as items as its sub-items. It has no row, and keeps them in the tree. */
+    std::unique_ptr<TreeItemComponent> itemComponents;
 
     /** The paths the items were made from, and the root made for them: null when the root was set another way. */
     StringArray itemPaths;
@@ -445,6 +466,7 @@ private:
     int selectionBatchDepth = 0;
     bool selectionChangePending = false;
     std::vector<TreeViewItem*> notifiedSelection;
+    int numSelectionsBeingTold = 0;
 
     std::optional<ExpandAnimation> animation;
 

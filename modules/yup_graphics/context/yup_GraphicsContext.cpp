@@ -58,7 +58,7 @@ std::unique_ptr<GraphicsContext> yup_constructMetalGraphicsContext (GpuDevice::O
 #if YUP_RIVE_USE_D3D && YUP_WINDOWS
 std::unique_ptr<GraphicsContext> yup_constructDirect3DGraphicsContext (GpuDevice::Options, GpuDevice::Ptr = {});
 #endif
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
 std::unique_ptr<GraphicsContext> yup_constructOpenGLGraphicsContext (GpuDevice::Options, GpuDevice::Ptr = {});
 #endif
 #if YUP_EMSCRIPTEN && RIVE_WEBGPU
@@ -88,7 +88,7 @@ std::unique_ptr<GraphicsContext> GraphicsContext::createContext (GpuPlatform gra
             return yup_constructDirect3DGraphicsContext (options, std::move (existingGpu));
 #endif
 
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
         case GpuPlatform::OpenGL:
         case GpuPlatform::OpenGLES:
             return yup_constructOpenGLGraphicsContext (options, std::move (existingGpu));

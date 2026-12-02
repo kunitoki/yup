@@ -77,3 +77,26 @@ TEST_F (StackComponentTests, FitsToItsLargestChild)
     EXPECT_FLOAT_EQ (stack.findPropertyAs<float> (Identifier ("preferredWidth")), 70.0f);
     EXPECT_FLOAT_EQ (stack.findPropertyAs<float> (Identifier ("preferredHeight")), 40.0f);
 }
+
+TEST_F (StackComponentTests, AnAlignedChildGivenNoSizeTakesTheSizeOfItsContent)
+{
+    struct Measured : Component
+    {
+        std::optional<Size<float>> getContentSize() const override { return Size<float> (30.0f, 12.0f); }
+    };
+
+    StackComponent stack;
+    Measured measured;
+
+    stack.addAndMakeVisible (measured);
+    stack.setBounds (0, 0, 100, 50);
+
+    // Stretched, as children are when nothing aligns them, it covers the stack
+    EXPECT_EQ (measured.getBounds(), Rectangle<float> (0.0f, 0.0f, 100.0f, 50.0f));
+
+    measured.setProperty (Identifier ("justifySelf"), "center");
+    EXPECT_EQ (measured.getBounds(), Rectangle<float> (35.0f, 0.0f, 30.0f, 50.0f));
+
+    measured.setProperty (Identifier ("alignSelf"), "end");
+    EXPECT_EQ (measured.getBounds(), Rectangle<float> (35.0f, 38.0f, 30.0f, 12.0f));
+}

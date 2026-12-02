@@ -239,6 +239,51 @@ Row {
   <img class="dark-only rounded" src="../../_static/images/ui/yui/documents_tokens_dark.jpg#gh-dark-mode-only" alt="Three buttons whose gap, corner radius and one color come from the tokens of the document" width="560">
 </p>
 
+## Functions
+
+A `function` statement names a formula the expressions of the document use
+more than once:
+
+```yui
+tokens { property unit: string = "dB"; }
+
+function decibels (level): lerp (-60.0, 6.0, level);
+function readout (level): format ("%.1f ", decibels (level)) + unit;
+
+style {
+    Slider { trackWidth: 4 + (decibels (value) + 60) / 11; }
+}
+
+Row {
+    Slider { id: gain; value: 0.25; flexGrow: 1; }
+    Label  { text: readout (gain.value); }
+}
+```
+
+- It is a name, parameters and one expression of them:
+  `function name (first, second): expression;`, among the blocks of a
+  document. A file that is imported brings its functions with it.
+- It is called from any expression of the document: a property or a binding
+  of a component, a handler, a rule of the stylesheet, a drawing.
+- It is no code of its own: where it is called, the call is replaced by its
+  expression, with the arguments in place of the parameters. So it is worth
+  whatever its expression is, a number, a text or a color, and what it reads
+  besides its parameters, as the token `unit` above, is read where it is
+  called and followed as if it were written there.
+- A function calls the others, not itself. One given the name of a built-in
+  function is called in its place.
+- A call giving another number of arguments than the function takes is
+  reported where it is written.
+
+From C++, `PropertyFunctions` holds such functions and `attachTo()` gives them
+to a component and to what it holds, with no document:
+
+```cpp
+yup::PropertyFunctions::Ptr functions = new yup::PropertyFunctions();
+functions->add ("decibels", { "level" }, "lerp (-60, 6, level)");
+functions->attachTo (editor);
+```
+
 ## Composite components
 
 A `component` block declares a new type made of other components:
@@ -279,6 +324,39 @@ classes add to the block's, and children are added after the block's own:
 LabeledKnob { label: "RESO"; class: accent; value <=> params.resonance; }
 ```
 
+### A place for children
+
+`children;` in the block says where the children written at each use go,
+instead of after the block's own:
+
+```yui
+component Section : Column {
+    property title: string = "";
+
+    Label { text: root.title; }
+    Row { gap: 8; children; }
+}
+
+Section {
+    title: "Filter";
+
+    Slider { id: cutoff; }
+    Label  { text: format ("%.2f", cutoff.value); }
+}
+```
+
+- It is written once, among the components of the block: in the block itself
+  or in any component it holds, also inside a `repeat` or an `if`, which makes
+  the children as many times, or only while the condition holds: they are
+  nowhere else meanwhile.
+- The children stay those of the document: their IDs are seen where the
+  component is used (`cutoff` above), and `root` is not the `Section`. Made
+  once a turn by a `repeat`, they have the IDs of their turn, as everything a
+  `repeat` makes: they read one another, and are not seen from outside.
+- A component made of another one passes its children on by writing
+  `children;` among the children of that one:
+  `component Card : Section { title: "Card"; children; }`.
+
 <p align="center">
   <img class="light-only rounded" src="../../_static/images/ui/yui/documents_composite_light.jpg#gh-light-mode-only" alt="Three instances of a composite component made of a rotary slider and a label" width="560">
   <img class="dark-only rounded" src="../../_static/images/ui/yui/documents_composite_dark.jpg#gh-dark-mode-only" alt="Three instances of a composite component made of a rotary slider and a label" width="560">
@@ -290,7 +368,8 @@ properties and signals from C++.
 ## Handlers and actions
 
 A property named after a signal is a handler, run every time the signal is
-emitted. It holds one call, or a block of calls run in order:
+emitted. It holds one call, a block of calls run in order, or a condition
+choosing between them:
 
 ```yui
 TextButton { text: "Reset"; onClick: action ("reset"); }
@@ -299,6 +378,7 @@ Label      { text: "Cutoff"; onDoubleClick: edit (params.cutoff); }
 Slider     { onValueChanged: action ("changed", "Cutoff", value); }
 Slider     { onValueChanged: (v) => root.onChanged (v * 100); }
 TextButton { onClick: { action ("save"); root.onDone (); } }
+Slider     { onValueChanged: (v) => if (v > 0.9) action ("hot"); else action ("fine"); }
 ```
 
 - `action ("name", arguments...)` runs the function registered with
@@ -318,6 +398,11 @@ TextButton { onClick: { action ("save"); root.onDone (); } }
   fewer arguments than the signal has.
 - `{ call; call; }` runs each call in order, `{ }` does nothing. The `;` after
   a block is optional.
+- `if (condition) statement else statement` runs one statement or the other,
+  each a call, a block or another `if`. The condition is a boolean expression
+  evaluated when the signal fires, and the `else` is optional.
+- `take ()`, `pass ()`, `drag (...)` and `startDrag (...)` are the calls of the
+  pointer, key and drop signals, see [Input and behavior](input.md).
 
 Arguments are expressions evaluated when the signal fires, against the
 component the handler is written on, so `value` above is the slider's current
@@ -326,7 +411,7 @@ after loading.
 
 | Component      | Signal                  | Arguments          |
 |----------------|-------------------------|--------------------|
-| any            | `onDoubleClick`         |                    |
+| any            | `onPress`, `onDrag`, `onRelease`, `onClick`, `onDoubleClick` and the other [input signals](input.md#the-signals-of-every-component) | an event |
 | `TextButton`   | `onClick`               |                    |
 | `ToggleButton` | `onClick`               |                    |
 | `SwitchButton` | `onClick`               |                    |
@@ -339,11 +424,14 @@ after loading.
 | `ListBox`      | `onSelectionChanged`    |                    |
 | `TabComponent` | `onTabChanged`          | `tab` (string, id) |
 
-`onDoubleClick` is a signal of every component. Its handler runs in place of
-what the component does itself on a double click, so a `Slider` with one no
-longer goes back to its default value, and it does not run while the component
-is disabled. A single line `TextEditor` keeps Return and Escape only while
-`onReturnKey` and `onEscapeKey` have a handler.
+Every component has the signals of the pointer, the keys and what is dropped
+on it, each emitted with an event: see [Input and behavior](input.md). A
+button keeps its own `onClick`, which has no event. The handler of
+`onDoubleClick` runs in place of what the component does itself on a double
+click, so a `Slider` with one no longer goes back to its default value, unless
+the handler calls `pass ()`. None runs while the component is disabled. A
+single line `TextEditor` keeps Return and Escape only while `onReturnKey` and
+`onEscapeKey` have a handler.
 
 `changed property: handler;` runs a handler whenever a property of the element
 changes, from the user, code or a binding, with the new value as its argument:
@@ -667,6 +755,167 @@ A tool or a test with no message loop calls
 `document.applyPendingChanges()` to have the components made again at once. It
 applies the changes made to the tree of the document too.
 
+### Over the records of a list
+
+`repeat name in model.list { ... }` makes the components it holds once for
+each record of a list of a model, such as the tracks of a session:
+
+```yui
+Column {
+    repeat track in session.tracks {
+        Row {
+            Label  { text: track.name; }
+            Slider { value <=> track.volume; enabled: ! track.muted; }
+            ToggleButton { text: "Mute"; checked <=> track.muted; }
+
+            repeat clip in track.clips {
+                TextButton { text: clip.name; onClick: action ("clip", track.name, clip.name); }
+            }
+        }
+    }
+}
+```
+
+- A record is read and written as a model is, by the name the repeat gives
+  it: in expressions, in links with `<=>`, in handlers with `set`. What it
+  holds follows the values of the record as they change.
+- A record has lists of its own, which a `repeat` inside runs over, with the
+  records around it still in reach.
+- What is made for a record is kept with it. When records are added, removed
+  or moved, the components of the ones still there are the ones they had,
+  with what they show, placed where their records now are.
+- A list with no record makes nothing. A name that is no list of the model,
+  or of the record, is reported: a record with no clips has an empty list of
+  them.
+- The limit of 1024 turns holds for the records too.
+- `repeat track, place in session.tracks` names the place of each record in
+  its list too, an integer from 0, read as the index of a range is.
+
+Written in a `ListBox`, components are its rows, one each, which the list
+scrolls and selects. A row is as tall as its `preferredHeight`, or as its
+content needs, or else as the `rowSize` of the list, and `rowSpacing` is the
+space between two rows. A row follows its component when that changes, and a
+style rule can set `rowSize` and `rowSpacing`:
+
+```yui
+ListBox {
+    id: strips; rowSpacing: 4;
+
+    repeat track, place in session.tracks {
+        Row {
+            preferredHeight: 48;
+
+            Label  { text: format ("%d", place + 1); }
+            Label  { text: track.name; }
+            Slider { value <=> track.volume; flexGrow: 1; }
+        }
+    }
+}
+
+Label { text: strips.selectedRow < 0 ? "no track" : format ("track %d", strips.selectedRow + 1); }
+```
+
+A press on a row selects it, a press on a control it holds too. Every row is
+made, whether it is in view or not: a list of thousands of plain texts is
+better given as `items`.
+
+Written in a `TreeView`, `TreeItem` elements are its items, and the `TreeItem`
+elements inside one are the items under it. Lists of records inside one
+another make a tree:
+
+```yui
+TreeView {
+    repeat track in session.tracks {
+        TreeItem {
+            open: true;
+
+            Label { text: track.name; flexGrow: 1; }
+            Label { text: format ("%.0f %%", track.volume * 100); }
+
+            repeat clip in track.clips {
+                TreeItem { text: clip.name; }
+            }
+        }
+    }
+}
+```
+
+- What else a `TreeItem` holds is shown in its row, after the indentation and
+  the button opening the item, laid out as a `Row` lays it out. An item
+  holding nothing shows its `text`, as the tree paints it.
+- `open` tells whether the items under it are shown. It is set, linked with
+  `<=>` and matched by a style rule as `:open`, and follows the user opening
+  and closing the item. `selected` tells whether the item is selected, and is
+  matched as `:selected`.
+- A row is as tall as the `preferredHeight` of its item, or as what the item
+  holds needs and no less than the `defaultItemHeight` of the tree, and
+  follows them when they change.
+- An item is kept with its record: moved with it, it stays open and selected.
+- As for a `ListBox`, every item is made, whether its row is in view or not.
+
+In C++ a list is what a `BindingProvider` answers `getNumItems()` and
+`getItem()` for, each record being a provider of its own, and tells with
+`notifyListChanged()` when its records change. With a
+`DataTreeBindingProvider` a list is a child of the tree, and its records the
+children of that child:
+
+```cpp
+yup::DataTree track ("track");
+track.beginTransaction().setProperty ("name", "Kick");
+track.beginTransaction().setProperty ("volume", 0.8);
+track.beginTransaction().addChild (yup::DataTree ("clips"));
+
+yup::DataTree tracks ("tracks");
+tracks.beginTransaction().addChild (track);
+
+yup::DataTree session ("session");
+session.beginTransaction().addChild (tracks);
+
+yup::DataTreeBindingProvider provider (session);
+document.setModel ("session", provider);
+
+// Later: the document gets a strip for it
+tracks.beginTransaction().addChild (anotherTrack);
+```
+
+## Conditional components
+
+`if (condition) { ... }` makes the components it holds while its condition
+holds, where it is written among the children of its parent. `else if` and
+`else` follow it with the components made otherwise:
+
+```yui
+Column {
+    ToggleButton { id: advanced; text: "Advanced"; }
+
+    if (advanced.checked) {
+        Slider { value <=> params.detune; }
+        Slider { value <=> params.spread; }
+    }
+    else if (params.voices > 1) {
+        Label { text: format ("%d voices", params.voices); }
+    }
+    else {
+        Label { text: "Mono"; }
+    }
+}
+```
+
+- Where `visible: false` hides a component that is still made, laid out and
+  bound, a condition that does not hold makes nothing: no component, no
+  binding, no handler.
+- The condition reads whatever an expression reads. When it changes, the
+  components are made again once the change is over, as for a `repeat`: those
+  still described are kept as they are, the others are added or removed.
+- The first condition of a chain that holds has its block made, the `else`
+  with no condition when none does.
+- An `id` in a block is local to it, as in a `repeat`: what the block holds
+  reads it, nothing outside does and `findById` does not find it. The ids
+  around the block are read from inside, and so is the index of a `repeat`
+  the condition is written in.
+- A block holds components, `repeat`s and other conditions. A drawing has no
+  `if`: its elements have `visible`.
+
 ## Exclusive buttons and steppers
 
 Buttons with the same `radioGroup` in the same parent are exclusive: turning
@@ -769,15 +1018,16 @@ covering one area:
 
 | Page | File | Shows |
 | --- | --- | --- |
-| Widgets | `widgets.yui` | Every control with the readout of what it tells |
-| Lists | `lists.yui` | `ListBox`, `TreeView`, `Viewport`, `TabComponent`, `CodeEditor` |
-| Layout | `layout.yui` | `Row`, `Column`, `FlexBox`, `Grid`, `Stack` and item properties |
+| Widgets | `widgets.yui` | Every control as the theme paints it, with the readout of what it tells: buttons, sliders, editors, `ListBox`, `TreeView`, `TabComponent`, `Viewport`, `CodeEditor` |
+| Skins | `skins.yui` | The same controls painted by drawings, from their geometry and their `part` elements, a menu from its item series |
+| Layout | `layout.yui` | `Row`, `Column`, `FlexBox`, `Grid`, `Stack`, item properties, and items as large as their text or their drawing |
 | Styles | `styles.yui` | Selectors, tokens, scoped palettes, transitions, animations, effects |
-| Bindings | `bindings.yui` | Expressions, links, composite components, handlers, `repeat` |
+| Animation | `animation.yui` | Transitions and `@keyframes` on components (colors, geometry, opacity, transform) and on the properties drawings are made from |
+| Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, functions, composite components and the place of their children, handlers, `repeat`, `if` |
+| Lists | `lists.yui` | A `repeat` over the tracks of a model and over the clips of each track, strips kept with their records as the rows of a `ListBox` and as the items of a `TreeView`, actions adding, removing and moving them |
+| Input | `input.yui` | Pointer, key and drop signals with their events, `take`, `drag`, a menu, hit shapes, drag and drop |
 | Drawing | `drawing.yui` | Shapes, paints, text, scopes, filters, patterns and markers |
-| Series | `series.yui` | `vertex` lines, areas and bands, `sample`, `min` and `max` |
-| Parts | `parts.yui` | The `part` elements of editors, buttons, labels and images |
-| Controls | `controls.yui` | Widgets painted whole from their geometry, a menu from its item series |
+| Series | `series.yui` | `vertex` lines, areas and bands, `sample`, `min`, `max` and `mean` |
 | Audio | `audio.yui` | The analyzer, the meter and the keyboard painted from what they tell |
 | Shaders | `shaders.yui` | A series sampled by a shader as a texture |
 

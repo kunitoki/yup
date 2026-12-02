@@ -39,7 +39,8 @@ ComponentTypeInfo::ComponentTypeInfo (Identifier typeNameToUse,
                                       ChildAttacher childAttacherToUse,
                                       std::vector<ComponentPart> partsToUse,
                                       String descriptionToUse,
-                                      std::type_index classTypeToUse)
+                                      std::type_index classTypeToUse,
+                                      ChildArranger childArrangerToUse)
     : typeName (std::move (typeNameToUse))
     , baseTypeInfo (baseTypeInfoToUse)
     , properties (std::move (propertiesToUse))
@@ -47,6 +48,7 @@ ComponentTypeInfo::ComponentTypeInfo (Identifier typeNameToUse,
     , parts (std::move (partsToUse))
     , factory (std::move (factoryToUse))
     , childAttacher (std::move (childAttacherToUse))
+    , childArranger (std::move (childArrangerToUse))
     , description (std::move (descriptionToUse))
     , classType (classTypeToUse)
 {
@@ -183,6 +185,27 @@ bool ComponentTypeInfo::hasChildAttacher() const noexcept
             return true;
 
     return false;
+}
+
+bool ComponentTypeInfo::hasChildArranger() const noexcept
+{
+    for (const auto* info = this; info != nullptr; info = info->baseTypeInfo)
+        if (info->childArranger != nullptr)
+            return true;
+
+    return false;
+}
+
+void ComponentTypeInfo::arrangeChildren (Component& parent, Span<Component* const> children) const
+{
+    for (const auto* info = this; info != nullptr; info = info->baseTypeInfo)
+    {
+        if (info->childArranger != nullptr)
+        {
+            info->childArranger (parent, children);
+            return;
+        }
+    }
 }
 
 void ComponentTypeInfo::attachChild (Component& parent, Component& child) const

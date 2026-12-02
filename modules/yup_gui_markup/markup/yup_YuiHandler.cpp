@@ -128,6 +128,109 @@ std::optional<YuiHandler::Call> extractHandlerCall (const Expression& expr, char
     return std::nullopt;
 }
 
+bool isHandlerKeyword (const char* text, int offset, const char* keyword) noexcept
+{
+    const auto length = std::strlen (keyword);
+
+    if (std::strncmp (text + offset, keyword, length) != 0)
+        return false;
+
+    const auto next = text[offset + static_cast<int> (length)];
+    return ! CharacterFunctions::isLetterOrDigit (next) && next != '_';
+}
+
+// Reads a statement at an offset, adding what it holds to the statements: a call, the statements of a block,
+// or a condition. Returns false when the text is not one, or nests statements deeper than a document may
+bool readHandlerStatement (const char* text, int& offset, std::vector<YuiHandler::Statement>& statements, int depth = 0)
+{
+    if (depth > detail::maxYuiNestingDepth)
+        return false;
+
+    skipHandlerTrivia (text, offset);
+
+    if (text[offset] == '{')
+    {
+        ++offset;
+
+        for (;;)
+        {
+            skipHandlerTrivia (text, offset);
+
+            while (text[offset] == ';')
+            {
+                ++offset;
+                skipHandlerTrivia (text, offset);
+            }
+
+            if (text[offset] == '}')
+            {
+                ++offset;
+                return true;
+            }
+
+            if (text[offset] == 0 || ! readHandlerStatement (text, offset, statements, depth + 1))
+                return false;
+        }
+    }
+
+    if (isHandlerKeyword (text, offset, "if"))
+    {
+        offset += 2;
+        skipHandlerTrivia (text, offset);
+
+        if (text[offset] != '(')
+            return false;
+
+        ++offset;
+
+        const auto condition = Expression::parseExpression (StringRef (CharPointer_UTF8 (text)), offset);
+
+        if (condition.failed() || text[offset] != ')')
+            return false;
+
+        ++offset;
+
+        YuiHandler::Statement statement;
+        statement.condition = condition.getReference();
+
+        if (! readHandlerStatement (text, offset, statement.then, depth + 1))
+            return false;
+
+        skipHandlerTrivia (text, offset);
+
+        if (isHandlerKeyword (text, offset, "else"))
+        {
+            offset += 4;
+
+            if (! readHandlerStatement (text, offset, statement.otherwise, depth + 1))
+                return false;
+        }
+
+        statements.push_back (std::move (statement));
+        return true;
+    }
+
+    const auto firstChar = text[offset];
+    const auto parsed = Expression::parseExpression (StringRef (CharPointer_UTF8 (text)), offset);
+
+    if (parsed.failed())
+        return false;
+
+    auto call = extractHandlerCall (parsed.getReference(), firstChar);
+
+    if (! call.has_value())
+        return false;
+
+    // A call ends where its statement does: at its `;`, at the end of its block or at the end of the handler
+    if (text[offset] == ';')
+        ++offset;
+    else if (text[offset] != 0 && text[offset] != '}')
+        return false;
+
+    statements.push_back ({ .call = std::move (*call) });
+    return true;
+}
+
 } // namespace
 
 //==============================================================================
@@ -138,13 +241,13 @@ ResultValue<YuiHandler> YuiHandler::parse (const String& text)
 
     YuiHandler handler;
     const auto* source = text.toRawUTF8();
-    int start = 0;
+    int offset = 0;
 
-    skipHandlerTrivia (source, start);
+    skipHandlerTrivia (source, offset);
 
     StringArray names;
 
-    if (const auto afterNames = readArgumentNames (source, start, names))
+    if (const auto afterNames = readArgumentNames (source, offset, names))
     {
         for (const auto& name : names)
         {
@@ -154,65 +257,25 @@ ResultValue<YuiHandler> YuiHandler::parse (const String& text)
             handler.argumentNames.add (name);
         }
 
-        start = *afterNames;
-        skipHandlerTrivia (source, start);
+        offset = *afterNames;
     }
 
-    const auto body = String::fromUTF8 (source + start).trim();
+    skipHandlerTrivia (source, offset);
 
-    if (body.startsWithChar ('{'))
+    if (source[offset] == 0 || ! readHandlerStatement (source, offset, handler.statements))
+        return ResultValue<YuiHandler>::fail (callExpectedError);
+
+    skipHandlerTrivia (source, offset);
+
+    while (source[offset] == ';')
     {
-        if (! body.endsWithChar ('}'))
-            return ResultValue<YuiHandler>::fail (callExpectedError);
-
-        const auto block = body.substring (1, body.length() - 1);
-        const auto* utf8 = block.toRawUTF8();
-        int offset = 0;
-
-        for (;;)
-        {
-            skipHandlerTrivia (utf8, offset);
-
-            while (utf8[offset] == ';')
-            {
-                ++offset;
-                skipHandlerTrivia (utf8, offset);
-            }
-
-            if (utf8[offset] == 0)
-                break;
-
-            const auto firstChar = utf8[offset];
-            const auto parsed = Expression::parseExpression (StringRef (CharPointer_UTF8 (utf8)), offset);
-
-            if (parsed.failed() || (utf8[offset] != ';' && utf8[offset] != 0))
-                return ResultValue<YuiHandler>::fail (callExpectedError);
-
-            auto call = extractHandlerCall (parsed.getReference(), firstChar);
-            if (! call.has_value())
-                return ResultValue<YuiHandler>::fail (callExpectedError);
-
-            handler.calls.push_back (std::move (*call));
-        }
-
-        return ResultValue<YuiHandler>::ok (std::move (handler));
+        ++offset;
+        skipHandlerTrivia (source, offset);
     }
 
-    if (body.isEmpty())
+    if (source[offset] != 0)
         return ResultValue<YuiHandler>::fail (callExpectedError);
 
-    const auto* utf8 = body.toRawUTF8();
-    int offset = 0;
-    const auto parsed = Expression::parseExpression (StringRef (CharPointer_UTF8 (utf8)), offset);
-
-    if (parsed.failed() || utf8[offset] != 0)
-        return ResultValue<YuiHandler>::fail (callExpectedError);
-
-    auto call = extractHandlerCall (parsed.getReference(), utf8[0]);
-    if (! call.has_value())
-        return ResultValue<YuiHandler>::fail (callExpectedError);
-
-    handler.calls.push_back (std::move (*call));
     return ResultValue<YuiHandler>::ok (std::move (handler));
 }
 
@@ -268,26 +331,113 @@ void YuiPropertyWatcher::componentPropertyChanged (Component& changed, const Ide
 
 //==============================================================================
 
-YuiDoubleClickWatcher::YuiDoubleClickWatcher (Component& componentToWatch, ComponentSignal::Handler handlerToRun)
-    : component (&componentToWatch)
-    , handler (std::move (handlerToRun))
+YuiValueDrag::YuiValueDrag (Component& pressedComponent,
+                            Component& targetComponent,
+                            const Identifier& propertyToWrite,
+                            std::shared_ptr<PropertyExpression> formulaToUse,
+                            std::shared_ptr<YuiHandlerArguments> localsToUse,
+                            Array<var> localValuesToUse,
+                            Origin originToUse)
+    : pressed (&pressedComponent)
+    , target (&targetComponent)
+    , property (propertyToWrite)
+    , formula (std::move (formulaToUse))
+    , locals (std::move (localsToUse))
+    , localValues (std::move (localValuesToUse))
+    , origin (std::move (originToUse))
+    , start (targetComponent.getProperty (propertyToWrite))
 {
-    componentToWatch.addComponentListener (this);
+    pressedComponent.addMouseListener (this);
 }
 
-YuiDoubleClickWatcher::~YuiDoubleClickWatcher()
+YuiValueDrag::~YuiValueDrag()
 {
-    if (auto* watched = component.get())
-        watched->removeComponentListener (this);
+    if (auto* followed = pressed.get())
+        followed->removeMouseListener (this);
 }
 
-bool YuiDoubleClickWatcher::componentDoubleClicked (Component&, const MouseEvent&)
+void YuiValueDrag::suspend()
 {
-    // Held, as what the handler does may have the document built again, which destroys this watcher
-    const auto held = handler;
-    held ({});
+    formula = nullptr;
+    locals = nullptr;
+}
 
-    return true;
+bool YuiValueDrag::isFrom (const Component& pressedComponent, const Origin& call) const noexcept
+{
+    return pressed.get() == &pressedComponent && origin == call;
+}
+
+void YuiValueDrag::resume (Component& targetComponent, std::shared_ptr<PropertyExpression> formulaToUse, std::shared_ptr<YuiHandlerArguments> localsToUse)
+{
+    target = &targetComponent;
+    formula = std::move (formulaToUse);
+    locals = std::move (localsToUse);
+}
+
+void YuiValueDrag::anchorAt (Point<float> screenPosition, const MouseEvent& event)
+{
+    if (const auto* written = target.get())
+        start = written->getProperty (property);
+
+    anchor = screenPosition;
+    last = screenPosition;
+    modifiers = event.getModifiers();
+    touchIndex = event.getTouchIndex();
+    isAnchored = true;
+}
+
+// The listeners of a press are told of it once its handler is over, which is where the drag starts from
+void YuiValueDrag::mouseDown (const MouseEvent& event)
+{
+    if (! isAnchored)
+        anchorAt (event.getScreenPosition(), event);
+}
+
+void YuiValueDrag::mouseDrag (const MouseEvent& event)
+{
+    if (finished || isSuspended())
+        return;
+
+    const auto position = event.getScreenPosition();
+
+    if (! isAnchored)
+        return anchorAt (position, event);
+
+    if (event.getTouchIndex() != touchIndex)
+        return;
+
+    // The drag goes on from the value it reached when a key changes, so what the formula makes of the keys never jumps
+    if (event.getModifiers() != modifiers)
+        anchorAt (last, event);
+
+    last = position;
+
+    auto* written = target.get();
+
+    if (written == nullptr || ! written->isEnabled())
+        return;
+
+    auto values = localValues;
+    values.add (start);
+    values.add (static_cast<double> (position.getX() - anchor.getX()));
+    values.add (static_cast<double> (position.getY() - anchor.getY()));
+    values.add (modifiers.isShiftDown());
+    values.add (modifiers.isControlDown());
+    values.add (modifiers.isAltDown());
+    values.add (modifiers.isCommandDown());
+
+    // Held, as the write may have the document built again, which destroys this drag
+    const auto heldFormula = formula;
+    const auto heldLocals = locals;
+
+    heldLocals->setValues (values);
+    written->setProperty (property, heldFormula->evaluate());
+}
+
+void YuiValueDrag::mouseUp (const MouseEvent& event)
+{
+    if (! isAnchored || event.getTouchIndex() == touchIndex)
+        finished = true;
 }
 
 } // namespace yup

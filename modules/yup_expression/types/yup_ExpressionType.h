@@ -110,11 +110,21 @@ public:
         type->lengthThunk = &ArrayOperations<T>::length;
         type->makeThunk = &ArrayOperations<T>::make;
 
+        if constexpr (std::equality_comparable<T>)
+            type->findThunk = &ArrayOperations<T>::find;
+
         if constexpr (std::is_arithmetic_v<T> && ! std::is_same_v<T, bool>)
         {
             type->sampleThunk = &NumericArrayOperations<T>::sample;
             type->rangeMinThunk = &NumericArrayOperations<T>::rangeMin;
             type->rangeMaxThunk = &NumericArrayOperations<T>::rangeMax;
+            type->sumThunk = &NumericArrayOperations<T>::sum;
+            type->meanThunk = &NumericArrayOperations<T>::mean;
+            type->joinThunk = &ArrayOperations<T>::join;
+        }
+        else if constexpr (std::is_same_v<T, String>)
+        {
+            type->joinThunk = &ArrayOperations<T>::join;
         }
 
         return type;
@@ -216,6 +226,11 @@ public:
     /** Allocates and default constructs @p count consecutive values, owned by the returned pointer. */
     std::shared_ptr<void> createValue (int count = 1) const;
 
+    /** Returns the text of a number as `%s` of `format` and `join` print it: a whole number in
+        full, any other with six significant digits.
+    */
+    static String formatNumber (double value);
+
     /** Returns the thunk implementing `condition ? a : b` for this type. */
     ExpressionThunk getSelectThunk() const noexcept { return selectThunk; }
 
@@ -243,6 +258,30 @@ public:
         The result is the largest of the values from the index `from` up to `to`, which is left out.
     */
     ExpressionThunk getRangeMaxThunk() const noexcept { return rangeMaxThunk; }
+
+    /** Returns the thunk implementing `sum (array)` for arrays of numbers, nullptr for any other type.
+
+        The result is of the type of the values, 0 for an empty array. Integers wrap as they do when added.
+    */
+    ExpressionThunk getSumThunk() const noexcept { return sumThunk; }
+
+    /** Returns the thunk implementing `mean (array)` for arrays of numbers, nullptr for any other type.
+
+        The result is a `float`, 0 for an empty array.
+    */
+    ExpressionThunk getMeanThunk() const noexcept { return meanThunk; }
+
+    /** Returns the thunk implementing `indexOf (array, value)` for arrays of values that compare, nullptr for any other type.
+
+        The result is the index of the first value equal to the one given, -1 when there is none.
+    */
+    ExpressionThunk getFindThunk() const noexcept { return findThunk; }
+
+    /** Returns the thunk implementing `join (array, separator)` for arrays of numbers and of strings, nullptr for any other type.
+
+        The result is a `string`: the values, numbers as formatNumber() writes them, with the separator between them.
+    */
+    ExpressionThunk getJoinThunk() const noexcept { return joinThunk; }
 
     /** Returns the thunk implementing `[a, b, ...]` for array types.
 
@@ -342,6 +381,47 @@ private:
                 result[row] = { elements, count };
             }
         }
+
+        static void find (const void*, void* output, const void* const* args, int numRows)
+        {
+            auto* result = static_cast<int*> (output);
+            auto* arrays = static_cast<const ExpressionArrayView<T>*> (args[0]);
+            auto* values = static_cast<const T*> (args[1]);
+
+            for (int i = 0; i < numRows; ++i)
+            {
+                const auto* first = arrays[i].data;
+                const auto* last = first + jmax (0, arrays[i].size);
+                const auto* found = std::find (first, last, values[i]);
+
+                result[i] = found != last ? static_cast<int> (found - first) : -1;
+            }
+        }
+
+        static void join (const void*, void* output, const void* const* args, int numRows)
+        {
+            auto* result = static_cast<String*> (output);
+            auto* arrays = static_cast<const ExpressionArrayView<T>*> (args[0]);
+            auto* separators = static_cast<const String*> (args[1]);
+
+            for (int i = 0; i < numRows; ++i)
+            {
+                String joined;
+
+                for (int index = 0; index < arrays[i].size; ++index)
+                {
+                    if (index > 0)
+                        joined << separators[i];
+
+                    if constexpr (std::is_same_v<T, String>)
+                        joined << arrays[i].data[index];
+                    else
+                        joined << formatNumber (static_cast<double> (arrays[i].data[index]));
+                }
+
+                result[i] = std::move (joined);
+            }
+        }
     };
 
     /* What is read of an array of numbers at once: a value between two of them, and the extreme of a range.
@@ -372,6 +452,44 @@ private:
                 const auto lowerValue = static_cast<float> (array.data[lower]);
 
                 result[i] = lowerValue + (static_cast<float> (array.data[upper]) - lowerValue) * (position - static_cast<float> (lower));
+            }
+        }
+
+        static void sum (const void*, void* output, const void* const* args, int numRows)
+        {
+            auto* result = static_cast<T*> (output);
+            auto* arrays = static_cast<const ExpressionArrayView<T>*> (args[0]);
+
+            for (int i = 0; i < numRows; ++i)
+            {
+                T total {};
+
+                for (int index = 0; index < arrays[i].size; ++index)
+                {
+                    // Integers wrap, as the ones an expression adds do
+                    if constexpr (std::is_integral_v<T>)
+                        total = static_cast<T> (static_cast<std::make_unsigned_t<T>> (total) + static_cast<std::make_unsigned_t<T>> (arrays[i].data[index]));
+                    else
+                        total += arrays[i].data[index];
+                }
+
+                result[i] = total;
+            }
+        }
+
+        static void mean (const void*, void* output, const void* const* args, int numRows)
+        {
+            auto* result = static_cast<float*> (output);
+            auto* arrays = static_cast<const ExpressionArrayView<T>*> (args[0]);
+
+            for (int i = 0; i < numRows; ++i)
+            {
+                double total = 0.0;
+
+                for (int index = 0; index < arrays[i].size; ++index)
+                    total += static_cast<double> (arrays[i].data[index]);
+
+                result[i] = arrays[i].size > 0 ? static_cast<float> (total / static_cast<double> (arrays[i].size)) : 0.0f;
             }
         }
 
@@ -441,6 +559,10 @@ private:
     ExpressionThunk sampleThunk = nullptr;
     ExpressionThunk rangeMinThunk = nullptr;
     ExpressionThunk rangeMaxThunk = nullptr;
+    ExpressionThunk sumThunk = nullptr;
+    ExpressionThunk meanThunk = nullptr;
+    ExpressionThunk findThunk = nullptr;
+    ExpressionThunk joinThunk = nullptr;
     const ExpressionType* elementType = nullptr;
     StringArray componentNames;
 

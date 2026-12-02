@@ -212,6 +212,28 @@ public:
     /** Returns a copy with every reference to a free symbol renamed. */
     Expression withRenamedSymbol (StringRef oldName, const String& newName) const;
 
+    /** Returns a copy with every reference to some free symbols replaced by an expression each, all at once:
+        what replaces a symbol is not looked into for the others.
+
+        A member read through the name, as `v.x` for the symbol `v`, reads the member of what replaces it.
+        This is how the arguments of a call take the place of the parameters of a function written as an
+        expression.
+
+        @param names         The symbols to replace.
+        @param replacements  What replaces each of them, as many as the names.
+    */
+    Expression withReplacedSymbols (const StringArray& names, Span<const Expression> replacements) const;
+
+    /** Returns a copy where the calls of free functions are replaced by what a callback gives for them.
+
+        The callback is given each call once its arguments were looked into, innermost calls first,
+        and returns the expression taking its place, or nothing to leave it. A call is read with
+        getName() and getInput().
+
+        @param replace  Called with each `name (arguments...)` of the expression.
+    */
+    Expression withReplacedCalls (const std::function<std::optional<Expression> (const Expression& call)>& replace) const;
+
     //==============================================================================
     /** Compiles and evaluates the program with the built-in functions only, returning its numeric result.
 
@@ -256,6 +278,7 @@ private:
     const Value& getValue() const noexcept;
     void collectSymbols (StringArray& symbols, StringArray& bound) const;
     Expression renamed (StringRef oldName, const String& newName, StringArray& bound) const;
+    Expression replaced (const StringArray& names, Span<const Expression> replacements, StringArray& bound) const;
     void write (String& out, int parentPrecedence) const;
 
     std::shared_ptr<const Node> node;

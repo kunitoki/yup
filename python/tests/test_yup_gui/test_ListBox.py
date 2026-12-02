@@ -407,3 +407,22 @@ def test_hover_callbacks_round_trip():
     box.onRowEntered = None
     box.onRowExited = None
 
+
+
+def test_components_are_the_rows_of_a_list():
+    listBox = yup.ListBox()
+    listBox.setBounds(0.0, 0.0, 200.0, 120.0)
+
+    first = yup.Component("first")
+    second = yup.Component("second")
+    first.setProperty("preferredHeight", 40.0)
+
+    listBox.setRowSize(20.0)
+    listBox.setRowComponents([first, second])
+
+    assert listBox.getRowBounds(0).getHeight() == 40.0
+    assert listBox.getRowBounds(1).getHeight() == 20.0
+
+    # A row follows what its component asks from then on.
+    first.setProperty("preferredHeight", 30.0)
+    assert listBox.getRowBounds(0).getHeight() == 30.0

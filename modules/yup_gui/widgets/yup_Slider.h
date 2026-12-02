@@ -369,8 +369,8 @@ public:
 
     /** Sets the modifier keys a click is held with to bring the default value back, Alt by default.
 
-        Such a click starts no drag. A double click does the same, unless a component listener
-        takes it (see ComponentListener::componentDoubleClicked).
+        Such a click starts no drag. A double click does the same, unless a handler of the
+        `onDoubleClick` signal takes it.
 
         @param modifiers The keys, all of which are to be held, such as KeyModifiers::altMask.
                          No key, a default KeyModifiers, for no such click.

@@ -365,16 +365,63 @@ public:
     */
     std::vector<ElementBounds> measureElements (const Component& component);
 
+    /** Returns the outline of the shapes the drawing paints for a component, with the areas of its images.
+
+        It is what takes the pointer of a component whose hit shape is Component::HitShape::drawing.
+        The shapes are those measureElements() tells, under the transforms of the groups and the
+        viewports around them. A text gives the box of its glyphs, and what a shader or a part paints
+        has no outline.
+        The drawing is evaluated each time this is called, as it is to be painted: a component
+        keeps the outline until it is repainted.
+
+        @param component  The component the drawing paints.
+    */
+    std::optional<Path> getOutline (const Component& component) override;
+
+    /** Returns the size of the `viewBox` of the drawing, which is the size it is drawn for.
+
+        A layout gives it to a component painted by the drawing that has no size. A drawing with no
+        `viewBox` draws in whatever bounds it gets, and tells nothing.
+
+        @param component  The component the drawing paints.
+    */
+    std::optional<Size<float>> getContentSize (const Component& component) override;
+
+    //==============================================================================
+    /** Returns how many rasters the style keeps of the tiles of its patterns and of its filtered layers.
+
+        Each pattern and each filtered layer has one once it is painted with, and one more for each
+        turn of a `repeat` around it giving it something else to draw. A paint that used some lets go
+        of the ones it did not use when it ends.
+    */
+    int getNumKeptRasters() const noexcept;
+
+    /** Returns how many times the style drew the elements of a tile or of a filtered layer into a raster
+        since it was created.
+
+        A paint draws none while the elements read what they read when their rasters were made, which
+        makes this the way to tell what a paint cost.
+    */
+    int getNumRastersDrawn() const noexcept { return numRastersDrawn; }
+
 private:
     //==============================================================================
     struct Node;
+    struct Group;
     struct Compiled;
     struct Slot;
+    struct Media;
     struct ShaderState;
     struct ShaderPicture;
     struct PaintContext;
+    struct Surroundings;
     struct PatternSource;
+    struct PatternSources;
     struct FilterSource;
+    struct FilterSources;
+    enum class KeptFit;
+    template <class Source>
+    struct KeptSources;
     struct DocumentLink;
     class Compiler;
     class CompiledCache;
@@ -385,16 +432,25 @@ private:
 
     void instantiate (std::shared_ptr<const Compiled> compiledToUse, const ShaderResolver& shaderResolver);
     void advance (double elapsedSeconds);
-    uint32 feedInputs (const Node& node, Slot& slot, const PaintContext& context, int numLevels);
+    void setLevelBounds (int level, const Rectangle<float>& bounds);
+    void setLoopIndex (int loop, int turn);
+    void feedComponent (const Group& group, Slot& slot, const PaintContext& context);
     Slot* prepare (const Node& node, const PaintContext& context);
-    bool hasContentChanged (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels, bool isDrawnByTurns);
-    bool hasContentChanged (const Node& node, const PaintContext& context, int numLevels, bool isDrawnByTurns);
+    int evaluateRows (const Node& node, Slot& slot, int startRow, int numRows);
+    Path getShapeOutline (const Node& node, Slot& slot, int numRows, bool applyTransforms);
+    Path getLabelOutline (const Node& node, Slot& slot, int numRows, const Font& font);
+    bool isContentChanged (const Node& node, const PaintContext& context, uint32& askedSerial);
+    bool hasContentChanged (const std::vector<std::unique_ptr<Node>>& nodes, const PaintContext& context, int numLevels, uint32 lastAsked);
+    bool hasContentChanged (const Node& node, const PaintContext& context, int numLevels, uint32 lastAsked);
+    bool isDrawnWith (const Node& node, const Surroundings& kept, const PaintContext& context);
+    void keepSurroundings (const Node& node, Surroundings& kept, const PaintContext& context);
     PatternSource& preparePattern (int index, const PaintContext& context);
     void drawPattern (Graphics& g, PatternSource& source);
     void drawMarkers (Graphics& g, const Node& node, Slot& slot, const PaintContext& context);
     Path collectOutline (const std::vector<std::unique_ptr<Node>>& shapes, const PaintContext& context, int numRows);
     void applyClips (Graphics& g, const Node& node, Slot* slot, const PaintContext& context, int numRows);
     void drawNodes (Graphics& g, const std::vector<std::unique_ptr<Node>>& children, const PaintContext& context, int numRows);
+    void drawRows (Graphics& g, const Node& repeat, const PaintContext& context, int numRows);
     Rectangle<float> readComponent (const Component& component);
     bool enterGroupBounds (const Node& node, Slot& slot, AffineTransform& mapping, std::optional<Rectangle<float>>& clip);
     Rectangle<float> measureNodes (const std::vector<std::unique_ptr<Node>>& children, const PaintContext& context, const AffineTransform& transform, int numRows, std::vector<ElementBounds>& measured);
@@ -411,6 +467,8 @@ private:
     const Component* getPaintedComponent() const;
     bool drawFilteredLayer (Graphics& g, const Node& node, const PaintContext& context, int numRows);
     void drawFilteredContent (Graphics& g, FilterSource& source);
+    void askFilteredLayer (const Node& node, const PaintContext& context);
+    void drawFilteredLayersAgain();
     void followDocument (ComponentDocument* document);
     void forgetPictures (const String& path);
     void redrawPictures();
@@ -422,17 +480,24 @@ private:
     DrawingScope scope;
     std::shared_ptr<const Compiled> compiled;
     std::unique_ptr<Slot[]> slots;
+    std::unique_ptr<ExpressionDrawing::Cache[]> shapeCaches;
+    std::unique_ptr<Media[]> media;
     std::unique_ptr<ShaderState[]> shaderStates;
     std::vector<Rectangle<float>> levelBounds;
     std::vector<int> loopIndices;
     int numLoopTurns = 1;
-    std::vector<std::unique_ptr<PatternSource>> patternSources;
+    std::unique_ptr<PatternSources[]> patternSources;
     ImageResolver imageResolver;
     std::unique_ptr<DocumentLink> documentLink;
-    std::vector<std::unique_ptr<FilterSource>> filterSources;
+    std::unique_ptr<FilterSources[]> filterSources;
     const Font* paintFont = nullptr;
     const Component* paintedComponent = nullptr;
+    Path* measuredOutline = nullptr;
     uint32 paintSerial = 0;
+    uint32 contextSerial = 1;
+    uint32 checkSerial = 0;
+    uint32 numRevisions = 0;
+    int numRastersDrawn = 0;
     std::vector<var> propertyValues;
     std::vector<DrawingScope::ArrayInput> propertyArrays;
     std::vector<std::optional<ComponentArrayView>> propertySeries;

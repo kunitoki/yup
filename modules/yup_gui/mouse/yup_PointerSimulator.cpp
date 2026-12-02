@@ -133,6 +133,37 @@ Component* PointerSimulator::release()
     return released.get();
 }
 
+Component* PointerSimulator::pressAlso (MouseEvent::Buttons button)
+{
+    if (buttons == MouseEvent::noButtons)
+        return press (button, modifiers);
+
+    buttons = static_cast<MouseEvent::Buttons> (buttons | button);
+
+    if (pressed != nullptr)
+        pressed->internalMouseDown (makeEvent (pressed.get()));
+
+    return pressed.get();
+}
+
+Component* PointerSimulator::release (MouseEvent::Buttons button)
+{
+    const auto remaining = static_cast<MouseEvent::Buttons> (buttons & ~button);
+
+    if (remaining == MouseEvent::noButtons)
+        return release();
+
+    if (remaining != buttons)
+    {
+        buttons = remaining;
+
+        if (pressed != nullptr)
+            pressed->internalMouseUp (makeEvent (pressed.get()));
+    }
+
+    return pressed.get();
+}
+
 void PointerSimulator::leave()
 {
     if (underPointer != nullptr)
@@ -143,10 +174,10 @@ void PointerSimulator::leave()
 
 //==============================================================================
 
-Component* PointerSimulator::click (Point<float> newPosition)
+Component* PointerSimulator::click (Point<float> newPosition, MouseEvent::Buttons button, KeyModifiers heldModifiers)
 {
     moveTo (newPosition);
-    press();
+    press (button, heldModifiers);
 
     return release();
 }
@@ -169,10 +200,21 @@ Component* PointerSimulator::doubleClick (Point<float> newPosition)
     return release();
 }
 
-Component* PointerSimulator::drag (Point<float> from, Point<float> to, int numSteps)
+Component* PointerSimulator::longPress (Point<float> newPosition, MouseEvent::Buttons button, KeyModifiers heldModifiers)
+{
+    moveTo (newPosition);
+
+    // The time a press is held is not waited for: the component is told it went by
+    if (auto* held = press (button, heldModifiers); held != nullptr && held->inputSignals != nullptr)
+        held->inputSignals->heldStill (makeEvent (held).getTouchIndex());
+
+    return release();
+}
+
+Component* PointerSimulator::drag (Point<float> from, Point<float> to, int numSteps, MouseEvent::Buttons button, KeyModifiers heldModifiers)
 {
     moveTo (from);
-    press();
+    press (button, heldModifiers);
 
     numSteps = jmax (1, numSteps);
 
@@ -193,6 +235,16 @@ Component* PointerSimulator::wheel (Point<float> newPosition, Point<float> delta
 
     if (target != nullptr)
         target->internalMouseWheel (makeEvent (target), MouseWheelData (delta.getX(), delta.getY()));
+
+    return target;
+}
+
+Component* PointerSimulator::gesture (const GestureEvent& event)
+{
+    auto* target = topLevel.findGestureTargetAt (event.getPosition(), event.getType());
+
+    if (target != nullptr)
+        target->internalGesture (event.withRelativePositionTo (target));
 
     return target;
 }

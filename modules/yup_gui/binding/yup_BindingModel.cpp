@@ -80,16 +80,50 @@ bool BindingModel::ensureProperty (const Identifier& name)
 
 void BindingModel::trackGestures (Component& component, const Identifier& property)
 {
+    static const Identifier pressedProperty ("pressed");
+
     if (! isTracking (component))
         component.addComponentListener (this);
 
-    tracked.push_back ({ &component, property });
+    // A gesture left open for it goes on while the press that began it does
+    const auto left = std::find_if (suspended.begin(), suspended.end(), [&] (const auto& entry)
+    {
+        return entry.first.get() == &component && entry.second == property;
+    });
+
+    const bool isInGesture = left != suspended.end() && static_cast<bool> (component.getProperty (pressedProperty));
+
+    if (isInGesture)
+        suspended.erase (left);
+
+    tracked.push_back ({ &component, property, isInGesture });
 }
 
 void BindingModel::stopTrackingGestures()
 {
     while (! tracked.empty())
         stopTracking (*tracked.back().component);
+
+    endSuspendedGestures();
+}
+
+void BindingModel::suspendGestureTracking()
+{
+    for (auto& entry : tracked)
+    {
+        if (std::exchange (entry.isInGesture, false))
+            suspended.emplace_back (entry.component, entry.property);
+    }
+
+    while (! tracked.empty())
+        stopTracking (*tracked.back().component);
+}
+
+void BindingModel::endSuspendedGestures()
+{
+    for (const auto& [component, property] : std::exchange (suspended, {}))
+        if (provider != nullptr)
+            provider->endGesture (property);
 }
 
 std::vector<ComponentProperty> BindingModel::makeProperties (const std::vector<BindingProvider::Property>& exposed)
@@ -139,13 +173,17 @@ void BindingModel::write (const Identifier& name, const var& value)
 
     const auto nameCopy = name;
 
-    if (! isInGesture)
-        provider->beginGesture (nameCopy);
-
-    provider->setValue (nameCopy, value);
+    // What is told of the change may let go of the provider, as a record removed from its list once it is done
+    const WeakReference<BindingProvider> written (provider);
 
     if (! isInGesture)
-        provider->endGesture (nameCopy);
+        written->beginGesture (nameCopy);
+
+    if (written != nullptr)
+        written->setValue (nameCopy, value);
+
+    if (written != nullptr && ! isInGesture)
+        written->endGesture (nameCopy);
 }
 
 void BindingModel::stopTracking (Component& component)

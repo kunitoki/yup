@@ -630,11 +630,22 @@
       var Module = {
         preRun: [
           function () {
-            if (!Module.yupRequiresWebGPU)
+            if (!Module.yupPrefersWebGPU)
               return;
             addRunDependency('webgpu-device');
+
+            // Without a device the application draws with WebGL2, which it then needs the browser to have
+            function startWithoutWebGPU(reason) {
+              console.warn('WebGPU is not available (' + reason + '), falling back to WebGL2');
+              if (!document.createElement('canvas').getContext('webgl2')) {
+                haltStartup('This browser supports neither WebGPU nor WebGL2. Check that hardware acceleration is enabled.');
+                return;
+              }
+              removeRunDependency('webgpu-device');
+            }
+
             if (typeof navigator === 'undefined' || !navigator.gpu) {
-              haltStartup('This browser does not support WebGPU. Try a recent Chrome, Edge, Safari or Firefox.');
+              startWithoutWebGPU('the browser does not support it');
               return;
             }
             var requestedCompatibility = false;
@@ -646,17 +657,14 @@
               requestedCompatibility = true;
               return navigator.gpu.requestAdapter({ featureLevel: 'compatibility' });
             }).then(function (adapter) {
-              if (adapter == null) throw new Error('WebGPU: no adapter');
+              if (adapter == null) throw new Error('no adapter');
               return adapter.requestDevice();
             }).then(function (device) {
               // An adapter returned for a compatibility request may still give a full (core) device
               Module.webGPUCompatibilityMode = requestedCompatibility && !device.features.has('core-features-and-limits');
               Module.preinitializedWebGPUDevice = device;
               removeRunDependency('webgpu-device');
-            }).catch(function (e) {
-              console.error('WebGPU initialization failed: ' + e);
-              haltStartup('WebGPU is not available. Check that hardware acceleration is enabled.');
-            });
+            }, startWithoutWebGPU);
           }
         ],
         postRun: [

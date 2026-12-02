@@ -298,6 +298,49 @@ TEST_F (ExpressionDrawingTests, CacheReusesShapesWhileOutputsDontChange)
     EXPECT_FALSE (cache.wasRebuilt());
 }
 
+TEST_F (ExpressionDrawingTests, CacheDrawsNoRowsAndTellsTheStatesOfAProgramApart)
+{
+    auto graphicsContext = GraphicsContext::createContext (GpuPlatform::Headless, {});
+    ASSERT_NE (graphicsContext, nullptr);
+    auto renderer = graphicsContext->makeRenderer (200, 200);
+    ASSERT_NE (renderer, nullptr);
+    Graphics g (*graphicsContext, *renderer);
+
+    auto sized = context;
+    const auto size = sized.addInput<float> ("size");
+
+    auto drawing = ExpressionDrawing::create ("rect = rect (0, 0, size, size);", sized);
+    ASSERT_TRUE (drawing.wasOk()) << drawing.getErrorMessage().toStdString();
+
+    ExpressionState first (drawing.getReference().getProgram());
+    first.set (size, 10.0f);
+    first.evaluate();
+
+    // No rows at all, with a cache that never took any
+    ExpressionDrawing::Cache empty;
+    drawing.getReference().draw (g, first, 0, nullptr, &empty);
+    drawing.getReference().drawCollected (g, nullptr, empty);
+
+    // Two states of the program count what they evaluate alike: one is not taken for the other
+    ExpressionState second (drawing.getReference().getProgram());
+    second.set (size, 20.0f);
+    second.evaluate();
+
+    ExpressionDrawing::Cache cache;
+    drawing.getReference().drawEvaluated (g, first, nullptr, &cache);
+    EXPECT_TRUE (cache.wasRebuilt());
+
+    drawing.getReference().drawEvaluated (g, second, nullptr, &cache);
+    EXPECT_TRUE (cache.wasRebuilt());
+
+    // Two changes in a row are not recorded: the next draw records, the one after draws what was recorded
+    drawing.getReference().drawEvaluated (g, second, nullptr, &cache);
+    EXPECT_TRUE (cache.wasRebuilt());
+
+    drawing.getReference().drawEvaluated (g, second, nullptr, &cache);
+    EXPECT_FALSE (cache.wasRebuilt());
+}
+
 TEST_F (ExpressionDrawingTests, CacheRecordsAgainWhenAnimatedOutputsSettle)
 {
     auto graphicsContext = GraphicsContext::createContext (GpuPlatform::Headless, {});
@@ -1077,6 +1120,43 @@ TEST_F (ExpressionDrawingTests, LabelBoundsTellWhereTheLabelsLand)
     EXPECT_TRUE (shapes.getReference().getLabelBounds (shapesState, 1, &font).isEmpty());
 }
 
+TEST_F (ExpressionDrawingTests, LabelOutlinesAreTheGlyphsWhereTheLabelsAreDrawn)
+{
+    const auto font = loadTestFont (10.0f);
+
+    auto fitted = ExpressionDrawing::create (R"(
+        labelRect = rect (10 + row * 100, 20, 80, 40);
+        label = "abc";
+        transform = transform.translation (0, 50);
+    )", context);
+    ASSERT_TRUE (fitted.wasOk()) << fitted.getErrorMessage().toStdString();
+
+    ExpressionState state (fitted.getReference().getProgram());
+    state.bindRowIndex (row);
+
+    // The glyphs of both rows, inside the area their labels cover
+    const auto glyphs = fitted.getReference().getLabelOutline (state, 2, &font).getBounds();
+    const auto covered = fitted.getReference().getLabelBounds (state, 2, &font);
+
+    ASSERT_FALSE (glyphs.isEmpty());
+    EXPECT_TRUE (covered.enlarged (1.0f).contains (glyphs));
+    EXPECT_GT (glyphs.getWidth(), 100.0f);
+    EXPECT_GT (glyphs.getY(), 70.0f);
+
+    // The rows a state was evaluated for give the same
+    state.evaluateBlock (0, 2);
+    EXPECT_EQ (fitted.getReference().getEvaluatedLabelOutline (state, &font).getBounds(), glyphs);
+
+    // Without a font there is no label, and a drawing of shapes has none either
+    EXPECT_TRUE (fitted.getReference().getLabelOutline (state, 2).isEmpty());
+
+    auto shapes = ExpressionDrawing::create ("rect = rect (0, 0, 10, 10);", context);
+    ASSERT_TRUE (shapes.wasOk());
+
+    ExpressionState shapesState (shapes.getReference().getProgram());
+    EXPECT_TRUE (shapes.getReference().getLabelOutline (shapesState, 1, &font).isEmpty());
+}
+
 TEST_F (ExpressionDrawingTests, LabelBoundsFollowTheAnchorAndTheTransform)
 {
     const auto font = loadTestFont (10.0f);
@@ -1096,4 +1176,222 @@ TEST_F (ExpressionDrawingTests, LabelBoundsFollowTheAnchorAndTheTransform)
     EXPECT_LT (glyphs.getY(), 30.0f);
     EXPECT_GT (glyphs.getBottom(), 25.0f);
     EXPECT_GT (glyphs.getWidth(), 0.0f);
+}
+
+TEST_F (ExpressionDrawingTests, ReadsTheDrawingsOfOneProgramFromItsEvaluatedState)
+{
+    ExpressionContext shared (context);
+    ExpressionDrawing::declareOutputs (shared);
+    const auto size = shared.addInput<float> ("size");
+
+    ExpressionProgramBuilder builder (shared);
+    std::vector<ExpressionDrawing> drawings;
+
+    // Each drawing assigns its shape in a scope of the one program, and finds it by its index
+    for (const auto* text : { "rect = rect (0, 0, size, size)", "rect = rect (10, 10, size * 2, size)" })
+    {
+        builder.beginScope();
+        const auto index = builder.add (Expression::parse (text).getValue()).getValue();
+        builder.endScope();
+
+        auto drawing = ExpressionDrawing::create (builder.getProgram(), [&] (StringRef name)
+        {
+            return builder.getProgram().getOutputName (index) == String (name) ? index : -1;
+        });
+
+        ASSERT_TRUE (drawing.wasOk());
+        drawings.push_back (drawing.getValue());
+    }
+
+    // One finding no shape among its outputs is refused, as a program assigning none is
+    EXPECT_TRUE (ExpressionDrawing::create (builder.getProgram(), [] (StringRef) { return -1; }).failed());
+
+    ExpressionState state (builder.build().getValue(), 1);
+    state.set (size, 20.0f);
+    state.evaluate();
+
+    EXPECT_EQ (drawings[0].getEvaluatedOutline (state).getBounds(), Rectangle<float> (0.0f, 0.0f, 20.0f, 20.0f));
+    EXPECT_EQ (drawings[1].getEvaluatedOutline (state).getBounds(), Rectangle<float> (10.0f, 10.0f, 40.0f, 20.0f));
+    EXPECT_TRUE (drawings[0].getEvaluatedLabelBounds (state).isEmpty());
+
+    // The state is read as it is: what it was given since is not evaluated here
+    state.set (size, 30.0f);
+    EXPECT_EQ (drawings[0].getEvaluatedOutline (state).getBounds(), Rectangle<float> (0.0f, 0.0f, 20.0f, 20.0f));
+}
+
+TEST_F (ExpressionDrawingTests, DrawsTheRowsCollectedFromAStateEvaluatedOnceForSeveralDrawings)
+{
+    auto graphicsContext = GraphicsContext::createContext (GpuPlatform::Headless, {});
+    ASSERT_NE (graphicsContext, nullptr);
+    auto renderer = graphicsContext->makeRenderer (200, 200);
+    ASSERT_NE (renderer, nullptr);
+    Graphics g (*graphicsContext, *renderer);
+
+    ExpressionContext shared (context);
+    ExpressionDrawing::declareOutputs (shared);
+    const auto size = shared.addInput<float> ("size");
+
+    ExpressionProgramBuilder builder (shared);
+    ASSERT_TRUE (builder.add (Expression::parse ("let step = size + 2").getValue()).wasOk());
+
+    std::vector<ExpressionDrawing> drawings;
+
+    for (const auto* text : { "rect = rect (row * step, 0, size, size)", "rect = rect (row * step, 20, size, size / 2)" })
+    {
+        builder.beginScope();
+        const auto index = builder.add (Expression::parse (text).getValue()).getValue();
+        builder.endScope();
+
+        drawings.push_back (ExpressionDrawing::create (builder.getProgram(), [&] (StringRef name)
+        {
+            return builder.getProgram().getOutputName (index) == String (name) ? index : -1;
+        }).getValue());
+    }
+
+    // More rows than the state evaluates at once: each drawing takes its rows from every block
+    ExpressionState state (builder.build().getValue(), 2);
+    state.bindRowIndex (row);
+    state.set (size, 10.0f);
+
+    std::array<ExpressionDrawing::Cache, 2> caches;
+    int numBlocks = 0;
+
+    const auto collect = [&] (int numRows)
+    {
+        for (int startRow = 0; startRow < numRows;)
+        {
+            const auto numEvaluated = state.evaluateBlock (startRow, numRows - startRow);
+            ++numBlocks;
+
+            for (size_t index = 0; index < drawings.size(); ++index)
+                drawings[index].collectRows (state, startRow, numRows, caches[index]);
+
+            startRow += numEvaluated;
+        }
+    };
+
+    const auto drawAll = [&]
+    {
+        bool wasRebuilt = false;
+
+        for (size_t index = 0; index < drawings.size(); ++index)
+        {
+            drawings[index].drawCollected (g, nullptr, caches[index]);
+            wasRebuilt = wasRebuilt || caches[index].wasRebuilt();
+        }
+
+        return wasRebuilt;
+    };
+
+    collect (5);
+    EXPECT_EQ (numBlocks, 3);
+    EXPECT_TRUE (drawAll());
+
+    // Drawn again with no rows taken since, and with the same rows taken again, nothing is built again
+    EXPECT_FALSE (drawAll());
+
+    collect (5);
+    EXPECT_FALSE (drawAll());
+
+    // Rows that changed, or that are fewer, are
+    state.set (size, 12.0f);
+    collect (5);
+    EXPECT_TRUE (drawAll());
+    EXPECT_FALSE (drawAll());
+
+    collect (3);
+    EXPECT_TRUE (drawAll());
+
+    // What was taken twice before being drawn is drawn as it was last taken
+    state.set (size, 14.0f);
+    collect (3);
+    state.set (size, 12.0f);
+    collect (3);
+    state.set (size, 16.0f);
+    collect (3);
+    EXPECT_TRUE (drawAll());
+}
+
+TEST_F (ExpressionDrawingTests, ACacheDrawnFromAnEvaluatedStateFollowsTheVersionsOfItsOutputs)
+{
+    auto graphicsContext = GraphicsContext::createContext (GpuPlatform::Headless, {});
+    ASSERT_NE (graphicsContext, nullptr);
+    auto renderer = graphicsContext->makeRenderer (200, 200);
+    ASSERT_NE (renderer, nullptr);
+    Graphics g (*graphicsContext, *renderer);
+
+    ExpressionContext shared (context);
+    ExpressionDrawing::declareOutputs (shared);
+    const auto size = shared.addInput<float> ("size");
+    const auto shade = shared.addInput<float> ("shade");
+
+    ExpressionProgramBuilder builder (shared);
+    std::vector<ExpressionDrawing> drawings;
+
+    // Two drawings of one program, each reading an input of its own
+    for (const auto* text : { "rect = rect (0, 0, size, size)", "rect = rect (0, 20, 10, 10); opacity = min (shade, 1.0)" })
+    {
+        builder.beginScope();
+        std::vector<std::pair<String, int>> named;
+
+        const auto statements = Expression::parse (text).getValue();
+
+        for (int index = 0; index < statements.getNumInputs(); ++index)
+        {
+            const auto added = builder.add (statements.getInput (index)).getValue();
+            named.emplace_back (builder.getProgram().getOutputName (added), added);
+        }
+
+        builder.endScope();
+
+        drawings.push_back (ExpressionDrawing::create (builder.getProgram(), [&named] (StringRef name)
+        {
+            for (const auto& [known, index] : named)
+                if (known == String (name))
+                    return index;
+
+            return -1;
+        }).getValue());
+    }
+
+    ExpressionState state (builder.build().getValue(), 1);
+    state.set (size, 10.0f);
+    state.set (shade, 0.5f);
+
+    std::array<ExpressionDrawing::Cache, 2> caches;
+
+    const auto draw = [&] (size_t index)
+    {
+        drawings[index].drawEvaluated (g, state, nullptr, &caches[index]);
+        return caches[index].wasRebuilt();
+    };
+
+    state.evaluate();
+    EXPECT_TRUE (draw (0));
+    EXPECT_TRUE (draw (1));
+
+    // Evaluated again with nothing changed, and with an input set to the value it gives the same output for
+    state.evaluate();
+    EXPECT_FALSE (draw (0));
+    EXPECT_FALSE (draw (1));
+
+    state.set (shade, 2.0f);
+    state.evaluate();
+    EXPECT_TRUE (draw (1));
+
+    state.set (shade, 3.0f);
+    state.evaluate();
+    EXPECT_FALSE (draw (0));
+    EXPECT_FALSE (draw (1));
+
+    // However many evaluations went by since a drawing was drawn, it follows what it reads, and that alone
+    state.set (size, 12.0f);
+    state.evaluate();
+    state.evaluate();
+    state.set (shade, 0.25f);
+    state.evaluate();
+    EXPECT_TRUE (draw (0));
+    EXPECT_TRUE (draw (1));
+    EXPECT_FALSE (draw (0));
+    EXPECT_FALSE (draw (1));
 }

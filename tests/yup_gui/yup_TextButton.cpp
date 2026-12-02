@@ -292,3 +292,36 @@ TEST_F (TextButtonTest, AClickIsAPressReleasedOverTheEnabledButton)
     EXPECT_EQ (numClicks, 1);
     EXPECT_FALSE (textButton->isButtonDown());
 }
+
+TEST_F (TextButtonTest, TellsTheSizeItsTextNeedsAsTheSizeOfItsContent)
+{
+    const auto loaded = Font::loadFontFromFile (File (__FILE__).getParentDirectory().getParentDirectory().getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf"));
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+
+    const auto oldTheme = ApplicationTheme::getGlobalTheme();
+    ApplicationTheme::setGlobalTheme (createThemeVersion1());
+    ApplicationTheme::getGlobalTheme()->setDefaultFont (loaded.getValue().withHeight (12.0f));
+
+    textButton->setButtonText ("Play");
+    const auto size = textButton->getContentSize();
+    ASSERT_TRUE (size.has_value());
+
+    // Tall enough to show the text at the height of the font, which a button cuts to 60% of its own
+    EXPECT_FLOAT_EQ (size->getHeight(), 20.0f);
+    EXPECT_GT (size->getWidth(), size->getHeight());
+
+    // A button of that size shows its whole text at the height of the font
+    textButton->setSize (*size);
+    EXPECT_LE (textButton->getStyledText().getComputedTextBounds().getWidth(), textButton->getTextBounds().getWidth());
+
+    textButton->setButtonText ("Play from the start");
+    EXPECT_GT (textButton->getContentSize()->getWidth(), size->getWidth());
+    EXPECT_FLOAT_EQ (textButton->getContentSize()->getHeight(), 20.0f);
+
+    // A toggle button measures its text the same way
+    ToggleButton toggle;
+    toggle.setButtonText ("Play");
+    EXPECT_EQ (toggle.getContentSize(), size);
+
+    ApplicationTheme::setGlobalTheme (oldTheme.get());
+}

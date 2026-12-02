@@ -135,6 +135,24 @@ public:
     /** Returns the filter the content goes through, empty by default. */
     const FilterGraph& getFilter() const noexcept { return filter; }
 
+    /** Tells whether the raster of the content is kept once it went through the filter.
+
+        It is kept by default: a filter that changes then runs on it again without the content being drawn
+        again, which is what a filter that animates needs. A source whose content and filter are not meant
+        to change can let it go, and only keep what the filter made of it, half of what it holds. The content
+        is then drawn again, in a new canvas, when it is marked dirty, when it has to be larger or when the
+        filter is another one, and its raster is kept for the next paints, so that a source that goes on
+        changing for a while costs no more than one keeping it.
+
+        A source with no filter is painted with the raster of its content, which it always keeps.
+
+        @param shouldKeepContent  Whether the raster of the content outlives the filtering.
+    */
+    void setKeepsContent (bool shouldKeepContent) noexcept;
+
+    /** Returns true if the raster of the content is kept once it went through the filter. */
+    bool keepsContent() const noexcept { return keepsContentRaster; }
+
     /** Returns what the filter was last rendered with, which tells what prevented a shader it
         runs from being drawn (see FilterGraph::State::getShaderError).
     */
@@ -150,9 +168,14 @@ private:
     FilterGraph filter;
     FilterGraph::State filterState;
     GpuTexture::Ptr filtered;
+    int rasterWidth = 0;
+    int rasterHeight = 0;
     uint8 shrinkStreak = 0;
+    uint8 unchangedStreak = 0;
     bool dirty = true;
     bool rasterizing = false;
+    bool keepsContentRaster = true;
+    bool isFilterRendered = false;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PaintSource)
 };

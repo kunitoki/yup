@@ -70,6 +70,23 @@ TEST_F (AnchoredTextTests, PlacesTheBaselineOnTheAnchorPoint)
     EXPECT_GT (text.getBounds().getBottom(), 50.0f);
 }
 
+TEST_F (AnchoredTextTests, TheOutlineOfTheGlyphsIsInTheBoundsOfTheText)
+{
+    const auto font = loadFont (20.0f);
+    const AnchoredText text ("Hello", font, { 10.0f, 50.0f });
+
+    const auto outline = text.getOutline().getBounds();
+
+    ASSERT_FALSE (outline.isEmpty());
+    EXPECT_TRUE (text.getBounds().enlarged (1.0f).contains (outline));
+
+    // The glyphs start at the anchor, and stand on the baseline
+    EXPECT_NEAR (outline.getX(), 10.0f, 4.0f);
+    EXPECT_LT (outline.getY(), 50.0f);
+
+    EXPECT_TRUE (AnchoredText ("", font, { 10.0f, 50.0f }).getOutline().isEmpty());
+}
+
 TEST_F (AnchoredTextTests, AnchorsTheStartTheMiddleOrTheEndOfTheText)
 {
     const auto font = loadFont (20.0f);

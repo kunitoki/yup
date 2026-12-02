@@ -68,6 +68,7 @@ public:
     /** Returns the underlying provider, or nullptr if it was destroyed. */
     BindingProvider* getProvider() const noexcept { return provider; }
 
+    //==============================================================================
     /** Brings the reflected property table up to date with the provider's current properties.
 
         The type info is made again only when the provider exposes other properties, or the same ones
@@ -89,11 +90,23 @@ public:
     */
     bool ensureProperty (const Identifier& name);
 
+    //==============================================================================
     /** Bridges `pressed` state changes on @p component to gesture begin/end calls for @p property. */
     void trackGestures (Component& component, const Identifier& property);
 
     /** Stops gesture tracking on all tracked components, ending any active gestures. */
     void stopTrackingGestures();
+
+    /** Stops gesture tracking on all tracked components, leaving the gestures under way open.
+
+        A gesture stays open for the component and the property it is tracked for again with
+        trackGestures() while the component is still pressed, as when an interface is made again
+        during a drag. The others are ended by endSuspendedGestures().
+    */
+    void suspendGestureTracking();
+
+    /** Ends the gestures suspendGestureTracking() left open that were not tracked again. */
+    void endSuspendedGestures();
 
 private:
     struct Tracked
@@ -118,6 +131,7 @@ private:
     std::unique_ptr<ComponentTypeInfo> info;
     std::vector<BindingProvider::Property> foundByName;
     std::vector<Tracked> tracked;
+    std::vector<std::pair<WeakReference<Component>, Identifier>> suspended;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BindingModel)
 };

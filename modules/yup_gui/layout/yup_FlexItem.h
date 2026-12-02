@@ -99,9 +99,9 @@ public:
     //==============================================================================
     /** The width of the item.
 
-        A negative value (the default) means auto: the component's current
-        width is used (intrinsic/measured sizing). A value of 0 is a real
-        zero width.
+        A negative value (the default) means auto: the width of the content
+        of the component is used (see Component::getContentSize), or its
+        current width when it tells none. A value of 0 is a real zero width.
 
         On the cross axis an auto size is stretched by the default
         align-items: stretch; give an explicit size (or set alignSelf) to keep
@@ -111,9 +111,9 @@ public:
 
     /** The height of the item.
 
-        A negative value (the default) means auto: the component's current
-        height is used (intrinsic/measured sizing). A value of 0 is a real
-        zero height.
+        A negative value (the default) means auto: the height of the content
+        of the component is used (see Component::getContentSize), or its
+        current height when it tells none. A value of 0 is a real zero height.
 
         On the cross axis an auto size is stretched by the default
         align-items: stretch; give an explicit size (or set alignSelf) to keep

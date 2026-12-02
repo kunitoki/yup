@@ -79,10 +79,11 @@ public:
         /** The component the item positions, which may be null. */
         Component* associatedComponent = nullptr;
 
-        /** The width of the item, or -1 to take it from the alignment. */
+        /** The width of the item, or -1 to take it from the alignment: the area when stretched, else the width
+            of the content of the component (see Component::getContentSize), or the area when it tells none. */
         float width = -1.0f;
 
-        /** The height of the item, or -1 to take it from the alignment. */
+        /** The height of the item, or -1 to take it from the alignment, as the width is. */
         float height = -1.0f;
 
         /** How the item is placed horizontally. */

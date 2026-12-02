@@ -211,6 +211,34 @@ text { anchor: point (432, 40); textAnchor: middle; letterSpacing: 3; text: "anc
   <img class="dark-only rounded" src="../../_static/images/ui/yui/drawing_text_dark.jpg#gh-dark-mode-only" alt="A text centered in its bounds, one justified to their bottom right, and one centered on an anchor point of its baseline" width="640">
 </p>
 
+A font also tells where a text placed from an anchor lands, and gives its
+glyphs as a path. `font.textBounds (text, anchor)` is the box of the text, to
+size something to it, and `font.textOutline (text, anchor)` its glyphs, to
+fill as any `path` is, with a gradient or a pattern. Both take the `textAnchor`
+and the `letterSpacing` after the anchor. A `text` inside a `clipPath` clips to
+its glyphs:
+
+```yui
+let sunset: linearGradient (#ff8800, point (0, 0), palette.accent, point (1, 0));
+path { data: big.textOutline ("gradient", point (79, 42), middle); fillGradient: sunset.mappedTo (objectBounds); }
+
+let tag: small.textBounds ("sized to its text", point (255, 38), middle);
+rect { bounds: tag.enlarged (10, 4); cornerRadius: 12; fill: palette.accent.withAlpha (0.2); stroke: palette.accent; }
+text { anchor: point (255, 38); textAnchor: middle; text: "sized to its text"; font: small; fill: palette.text; }
+
+clip {
+    clipPath { text { anchor: point (432, 42); textAnchor: middle; text: "clipped"; font: big; } }
+    rect { bounds: rect (356, 4, 152, 56); fillPattern: Stripes; }
+}
+```
+
+<p align="center">
+  <img class="light-only rounded" src="../../_static/images/ui/yui/drawing_text-outlines_light.jpg#gh-light-mode-only" alt="A text filled with a gradient, a rounded box sized to the text it holds, and stripes cut to the letters of a text" width="640">
+  <img class="dark-only rounded" src="../../_static/images/ui/yui/drawing_text-outlines_dark.jpg#gh-dark-mode-only" alt="A text filled with a gradient, a rounded box sized to the text it holds, and stripes cut to the letters of a text" width="640">
+</p>
+
+Both are computed again only when the font, the text or what places it changes.
+
 ## Named colors
 
 `colors.<name>` is one of the `Colors` constants, spelled as in C++
@@ -282,11 +310,12 @@ overridden per component.
   diagnostic.
 - A `repeat` holding only shapes and `let`s runs each shape for every index
   before the next shape, as the rows of one program, which keeps long repeats
-  cheap. One holding a `group`, a `clip`, a `viewport`, a `use` or another
-  `repeat` is drawn turn after turn instead: everything it holds for the first
-  index, then for the second. The turns of repeats inside one another count
-  together towards the `4096`. A `repeat` can't hold a `layer`, a `pattern`, a
-  `marker` or a `use` painting a shader, however deep, nor define a `drawing`:
+  cheap. One holding anything else (a `group`, a `layer`, a `clip`, a
+  `viewport`, a `use`, another `repeat`, or the definition of a `drawing`, a
+  `pattern` or a `marker`), or a shape drawn with markers, is drawn turn after
+  turn instead: everything it holds for the first index, then for the second. The turns of repeats inside
+  one another count together towards the `4096`. Only a `use` painting a shader
+  can't be inside a `repeat`, however deep:
 
   ```yui
   repeat i in 0 .. 12 {
@@ -296,6 +325,15 @@ overridden per component.
       }
   }
   ```
+- What is defined inside a `repeat` is defined for each turn, and reads its
+  index: a `pattern` whose tile follows `i`, a `marker`, a `drawing`. It is
+  only visible to what the turn holds after it.
+- A `layer` with a [filter](#filters) and the tile of a `pattern` are kept as
+  pictures. Inside a `repeat` there is one picture for each turn drawing
+  something else, and one for all the turns drawing the same, as lamps that
+  only a `transform` around them moves. Many turns that differ take the
+  memory of as many layers: a glow that many is cheaper as the `feather` of
+  a shape.
 - In `.yui` documents, drawings can also read registered `BindingProvider` models
   directly (such as `params.cutoff`) in addition to component properties and
   `palette.<role>`.
@@ -327,19 +365,32 @@ clip { bounds: rect (420, 16, 56, 32); use Pair { bounds: rect (398, 2, 100, 60)
   <img class="dark-only rounded" src="../../_static/images/ui/yui/drawing_scopes_dark.jpg#gh-dark-mode-only" alt="Two overlapping circles faded by a group, faded by a layer, masked by a gradient and clipped to a rectangle" width="640">
 </p>
 
-The two kinds of `repeat` side by side: the ticks of a scale are the rows of
-one `line`, and the lamps of the ring above are a `group` drawn turn after turn:
+The kinds of `repeat` side by side: the ticks of a scale are the rows of one
+`line`, the lamps of the ring above are a `group` drawn turn after turn, and
+the bars of a meter are each a `layer` glowing through its own filter:
 
 ```yui
 repeat i in 0 .. 41 {
     line { from: point (4 + i * 5, bounds.height); to: point (4 + i * 5, bounds.height - (i % 5 == 0 ? 28 : 14));
            stroke: i < 26 ? palette.accent : palette.outline; strokeWidth: 2; cap: round; }
 }
+
+repeat i in 0 .. 8 {
+    let bar: rect (10 + i * 16, 14, 10, bounds.height - 28);
+
+    rect { bounds: bar; cornerRadius: 3; fill: palette.outline; }
+
+    layer {
+        visible: i < lit;
+        filter { bounds: bar.enlarged (9); blur { deviation: 3; result: halo; } composite { in: source; in2: halo; } }
+        rect { bounds: bar; cornerRadius: 3; fill: hsl (0.38 - i * 0.05, 0.8, 0.55); }
+    }
+}
 ```
 
 <p align="center">
-  <img class="light-only rounded" src="../../_static/images/ui/yui/drawing_repeat_light.jpg#gh-light-mode-only" alt="A scale of ticks drawn by a repeat of lines, and a ring of lamps drawn by a repeat of groups" width="560">
-  <img class="dark-only rounded" src="../../_static/images/ui/yui/drawing_repeat_dark.jpg#gh-dark-mode-only" alt="A scale of ticks drawn by a repeat of lines, and a ring of lamps drawn by a repeat of groups" width="560">
+  <img class="light-only rounded" src="../../_static/images/ui/yui/drawing_repeat_light.jpg#gh-light-mode-only" alt="A scale of ticks drawn by a repeat of lines, a ring of lamps drawn by a repeat of groups, and a meter of bars each glowing through the filter of its layer" width="640">
+  <img class="dark-only rounded" src="../../_static/images/ui/yui/drawing_repeat_dark.jpg#gh-dark-mode-only" alt="A scale of ticks drawn by a repeat of lines, a ring of lamps drawn by a repeat of groups, and a meter of bars each glowing through the filter of its layer" width="640">
 </p>
 
 ## View boxes and viewports
@@ -545,8 +596,8 @@ drawing Chart {
   and when they read the component next to an `image`, an `svg` read from a
   file or a shape with markers. Its content is clipped to the tile.
 - `markerStart` is drawn at the first vertex of every sub-path, `markerEnd` at
-  the last one unless the sub-path is closed, `markerMid` at the others. A shape
-  run as a row of a `repeat` can't have markers.
+  the last one unless the sub-path is closed, `markerMid` at the others. The
+  shapes of a `repeat` are drawn with theirs, each turn its own.
 
 ## Clipping to shapes
 
@@ -570,8 +621,8 @@ clip {
 </p>
 
 The outlines of the shapes of a `clipPath` are added up, and several `clipPath`
-blocks intersect. A `clipPath` holds shapes, `let`s and `repeat`s; a `text` has
-no outline to clip to.
+blocks intersect. A `clipPath` holds shapes, `let`s and `repeat`s. A `text` is a
+shape there: what the clip holds shows through its glyphs.
 
 ## Filters
 
@@ -629,6 +680,9 @@ layer {
   read the component next to an `image`, an `svg` read from a file or a shape
   with markers. The filter only runs again when the picture or one of its values
   changes. It needs a GPU: without one the layer is drawn as it is.
+- A layer whose picture never changes, with a filter made of plain values, only
+  keeps what the filter made of it. Any other keeps its picture too, so that a
+  filter that animates does not have it drawn again.
 - A layer with a `filter` can't have a `mask`: put it inside the masked layer.
 - A `use` in a filter names a shader, never a drawing. Its properties are
   expressions, its `resolution` and `scale` are in pixels of the screen, and it
@@ -954,7 +1008,7 @@ offending element and property:
 ```text
 Knob/layer[0]/arc#value.to: Unknown symbol 'avv'
 drawing/circle[0]: missing the required property 'radius'
-drawing/repeat[0]/layer[0]: a 'layer' can't be nested inside a repeat
+Screen/repeat[0]/use[0]: the shader 'Rings' can't be painted inside a repeat
 Screen/use[0]: the shader 'Crt' reads a picture, run it in the 'filter' of a layer or as an 'effect:'
 drawing/vertex[0]: a 'vertex' is one point of a line, it can only be among the shapes of a 'repeat' giving the others
 Field/part[1]: the component has no part 'icon', it has selection, text, caret
@@ -1086,7 +1140,8 @@ component paints, not its children.
   or knobs that all move together, are slower cached. It also takes the memory
   of a texture the size of the component.
 - The drawing is painted again when its component is repainted: when one of
-  its properties changes, when it is resized, when it or a parent is enabled or
+  its properties or one of the states the drawing reads changes, when it is
+  resized, when it or a parent is enabled or
   disabled or given a palette, and when a property the drawing reads from
   another component changes. It is also painted again when the application
   theme changes. A property the drawing only inherits from a parent does not
@@ -1097,15 +1152,10 @@ component paints, not its children.
 
 ## Limitations
 
-- A semi-transparent or masked `layer` is rendered offscreen at the logical size
-  of the component, so it can look soft on high-density displays.
-- A `repeat` can't hold a `layer`, a `pattern` or a `marker`: a glow inside
-  one is the `feather` of a shape, not a filter. It can't hold a `use` painting
-  a shader either: the shader draws the repetition itself.
-- The tile of a `pattern` is an image: it is drawn at the size it has in the
-  component, and looks soft when the shape it fills is scaled up much further.
-- Text has no outline: it can't be part of a `clipPath`, and has no
-  `objectBounds` when placed from an `anchor`.
+- A `repeat` can't hold a `use` painting a shader: the shader draws the
+  repetition itself.
+- A filtered `layer` and a `pattern` inside a `repeat` keep a picture for each
+  turn drawing something else, so their memory grows with the turns.
 - A drawing has no time of its own: what moves is a property of the component,
   as the `phase` of a `ProgressBar`, or a property a stylesheet animates with
   a transition. A shader painted by a `use` is given the time.

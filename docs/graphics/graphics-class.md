@@ -183,6 +183,11 @@ if (! g.drawSource (badge, { 10.0f, 10.0f, 64.0f, 64.0f }))
   box is lost: leave room around the content for blurs and shadows.
 - The content is only drawn again after `markDirty()`, and the filter only runs
   again when the content or the filter changes.
+- A source keeps two rasters: its content, and what the filter made of it. One
+  whose content and filter are not meant to change can let go of the first with
+  `setKeepsContent (false)`. It still paints the same, and draws its content in
+  a new canvas if it is ever marked dirty. Keep the default for a filter that
+  animates, which runs again on the content it kept.
 - `Graphics::copyPaint` gives the Graphics of `paintContent` the fill and the
   stroke of the one being drawn in, for content that carries on with them.
 
@@ -390,7 +395,10 @@ if (layer.isValid())
 </p>
 
 Inside the layer, coordinates are layer-local: the target area's top-left is
-`(0, 0)`.
+`(0, 0)`. The layer has the pixels its area takes on the screen where it is
+begun, with the scale of the display and the transform of the Graphics, so
+what is drawn through a layer is as sharp as what is drawn without one. One
+larger than 4096 x 4096 pixels has fewer.
 
 A layer can also be masked. Pass `enableMasking` when beginning it, then draw the
 mask into the Graphics `addMask()` returns, which has the layer's size and

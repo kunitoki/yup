@@ -149,6 +149,50 @@ def test_tells_whether_its_outputs_are_up_to_date_without_evaluating():
 
 #==================================================================================================
 
+def test_tells_whether_an_input_was_set_since_the_last_evaluation():
+    context = yup.ExpressionContext()
+    context.addInput("x", "float")
+
+    state = yup.ExpressionState(yup.CompiledExpression.compile("a = x * 2", context))
+    assert state.hasChangedInputs()
+    assert state.getNumEvaluatedRows() == 0
+
+    state.set("x", 2.0)
+    state.evaluate()
+    assert not state.hasChangedInputs()
+    assert state.getNumEvaluatedRows() == 1
+
+    state.set("x", 2.0)
+    assert not state.hasChangedInputs()
+
+    state.set("x", 3.0)
+    assert state.hasChangedInputs()
+
+#==================================================================================================
+
+def test_tells_the_version_of_an_output_across_evaluations():
+    context = yup.ExpressionContext()
+    context.addInput("x", "float")
+    context.addInput("y", "float")
+
+    state = yup.ExpressionState(yup.CompiledExpression.compile("a = x * 2; b = y + 1", context))
+    state.set("x", 1.0)
+    state.set("y", 1.0)
+    state.evaluate()
+
+    version_of_a = state.getOutputVersion(0)
+    version_of_b = state.getOutputVersion(1)
+
+    # However many evaluations went by, an output has another version once what it reads changed
+    state.set("x", 2.0)
+    state.evaluate()
+    state.evaluate()
+
+    assert state.getOutputVersion(0) > version_of_a
+    assert state.getOutputVersion(1) == version_of_b
+
+#==================================================================================================
+
 def test_multiple_outputs_and_sub_expressions():
     context = yup.ExpressionContext()
     context.addInput("x", "double")

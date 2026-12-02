@@ -183,6 +183,14 @@ const ComponentTypeInfo* resolveType (const std::vector<YuiToolSource>& sources,
     return nullptr;
 }
 
+// True for what holds the components, or the statements, of the block it is in: a repeat, and the blocks of a condition
+bool isPassedThrough (const YuiToolBlock& block)
+{
+    const auto keyword = block.getKeyword();
+
+    return keyword == "repeat" || keyword == "if" || keyword == "else";
+}
+
 // True for what follows a property or an arrow, as the block of a handler is: it holds no element
 bool isValueBlock (const YuiToolBlock& block)
 {
@@ -338,7 +346,7 @@ void addSymbols (const YuiToolIndex& index, const YuiToolBlock& parent, bool are
 {
     for (const auto& block : parent.blocks)
     {
-        if (! areRules && block->getKeyword() == "repeat")
+        if (! areRules && isPassedThrough (*block))
         {
             addSymbols (index, *block, false, symbols);
             continue;
@@ -598,6 +606,53 @@ void addMembersOf (Completions& found, const std::vector<YuiToolSource>& sources
     }
 }
 
+// The fields of the event a handler names, as `e` in `onPress: (e) => action ("at", e.x)`: those of the argument
+// of the signal the name stands for. Returns false when the name is not one of the handler the place is in
+bool addEventFields (Completions& found, const std::vector<YuiToolSource>& sources, const std::vector<const YuiToolBlock*>& chain, const String& owner, int offset)
+{
+    const auto& index = *sources.front().index;
+    const YuiToolBlock* element = nullptr;
+
+    for (auto block = chain.rbegin(); block != chain.rend() && element == nullptr; ++block)
+        if (! isPassedThrough (**block) && ! isValueBlock (**block))
+            element = *block;
+
+    if (element == nullptr || element->open < 0)
+        return false;
+
+    // The handler is the one of the last arrow before the place, whose names follow the signal and its colon
+    const auto code = index.getCode (element->open + 1, offset);
+    const auto arrow = code.lastIndexOf ("=>");
+    const auto names = arrow >= 0 ? code.substring (0, arrow).trimEnd() : String();
+    const auto opening = names.lastIndexOfChar ('(');
+    const auto head = opening >= 0 ? names.substring (0, opening).trimEnd() : String();
+
+    if (! names.endsWithChar (')') || ! head.endsWithChar (':'))
+        return false;
+
+    auto arguments = StringArray::fromTokens (names.substring (opening + 1, names.length() - 1), ",", "");
+    arguments.trim();
+
+    const auto argumentIndex = arguments.indexOf (owner);
+    const auto named = head.dropLastCharacters (1).trimEnd();
+    auto nameStart = named.length();
+
+    while (nameStart > 0 && YuiToolIndex::isPartOfName (named[nameStart - 1]))
+        --nameStart;
+
+    const auto signalName = named.substring (nameStart);
+    const auto* info = argumentIndex >= 0 && signalName.isNotEmpty() ? resolveType (sources, findTypeName (*element)) : nullptr;
+    const auto* signal = info != nullptr ? info->findSignal (Identifier (signalName)) : nullptr;
+
+    if (signal == nullptr || argumentIndex >= static_cast<int> (signal->arguments.size()))
+        return false;
+
+    for (const auto& field : signal->arguments[static_cast<std::size_t> (argumentIndex)].fields)
+        found.add (field.name.toString(), "field", ComponentProperty::getTypeName (field.type));
+
+    return true;
+}
+
 // The values a property takes: the drawings, the palettes and the shaders declared, or those of an enumeration
 void addValuesOf (Completions& found, const std::vector<YuiToolSource>& sources, const String& property, const YuiToolBlock* inner, bool inString)
 {
@@ -715,7 +770,7 @@ void addStatements (Completions& found, const std::vector<YuiToolSource>& source
 {
     if (chain.empty())
     {
-        for (const auto* keyword : { "import", "tokens", "palette", "drawing", "shader", "component", "style" })
+        for (const auto* keyword : { "import", "tokens", "function", "palette", "drawing", "shader", "component", "style" })
             found.add (keyword, "keyword");
 
         addTypes (found, sources);
@@ -781,7 +836,7 @@ void addStatements (Completions& found, const std::vector<YuiToolSource>& source
 
     for (auto block = chain.rbegin(); block != chain.rend(); ++block)
     {
-        if ((*block)->getKeyword() != "repeat")
+        if (! isPassedThrough (**block))
         {
             element = *block;
             break;
@@ -793,6 +848,13 @@ void addStatements (Completions& found, const std::vector<YuiToolSource>& source
         found.add ("property", "keyword");
         found.add ("signal", "keyword");
     }
+
+    for (const auto* keyword : { "repeat", "if" })
+        found.add (keyword, "keyword");
+
+    // The body of a component declared tells where the children of its uses go
+    if (topKeyword == "component")
+        found.add ("children", "keyword");
 
     addTypes (found, sources);
     addTypeMembers (found, sources, findTypeName (*element));
@@ -823,7 +885,7 @@ var complete (const std::vector<YuiToolSource>& sources, int offset, const YuiTo
         int start = 0;
         const auto owner = index.findNameAt (typed - 1, start);
 
-        if (owner.isNotEmpty() && index.getCodeAt (start - 1) != '.')
+        if (owner.isNotEmpty() && index.getCodeAt (start - 1) != '.' && ! addEventFields (found, sources, chain, owner, start))
             addMembersOf (found, sources, owner, models);
 
         return found.toJson();
@@ -889,8 +951,26 @@ var complete (const std::vector<YuiToolSource>& sources, int offset, const YuiTo
     // A statement, which a line, a brace or a semicolon is followed by, and not in what a handler does
     const auto startsStatement = written.isEmpty() || written.endsWithChar ('{') || written.endsWithChar (';');
 
-    if (startsStatement && (inner == nullptr || ! isValueBlock (*inner)))
+    // The block the statement is one of, past the conditions it is written in: a handler, or an element
+    const auto* owner = inner;
+
+    for (auto block = chain.rbegin(); block != chain.rend(); ++block)
+    {
+        owner = *block;
+
+        if (! isPassedThrough (**block))
+            break;
+    }
+
+    const auto isInHandler = owner != nullptr && isValueBlock (*owner);
+
+    if (startsStatement && ! isInHandler)
         addStatements (found, sources, chain);
+
+    // What a handler does is a list of calls, each run or not by a condition
+    if (startsStatement && isInHandler)
+        for (const auto* call : { "action", "set", "edit", "take", "pass", "drag", "startDrag", "if", "else" })
+            found.add (call, "keyword");
 
     return found.toJson();
 }
@@ -1033,7 +1113,7 @@ var describeHover (const std::vector<YuiToolSource>& sources, int offset)
     const YuiToolBlock* element = nullptr;
 
     for (auto block = chain.rbegin(); block != chain.rend() && element == nullptr; ++block)
-        if ((*block)->getKeyword() != "repeat" && ! isValueBlock (**block))
+        if (! isPassedThrough (**block) && ! isValueBlock (**block))
             element = *block;
 
     const auto* info = element != nullptr ? resolveType (sources, findTypeName (*element)) : nullptr;

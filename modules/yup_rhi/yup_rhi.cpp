@@ -47,13 +47,14 @@
 #endif
 
 #elif YUP_LINUX || YUP_WASM || YUP_ANDROID
-#if YUP_EMSCRIPTEN && RIVE_WEBGPU
-#include <emscripten/emscripten.h>
-#include <webgpu/webgpu.h>
-#include <webgpu/webgpu_cpp.h>
-#elif YUP_EMSCRIPTEN && RIVE_WEBGL
+#if YUP_EMSCRIPTEN && (RIVE_WEBGPU || RIVE_WEBGL)
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
+#endif
+
+#if YUP_EMSCRIPTEN && RIVE_WEBGPU
+#include <webgpu/webgpu.h>
+#include <webgpu/webgpu_cpp.h>
 #endif
 
 #include <rive/renderer/gl/gles3.hpp>
@@ -92,7 +93,7 @@ YUP_END_IGNORE_WARNINGS_GCC_LIKE
 #include "native/yup_GpuDevice_d3d.cpp"
 #endif
 
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
 #include "native/yup_GpuDevice_opengl.cpp"
 #endif
 

@@ -404,7 +404,9 @@ if (YUP_PLATFORM_DESKTOP AND TARGET ${plugin_client_target_name})
         set_source_files_properties (
             "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_auv3.mm"
             PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-        target_link_libraries (${plugin_client_target_name} PRIVATE "-framework CoreAudioKit")
+        target_link_libraries (${plugin_client_target_name} PRIVATE
+            "-framework CoreAudioKit"
+            "-framework AVFoundation")
     endif()
 endif()
 

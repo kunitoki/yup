@@ -31,7 +31,10 @@ class ComponentTestHelper;
 #endif
 
 class ComponentDocument;
+class ComponentInputSignals;
 class ComponentTypeInfo;
+class DragAndDropTarget;
+struct DragAndDropSourceDetails;
 class FrameAttachment;
 class StyleContext;
 class StyleSheet;
@@ -1341,9 +1344,10 @@ public:
 
     /** Called on the parent when something changing how a direct child is laid out changes.
 
-        This happens when the child's visibility changes, or when one of its layout item properties
+        This happens when the child's visibility changes, when one of its layout item properties
         (`flexGrow`, `margin`, `gridArea`, ...) is set, removed or computed differently by a
-        stylesheet. Layout containers override it to lay their children out again.
+        stylesheet, or when the size of its content changes (see contentSizeChanged). Layout
+        containers override it to lay their children out again.
 
         @param child The direct child whose layout changed.
 
@@ -1359,6 +1363,28 @@ public:
         @see childLayoutChanged, ComponentProperty::layoutEffect
     */
     virtual void layoutPropertyChanged();
+
+    /** Returns the size the content of the component needs, when the component can tell one.
+
+        A layout asks it for a child that is given no size. A Label, a TextButton and a ToggleButton answer
+        the size of their text, and a component a style is set on answers what the style tells
+        (see ComponentStyle::getContentSize), which for a drawing is the size of its `viewBox`. That is
+        what the default implementation does.
+
+        @return The size, or nothing for a component that can't tell one: a layout then takes the size it has.
+
+        @see contentSizeChanged, FlexBox, StackLayout, LayoutComponent::setFitContent
+    */
+    virtual std::optional<Size<float>> getContentSize() const;
+
+    /** Tells the parent that getContentSize() may answer another size, for a layout to place the component again.
+
+        The parent hears it as childLayoutChanged(). A component overriding getContentSize() calls it when
+        what it measures changes.
+
+        @see getContentSize, childLayoutChanged
+    */
+    void contentSizeChanged();
 
     /** Called on a child when its index amongst its parent's children changes.
 
@@ -1402,16 +1428,41 @@ public:
 
         An override can only take area away: a point outside the component's bounds never
         reaches it, whatever this returns, because the parent rejects the point before
-        asking. The default implementation accepts the whole of getLocalBounds().
+        asking. The default implementation accepts the area of getHitShape(), the whole of
+        getLocalBounds() unless another shape was set.
 
         @param x The x coordinate to test, relative to this component's top left.
         @param y The y coordinate to test, relative to this component's top left.
 
         @return True if the point counts as being inside this component.
 
-        @see findComponentAt
+        @see findComponentAt, setHitShape
      */
     virtual bool hitTest (float x, float y);
+
+    /** The area of a component that takes the pointer, for the ones that don't override hitTest(). */
+    enum class HitShape : uint8
+    {
+        bounds,  /**< The whole of the bounds, the default. */
+        ellipse, /**< The ellipse fitting the bounds. */
+        drawing, /**< What the style of the component paints (see ComponentStyle::getOutline), the bounds for a style telling none. The outline is asked once, then again after the component is repainted. */
+        none     /**< Nothing: the pointer goes to what is behind the component, or to its parent. What the component holds takes no pointer either. */
+    };
+
+    /**
+        Sets the area of the component that takes the pointer.
+
+        It is the `hitShape` property of `.yui` documents and stylesheets. A component overriding
+        hitTest() decides by itself and ignores it.
+
+        @param newHitShape The area taking the pointer.
+
+        @see hitTest
+     */
+    void setHitShape (HitShape newHitShape);
+
+    /** Returns the area of the component that takes the pointer. @see setHitShape */
+    HitShape getHitShape() const noexcept;
 
     /**
         Find the child component at a given point.
@@ -1710,8 +1761,8 @@ public:
     /**
         Called when the mouse button is double clicked.
 
-        It is not called when a component listener takes the double click
-        (see ComponentListener::componentDoubleClicked).
+        It is not called when a handler of the `onDoubleClick` signal takes the double click,
+        which it does unless it passes it on.
 
         @param event The mouse event.
      */
@@ -2271,6 +2322,7 @@ protected:
         by a `:checked` rule, after the state changed.
     */
     void markStyleDirty();
+    void sendStyleClassesChanged();
 
     /** @internal This is used by subclasses to simplify sending notifications. */
     template <class F>
@@ -2324,6 +2376,15 @@ private:
     void internalMouseDoubleClick (const MouseEvent& event);
     void internalMouseWheel (const MouseEvent& event, const MouseWheelData& wheelData);
     void internalGesture (const GestureEvent& event);
+    enum class DropPhase
+    {
+        enter,
+        move,
+        exit,
+        drop
+    };
+
+    bool internalDragAndDrop (DropPhase phase, const DragAndDropSourceDetails& details);
     bool internalKeyDown (const KeyPress& keys, const Point<float>& position);
     bool internalKeyUp (const KeyPress& keys, const Point<float>& position);
     void internalTextInput (const String& text);
@@ -2338,6 +2399,7 @@ private:
     void internalSafeAreaChanged();
     void internalUserTriedToCloseWindow();
     void internalHierarchyChanged();
+    void sendChildrenChanged();
     void internalVisibilityChanged();
     void internalAttachedToNative();
     void internalDetachedFromNative();
@@ -2345,8 +2407,7 @@ private:
     void takeKeyboardFocus (FocusChangeType cause);
     void handleKeyboardFocusFromClick();
 
-    using KeyHandler = bool (Component::*) (const KeyPress&, const Point<float>&);
-    bool dispatchKey (const KeyPress& keys, const Point<float>& position, KeyHandler handler);
+    bool dispatchKey (const KeyPress& keys, const Point<float>& position, bool isDown);
 
     void updateMouseCursor();
 
@@ -2424,6 +2485,7 @@ private:
     GpuCanvas::Ptr renderSubtreeOffscreen (GraphicsContext& ctx, float opacity, bool renderContinuous, float scale, GpuCanvas::Ptr reuseCanvas = nullptr, const std::optional<RectangleList<float>>& dirtyRegion = std::nullopt, bool holdPaintMargin = false);
     std::optional<RectangleList<float>> takeEffectDirtyRegion (bool renderContinuous);
     void markEffectCanvasDirty();
+    void markPaintStale() noexcept;
     void invalidateCanvasesIfThemeChanged();
     GpuCanvas::Ptr renderSnapshotOffscreen (GraphicsContext& ctx, bool includeEffects, float scale, GpuCanvas::Ptr reuseCanvas = nullptr);
 
@@ -2434,6 +2496,9 @@ private:
     friend class ComponentNative;
     friend class ComponentDocument;
     friend class ComponentEffect;
+    friend class ComponentInputSignals;
+    friend class DragAndDropTarget;
+    friend class DragAndDropManager;
     friend class SDLComponentNative;
     friend class PointerSimulator;
     friend class StyleContext;
@@ -2473,6 +2538,8 @@ private:
     PropertyWrite* propertyWrite = nullptr;
     MouseCursor mouseCursor;
     GestureType wantedGestures = GestureType::none;
+    std::unique_ptr<ComponentInputSignals> inputSignals;
+    std::unique_ptr<Path> hitOutline;
     ComponentEffect::Ptr componentEffect;
     std::optional<float> windowAspectRatio;
     GpuCanvas::Ptr cachedTextureCanvas;
@@ -2488,6 +2555,7 @@ private:
     uint32 cachedThemeStyleGeneration = 0;
     float contentScale = 1.0f;
     uint8 opacity = 255;
+    HitShape hitShape = HitShape::bounds;
     bool suppressChildBoundsChanged = false;
     std::atomic_bool isRepainting { false };
     std::atomic_bool subtreeDirty { true };

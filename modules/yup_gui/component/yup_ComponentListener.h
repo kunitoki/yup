@@ -28,7 +28,15 @@ class Component;
 
 //==============================================================================
 
-/** A base class for receiving component lifecycle and paint measurement events. */
+/** A base class for receiving what happens to a component: where it is, what it holds and is held by,
+    whether it shows, the properties it changes and how long it takes to paint.
+
+    What a component tells by name reaches componentPropertyChanged(): among others `enabled`, also when
+    an ancestor is what was disabled, `focused`, `hovered`, `pressed`, `opacity` and `transform`. The
+    pointer is followed with a MouseListener and gestures with a GestureListener.
+
+    @see Component::addComponentListener
+*/
 class YUP_API ComponentListener
 {
 public:
@@ -47,6 +55,35 @@ public:
         ignoreUnused (component);
     }
 
+    /** Called when a component starts or stops showing: it is made visible or hidden, or one of the
+        components it is in is.
+
+        @see Component::isShowing, Component::visibilityChanged
+    */
+    virtual void componentVisibilityChanged (Component& component)
+    {
+        ignoreUnused (component);
+    }
+
+    /** Called when a child is added to a component, removed from it or moved among its children.
+
+        @see Component::childrenChanged
+    */
+    virtual void componentChildrenChanged (Component& component)
+    {
+        ignoreUnused (component);
+    }
+
+    /** Called when a component, or one of the components it is in, is added to a parent, removed from
+        one or moved among the children of the one it has.
+
+        @see Component::parentHierarchyChanged
+    */
+    virtual void componentParentHierarchyChanged (Component& component)
+    {
+        ignoreUnused (component);
+    }
+
     /** Called when a component is about to be deleted. */
     virtual void componentBeingDeleted (Component& component)
     {
@@ -61,24 +98,6 @@ public:
     virtual void componentPropertyChanged (Component& component, const Identifier& name)
     {
         ignoreUnused (component, name);
-    }
-
-    /** Called when an enabled component is double clicked, before the component itself is told.
-
-        Return true to take the double click: Component::mouseDoubleClick() is then not called, so
-        what the component does itself on a double click, as a Slider going back to its default
-        value, does not happen. The other listeners are still asked, and the mouse listeners are
-        told as before. It is how the `onDoubleClick` handlers of `.yui` run.
-
-        @param component  The component that was double clicked.
-        @param event      The mouse event, relative to the component.
-
-        @returns True to handle the double click in place of the component.
-    */
-    virtual bool componentDoubleClicked (Component& component, const MouseEvent& event)
-    {
-        ignoreUnused (component, event);
-        return false;
     }
 
     /** Called after a component paint pass completes with measured paint data.

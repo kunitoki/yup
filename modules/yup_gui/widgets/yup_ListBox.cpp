@@ -108,6 +108,8 @@ struct ListBoxIds
     static inline const Identifier items { "items" };
     static inline const Identifier selectedRow { "selectedRow" };
     static inline const Identifier orientation { "orientation" };
+    static inline const Identifier rowSize { "rowSize" };
+    static inline const Identifier rowSpacing { "rowSpacing" };
     static inline const Identifier scrollPosition { "scrollPosition" };
     static inline const Identifier refreshing { "refreshing" };
     static inline const Identifier refreshProgress { "refreshProgress" };
@@ -146,10 +148,20 @@ const ComponentTypeInfo& ListBox::getClassTypeInfo()
                                          listBox.selectRow (row);
                                  }, {}, "The index of the selected row, or -1 when nothing is selected.")
                                  .enumeration (ListBoxIds::orientation, { "vertical", "horizontal" }, &ListBox::getOrientation, &ListBox::setOrientation, "The direction the rows are laid out in.")
+                                 .styleableProperty (ListBoxIds::rowSize, &ListBox::getRowSize, &ListBox::setRowSize, 24.0, "How long a row is along the list, when the row does not tell.")
+                                 .styleableProperty (ListBoxIds::rowSpacing, &ListBox::getRowSpacing, &ListBox::setRowSpacing, 0.0, "The space kept between the rows.")
                                  .readOnly (ListBoxIds::scrollPosition, &ListBox::getScrollPosition, 0.0, "How far the content is scrolled from its start, negative while it is pulled past it.")
                                  .state (ListBoxIds::refreshing, &ListBox::isRefreshing, false, "Whether a pull to refresh is under way.")
                                  .readOnly (ListBoxIds::refreshProgress, &ListBox::getPullToRefreshProgress, 0.0, "How far the content was pulled toward a refresh, from 0 to 1.")
                                  .signal ("onSelectionChanged", &ListBox::onSelectionChanged, "Emitted when the selected rows change")
+                                 .childAttacher ([] (Component& parent, Component& child)
+                                 {
+                                     static_cast<ListBox&> (parent).keepRowComponent (child);
+                                 })
+                                 .childArranger ([] (Component& parent, Span<Component* const> children)
+                                 {
+                                     static_cast<ListBox&> (parent).setRowComponents (children);
+                                 })
                                  .build();
 
     return info;
@@ -387,6 +399,146 @@ struct ListBox::ItemsModel : public ListBoxModel
     StringArray items;
 };
 
+/* The rows of a list that are components of someone else: each is shown in its row by a holder the list owns. A
+   component that is in no row, as one out of view, is kept in a store that shows nothing, so it stays inside the
+   list and what it reads of the components around it, as their tokens and their style, is still in its reach. */
+struct ListBox::ComponentRowsModel : public ListBoxModel
+{
+    explicit ComponentRowsModel (ListBox& ownerToUse)
+        : owner (ownerToUse)
+    {
+        store.onLayoutChanged = [this] (Component& row) { owner.rowLayoutChanged (row); };
+        owner.addChildComponent (store);
+    }
+
+    int getNumRows() override
+    {
+        return static_cast<int> (rows.size());
+    }
+
+    float getRowSize (int rowIndex) override
+    {
+        const auto* row = isPositiveAndBelow (rowIndex, getNumRows()) ? rows[static_cast<size_t> (rowIndex)].get() : nullptr;
+
+        if (row == nullptr)
+            return 0.0f;
+
+        const bool isVertical = owner.getOrientation() == Orientation::vertical;
+
+        if (const auto preferred = RowContentHolder::getPreferredLength (*row, isVertical))
+            return *preferred;
+
+        if (const auto content = row->getContentSize())
+            return isVertical ? content->getHeight() : content->getWidth();
+
+        return 0.0f;
+    }
+
+    void refreshRowComponent (int rowIndex, [[maybe_unused]] bool isSelected, std::unique_ptr<Component>& component) override
+    {
+        auto& holder = reuseOrCreate<RowContentHolder> (component);
+        holder.show (isPositiveAndBelow (rowIndex, getNumRows()) ? rows[static_cast<size_t> (rowIndex)].get() : nullptr);
+
+        // A press on a control of a row selects the row, as one beside the control does
+        holder.onPress = [this, rowIndex]
+        {
+            if (! owner.isRowSelected (rowIndex))
+                owner.handleRowSelection (rowIndex, false, false);
+        };
+
+        holder.onLayoutChanged = [this] (Component& row) { owner.rowLayoutChanged (row); };
+    }
+
+    ListBox& owner;
+    RowContentHolder::Store store;
+    std::vector<WeakReference<Component>> rows;
+};
+
+/* A row made of a component is as long as the component asks: the rows are laid out again once it asks otherwise. */
+void ListBox::rowLayoutChanged (const Component& row)
+{
+    if (componentRowsModel == nullptr || model != componentRowsModel.get())
+        return;
+
+    const auto& rows = componentRowsModel->rows;
+
+    const auto found = std::find_if (rows.begin(), rows.end(), [&row] (const auto& known)
+    {
+        return known.get() == std::addressof (row);
+    });
+
+    const auto index = static_cast<int> (std::distance (rows.begin(), found));
+
+    if (found != rows.end() && index < numRows && readRowSize (index) != rowSizes[static_cast<size_t> (index)])
+        updateContent();
+}
+
+/* Keeps a component inside the list from the start, to be a row once the others are made. */
+void ListBox::keepRowComponent (Component& component)
+{
+    if (componentRowsModel == nullptr)
+        componentRowsModel = std::make_unique<ComponentRowsModel> (*this);
+
+    componentRowsModel->store.addChildComponent (component);
+}
+
+void ListBox::setRowComponents (Span<Component* const> newRows)
+{
+    // A list whose rows are someone else's is left to them when it is given no component
+    if (newRows.empty() && (componentRowsModel == nullptr || model != componentRowsModel.get()))
+        return;
+
+    if (componentRowsModel == nullptr)
+        componentRowsModel = std::make_unique<ComponentRowsModel> (*this);
+
+    auto& rows = componentRowsModel->rows;
+
+    const bool areSame = model == componentRowsModel.get()
+                      && rows.size() == newRows.size()
+                      && std::equal (rows.begin(), rows.end(), newRows.begin(), [] (const auto& row, const Component* newRow)
+    {
+        return row.get() == newRow;
+    });
+
+    if (areSame)
+        return;
+
+    auto& store = componentRowsModel->store;
+
+    // A component that is a row no longer is let go of, by the row that showed it and by the list
+    for (const auto& row : rows)
+    {
+        if (row == nullptr || std::find (newRows.begin(), newRows.end(), row.get()) != newRows.end())
+            continue;
+
+        if (auto* holder = dynamic_cast<RowContentHolder*> (row->getParentComponent()))
+            holder->show (nullptr);
+
+        if (row->getParentComponent() == std::addressof (store))
+            store.removeChildComponent (*row);
+    }
+
+    rows.clear();
+
+    for (auto* row : newRows)
+    {
+        if (row == nullptr)
+            continue;
+
+        // One that is nowhere is kept by the list until a row shows it
+        if (row->getParentComponent() == nullptr)
+            store.addChildComponent (*row);
+
+        row->setWantsMouseEvents (false, true);
+        rows.emplace_back (row);
+    }
+
+    if (model != componentRowsModel.get())
+        setModel (componentRowsModel.get());
+    else
+        updateContent();
+}
+
 void ListBox::setModel (ListBoxModel* newModel)
 {
     if (model == newModel)
@@ -396,6 +548,16 @@ void ListBox::setModel (ListBoxModel* newModel)
     const auto previousSelectedRow = getSelectedRow();
 
     destroyAllRows();
+
+    // The components that were the rows are let go of when the list is given another model
+    if (componentRowsModel != nullptr && model == componentRowsModel.get())
+    {
+        for (const auto& row : componentRowsModel->rows)
+            if (row != nullptr && row->getParentComponent() == std::addressof (componentRowsModel->store))
+                componentRowsModel->store.removeChildComponent (*row);
+
+        componentRowsModel->rows.clear();
+    }
 
     model = newModel;
     selectedRows.clear();

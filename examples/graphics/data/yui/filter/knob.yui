@@ -6,6 +6,11 @@
 drawing PorcelainKnob {
     property bezelSize: number = 0.8;   // the bezel radius, relative to the scale
     property capSize: number = 0.64;    // the cap radius, relative to the scale
+    property normalized: number = 0.0;
+    property thumbColor: color = #ffffff;
+    property textColor: color = #ffffff;
+    property trackColor: color = #ffffff;
+    property label: string = "knob";
 
     let size: min (bounds.width, bounds.height);
     let c: bounds.center;
@@ -33,7 +38,7 @@ drawing PorcelainKnob {
     text { id: min; bounds: labelBox.withCenter (polar (c, r * 1.12, a0)); text: "MIN"; font: labelFont; fill: scale; }
     text { id: med; bounds: labelBox.withCenter (polar (c, r * 1.2, 270deg)); text: "MED"; font: labelFont; fill: scale; }
     text { id: max; bounds: labelBox.withCenter (polar (c, r * 1.12, a0 + sweep)); text: "MAX"; font: labelFont; fill: scale; }
-    text { id: name; bounds: labelBox.withCenter (polar (c, r * 1.05, 90deg)); text: parent.label; font: labelFont; fill: scale; }
+    text { id: name; bounds: labelBox.withCenter (polar (c, r * 1.05, 90deg)); text: label; font: labelFont; fill: scale; }
 
     // The bezel, lifted from the background by a faint shadow
     circle { id: bezelShadow; center: c.translated (0, r * 0.03); radius: bezelRadius;

@@ -102,6 +102,19 @@ const ComponentTypeInfo& TreeView::getClassTypeInfo()
                                      &TreeView::setSelectionMode,
                                      "How many items can be selected at once.")
                                  .signal ("onSelectionChanged", &TreeView::onSelectionChanged, "Emitted when the selected items change.")
+                                 .childAttacher ([] (Component& parent, Component& child)
+                                 {
+                                     // An item is inside the tree from the start, to have a row once the others are made
+                                     if (dynamic_cast<TreeItemComponent*> (&child) != nullptr)
+                                         static_cast<TreeView&> (parent).getItemComponents().getStore().addChildComponent (child);
+                                     else
+                                         parent.addAndMakeVisible (child);
+                                 })
+                                 .childArranger ([] (Component& parent, Span<Component* const> children)
+                                 {
+                                     const auto items = TreeItemComponent::findItems (children);
+                                     static_cast<TreeView&> (parent).setItemComponents (items);
+                                 })
                                  .build();
 
     return info;
@@ -380,6 +393,34 @@ StringArray TreeView::getItems() const
     return itemsRoot != nullptr ? itemPaths : StringArray();
 }
 
+void TreeView::setItemComponents (Span<TreeItemComponent* const> newItems)
+{
+    const auto isShowingThem = itemComponents != nullptr && itemComponents->getTreeViewItem() != nullptr;
+
+    // A tree given no component to show keeps the items it has
+    if (newItems.empty() && ! isShowingThem)
+        return;
+
+    getItemComponents().setSubItems (newItems);
+
+    if (isShowingThem)
+        return;
+
+    setRootItem (itemComponents->createNode());
+    setRootItemVisible (false);
+}
+
+TreeItemComponent& TreeView::getItemComponents()
+{
+    if (itemComponents == nullptr)
+    {
+        itemComponents = std::make_unique<TreeItemComponent>();
+        addChildComponent (*itemComponents);
+    }
+
+    return *itemComponents;
+}
+
 void TreeView::setRootItem (std::unique_ptr<TreeViewItem> newRootItem)
 {
     // The root cannot be a sub-item of something else.
@@ -392,10 +433,24 @@ void TreeView::setRootItem (std::unique_ptr<TreeViewItem> newRootItem)
     finishAnimation();
     clearDragState();
 
+    // The items going away are told they are no longer selected while the tree still holds them
+    if (bulkUpdateDepth == 0 && ! notifiedSelection.empty())
+    {
+        const BailOutChecker checker (this);
+        list->deselectAllRows();
+
+        if (! checker.shouldBailOut())
+            sendSelectionNotifications();
+
+        if (checker.shouldBailOut())
+            return;
+    }
+
+    notifiedSelection.clear();
     hoveredItem = nullptr;
     notifyingHoverItem = nullptr;
 
-    // The previous items stay alive until the new rows are in, so their selection callbacks can run.
+    // The previous items stay alive until the new rows are in.
     auto previousRootItem = std::move (rootItem);
 
     if (previousRootItem != nullptr)
@@ -928,31 +983,52 @@ void TreeView::subItemAdded (TreeViewItem& parent, int index)
     jassert (isRowListInSync());
 }
 
-void TreeView::subItemRemoving (TreeViewItem& item)
+/* Returns where the sub-item is once it was told to be leaving, or -1 when it or its parent left meanwhile. */
+int TreeView::subItemRemoving (TreeViewItem& parent, int index)
 {
+    const auto* removing = parent.subItems[static_cast<size_t> (index)].get();
+
+    if (! tellLeavingItemsDeselected (parent, removing))
+        return -1;
+
+    const auto found = std::find_if (parent.subItems.begin(), parent.subItems.end(), [removing] (const auto& subItem)
+    {
+        return subItem.get() == removing;
+    });
+
+    if (found == parent.subItems.end())
+        return -1;
+
+    auto& item = **found;
     forgetItems (item);
 
-    if (bulkUpdateDepth > 0)
-        return;
+    if (bulkUpdateDepth == 0)
+    {
+        finishAnimation();
 
-    finishAnimation();
+        if (item.rowIndex >= 0)
+            removeRows (item.rowIndex, getRunLength (item));
+    }
 
-    if (item.rowIndex >= 0)
-        removeRows (item.rowIndex, getRunLength (item));
+    return static_cast<int> (std::distance (parent.subItems.begin(), found));
 }
 
-void TreeView::subItemsClearing (TreeViewItem& parent)
+/* Returns false when the parent left the tree while its sub-items were told to be leaving. */
+bool TreeView::subItemsClearing (TreeViewItem& parent)
 {
+    if (! tellLeavingItemsDeselected (parent, nullptr))
+        return false;
+
     for (const auto& subItem : parent.subItems)
         forgetItems (*subItem);
 
     if (bulkUpdateDepth > 0)
-        return;
+        return true;
 
     finishAnimation();
 
     if (! areSubItemsShown (parent))
-        return;
+        return true;
 
     int count = 0;
 
@@ -960,6 +1036,7 @@ void TreeView::subItemsClearing (TreeViewItem& parent)
         count += getRunLength (*subItem);
 
     removeRows (getRowForSubItem (parent, 0), count);
+    return true;
 }
 
 void TreeView::subItemsChanged (TreeViewItem& parent)
@@ -1387,6 +1464,8 @@ void TreeView::forgetItems (const TreeViewItem& subtree)
         return item != nullptr && item->isEqualToOrDescendantOf (subtree);
     };
 
+    notifiedSelection.erase (std::remove_if (notifiedSelection.begin(), notifiedSelection.end(), isInside), notifiedSelection.end());
+
     if (bulkUpdateDepth > 0)
     {
         // The rows are only rebuilt at the end, and these items may be deleted before then.
@@ -1401,7 +1480,6 @@ void TreeView::forgetItems (const TreeViewItem& subtree)
 
         clearRows (subtree);
 
-        notifiedSelection.erase (std::remove_if (notifiedSelection.begin(), notifiedSelection.end(), isInside), notifiedSelection.end());
         bulkSelection.erase (std::remove_if (bulkSelection.begin(), bulkSelection.end(), isInside), bulkSelection.end());
 
         if (isInside (bulkCurrentItem))
@@ -1502,6 +1580,10 @@ void TreeView::expandItem (TreeViewItem& item)
 
 void TreeView::collapseItem (TreeViewItem& item)
 {
+    // The selection moving to the item is told of, by what may remove the item or the tree
+    const WeakReference<TreeViewItem> closing (std::addressof (item));
+    const BailOutChecker checker (this);
+
     if (animation.has_value() && animation->item == &item && animation->expanding)
     {
         item.open = false;
@@ -1513,7 +1595,9 @@ void TreeView::collapseItem (TreeViewItem& item)
             refreshItem (item);
         }
 
-        item.itemOpennessChanged (false);
+        if (! checker.shouldBailOut() && closing != nullptr)
+            item.itemOpennessChanged (false);
+
         return;
     }
 
@@ -1549,9 +1633,14 @@ void TreeView::collapseItem (TreeViewItem& item)
         refreshItem (item);
     }
 
+    if (checker.shouldBailOut())
+        return;
+
     updateFrameAttachment();
     jassert (isRowListInSync());
-    item.itemOpennessChanged (false);
+
+    if (closing != nullptr)
+        item.itemOpennessChanged (false);
 }
 
 void TreeView::moveSelectionToItem (const TreeViewItem& item, int firstRow, int count)
@@ -1640,44 +1729,86 @@ void TreeView::finishAnimation()
 //==============================================================================
 void TreeView::sendSelectionNotifications()
 {
-    // Copies: the callbacks may change the tree.
-    const auto previous = std::exchange (notifiedSelection, getSelectedItems());
-    const auto current = notifiedSelection;
+    // The ones that may have something to be told: those told they are selected, then those that are
+    std::vector<WeakReference<TreeViewItem>> candidates;
 
-    const auto contains = [] (const std::vector<TreeViewItem*>& items, const TreeViewItem* item)
-    {
-        return std::find (items.begin(), items.end(), item) != items.end();
-    };
+    for (auto* item : notifiedSelection)
+        candidates.emplace_back (item);
+
+    for (auto* item : getSelectedItems())
+        candidates.emplace_back (item);
 
     const BailOutChecker checker (this);
     bool changed = false;
 
-    for (auto* item : previous)
+    ++numSelectionsBeingTold;
+
+    // What is told may change the tree and its selection: each one is asked again when its turn comes, and is
+    // told nothing once it is gone or when it was told meanwhile
+    for (const auto& candidate : candidates)
     {
-        if (contains (current, item))
+        auto* item = candidate.get();
+
+        if (item == nullptr || item->ownerView != this)
             continue;
 
+        const bool isSelected = isItemSelected (*item);
+
+        if (item->wasToldSelected == isSelected)
+            continue;
+
+        item->wasToldSelected = isSelected;
+
+        if (isSelected)
+            notifiedSelection.push_back (item);
+
         changed = true;
-        item->itemSelectionChanged (false);
+        item->itemSelectionChanged (isSelected);
 
         if (checker.shouldBailOut())
             return;
     }
 
-    for (auto* item : current)
-    {
-        if (contains (previous, item))
-            continue;
+    notifiedSelection = getSelectedItems();
 
-        changed = true;
-        item->itemSelectionChanged (true);
-
-        if (checker.shouldBailOut())
-            return;
-    }
-
-    if (changed && onSelectionChanged)
+    // A change told of while another is, is reported with that one, once they are all told
+    if (--numSelectionsBeingTold == 0 && changed && onSelectionChanged)
         onSelectionChanged();
+}
+
+/* Tells the sub-items about to leave the tree, one or all of those of a parent, that they are no longer selected.
+   They are told while the tree still holds them and their rows, as what is told may change the tree. Returns
+   false when the tree or the parent is gone since. */
+bool TreeView::tellLeavingItemsDeselected (TreeViewItem& parent, const TreeViewItem* subItem)
+{
+    const auto isLeaving = [&parent, subItem] (const TreeViewItem* item)
+    {
+        return subItem != nullptr ? item->isEqualToOrDescendantOf (*subItem)
+                                  : item != std::addressof (parent) && item->isEqualToOrDescendantOf (parent);
+    };
+
+    // The items removed in a bulk update are told nothing
+    if (bulkUpdateDepth > 0 || std::none_of (notifiedSelection.begin(), notifiedSelection.end(), isLeaving))
+        return true;
+
+    const WeakReference<TreeViewItem> keptParent (std::addressof (parent));
+    const BailOutChecker checker (this);
+
+    {
+        const ScopedSelectionBatch batch (*this);
+
+        for (const auto* item : notifiedSelection)
+            if (isLeaving (item) && item->rowIndex >= 0)
+                list->deselectRow (item->rowIndex);
+    }
+
+    if (checker.shouldBailOut())
+        return false;
+
+    // The ones the list no longer had selected are still to be told
+    sendSelectionNotifications();
+
+    return ! checker.shouldBailOut() && keptParent != nullptr && parent.ownerView == this;
 }
 
 //==============================================================================

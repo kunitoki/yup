@@ -32,6 +32,12 @@ struct ButtonIds
     static inline const Identifier offValue { "offValue" };
 };
 
+Font getDefaultTextFont()
+{
+    const auto theme = ApplicationTheme::getGlobalTheme();
+    return theme != nullptr ? theme->getDefaultFont() : Font();
+}
+
 } // namespace
 
 //==============================================================================
@@ -135,6 +141,21 @@ void Button::setSelectionState (var& state, const Identifier& name, const var& n
     // A button with a value is on while the selection is that value
     if (! bailOutChecker.shouldBailOut() && ! value.isVoid() && getTypeInfo().findProperty (checkedPropertyId) != nullptr)
         setProperty (checkedPropertyId, selection == value);
+}
+
+Size<float> Button::getContentSizeForText (const String& text) const
+{
+    const auto font = getDefaultTextFont();
+    const auto height = std::ceil (font.getHeight() / textHeightProportion);
+
+    // A tenth more than the text, which a button keeps off its edges
+    return { std::ceil (textSize.getSize (text, font).getWidth() / 0.9f) + height, height };
+}
+
+void Button::textSizeChanged (const String& text)
+{
+    if (textSize.hasSizeChanged (text, getDefaultTextFont()))
+        contentSizeChanged();
 }
 
 bool Button::selectValueOnClick()

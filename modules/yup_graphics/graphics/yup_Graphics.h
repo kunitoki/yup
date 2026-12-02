@@ -137,6 +137,7 @@ public:
         Graphics* parent = nullptr;
         Rectangle<float> targetArea;
         float opacity = 1.0f;
+        float density = 1.0f;
         struct Mask
         {
             std::unique_ptr<Graphics> graphics;
@@ -170,8 +171,11 @@ public:
     Graphics (GraphicsContext& context, std::unique_ptr<RenderableTarget> target, uint32_t clearColor = 0) noexcept;
 
     /** Constructs a Graphics object owning a renderable target, with full control over the
-        offscreen frame's msaa/dither/loadOp/clearColor. Begins the offscreen GPU frame immediately. */
-    Graphics (GraphicsContext& context, std::unique_ptr<RenderableTarget> target, const GpuFrameDescriptor& frameDesc) noexcept;
+        offscreen frame's msaa/dither/loadOp/clearColor. Begins the offscreen GPU frame immediately.
+
+        @param scale  The pixels of the target a unit of this Graphics takes: 1 draws in pixels.
+    */
+    Graphics (GraphicsContext& context, std::unique_ptr<RenderableTarget> target, const GpuFrameDescriptor& frameDesc, float scale = 1.0f) noexcept;
 
     /** Constructs a Graphics object rendering into an externally-owned renderable target.
 
@@ -253,6 +257,12 @@ public:
         Drawing into the returned layer's Graphics happens offscreen in layer-local
         coordinates. Calling TransparencyLayer::commit() composites the completed
         layer back into this Graphics using the current transform and clip state.
+
+        The layer has the pixels its area takes on the device where it is begun, with
+        the scale of the display and the current transform, so what is drawn through it
+        is as sharp as what is drawn without it. A layer that would be larger than the
+        device can make, or than 4096 x 4096 pixels, has fewer, and never fewer than one
+        for each unit of its area.
 
         @param targetArea The area, in this Graphics' current coordinate space, where
                           the completed layer will be composited.

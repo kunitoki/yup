@@ -29,11 +29,12 @@ device supports:
 | Windows | Direct3D, or OpenGL when Direct3D is not compiled in |
 | Linux | OpenGL |
 | Android | Vulkan, then OpenGL ES |
-| Web (Emscripten) | WebGPU when built with it, otherwise WebGL2 through OpenGL ES |
+| Web (Emscripten) | WebGPU when built with it, then WebGL2 through OpenGL ES |
 
-Android is the only target that routinely falls back, because the device may
-have no Vulkan driver. The check runs before the window exists: an Android
-window can only ever be rendered by one API, so it cannot change later.
+Android and the web are the targets that routinely fall back, because the
+device may have no Vulkan driver and the browser no WebGPU. The check runs
+before the window exists: an Android window or a web canvas can only ever be
+rendered by one API, so it cannot change later.
 
 ## Asking for a specific backend
 

@@ -41,6 +41,7 @@
 #include <cstddef>
 #include <exception>
 #include <functional>
+#include <map>
 #include <memory>
 #include <typeinfo>
 #include <vector>
@@ -347,6 +348,21 @@ struct PyComponentListener : Base
     void componentResized (yup::Component& component) override
     {
         PYBIND11_OVERRIDE (void, Base, componentResized, component);
+    }
+
+    void componentVisibilityChanged (yup::Component& component) override
+    {
+        PYBIND11_OVERRIDE (void, Base, componentVisibilityChanged, component);
+    }
+
+    void componentChildrenChanged (yup::Component& component) override
+    {
+        PYBIND11_OVERRIDE (void, Base, componentChildrenChanged, component);
+    }
+
+    void componentParentHierarchyChanged (yup::Component& component) override
+    {
+        PYBIND11_OVERRIDE (void, Base, componentParentHierarchyChanged, component);
     }
 
     void componentBeingDeleted (yup::Component& component) override
@@ -977,6 +993,7 @@ struct PyBindingProvider : Base
     using Base::Base;
 
     // Protected in BindingProvider, and what a Python subclass reports its changes with.
+    using Base::notifyListChanged;
     using Base::notifyValueChanged;
 
     std::vector<yup::BindingProvider::Property> getProperties() const override
@@ -1008,6 +1025,47 @@ struct PyBindingProvider : Base
     {
         PYBIND11_OVERRIDE (void, Base, endGesture, name);
     }
+
+    std::optional<int> getNumItems (const yup::Identifier& list) const override
+    {
+        PYBIND11_OVERRIDE (std::optional<int>, Base, getNumItems, list);
+    }
+
+    // The record is an object the Python provider keeps, only borrowed here. One it does not keep would be gone
+    // once this returns: it is kept for it, until the place it was asked for is asked for again
+    yup::BindingProvider* getItem (const yup::Identifier& list, int index) override
+    {
+        pybind11::gil_scoped_acquire gil;
+
+        auto override_ = pybind11::get_override (static_cast<const Base*> (this), "getItem");
+        if (! override_)
+            return Base::getItem (list, index);
+
+        auto record = override_ (list, index);
+        auto* provider = record.is_none() ? nullptr : record.template cast<yup::BindingProvider*>();
+
+        const auto place = std::make_pair (list.toString(), index);
+
+        if (provider != nullptr && record.ref_count() == 1)
+            keptRecords[place] = std::move (record);
+        else
+            keptRecords.erase (place);
+
+        return provider;
+    }
+
+    std::optional<yup::String> getTextForValue (const yup::Identifier& name, const yup::var& value) const override
+    {
+        PYBIND11_OVERRIDE (std::optional<yup::String>, Base, getTextForValue, name, value);
+    }
+
+    std::optional<yup::var> getValueForText (const yup::Identifier& name, const yup::String& text) const override
+    {
+        PYBIND11_OVERRIDE (std::optional<yup::var>, Base, getValueForText, name, text);
+    }
+
+private:
+    std::map<std::pair<yup::String, int>, pybind11::object> keptRecords;
 };
 
 } // namespace yup::Bindings

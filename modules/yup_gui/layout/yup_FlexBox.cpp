@@ -80,33 +80,32 @@ struct IntrinsicSize
     content is.
 
     CSS needs this query in several places - `flex-basis: auto`, an auto cross
-    size, and the §4.5 automatic minimum size that floors flex-shrink - and YUP
-    has no content-measurement hook on Component yet, so this is deliberately a
-    stub with a designed-for shape rather than a real implementation.
+    size, and the §4.5 automatic minimum size that floors flex-shrink - and
+    every caller in the file routes through it.
 
     It reports:
 
-    - `maxContent` as the component's current bounds, which is the established
-      YUP behaviour for an unspecified size (measured/intrinsic sizing).
-    - `minContent` as 0. A box whose content cannot be measured has no known
-      lower bound, and 0 is the only safe floor. This matches a browser exactly
+    - `maxContent` as what Component::getContentSize() answers: the text of a
+      label or of a button, the view box of a drawing. A component answering
+      nothing gives its current bounds, which is the established YUP behaviour
+      for an unspecified size.
+    - `minContent` as 0. A text is drawn smaller or cut when it lacks room, so
+      an item is let shrink below its content, and a box whose content cannot
+      be measured has no known lower bound. This matches a browser exactly
       whenever the real min-content size is 0 (an empty box), and under-reports
       otherwise - a divergence that is documented rather than papered over,
-      because substituting the current size here would make a shrinking item
+      because substituting the measured size here would make a shrinking item
       refuse to shrink at all.
-
-    When Component grows a `getContentSize()` hook, only this function changes:
-    every caller in the file routes through it, so the freeze loop, the line
-    breaker and the cross-size resolution do not need to be re-plumbed.
 */
 IntrinsicSize getIntrinsicSize (const FlexItem& item, bool horizontal)
 {
-    const float measured = item.associatedComponent != nullptr
-                             ? (horizontal ? item.associatedComponent->getWidth()
-                                           : item.associatedComponent->getHeight())
-                             : 0.0f;
+    if (item.associatedComponent == nullptr)
+        return { 0.0f, 0.0f };
 
-    return { 0.0f, measured };
+    if (const auto content = item.associatedComponent->getContentSize())
+        return { 0.0f, horizontal ? content->getWidth() : content->getHeight() };
+
+    return { 0.0f, horizontal ? item.associatedComponent->getWidth() : item.associatedComponent->getHeight() };
 }
 
 //==============================================================================

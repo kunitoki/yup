@@ -22,16 +22,17 @@ Copyright line for new files: `Copyright (c) 2026 - kunitoki@gmail.com`.
 4. Prefer less code. If 200 lines could be 50, rewrite it. Nothing speculative, no abstraction for single-use code.
 5. Composition over inheritance. Small single-responsibility classes, open-closed, no leaked internals.
 6. Const-correct throughout. Flat code with early exits over deep nesting.
-7. RAII and smart pointers, no raw ownership. Consider thread safety where it applies.
+7. RAII and smart pointers, no raw ownership. Consider thread safety where it applies. Stability is non-negotiable.
 8. Adapt or replace an existing implementation - never copy-and-modify and leave both behind.
-9. Don't pollute implementation files with obvious comments.
+9. Don't pollute implementation files with obvious comments. Keep comments that are not doxygen down, also keep doxygen terse and not overly verbose.
 10. Extensive Doxygen docs on public APIs and public build-system methods.
 11. Test-first where practical - a bug fix starts with a failing test. New code is always tested; refactors keep tests passing, API contracts intact, platform-specific layout preserved and performance in mind.
 12. Update `docs/` with effective and user targeted documentation (no extensive internal details if not needed).
 13. Update `website/` descriptions and modules if they change.
 14. Add a **brief** `CHANGELOG.md` entry when the change warrants it. Changes for unreleased features should not get a new entry. Keep order and structure.
-15. Surgical edits: every changed line traces to the request. Don't reformat or refactor adjacent code; do clean up orphans your own change created.
-16. Avoid the use of em-dashes, just use `-`.
+15. Show every `.yui` feature or fix in the YUI demo (`examples/graphics/data/yui`, listed in `examples/graphics/source/examples/YuiDrawing.h`): extend the page it belongs to rather than adding one, merge pages that overlap and keep them good-looking.
+16. Surgical edits: every changed line traces to the request. Don't reformat or refactor adjacent code; do clean up orphans your own change created.
+17. Avoid the use of em-dashes, just use `-`.
 
 ## Style
 

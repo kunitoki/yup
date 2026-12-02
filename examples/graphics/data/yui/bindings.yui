@@ -1,11 +1,19 @@
 // Bindings: how the values of a document are wired. A property set from an expression follows
 // what it reads, `<=>` links two properties both ways, tokens are read by name everywhere, a
 // composite component has properties, an alias and a signal of its own, a handler runs calls
-// when a signal fires, and a repeat makes as many components as its range tells.
+// when a signal fires, a repeat makes as many components as its range tells, and a condition
+// makes the ones it holds while it holds. Expressions cut, search and join texts and lists,
+// and call the functions the document declares for the formulas it uses more than once.
+// Every row of the page is a `Section`: a composite that says with `children;` where what
+// is written at each of its uses goes.
 tokens {
     property spacing: number = 8;
     property unit: string = "dB";
 }
+
+// A formula written once: where it is called, the call is what it is made of
+function decibels (level): lerp (-60.0, 6.0, level);
+function percent (level): format ("%.0f %%", level * 100);
 
 // A slider with its name and its value, declared once. `value` is the value of the slider
 // inside, `onMoved` is emitted with it in percent.
@@ -19,7 +27,19 @@ component Fader : Row {
 
     Label  { class: caption; text: root.label; preferredWidth: 64; }
     Slider { id: slider; flexGrow: 1; onValueChanged: (v) => root.onMoved (v * 100); }
-    Label  { class: readout; text: format ("%.0f %%", slider.value * 100); preferredWidth: 56; }
+    Label  { class: readout; text: percent (slider.value); preferredWidth: 56; }
+}
+
+// A title over a row. What a use holds is made in the row, where `children;` is written,
+// and stays of the document: its ids are seen by the other sections.
+component Section : Column {
+    property title: string = "";
+
+    gap: 4;
+    flexGrow: 1;
+
+    Label { class: caption; text: root.title; preferredHeight: 14; }
+    Row { gap: spacing; flexGrow: 1; children; }
 }
 
 style {
@@ -32,41 +52,49 @@ Column {
     padding: 12;
     gap: spacing;
 
-    Label { class: caption; text: "An expression follows what it reads"; preferredHeight: 14; }
-    Row {
-        gap: spacing; flexGrow: 1;
+    Section {
+        title: "An expression follows what it reads, here through the function decibels";
 
         Slider { id: gain; value: 0.25; flexGrow: 1; }
-        Label  { class: readout; text: format ("%.1f ", lerp (-60.0, 6.0, gain.value)) + unit; preferredWidth: 72; }
+        Label  { class: readout; text: format ("%.1f ", decibels (gain.value)) + unit; preferredWidth: 72; }
         SwitchButton { id: bypass; preferredWidth: 56; }
         TextButton { text: bypass.checked ? "Bypassed" : "Active"; enabled: ! bypass.checked; preferredWidth: 88; }
     }
 
-    Label { class: caption; text: "Two properties linked both ways"; preferredHeight: 14; }
-    Row {
-        gap: spacing; flexGrow: 1;
+    Section {
+        title: "Two properties linked both ways";
 
         Slider { id: coarse; value: 0.5; flexGrow: 1; }
         Slider { sliderType: linearBarHorizontal; value <=> coarse.value; flexGrow: 1; }
         Slider { sliderType: rotaryVerticalDrag; value <=> coarse.value; preferredWidth: 40; }
     }
 
-    Label { class: caption; text: "A composite component: properties, an alias and a signal"; preferredHeight: 14; }
-    Fader { id: cutoff; label: "CUTOFF"; value: 0.7; onMoved: (percent) => action ("moved", "cutoff", percent); }
-    Fader { id: follower; label: "FOLLOWS"; value <=> cutoff.value; onMoved: { action ("moved", "follower"); action ("done"); } }
+    Section {
+        title: "Texts and lists in expressions: " + format ("%d letters, %s", len (trim (typed.text)), contains (lower (typed.text), "yui") ? "names yui" : "no yui");
 
-    Label { class: caption; text: "A handler on a property: changed value"; preferredHeight: 14; }
-    Row {
-        gap: spacing; flexGrow: 1;
+        TextEditor { id: typed; text: "  hello yui  "; flexGrow: 1; }
+        Label { class: readout; text: upper (trim (typed.text)); flexGrow: 1; }
+        ComboBox { id: waves; items: ["Sine", "Square", "Noise"]; selectedIndex: 1; preferredWidth: 96; }
+        Label { class: readout; text: format ("%d of ", indexOf (waves.items, waves.text) + 1) + join (waves.items, ", "); flexGrow: 1; }
+    }
+
+    Section {
+        title: "A composite component: properties, an alias, a signal, and a place for children";
+
+        Fader { id: cutoff; label: "CUTOFF"; value: 0.7; onMoved: (percent) => action ("moved", "cutoff", percent); }
+        Fader { id: follower; label: "FOLLOWS"; value <=> cutoff.value; onMoved: { action ("moved", "follower"); action ("done"); } }
+    }
+
+    Section {
+        title: "A handler on a property: changed value";
 
         Slider { id: watched; sliderType: incDecButtons; minimum: 0; maximum: 10; interval: 1; value: 3; flexGrow: 1;
                  changed value: (v) => action ("changed", v); }
         Label { class: readout; text: watched.value > 5 ? "high" : "low"; preferredWidth: 56; }
     }
 
-    Label { class: caption; text: "A repeat follows the stepper: " + format ("%.0f steps", count.value); preferredHeight: 14; }
-    Row {
-        gap: spacing; flexGrow: 1;
+    Section {
+        title: "A repeat follows the stepper: " + format ("%.0f steps", count.value);
 
         Slider { id: count; sliderType: incDecButtons; minimum: 1; maximum: 12; interval: 1; value: 8; preferredWidth: 120; }
 
@@ -76,6 +104,23 @@ Column {
             repeat i in 0 .. count.value {
                 ToggleButton { class: step; text: format ("%d", i + 1); checked: i % 4 == 0; flexGrow: 1; onClick: action ("step", i + 1); }
             }
+        }
+    }
+
+    Section {
+        title: "A condition makes its components while it holds";
+
+        ToggleButton { id: more; text: "More"; preferredWidth: 120; }
+
+        if (more.checked) {
+            Slider { value: 0.3; flexGrow: 1; }
+            Slider { sliderType: linearBarHorizontal; value: 0.7; flexGrow: 1; }
+        }
+        else if (count.value > 8) {
+            Label { class: readout; text: "more than 8 steps"; flexGrow: 1; }
+        }
+        else {
+            Label { class: readout; text: "nothing more"; flexGrow: 1; }
         }
     }
 }

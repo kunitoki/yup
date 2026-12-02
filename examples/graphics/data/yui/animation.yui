@@ -1,0 +1,360 @@
+// Animation: what moves in a document. A transition carries a property from one style to
+// the next when a state changes, an animation runs keyframes for as long as its rule
+// matches. Both move properties: those of a component (its colors, its geometry, its
+// opacity, its transform) and those a drawing declares, which the drawing turns into
+// shapes. The toggle at the top is what the animations follow: `#go:checked ~ *` matches
+// what comes after it while it is on.
+tokens {
+    property spacing: number = 8;
+    property positive: color = #2fb573;
+    property alert: color = #ff4d6d;
+}
+
+// A title over a row, holding what is written at each use
+component Section : Column {
+    property title: string = "";
+
+    gap: 4;
+    flexGrow: 1;
+
+    Label { class: caption; text: root.title; }
+    Row { gap: spacing; flexGrow: 1; children; }
+}
+
+// A panel with what moves over its name
+component Card : Column {
+    property name: string = "";
+
+    class: card;
+    padding: 8;
+    gap: 2;
+    flexGrow: 1;
+
+    children;
+    Label { class: caption; text: root.name; justification: center; }
+}
+
+drawing Panel {
+    rect { bounds: bounds; cornerRadius: 10; fill: palette.surface; stroke: palette.outline; strokePosition: inside; }
+}
+
+// A dot, as large as its view box
+drawing Dot {
+    property tone: color = palette.accent;
+
+    viewBox: rect (0, 0, 10, 10);
+
+    circle { center: bounds.center; radius: 4; fill: tone; }
+}
+
+drawing Bone {
+    rect { bounds: bounds; cornerRadius: bounds.height / 2; fill: palette.outline; }
+}
+
+// How far something is, as an arc and as a number
+drawing Ring {
+    property progress: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    circle { center: point (50, 50); radius: 34; stroke: palette.outline; strokeWidth: 7; }
+    arc    { center: point (50, 50); radius: 34; from: -pi / 2; to: -pi / 2 + progress * tau;
+             stroke: palette.accent; strokeWidth: 7; cap: round; visible: progress > 0.001; }
+    text   { bounds: rect (20, 38, 60, 24); text: format ("%.0f%%", progress * 100); fill: palette.text; }
+}
+
+// An arc going round, longer and shorter on its way
+drawing Spinner {
+    property turn: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    arc { center: point (50, 50); radius: 30; from: turn * tau; to: turn * tau + 1.9 + 1.4 * sin (turn * tau);
+          stroke: palette.accent; strokeWidth: 7; cap: round; }
+}
+
+// Bars following a wave that the phase moves along
+drawing Levels {
+    property phase: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    repeat i in 0 .. 9 {
+        let level: 0.5 + 0.5 * sin (phase * tau - i * 0.8);
+
+        rect { bounds: rect (13 + i * 8.5, 78 - level * 50, 5, 6 + level * 50); cornerRadius: 2.5;
+               fill: palette.accent; opacity: 0.35 + 0.65 * level; }
+    }
+}
+
+// A line through the points of a wave, held at both ends
+drawing Signal {
+    property phase: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    repeat i in 0 .. 41 {
+        vertex { at: point (10 + i * 2, 50 + 24 * sin (i / 40.0 * pi) * sin (phase * tau - i * 0.38));
+                 smooth: 0.5; stroke: palette.accent; strokeWidth: 3; cap: round; }
+    }
+}
+
+// Rings leaving a point one after the other, fading as they grow
+drawing Ping {
+    property phase: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    repeat i in 0 .. 3 {
+        let far: fmod (phase + i / 3.0, 1);
+
+        circle { center: point (50, 50); radius: 9 + far * 32; stroke: palette.accent; strokeWidth: 2.5;
+                 opacity: (1 - far) * (1 - far); }
+    }
+
+    circle { center: point (50, 50); radius: 7; fill: palette.accent; }
+}
+
+// Three lines of a menu turning into the cross that closes it
+drawing MenuIcon {
+    property open: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    let gap: 15 * (1 - open);
+
+    line { from: point (30, 50 - gap); to: point (70, 50 - gap); stroke: palette.text; strokeWidth: 6; cap: round;
+           transform: transform.rotation (open * pi / 4, 50, 50); }
+    line { from: point (30 + 20 * open, 50); to: point (70 - 20 * open, 50); stroke: palette.text; strokeWidth: 6; cap: round;
+           opacity: 1 - open; }
+    line { from: point (30, 50 + gap); to: point (70, 50 + gap); stroke: palette.text; strokeWidth: 6; cap: round;
+           transform: transform.rotation (-open * pi / 4, 50, 50); }
+}
+
+// A triangle giving way to two bars as it turns
+drawing PlayIcon {
+    property playing: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    group {
+        transform: transform.rotation (playing * pi / 2, 50, 50);
+        opacity: 1 - playing;
+
+        path { data: "M 38 28 L 72 50 L 38 72 Z"; fill: palette.text; stroke: palette.text; strokeWidth: 6; join: round; }
+    }
+
+    group {
+        transform: transform.rotation ((playing - 1) * pi / 2, 50, 50);
+        opacity: playing;
+
+        rect { bounds: rect (33, 28, 12, 44); cornerRadius: 3; fill: palette.text; }
+        rect { bounds: rect (55, 28, 12, 44); cornerRadius: 3; fill: palette.text; }
+    }
+}
+
+// An arrow pointing down, turned up
+drawing Chevron {
+    property open: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    path { data: "M 30 41 L 50 61 L 70 41"; stroke: palette.text; strokeWidth: 7; cap: round; join: round;
+           transform: transform.rotation (open * pi, 50, 51); }
+}
+
+// A circle drawn around, then a check drawn through it: the dash of a stroke is what shows of it
+drawing Done {
+    property done: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    let around: clamp (done / 0.6, 0, 1);
+    let through: clamp ((done - 0.5) / 0.5, 0, 1);
+
+    circle { center: point (50, 50); radius: 32; stroke: palette.outline; strokeWidth: 6; }
+    arc    { center: point (50, 50); radius: 32; from: -pi / 2; to: -pi / 2 + around * tau;
+             stroke: positive; strokeWidth: 6; cap: round; visible: around > 0.001; }
+    path   { data: "M 35 51 L 46 62 L 66 39"; stroke: positive; strokeWidth: 7; cap: round; join: round;
+             dash: dash (46, 46); dashOffset: 46 * (1 - through); visible: through > 0.001; }
+}
+
+// A switch whose thumb is where `on` puts it
+drawing Switch {
+    property on: number = 0;
+
+    viewBox: rect (0, 0, 100, 100);
+
+    rect   { bounds: rect (20, 33, 60, 34); cornerRadius: 17; fill: palette.outline; }
+    rect   { bounds: rect (20, 33, 60, 34); cornerRadius: 17; fill: palette.accent; opacity: on; }
+    circle { center: point (37 + 26 * on, 50); radius: 12; fill: #ffffff; }
+}
+
+style {
+    .caption { textFillColor: palette.textMuted; }
+    .card    { drawing: Panel; }
+
+    // Transitions: the rule tells what moves and how long it takes, the states where it goes
+    .lift          { cursor: hand; transform: transform.translation (0, 0); backgroundColor: palette.surfaceRaised;
+                     transition: transform 180ms easeOut, backgroundColor 180ms; }
+    .lift:hover    { transform: transform.translation (0, -4); backgroundColor: palette.accent.withAlpha (0.4); }
+
+    .scale         { cursor: hand; transform: transform.scaling (1); backgroundColor: palette.surfaceRaised;
+                     transition: transform 120ms easeOut, backgroundColor 120ms; }
+    .scale:pressed { transform: transform.translation (-width / 2, -height / 2).scaled (0.94).translated (width / 2, height / 2);
+                     backgroundColor: palette.accent; }
+
+    .morph         { cursor: hand; cornerRadius: 4; backgroundToggledColor: palette.accent;
+                     transition: cornerRadius 280ms easeInOut, backgroundToggledColor 280ms; }
+    .morph:checked { cornerRadius: 18; backgroundToggledColor: positive; }
+
+    .fat       { trackWidth: 4; thumbSize: 14; transition: trackWidth 200ms easeOut, thumbSize 200ms easeOut; }
+    .fat:hover { trackWidth: 10; thumbSize: 22; }
+
+    // Animations of components: an opacity, a transform around the center, and the same keyframes started a
+    // little later for each of the components in a row
+    .dot  { drawing: Dot; }
+    .rec  { tone: alert; }
+    .live { textFillColor: alert; }
+    .bone { drawing: Bone; }
+    .call { backgroundColor: palette.accent; textColor: palette.onAccent; }
+
+    #go:checked ~ * .rec  { animation: fade 800ms easeInOut infinite alternate; }
+    #go:checked ~ * .call { animation: pulse 900ms easeInOut infinite alternate; }
+
+    #go:checked ~ * .typing > .dot              { animation: hop 400ms easeInOut infinite alternate; }
+    #go:checked ~ * .typing > .dot:nth-child(2) { animation: hop 400ms easeInOut 130ms infinite alternate; }
+    #go:checked ~ * .typing > .dot:nth-child(3) { animation: hop 400ms easeInOut 260ms infinite alternate; }
+
+    #go:checked ~ * .bone              { animation: fade 900ms easeInOut infinite alternate; }
+    #go:checked ~ * .bone:nth-child(2) { animation: fade 900ms easeInOut 150ms infinite alternate; }
+    #go:checked ~ * .bone:nth-child(3) { animation: fade 900ms easeInOut 300ms infinite alternate; }
+
+    @keyframes fade {
+        from { opacity: 1; }
+        to { opacity: 0.3; }
+    }
+
+    @keyframes pulse {
+        from { transform: transform.scaling (1); }
+        to { transform: transform.translation (-width / 2, -height / 2).scaled (1.04).translated (width / 2, height / 2); }
+    }
+
+    @keyframes hop {
+        from { transform: transform.translation (0, 3); opacity: 0.4; }
+        to { transform: transform.translation (0, -3); opacity: 1; }
+    }
+
+    // Animations of drawings: the keyframes move the numbers the drawings are made from
+    .ring    { drawing: Ring; }
+    .spinner { drawing: Spinner; }
+    .levels  { drawing: Levels; }
+    .signal  { drawing: Signal; }
+    .ping    { drawing: Ping; }
+
+    #go:checked ~ * .ring    { animation: fill 2.6s easeInOut infinite alternate; }
+    #go:checked ~ * .spinner { animation: spin 1.2s linear infinite; }
+    #go:checked ~ * .levels  { animation: flow 1.4s linear infinite; }
+    #go:checked ~ * .signal  { animation: flow 1.8s linear infinite; }
+    #go:checked ~ * .ping    { animation: flow 2.2s linear infinite; }
+
+    @keyframes fill {
+        from { progress: 0; }
+        to { progress: 1; }
+    }
+
+    @keyframes spin {
+        from { turn: 0; }
+        to { turn: 1; }
+    }
+
+    @keyframes flow {
+        from { phase: 0; }
+        to { phase: 1; }
+    }
+
+    // Transitions of drawings: a click checks the button, the rule gives the number another value, and the
+    // drawing is made from each of the values on the way
+    .menu         { drawing: MenuIcon; cursor: hand; open: 0; transition: open 280ms easeInOut; }
+    .menu:checked { open: 1; }
+
+    .play         { drawing: PlayIcon; cursor: hand; playing: 0; transition: playing 260ms easeInOut; }
+    .play:checked { playing: 1; }
+
+    .chevron         { drawing: Chevron; cursor: hand; open: 0; transition: open 260ms easeInOut; }
+    .chevron:checked { open: 1; }
+
+    .done         { drawing: Done; cursor: hand; done: 0; transition: done 200ms; }
+    .done:checked { done: 1; transition: done 700ms easeOut; }
+
+    .switch         { drawing: Switch; cursor: hand; on: 0; transition: on 180ms easeOut; }
+    .switch:checked { on: 1; }
+}
+
+Column {
+    padding: 12;
+    gap: spacing;
+
+    ToggleButton { id: go; text: go.checked ? "Animations run: click to stop them" : "Animations stopped: click to run them";
+                   checked: true; alignSelf: start; }
+
+    Section {
+        title: "A transition carries a property from one style to the next: hover, press, check";
+
+        TextButton   { text: "hover lifts"; class: lift; flexGrow: 1; }
+        TextButton   { text: "press scales"; class: scale; flexGrow: 1; }
+        ToggleButton { text: "check morphs"; class: morph; flexGrow: 1; }
+        Slider       { class: fat; value: 0.6; flexGrow: 1; }
+    }
+
+    Section {
+        title: "An animation runs keyframes for as long as its rule matches";
+
+        Row {
+            gap: 6; align: center;
+
+            Component { class: "dot rec"; }
+            Label { text: "LIVE"; class: live; }
+        }
+
+        Row {
+            class: typing; gap: 4; align: center; margin: "0 12";
+
+            Component { class: dot; }
+            Component { class: dot; }
+            Component { class: dot; }
+        }
+
+        TextButton { text: "Get started"; class: call; alignSelf: center; }
+
+        Column {
+            gap: 5; flexGrow: 1; justify: center;
+
+            Component { class: bone; preferredHeight: 8; }
+            Component { class: bone; preferredHeight: 8; margin: "0 40 0 0"; }
+            Component { class: bone; preferredHeight: 8; margin: "0 90 0 0"; }
+        }
+    }
+
+    Section {
+        title: "A drawing makes shapes of the numbers a stylesheet animates";
+        flexGrow: 3;
+
+        Card { name: "progress"; Component { class: ring; flexGrow: 1; } }
+        Card { name: "spinner"; Component { class: spinner; flexGrow: 1; } }
+        Card { name: "levels"; Component { class: levels; flexGrow: 1; } }
+        Card { name: "signal"; Component { class: signal; flexGrow: 1; } }
+        Card { name: "ping"; Component { class: ping; flexGrow: 1; } }
+    }
+
+    Section {
+        title: "And of the numbers a state changes: click them";
+        flexGrow: 3;
+
+        Card { name: "menu"; ToggleButton { class: menu; flexGrow: 1; } }
+        Card { name: "play"; ToggleButton { class: play; flexGrow: 1; } }
+        Card { name: "expand"; ToggleButton { class: chevron; flexGrow: 1; } }
+        Card { name: "done"; ToggleButton { class: done; checked: true; flexGrow: 1; } }
+        Card { name: "switch"; ToggleButton { class: switch; checked: true; flexGrow: 1; } }
+    }
+}

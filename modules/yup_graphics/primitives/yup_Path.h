@@ -789,7 +789,10 @@ public:
     void swapWithPath (Path& other) noexcept;
 
     //==============================================================================
-    /** */
+    /** Creates a copy of this path.
+    
+        @return A new Path object that is a copy of this path.
+    */
     Path createCopy() const;
 
     //==============================================================================
@@ -916,6 +919,18 @@ public:
         @return A reference to this path after trimming.
     */
     Path& trim (float start, float end, float offset = 0.0f, float tolerance = 0.5f);
+
+    //==============================================================================
+    /** Tells whether a point lies in the area the path fills, with its own winding rule.
+
+        Open sub-paths are closed as they are when filled. A path holding no area, as a line
+        does, contains no point.
+
+        @param point The point to test, in the coordinates of the path.
+
+        @return True if filling the path would paint the point.
+    */
+    bool contains (const Point<float>& point) const;
 
     //==============================================================================
     /** Converts the path to an SVG path data string.

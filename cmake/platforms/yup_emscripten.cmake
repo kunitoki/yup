@@ -85,10 +85,10 @@ function (_yup_platform_setup_standalone_app target_name)
         -sWASM=1
         -sWASM_BIGINT=1
         -sALLOW_MEMORY_GROWTH=1
-        -sASSERTIONS=1
+        $<$<NOT:$<CONFIG:RELEASE>>:-sASSERTIONS=1>
         -sEXIT_RUNTIME=1
         -sERROR_ON_UNDEFINED_SYMBOLS=1
-        -sSTACK_OVERFLOW_CHECK=2
+        $<$<NOT:$<CONFIG:RELEASE>>:-sSTACK_OVERFLOW_CHECK=2>
         -sSTACK_SIZE=${YUP_ARG_STACK_SIZE}
         -sINITIAL_MEMORY=${YUP_ARG_INITIAL_MEMORY}
         $<$<BOOL:${YUP_ARG_MAXIMUM_MEMORY}>:-sMAXIMUM_MEMORY=${YUP_ARG_MAXIMUM_MEMORY}>
