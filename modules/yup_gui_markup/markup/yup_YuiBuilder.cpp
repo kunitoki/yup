@@ -509,7 +509,7 @@ Result YuiBuilder::build (const DataTree& document)
     for (int pass = 0;; ++pass)
     {
         diagnostics.erase (diagnostics.begin() + numDeclarationDiagnostics, diagnostics.end());
-        resetBindings();
+        resetBindings (true);
 
         // The records no turn was made for the last time are no longer read by anything
         std::erase_if (recordModels, [this] (const auto& model)
@@ -589,6 +589,9 @@ Result YuiBuilder::build (const DataTree& document)
             break;
         }
     }
+
+    endSuspendedPresses();
+    removeUnusedRangeProperties();
 
     if (treeWatcher != nullptr)
         treeWatcher->resetRoot (document);
@@ -699,6 +702,7 @@ void YuiBuilder::clear()
     applied.clear();
     scopes.clear();
     ranges.clear();
+    rangeProperties.clear();
     lastPlaced.clear();
     declarationOrders.clear();
     hasPendingTreeChange = false;
@@ -720,21 +724,70 @@ void YuiBuilder::clear()
     diagnostics.clear();
 }
 
-void YuiBuilder::resetBindings()
+/* Lets go of what the values of the document were bound with. A build keeps the presses under way: a drag is given
+   its formula again by the handler that started it, and the gesture of a model stays open for the component that is
+   tracked again, both ended by endSuspendedPresses() when the build made nothing for them. */
+void YuiBuilder::resetBindings (bool keepsPresses)
 {
     bindings.clear();
     bindings.clearDiagnostics();
     pending.clear();
     connections.clear();
     watchers.clear();
-    valueDrags.clear();
     valueEditor.close();
 
+    if (! keepsPresses)
+        valueDrags.clear();
+
+    for (auto& drag : valueDrags)
+        drag->suspend();
+
+    const auto stopTracking = [keepsPresses] (BindingModel& model)
+    {
+        if (keepsPresses)
+            model.suspendGestureTracking();
+        else
+            model.stopTrackingGestures();
+    };
+
     for (auto& [name, model] : models)
-        model->stopTrackingGestures();
+        stopTracking (*model);
 
     for (auto& [record, model] : recordModels)
-        model->stopTrackingGestures();
+        stopTracking (*model);
+}
+
+void YuiBuilder::endSuspendedPresses()
+{
+    std::erase_if (valueDrags, [] (const auto& drag)
+    {
+        return drag->isFinished() || drag->isSuspended();
+    });
+
+    for (auto& [name, model] : models)
+        model->endSuspendedGestures();
+
+    for (auto& [record, model] : recordModels)
+        model->endSuspendedGestures();
+}
+
+/* The ends of a range are kept on its parent under a name telling the turn it is in, as the record of a list: the
+   ones this build did not read are of turns that are gone. */
+void YuiBuilder::removeUnusedRangeProperties()
+{
+    std::set<std::pair<const Component*, const void*>> used;
+    std::vector<std::pair<WeakReference<Component>, Identifier>> kept;
+
+    for (const auto& range : ranges)
+    {
+        for (const auto& name : { range.fromName, range.toName })
+            if (name.isValid() && used.emplace (range.parent, name.getCharPointer().getAddress()).second)
+                kept.emplace_back (range.parent, name);
+    }
+
+    for (const auto& [parent, name] : std::exchange (rangeProperties, std::move (kept)))
+        if (auto* component = parent.get(); component != nullptr && ! used.contains ({ component, name.getCharPointer().getAddress() }))
+            component->removeProperty (name);
 }
 
 //==============================================================================
@@ -2416,6 +2469,7 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
         std::shared_ptr<PropertyExpression> shown;
         std::shared_ptr<PropertyExpression> parsed;
         std::shared_ptr<YuiHandlerArguments> typed;
+        YuiValueDrag::Origin origin;
 
         // A condition, and the steps of each of its sides
         std::shared_ptr<PropertyExpression> condition;
@@ -2485,6 +2539,8 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             return &signal == Component::getClassTypeInfo().findSignal (Identifier (name));
         });
     };
+
+    int numDragCalls = 0;
 
     const auto compileCall = [&] (const YuiHandler::Call& call, Step& step) -> bool
     {
@@ -2574,7 +2630,13 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
                 return fail (compiled.getErrorMessage());
 
             step.values.push_back (std::move (compiled.getReference()));
+            step.origin = { value.element, value.property, numDragCalls++ };
             firstArgument = call.arguments.size();
+
+            // A drag this call started before the document was built again goes on with what it is compiled to now
+            for (const auto& drag : valueDrags)
+                if (auto* written = step.target.get(); written != nullptr && drag->isFrom (component, step.origin))
+                    drag->resume (*written, step.values.front(), step.typed);
         }
         else if (isBare && call.name == "startDrag")
         {
@@ -2814,7 +2876,7 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
                     });
 
                     if (pressed != nullptr && target != nullptr && target->isEnabled())
-                        owner.valueDrags.push_back (std::make_unique<YuiValueDrag> (*pressed, *target, step.name, step.values.front(), step.typed, localValues));
+                        owner.valueDrags.push_back (std::make_unique<YuiValueDrag> (*pressed, *target, step.name, step.values.front(), step.typed, localValues, step.origin));
 
                     continue;
                 }

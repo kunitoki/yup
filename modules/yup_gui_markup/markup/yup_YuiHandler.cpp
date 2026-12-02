@@ -336,13 +336,15 @@ YuiValueDrag::YuiValueDrag (Component& pressedComponent,
                             const Identifier& propertyToWrite,
                             std::shared_ptr<PropertyExpression> formulaToUse,
                             std::shared_ptr<YuiHandlerArguments> localsToUse,
-                            Array<var> localValuesToUse)
+                            Array<var> localValuesToUse,
+                            Origin originToUse)
     : pressed (&pressedComponent)
     , target (&targetComponent)
     , property (propertyToWrite)
     , formula (std::move (formulaToUse))
     , locals (std::move (localsToUse))
     , localValues (std::move (localValuesToUse))
+    , origin (std::move (originToUse))
     , start (targetComponent.getProperty (propertyToWrite))
 {
     pressedComponent.addMouseListener (this);
@@ -352,6 +354,24 @@ YuiValueDrag::~YuiValueDrag()
 {
     if (auto* followed = pressed.get())
         followed->removeMouseListener (this);
+}
+
+void YuiValueDrag::suspend()
+{
+    formula = nullptr;
+    locals = nullptr;
+}
+
+bool YuiValueDrag::isFrom (const Component& pressedComponent, const Origin& call) const noexcept
+{
+    return pressed.get() == &pressedComponent && origin == call;
+}
+
+void YuiValueDrag::resume (Component& targetComponent, std::shared_ptr<PropertyExpression> formulaToUse, std::shared_ptr<YuiHandlerArguments> localsToUse)
+{
+    target = &targetComponent;
+    formula = std::move (formulaToUse);
+    locals = std::move (localsToUse);
 }
 
 void YuiValueDrag::anchorAt (Point<float> screenPosition, const MouseEvent& event)
@@ -375,7 +395,7 @@ void YuiValueDrag::mouseDown (const MouseEvent& event)
 
 void YuiValueDrag::mouseDrag (const MouseEvent& event)
 {
-    if (finished)
+    if (finished || isSuspended())
         return;
 
     const auto position = event.getScreenPosition();

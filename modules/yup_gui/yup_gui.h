@@ -37,8 +37,6 @@
     testDeps:             yup_gui_markup
     appleFrameworks:      Metal
     appleWeakFrameworks:  UniformTypeIdentifiers
-    iosFrameworks:        CoreMotion
-    iosSimFrameworks:     CoreMotion
     linuxLibs:            X11
     shaderDirectory:      effects
     shaderBundles:        ComponentBlurEffect

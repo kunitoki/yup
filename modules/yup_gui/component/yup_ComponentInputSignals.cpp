@@ -370,12 +370,13 @@ bool ComponentInputSignals::released (const Component::BailOutChecker& bailOutCh
     const auto position = event.getPosition();
     const auto screenPosition = event.getScreenPosition();
     const auto stillDown = static_cast<MouseEvent::Buttons> (event.getButtons() & ended.event.getButtons());
+    const auto wentUp = static_cast<MouseEvent::Buttons> (ended.event.getButtons() & ~stillDown);
 
-    const auto releaseEvent = event.withButtons (static_cast<MouseEvent::Buttons> (ended.event.getButtons() & ~stillDown));
+    const auto releaseEvent = event.withoutButtons (MouseEvent::allButtons).withButtons (wentUp);
 
     if (stillDown != MouseEvent::noButtons)
     {
-        found->event = ended.event.withButtons (stillDown);
+        found->event = ended.event.withoutButtons (wentUp);
 
         if (has (release))
             emit (release, makeDragEvent (releaseEvent, ended.start, screenPosition - ended.screenPosition));

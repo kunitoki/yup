@@ -170,6 +170,9 @@ onPress: drag (root.value, clamp (start - dy * (shift ? 0.0005 : 0.005), 0, 1));
   drag, which a host records as one automation move and an undo manager
   reverts at once.
 - The property is one of an element or of a model, a `number` or an `integer`.
+- The drag goes on while the document makes its components again, as when
+  the value dragged is the end of a `repeat` or the condition of an `if`, or
+  when a list changes meanwhile: it ends with the press, as its gesture does.
 
 ## Hit shapes
 

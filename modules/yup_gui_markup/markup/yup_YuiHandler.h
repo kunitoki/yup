@@ -119,6 +119,19 @@ private:
 class YuiValueDrag final : private MouseListener
 {
 public:
+    /** The call a drag was started by: the handler it is written in, and which of its `drag` calls it is. */
+    struct Origin
+    {
+        DataTree element;
+        Identifier property;
+        int index = 0;
+
+        bool operator== (const Origin& other) const noexcept
+        {
+            return element == other.element && property == other.property && index == other.index;
+        }
+    };
+
     /** Starts following the press under way on a component.
 
         @param pressed      The component pressed, whose drags and release are followed.
@@ -128,18 +141,34 @@ public:
         @param locals       The names the formula reads: those of the values given here, then `start`, `dx`, `dy`,
                             `shift`, `ctrl`, `alt` and `command`.
         @param localValues  The values of the first names, as the handler starting the drag had them.
+        @param origin       The call starting the drag.
     */
     YuiValueDrag (Component& pressed,
                   Component& target,
                   const Identifier& property,
                   std::shared_ptr<PropertyExpression> formula,
                   std::shared_ptr<YuiHandlerArguments> locals,
-                  Array<var> localValues);
+                  Array<var> localValues,
+                  Origin origin);
 
     ~YuiValueDrag() override;
 
-    /** Returns true once the press is released. */
-    bool isFinished() const noexcept { return finished; }
+    /** Returns true once the press is released, or the component pressed is gone. */
+    bool isFinished() const noexcept { return finished || pressed == nullptr; }
+
+    /** Lets go of the formula, which is of an interface about to be made again: the drag does nothing
+        until resume() gives it the one of the interface made since.
+    */
+    void suspend();
+
+    /** Returns true between suspend() and resume(). */
+    bool isSuspended() const noexcept { return formula == nullptr; }
+
+    /** Returns true if the drag follows a press on a component and was started by a call. */
+    bool isFrom (const Component& pressedComponent, const Origin& call) const noexcept;
+
+    /** Goes on from where the drag is, with the formula the same call was compiled to again. */
+    void resume (Component& target, std::shared_ptr<PropertyExpression> formula, std::shared_ptr<YuiHandlerArguments> locals);
 
 private:
     void mouseDown (const MouseEvent& event) override;
@@ -153,6 +182,7 @@ private:
     std::shared_ptr<PropertyExpression> formula;
     std::shared_ptr<YuiHandlerArguments> locals;
     Array<var> localValues;
+    Origin origin;
     var start;
     Point<float> anchor;
     Point<float> last;

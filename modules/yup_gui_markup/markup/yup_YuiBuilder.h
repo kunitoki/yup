@@ -468,7 +468,9 @@ private:
     //==============================================================================
     void collectDeclarations (const DataTree& document);
     void collectStyleDeclarations (const DataTree& parent);
-    void resetBindings();
+    void resetBindings (bool keepsPresses = false);
+    void endSuspendedPresses();
+    void removeUnusedRangeProperties();
     ResultValue<const ComponentTypeInfo*> resolveType (const Identifier& typeName);
     Result resolveComposite (const Identifier& typeName, Composite& composite);
     Result checkTypes (const DataTree& element);
@@ -530,6 +532,9 @@ private:
     std::vector<Connection> connections;
     std::vector<std::unique_ptr<YuiPropertyWatcher>> watchers;
     std::vector<std::unique_ptr<YuiValueDrag>> valueDrags;
+
+    // What the ranges of the last build keep on their parents, to remove what a build no longer reads
+    std::vector<std::pair<WeakReference<Component>, Identifier>> rangeProperties;
     InPlaceTextEditor valueEditor;
     std::unique_ptr<TreeWatcher> treeWatcher;
     std::unique_ptr<ChangeUpdater> changeUpdater;

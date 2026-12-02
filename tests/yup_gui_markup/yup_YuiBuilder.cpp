@@ -3092,7 +3092,7 @@ TEST_F (YuiBuilderTests, ADragUnderWayGoesOnThroughABuildOfTheDocument)
             Knob { id: knob; x: 0; y: 0; width: 200; height: 200; value <=> synth.gain; }
 
             // Made once the knob is turned up, which builds the document again while it is dragged
-            if (synth.gain > 0.6) { Label { id: high; x: 0; y: 300; width: 100; height: 20; text: "high"; } }
+            if (synth.gain > 0.6) { Label { x: 0; y: 300; width: 100; height: 20; text: "high"; } }
         })yui"))
                      .wasOk());
 
@@ -3106,9 +3106,9 @@ TEST_F (YuiBuilderTests, ADragUnderWayGoesOnThroughABuildOfTheDocument)
     pointer.moveTo ({ 100.0f, 60.0f });
     EXPECT_NEAR (static_cast<double> (provider.gain), 0.7, 1e-6);
 
-    EXPECT_EQ (builder.findById ("high"), nullptr);
+    EXPECT_EQ (builder.getRoot()->getNumChildComponents(), 1);
     builder.applyPendingChanges();
-    EXPECT_NE (builder.findById ("high"), nullptr);
+    EXPECT_EQ (builder.getRoot()->getNumChildComponents(), 2);
 
     // The drag goes on from where it started, as one gesture of the model
     pointer.moveTo ({ 100.0f, 40.0f });
@@ -3136,7 +3136,7 @@ TEST_F (YuiBuilderTests, AGestureOfAModelStaysOneThroughABuildOfTheDocument)
 
             Slider { id: fader; sliderType: linearHorizontal; x: 0; y: 0; width: 200; height: 40; value <=> synth.gain; }
 
-            if (synth.gain > 0.6) { Label { id: high; x: 0; y: 300; width: 100; height: 20; text: "high"; } }
+            if (synth.gain > 0.6) { Label { x: 0; y: 300; width: 100; height: 20; text: "high"; } }
         })yui"))
                      .wasOk());
 
@@ -3151,7 +3151,7 @@ TEST_F (YuiBuilderTests, AGestureOfAModelStaysOneThroughABuildOfTheDocument)
     ASSERT_GT (static_cast<double> (provider.gain), 0.6);
 
     builder.applyPendingChanges();
-    ASSERT_NE (builder.findById ("high"), nullptr);
+    ASSERT_EQ (builder.getRoot()->getNumChildComponents(), 2);
 
     const auto reached = static_cast<double> (provider.gain);
     pointer.moveTo ({ 180.0f, 20.0f });
@@ -3202,7 +3202,7 @@ TEST_F (YuiBuilderTests, WhatARepeatKeepsOnItsParentGoesWithItsRecords)
         const auto& properties = builder.findById ("mixer")->getProperties();
 
         for (int index = 0; index < properties.size(); ++index)
-            numKept += properties.getName (index).toString().startsWith ("__") ? 1 : 0;
+            numKept += properties.getName (index).toString().startsWith ("__if_") ? 1 : 0;
 
         return numKept;
     };
@@ -3211,15 +3211,18 @@ TEST_F (YuiBuilderTests, WhatARepeatKeepsOnItsParentGoesWithItsRecords)
     ASSERT_EQ (builder.findById ("mixer")->getNumChildComponents(), 3);
     EXPECT_EQ (countKept(), 2);
 
-    // Records coming and going leave nothing of theirs behind
-    for (int round = 0; round < 4; ++round)
-    {
-        tracks.beginTransaction().removeChild (0);
-        tracks.beginTransaction().addChild (makeTrack ("Hat " + String (round), round % 2 == 0));
-        builder.applyPendingChanges();
-    }
+    for (int index = 0; index < 3; ++index)
+        tracks.beginTransaction().addChild (makeTrack ("Hat " + String (index), true));
 
-    ASSERT_GE (builder.findById ("mixer")->getNumChildComponents(), 2);
+    builder.applyPendingChanges();
+    ASSERT_EQ (builder.findById ("mixer")->getNumChildComponents(), 9);
+    EXPECT_EQ (countKept(), 5);
+
+    // The records that go leave nothing of theirs behind
+    tracks.beginTransaction().removeChildren (2, 3);
+    builder.applyPendingChanges();
+
+    ASSERT_EQ (builder.findById ("mixer")->getNumChildComponents(), 3);
     EXPECT_EQ (countKept(), 2);
 }
 
