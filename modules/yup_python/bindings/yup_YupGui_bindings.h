@@ -1035,6 +1035,16 @@ struct PyBindingProvider : Base
     {
         PYBIND11_OVERRIDE (yup::BindingProvider*, Base, getItem, list, index);
     }
+
+    std::optional<yup::String> getTextForValue (const yup::Identifier& name, const yup::var& value) const override
+    {
+        PYBIND11_OVERRIDE (std::optional<yup::String>, Base, getTextForValue, name, value);
+    }
+
+    std::optional<yup::var> getValueForText (const yup::Identifier& name, const yup::String& text) const override
+    {
+        PYBIND11_OVERRIDE (std::optional<yup::var>, Base, getValueForText, name, text);
+    }
 };
 
 } // namespace yup::Bindings

@@ -1073,8 +1073,10 @@ struct ExpressionDrawing::Cache::Data
     std::optional<DrawBuffers::Settings> settings;
     int numRows = 0;
 
-    // The versions of the outputs, added up, as their rows were last drawn or taken
+    // The versions of the outputs, added up, as their rows were last drawn or taken, and the state they were of:
+    // two states of one program count their versions alike
     uint64 version = 0;
+    const ExpressionState* state = nullptr;
 
     // The rows taken block after block, which are drawn once they all are: none for the rows drawn from where
     // the state has them
@@ -1217,10 +1219,11 @@ void ExpressionDrawing::drawRows (Graphics& g, const ExpressionState& state, Exp
     if (stateToEvaluate == nullptr)
     {
         const auto version = getVersion (state);
-        const bool hasChanged = data.outputs != outputs || data.version != version || data.snapshot != nullptr;
+        const bool hasChanged = data.outputs != outputs || data.version != version || data.state != std::addressof (state) || data.snapshot != nullptr;
 
         data.outputs = outputs;
         data.version = version;
+        data.state = std::addressof (state);
         data.snapshot.reset();
 
         drawRecorded (g, labelFont, data, hasChanged, numRows, [&] (DrawBuffers& buffers)
@@ -1275,6 +1278,7 @@ bool ExpressionDrawing::collectRows (const ExpressionState& state, int startRow,
         data.isKeepingRows = data.snapshot != nullptr
                           && data.outputs == outputs
                           && data.version == version
+                          && data.state == std::addressof (state)
                           && data.collectedRows == numRows;
 
         if (data.isKeepingRows)
@@ -1288,6 +1292,7 @@ bool ExpressionDrawing::collectRows (const ExpressionState& state, int startRow,
 
         data.outputs = outputs;
         data.version = version;
+        data.state = std::addressof (state);
 
         forEachDrawingField ([&data, numRows] (const char*, const auto& output, auto& column)
         {
@@ -1317,6 +1322,10 @@ void ExpressionDrawing::drawCollected (Graphics& g, const Font* labelFont, Cache
 
     drawRecorded (g, labelFont, data, std::exchange (data.collectedChanged, false), data.snapshot != nullptr ? data.collectedRows : 0, [&] (DrawBuffers& buffers)
     {
+        // No rows were taken: there is nothing to draw
+        if (data.snapshot == nullptr)
+            return;
+
         DrawBuffers::Lanes lanes {};
 
         forEachDrawingField ([] (const char*, const auto& output, const auto& column, auto& values)

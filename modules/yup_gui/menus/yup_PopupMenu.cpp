@@ -1083,6 +1083,16 @@ void PopupMenu::clearInheritedStyle()
     inheritedStyle = {};
 }
 
+Component* PopupMenu::getStyleRoot() const noexcept
+{
+    const auto* menu = this;
+
+    while (const auto* parent = menu->getParentMenu())
+        menu = parent;
+
+    return menu->styledContextRoot.get();
+}
+
 void PopupMenu::detachStyledPopup()
 {
     if (auto* rootComp = styledContextRoot.get())

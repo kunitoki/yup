@@ -927,6 +927,7 @@ private:
     struct ComponentRowsModel;
 
     void keepRowComponent (Component& component);
+    void rowLayoutChanged (const Component& row);
 
     ListBoxModel* model = nullptr;
     std::unique_ptr<ItemsModel> itemsModel;

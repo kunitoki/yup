@@ -298,6 +298,49 @@ TEST_F (ExpressionDrawingTests, CacheReusesShapesWhileOutputsDontChange)
     EXPECT_FALSE (cache.wasRebuilt());
 }
 
+TEST_F (ExpressionDrawingTests, CacheDrawsNoRowsAndTellsTheStatesOfAProgramApart)
+{
+    auto graphicsContext = GraphicsContext::createContext (GpuPlatform::Headless, {});
+    ASSERT_NE (graphicsContext, nullptr);
+    auto renderer = graphicsContext->makeRenderer (200, 200);
+    ASSERT_NE (renderer, nullptr);
+    Graphics g (*graphicsContext, *renderer);
+
+    auto sized = context;
+    const auto size = sized.addInput<float> ("size");
+
+    auto drawing = ExpressionDrawing::create ("rect = rect (0, 0, size, size);", sized);
+    ASSERT_TRUE (drawing.wasOk()) << drawing.getErrorMessage().toStdString();
+
+    ExpressionState first (drawing.getReference().getProgram());
+    first.set (size, 10.0f);
+    first.evaluate();
+
+    // No rows at all, with a cache that never took any
+    ExpressionDrawing::Cache empty;
+    drawing.getReference().draw (g, first, 0, nullptr, &empty);
+    drawing.getReference().drawCollected (g, nullptr, empty);
+
+    // Two states of the program count what they evaluate alike: one is not taken for the other
+    ExpressionState second (drawing.getReference().getProgram());
+    second.set (size, 20.0f);
+    second.evaluate();
+
+    ExpressionDrawing::Cache cache;
+    drawing.getReference().drawEvaluated (g, first, nullptr, &cache);
+    EXPECT_TRUE (cache.wasRebuilt());
+
+    drawing.getReference().drawEvaluated (g, second, nullptr, &cache);
+    EXPECT_TRUE (cache.wasRebuilt());
+
+    // Two changes in a row are not recorded: the next draw records, the one after draws what was recorded
+    drawing.getReference().drawEvaluated (g, second, nullptr, &cache);
+    EXPECT_TRUE (cache.wasRebuilt());
+
+    drawing.getReference().drawEvaluated (g, second, nullptr, &cache);
+    EXPECT_FALSE (cache.wasRebuilt());
+}
+
 TEST_F (ExpressionDrawingTests, CacheRecordsAgainWhenAnimatedOutputsSettle)
 {
     auto graphicsContext = GraphicsContext::createContext (GpuPlatform::Headless, {});

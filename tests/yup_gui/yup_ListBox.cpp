@@ -20,6 +20,7 @@
 */
 
 #include <yup_gui/yup_gui.h>
+#include <yup_gui_markup/yup_gui_markup.h>
 
 #include <gtest/gtest.h>
 
@@ -2572,6 +2573,53 @@ TEST_F (ListBoxTests, AHiddenListAsksForNoFrameAndScrollsOnWhenItShowsAgain)
     window.removeChildComponent (*listBox);
 }
 
+TEST_F (ListBoxTests, AComponentGivenAgainIsShownInItsRow)
+{
+    Component first ("first"), second ("second"), third ("third");
+
+    const std::vector<Component*> all { &first, &second, &third };
+    const std::vector<Component*> last { &second, &third };
+
+    // A row taken away and given back: each component is in a row that shows it, whichever showed it before
+    listBox->setRowComponents (all);
+    listBox->setRowComponents (last);
+    listBox->setRowComponents (all);
+
+    for (int row = 0; row < 3; ++row)
+    {
+        auto* shown = all[static_cast<size_t> (row)];
+
+        EXPECT_EQ (shown->getParentComponent(), listBox->getComponentForRow (row)) << row;
+        EXPECT_TRUE (shown->isVisible()) << row;
+    }
+}
+
+TEST_F (ListBoxTests, NoComponentLeavesTheModelOfTheListAlone)
+{
+    TestListBoxModel model (3);
+    listBox->setModel (&model);
+
+    listBox->setRowComponents ({});
+    EXPECT_EQ (listBox->getModel(), &model);
+}
+
+TEST_F (ListBoxTests, AStyleRuleSetsTheSizeAndTheSpacingOfTheRows)
+{
+    Component first ("first"), second ("second");
+
+    const std::vector<Component*> rows { &first, &second };
+    listBox->setRowComponents (rows);
+
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 24.0f, 300.0f, 24.0f));
+
+    auto parsed = YuiParser::parseStyleSheet ("style { ListBox { rowSize: 30; rowSpacing: 6; } }");
+    ASSERT_TRUE (parsed.wasOk()) << parsed.getErrorMessage();
+    listBox->setStyleSheet (parsed.getReference());
+    listBox->getStyleContext()->restyleNow();
+
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 36.0f, 300.0f, 30.0f));
+}
+
 TEST_F (ListBoxTests, ShowsComponentsAsItsRows)
 {
     struct Measured : Component
@@ -2595,6 +2643,14 @@ TEST_F (ListBoxTests, ShowsComponentsAsItsRows)
     EXPECT_EQ (listBox->getRowBounds (2), Rectangle<float> (0.0f, 80.0f, 300.0f, 20.0f));
     EXPECT_EQ (listBox->getRowAt ({ 10.0f, 115.0f }), 3);
     EXPECT_EQ (listBox->getRowAt ({ 10.0f, 125.0f }), -1);
+
+    // A row follows what its component asks from then on, in view or not
+    first.setProperty (Identifier ("preferredHeight"), 40.0);
+    EXPECT_EQ (listBox->getRowBounds (0), Rectangle<float> (0.0f, 0.0f, 300.0f, 40.0f));
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 40.0f, 300.0f, 30.0f));
+
+    first.setProperty (Identifier ("preferredHeight"), 50.0);
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 50.0f, 300.0f, 30.0f));
 
     // Each component is shown in its row, filling it, and stays the one of whoever made it
     EXPECT_TRUE (first.isShowing() || first.isVisible());

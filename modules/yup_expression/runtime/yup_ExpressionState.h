@@ -327,6 +327,7 @@ private:
     void runUniformCalls() noexcept;
     bool runUniformCall (const Call& call) noexcept;
     int runBlock (int startRow, int numRows) noexcept;
+    void advanceSerial() noexcept;
 
     CompiledExpression program;
     int blockSize = 0;

@@ -187,7 +187,12 @@ void MenuComponent::setOpen (bool shouldBeOpen)
     options.withParentComponent (popupParent);
 
     if (placement == Placement::pointer)
+    {
         options.withPosition (popupParent->screenToLocal (Desktop::getInstance()->getCurrentMouseLocation()));
+
+        // Shown at the pointer, the menu is still the one of the component holding it: styled as that one is
+        options.targetComponent = host;
+    }
     else
         options.withRelativePosition (host, placement == Placement::below ? PopupMenu::Placement::below()
                                                 : placement == Placement::above ? PopupMenu::Placement::above()

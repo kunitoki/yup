@@ -6,10 +6,10 @@ drawing Lettering {
 
     // The glyphs of a text as a path, filled with a gradient mapped to their box
     let sunset: linearGradient (#ff8800, point (0, 0), palette.accent, point (1, 0));
-    path { data: big.textOutline ("gradient", point (79, 42), textAnchor.middle); fillGradient: sunset.mappedTo (objectBounds); }
+    path { data: big.textOutline ("gradient", point (79, 42), middle); fillGradient: sunset.mappedTo (objectBounds); }
 
     // A box sized to a text placed from its anchor
-    let tag: small.textBounds ("sized to its text", point (255, 38), textAnchor.middle);
+    let tag: small.textBounds ("sized to its text", point (255, 38), middle);
     rect { bounds: tag.enlarged (10, 4); cornerRadius: 12; fill: palette.accent.withAlpha (0.2); stroke: palette.accent; }
     text { anchor: point (255, 38); textAnchor: middle; text: "sized to its text"; font: small; fill: palette.text; }
 

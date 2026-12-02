@@ -2064,6 +2064,26 @@ void registerYupGraphicsBindings (py::module_& m)
         })
     ;
 
+    // ============================================================================================ yup::AnchoredText
+
+    py::class_<AnchoredText> classAnchoredText (m, "AnchoredText");
+
+    py::enum_<AnchoredText::Anchor> (classAnchoredText, "Anchor")
+        .value ("start", AnchoredText::Anchor::start)
+        .value ("middle", AnchoredText::Anchor::middle)
+        .value ("end", AnchoredText::Anchor::end);
+
+    classAnchoredText
+        .def (py::init<>())
+        .def (py::init ([] (const String& text, const Font& font, Point<float> anchorPoint, AnchoredText::Anchor anchor, float letterSpacing)
+        {
+            return AnchoredText (text, font, anchorPoint, anchor, letterSpacing);
+        }), "text"_a, "font"_a, "anchorPoint"_a, "anchor"_a = AnchoredText::Anchor::start, "letterSpacing"_a = 0.0f)
+        .def ("isEmpty", &AnchoredText::isEmpty)
+        .def ("getBounds", &AnchoredText::getBounds)
+        .def ("getOutline", &AnchoredText::getOutline)
+    ;
+
     // ============================================================================================ yup::GraphicsContext
 
     py::class_<GraphicsContext, std::unique_ptr<GraphicsContext, py::nodelete>> (m, "GraphicsContext")

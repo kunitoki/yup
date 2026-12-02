@@ -80,7 +80,8 @@ that pressing its empty areas still selects and scrolls the list.
 `setRowComponents()` shows components you already have as the rows, one each,
 with no model to write. The list installs a model of its own, does not own the
 components, and gives each row the `preferredHeight` of its component, or what
-its content needs, or else the row size of the list:
+its content needs, or else the row size of the list. A row follows its
+component when that size changes later:
 
 ```cpp
 std::vector<yup::Component*> rows { &header, &firstCard, &secondCard };

@@ -103,10 +103,16 @@ private:
                 if (err == ERROR_OPERATION_ABORTED || threadShouldExit)
                     break;
 
+                // A folder that can't be read, as one that is gone, is asked again later instead of at once
+                Sleep (50);
                 continue;
             }
 
-            DWORD waitResult = WaitForSingleObjectEx (overlapped.hEvent, INFINITE, TRUE);
+            // The destructor may have cancelled before this read was pending, and its wake-up was reset above
+            if (threadShouldExit)
+                CancelIoEx (folderHandle, &overlapped);
+
+            DWORD waitResult = WaitForSingleObjectEx (overlapped.hEvent, INFINITE, FALSE);
 
             if (threadShouldExit)
                 break;
@@ -120,6 +126,7 @@ private:
                 if (err == ERROR_OPERATION_ABORTED || threadShouldExit)
                     break;
 
+                Sleep (50);
                 continue;
             }
 

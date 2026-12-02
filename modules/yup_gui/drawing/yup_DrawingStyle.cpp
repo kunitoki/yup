@@ -523,12 +523,34 @@ struct DrawingStyle::KeptSources
         Source* spare = nullptr;
         auto spareFit = KeptFit::none;
         const auto numSources = sources.size();
+        const auto first = last;
+        auto spareIndex = numSources;
 
-        // A paint asks for them in the order the one before did: the one found last, then the ones after it
+        // A paint asks for them in the order the one before did: the one found last, then the ones after it. Past
+        // a few of them only one to draw again is looked for, so that many turns changing together stay cheap
+        static constexpr size_t maxAsked = 32;
+
         for (size_t i = 0; i < numSources; ++i)
         {
-            const auto index = (last + i) % numSources;
+            const auto index = (first + i) % numSources;
             auto& source = *sources[index];
+            const bool isFree = source.usedSerial != paintSerial;
+
+            if (i >= maxAsked)
+            {
+                if (spare != nullptr)
+                    break;
+
+                if (isFree)
+                {
+                    spare = std::addressof (source);
+                    spareIndex = index;
+                    break;
+                }
+
+                continue;
+            }
+
             const auto sourceFit = fit (source);
 
             if (sourceFit == KeptFit::all)
@@ -538,20 +560,18 @@ struct DrawingStyle::KeptSources
                 return { std::addressof (source), sourceFit };
             }
 
-            if (source.usedSerial != paintSerial && (spare == nullptr || sourceFit > spareFit))
+            if (isFree && (spare == nullptr || sourceFit > spareFit))
             {
                 spare = std::addressof (source);
                 spareFit = sourceFit;
-                last = index;
+                spareIndex = index;
             }
         }
 
         if (spare == nullptr)
-        {
             spare = sources.emplace_back (make()).get();
-            last = numSources;
-        }
 
+        last = spareIndex;
         spare->usedSerial = paintSerial;
         return { spare, spareFit };
     }
@@ -3202,6 +3222,30 @@ private:
         return node;
     }
 
+    /* Whether a shape is drawn with markers: the ones it names, or the ones the groups around it set. */
+    static bool hasMarkers (const DataTree& element, const Scope& scope)
+    {
+        const auto* shape = findShape (element.getType().toString());
+        if (shape == nullptr || ! shape->acceptsMarkers)
+            return false;
+
+        for (const Identifier property : { "markerStart", "markerMid", "markerEnd" })
+        {
+            if (element.hasProperty (property))
+            {
+                if (! isNone (element, property))
+                    return true;
+
+                continue;
+            }
+
+            if (const auto found = scope.inherited.find (property.toString()); found != scope.inherited.end() && ! found->second.isNone)
+                return true;
+        }
+
+        return false;
+    }
+
     std::unique_ptr<Node> compileRepeat (const DataTree& element, const String& path, const Scope& scope)
     {
         static const auto allowed = getElementProperties ("repeat");
@@ -3239,13 +3283,13 @@ private:
                 fail (path + ": repeat count (" + String (count) + ") exceeds the maximum of " + String (maxRepeatCount), element, "to");
         }
 
-        // A repeat of shapes runs them as the rows of their programs. One holding containers, definitions or parts
-        // is drawn turn after turn instead, its index fed to the programs reading it
+        // A repeat of shapes runs them as the rows of their programs. One holding containers, definitions, parts
+        // or shapes with markers is drawn turn after turn instead, its index fed to the programs reading it
         static const StringArray drawnByTurns { "group", "use", "viewport", "clip", "repeat", "part", "layer", "pattern", "marker", "drawing" };
         bool isLoop = false;
 
         for (const auto& child : element)
-            isLoop = isLoop || (! collectsOutlines && drawnByTurns.contains (child.getType().toString()));
+            isLoop = isLoop || (! collectsOutlines && (drawnByTurns.contains (child.getType().toString()) || hasMarkers (child, scope)));
 
         if (isLoop)
             node->loopLevel = numLoops++;
@@ -4073,6 +4117,16 @@ int DrawingStyle::getNumKeptRasters() const noexcept
     return static_cast<int> (numRasters);
 }
 
+/* Asks what a filtered layer holds whether the component gives it something new, once per paint and before any of
+   it is evaluated: every raster kept of it is then drawn again before it is painted with. */
+void DrawingStyle::askFilteredLayer (const Node& node, const PaintContext& context)
+{
+    auto& rasters = filterSources[(size_t) node.filterIndex];
+
+    if (isContentChanged (node, context, rasters.askedSerial))
+        rasters.drawAgain (numRevisions);
+}
+
 void DrawingStyle::drawFilteredLayersAgain()
 {
     for (size_t i = 0; i < compiled->filtered.size(); ++i)
@@ -4090,10 +4144,6 @@ std::vector<DrawingStyle::ElementBounds> DrawingStyle::measureElements (const Co
     const ScopedValueSetter<const Font*> painting (paintFont, std::addressof (font));
     const ScopedValueSetter<const Component*> painted (paintedComponent, std::addressof (component));
     measureNodes (compiled->nodes, { font, bounds, {} }, {}, 1, measured);
-
-    // The elements of the filtered layers were evaluated here, where nothing is drawn: what is kept of them
-    // can't be told from their states any more
-    drawFilteredLayersAgain();
 
     return measured;
 }
@@ -4341,6 +4391,10 @@ Rectangle<float> DrawingStyle::measureNode (const Node& node,
 
         case Node::Kind::clip:
         case Node::Kind::layer:
+            // What a filtered layer holds is evaluated here with nothing drawn: its rasters are told now if it changed
+            if (node.filter != nullptr)
+                askFilteredLayer (node, context);
+
             bounds = measureNodes (node.children, context, transform, numRows, measured);
 
             if (node.filter != nullptr)
@@ -5084,6 +5138,10 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
             const bool hasMaskPath = slot != nullptr && node.maskPath.isValid();
             const bool hasMasks = hasMaskPath || ! node.masks.empty();
 
+            // The shapes the layer is clipped to are evaluated with what it holds, which is asked before they are
+            if (node.filter != nullptr)
+                askFilteredLayer (node, context);
+
             const auto savedState = g.saveState();
             applyClips (g, node, slot, context, numRows);
 
@@ -5516,9 +5574,7 @@ bool DrawingStyle::drawFilteredLayer (Graphics& g, const Node& node, const Paint
         filter.primitives.push_back (std::move (primitive));
     }
 
-    // What the elements read of the component is asked once per paint, for every raster kept of them
-    if (isContentChanged (node, context, rasters.askedSerial))
-        rasters.drawAgain (numRevisions);
+    askFilteredLayer (node, context);
 
     // A raster is kept for what the elements were drawn with beside that: the region, the paint and the font they
     // start from, the turns the repeats they hold are left and what is around the layer. One whose filter alone is

@@ -2028,6 +2028,10 @@ void registerYupGuiBindings (py::module_& m)
         .def ("getCurrentRow", &ListBox::getCurrentRow)
 
         .def ("updateContent", &ListBox::updateContent)
+        .def ("setRowComponents", [] (ListBox& self, const std::vector<Component*>& rows)
+        {
+            self.setRowComponents (rows);
+        }, "rows"_a, "Makes the rows of the list the given components, which the caller keeps alive.")
         .def ("rowsInserted", &ListBox::rowsInserted, "startRow"_a, "count"_a)
         .def ("rowsRemoved", &ListBox::rowsRemoved, "startRow"_a, "count"_a)
         .def ("rowMoved", &ListBox::rowMoved, "fromRow"_a, "toRow"_a)
@@ -2738,6 +2742,10 @@ void registerYupGuiBindings (py::module_& m)
               "Returns how many records a list of the provider holds, or None for a name that is no list.")
         .def ("getItem", &BindingProvider::getItem, "list"_a, "index"_a, py::return_value_policy::reference_internal,
               "Returns a record of a list, a provider of its own values, or None past the end of the list. A Python subclass keeps its records, and returns the same object for a record for as long as it is in the list.")
+        .def ("getTextForValue", &BindingProvider::getTextForValue, "name"_a, "value"_a,
+              "Returns the text a value of a property is shown as, or None to leave it to whoever shows it.")
+        .def ("getValueForText", &BindingProvider::getValueForText, "name"_a, "text"_a,
+              "Returns the value a text typed for a property stands for, or None when the provider does not parse it.")
         .def ("notifyValueChanged", &PyBindingProvider<>::notifyValueChanged, "name"_a,
               "Tells the bound interfaces that a value changed. Call it for every change, whoever made it.")
         .def ("notifyListChanged", &PyBindingProvider<>::notifyListChanged, "list"_a,

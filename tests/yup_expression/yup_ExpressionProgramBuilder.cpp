@@ -102,6 +102,28 @@ TEST_F (ExpressionProgramBuilderTests, AFailedStatementAddsNothing)
     EXPECT_EQ (builder.build().getValue().getNumOutputs(), 1);
 }
 
+TEST_F (ExpressionProgramBuilderTests, ANamedExpressionThatFailsLeavesTheProgramAsItWas)
+{
+    ASSERT_TRUE (context.addExpression ("broken", "missing / 2").wasOk());
+
+    ExpressionProgramBuilder builder (context);
+    ASSERT_EQ (added (builder, "let half = x / 2"), -1);
+
+    // The failure happens while the sub-expression is compiled with locals of its own
+    builder.beginScope();
+    EXPECT_TRUE (builder.add (parse ("width = broken")).failed());
+
+    // What was declared before it is still there, and it fails the same way when it is read again
+    EXPECT_EQ (added (builder, "width = half"), 0);
+
+    const auto again = builder.add (parse ("let other = broken"));
+    EXPECT_TRUE (again.failed());
+    EXPECT_TRUE (again.getErrorMessage().contains ("missing")) << again.getErrorMessage();
+
+    builder.endScope();
+    EXPECT_EQ (builder.build().getValue().getNumOutputs(), 1);
+}
+
 TEST_F (ExpressionProgramBuilderTests, AScopeDeclaresAndAssignsAnew)
 {
     ExpressionProgramBuilder builder (context);

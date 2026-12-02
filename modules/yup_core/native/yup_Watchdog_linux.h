@@ -181,7 +181,15 @@ private:
                 notifyEvent = reinterpret_cast<const inotify_event*> (ptr);
                 ptr += sizeof (struct inotify_event) + notifyEvent->len;
 
-                auto path = folder.getChildFile (String::fromUTF8 (notifyEvent->name));
+                // The name is the one in the folder the event is of, which is the watched one or one below it
+                const auto watched = std::find_if (watchDescriptors.begin(), watchDescriptors.end(), [notifyEvent] (const auto& entry)
+                {
+                    return entry.second == notifyEvent->wd;
+                });
+
+                const auto directory = watched != watchDescriptors.end() ? File (watched->first) : folder;
+
+                auto path = directory.getChildFile (String::fromUTF8 (notifyEvent->name));
                 if (path.isHidden())
                     continue;
 

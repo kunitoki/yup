@@ -94,7 +94,7 @@ LayoutComponent::ScopedLayoutBatch::~ScopedLayoutBatch()
 
 void LayoutComponent::setPadding (const EdgeSpacing<float>& newPadding)
 {
-    setProperty (Properties::paddingId, VariantConverter<EdgeSpacing<float>>::toVar (newPadding));
+    setProperty (Properties::paddingId, spacingToVar (newPadding));
 }
 
 EdgeSpacing<float> LayoutComponent::getPadding() const
@@ -270,7 +270,7 @@ const ComponentTypeInfo& LayoutComponent::getClassTypeInfo()
     using LayoutEffect = ComponentProperty::LayoutEffect;
 
     static const auto info = ComponentTypeBuilder<LayoutComponent> (Identifier ("Layout"))
-                                 .layoutProperty (Properties::paddingId, Type::any, 0.0, LayoutEffect::own, "The space kept inside the bounds: a number, or 1, 2 or 4 values (top right bottom left).")
+                                 .layoutProperty (Properties::paddingId, Type::any, 0.0, LayoutEffect::own, "The space kept inside the bounds: a number, or a text or an array of 1, 2 or 4 values (top right bottom left).")
                                  .layoutProperty (Properties::gapId, Type::number, 0.0, LayoutEffect::own, "The space kept between the children.")
                                  .layoutProperty (Properties::fitContentId, Type::boolean, false, LayoutEffect::own, "Whether the container sets its preferred size to what its children need, plus its padding.")
                                  .layoutProperty (Properties::fitWidthId, Type::boolean, true, LayoutEffect::own, "Whether fitContent fits the width: without it the container keeps its preferredWidth.")
@@ -343,30 +343,45 @@ EdgeSpacing<float> LayoutComponent::parseSpacing (const var& value)
     if (value.isVoid() || value.isUndefined() || value.isBool())
         return {};
 
-    if (value.isArray())
-        return VariantConverter<EdgeSpacing<float>>::fromVar (value);
+    float values[4] = {};
+    int numValues = 0;
 
-    if (! value.isString())
+    if (const auto* numbers = value.getArray())
+    {
+        if (numbers->isEmpty() || numbers->size() > 4)
+            return {};
+
+        for (const auto& number : *numbers)
+        {
+            const auto amount = static_cast<float> (static_cast<double> (number));
+            if (number.isString() || ! std::isfinite (amount))
+                return {};
+
+            values[numValues++] = amount;
+        }
+    }
+    else if (! value.isString())
     {
         const auto amount = static_cast<float> (static_cast<double> (value));
         return std::isfinite (amount) ? EdgeSpacing<float> (amount) : EdgeSpacing<float>();
     }
-
-    const auto tokens = splitTokens (value.toString());
-    if (tokens.isEmpty() || tokens.size() > 4)
-        return {};
-
-    float values[4] = {};
-    for (int i = 0; i < tokens.size(); ++i)
+    else
     {
-        const auto parsed = detail::parseStrictFloat (tokens[i], true, true);
-        if (! parsed.has_value())
+        const auto tokens = splitTokens (value.toString());
+        if (tokens.isEmpty() || tokens.size() > 4)
             return {};
 
-        values[i] = *parsed;
+        for (const auto& token : tokens)
+        {
+            const auto parsed = detail::parseStrictFloat (token, true, true);
+            if (! parsed.has_value())
+                return {};
+
+            values[numValues++] = *parsed;
+        }
     }
 
-    switch (tokens.size())
+    switch (numValues)
     {
         case 1:
             return EdgeSpacing<float> (values[0]);
@@ -383,6 +398,14 @@ EdgeSpacing<float> LayoutComponent::parseSpacing (const var& value)
         default:
             return {};
     }
+}
+
+var LayoutComponent::spacingToVar (const EdgeSpacing<float>& spacing)
+{
+    return var (Array<var> { static_cast<double> (spacing.getTop()),
+                             static_cast<double> (spacing.getRight()),
+                             static_cast<double> (spacing.getBottom()),
+                             static_cast<double> (spacing.getLeft()) });
 }
 
 StringArray LayoutComponent::splitTokens (const String& text)

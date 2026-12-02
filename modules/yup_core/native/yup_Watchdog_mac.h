@@ -211,8 +211,9 @@ class Watchdog::Impl final
 
         if (lastRenamedPath)
         {
+            // Renamed alone, a file that is there came from elsewhere, and one that is not went elsewhere
             auto newEventType = Watchdog::EventType::file_created;
-            if (lastRenamedPath->exists())
+            if (!lastRenamedPath->exists())
                 newEventType = Watchdog::EventType::file_deleted;
 
             events.emplace_back(newEventType, *lastRenamedPath);

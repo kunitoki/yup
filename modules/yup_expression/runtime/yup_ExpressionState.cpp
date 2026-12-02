@@ -470,8 +470,7 @@ void ExpressionState::evaluate (int row) noexcept
 
 int ExpressionState::evaluateBlock (int startRow, int numRows) noexcept
 {
-    // What changes from here on is told from what changed before by the evaluation it changed in
-    ++evaluationSerial;
+    advanceSerial();
     return runBlock (startRow, numRows);
 }
 
@@ -546,9 +545,20 @@ int ExpressionState::runBlock (int startRow, int numRows) noexcept
     return numRows;
 }
 
+/* What changes from here on is told from what changed before by the evaluation it changed in. Once the count
+   starts over, everything is told to have changed: an old count would hide what changes after it. */
+void ExpressionState::advanceSerial() noexcept
+{
+    if (++evaluationSerial != 0)
+        return;
+
+    evaluationSerial = 1;
+    std::fill (changedAt.begin(), changedAt.end(), evaluationSerial);
+}
+
 void ExpressionState::evaluateRows (int numRows) noexcept
 {
-    ++evaluationSerial;
+    advanceSerial();
 
     for (int row = 0; row < numRows;)
     {

@@ -391,8 +391,8 @@ public:
     /** Returns how many rasters the style keeps of the tiles of its patterns and of its filtered layers.
 
         Each pattern and each filtered layer has one once it is painted with, and one more for each
-        turn of a `repeat` around it giving it something else to draw. The ones a paint did not use are
-        let go of when it ends.
+        turn of a `repeat` around it giving it something else to draw. A paint that used some lets go
+        of the ones it did not use when it ends.
     */
     int getNumKeptRasters() const noexcept;
 
@@ -467,6 +467,7 @@ private:
     const Component* getPaintedComponent() const;
     bool drawFilteredLayer (Graphics& g, const Node& node, const PaintContext& context, int numRows);
     void drawFilteredContent (Graphics& g, FilterSource& source);
+    void askFilteredLayer (const Node& node, const PaintContext& context);
     void drawFilteredLayersAgain();
     void followDocument (ComponentDocument* document);
     void forgetPictures (const String& path);

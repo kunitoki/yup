@@ -148,8 +148,8 @@ const ComponentTypeInfo& ListBox::getClassTypeInfo()
                                          listBox.selectRow (row);
                                  }, {}, "The index of the selected row, or -1 when nothing is selected.")
                                  .enumeration (ListBoxIds::orientation, { "vertical", "horizontal" }, &ListBox::getOrientation, &ListBox::setOrientation, "The direction the rows are laid out in.")
-                                 .property (ListBoxIds::rowSize, &ListBox::getRowSize, &ListBox::setRowSize, {}, "How long a row is along the list, when the row does not tell.")
-                                 .property (ListBoxIds::rowSpacing, &ListBox::getRowSpacing, &ListBox::setRowSpacing, {}, "The space kept between the rows.")
+                                 .styleableProperty (ListBoxIds::rowSize, &ListBox::getRowSize, &ListBox::setRowSize, 24.0, "How long a row is along the list, when the row does not tell.")
+                                 .styleableProperty (ListBoxIds::rowSpacing, &ListBox::getRowSpacing, &ListBox::setRowSpacing, 0.0, "The space kept between the rows.")
                                  .readOnly (ListBoxIds::scrollPosition, &ListBox::getScrollPosition, 0.0, "How far the content is scrolled from its start, negative while it is pulled past it.")
                                  .state (ListBoxIds::refreshing, &ListBox::isRefreshing, false, "Whether a pull to refresh is under way.")
                                  .readOnly (ListBoxIds::refreshProgress, &ListBox::getPullToRefreshProgress, 0.0, "How far the content was pulled toward a refresh, from 0 to 1.")
@@ -407,8 +407,7 @@ struct ListBox::ComponentRowsModel : public ListBoxModel
     explicit ComponentRowsModel (ListBox& ownerToUse)
         : owner (ownerToUse)
     {
-        store.setOpaque (false);
-        store.setWantsMouseEvents (false, false);
+        store.onLayoutChanged = [this] (Component& row) { owner.rowLayoutChanged (row); };
         owner.addChildComponent (store);
     }
 
@@ -446,12 +445,33 @@ struct ListBox::ComponentRowsModel : public ListBoxModel
             if (! owner.isRowSelected (rowIndex))
                 owner.handleRowSelection (rowIndex, false, false);
         };
+
+        holder.onLayoutChanged = [this] (Component& row) { owner.rowLayoutChanged (row); };
     }
 
     ListBox& owner;
-    Component store;
+    RowContentHolder::Store store;
     std::vector<WeakReference<Component>> rows;
 };
+
+/* A row made of a component is as long as the component asks: the rows are laid out again once it asks otherwise. */
+void ListBox::rowLayoutChanged (const Component& row)
+{
+    if (componentRowsModel == nullptr || model != componentRowsModel.get())
+        return;
+
+    const auto& rows = componentRowsModel->rows;
+
+    const auto found = std::find_if (rows.begin(), rows.end(), [&row] (const auto& known)
+    {
+        return known.get() == std::addressof (row);
+    });
+
+    const auto index = static_cast<int> (std::distance (rows.begin(), found));
+
+    if (found != rows.end() && index < numRows && readRowSize (index) != rowSizes[static_cast<size_t> (index)])
+        updateContent();
+}
 
 /* Keeps a component inside the list from the start, to be a row once the others are made. */
 void ListBox::keepRowComponent (Component& component)
@@ -464,6 +484,10 @@ void ListBox::keepRowComponent (Component& component)
 
 void ListBox::setRowComponents (Span<Component* const> newRows)
 {
+    // A list whose rows are someone else's is left to them when it is given no component
+    if (newRows.empty() && (componentRowsModel == nullptr || model != componentRowsModel.get()))
+        return;
+
     if (componentRowsModel == nullptr)
         componentRowsModel = std::make_unique<ComponentRowsModel> (*this);
 

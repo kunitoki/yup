@@ -478,7 +478,7 @@ private:
     bool bindRanges();
     void treeMutated();
     void rangeChanged();
-    std::vector<BindingProvider*> findRecords (const DataTree& repeat, const Scope& scope);
+    std::vector<BindingProvider*> findRecords (const DataTree& repeat, const Scope& scope, int limit, int& numTold);
     BindingModel& getRecordModel (BindingProvider& record);
     std::unique_ptr<Component> reuseComponent (const DataTree& element, Component* parent, const ComponentTypeInfo& type, const String& turn);
     void placeChild (Component& parent, Component& child, bool isReused);
@@ -554,6 +554,7 @@ private:
     bool isBuilding = false;
     bool hasPendingTreeChange = false;
     bool hasPendingRangeChange = false;
+    bool hasListChangedWhileBuilding = false;
     int numRepeatTurns = 1;
 
     // The uses of declared components whose body is being made: the children written at a use go where the body

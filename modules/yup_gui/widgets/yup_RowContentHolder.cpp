@@ -41,7 +41,8 @@ RowContentHolder::~RowContentHolder()
 
 void RowContentHolder::show (Component* newContent)
 {
-    if (content.get() == newContent)
+    // One that another row took since is no longer shown here, whatever this row remembers
+    if (content.get() == newContent && (newContent == nullptr || newContent->getParentComponent() == this))
         return;
 
     // What was shown goes back where it came from, unless something else took it since
@@ -91,6 +92,26 @@ void RowContentHolder::mouseDown ([[maybe_unused]] const MouseEvent& event)
 {
     if (onPress != nullptr)
         onPress();
+}
+
+void RowContentHolder::childLayoutChanged (Component& child)
+{
+    if (onLayoutChanged != nullptr)
+        onLayoutChanged (child);
+}
+
+//==============================================================================
+
+RowContentHolder::Store::Store()
+{
+    setOpaque (false);
+    setWantsMouseEvents (false, false);
+}
+
+void RowContentHolder::Store::childLayoutChanged (Component& child)
+{
+    if (onLayoutChanged != nullptr)
+        onLayoutChanged (child);
 }
 
 } // namespace yup

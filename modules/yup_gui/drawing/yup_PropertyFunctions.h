@@ -106,7 +106,9 @@ public:
     static void detachFrom (Component& component);
 
     /** Returns the functions the expressions of a component call: the ones it was given or, failing
-        that, the ones of the closest component it is in that was given some. May be nullptr.
+        that, the ones of the closest component it is in that was given some. A PopupMenu, which is
+        shown outside of what it was opened from, has the ones of the component its stylesheet is of.
+        May be nullptr.
     */
     static Ptr find (const Component& component);
 
@@ -123,6 +125,8 @@ private:
     };
 
     Expression expand (const Expression& expression, StringArray& calling, String& error) const;
+    static uint64 makeSerial() noexcept;
+    static Ptr findAround (const Component& component);
 
     StringArray names;
     std::map<String, Function> functions;

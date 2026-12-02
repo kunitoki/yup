@@ -555,6 +555,15 @@ struct ExpressionCompiler
         auto savedLocalIndex = std::exchange (localIndex, {});
         const auto savedScopeStart = std::exchange (scopeLocalsStart, -1);
 
+        // A failure leaves the compiler as it was: a program built statement by statement goes on with it
+        const ScopeGuard restore { [&]
+        {
+            locals = std::move (savedLocals);
+            localIndex = std::move (savedLocalIndex);
+            scopeLocalsStart = savedScopeStart;
+            namedExpressionStack.pop_back();
+        } };
+
         Value value;
 
         if (body.getKind() == Kind::block)
@@ -580,10 +589,6 @@ struct ExpressionCompiler
             value = compile (body);
         }
 
-        locals = std::move (savedLocals);
-        localIndex = std::move (savedLocalIndex);
-        scopeLocalsStart = savedScopeStart;
-        namedExpressionStack.pop_back();
         namedExpressionValues[index] = value;
         return value;
     }

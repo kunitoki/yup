@@ -51,6 +51,25 @@ public:
     /** Called when a button goes down on what is shown. */
     std::function<void()> onPress;
 
+    /** Called when what is shown asks for another size, as its preferred size or the size of its content. */
+    std::function<void (Component&)> onLayoutChanged;
+
+    //==============================================================================
+    /** Where the components are kept while no row shows them: it shows nothing, and tells when one of them
+        asks for another size.
+    */
+    class Store final : public Component
+    {
+    public:
+        Store();
+
+        /** Called when a component kept here asks for another size. */
+        std::function<void (Component&)> onLayoutChanged;
+
+        /** @internal */
+        void childLayoutChanged (Component& child) override;
+    };
+
     //==============================================================================
     /** Returns how long a component asks its row to be with its preferred size, or nothing when it does not ask. */
     static std::optional<float> getPreferredLength (const Component& component, bool isVertical);
@@ -60,6 +79,8 @@ public:
     void resized() override;
     /** @internal */
     void mouseDown (const MouseEvent& event) override;
+    /** @internal */
+    void childLayoutChanged (Component& child) override;
 
 private:
     WeakReference<Component> content;

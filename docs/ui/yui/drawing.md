@@ -215,14 +215,14 @@ A font also tells where a text placed from an anchor lands, and gives its
 glyphs as a path. `font.textBounds (text, anchor)` is the box of the text, to
 size something to it, and `font.textOutline (text, anchor)` its glyphs, to
 fill as any `path` is, with a gradient or a pattern. Both take the `textAnchor`
-and the `letterSpacing` after the anchor, the anchor written with its type as
-`textAnchor.middle`. A `text` inside a `clipPath` clips to its glyphs:
+and the `letterSpacing` after the anchor. A `text` inside a `clipPath` clips to
+its glyphs:
 
 ```yui
 let sunset: linearGradient (#ff8800, point (0, 0), palette.accent, point (1, 0));
-path { data: big.textOutline ("gradient", point (79, 42), textAnchor.middle); fillGradient: sunset.mappedTo (objectBounds); }
+path { data: big.textOutline ("gradient", point (79, 42), middle); fillGradient: sunset.mappedTo (objectBounds); }
 
-let tag: small.textBounds ("sized to its text", point (255, 38), textAnchor.middle);
+let tag: small.textBounds ("sized to its text", point (255, 38), middle);
 rect { bounds: tag.enlarged (10, 4); cornerRadius: 12; fill: palette.accent.withAlpha (0.2); stroke: palette.accent; }
 text { anchor: point (255, 38); textAnchor: middle; text: "sized to its text"; font: small; fill: palette.text; }
 
@@ -312,8 +312,8 @@ overridden per component.
   before the next shape, as the rows of one program, which keeps long repeats
   cheap. One holding anything else (a `group`, a `layer`, a `clip`, a
   `viewport`, a `use`, another `repeat`, or the definition of a `drawing`, a
-  `pattern` or a `marker`) is drawn turn after turn instead: everything it
-  holds for the first index, then for the second. The turns of repeats inside
+  `pattern` or a `marker`), or a shape drawn with markers, is drawn turn after
+  turn instead: everything it holds for the first index, then for the second. The turns of repeats inside
   one another count together towards the `4096`. Only a `use` painting a shader
   can't be inside a `repeat`, however deep:
 
@@ -596,8 +596,8 @@ drawing Chart {
   and when they read the component next to an `image`, an `svg` read from a
   file or a shape with markers. Its content is clipped to the tile.
 - `markerStart` is drawn at the first vertex of every sub-path, `markerEnd` at
-  the last one unless the sub-path is closed, `markerMid` at the others. A shape
-  run as a row of a `repeat` can't have markers.
+  the last one unless the sub-path is closed, `markerMid` at the others. The
+  shapes of a `repeat` are drawn with theirs, each turn its own.
 
 ## Clipping to shapes
 

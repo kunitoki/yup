@@ -139,13 +139,17 @@ void BindingModel::write (const Identifier& name, const var& value)
 
     const auto nameCopy = name;
 
-    if (! isInGesture)
-        provider->beginGesture (nameCopy);
-
-    provider->setValue (nameCopy, value);
+    // What is told of the change may let go of the provider, as a record removed from its list once it is done
+    const WeakReference<BindingProvider> written (provider);
 
     if (! isInGesture)
-        provider->endGesture (nameCopy);
+        written->beginGesture (nameCopy);
+
+    if (written != nullptr)
+        written->setValue (nameCopy, value);
+
+    if (written != nullptr && ! isInGesture)
+        written->endGesture (nameCopy);
 }
 
 void BindingModel::stopTracking (Component& component)

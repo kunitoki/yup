@@ -115,6 +115,8 @@ private:
     class Node;
 
     Component& getStore();
+    void letGoOf (TreeItemComponent& subItem);
+    void layoutChanged();
     std::unique_ptr<TreeViewItem> createNode();
     static std::vector<TreeItemComponent*> findItems (Span<Component* const> components);
     bool hasContent() const;
@@ -124,6 +126,7 @@ private:
     String text;
     std::vector<WeakReference<Component>> subItems;
     std::unique_ptr<Component> store;
+    WeakReference<Component> keeper;
     Node* node = nullptr;
     bool open = false;
     bool selected = false;

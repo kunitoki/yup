@@ -314,6 +314,11 @@ public:
     /** Returns the originating parent PopupMenu when shown as a submenu, or nullptr for a root menu. */
     [[nodiscard]] PopupMenu* getParentMenu() const noexcept { return static_cast<PopupMenu*> (parentMenu.get()); }
 
+    /** Returns the component whose stylesheet styles the menu while it is shown, the one of its parent
+        menu for a submenu, or nullptr when no stylesheet does.
+    */
+    [[nodiscard]] Component* getStyleRoot() const noexcept;
+
     /** @internal */
     void refreshSubmenuStyle();
 

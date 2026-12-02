@@ -236,3 +236,21 @@ def test_python_provider_must_override_the_pure_virtuals():
 
     with pytest.raises(RuntimeError):
         Incomplete().getProperties()
+
+
+def test_python_provider_tells_the_text_of_its_values():
+    class DecibelProvider(GainProvider):
+        def getTextForValue(self, name, value):
+            return "%.1f dB" % value
+
+        def getValueForText(self, name, text):
+            return float(text.replace("dB", ""))
+
+    provider = DecibelProvider()
+
+    assert provider.getTextForValue("gain", -6.0) == "-6.0 dB"
+    assert provider.getValueForText("gain", "-3 dB") == -3.0
+
+    # A provider that does not override them leaves the texts to whoever shows the value.
+    assert GainProvider().getTextForValue("gain", 1.0) is None
+    assert GainProvider().getValueForText("gain", "1") is None

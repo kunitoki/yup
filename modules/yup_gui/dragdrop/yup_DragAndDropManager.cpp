@@ -139,7 +139,8 @@ void DragAndDropManager::endSession (DragAndDropAction performed)
     if (ghost != nullptr)
         ghost->clearDragImage();
 
-    if (auto* source = dynamic_cast<DragAndDropSource*> (sourceComponentPtr))
+    // What was told that the drag left may have removed the source
+    if (auto* source = dynamic_cast<DragAndDropSource*> (sourceComponentRef.get()))
     {
         source->dragOperationEnded (data, performed);
 
@@ -297,15 +298,16 @@ void DragAndDropManager::dispatchHover (Component* component, const Point<float>
     hoveredComponent = component;
 
     if (component != nullptr)
-        DragAndDropTarget::dispatchItemDragEnter (*component, data, toWindowPosition (*component, screenPosition));
+        enteredComponents = DragAndDropTarget::dispatchItemDragEnter (*component, data, toWindowPosition (*component, screenPosition));
 }
 
 void DragAndDropManager::clearHoveredTarget (const DragAndDropData& data)
 {
-    if (auto* previous = hoveredComponent.get())
-        DragAndDropTarget::dispatchItemDragExit (*previous, data);
-
+    // The ones told are taken first: what they do when told may start over
+    const auto entered = std::exchange (enteredComponents, {});
     hoveredComponent = nullptr;
+
+    DragAndDropTarget::dispatchItemDragExit (entered, data);
 }
 
 //==============================================================================

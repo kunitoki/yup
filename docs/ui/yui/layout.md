@@ -80,7 +80,7 @@ component LabeledKnob : Column {
 Every layout container inherits `padding`, `gap`, `fitContent`, `fitWidth`
 and `fitHeight` from `LayoutComponent`:
 
-- `padding`: a single number (`12`) or a string of 1, 2 or 4 edge values in CSS
+- `padding`: a single number (`12`), or a text or an array of 1, 2 or 4 edge values in CSS
   top-right-bottom-left order (`"8 16"`, `"4 8 12 8"`).
 - `gap`: spacing in logical pixels between adjacent items or tracks.
 - `fitContent`: `true` makes the container as large as its children need, plus

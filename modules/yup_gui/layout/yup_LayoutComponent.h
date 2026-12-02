@@ -208,8 +208,13 @@ public:
     std::optional<Size<float>> getContentSize() const override;
 
     //==============================================================================
-    /** Converts a number, an array of 4 edges, or a string of 1, 2 or 4 values in CSS order, into an edge spacing. */
+    /** Converts a number, or a string or an array of 1, 2, 3 or 4 values in CSS order (top right bottom left),
+        into an edge spacing. Anything else gives no spacing.
+    */
     static EdgeSpacing<float> parseSpacing (const var& value);
+
+    /** Returns a spacing as the array of 4 values parseSpacing() reads: top, right, bottom, left. */
+    static var spacingToVar (const EdgeSpacing<float>& spacing);
 
 protected:
     //==============================================================================

@@ -42,9 +42,14 @@ bool isFunctionIdentifier (const String& name)
 //==============================================================================
 
 PropertyFunctions::PropertyFunctions()
+    : serial (makeSerial())
+{
+}
+
+uint64 PropertyFunctions::makeSerial() noexcept
 {
     static std::atomic<uint64> lastSerial { 0 };
-    serial = ++lastSerial;
+    return ++lastSerial;
 }
 
 PropertyFunctions::~PropertyFunctions() = default;
@@ -79,6 +84,9 @@ Result PropertyFunctions::add (const String& name, const StringArray& parameters
 
     names.add (name);
     functions.emplace (name, Function { parameters, parsed.getReference() });
+
+    // What was compiled with the functions as they were is not what they now give
+    serial = makeSerial();
     return Result::ok();
 }
 
@@ -179,6 +187,20 @@ PropertyFunctions::Ptr PropertyFunctions::find (const Component& component)
     if (numComponentsWithFunctions.load (std::memory_order_relaxed) <= 0)
         return nullptr;
 
+    if (const auto found = findAround (component))
+        return found;
+
+    // A menu is shown outside of what it was opened from, whose stylesheet styles it: the functions are there
+    for (const auto* holder = std::addressof (component); holder != nullptr; holder = holder->getParentComponent())
+        if (const auto* menu = dynamic_cast<const PopupMenu*> (holder))
+            if (const auto* styledBy = menu->getStyleRoot())
+                return findAround (*styledBy);
+
+    return nullptr;
+}
+
+PropertyFunctions::Ptr PropertyFunctions::findAround (const Component& component)
+{
     for (const auto* holder = std::addressof (component); holder != nullptr; holder = holder->getParentComponent())
         if (holder->hasProperty (propertyFunctionsId))
             return dynamic_cast<PropertyFunctions*> (holder->getProperty (propertyFunctionsId).getObject());

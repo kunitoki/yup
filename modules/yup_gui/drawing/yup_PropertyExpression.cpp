@@ -360,6 +360,8 @@ public:
         for (const auto& entry : programs)
         {
             const auto program = entry.lock();
+            if (program == nullptr)
+                continue;
 
             const auto isAnsweredAlike = std::all_of (program->answers.begin(), program->answers.end(), [&scope] (const auto& answer)
             {
@@ -452,7 +454,10 @@ ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compile (Co
     std::optional<Expression> inlined;
     String functionsKey;
 
-    if (const auto functions = PropertyFunctions::find (component); functions != nullptr && functions->mayBeCalledBy (text))
+    // `none` is no call of a function, whatever the functions are named: it is the transform changing nothing
+    const bool isNoTransform = type == ComponentProperty::Type::transform && text.trim() == "none";
+
+    if (const auto functions = PropertyFunctions::find (component); functions != nullptr && ! isNoTransform && functions->mayBeCalledBy (text))
     {
         const auto trimmed = text.trim();
         int offset = 0;
@@ -469,7 +474,8 @@ ResultValue<std::unique_ptr<PropertyExpression>> PropertyExpression::compile (Co
         }
     }
 
-    const bool loadsFonts = text.contains ("font");
+    // What a function is made of may load a font, which the text calling it does not tell
+    const bool loadsFonts = inlined.has_value() || text.contains ("font");
     const auto key = String (type.has_value() ? static_cast<int> (*type) : -1) + "\n" + (loadsFonts ? baseDirectory.getFullPathName() : String()) + "\n" + text + functionsKey;
 
     auto& cache = ProgramCache::getInstance();

@@ -894,8 +894,9 @@ TEST_F (DrawingStyleLanguageTest, PatternsAndMarkersAreReferredToByName)
     EXPECT_EQ (createYuiError ("drawing { pattern Dots {} }"), "drawing/pattern[0]: missing the required property 'tile'");
     EXPECT_EQ (createYuiError ("drawing { pattern Dots { tile: bounds; } pattern Dots { tile: bounds; } }"), "drawing/pattern[1].name: the pattern 'Dots' is already defined");
     EXPECT_EQ (createYuiError ("drawing { marker Arrow { units: pixels; } }"), "drawing/marker[0].units: expected 'strokeWidth' or 'userSpace'");
-    EXPECT_EQ (createYuiError ("drawing { marker Arrow {} repeat i in 0 .. 2 { line { from: point (i, 0); to: point (i, 8); markerEnd: Arrow; } } }"),
-               "drawing/repeat[0]/line[0].markerEnd: a shape inside a repeat can't have markers");
+
+    // A repeat whose shapes have markers is drawn turn after turn, as the ones holding containers are
+    EXPECT_EQ (createYuiError ("drawing { marker Arrow {} repeat i in 0 .. 2 { line { from: point (i, 0); to: point (i, 8); markerEnd: Arrow; } } }"), String());
 }
 
 TEST_F (DrawingStyleLanguageTest, ClipsToTheShapesOfAClipPath)
@@ -1650,6 +1651,35 @@ TEST_F (DrawingStyleGpuTest, PatternsAndMarkersDefinedInARepeatReadItsIndex)
     EXPECT_EQ (image.getPixelColor (5, 12), Color (0xff00ff00));
     EXPECT_EQ (image.getPixelColor (13, 12), Color (0xffffffff));
     EXPECT_EQ (image.getPixelColor (2, 12), Color (0xffff00ff));
+}
+
+TEST_F (DrawingStyleGpuTest, TheShapesOfARepeatAreDrawnWithTheirMarkers)
+{
+    // The lines name their marker, or take the one the group around the repeat sets
+    const auto image = render (R"yui(
+        drawing {
+            marker Dot { size: size (4, 4); ref: point (2, 2); units: userSpace; rect { bounds: bounds; fill: #ff0000; } }
+
+            repeat i in 0 .. 2 {
+                line { from: point (2, 3 + i * 4); to: point (6, 3 + i * 4); stroke: #0000ff; strokeWidth: 2; markerEnd: Dot; }
+            }
+
+            group {
+                markerEnd: Dot;
+
+                repeat i in 0 .. 2 {
+                    line { from: point (10, 3 + i * 4); to: point (13, 3 + i * 4); stroke: #0000ff; strokeWidth: 2; }
+                }
+            }
+        })yui");
+    ASSERT_TRUE (image.isValid());
+
+    for (int turn = 0; turn < 2; ++turn)
+    {
+        EXPECT_EQ (image.getPixelColor (3, 3 + turn * 4), Color (0xff0000ff)) << turn;
+        EXPECT_EQ (image.getPixelColor (6, 3 + turn * 4), Color (0xffff0000)) << turn;
+        EXPECT_EQ (image.getPixelColor (13, 3 + turn * 4), Color (0xffff0000)) << turn;
+    }
 }
 
 TEST_F (DrawingStyleGpuTest, AFilteredLayerInARepeatFollowsTheMarkersOfItsTurn)
@@ -4364,6 +4394,104 @@ TEST_F (DrawingStyleKeptContentTest, AFilterChangingInARepeatRunsAgainOnTheRaste
     EXPECT_EQ (image.getPixelColor (10, 4), Color (0xffff0000));
     EXPECT_EQ (image.getPixelColor (10, 12), Color (0xff00ff00));
     EXPECT_EQ (style.getNumKeptRasters(), 2);
+    EXPECT_EQ (style.getNumRastersDrawn(), 2);
+
+    component.setStyle (nullptr);
+}
+
+TEST_F (DrawingStyleKeptContentTest, ManyTurnsKeepTheirRastersAndOnlyDrawThemWhenTheyChange)
+{
+    CountingComponent component;
+
+    // More turns than a raster is looked for among at once
+    ASSERT_NO_FATAL_FAILURE (setDrawing (component, R"yui(
+        drawing {
+            property shade: color = #ff0000;
+
+            repeat i in 0 .. 48 {
+                layer {
+                    filter { bounds: rect (i % 4 * 4, 0, 4, 16); offset { offset: point (0, 0); } }
+                    rect { bounds: rect (i % 4 * 4, 0, 4, 1 + i / 4); fill: shade; }
+                }
+            }
+        })yui"));
+
+    const auto& style = drawingOf (component);
+
+    EXPECT_EQ (paintAndRead (component, 2, 2).color, Color (0xffff0000));
+    EXPECT_EQ (style.getNumKeptRasters(), 48);
+    EXPECT_EQ (style.getNumRastersDrawn(), 48);
+
+    EXPECT_EQ (paintAndRead (component, 2, 2).color, Color (0xffff0000));
+    EXPECT_EQ (style.getNumRastersDrawn(), 48);
+
+    component.setProperty (Identifier ("shade"), VariantConverter<Color>::toVar (Color (0xff00ff00)));
+    EXPECT_EQ (paintAndRead (component, 2, 2).color, Color (0xff00ff00));
+    EXPECT_EQ (paintAndRead (component, 2, 2).color, Color (0xff00ff00));
+    EXPECT_EQ (style.getNumKeptRasters(), 48);
+    EXPECT_EQ (style.getNumRastersDrawn(), 96);
+
+    component.setStyle (nullptr);
+}
+
+TEST_F (DrawingStyleKeptContentTest, AFilteredLayerClippedToShapesFollowsWhatItReads)
+{
+    CountingComponent component;
+
+    // The shapes it is clipped to are evaluated with what it holds, before it is drawn through its filter
+    ASSERT_NO_FATAL_FAILURE (setDrawing (component, R"yui(
+        drawing {
+            property shade: color = #ff0000;
+
+            layer {
+                clipPath { rect { bounds: rect (0, 0, 8, 16); } }
+                filter { offset { offset: point (0, 0); } }
+                rect { bounds: bounds; fill: shade; }
+            }
+        })yui"));
+
+    const auto& style = drawingOf (component);
+
+    EXPECT_EQ (paintAndRead (component, 2, 8).color, Color (0xffff0000));
+    EXPECT_EQ (paintAndRead (component, 12, 8).color.getAlpha(), 0);
+    EXPECT_EQ (style.getNumRastersDrawn(), 1);
+
+    component.setProperty (Identifier ("shade"), VariantConverter<Color>::toVar (Color (0xff00ff00)));
+    EXPECT_EQ (paintAndRead (component, 2, 8).color, Color (0xff00ff00));
+    EXPECT_EQ (paintAndRead (component, 2, 8).color, Color (0xff00ff00));
+    EXPECT_EQ (style.getNumRastersDrawn(), 2);
+
+    component.setStyle (nullptr);
+}
+
+TEST_F (DrawingStyleKeptContentTest, TheOutlineOfADrawingLeavesItsRastersAsTheyAre)
+{
+    CountingComponent component;
+
+    ASSERT_NO_FATAL_FAILURE (setDrawing (component, R"yui(
+        drawing {
+            property shade: color = #ff0000;
+
+            layer {
+                filter { offset { offset: point (0, 0); } }
+                rect { bounds: bounds; fill: shade; }
+            }
+        })yui"));
+
+    auto& style = dynamic_cast<DrawingStyle&> (*component.getStyle());
+
+    EXPECT_EQ (paintAndRead (component, 2, 8).color, Color (0xffff0000));
+    EXPECT_EQ (style.getNumRastersDrawn(), 1);
+
+    // Asked for its outline, as a pointer moving over it does, the drawing evaluates what the layer holds
+    EXPECT_TRUE (style.getOutline (component).has_value());
+    EXPECT_EQ (paintAndRead (component, 2, 8).color, Color (0xffff0000));
+    EXPECT_EQ (style.getNumRastersDrawn(), 1);
+
+    // What changes before the outline is asked for is still drawn
+    component.setProperty (Identifier ("shade"), VariantConverter<Color>::toVar (Color (0xff00ff00)));
+    EXPECT_TRUE (style.getOutline (component).has_value());
+    EXPECT_EQ (paintAndRead (component, 2, 8).color, Color (0xff00ff00));
     EXPECT_EQ (style.getNumRastersDrawn(), 2);
 
     component.setStyle (nullptr);

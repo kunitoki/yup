@@ -129,3 +129,21 @@ def test_align_from_justification():
 
 def test_repr_reports_emptiness():
     assert repr(yup.StyledText()).endswith("(empty)")
+
+#==================================================================================================
+
+def test_anchored_text_is_placed_from_a_point_of_its_baseline():
+    font = _load_any_font().withHeight(20.0)
+
+    assert yup.AnchoredText().isEmpty()
+
+    start = yup.AnchoredText("hello", font, yup.Point[float](100.0, 50.0))
+    middle = yup.AnchoredText("hello", font, yup.Point[float](100.0, 50.0), yup.AnchoredText.Anchor.middle)
+
+    assert not start.isEmpty()
+    assert start.getBounds().getX() == 100.0
+    assert middle.getBounds().getX() < 100.0
+
+    outline = start.getOutline().getBounds()
+    assert outline.getWidth() > 0.0
+    assert outline.getY() < 50.0

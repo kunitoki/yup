@@ -150,6 +150,51 @@ TEST_F (PropertyFunctionsTests, TheExpressionsOfAComponentCallTheFunctionsItOrAP
     EXPECT_EQ (PropertyFunctions::find (child), nullptr);
 }
 
+TEST_F (PropertyFunctionsTests, WhatIsCompiledFollowsTheFunctionsAddedSince)
+{
+    ASSERT_TRUE (functions->add ("twice", { "x" }, "x * 2").wasOk());
+
+    Component component;
+    functions->attachTo (component);
+
+    // Kept alive, the first expression keeps its program in the cache
+    auto first = PropertyExpression::compile (component, "twice (abs (-3))", ComponentProperty::Type::number);
+    ASSERT_TRUE (first.wasOk()) << first.getErrorMessage();
+    EXPECT_DOUBLE_EQ (static_cast<double> (first.getReference()->evaluate()), 6.0);
+
+    const auto serial = functions->getSerial();
+    ASSERT_TRUE (functions->add ("abs", { "x" }, "x + 10").wasOk());
+    EXPECT_NE (functions->getSerial(), serial);
+
+    EXPECT_DOUBLE_EQ (static_cast<double> (evaluate (component, "twice (abs (-3))")), 14.0);
+}
+
+TEST_F (PropertyFunctionsTests, NoTransformIsNoCallOfAFunction)
+{
+    // The name of the function is part of the word `none`
+    ASSERT_TRUE (functions->add ("e", {}, "2.718281828").wasOk());
+
+    Component component;
+    functions->attachTo (component);
+
+    auto none = PropertyExpression::compile (component, "none", ComponentProperty::Type::transform);
+    ASSERT_TRUE (none.wasOk()) << none.getErrorMessage();
+    EXPECT_EQ (VariantConverter<AffineTransform>::fromVar (none.getReference()->evaluate()), AffineTransform());
+}
+
+TEST_F (PropertyFunctionsTests, AFunctionLoadsTheFontItNames)
+{
+    const auto fonts = File (__FILE__).getParentDirectory().getParentDirectory().getChildFile ("data/fonts");
+    ASSERT_TRUE (functions->add ("heading", { "size" }, "font (\"Linefont-VariableFont_wdth,wght.ttf\", size)").wasOk());
+
+    Component component;
+    functions->attachTo (component);
+
+    // The text of the property does not tell that a font file is read
+    auto heading = PropertyExpression::compile (component, "heading (18)", ComponentProperty::Type::font, nullptr, nullptr, fonts);
+    ASSERT_TRUE (heading.wasOk()) << heading.getErrorMessage();
+}
+
 TEST_F (PropertyFunctionsTests, ADrawingCallsTheFunctionsOfItsComponent)
 {
     const auto parsed = YuiParser::parse (R"yui(

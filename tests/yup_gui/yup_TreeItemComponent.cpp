@@ -33,6 +33,12 @@ protected:
     {
         std::optional<Size<float>> getContentSize() const override { return Size<float> (80.0f, height); }
 
+        void setHeight (float newHeight)
+        {
+            height = newHeight;
+            contentSizeChanged();
+        }
+
         float height = 30.0f;
     };
 
@@ -153,8 +159,14 @@ TEST_F (TreeItemComponentTests, KeepsTheRowsOfItemsGivenInAnotherOrder)
 
     docs.setOpen (true);
     docs.setSubItems (one);
+    EXPECT_EQ (rowTexts(), String ("Docs main.cpp Sources"));
+
+    // The item it was taken from no longer has it, and leaves it where it is when it is given others
+    EXPECT_EQ (sources.getNumSubItems(), 0);
     sources.setSubItems ({});
     EXPECT_EQ (rowTexts(), String ("Docs main.cpp Sources"));
+    EXPECT_NE (mainFile.getParentComponent(), nullptr);
+    EXPECT_NE (mainFile.getTreeViewItem(), nullptr);
 }
 
 TEST_F (TreeItemComponentTests, ShowsWhatAnItemHoldsInItsRow)
@@ -175,13 +187,15 @@ TEST_F (TreeItemComponentTests, ShowsWhatAnItemHoldsInItsRow)
     EXPECT_EQ (tree->getItemBounds (*docs.getTreeViewItem()).getHeight(), tree->getDefaultItemHeight());
     EXPECT_EQ (sources.getHeight(), 30.0f);
 
-    content.height = 10.0f;
-    sources.getTreeViewItem()->itemChanged();
+    // It follows what the item holds, with nothing to tell the tree
+    content.setHeight (60.0f);
+    EXPECT_EQ (tree->getItemBounds (*sources.getTreeViewItem()).getHeight(), 60.0f);
+
+    content.setHeight (10.0f);
     EXPECT_EQ (tree->getItemBounds (*sources.getTreeViewItem()).getHeight(), tree->getDefaultItemHeight());
 
     // Or as tall as the item asks
     sources.setProperty (Identifier ("preferredHeight"), 16.0);
-    sources.getTreeViewItem()->itemChanged();
     EXPECT_EQ (tree->getItemBounds (*sources.getTreeViewItem()).getHeight(), 16.0f);
 }
 

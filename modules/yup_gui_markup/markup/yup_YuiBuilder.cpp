@@ -378,7 +378,11 @@ struct YuiBuilder::ListWatcher final : BindingProvider::Listener
 
     void bindingListChanged (BindingProvider&, const Identifier&) override
     {
-        owner.rangeChanged();
+        // A list changing while its turns are made is not what the build read: it goes over them once more
+        if (owner.isBuilding)
+            owner.hasListChangedWhileBuilding = true;
+        else
+            owner.rangeChanged();
     }
 
     YuiBuilder& owner;
@@ -671,7 +675,7 @@ bool YuiBuilder::bindRanges()
         hasChanged |= bindEnd (range.toName, "to", range.usedTo);
     }
 
-    return hasChanged;
+    return std::exchange (hasListChangedWhileBuilding, false) || hasChanged;
 }
 
 void YuiBuilder::clear()
@@ -724,6 +728,9 @@ void YuiBuilder::resetBindings()
     valueEditor.close();
 
     for (auto& [name, model] : models)
+        model->stopTrackingGestures();
+
+    for (auto& [record, model] : recordModels)
         model->stopTrackingGestures();
 }
 
@@ -1354,10 +1361,14 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
     const bool isList = repeat.hasProperty ("list");
     std::vector<BindingProvider*> records;
 
+    // Repeats inside one another run their turns together, so they share what one of them may run
+    const auto limit = maxRepeatedComponents / numRepeatTurns;
+
     if (isList)
     {
-        records = findRecords (repeat, scope);
-        count = static_cast<int64> (records.size());
+        int numTold = 0;
+        records = findRecords (repeat, scope, limit, numTold);
+        count = numTold > limit ? static_cast<int64> (numTold) : static_cast<int64> (records.size());
     }
     else if (isCondition)
     {
@@ -1402,14 +1413,14 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
         count = static_cast<int64> (static_cast<int> (to)) - first;
     }
 
-    // Repeats inside one another run their turns together, so they share what one of them may run
-    const auto limit = maxRepeatedComponents / numRepeatTurns;
-
     if (count > limit)
     {
         report ("A repeat runs at most " + String (limit) + " times" + (numRepeatTurns > 1 ? " inside the " + String (numRepeatTurns) + " turns around it" : String()) + ", not " + String (count), repeat, Identifier ("to"));
         count = limit;
     }
+
+    if (isList)
+        count = jmin (count, static_cast<int64> (records.size()));
 
     const ScopedValueSetter<int> turns (numRepeatTurns, numRepeatTurns * jmax (1, static_cast<int> (count)));
 
@@ -1482,7 +1493,7 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
 }
 
 /* Finds the records a repeat runs over: those of the list of a model, or of a record of a repeat around it. */
-std::vector<BindingProvider*> YuiBuilder::findRecords (const DataTree& repeat, const Scope& scope)
+std::vector<BindingProvider*> YuiBuilder::findRecords (const DataTree& repeat, const Scope& scope, int limit, int& numTold)
 {
     const auto source = repeat.getProperty ("list").toString().trim();
     const auto owner = source.upToLastOccurrenceOf (".", false, false);
@@ -1503,9 +1514,12 @@ std::vector<BindingProvider*> YuiBuilder::findRecords (const DataTree& repeat, c
 
     listWatcher->watch (*provider);
 
+    // No more records are asked for than turns are run
+    numTold = *numRecords;
+
     std::vector<BindingProvider*> records;
 
-    for (int index = 0; index < *numRecords; ++index)
+    for (int index = 0; index < jmin (*numRecords, limit); ++index)
         if (auto* record = provider->getItem (Identifier (list), index))
             records.push_back (record);
 

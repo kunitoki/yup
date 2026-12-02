@@ -791,7 +791,8 @@ Column {
 Written in a `ListBox`, components are its rows, one each, which the list
 scrolls and selects. A row is as tall as its `preferredHeight`, or as its
 content needs, or else as the `rowSize` of the list, and `rowSpacing` is the
-space between two rows:
+space between two rows. A row follows its component when that changes, and a
+style rule can set `rowSize` and `rowSpacing`:
 
 ```yui
 ListBox {
@@ -844,7 +845,8 @@ TreeView {
   and closing the item. `selected` tells whether the item is selected, and is
   matched as `:selected`.
 - A row is as tall as the `preferredHeight` of its item, or as what the item
-  holds needs and no less than the `defaultItemHeight` of the tree.
+  holds needs and no less than the `defaultItemHeight` of the tree, and
+  follows them when they change.
 - An item is kept with its record: moved with it, it stays open and selected.
 - As for a `ListBox`, every item is made, whether its row is in view or not.
 

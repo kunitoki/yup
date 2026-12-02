@@ -574,7 +574,7 @@ bool StyleSelector::Position::matches (const Component& component) const
     }
 
     // One of the places step * n + offset, for an n that is not negative
-    const auto distance = place - offset;
+    const auto distance = static_cast<int64> (place) - offset;
     return step == 0 ? distance == 0 : (distance % step == 0 && distance / step >= 0);
 }
 

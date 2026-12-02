@@ -386,6 +386,9 @@ void Component::sendEnablementChanged()
 {
     const WeakReference<Component> self (this);
 
+    if (inputSignals != nullptr && ! isEnabled())
+        inputSignals->cancelPresses();
+
     // What the component keeps of its painting shows the state it had: the repaint of the one that state was set on
     // does not reach it
     markPaintStale();
@@ -1496,7 +1499,9 @@ void Component::internalHierarchyChanged()
     if (bailOutChecker.shouldBailOut())
         return;
 
-    componentListeners.callChecked (bailOutChecker, &ComponentListener::componentParentHierarchyChanged, *this);
+    // A component being destroyed is no longer what its listeners knew
+    if (! flags.isBeingDeleted)
+        componentListeners.callChecked (bailOutChecker, &ComponentListener::componentParentHierarchyChanged, *this);
 
     if (bailOutChecker.shouldBailOut())
         return;
@@ -2268,7 +2273,7 @@ const ComponentTypeInfo& Component::getClassTypeInfo()
     using Type = ComponentProperty::Type;
     using LayoutEffect = ComponentProperty::LayoutEffect;
     const auto& selfAlignments = detail::layoutSelfAlignmentNames();
-    const StringArray hitShapes { "bounds", "ellipse", "drawing", "none" };
+    static const StringArray hitShapes { "bounds", "ellipse", "drawing", "none" };
 
     static const auto info = ComponentTypeBuilder<Component> (Identifier ("Component"))
                                  .factory ([]
@@ -2291,14 +2296,14 @@ const ComponentTypeInfo& Component::getClassTypeInfo()
                                      .defaultValue = 0.0,
                                      .getter = [] (const Component& c)
                                      {
-                                         return VariantConverter<EdgeSpacing<float>>::toVar (c.getPaintMargin());
+                                         return LayoutComponent::spacingToVar (c.getPaintMargin());
                                      },
                                      .setter = [] (Component& c, const var& v)
                                      {
                                          c.setPaintMargin (LayoutComponent::parseSpacing (v));
                                      },
                                      .isInherited = false,
-                                     .description = "How far the component may paint outside its bounds, for a glow or a shadow it draws itself: a number, or a string of 1, 2 or 4 values (top right bottom left)." })
+                                     .description = "How far the component may paint outside its bounds, for a glow or a shadow it draws itself: a number, or a text or an array of 1, 2 or 4 values (top right bottom left)." })
                                  .property (ComponentIds::x, &Component::getX, [] (Component& c, float v) { c.setBounds (v, c.getY(), c.getWidth(), c.getHeight()); })
                                  .property (ComponentIds::y, &Component::getY, [] (Component& c, float v) { c.setBounds (c.getX(), v, c.getWidth(), c.getHeight()); })
                                  .property (ComponentIds::width, &Component::getWidth, [] (Component& c, float v) { c.setBounds (c.getX(), c.getY(), v, c.getHeight()); })
@@ -2326,11 +2331,11 @@ const ComponentTypeInfo& Component::getClassTypeInfo()
                                      .name = ComponentIds::hitShape,
                                      .type = Type::enumeration,
                                      .defaultValue = "bounds",
-                                     .getter = [hitShapes] (const Component& c)
+                                     .getter = [] (const Component& c)
                                      {
                                          return var (hitShapes[static_cast<int> (c.getHitShape())]);
                                      },
-                                     .setter = [hitShapes] (Component& c, const var& v)
+                                     .setter = [] (Component& c, const var& v)
                                      {
                                          if (const auto index = hitShapes.indexOf (v.toString()); index >= 0)
                                              c.setHitShape (static_cast<HitShape> (index));
@@ -4057,6 +4062,9 @@ void Component::internalDetachedFromNative()
 {
     updateFrameAttachments();
 
+    if (inputSignals != nullptr)
+        inputSignals->cancelPresses();
+
     // The children are told below, each letting go of what it keeps of the window
     releaseGpuResources (false);
 
@@ -4082,6 +4090,9 @@ void Component::internalVisibilityChanged()
 {
     // What changed while the component was not showing asked for no repaint, so what it keeps of its subtree is painted again
     markEffectCanvasDirty();
+
+    if (inputSignals != nullptr && ! isShowing())
+        inputSignals->cancelPresses();
 
     auto bailOutChecker = BailOutChecker (this);
 

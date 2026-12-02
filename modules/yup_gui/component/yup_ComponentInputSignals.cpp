@@ -229,6 +229,17 @@ bool ComponentInputSignals::emit (Signal signal, const DynamicObject::Ptr& event
     return event->getProperty (InputEventIds::taken);
 }
 
+/* A press on a component that is hidden or disabled meanwhile is neither a click nor a long press. It still ends
+   with its release, which a taken press goes on withholding. */
+void ComponentInputSignals::cancelPresses() noexcept
+{
+    for (auto& press : presses)
+        press.hasMoved = true;
+
+    if (longPressTimer != nullptr)
+        longPressTimer->stopTimer();
+}
+
 ComponentInputSignals::Press* ComponentInputSignals::findPress (int touchIndex) noexcept
 {
     const auto found = std::find_if (presses.begin(), presses.end(), [touchIndex] (const Press& candidate)
@@ -288,7 +299,7 @@ bool ComponentInputSignals::pressed (const Component::BailOutChecker& bailOutChe
         longPressTimer->startTimer (roundToInt (GestureRecognizer::Options().longPressDelay));
     }
 
-    const auto isTaken = emit (press, makePointerEvent (event));
+    const auto isTaken = has (press) && emit (press, makePointerEvent (event));
 
     if (bailOutChecker.shouldBailOut())
         return true;
@@ -356,7 +367,7 @@ bool ComponentInputSignals::released (const Component::BailOutChecker& bailOutCh
 
     const auto isOver = owner.getLocalBounds().contains (position) && owner.hitTest (position.getX(), position.getY());
 
-    if (has (click) && ! ended.hasMoved && ! ended.isLongPressed && isOver && owner.isEnabled())
+    if (has (click) && ! ended.hasMoved && ! ended.isLongPressed && isOver && owner.isEnabled() && owner.isShowing())
     {
         const GestureRecognizer::Options options;
         const auto now = Time::getMillisecondCounterHiRes();
@@ -460,7 +471,7 @@ bool ComponentInputSignals::dropped (Component& owner, Signal signal, const Drag
             return false;
     }
 
-    return isAccepted && emit (signal, makeDropEvent (details), signal == drop);
+    return isAccepted && has (signal) && emit (signal, makeDropEvent (details), signal == drop);
 }
 
 void ComponentInputSignals::dragEnded (const DragAndDropData& data, bool wasDropped) const

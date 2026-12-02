@@ -149,6 +149,51 @@ TEST_F (YuiDocumentTests, TheRulesAndTheDrawingsOfTheStyleSheetCallTheFunctionsO
     EXPECT_FLOAT_EQ (restyled->measureElements (*bar).back().bounds.getWidth(), 300.0f);
 }
 
+TEST_F (YuiDocumentTests, AMenuOpenedFromTheDocumentIsStyledWithItsFunctions)
+{
+    YuiDocument document;
+    const auto result = document.loadFromString (R"yui(
+        function steps (count): count * 10;
+
+        style {
+            PopupMenu { cornerRadius: steps (1) + 2; itemHeight: 30; }
+        }
+
+        Component {
+            width: 200; height: 100;
+
+            Menu { id: menu; MenuItem { text: "Reset"; } }
+        })yui");
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+
+    auto* menu = document.findById<MenuComponent> ("menu");
+    ASSERT_NE (menu, nullptr);
+
+    // The document is a part of a window, where its popups are shown: outside of what the document made
+    Component window;
+    window.setBounds (0.0f, 0.0f, 400.0f, 300.0f);
+    window.addAndMakeVisible (*document.getRoot());
+
+    auto* context = document.getRoot()->getStyleContext();
+    context->restyleNow();
+
+    menu->setOpen (true);
+
+    const auto popup = menu->getPopupMenu();
+    ASSERT_NE (popup.get(), nullptr);
+    ASSERT_EQ (popup->getParentComponent(), std::addressof (window));
+
+    // It is styled with what the document declares all the same
+    EXPECT_TRUE (context->getDiagnostics().empty()) << DataTreeDiagnostic::join (context->getDiagnostics());
+    EXPECT_FLOAT_EQ (popup->findPropertyAs<float> ("itemHeight"), 30.0f);
+    EXPECT_FLOAT_EQ (popup->findPropertyAs<float> ("cornerRadius"), 12.0f);
+
+    PopupMenu::dismissAllPopups();
+    window.removeChildComponent (*document.getRoot());
+}
+
 TEST_F (YuiDocumentTests, CachesToTextureTheComponentsAnElementOrAStyleRuleAsksTo)
 {
     YuiDocument document;

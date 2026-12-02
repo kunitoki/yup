@@ -87,6 +87,18 @@ public:
 
     float getItemHeight() const override
     {
+        return toldHeight = measureHeight();
+    }
+
+    /* The row is laid out again once the component asks for another height than the tree was told. */
+    void layoutChanged()
+    {
+        if (measureHeight() != toldHeight)
+            itemChanged();
+    }
+
+    float measureHeight() const
+    {
         if (component == nullptr || ! component->hasContent())
             return 0.0f;
 
@@ -118,6 +130,8 @@ public:
             if (! isSelected())
                 setSelected (true);
         };
+
+        holder.onLayoutChanged = [this] (Component&) { layoutChanged(); };
     }
 
     void itemOpennessChanged (bool isNowOpen) override
@@ -133,6 +147,7 @@ public:
     }
 
     TreeItemComponent* component;
+    mutable float toldHeight = 0.0f;
 };
 
 //==============================================================================
@@ -211,6 +226,12 @@ void TreeItemComponent::setSubItems (Span<TreeItemComponent* const> newSubItems)
         if (subItem == nullptr || subItem == this || isGiven (subItem))
             continue;
 
+        // One that another item kept is taken from it
+        if (auto* other = static_cast<TreeItemComponent*> (subItem->keeper.get()); other != nullptr && other != this)
+            other->letGoOf (*subItem);
+
+        subItem->keeper = this;
+
         // One that is nowhere is kept here until a row shows it
         if (subItem->getParentComponent() == nullptr)
             getStore().addChildComponent (*subItem);
@@ -221,20 +242,42 @@ void TreeItemComponent::setSubItems (Span<TreeItemComponent* const> newSubItems)
     if (node != nullptr)
         node->update();
 
-    // A component that is a sub-item no longer is let go of, by the row that showed it and by this item
+    // A component that is a sub-item no longer is let go of, unless another item took it since
     for (const auto& reference : previous)
     {
-        auto* subItem = reference.get();
+        auto* subItem = static_cast<TreeItemComponent*> (reference.get());
 
-        if (subItem == nullptr || isGiven (subItem))
-            continue;
-
-        if (auto* holder = dynamic_cast<RowContentHolder*> (subItem->getParentComponent()))
-            holder->show (nullptr);
-
-        if (store != nullptr && subItem->getParentComponent() == store.get())
-            store->removeChildComponent (*subItem);
+        if (subItem != nullptr && ! isGiven (subItem) && subItem->keeper.get() == this)
+            letGoOf (*subItem);
     }
+}
+
+/* Gives up a sub-item: the row that showed it shows nothing, and it is kept here no longer. */
+void TreeItemComponent::letGoOf (TreeItemComponent& subItem)
+{
+    const auto isSubItem = [&subItem] (const auto& given)
+    {
+        return given.get() == std::addressof (subItem);
+    };
+
+    const bool wasGiven = std::erase_if (subItems, isSubItem) > 0;
+
+    subItem.keeper = nullptr;
+
+    if (auto* holder = dynamic_cast<RowContentHolder*> (subItem.getParentComponent()))
+        holder->show (nullptr);
+
+    if (store != nullptr && subItem.getParentComponent() == store.get())
+        store->removeChildComponent (subItem);
+
+    if (wasGiven && node != nullptr)
+        node->update();
+}
+
+void TreeItemComponent::layoutChanged()
+{
+    if (node != nullptr)
+        node->layoutChanged();
 }
 
 int TreeItemComponent::getNumSubItems() const noexcept
@@ -257,9 +300,14 @@ Component& TreeItemComponent::getStore()
 {
     if (store == nullptr)
     {
-        store = std::make_unique<Component>();
-        store->setOpaque (false);
-        store->setWantsMouseEvents (false, false);
+        auto kept = std::make_unique<RowContentHolder::Store>();
+        kept->onLayoutChanged = [] (Component& subItem)
+        {
+            if (auto* item = dynamic_cast<TreeItemComponent*> (&subItem))
+                item->layoutChanged();
+        };
+
+        store = std::move (kept);
         addChildComponent (*store);
     }
 

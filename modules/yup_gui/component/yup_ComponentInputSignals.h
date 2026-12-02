@@ -134,6 +134,9 @@ public:
     */
     bool dropped (Component& owner, Signal signal, const DragAndDropSourceDetails& details);
 
+    /** Keeps the presses going on from becoming a click or a long press: the component was hidden or disabled. */
+    void cancelPresses() noexcept;
+
     /** Emits `dragEnd` on the component a drag started from, once the drag is over.
 
         @param data        What was dragged.

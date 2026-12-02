@@ -527,7 +527,18 @@ void StyleContext::addDirtySiblingsAfter (Component& component)
     if (parent == nullptr)
         return;
 
-    for (int i = parent->getIndexOfChildComponent (&component) + 1; i < parent->getNumChildComponents(); ++i)
+    const auto first = parent->getIndexOfChildComponent (&component) + 1;
+
+    // Many siblings changing together would each list the ones after it: their parent stands for them all
+    static constexpr int maxSiblingsListed = 8;
+
+    if (parent->getNumChildComponents() - first > maxSiblingsListed)
+    {
+        addDirtyComponent (*parent, true);
+        return;
+    }
+
+    for (int i = first; i < parent->getNumChildComponents(); ++i)
         if (auto* sibling = parent->getChildComponent (i))
             addDirtyComponent (*sibling, true);
 }

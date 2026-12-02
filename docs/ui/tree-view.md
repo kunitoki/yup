@@ -221,7 +221,8 @@ treeView.setItemComponents (items);
 - `isOpen()` and `isSelected()` follow the tree, and report their changes as
   the `open` and `selected` properties.
 - A row is as tall as the `preferredHeight` of its item, or as what the item
-  holds needs and no less than `getDefaultItemHeight()`.
+  holds needs and no less than `getDefaultItemHeight()`, and follows them
+  when they change.
 - A press on a row selects it, also when it lands on a control the item
   holds.
 

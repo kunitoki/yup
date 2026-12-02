@@ -228,7 +228,8 @@ Component {
 - An item that is not visible is left out, and a `repeat` makes items from a
   range.
 - The popup is a `PopupMenu`: the [rules and drawings](widgets.md#menus)
-  styling popup menus apply.
+  styling popup menus apply, with the functions of the document, wherever the
+  menu opens and whatever window the document is a part of.
 
 ## Drag and drop
 

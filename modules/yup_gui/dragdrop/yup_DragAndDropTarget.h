@@ -206,10 +206,12 @@ public:
     /** @internal Notifies every interested target from @a topmostComponent upwards
         that a drag has entered their area. @a windowPosition is in the coordinates of
         the top-most component in the hierarchy.
+
+        @returns the components that were told, to tell them when the drag leaves.
     */
-    static void dispatchItemDragEnter (Component& topmostComponent,
-                                       const DragAndDropData& data,
-                                       const Point<float>& windowPosition);
+    static std::vector<WeakReference<Component>> dispatchItemDragEnter (Component& topmostComponent,
+                                                                        const DragAndDropData& data,
+                                                                        const Point<float>& windowPosition);
 
     /** @internal Notifies every interested target from @a topmostComponent upwards
         that a drag has moved within their area. @a windowPosition is in the coordinates
@@ -223,6 +225,12 @@ public:
         that a drag has left their area.
     */
     static void dispatchItemDragExit (Component& topmostComponent,
+                                      const DragAndDropData& data);
+
+    /** @internal Notifies the components dispatchItemDragEnter() told that the drag has
+        left their area, the ones that are gone left out.
+    */
+    static void dispatchItemDragExit (Span<const WeakReference<Component>> entered,
                                       const DragAndDropData& data);
 };
 
