@@ -241,6 +241,8 @@
 #include "widgets/yup_TabComponent.h"
 #include "windowing/yup_DocumentWindow.h"
 #include "dialogs/yup_FileChooser.h"
+#include "dialogs/yup_DialogWindow.h"
+#include "dialogs/yup_NativeMessageBox.h"
 
 //==============================================================================
 

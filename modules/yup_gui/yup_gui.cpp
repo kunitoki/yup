@@ -70,6 +70,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "native/yup_FileChooser_mac.mm"
+#include "native/yup_NativeMessageBox_mac.mm"
 #include "native/yup_Windowing_mac.mm"
 #include "native/yup_NativeDragAndDrop_mac.mm"
 #endif
@@ -79,6 +80,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "native/yup_FileChooser_ios.mm"
+#include "native/yup_NativeMessageBox_ios.mm"
 #include "native/yup_Windowing_ios.mm"
 #endif
 
@@ -95,6 +97,7 @@
 #undef SIZEOF
 
 #include "native/yup_FileChooser_linux.cpp"
+#include "native/yup_NativeMessageBox_linux.cpp"
 #include "native/yup_Windowing_linux.cpp"
 #include "native/yup_NativeDragAndDrop_linux.cpp"
 
@@ -113,6 +116,7 @@
 #endif
 
 #include "native/yup_FileChooser_windows.cpp"
+#include "native/yup_NativeMessageBox_windows.cpp"
 #include "native/yup_Windowing_windows.cpp"
 #include "native/yup_NativeDragAndDrop_windows.cpp"
 
@@ -122,6 +126,7 @@
 #include <jni.h>
 
 #include "native/yup_FileChooser_android.cpp"
+#include "native/yup_NativeMessageBox_android.cpp"
 
 //==============================================================================
 
@@ -131,6 +136,7 @@
 #include <emscripten/bind.h>
 
 #include "native/yup_FileChooser_wasm.cpp"
+#include "native/yup_NativeMessageBox_wasm.cpp"
 #include "native/yup_SystemClipboard_emscripten.cpp"
 #endif
 
@@ -221,6 +227,8 @@
 #include "widgets/yup_TabComponent.cpp"
 #include "windowing/yup_DocumentWindow.cpp"
 #include "dialogs/yup_FileChooser.cpp"
+#include "dialogs/yup_DialogWindow.cpp"
+#include "dialogs/yup_NativeMessageBox.cpp"
 #include "layout/yup_FlexItem.cpp"
 #include "layout/yup_FlexBox.cpp"
 #include "layout/yup_GridItem.cpp"

@@ -297,6 +297,9 @@ private:
 #if YUP_EXAMPLE_GRAPHICS_DEMO_CodeEditor
 #include "examples/CodeEditor.h"
 #endif
+#if YUP_EXAMPLE_GRAPHICS_DEMO_DialogWindow
+#include "examples/DialogWindow.h"
+#endif
 #if YUP_EXAMPLE_GRAPHICS_DEMO_DragAndDrop
 #include "examples/DragAndDrop.h"
 #endif
@@ -564,6 +567,9 @@ public:
 #endif
 #if YUP_EXAMPLE_GRAPHICS_DEMO_CodeEditor
         addDemo ("CodeEditor", "Code Editor", [] { return std::make_unique<CodeEditorDemo>(); });
+#endif
+#if YUP_EXAMPLE_GRAPHICS_DEMO_DialogWindow
+        addDemo ("DialogWindow", "Dialog Window", [] { return std::make_unique<DialogWindowDemo>(); });
 #endif
 #if YUP_EXAMPLE_GRAPHICS_DEMO_DragAndDrop
         addDemo ("DragAndDrop", "Drag and Drop", [] { return std::make_unique<DragAndDropDemo>(); });

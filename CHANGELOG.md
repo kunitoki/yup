@@ -160,6 +160,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `SwitchButton`, `ProgressBar`, `ListBox`, `TabBar`, `TreeView`, `Viewport` and `Artboard` ask their window for frames only while they animate and are showing, so a window with nothing moving idles. Their animations pause while hidden, and a subclass overriding `visibilityChanged()` or `parentHierarchyChanged()` has to call the base.
 - `SwitchButton` slides by the time of the frames instead of the clock and no longer slides when toggled out of sight, and `TextEditor` repaints only its caret when it blinks.
 - Added `ComponentNative::getDefaultGraphicsApi()`, the graphics API a window is given when it asks for none.
+- Added `DialogWindow`, a themed asynchronous dialog (alert, question, text input, custom buttons and components) shown inside a component or as a window, and `NativeMessageBox`, the message box of the operating system.
 - Graphics example: the paint profiler is a panel available in every demo (press `T` or the gauge button). Images merges the Images, Image Mesh and Offscreen Render demos, Widgets gains the sliders, Variable Fonts becomes Fonts with the system fonts, Color Lab is split into pages, Spinning Cube drops its shader editor and Audio File detects onsets on demand. The Opaque, Paint Profiler and Sliders demos are removed.
 
 ### Audio

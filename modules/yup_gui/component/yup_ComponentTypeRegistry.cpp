@@ -100,6 +100,7 @@ void registerBuiltInComponentTypes()
             SwitchButton::getClassTypeInfo(),
             ComboBox::getClassTypeInfo(),
             PopupMenu::getClassTypeInfo(),
+            DialogWindow::getClassTypeInfo(),
             TextEditor::getClassTypeInfo(),
             ProgressBar::getClassTypeInfo(),
             ImageComponent::getClassTypeInfo(),

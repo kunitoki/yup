@@ -197,6 +197,42 @@ static NSArray* createUTTypes(const String& filters) API_AVAILABLE(ios(14.0))
 }
 
 //==============================================================================
+// The root view controller of the key window, which dialogs are presented from
+static UIViewController* findKeyWindowRootViewController()
+{
+    UIWindow* keyWindow = nil;
+    if (@available(iOS 13.0, *))
+    {
+        for (UIWindowScene* windowScene in [UIApplication sharedApplication].connectedScenes)
+        {
+            if (windowScene.activationState != UISceneActivationStateForegroundActive)
+                continue;
+
+            for (UIWindow* window in windowScene.windows)
+            {
+                if (window.isKeyWindow)
+                {
+                    keyWindow = window;
+                    break;
+                }
+            }
+
+            if (keyWindow != nil)
+                break;
+        }
+    }
+
+    if (keyWindow == nil)
+    {
+        YUP_BEGIN_IGNORE_DEPRECATION_WARNINGS
+        keyWindow = [UIApplication sharedApplication].keyWindow;
+        YUP_END_IGNORE_DEPRECATION_WARNINGS
+    }
+
+    return keyWindow.rootViewController;
+}
+
+//==============================================================================
 void FileChooser::showPlatformDialog(CompletionCallback callback, int flags)
 {
     YUP_AUTORELEASEPOOL
@@ -206,39 +242,7 @@ void FileChooser::showPlatformDialog(CompletionCallback callback, int flags)
         const bool canChooseDirectories = (flags & canSelectDirectories) != 0;
         const bool allowsMultiple = (flags & canSelectMultipleItems) != 0;
 
-        UIViewController* rootViewController = nil;
-
-        // Find the root view controller
-        UIWindow* keyWindow = nil;
-        if (@available(iOS 13.0, *))
-        {
-            for (UIWindowScene* windowScene in [UIApplication sharedApplication].connectedScenes)
-            {
-                if (windowScene.activationState != UISceneActivationStateForegroundActive)
-                    continue;
-
-                for (UIWindow* window in windowScene.windows)
-                {
-                    if (window.isKeyWindow)
-                    {
-                        keyWindow = window;
-                        break;
-                    }
-                }
-
-                if (keyWindow != nil)
-                    break;
-            }
-        }
-
-        if (keyWindow == nil)
-        {
-            YUP_BEGIN_IGNORE_DEPRECATION_WARNINGS
-            keyWindow = [UIApplication sharedApplication].keyWindow;
-            YUP_END_IGNORE_DEPRECATION_WARNINGS
-        }
-
-        rootViewController = keyWindow.rootViewController;
+        UIViewController* rootViewController = findKeyWindowRootViewController();
         if (rootViewController == nil)
         {
             callback(false, {});

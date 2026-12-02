@@ -1112,6 +1112,96 @@ void paintPopupMenu (Graphics& g, const ApplicationTheme& theme, const PopupMenu
 
 //==============================================================================
 
+void paintDialogWindow (Graphics& g, const ApplicationTheme& theme, const DialogWindow& d)
+{
+    const auto panel = d.getPanelBounds();
+    const auto& palette = theme.getPalette (d);
+    const bool insideParent = panel != d.getLocalBounds();
+    const auto cornerRadius = insideParent ? d.findPropertyAs<float> (CuratedGeometry::cornerRadius) : 0.0f;
+    const auto outlineWidth = d.findPropertyAs<float> (CuratedGeometry::outlineWidth);
+
+    // Inside a parent the dialog covers it: what is around the panel is dimmed, and the panel casts a shadow
+    if (insideParent)
+    {
+        g.setFillColor (theme.findColor (d, DialogWindow::Style::scrimColorId).value_or (Colors::black.withAlpha (0.5f)));
+        g.fillAll();
+
+        g.setFillColor (Colors::black.withAlpha (0.35f));
+        g.setFeather (40.0f);
+        g.fillRoundedRect (panel.translated (0.0f, 12.0f), cornerRadius);
+
+        g.setFillColor (Colors::black.withAlpha (0.25f));
+        g.setFeather (6.0f);
+        g.fillRoundedRect (panel.translated (0.0f, 2.0f), cornerRadius);
+        g.setFeather (0.0f);
+    }
+
+    // One step above the background, so the buttons and the tracks of what the dialog holds stand out on it
+    g.setFillColor (theme.findColor (d, DialogWindow::Style::backgroundColorId).value_or (palette.getColor (PaletteRole::surface)));
+    g.fillRoundedRect (panel, cornerRadius);
+
+    // A decorated window has the frame of the system
+    const auto borderColor = theme.findColor (d, DialogWindow::Style::borderColorId).value_or (palette.getColor (PaletteRole::outline));
+    if ((insideParent || ! d.getOptions().decorated) && outlineWidth > 0.0f && ! borderColor.isTransparent())
+    {
+        g.setStrokeColor (borderColor);
+        g.setStrokeWidth (outlineWidth);
+        g.strokeRoundedRect (panel.reduced (outlineWidth * 0.5f), cornerRadius);
+    }
+
+    if (! d.hasCustomIcon())
+    {
+        const char* glyph = nullptr;
+
+        switch (d.getOptions().iconType)
+        {
+            case DialogWindow::IconType::info:
+                glyph = YUP_ICON_INFO;
+                break;
+
+            case DialogWindow::IconType::warning:
+                glyph = YUP_ICON_TRIANGLE_EXCLAMATION;
+                break;
+
+            case DialogWindow::IconType::error:
+                glyph = YUP_ICON_XMARK;
+                break;
+
+            case DialogWindow::IconType::question:
+                glyph = YUP_ICON_QUESTION;
+                break;
+
+            case DialogWindow::IconType::success:
+                glyph = YUP_ICON_CHECK;
+                break;
+
+            case DialogWindow::IconType::noIcon:
+                break;
+        }
+
+        // The glyph sits in a round badge of its own color, faded
+        if (glyph != nullptr)
+        {
+            const auto badge = d.getIconBounds();
+            const auto iconColor = theme.findColor (d, DialogWindow::Style::iconColorId).value_or (palette.getColor (PaletteRole::accent));
+
+            g.setFillColor (iconColor.withAlpha (0.16f));
+            g.fillEllipse (badge);
+
+            g.setFillColor (iconColor);
+            g.fillFittedText (String::fromUTF8 (glyph), theme.getDefaultIconFont().withHeight (badge.getHeight() * 0.45f), badge, Justification::center);
+        }
+    }
+
+    g.setFillColor (theme.findColor (d, DialogWindow::Style::titleTextColorId).value_or (palette.getColor (PaletteRole::text)));
+    g.fillFittedText (d.getTitleStyledText(), d.getTitleBounds());
+
+    g.setFillColor (theme.findColor (d, DialogWindow::Style::messageTextColorId).value_or (palette.getColor (PaletteRole::textMuted)));
+    g.fillFittedText (d.getMessageStyledText(), d.getMessageBounds());
+}
+
+//==============================================================================
+
 void paintScrollBar (Graphics& g, const ApplicationTheme& theme, const ScrollBar& scrollBar)
 {
     // Don't paint if hidden
@@ -2493,6 +2583,14 @@ void mapPaletteThemeVersion1 (const ThemePalette& palette, ApplicationTheme& the
     set (PopupMenu::Style::menuItemBackgroundHighlighted, accent.withAlpha (0.3f));
     set (PopupMenu::Style::menuItemBackgroundActiveSubmenu, accent.withAlpha (0.15f));
 
+    set (DialogWindow::Style::backgroundColorId, surface);
+    set (DialogWindow::Style::borderColorId, outline);
+    set (DialogWindow::Style::titleTextColorId, text);
+    set (DialogWindow::Style::messageTextColorId, textMuted);
+    set (DialogWindow::Style::iconColorId, accent);
+    set (DialogWindow::Style::defaultButtonColorId, accent);
+    set (DialogWindow::Style::defaultButtonTextColorId, onAccent);
+
     set (ScrollBar::Style::trackColorId, Colors::transparentBlack);
     set (ScrollBar::Style::thumbColorId, textMuted.withAlpha (0.35f));
     set (ScrollBar::Style::thumbHoverColorId, textMuted.withAlpha (0.55f));
@@ -2655,6 +2753,7 @@ ApplicationTheme::Ptr createThemeVersion1 (const ThemePalette& palette)
     theme->setComponentStyle<Label> (ComponentStyle::createStyle<Label> (paintLabel));
     theme->setComponentStyle<ImageComponent> (ComponentStyle::createStyle<ImageComponent> (paintImageComponent));
     theme->setComponentStyle<PopupMenu> (ComponentStyle::createStyle<PopupMenu> (paintPopupMenu));
+    theme->setComponentStyle<DialogWindow> (ComponentStyle::createStyle<DialogWindow> (paintDialogWindow));
     theme->setComponentStyle<ScrollBar> (ComponentStyle::createStyle<ScrollBar> (paintScrollBar));
     theme->setComponentStyle<ProgressBar> (ComponentStyle::createStyle<ProgressBar> (paintProgressBar));
     theme->setComponentStyle<ResizableCorner> (ComponentStyle::createStyle<ResizableCorner> (paintResizableCorner));
@@ -2669,6 +2768,9 @@ ApplicationTheme::Ptr createThemeVersion1 (const ThemePalette& palette)
     theme->setComponentStyle<TabButton> (ComponentStyle::createStyle<TabButton> (paintTabButton));
 
     theme->setComponentStyle<TreeViewRow> (ComponentStyle::createStyle<TreeViewRow> (paintTreeViewRow));
+
+    // The scrim dims the parent of a dialog in a light palette as in a dark one, so it doesn't follow the palette
+    theme->setColor (DialogWindow::Style::scrimColorId, Colors::black.withAlpha (0.5f));
 
     // The parts the widgets declare, for whoever places them: the painters above and the drawings of a `.yui` file
     theme->setComponentPart<TextButton> (TextButton::Style::textPartId, paintTextButtonText);
