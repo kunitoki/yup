@@ -44,6 +44,7 @@
 #include "yup_DependencyObserver.cpp"
 #include "yup_Desktop.cpp"
 #include "yup_DesktopInputFilter.cpp"
+#include "yup_DialogWindow.cpp"
 #include "yup_DragAndDropData.cpp"
 #include "yup_DragAndDropManager.cpp"
 #include "yup_DragAndDropSource.cpp"

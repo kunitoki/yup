@@ -52,6 +52,9 @@ the buttons, sliders, labels and text editors covered by
   and ViewModel data binding.
 - [Code editor](code-editor.md) - `CodeDocument`, `SyntaxDefinition`,
   `CodeTokeniser` and the syntax-highlighting `CodeEditor`.
+- [Dialog window](dialog-window.md) - `DialogWindow`: alerts, questions, text
+  inputs and dialogs with your own components, inside a component or as a
+  window.
 - [Joystick](joystick.md) - `JoystickComponent`, an XY pad moving a thumb over
   two ranged axes, with overlapping thumb-only joysticks for graph nodes.
 - [List box](list-box.md) - `ListBox` and `ListBoxModel`, custom rows, change
@@ -75,6 +78,8 @@ services of the operating system.
 
 - [File chooser](file-chooser.md) - `FileChooser` for opening and saving files,
   and how picks behave on the web.
+- [Native message box](dialog-window.md#native-message-box) -
+  `NativeMessageBox`, the message box of the operating system.
 - [Toast notifications](toast-notifications.md) - the cross-platform
   `ToastNotification` utility and its `ToastTemplate`, delivered by the
   platform notification backend.

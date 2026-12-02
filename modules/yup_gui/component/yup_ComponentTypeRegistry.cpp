@@ -103,6 +103,7 @@ void registerBuiltInComponentTypes()
             MenuComponent::getClassTypeInfo(),
             MenuItemComponent::getClassTypeInfo(),
             MenuSeparatorComponent::getClassTypeInfo(),
+            DialogWindow::getClassTypeInfo(),
             TextEditor::getClassTypeInfo(),
             ProgressBar::getClassTypeInfo(),
             ImageComponent::getClassTypeInfo(),

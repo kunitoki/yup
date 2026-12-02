@@ -7,6 +7,9 @@ labels and text editors covered by [component basics](component-basics.md).
   and ViewModel data binding.
 - [Code editor](code-editor.md) - `CodeDocument`, `SyntaxDefinition`,
   `CodeTokeniser` and the syntax-highlighting `CodeEditor`.
+- [Dialog window](dialog-window.md) - `DialogWindow`: alerts, questions, text
+  inputs and dialogs with your own components, inside a component or as a
+  window.
 - [Joystick](joystick.md) - `JoystickComponent`, an XY pad moving a thumb over
   two ranged axes, with overlapping thumb-only joysticks for graph nodes.
 - [List box](list-box.md) - `ListBox` and `ListBoxModel`, custom rows, change
@@ -63,6 +66,7 @@ the parts each one gives a drawing.
 
 Artboards (Rive) <artboard>
 Code Editor <code-editor>
+Dialog Window <dialog-window>
 Joystick <joystick>
 List Box <list-box>
 MIDI Keyboard <midi-keyboard>
