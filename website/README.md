@@ -52,7 +52,7 @@ Build it from the repository root; the target copies `website_demos.js` and `.wa
 just website_demos   # or just website, which also starts the dev server
 ```
 
-Until it is built the page still works: the boot line says why and the active word is simply lit. Where the browser lacks WebGPU or cross-origin isolation, the page shows a still of each work through the words instead, from `src/posters/<word>.jpg` (one per word in the list, `start` included; a missing one stays black), and only opening a work is unavailable. The module is threaded, so the page needs cross-origin isolation: the dev and preview servers send the COOP/COEP headers, and on GitHub Pages `mini-coi.js` (served from `cmake/platforms/emscripten/`) adds them through a service worker that reloads the page once on the first visit.
+Until it is built the page still works: the boot line says why and the active word is simply lit. The demos draw with WebGPU, and fall back to WebGL2 where the browser has no WebGPU or gives no device. Where the browser has neither, or lacks cross-origin isolation, the page shows a still of each work through the words instead, from `src/posters/<word>.jpg` (one per word in the list, `start` included; a missing one stays black), and only opening a work is unavailable. The module is threaded, so the page needs cross-origin isolation: the dev and preview servers send the COOP/COEP headers, and on GitHub Pages `mini-coi.js` (served from `cmake/platforms/emscripten/`) adds them through a service worker that reloads the page once on the first visit.
 
 ## Build-time data
 
