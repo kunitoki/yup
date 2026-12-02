@@ -131,6 +131,10 @@ Column {
 
         Knob   { id: knob; preferredWidth: 80; }
         Label  { class: readout; text: format ("%.2f", knob.value); preferredWidth: 48; }
+
+        // Made and removed as the knob turns: the drag turning it goes on while the row is made again
+        if (knob.value > 0.75) { Label { class: readout; text: "HIGH"; preferredWidth: 40; } }
+
         Slider { value <=> knob.value; flexGrow: 1; }
     }
 

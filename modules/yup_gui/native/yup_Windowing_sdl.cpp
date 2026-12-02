@@ -222,7 +222,7 @@ SDLComponentNative::SDLComponentNative (Component& component,
             }
         };
 
-        ["pointerdown", "pointermove", "pointerup", "pointerenter", "pointerleave", "pointercancel", "lostpointercapture"].forEach (function (type)
+        (["pointerdown", "pointermove", "pointerup", "pointerenter", "pointerleave", "pointercancel", "lostpointercapture"]).forEach (function (type)
         {
             canvas.addEventListener (type, trackHeldButtons, true);
         });

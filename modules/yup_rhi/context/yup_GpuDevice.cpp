@@ -31,11 +31,12 @@ std::unique_ptr<GpuDevice> yup_constructMetalGpuDevice (GpuDevice::Options);
 #if YUP_RIVE_USE_D3D && YUP_WINDOWS
 std::unique_ptr<GpuDevice> yup_constructDirect3DGpuDevice (GpuDevice::Options);
 #endif
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
 std::unique_ptr<GpuDevice> yup_constructOpenGLGpuDevice (GpuDevice::Options);
 #endif
 #if YUP_EMSCRIPTEN && RIVE_WEBGPU
 std::unique_ptr<GpuDevice> yup_constructWebGPUGpuDevice (GpuDevice::Options);
+bool yup_isWebGPUGpuDeviceSupported();
 #endif
 #if YUP_RIVE_USE_VULKAN
 std::unique_ptr<GpuDevice> yup_constructVulkanGpuDevice (GpuDevice::Options);
@@ -66,7 +67,7 @@ GpuDevice::Ptr GpuDevice::create (GpuPlatform gpuApi, Options options)
             break;
 #endif
 
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
         case GpuPlatform::OpenGL:
         case GpuPlatform::OpenGLES:
             ctx = yup_constructOpenGLGpuDevice (options);
@@ -116,7 +117,7 @@ bool GpuDevice::isPlatformSupported (GpuPlatform gpuApi, [[maybe_unused]] const 
             return true;
 #endif
 
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
         case GpuPlatform::OpenGL:
         case GpuPlatform::OpenGLES:
             return true;
@@ -124,7 +125,7 @@ bool GpuDevice::isPlatformSupported (GpuPlatform gpuApi, [[maybe_unused]] const 
 
 #if YUP_EMSCRIPTEN && RIVE_WEBGPU
         case GpuPlatform::WebGPU:
-            return true;
+            return yup_isWebGPUGpuDeviceSupported();
 #endif
 
 #if YUP_RIVE_USE_VULKAN

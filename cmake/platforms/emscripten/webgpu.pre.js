@@ -19,5 +19,6 @@
   ==============================================================================
 */
 
-// Linked into WebGPU builds, so the page knows it must provide a WebGPU device before main() runs.
-Module['yupRequiresWebGPU'] = true;
+// Linked into WebGPU builds, so the page knows to request a WebGPU device before main() runs.
+// Without one the application falls back to WebGL2.
+Module['yupPrefersWebGPU'] = true;

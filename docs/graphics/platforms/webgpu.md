@@ -8,7 +8,7 @@ builds.
 | --- | --- |
 | `GpuPlatform` | `WebGPU` |
 | Runs on | Emscripten / WASM |
-| Default | Yes, when the build enables it |
+| Default | Yes, when the build enables it and the browser has it |
 | Shader variant | `wgsl` |
 | Compute | Yes |
 | Build flag | `ENABLE_EMSCRIPTEN_WEBGPU` on the target, on by default |
@@ -17,8 +17,8 @@ builds.
 
 `yup_standalone_app` takes `ENABLE_EMSCRIPTEN_WEBGPU`, which defaults to `ON`.
 It adds Emscripten's `emdawnwebgpu` port and defines `RIVE_WEBGPU`. Set it to
-`OFF` and the same source builds against WebGL2 through the
-[OpenGL ES](opengl.md) backend instead:
+`OFF` and the same source builds against WebGL2 alone, through the
+[OpenGL ES](opengl.md) backend, which makes for a smaller download:
 
 ```cmake
 yup_standalone_app (my_app
@@ -28,6 +28,26 @@ yup_standalone_app (my_app
 
 See [building standalone applications](../../build-system/building-standalone.md)
 for the rest of the Emscripten options.
+
+## Browsers without WebGPU
+
+A WebGPU build holds the WebGL2 renderer too. The page shell requests the
+WebGPU device before `main()` runs, and when the browser has no WebGPU, or
+gives no adapter or device, the window draws with
+[`OpenGLES`](opengl.md) instead. The application starts either way, so ask the
+device what it can do instead of assuming WebGPU:
+
+```cpp
+if (! device->isComputeAvailable())
+{
+    // WebGL2: no compute, no storage buffers or textures
+}
+```
+
+`GpuDevice::isPlatformSupported (GpuPlatform::WebGPU, {})` tells whether the
+page provided a device. A page with its own shell provides it by setting
+`Module.preinitializedWebGPUDevice` before the application starts; one that
+does not gets WebGL2.
 
 ## What you get
 
@@ -77,8 +97,8 @@ Read that page before porting an existing shader to the web.
   pipeline cache.
 - Audio needs Emscripten threads, which only cross-origin isolated pages can
   run. `YUP_ENABLE_EMSCRIPTEN_THREADS` is on by default; it is unrelated to the
-  graphics backend, but it is the other thing that makes a web build fail to
-  start.
+  graphics backend, but it is what makes a web build fail to start in a page
+  that is not isolated.
 
 ## Related pages
 

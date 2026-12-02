@@ -542,5 +542,12 @@ std::unique_ptr<GpuDevice> yup_constructWebGPUGpuDevice (GpuDevice::Options opti
     return std::make_unique<GpuDeviceWebGPU> (options);
 }
 
+bool yup_isWebGPUGpuDeviceSupported()
+{
+    // The page requests the device before main() runs and leaves none when the browser has no WebGPU
+    static const bool hasDevice = MAIN_THREAD_EM_ASM_INT ({ return Module.preinitializedWebGPUDevice ? 1 : 0; }) != 0;
+    return hasDevice;
+}
+
 } // namespace yup
 #endif

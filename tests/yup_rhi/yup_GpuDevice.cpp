@@ -23,6 +23,10 @@
 
 #include <yup_rhi/yup_rhi.h>
 
+#if YUP_EMSCRIPTEN && RIVE_WEBGPU
+#include <emscripten/emscripten.h>
+#endif
+
 #include <thread>
 
 using namespace yup;
@@ -494,6 +498,14 @@ TEST (GpuDevicePlatformTests, InvalidPlatformIsUnsupported)
 TEST (GpuDevicePlatformTests, WebGpuIsUnsupportedOutsideTheBrowser)
 {
     EXPECT_FALSE (GpuDevice::isPlatformSupported (GpuPlatform::WebGPU, {}));
+}
+#elif RIVE_WEBGPU
+TEST (GpuDevicePlatformTests, WebGpuNeedsTheDeviceOfThePageAndWebGl2IsItsFallback)
+{
+    const bool hasDevice = EM_ASM_INT ({ return Module.preinitializedWebGPUDevice ? 1 : 0; }) != 0;
+
+    EXPECT_EQ (GpuDevice::isPlatformSupported (GpuPlatform::WebGPU, {}), hasDevice);
+    EXPECT_TRUE (GpuDevice::isPlatformSupported (GpuPlatform::OpenGLES, {}));
 }
 #endif
 

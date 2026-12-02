@@ -27,19 +27,7 @@
  #pragma clang diagnostic ignored "-Wattributes"
 #endif
 
-#if RIVE_WEBGPU
-#include "source/renderer/webgpu/render_context_webgpu_impl.cpp"
-
-#include "source/renderer/ore/wgpu/ore_bind_group_wgpu.cpp"
-#include "source/renderer/ore/wgpu/ore_buffer_wgpu.cpp"
-#include "source/renderer/ore/wgpu/ore_context_wgpu.cpp"
-#include "source/renderer/ore/wgpu/ore_pipeline_wgpu.cpp"
-#include "source/renderer/ore/wgpu/ore_render_pass_wgpu.cpp"
-#include "source/renderer/ore/wgpu/ore_sampler_wgpu.cpp"
-#include "source/renderer/ore/wgpu/ore_shader_module_wgpu.cpp"
-#include "source/renderer/ore/wgpu/ore_texture_wgpu.cpp"
-
-#elif RIVE_WEBGL
+#if RIVE_WEBGL
 #include "source/renderer/gl/gl_state.cpp"
 #include "source/renderer/gl/gl_utils.cpp"
 #include "source/renderer/gl/load_store_actions_ext.cpp"
@@ -61,7 +49,7 @@
 #include "source/renderer/ore/gl/ore_texture_gl.cpp"
 #undef oreFormatToGLInternal
 
-#else
+#elif ! RIVE_WEBGPU
 #error "No renderer backend defined"
 
 #endif
