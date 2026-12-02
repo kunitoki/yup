@@ -3072,6 +3072,157 @@ TEST_F (YuiBuilderTests, ADragOfAPropertyAloneGoesFromZeroToOneAndIsOneGestureOf
     EXPECT_EQ (provider.gestures.joinIntoString (", "), "begin gain, end gain");
 }
 
+TEST_F (YuiBuilderTests, ADragUnderWayGoesOnThroughABuildOfTheDocument)
+{
+    RecordingProvider provider;
+
+    YuiBuilder builder;
+    builder.setModel ("synth", provider);
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        component Knob : Component {
+            property value: number = 0;
+
+            onPress: (e) => { take (); drag (root.value); }
+        }
+
+        Component {
+            width: 200; height: 400;
+
+            Knob { id: knob; x: 0; y: 0; width: 200; height: 200; value <=> synth.gain; }
+
+            // Made once the knob is turned up, which builds the document again while it is dragged
+            if (synth.gain > 0.6) { Label { id: high; x: 0; y: 300; width: 100; height: 20; text: "high"; } }
+        })yui"))
+                     .wasOk());
+
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    builder.getRoot()->setVisible (true);
+    PointerSimulator pointer (*builder.getRoot());
+
+    pointer.moveTo ({ 100.0f, 100.0f });
+    pointer.press();
+    pointer.moveTo ({ 100.0f, 60.0f });
+    EXPECT_NEAR (static_cast<double> (provider.gain), 0.7, 1e-6);
+
+    EXPECT_EQ (builder.findById ("high"), nullptr);
+    builder.applyPendingChanges();
+    EXPECT_NE (builder.findById ("high"), nullptr);
+
+    // The drag goes on from where it started, as one gesture of the model
+    pointer.moveTo ({ 100.0f, 40.0f });
+    EXPECT_NEAR (static_cast<double> (provider.gain), 0.8, 1e-6);
+
+    pointer.release();
+    EXPECT_EQ (provider.gestures.joinIntoString (", "), "begin gain, end gain");
+
+    // Released, it is over, whatever is built since
+    builder.applyPendingChanges();
+    pointer.moveTo ({ 100.0f, 0.0f });
+    EXPECT_NEAR (static_cast<double> (provider.gain), 0.8, 1e-6);
+}
+
+TEST_F (YuiBuilderTests, AGestureOfAModelStaysOneThroughABuildOfTheDocument)
+{
+    RecordingProvider provider;
+
+    YuiBuilder builder;
+    builder.setModel ("synth", provider);
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            width: 200; height: 400;
+
+            Slider { id: fader; sliderType: linearHorizontal; x: 0; y: 0; width: 200; height: 40; value <=> synth.gain; }
+
+            if (synth.gain > 0.6) { Label { id: high; x: 0; y: 300; width: 100; height: 20; text: "high"; } }
+        })yui"))
+                     .wasOk());
+
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    builder.getRoot()->setVisible (true);
+    PointerSimulator pointer (*builder.getRoot());
+
+    pointer.moveTo ({ 100.0f, 20.0f });
+    pointer.press();
+    pointer.moveTo ({ 160.0f, 20.0f });
+    ASSERT_GT (static_cast<double> (provider.gain), 0.6);
+
+    builder.applyPendingChanges();
+    ASSERT_NE (builder.findById ("high"), nullptr);
+
+    const auto reached = static_cast<double> (provider.gain);
+    pointer.moveTo ({ 180.0f, 20.0f });
+    EXPECT_GT (static_cast<double> (provider.gain), reached);
+
+    pointer.release();
+    EXPECT_EQ (provider.gestures.joinIntoString (", "), "begin gain, end gain");
+}
+
+TEST_F (YuiBuilderTests, WhatARepeatKeepsOnItsParentGoesWithItsRecords)
+{
+    const auto makeTrack = [] (const String& name, bool muted)
+    {
+        DataTree track ("track");
+        auto transaction = track.beginTransaction();
+        transaction.setProperty ("name", name);
+        transaction.setProperty ("muted", muted);
+        return track;
+    };
+
+    DataTree state ("session");
+    DataTree tracks ("tracks");
+    tracks.beginTransaction().addChild (makeTrack ("Kick", false));
+    tracks.beginTransaction().addChild (makeTrack ("Snare", true));
+    state.beginTransaction().addChild (tracks);
+
+    DataTreeBindingProvider provider (state, nullptr);
+
+    YuiBuilder builder;
+    builder.setModel ("session", provider);
+
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Column {
+            id: mixer;
+
+            repeat track in session.tracks {
+                Label { text: track.name; }
+                if (track.muted) { Label { text: "muted"; } }
+            }
+        })yui"))
+                     .wasOk());
+
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    const auto countKept = [&builder]
+    {
+        int numKept = 0;
+        const auto& properties = builder.findById ("mixer")->getProperties();
+
+        for (int index = 0; index < properties.size(); ++index)
+            numKept += properties.getName (index).toString().startsWith ("__") ? 1 : 0;
+
+        return numKept;
+    };
+
+    // The column keeps whether the condition of each record holds
+    ASSERT_EQ (builder.findById ("mixer")->getNumChildComponents(), 3);
+    EXPECT_EQ (countKept(), 2);
+
+    // Records coming and going leave nothing of theirs behind
+    for (int round = 0; round < 4; ++round)
+    {
+        tracks.beginTransaction().removeChild (0);
+        tracks.beginTransaction().addChild (makeTrack ("Hat " + String (round), round % 2 == 0));
+        builder.applyPendingChanges();
+    }
+
+    ASSERT_GE (builder.findById ("mixer")->getNumChildComponents(), 2);
+    EXPECT_EQ (countKept(), 2);
+}
+
 TEST_F (YuiBuilderTests, AHandlerOpensTheMenuWrittenInAComponent)
 {
     YuiBuilder builder;
