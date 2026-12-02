@@ -579,8 +579,16 @@ void StyleSheet::indexRule (const Rule& rule)
     });
 
     for (const auto& property : selector.getReferencedProperties())
+    {
         if (holdsQualified || selector.selectsDescendantsBy (property))
             descendantProperties.addIfNotAlreadyThere (property);
+
+        if (selector.selectsSiblingsBy (property))
+            siblingProperties.addIfNotAlreadyThere (property);
+    }
+
+    readsSiblings = readsSiblings || selector.hasSiblingCombinators();
+    readsSiblingOrder = readsSiblingOrder || selector.dependsOnSiblingOrder();
 }
 
 void StyleSheet::findCandidateRules (const Component& component, std::vector<const Rule*>& candidates) const
@@ -747,6 +755,11 @@ bool StyleSheet::watchesProperty (const Identifier& name) const
 bool StyleSheet::watchesPropertyForDescendants (const Identifier& name) const
 {
     return descendantProperties.contains (name);
+}
+
+bool StyleSheet::watchesPropertyForSiblings (const Identifier& name) const
+{
+    return siblingProperties.contains (name);
 }
 
 } // namespace yup

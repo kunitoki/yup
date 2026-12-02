@@ -233,8 +233,41 @@ protected:
             return tree;
         }
 
+        /** The model of the Lists: a session with a track holding a clip. */
+        static DataTree makeSession()
+        {
+            DataTree clip ("clip");
+            clip.beginTransaction().setProperty ("name", "Intro");
+
+            DataTree clips ("clips");
+            clips.beginTransaction().addChild (clip);
+
+            DataTree track ("track");
+
+            {
+                auto transaction = track.beginTransaction();
+                transaction.setProperty ("name", "Kick");
+                transaction.setProperty ("volume", 0.8);
+                transaction.setProperty ("muted", false);
+                transaction.addChild (clips);
+            }
+
+            DataTree tracks ("tracks");
+            tracks.beginTransaction().addChild (track);
+
+            DataTree tree ("session");
+
+            auto transaction = tree.beginTransaction();
+            transaction.setProperty ("tempo", 120);
+            transaction.addChild (tracks);
+
+            return tree;
+        }
+
         DataTree params = makeParams();
         DataTreeBindingProvider provider { params };
+        DataTree session = makeSession();
+        DataTreeBindingProvider sessionProvider { session };
         YuiDocument document;
         YuiLoader loader { document };
     };
@@ -278,7 +311,7 @@ protected:
     /** The pages the modules at hand can show: the audio widgets and the compiler of shaders are optional. */
     static StringArray getPages()
     {
-        StringArray pages { "filter/ui.yui", "widgets.yui", "lists.yui", "layout.yui", "styles.yui", "bindings.yui", "drawing.yui", "series.yui", "parts.yui", "controls.yui" };
+        StringArray pages { "filter/ui.yui", "widgets.yui", "layout.yui", "styles.yui", "animation.yui", "bindings.yui", "lists.yui", "input.yui", "drawing.yui", "series.yui", "skins.yui" };
 
 #if YUP_MODULE_AVAILABLE_yup_audio_gui
         pages.add ("audio.yui");
@@ -295,6 +328,7 @@ protected:
     static void loadPage (Page& page, const String& name)
     {
         page.document.setModel ("params", page.provider);
+        page.document.setModel ("session", page.sessionProvider);
 
         const auto loaded = page.loader.loadFile (getPagesFolder().getChildFile (name));
         ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();

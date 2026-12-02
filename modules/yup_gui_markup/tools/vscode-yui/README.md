@@ -150,7 +150,7 @@ The toolbar of the panel controls the preview:
 | **Zoom** | `Fit` scales what is shown to the panel, up to 8 times larger or as small as it takes. A percentage shows it at that scale and scrolls. Either way it is drawn at the size it is seen at, so it stays sharp. |
 | **Theme** | The sun sets the light theme and the moon the dark one. With neither pressed the preview follows the VSCode color theme: click the pressed one to go back to that. It changes what the document takes from the theme: its palette where the document sets none, and the version of a palette declared for both modes. The interface keeps its state. |
 | **Models** | Opens the values of the models the interface binds to, to change them and see it follow, go back to those of the models file or write them to it. |
-| **Guides** | Shows the bounds of components, the area each paints when it has a paint margin, dotted, and its distances to the bounds of what holds it. |
+| **Guides** | Shows the bounds of components, the area each paints when it has a paint margin, dotted, and its distances to the bounds of what holds it. The parts of a 3D scene are outlined where the scene shows them. |
 | **Statistics** | Tells how the interface is drawn, once a second: the frames a second, the time painting one takes, how much of the panel the last one painted again, the pixels and the GPU it is drawn with, and the components taking the longest to paint. |
 | **Refresh** | Shows the document again, for a change the panel can't see, such as one of the models file. |
 
@@ -190,6 +190,14 @@ the preview. A click in the preview picks the component under it instead of
 reaching the interface, and a click with the shift key adds one or takes it
 away. Clicking never moves the caret, and moving the caret shows its component
 again.
+
+In a `Scene3D` a click picks the part of the scene under it, a `Mesh3D`, a
+`Model3D` or a `Node3D` bound to a part of a model, which is outlined by the
+box around the meshes it draws, with its size in the units of the scene and,
+for a `Node3D` bound to a part of a model, the name of that part. A part
+drawing no mesh, as a `Light3D`, is marked by a cross when the caret is in it.
+A component shown on a mesh is picked and outlined where the mesh shows it:
+click it again to pick the part of the scene showing it.
 
 The interface is drawn at the pixel density of the display, with the models of
 `yui.lint.models`. The problems of the document are listed under it, and a

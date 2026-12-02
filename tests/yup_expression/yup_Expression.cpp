@@ -298,6 +298,23 @@ TEST_F (ExpressionTests, RenamesFreeSymbols)
 {
     EXPECT_EQ (String ("z + z.x + b"), parse ("a + a.x + b").withRenamedSymbol ("a", "z").toString());
     EXPECT_EQ (String ("let a = 1; y = a + b"), parse ("let a = 1; y = a + b").withRenamedSymbol ("a", "q").toString());
+
+    // Symbols give way to expressions, all at once, and what is read through them is read of the expressions
+    const std::vector<Expression> replacements { parse ("b + 1"), parse ("knob.value") };
+    EXPECT_EQ (String ("b + 1 + knob.value * c"), parse ("a + b * c").withReplacedSymbols ({ "a", "b" }, replacements).toString());
+    EXPECT_EQ (String ("(b + 1).x + knob.value.y"), parse ("a.x + b.y").withReplacedSymbols ({ "a", "b" }, replacements).toString());
+    EXPECT_EQ (String ("let a = 1; y = a + knob.value"), parse ("let a = 1; y = a + b").withReplacedSymbols ({ "a", "b" }, replacements).toString());
+
+    // Calls give way to what a callback makes of them, the innermost first
+    const auto doubled = parse ("twice (twice (x) + 1) + sin (x)").withReplacedCalls ([] (const Expression& call) -> std::optional<Expression>
+    {
+        if (call.getName() != "twice")
+            return std::nullopt;
+
+        return call.getInput (0) * Expression (2);
+    });
+
+    EXPECT_EQ (String ("(x * 2 + 1) * 2 + sin (x)"), doubled.toString());
 }
 
 TEST_F (ExpressionTests, BuildsExpressions)

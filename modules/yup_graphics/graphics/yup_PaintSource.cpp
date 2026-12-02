@@ -38,7 +38,11 @@ void PaintSource::releaseResources()
     filtered = nullptr;
     filterState.releaseResources();
     context = nullptr;
+    rasterWidth = 0;
+    rasterHeight = 0;
     shrinkStreak = 0;
+    unchangedStreak = 0;
+    isFilterRendered = false;
     dirty = true;
 }
 
@@ -50,6 +54,11 @@ void PaintSource::setFilter (FilterGraph newFilter)
 
     filter = std::move (newFilter);
     filtered = nullptr;
+}
+
+void PaintSource::setKeepsContent (bool shouldKeepContent) noexcept
+{
+    keepsContentRaster = shouldKeepContent;
 }
 
 //==============================================================================
@@ -100,25 +109,39 @@ GpuTexture::Ptr PaintSource::rasterize (GraphicsContext& targetContext, const Af
         wantHeight = jmin (wantHeight * shrink, static_cast<float> (maxDim));
     }
 
-    const auto haveWidth = canvas != nullptr ? static_cast<uint32> (canvas->getWidth()) : 0u;
-    const auto haveHeight = canvas != nullptr ? static_cast<uint32> (canvas->getHeight()) : 0u;
-
+    // The size of the raster last made, which outlives its canvas when only what the filter made of it is kept
     const auto resize = rive::offscreen::decideRasterResize (jmax (1u, static_cast<uint32> (wantWidth)),
                                                              jmax (1u, static_cast<uint32> (wantHeight)),
-                                                             haveWidth,
-                                                             haveHeight,
+                                                             static_cast<uint32> (rasterWidth),
+                                                             static_cast<uint32> (rasterHeight),
                                                              &shrinkStreak);
 
-    if (canvas == nullptr || resize.reallocate)
+    const bool hasRaster = rasterWidth > 0 && rasterHeight > 0;
+    const bool needsContent = dirty || resize.reallocate || ! hasRaster || filter.isEmpty() || filtered == nullptr;
+
+    // What changes once it was painted may go on changing: its content is kept for the paints to come
+    if (hasRaster && needsContent)
+        unchangedStreak = 0;
+
+    if (needsContent && (canvas == nullptr || resize.reallocate || ! hasRaster))
     {
+        const bool isNewSize = resize.reallocate || ! hasRaster;
+
         // A new canvas, so draws already recorded keep sampling the previous texture
         canvas = GpuCanvas::create (targetContext,
-                                    static_cast<int> (jmin (resize.widthPx, maxDim)),
-                                    static_cast<int> (jmin (resize.heightPx, maxDim)));
+                                    isNewSize ? static_cast<int> (jmin (resize.widthPx, maxDim)) : rasterWidth,
+                                    isNewSize ? static_cast<int> (jmin (resize.heightPx, maxDim)) : rasterHeight);
         dirty = true;
 
         if (canvas == nullptr)
+        {
+            rasterWidth = 0;
+            rasterHeight = 0;
             return nullptr;
+        }
+
+        rasterWidth = canvas->getWidth();
+        rasterHeight = canvas->getHeight();
     }
 
     if (dirty)
@@ -135,6 +158,8 @@ GpuTexture::Ptr PaintSource::rasterize (GraphicsContext& targetContext, const Af
         if (! canvas->commit())
         {
             canvas = nullptr;
+            rasterWidth = 0;
+            rasterHeight = 0;
             dirty = true;
             return nullptr;
         }
@@ -147,8 +172,24 @@ GpuTexture::Ptr PaintSource::rasterize (GraphicsContext& targetContext, const Af
 
     if (filtered == nullptr)
     {
-        const Size<float> texelsPerUnit (static_cast<float> (canvas->getWidth()) / contentWidth, static_cast<float> (canvas->getHeight()) / contentHeight);
-        filtered = filter.render (targetContext, canvas->asTexture(), texelsPerUnit, filterState);
+        const Size<float> texelsPerUnit (static_cast<float> (rasterWidth) / contentWidth, static_cast<float> (rasterHeight) / contentHeight);
+        const auto content = canvas->asTexture();
+
+        // A filter that could not run gives the content back
+        filtered = filter.render (targetContext, content, texelsPerUnit, filterState);
+        isFilterRendered = filtered != content;
+    }
+
+    // What the filter made is all that is painted with: the content it was made of is let go of once it was
+    // painted with as it was for a few paints, or at once when it was never drawn again
+    if (canvas != nullptr && ! keepsContentRaster && isFilterRendered)
+    {
+        static constexpr uint8 paintsBeforeRelease = 3;
+
+        if (! hasRaster || unchangedStreak >= paintsBeforeRelease)
+            canvas = nullptr;
+        else if (! needsContent)
+            ++unchangedStreak;
     }
 
     return filtered;

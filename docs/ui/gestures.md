@@ -135,6 +135,19 @@ recognizer.touchDown (0, { 10.0f, 10.0f }, 0.0);
 recognizer.touchUp (0, { 10.0f, 10.0f }, 80.0); // emits a tap
 ```
 
+## In `.yui` documents
+
+Every component has the signals `onPinch`, `onRotate`, `onPan` and `onSwipe`,
+emitted with an event holding the scale, the rotation, the distances and the
+velocity of the gesture. A handler makes its component want the gesture, with
+no `setWantedGestures` call:
+
+```yui
+Component { id: map; onPinch: (e) => set (map.zoom, map.zoom * e.scaleDelta); }
+```
+
+See [Input and behavior](yui/input.md).
+
 ## Python
 
 The same API is available from Python:

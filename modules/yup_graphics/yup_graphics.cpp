@@ -36,6 +36,7 @@ YUP_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wdeprecated-declarations")
 #include <rive/renderer/rive_renderer.hpp>
 #include <rive/renderer/render_context_impl.hpp>
 #include <rive/math/mat4.hpp>
+#include <rive/math/hit_test.hpp>
 #include <rive/renderer/rive_render_image.hpp>
 #include <rive/text/font_hb.hpp>
 #include <rive/renderer/ore/ore_context.hpp>
@@ -103,20 +104,16 @@ YUP_END_IGNORE_WARNINGS_GCC_LIKE
 
 #elif YUP_LINUX || YUP_WASM || YUP_ANDROID
 
+#if YUP_EMSCRIPTEN && (RIVE_WEBGPU || RIVE_WEBGL)
+#include <emscripten/emscripten.h>
+#include <emscripten/html5.h>
+#endif
+
 #if YUP_EMSCRIPTEN && RIVE_WEBGPU
-#include <emscripten/emscripten.h>
-#include <emscripten/html5.h>
-
 #include "native/yup_GraphicsContext_webgpu.cpp"
-#else
-
-#if YUP_EMSCRIPTEN && RIVE_WEBGL
-#include <emscripten/emscripten.h>
-#include <emscripten/html5.h>
 #endif
 
 #include "native/yup_GraphicsContext_opengl.cpp"
-#endif
 
 #endif
 

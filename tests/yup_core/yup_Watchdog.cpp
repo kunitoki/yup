@@ -313,7 +313,7 @@ TEST_F (WatchdogTests, KeepsReportingTheChangesOfAWatchedFolder)
             if (watchdog->dispatchEvents (nullptr) > 0)
                 return true;
 
-            Thread::sleep (50);
+            Thread::sleep (10);
         }
 
         return false;
@@ -328,6 +328,83 @@ TEST_F (WatchdogTests, KeepsReportingTheChangesOfAWatchedFolder)
 
     ASSERT_TRUE (file.replaceWithText ("third"));
     EXPECT_TRUE (waitForEvents());
+}
+
+TEST_F (WatchdogTests, IsLetGoOfWhileTheFolderKeepsChanging)
+{
+    // A thread keeps writing in the folder while watchers of it come and go: one that is gone is told nothing more
+    std::atomic_bool shouldStop = false;
+
+    std::thread writer ([this, &shouldStop]
+    {
+        for (int i = 0; ! shouldStop; ++i)
+        {
+            testFolder.getChildFile ("changing" + String (i % 8) + ".txt").replaceWithText (String (i));
+            Thread::sleep (1);
+        }
+    });
+
+    for (int i = 0; i < 40; ++i)
+    {
+        auto watchdog = Watchdog::createInstance (std::chrono::milliseconds (0));
+        ASSERT_NE (watchdog, nullptr);
+
+        watchdog->watchFolder (testFolder);
+
+        // Some are let go of at once, the others while changes are being told
+        Thread::sleep ((i % 4) * 10);
+        watchdog->dispatchEvents (nullptr);
+
+        if (i % 2 == 0)
+            watchdog->unwatchFolder (testFolder);
+    }
+
+    // What a watcher that is gone would still be told arrives while nothing watches
+    Thread::sleep (300);
+
+    shouldStop = true;
+    writer.join();
+}
+
+TEST_F (WatchdogTests, AFileMovedOutOfTheFolderIsToldAsDeleted)
+{
+    const auto outside = File::getSpecialLocation (File::tempDirectory)
+                             .getChildFile ("YUP_WatchdogTests_moved_" + String::toHexString (Random::getSystemRandom().nextInt()) + ".txt");
+
+    const auto file = testFolder.getChildFile ("moving.txt");
+    ASSERT_TRUE (file.replaceWithText ("content"));
+
+    auto watchdog = Watchdog::createInstance (std::chrono::milliseconds (50));
+    ASSERT_NE (watchdog, nullptr);
+
+    watchdog->watchFolder (testFolder);
+    Thread::sleep (300);
+    watchdog->dispatchEvents (nullptr);
+
+    ASSERT_TRUE (file.moveFileTo (outside));
+
+    // The change is told within a few seconds, as one of the file going away
+    std::vector<Watchdog::Event> told;
+
+    for (int i = 0; i < 100 && told.empty(); ++i)
+    {
+        Thread::sleep (10);
+
+        watchdog->dispatchEvents ([&told] (std::vector<Watchdog::Event> events)
+        {
+            told = std::move (events);
+        });
+    }
+
+    outside.deleteFile();
+
+    const auto moved = std::find_if (told.begin(), told.end(), [&file] (const Watchdog::Event& event)
+    {
+        return event.originalFile.getFileName() == file.getFileName();
+    });
+
+    ASSERT_NE (moved, told.end());
+    EXPECT_EQ (moved->changeEvent, Watchdog::EventType::file_deleted);
 }
 
 TEST_F (WatchdogTests, WatchNonExistentFolder)

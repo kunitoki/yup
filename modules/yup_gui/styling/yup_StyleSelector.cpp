@@ -59,6 +59,21 @@ bool isStateProperty (const Component& component, const Identifier& name)
     return descriptor != nullptr && descriptor->isState;
 }
 
+int getIndexInParent (const Component& component, const Component& parent)
+{
+    return parent.getIndexOfChildComponent (const_cast<Component*> (std::addressof (component)));
+}
+
+bool isNumber (const String& text)
+{
+    return text.isNotEmpty() && text.containsOnly ("0123456789.+-eE") && text.containsAnyOf ("0123456789");
+}
+
+bool isNumber (const var& value)
+{
+    return value.isInt() || value.isInt64() || value.isDouble();
+}
+
 // A value is compared as a document writes it: a boolean as true or false, and a number by what it is worth, so
 // that 1 is 1.0. Their text, "1" for true, still matches.
 bool hasAttributeValue (const var& value, const String& expected)
@@ -69,10 +84,45 @@ bool hasAttributeValue (const var& value, const String& expected)
     if (value.isBool() && expected == (static_cast<bool> (value) ? "true" : "false"))
         return true;
 
-    if ((value.isInt() || value.isInt64() || value.isDouble()) && expected.isNotEmpty() && expected.containsOnly ("0123456789.+-eE"))
+    if (isNumber (value) && isNumber (expected))
         return static_cast<double> (value) == expected.getDoubleValue();
 
     return value.toString() == expected;
+}
+
+// The step and the offset of the places `step * n + offset` an `:nth-child()` is given: a number, `odd`, `even`,
+// or a multiple of `n` with a number added to it or taken from it
+std::optional<std::pair<int, int>> parsePosition (const String& text)
+{
+    const auto place = text.removeCharacters (" \t").toLowerCase();
+
+    if (place == "odd")
+        return std::make_pair (2, 1);
+
+    if (place == "even")
+        return std::make_pair (2, 0);
+
+    const auto isInteger = [] (const String& number, bool mayBeSign)
+    {
+        const auto digits = number.trimCharactersAtStart ("+-");
+
+        return number.length() - digits.length() <= 1
+            && digits.containsOnly ("0123456789")
+            && (digits.isNotEmpty() || (mayBeSign && number.length() <= 1));
+    };
+
+    const auto split = place.indexOfChar ('n');
+
+    if (split < 0)
+        return isInteger (place, false) ? std::make_optional (std::make_pair (0, place.getIntValue())) : std::nullopt;
+
+    const auto step = place.substring (0, split);
+    const auto offset = place.substring (split + 1);
+
+    if (! isInteger (step, true) || (offset.isNotEmpty() && ! (isInteger (offset, false) && String ("+-").containsChar (offset[0]))))
+        return std::nullopt;
+
+    return std::make_pair (step.containsOnly ("+-") ? (step == "-" ? -1 : 1) : step.getIntValue(), offset.getIntValue());
 }
 
 } // namespace
@@ -103,6 +153,8 @@ StringArray StyleSelector::getPseudoClassNames()
     for (const auto& entry : getBuiltinPseudos())
         names.add (entry.name);
 
+    names.addArray ({ "first-child", "last-child", "only-child", "nth-child", "nth-last-child", "not" });
+
     return names;
 }
 
@@ -129,9 +181,13 @@ ResultValue<StyleSelector> StyleSelector::parse (const String& text)
             if (*position == ',')
                 return makeResultValueFail ("Unexpected ',' in selector '" + selector.source + "'");
 
-            if (*position == '>')
+            if (*position == '>' || *position == '+' || *position == '~')
             {
-                compound.combinatorToPrevious = Combinator::child;
+                compound.combinatorToPrevious = *position == '>' ? Combinator::child
+                                              : *position == '+' ? Combinator::nextSibling
+                                                                 : Combinator::laterSibling;
+                selector.readsSiblings = selector.readsSiblings || *position != '>';
+
                 ++position;
                 skipWhitespace (position, sawWhitespace);
             }
@@ -141,172 +197,8 @@ ResultValue<StyleSelector> StyleSelector::parse (const String& text)
             }
         }
 
-        bool compoundIsEmpty = true;
-
-        if (*position == '*')
-        {
-            compound.isUniversal = true;
-            compoundIsEmpty = false;
-            ++position;
-        }
-        else if (CharacterFunctions::isLetter (*position) || *position == '_')
-        {
-            compound.type = Identifier (readName (position));
-            selector.specificity += specificityOfType;
-            compoundIsEmpty = false;
-        }
-
-        for (;;)
-        {
-            if (*position == '.')
-            {
-                ++position;
-                const auto name = readName (position);
-
-                if (name.isEmpty())
-                    return makeResultValueFail ("Expected a class name in selector '" + selector.source + "'");
-
-                compound.classes.add (Identifier (name));
-                selector.specificity += specificityOfClass;
-                compoundIsEmpty = false;
-            }
-            else if (*position == '#')
-            {
-                ++position;
-                const auto name = readName (position);
-
-                if (name.isEmpty())
-                    return makeResultValueFail ("Expected an id in selector '" + selector.source + "'");
-
-                compound.id = name;
-                selector.specificity += specificityOfId;
-                compoundIsEmpty = false;
-            }
-            else if (*position == ':')
-            {
-                ++position;
-
-                if (*position == ':')
-                    return makeResultValueFail ("Pseudo-elements are not supported in selector '" + selector.source + "'");
-
-                const auto name = readName (position);
-
-                if (name.isEmpty())
-                    return makeResultValueFail ("Expected a pseudo-class in selector '" + selector.source + "'");
-
-                if (name == "root")
-                {
-                    compound.isRoot = true;
-                }
-                else
-                {
-                    bool matchedBuiltin = false;
-
-                    for (const auto& entry : getBuiltinPseudos())
-                    {
-                        if (name == entry.name)
-                        {
-                            const Identifier watched (entry.watchedProperty);
-                            compound.pseudoClasses.push_back ({ entry.kind, watched });
-                            selector.referencedProperties.addIfNotAlreadyThere (watched);
-                            matchedBuiltin = true;
-                            break;
-                        }
-                    }
-
-                    if (! matchedBuiltin)
-                    {
-                        const Identifier prop (name);
-                        compound.pseudoClasses.push_back ({ PseudoKind::stateProperty, prop });
-                        selector.referencedProperties.addIfNotAlreadyThere (prop);
-                    }
-                }
-
-                selector.specificity += specificityOfClass;
-                compoundIsEmpty = false;
-            }
-            else if (*position == '[')
-            {
-                ++position;
-                bool ignored = false;
-                skipWhitespace (position, ignored);
-
-                const auto name = readName (position);
-
-                if (name.isEmpty())
-                    return makeResultValueFail ("Expected a property name in selector '" + selector.source + "'");
-
-                Attribute attribute;
-                attribute.name = Identifier (name);
-
-                skipWhitespace (position, ignored);
-
-                if (*position == '!' || *position == '=')
-                {
-                    attribute.op = *position == '!' ? AttributeOperator::notEquals : AttributeOperator::equals;
-
-                    if (*position == '!')
-                    {
-                        ++position;
-
-                        if (*position != '=')
-                            return makeResultValueFail ("Expected '!=' in selector '" + selector.source + "'");
-                    }
-
-                    ++position;
-                    skipWhitespace (position, ignored);
-
-                    if (*position == '"' || *position == '\'')
-                    {
-                        const auto quote = *position;
-                        const auto valueStart = ++position;
-
-                        while (! position.isEmpty() && *position != quote)
-                            ++position;
-
-                        attribute.value = String (valueStart, position);
-
-                        if (*position != quote)
-                            return makeResultValueFail ("Unterminated string in selector '" + selector.source + "'");
-
-                        ++position;
-                    }
-                    else
-                    {
-                        const auto valueStart = position;
-
-                        while (! position.isEmpty() && *position != ']' && ! CharacterFunctions::isWhitespace (*position))
-                            ++position;
-
-                        attribute.value = String (valueStart, position);
-                    }
-                }
-
-                skipWhitespace (position, ignored);
-
-                if (*position != ']')
-                    return makeResultValueFail ("Expected ']' in selector '" + selector.source + "'");
-
-                ++position;
-
-                compound.attributes.push_back (std::move (attribute));
-                selector.specificity += specificityOfClass;
-                compoundIsEmpty = false;
-            }
-            else
-            {
-                break;
-            }
-        }
-
-        if (compoundIsEmpty)
-            return makeResultValueFail ("Unexpected character in selector '" + selector.source + "'");
-
-        if (compound.id.isNotEmpty())
-            selector.referencedProperties.addIfNotAlreadyThere (Identifier ("id"));
-
-        for (const auto& attribute : compound.attributes)
-            selector.referencedProperties.addIfNotAlreadyThere (attribute.name);
+        if (const auto result = selector.parseCompound (position, compound, selector.specificity); result.failed())
+            return makeResultValueFail (result.getErrorMessage());
 
         selector.compounds.push_back (std::move (compound));
 
@@ -315,6 +207,285 @@ ResultValue<StyleSelector> StyleSelector::parse (const String& text)
     }
 
     return makeResultValueOk (std::move (selector));
+}
+
+Result StyleSelector::fail (const String& message) const
+{
+    return Result::fail (message + " in selector '" + source + "'");
+}
+
+/* Reads a compound, up to what is not part of one: a combinator, the comma or the parenthesis ending a `:not()`,
+   or the end of the selector. */
+Result StyleSelector::parseCompound (String::CharPointerType& position, Compound& compound, int& compoundSpecificity)
+{
+    bool compoundIsEmpty = true;
+
+    if (*position == '*')
+    {
+        compound.isUniversal = true;
+        compoundIsEmpty = false;
+        ++position;
+    }
+    else if (CharacterFunctions::isLetter (*position) || *position == '_')
+    {
+        compound.type = Identifier (readName (position));
+        compoundSpecificity += specificityOfType;
+        compoundIsEmpty = false;
+    }
+
+    for (;;)
+    {
+        if (*position == '.')
+        {
+            ++position;
+            const auto name = readName (position);
+
+            if (name.isEmpty())
+                return fail ("Expected a class name");
+
+            compound.classes.add (Identifier (name));
+            compoundSpecificity += specificityOfClass;
+        }
+        else if (*position == '#')
+        {
+            ++position;
+            const auto name = readName (position);
+
+            if (name.isEmpty())
+                return fail ("Expected an id");
+
+            compound.id = name;
+            compoundSpecificity += specificityOfId;
+            referencedProperties.addIfNotAlreadyThere (Identifier ("id"));
+        }
+        else if (*position == ':')
+        {
+            ++position;
+
+            if (const auto result = parsePseudoClass (position, compound, compoundSpecificity); result.failed())
+                return result;
+        }
+        else if (*position == '[')
+        {
+            ++position;
+
+            if (const auto result = parseAttribute (position, compound); result.failed())
+                return result;
+
+            compoundSpecificity += specificityOfClass;
+        }
+        else
+        {
+            break;
+        }
+
+        compoundIsEmpty = false;
+    }
+
+    return compoundIsEmpty ? fail ("Unexpected character") : Result::ok();
+}
+
+/* Reads what follows the colon of a pseudo-class: a state, a place among the children of the parent, or a `not()`
+   with the compounds none of which the component is. */
+Result StyleSelector::parsePseudoClass (String::CharPointerType& position, Compound& compound, int& compoundSpecificity)
+{
+    if (*position == ':')
+        return fail ("Pseudo-elements are not supported");
+
+    const auto name = readName (position);
+
+    if (name.isEmpty())
+        return fail ("Expected a pseudo-class");
+
+    const bool hasArgument = *position == '(';
+    bool ignored = false;
+
+    if (hasArgument)
+    {
+        ++position;
+        skipWhitespace (position, ignored);
+    }
+
+    const auto endArgument = [&]
+    {
+        skipWhitespace (position, ignored);
+
+        if (*position != ')')
+            return false;
+
+        ++position;
+        return true;
+    };
+
+    if (name == "not")
+    {
+        if (! hasArgument)
+            return fail ("Expected '(' after ':not'");
+
+        // It is as specific as the most specific of what it holds
+        int mostSpecific = 0;
+
+        for (;;)
+        {
+            Compound negation;
+            int negationSpecificity = 0;
+
+            if (const auto result = parseCompound (position, negation, negationSpecificity); result.failed())
+                return result;
+
+            compound.negations.push_back (std::move (negation));
+            mostSpecific = jmax (mostSpecific, negationSpecificity);
+
+            skipWhitespace (position, ignored);
+
+            if (*position != ',')
+                break;
+
+            ++position;
+            skipWhitespace (position, ignored);
+        }
+
+        if (! endArgument())
+            return fail ("Expected ')' after what ':not' holds, which takes no combinator");
+
+        compoundSpecificity += mostSpecific;
+        return Result::ok();
+    }
+
+    compoundSpecificity += specificityOfClass;
+
+    if (name == "nth-child" || name == "nth-last-child")
+    {
+        if (! hasArgument)
+            return fail ("Expected '(' after ':" + name + "'");
+
+        const auto start = position;
+
+        while (! position.isEmpty() && *position != ')')
+            ++position;
+
+        const auto place = parsePosition (String (start, position));
+
+        if (! place.has_value() || ! endArgument())
+            return fail ("Expected a place such as '2', 'odd', 'even' or '2n+1' in ':" + name + "()'");
+
+        compound.positions.push_back ({ place->first, place->second, name == "nth-last-child" });
+        readsPositions = true;
+        return Result::ok();
+    }
+
+    if (hasArgument)
+        return fail ("':" + name + "' takes no argument");
+
+    if (name == "root")
+    {
+        compound.isRoot = true;
+        return Result::ok();
+    }
+
+    if (name == "first-child" || name == "last-child" || name == "only-child")
+    {
+        if (name != "last-child")
+            compound.positions.push_back ({ 0, 1, false });
+
+        if (name != "first-child")
+            compound.positions.push_back ({ 0, 1, true });
+
+        readsPositions = true;
+        return Result::ok();
+    }
+
+    for (const auto& entry : getBuiltinPseudos())
+    {
+        if (name == entry.name)
+        {
+            const Identifier watched (entry.watchedProperty);
+            compound.pseudoClasses.push_back ({ entry.kind, watched });
+            referencedProperties.addIfNotAlreadyThere (watched);
+            return Result::ok();
+        }
+    }
+
+    const Identifier property (name);
+    compound.pseudoClasses.push_back ({ PseudoKind::stateProperty, property });
+    referencedProperties.addIfNotAlreadyThere (property);
+    return Result::ok();
+}
+
+/* Reads what follows the bracket of an attribute: a property and, after an operator, the value it is compared with. */
+Result StyleSelector::parseAttribute (String::CharPointerType& position, Compound& compound)
+{
+    bool ignored = false;
+    skipWhitespace (position, ignored);
+
+    const auto name = readName (position);
+
+    if (name.isEmpty())
+        return fail ("Expected a property name");
+
+    Attribute attribute;
+    attribute.name = Identifier (name);
+
+    skipWhitespace (position, ignored);
+
+    if (*position == '!' || *position == '=' || *position == '<' || *position == '>')
+    {
+        const auto first = *position;
+        ++position;
+
+        const bool hasEquals = first != '=' && *position == '=';
+
+        if (hasEquals)
+            ++position;
+        else if (first == '!')
+            return fail ("Expected '!='");
+
+        attribute.op = first == '=' ? AttributeOperator::equals
+                     : first == '!' ? AttributeOperator::notEquals
+                     : first == '<' ? (hasEquals ? AttributeOperator::lessOrEqual : AttributeOperator::less)
+                                    : (hasEquals ? AttributeOperator::greaterOrEqual : AttributeOperator::greater);
+
+        skipWhitespace (position, ignored);
+
+        if (*position == '"' || *position == '\'')
+        {
+            const auto quote = *position;
+            const auto valueStart = ++position;
+
+            while (! position.isEmpty() && *position != quote)
+                ++position;
+
+            attribute.value = String (valueStart, position);
+
+            if (*position != quote)
+                return fail ("Unterminated string");
+
+            ++position;
+        }
+        else
+        {
+            const auto valueStart = position;
+
+            while (! position.isEmpty() && *position != ']' && ! CharacterFunctions::isWhitespace (*position))
+                ++position;
+
+            attribute.value = String (valueStart, position);
+        }
+
+        if ((first == '<' || first == '>') && ! isNumber (attribute.value))
+            return fail ("Expected a number after '" + String::charToString (first) + (hasEquals ? "='" : "'"));
+    }
+
+    skipWhitespace (position, ignored);
+
+    if (*position != ']')
+        return fail ("Expected ']'");
+
+    ++position;
+
+    referencedProperties.addIfNotAlreadyThere (attribute.name);
+    compound.attributes.push_back (std::move (attribute));
+    return Result::ok();
 }
 
 ResultValue<std::vector<StyleSelector>> StyleSelector::parseList (const String& text)
@@ -363,11 +534,11 @@ ResultValue<std::vector<StyleSelector>> StyleSelector::parseList (const String& 
         {
             quote = ch;
         }
-        else if (ch == '[')
+        else if (ch == '[' || ch == '(')
         {
             ++bracketDepth;
         }
-        else if (ch == ']' && bracketDepth > 0)
+        else if ((ch == ']' || ch == ')') && bracketDepth > 0)
         {
             --bracketDepth;
         }
@@ -391,6 +562,21 @@ ResultValue<std::vector<StyleSelector>> StyleSelector::parseList (const String& 
 }
 
 //==============================================================================
+
+bool StyleSelector::Position::matches (const Component& component) const
+{
+    int place = 1;
+
+    if (const auto* parent = component.getParentComponent())
+    {
+        const auto index = getIndexInParent (component, *parent);
+        place = fromEnd ? parent->getNumChildComponents() - index : index + 1;
+    }
+
+    // One of the places step * n + offset, for an n that is not negative
+    const auto distance = static_cast<int64> (place) - offset;
+    return step == 0 ? distance == 0 : (distance % step == 0 && distance / step >= 0);
+}
 
 bool StyleSelector::Compound::matches (const Component& component, const Component* styleRoot) const
 {
@@ -439,13 +625,67 @@ bool StyleSelector::Compound::matches (const Component& component, const Compone
             continue;
         }
 
-        const bool equal = hasAttributeValue (component.findProperty (attribute.name), attribute.value);
+        const auto value = component.findProperty (attribute.name);
 
-        if (equal != (attribute.op == AttributeOperator::equals))
+        if (attribute.op == AttributeOperator::equals || attribute.op == AttributeOperator::notEquals)
+        {
+            if (hasAttributeValue (value, attribute.value) != (attribute.op == AttributeOperator::equals))
+                return false;
+
+            continue;
+        }
+
+        // An order is one of numbers: what is not a number is neither less nor more
+        if (! isNumber (value))
+            return false;
+
+        const auto number = static_cast<double> (value);
+        const auto limit = attribute.value.getDoubleValue();
+
+        const bool holds = attribute.op == AttributeOperator::less ? number < limit
+                         : attribute.op == AttributeOperator::lessOrEqual ? number <= limit
+                         : attribute.op == AttributeOperator::greater ? number > limit
+                                                                      : number >= limit;
+
+        if (! holds)
             return false;
     }
 
+    for (const auto& position : positions)
+        if (! position.matches (component))
+            return false;
+
+    for (const auto& negation : negations)
+        if (negation.matches (component, styleRoot))
+            return false;
+
     return true;
+}
+
+/* Tells whether the compound reads a property, with what its `:not()` hold: as an attribute, whose value a component
+   can take from a parent, or also as an id or a state, which are of the component alone. */
+bool StyleSelector::Compound::reads (const Identifier& name, bool attributesOnly) const
+{
+    static const Identifier idProperty ("id");
+
+    for (const auto& attribute : attributes)
+        if (attribute.name == name)
+            return true;
+
+    if (! attributesOnly)
+    {
+        if (id.isNotEmpty() && name == idProperty)
+            return true;
+
+        for (const auto& pseudoClass : pseudoClasses)
+            if (pseudoClass.property == name)
+                return true;
+    }
+
+    return std::any_of (negations.begin(), negations.end(), [&] (const Compound& negation)
+    {
+        return negation.reads (name, attributesOnly);
+    });
 }
 
 //==============================================================================
@@ -477,6 +717,23 @@ bool StyleSelector::matchesFrom (const Component& component,
         return false;
 
     const auto& next = compounds[static_cast<size_t> (compoundIndex)];
+
+    if (next.combinatorToPrevious == Combinator::nextSibling || next.combinatorToPrevious == Combinator::laterSibling)
+    {
+        // The children before the component, the closest first: the one before it, or any of them
+        const auto* siblings = component.getParentComponent();
+        const auto last = next.combinatorToPrevious == Combinator::nextSibling ? 1 : std::numeric_limits<int>::max();
+
+        if (siblings == nullptr)
+            return false;
+
+        for (int index = getIndexInParent (component, *siblings), step = 1; --index >= 0 && step <= last; ++step)
+            if (const auto* sibling = siblings->getChildComponent (index); sibling != nullptr && matchesFrom (*sibling, compoundIndex - 1, styleRoot, parentOverride))
+                return true;
+
+        return false;
+    }
+
     auto* parent = parentOverride != nullptr ? parentOverride : component.getParentComponent();
 
     if (next.combinatorToPrevious == Combinator::child)
@@ -498,26 +755,29 @@ bool StyleSelector::matchesFrom (const Component& component,
 
 bool StyleSelector::selectsDescendantsBy (const Identifier& name) const
 {
-    const Identifier idProperty ("id");
-
+    // The value of an attribute is found on the parents of a component that has none of its own. What else a compound
+    // reads is of the component alone: it selects what the component holds when a compound for that follows
     for (size_t index = 0; index < compounds.size(); ++index)
     {
-        const auto& compound = compounds[index];
+        const bool selectsWhatItHolds = index + 1 < compounds.size()
+                                     && (compounds[index + 1].combinatorToPrevious == Combinator::descendant
+                                         || compounds[index + 1].combinatorToPrevious == Combinator::child);
 
-        // The value of an attribute is found on the parents of a component that has none of its own
-        for (const auto& attribute : compound.attributes)
-            if (attribute.name == name)
-                return true;
-
-        if (index + 1 == compounds.size())
-            break;
-
-        if (compound.id.isNotEmpty() && name == idProperty)
+        if (compounds[index].reads (name, ! selectsWhatItHolds))
             return true;
+    }
 
-        for (const auto& pseudoClass : compound.pseudoClasses)
-            if (pseudoClass.property == name)
-                return true;
+    return false;
+}
+
+bool StyleSelector::selectsSiblingsBy (const Identifier& name) const
+{
+    for (size_t index = 0; index + 1 < compounds.size(); ++index)
+    {
+        const auto combinator = compounds[index + 1].combinatorToPrevious;
+
+        if ((combinator == Combinator::nextSibling || combinator == Combinator::laterSibling) && compounds[index].reads (name, false))
+            return true;
     }
 
     return false;

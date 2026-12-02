@@ -76,6 +76,9 @@ public:
 
     /**
         Destroys the watchdog object.
+
+        The folders are unwatched first, as unwatchFolder() does: it is safe to let go of a
+        watchdog while its folders are changing.
      */
     ~Watchdog();
 
@@ -86,6 +89,9 @@ public:
 
     /**
         Unwatches a folder for changes.
+
+        This waits for a change that is being told, and returns once nothing more is told of the
+        folder. Changes that were not told yet are dropped.
      */
     void unwatchFolder (const File& folder);
 

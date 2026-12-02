@@ -45,6 +45,7 @@ A file is a sequence of blocks, in any order:
 | `palette Name { ... }` | A palette derived from source colors | [Stylesheets](styles.md#palettes) |
 | `style { ... }` | Rules and `@keyframes` | [Stylesheets](styles.md) |
 | `tokens { ... }` | Typed values shared by the document | [Tokens](documents.md#tokens) |
+| `function name (a, b): expression;` | A formula the expressions of the document call | [Functions](documents.md#functions) |
 | `component Name : Base { ... }` | A new component type | [Composite components](documents.md#composite-components) |
 | `Type { ... }` | The root component instance, at most one per document, imports included | [Complete UIs](documents.md) |
 
@@ -100,9 +101,11 @@ TabComponent {
 }
 ```
 
-Lists have no children either, they are filled from their `items` property
-(the items of a `TreeView` are paths, `"Sources/main.cpp"` being an item
-inside another);
+Lists are filled from their `items` property (the items of a `TreeView` are
+paths, `"Sources/main.cpp"` being an item inside another), or from what is
+written in them: components are the rows of a `ListBox` and `TreeItem`
+elements the items of a `TreeView`, see
+[Over the records of a list](documents.md#over-the-records-of-a-list);
 `Image` displays a raster or SVG file (`source`, `fitting`, `justification`,
 `imageOpacity`), and `Window` can serve as the root element to carry window
 metadata (`title`, `resizable`, `fullScreen`):
@@ -211,7 +214,9 @@ A `component` block also declares:
 
 - `property alias name <=> id.property;`, exposing a property of a part;
 - `signal name (argument: type, ...);`, a signal its parts emit with
-  `root.name (...)`.
+  `root.name (...)`;
+- `children;`, the place among its components where the children written at
+  each use go, see [A place for children](documents.md#a-place-for-children).
 
 ## Scopes in drawings
 
@@ -220,7 +225,9 @@ A `component` block also declares:
 `from` to `to - 1`, see [Scopes](drawing.md#scopes). A `let` only exists
 inside drawings. A `repeat` among components makes the components it holds
 once per integer, see [Repeating
-components](documents.md#repeating-components).
+components](documents.md#repeating-components), and `if (condition) { ... }`
+makes them while its condition holds, see [Conditional
+components](documents.md#conditional-components).
 
 Inside a drawing, `drawing Name { ... }`, `pattern Name { ... }` and
 `marker Name { ... }` define a drawing, a tile and a marker for the elements
@@ -239,9 +246,11 @@ bindings](documents.md#two-way-bindings).
 
 A property named after a signal is a handler: a call, either an action
 registered by the application, a property to set or to edit as text, or a
-signal of the enclosing component, or a block of calls. `(a, b) =>` names the
-signal's arguments, and `changed property: handler;` runs a handler when a
-property changes. Every component has the signal `onDoubleClick`:
+signal of the enclosing component, a block of calls, or a condition written
+`if (condition) statement else statement`. `(a, b) =>` names the signal's
+arguments, and `changed property: handler;` runs a handler when a property
+changes. Every component has signals for the pointer, the keys and what is
+dropped on it, whose argument is an event read by its fields:
 
 ```yui
 TextButton { text: "Reset"; onClick: action ("reset"); }
@@ -250,9 +259,13 @@ Label      { text: "Cutoff"; onDoubleClick: edit (params.cutoff); }
 Slider     { onValueChanged: (v) => root.onChanged (v); }
 TextButton { onClick: { action ("save"); root.onDone (); } }
 Slider     { changed value: (v) => action ("log", v); }
+Component  { onPress: (e) => if (e.right) { take (); action ("menu", e.x, e.y); } else drag (self.opacity); }
 ```
 
-See [Handlers and actions](documents.md#handlers-and-actions) and
+`if` and `else` are keywords: a value can't start with them.
+
+See [Handlers and actions](documents.md#handlers-and-actions),
+[Input and behavior](input.md) and
 [Editing a value as text](documents.md#editing-a-value-as-text).
 
 ## Imports

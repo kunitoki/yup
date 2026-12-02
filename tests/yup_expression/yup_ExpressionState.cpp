@@ -594,3 +594,169 @@ TEST_F (ExpressionStateTests, IsNeverUpToDateWhenWhatItReadsChangesWithNoInputBe
     rowState.clearBindings();
     EXPECT_FALSE (rowState.isUpToDate());
 }
+
+TEST_F (ExpressionStateTests, TellsWhenAnInputWasSetSinceTheLastEvaluation)
+{
+    const auto program = compile ("y = value * scale + values[0]");
+    ExpressionState state (program);
+
+    const std::vector<float> data { 1.0f, 2.0f };
+    state.bindArray (values, data.data(), 2);
+    state.set (value, 2.0f);
+    state.set (scale, 3.0f);
+
+    EXPECT_TRUE (state.hasChangedInputs());
+    EXPECT_EQ (state.getNumEvaluatedRows(), 0);
+
+    state.evaluate();
+    EXPECT_FALSE (state.hasChangedInputs());
+    EXPECT_EQ (state.getNumEvaluatedRows(), 1);
+
+    // An array changes in place, which is not an input being set: the state is not up to date, and was given nothing
+    EXPECT_FALSE (state.isUpToDate());
+
+    // The value an input has is not a change, another one is
+    state.set (value, 2.0f);
+    EXPECT_FALSE (state.hasChangedInputs());
+
+    state.set (value, 5.0f);
+    EXPECT_TRUE (state.hasChangedInputs());
+
+    state.evaluate();
+    EXPECT_FALSE (state.hasChangedInputs());
+    EXPECT_FLOAT_EQ (state.get (output<float> (program, "y")), 16.0f);
+}
+
+TEST_F (ExpressionStateTests, KeepsAValuePerRowOnlyForWhatChangesPerRow)
+{
+    // A text is no plain value, and a constant is read per row with the rest
+    const auto program = compile ("let gain = scale * 2 + 1; y = values[i] * gain + value; tag = name + \"!\"; base = gain; fixed = 3");
+    const auto y = output<float> (program, "y");
+    const auto tag = output<String> (program, "tag");
+    const auto base = output<float> (program, "base");
+    const auto fixed = output<int> (program, "fixed");
+
+    const auto data = makeValues (150);
+    const int perRow[] { row.index };
+
+    ExpressionState full (program, 64);
+    ExpressionState compact (program, 64, perRow);
+
+    // Read before anything is evaluated, an output has the value it starts with in every lane
+    EXPECT_EQ (compact.get (fixed, 40), 3);
+    EXPECT_FLOAT_EQ (compact.get (base, 40), 0.0f);
+
+    for (auto* state : { &full, &compact })
+    {
+        state->bindArray (values, data.data(), (int) data.size());
+        state->bindRowIndex (row);
+        state->set (scale, 1.5f);
+        state->set (value, 0.25f);
+        state->set (name, String ("row"));
+    }
+
+    std::vector<float> expected (150), computed (150);
+    full.bindOutputColumn (y, expected.data());
+    compact.bindOutputColumn (y, computed.data());
+
+    full.evaluateRows (150);
+    compact.evaluateRows (150);
+    EXPECT_EQ (expected, computed);
+
+    // What is the same for every row is read in every lane, as with a value per row for everything
+    ASSERT_EQ (compact.evaluateBlock (64, 64), 64);
+    EXPECT_FLOAT_EQ (compact.get (base, 63), 4.0f);
+    EXPECT_EQ (compact.get (tag, 63), String ("row!"));
+    EXPECT_EQ (compact.get (fixed, 63), 3);
+    EXPECT_FLOAT_EQ (compact.getLanes (y)[10], data[74] * 4.0f + 0.25f);
+
+    // An input set to something else is followed, in every lane
+    compact.set (scale, 0.5f);
+    compact.set (name, String ("turn"));
+    ASSERT_EQ (compact.evaluateBlock (0, 64), 64);
+    EXPECT_FLOAT_EQ (compact.get (base, 63), 2.0f);
+    EXPECT_EQ (compact.get (tag, 63), String ("turn!"));
+    EXPECT_FLOAT_EQ (compact.get (y, 5), data[5] * 2.0f + 0.25f);
+}
+
+TEST_F (ExpressionStateTests, ReadsPerRowAnInputThatWasNotToldToBe)
+{
+    const auto program = compile ("y = value * scale + i");
+    const auto y = output<float> (program, "y");
+
+    const int perRow[] { row.index };
+    ExpressionState state (program, 8, perRow);
+
+    state.bindRowIndex (row);
+    state.set (value, 2.0f);
+    state.set (scale, 3.0f);
+    ASSERT_EQ (state.evaluateBlock (0, 8), 8);
+    EXPECT_FLOAT_EQ (state.get (y, 7), 13.0f);
+
+    // A column bound to an input given as one value so far: the state makes room for its rows, and keeps the rest
+    const std::vector<float> column { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f };
+    state.bindColumn (value, column.data());
+    ASSERT_EQ (state.evaluateBlock (0, 8), 8);
+    EXPECT_FLOAT_EQ (state.get (y, 0), 3.0f);
+    EXPECT_FLOAT_EQ (state.get (y, 7), 31.0f);
+
+    state.set (value, 1.0f);
+    state.set (scale, 2.0f);
+    ASSERT_EQ (state.evaluateBlock (0, 8), 8);
+    EXPECT_FLOAT_EQ (state.get (y, 7), 9.0f);
+}
+
+TEST_F (ExpressionStateTests, TellsTheVersionOfAnOutputAcrossEvaluations)
+{
+    const auto program = compile ("a = value * 2; b = scale + 1; perRow = scale * i; fromArray = values[i]");
+    const auto a = output<float> (program, "a");
+    const auto b = output<float> (program, "b");
+    const auto perRow = output<float> (program, "perRow");
+    const auto fromArray = output<float> (program, "fromArray");
+
+    const std::vector<float> data { 1.0f, 2.0f, 3.0f };
+
+    ExpressionState state (program, 4);
+    state.bindArray (values, data.data(), 3);
+    state.bindRowIndex (row);
+    state.set (value, 1.0f);
+    state.set (scale, 1.0f);
+    state.evaluateBlock (0, 3);
+
+    const auto versionOfA = state.getOutputVersion (a);
+    const auto versionOfB = state.getOutputVersion (b);
+    const auto versionPerRow = state.getOutputVersion (perRow);
+    const auto versionFromArray = state.getOutputVersion (fromArray);
+
+    // Evaluated again with what it had, and with an input set to the value it has, an output is the same
+    state.evaluateBlock (0, 3);
+    state.set (value, 1.0f);
+    state.evaluateBlock (0, 3);
+    EXPECT_EQ (state.getOutputVersion (a), versionOfA);
+    EXPECT_EQ (state.getOutputVersion (perRow), versionPerRow);
+
+    // What is read from an array per row may be something else at every evaluation
+    EXPECT_GT (state.getOutputVersion (fromArray), versionFromArray);
+
+    // An output changes with what it reads, however many evaluations went by, and the others don't
+    state.set (value, 5.0f);
+    state.evaluateBlock (0, 3);
+    state.evaluateBlock (0, 3);
+    EXPECT_GT (state.getOutputVersion (a), versionOfA);
+    EXPECT_EQ (state.getOutputVersion (b), versionOfB);
+    EXPECT_EQ (state.getOutputVersion (perRow), versionPerRow);
+    EXPECT_FALSE (state.hasChanged (a));
+
+    // The rows follow what they are computed from
+    state.set (scale, 2.0f);
+    state.evaluateBlock (0, 3);
+    EXPECT_GT (state.getOutputVersion (b), versionOfB);
+    EXPECT_GT (state.getOutputVersion (perRow), versionPerRow);
+
+    // An input set to another value and back gives the value it gave: the output is the one it was
+    const auto versionOfBNow = state.getOutputVersion (b);
+    state.set (scale, 7.0f);
+    state.set (scale, 2.0f);
+    state.evaluateBlock (0, 3);
+    EXPECT_EQ (state.getOutputVersion (b), versionOfBNow);
+}

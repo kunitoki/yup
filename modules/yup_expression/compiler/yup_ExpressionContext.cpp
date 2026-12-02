@@ -193,17 +193,74 @@ struct ExpressionBuiltinFunctions
         add (ExpressionOperator::greater, [] (const String& a, const String& b) { return a.compare (b) > 0; });
         add (ExpressionOperator::greaterOrEqual, [] (const String& a, const String& b) { return a.compare (b) >= 0; });
         add ("len", [] (const String& s) { return s.length(); });
-        add ("format", [] (const String& f, double a) { return formatNumbers (f, { a }); });
-        add ("format", [] (const String& f, double a, double b) { return formatNumbers (f, { a, b }); });
-        add ("format", [] (const String& f, double a, double b, double c) { return formatNumbers (f, { a, b, c }); });
+        add ("upper", [] (const String& s) { return s.toUpperCase(); });
+        add ("lower", [] (const String& s) { return s.toLowerCase(); });
+        add ("trim", [] (const String& s) { return s.trim(); });
+        add ("contains", [] (const String& s, const String& part) { return s.contains (part); });
+        add ("startsWith", [] (const String& s, const String& part) { return s.startsWith (part); });
+        add ("endsWith", [] (const String& s, const String& part) { return s.endsWith (part); });
+        add ("indexOf", [] (const String& s, const String& part) { return s.indexOf (part); });
+
+        // Nothing to find leaves the text as it is
+        add ("replace", [] (const String& s, const String& from, const String& to) { return from.isEmpty() ? s : s.replace (from, to); });
+
+        addFormats<>();
     }
 
-    // printf-like formatting restricted to numeric conversions, so user formats can never read invalid arguments.
-    static String formatNumbers (const String& format, std::initializer_list<double> values)
+    // What a format prints: a number or a text, each worth what it holds of the other where the other is asked
+    struct FormatValue
+    {
+        FormatValue (double value) noexcept
+            : number (value)
+        {
+        }
+
+        FormatValue (const String& value) noexcept
+            : text (&value)
+        {
+        }
+
+        double getNumber() const { return text != nullptr ? text->getDoubleValue() : number; }
+
+        String getText() const { return text != nullptr ? *text : ExpressionType::formatNumber (number); }
+
+        double number = 0.0;
+        const String* text = nullptr;
+    };
+
+    template <class T>
+    using FormatParameter = std::conditional_t<std::is_same_v<T, String>, const String&, T>;
+
+    // `format` with one to three values, each a number or a text
+    template <class... Values>
+    void addFormats()
+    {
+        if constexpr (sizeof...(Values) > 0)
+            add ("format", [] (const String& f, FormatParameter<Values>... values) { return formatValues (f, { FormatValue (values)... }); });
+
+        if constexpr (sizeof...(Values) < 3)
+        {
+            addFormats<Values..., double>();
+            addFormats<Values..., String>();
+        }
+    }
+
+    // printf-like formatting restricted to numeric and text conversions, so user formats can never read invalid arguments.
+    static String formatValues (const String& format, std::initializer_list<FormatValue> values)
     {
         const auto source = format.toStdString();
         const auto isFlag = [&source] (size_t i) { return i < source.size() && source[i] != 0 && std::strchr ("-+ #0", source[i]) != nullptr; };
         const auto isDigit = [&source] (size_t i) { return i < source.size() && source[i] >= '0' && source[i] <= '9'; };
+
+        const auto readNumber = [&source] (size_t from, size_t to)
+        {
+            int number = 0;
+
+            for (auto i = from; i < to; ++i)
+                number = number * 10 + (source[i] - '0');
+
+            return number;
+        };
 
         auto next = values.begin();
         std::string result;
@@ -221,13 +278,17 @@ struct ExpressionBuiltinFunctions
             while (isFlag (end))
                 ++end;
 
-            for (const auto widthStart = end; isDigit (end) && end - widthStart < 2;)
+            const auto widthStart = end;
+
+            while (isDigit (end) && end - widthStart < 2)
                 ++end;
 
             const auto widthEnd = end;
+            const auto hasPrecision = end < source.size() && source[end] == '.';
+            const auto precisionStart = end + 1;
 
-            if (end < source.size() && source[end] == '.')
-                for (const auto precisionStart = ++end; isDigit (end) && end - precisionStart < 2;)
+            if (hasPrecision)
+                for (++end; isDigit (end) && end - precisionStart < 2;)
                     ++end;
 
             const auto conversion = end < source.size() ? source[end] : 0;
@@ -239,13 +300,29 @@ struct ExpressionBuiltinFunctions
                 continue;
             }
 
+            // A text is cut to its precision and padded to its width, in characters
+            if (conversion == 's')
+            {
+                auto text = next != values.end() ? (next++)->getText() : String();
+
+                if (hasPrecision)
+                    text = text.substring (0, readNumber (precisionStart, end));
+
+                const auto width = readNumber (widthStart, widthEnd);
+                const auto isLeft = source.find ('-', i + 1) < widthStart;
+
+                result += (isLeft ? text.paddedRight (' ', width) : text.paddedLeft (' ', width)).toStdString();
+                i = end;
+                continue;
+            }
+
             if (conversion == 0 || std::strchr ("dieEfFgG", conversion) == nullptr)
             {
                 result += '%';
                 continue;
             }
 
-            const auto value = next != values.end() ? *next++ : 0.0;
+            const auto value = next != values.end() ? (next++)->getNumber() : 0.0;
             const auto isInteger = conversion == 'd' || conversion == 'i';
             const auto spec = isInteger ? source.substr (i, widthEnd - i) + ".0f" : source.substr (i, end + 1 - i);
 

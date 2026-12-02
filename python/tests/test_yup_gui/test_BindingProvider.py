@@ -196,9 +196,61 @@ def test_python_provider_is_reached_through_the_base_class():
     assert provider.getValue("gain") == 0.25
 
 
+def test_data_tree_provider_exposes_its_child_trees_as_lists():
+    tree = make_params(cutoff=0.4)
+    tracks = yup.DataTree(yup.Identifier("tracks"))
+
+    for name in ("Kick", "Snare"):
+        track = yup.DataTree(yup.Identifier("track"))
+        set_values(track, name=name)
+
+        transaction = tracks.beginTransaction()
+        transaction.addChild(track)
+        transaction.commit()
+
+    transaction = tree.beginTransaction()
+    transaction.addChild(tracks)
+    transaction.commit()
+
+    provider = yup.DataTreeBindingProvider(tree, None)
+
+    assert provider.getNumItems("tracks") == 2
+    assert provider.getNumItems("cutoff") is None
+    assert provider.getItem("tracks", 1).getValue("name") == "Snare"
+    assert provider.getItem("tracks", 2) is None
+
+    # A record is the same provider for as long as it is in the list.
+    assert provider.getItem("tracks", 0) is provider.getItem("tracks", 0)
+
+
+def test_python_provider_has_no_lists_unless_it_tells_them():
+    provider = GainProvider()
+
+    assert provider.getNumItems("tracks") is None
+    assert provider.getItem("tracks", 0) is None
+
+
 def test_python_provider_must_override_the_pure_virtuals():
     class Incomplete(yup.BindingProvider):
         pass
 
     with pytest.raises(RuntimeError):
         Incomplete().getProperties()
+
+
+def test_python_provider_tells_the_text_of_its_values():
+    class DecibelProvider(GainProvider):
+        def getTextForValue(self, name, value):
+            return "%.1f dB" % value
+
+        def getValueForText(self, name, text):
+            return float(text.replace("dB", ""))
+
+    provider = DecibelProvider()
+
+    assert provider.getTextForValue("gain", -6.0) == "-6.0 dB"
+    assert provider.getValueForText("gain", "-3 dB") == -3.0
+
+    # A provider that does not override them leaves the texts to whoever shows the value.
+    assert GainProvider().getTextForValue("gain", 1.0) is None
+    assert GainProvider().getValueForText("gain", "1") is None

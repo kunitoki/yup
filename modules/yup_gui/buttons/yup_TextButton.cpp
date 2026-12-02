@@ -75,6 +75,7 @@ void TextButton::setButtonText (StringRef newButtonText)
         buttonText = newButtonText;
 
         updateTextLayout();
+        textSizeChanged (buttonText);
         notifyPropertyChanged (textPropertyId);
     }
 }
@@ -94,6 +95,14 @@ void TextButton::resized()
     updateTextLayout();
 }
 
+std::optional<Size<float>> TextButton::getContentSize() const
+{
+    if (const auto size = Component::getContentSize())
+        return size;
+
+    return getContentSizeForText (buttonText);
+}
+
 //==============================================================================
 
 void TextButton::updateTextLayout()
@@ -110,7 +119,7 @@ void TextButton::updateTextLayout()
     modifier.clear();
 
     if (buttonText.isNotEmpty())
-        modifier.appendText (buttonText, font.withHeight (jmin (font.getHeight(), getHeight() * 0.6f)));
+        modifier.appendText (buttonText, font.withHeight (jmin (font.getHeight(), getHeight() * textHeightProportion)));
 
     repaint();
 }

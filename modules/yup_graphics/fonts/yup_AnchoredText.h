@@ -75,6 +75,9 @@ public:
     /** Returns the rectangle the text is drawn in, with its first line at the top left. */
     Rectangle<float> getBounds() const noexcept { return bounds; }
 
+    /** Returns the outlines of the glyphs, where the text is drawn. */
+    Path getOutline() const;
+
 private:
     std::shared_ptr<const StyledText> styledText;
     Rectangle<float> bounds;

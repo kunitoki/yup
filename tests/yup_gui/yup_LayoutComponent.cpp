@@ -124,6 +124,25 @@ TEST_F (LayoutComponentTests, DoesNotInheritItemPropertiesFromTheParent)
     EXPECT_FLOAT_EQ (child.findPropertyAs<float> (Identifier ("flexGrow")), 0.0f);
 }
 
+TEST_F (LayoutComponentTests, AnArrayIsASpacingInTheOrderATextIs)
+{
+    // Top, right, bottom and left, as the text "0 8 0 0" tells them: an array is what a document writes too
+    EXPECT_EQ (TestLayout::parseSpacing (var (Array<var> { 0.0, 8.0, 0.0, 0.0 })), TestLayout::parseSpacing ("0 8 0 0"));
+    EXPECT_EQ (TestLayout::parseSpacing (var (Array<var> { 4.0, 8.0 })), TestLayout::parseSpacing ("4 8"));
+    EXPECT_EQ (TestLayout::parseSpacing (var (Array<var> { 4.0 })), EdgeSpacing<float> (4.0f));
+
+    EXPECT_EQ (TestLayout::parseSpacing (var (Array<var> {})), EdgeSpacing<float>());
+    EXPECT_EQ (TestLayout::parseSpacing (var (Array<var> { 1.0, 2.0, 3.0, 4.0, 5.0 })), EdgeSpacing<float>());
+    EXPECT_EQ (TestLayout::parseSpacing (var (Array<var> { 1.0, "wide" })), EdgeSpacing<float>());
+
+    // What a padding is set to is read back the same
+    const EdgeSpacing<float> padding (1.0f, 2.0f, 3.0f, 4.0f);
+    layout.setPadding (padding);
+
+    EXPECT_EQ (layout.getPadding(), padding);
+    EXPECT_EQ (TestLayout::parseSpacing (TestLayout::spacingToVar (padding)), padding);
+}
+
 TEST_F (LayoutComponentTests, RejectsSpacingWithExtraOrMalformedTokens)
 {
     EXPECT_EQ (TestLayout::parseSpacing ("8px 16px"), EdgeSpacing<float> (16.0f, 8.0f));

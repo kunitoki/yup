@@ -697,6 +697,117 @@ TEST_F (StyleContextTests, ChangingStyleClassesRestyles)
     EXPECT_TRUE (child.getStyleState() == nullptr || child.getStyleState()->getComputedValues().isEmpty());
 }
 
+TEST_F (StyleContextTests, WhatAComponentIsRestylesTheSiblingsAfterIt)
+{
+    Component root ("root");
+    ToggleButton toggle ("toggle");
+    Component first ("first"), second ("second"), inner ("inner");
+
+    for (auto* child : std::initializer_list<Component*> { &toggle, &first, &second })
+        root.addChildComponent (child);
+
+    second.addChildComponent (inner);
+
+    attach (root, R"yui(style {
+        ToggleButton:checked + Component { glow: 1; }
+        .on ~ #second #inner { glow: 2; }
+        #named + #first { glow: 3; }
+    })yui");
+
+    EXPECT_DOUBLE_EQ (glow (first), 0.0);
+    EXPECT_DOUBLE_EQ (glow (inner), 0.0);
+
+    // A state
+    toggle.setToggleState (true, dontSendNotification);
+    restyle (root);
+    EXPECT_DOUBLE_EQ (glow (first), 1.0);
+    EXPECT_DOUBLE_EQ (glow (second), 0.0);
+
+    toggle.setToggleState (false, dontSendNotification);
+    restyle (root);
+    EXPECT_DOUBLE_EQ (glow (first), 0.0);
+
+    // A class, down to what a sibling holds
+    toggle.addStyleClass (Identifier ("on"));
+    restyle (root);
+    EXPECT_DOUBLE_EQ (glow (inner), 2.0);
+
+    toggle.removeStyleClass (Identifier ("on"));
+    restyle (root);
+    EXPECT_DOUBLE_EQ (glow (inner), 0.0);
+
+    // An id
+    toggle.setComponentID ("named");
+    restyle (root);
+    EXPECT_DOUBLE_EQ (glow (first), 3.0);
+}
+
+TEST_F (StyleContextTests, AChildAddedRemovedOrMovedRestylesTheOthers)
+{
+    Component root ("root");
+    Component children[4];
+
+    for (int i = 0; i < 3; ++i)
+        root.addChildComponent (children[i]);
+
+    attach (root, R"yui(style {
+        #root > :first-child { glow: 1; }
+        #root > :last-child { glow: 2; }
+        #root > :nth-child(2) { glow: 3; }
+    })yui");
+
+    const auto glows = [&]
+    {
+        String all;
+
+        for (const auto& child : children)
+            all << (child.getParentComponent() != nullptr ? roundToInt (glow (child)) : 9);
+
+        return all;
+    };
+
+    EXPECT_EQ (glows(), String ("1329"));
+
+    root.addChildComponent (children[3]);
+    restyle (root);
+    EXPECT_EQ (glows(), String ("1302"));
+
+    root.removeChildComponent (children[0]);
+    restyle (root);
+    EXPECT_EQ (glows(), String ("9132"));
+
+    children[3].toBack();
+    restyle (root);
+    EXPECT_EQ (glows(), String ("9321"));
+}
+
+TEST_F (StyleContextTests, ARuleFollowsTheSizeOfAComponent)
+{
+    Component root ("root");
+    Component panel ("panel"), inner ("inner");
+
+    root.addChildComponent (panel);
+    panel.addChildComponent (inner);
+    panel.setSize ({ 400.0f, 100.0f });
+
+    attach (root, R"yui(style {
+        #panel[width>=600] { glow: 1; }
+        #panel[width>=600] #inner { trackWidth: 4; }
+    })yui");
+
+    EXPECT_DOUBLE_EQ (glow (panel), 0.0);
+
+    panel.setSize ({ 640.0f, 100.0f });
+    restyle (root);
+    EXPECT_DOUBLE_EQ (glow (panel), 1.0);
+    EXPECT_DOUBLE_EQ (static_cast<double> (inner.findProperty (Identifier ("trackWidth"))), 4.0);
+
+    panel.setSize ({ 599.0f, 100.0f });
+    restyle (root);
+    EXPECT_DOUBLE_EQ (glow (panel), 0.0);
+    EXPECT_FALSE (inner.findProperty (Identifier ("trackWidth")).isDouble());
+}
+
 TEST_F (StyleContextTests, ChangingTheIdRestyles)
 {
     Component root ("root");

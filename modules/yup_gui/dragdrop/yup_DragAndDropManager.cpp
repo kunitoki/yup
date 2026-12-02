@@ -92,6 +92,9 @@ void DragAndDropManager::finishNativeDrag (std::optional<DragAndDropAction> perf
         if (source->onDragEnded)
             source->onDragEnded (data, action);
     }
+
+    if (auto* component = sourceComponentRef.get(); component != nullptr && component->inputSignals != nullptr)
+        component->inputSignals->dragEnded (data, performed.value_or (DragAndDropAction::none) != DragAndDropAction::none);
 }
 
 bool DragAndDropManager::beginSession (DragAndDropSource& source, Component& component, DragAndDropSource::DragOptions&& options)
@@ -121,6 +124,7 @@ bool DragAndDropManager::beginSession (DragAndDropSource& source, Component& com
 void DragAndDropManager::endSession (DragAndDropAction performed)
 {
     const auto data = currentData;
+    const auto sourceComponentRef = sourceComponent;
 
     Desktop::getInstance()->removeGlobalMouseListener (this);
 
@@ -135,7 +139,8 @@ void DragAndDropManager::endSession (DragAndDropAction performed)
     if (ghost != nullptr)
         ghost->clearDragImage();
 
-    if (auto* source = dynamic_cast<DragAndDropSource*> (sourceComponentPtr))
+    // What was told that the drag left may have removed the source
+    if (auto* source = dynamic_cast<DragAndDropSource*> (sourceComponentRef.get()))
     {
         source->dragOperationEnded (data, performed);
 
@@ -149,6 +154,10 @@ void DragAndDropManager::endSession (DragAndDropAction performed)
     hoveredComponent = nullptr;
     externalDragData = {};
     cancelled = false;
+
+    // The handler of the signal is told once the session is over, as it may start another or remove the component
+    if (auto* component = sourceComponentRef.get(); component != nullptr && component->inputSignals != nullptr)
+        component->inputSignals->dragEnded (data, performed != DragAndDropAction::none);
 }
 
 void DragAndDropManager::cancelDrag()
@@ -289,15 +298,16 @@ void DragAndDropManager::dispatchHover (Component* component, const Point<float>
     hoveredComponent = component;
 
     if (component != nullptr)
-        DragAndDropTarget::dispatchItemDragEnter (*component, data, toWindowPosition (*component, screenPosition));
+        enteredComponents = DragAndDropTarget::dispatchItemDragEnter (*component, data, toWindowPosition (*component, screenPosition));
 }
 
 void DragAndDropManager::clearHoveredTarget (const DragAndDropData& data)
 {
-    if (auto* previous = hoveredComponent.get())
-        DragAndDropTarget::dispatchItemDragExit (*previous, data);
-
+    // The ones told are taken first: what they do when told may start over
+    const auto entered = std::exchange (enteredComponents, {});
     hoveredComponent = nullptr;
+
+    DragAndDropTarget::dispatchItemDragExit (entered, data);
 }
 
 //==============================================================================

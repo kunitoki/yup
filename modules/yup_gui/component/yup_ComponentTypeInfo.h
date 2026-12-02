@@ -61,6 +61,14 @@ public:
     */
     using ChildAttacher = std::function<void (Component& parent, Component& child)>;
 
+    /** Tells a component of this type the children a document wrote in it, in the order they are written in.
+
+        A container that shows its children somewhere of its own, in an order that matters, declares one
+        beside its @ref ChildAttacher: a ListBox makes each child a row. It is called once the children are
+        made and have their values, and again each time they are others or in another order.
+    */
+    using ChildArranger = std::function<void (Component& parent, Span<Component* const> children)>;
+
     //==============================================================================
     /** Creates a type info.
 
@@ -74,6 +82,7 @@ public:
         @param description     A human readable description of the type, surfaced by the schema and tooling.
         @param classType       The class the type describes, as `typeid (Slider)`, or `typeid (void)` for a
                                type describing no class of its own (see @ref getClassType).
+        @param childArranger   An optional way to be told the children in their order, inherited by the derived types.
     */
     ComponentTypeInfo (Identifier typeName,
                        const ComponentTypeInfo* baseTypeInfo,
@@ -83,7 +92,8 @@ public:
                        ChildAttacher childAttacher = {},
                        std::vector<ComponentPart> parts = {},
                        String description = {},
-                       std::type_index classType = typeid (void));
+                       std::type_index classType = typeid (void),
+                       ChildArranger childArranger = {});
 
     //==============================================================================
     /** Returns the type name, for example "Slider". */
@@ -196,6 +206,16 @@ public:
     */
     void attachChild (Component& parent, Component& child) const;
 
+    /** Returns true when this type or a base is told its children in their order. */
+    bool hasChildArranger() const noexcept;
+
+    /** Tells a parent of this type the children it was given, in their order.
+
+        @param parent    The parent, which must be of this type.
+        @param children  The children, in the order they are written in.
+    */
+    void arrangeChildren (Component& parent, Span<Component* const> children) const;
+
 private:
     //==============================================================================
     void rebuildIndices();
@@ -209,6 +229,7 @@ private:
     std::vector<ComponentPart> parts;
     Factory factory;
     ChildAttacher childAttacher;
+    ChildArranger childArranger;
     String description;
     std::type_index classType;
 
@@ -431,6 +452,12 @@ public:
     ComponentTypeBuilder& childAttacher (ComponentTypeInfo::ChildAttacher customChildAttacher)
     {
         typeChildAttacher = std::move (customChildAttacher);
+        return *this;
+    }
+
+    ComponentTypeBuilder& childArranger (ComponentTypeInfo::ChildArranger customChildArranger)
+    {
+        typeChildArranger = std::move (customChildArranger);
         return *this;
     }
 
@@ -749,6 +776,12 @@ public:
         return *this;
     }
 
+    ComponentTypeBuilder& addSignals (std::vector<ComponentSignal> sigs)
+    {
+        std::move (sigs.begin(), sigs.end(), std::back_inserter (signals));
+        return *this;
+    }
+
     template <class U, class... Args>
         requires std::derived_from<T, U>
     ComponentTypeBuilder& signal (Identifier name,
@@ -841,7 +874,8 @@ public:
             std::move (typeChildAttacher),
             std::move (parts),
             std::move (typeDescription),
-            typeid (T)
+            typeid (T),
+            std::move (typeChildArranger)
         };
     }
 
@@ -912,6 +946,7 @@ private:
     std::vector<ComponentPart> parts;
     ComponentTypeInfo::Factory typeFactory;
     ComponentTypeInfo::ChildAttacher typeChildAttacher;
+    ComponentTypeInfo::ChildArranger typeChildArranger;
     String typeDescription;
 };
 

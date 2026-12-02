@@ -1,5 +1,6 @@
 // Styles: what a stylesheet does to a component tree. Selectors on types, classes, ids,
-// properties and states; tokens; palettes scoped to a part of the tree; values that change
+// properties and states, on the place of a component among the others, on what comes
+// before it, on what it is not and on its size; tokens; palettes scoped to a part of the tree; values that change
 // with a transition or run as an animation; shadows, glows, filters and cursors; and the
 // geometry a rule gives the widgets of the theme.
 tokens {
@@ -42,6 +43,19 @@ style {
     ToggleButton:checked { backgroundToggledColor: #2e9e5b; }
     :disabled            { opacity: 0.35; }
 
+    // Where a component is among the children of its parent
+    .steps > :nth-child(even) { backgroundColor: palette.accent.withAlpha (0.3); }
+    .steps > :first-child,
+    .steps > :last-child      { backgroundColor: palette.accent; textColor: palette.onAccent; }
+
+    // What comes before it: the label right after a toggle that is on, the ones after one that is off
+    ToggleButton:checked + Label          { textFillColor: palette.accent; }
+    ToggleButton:not(:checked) ~ .follows { opacity: 0.3; }
+
+    // What it is not, and how large it is
+    .picks > TextButton:not(.primary) { opacity: 0.5; }
+    .sized[width>=90]                 { backgroundColor: #2e9e5b; textColor: #ffffff; }
+
     // States with a transition between their values
     .morph         { cursor: hand; cornerRadius: 4; backgroundColor: palette.surfaceRaised;
                      transition: cornerRadius 200ms easeOut, backgroundColor 200ms; }
@@ -76,7 +90,7 @@ Column {
 
     Label { class: caption; text: "Selectors"; preferredHeight: 14; }
     Row {
-        class: bar; gap: 6; flexGrow: 1;
+        class: bar; gap: 8; flexGrow: 2;
 
         TextButton   { text: "Type"; flexGrow: 1; }
         TextButton   { text: ".class"; class: primary; flexGrow: 1; }
@@ -85,6 +99,32 @@ Column {
         TextButton   { text: "token"; class: brand; flexGrow: 1; }
         ToggleButton { text: ":checked"; checked: true; flexGrow: 1; }
         TextButton   { text: ":disabled"; enabled: false; flexGrow: 1; }
+    }
+
+    Label { class: caption; text: "By place, by what comes before, by what it is not, by size: switch the toggle off"; preferredHeight: 14; }
+    Row {
+        gap: 8; flexGrow: 2;
+
+        Row {
+            class: steps; gap: 2; flexGrow: 1;
+
+            repeat i in 0 .. 6 { TextButton { text: format ("%d", i + 1); flexGrow: 1; } }
+        }
+
+        ToggleButton { text: "+ and ~"; checked: true; }
+        Label { text: "next"; }
+        Label { text: "later"; class: follows; }
+
+        // A row with no size is as wide as what it holds
+        Row {
+            class: picks; gap: 2;
+
+            TextButton { text: "not"; }
+            TextButton { text: "primary"; class: primary; }
+        }
+
+        TextButton { text: "70"; class: sized; preferredWidth: 70; }
+        TextButton { text: "90"; class: sized; preferredWidth: 90; }
     }
 
     Label { class: caption; text: "Palettes scoped to a panel"; preferredHeight: 14; }
@@ -110,7 +150,7 @@ Column {
 
     Label { class: caption; text: "Shadows, glows and filters"; preferredHeight: 14; }
     Row {
-        padding: 6; gap: 16; flexGrow: 2;
+        gap: 16; flexGrow: 2; paintMargin: 16;
 
         TextButton { text: "shadow"; class: shadow; flexGrow: 1; }
         TextButton { text: "glow"; class: glow; flexGrow: 1; }

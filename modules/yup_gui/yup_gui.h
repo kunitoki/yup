@@ -37,8 +37,6 @@
     testDeps:             yup_gui_markup
     appleFrameworks:      Metal
     appleWeakFrameworks:  UniformTypeIdentifiers
-    iosFrameworks:        CoreMotion
-    iosSimFrameworks:     CoreMotion
     linuxLibs:            X11
     shaderDirectory:      effects
     shaderBundles:        ComponentBlurEffect
@@ -172,6 +170,7 @@
 #include "effects/yup_ComponentEffectRegistry.h"
 #include "themes/yup_ThemePalette.h"
 #include "themes/yup_TextLayoutCache.h"
+#include "themes/yup_TextSizeCache.h"
 #include "component/yup_ComponentStyle.h"
 #include "component/yup_ComponentPaintMetrics.h"
 #include "component/yup_ComponentListener.h"
@@ -186,6 +185,7 @@
 #include "effects/yup_ShaderProperty.h"
 #include "effects/yup_ShaderEffect.h"
 #include "drawing/yup_DrawingScope.h"
+#include "drawing/yup_PropertyFunctions.h"
 #include "drawing/yup_PropertyExpression.h"
 #include "drawing/yup_DrawingStyle.h"
 #include "binding/yup_BindingProvider.h"
@@ -206,6 +206,7 @@
 #include "dragdrop/yup_DragAndDropSource.h"
 #include "dragdrop/yup_DragAndDropManager.h"
 #include "menus/yup_PopupMenu.h"
+#include "menus/yup_MenuComponent.h"
 #include "buttons/yup_Button.h"
 #include "buttons/yup_TextButton.h"
 #include "buttons/yup_ToggleButton.h"
@@ -255,6 +256,7 @@
 #include "layout/yup_GridComponent.h"
 #include "layout/yup_StackComponent.h"
 #include "layout/yup_WindowComponent.h"
+#include "widgets/yup_TreeItemComponent.h"
 
 //==============================================================================
 

@@ -133,6 +133,17 @@ public:
     }
 
     //==============================================================================
+    /** Returns the name of the key, as the handlers of `.yui` documents read it.
+
+        The letters are "a" to "z", the digits "0" to "9" and the other printable keys their
+        character. The others are named after their constant, without `Key`: "space", "escape",
+        "tab", "up", "pageDown", "f1", "kpAdd", "leftShift". The enter key is "return".
+
+        @return The name, empty for a key that has none.
+    */
+    [[nodiscard]] String getKeyName() const;
+
+    //==============================================================================
     /** Aliases for commonly used keys. */
     static constexpr int spaceKey = 32;
     static constexpr int apostropheKey = 39;

@@ -362,6 +362,77 @@ TEST_F (PropertyExpressionTests, CreatesTheContextExpressionsAreCompiledWith)
     EXPECT_TRUE (hasFunction (".withAlpha ("));
 }
 
+TEST_F (PropertyExpressionTests, ExpressionsOfOneTextEachReadTheirOwnComponent)
+{
+    Slider low (Slider::LinearHorizontal), high (Slider::LinearHorizontal);
+    low.setRange (0.0, 1.0, 0.0);
+    high.setRange (0.0, 1.0, 0.0);
+    low.setValue (0.25, dontSendNotification);
+    high.setValue (0.75, dontSendNotification);
+
+    // Both are alive at once, so the second is given what the first was compiled to
+    auto first = PropertyExpression::compile (low, "value * 2", ComponentProperty::Type::number);
+    auto second = PropertyExpression::compile (high, "value * 2", ComponentProperty::Type::number);
+    ASSERT_TRUE (first.wasOk()) << first.getErrorMessage();
+    ASSERT_TRUE (second.wasOk()) << second.getErrorMessage();
+
+    EXPECT_DOUBLE_EQ (static_cast<double> (first.getReference()->evaluate()), 0.5);
+    EXPECT_DOUBLE_EQ (static_cast<double> (second.getReference()->evaluate()), 1.5);
+
+    low.setValue (0.5, dontSendNotification);
+    EXPECT_DOUBLE_EQ (static_cast<double> (first.getReference()->evaluate()), 1.0);
+    EXPECT_DOUBLE_EQ (static_cast<double> (second.getReference()->evaluate()), 1.5);
+
+    ASSERT_EQ (second.getReference()->getDependencies().size(), 1u);
+    EXPECT_EQ (second.getReference()->getDependencies().front().component, &high);
+}
+
+TEST_F (PropertyExpressionTests, ATextIsCompiledAgainForAComponentThatReadsItsNamesOtherwise)
+{
+    /** A component with a property named as a constant of the expressions. */
+    struct WithPi : Component
+    {
+        const ComponentTypeInfo& getDefaultTypeInfo() const override
+        {
+            static const ComponentTypeInfo info = ComponentTypeBuilder<WithPi> ("PropertyExpressionWithPi")
+                .property ("pi", &WithPi::getPi, &WithPi::setPi, 10.0f, "A number of its own.")
+                .build();
+            return info;
+        }
+
+        float getPi() const noexcept { return pi; }
+
+        void setPi (float newPi) { pi = newPi; }
+
+        float pi = 10.0f;
+    };
+
+    Component plain;
+    WithPi named;
+    ToggleButton toggle;
+    Label label;
+
+    // A name one component has and another has not: the constant for the one, the property for the other, in
+    // whichever order they are compiled
+    auto constant = PropertyExpression::compile (plain, "pi * 2", ComponentProperty::Type::number);
+    auto property = PropertyExpression::compile (named, "pi * 2", ComponentProperty::Type::number);
+    ASSERT_TRUE (constant.wasOk()) << constant.getErrorMessage();
+    ASSERT_TRUE (property.wasOk()) << property.getErrorMessage();
+
+    EXPECT_NEAR (static_cast<double> (constant.getReference()->evaluate()), MathConstants<double>::twoPi, 1.0e-6);
+    EXPECT_DOUBLE_EQ (static_cast<double> (property.getReference()->evaluate()), 20.0);
+    EXPECT_NEAR (static_cast<double> (evaluate (plain, "pi * 2", ComponentProperty::Type::number)), MathConstants<double>::twoPi, 1.0e-6);
+
+    // A name a component lacks is still unknown for it while another expression of the text is alive
+    auto checked = PropertyExpression::compile (toggle, "checked ? 1 : 0", ComponentProperty::Type::number);
+    ASSERT_TRUE (checked.wasOk()) << checked.getErrorMessage();
+    EXPECT_TRUE (error (label, "checked ? 1 : 0", ComponentProperty::Type::number).contains ("Unknown symbol 'checked'"));
+
+    // The type of the value is part of what a text is compiled for
+    EXPECT_EQ (heldAs (evaluate (plain, "1.5 + 1", ComponentProperty::Type::number)), String ("double"));
+    EXPECT_EQ (heldAs (evaluate (plain, "1.5 + 1", ComponentProperty::Type::integer)), String ("int"));
+}
+
 TEST_F (PropertyExpressionTests, ALiteralIsWhatTheCompilerMakesOfIt)
 {
     using Type = ComponentProperty::Type;

@@ -639,6 +639,9 @@ void registerYupGuiBindings (py::module_& m)
         .def (py::init<>())
         .def ("componentMoved", &ComponentListener::componentMoved, "component"_a)
         .def ("componentResized", &ComponentListener::componentResized, "component"_a)
+        .def ("componentVisibilityChanged", &ComponentListener::componentVisibilityChanged, "component"_a)
+        .def ("componentChildrenChanged", &ComponentListener::componentChildrenChanged, "component"_a)
+        .def ("componentParentHierarchyChanged", &ComponentListener::componentParentHierarchyChanged, "component"_a)
         .def ("componentBeingDeleted", &ComponentListener::componentBeingDeleted, "component"_a)
         .def ("componentPaintCompleted", &ComponentListener::componentPaintCompleted, "component"_a, "metrics"_a);
 
@@ -2025,6 +2028,10 @@ void registerYupGuiBindings (py::module_& m)
         .def ("getCurrentRow", &ListBox::getCurrentRow)
 
         .def ("updateContent", &ListBox::updateContent)
+        .def ("setRowComponents", [] (ListBox& self, const std::vector<Component*>& rows)
+        {
+            self.setRowComponents (rows);
+        }, "rows"_a, "Makes the rows of the list the given components, which the caller keeps alive.")
         .def ("rowsInserted", &ListBox::rowsInserted, "startRow"_a, "count"_a)
         .def ("rowsRemoved", &ListBox::rowsRemoved, "startRow"_a, "count"_a)
         .def ("rowMoved", &ListBox::rowMoved, "fromRow"_a, "toRow"_a)
@@ -2606,13 +2613,15 @@ void registerYupGuiBindings (py::module_& m)
     py::class_<ComponentSignal::Argument> (classComponentSignal, "Argument")
         .def_readonly ("name", &ComponentSignal::Argument::name)
         .def_readonly ("type", &ComponentSignal::Argument::type)
-        .def_readonly ("elementType", &ComponentSignal::Argument::elementType);
+        .def_readonly ("elementType", &ComponentSignal::Argument::elementType)
+        .def_readonly ("fields", &ComponentSignal::Argument::fields, "The members of the value, when it is an object, as the event of onPress is.");
 
     // connect is not exposed: handlers are attached from .yui, or through the widget's own callback.
     classComponentSignal
         .def_readonly ("name", &ComponentSignal::name, "The name of the signal, as used in .yui files.")
         .def_readonly ("description", &ComponentSignal::description)
-        .def_readonly ("arguments", &ComponentSignal::arguments, "The arguments the signal is emitted with, in order.");
+        .def_readonly ("arguments", &ComponentSignal::arguments, "The arguments the signal is emitted with, in order.")
+        .def_readonly ("canBeTaken", &ComponentSignal::canBeTaken, "Whether a handler can take what the signal tells from the component.");
 
     // ============================================================================================ yup::ComponentTypeInfo
 
@@ -2729,8 +2738,18 @@ void registerYupGuiBindings (py::module_& m)
         .def ("beginGesture", &BindingProvider::beginGesture, "name"_a,
               "Called when a continuous edit of a property starts, for example when a knob is pressed.")
         .def ("endGesture", &BindingProvider::endGesture, "name"_a)
+        .def ("getNumItems", &BindingProvider::getNumItems, "list"_a,
+              "Returns how many records a list of the provider holds, or None for a name that is no list.")
+        .def ("getItem", &BindingProvider::getItem, "list"_a, "index"_a, py::return_value_policy::reference_internal,
+              "Returns a record of a list, a provider of its own values, or None past the end of the list. A Python subclass keeps its records, and returns the same object for a record for as long as it is in the list: a record it does not keep is another each time, so what shows it is made again.")
+        .def ("getTextForValue", &BindingProvider::getTextForValue, "name"_a, "value"_a,
+              "Returns the text a value of a property is shown as, or None to leave it to whoever shows it.")
+        .def ("getValueForText", &BindingProvider::getValueForText, "name"_a, "text"_a,
+              "Returns the value a text typed for a property stands for, or None when the provider does not parse it.")
         .def ("notifyValueChanged", &PyBindingProvider<>::notifyValueChanged, "name"_a,
-              "Tells the bound interfaces that a value changed. Call it for every change, whoever made it.");
+              "Tells the bound interfaces that a value changed. Call it for every change, whoever made it.")
+        .def ("notifyListChanged", &PyBindingProvider<>::notifyListChanged, "list"_a,
+              "Tells the bound interfaces that records were added to a list, removed from it or moved in it.");
 
     // ============================================================================================ yup::DataTreeBindingProvider
 

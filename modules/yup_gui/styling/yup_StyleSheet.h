@@ -317,6 +317,27 @@ public:
     */
     bool watchesPropertyForDescendants (const Identifier& name) const;
 
+    /** Returns true when changing a property on a component can change the style of the siblings after
+        it: a selector reads the property on a compound before a `+` or a `~`, as in
+        `ToggleButton:checked + Label`.
+
+        @param name The property name.
+
+        @see watchesProperty, StyleSelector::selectsSiblingsBy
+    */
+    bool watchesPropertyForSiblings (const Identifier& name) const;
+
+    /** Returns true when a selector has a `+` or a `~`, so a component given or losing a class can
+        change the style of the siblings after it.
+    */
+    bool watchesSiblings() const noexcept { return readsSiblings; }
+
+    /** Returns true when a selector reads where a component is among the children of its parent
+        (`:first-child`, `:nth-child()`, `+`, `~`), so adding, removing or moving a child can change
+        the style of the others.
+    */
+    bool watchesSiblingOrder() const noexcept { return readsSiblingOrder; }
+
 private:
     //==============================================================================
     StyleSheet() = default;
@@ -338,6 +359,9 @@ private:
     std::map<Identifier, ComponentProperty> declaredProperties;
     Array<Identifier> watchedProperties;
     Array<Identifier> descendantProperties;
+    Array<Identifier> siblingProperties;
+    bool readsSiblings = false;
+    bool readsSiblingOrder = false;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StyleSheet)
 };

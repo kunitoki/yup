@@ -25,7 +25,7 @@ namespace yup
 {
 
 class YuiPropertyWatcher;
-class YuiDoubleClickWatcher;
+class YuiValueDrag;
 class YuiHandlerArguments;
 
 //==============================================================================
@@ -374,6 +374,7 @@ private:
         String error;
         bool isResolving = false;
         bool isInstantiating = false;
+        bool hasChildrenPlace = false;
     };
 
     // A component, identified by the element it was built from (the use site for a composite), its parent
@@ -462,26 +463,34 @@ private:
 
     struct TreeWatcher;
     struct ChangeUpdater;
+    struct ListWatcher;
 
     //==============================================================================
     void collectDeclarations (const DataTree& document);
     void collectStyleDeclarations (const DataTree& parent);
-    void resetBindings();
+    void resetBindings (bool keepsPresses = false);
+    void endSuspendedPresses();
+    void removeUnusedRangeProperties();
     ResultValue<const ComponentTypeInfo*> resolveType (const Identifier& typeName);
     Result resolveComposite (const Identifier& typeName, Composite& composite);
     Result checkTypes (const DataTree& element);
     Result checkChildTypes (const DataTree& parent);
     Component& createComponent (const DataTree& element, Component* parent, Scope& scope, const DataTree& recordElement, const String& turn = {});
     void createRepeated (const DataTree& repeat, Component& parent, Scope& scope, const String& turn);
+    void placeChildren (const DataTree& marker, Component& parent, const String& turn);
     bool bindRanges();
     void treeMutated();
     void rangeChanged();
+    std::vector<BindingProvider*> findRecords (const DataTree& repeat, const Scope& scope, int limit, int& numTold);
+    BindingModel& getRecordModel (BindingProvider& record);
     std::unique_ptr<Component> reuseComponent (const DataTree& element, Component* parent, const ComponentTypeInfo& type, const String& turn);
     void placeChild (Component& parent, Component& child, bool isReused);
+    void arrangeChildren();
     void setComponentInitializer (ComponentInitializer initializer);
     bool initialize (Component& component, bool onlyWithId) const;
     void applyIdentity (Component& component, const DataTree& element, Scope& scope, bool isUseSite);
     void applyTokens (Component& root, Scope& scope);
+    void applyFunctions (Component& root);
     void applyValues (const AppliedValues& previous);
     void resetValue (Component& component, const ComponentTypeInfo& type, const Identifier& name, PristineInstances& pristine);
     const std::vector<Identifier>& declarationOrderOf (const ComponentTypeInfo& type);
@@ -518,13 +527,28 @@ private:
     std::map<Identifier, ComponentProperty> declaredProperties;
     std::unique_ptr<ComponentTypeInfo> tokensInfo;
     std::vector<DataTree> tokens;
+    PropertyFunctions::Ptr functions;
     std::vector<Pending> pending;
     std::vector<Connection> connections;
     std::vector<std::unique_ptr<YuiPropertyWatcher>> watchers;
-    std::vector<std::unique_ptr<YuiDoubleClickWatcher>> doubleClickWatchers;
+    std::vector<std::unique_ptr<YuiValueDrag>> valueDrags;
+
+    // What the ranges of the last build keep on their parents, to remove what a build no longer reads
+    std::vector<std::pair<WeakReference<Component>, Identifier>> rangeProperties;
     InPlaceTextEditor valueEditor;
     std::unique_ptr<TreeWatcher> treeWatcher;
     std::unique_ptr<ChangeUpdater> changeUpdater;
+
+    // The lists the repeats run over, and the records they made a turn for in the build under way, each exposed as
+    // a model the turn reads by the name the repeat gives it
+    std::unique_ptr<ListWatcher> listWatcher;
+    std::map<BindingProvider*, std::unique_ptr<BindingModel>> recordModels;
+    std::set<BindingProvider*> usedRecords;
+
+    // The children made for the containers that are told them in their order, as the rows of a list, in the build
+    // under way, and the containers told some the last time
+    std::vector<std::pair<Component*, std::vector<Component*>>> arrangedChildren;
+    std::vector<WeakReference<Component>> arrangedParents;
     std::map<String, Action> actions;
     FallbackAction fallbackAction;
     std::vector<ComponentInitializer> initializers;
@@ -536,7 +560,21 @@ private:
     bool isBuilding = false;
     bool hasPendingTreeChange = false;
     bool hasPendingRangeChange = false;
+    bool hasListChangedWhileBuilding = false;
     int numRepeatTurns = 1;
+
+    // The uses of declared components whose body is being made: the children written at a use go where the body
+    // says with `children;`, in the scope of the use
+    struct ChildrenSlot
+    {
+        DataTree use;
+        Scope* scope = nullptr;
+        DataTree marker;
+        int numRepeatsAround = 0;
+    };
+
+    std::vector<ChildrenSlot> childrenSlots;
+    int numRepeatsAround = 0;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YuiBuilder)
 };

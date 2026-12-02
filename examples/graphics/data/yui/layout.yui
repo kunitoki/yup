@@ -1,7 +1,8 @@
 // Layout: the containers of a document. Each cell shows one of them with the properties that
 // place its items: a Row and a Column with justify and align, a FlexBox that wraps, a Grid
 // with named areas and spans, a Stack with items over one another, and what an item says of
-// itself (order, margin, alignSelf, flexGrow).
+// itself (order, margin, alignSelf, flexGrow). An item given no size takes the one of its
+// content: a label and a button fit their text, a drawing the size of its viewBox.
 component Cell : Column {
     property name: string = "";
 
@@ -9,7 +10,15 @@ component Cell : Column {
     padding: 8;
     gap: 6;
 
-    Label { class: caption; text: root.name; preferredHeight: 14; }
+    Label { class: caption; text: root.name; }
+}
+
+// Drawn in a view box of 28 by 28, which is the size an item painted by it takes
+drawing Mark {
+    viewBox: rect (0, 0, 28, 28);
+
+    circle { center: bounds.center; radius: 13; stroke: palette.accent; strokeWidth: 2; }
+    path { data: "M 8 14 L 13 19 L 21 9"; stroke: palette.accent; strokeWidth: 2.5; cap: round; join: round; }
 }
 
 style {
@@ -25,11 +34,11 @@ Grid {
     gap: 10;
 
     Cell {
-        name: "Row: justify";
+        name: "Row: justify, buttons as wide as their text";
 
-        Row { justify: start; gap: 4; flexGrow: 1; TextButton { text: "start"; preferredWidth: 64; } TextButton { text: "B"; preferredWidth: 28; } }
-        Row { justify: center; gap: 4; flexGrow: 1; TextButton { text: "center"; preferredWidth: 64; } TextButton { text: "B"; preferredWidth: 28; } }
-        Row { justify: spaceBetween; gap: 4; flexGrow: 1; TextButton { text: "between"; preferredWidth: 64; } TextButton { text: "B"; preferredWidth: 28; } }
+        Row { justify: start; gap: 4; flexGrow: 1; TextButton { text: "start"; } TextButton { text: "B"; } }
+        Row { justify: center; gap: 4; flexGrow: 1; TextButton { text: "center"; } TextButton { text: "B"; } }
+        Row { justify: spaceBetween; gap: 4; flexGrow: 1; TextButton { text: "space between"; } TextButton { text: "B"; } }
     }
 
     Cell {
@@ -51,12 +60,19 @@ Grid {
 
         FlexBox {
             wrap: wrap;
+            align: start;
             gap: 4;
             flexGrow: 1;
 
-            repeat i in 0 .. 9 {
-                TextButton { text: format ("%d", i + 1); preferredWidth: 36 + (i % 3) * 20; preferredHeight: 22; }
-            }
+            ToggleButton { text: "Kick"; checked: true; }
+            ToggleButton { text: "Snare"; }
+            ToggleButton { text: "Closed hat"; checked: true; }
+            ToggleButton { text: "Open hat"; }
+            ToggleButton { text: "Clap"; }
+            ToggleButton { text: "Low tom"; }
+            ToggleButton { text: "Ride"; checked: true; }
+            ToggleButton { text: "Crash cymbal"; }
+            ToggleButton { text: "Rim"; }
         }
     }
 
@@ -83,8 +99,9 @@ Grid {
             flexGrow: 1;
 
             TextButton { text: "content"; }
-            TextButton { text: "3"; class: over; alignSelf: start; justifySelf: end; margin: 6; preferredWidth: 24; preferredHeight: 24; }
-            TextButton { text: "saved"; class: over; alignSelf: end; justifySelf: center; margin: 6; preferredWidth: 72; preferredHeight: 22; }
+            TextButton { text: "3"; class: over; alignSelf: start; justifySelf: end; margin: 6; }
+            TextButton { text: "saved"; class: over; alignSelf: end; justifySelf: center; margin: 6; }
+            Label { text: "a label fits its text"; class: caption; alignSelf: start; justifySelf: start; margin: 8; }
         }
     }
 
@@ -95,9 +112,10 @@ Grid {
             gap: 4;
             flexGrow: 1;
 
-            TextButton { text: "order 1"; order: 1; preferredWidth: 64; }
-            TextButton { text: "margin"; margin: "0 12"; preferredWidth: 56; }
-            TextButton { text: "end"; alignSelf: end; preferredWidth: 44; preferredHeight: 22; }
+            TextButton { text: "order 1"; order: 1; }
+            TextButton { text: "margin"; margin: "0 12"; }
+            TextButton { text: "end"; alignSelf: end; }
+            Component  { drawing: Mark; alignSelf: center; }
             TextButton { text: "grow"; flexGrow: 1; }
         }
     }

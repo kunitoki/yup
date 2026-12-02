@@ -113,7 +113,8 @@ public:
     /** Makes the container as large as its children need, plus its padding.
 
         The container measures its visible children, each at its preferred size or, without one, at
-        its current size, with their margins and the gap, and sets the result as its own
+        the size of its content (see Component::getContentSize) or else its current size, with
+        their margins and the gap, and sets the result as its own
         `preferredWidth` and `preferredHeight`, which the layout it is in then gives it. Fitting
         containers inside one another measure from the innermost out.
 
@@ -192,9 +193,28 @@ public:
     /** @internal */
     void layoutPropertyChanged() override;
 
+    /** Returns the size the children need, with the padding, for the layout the container is in to
+        give it that size when it has none.
+
+        Each visible child counts for its preferred size or, without one, for the size of its content
+        (see Component::getContentSize), and for nothing when it tells neither. A width or a height
+        none of the children tells is the one the container has. A container that can't measure
+        its children, as a GridComponent, and one whose children tell nothing, answer nothing.
+        The layout is told when the answer becomes another.
+
+        Unlike setFitContent(), which sets the preferred size of the container, this is only read
+        by the layout the container is in, where it gives the container no size.
+    */
+    std::optional<Size<float>> getContentSize() const override;
+
     //==============================================================================
-    /** Converts a number, an array of 4 edges, or a string of 1, 2 or 4 values in CSS order, into an edge spacing. */
+    /** Converts a number, or a string or an array of 1, 2, 3 or 4 values in CSS order (top right bottom left),
+        into an edge spacing. Anything else gives no spacing.
+    */
     static EdgeSpacing<float> parseSpacing (const var& value);
+
+    /** Returns a spacing as the array of 4 values parseSpacing() reads: top, right, bottom, left. */
+    static var spacingToVar (const EdgeSpacing<float>& spacing);
 
 protected:
     //==============================================================================
@@ -240,16 +260,33 @@ protected:
     //==============================================================================
     /** Returns the size the children need, without the padding, or nothing for a container that
         can't tell it, which then keeps its size when it is asked to fit its content.
-    */
-    virtual std::optional<Size<float>> measureContent() const { return std::nullopt; }
 
-    /** Returns the size a child takes when its container is measured: its preferred size or,
-        without one, its current size, with its margins.
+        @param itemSizes  The size each visible child takes, with its margins, in the order
+                          getLayoutChildren() returns them.
     */
-    static Size<float> getMeasuredItemSize (const Component& child);
+    virtual std::optional<Size<float>> measureContent (Span<const Size<float>> itemSizes) const
+    {
+        ignoreUnused (itemSizes);
+        return std::nullopt;
+    }
 
 private:
+    /* What the children need with the padding, and whether any of them tells a width and a height. */
+    struct ContentMeasure
+    {
+        Size<float> size;
+        bool hasWidth = false;
+        bool hasHeight = false;
+
+        bool operator== (const ContentMeasure&) const = default;
+    };
+
+    std::optional<ContentMeasure> measureChildren (bool atCurrentSize) const;
     void fitToContent();
+
+    // What the layout the container is in was last told its children need, once it asked
+    mutable std::optional<ContentMeasure> toldContent;
+    mutable bool isContentAsked = false;
 
     bool isPerformingLayout = false;
     bool isLayoutPending = false;

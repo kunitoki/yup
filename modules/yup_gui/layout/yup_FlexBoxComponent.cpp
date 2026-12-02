@@ -131,19 +131,17 @@ void FlexBoxComponent::performLayout (Rectangle<float> area)
     flexBox.performLayout (area);
 }
 
-std::optional<Size<float>> FlexBoxComponent::measureContent() const
+std::optional<Size<float>> FlexBoxComponent::measureContent (Span<const Size<float>> itemSizes) const
 {
     const auto direction = getDirection();
     const bool isRow = direction == FlexBox::Direction::row || direction == FlexBox::Direction::rowReverse;
-    const auto children = getLayoutChildren();
 
     // One line, as if the children did not wrap: their sum along the direction, the largest of them across it
-    float along = getGap() * static_cast<float> (jmax (0, static_cast<int> (children.size()) - 1));
+    float along = getGap() * static_cast<float> (jmax (0, static_cast<int> (itemSizes.size()) - 1));
     float across = 0.0f;
 
-    for (const auto* child : children)
+    for (const auto& size : itemSizes)
     {
-        const auto size = getMeasuredItemSize (*child);
         along += isRow ? size.getWidth() : size.getHeight();
         across = jmax (across, isRow ? size.getHeight() : size.getWidth());
     }

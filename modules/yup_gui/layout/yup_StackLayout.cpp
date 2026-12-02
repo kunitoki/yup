@@ -141,8 +141,22 @@ void StackLayout::performLayout (Rectangle<float> targetArea)
         const auto itemAlignX = item.alignX == Align::automatic ? alignX : item.alignX;
         const auto itemAlignY = item.alignY == Align::automatic ? alignY : item.alignY;
 
-        resolveAxis (contentArea.getX(), contentArea.getWidth(), item.margin.getLeft(), item.margin.getRight(), item.width, itemAlignX, x, width);
-        resolveAxis (contentArea.getY(), contentArea.getHeight(), item.margin.getTop(), item.margin.getBottom(), item.height, itemAlignY, y, height);
+        // An item given no size along an axis it is not stretched on takes the size of its content, when it tells one
+        auto itemWidth = item.width, itemHeight = item.height;
+        const bool measuresWidth = itemWidth < 0.0f && itemAlignX != Align::stretch;
+        const bool measuresHeight = itemHeight < 0.0f && itemAlignY != Align::stretch;
+
+        if (item.associatedComponent != nullptr && (measuresWidth || measuresHeight))
+        {
+            if (const auto content = item.associatedComponent->getContentSize())
+            {
+                itemWidth = measuresWidth ? content->getWidth() : itemWidth;
+                itemHeight = measuresHeight ? content->getHeight() : itemHeight;
+            }
+        }
+
+        resolveAxis (contentArea.getX(), contentArea.getWidth(), item.margin.getLeft(), item.margin.getRight(), itemWidth, itemAlignX, x, width);
+        resolveAxis (contentArea.getY(), contentArea.getHeight(), item.margin.getTop(), item.margin.getBottom(), itemHeight, itemAlignY, y, height);
 
         if (item.associatedComponent != nullptr)
             item.associatedComponent->setBounds (Rectangle<float> (x, y, width, height));

@@ -97,6 +97,30 @@ Component* DragAndDropTarget::getTargetComponent()
 
 //==============================================================================
 
+namespace
+{
+
+/* Walks from a component up through its parents, telling the ones that are visible and enabled until one answers
+   true. What is told may remove the component it is told on: its parent is found before, and it is given as a
+   reference that tells when it is gone. */
+template <class Tell>
+bool tellDropChain (Component& topmostComponent, Tell&& tell)
+{
+    for (WeakReference<Component> current (&topmostComponent); current != nullptr;)
+    {
+        const WeakReference<Component> parent (current->getParentComponent());
+
+        if (current->isVisible() && current->isEnabled() && tell (current))
+            return true;
+
+        current = parent;
+    }
+
+    return false;
+}
+
+} // namespace
+
 bool DragAndDropTarget::dispatchItemDrop (Component& topmostComponent,
                                           const DragAndDropData& data,
                                           const Point<float>& windowPosition)
@@ -104,45 +128,45 @@ bool DragAndDropTarget::dispatchItemDrop (Component& topmostComponent,
     DragAndDropSourceDetails details;
     details.data = data;
 
-    for (Component* current = &topmostComponent; current != nullptr; current = current->getParentComponent())
+    return tellDropChain (topmostComponent, [&] (const WeakReference<Component>& current)
     {
-        if (current->isVisible() && current->isEnabled())
-        {
-            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
-            {
-                details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
+        details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
 
-                if (queryInterestedInDragSource (*target, details) && performItemDrop (*target, details))
-                    return true;
-            }
-        }
-    }
+        if (auto* target = dynamic_cast<DragAndDropTarget*> (current.get()))
+            if (queryInterestedInDragSource (*target, details) && performItemDrop (*target, details))
+                return true;
 
-    return false;
+        return current != nullptr && current->internalDragAndDrop (Component::DropPhase::drop, details);
+    });
 }
 
 //==============================================================================
 
-void DragAndDropTarget::dispatchItemDragEnter (Component& topmostComponent,
-                                               const DragAndDropData& data,
-                                               const Point<float>& windowPosition)
+std::vector<WeakReference<Component>> DragAndDropTarget::dispatchItemDragEnter (Component& topmostComponent,
+                                                                                const DragAndDropData& data,
+                                                                                const Point<float>& windowPosition)
 {
     DragAndDropSourceDetails details;
     details.data = data;
 
-    for (Component* current = &topmostComponent; current != nullptr; current = current->getParentComponent())
-    {
-        if (current->isVisible() && current->isEnabled())
-        {
-            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
-            {
-                details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
+    std::vector<WeakReference<Component>> told;
 
-                if (queryInterestedInDragSource (*target, details))
-                    notifyItemDragEnter (*target, details);
-            }
-        }
-    }
+    tellDropChain (topmostComponent, [&] (const WeakReference<Component>& current)
+    {
+        details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
+        told.push_back (current);
+
+        if (auto* target = dynamic_cast<DragAndDropTarget*> (current.get()))
+            if (queryInterestedInDragSource (*target, details))
+                notifyItemDragEnter (*target, details);
+
+        if (current != nullptr)
+            current->internalDragAndDrop (Component::DropPhase::enter, details);
+
+        return false;
+    });
+
+    return told;
 }
 
 void DragAndDropTarget::dispatchItemDragMove (Component& topmostComponent,
@@ -152,37 +176,53 @@ void DragAndDropTarget::dispatchItemDragMove (Component& topmostComponent,
     DragAndDropSourceDetails details;
     details.data = data;
 
-    for (Component* current = &topmostComponent; current != nullptr; current = current->getParentComponent())
+    tellDropChain (topmostComponent, [&] (const WeakReference<Component>& current)
     {
-        if (current->isVisible() && current->isEnabled())
-        {
-            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
-            {
-                details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
+        details.localPosition = current->getLocalPointFromTopLevel (windowPosition);
 
-                if (queryInterestedInDragSource (*target, details))
-                    notifyItemDragMove (*target, details);
-            }
-        }
-    }
+        if (auto* target = dynamic_cast<DragAndDropTarget*> (current.get()))
+            if (queryInterestedInDragSource (*target, details))
+                notifyItemDragMove (*target, details);
+
+        if (current != nullptr)
+            current->internalDragAndDrop (Component::DropPhase::move, details);
+
+        return false;
+    });
 }
 
 void DragAndDropTarget::dispatchItemDragExit (Component& topmostComponent,
                                               const DragAndDropData& data)
 {
+    std::vector<WeakReference<Component>> entered;
+
+    tellDropChain (topmostComponent, [&entered] (const WeakReference<Component>& current)
+    {
+        entered.push_back (current);
+        return false;
+    });
+
+    dispatchItemDragExit (entered, data);
+}
+
+void DragAndDropTarget::dispatchItemDragExit (Span<const WeakReference<Component>> entered,
+                                              const DragAndDropData& data)
+{
     DragAndDropSourceDetails details;
     details.data = data;
 
-    for (Component* current = &topmostComponent; current != nullptr; current = current->getParentComponent())
+    // Each one told that the drag entered is told that it left, whatever became of it and of the ones around it
+    for (const auto& current : entered)
     {
-        if (current->isVisible() && current->isEnabled())
-        {
-            if (auto* target = dynamic_cast<DragAndDropTarget*> (current))
-            {
-                if (queryInterestedInDragSource (*target, details))
-                    notifyItemDragExit (*target, details);
-            }
-        }
+        if (current == nullptr)
+            continue;
+
+        if (auto* target = dynamic_cast<DragAndDropTarget*> (current.get()))
+            if (queryInterestedInDragSource (*target, details))
+                notifyItemDragExit (*target, details);
+
+        if (current != nullptr)
+            current->internalDragAndDrop (Component::DropPhase::exit, details);
     }
 }
 

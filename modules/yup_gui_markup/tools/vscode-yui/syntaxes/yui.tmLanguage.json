@@ -100,9 +100,9 @@
     },
     "selectors": {
       "patterns": [
-        { "name": "entity.other.attribute-name.id.yui", "match": "#[A-Za-z_][A-Za-z0-9_]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))" },
-        { "name": "entity.other.attribute-name.class.yui", "match": "\\.[A-Za-z_][A-Za-z0-9_]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))" },
-        { "name": "entity.other.attribute-name.pseudo-class.yui", "match": ":[A-Za-z][A-Za-z0-9_-]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))" }
+        { "name": "entity.other.attribute-name.id.yui", "match": "#[A-Za-z_][A-Za-z0-9_]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)" },
+        { "name": "entity.other.attribute-name.class.yui", "match": "\\.[A-Za-z_][A-Za-z0-9_]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)" },
+        { "name": "entity.other.attribute-name.pseudo-class.yui", "match": ":[A-Za-z][A-Za-z0-9_-]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)" }
       ]
     },
     "property-names": {
@@ -156,14 +156,15 @@
     },
     "functions": {
       "patterns": [
-        { "name": "support.function.builtin.yui", "match": "\\b(?:sin|cos|tan|asin|acos|atan2|atan|sqrt|pow|exp|log2|log10|log|abs|floor|ceil|round|trunc|sign|fmod|min|max|clamp|lerp|mix|map|smoothstep|hypot|deg|rad|len|format|bool|int|float|double|string|rgba|rgb|hsla|hsl|polar|linearGradient|radialGradient|angularGradient|action|set|edit|point|size|rect|line|path|dash|transform|color|font|pattern|cubicBezier|hue-rotate|drop-shadow)\\b(?=\\s*\\()" },
+        { "name": "support.function.builtin.yui", "match": "\\b(?:sin|cos|tan|asin|acos|atan2|atan|sqrt|pow|exp|log2|log10|log|abs|floor|ceil|round|trunc|sign|fmod|min|max|clamp|lerp|mix|map|smoothstep|hypot|deg|rad|len|sample|sum|mean|indexOf|contains|join|upper|lower|trim|startsWith|endsWith|replace|format|bool|int|float|double|string|rgba|rgb|hsla|hsl|polar|linearGradient|radialGradient|angularGradient|action|set|edit|take|pass|drag|startDrag|point|size|rect|line|path|dash|transform|color|font|pattern|cubicBezier|hue-rotate|drop-shadow)\\b(?=\\s*\\()" },
         { "name": "entity.name.function.yui", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*\\()" }
       ]
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.yui", "match": "\\b(?:import|repeat|in|changed|from|to)\\b" },
-        { "name": "storage.type.yui", "match": "\\b(?:tokens|style|component|drawing|shader|palette|pattern|marker|use|part|property|alias|signal|let)\\b" },
+        { "name": "keyword.control.yui", "match": "\\b(?:import|repeat|in|changed|from|to|if|else)\\b" },
+        { "name": "keyword.control.yui", "match": "\\b(?:children)(?=\\s*;)" },
+        { "name": "storage.type.yui", "match": "\\b(?:tokens|function|style|component|drawing|shader|palette|pattern|marker|use|part|property|alias|signal|let)\\b" },
         { "name": "storage.type.primitive.yui", "match": "\\b(?:number|integer|boolean|string|color|point|rectangle|transform|font|any|bool|int|float|double)\\b" },
         { "name": "constant.language.yui", "match": "\\b(?:true|false|pi|tau)\\b" },
         { "name": "variable.language.yui", "match": "\\b(?:self|parent|root|theme)\\b" },

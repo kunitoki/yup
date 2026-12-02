@@ -31,6 +31,15 @@ ExpressionType::ExpressionType (const String& typeName, const std::type_info& ty
 {
 }
 
+String ExpressionType::formatNumber (double value)
+{
+    // A whole number a double holds exactly is written in full, whatever its size
+    if (value == std::trunc (value) && std::abs (value) < 9007199254740992.0)
+        return String (static_cast<int64> (value));
+
+    return String::formatted ("%g", value);
+}
+
 //==============================================================================
 const ExpressionType& ExpressionType::boolType()
 {

@@ -72,6 +72,8 @@ Start with the language, then pick the area you need.
   components on 3D objects.
 - [Reactive bindings](reactivity.md) - properties computed from other
   properties, re-evaluated whenever what they read changes.
+- [Input and behavior](input.md) - the pointer, gesture, key and drop signals
+  of every component, value drags, hit shapes, menus and drag and drop.
 - [Complete UIs in `.yui`](documents.md) - `YuiDocument`, tokens, composite
   components, handlers, actions, models and components set up from C++.
 - [Hot reloading `.yui` files](hot-reload.md) - `YuiLoader`, watching files
@@ -110,6 +112,7 @@ widgets
 shaders
 scenes
 reactivity
+input
 documents
 hot-reload
 tooling

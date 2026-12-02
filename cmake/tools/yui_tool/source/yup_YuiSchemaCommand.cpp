@@ -95,18 +95,32 @@ var describePart (const ComponentPart& part)
     return var (record);
 }
 
+// An argument that is an object, as the event of `onPress`, tells its members as `fields`
+var describeArgument (const ComponentSignal::Argument& argument)
+{
+    auto* record = new DynamicObject();
+    record->setProperty ("name", argument.name.toString());
+    describeType (*record, argument.type, argument.elementType);
+
+    if (! argument.fields.empty())
+    {
+        Array<var> fields;
+
+        for (const auto& field : argument.fields)
+            fields.add (describeArgument (field));
+
+        record->setProperty ("fields", var (fields));
+    }
+
+    return var (record);
+}
+
 var describeSignal (const ComponentSignal& signal)
 {
     Array<var> arguments;
 
     for (const auto& argument : signal.arguments)
-    {
-        auto* record = new DynamicObject();
-        record->setProperty ("name", argument.name.toString());
-        describeType (*record, argument.type, argument.elementType);
-
-        arguments.add (var (record));
-    }
+        arguments.add (describeArgument (argument));
 
     auto* record = new DynamicObject();
     record->setProperty ("name", signal.name.toString());
@@ -115,6 +129,9 @@ var describeSignal (const ComponentSignal& signal)
         record->setProperty ("description", signal.description);
 
     record->setProperty ("arguments", var (arguments));
+
+    if (signal.canBeTaken)
+        record->setProperty ("canBeTaken", true);
 
     return var (record);
 }
@@ -172,18 +189,6 @@ var describeYuiToolComponentType (const ComponentTypeInfo& info, bool includeInh
 
             parts.add (described);
         }
-    }
-
-    // The signal of every component, which the builder connects rather than a type declares
-    if (const auto& component = Component::getClassTypeInfo();
-        (&info == &component || (includeInherited && info.isSubtypeOf (component))) && listedSignals.insert ("onDoubleClick").second)
-    {
-        auto described = describeSignal ({ .name = "onDoubleClick", .description = "Emitted when the component is double clicked, in place of what it does itself on a double click" });
-
-        if (&info != &component)
-            described.getDynamicObject()->setProperty ("from", component.getTypeName().toString());
-
-        signals.add (described);
     }
 
     auto* record = new DynamicObject();

@@ -86,6 +86,8 @@ public:
     void paintButton (Graphics& g) override;
     /** @internal */
     void resized() override;
+    /** @internal */
+    std::optional<Size<float>> getContentSize() const override;
 
 private:
     void updateTextLayout();

@@ -189,13 +189,55 @@ void findUsage (const Expression& node, const String& symbol, Expected expected,
     }
 }
 
-/** A property a model lacks, with a value of the kind the document reads it as. */
+/** A property a model lacks, with a value of the kind the document reads it as.
+
+    One the records of a list lack is told with the name a repeat gives the record as its model, and with where
+    the records are: the model, then the lists leading to them, as `session` and `tracks` for `session.tracks`.
+*/
 struct MissingProperty
 {
     String model;
     String property;
     var sample;
+    StringArray records;
 };
+
+// A list a repeat runs over, sampled as one record with nothing in it
+var sampleOfRecords()
+{
+    return var (Array<var> { var (new DynamicObject()) });
+}
+
+bool isSampleOfRecords (const var& sample)
+{
+    const auto* records = sample.getArray();
+    return records != nullptr && ! records->isEmpty() && (*records)[0].getDynamicObject() != nullptr;
+}
+
+// Where the records a name stands for are, when the name is the one a repeat around an element gives the records
+// of a list: the model and the lists leading to them. Empty for any other name
+StringArray findRecordsOf (const String& name, DataTree element)
+{
+    for (; element.isValid(); element = element.getParent())
+    {
+        if (element.getType().toString() != "repeat" || ! element.hasProperty ("list") || element.getProperty ("name").toString() != name)
+            continue;
+
+        const auto source = element.getProperty ("list").toString().trim();
+        const auto owner = source.upToLastOccurrenceOf (".", false, false);
+
+        // The list of a record of a repeat around this one, or of a model
+        auto records = findRecordsOf (owner, element.getParent());
+
+        if (records.isEmpty())
+            records.add (owner);
+
+        records.add (source.fromLastOccurrenceOf (".", false, false));
+        return records;
+    }
+
+    return {};
+}
 
 String findQuotedAfter (const String& message, const char* start)
 {
@@ -240,8 +282,23 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
         const auto* set = info != nullptr && diagnostic.property.isValid() ? info->findProperty (diagnostic.property) : nullptr;
         const auto text = element.isValid() && diagnostic.property.isValid() ? element.getProperty (diagnostic.property).toString() : String();
 
+        // The condition of an `if` is read as holding or not
+        const auto expected = element.isValid() && element.getType().toString() == "if" ? Expected { Reading::boolean } : expectedBy (set);
+
         if (auto parsed = Expression::parse (text); parsed.wasOk())
-            findUsage (parsed.getReference(), name.upToFirstOccurrenceOf (".", false, false) + "." + name.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (".", false, false), expectedBy (set), usage);
+            findUsage (parsed.getReference(), name.upToFirstOccurrenceOf (".", false, false) + "." + name.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (".", false, false), expected, usage);
+    }
+    else if (diagnostic.message.contains ("is not a list of a model"))
+    {
+        // A repeat over a list: the list is given one record, so what its body reads of it is found too
+        name = findQuotedAfter (diagnostic.message, "'");
+
+        const auto records = findRecordsOf (name.upToFirstOccurrenceOf (".", false, false), element.getParent());
+
+        if (name.containsChar ('.') && name.indexOfChar ('.') == name.lastIndexOfChar ('.'))
+            return MissingProperty { name.upToFirstOccurrenceOf (".", false, false), name.fromFirstOccurrenceOf (".", false, false), sampleOfRecords(), records };
+
+        return std::nullopt;
     }
     else
     {
@@ -251,7 +308,13 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
     const auto model = name.upToFirstOccurrenceOf (".", false, false);
     const auto property = name.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (".", false, false);
 
-    if (! name.containsChar ('.') || model.isEmpty() || property.isEmpty() || reserved.contains (model) || ids.contains (model))
+    if (! name.containsChar ('.') || model.isEmpty() || property.isEmpty() || reserved.contains (model))
+        return std::nullopt;
+
+    // A name a repeat gives the records of a list is no model: what lacks is a value of those records
+    const auto records = findRecordsOf (model, element);
+
+    if (records.isEmpty() && ids.contains (model))
         return std::nullopt;
 
     auto sample = sampleOf (usage.reading);
@@ -260,7 +323,11 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
     if (element.isValid() && element.getType().toString() == "repeat" && ! usage.isList && usage.reading != Reading::boolean && usage.reading != Reading::text)
         sample = 1;
 
-    return MissingProperty { model, property, usage.isList ? var (Array<var> { sample }) : sample };
+    // A condition is given as holding, for the same reason
+    if (element.isValid() && element.getType().toString() == "if" && ! usage.isList && usage.reading == Reading::boolean)
+        sample = true;
+
+    return MissingProperty { model, property, usage.isList ? var (Array<var> { sample }) : sample, records };
 }
 
 /** A property found lacking, with the values it can be given: the one the document seems to
@@ -274,8 +341,13 @@ struct Lacking
     Lacking (const MissingProperty& missing)
         : model (missing.model)
         , property (missing.property)
+        , records (missing.records)
         , candidates { missing.sample }
     {
+        // A list of records is nothing else
+        if (isSampleOfRecords (missing.sample))
+            return;
+
         for (const auto& other : { var (0), var (false), var (String()), var (Array<var> { 0 }), var (Array<var> { String() }), var (Array<var> { false }) })
             if (JSON::toString (other, true) != JSON::toString (missing.sample, true))
                 candidates.push_back (other);
@@ -297,6 +369,7 @@ struct Lacking
 
     String model;
     String property;
+    StringArray records;
     std::vector<var> candidates;
     size_t index = 0;
     int numSweeps = 0;
@@ -343,19 +416,58 @@ String findTextOf (const DataTreeDiagnostic& diagnostic)
     return values.joinIntoString ("\n");
 }
 
+// The object a member of another is, made when the member is none
+DynamicObject& getObjectOf (DynamicObject& owner, const Identifier& name)
+{
+    if (owner.getProperty (name).getDynamicObject() == nullptr)
+        owner.setProperty (name, var (new DynamicObject()));
+
+    return *owner.getProperty (name).getDynamicObject();
+}
+
 var listLacking (const std::vector<Lacking>& lacking)
 {
     var listed (new DynamicObject());
 
     for (const auto& entry : lacking)
     {
-        if (! listed.hasProperty (Identifier (entry.model)))
-            listed.getDynamicObject()->setProperty (Identifier (entry.model), var (new DynamicObject()));
+        // What a model lacks, or what the first record of a list does, down the lists leading to it
+        auto* owner = std::addressof (getObjectOf (*listed.getDynamicObject(), Identifier (entry.records.isEmpty() ? entry.model : entry.records[0])));
 
-        listed[Identifier (entry.model)].getDynamicObject()->setProperty (Identifier (entry.property), entry.candidates[entry.index]);
+        for (int index = 1; index < entry.records.size(); ++index)
+        {
+            const Identifier list (entry.records[index]);
+
+            if (! isSampleOfRecords (owner->getProperty (list)))
+                owner->setProperty (list, sampleOfRecords());
+
+            owner = (*owner->getProperty (list).getArray())[0].getDynamicObject();
+        }
+
+        owner->setProperty (Identifier (entry.property), entry.candidates[entry.index]);
     }
 
     return listed;
+}
+
+// Gives an object the members of another. The records a file declares are each given what a sample of them has,
+// and stay the ones of the file
+void mergeObject (DynamicObject& target, const DynamicObject& source)
+{
+    for (const auto& member : source.getProperties())
+    {
+        const auto declared = target.getProperty (member.name);
+
+        if (! isSampleOfRecords (member.value) || ! isSampleOfRecords (declared))
+        {
+            target.setProperty (member.name, member.value);
+            continue;
+        }
+
+        for (const auto& record : *declared.getArray())
+            if (auto* object = record.getDynamicObject())
+                mergeObject (*object, *(*member.value.getArray())[0].getDynamicObject());
+    }
 }
 
 // Adds to the models of a file those found lacking, as one object in the shape of a models file
@@ -364,13 +476,7 @@ var mergeModels (const var& declared, const var& lacking)
     auto merged = declared.clone();
 
     for (const auto& model : lacking.getDynamicObject()->getProperties())
-    {
-        if (! merged.hasProperty (model.name))
-            merged.getDynamicObject()->setProperty (model.name, var (new DynamicObject()));
-
-        for (const auto& property : model.value.getDynamicObject()->getProperties())
-            merged[model.name].getDynamicObject()->setProperty (property.name, property.value);
-    }
+        mergeObject (getObjectOf (*merged.getDynamicObject(), model.name), *model.value.getDynamicObject());
 
     return merged;
 }
@@ -420,7 +526,7 @@ YuiToolMissingModels findYuiToolMissingModels (const File& file, const YuiToolMo
                 return declared[Identifier (found.model)].hasProperty (Identifier (found.property))
                     || std::any_of (lacking.begin(), lacking.end(), [&found] (const Lacking& entry)
                 {
-                    return entry.model == found.model && entry.property == found.property;
+                    return entry.model == found.model && entry.property == found.property && entry.records == found.records;
                 });
             };
 

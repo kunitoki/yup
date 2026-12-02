@@ -72,13 +72,12 @@ void StackComponent::performLayout (Rectangle<float> area)
     stack.performLayout (area);
 }
 
-std::optional<Size<float>> StackComponent::measureContent() const
+std::optional<Size<float>> StackComponent::measureContent (Span<const Size<float>> itemSizes) const
 {
     Size<float> content;
 
-    for (const auto* child : getLayoutChildren())
+    for (const auto& size : itemSizes)
     {
-        const auto size = getMeasuredItemSize (*child);
         content = { jmax (content.getWidth(), size.getWidth()), jmax (content.getHeight(), size.getHeight()) };
     }
 

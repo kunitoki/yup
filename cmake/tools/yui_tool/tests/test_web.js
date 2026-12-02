@@ -179,7 +179,7 @@ test ("the tools of an agent are listed, with those only a page can run", () => 
 });
 
 test ("an agent checks and inspects the files given", () => {
-    write ("agent/main.yui", "Column {\n    Row { id: bar;\n        Label { text: \"Lost\"; }\n    }\n}\n");
+    write ("agent/main.yui", "Column {\n    Row { id: bar;\n        Slider { }\n    }\n}\n");
 
     const checked = agent ("yui_check", { file: "agent/main.yui" });
 
@@ -569,6 +569,7 @@ const snippetPlaces = {
     alias: written => `component Probe : Column {\n${written}\n    Slider { id: knob; }\n}\n\nProbe { }\n`,
     signal: written => `component Probe : Column {\n${written}\n}\n\nProbe { }\n`,
     drawing: written => `${written}\nComponent { drawing: Name; }\n`,
+    if: written => `component Probe : Column {\n    property condition: boolean = true;\n${written}\n}\n\nProbe { }\n`,
     repeat: written => `drawing Probe {\n    let c: bounds.center;\n    let r: bounds.width * 0.4;\n${written}\n}\n\nComponent { drawing: Probe; }\n`,
     style: written => `${written}\nSlider { class: knob; }\n`,
     rule: written => `style {\n${written}\n}\n\nSlider { class: knob; }\n`,

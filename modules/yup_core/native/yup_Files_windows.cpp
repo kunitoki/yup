@@ -374,7 +374,9 @@ bool File::setFileExecutableInternal (bool /*shouldBeExecutable*/) const
 
 bool File::isHidden() const
 {
-    return (WindowsFileHelpers::getAtts (fullPath) & FILE_ATTRIBUTE_HIDDEN) != 0;
+    // A file that is not there has no attributes, which is told with every bit set
+    const auto attributes = WindowsFileHelpers::getAtts (fullPath);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_HIDDEN) != 0;
 }
 
 //==============================================================================

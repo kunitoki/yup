@@ -315,7 +315,9 @@ private:
     std::vector<std::unique_ptr<TreeViewItem>> subItems;
     int rowIndex = -1;
     bool open = false;
+    bool wasToldSelected = false;
 
+    YUP_DECLARE_WEAK_REFERENCEABLE (TreeViewItem)
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TreeViewItem)
 };
 

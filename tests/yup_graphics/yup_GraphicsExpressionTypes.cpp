@@ -241,6 +241,55 @@ TEST_F (GraphicsExpressionTypesTests, ResolvesDottedSymbolsLazily)
     EXPECT_FLOAT_EQ (15.0f, state.get (result.getValue()));
 }
 
+TEST_F (GraphicsExpressionTypesTests, AFontMeasuresAndOutlinesATextPlacedFromAPoint)
+{
+    const auto fontFile =
+#if YUP_EMSCRIPTEN
+        File ("/")
+#else
+        File (__FILE__).getParentDirectory().getParentDirectory()
+#endif
+            .getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf");
+
+    const auto loaded = Font::loadFontFromFile (fontFile);
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+
+    const auto textFont = loaded.getValue().withHeight (20.0f);
+
+    context.setSymbolResolver ([this] (const String& name) -> const ExpressionType*
+    {
+        return name == "theme.font" ? context.getType<Font>() : nullptr;
+    });
+
+    const auto program = CompiledExpression::compile (R"(
+        box = theme.font.textBounds ("Hello", point (10, 50));
+        centered = theme.font.textBounds ("Hello", point (10, 50), textAnchor.middle);
+        spaced = theme.font.textBounds ("Hello", point (10, 50), textAnchor.end, 2);
+        glyphs = theme.font.textOutline ("Hello", point (10, 50), textAnchor.middle);
+    )",
+                                                      context);
+    ASSERT_TRUE (program.wasOk()) << program.getErrorMessage().toStdString();
+
+    ExpressionState state (program.getReference());
+    state.set (program.getReference().getInput<Font> ("theme.font").getValue(), textFont);
+    state.evaluate();
+
+    const auto get = [&] (const char* name)
+    {
+        return state.get (program.getReference().getOutput<Rectangle<float>> (name).getValue());
+    };
+
+    // What is measured is what an AnchoredText tells
+    EXPECT_EQ (get ("box"), AnchoredText ("Hello", textFont, { 10.0f, 50.0f }).getBounds());
+    EXPECT_EQ (get ("centered"), AnchoredText ("Hello", textFont, { 10.0f, 50.0f }, AnchoredText::Anchor::middle).getBounds());
+    EXPECT_EQ (get ("spaced"), AnchoredText ("Hello", textFont, { 10.0f, 50.0f }, AnchoredText::Anchor::end, 2.0f).getBounds());
+
+    // The glyphs are a path, inside the box of the text
+    const auto glyphs = state.get (program.getReference().getOutput<Path> ("glyphs").getValue()).getBounds();
+    EXPECT_FALSE (glyphs.isEmpty());
+    EXPECT_TRUE (get ("centered").enlarged (1.0f).contains (glyphs));
+}
+
 TEST_F (GraphicsExpressionTypesTests, ResolvedTypesMustBelongToTheContext)
 {
     ExpressionContext other;

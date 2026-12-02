@@ -57,6 +57,13 @@ struct ComponentSignal
 
         /** The type of the elements, when the value is an array. */
         ComponentProperty::Type elementType = ComponentProperty::Type::any;
+
+        /** The members of the value, when it is an object, as the event of `onPress` is.
+
+            A `.yui` handler reads them through the name it gives the argument: `(e) => action ("at", e.x, e.y)`.
+            The value is then a var holding a DynamicObject with a property for each of them.
+        */
+        std::vector<Argument> fields;
     };
 
     //==============================================================================
@@ -76,6 +83,13 @@ struct ComponentSignal
 
     /** The arguments the signal is emitted with, in order. */
     std::vector<Argument> arguments;
+
+    /** Whether a handler can take what the signal tells from the component, as the one of `onPress` withholds the press.
+
+        The first argument is then an object with a `taken` property, which the handler sets and the
+        component reads once the handler is over: `take ()` and `pass ()` write it in `.yui`.
+    */
+    bool canBeTaken = false;
 };
 
 } // namespace yup

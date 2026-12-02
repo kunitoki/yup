@@ -129,6 +129,7 @@ private:
     DragAndDropSource::DragOptions currentOptions;
     WeakReference<Component> sourceComponent;
     WeakReference<Component> hoveredComponent;
+    std::vector<WeakReference<Component>> enteredComponents;
     DragAndDropData externalDragData;
     std::unique_ptr<DragImageComponent> ghost;
     bool cancelled = false;

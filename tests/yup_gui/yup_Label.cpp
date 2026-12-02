@@ -466,3 +466,52 @@ TEST_F (LabelTest, PaintSkipsReshapingOnColorChangeAndInvalidatesOnFontOrJustifi
     label->paint (g);
     EXPECT_FALSE (label->getFont().has_value());
 }
+
+TEST_F (LabelTest, TellsTheSizeOfItsTextAsTheSizeOfItsContent)
+{
+    const auto loaded = Font::loadFontFromFile (File (__FILE__).getParentDirectory().getParentDirectory().getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf"));
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+
+    struct Parent : Component
+    {
+        void childLayoutChanged (Component&) override { ++numChanges; }
+
+        int numChanges = 0;
+    };
+
+    Parent parent;
+    parent.addAndMakeVisible (*label);
+    parent.numChanges = 0;
+
+    label->setFont (loaded.getValue().withHeight (14.0f));
+    label->setText ("Gain");
+
+    // Nothing is told the parent before a layout asks the size
+    EXPECT_EQ (parent.numChanges, 0);
+
+    const auto size = label->getContentSize();
+    ASSERT_TRUE (size.has_value());
+    EXPECT_GT (size->getWidth(), 0.0f);
+    EXPECT_GT (size->getHeight(), 0.0f);
+
+    // It does not depend on the bounds of the label
+    label->setBounds (0, 0, 10, 4);
+    EXPECT_EQ (label->getContentSize(), size);
+    EXPECT_EQ (parent.numChanges, 0);
+
+    // Once asked, a text or a font of another size is told the parent, which lays out again
+    label->setText ("Gain of the output");
+    EXPECT_EQ (parent.numChanges, 1);
+    EXPECT_GT (label->getContentSize()->getWidth(), size->getWidth());
+    EXPECT_FLOAT_EQ (label->getContentSize()->getHeight(), size->getHeight());
+
+    label->setFont (loaded.getValue().withHeight (28.0f));
+    EXPECT_EQ (parent.numChanges, 2);
+    EXPECT_GT (label->getContentSize()->getHeight(), size->getHeight());
+
+    // No text keeps the height of a line
+    label->setText ({});
+    EXPECT_EQ (parent.numChanges, 3);
+    EXPECT_FLOAT_EQ (label->getContentSize()->getWidth(), 0.0f);
+    EXPECT_GT (label->getContentSize()->getHeight(), size->getHeight());
+}

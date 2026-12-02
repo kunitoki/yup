@@ -26,7 +26,7 @@ namespace yup
 
 struct GpuBuffer::Impl
 {
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
     struct GlStorageBuffer
     {
         GlStorageBuffer() = default;
@@ -243,7 +243,7 @@ struct GpuBuffer::Impl
     bool readbackUnavailable = false;
 #endif
 
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
     GlStorageBuffer glStorageBuffer;
 #endif
 
@@ -330,7 +330,7 @@ bool GpuBuffer::isValid() const noexcept
         if (i->webgpuStorageBuffer != nullptr)
             return true;
 #endif
-#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL && ! RIVE_WEBGPU)
+#if YUP_RIVE_USE_OPENGL || YUP_LINUX || YUP_ANDROID || (YUP_WASM && RIVE_WEBGL)
         if (i->glStorageBuffer.id != 0)
             return true;
 #endif

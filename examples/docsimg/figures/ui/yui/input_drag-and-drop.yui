@@ -1,0 +1,37 @@
+// size: 480 72
+drawing ChipFace {
+    rect { bounds: bounds.reduced (1); cornerRadius: 12; fill: palette.surfaceRaised; }
+    text { bounds: bounds; text: name; fill: palette.text; }
+}
+
+drawing SlotFace {
+    rect { bounds: bounds.reduced (1); cornerRadius: 6; fill: palette.surface; stroke: palette.outline; strokeWidth: 1; }
+    text { bounds: bounds; text: name; fill: palette.textMuted; }
+}
+
+component Chip : Component {
+    property name: string;
+    onDrag: (e) => startDrag ("sample", root.name);
+    onDragEnd: (e) => if (e.dropped) set (root.visible, false);
+}
+
+component Slot : Component {
+    property name: string = "empty";
+    dropTypes: ["sample", "files"];
+    onDrop: (e) => set (root.name, e.type == "files" ? e.files[0] : e.text);
+}
+
+style {
+    Chip { drawing: ChipFace; }
+    Slot { drawing: SlotFace; }
+    Slot:dropHovered { opacity: 0.6; }
+}
+
+Row {
+    gap: 12;
+
+    Chip { name: "KICK"; flexGrow: 1; }
+    Chip { name: "SNARE"; flexGrow: 1; }
+    Slot { name: "KICK"; flexGrow: 1; }
+    Slot { flexGrow: 1; }
+}

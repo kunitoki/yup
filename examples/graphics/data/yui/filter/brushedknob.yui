@@ -7,9 +7,14 @@
 // lights the scale up to the value, 'metalColor' is the brightest tone of the cap, and
 // 'sheenAngle' turns its sheen, so the stylesheet can make the light move on hover.
 drawing BrushedKnob {
+    property sheenAngle: number = 0;
+    property normalized: number = 0.0;
     property metalColor: color = #b2afae;
     property scaleColor: color = palette.accent;
-    property sheenAngle: number = 0;
+    property thumbColor: color = #ffffff;
+    property textColor: color = #ffffff;
+    property trackColor: color = #ffffff;
+    property label: string = "knob";
 
     let size: min (bounds.width, bounds.height);
     let c: bounds.center;
@@ -44,7 +49,7 @@ drawing BrushedKnob {
     }
 
     text { id: name; bounds: rect (0, 0, r * 0.6, r * 0.16).withCenter (polar (c, r * 1.07, 90deg));
-           text: parent.label; font: defaultFont.withHeight (r * 0.1); fill: ink; }
+           text: label; font: defaultFont.withHeight (r * 0.1); fill: ink; }
 
     // A long soft shadow below, and a tight one around the ring
     circle { id: ambient; center: c.translated (0, knobRadius * 0.22); radius: knobRadius * 0.97;

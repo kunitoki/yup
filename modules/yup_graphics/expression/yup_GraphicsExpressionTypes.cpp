@@ -410,6 +410,24 @@ void addGraphicsExpressionTypes (ExpressionContext& context)
         .member ("isEmpty", [] (const Font& f) { return f.isEmpty(); })
         .method ("withHeight", [] (const Font& f, float height) { return f.withHeight (height); })
         .method ("withAxisValue", [] (const Font& f, const String& tag, float value) { return f.withAxisValue (StringRef (tag), value); })
+        .method ("textBounds", [] (const Font& f, const String& text, const P& anchor) { return AnchoredText (text, f, anchor).getBounds(); })
+        .method ("textBounds", [] (const Font& f, const String& text, const P& anchor, AnchoredText::Anchor textAnchor)
+        {
+            return AnchoredText (text, f, anchor, textAnchor).getBounds();
+        })
+        .method ("textBounds", [] (const Font& f, const String& text, const P& anchor, AnchoredText::Anchor textAnchor, float letterSpacing)
+        {
+            return AnchoredText (text, f, anchor, textAnchor, letterSpacing).getBounds();
+        })
+        .method ("textOutline", [] (const Font& f, const String& text, const P& anchor) { return AnchoredText (text, f, anchor).getOutline(); })
+        .method ("textOutline", [] (const Font& f, const String& text, const P& anchor, AnchoredText::Anchor textAnchor)
+        {
+            return AnchoredText (text, f, anchor, textAnchor).getOutline();
+        })
+        .method ("textOutline", [] (const Font& f, const String& text, const P& anchor, AnchoredText::Anchor textAnchor, float letterSpacing)
+        {
+            return AnchoredText (text, f, anchor, textAnchor, letterSpacing).getOutline();
+        })
         .equality();
 
     gradient

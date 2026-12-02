@@ -368,6 +368,26 @@ the session then follows only that finger, and a system cancel of the touch ends
 
 ---
 
+## In `.yui` documents
+
+A document drags and drops between its components with no class of its own. A
+handler starts a drag with `startDrag (type, value)`, and any component with a
+drop handler is a target for the types its `dropTypes` name, `files` and
+`text` being what comes from another application:
+
+```yui
+Component { onDrag: (e) => startDrag ("sample", "kick"); }
+Component { dropTypes: ["sample", "files"]; onDrop: (e) => action ("dropped", e.type, e.text); }
+```
+
+Such a component is offered a drag after a `DragAndDropTarget` at the same
+place, and a drop its handler takes stops there. The component a drag started
+from is told of its end by its `onDragEnd` signal, with `dropped` true when
+the drop was taken, whether or not it is a `DragAndDropSource`. See
+[Input and behavior](yui/input.md#drag-and-drop).
+
+---
+
 ## Python
 
 The Python module exposes `yup.DragAndDropData`, `yup.DragAndDropAction` /

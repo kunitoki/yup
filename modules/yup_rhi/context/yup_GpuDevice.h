@@ -159,7 +159,9 @@ public:
         A cheap probe meant for picking a graphics API before creating a window. Vulkan
         checks for a loader, a driver and a physical device that meets the renderer's
         requirements (Vulkan 1.1, Vulkan 1.3 on PowerVR, Android 10), caching the answer
-        for the process. Every other API reports whether it was compiled in.
+        for the process. WebGPU checks for the device the page requests before the
+        application starts, which a browser without WebGPU never provides. Every other
+        API reports whether it was compiled in.
 
         @param gpuApi   The GPU API to probe.
         @param options  The options the device would be created with.

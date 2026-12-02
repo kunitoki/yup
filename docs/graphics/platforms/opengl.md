@@ -8,7 +8,7 @@ browser. It is the default only on Linux, and the fallback everywhere else.
 | --- | --- |
 | `GpuPlatform` | `OpenGL`, `OpenGLES` |
 | Runs on | Linux, Windows, macOS, Android, WebGL2 in the browser |
-| Default | On Linux; on Android after Vulkan; on the web without WebGPU |
+| Default | On Linux; on Android after Vulkan; on the web after WebGPU |
 | Shader variant | `glsl` (desktop), `essl` (ES / WebGL2) |
 | Compute | Desktop GL 4.3+ or GLES 3.1+ only, never on WebGL2 |
 | Build flag | `YUP_RIVE_USE_OPENGL`, on by default |

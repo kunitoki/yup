@@ -298,11 +298,38 @@ Path createStrokeClipOutline (const Path& path, const StrokeType& stroke)
                                                                                    : Path::BooleanOperation::Subtract);
 }
 
-// An offscreen Graphics covering a transparency layer's area, in layer-local coordinates.
-std::unique_ptr<Graphics> createLayerGraphics (Graphics& parent, Rectangle<float> targetArea, bool forceDepthStencil = false)
+// The texels a transparency layer has for each unit of the area it covers: the pixels a unit takes on the device
+// where the layer is begun, so that what is drawn through a layer is as sharp as what is drawn without one. A layer
+// that would be larger than the device makes, or than a few screens, has fewer, and never fewer than one a unit.
+float getLayerDensity (Graphics& parent, const Rectangle<float>& targetArea)
 {
-    const int width = static_cast<int> (std::ceil (targetArea.getWidth()));
-    const int height = static_cast<int> (std::ceil (targetArea.getHeight()));
+    const auto transform = parent.getTransform();
+    auto density = parent.getContextScale() * jmax (std::hypot (transform.getScaleX(), transform.getShearY()),
+                                                    std::hypot (transform.getShearX(), transform.getScaleY()));
+
+    if (! std::isfinite (density) || ! (density > 0.0f))
+        return 1.0f;
+
+    // Rounded, so a transform undoing the scale of the device gives one texel a unit and not a little more
+    density = jmax (1.0f, std::round (density * 256.0f)) / 256.0f;
+
+    if (density <= 1.0f)
+        return density;
+
+    static constexpr float maxTexels = 4096.0f * 4096.0f;
+
+    const auto maxSize = static_cast<float> (parent.getGraphicsContext().getGpuDevice()->getMaximumTextureSize (GpuTextureType::texture2D));
+    const auto width = jmax (1.0f, targetArea.getWidth());
+    const auto height = jmax (1.0f, targetArea.getHeight());
+
+    return jmax (1.0f, jmin (density, maxSize / jmax (width, height), std::sqrt (maxTexels / (width * height))));
+}
+
+// An offscreen Graphics covering a transparency layer's area, in layer-local coordinates.
+std::unique_ptr<Graphics> createLayerGraphics (Graphics& parent, Rectangle<float> targetArea, float density, bool forceDepthStencil = false)
+{
+    const int width = static_cast<int> (std::ceil (targetArea.getWidth() * density));
+    const int height = static_cast<int> (std::ceil (targetArea.getHeight() * density));
 
     if (width <= 0 || height <= 0)
         return nullptr;
@@ -325,7 +352,7 @@ std::unique_ptr<Graphics> createLayerGraphics (Graphics& parent, Rectangle<float
         }
     }
 
-    auto graphics = std::make_unique<Graphics> (parent.getGraphicsContext(), std::move (target), frameDesc);
+    auto graphics = std::make_unique<Graphics> (parent.getGraphicsContext(), std::move (target), frameDesc, density);
 
     if (! graphics->isOffscreen())
         return nullptr;
@@ -406,7 +433,7 @@ Graphics::Graphics (GraphicsContext& context, std::unique_ptr<RenderableTarget> 
     setOffscreenDrawingArea();
 }
 
-Graphics::Graphics (GraphicsContext& context, std::unique_ptr<RenderableTarget> target, const GpuFrameDescriptor& frameDesc) noexcept
+Graphics::Graphics (GraphicsContext& context, std::unique_ptr<RenderableTarget> target, const GpuFrameDescriptor& frameDesc, float scale) noexcept
     : context (context)
     , ownedOffscreenTarget (std::move (target))
     , offscreenTarget (beginOffscreenFrame (context, ownedOffscreenTarget.get(), frameDesc))
@@ -416,10 +443,10 @@ Graphics::Graphics (GraphicsContext& context, std::unique_ptr<RenderableTarget> 
                                             offscreenTarget != nullptr ? offscreenTarget->getWidth() : 0,
                                             offscreenTarget != nullptr ? offscreenTarget->getHeight() : 0))
     , renderer (*ownedRenderer)
-    , contextScale (1.0f)
+    , contextScale (scale)
 {
     renderOptions.emplace_back();
-    currentRenderOptions().scale = 1.0f;
+    currentRenderOptions().scale = scale;
 
     setOffscreenDrawingArea();
 }
@@ -583,6 +610,7 @@ Graphics::TransparencyLayer::TransparencyLayer (TransparencyLayer&& other) noexc
     : parent (std::exchange (other.parent, nullptr))
     , targetArea (other.targetArea)
     , opacity (other.opacity)
+    , density (other.density)
     , graphics (std::move (other.graphics))
     , masks (std::move (other.masks))
     , committed (std::exchange (other.committed, true))
@@ -596,6 +624,7 @@ Graphics::TransparencyLayer& Graphics::TransparencyLayer::operator= (Transparenc
         parent = std::exchange (other.parent, nullptr);
         targetArea = other.targetArea;
         opacity = other.opacity;
+        density = other.density;
         graphics = std::move (other.graphics);
         masks = std::move (other.masks);
         committed = std::exchange (other.committed, true);
@@ -610,7 +639,8 @@ Graphics::TransparencyLayer::TransparencyLayer (Graphics& parent, Rectangle<floa
     : parent (std::addressof (parent))
     , targetArea (targetArea)
     , opacity (jlimit (0.0f, 1.0f, opacity))
-    , graphics (createLayerGraphics (parent, targetArea, enableMasking))
+    , density (getLayerDensity (parent, targetArea))
+    , graphics (createLayerGraphics (parent, targetArea, density, enableMasking))
 {
 }
 
@@ -631,7 +661,7 @@ Graphics* Graphics::TransparencyLayer::addMask (LayerMaskMode mode)
         return nullptr;
 
     // Same size as the layer, as a mask has to cover it pixel for pixel
-    auto maskGraphics = createLayerGraphics (*parent, targetArea);
+    auto maskGraphics = createLayerGraphics (*parent, targetArea, density);
     if (maskGraphics == nullptr)
         return nullptr;
 
@@ -698,7 +728,11 @@ bool Graphics::TransparencyLayer::commit()
     auto parentState = parent->saveState();
     parent->setOpacity (parent->getOpacity() * opacity);
 
-    if (! parent->renderTexture (std::move (texture), targetArea))
+    // The texture is drawn over what its texels cover, which is past the area when the area is not whole texels
+    const auto covered = targetArea.withSize (static_cast<float> (texture->width()) / density,
+                                              static_cast<float> (texture->height()) / density);
+
+    if (! parent->renderTexture (std::move (texture), covered))
     {
         releaseCommittedLayer();
         return false;

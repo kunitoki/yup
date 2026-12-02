@@ -350,21 +350,21 @@ constexpr auto yuiDefinitionJson = R"json({
     "blockComment": { "start": "/*", "end": "*/" },
     "strings": { "delimiters": ["\""], "escape": "\\", "multiLine": false },
     "numbers": { "hex": false, "binary": false, "float": true, "exponent": true, "suffix": false },
-    "keywords": ["import", "tokens", "drawing", "shader", "palette", "style", "component", "property", "alias", "signal", "let", "repeat", "in", "changed"],
+    "keywords": ["import", "tokens", "function", "drawing", "shader", "palette", "style", "component", "property", "alias", "signal", "let", "repeat", "in", "changed", "if", "else", "children"],
     "types": ["number", "integer", "boolean", "string", "color", "point", "rectangle", "transform", "font", "any", "bool", "int", "float", "double"],
     "operators": ["<=>", "=>", "..", "&&", "||", "==", "!=", "<=", ">=", "?", ":", ";", ",", ".", "(", ")", "[", "]", "{", "}", "+", "-", "*", "/", "%", "<", ">", "!", "=", "#", "@"],
     "wordSets": {
         "keyword.constant": ["true", "false", "pi", "tau"],
         "type.shape": ["rect", "circle", "ellipse", "arc", "line", "path", "polygon", "star", "vertex", "part", "text", "image", "svg", "layer", "group", "clip", "mask", "viewport", "clipPath", "filter", "blur", "flood", "colorMatrix", "composite", "morphology", "lighting", "displacement", "dropShadow"],
         "identifier.language": ["self", "parent", "root", "theme"],
-        "identifier.builtin": ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "pow", "exp", "log", "log2", "log10", "abs", "floor", "ceil", "round", "trunc", "sign", "fmod", "min", "max", "clamp", "lerp", "mix", "map", "smoothstep", "hypot", "deg", "rad", "len", "format", "rgb", "rgba", "hsl", "hsla", "polar", "linearGradient", "radialGradient", "angularGradient", "action", "set", "edit"]
+        "identifier.builtin": ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "pow", "exp", "log", "log2", "log10", "abs", "floor", "ceil", "round", "trunc", "sign", "fmod", "min", "max", "clamp", "lerp", "mix", "map", "smoothstep", "hypot", "deg", "rad", "len", "sample", "sum", "mean", "indexOf", "contains", "join", "upper", "lower", "trim", "startsWith", "endsWith", "replace", "format", "rgb", "rgba", "hsl", "hsla", "polar", "linearGradient", "radialGradient", "angularGradient", "action", "set", "edit", "take", "pass", "drag", "startDrag"]
     },
     "states": {
         "root": { "rules": [
             { "match": "#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3,4})\\b", "scope": "number.color" },
             { "match": "#[A-Za-z_][\\w-]*", "scope": "type.selector" },
-            { "match": "\\.[A-Za-z_][\\w-]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))", "scope": "type.selector" },
-            { "match": ":[A-Za-z][\\w-]*(?=[^;{}()]*(?:\\{|,\\s*(?://.*)?$))", "scope": "type.selector" },
+            { "match": "\\.[A-Za-z_][\\w-]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)", "scope": "type.selector" },
+            { "match": ":[A-Za-z][\\w-]*(?=(?:[^;{}()]|\\([^;{}()]*\\))*\\{|[^;{}()]*,\\s*(?://.*)?$)", "scope": "type.selector" },
             { "match": "@[A-Za-z][\\w-]*", "scope": "keyword" },
             { "match": "\\b(drawing|shader|palette|component|pattern|marker|use)(\\s+)([A-Za-z_]\\w*)", "scope": "whitespace", "captures": { "1": "keyword", "3": "type.class" } },
             { "match": "\\b(property)(\\s+)(?:(alias)(\\s+))?([A-Za-z_]\\w*)", "scope": "whitespace", "captures": { "1": "keyword", "3": "keyword", "5": "identifier.property" } },

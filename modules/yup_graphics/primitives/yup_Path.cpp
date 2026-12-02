@@ -2109,6 +2109,65 @@ Rectangle<float> Path::getBoundsTransformed (const AffineTransform& transform) c
     return getBounds().transformed (transform);
 }
 
+bool Path::contains (const Point<float>& point) const
+{
+    if (! getBounds().contains (point))
+        return false;
+
+    // The tester tells the winding at the center of a pixel: the path is moved for the point to be there
+    const auto place = [&point] (const Point<float>& p)
+    {
+        return rive::Vec2D (p.getX() - point.getX() + 0.5f, p.getY() - point.getY() + 0.5f);
+    };
+
+    rive::HitTester tester (rive::IAABB { 0, 0, 1, 1 });
+    Point<float> subPathStart, previous;
+    bool isOpen = false;
+
+    for (const auto& segment : *this)
+    {
+        if (segment.verb == Verb::Close)
+        {
+            if (std::exchange (isOpen, false))
+                tester.close();
+
+            previous = subPathStart;
+            continue;
+        }
+
+        if (segment.verb == Verb::MoveTo || ! isOpen)
+        {
+            if (segment.verb == Verb::MoveTo)
+                subPathStart = segment.point;
+
+            tester.move (place (subPathStart));
+            isOpen = true;
+        }
+
+        if (segment.verb == Verb::LineTo)
+        {
+            tester.line (place (segment.point));
+        }
+        else if (segment.verb == Verb::QuadTo)
+        {
+            // The tester takes no quadratic curve: it is given the cubic one drawing the same
+            const auto control = segment.controlPoint1;
+
+            tester.cubic (place (previous + (control - previous) * (2.0f / 3.0f)),
+                          place (segment.point + (control - segment.point) * (2.0f / 3.0f)),
+                          place (segment.point));
+        }
+        else if (segment.verb == Verb::CubicTo)
+        {
+            tester.cubic (place (segment.controlPoint1), place (segment.controlPoint2), place (segment.point));
+        }
+
+        previous = segment.point;
+    }
+
+    return tester.test (path->getFillRule());
+}
+
 //==============================================================================
 
 void Path::scaleToFit (float x, float y, float width, float height, bool preserveProportions) noexcept

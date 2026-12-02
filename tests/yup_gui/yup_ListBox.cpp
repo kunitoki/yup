@@ -20,6 +20,7 @@
 */
 
 #include <yup_gui/yup_gui.h>
+#include <yup_gui_markup/yup_gui_markup.h>
 
 #include <gtest/gtest.h>
 
@@ -2570,4 +2571,125 @@ TEST_F (ListBoxTests, AHiddenListAsksForNoFrameAndScrollsOnWhenItShowsAgain)
     EXPECT_FLOAT_EQ (300.0f, listBox->getScrollPosition());
 
     window.removeChildComponent (*listBox);
+}
+
+TEST_F (ListBoxTests, AComponentGivenAgainIsShownInItsRow)
+{
+    Component first ("first"), second ("second"), third ("third");
+
+    const std::vector<Component*> all { &first, &second, &third };
+    const std::vector<Component*> last { &second, &third };
+
+    // A row taken away and given back: each component is in a row that shows it, whichever showed it before
+    listBox->setRowComponents (all);
+    listBox->setRowComponents (last);
+    listBox->setRowComponents (all);
+
+    for (int row = 0; row < 3; ++row)
+    {
+        auto* shown = all[static_cast<size_t> (row)];
+
+        EXPECT_EQ (shown->getParentComponent(), listBox->getComponentForRow (row)) << row;
+        EXPECT_TRUE (shown->isVisible()) << row;
+    }
+}
+
+TEST_F (ListBoxTests, NoComponentLeavesTheModelOfTheListAlone)
+{
+    TestListBoxModel model (3);
+    listBox->setModel (&model);
+
+    listBox->setRowComponents ({});
+    EXPECT_EQ (listBox->getModel(), &model);
+}
+
+TEST_F (ListBoxTests, AStyleRuleSetsTheSizeAndTheSpacingOfTheRows)
+{
+    Component first ("first"), second ("second");
+
+    const std::vector<Component*> rows { &first, &second };
+    listBox->setRowComponents (rows);
+
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 24.0f, 300.0f, 24.0f));
+
+    auto parsed = YuiParser::parseStyleSheet ("style { ListBox { rowSize: 30; rowSpacing: 6; } }");
+    ASSERT_TRUE (parsed.wasOk()) << parsed.getErrorMessage();
+    listBox->setStyleSheet (parsed.getReference());
+    listBox->getStyleContext()->restyleNow();
+
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 36.0f, 300.0f, 30.0f));
+}
+
+TEST_F (ListBoxTests, ShowsComponentsAsItsRows)
+{
+    struct Measured : Component
+    {
+        std::optional<Size<float>> getContentSize() const override { return Size<float> (80.0f, 30.0f); }
+    };
+
+    Component first ("first"), third ("third");
+    Measured second;
+    auto fourth = std::make_unique<Component> ("fourth");
+
+    first.setProperty (Identifier ("preferredHeight"), 50.0);
+
+    const std::vector<Component*> rows { &first, &second, &third, fourth.get() };
+    listBox->setRowSize (20.0f);
+    listBox->setRowComponents (rows);
+
+    // A row is as long as its component asks, as what it holds needs, or as the rows of the list are
+    EXPECT_EQ (listBox->getRowBounds (0), Rectangle<float> (0.0f, 0.0f, 300.0f, 50.0f));
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 50.0f, 300.0f, 30.0f));
+    EXPECT_EQ (listBox->getRowBounds (2), Rectangle<float> (0.0f, 80.0f, 300.0f, 20.0f));
+    EXPECT_EQ (listBox->getRowAt ({ 10.0f, 115.0f }), 3);
+    EXPECT_EQ (listBox->getRowAt ({ 10.0f, 125.0f }), -1);
+
+    // A row follows what its component asks from then on, in view or not
+    first.setProperty (Identifier ("preferredHeight"), 40.0);
+    EXPECT_EQ (listBox->getRowBounds (0), Rectangle<float> (0.0f, 0.0f, 300.0f, 40.0f));
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 40.0f, 300.0f, 30.0f));
+
+    first.setProperty (Identifier ("preferredHeight"), 50.0);
+    EXPECT_EQ (listBox->getRowBounds (1), Rectangle<float> (0.0f, 50.0f, 300.0f, 30.0f));
+
+    // Each component is shown in its row, filling it, and stays the one of whoever made it
+    EXPECT_TRUE (first.isShowing() || first.isVisible());
+    ASSERT_NE (first.getParentComponent(), nullptr);
+    EXPECT_EQ (first.getParentComponent(), listBox->getComponentForRow (0));
+    EXPECT_EQ (first.getSize(), Size<float> (300.0f, 50.0f));
+    EXPECT_EQ (second.getSize(), Size<float> (300.0f, 30.0f));
+
+    // In another order, each is in the row it now has
+    const std::vector<Component*> turned { &second, &first, &third };
+    listBox->setRowComponents (turned);
+
+    EXPECT_EQ (listBox->getRowBounds (0).getHeight(), 30.0f);
+    EXPECT_EQ (second.getParentComponent(), listBox->getComponentForRow (0));
+    EXPECT_EQ (first.getParentComponent(), listBox->getComponentForRow (1));
+    EXPECT_EQ (listBox->getRowAt ({ 10.0f, 95.0f }), 2);
+    EXPECT_EQ (listBox->getRowAt ({ 10.0f, 105.0f }), -1);
+
+    // A component that is deleted is no longer shown, and the list is given the rows left
+    fourth.reset();
+    const std::vector<Component*> left { &second };
+    listBox->setRowComponents (left);
+    EXPECT_EQ (listBox->getRowAt ({ 10.0f, 35.0f }), -1);
+    EXPECT_EQ (first.getParentComponent(), nullptr);
+
+    // A press on what a row holds selects the row
+    Label name;
+    second.addAndMakeVisible (name);
+    name.setBounds (0.0f, 0.0f, 80.0f, 30.0f);
+
+    listBox->setVisible (true);
+    EXPECT_EQ (listBox->getSelectedRow(), -1);
+
+    PointerSimulator pointer (*listBox);
+    pointer.click ({ 10.0f, 10.0f });
+    EXPECT_EQ (listBox->getSelectedRow(), 0);
+
+    // The list goes back to a model as it is given one
+    listBox->setItems ({ "a", "b" });
+    EXPECT_EQ (second.getParentComponent(), nullptr);
+    EXPECT_EQ (listBox->getRowBounds (0).getHeight(), 20.0f);
 }
