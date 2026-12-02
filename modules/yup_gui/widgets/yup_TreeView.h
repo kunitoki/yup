@@ -373,8 +373,8 @@ private:
     //==============================================================================
     // Called by TreeViewItem.
     void subItemAdded (TreeViewItem& parent, int index);
-    void subItemRemoving (TreeViewItem& item);
-    void subItemsClearing (TreeViewItem& parent);
+    int subItemRemoving (TreeViewItem& parent, int index);
+    bool subItemsClearing (TreeViewItem& parent);
     void subItemsChanged (TreeViewItem& parent);
     void subItemMoved (TreeViewItem& parent, int newIndex);
     void setItemOpen (TreeViewItem& item, bool shouldBeOpen);
@@ -424,6 +424,7 @@ private:
     void finishAnimation();
 
     void sendSelectionNotifications();
+    bool tellLeavingItemsDeselected (TreeViewItem& parent, const TreeViewItem* subItem);
 
     std::optional<DropTarget> findDropTarget (const DragAndDropSourceDetails& details) const;
     void updateDragState (const DragAndDropSourceDetails& details);
@@ -465,6 +466,7 @@ private:
     int selectionBatchDepth = 0;
     bool selectionChangePending = false;
     std::vector<TreeViewItem*> notifiedSelection;
+    int numSelectionsBeingTold = 0;
 
     std::optional<ExpandAnimation> animation;
 

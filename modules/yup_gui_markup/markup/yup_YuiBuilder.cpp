@@ -527,6 +527,9 @@ Result YuiBuilder::build (const DataTree& document)
         scopes.clear();
         ranges.clear();
         lastPlaced.clear();
+
+        // Left behind by a build that a provider threw out of, as a Python one raising
+        childrenSlots.clear();
         declarationOrders.clear();
         previousComponents = std::exchange (components, {});
 
@@ -976,6 +979,12 @@ void YuiBuilder::collectDeclarations (const DataTree& document)
             if (detail::isYuiComponentElement (child))
                 composite.body = child;
 
+        std::function<bool (const DataTree&)> holdsChildrenPlace = [&holdsChildrenPlace] (const DataTree& node)
+        {
+            return node.getType() == childrenType || std::any_of (node.begin(), node.end(), holdsChildrenPlace);
+        };
+
+        composite.hasChildrenPlace = holdsChildrenPlace (composite.body);
         composites.emplace (name, std::move (composite));
     }
 }
@@ -1179,9 +1188,9 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
         const auto declarationsIndex = static_cast<std::ptrdiff_t> (pending.size());
 
         // The body tells where the children written here go, when it has a place for them
-        childrenSlots.push_back ({ element, &scope, {} });
+        childrenSlots.push_back ({ element, &scope, {}, numRepeatsAround });
         component = &createComponent (composite.body, parent, bodyScope, key, turn);
-        areChildrenPlaced = childrenSlots.back().marker.isValid();
+        areChildrenPlaced = composite.hasChildrenPlace;
         childrenSlots.pop_back();
 
         bodyScope.root = component;
@@ -1304,14 +1313,26 @@ void YuiBuilder::placeChildren (const DataTree& marker, Component& parent, const
     {
         slot.marker = marker;
 
+        // Made once a turn by a repeat of the body, they have the ids of their turn, as what a repeat makes
+        auto* scope = slot.scope;
+
+        if (numRepeatsAround > slot.numRepeatsAround)
+        {
+            scope = scopes.emplace_back (std::make_shared<Scope>()).get();
+            scope->outer = slot.scope;
+            scope->indexNames = slot.scope->indexNames;
+            scope->indexValues = slot.scope->indexValues;
+            scope->locals = slot.scope->locals;
+        }
+
         for (const auto& child : slot.use)
         {
             if (child.getType() == childrenType)
                 placeChildren (child, parent, turn);
             else if (isRepeatedBlock (child))
-                createRepeated (child, parent, *slot.scope, turn);
+                createRepeated (child, parent, *scope, turn);
             else if (detail::isYuiComponentElement (child))
-                createComponent (child, &parent, *slot.scope, {}, turn);
+                createComponent (child, &parent, *scope, {}, turn);
         }
     }
 
@@ -1423,6 +1444,7 @@ void YuiBuilder::createRepeated (const DataTree& repeat, Component& parent, Scop
         count = jmin (count, static_cast<int64> (records.size()));
 
     const ScopedValueSetter<int> turns (numRepeatTurns, numRepeatTurns * jmax (1, static_cast<int> (count)));
+    const ScopedValueSetter<int> repeats (numRepeatsAround, numRepeatsAround + (isCondition ? 0 : 1));
 
     for (int offset = 0; offset < count; ++offset)
     {

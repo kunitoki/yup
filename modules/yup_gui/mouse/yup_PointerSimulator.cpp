@@ -133,6 +133,37 @@ Component* PointerSimulator::release()
     return released.get();
 }
 
+Component* PointerSimulator::pressAlso (MouseEvent::Buttons button)
+{
+    if (buttons == MouseEvent::noButtons)
+        return press (button, modifiers);
+
+    buttons = static_cast<MouseEvent::Buttons> (buttons | button);
+
+    if (pressed != nullptr)
+        pressed->internalMouseDown (makeEvent (pressed.get()));
+
+    return pressed.get();
+}
+
+Component* PointerSimulator::release (MouseEvent::Buttons button)
+{
+    const auto remaining = static_cast<MouseEvent::Buttons> (buttons & ~button);
+
+    if (remaining == MouseEvent::noButtons)
+        return release();
+
+    if (remaining != buttons)
+    {
+        buttons = remaining;
+
+        if (pressed != nullptr)
+            pressed->internalMouseUp (makeEvent (pressed.get()));
+    }
+
+    return pressed.get();
+}
+
 void PointerSimulator::leave()
 {
     if (underPointer != nullptr)

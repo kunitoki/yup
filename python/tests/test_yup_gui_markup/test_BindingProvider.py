@@ -243,3 +243,66 @@ def test_python_provider_gives_a_document_its_lists_of_records():
     document.applyPendingChanges()
 
     assert track_names(document) == ["Hat"]
+
+
+class FreshRecordsProvider(SessionProvider):
+    """A model that keeps no record: it makes one each time it is asked."""
+
+    def __init__(self, *names):
+        super().__init__()
+        self.names = list(names)
+
+    def getNumItems(self, name):
+        return len(self.names) if str(name) == "tracks" else None
+
+    def getItem(self, name, index):
+        return TrackRecord(self.names[index]) if str(name) == "tracks" and 0 <= index < len(self.names) else None
+
+
+def test_records_a_python_provider_does_not_keep_are_kept_for_it():
+    provider = FreshRecordsProvider("Kick", "Snare")
+
+    document = yup.YuiDocument()
+    document.setModel("session", provider)
+    load(document, TRACKS)
+    gc.collect()
+
+    assert track_names(document) == ["Kick", "Snare"]
+
+    # Asked again, the records are others: the ones before are let go of, with nothing left reading them.
+    provider.names = ["Hat", "Kick", "Snare"]
+    provider.notifyListChanged("tracks")
+    document.applyPendingChanges()
+    gc.collect()
+
+    assert track_names(document) == ["Hat", "Kick", "Snare"]
+
+    provider.names = ["Hat"]
+    provider.notifyListChanged("tracks")
+    document.applyPendingChanges()
+    gc.collect()
+
+    assert track_names(document) == ["Hat"]
+
+
+def test_a_python_provider_raising_while_a_document_is_made_leaves_nothing_behind():
+    class Failing(SessionProvider):
+        def getItem(self, name, index):
+            raise ValueError("no record")
+
+    document = yup.YuiDocument()
+    document.setModel("session", Failing("Kick"))
+
+    with pytest.raises(ValueError):
+        document.loadFromString("""
+            component Strip : Column {
+                repeat track in session.tracks { Label { text: track.name; } }
+            }
+
+            Column { Strip { Label { text: "inside"; } } }""")
+
+    # What was being made when the provider raised is not what the next document is made with.
+    document.loadFromString("Column { id: mixer; children; }")
+
+    assert "'children'" in yup.DataTreeDiagnostic.join(document.getDiagnostics())
+    assert document.findById("mixer").getNumChildComponents() == 0

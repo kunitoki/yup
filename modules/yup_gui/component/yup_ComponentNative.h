@@ -308,6 +308,16 @@ public:
         */
         Options& withRepaintMode (RepaintMode newRepaintMode) noexcept;
 
+        /** The identifier of the canvas in the HTML document when running in an Emscripten environment.
+        
+            @param newCanvasId The identifier of the canvas element in the HTML document.
+
+            @return Reference to this Options object for method chaining.
+
+            @see emscriptenCanvasId
+       */
+       Options& withCanvasId (const String& newCanvasId) noexcept;
+
         /** The configuration flags for the component. */
         Flags flags = defaultFlags;
         /** The graphics API to use for rendering. */
@@ -324,6 +334,8 @@ public:
         bool updateOnlyWhenFocused = false;
         /** How dirty rectangles are turned into repaint work. */
         RepaintMode repaintMode = RepaintMode::disjointRegions;
+        /** Identifier of the canvas in the HTML document when running in an Emscripten environment. */
+        String emscriptenCanvasId = "#canvas";
     };
 
     //==============================================================================

@@ -2741,7 +2741,7 @@ void registerYupGuiBindings (py::module_& m)
         .def ("getNumItems", &BindingProvider::getNumItems, "list"_a,
               "Returns how many records a list of the provider holds, or None for a name that is no list.")
         .def ("getItem", &BindingProvider::getItem, "list"_a, "index"_a, py::return_value_policy::reference_internal,
-              "Returns a record of a list, a provider of its own values, or None past the end of the list. A Python subclass keeps its records, and returns the same object for a record for as long as it is in the list.")
+              "Returns a record of a list, a provider of its own values, or None past the end of the list. A Python subclass keeps its records, and returns the same object for a record for as long as it is in the list: a record it does not keep is another each time, so what shows it is made again.")
         .def ("getTextForValue", &BindingProvider::getTextForValue, "name"_a, "value"_a,
               "Returns the text a value of a property is shown as, or None to leave it to whoever shows it.")
         .def ("getValueForText", &BindingProvider::getValueForText, "name"_a, "text"_a,

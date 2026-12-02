@@ -347,9 +347,12 @@ Section {
 
 - It is written once, among the components of the block: in the block itself
   or in any component it holds, also inside a `repeat` or an `if`, which makes
-  the children as many times, or only while the condition holds.
+  the children as many times, or only while the condition holds: they are
+  nowhere else meanwhile.
 - The children stay those of the document: their IDs are seen where the
-  component is used (`cutoff` above), and `root` is not the `Section`.
+  component is used (`cutoff` above), and `root` is not the `Section`. Made
+  once a turn by a `repeat`, they have the IDs of their turn, as everything a
+  `repeat` makes: they read one another, and are not seen from outside.
 - A component made of another one passes its children on by writing
   `children;` among the children of that one:
   `component Card : Section { title: "Card"; children; }`.

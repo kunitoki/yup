@@ -1932,8 +1932,9 @@ TEST_F (YuiBuilderTests, ADeclaredComponentTellsWhereTheChildrenOfItsUsesGo)
     EXPECT_EQ (dynamic_cast<Label*> (mix->getChildComponent (1)->getChildComponent (1))->getText(), String ("0.25"));
     EXPECT_EQ (dynamic_cast<Label*> (builder.findById ("outside"))->getText(), String ("0.25"));
 
-    // A condition around their place makes them or not
+    // A condition around their place makes them or not: they are nowhere else while it does not hold
     auto* closed = builder.findById ("closed");
+    EXPECT_EQ (describe (closed), "Label Row Label");
     EXPECT_EQ (describe (closed->getChildComponent (1)), "");
 
     closed->setProperty ("expanded", true);
@@ -1942,6 +1943,61 @@ TEST_F (YuiBuilderTests, ADeclaredComponentTellsWhereTheChildrenOfItsUsesGo)
 
     // A component made of another passes them on
     EXPECT_EQ (describe (builder.findById ("titled")->getChildComponent (1)), "TextButton");
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+}
+
+TEST_F (YuiBuilderTests, ARepeatAroundThePlaceOfTheChildrenMakesThemInEachTurn)
+{
+    YuiBuilder builder;
+
+    const auto result = builder.build (parse (R"yui(
+        component Lanes : Column {
+            property count: integer = 2;
+
+            repeat lane in 0 .. root.count { Row { children; } }
+        }
+
+        Column {
+            Lanes {
+                id: lanes;
+                Slider { id: level; value: 0.25; }
+                Label { text: format ("%.2f", level.value); }
+            }
+        })yui"));
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    auto* lanes = builder.findById ("lanes");
+    ASSERT_NE (lanes, nullptr);
+    ASSERT_EQ (lanes->getNumChildComponents(), 2);
+
+    // Each turn has its own, with ids of its own: a label follows the slider of its turn
+    for (int lane = 0; lane < 2; ++lane)
+    {
+        auto* row = lanes->getChildComponent (lane);
+        ASSERT_EQ (row->getNumChildComponents(), 2);
+
+        auto* level = dynamic_cast<Slider*> (row->getChildComponent (0));
+        auto* readout = dynamic_cast<Label*> (row->getChildComponent (1));
+        ASSERT_NE (level, nullptr);
+        ASSERT_NE (readout, nullptr);
+
+        level->setValue (0.5 + 0.25 * lane);
+        EXPECT_EQ (readout->getText(), String (0.5 + 0.25 * lane, 2));
+    }
+
+    EXPECT_EQ (dynamic_cast<Label*> (lanes->getChildComponent (0)->getChildComponent (1))->getText(), String ("0.50"));
+
+    // One more turn makes them once more, and keeps the ones made
+    auto* first = lanes->getChildComponent (0)->getChildComponent (0);
+    lanes->setProperty ("count", 3);
+    builder.applyPendingChanges();
+
+    lanes = builder.findById ("lanes");
+    ASSERT_EQ (lanes->getNumChildComponents(), 3);
+    EXPECT_EQ (lanes->getChildComponent (0)->getChildComponent (0), first);
+    EXPECT_EQ (lanes->getChildComponent (2)->getNumChildComponents(), 2);
     EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
 }
 

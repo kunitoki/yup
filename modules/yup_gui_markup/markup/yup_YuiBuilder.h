@@ -374,6 +374,7 @@ private:
         String error;
         bool isResolving = false;
         bool isInstantiating = false;
+        bool hasChildrenPlace = false;
     };
 
     // A component, identified by the element it was built from (the use site for a composite), its parent
@@ -564,9 +565,11 @@ private:
         DataTree use;
         Scope* scope = nullptr;
         DataTree marker;
+        int numRepeatsAround = 0;
     };
 
     std::vector<ChildrenSlot> childrenSlots;
+    int numRepeatsAround = 0;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YuiBuilder)
 };

@@ -54,8 +54,14 @@ std::unique_ptr<TreeViewItem> TreeViewItem::removeSubItem (int index)
     if (! isPositiveAndBelow (index, getNumSubItems()))
         return {};
 
+    // What the view tells of the removal may change the tree, down to this item no longer being in it
     if (ownerView != nullptr)
-        ownerView->subItemRemoving (*subItems[static_cast<size_t> (index)]);
+    {
+        index = ownerView->subItemRemoving (*this, index);
+
+        if (index < 0)
+            return {};
+    }
 
     auto removed = std::move (subItems[static_cast<size_t> (index)]);
     subItems.erase (subItems.begin() + index);
@@ -89,8 +95,8 @@ void TreeViewItem::clearSubItems()
     if (subItems.empty())
         return;
 
-    if (ownerView != nullptr)
-        ownerView->subItemsClearing (*this);
+    if (ownerView != nullptr && ! ownerView->subItemsClearing (*this))
+        return;
 
     // Detach first, so nothing reaches the view while the items are being deleted.
     for (auto& item : subItems)
@@ -333,6 +339,7 @@ void TreeViewItem::setOwnerViewRecursively (TreeView* newOwnerView) noexcept
 {
     ownerView = newOwnerView;
     rowIndex = -1;
+    wasToldSelected = false;
 
     for (auto& item : subItems)
         item->setOwnerViewRecursively (newOwnerView);

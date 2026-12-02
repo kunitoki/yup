@@ -170,7 +170,8 @@ SDLComponentNative::SDLComponentNative (Component& component,
     }
 
 #if YUP_EMSCRIPTEN
-    // Keep pointer events flowing to the canvas while a button is held outside of it, like SDL mouse auto capture on desktop
+    canvasId = options.emscriptenCanvasId;
+
     // clang-format off
     EM_ASM ({
         var canvas = document.querySelector (UTF8ToString ($0));
@@ -183,8 +184,6 @@ SDLComponentNative::SDLComponentNative (Component& component,
             try { canvas.setPointerCapture (event.pointerId); } catch (e) {}
         });
 
-        // A button released where the page gets no pointerup (another frame or window) stays down for SDL, so the first
-        // event telling it is up releases it where it was last held, ahead of the SDL listeners that would drag with it
         var heldButtons = 0;
         var heldX = 0;
         var heldY = 0;
@@ -223,11 +222,11 @@ SDLComponentNative::SDLComponentNative (Component& component,
             }
         };
 
-        "pointerdown pointermove pointerup pointerenter pointerleave pointercancel lostpointercapture".split (" ").forEach (function (type)
+        ["pointerdown", "pointermove", "pointerup", "pointerenter", "pointerleave", "pointercancel", "lostpointercapture"].forEach (function (type)
         {
             canvas.addEventListener (type, trackHeldButtons, true);
         });
-    }, SDL_GetStringProperty (SDL_GetWindowProperties (window), SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, "#canvas"));
+    }, SDL_GetStringProperty (SDL_GetWindowProperties (window), SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, canvasId.toRawUTF8()));
     // clang-format on
 #endif
 
@@ -734,7 +733,7 @@ void SDLComponentNative::setBounds (const Rectangle<int>& newBounds)
                        jmax (0, newBounds.getWidth()),
                        jmax (0, newBounds.getHeight()));
 
-    emscripten_set_element_css_size ("#canvas",
+    emscripten_set_element_css_size (canvasId.toRawUTF8(),
                                      jmax (0, newBounds.getWidth()),
                                      jmax (0, newBounds.getHeight()));
 
@@ -844,7 +843,7 @@ void SDLComponentNative::setFullScreen (bool shouldBeFullScreen)
         lastScreenBounds = screenBounds;
 
 #if YUP_EMSCRIPTEN
-        emscripten_request_fullscreen ("#canvas", false);
+        emscripten_request_fullscreen (canvasId.toRawUTF8(), false);
 #else
         SDL_SetWindowFullscreen (window, true);
 #endif

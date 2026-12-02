@@ -287,6 +287,24 @@ bool ComponentInputSignals::pressed (const Component::BailOutChecker& bailOutChe
 {
     const auto touchIndex = event.getTouchIndex();
 
+    if (auto* held = findPress (touchIndex); held != nullptr
+                                             && event.getButtons() != held->event.getButtons()
+                                             && (event.getButtons() & held->event.getButtons()) == held->event.getButtons())
+    {
+        const auto isTaken = held->isTaken;
+
+        held->event = event;
+        held->hasMoved = true;
+
+        if (longPressTimer != nullptr && longPressTimer->touchIndex == touchIndex)
+            longPressTimer->stopTimer();
+
+        if (has (press))
+            emit (press, makePointerEvent (event));
+
+        return isTaken;
+    }
+
     endPress (touchIndex);
     presses.push_back ({ touchIndex, event, event.getPosition(), event.getScreenPosition() });
 
@@ -343,7 +361,7 @@ bool ComponentInputSignals::dragged (const MouseEvent& event)
 bool ComponentInputSignals::released (const Component::BailOutChecker& bailOutChecker, Component& owner, const MouseEvent& event)
 {
     const auto touchIndex = event.getTouchIndex();
-    const auto* found = findPress (touchIndex);
+    auto* found = findPress (touchIndex);
 
     if (found == nullptr)
         return false;
@@ -351,9 +369,19 @@ bool ComponentInputSignals::released (const Component::BailOutChecker& bailOutCh
     const auto ended = *found;
     const auto position = event.getPosition();
     const auto screenPosition = event.getScreenPosition();
+    const auto stillDown = static_cast<MouseEvent::Buttons> (event.getButtons() & ended.event.getButtons());
 
-    // The buttons of a release are the ones that were pressed, as the release itself holds none
-    const auto releaseEvent = event.withButtons (ended.event.getButtons());
+    const auto releaseEvent = event.withButtons (static_cast<MouseEvent::Buttons> (ended.event.getButtons() & ~stillDown));
+
+    if (stillDown != MouseEvent::noButtons)
+    {
+        found->event = ended.event.withButtons (stillDown);
+
+        if (has (release))
+            emit (release, makeDragEvent (releaseEvent, ended.start, screenPosition - ended.screenPosition));
+
+        return ended.isTaken;
+    }
 
     endPress (touchIndex);
 

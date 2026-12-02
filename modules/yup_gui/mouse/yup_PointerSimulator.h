@@ -81,11 +81,30 @@ public:
     */
     Component* press (MouseEvent::Buttons button = MouseEvent::leftButton, KeyModifiers modifiers = {});
 
-    /** Releases the button pressed.
+    /** Presses one more button while another is pressed, as a second button of a mouse going down.
+
+        It is one more button of the same press, given to the component pressed. With no button
+        pressed it is press().
+
+        @param button  The button to press.
+
+        @returns The component pressed, or nullptr.
+    */
+    Component* pressAlso (MouseEvent::Buttons button);
+
+    /** Releases the buttons pressed.
 
         @returns The component that was pressed, nullptr when none was or when it is gone.
     */
     Component* release();
+
+    /** Releases one of the buttons pressed: the press ends with the last of them.
+
+        @param button  The button to release.
+
+        @returns The component pressed, nullptr when none is or when it is gone.
+    */
+    Component* release (MouseEvent::Buttons button);
 
     /** Takes the pointer out of the component, as when it leaves a window. */
     void leave();

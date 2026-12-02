@@ -164,6 +164,56 @@ TEST_F (ComponentInputSignalsTests, ATakenPressIsWithheldFromTheComponentWithIts
     target.removeMouseListener (&listener);
 }
 
+TEST_F (ComponentInputSignalsTests, ASecondButtonIsOneMoreOfAPressThatStaysTaken)
+{
+    // The handler takes the left button and leaves the right one
+    connect (target, "onPress", [this] (const Array<var>& arguments)
+    {
+        signals.add ("onPress");
+
+        if (! static_cast<bool> (arguments[0]["right"]))
+            arguments[0].getDynamicObject()->setProperty ("taken", true);
+    });
+
+    record (target, "onRelease");
+    record (target, "onClick");
+
+    pointer.moveTo ({ 30.0f, 40.0f });
+    pointer.press (MouseEvent::leftButton);
+    pointer.pressAlso (MouseEvent::rightButton);
+
+    pointer.release (MouseEvent::leftButton);
+    EXPECT_TRUE (static_cast<bool> (lastEvent["left"]));
+    EXPECT_FALSE (static_cast<bool> (lastEvent["right"]));
+
+    pointer.release (MouseEvent::rightButton);
+    EXPECT_TRUE (static_cast<bool> (lastEvent["right"]));
+
+    // The component saw nothing of the press, down to the release of its last button, and two buttons are no click
+    EXPECT_EQ (signals, StringArray ({ "onPress", "onPress", "onRelease", "onRelease" }));
+    EXPECT_TRUE (target.events.isEmpty());
+}
+
+TEST_F (ComponentInputSignalsTests, ASecondButtonIsOneMoreOfAPressThatStaysTheComponents)
+{
+    // The handler leaves the left button and takes the right one
+    connect (target, "onPress", [] (const Array<var>& arguments)
+    {
+        if (static_cast<bool> (arguments[0]["right"]))
+            arguments[0].getDynamicObject()->setProperty ("taken", true);
+    });
+
+    pointer.moveTo ({ 30.0f, 40.0f });
+    pointer.press (MouseEvent::leftButton);
+    pointer.pressAlso (MouseEvent::rightButton);
+    pointer.moveTo ({ 60.0f, 40.0f });
+    pointer.release (MouseEvent::leftButton);
+    pointer.release (MouseEvent::rightButton);
+
+    // The component goes on getting the press it was given, with its drags and the releases that end it
+    EXPECT_EQ (target.events, StringArray ({ "down", "down", "drag", "up", "up" }));
+}
+
 TEST_F (ComponentInputSignalsTests, AClickIsAPressReleasedOverTheComponentWithoutMoving)
 {
     record (target, "onClick");

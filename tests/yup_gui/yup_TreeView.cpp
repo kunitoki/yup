@@ -36,6 +36,13 @@ protected:
             : name (std::move (name))
             , container (isContainer)
         {
+            // An item may be made where a destroyed one was
+            std::erase (destroyedItems, this);
+        }
+
+        ~TestItem() override
+        {
+            destroyedItems.push_back (this);
         }
 
         String getItemText() const override { return name; }
@@ -46,6 +53,12 @@ protected:
 
         void itemOpennessChanged (bool isNowOpen) override
         {
+            if (std::find (destroyedItems.begin(), destroyedItems.end(), this) != destroyedItems.end())
+            {
+                ++numToldOnceDestroyed;
+                return;
+            }
+
             ++opennessChangeCount;
 
             if (! isNowOpen || lazyChildren <= 0 || getNumSubItems() > 0)
@@ -71,6 +84,9 @@ protected:
         void itemSelectionChanged (bool isNowSelected) override
         {
             selectionChanges.push_back (isNowSelected);
+
+            if (onSelectionChange)
+                onSelectionChange (isNowSelected);
         }
 
         void itemEntered() override { ++enteredCount; }
@@ -115,6 +131,7 @@ protected:
         int enteredCount = 0;
         int exitedCount = 0;
         std::function<void()> onExited;
+        std::function<void (bool)> onSelectionChange;
         std::vector<bool> selectionChanges;
         bool draggable = true;
         bool acceptsDrops = true;
@@ -124,6 +141,9 @@ protected:
 
     void SetUp() override
     {
+        destroyedItems.clear();
+        numToldOnceDestroyed = 0;
+
         tree = std::make_unique<TreeView>();
         tree->setBounds (0.0f, 0.0f, 300.0f, 240.0f);
         tree->setVisible (true);
@@ -281,6 +301,9 @@ protected:
     }
 
     std::unique_ptr<TreeView> tree;
+
+    inline static std::vector<const TreeViewItem*> destroyedItems;
+    inline static int numToldOnceDestroyed = 0;
 };
 
 //==============================================================================
@@ -800,6 +823,166 @@ TEST_F (TreeViewTests, TurningSelectionOffReportsTheDeselection)
 
     EXPECT_EQ (0, tree->getNumSelectedItems());
     EXPECT_EQ ((std::vector<bool> { true, false }), b.selectionChanges);
+    EXPECT_EQ (1, selectionChanges);
+}
+
+TEST_F (TreeViewTests, AnItemToldItIsNoLongerSelectedMayRemoveTheOneToBeToldItIs)
+{
+    auto& root = buildTree();
+    root.setOpen (true);
+    auto& b = find ("b");
+    auto& c = find ("c");
+    b.setSelected (true);
+
+    std::unique_ptr<TreeViewItem> removed;
+
+    b.onSelectionChange = [&] (bool isNowSelected)
+    {
+        if (! isNowSelected)
+            removed = root.removeSubItem (2);
+    };
+
+    c.setSelected (true, true);
+
+    // Removed before it was told it is selected, it is told nothing
+    ASSERT_EQ (removed.get(), &c);
+    EXPECT_TRUE (c.selectionChanges.empty());
+    EXPECT_EQ (0, tree->getNumSelectedItems());
+    EXPECT_EQ ("root,a,b", rowNames());
+}
+
+TEST_F (TreeViewTests, AnItemToldItIsNoLongerSelectedMayRemoveAnotherToBeToldTheSame)
+{
+    auto& root = buildTree();
+    root.setOpen (true);
+    tree->setSelectionMode (ListBox::SelectionMode::multiple);
+
+    auto& b = find ("b");
+    auto& c = find ("c");
+    b.setSelected (true, false);
+    c.setSelected (true, false);
+    ASSERT_EQ (2, tree->getNumSelectedItems());
+
+    std::unique_ptr<TreeViewItem> removed;
+
+    b.onSelectionChange = [&] (bool isNowSelected)
+    {
+        if (! isNowSelected)
+            removed = root.removeSubItem (2);
+    };
+
+    std::vector<bool> wasInTheTreeWhenTold;
+
+    c.onSelectionChange = [&] (bool)
+    {
+        wasInTheTreeWhenTold.push_back (c.getOwnerView() != nullptr);
+    };
+
+    tree->clearSelectedItems();
+
+    // It is told while it is still an item of the tree, and once
+    ASSERT_EQ (removed.get(), &c);
+    EXPECT_EQ ((std::vector<bool> { true, false }), c.selectionChanges);
+    EXPECT_EQ ((std::vector<bool> { true }), wasInTheTreeWhenTold);
+}
+
+TEST_F (TreeViewTests, AnItemDeselectedBeforeItIsToldItIsSelectedIsToldNothing)
+{
+    auto& root = buildTree();
+    root.setOpen (true);
+    auto& b = find ("b");
+    auto& c = find ("c");
+    b.setSelected (true);
+
+    int selectionChanges = 0;
+    tree->onSelectionChanged = [&] { ++selectionChanges; };
+
+    b.onSelectionChange = [&] (bool isNowSelected)
+    {
+        if (! isNowSelected)
+            tree->clearSelectedItems();
+    };
+
+    c.setSelected (true, true);
+
+    EXPECT_EQ (0, tree->getNumSelectedItems());
+    EXPECT_EQ ((std::vector<bool> { true, false }), b.selectionChanges);
+    EXPECT_TRUE (c.selectionChanges.empty());
+    EXPECT_EQ (1, selectionChanges);
+}
+
+TEST_F (TreeViewTests, AnItemBeingRemovedMayRemoveAnotherWhenToldItIsNoLongerSelected)
+{
+    auto& root = buildTree();
+    root.setOpen (true);
+    auto& b = find ("b");
+    b.setSelected (true);
+
+    std::unique_ptr<TreeViewItem> first;
+
+    b.onSelectionChange = [&] (bool isNowSelected)
+    {
+        if (! isNowSelected)
+            first = root.removeSubItem (0);
+    };
+
+    const auto removed = root.removeSubItem (1);
+
+    // The one asked for is the one removed, wherever the other left it
+    EXPECT_EQ (removed.get(), &b);
+    ASSERT_NE (first, nullptr);
+    EXPECT_EQ (first->getItemText(), "a");
+    EXPECT_EQ ("root,c", rowNames());
+}
+
+TEST_F (TreeViewTests, AnItemToldItIsNoLongerSelectedMayDeleteTheItemClosingOverIt)
+{
+    auto& root = buildTree();
+    root.setOpen (true);
+    auto& a = find ("a");
+    a.setOpen (true);
+
+    auto& a0 = find ("a0");
+    a0.setSelected (true);
+
+    // Closing its parent moves the selection there, which the item answers by deleting the parent with itself
+    a0.onSelectionChange = [&] (bool isNowSelected)
+    {
+        if (! isNowSelected)
+            root.removeSubItem (0);
+    };
+
+    a.setOpen (false);
+
+    EXPECT_EQ (0, numToldOnceDestroyed);
+    EXPECT_EQ ("root,b,c", rowNames());
+    EXPECT_EQ (0, tree->getNumSelectedItems());
+}
+
+TEST_F (TreeViewTests, AnItemToldItIsNoLongerSelectedMayReplaceTheRoot)
+{
+    auto& root = buildTree();
+    root.setOpen (true);
+    tree->setSelectionMode (ListBox::SelectionMode::multiple);
+
+    auto& b = find ("b");
+    auto& c = find ("c");
+    b.setSelected (true, false);
+    c.setSelected (true, false);
+
+    int selectionChanges = 0;
+    tree->onSelectionChanged = [&] { ++selectionChanges; };
+
+    b.onSelectionChange = [&] (bool isNowSelected)
+    {
+        if (! isNowSelected)
+            tree->setRootItem (std::make_unique<TestItem> ("other"));
+    };
+
+    tree->clearSelectedItems();
+
+    EXPECT_EQ ("other", rowNames());
+    EXPECT_EQ (0, tree->getNumSelectedItems());
     EXPECT_EQ (1, selectionChanges);
 }
 

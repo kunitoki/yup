@@ -113,6 +113,10 @@ class Session(yup.BindingProvider):
         self.notifyListChanged("tracks")
 ```
 
+A record made each time it is asked for is another record each time: the
+components showing it are made again whenever the list changes, where a record
+the model keeps has its components kept with it.
+
 The document keeps the provider given to `setModel` alive, and the undo manager
 given to `setUndoManager`. A `YuiLoader` keeps its document alive.
 
@@ -128,6 +132,9 @@ script that runs none applies it with `document.applyPendingChanges()`.
   `ValueError` carrying the first problem, where C++ returns a `ResultValue`.
 - `yup.YuiParser.parse (text)` returns a `ParseResult` with its `document`,
   `diagnostics` and `wasOk()`.
+- An exception a model raises while a document is made, as from `getValue` or
+  `getItem`, is raised by the call making it: `loadFromString`, `load` or
+  `applyPendingChanges`. The document is loaded again once the model answers.
 
 ## Reflection
 

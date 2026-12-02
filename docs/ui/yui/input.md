@@ -136,7 +136,10 @@ each statement is a call, a block in braces or another `if`.
   take.
 
 A press is taken whole. A `Slider` whose right press is taken never starts a
-drag with it, and the mouse listeners added from C++ are still told.
+drag with it, and the mouse listeners added from C++ are still told. A second
+button going down during a press is one more `onPress` of the same press,
+which stays taken or not as its first button made it, until the last button
+is up: `onRelease` is emitted for each, and two buttons are no click.
 
 ## Dragging a value
 
