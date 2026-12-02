@@ -366,7 +366,7 @@ turns it off, for example on a build server using a compiler cache.
 
 ##### Emscripten / WebAssembly
 
-These arguments only affect the Emscripten build and are ignored elsewhere.
+These arguments only affect the Emscripten build and are ignored elsewhere. Release builds are linked without the Emscripten runtime assertions and stack overflow checks (`-sASSERTIONS=1 -sSTACK_OVERFLOW_CHECK=2`), which the other configurations keep.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
