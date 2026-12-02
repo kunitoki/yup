@@ -694,6 +694,48 @@ public:
             .description = std::move (description) });
     }
 
+    /** Declares a property naming one modifier key: `none`, `shift`, `ctrl`, `alt` or `command`.
+
+        The getter returns the KeyModifiers the component holds and the setter takes those of the name.
+        Keys given together in code have no name, and read as an empty text.
+
+        @param name          The name of the property.
+        @param getter        Returns the KeyModifiers of the component.
+        @param setter        Gives the component the KeyModifiers of a name.
+        @param defaultName   The name of the key a new component has.
+        @param description   What the key does.
+    */
+    template <class Getter, class Setter>
+    ComponentTypeBuilder& modifier (Identifier name,
+                                    Getter getter,
+                                    Setter setter,
+                                    const String& defaultName,
+                                    String description = {})
+    {
+        const StringArray names { "none", "shift", "ctrl", "alt", "command" };
+        const std::vector<int> masks { 0, KeyModifiers::shiftMask, KeyModifiers::controlMask, KeyModifiers::altMask, KeyModifiers::commandMask };
+
+        return addProperty (ComponentProperty {
+            .name = std::move (name),
+            .type = ComponentProperty::Type::enumeration,
+            .defaultValue = defaultName,
+            .getter = [names, masks, getter = std::move (getter)] (const Component& c)
+            {
+                const auto flags = std::invoke (getter, static_cast<const T&> (c)).getFlags();
+                const auto found = std::find (masks.begin(), masks.end(), flags);
+
+                return var (found != masks.end() ? names[static_cast<int> (found - masks.begin())] : String());
+            },
+            .setter = [names, masks, setter = std::move (setter)] (Component& c, const var& v)
+            {
+                if (const auto index = names.indexOf (v.toString()); index >= 0)
+                    std::invoke (setter, static_cast<T&> (c), KeyModifiers (masks[static_cast<std::size_t> (index)]));
+            },
+            .isStyleable = false,
+            .enumValues = names,
+            .description = std::move (description) });
+    }
+
     /** Declares a read-only array property whose elements are read where the component keeps them.
 
         The getter returns a `Span<const ElementType>` over elements the component holds in one block,

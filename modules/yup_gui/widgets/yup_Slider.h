@@ -382,6 +382,22 @@ public:
     /** Returns the modifier keys a click is held with to bring the default value back. */
     KeyModifiers getResetModifiers() const;
 
+    /** Sets whether a drag goes on past the edges of the screen, with the cursor hidden. Off by default.
+
+        The cursor shows again when the drag ends: on the thumb of a linear or two-value slider, and
+        where it was pressed for the others. What of the drag goes past an end of the range is dropped,
+        so the value moves as soon as the drag turns back. Where the window can't do it, the drag stops
+        at the edges of the screen as it does without.
+
+        @param shouldBeUnbounded True for a drag as long as the mouse moves.
+
+        @see Component::enableUnboundedMouseMovement
+    */
+    void setUnboundedDrag (bool shouldBeUnbounded);
+
+    /** Returns true if a drag goes on past the edges of the screen. */
+    bool isUnboundedDrag() const;
+
     /** Sets the velocity-based sensitivity for mouse wheel and fine dragging.
 
         @param sensitivity Multiplier for velocity-based movement
@@ -486,6 +502,7 @@ private:
     void sendRangeChanged (const NormalisableRange<double>& previousRange);
 
     void updateValueFromMousePosition (Point<float> mousePos, DragMode dragMode);
+    void restartDragFrom (Point<float> position);
     double getDragScale (const KeyModifiers& modifiers) const;
     bool updateValueFromKeypress (const KeyPress& key);
     void resetToDefaultValue();
@@ -525,6 +542,7 @@ private:
     double fineDragScale = 0.1;
     KeyModifiers fineDragModifiers { KeyModifiers::shiftMask };
     KeyModifiers resetModifiers { KeyModifiers::altMask };
+    bool unboundedDrag = false;
     double velocitySensitivity = 1.0;
     double velocityThreshold = 1.0;
     double velocityOffsetThreshold = 0.0;

@@ -160,6 +160,17 @@ public:
         return modifiers & modifiersToTest;
     }
 
+    /** Tests if every one of the given modifier flags is active.
+
+        @param modifiersToTest The modifier flags that are all to be active.
+
+        @return True if they are all active, false if one is not or if none is given.
+    */
+    [[nodiscard]] constexpr bool testAllFlags (int modifiersToTest) const noexcept
+    {
+        return modifiersToTest != 0 && (modifiers & modifiersToTest) == modifiersToTest;
+    }
+
     //==============================================================================
     /** Compares this KeyModifiers object to another for equality.
 

@@ -82,8 +82,8 @@ Row {
         Field {
             name: "Rotary";
             flexGrow: 2;
-            Slider { id: knob; sliderType: rotaryVerticalDrag; value: 0.3; preferredWidth: 56; }
-            Slider { sliderType: rotaryHorizontalDrag; value <=> knob.value; preferredWidth: 56; }
+            Slider { id: knob; sliderType: rotaryVerticalDrag; value: 0.3; unboundedDrag: true; preferredWidth: 56; }
+            Slider { sliderType: rotaryHorizontalDrag; value <=> knob.value; unboundedDrag: true; preferredWidth: 56; }
             Slider { sliderType: linearVertical; value <=> knob.value; preferredWidth: 28; }
             Component { flexGrow: 1; }
             Label { class: readout; text: format ("%.2f", knob.value); preferredWidth: 64; }
@@ -158,7 +158,7 @@ Row {
             Column {
                 id: pad;
                 title: "Pad";
-                JoystickComponent { flexGrow: 1; onValueChanged: action ("pad"); }
+                JoystickComponent { flexGrow: 1; unboundedDrag: true; onValueChanged: action ("pad"); }
             }
 
             Column {

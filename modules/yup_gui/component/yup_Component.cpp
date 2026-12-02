@@ -1704,6 +1704,27 @@ MouseCursor Component::getMouseCursor() const
     return mouseCursor;
 }
 
+void Component::enableUnboundedMouseMovement (bool shouldBeEnabled, std::optional<Point<float>> cursorPosition)
+{
+    auto* nativeComponent = getNativeComponent();
+    if (nativeComponent == nullptr || nativeComponent->getPointerTarget() != this)
+        return;
+
+    if (cursorPosition.has_value())
+        cursorPosition = localToScreen (*cursorPosition) - getTopLevelScreenOrigin();
+
+    nativeComponent->enableUnboundedMouseMovement (shouldBeEnabled, cursorPosition);
+}
+
+bool Component::isUnboundedMouseMovementEnabled() const
+{
+    const auto* nativeComponent = getNativeComponent();
+
+    return nativeComponent != nullptr
+        && nativeComponent->getPointerTarget() == this
+        && nativeComponent->isUnboundedMouseMovementEnabled();
+}
+
 //==============================================================================
 
 void Component::setWantsKeyboardFocus (bool wantsFocus)

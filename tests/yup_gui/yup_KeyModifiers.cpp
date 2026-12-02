@@ -194,6 +194,15 @@ TEST (KeyModifiersTests, TestFlagsMultiple)
     EXPECT_TRUE (modifiers.testFlags (KeyModifiers::shiftMask | KeyModifiers::controlMask));
 }
 
+TEST (KeyModifiersTests, TestAllFlagsNeedsEveryFlagAndAtLeastOne)
+{
+    KeyModifiers modifiers (KeyModifiers::shiftMask | KeyModifiers::controlMask);
+    EXPECT_TRUE (modifiers.testAllFlags (KeyModifiers::shiftMask));
+    EXPECT_TRUE (modifiers.testAllFlags (KeyModifiers::shiftMask | KeyModifiers::controlMask));
+    EXPECT_FALSE (modifiers.testAllFlags (KeyModifiers::shiftMask | KeyModifiers::altMask));
+    EXPECT_FALSE (modifiers.testAllFlags (0));
+}
+
 TEST (KeyModifiersTests, Equality)
 {
     EXPECT_TRUE (KeyModifiers (0x0001) == KeyModifiers (0x0001));

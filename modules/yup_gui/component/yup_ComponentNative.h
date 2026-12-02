@@ -635,6 +635,22 @@ public:
     */
     virtual void cancelCurrentMouseGesture() = 0;
 
+    /** Lets the mouse press in flight move past the edges of the screen, with the cursor hidden.
+
+        It ends with the press, when the window loses the focus and when it is destroyed. Windows
+        that can't do it, and a press made by a finger, ignore the request.
+
+        @param shouldBeEnabled  True to hide the cursor and let the press move freely, false to show it again.
+        @param cursorPosition   Where the cursor shows again when disabling, in the coordinates of the
+                                top level component. Not given, it is where it was hidden.
+
+        @see Component::enableUnboundedMouseMovement
+    */
+    virtual void enableUnboundedMouseMovement (bool shouldBeEnabled, std::optional<Point<float>> cursorPosition = {}) { ignoreUnused (shouldBeEnabled, cursorPosition); }
+
+    /** Returns true while the mouse press in flight moves past the edges of the screen. */
+    virtual bool isUnboundedMouseMovementEnabled() const { return false; }
+
     //==============================================================================
     /** Starts text input for the specified component.
 

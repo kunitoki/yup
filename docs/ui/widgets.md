@@ -28,13 +28,16 @@ labels and text editors covered by [component basics](component-basics.md).
 
 ## Typing the value of a control
 
-A `Slider` drags finer while a modifier key is held, and goes back to its
-default value on a click with another one:
+A `Slider` drags finer while a modifier key is held, can drag past the edges
+of the screen with its cursor hidden (see
+[Unbounded mouse movement](component-basics.md#unbounded-mouse-movement)), and
+goes back to its default value on a click with another key:
 
 ```cpp
 slider.setMouseDragSensitivity (0.3);
 slider.setFineDragScale (0.1);                         // ten times slower...
 slider.setFineDragModifiers (KeyModifiers::shiftMask); // ...while Shift is held, for a drag and the wheel
+slider.setUnboundedDrag (true);                        // no screen edge stops the drag, the cursor comes back on the thumb
 slider.setResetModifiers (KeyModifiers::altMask);      // Alt+click brings the default value back
 ```
 

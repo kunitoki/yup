@@ -1127,6 +1127,33 @@ public:
      */
     virtual MouseCursor getMouseCursor() const;
 
+    /**
+        Lets the mouse press this component holds move past the edges of the screen, with the cursor hidden.
+
+        Call it while the component is pressed, from mouseDown() or mouseDrag(): the drag then goes on
+        for as far as the mouse moves, with positions that can be far outside of the window. It ends
+        with the press at the latest, the cursor showing again where it was hidden.
+
+        The cursor is kept where it was hidden on macOS, Windows and X11, and the pointer is locked in a
+        browser, which shows the cursor again where it was locked. Nothing happens
+        on Wayland, for a finger, on a component that holds no press and on a component in no window:
+        the press then stops at the edges of the screen, as it does without this.
+
+        @param shouldBeEnabled  True to hide the cursor and let the press move freely, false to show it again.
+        @param cursorPosition   Where the cursor shows again when disabling, in the coordinates of this
+                                component and within its window. Not given, it is where it was hidden.
+
+        @see isUnboundedMouseMovementEnabled
+     */
+    void enableUnboundedMouseMovement (bool shouldBeEnabled, std::optional<Point<float>> cursorPosition = {});
+
+    /**
+        Returns true while the mouse press this component holds moves past the edges of the screen.
+
+        @see enableUnboundedMouseMovement
+     */
+    bool isUnboundedMouseMovementEnabled() const;
+
     //==============================================================================
     /**
         Set if the component wants keyboard focus.

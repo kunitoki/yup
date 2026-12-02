@@ -30,6 +30,9 @@ struct JoystickComponentIds
     static inline const Identifier grabMode { "grabMode" };
     static inline const Identifier thumbSize { "thumbSize" };
     static inline const Identifier snapBack { "snapBack" };
+    static inline const Identifier fineDragScale { "fineDragScale" };
+    static inline const Identifier fineDragModifier { "fineDragModifier" };
+    static inline const Identifier unboundedDrag { "unboundedDrag" };
     static inline const Identifier dragging { "dragging" };
 };
 
@@ -121,6 +124,9 @@ const ComponentTypeInfo& JoystickComponent::getClassTypeInfo()
         return builder.enumeration (JoystickComponentIds::grabMode, { "anywhere", "thumb" }, &JoystickComponent::getGrabMode, &JoystickComponent::setGrabMode, "Which part of the component reacts to the mouse.")
             .property (JoystickComponentIds::thumbSize, &JoystickComponent::getThumbSize, &JoystickComponent::setThumbSize, 16.0f, "The diameter of the thumb, in points.")
             .property (JoystickComponentIds::snapBack, &JoystickComponent::isSnapBack, &JoystickComponent::setSnapBack, false, "Whether the thumb returns to the defaults when released.")
+            .property (JoystickComponentIds::fineDragScale, &JoystickComponent::getFineDragScale, &JoystickComponent::setFineDragScale, 0.1, "What the movement of a drag is multiplied by while the fine drag modifier is held.")
+            .modifier (JoystickComponentIds::fineDragModifier, &JoystickComponent::getFineDragModifiers, &JoystickComponent::setFineDragModifiers, "shift", "The key that makes a drag fine while it is held.")
+            .property (JoystickComponentIds::unboundedDrag, &JoystickComponent::isUnboundedDrag, &JoystickComponent::setUnboundedDrag, false, "Whether a drag goes on past the edges of the screen, with the cursor hidden until it ends.")
             .state (JoystickComponentIds::dragging, &JoystickComponent::isDragging)
             .signal ("onValueChanged", &JoystickComponent::onValueChanged, "Emitted with both values when either changes.", { { Identifier ("x"), ComponentProperty::Type::number }, { Identifier ("y"), ComponentProperty::Type::number } })
             .signal ("onDragStarted", &JoystickComponent::onDragStarted, "Emitted when a drag starts.")
@@ -268,7 +274,10 @@ bool JoystickComponent::hitTest (float x, float y)
 
 void JoystickComponent::mouseDown (const MouseEvent& event)
 {
-    grabOffset = grabMode == GrabMode::thumb ? getThumbPosition() - event.getPosition() : Point<float>();
+    // The thumb goes where the pointer does from where it was grabbed, or from under the pointer
+    dragPointerAnchor = event.getPosition();
+    dragThumbAnchor = grabMode == GrabMode::thumb ? getThumbPosition() : event.getPosition();
+    dragScale = getDragScale (event.getModifiers());
 
     setDragging (true);
 
@@ -277,14 +286,40 @@ void JoystickComponent::mouseDown (const MouseEvent& event)
     if (onDragStarted)
         onDragStarted();
 
-    if (! bailOutChecker.shouldBailOut())
-        moveThumbTo (event.getPosition() + grabOffset);
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    if (unboundedDrag)
+        enableUnboundedMouseMovement (true);
+
+    moveThumbTo (dragThumbAnchor);
 }
 
 void JoystickComponent::mouseDrag (const MouseEvent& event)
 {
-    if (dragging)
-        moveThumbTo (event.getPosition() + grabOffset);
+    if (! dragging)
+        return;
+
+    // The fine drag modifier pressed or released goes on from where the thumb is, at the speed it now asks for
+    if (const auto scale = getDragScale (event.getModifiers()); ! exactlyEqual (scale, dragScale))
+    {
+        dragScale = scale;
+        dragPointerAnchor = event.getPosition();
+        dragThumbAnchor = getThumbPosition();
+    }
+
+    auto center = dragThumbAnchor + (event.getPosition() - dragPointerAnchor) * static_cast<float> (dragScale);
+
+    // A hidden cursor shows no way back: what of the drag goes past an edge is dropped, so the thumb moves as soon as the drag turns back
+    if (isUnboundedMouseMovementEnabled())
+    {
+        center = { jlimit (0.0f, getWidth(), center.getX()), jlimit (0.0f, getHeight(), center.getY()) };
+
+        dragPointerAnchor = event.getPosition();
+        dragThumbAnchor = center;
+    }
+
+    moveThumbTo (center);
 }
 
 void JoystickComponent::mouseUp (const MouseEvent& event)
@@ -293,6 +328,10 @@ void JoystickComponent::mouseUp (const MouseEvent& event)
 
     if (! dragging)
         return;
+
+    // The cursor of an unbounded drag shows again on the thumb, where it is released
+    if (isUnboundedMouseMovementEnabled())
+        enableUnboundedMouseMovement (false, getThumbPosition());
 
     setDragging (false);
 
@@ -363,6 +402,11 @@ void JoystickComponent::moveThumbTo (Point<float> center)
     const auto ny = jlimit (0.0, 1.0, 1.0 - static_cast<double> (center.getY()) / height);
 
     setValues (axes[0].range.convertFrom0to1 (nx), axes[1].range.convertFrom0to1 (ny));
+}
+
+double JoystickComponent::getDragScale (const KeyModifiers& modifiers) const
+{
+    return modifiers.testAllFlags (fineDragModifiers.getFlags()) ? fineDragScale : 1.0;
 }
 
 void JoystickComponent::nudge (Axis axis, double steps)
