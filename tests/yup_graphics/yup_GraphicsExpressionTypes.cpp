@@ -243,7 +243,15 @@ TEST_F (GraphicsExpressionTypesTests, ResolvesDottedSymbolsLazily)
 
 TEST_F (GraphicsExpressionTypesTests, AFontMeasuresAndOutlinesATextPlacedFromAPoint)
 {
-    const auto loaded = Font::loadFontFromFile (File (__FILE__).getParentDirectory().getParentDirectory().getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf"));
+    const auto fontFile =
+#if YUP_EMSCRIPTEN
+        File ("/")
+#else
+        File (__FILE__).getParentDirectory().getParentDirectory()
+#endif
+            .getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf");
+
+    const auto loaded = Font::loadFontFromFile (fontFile);
     ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
 
     const auto textFont = loaded.getValue().withHeight (20.0f);

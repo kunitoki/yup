@@ -317,6 +317,8 @@ TEST_F (ComponentInputSignalsTests, AKeyIsEmittedByTheComponentsItGoesUpThroughU
     EXPECT_EQ (root.events.size(), 1);
 }
 
+// The delay of a long press is waited for in a modal loop, which a mobile platform has none of
+#if YUP_MODAL_LOOPS_PERMITTED
 TEST_F (ComponentInputSignalsTests, ALongPressIsAPressHeldStillAndIsNoClick)
 {
     record (target, "onLongPress");
@@ -341,6 +343,7 @@ TEST_F (ComponentInputSignalsTests, ALongPressIsAPressHeldStillAndIsNoClick)
 
     EXPECT_TRUE (signals.isEmpty());
 }
+#endif
 
 TEST_F (ComponentInputSignalsTests, ASimulatedLongPressIsNotWaitedFor)
 {
