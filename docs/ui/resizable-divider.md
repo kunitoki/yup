@@ -42,6 +42,8 @@ axis: the leading pane, the bar, then the trailing pane. Either pane can be
 measured from its leading edge. To lay the panes out differently, read
 `getEffectivePosition()` and place the three components yourself.
 
+**Module:** `yup_gui_widgets`
+
 ## Orientation and position
 
 | Orientation | Bar | Panes | Cursor | Keys |

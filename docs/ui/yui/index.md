@@ -20,18 +20,27 @@ Everything YUI does is also reachable from C++ - it builds the same
 [`Graphics`](../../graphics/graphics-class.md) API. The language exists so that
 layout, look and wiring live in files you can edit without recompiling.
 
-YUI is opt-in: an interface written in C++ needs `yup_gui` only. To use it, add
-the module to your target and include its header, which brings `yup_gui` along:
+YUI is opt-in: an interface written in C++ needs `yup_gui` and the widgets it
+uses only. To use it, add the module to your target and include its header,
+which brings `yup_gui` along:
 
 ```cmake
 yup_standalone_app (
     # ...
     MODULES
         yup::yup_gui
+        yup::yup_gui_theme
+        yup::yup_gui_widgets
         yup::yup_gui_markup)
 ```
 
+A document writes the types of the modules in `MODULES`: the widgets with
+`yup_gui_widgets`, a `CodeEditor` with `yup_gui_code` and a `DialogWindow` with
+`yup_gui_dialogs`. Without them it still writes components, layouts, menus,
+drawings and your own types.
+
 ```cpp
+#include <yup_gui_widgets/yup_gui_widgets.h> // the widgets your code names
 #include <yup_gui_markup/yup_gui_markup.h>
 ```
 

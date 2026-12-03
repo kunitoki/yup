@@ -39,7 +39,7 @@ yup_audio_plugin (
     TARGET_APP_NAMESPACE "com.mycompany"
     PLUGIN_CREATE_CLAP ON
     PLUGIN_CREATE_VST3 ON
-    MODULES yup::yup_gui yup::yup_audio_processors)
+    MODULES yup::yup_gui yup::yup_gui_theme yup::yup_audio_processors)
 
 file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/*.cpp")
 target_sources (${target_name}_shared PRIVATE ${sources})
@@ -293,7 +293,7 @@ All codesigning options are macOS-only and have no effect on other platforms.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `MODULES` | list | *(required)* | YUP module dependencies (e.g. `yup::yup_gui yup::yup_audio_processors`). |
+| `MODULES` | list | *(required)* | YUP module dependencies (e.g. `yup::yup_gui yup::yup_gui_theme yup::yup_audio_processors`). A target linking `yup_gui` lists one [theme provider](../ui/component-styling.md#theme-providers): none is a warning, two an error. |
 | `DEFINITIONS` | list | - | Additional compile definitions applied to all format targets. |
 | `OPTIONS` | list | - | Additional compile options applied to all format targets. |
 | `LINK_OPTIONS` | list | - | Additional linker options applied to all format targets. |
@@ -330,7 +330,7 @@ also be used independently for non-plugin GUI applications.
 | `TARGET_STATIC_LIBRARY` | ON\|OFF | OFF | Build the `MODULES` once into a static library instead of an executable. Apps listing it in their `MODULES` link it and get the same compile settings, without compiling the modules again. |
 | `DEFINITIONS` | list | - | Additional compile definitions. |
 | `COMPILE_OPTIONS` | list | - | Additional compile options. |
-| `MODULES` | list | - | YUP and thirdparty module dependencies, with or without the `yup::` prefix (e.g. `yup::yup_gui yup::libpng`). |
+| `MODULES` | list | - | YUP and thirdparty module dependencies, with or without the `yup::` prefix (e.g. `yup::yup_gui yup::yup_gui_theme yup::libpng`). A target linking `yup_gui` lists one [theme provider](../ui/component-styling.md#theme-providers): none is a warning, two an error. |
 | `SOURCES` | list | - | Additional source files. |
 | `PRECOMPILE_HEADERS` | list | - | Headers to precompile for the target's C++ sources, see [Precompiled headers](#precompiled-headers). |
 | `LINK_OPTIONS` | list | - | Additional linker options. |
@@ -355,7 +355,8 @@ yup_standalone_app (
     PRECOMPILE_HEADERS
         <yup_gui/yup_gui.h>
     MODULES
-        yup::yup_gui)
+        yup::yup_gui
+        yup::yup_gui_theme)
 ```
 
 List them in angle brackets or as absolute paths, and prefer the headers that rarely change:
@@ -516,6 +517,7 @@ yup_standalone_app(
     # ...
     MODULES
         yup::yup_gui
+        yup::yup_gui_theme
         libpng
         "${target_name}_binary_data")   # << add the resources library
 ```

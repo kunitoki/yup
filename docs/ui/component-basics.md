@@ -6,6 +6,7 @@ drawing surface — derives from `Component`.
 
 ```cpp
 #include <yup_gui/yup_gui.h>
+#include <yup_gui_widgets/yup_gui_widgets.h> // buttons, sliders, labels, text editors
 ```
 
 ---
@@ -602,7 +603,12 @@ comp.raiseAbove (&otherComp);
 comp.lowerBelow (&otherComp);
 comp.raiseBy (1);               // move up by 1 position
 comp.lowerBy (2);               // move down by 2 positions
+comp.setAlwaysOnTop (true);     // stay in front of the siblings that are not always on top
 ```
+
+A component that is always on top stays in front of what its parent adds or
+brings to the front later, as dialogs, popup menus and dragged images do. The
+ones that are keep among themselves the order they are given.
 
 <p align="center">
   <img class="light-only rounded" src="../_static/images/ui/component-basics_z-order_light.jpg#gh-light-mode-only" alt="Three overlapping components as added, with the first brought to the front and with the last sent to the back" width="640">

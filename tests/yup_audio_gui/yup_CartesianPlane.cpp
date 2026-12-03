@@ -20,6 +20,7 @@
 */
 
 #include <yup_audio_gui/yup_audio_gui.h>
+#include <yup_gui_theme/yup_gui_theme.h>
 
 #include <gtest/gtest.h>
 

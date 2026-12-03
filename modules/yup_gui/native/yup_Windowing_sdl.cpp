@@ -1597,6 +1597,12 @@ bool SDLComponentNative::renderFrame()
         if (! renderContinuous && repaintAreas.isEmpty())
             return false;
 
+        if (! renderContinuous && loadAction == rive::gpu::LoadAction::clear)
+        {
+            repaintAreas.clearQuick();
+            repaintAreas.add (Rectangle<float>().withSize (screenBounds.getSize().to<float>()));
+        }
+
 #if ! YUP_EMSCRIPTEN
         glContextLock.enter();
         glContextLocked = true;

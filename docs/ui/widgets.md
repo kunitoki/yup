@@ -2,6 +2,10 @@
 
 The components that ship with the framework, beyond the buttons, sliders,
 labels and text editors covered by [component basics](component-basics.md).
+They come with `yup_gui_widgets`, except the code editor (`yup_gui_code`), the
+dialogs and the file chooser (`yup_gui_dialogs`), the artboards
+(`yup_artboard`) and the MIDI keyboard (`yup_audio_gui`): list in `MODULES` the
+ones you use.
 
 - [Artboards (Rive)](artboard.md) - `ArtboardFile`, `Artboard`, `ArtboardNode`
   and ViewModel data binding.

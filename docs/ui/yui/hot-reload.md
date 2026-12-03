@@ -148,6 +148,8 @@ yup_standalone_app (
     # ...
     MODULES
         yup::yup_gui
+        yup::yup_gui_theme
+        yup::yup_gui_widgets
         yup::yup_gui_markup
         MyAppUi)
 ```

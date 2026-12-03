@@ -30,6 +30,7 @@ Row {
 ## Loading a document
 
 ```cpp
+#include <yup_gui_widgets/yup_gui_widgets.h> // the widgets the document writes
 #include <yup_gui_markup/yup_gui_markup.h>
 
 YuiDocument document;
@@ -592,8 +593,23 @@ Knob { label: "MIX"; scale: 100; value <=> params.mix; }
 - Nothing opens while the component holding the property is disabled.
 
 One editor is open at a time, and it closes when the document is loaded again.
-It is a `TextEditor` of class `edit`, styled as the others unless a rule says
-otherwise:
+It is the `InPlaceTextEditor` of `yup_gui_widgets`, a `TextEditor` of class
+`edit`, styled as the others unless a rule says otherwise. An application edits
+the values another way, or without that module, by giving the document a
+`YuiValueEditor` of its own before loading it:
+
+```cpp
+struct PopupValueEditor final : YuiValueEditor
+{
+    void open (Component& anchor, const String& text, Component* parent, Commit onCommit) override;
+    void close() override;
+};
+
+document.setValueEditor (std::make_unique<PopupValueEditor>());
+```
+
+With no value editor, a document calling `edit` is reported. The stock one is
+styled like this:
 
 ```yui
 style {

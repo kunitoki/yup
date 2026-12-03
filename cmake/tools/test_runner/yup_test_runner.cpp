@@ -576,8 +576,11 @@ private:
         {
             if (result.failed() && failureStream)
             {
-                failureStream << result.file_name() << ":" << result.line_number() << ": "
-                              << result.summary() << '\n';
+                // A failure with no location, such as an exception escaping the test, has no file name
+                if (const auto* fileName = result.file_name())
+                    failureStream << fileName << ":" << result.line_number() << ": ";
+
+                failureStream << result.summary() << '\n';
             }
             else if (result.skipped())
             {

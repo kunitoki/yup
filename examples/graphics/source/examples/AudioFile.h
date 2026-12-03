@@ -36,6 +36,7 @@
 #include <yup_core/yup_core.h>
 #include <yup_dsp/yup_dsp.h>
 #include <yup_gui/yup_gui.h>
+#include <yup_gui_dialogs/yup_gui_dialogs.h>
 
 //==============================================================================
 

@@ -140,7 +140,8 @@ changes.
 
 - Component types registered by the application with `ComponentTypeRegistry`
   are unknown to the tool, which only has the types of `yup_gui`,
-  `yup_renderer` and `yup_audio_gui`.
+  `yup_gui_widgets`, `yup_gui_code`, `yup_gui_dialogs`, `yup_renderer` and
+  `yup_audio_gui`.
 - The components an application creates for the elements written with
   `custom` aren't there either. Each is checked and shown as a
   [placeholder](documents.md#placeholders): a component of the type of its
@@ -181,8 +182,9 @@ shader that does not compile does, instead of being missing when the
 application runs.
 
 The tool is built for the host into the build tree the first time, which takes
-as long as building `yup_gui`, `yup_gui_markup`, `yup_renderer`,
-`yup_audio_gui` and the shader compiler. See the
+as long as building `yup_gui` with its theme, widgets, code editor and
+dialogs, `yup_gui_markup`, `yup_renderer`, `yup_audio_gui` and the shader
+compiler. See the
 [CMake API](../../build-system/cmake-api.md#yup_add_yui_resources).
 
 The same check is available on the command line:

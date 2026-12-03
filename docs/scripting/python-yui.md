@@ -141,7 +141,8 @@ script that runs none applies it with `document.applyPendingChanges()`.
 `component.getTypeInfo()` returns the `yup.ComponentTypeInfo` of a component,
 with its `ComponentProperty` and `ComponentSignal` descriptors, and
 `yup.ComponentTypeRegistry.getInstance()` finds the types a `.yui` file can
-name, once `yup.registerBuiltInComponentTypes()` was called:
+name, once `yup.registerBuiltInComponentTypes()` and
+`yup.registerGuiWidgetsComponentTypes()` were called:
 
 ```python
 info = yup.Slider().getTypeInfo()

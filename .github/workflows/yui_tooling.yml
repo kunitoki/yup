@@ -16,6 +16,10 @@ on:
       - cmake/tools/yui_tool/**
       - modules/yup_data_model/**
       - modules/yup_gui/**
+      - modules/yup_gui_theme/**
+      - modules/yup_gui_widgets/**
+      - modules/yup_gui_code/**
+      - modules/yup_gui_dialogs/**
       - modules/yup_gui_markup/**
       - modules/yup_audio_gui/**
       - modules/yup_renderer/**

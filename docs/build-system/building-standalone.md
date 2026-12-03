@@ -116,6 +116,7 @@ yup_standalone_app (
     MODULES
         yup_audio_devices
         yup_gui
+        yup_gui_theme
         libpng
         libwebp)
 
@@ -131,6 +132,44 @@ if (NOT YUP_TARGET_ANDROID)
     target_sources (${target_name} PRIVATE ${resources})
 endif()
 ```
+
+### Choosing the GUI modules
+
+`MODULES` lists what the application uses, and the modules they depend on come
+along. The toolkit is split so that a product links only the parts it shows:
+
+| Module | Add it for | Header |
+|---|---|---|
+| `yup_gui` | Components, windows, layout, styling, menus | `<yup_gui/yup_gui.h>` |
+| `yup_gui_theme` | The stock look and its fonts, installed at startup | `<yup_gui_theme/yup_gui_theme.h>` |
+| `yup_gui_widgets` | Buttons, labels, text editors, sliders, lists, trees, tabs | `<yup_gui_widgets/yup_gui_widgets.h>` |
+| `yup_gui_code` | `CodeEditor` | `<yup_gui_code/yup_gui_code.h>` |
+| `yup_gui_dialogs` | `DialogWindow`, `FileChooser`, `NativeMessageBox` | `<yup_gui_dialogs/yup_gui_dialogs.h>` |
+| `yup_gui_markup` | `.yui` documents | `<yup_gui_markup/yup_gui_markup.h>` |
+
+```{important}
+`yup_gui` knows no theme by itself: `yup_gui_theme` provides it. A target
+linking `yup_gui` without a [theme provider](../ui/component-styling.md#theme-providers)
+runs unstyled and without fonts, and `yup_standalone_app` warns about it when
+configuring.
+```
+
+The window above paints itself and uses no widget, so `yup_gui` and
+`yup_gui_theme` are all it needs. An interface with buttons and sliders adds
+`yup_gui_widgets` and includes its header:
+
+```cmake
+    MODULES
+        yup_gui
+        yup_gui_theme
+        yup_gui_widgets
+```
+
+```cpp
+#include <yup_gui_widgets/yup_gui_widgets.h>
+```
+
+See [Modules](../modules.md) for the whole catalog.
 
 ## Application Resources
 
@@ -163,6 +202,7 @@ yup_standalone_app (
     MODULES
         yup_audio_devices
         yup_gui
+        yup_gui_theme
         libpng
         libwebp
         ${target_name}_binary_data) # << add this

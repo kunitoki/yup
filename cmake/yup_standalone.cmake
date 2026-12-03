@@ -92,6 +92,7 @@ function (yup_standalone_app)
 
     # ==== Check for modules circular dependencies
     _yup_module_check_circular_dependencies ("${target_name} standalone application" "${YUP_ARG_MODULES}")
+    _yup_module_check_theme_providers ("${target_name} standalone application" "${YUP_ARG_MODULES}")
 
     # ==== Find modules includes
     set (module_include_dirs "")

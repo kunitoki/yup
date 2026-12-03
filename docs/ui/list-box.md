@@ -1,6 +1,6 @@
 # List Box
 
-`ListBox` (module `yup_gui`) shows a scrollable list of rows, vertically or
+`ListBox` (module `yup_gui_widgets`) shows a scrollable list of rows, vertically or
 horizontally, from a `ListBoxModel` you provide. Only the visible rows have
 components, and they are recycled as the list scrolls, so a list of a million
 rows costs the same as a list of twenty.

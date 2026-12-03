@@ -25,6 +25,7 @@
 #include <yup_audio_formats/yup_audio_formats.h>
 #include <yup_audio_gui/yup_audio_gui.h>
 #include <yup_gui/yup_gui.h>
+#include <yup_gui_dialogs/yup_gui_dialogs.h>
 
 #include <memory>
 #include <vector>

@@ -1085,6 +1085,22 @@ public:
      */
     void toBack();
 
+    /** Keeps this component in front of its siblings that are not always on top.
+
+        A sibling added, raised or brought to the front later stays behind it, unless it is always
+        on top too: the ones that are keep among themselves the order they are given. This is how
+        a dialog, a popup menu or a dragged image stays above what the interface adds meanwhile.
+
+        It orders a component among its siblings. For a window see
+        ComponentNative::Options::withAlwaysOnTop.
+
+        @param shouldBeAlwaysOnTop True to keep the component in front of the others.
+    */
+    void setAlwaysOnTop (bool shouldBeAlwaysOnTop);
+
+    /** Returns true if this component stays in front of its siblings that are not always on top. */
+    bool isAlwaysOnTop() const;
+
     /** Raises this component above the specified component in the z-order.
 
         @param component The component to raise above.
@@ -2607,6 +2623,7 @@ private:
         bool paintAsOffscreenRoot : 1;
         bool manuallyComposited : 1;
         bool popupContainer : 1;
+        bool alwaysOnTop : 1;
         bool isHovered : 1;
         bool isPressed : 1;
         bool isFocused : 1;

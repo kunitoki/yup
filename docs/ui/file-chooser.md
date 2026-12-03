@@ -24,6 +24,9 @@ Patterns are separated by `;` or `,`; an empty string allows every file.
 | `browseForMultipleFilesOrDirectoriesToOpen` | files or directories (a directory on the web) |
 | `browseForFileToSave` | the location of a file to write |
 
+**Module:** `yup_gui_dialogs`. Add it to the `MODULES` of your target and
+include `<yup_gui_dialogs/yup_gui_dialogs.h>`.
+
 ## Web
 
 On the web the browser file picker is used, and the chosen files are copied into

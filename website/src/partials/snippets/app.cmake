@@ -19,6 +19,7 @@ yup_standalone_app (
     TARGET_CXX_STANDARD 20
     MODULES
         yup::yup_gui
+        yup::yup_gui_theme
         yup::yup_audio_devices)
 
 target_sources (my_app PRIVATE main.cpp)

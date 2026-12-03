@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <yup_gui_widgets/yup_gui_widgets.h>
 #include <yup_gui_markup/yup_gui_markup.h>
 #include <yup_renderer/yup_renderer.h>
 

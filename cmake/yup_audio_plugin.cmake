@@ -84,6 +84,7 @@ function (yup_audio_plugin)
         list (APPEND target_modules yup_audio_devices yup_audio_gui)
     endif()
     _yup_module_check_circular_dependencies ("${target_name} audio plugin" "${target_modules}")
+    _yup_module_check_theme_providers ("${target_name} audio plugin" "${target_modules}")
 
     # ==== Find dependencies
     include (FetchContent)

@@ -56,7 +56,6 @@
 #include "yup_InterProcessLock.cpp"
 #include "yup_InterProcessSemaphore.cpp"
 #include "yup_IPAddress.cpp"
-#include "yup_JavascriptEngine.cpp"
 #include "yup_JSON.cpp"
 #include "yup_JSONSerialisation.cpp"
 #include "yup_JSONUtils.cpp"
@@ -125,5 +124,4 @@
 #include "yup_WebInputStream.cpp"
 #include "yup_XmlDocument.cpp"
 #include "yup_XmlElement.cpp"
-#include "yup_YAML.cpp"
 #include "yup_ZipFile.cpp"

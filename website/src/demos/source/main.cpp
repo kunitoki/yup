@@ -23,6 +23,8 @@
 #include <yup_events/yup_events.h>
 #include <yup_graphics/yup_graphics.h>
 #include <yup_gui/yup_gui.h>
+#include <yup_gui_widgets/yup_gui_widgets.h>
+#include <yup_gui_code/yup_gui_code.h>
 #include <yup_audio_basics/yup_audio_basics.h>
 #include <yup_audio_devices/yup_audio_devices.h>
 #include <yup_dsp/yup_dsp.h>

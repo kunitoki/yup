@@ -273,6 +273,12 @@ public:
     */
     void setFactoryForId (const String& id, YuiBuilder::Factory factory) { builder.setFactoryForId (id, std::move (factory)); }
 
+    /** Sets what the `edit (...)` calls of the document type a value in (see YuiBuilder::setValueEditor).
+
+        Set it before loading: the next load is the one telling whether `edit` can be called.
+    */
+    void setValueEditor (std::unique_ptr<YuiValueEditor> editor) { builder.setValueEditor (std::move (editor)); }
+
     /** Shows the custom components no factory creates as placeholders, from the next load on, as a
         tool previewing a document of an application it does not have (see YuiBuilder::setShowingPlaceholders).
     */

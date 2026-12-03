@@ -3118,41 +3118,6 @@ void registerYupCoreBindings (py::module_& m)
         .def_static ("translateWithCurrentMappings", py::overload_cast<const String&> (&LocalisedStrings::translateWithCurrentMappings), "text"_a)
         .def_static ("translateWithCurrentMappings", py::overload_cast<const char*> (&LocalisedStrings::translateWithCurrentMappings), "text"_a);
 
-    // ============================================================================================ yup::YAML
-
-    py::class_<YAML> classYAML (m, "YAML");
-    py::class_<YAML::FormatOptions> classYAMLFormatOptions (classYAML, "FormatOptions");
-
-    Helpers::makeArithmeticEnum<YAML::Spacing> (classYAML, "Spacing")
-        .value ("none", YAML::Spacing::none)
-        .value ("singleLine", YAML::Spacing::singleLine)
-        .value ("multiLine", YAML::Spacing::multiLine)
-        .export_values();
-
-    classYAMLFormatOptions
-        .def (py::init<>())
-        .def ("withSpacing", &YAML::FormatOptions::withSpacing, "spacing"_a)
-        .def ("withMaxDecimalPlaces", &YAML::FormatOptions::withMaxDecimalPlaces, "maxDecimalPlaces"_a)
-        .def ("withIndentLevel", &YAML::FormatOptions::withIndentLevel, "indentLevel"_a)
-        .def ("getSpacing", &YAML::FormatOptions::getSpacing)
-        .def ("getMaxDecimalPlaces", &YAML::FormatOptions::getMaxDecimalPlaces)
-        .def ("getIndentLevel", &YAML::FormatOptions::getIndentLevel);
-
-    classYAML
-        .def_static ("parse", py::overload_cast<const String&> (&YAML::parse), "text"_a)
-        .def_static ("parse", py::overload_cast<const File&> (&YAML::parse), "file"_a)
-        .def_static ("parseWithResult", [] (const String& text)
-        {
-            var parsedResult;
-            auto result = YAML::parse (text, parsedResult);
-
-            return py::make_tuple (result, parsedResult);
-        }, "text"_a)
-        .def_static ("fromString", &YAML::fromString, "text"_a)
-        .def_static ("toString", py::overload_cast<const var&, bool, int> (&YAML::toString), "objectToFormat"_a, "allOnOneLine"_a = false, "maximumDecimalPlaces"_a = 15)
-        .def_static ("toString", py::overload_cast<const var&, const YAML::FormatOptions&> (&YAML::toString), "objectToFormat"_a, "formatOptions"_a)
-        .def_static ("escapeString", &YAML::escapeString, "text"_a);
-
     // ============================================================================================ yup::IPAddress
 
     py::class_<IPAddress> classIPAddress (m, "IPAddress");

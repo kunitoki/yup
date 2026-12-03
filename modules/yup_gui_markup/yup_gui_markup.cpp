@@ -30,6 +30,10 @@
 
 #include "yup_gui_markup.h"
 
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
+#include <yup_gui_widgets/yup_gui_widgets.h>
+#endif
+
 //==============================================================================
 
 #include <chrono>

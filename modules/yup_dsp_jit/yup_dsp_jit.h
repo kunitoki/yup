@@ -32,7 +32,7 @@
     website:              https://github.com/kunitoki/yup
     license:              ISC
 
-    dependencies:         yup_core yup_dsp yup_audio_basics
+    dependencies:         yup_core yup_yaml yup_dsp yup_audio_basics yup_audio_mpe
     macDeps:              asmjit_library sleef_library
     linuxDeps:            asmjit_library sleef_library
     windowsDeps:          asmjit_library sleef_library
@@ -48,7 +48,9 @@
 #define YUP_DSP_JIT_H_INCLUDED
 
 #include <yup_core/yup_core.h>
+#include <yup_yaml/yup_yaml.h>
 #include <yup_audio_basics/yup_audio_basics.h>
+#include <yup_audio_mpe/yup_audio_mpe.h>
 #include <yup_dsp/yup_dsp.h>
 
 //==============================================================================

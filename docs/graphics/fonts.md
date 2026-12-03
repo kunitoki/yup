@@ -165,7 +165,7 @@ auto titleFont = font.withHeight (24.0f);
 ```
 
 The theme also carries separate serif and monospace text fonts. The default
-theme embeds Roboto Flex as the serif font and JetBrains Mono Variable as the
+theme (`yup_gui_theme`) embeds Mona Sans as the serif font and JetBrains Mono Variable as the
 monospace font (when `YUP_EMBED_DEFAULT_THEME_TEXT_SERIF_FONT` /
 `YUP_EMBED_DEFAULT_THEME_TEXT_MONOSPACE_FONT` are enabled, forced on
 Emscripten), falling back to the platform system fonts otherwise:

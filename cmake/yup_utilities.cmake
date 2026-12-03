@@ -106,9 +106,9 @@ endfunction()
 #==============================================================================
 
 function (_yup_boolean_property input_bool output_variable)
-    string (STRIP "${input_bool}" ${input_bool})
-    string (TOLOWER "${input_bool}" ${input_bool})
-    if ("${input_bool}" STREQUAL "on" OR "${input_bool}" STREQUAL "true" OR "${input_bool}" STREQUAL "1")
+    string (STRIP "${input_bool}" input_value)
+    string (TOLOWER "${input_value}" input_value)
+    if ("${input_value}" STREQUAL "on" OR "${input_value}" STREQUAL "true" OR "${input_value}" STREQUAL "1")
         set (${output_variable} ON PARENT_SCOPE)
     else()
         set (${output_variable} OFF PARENT_SCOPE)

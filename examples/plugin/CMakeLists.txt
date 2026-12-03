@@ -87,6 +87,7 @@ yup_audio_plugin (
     PLUGIN_COPY_AFTER_BUILD ON
     MODULES
         yup::yup_gui
+        yup::yup_gui_theme
         yup::yup_audio_processors
         yup::yup_audio_gui)
 

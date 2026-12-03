@@ -65,10 +65,13 @@ yup_standalone_app (
         yup::yup_graphics
         yup::yup_gui
         yup::yup_gui_markup
+        yup::yup_gui_theme
+        yup::yup_gui_widgets
         yup::yup_python
         yup::yup_shading
         yup::yup_simd
         yup::yup_rhi
+        yup::yup_yaml
         bungee_library
         pffft_library
         opus_library

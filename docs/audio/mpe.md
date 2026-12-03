@@ -7,7 +7,8 @@ it. YUP's MPE classes configure zones, track the notes and their expression
 with `MPEInstrument`, and render them with `MPESynthesiser`. For plain
 channel-wide MIDI see [MIDI](midi.md) and [Synthesizers](synthesizers.md).
 
-**Module:** `yup_audio_basics`
+**Module:** `yup_audio_mpe`, on top of `yup_audio_basics`. Add it to the
+`MODULES` of your target and include `<yup_audio_mpe/yup_audio_mpe.h>`.
 
 ## Zones
 

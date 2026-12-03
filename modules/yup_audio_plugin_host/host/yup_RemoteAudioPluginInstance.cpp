@@ -487,11 +487,14 @@ public:
     explicit RemoteEditor (RemoteAudioPluginInstance& ownerToUse)
         : owner (ownerToUse)
     {
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
         label.setText ("The plugin editor opens in a separate window. Click to show it.", dontSendNotification);
         label.setJustification (Justification::center);
         addAndMakeVisible (label);
 
         label.setWantsMouseEvents (false, false);
+#endif
+
         setSize (getPreferredSize().to<float>());
 
         owner.sendEditorRequest (true);
@@ -512,10 +515,12 @@ public:
         g.fillAll();
     }
 
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
     void resized() override
     {
         label.setBounds (getLocalBounds().reduced (8));
     }
+#endif
 
     void mouseDown (const MouseEvent&) override
     {
@@ -524,7 +529,10 @@ public:
 
 private:
     RemoteAudioPluginInstance& owner;
+
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
     Label label;
+#endif
 };
 #endif
 

@@ -32,7 +32,7 @@
     website:            https://github.com/kunitoki/yup
     license:            ISC
 
-    dependencies:       yup_core yup_graphics
+    dependencies:       yup_core yup_graphics yup_javascript
     searchpaths:        native
 
   END_YUP_MODULE_DECLARATION
@@ -45,6 +45,7 @@
 
 #include <yup_core/yup_core.h>
 #include <yup_graphics/yup_graphics.h>
+#include <yup_javascript/yup_javascript.h>
 
 #include <optional>
 #include <variant>

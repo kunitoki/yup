@@ -24,6 +24,10 @@
 
 #include "../bindings/yup_YupCore_bindings.h"
 
+#if YUP_MODULE_AVAILABLE_yup_yaml
+#include "../bindings/yup_YupYaml_bindings.h"
+#endif
+
 #if YUP_MODULE_AVAILABLE_yup_expression
 #include "../bindings/yup_YupExpression_bindings.h"
 #endif
@@ -46,6 +50,10 @@
 
 #if YUP_MODULE_AVAILABLE_yup_gui
 #include "../bindings/yup_YupGui_bindings.h"
+#endif
+
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
+#include "../bindings/yup_YupGuiWidgets_bindings.h"
 #endif
 
 #if YUP_MODULE_AVAILABLE_yup_gui_markup
@@ -96,6 +104,10 @@ PYBIND11_MODULE (YUP_PYTHON_MODULE_NAME, m)
     // ---- Register bindings
     yup::Bindings::registerYupCoreBindings (m);
 
+#if YUP_MODULE_AVAILABLE_yup_yaml
+    yup::Bindings::registerYupYamlBindings (m);
+#endif
+
 #if YUP_MODULE_AVAILABLE_yup_expression
     yup::Bindings::registerYupExpressionBindings (m);
 #endif
@@ -118,6 +130,10 @@ PYBIND11_MODULE (YUP_PYTHON_MODULE_NAME, m)
 
 #if YUP_MODULE_AVAILABLE_yup_gui
     yup::Bindings::registerYupGuiBindings (m);
+#endif
+
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
+    yup::Bindings::registerYupGuiWidgetsBindings (m);
 #endif
 
 #if YUP_MODULE_AVAILABLE_yup_gui_markup

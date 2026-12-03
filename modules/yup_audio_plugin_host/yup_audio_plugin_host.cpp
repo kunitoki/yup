@@ -44,6 +44,10 @@
 #include <unordered_map>
 #include <vector>
 
+#if YUP_MODULE_AVAILABLE_yup_gui && YUP_MODULE_AVAILABLE_yup_gui_widgets
+#include <yup_gui_widgets/yup_gui_widgets.h>
+#endif
+
 #if YUP_WINDOWS
 #ifndef NOMINMAX
 #define NOMINMAX

@@ -33,10 +33,8 @@
     license:              ISC
 
     dependencies:         yup_events yup_data_model yup_graphics rive
-    optionalDeps:         yup_audio_gui
-    testDeps:             yup_gui_markup
+    testDeps:             yup_gui_widgets yup_gui_code yup_gui_theme yup_gui_markup
     appleFrameworks:      Metal
-    appleWeakFrameworks:  UniformTypeIdentifiers
     linuxLibs:            X11
     shaderDirectory:      effects
     shaderBundles:        ComponentBlurEffect
@@ -55,39 +53,6 @@
 #include <yup_graphics/yup_graphics.h>
 
 #include <rive/rive.h>
-
-//==============================================================================
-/** Config: YUP_EMBED_DEFAULT_THEME_TEXT_SERIF_FONT
-
-    Select if the default theme serif text font should be embedded in the binary. If set to 0, the
-    default theme serif text font will be loaded from the system fonts. If set to 1, the default
-    theme serif text font will be embedded in the binary. The default is 0, except on Emscripten
-    where it is forced to 1.
-*/
-#ifndef YUP_EMBED_DEFAULT_THEME_TEXT_SERIF_FONT
-#define YUP_EMBED_DEFAULT_THEME_TEXT_SERIF_FONT 0
-#endif
-
-/** Config: YUP_EMBED_DEFAULT_THEME_TEXT_MONOSPACE_FONT
-
-    Select if the default theme monospace text font should be embedded in the binary. If set to 0,
-    the default theme monospace text font will be loaded from the system fonts. If set to 1, the
-    default theme monospace text font will be embedded in the binary. The default is 0, except on
-    Emscripten where it is forced to 1.
-*/
-#ifndef YUP_EMBED_DEFAULT_THEME_TEXT_MONOSPACE_FONT
-#define YUP_EMBED_DEFAULT_THEME_TEXT_MONOSPACE_FONT 0
-#endif
-
-/** Config: YUP_EMBED_DEFAULT_THEME_ICON_FONT
-
-    Select if the default theme icon fonts should be embedded in the binary. If set to 0, the
-    default theme icon fonts will be loaded from the system fonts. If set to 1, the default
-    theme icon fonts will be embedded in the binary. The default is 1.
-*/
-#ifndef YUP_EMBED_DEFAULT_THEME_ICON_FONT
-#define YUP_EMBED_DEFAULT_THEME_ICON_FONT 1
-#endif
 
 //==============================================================================
 /** Config: YUP_ENABLE_COMPONENT_PAINT_DEBUGGING
@@ -115,18 +80,6 @@
 */
 #ifndef YUP_ENABLE_GUI_POPUPMENU_LOGGING
 #define YUP_ENABLE_GUI_POPUPMENU_LOGGING 0
-#endif
-
-//==============================================================================
-
-#if ! YUP_EMBED_DEFAULT_THEME_TEXT_SERIF_FONT && YUP_EMSCRIPTEN
-#undef YUP_EMBED_DEFAULT_THEME_TEXT_SERIF_FONT
-#define YUP_EMBED_DEFAULT_THEME_TEXT_SERIF_FONT 1
-#endif
-
-#if ! YUP_EMBED_DEFAULT_THEME_TEXT_MONOSPACE_FONT && YUP_EMSCRIPTEN
-#undef YUP_EMBED_DEFAULT_THEME_TEXT_MONOSPACE_FONT
-#define YUP_EMBED_DEFAULT_THEME_TEXT_MONOSPACE_FONT 1
 #endif
 
 //==============================================================================
@@ -207,43 +160,8 @@
 #include "dragdrop/yup_DragAndDropManager.h"
 #include "menus/yup_PopupMenu.h"
 #include "menus/yup_MenuComponent.h"
-#include "buttons/yup_Button.h"
-#include "buttons/yup_TextButton.h"
-#include "buttons/yup_ToggleButton.h"
-#include "buttons/yup_SwitchButton.h"
-#include "buttons/yup_ImageButton.h"
-#include "code/yup_CodeRegex.h"
-#include "code/yup_SyntaxDefinition.h"
-#include "code/yup_CodeDocument.h"
-#include "code/yup_CodeTokeniser.h"
-#include "code/yup_CodeEditorScheme.h"
-#include "code/yup_CodeEditor.h"
-#include "widgets/yup_TextEditor.h"
-#include "widgets/yup_InPlaceTextEditor.h"
-#include "widgets/yup_Label.h"
-#include "code/yup_CodeFindBar.h"
-#include "widgets/yup_Slider.h"
-#include "widgets/yup_ComboBox.h"
-#include "widgets/yup_ScrollBar.h"
-#include "widgets/yup_Viewport.h"
-#include "widgets/yup_ProgressBar.h"
-#include "widgets/yup_ImageComponent.h"
-#include "widgets/yup_ResizableCorner.h"
-#include "widgets/yup_ResizableDivider.h"
-#include "widgets/yup_JoystickComponent.h"
-#include "widgets/yup_ListBoxItem.h"
-#include "widgets/yup_ListBox.h"
-#include "widgets/yup_TreeViewItem.h"
-#include "widgets/yup_TreeViewRow.h"
-#include "widgets/yup_TreeView.h"
-#include "widgets/yup_DataTreeViewItem.h"
-#include "widgets/yup_TabButton.h"
-#include "widgets/yup_TabBar.h"
-#include "widgets/yup_TabComponent.h"
+#include "windowing/yup_ResizableCorner.h"
 #include "windowing/yup_DocumentWindow.h"
-#include "dialogs/yup_FileChooser.h"
-#include "dialogs/yup_DialogWindow.h"
-#include "dialogs/yup_NativeMessageBox.h"
 
 //==============================================================================
 
@@ -258,7 +176,6 @@
 #include "layout/yup_GridComponent.h"
 #include "layout/yup_StackComponent.h"
 #include "layout/yup_WindowComponent.h"
-#include "widgets/yup_TreeItemComponent.h"
 
 //==============================================================================
 
@@ -271,5 +188,4 @@
 //==============================================================================
 
 #include "themes/yup_ApplicationTheme.h"
-#include "themes/theme_v1/yup_ThemeVersion1.h"
-#include "themes/theme_v1/yup_ThemeVersion1_Icons.h"
+#include "themes/yup_ThemeIcons.h"

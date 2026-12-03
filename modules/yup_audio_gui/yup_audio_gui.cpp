@@ -37,14 +37,10 @@
 
 //==============================================================================
 
-#include "waveform/yup_AudioPeakProfile.cpp"
-#include "waveform/yup_AudioPeakProfileCache.cpp"
-#include "waveform/yup_AudioThumbnail.cpp"
 #include "keyboard/yup_MidiKeyboardComponent.cpp"
 #include "keyboard/yup_MidiWheelComponent.cpp"
 #include "keyboard/yup_PitchWheelComponent.cpp"
 #include "keyboard/yup_ModWheelComponent.cpp"
-#include "displays/yup_AudioViewComponent.cpp"
 #include "displays/yup_SpectrumBinMapping.cpp"
 #include "displays/yup_SpectrumAnalysis.cpp"
 #include "displays/yup_SpectrumDisplayHelpers.h"
@@ -52,10 +48,20 @@
 #include "displays/yup_SpectrogramComponent.cpp"
 #include "displays/yup_CartesianPlane.cpp"
 #include "metering/yup_KMeterComponent.cpp"
-#include "graph/yup_AudioGraphNodeView.cpp"
-#include "graph/yup_AudioGraphComponent.cpp"
 #include "binding/yup_AudioParameterBindingProvider.cpp"
 #include "binding/yup_AudioGuiComponentTypes.cpp"
+
+#if YUP_MODULE_AVAILABLE_yup_audio_formats
+#include "waveform/yup_AudioPeakProfile.cpp"
+#include "waveform/yup_AudioPeakProfileCache.cpp"
+#include "waveform/yup_AudioThumbnail.cpp"
+#include "displays/yup_AudioViewComponent.cpp"
+#endif
+
+#if YUP_MODULE_AVAILABLE_yup_audio_graph
+#include "graph/yup_AudioGraphNodeView.cpp"
+#include "graph/yup_AudioGraphComponent.cpp"
+#endif
 
 #if YUP_MODULE_AVAILABLE_yup_audio_devices
 #include "device_manager/yup_DeviceTypeSelector.cpp"

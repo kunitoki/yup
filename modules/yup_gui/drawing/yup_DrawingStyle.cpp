@@ -25,75 +25,6 @@ namespace yup
 namespace detail
 {
 
-/* Decodes the image a source is: a `data:image/...;base64,...` URI, or else the file it names, read through the document
-   of a component. */
-inline ResultValue<Image> loadSourceImage (const Component* component, const String& source)
-{
-    if (! source.startsWithIgnoreCase ("data:image/"))
-    {
-        const auto bytes = ComponentDocument::readAssetFor (component, source);
-        if (! bytes.has_value())
-            return makeResultValueFail ("the file '" + source + "' can't be read");
-
-        return Image::loadFromData (bytes->asBytes());
-    }
-
-    MemoryOutputStream decoded;
-    const auto marker = source.indexOfIgnoreCase ("base64,");
-
-    if (marker < 0 || ! Base64::convertFromBase64 (decoded, source.substring (marker + 7).trim()))
-        return makeResultValueFail ("the data URI is not base64");
-
-    return Image::loadFromData ({ static_cast<const uint8*> (decoded.getData()), decoded.getDataSize() });
-}
-
-/* Parses the SVG a source is: its text, or else the file it names, read through the document of a component. The images
-   such a file names are looked for in its folder, when it has one. */
-inline ResultValue<std::shared_ptr<Drawable>> loadSourceSvg (const Component* component, const String& source, bool isText)
-{
-    auto text = source;
-    Drawable::ParseOptions options;
-
-    if (! isText)
-    {
-        const auto bytes = ComponentDocument::readAssetFor (component, source);
-        if (! bytes.has_value())
-            return makeResultValueFail ("the file '" + source + "' can't be read");
-
-        text = String::createStringFromData (bytes->getData(), static_cast<int> (bytes->getSize()));
-        options.baseDirectory = ComponentDocument::getAssetFileFor (component, source).getParentDirectory();
-    }
-
-    auto drawable = std::make_shared<Drawable>();
-    if (! drawable->parseSVG (text, options))
-        return makeResultValueFail ("the SVG can't be parsed");
-
-    return makeResultValueOk (std::move (drawable));
-}
-
-/* Draws an image fitted in an area and clipped to it, or tiled over it from its corner: one fill, however many tiles
-   the area holds. The paint and the clip of the Graphics are left as the image needed them. */
-inline void drawFittedImage (Graphics& g, const Image& image, const Rectangle<float>& area, Fitting fitting, Justification justification)
-{
-    if (fitting == Fitting::tile)
-    {
-        g.setFillImage (image, AffineTransform::translation (area.getX(), area.getY()), { ImageWrap::Repeat, ImageWrap::Repeat, ImageFilter::Linear });
-        g.setFeather (0.0f);
-        g.fillRect (area);
-        return;
-    }
-
-    const Rectangle<float> sourceBounds { 0.0f, 0.0f, static_cast<float> (image.getWidth()), static_cast<float> (image.getHeight()) };
-    const auto destBounds = sourceBounds.transformed (sourceBounds.getTransformToFit (area, fitting, justification));
-    if (destBounds.isEmpty())
-        return;
-
-    if (! area.contains (destBounds))
-        g.setClipPath (area);
-
-    g.drawImage (image, destBounds);
-}
-
 /* Orders the sources of pictures. The source a paint reads is most often the string the paint before read: String::compare()
    tells that without reading it, which a data URI or an inline SVG makes long. */
 struct SourceOrder
@@ -5041,7 +4972,7 @@ void DrawingStyle::drawNode (Graphics& g, const Node& node, const PaintContext& 
                 }
                 else if (const auto& image = resolveDrawingImage (media[(size_t) node.cache].imageCache, src, target, imageResolver); image.isValid())
                 {
-                    detail::drawFittedImage (g, image, targetArea, fitting, justification);
+                    g.drawFittedImage (image, targetArea, fitting, justification);
                 }
             }
 

@@ -31,14 +31,14 @@
   license:            ISC
 
   dependencies:       yup_core
-  optionalDeps:       yup_ai yup_audio_basics yup_audio_devices yup_audio_formats yup_audio_gui yup_audio_processors yup_data_model yup_events yup_expression yup_graphics yup_gui yup_gui_markup yup_rhi
+  optionalDeps:       yup_ai yup_audio_basics yup_audio_devices yup_audio_formats yup_audio_gui yup_audio_processors yup_data_model yup_events yup_expression yup_graphics yup_gui yup_gui_markup yup_gui_theme yup_gui_widgets yup_rhi yup_yaml
   needsPython:        true
 
  END_YUP_MODULE_DECLARATION
 */
 
 #pragma once
-#define YUP_GUI_H_INCLUDED
+#define YUP_PYTHON_H_INCLUDED
 
 #include <yup_core/yup_core.h>
 

@@ -60,9 +60,12 @@ set (target_console OFF)
 set (target_gtest_modules "")
 set (target_modules
     yup_core
+    yup_javascript
+    yup_yaml
     yup_expression
     yup_simd
     yup_audio_basics
+    yup_audio_mpe
     yup_audio_devices
     yup_audio_formats
     yup_audio_processors
@@ -108,7 +111,7 @@ if (YUP_PLATFORM_DESKTOP OR YUP_PLATFORM_EMSCRIPTEN)
 endif()
 
 if (NOT YUP_PLATFORM_EMSCRIPTEN)
-    list (APPEND target_modules yup_gui yup_gui_markup yup_artboard yup_audio_gui yup_3d yup_renderer tinygltf)
+    list (APPEND target_modules yup_gui yup_gui_theme yup_gui_widgets yup_gui_code yup_gui_dialogs yup_gui_markup yup_artboard yup_audio_gui yup_3d yup_renderer tinygltf)
     if (YUP_PLATFORM_DESKTOP AND NOT YUP_PLATFORM_WINDOWS)
         list (APPEND target_modules yup_python)
     endif()
@@ -146,7 +149,7 @@ if (YUP_TEST_MODULES)
     if (YUP_PLATFORM_EMSCRIPTEN)
         set (target_modules yup_events)
     else()
-        set (target_modules yup_gui)
+        set (target_modules yup_gui yup_gui_theme)
     endif()
 
     foreach (test_module IN LISTS target_test_modules)
