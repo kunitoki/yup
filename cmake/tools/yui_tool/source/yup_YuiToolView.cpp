@@ -414,6 +414,8 @@ YuiToolView::YuiToolView (const YuiToolViewOptions& options, const YuiToolModels
 {
     ApplicationTheme::getGlobalTheme()->setPalette (ThemePalette ({}, options.mode));
 
+    // The tool has none of the components an application creates: it shows what stands in for them
+    document.setShowingPlaceholders (true);
     models.attachTo (document);
     shown = loadYuiToolTarget (document, loader, input, options.target, options.size, options.fallbackSize);
 

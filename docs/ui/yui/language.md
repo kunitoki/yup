@@ -88,6 +88,15 @@ classes, separated by spaces or commas (`class: "knob large";`). Both are
 names, written bare or in a string, not expressions: any other value is
 reported as a problem and gives the element no id or no class.
 
+Two more leave an element to the application: `custom` names the component it
+creates in place of the one written, and `placeholder` the `drawing` a tool
+paints it with, see
+[Components created in C++](documents.md#components-created-in-c):
+
+```yui
+Component { custom: Scope; placeholder: ScopePreview; }
+```
+
 Most components simply parent their children, but a few take them in their own
 way: `Viewport` makes its child the scrolled content, and `TabComponent` turns
 each child into a page, with the child's `id` as the tab id and its `title` as

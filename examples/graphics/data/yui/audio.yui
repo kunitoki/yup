@@ -3,6 +3,7 @@
 // area through sample(), bars through max(). A meter tells its levels in dB, a keyboard its
 // keys as series. The states these widgets show are given by the page from C++, with an
 // initializer for each type: without one they are idle, which is how a tool shows this file.
+// The label naming the note played is a component of the page, made by a factory for `custom:`.
 drawing Curve {
     let turns: bounds.width / 2 + 1;
 
@@ -61,6 +62,14 @@ drawing Keys {
     }
 }
 
+// What a tool shows in place of a component only the application creates, with the name it is left to it by
+drawing Readout {
+    property custom: string;
+
+    rect { bounds: bounds.reduced (0.5); cornerRadius: 6; fill: palette.surface; stroke: palette.outline; strokeWidth: 1; dash: dash (4, 3); }
+    text { bounds: bounds; text: custom; fill: palette.textMuted; }
+}
+
 style {
     .caption { textFillColor: palette.textMuted; }
     .curve   { drawing: Curve; }
@@ -106,6 +115,12 @@ Column {
         PitchWheel { preferredWidth: 32; }
         ModWheel { preferredWidth: 32; }
         MidiKeyboard { id: themedKeys; rangeStart: 48; rangeEnd: 72; flexGrow: 1; }
+
+        Column {
+            gap: 4; preferredWidth: 72;
+            Label { class: caption; text: "Made in C++"; preferredHeight: 14; }
+            Label { id: note; custom: NoteName; placeholder: Readout; justification: center; flexGrow: 1; }
+        }
     }
 
     MidiKeyboard { id: keys; class: keys; rangeStart: 48; rangeEnd: 72; scrollButtonsVisible: false; flexGrow: 2; }

@@ -54,6 +54,8 @@ const Identifier idProperty ("id");
 const Identifier classProperty ("class");
 const Identifier paletteProperty ("palette");
 const Identifier drawingProperty ("drawing");
+const Identifier customProperty ("custom");
+const Identifier placeholderProperty ("placeholder");
 const Identifier repeatType ("repeat");
 const Identifier conditionType ("if");
 const Identifier childrenType ("children");
@@ -63,6 +65,17 @@ bool isRepeatedBlock (const DataTree& element)
 {
     return element.getType() == repeatType || element.getType() == conditionType;
 }
+
+// What paints the stand-in of a custom component that names no placeholder: a box showing the name it stands for
+constexpr const char* defaultPlaceholderName = "CustomPlaceholder";
+constexpr const char* defaultPlaceholderText = R"yui(
+drawing CustomPlaceholder {
+    property custom: string = "";
+
+    rect { bounds: bounds.reduced (1); cornerRadius: 4; fill: palette.surface; stroke: palette.outline; strokeWidth: 1; dash: dash (4, 3); }
+    text { bounds: bounds.reduced (4); text: custom; fill: palette.textMuted; }
+}
+)yui";
 
 constexpr int maxRepeatedComponents = 1024;
 constexpr int maximumRangePasses = 8;
@@ -527,6 +540,7 @@ Result YuiBuilder::build (const DataTree& document)
         scopes.clear();
         ranges.clear();
         lastPlaced.clear();
+        standIns.clear();
 
         // Left behind by a build that a provider threw out of, as a Python one raising
         childrenSlots.clear();
@@ -704,6 +718,7 @@ void YuiBuilder::clear()
     ranges.clear();
     rangeProperties.clear();
     lastPlaced.clear();
+    standIns.clear();
     declarationOrders.clear();
     hasPendingTreeChange = false;
     hasPendingRangeChange = false;
@@ -890,6 +905,63 @@ void YuiBuilder::setComponentInitializer (ComponentInitializer initializer)
         if (added.function (component) && added.id.isEmpty())
             initialize (component, true);
     }
+}
+
+void YuiBuilder::setFactory (const String& customName, Factory factory)
+{
+    if (factory != nullptr)
+        factories[customName] = std::make_shared<const Factory> (std::move (factory));
+    else
+        factories.erase (customName);
+}
+
+void YuiBuilder::setFactoryForId (const String& id, Factory factory)
+{
+    if (factory != nullptr)
+        idFactories[id] = std::make_shared<const Factory> (std::move (factory));
+    else
+        idFactories.erase (id);
+}
+
+// The name an element leaves its component to the application with, empty when it does not
+String YuiBuilder::readCustomName (const DataTree& element)
+{
+    if (! element.hasProperty (customProperty))
+        return {};
+
+    const auto names = readNames (element.getProperty (customProperty).toString());
+
+    if (names.has_value() && names->size() == 1)
+        return (*names)[0];
+
+    report (element.getType().toString() + ".custom: expected a name, such as Scope", element, customProperty);
+    return {};
+}
+
+// The factory of the id of a custom element, else the one of its name
+YuiBuilder::FactoryPtr YuiBuilder::findFactory (const DataTree& element, const String& customName) const
+{
+    if (const auto found = idFactories.find (detail::getYuiElementId (element)); found != idFactories.end())
+        return found->second;
+
+    const auto found = factories.find (customName);
+    return found != factories.end() ? found->second : nullptr;
+}
+
+// The drawing painting the stand-in of a custom element: the one it names, else the one of the builder
+String YuiBuilder::findPlaceholder (const DataTree& element)
+{
+    if (element.hasProperty (placeholderProperty))
+        return element.getProperty (placeholderProperty).toString();
+
+    if (! placeholderDocument.isValid())
+        placeholderDocument = YuiParser::parse (defaultPlaceholderText).document;
+
+    jassert (placeholderDocument.isValid());
+
+    // A drawing the document declares under the name is the one used
+    drawings.try_emplace (defaultPlaceholderName, placeholderDocument.getChildWithName ("drawing"));
+    return defaultPlaceholderName;
 }
 
 bool YuiBuilder::initialize (Component& component, bool onlyWithId) const
@@ -1231,6 +1303,9 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
     const auto& key = recordElement.isValid() ? recordElement : element;
     Component* component = nullptr;
     bool areChildrenPlaced = false;
+    bool isCustom = false;
+    bool isStandIn = false;
+    String customName;
 
     if (const auto found = composites.find (typeName); found != composites.end())
     {
@@ -1258,14 +1333,41 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
         // checkTypes made sure the type exists and can be created
         const auto& type = *ComponentTypeRegistry::getInstance().findType (typeName);
 
-        auto created = reuseComponent (key, parent, type, turn);
+        // A custom element is made by the factory of the application, which a kept component was made by too
+        isCustom = element.hasProperty (customProperty);
+        customName = readCustomName (element);
+        auto factory = customName.isNotEmpty() ? findFactory (element, customName) : nullptr;
+
+        auto created = reuseComponent (key, parent, type, turn, factory);
         const auto isReused = created != nullptr;
         const auto previousId = isReused ? std::optional<String> (created->getComponentID()) : std::nullopt;
 
-        if (! isReused)
+        if (! isReused && factory != nullptr)
+        {
+            created = (*factory)();
+
+            if (created == nullptr || ! created->getTypeInfo().isSubtypeOf (type))
+            {
+                report ("The factory of the custom component '" + customName + "' created no " + typeName.toString(), element, customProperty);
+                created.reset();
+                factory.reset();
+            }
+        }
+        else if (customName.isNotEmpty() && factory == nullptr && ! showsPlaceholders)
+        {
+            report ("No factory provides the custom component '" + customName + "'", element, customProperty);
+        }
+
+        // What no factory made is a component of the type the element is written as, standing in for it
+        if (created == nullptr)
             created = type.createInstance();
 
         component = created.get();
+
+        isStandIn = customName.isNotEmpty() && factory == nullptr;
+
+        if (isStandIn)
+            standIns.insert (component);
 
         // The identity comes first, so a container placing its children itself knows them
         applyIdentity (*component, element, scope, false);
@@ -1273,7 +1375,7 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
         if (parent != nullptr)
             placeChild (*parent, *component, isReused);
 
-        components.push_back ({ key, parent, &type, std::move (created), turn, previousId });
+        components.push_back ({ key, parent, &type, std::move (created), turn, previousId, std::move (factory) });
 
         // The components made under the root can look for what builds them from here on
         if (parent == nullptr && onRootCreated != nullptr)
@@ -1289,8 +1391,17 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
     {
         const auto name = element.getPropertyName (i);
 
-        if (name != idProperty && name != classProperty)
+        if (name != idProperty && name != classProperty && ! (isCustom && (name == customProperty || name == placeholderProperty)))
             values.values.push_back ({ name, element.getProperty (name).toString(), element, name });
+    }
+
+    // The stand-in a tool shows is painted by a placeholder, unless it is given a drawing, and holds the name it stands for
+    if (showsPlaceholders && isStandIn)
+    {
+        if (! element.hasProperty (drawingProperty))
+            values.values.push_back ({ drawingProperty, findPlaceholder (element), element, placeholderProperty });
+
+        values.values.push_back ({ customProperty, customName.quoted(), element, customProperty });
     }
 
     for (const auto& child : element)
@@ -1640,7 +1751,7 @@ void YuiBuilder::arrangeChildren()
     arrangedChildren.clear();
 }
 
-std::unique_ptr<Component> YuiBuilder::reuseComponent (const DataTree& element, Component* parent, const ComponentTypeInfo& type, const String& turn)
+std::unique_ptr<Component> YuiBuilder::reuseComponent (const DataTree& element, Component* parent, const ComponentTypeInfo& type, const String& turn, const FactoryPtr& factory)
 {
     const auto hash = hashRecord (element, parent, turn);
     auto candidate = std::lower_bound (previousByHash.begin(), previousByHash.end(), std::make_pair (hash, std::size_t (0)));
@@ -1650,7 +1761,7 @@ std::unique_ptr<Component> YuiBuilder::reuseComponent (const DataTree& element, 
     {
         auto& record = previousComponents[candidate->second];
 
-        if (record.component == nullptr || record.element != element || record.parent != parent || record.type != &type || record.turn != turn)
+        if (record.component == nullptr || record.element != element || record.parent != parent || record.type != &type || record.turn != turn || record.factory != factory)
             continue;
 
         // A composite type info of the previous build is about to go away
@@ -1931,6 +2042,10 @@ void YuiBuilder::resetValue (Component& component, const ComponentTypeInfo& type
 
     const auto readFromNewInstance = [&]
     {
+        // What only the class of a custom component declares is not on a new instance of the type it is written as
+        if (! type.hasProperty (name))
+            return descriptor->defaultValue;
+
         auto& instance = pristine[&type];
 
         if (instance == nullptr)
@@ -2096,6 +2211,8 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
 
     if (descriptor == nullptr && name == drawingProperty)
     {
+        // The property it is written as, which is `placeholder` for the drawing of a stand-in
+        const auto& written = value.property.isValid() ? value.property : name;
         const auto drawingName = value.text.unquoted().trim();
 
         if (drawingName.isEmpty() || drawingName == "none")
@@ -2115,7 +2232,7 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
             const auto found = drawings.find (targetName);
             if (found == drawings.end())
             {
-                report (component, name, "unknown drawing '" + targetName + "'", value);
+                report (component, written, "unknown drawing '" + targetName + "'", value);
                 return ApplyOutcome::failed;
             }
 
@@ -2139,7 +2256,7 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
             if (created.failed())
             {
                 diagnostics.push_back ({
-                    .message = component.getTypeInfo().getTypeName().toString() + "." + name.toString() + ": " + created.getErrorMessage(),
+                    .message = component.getTypeInfo().getTypeName().toString() + "." + written.toString() + ": " + created.getErrorMessage(),
                     .element = failure.element.isValid() ? failure.element : value.element,
                     .property = failure.element.isValid() ? failure.property : value.property
                 });
@@ -2163,7 +2280,7 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
         else if (auto compiled = PropertyExpression::compile (component, value.text, ComponentProperty::Type::string, resolverFor (scope), scope.locals.get()); compiled.wasOk())
             outcome = installNamedDrawing (compiled.getReference()->evaluate().toString());
         else
-            report (component, name, "unknown drawing '" + drawingName + "'", value);
+            report (component, written, "unknown drawing '" + drawingName + "'", value);
 
         // A drawing that can't be installed leaves none. The one a component kept of the build before is the drawing as
         // it was, reading the components of that build
@@ -2227,16 +2344,20 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
         }
     }
 
+    // What a stand-in does not declare is of the custom component it stands for: nothing tells what that one declares
+    const auto isOfCustom = descriptor == nullptr && standIns.contains (&component);
     bool isLive = false;
 
     if (auto result = bindings.bind (component, name, value.text, type, resolverFor (scope), &isLive, scope.locals.get()); result.failed())
     {
-        report (component, name, result.getErrorMessage(), value);
+        if (! isOfCustom)
+            report (component, name, result.getErrorMessage(), value);
+
         return ApplyOutcome::failed;
     }
 
     static const Identifier cornerRadiusName ("cornerRadius");
-    if (descriptor == nullptr && name != cornerRadiusName)
+    if (descriptor == nullptr && name != cornerRadiusName && ! isOfCustom)
     {
         const DataTreeDiagnostic warning {
             .message = typeInfo.getTypeName().toString() + "." + name.toString() + ": undeclared property '" + name.toString() + "'",
@@ -2338,7 +2459,9 @@ void YuiBuilder::applyChanged (Component& component, const Value& change, Scope&
 
     if (descriptor == nullptr)
     {
-        report (component, changedName, "unknown property '" + change.name.toString() + "'", Value { changedName, {}, change.element });
+        if (! standIns.contains (&component))
+            report (component, changedName, "unknown property '" + change.name.toString() + "'", Value { changedName, {}, change.element });
+
         return;
     }
 

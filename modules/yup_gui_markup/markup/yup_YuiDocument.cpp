@@ -463,6 +463,8 @@ DataTreeSchema::Ptr YuiDocument::createSchema()
         props->setProperty ("class", makeSchemaProperty ("string", false, "Space-separated style classes."));
         props->setProperty ("palette", makeSchemaProperty ("string", false, "Scoped palette name or 'none'."));
         props->setProperty ("drawing", makeSchemaProperty ("string", false, "Instance drawing name or 'none'."));
+        props->setProperty ("custom", makeSchemaProperty ("string", false, "Name of the component the application creates in place of this one."));
+        props->setProperty ("placeholder", makeSchemaProperty ("string", false, "Drawing painting a custom component where no application creates it."));
 
         for (const auto* current = typeInfo; current != nullptr; current = current->getBaseTypeInfo())
         {

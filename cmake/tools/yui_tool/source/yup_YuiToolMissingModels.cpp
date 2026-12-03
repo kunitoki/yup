@@ -503,6 +503,7 @@ YuiToolMissingModels findYuiToolMissingModels (const File& file, const YuiToolMo
 
         YuiDocument document;
         YuiLoader loader (document);
+        document.setShowingPlaceholders (true);
         combined.attachTo (document);
 
         const auto result = loadYuiToolFileForChecking (document, loader, file);

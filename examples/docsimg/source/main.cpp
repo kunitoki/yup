@@ -112,6 +112,10 @@ void addYuiFigures (Figures& f)
         f.component (id, size, [file]() -> std::unique_ptr<yup::Component>
         {
             auto view = std::make_unique<yup::YuiView>();
+
+            // No application creates the custom components of a figure: they are shown as a tool shows them
+            view->getDocument().setShowingPlaceholders (true);
+
             const auto result = view->getLoader().loadFile (file);
 
             // The files of its scenes are waited for: the figure shows them, and what they have wrong fails it

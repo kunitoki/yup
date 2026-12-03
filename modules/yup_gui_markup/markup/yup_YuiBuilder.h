@@ -63,7 +63,8 @@ class YuiHandlerArguments;
 
     What a component needs from the application and a document can't write, such as the state a
     keyboard or a meter shows, is given by an initializer each time the component is created
-    (see @ref setInitializer).
+    (see @ref setInitializer). A component the application creates itself is written with
+    `custom: Name;` and made by a factory (see @ref setFactory).
 
     @code
     YuiBuilder builder;
@@ -103,7 +104,7 @@ public:
     */
     Result build (const DataTree& document);
 
-    /** Destroys every component the builder created. Actions, models and initializers are kept. */
+    /** Destroys every component the builder created. Actions, models, initializers and factories are kept. */
     void clear();
 
     //==============================================================================
@@ -319,6 +320,68 @@ public:
     }
 
     //==============================================================================
+    /** A function creating a component the document leaves to the application. */
+    using Factory = ComponentTypeInfo::Factory;
+
+    /** Sets the function creating the components written with `custom: name;`, or removes it when null.
+
+        This is how a document holds a component only the application can create, such as one
+        taking a processor in its constructor: the element is written as the type the component
+        derives from, and names what the application provides.
+
+        @code
+        builder.setFactory ("Scope", [this] { return std::make_unique<ScopeComponent> (processor); });
+        @endcode
+
+        @code
+        Component { custom: Scope; placeholder: ScopePreview; flexGrow: 1; }
+        @endcode
+
+        What the function creates must be of the type the element is written as, or derived from
+        it. It is given the values of the document and set up by the initializers as any other
+        component. A custom component with no function, or whose function creates nothing of that
+        type, is reported by @ref getDiagnostics and is a plain component of the type of its
+        element, which doesn't make the build fail.
+
+        Set the functions before building: one set later is used by the next build. They are kept
+        by @ref clear, and a build keeps a component for as long as the same function creates its
+        element. What a function captures must outlive the builder, or the function be removed
+        first. Don't build, clear or set a factory from inside one.
+
+        @param customName  The name the elements are written with.
+        @param factory     The function creating a component for each of them.
+
+        @see setFactoryForId, setShowingPlaceholders
+    */
+    void setFactory (const String& customName, Factory factory);
+
+    /** Sets the function creating the custom component written with a given ID, or removes it when null.
+
+        It wins over the function of the name the element is written with (see @ref setFactory),
+        which tells apart two components of one name. The ID is the one the element itself is
+        written with, so it reaches the components inside a `component` block or a `repeat`.
+
+        @param id       The ID of the elements, which are written with `custom` too.
+        @param factory  The function creating a component for each of them.
+    */
+    void setFactoryForId (const String& id, Factory factory);
+
+    /** Shows the custom components no factory creates as placeholders, as a tool previewing a
+        document of an application it does not have.
+
+        Such a component is then painted by the `drawing` its element names with
+        `placeholder: Name;`, or by a box showing its name, and is not reported. The properties
+        and the handlers its element writes that its type does not declare are those of the
+        component it stands for: they are not reported either, and a property named `custom`
+        holds the name, for the drawing to read. Nothing of it applies to a component a factory
+        creates. It is off by default, and read by the next build.
+    */
+    void setShowingPlaceholders (bool shouldShow) noexcept { showsPlaceholders = shouldShow; }
+
+    /** Returns true when the custom components no factory creates are shown as placeholders. */
+    bool isShowingPlaceholders() const noexcept { return showsPlaceholders; }
+
+    //==============================================================================
     /** Returns the bindings keeping the built properties up to date. */
     BindingGraph& getBindings() noexcept { return bindings; }
 
@@ -377,9 +440,11 @@ private:
         bool hasChildrenPlace = false;
     };
 
+    using FactoryPtr = std::shared_ptr<const Factory>;
+
     // A component, identified by the element it was built from (the use site for a composite), its parent
     // and, for one a repeat makes, the turn of the repeat it is made in. A kept one tells the id it had,
-    // which is the one the initializers set it up with
+    // which is the one the initializers set it up with. A custom one is kept while the factory that made it does
     struct Record
     {
         DataTree element;
@@ -388,6 +453,7 @@ private:
         std::unique_ptr<Component> component;
         String turn;
         std::optional<String> previousId;
+        FactoryPtr factory;
     };
 
     // What sets up the components of a type, the ones of an id when it names one. The function tells
@@ -483,7 +549,10 @@ private:
     void rangeChanged();
     std::vector<BindingProvider*> findRecords (const DataTree& repeat, const Scope& scope, int limit, int& numTold);
     BindingModel& getRecordModel (BindingProvider& record);
-    std::unique_ptr<Component> reuseComponent (const DataTree& element, Component* parent, const ComponentTypeInfo& type, const String& turn);
+    std::unique_ptr<Component> reuseComponent (const DataTree& element, Component* parent, const ComponentTypeInfo& type, const String& turn, const FactoryPtr& factory);
+    String readCustomName (const DataTree& element);
+    FactoryPtr findFactory (const DataTree& element, const String& customName) const;
+    String findPlaceholder (const DataTree& element);
     void placeChild (Component& parent, Component& child, bool isReused);
     void arrangeChildren();
     void setComponentInitializer (ComponentInitializer initializer);
@@ -552,11 +621,19 @@ private:
     std::map<String, Action> actions;
     FallbackAction fallbackAction;
     std::vector<ComponentInitializer> initializers;
+    std::map<String, FactoryPtr> factories;
+    std::map<String, FactoryPtr> idFactories;
+
+    // The components made in place of the custom ones no factory made, in the build under way, and the document
+    // of the drawing painting those that name none
+    std::set<const Component*> standIns;
+    DataTree placeholderDocument;
     std::map<String, std::unique_ptr<BindingModel>> models;
     BindingGraph bindings;
     std::vector<DataTreeDiagnostic> diagnostics;
     File baseDirectory;
     bool ignoreTreeChanges = false;
+    bool showsPlaceholders = false;
     bool isBuilding = false;
     bool hasPendingTreeChange = false;
     bool hasPendingRangeChange = false;

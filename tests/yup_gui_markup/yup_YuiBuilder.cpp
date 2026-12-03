@@ -149,6 +149,17 @@ protected:
         static inline int numCreated = 0;
     };
 
+    // A label only the code creates, as it is made with what a document can't write
+    struct SourceLabel : Label
+    {
+        explicit SourceLabel (String sourceToTell)
+            : source (std::move (sourceToTell))
+        {
+        }
+
+        String source;
+    };
+
     // The children of a component, in their order
     static std::vector<Component*> childrenOf (const Component* parent)
     {
@@ -4340,4 +4351,240 @@ TEST_F (YuiBuilderTests, AnInitializerIsReplacedRemovedAndKeptByClear)
     builder.clear();
     ASSERT_TRUE (builder.build (document).wasOk());
     EXPECT_EQ (calls.size(), 2);
+}
+
+TEST_F (YuiBuilderTests, AFactoryCreatesTheCustomComponentsOfItsName)
+{
+    YuiBuilder builder;
+    int numInitialized = 0;
+
+    builder.setFactory ("Readout", [] { return std::make_unique<SourceLabel> ("the code"); });
+    builder.setInitializer<SourceLabel> ([&] (SourceLabel&) { ++numInitialized; });
+
+    const auto result = builder.build (parse (R"yui(
+        Column {
+            Label { id: readout; custom: Readout; placeholder: Missing; text: "written"; }
+            Label { id: plain; text: "plain"; }
+        })yui"));
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    // The component of the code is given the values of the document and set up as any other, and no placeholder is looked for
+    auto* readout = builder.findById<SourceLabel> ("readout");
+    ASSERT_NE (readout, nullptr);
+    EXPECT_EQ (readout->source, "the code");
+    EXPECT_EQ (readout->getText(), "written");
+    EXPECT_EQ (readout->getStyle(), nullptr);
+    EXPECT_TRUE (readout->getProperty (Identifier ("custom")).isVoid());
+    EXPECT_EQ (numInitialized, 1);
+
+    // A factory only makes the elements written with its name
+    EXPECT_EQ (builder.findById<SourceLabel> ("plain"), nullptr);
+    EXPECT_NE (builder.findById<Label> ("plain"), nullptr);
+}
+
+TEST_F (YuiBuilderTests, AFactoryOfAnIdWinsOverTheOneOfTheName)
+{
+    YuiBuilder builder;
+    int numCreated = 0;
+
+    builder.setFactory ("Readout", [&] { return std::make_unique<SourceLabel> ("name " + String (++numCreated)); });
+    builder.setFactoryForId ("main", [] { return std::make_unique<SourceLabel> ("id"); });
+
+    const auto result = builder.build (parse (R"yui(
+        component Strip : Row {
+            Label { id: main; custom: Readout; }
+        }
+
+        component Panel : Label {
+            custom: Readout;
+        }
+
+        Column {
+            id: list;
+            Strip { }
+            Panel { id: panel; text: "written"; }
+            Label { id: main; }
+
+            repeat i in 0 .. 2 {
+                Label { custom: Readout; text: "turn"; }
+            }
+        })yui"));
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    const auto children = childrenOf (builder.findById ("list"));
+    ASSERT_EQ (children.size(), 5u);
+
+    // The id is the one the element is written with, inside a declared component too, and only makes custom elements
+    auto* inStrip = dynamic_cast<SourceLabel*> (children[0]->getChildComponent (0));
+    ASSERT_NE (inStrip, nullptr);
+    EXPECT_EQ (inStrip->source, "id");
+    EXPECT_EQ (dynamic_cast<SourceLabel*> (children[2]), nullptr);
+
+    // The body of a declared component and each turn of a repeat are made by the factory of their name
+    auto* panel = builder.findById<SourceLabel> ("panel");
+    ASSERT_NE (panel, nullptr);
+    EXPECT_EQ (panel->getText(), "written");
+
+    for (auto* turn : { children[3], children[4] })
+    {
+        auto* label = dynamic_cast<SourceLabel*> (turn);
+        ASSERT_NE (label, nullptr);
+        EXPECT_EQ (label->getText(), "turn");
+    }
+
+    EXPECT_EQ (numCreated, 3);
+}
+
+TEST_F (YuiBuilderTests, ACustomComponentWithNoFactoryIsReportedAndStandsAsItsType)
+{
+    YuiBuilder builder;
+
+    const auto result = builder.build (parse (R"yui(
+        drawing Preview { rect { bounds: bounds; fill: #202020; } }
+
+        Column {
+            Label { id: readout; custom: Readout; placeholder: Preview; text: "written"; peakHold: 2; onPeak: action ("peak"); changed peakHold: action ("held"); }
+            Label { id: unnamed; custom: "two names"; }
+        })yui"));
+
+    // The build goes on with a component of the type written. What that type does not declare is the custom component's to
+    // tell, so only what makes it missing is reported, and the placeholder is for the tools
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+
+    const auto& diagnostics = builder.getDiagnostics();
+    ASSERT_EQ (diagnostics.size(), 2u) << DataTreeDiagnostic::join (diagnostics);
+    EXPECT_EQ (diagnostics[0].message, "No factory provides the custom component 'Readout'");
+    EXPECT_EQ (diagnostics[0].property, Identifier ("custom"));
+    EXPECT_TRUE (diagnostics[0].isError());
+    EXPECT_EQ (diagnostics[1].message, "Label.custom: expected a name, such as Scope");
+
+    auto* readout = builder.findById<Label> ("readout");
+    ASSERT_NE (readout, nullptr);
+    EXPECT_EQ (readout->getText(), "written");
+    EXPECT_EQ (readout->getStyle(), nullptr);
+    EXPECT_NE (builder.findById<Label> ("unnamed"), nullptr);
+}
+
+TEST_F (YuiBuilderTests, AFactoryCreatingNoComponentOfTheTypeIsReported)
+{
+    YuiBuilder builder;
+    builder.setFactory ("Nothing", [] { return std::unique_ptr<Component>(); });
+    builder.setFactory ("Wrong", [] { return std::make_unique<Component>(); });
+
+    const auto document = parse (R"yui(
+        Column {
+            Label { id: nothing; custom: Nothing; text: "kept"; }
+            Label { id: wrong; custom: Wrong; }
+        })yui");
+
+    // Each build asks the factory again, and tells again what it did not create
+    for (int build = 0; build < 2; ++build)
+    {
+        ASSERT_TRUE (builder.build (document).wasOk());
+
+        StringArray messages;
+
+        for (const auto& diagnostic : builder.getDiagnostics())
+            messages.add (diagnostic.message);
+
+        EXPECT_EQ (messages.joinIntoString ("\n"), "The factory of the custom component 'Nothing' created no Label\n"
+                                                    "The factory of the custom component 'Wrong' created no Label");
+
+        ASSERT_NE (builder.findById<Label> ("nothing"), nullptr);
+        EXPECT_EQ (builder.findById<Label> ("nothing")->getText(), "kept");
+        EXPECT_NE (builder.findById<Label> ("wrong"), nullptr);
+    }
+}
+
+TEST_F (YuiBuilderTests, ACustomComponentIsKeptWhileItsFactoryIs)
+{
+    YuiBuilder builder;
+    int numCreated = 0;
+
+    builder.setFactory ("Readout", [&]
+    {
+        ++numCreated;
+        return std::make_unique<SourceLabel> ("first");
+    });
+
+    const auto document = parse ("Column { Label { id: readout; custom: Readout; } }");
+    ASSERT_TRUE (builder.build (document).wasOk());
+
+    auto* first = builder.findById ("readout");
+    ASSERT_TRUE (builder.build (document).wasOk());
+    EXPECT_EQ (builder.findById ("readout"), first);
+    EXPECT_EQ (numCreated, 1);
+
+    // Another factory creates it again, and clearing keeps the factory
+    builder.setFactory ("Readout", [] { return std::make_unique<SourceLabel> ("second"); });
+    ASSERT_TRUE (builder.build (document).wasOk());
+    ASSERT_NE (builder.findById<SourceLabel> ("readout"), nullptr);
+    EXPECT_EQ (builder.findById<SourceLabel> ("readout")->source, "second");
+
+    builder.clear();
+    ASSERT_TRUE (builder.build (document).wasOk());
+    EXPECT_NE (builder.findById<SourceLabel> ("readout"), nullptr);
+
+    // With none left, a label stands in for it
+    builder.setFactory ("Readout", nullptr);
+    ASSERT_TRUE (builder.build (document).wasOk());
+    EXPECT_EQ (builder.findById<SourceLabel> ("readout"), nullptr);
+    EXPECT_NE (builder.findById<Label> ("readout"), nullptr);
+    EXPECT_EQ (builder.getDiagnostics().size(), 1u);
+}
+
+TEST_F (YuiBuilderTests, PlaceholdersPaintTheCustomComponentsNoFactoryCreates)
+{
+    YuiBuilder builder;
+    builder.setShowingPlaceholders (true);
+    builder.setFactory ("Meter", [] { return std::make_unique<SourceLabel> ("the code"); });
+
+    const auto document = parse (R"yui(
+        drawing Preview {
+            property custom: string;
+            rect { bounds: bounds; fill: #202020; }
+        }
+
+        Column {
+            Component { id: named; custom: Scope; placeholder: Preview; peakHold: 2; onPeak: action ("peak"); changed peakHold: action ("held"); }
+            Component { id: unnamed; custom: Scope; }
+            Component { id: bare; custom: Scope; placeholder: none; }
+            Label { id: made; custom: Meter; placeholder: Preview; }
+            Component { id: plain; }
+        })yui");
+
+    ASSERT_TRUE (builder.build (document).wasOk());
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    const auto isDrawn = [&] (const char* id)
+    {
+        return dynamic_cast<const DrawingStyle*> (builder.findById (id)->getStyle().get()) != nullptr;
+    };
+
+    // The drawing named, else the one of the builder, paints what stands in, which holds the name it stands for
+    EXPECT_TRUE (isDrawn ("named"));
+    EXPECT_TRUE (isDrawn ("unnamed"));
+    EXPECT_FALSE (isDrawn ("bare"));
+    EXPECT_EQ (builder.findById ("named")->getProperty (Identifier ("custom")).toString(), "Scope");
+    EXPECT_EQ (builder.findById ("unnamed")->getProperty (Identifier ("custom")).toString(), "Scope");
+
+    // Nothing of it applies to what a factory creates, nor to the other components
+    EXPECT_NE (builder.findById<SourceLabel> ("made"), nullptr);
+    EXPECT_FALSE (isDrawn ("made"));
+    EXPECT_FALSE (isDrawn ("plain"));
+
+    // Shown where the application runs, the same components lose what the tools gave them
+    auto* named = builder.findById ("named");
+    builder.setShowingPlaceholders (false);
+    ASSERT_TRUE (builder.build (document).wasOk());
+
+    EXPECT_EQ (builder.findById ("named"), named);
+    EXPECT_FALSE (isDrawn ("named"));
+    EXPECT_FALSE (isDrawn ("unnamed"));
+    EXPECT_TRUE (named->getProperty (Identifier ("custom")).isVoid());
+    EXPECT_EQ (builder.getDiagnostics().size(), 3u) << DataTreeDiagnostic::join (builder.getDiagnostics());
 }

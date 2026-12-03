@@ -141,6 +141,11 @@ changes.
 - Component types registered by the application with `ComponentTypeRegistry`
   are unknown to the tool, which only has the types of `yup_gui`,
   `yup_renderer` and `yup_audio_gui`.
+- The components an application creates for the elements written with
+  `custom` aren't there either. Each is checked and shown as a
+  [placeholder](documents.md#placeholders): a component of the type of its
+  element, painted by the drawing it names with `placeholder`. What the
+  element writes that this type doesn't declare isn't checked.
 - What the application gives a component in C++ isn't there: the
   [audio components](../../audio/audio-gui.md#in-yui-documents) are checked
   and shown with no state.

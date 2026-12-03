@@ -31,6 +31,12 @@ AUDIO = ('Column {\n'
          '    }\n'
          '}\n')
 UNDECLARED_PROPERTY = "Column {\n    Slider { id: a; mysterySetting: 123; }\n}\n"
+# Components an application creates: the tool has none of them, and shows what stands in for each
+CUSTOM = ('drawing ScopePreview {\n    rect { bounds: bounds; fill: palette.surface; }\n}\n\n'
+          'Column {\n'
+          '    Component { custom: Scope; placeholder: ScopePreview; peakHold: 2; }\n'
+          '    Component { custom: Meter; }\n'
+          '}\n')
 STYLE_ONLY = "style {\n    .knob { trackWidth: 4; }\n}\n"
 STYLE_ERROR = "style {\n    Slider::before { opacity: 1; }\n}\n"
 # A row of what tells no size has none in a column: a label would give it the height of its text
@@ -291,6 +297,20 @@ class YuiToolCliTests(unittest.TestCase):
     def test_verify_accepts_the_audio_components(self):
         self.write("ui.yui", AUDIO)
         self.assertEqual(self.diagnostics("verify", "ui.yui", code=0), [])
+
+    def test_verify_accepts_the_components_an_application_creates(self):
+        self.write("ui.yui", CUSTOM)
+        self.assertEqual(self.diagnostics("verify", "ui.yui", code=0), [])
+
+        # What they are written with that their type does not declare is theirs: it is not warned about
+        self.assertEqual(self.diagnostics("lint", "ui.yui", code=0), [])
+
+        # The drawing standing in for one is checked as any other
+        self.write("lost.yui", CUSTOM.replace("placeholder: ScopePreview", "placeholder: Lost"))
+        found = self.diagnostics("verify", "lost.yui", code=1)
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual((found[0]["line"], found[0]["column"]), (6, 32))
+        self.assertIn("Component.placeholder: unknown drawing 'Lost'", found[0]["message"])
 
     def test_verify_reports_where_a_syntax_error_is(self):
         path = self.write("ui.yui", SYNTAX_ERROR)

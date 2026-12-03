@@ -311,6 +311,9 @@ private:
         document.setInitializer<yup::PitchWheelComponent> ([this] (yup::PitchWheelComponent& wheel) { wheel.setState (&keyboardState); });
         document.setInitializer<yup::ModWheelComponent> ([this] (yup::ModWheelComponent& wheel) { wheel.setState (&keyboardState); });
 
+        // A component only the page can create is written with `custom:`, and made by a factory
+        document.setFactory ("NoteName", [this] { return std::make_unique<NoteNameLabel> (keyboardState); });
+
         // The tabs show the files after every load. On desktop the loader watches them, the shader sources too, so
         // saving one in another editor loads again and updates the interface in place
         auto& loader = view->getLoader();
@@ -538,6 +541,34 @@ private:
         status.setText (lines.joinIntoString ("\n"), yup::dontSendNotification);
         repaint();
     }
+
+    // A label naming the note a keyboard state plays, which it is made with: the Audio document leaves it to the page
+    class NoteNameLabel final
+        : public yup::Label
+        , private yup::MidiKeyboardState::Listener
+    {
+    public:
+        explicit NoteNameLabel (yup::MidiKeyboardState& stateToShow)
+            : state (stateToShow)
+        {
+            state.addListener (this);
+        }
+
+        ~NoteNameLabel() override
+        {
+            state.removeListener (this);
+        }
+
+    private:
+        void handleNoteOn (yup::MidiKeyboardState*, int, int midiNoteNumber, float) override
+        {
+            setText (yup::MidiMessage::getMidiNoteName (midiNoteNumber, true, true, 3));
+        }
+
+        void handleNoteOff (yup::MidiKeyboardState*, int, int, float) override {}
+
+        yup::MidiKeyboardState& state;
+    };
 
     static constexpr double sampleRate = 48000.0;
     static constexpr int ticksPerSecond = 30;
