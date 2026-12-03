@@ -203,10 +203,10 @@ bundle is always found first: live editing is for a document loaded from
 files.
 
 Adding `VERIFY` to `yup_add_yui_resources` checks the embedded files while
-configuring, loaded as the application will load them: an invalid file, a
+building, loaded as the application will load them: an invalid file, a
 shader that does not compile, or a file a document reads that the call does
 not list fails the build instead of shipping. See
-[Tools for `.yui` files](tooling.md#checking-while-configuring).
+[Tools for `.yui` files](tooling.md#checking-while-building).
 
 The `YuiDrawing` graphics example loads the files of each of its pages this
 way in a `YuiView`, watches them, and shows them in editable tabs after every

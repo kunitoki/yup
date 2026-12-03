@@ -89,7 +89,7 @@ Start with the language, then pick the area you need.
   while developing and embedding them, with the shaders, the models and the
   textures they read, with `yup_add_yui_resources`.
 - [Tools for `.yui` files](tooling.md) - checking files from the command line
-  and while configuring a build, the schema, importing SVGs and the VS Code
+  and while building, the schema, importing SVGs and the VS Code
   extension.
 
 ## Related areas

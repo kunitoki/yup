@@ -578,8 +578,8 @@ What each argument embeds, and under which path the function finds it:
 
 | Argument | Embeds | Found as |
 |---|---|---|
-| `FILES` | The `.yui` files, when configuring. | `ui.yui`, `parts/style.yui` |
-| `ASSETS` | The files a document reads besides its texts, as they are: models, textures, compiled shader bundles. When configuring. | `models/knob.glb` |
+| `FILES` | The `.yui` files, at build time. | `ui.yui`, `parts/style.yui` |
+| `ASSETS` | The files a document reads besides its texts, as they are: models, textures, compiled shader bundles. At build time. | `models/knob.glb` |
 | `SHADERS` | The GLSL fragment stages that `shader` blocks name with `fragment`. Each is compiled at build time by `yup_shader_bundler`, behind the vertex stage of `GpuImageShader`. | `fx/crt.frag.ysl` |
 | `MATERIAL_SHADERS` | The GLSL materials that `shader` blocks name with `material`. Each is compiled at build time inside the material template of `yup_renderer`, once for each tier of the renderer. | `fx/hologram.glsl.raster.ysl`, `fx/hologram.glsl.full.ysl` |
 
@@ -594,26 +594,27 @@ What each argument embeds, and under which path the function finds it:
   [WebGPU target](../graphics/rhi/wgsl-shaders.md) takes.
 - A material is one file, which can include the shader library of the renderer
   (`lib/...`).
-- Editing an embedded file or asset configures the project again on the next
-  build. Editing a shader only builds its bundles again, unless `VERIFY` is
-  given.
+- Nothing is embedded when configuring: editing a file, an asset or a shader
+  only builds what depends on it again. Adding or removing a file is what
+  configures the project again.
 - Every file is listed once, and two files can't differ by the case of their
   names alone: the file systems of macOS and Windows do not tell them apart.
 - Embed a model as a `.glb`: the buffers and the images a `.gltf` keeps in
   other files are not read from embedded resources.
 
 With `VERIFY`, the `FILES` are checked with
-[`yup_yui_tool verify`](../ui/yui/tooling.md#checking-while-configuring) while
-configuring, and an invalid file fails the configuration with its errors, so a
+[`yup_yui_tool verify`](../ui/yui/tooling.md#checking-while-building) when the
+library is built, and an invalid file fails the build with its errors, so a
 broken interface never reaches a release build. The tool loads them as the
 library serves them: it finds the files the call lists and no other, so a file
-a document reads that is not listed fails the configuration, and it compiles
-the shaders they name from their sources, so one that does not compile fails
-as well. Editing a shader then configures again. The tool is built for the
-host into the build tree the first time it is needed. It links `yup_gui_markup`,
-`yup_renderer`, `yup_audio_gui` and the shader transpiler, so that first
-configuration takes as long as building them. Files binding to the models of the application
-(`value <=> params.cutoff`) need `VERIFY_MODELS`, the JSON file declaring them.
+a document reads that is not listed fails the build, and it compiles the
+shaders they name from their sources, so one that does not compile fails as
+well. All are checked again when a listed file or a models file changed, and
+not otherwise. The tool is built for the host into the build tree by the first
+build that needs it. It links `yup_gui_markup`, `yup_renderer`, `yup_audio_gui`
+and the shader transpiler, so that first build takes as long as building them.
+Files binding to the models of the application (`value <=> params.cutoff`) need
+`VERIFY_MODELS`, the JSON file declaring them.
 
 #### Arguments
 
@@ -622,7 +623,7 @@ configuration takes as long as building them. Files binding to the models of the
 | `<library_name>` | string | *(required)* | Name of the generated `OBJECT` library target, also used for the header and function names. |
 | `BASE_DIR` | path | current source dir | Folder the lookup paths are relative to. |
 | `NAMESPACE` | string | `yup` | C++ namespace wrapping the function. |
-| `VERIFY` | flag | off | Check the `FILES` when configuring, loaded as the library serves them, failing on errors. |
+| `VERIFY` | flag | off | Check the `FILES` when building, loaded as the library serves them, failing on errors. |
 | `VERIFY_MODELS` | path | *(none)* | With `VERIFY`, the JSON file declaring the models the files bind to. Without it, each file is checked with the `<name>.models.json` next to it, when there is one. |
 | `FILES` | list | *(required)* | The `.yui` files, relative to the current source dir or absolute. |
 | `ASSETS` | list | - | Files embedded as they are: models, textures, compiled bundles, anything a document reads. |

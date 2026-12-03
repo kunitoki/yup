@@ -1,7 +1,7 @@
 # Tools for `.yui` files
 
 `yup_yui_tool` checks `.yui` files outside the application: on the command
-line, while configuring a build, and, [built for the web](#the-tool-for-the-web),
+line, while building, and, [built for the web](#the-tool-for-the-web),
 behind the diagnostics, completions and live preview of the VS Code extension.
 It also renders documents to images, describes their layout, answers what an
 [editor asks](#answering-an-editor) of a document being typed, imports SVG
@@ -155,11 +155,10 @@ changes.
 - Textures and the images of models are decoded as PNG, JPEG and WebP, the
   formats the tool links: an application linking others decodes more.
 
-## Checking while configuring
+## Checking while building
 
 `yup_add_yui_resources` runs `verify` on the files it embeds when given
-`VERIFY`, so an invalid file fails the configuration of the build instead of
-shipping:
+`VERIFY`, so an invalid file fails the build instead of shipping:
 
 ```cmake
 yup_add_yui_resources (MyAppUi
@@ -177,12 +176,13 @@ yup_add_yui_resources (MyAppUi
 
 The documents are loaded as the library will serve them: with the files the
 call lists and no other, and their shaders compiled from their GLSL. So a file
-a document imports or reads that is not listed fails the configuration, as a
-shader that does not compile does, instead of being missing when the
-application runs.
+a document imports or reads that is not listed fails the build, as a shader
+that does not compile does, instead of being missing when the application
+runs. Saving a file checks them again on the next build, without configuring
+the project.
 
-The tool is built for the host into the build tree the first time, which takes
-as long as building `yup_gui` with its theme, widgets, code editor and
+The tool is built for the host into the build tree by the first build, which
+takes as long as building `yup_gui` with its theme, widgets, code editor and
 dialogs, `yup_gui_markup`, `yup_renderer`, `yup_audio_gui` and the shader
 compiler. See the
 [CMake API](../../build-system/cmake-api.md#yup_add_yui_resources).
