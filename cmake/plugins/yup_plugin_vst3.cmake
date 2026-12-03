@@ -125,7 +125,6 @@ function (_yup_audio_plugin_create_vst3)
         vst3
         PLUGIN_VST3_CATEGORIES ${YUP_ARG_PLUGIN_VST3_CATEGORIES})
 
-    # Create VST3 plugin target
     _yup_message (STATUS "Creating VST3 plugin target")
 
     _yup_audio_plugin_get_icon (plugin_icon)
@@ -214,7 +213,15 @@ function (_yup_audio_plugin_create_vst3)
             MACOSX_BUNDLE_SHORT_VERSION_STRING "${target_version}"
             MACOSX_BUNDLE_GUI_IDENTIFIER "${target_bundle_id}"
             XCODE_ATTRIBUTE_INFOPLIST_FILE "${vst3_plist_output}"
+            XCODE_ATTRIBUTE_GENERATE_PKGINFO_FILE YES
             XCODE_ATTRIBUTE_PRODUCT_BUNDLE_PACKAGE_TYPE BNDL)
+
+        set (vst3_pkginfo_file "${CMAKE_CURRENT_BINARY_DIR}/${target_name}_vst3_plugin.PkgInfo")
+        file (WRITE "${vst3_pkginfo_file}" "BNDL????")
+        add_custom_command (TARGET ${target_name}_vst3_plugin POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${vst3_pkginfo_file}" "$<TARGET_BUNDLE_CONTENT_DIR:${target_name}_vst3_plugin>/PkgInfo"
+            COMMENT "Generating VST3 PkgInfo"
+            VERBATIM)
 
         if (XCODE)
             get_target_property (vst3_plugin_package_path ${target_name}_vst3_plugin SMTG_PLUGIN_PACKAGE_PATH)
