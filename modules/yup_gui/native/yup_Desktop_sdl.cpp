@@ -108,7 +108,7 @@ void Desktop::setMouseCursor (const MouseCursor& cursorToSet)
 
     currentMouseCursor = cursorToSet;
 
-    if (cursorToSet.getType() == MouseCursor::None)
+    if (mouseCursorHidden || cursorToSet.getType() == MouseCursor::None)
     {
         SDL_HideCursor();
     }
@@ -120,6 +120,16 @@ void Desktop::setMouseCursor (const MouseCursor& cursorToSet)
 
         SDL_ShowCursor();
     }
+}
+
+void Desktop::setMouseCursorHidden (bool shouldBeHidden)
+{
+    if (mouseCursorHidden == shouldBeHidden)
+        return;
+
+    // The cursor of a component is set at each of its mouse events, which would show it again
+    mouseCursorHidden = shouldBeHidden;
+    setMouseCursor (getMouseCursor());
 }
 
 //==============================================================================

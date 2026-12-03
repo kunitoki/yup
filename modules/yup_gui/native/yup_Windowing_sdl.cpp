@@ -2357,12 +2357,6 @@ void SDLComponentNative::enableUnboundedMouseMovement (bool shouldBeEnabled, std
     // Only the press of a mouse moves freely: a finger is where it touches
     shouldBeEnabled = shouldBeEnabled && window != nullptr && lastComponentClicked != nullptr;
 
-#if YUP_LINUX
-    // Wayland neither tells where the cursor is on the desktop nor puts it somewhere else
-    if (const auto* driver = SDL_GetCurrentVideoDriver(); driver != nullptr && SDL_strcmp (driver, "wayland") == 0)
-        shouldBeEnabled = false;
-#endif
-
     if (unboundedMouseEnabled == shouldBeEnabled)
         return;
 
@@ -2403,7 +2397,7 @@ void SDLComponentNative::enableUnboundedMouseMovement (bool shouldBeEnabled, std
 #else
     if (shouldBeEnabled)
     {
-        setMouseCursorHidden (window, true);
+        setUnboundedMouseCursorHidden (true);
         return;
     }
 
@@ -2421,9 +2415,18 @@ void SDLComponentNative::enableUnboundedMouseMovement (bool shouldBeEnabled, std
     unboundedMouseOffset = {};
     rememberPointerPosition (position);
 
-    setMouseCursorHidden (window, false);
+    setUnboundedMouseCursorHidden (false);
 #endif
 #endif
+}
+
+void SDLComponentNative::setUnboundedMouseCursorHidden (bool shouldBeHidden)
+{
+    // Where the platform has no cursor to hide, the one of SDL is
+    const auto hiddenByPlatform = setMouseCursorHidden (window, shouldBeHidden);
+
+    if (auto* desktop = Desktop::getInstanceWithoutCreating())
+        desktop->setMouseCursorHidden (shouldBeHidden && ! hiddenByPlatform);
 }
 
 bool SDLComponentNative::isUnboundedMouseMovementEnabled() const
@@ -2449,8 +2452,9 @@ void SDLComponentNative::wrapUnboundedMouseCursor()
     if (std::abs (movement.getX()) < 1.0f && std::abs (movement.getY()) < 1.0f)
         return;
 
-    unboundedMouseOffset += movement / windowUnitsPerPoint;
-    SDL_WarpMouseGlobal (home.getX(), home.getY());
+    // A cursor that can't be put back is where it was found: its movement is not to be counted twice
+    if (SDL_WarpMouseGlobal (home.getX(), home.getY()))
+        unboundedMouseOffset += movement / windowUnitsPerPoint;
 #endif
 }
 

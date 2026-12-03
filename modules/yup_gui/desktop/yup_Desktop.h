@@ -252,9 +252,11 @@ private:
     void unregisterNativeComponent (ComponentNative* nativeComponent);
 
     void addPendingMouseListeners();
+    void setMouseCursorHidden (bool shouldBeHidden);
 
     Screen::Array screens;
     std::optional<MouseCursor> currentMouseCursor;
+    bool mouseCursorHidden = false;
     std::unordered_map<MouseCursor::Type, void*> nativeCursors;
 
     std::unordered_map<void*, ComponentNative*> nativeComponents;

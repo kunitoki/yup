@@ -1134,10 +1134,10 @@ public:
         for as far as the mouse moves, with positions that can be far outside of the window. It ends
         with the press at the latest, the cursor showing again where it was hidden.
 
-        The cursor is kept where it was hidden on macOS, Windows and X11, and the pointer is locked in a
-        browser, which shows the cursor again where it was locked. Nothing happens
-        on Wayland, for a finger, on a component that holds no press and on a component in no window:
-        the press then stops at the edges of the screen, as it does without this.
+        The cursor is kept where it was hidden on macOS, Windows and Linux, and the pointer is locked in a
+        browser, which shows the cursor again where it was locked. Nothing happens for a finger, on a
+        component that holds no press and on a component in no window: the press then stops at the edges
+        of the screen, as it does without this.
 
         @param shouldBeEnabled  True to hide the cursor and let the press move freely, false to show it again.
         @param cursorPosition   Where the cursor shows again when disabling, in the coordinates of this

@@ -834,9 +834,9 @@ the movement ends with the press at the latest.
 
 | Platform | Behavior |
 | --- | --- |
-| macOS, Windows, Linux (X11) | The hidden cursor is kept where it was pressed, so it never leaves the window. |
+| macOS, Windows, Linux | The hidden cursor is kept where it was pressed, so it never leaves the window. On Wayland this needs a compositor that lets the cursor be put back. |
 | Web | The pointer is locked, which the browser may tell the user. The cursor shows again where it was locked, and Escape gives it back early. |
-| Linux (Wayland), iOS, Android, touch | Nothing happens: the drag stops at the edges of the screen. |
+| iOS, Android, touch | Nothing happens: the drag stops at the edges of the screen. |
 
 `Slider` and `JoystickComponent` do this with `setUnboundedDrag (true)`.
 
