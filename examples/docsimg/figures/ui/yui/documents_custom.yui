@@ -1,0 +1,15 @@
+// size: 480 120
+drawing ScopePreview {
+    property custom: string;
+
+    rect { bounds: bounds.reduced (0.5); cornerRadius: 6; fill: palette.surface;
+           stroke: palette.outline; strokeWidth: 1; dash: dash (4, 3); }
+    text { bounds: bounds; text: custom; fill: palette.textMuted; }
+}
+
+Row {
+    gap: 8;
+
+    Component { custom: Scope; placeholder: ScopePreview; flexGrow: 2; }
+    Component { custom: Meter; preferredWidth: 96; }
+}

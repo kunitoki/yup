@@ -466,6 +466,11 @@ flowchart LR
   emits signals declared by composites, reading the signal's arguments through
   the names it gives them. `changed property:` handlers run the same way when a
   property changes: the builder keeps a `ComponentListener` for each.
+- An element written with `custom` is created by a factory of the application
+  set on the builder, by its name or its ID, in place of the factory of its
+  type info, and is then any other component of that type. With no factory a
+  component of the type stands in for it, which a tool paints with the
+  `placeholder` drawing.
 - The signals of the pointer, the gestures, the keys and the drops are declared
   by the type info of `Component`, so every type has them. A component keeps
   their handlers in a `ComponentInputSignals`, made for the first one

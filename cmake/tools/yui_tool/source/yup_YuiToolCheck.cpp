@@ -247,6 +247,7 @@ std::vector<YuiToolProblem> findYuiToolFileProblems (const File& file, const std
 
     YuiDocument document;
     YuiLoader loader (document);
+    document.setShowingPlaceholders (true);
     models.attachTo (document);
 
     const auto result = loadForChecking (document, loader, file, unsavedText, files.has_value() ? &*files : nullptr);
