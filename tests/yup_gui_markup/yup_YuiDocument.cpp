@@ -461,6 +461,64 @@ TEST_F (YuiDocumentTests, InitializersSetUpTheComponentsEachLoadCreates)
     EXPECT_EQ (initialized.size(), 3);
 }
 
+TEST_F (YuiDocumentTests, FactoriesCreateTheCustomComponentsEachLoadMakes)
+{
+    YuiDocument document;
+    int numCreated = 0;
+
+    document.setFactory ("Readout", [&]
+    {
+        ++numCreated;
+        return std::make_unique<Label>();
+    });
+
+    document.setFactoryForId ("main", [] { return std::make_unique<TextEditor>(); });
+
+    ASSERT_TRUE (document.loadFromString ("Column { Label { id: readout; custom: Readout; } }").wasOk());
+    EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    EXPECT_EQ (numCreated, 1);
+
+    // A reload keeps the component it still describes. A custom one no factory creates is reported where it is
+    // written, and does not make the load fail
+    ASSERT_TRUE (document.loadFromString ("Column { Label { id: readout; custom: Readout; }\n"
+                                          "Component { id: main; custom: Editor; }\n"
+                                          "Component { id: scope; custom: Scope; } }")
+                     .wasOk());
+
+    EXPECT_EQ (numCreated, 1);
+    EXPECT_NE (document.findById<TextEditor> ("main"), nullptr);
+
+    ASSERT_EQ (document.getDiagnostics().size(), 1u) << DataTreeDiagnostic::join (document.getDiagnostics());
+    EXPECT_EQ (document.getDiagnostics().front().message, "No factory provides the custom component 'Scope'");
+    EXPECT_EQ (document.getDiagnostics().front().line, 3);
+    EXPECT_EQ (document.findById ("scope")->getStyle(), nullptr);
+
+    // A tool shows it as a placeholder instead
+    EXPECT_FALSE (document.isShowingPlaceholders());
+    document.setShowingPlaceholders (true);
+
+    ASSERT_TRUE (document.loadFromString ("Column { Component { id: scope; custom: Scope; } }").wasOk());
+    EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    EXPECT_NE (dynamic_cast<const DrawingStyle*> (document.findById ("scope")->getStyle().get()), nullptr);
+}
+
+TEST_F (YuiDocumentTests, TheSchemaDescribesCustomComponents)
+{
+    const auto schema = YuiDocument::createSchema();
+    ASSERT_NE (schema, nullptr);
+
+    for (const auto* type : { "Component", "Slider" })
+    {
+        const auto names = schema->getPropertyNames (Identifier (type));
+
+        for (const auto* name : { "custom", "placeholder" })
+        {
+            EXPECT_TRUE (names.contains (name)) << type << "." << name;
+            EXPECT_FALSE (schema->getPropertyInfo (Identifier (type), Identifier (name)).required);
+        }
+    }
+}
+
 TEST_F (YuiDocumentTests, ReloadingWithTheSameStyleKeepsTheStyleSheetAndItsTransitions)
 {
     const String style = "style { .knob { glow: 0; transition: glow 1s; } .lit { glow: 10; } }";

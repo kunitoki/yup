@@ -664,9 +664,9 @@ void addValuesOf (Completions& found, const std::vector<YuiToolSource>& sources,
     if (inString)
         return;
 
-    if (property == "drawing" || property == "palette")
+    if (property == "drawing" || property == "placeholder" || property == "palette")
     {
-        addDeclared (found, sources, property == "drawing" ? "drawing" : "palette");
+        addDeclared (found, sources, property == "palette" ? "palette" : "drawing");
         found.add ("none", "value");
         return;
     }
@@ -748,18 +748,20 @@ void addDrawingStatements (Completions& found, const std::vector<YuiToolSource>&
     }
 }
 
-// The properties of the drawing and of the shader a block picks: with `drawing` the one painting it, with `effect` the
-// shader run over it, and with `shader` the one a material is drawn by
+// The properties of the drawing and of the shader a block picks: with `drawing` or `placeholder` the one painting it,
+// with `effect` the shader run over it, and with `shader` the one a material is drawn by
 void addPickedMembers (Completions& found, const std::vector<YuiToolSource>& sources, const YuiToolBlock& block)
 {
     for (const auto& statement : block.statements)
     {
         const auto name = statement.text.upToFirstOccurrenceOf (":", false, false).trim();
 
-        if (name != "drawing" && name != "effect" && name != "shader")
+        if (name != "drawing" && name != "placeholder" && name != "effect" && name != "shader")
             continue;
 
-        if (const auto* picked = findDeclared (sources, name == "drawing" ? "drawing" : "shader", findValue (*sources.front().index, statement)))
+        const auto isDrawing = name == "drawing" || name == "placeholder";
+
+        if (const auto* picked = findDeclared (sources, isDrawing ? "drawing" : "shader", findValue (*sources.front().index, statement)))
             for (const auto& member : picked->members)
                 found.add (member.name, "property", member.detail);
     }

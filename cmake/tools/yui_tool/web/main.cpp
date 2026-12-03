@@ -396,6 +396,7 @@ public:
             sessionKey = key;
 
             session = std::make_unique<Session>();
+            session->view.getDocument().setShowingPlaceholders (true);
             session->signals.setRoot (&session->view);
 
             if (modelsFile.existsAsFile())

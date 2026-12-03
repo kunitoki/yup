@@ -330,6 +330,9 @@ protected:
         page.document.setModel ("params", page.provider);
         page.document.setModel ("session", page.sessionProvider);
 
+        // The pages are loaded as a tool shows them, with none of the components their example creates
+        page.document.setShowingPlaceholders (true);
+
         const auto loaded = page.loader.loadFile (getPagesFolder().getChildFile (name));
         ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
 

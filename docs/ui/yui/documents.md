@@ -690,9 +690,100 @@ Row {
 - What a function captures must outlive the document.
 
 Initializers work for any component, yours included once its type is
-registered with `ComponentTypeRegistry`. The components of `yup_audio_gui` a
-document creates are listed in
+registered with `ComponentTypeRegistry` or it is
+[created by a factory](#components-created-in-c). The components of
+`yup_audio_gui` a document creates are listed in
 [Audio GUI](../../audio/audio-gui.md#in-yui-documents).
+
+## Components created in C++
+
+Some components can't be created by a document: they take what they show in
+their constructor, or they are a class of the application made for one place.
+The element then names what the application provides with `custom`, and is
+written as the type that component derives from:
+
+```yui
+drawing ScopePreview {
+    property custom: string;
+
+    rect { bounds: bounds.reduced (0.5); cornerRadius: 6; fill: palette.surface;
+           stroke: palette.outline; strokeWidth: 1; dash: dash (4, 3); }
+    text { bounds: bounds; text: custom; fill: palette.textMuted; }
+}
+
+Row {
+    gap: 8;
+
+    Component { custom: Scope; placeholder: ScopePreview; flexGrow: 2; }
+    Component { custom: Meter; preferredWidth: 96; }
+}
+```
+
+The application creates each of them with a *factory*, a function set for the
+name:
+
+```cpp
+document.setFactory ("Scope", [this] { return std::make_unique<ScopeComponent> (processor); });
+document.setFactory ("Meter", [this] { return std::make_unique<MeterComponent> (processor.getMeterSource()); });
+```
+
+`setFactoryForId` sets the factory of the custom element written with an ID.
+It wins over the one of the name, which tells apart two components of one
+name:
+
+```cpp
+document.setFactoryForId ("output", [this] { return std::make_unique<ScopeComponent> (processor, outputBus); });
+```
+
+```yui
+Row {
+    Component { id: input;  custom: Scope; }
+    Component { id: output; custom: Scope; }
+}
+```
+
+- What a factory creates is of the type the element is written as, or of a
+  class deriving from it: a `Component` element takes any component, a
+  `Slider` element a slider of yours. Stylesheets select it by that type, its
+  ID and its classes.
+- It is given the values the element writes, those of the properties its own
+  type info declares included, and is set up by the
+  [initializers](#setting-up-components-from-c) as any other component.
+- `custom` is a name, written bare or in a string, as `id` is. A factory only
+  creates the elements written with it.
+- Factories are set before loading: one set later creates the components of
+  the next load. `clear()` keeps them, and setting a null function removes
+  one.
+- A reload keeps a custom component for as long as the same factory creates
+  its element.
+- A custom component with no factory, or whose factory creates nothing of the
+  type of the element, is listed by `getDiagnostics()` and is a plain
+  component of that type. Loading doesn't fail.
+- Inside a `component` block, write the custom element in the body rather than
+  as the body: an instance takes the type of its block, which hides what the
+  class of the component declares.
+- The ID of `setFactoryForId` is the one the custom element itself is written
+  with, so it reaches the elements inside a `component` block or a `repeat`.
+- What a function captures must outlive the document.
+
+### Placeholders
+
+A tool showing the document has none of the factories of the application.
+[`yup_yui_tool`](tooling.md) and the preview of the VS Code extension show
+each custom component as a *placeholder*: a component of the type of the
+element, painted by the `drawing` it names with `placeholder`, or by a dashed
+box with its name when it names none. `placeholder: none;` leaves it unpainted.
+
+- The drawing reads the name of the component as `custom`, a property it
+  declares (`property custom: string;`), so one drawing stands in for several
+  components.
+- What the element writes that its type doesn't declare belongs to the class
+  the application creates, which nothing describes there: such properties and
+  handlers are not reported.
+- An application doesn't show placeholders. With a factory `placeholder` isn't
+  read, and without one the component is reported as above.
+- A tool of your own turns them on with
+  `document.setShowingPlaceholders (true)` before loading.
 
 ## Repeating components
 

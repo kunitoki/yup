@@ -111,7 +111,7 @@ public:
     */
     Result load (const DataTree& document, const DataTreeSourceMap& sourceMap = {});
 
-    /** Destroys the interface. Actions, models and initializers are kept. */
+    /** Destroys the interface. Actions, models, initializers and factories are kept. */
     void clear();
 
     /** Sets the base directory used to resolve relative asset paths in components and drawings. */
@@ -255,6 +255,32 @@ public:
         builder.setInitializer<ComponentType> (id, std::move (initializer));
     }
 
+    /** Sets the function creating the components written with `custom: name;`, or removes it when null.
+
+        This is how a document holds a component only the application can create, written as the
+        type it derives from (see YuiBuilder::setFactory). Set it before loading: one set later is
+        used by the next load.
+
+        @code
+        document.setFactory ("Scope", [this] { return std::make_unique<ScopeComponent> (processor); });
+        @endcode
+    */
+    void setFactory (const String& customName, YuiBuilder::Factory factory) { builder.setFactory (customName, std::move (factory)); }
+
+    /** Sets the function creating the custom component written with a given ID, or removes it when null.
+
+        It wins over the function of the name the element is written with (see YuiBuilder::setFactoryForId).
+    */
+    void setFactoryForId (const String& id, YuiBuilder::Factory factory) { builder.setFactoryForId (id, std::move (factory)); }
+
+    /** Shows the custom components no factory creates as placeholders, from the next load on, as a
+        tool previewing a document of an application it does not have (see YuiBuilder::setShowingPlaceholders).
+    */
+    void setShowingPlaceholders (bool shouldShow) noexcept { builder.setShowingPlaceholders (shouldShow); }
+
+    /** Returns true when the custom components no factory creates are shown as placeholders. */
+    bool isShowingPlaceholders() const noexcept { return builder.isShowingPlaceholders(); }
+
     /** Applies, now, the changes waiting for the message loop (see YuiBuilder::applyPendingChanges).
 
         These are the changes made in place to the tree of the document (see @ref getTree) and the
@@ -277,7 +303,7 @@ public:
         the bindings.
 
         What changes the builder goes through the document: @ref setAction, @ref setModel,
-        @ref setInitializer, @ref reportDiagnostic and @ref getBindings.
+        @ref setInitializer, @ref setFactory, @ref reportDiagnostic and @ref getBindings.
     */
     const YuiBuilder& getBuilder() const noexcept { return builder; }
 
