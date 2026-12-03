@@ -26,9 +26,11 @@
 #if __clang__
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Wattributes"
+ #pragma clang diagnostic ignored "-Wunused-result"
 #elif __GNUC__
  #pragma GCC diagnostic push
  #pragma GCC diagnostic ignored "-Wattributes"
+ #pragma GCC diagnostic ignored "-Wunused-result"
 #endif
 
 #include "upstream/src/common/common.c"
