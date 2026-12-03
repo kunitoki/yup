@@ -66,7 +66,6 @@ function (_yup_audio_plugin_create_clap)
         clap
         PLUGIN_CLAP_FEATURES ${YUP_ARG_PLUGIN_CLAP_FEATURES})
 
-    # Create CLAP plugin target
     _yup_message (STATUS "Creating CLAP plugin target")
     if (YUP_PLATFORM_MAC)
         add_library (${target_name}_clap_plugin MODULE)
@@ -129,8 +128,6 @@ function (_yup_audio_plugin_create_clap)
             XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${target_bundle_id}.clap"
             PREFIX "")
 
-        # Without PkgInfo, Finder and NSOpenPanel treat the .clap as a plain folder.
-        # Added before yup_codesign_target so the signature covers it.
         set (clap_pkginfo_file "${CMAKE_CURRENT_BINARY_DIR}/${target_name}_clap_plugin.PkgInfo")
         file (WRITE "${clap_pkginfo_file}" "BNDL????")
         add_custom_command (TARGET ${target_name}_clap_plugin POST_BUILD
