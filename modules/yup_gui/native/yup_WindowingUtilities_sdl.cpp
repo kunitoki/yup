@@ -379,6 +379,64 @@ void* getNativeDisplayHandle (SDL_Window* window)
 
 //==============================================================================
 
+/** Hides the mouse cursor wherever it is on the desktop, or shows it again.
+
+    This is the cursor of the platform, not the one of SDL: SDL hides its cursor with an invisible one, which only
+    covers its own windows and shows late during a press. A call hiding it is to be followed by one showing it.
+
+    @return False where the platform has no way to hide its cursor, as on Wayland and on X11 with no XFixes: the
+            cursor of SDL is then the one to hide.
+*/
+bool setMouseCursorHidden (SDL_Window* window, bool shouldBeHidden)
+{
+#if YUP_MAC
+    ignoreUnused (window);
+
+    if (shouldBeHidden)
+        [NSCursor hide];
+    else
+        [NSCursor unhide];
+
+    return true;
+
+#elif YUP_WINDOWS
+    ignoreUnused (window);
+
+    ::ShowCursor (shouldBeHidden ? FALSE : TRUE);
+
+    return true;
+
+#elif YUP_LINUX
+    auto* x11 = X11Functions::getInstance();
+
+    if (! x11->isX11Available() || x11->XFixesHideCursor == nullptr || x11->XFixesShowCursor == nullptr)
+        return false;
+
+    if (const auto* driver = SDL_GetCurrentVideoDriver(); driver == nullptr || SDL_strcmp (driver, "x11") != 0)
+        return false;
+
+    auto* display = reinterpret_cast<::Display*> (getNativeDisplayHandle (window));
+    if (display == nullptr)
+        return false;
+
+    if (shouldBeHidden)
+        x11->XFixesHideCursor (display, DefaultRootWindow (display));
+    else
+        x11->XFixesShowCursor (display, DefaultRootWindow (display));
+
+    x11->XFlush (display);
+
+    return true;
+
+#else
+    ignoreUnused (window, shouldBeHidden);
+
+    return false;
+#endif
+}
+
+//==============================================================================
+
 #if ! YUP_WINDOWS && ! YUP_MAC && ! YUP_LINUX
 void focusNativeWindow (void* nativeWindow)
 {

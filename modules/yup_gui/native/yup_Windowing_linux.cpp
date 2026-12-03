@@ -29,6 +29,12 @@ class X11Functions
 public:
     ~X11Functions()
     {
+        if (xfixesHandle != nullptr)
+        {
+            dlclose (xfixesHandle);
+            xfixesHandle = nullptr;
+        }
+
         if (libraryHandle != nullptr)
         {
             dlclose (libraryHandle);
@@ -45,6 +51,10 @@ public:
     int (*XSetTransientForHint) (Display*, Window, Window) = nullptr;
     int (*XDeleteProperty) (Display*, Window, Atom) = nullptr;
     int (*XFlush) (Display*) = nullptr;
+
+    // From the XFixes extension, which a system may not have: nullptr then
+    void (*XFixesHideCursor) (Display*, Window) = nullptr;
+    void (*XFixesShowCursor) (Display*, Window) = nullptr;
 
     YUP_DECLARE_SINGLETON (X11Functions, false)
 
@@ -93,9 +103,17 @@ private:
             || ! lookupFunction ("XDeleteProperty", this->XDeleteProperty)
             || ! lookupFunction ("XFlush", this->XFlush))
             return;
+
+        xfixesHandle = dlopen ("libXfixes.so.3", RTLD_GLOBAL | RTLD_LAZY);
+        if (xfixesHandle == nullptr)
+            return;
+
+        this->XFixesHideCursor = reinterpret_cast<decltype (this->XFixesHideCursor)> (dlsym (xfixesHandle, "XFixesHideCursor"));
+        this->XFixesShowCursor = reinterpret_cast<decltype (this->XFixesShowCursor)> (dlsym (xfixesHandle, "XFixesShowCursor"));
     }
 
     void* libraryHandle = nullptr;
+    void* xfixesHandle = nullptr;
 };
 
 YUP_IMPLEMENT_SINGLETON (X11Functions)

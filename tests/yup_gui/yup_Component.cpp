@@ -155,7 +155,19 @@ public:
 
     void cancelCurrentMouseGesture() override {}
 
+    void enableUnboundedMouseMovement (bool shouldBeEnabled, std::optional<Point<float>> cursorPosition) override
+    {
+        unboundedMouseMovement = shouldBeEnabled;
+        unboundedCursorPosition = cursorPosition;
+        ++unboundedMouseRequests;
+    }
+
+    bool isUnboundedMouseMovementEnabled() const override { return unboundedMouseMovement; }
+
     Component* pointerTarget = nullptr;
+    bool unboundedMouseMovement = false;
+    std::optional<Point<float>> unboundedCursorPosition;
+    int unboundedMouseRequests = 0;
 
 private:
     Component* focusedComponent = nullptr;
@@ -2740,6 +2752,37 @@ TEST_F (ComponentTest, EnablingAParentUpdatesTheCursorOfTheChildUnderPointer)
     EXPECT_EQ (MouseCursor::Hand, Desktop::getInstance()->getMouseCursor().getType());
 
     Desktop::getInstance()->setMouseCursor (MouseCursor (MouseCursor::Default));
+}
+
+TEST_F (ComponentTest, UnboundedMouseMovementIsAskedOfTheWindowByTheComponentHoldingThePointer)
+{
+    // A component in no window has nothing to ask
+    child->enableUnboundedMouseMovement (true);
+    EXPECT_FALSE (child->isUnboundedMouseMovementEnabled());
+
+    auto* native = new TestComponentNative (*root);
+    ComponentHelper::attachNative (*root, native);
+
+    // The pointer is another component's
+    native->pointerTarget = parent.get();
+    child->enableUnboundedMouseMovement (true);
+    EXPECT_EQ (0, native->unboundedMouseRequests);
+    EXPECT_FALSE (child->isUnboundedMouseMovementEnabled());
+
+    native->pointerTarget = child.get();
+    child->enableUnboundedMouseMovement (true);
+    EXPECT_TRUE (native->unboundedMouseMovement);
+    EXPECT_FALSE (native->unboundedCursorPosition.has_value());
+    EXPECT_TRUE (child->isUnboundedMouseMovementEnabled());
+    EXPECT_FALSE (parent->isUnboundedMouseMovementEnabled());
+
+    // The window is told where the cursor shows again in the coordinates of its own component
+    child->enableUnboundedMouseMovement (false, Point<float> (10.0f, 10.0f));
+    EXPECT_FALSE (native->unboundedMouseMovement);
+    EXPECT_FALSE (child->isUnboundedMouseMovementEnabled());
+    ASSERT_TRUE (native->unboundedCursorPosition.has_value());
+    EXPECT_FLOAT_EQ (85.0f, native->unboundedCursorPosition->getX());
+    EXPECT_FLOAT_EQ (85.0f, native->unboundedCursorPosition->getY());
 }
 
 TEST_F (ComponentTest, SetEnabledNotifiesTheDescendantsWhoseStateChanges)

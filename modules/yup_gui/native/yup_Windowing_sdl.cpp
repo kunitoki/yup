@@ -193,6 +193,10 @@ SDLComponentNative::SDLComponentNative (Component& component,
             if (event.pointerType !== "mouse")
                 return;
 
+            // Locking the pointer takes its capture away, which releases no button
+            if (event.type === "lostpointercapture" && document.pointerLockElement === canvas)
+                return;
+
             if (event.buttons === 0 && event.type !== "pointerup")
             {
                 for (var bit = 0; bit < 5; ++bit)
@@ -362,6 +366,7 @@ SDLComponentNative::~SDLComponentNative()
 
     updateMouseCapture (false);
     setGlobalMouseCaptureActive (false);
+    enableUnboundedMouseMovement (false, {});
 
     // Stop the rendering first, before touching any SDL resources
     stopRendering();
@@ -1180,7 +1185,8 @@ Point<float> SDLComponentNative::getCursorPosition() const
     }
 #endif
 
-    return Point<float> (x, y) / windowUnitsPerPoint;
+    // An unbounded press goes on from where the cursor was last put back
+    return Point<float> (x, y) / windowUnitsPerPoint + unboundedMouseOffset;
 }
 
 //==============================================================================
@@ -1427,6 +1433,8 @@ void SDLComponentNative::timerCallback()
         if (! gestureOwnedElsewhere)
         {
             const auto cursorPosition = getCursorPosition();
+
+            wrapUnboundedMouseCursor();
 
             const bool framePainted = framePaintedSincePointerCheck.exchange (false);
 
@@ -2257,6 +2265,10 @@ void SDLComponentNative::handleMouseUp (const Point<float>& position, MouseEvent
                           ? MouseEvent::noButtons
                           : static_cast<MouseEvent::Buttons> (toMouseButtons (SDL_GetMouseState (nullptr, nullptr)) & ~button);
 
+    // The component pressed may end the unbounded movement of its press as it is released
+    const auto wasUnbounded = unboundedMouseEnabled;
+    auto pointerPosition = position;
+
     auto event = MouseEvent()
                      .withButtons (currentMouseButtons)
                      .withModifiers (currentKeyModifiers)
@@ -2309,14 +2321,23 @@ void SDLComponentNative::handleMouseUp (const Point<float>& position, MouseEvent
         ReleaseCapture();
 #endif
 
+        // The cursor shows again where it was put back, which is where the pointer now is
+        if (wasUnbounded)
+        {
+            enableUnboundedMouseMovement (false, {});
+
+            pointerPosition = lastMouseMovePosition;
+            event = event.withPosition (pointerPosition);
+        }
+
         updateComponentUnderMouse (event);
 
         lastComponentClicked = nullptr;
     }
 
-    rememberPointerPosition (position);
+    rememberPointerPosition (pointerPosition);
 
-    if (! wasCanceled && ! event.isTouch() && isMouseOutsideWindow (window))
+    if (! wasCanceled && ! wasUnbounded && ! event.isTouch() && isMouseOutsideWindow (window))
         handleFocusChanged (false);
 }
 
@@ -2326,6 +2347,115 @@ void SDLComponentNative::cancelCurrentMouseGesture()
         return;
 
     handleMouseUp (lastMouseMovePosition, currentMouseButtons, currentKeyModifiers, nullptr, true);
+}
+
+void SDLComponentNative::enableUnboundedMouseMovement (bool shouldBeEnabled, std::optional<Point<float>> cursorPosition)
+{
+#if YUP_MOBILE
+    ignoreUnused (shouldBeEnabled, cursorPosition);
+#else
+    // Only the press of a mouse moves freely: a finger is where it touches
+    shouldBeEnabled = shouldBeEnabled && window != nullptr && lastComponentClicked != nullptr;
+
+    if (unboundedMouseEnabled == shouldBeEnabled)
+        return;
+
+    unboundedMouseEnabled = shouldBeEnabled;
+
+    if (shouldBeEnabled)
+        unboundedMouseAnchor = getCursorPosition();
+
+#if YUP_EMSCRIPTEN
+    ignoreUnused (cursorPosition);
+
+    // The browser hides the cursor of a locked pointer and has SDL report its movement with no limit, then shows
+    // the cursor again where it was locked. The request has to be made while the press is handled.
+    // clang-format off
+    EM_ASM ({
+        var canvas = document.querySelector (UTF8ToString ($0));
+        if (! canvas)
+            return;
+
+        if ($1)
+        {
+            if (canvas.requestPointerLock)
+            {
+                var request = canvas.requestPointerLock();
+                if (request && request.catch)
+                    request.catch (function() {});
+            }
+        }
+        else if (document.pointerLockElement === canvas)
+        {
+            document.exitPointerLock();
+        }
+    }, SDL_GetStringProperty (SDL_GetWindowProperties (window), SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, canvasId.toRawUTF8()), shouldBeEnabled ? 1 : 0);
+    // clang-format on
+
+    if (! shouldBeEnabled)
+        rememberPointerPosition (unboundedMouseAnchor);
+#else
+    if (shouldBeEnabled)
+    {
+        setUnboundedMouseCursorHidden (true);
+        return;
+    }
+
+    const auto position = cursorPosition.has_value()
+                            ? Point<float> (jlimit (0.0f, component.getWidth(), cursorPosition->getX()),
+                                            jlimit (0.0f, component.getHeight(), cursorPosition->getY()))
+                            : unboundedMouseAnchor;
+
+    if (window != nullptr)
+    {
+        const auto globalPosition = getWindowContentPosition (window) + position * windowUnitsPerPoint;
+        SDL_WarpMouseGlobal (globalPosition.getX(), globalPosition.getY());
+    }
+
+    unboundedMouseOffset = {};
+    rememberPointerPosition (position);
+
+    setUnboundedMouseCursorHidden (false);
+#endif
+#endif
+}
+
+void SDLComponentNative::setUnboundedMouseCursorHidden (bool shouldBeHidden)
+{
+    // Where the platform has no cursor to hide, the one of SDL is
+    const auto hiddenByPlatform = setMouseCursorHidden (window, shouldBeHidden);
+
+    if (auto* desktop = Desktop::getInstanceWithoutCreating())
+        desktop->setMouseCursorHidden (shouldBeHidden && ! hiddenByPlatform);
+}
+
+bool SDLComponentNative::isUnboundedMouseMovementEnabled() const
+{
+    return unboundedMouseEnabled;
+}
+
+void SDLComponentNative::wrapUnboundedMouseCursor()
+{
+#if ! (YUP_MOBILE || YUP_EMSCRIPTEN)
+    if (! unboundedMouseEnabled || window == nullptr)
+        return;
+
+    float x = 0.0f, y = 0.0f;
+    SDL_GetGlobalMouseState (&x, &y);
+
+    // The cursor goes back to where it was hidden as soon as it moves, so it stays in the window. Whole units are
+    // where every platform puts it exactly: what it is found to have moved by is then what the mouse did
+    const auto anchor = getWindowContentPosition (window) + unboundedMouseAnchor * windowUnitsPerPoint;
+    const Point<float> home (std::round (anchor.getX()), std::round (anchor.getY()));
+    const auto movement = Point<float> (x, y) - home;
+
+    if (std::abs (movement.getX()) < 1.0f && std::abs (movement.getY()) < 1.0f)
+        return;
+
+    // A cursor that can't be put back is where it was found: its movement is not to be counted twice
+    if (SDL_WarpMouseGlobal (home.getX(), home.getY()))
+        unboundedMouseOffset += movement / windowUnitsPerPoint;
+#endif
 }
 
 //==============================================================================
@@ -2971,6 +3101,8 @@ void SDLComponentNative::handleFocusChanged (bool gotFocus)
         }
 
         component.internalFocusChanged (false);
+
+        enableUnboundedMouseMovement (false, {});
 
         lastComponentClicked = nullptr;
         lastMouseDownPosition.reset();

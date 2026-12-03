@@ -57,43 +57,8 @@ struct SliderIds
     static inline const Identifier fineDragScale { "fineDragScale" };
     static inline const Identifier fineDragModifier { "fineDragModifier" };
     static inline const Identifier resetModifier { "resetModifier" };
+    static inline const Identifier unboundedDrag { "unboundedDrag" };
 };
-
-// True while all the keys asked for are held, and never when none is asked for
-bool areModifiersDown (KeyModifiers wanted, const KeyModifiers& held)
-{
-    return wanted.getFlags() != 0 && (held.getFlags() & wanted.getFlags()) == wanted.getFlags();
-}
-
-// A property naming one modifier key, whose default is not the first of the names as the one of an enumeration is
-template <class Getter, class Setter>
-ComponentProperty makeModifierProperty (const Identifier& name, Getter getter, Setter setter, const String& defaultName, String description)
-{
-    const StringArray names { "none", "shift", "ctrl", "alt", "command" };
-    const std::vector<int> masks { 0, KeyModifiers::shiftMask, KeyModifiers::controlMask, KeyModifiers::altMask, KeyModifiers::commandMask };
-
-    return {
-        .name = name,
-        .type = ComponentProperty::Type::enumeration,
-        .defaultValue = defaultName,
-        .getter = [names, masks, getter] (const Component& component)
-        {
-            const auto flags = std::invoke (getter, static_cast<const Slider&> (component)).getFlags();
-            const auto found = std::find (masks.begin(), masks.end(), flags);
-
-            // Keys given together in code have no name
-            return var (found != masks.end() ? names[static_cast<int> (found - masks.begin())] : String());
-        },
-        .setter = [names, masks, setter] (Component& component, const var& value)
-        {
-            if (const auto index = names.indexOf (value.toString()); index >= 0)
-                std::invoke (setter, static_cast<Slider&> (component), KeyModifiers (masks[static_cast<size_t> (index)]));
-        },
-        .isStyleable = false,
-        .enumValues = names,
-        .description = std::move (description)
-    };
-}
 
 void setSliderRangeBound (Slider& slider, double bound, bool isMinimum)
 {
@@ -210,8 +175,9 @@ const ComponentTypeInfo& Slider::getClassTypeInfo()
                                  .property (SliderIds::decimalPlaces, &Slider::getNumDecimalPlacesToDisplay, &Slider::setNumDecimalPlacesToDisplay, 7, "The decimal places the value is shown with, 0 or less for as many as it needs. The default theme shows 3 at most.")
                                  .property (SliderIds::dragSensitivity, &Slider::getMouseDragSensitivity, &Slider::setMouseDragSensitivity, 1.0, "How far the value moves for a drag: 1 crosses the range in the length of the slider. A new rotary slider has 0.3.")
                                  .property (SliderIds::fineDragScale, &Slider::getFineDragScale, &Slider::setFineDragScale, 0.1, "What the sensitivity of a drag and of the wheel is multiplied by while the fine drag modifier is held.")
-                                 .addProperty (makeModifierProperty (SliderIds::fineDragModifier, &Slider::getFineDragModifiers, &Slider::setFineDragModifiers, "shift", "The key that makes a drag and the wheel fine while it is held."))
-                                 .addProperty (makeModifierProperty (SliderIds::resetModifier, &Slider::getResetModifiers, &Slider::setResetModifiers, "alt", "The key a click is held with to bring the default value back."))
+                                 .modifier (SliderIds::fineDragModifier, &Slider::getFineDragModifiers, &Slider::setFineDragModifiers, "shift", "The key that makes a drag and the wheel fine while it is held.")
+                                 .modifier (SliderIds::resetModifier, &Slider::getResetModifiers, &Slider::setResetModifiers, "alt", "The key a click is held with to bring the default value back.")
+                                 .property (SliderIds::unboundedDrag, &Slider::isUnboundedDrag, &Slider::setUnboundedDrag, false, "Whether a drag goes on past the edges of the screen, with the cursor hidden until it ends.")
                                  .signal ("onValueChanged", &Slider::onValueChanged, "Emitted with the new value when the value changes", { { Identifier ("value"), ComponentProperty::Type::number } })
                                  .build();
 
@@ -630,6 +596,20 @@ KeyModifiers Slider::getResetModifiers() const
     return resetModifiers;
 }
 
+void Slider::setUnboundedDrag (bool shouldBeUnbounded)
+{
+    if (unboundedDrag == shouldBeUnbounded)
+        return;
+
+    unboundedDrag = shouldBeUnbounded;
+    notifyPropertyChanged (SliderIds::unboundedDrag);
+}
+
+bool Slider::isUnboundedDrag() const
+{
+    return unboundedDrag;
+}
+
 void Slider::setVelocityModeParameters (double sensitivity, double threshold, double offsetThreshold)
 {
     velocitySensitivity = std::max (0.001, sensitivity);
@@ -720,7 +700,7 @@ void Slider::mouseDown (const MouseEvent& event)
     }
 
     // A click with the reset modifier brings the default value back, and starts no drag
-    if (areModifiersDown (resetModifiers, event.getModifiers()))
+    if (event.getModifiers().testAllFlags (resetModifiers.getFlags()))
     {
         const BailOutChecker bailOutChecker (this);
 
@@ -773,6 +753,9 @@ void Slider::mouseDown (const MouseEvent& event)
         valueOnMouseDown = currentValue;
         minValueOnMouseDown = minValue;
         maxValueOnMouseDown = maxValue;
+
+        if (unboundedDrag)
+            enableUnboundedMouseMovement (true);
     }
 
     if (getClickingGrabFocus())
@@ -791,7 +774,7 @@ void Slider::mouseUp (const MouseEvent& event)
     if (bailOutChecker.shouldBailOut())
         return;
 
-    if (isMouseOverSlider && ! getLocalBounds().contains (event.getPosition()))
+    if (isMouseOverSlider && ! getLocalBounds().contains (pointerPosition))
     {
         isMouseOverSlider = false;
         repaint();
@@ -807,10 +790,7 @@ void Slider::mouseDrag (const MouseEvent& event)
     if (const auto scale = getDragScale (event.getModifiers()); ! exactlyEqual (scale, dragScale))
     {
         dragScale = scale;
-        mouseDragStartPosition = event.getPosition();
-        valueOnMouseDown = currentValue;
-        minValueOnMouseDown = minValue;
-        maxValueOnMouseDown = maxValue;
+        restartDragFrom (event.getPosition());
     }
 
     updateValueFromMousePosition (event.getPosition(), dragMode); // Already returns Point<float>
@@ -999,11 +979,15 @@ void Slider::updateValueFromMousePosition (Point<float> mousePos, DragMode dragM
 
     const double normalizedDelta = (mouseDelta / totalRange) * mouseDragSensitivity * dragScale;
 
+    const BailOutChecker bailOutChecker (this);
+    bool isPastTheEnd = false;
+
     switch (dragMode)
     {
         case draggingForValue:
         {
             const double newNormalisedValue = range.convertTo0to1 (valueOnMouseDown) + normalizedDelta;
+            isPastTheEnd = newNormalisedValue < 0.0 || newNormalisedValue > 1.0;
             setValueNormalised (newNormalisedValue);
             break;
         }
@@ -1011,6 +995,7 @@ void Slider::updateValueFromMousePosition (Point<float> mousePos, DragMode dragM
         case draggingForMinValue:
         {
             const double newNormalisedValue = range.convertTo0to1 (minValueOnMouseDown) + normalizedDelta;
+            isPastTheEnd = newNormalisedValue < 0.0 || newNormalisedValue > range.convertTo0to1 (maxValue);
             setMinValue (jmin (range.convertFrom0to1 (std::clamp (newNormalisedValue, 0.0, 1.0)), maxValue));
             break;
         }
@@ -1018,6 +1003,7 @@ void Slider::updateValueFromMousePosition (Point<float> mousePos, DragMode dragM
         case draggingForMaxValue:
         {
             const double newNormalisedValue = range.convertTo0to1 (maxValueOnMouseDown) + normalizedDelta;
+            isPastTheEnd = newNormalisedValue > 1.0 || newNormalisedValue < range.convertTo0to1 (minValue);
             setMaxValue (jmax (range.convertFrom0to1 (std::clamp (newNormalisedValue, 0.0, 1.0)), minValue));
             break;
         }
@@ -1025,11 +1011,23 @@ void Slider::updateValueFromMousePosition (Point<float> mousePos, DragMode dragM
         default:
             break;
     }
+
+    // A hidden cursor shows no way back: what of the drag goes past where the value stops is dropped, so the value moves as soon as the drag turns back
+    if (isPastTheEnd && ! bailOutChecker.shouldBailOut() && isUnboundedMouseMovementEnabled())
+        restartDragFrom (mousePos);
+}
+
+void Slider::restartDragFrom (Point<float> position)
+{
+    mouseDragStartPosition = position;
+    valueOnMouseDown = currentValue;
+    minValueOnMouseDown = minValue;
+    maxValueOnMouseDown = maxValue;
 }
 
 double Slider::getDragScale (const KeyModifiers& modifiers) const
 {
-    return areModifiersDown (fineDragModifiers, modifiers) ? fineDragScale : 1.0;
+    return modifiers.testAllFlags (fineDragModifiers.getFlags()) ? fineDragScale : 1.0;
 }
 
 bool Slider::updateValueFromKeypress (const KeyPress& key)
@@ -1330,6 +1328,22 @@ void Slider::endInteraction (const MouseEvent& event)
 
     if (dragMode == notDragging)
         return;
+
+    // The cursor of an unbounded drag shows again on the thumb that was dragged, or where it was pressed when there is none:
+    // the pointer is there from now on
+    if (isUnboundedMouseMovementEnabled())
+    {
+        std::optional<Point<float>> thumbCenter;
+
+        if (isLinearSlider (sliderType))
+            thumbCenter = getThumbBounds().getCenter();
+        else if (isTwoValueSlider (sliderType))
+            thumbCenter = (dragMode == draggingForMinValue ? getMinThumbBounds() : getMaxThumbBounds()).getCenter();
+
+        enableUnboundedMouseMovement (false, thumbCenter);
+
+        pointerPosition = thumbCenter.value_or (mouseDownPosition);
+    }
 
     dragMode = notDragging;
     repaint();

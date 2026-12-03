@@ -154,6 +154,8 @@ public:
     //==============================================================================
     void setGlobalMouseCaptureActive (bool shouldBeActive) override;
     void cancelCurrentMouseGesture() override;
+    void enableUnboundedMouseMovement (bool shouldBeEnabled, std::optional<Point<float>> cursorPosition) override;
+    bool isUnboundedMouseMovementEnabled() const override;
 
     //==============================================================================
     void startTextInput (Component& component) override;
@@ -258,6 +260,8 @@ private:
 
     void updateMouseCapture (bool shouldBeActive);
     void setMouseCaptureReference (bool& isHeld, bool shouldBeHeld);
+    void wrapUnboundedMouseCursor();
+    void setUnboundedMouseCursorHidden (bool shouldBeHidden);
     void updateComponentUnderMouse (const MouseEvent& event);
     WeakReference<Component> updateComponentUnderMouse (const MouseEvent& event, const WeakReference<Component>& previousComponent);
     Point<float> getTouchPosition (const SDL_TouchFingerEvent& event) const;
@@ -325,6 +329,9 @@ private:
     Rectangle<int> lastScreenBounds = { 0, 0, 1, 1 };
     Point<float> lastMouseMovePosition = { -1.0f, -1.0f };
     Point<float> lastPointerLocalPosition;
+    Point<float> unboundedMouseAnchor; // where the cursor was hidden, in the coordinates of the component
+    Point<float> unboundedMouseOffset; // what the cursor moved by before it was last put back there, in the same coordinates
+    bool unboundedMouseEnabled = false;
     std::atomic_bool framePaintedSincePointerCheck { false };
     std::optional<Point<float>> lastMouseDownPosition;
     std::optional<yup::Time> lastMouseDownTime;

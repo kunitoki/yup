@@ -612,11 +612,13 @@ made in C++ has 0.3. While the `fineDragModifier` key is held (`none`,
 `shift`, `ctrl`, `alt` or `command`, `shift` by default) a drag and the wheel
 are `fineDragScale` times as fast, 0.1 by default. A click with the
 `resetModifier` key, `alt` by default, brings `defaultValue` back, which a
-double click no longer does on a slider with an `onDoubleClick` handler:
+double click no longer does on a slider with an `onDoubleClick` handler. With
+`unboundedDrag` the cursor is hidden while the slider is dragged, and the drag
+goes on past the edges of the screen:
 
 ```yui
 Slider { sliderType: rotaryVerticalDrag; dragSensitivity: 0.3; fineDragScale: 0.1; fineDragModifier: shift;
-         resetModifier: alt; defaultValue: 0.5; }
+         resetModifier: alt; defaultValue: 0.5; unboundedDrag: true; }
 ```
 
 ## Setting up components from C++

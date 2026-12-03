@@ -804,6 +804,42 @@ comp.setMouseCursor (MouseCursor::Hand);
 MouseCursor getMouseCursor() const override;
 ```
 
+### Unbounded mouse movement
+
+A drag stops where the cursor does, at the edges of the screen. A component
+whose drag is a distance rather than a place, a knob for instance, can hide the
+cursor and let the press go on for as far as the mouse moves:
+
+```cpp
+void Knob::mouseDown (const MouseEvent& event)
+{
+    dragStart = event.getPosition();
+    enableUnboundedMouseMovement (true);
+}
+
+void Knob::mouseDrag (const MouseEvent& event)
+{
+    setValue (valueAtDragStart + (dragStart.getY() - event.getPosition().getY()) * 0.01);
+}
+
+void Knob::mouseUp (const MouseEvent&)
+{
+    enableUnboundedMouseMovement (false); // or (false, position) to show the cursor somewhere else
+}
+```
+
+The positions of the drag then go past the window and the screen. The cursor
+shows again where it was hidden, or at the position given when disabling, and
+the movement ends with the press at the latest.
+
+| Platform | Behavior |
+| --- | --- |
+| macOS, Windows, Linux | The hidden cursor is kept where it was pressed, so it never leaves the window. On Wayland this needs a compositor that lets the cursor be put back. |
+| Web | The pointer is locked, which the browser may tell the user. The cursor shows again where it was locked, and Escape gives it back early. |
+| iOS, Android, touch | Nothing happens: the drag stops at the edges of the screen. |
+
+`Slider` and `JoystickComponent` do this with `setUnboundedDrag (true)`.
+
 ### Keyboard focus
 
 ```cpp

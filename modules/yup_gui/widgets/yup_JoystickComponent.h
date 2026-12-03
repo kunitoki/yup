@@ -36,7 +36,8 @@ namespace yup
     the thumb reacts to the mouse and drags relatively, which lets several joysticks overlap
     on the same area (the band nodes of an equalizer, for example). The values return to the
     defaults on double click, or on release with snap back enabled, and the arrow keys nudge
-    them (by one interval, or 1% of a continuous range, and ten times that with Shift).
+    them (by one interval, or 1% of a continuous range, and ten times that with Shift). A drag
+    is finer while the fine drag modifier is held, and can go on past the edges of the screen.
 
     @code
     joystick.setRange (JoystickComponent::Axis::x, { 20.0, 20000.0, 0.0, 0.2 });
@@ -125,6 +126,47 @@ public:
     /** Returns which part of the component reacts to the mouse. */
     GrabMode getGrabMode() const noexcept { return grabMode; }
 
+    /** Sets how much slower the thumb moves while the fine drag modifier is held.
+
+        The movement of the pointer is multiplied by it, so 0.1, the default, makes the thumb move
+        ten times slower.
+
+        @param scale The multiplier, above 0.
+
+        @see setFineDragModifiers
+    */
+    void setFineDragScale (double scale) noexcept { fineDragScale = jmax (0.001, scale); }
+
+    /** Returns how much slower the thumb moves while the fine drag modifier is held. */
+    double getFineDragScale() const noexcept { return fineDragScale; }
+
+    /** Sets the modifier keys that make a drag fine while they are held, Shift by default.
+
+        Pressing or releasing them during a drag goes on from where the thumb is, with no jump.
+
+        @param modifiers The keys, all of which are to be held, such as KeyModifiers::shiftMask.
+                         No key, a default KeyModifiers, for no fine drag.
+
+        @see setFineDragScale
+    */
+    void setFineDragModifiers (KeyModifiers modifiers) noexcept { fineDragModifiers = modifiers; }
+
+    /** Returns the modifier keys that make a drag fine. */
+    KeyModifiers getFineDragModifiers() const noexcept { return fineDragModifiers; }
+
+    /** Sets whether a drag goes on past the edges of the screen, with the cursor hidden. Defaults to false.
+
+        The thumb stops at the edges of the joystick and moves again as soon as the drag turns back,
+        and the cursor shows again on the thumb when the drag ends. Where the window can't do it, the
+        drag stops at the edges of the screen as it does without.
+
+        @see Component::enableUnboundedMouseMovement
+    */
+    void setUnboundedDrag (bool shouldBeUnbounded) noexcept { unboundedDrag = shouldBeUnbounded; }
+
+    /** Returns true if a drag goes on past the edges of the screen. */
+    bool isUnboundedDrag() const noexcept { return unboundedDrag; }
+
     /** Sets the diameter of the thumb, in points. Defaults to 16. */
     void setThumbSize (float newSize);
 
@@ -203,6 +245,7 @@ private:
     static constexpr std::size_t index (Axis axis) noexcept { return axis == Axis::x ? 0 : 1; }
 
     void moveThumbTo (Point<float> center);
+    double getDragScale (const KeyModifiers& modifiers) const;
     void nudge (Axis axis, double steps);
     void setDragging (bool shouldBeDragging);
     void valuesChanged (bool xChanged, bool yChanged, NotificationType notification);
@@ -210,8 +253,13 @@ private:
     std::array<AxisState, 2> axes;
     GrabMode grabMode = GrabMode::anywhere;
     float thumbSize = 16.0f;
-    Point<float> grabOffset;
+    double fineDragScale = 0.1;
+    KeyModifiers fineDragModifiers { KeyModifiers::shiftMask };
+    Point<float> dragPointerAnchor;
+    Point<float> dragThumbAnchor;
+    double dragScale = 1.0;
     bool snapBack = false;
+    bool unboundedDrag = false;
     bool dragging = false;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JoystickComponent)

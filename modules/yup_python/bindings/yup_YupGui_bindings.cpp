@@ -798,6 +798,8 @@ void registerYupGuiBindings (py::module_& m)
         // Mouse cursor
         .def ("setMouseCursor", &Component::setMouseCursor)
         .def ("getMouseCursor", &Component::getMouseCursor)
+        .def ("enableUnboundedMouseMovement", &Component::enableUnboundedMouseMovement, "shouldBeEnabled"_a, "cursorPosition"_a = std::nullopt)
+        .def ("isUnboundedMouseMovementEnabled", &Component::isUnboundedMouseMovementEnabled)
 
         // Keyboard focus
         .def ("setWantsKeyboardFocus", &Component::setWantsKeyboardFocus)

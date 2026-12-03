@@ -349,12 +349,15 @@ TEST_F (SliderTest, TheDragPropertiesAreReflected)
     EXPECT_EQ (slider->getResetModifiers(), KeyModifiers (KeyModifiers::altMask));
     EXPECT_EQ (slider->getProperty ("fineDragModifier").toString(), "shift");
     EXPECT_EQ (slider->getProperty ("resetModifier").toString(), "alt");
+    EXPECT_FALSE (slider->isUnboundedDrag());
 
     slider->setProperty ("dragSensitivity", 0.3);
     slider->setProperty ("fineDragScale", 0.25);
     slider->setProperty ("fineDragModifier", "command");
     slider->setProperty ("resetModifier", "none");
+    slider->setProperty ("unboundedDrag", true);
 
+    EXPECT_TRUE (slider->isUnboundedDrag());
     EXPECT_DOUBLE_EQ (0.3, slider->getMouseDragSensitivity());
     EXPECT_DOUBLE_EQ (0.25, slider->getFineDragScale());
     EXPECT_EQ (slider->getFineDragModifiers(), KeyModifiers (KeyModifiers::commandMask));
@@ -1198,6 +1201,108 @@ TEST_F (SliderLinearTest, ADragEndsWhenTheSliderIsHiddenDisabledOrChangesType)
 
     pointer.release();
     EXPECT_EQ (numDragEnds, 3);
+}
+
+TEST_F (SliderLinearTest, AnUnboundedDragHidesTheCursorUntilItEndsOnTheThumb)
+{
+    auto* native = new TestComponentNative (panel);
+    yup::ComponentTestHelper<Component>::attachNative (panel, native);
+    native->pointerTarget = &slider;
+
+    slider.setValue (0.5);
+
+    const auto start = slider.getThumbBounds().getCenter();
+    const auto tenth = slider.getTrackBounds().getWidth() * 0.1f;
+    const MouseEvent press (MouseEvent::leftButton, KeyModifiers(), start);
+    const MouseEvent release (MouseEvent::noButtons, KeyModifiers(), start);
+
+    // A drag asks nothing of the window until the slider is told to
+    slider.mouseDown (press);
+    slider.mouseUp (release);
+    EXPECT_EQ (0, native->unboundedMouseRequests);
+
+    slider.setUnboundedDrag (true);
+
+    // A click bringing the default value back is no drag
+    slider.mouseDown (MouseEvent (MouseEvent::leftButton, KeyModifiers (KeyModifiers::altMask), start));
+    slider.mouseUp (release);
+    EXPECT_EQ (0, native->unboundedMouseRequests);
+
+    slider.setValue (0.5);
+    slider.mouseDown (press);
+    EXPECT_TRUE (native->unboundedMouseMovement);
+
+    slider.mouseDrag (MouseEvent (MouseEvent::leftButton, KeyModifiers(), Point<float> (start.getX() + 2.0f * tenth, 20.0f)));
+    EXPECT_NEAR (slider.getValue(), 0.7, 1e-4);
+
+    // Released far from the slider, the pointer is back over it with the cursor
+    slider.mouseUp (MouseEvent (MouseEvent::noButtons, KeyModifiers(), Point<float> (5000.0f, 20.0f)));
+    EXPECT_FALSE (native->unboundedMouseMovement);
+    EXPECT_TRUE (slider.isMouseOver());
+
+    const auto thumb = slider.getThumbBounds().getCenter();
+    ASSERT_TRUE (native->unboundedCursorPosition.has_value());
+    EXPECT_NEAR (native->unboundedCursorPosition->getX(), thumb.getX(), 1e-3f);
+    EXPECT_NEAR (native->unboundedCursorPosition->getY(), thumb.getY(), 1e-3f);
+
+    // A drag that is cut short gives the cursor back too
+    slider.mouseDown (MouseEvent (MouseEvent::leftButton, KeyModifiers(), thumb));
+    EXPECT_TRUE (native->unboundedMouseMovement);
+
+    slider.setEnabled (false);
+    EXPECT_FALSE (native->unboundedMouseMovement);
+}
+
+TEST_F (SliderLinearTest, AnUnboundedDragLeavesAnEndOfTheRangeAsSoonAsItTurnsBack)
+{
+    slider.setValue (0.5);
+
+    const auto start = slider.getThumbBounds().getCenter();
+    const auto length = slider.getTrackBounds().getWidth();
+
+    const auto dragPastTheEndAndBackByATenth = [&]
+    {
+        slider.mouseDown (MouseEvent (MouseEvent::leftButton, KeyModifiers(), start));
+        slider.mouseDrag (MouseEvent (MouseEvent::leftButton, KeyModifiers(), Point<float> (start.getX() + length, 20.0f)));
+        EXPECT_NEAR (slider.getValue(), 1.0, 1e-4);
+
+        slider.mouseDrag (MouseEvent (MouseEvent::leftButton, KeyModifiers(), Point<float> (start.getX() + 0.9f * length, 20.0f)));
+        const auto value = slider.getValue();
+
+        slider.mouseUp (MouseEvent (MouseEvent::noButtons, KeyModifiers(), start));
+        return value;
+    };
+
+    // The cursor of a drag that shows is to come back to the end of the track first
+    EXPECT_NEAR (dragPastTheEndAndBackByATenth(), 1.0, 1e-4);
+
+    auto* native = new TestComponentNative (panel);
+    yup::ComponentTestHelper<Component>::attachNative (panel, native);
+    native->pointerTarget = &slider;
+
+    slider.setUnboundedDrag (true);
+    slider.setValue (0.5);
+
+    EXPECT_NEAR (dragPastTheEndAndBackByATenth(), 0.9, 1e-4);
+}
+
+TEST_F (SliderLinearTest, AnUnboundedDragOfARotarySliderEndsWhereItWasPressed)
+{
+    auto* native = new TestComponentNative (panel);
+    yup::ComponentTestHelper<Component>::attachNative (panel, native);
+    native->pointerTarget = &slider;
+
+    slider.setSliderType (Slider::RotaryVerticalDrag);
+    slider.setUnboundedDrag (true);
+
+    const auto center = slider.getTrackBounds().getCenter();
+
+    slider.mouseDown (MouseEvent (MouseEvent::leftButton, KeyModifiers(), center));
+    EXPECT_TRUE (native->unboundedMouseMovement);
+
+    slider.mouseUp (MouseEvent (MouseEvent::noButtons, KeyModifiers(), center));
+    EXPECT_FALSE (native->unboundedMouseMovement);
+    EXPECT_FALSE (native->unboundedCursorPosition.has_value());
 }
 
 //==============================================================================

@@ -36,9 +36,9 @@ protected:
         joystick.setBounds (0.0f, 0.0f, 200.0f, 100.0f);
     }
 
-    MouseEvent eventAt (float x, float y) const
+    MouseEvent eventAt (float x, float y, KeyModifiers modifiers = {}) const
     {
-        return MouseEvent (MouseEvent::leftButton, KeyModifiers(), { x, y }, const_cast<JoystickComponent*> (&joystick));
+        return MouseEvent (MouseEvent::leftButton, modifiers, { x, y }, const_cast<JoystickComponent*> (&joystick));
     }
 
     void drag (Point<float> from, Point<float> to)
@@ -236,4 +236,94 @@ TEST_F (JoystickComponentTests, DragSignalsBracketTheGesture)
     drag ({ 10.0f, 10.0f }, { 30.0f, 30.0f });
 
     EXPECT_EQ (StringArray ({ "start", "value", "value", "end" }), events);
+}
+
+TEST_F (JoystickComponentTests, TheFineDragModifierSlowsTheThumbAndGoesOnFromWhereItIs)
+{
+    const KeyModifiers fine (KeyModifiers::shiftMask);
+
+    joystick.mouseDown (eventAt (100.0f, 50.0f));
+
+    joystick.mouseDrag (eventAt (120.0f, 50.0f));
+    EXPECT_NEAR (0.6, joystick.getValue (Axis::x), 1.0e-4);
+
+    // The key pressed during the drag leaves the thumb where it is, then moves it a tenth as far
+    joystick.mouseDrag (eventAt (120.0f, 50.0f, fine));
+    EXPECT_NEAR (0.6, joystick.getValue (Axis::x), 1.0e-4);
+
+    joystick.mouseDrag (eventAt (140.0f, 30.0f, fine));
+    EXPECT_NEAR (0.61, joystick.getValue (Axis::x), 1.0e-4);
+    EXPECT_NEAR (0.52, joystick.getValue (Axis::y), 1.0e-4);
+
+    // Released, the drag is as fast as it was, from where the thumb is
+    joystick.mouseDrag (eventAt (140.0f, 30.0f));
+    EXPECT_NEAR (0.61, joystick.getValue (Axis::x), 1.0e-4);
+
+    joystick.mouseDrag (eventAt (160.0f, 30.0f));
+    EXPECT_NEAR (0.71, joystick.getValue (Axis::x), 1.0e-4);
+    EXPECT_NEAR (0.52, joystick.getValue (Axis::y), 1.0e-4);
+
+    joystick.mouseUp (eventAt (160.0f, 30.0f));
+
+    // No key is no fine drag
+    joystick.setFineDragModifiers ({});
+    joystick.setValues (0.5, 0.5);
+
+    joystick.mouseDown (eventAt (100.0f, 50.0f, fine));
+    joystick.mouseDrag (eventAt (120.0f, 50.0f, fine));
+    EXPECT_NEAR (0.6, joystick.getValue (Axis::x), 1.0e-4);
+
+    joystick.mouseUp (eventAt (120.0f, 50.0f, fine));
+}
+
+TEST_F (JoystickComponentTests, TheDragPropertiesAreReflected)
+{
+    EXPECT_DOUBLE_EQ (0.1, joystick.getFineDragScale());
+    EXPECT_EQ (joystick.getProperty ("fineDragModifier").toString(), "shift");
+    EXPECT_FALSE (joystick.isUnboundedDrag());
+
+    joystick.setProperty ("fineDragScale", 0.25);
+    joystick.setProperty ("fineDragModifier", "command");
+    joystick.setProperty ("unboundedDrag", true);
+
+    EXPECT_DOUBLE_EQ (0.25, joystick.getFineDragScale());
+    EXPECT_EQ (joystick.getFineDragModifiers(), KeyModifiers (KeyModifiers::commandMask));
+    EXPECT_TRUE (joystick.isUnboundedDrag());
+}
+
+TEST_F (JoystickComponentTests, AnUnboundedDragHidesTheCursorAndLeavesAnEdgeAsSoonAsItTurnsBack)
+{
+    // The cursor of a drag that shows is to come back to the edge first
+    joystick.mouseDown (eventAt (100.0f, 50.0f));
+    joystick.mouseDrag (eventAt (300.0f, 50.0f));
+    joystick.mouseDrag (eventAt (280.0f, 50.0f));
+    EXPECT_DOUBLE_EQ (1.0, joystick.getValue (Axis::x));
+    joystick.mouseUp (eventAt (280.0f, 50.0f));
+
+    auto* native = new TestComponentNative (joystick);
+    yup::ComponentTestHelper<Component>::attachNative (joystick, native);
+    native->pointerTarget = &joystick;
+
+    // Nothing is asked of the window until the joystick is told to
+    joystick.setValues (0.5, 0.5);
+    drag ({ 100.0f, 50.0f }, { 120.0f, 50.0f });
+    EXPECT_EQ (0, native->unboundedMouseRequests);
+
+    joystick.setUnboundedDrag (true);
+    joystick.setValues (0.5, 0.5);
+
+    joystick.mouseDown (eventAt (100.0f, 50.0f));
+    EXPECT_TRUE (native->unboundedMouseMovement);
+
+    joystick.mouseDrag (eventAt (300.0f, 50.0f));
+    EXPECT_DOUBLE_EQ (1.0, joystick.getValue (Axis::x));
+
+    joystick.mouseDrag (eventAt (280.0f, 50.0f));
+    EXPECT_NEAR (0.9, joystick.getValue (Axis::x), 1.0e-4);
+
+    // The cursor shows again on the thumb
+    joystick.mouseUp (eventAt (280.0f, 50.0f));
+    EXPECT_FALSE (native->unboundedMouseMovement);
+    ASSERT_TRUE (native->unboundedCursorPosition.has_value());
+    EXPECT_EQ (joystick.getThumbPosition(), *native->unboundedCursorPosition);
 }

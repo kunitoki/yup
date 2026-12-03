@@ -120,6 +120,7 @@ private:
         slider = std::make_unique<yup::Slider> (yup::Slider::Rotary, "slider");
         slider->setRange (yup::Range<double> (0.0, 100.0));
         slider->setValue (50.0);
+        slider->setUnboundedDrag (true);
         valuesPage.addAndMakeVisible (slider.get());
 
         // Joystick that springs back to the center on release
@@ -130,6 +131,7 @@ private:
         joystick->setDefaultValue (yup::JoystickComponent::Axis::y, 0.0);
         joystick->resetToDefaults (yup::dontSendNotification);
         joystick->setSnapBack (true);
+        joystick->setUnboundedDrag (true);
         joystick->onValueChanged = [this] (double x, double y)
         {
             updateStatus ("Joystick: x " + yup::String (x, 2) + ", y " + yup::String (y, 2));
@@ -629,6 +631,7 @@ private:
             slider->setValue (50.0, yup::dontSendNotification);
             slider->setMinValue (25.0, yup::dontSendNotification);
             slider->setMaxValue (75.0, yup::dontSendNotification);
+            slider->setUnboundedDrag (true);
 
             auto* sliderPtr = slider.get();
             auto notify = [this, sliderPtr, name] (double)

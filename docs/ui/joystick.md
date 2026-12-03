@@ -35,6 +35,8 @@ coordinates.
 | `setSnapBack` | Return to the defaults when the thumb is released, like a spring-loaded stick. |
 | `setGrabMode` | `GrabMode::anywhere` (default) or `GrabMode::thumb`, see below. |
 | `setThumbSize` | The thumb diameter, 16 points by default. |
+| `setFineDragScale`, `setFineDragModifiers` | How much slower the thumb moves while a key is held, 0.1 and Shift by default. |
+| `setUnboundedDrag` | Hide the cursor during a drag, which then goes on past the edges of the screen. |
 
 ## Interaction
 
@@ -44,6 +46,14 @@ coordinates.
   relatively from where it was grabbed. The rest of the area lets the clicks
   through, so several joysticks can cover the same area, like the band nodes
   of an equalizer drawn over a response graph.
+- While the fine drag modifier is held, Shift by default, the thumb moves a
+  tenth as far as the pointer. Pressing or releasing it during a drag goes on
+  from where the thumb is.
+- With `setUnboundedDrag (true)` the cursor is hidden during a drag, the thumb
+  stops at the edges of the pad and moves again as soon as the drag turns
+  back, and the cursor shows again on the thumb. See
+  [Unbounded mouse movement](component-basics.md#unbounded-mouse-movement)
+  for where it is supported.
 - A double click resets both values to their defaults.
 - The arrow keys move the thumb by one interval of the range, or by 1% of a
   continuous range, ten times that with Shift.
@@ -70,8 +80,9 @@ belongs to whatever is under it.
 `JoystickComponent` is available in `.yui` files, with the per-axis properties
 `xMinimum`, `xMaximum`, `xInterval`, `xSkew`, `xDefault`, `xValue` and the
 read-only `xNormalized` (and the same for `y`), plus `grabMode`, `thumbSize`,
-`snapBack`, the `dragging` state and the `onValueChanged`, `onDragStarted` and
-`onDragEnded` signals. A drawing can read `xNormalized` and `yNormalized` to
+`snapBack`, `fineDragScale`, `fineDragModifier`, `unboundedDrag`, the
+`dragging` state and the `onValueChanged`, `onDragStarted` and `onDragEnded`
+signals. A drawing can read `xNormalized` and `yNormalized` to
 paint a custom node.
 
 ```
