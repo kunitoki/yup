@@ -41,7 +41,7 @@ layout(set = 2, binding = 1) uniform MaterialBlock
     vec4 params;              // metallic, roughness, normal scale, occlusion strength
     vec4 flags;               // alpha mode (0 opaque, 1 mask, 2 blend), base color sRGB, emissive sRGB, has normal texture
     vec4 specular;            // rgb specular color, w specular factor (KHR_materials_specular); GpuMaterial from here
-    vec4 extended;            // x ior (KHR_materials_ior), y emissive strength (KHR_materials_emissive_strength), zw reserved
+    vec4 extended;            // x ior (KHR_materials_ior), y emissive strength (KHR_materials_emissive_strength), z fade of the draw (1 - the opacity of its item), w reserved
 #ifdef YUP_3D_MATERIAL_LAYERS
     vec4 clearcoat;           // x clearcoat factor, y clearcoat roughness (KHR_materials_clearcoat), zw reserved
     vec4 sheen;               // rgb sheen color, w sheen roughness (KHR_materials_sheen)
@@ -73,7 +73,7 @@ layout(location = 5) in vec4 v_previousClip;
 // The material of a fragment, as materialEvaluate() samples it
 struct MaterialSurface
 {
-    vec4 baseColor;          // linear rgb within [0, 1]; from materialEvaluate(), alpha 1 unless the material blends
+    vec4 baseColor;          // linear rgb within [0, 1]; from materialEvaluate(), alpha 1 unless the material blends or the draw is faded
     vec3 n;                  // unit shading normal after normal mapping, flipped on back faces
     vec3 geometricNormal;    // unit interpolated normal, flipped on back faces
     float metallic;
@@ -149,22 +149,29 @@ bool materialIsCutOut(float alpha)
     return alpha < material.emissiveFactor.w;
 }
 
+// The opacity of the draw, 1 unless its item is faded: MaterialBlock.extended.z holds the fade
+float materialDrawOpacity()
+{
+    return 1.0 - material.extended.z;
+}
+
 // The alpha a surface of alpha `alpha` is written with, by the alpha mode of its material: 1 when
-// it is opaque or alpha masked, discarding the fragment the mask cuts out, and `alpha` when it blends
+// it is opaque or alpha masked, discarding the fragment the mask cuts out, and `alpha` when it
+// blends. The opacity of the draw fades it whatever the mode: a faded draw is a blended one
 float materialAlpha(float alpha)
 {
     if (material.flags.x < 0.5)
-        return 1.0;
+        return materialDrawOpacity();
 
     if (material.flags.x < 1.5)
     {
         if (materialIsCutOut(alpha))
             discard;
 
-        return 1.0;
+        return materialDrawOpacity();
     }
 
-    return alpha;
+    return alpha * materialDrawOpacity();
 }
 
 // Samples the material of the fragment, its base color keeping the alpha of materialBaseColor():

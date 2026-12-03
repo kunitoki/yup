@@ -959,6 +959,7 @@ struct SceneRenderer::Impl
             itemSignature.addBits (item.mesh->getChangeCount()); // Vertices changed in place, see Mesh::setVertices()
             itemSignature.addBits (static_cast<uint64> (item.primitiveIndex));
             addMaterialSignature (itemSignature, *item.material);
+            itemSignature.addFloat (item.opacity);
 
             for (const auto* texture : getMaterialTextures (*item.material))
                 itemSignature.addBits (*texture != nullptr ? (*texture)->getChangeCount() : 0u);

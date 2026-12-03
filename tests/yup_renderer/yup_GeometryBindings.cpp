@@ -124,6 +124,14 @@ TEST_F (GeometryBindingsTests, MaterialBlockPacksTheMaterial)
     EXPECT_FLOAT_EQ (GeometryBindings::makeMaterialBlock (material, false).flags[3], 0.0f);
 }
 
+TEST_F (GeometryBindingsTests, MaterialBlockPacksTheFadeOfTheDraw)
+{
+    Material material;
+
+    EXPECT_FLOAT_EQ (GeometryBindings::makeMaterialBlock (material, false).extension.extended[2], 0.0f);
+    EXPECT_FLOAT_EQ (GeometryBindings::makeMaterialBlock (material, false, 0.25f).extension.extended[2], 0.75f);
+}
+
 /** GeometryBindings::draw() on a mocked device that binds uniform buffers at dynamic offsets,
     counting the set 2 bind groups the draws of a frame make. */
 class GeometryBindingsMockTests : public ::testing::Test

@@ -7,6 +7,8 @@
 //   the stage, the side the camera stands on and the light of the room.
 // - The screen shows a 2D interface, used where it is shown. The pads answer the pointer, and the clips of the two
 //   models open the lid and sway the lamp.
+// - Switched off, the faders and the knobs fade and answer no more: `opacity` fades a part on top of its own
+//   materials, so the mark of a knob still shows.
 
 palette Console { colors: #14161c, #35e0c2, #e9edf3; }
 palette Display { colors: #071318, #35e0c2, #d9fff7; }
@@ -52,9 +54,12 @@ style {
     }
 
     // A control grows under the pointer, and more while it is dragged
-    .control         { cursor: hand; scale: 1; transition: scale 120ms easeOut; }
+    .control         { cursor: hand; scale: 1; opacity: 1; transition: scale 120ms easeOut, opacity 200ms easeOut; }
     .control:hover   { scale: 1.12; }
     .control:pressed { scale: 1.25; }
+
+    // Switched off, it fades with the materials the model gave it, and stays where it is
+    .control:disabled { cursor: default; scale: 1; opacity: 0.35; }
 
     // A pad glows under the pointer and flashes when it is pressed: the rules restyle its material
     .pad                      { cursor: hand; }
@@ -122,11 +127,11 @@ Scene3D {
 
         // A part with `travel` is a slider and one with `turn` a knob, where the model put them: the faders at the
         // front of their slots. A knob starts from the `rotation` it is given, its mark at seven o'clock
-        Node3D { node: "FaderA"; class: control; travel: [0, 0, -0.78]; value <=> lamp.value; }
-        Node3D { node: "FaderB"; class: control; travel: [0, 0, -0.78]; value <=> shade.value; }
-        Node3D { node: "FaderC"; class: control; travel: [0, 0, -0.78]; value <=> ring.value; }
-        Node3D { node: "KnobA"; class: control; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; value <=> orbit.value; }
-        Node3D { node: "KnobB"; class: control; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; value <=> key.value; }
+        Node3D { node: "FaderA"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> lamp.value; }
+        Node3D { node: "FaderB"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> shade.value; }
+        Node3D { node: "FaderC"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> ring.value; }
+        Node3D { node: "KnobA"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; value <=> orbit.value; }
+        Node3D { node: "KnobB"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; value <=> key.value; }
 
         // The eight pads, two rows of four: each gets a material in one of four hues, for the rules to light
         repeat i in 0 .. 8 {
@@ -179,6 +184,7 @@ Scene3D {
 
         ToggleButton { id: lid; text: "Lid"; checked: true; preferredWidth: 50; preferredHeight: 32; alignSelf: center; }
         ToggleButton { id: sway; text: "Sway"; checked: true; preferredWidth: 56; preferredHeight: 32; alignSelf: center; }
+        ToggleButton { id: power; text: "Power"; checked: true; preferredWidth: 62; preferredHeight: 32; alignSelf: center; }
 
         Column { flexGrow: 1; gap: 2; Label { class: caption; text: "Lamp"; }  Slider { id: lamp; value: 0.6; flexGrow: 1; } }
         Column { flexGrow: 1; gap: 2; Label { class: caption; text: "Shade"; } Slider { id: shade; value: 0.3; flexGrow: 1; } }

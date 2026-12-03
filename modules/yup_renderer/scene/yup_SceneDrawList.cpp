@@ -427,9 +427,14 @@ const SceneDrawList::EntityState& SceneDrawList::resolveEntity (Entity entity, c
         state.active = reachesRoot && it->isVisible();
         state.overrideMaterial = nullptr;
         state.materialShader = nullptr;
+        state.opacity = 1.0f;
 
         if (state.active)
         {
+            const auto* opacityNode = it->get<OpacityNode>();
+            state.opacity = (*it == root ? 1.0f : parentState->opacity)
+                          * (opacityNode != nullptr ? jlimit (0.0f, 1.0f, opacityNode->opacity) : 1.0f);
+
             const auto* node = it->get<MaterialNode>();
             state.overrideMaterial = node != nullptr && node->material != nullptr ? node->material.get()
                                                                                   : (*it == root ? nullptr : parentState->overrideMaterial);
@@ -463,12 +468,14 @@ void SceneDrawList::collect (Scene& scene, const Entity& root, const Matrix4& vi
         if (node.mesh == nullptr)
             return;
 
+        // A mesh faded out draws nothing
         const auto& state = resolveEntity (entity, root, options);
-        if (! state.active)
+        if (! state.active || state.opacity <= 0.0f)
             return;
 
         const auto* overrideMaterial = state.overrideMaterial;
         const auto* materialShader = state.materialShader;
+        const auto opacity = state.opacity;
 
         const auto world = entity.getWorldMatrix();
         const auto mirrored = getLinearDeterminant (world) < 0.0f;
@@ -489,8 +496,9 @@ void SceneDrawList::collect (Scene& scene, const Entity& root, const Matrix4& vi
             item.viewDistance = -view.transformPoint (world.transformPoint (primitive.bounds.getCenter())).getZ();
             item.mirrored = mirrored;
             item.materialShader = materialShader;
+            item.opacity = opacity;
 
-            if (item.material->alphaMode == Material::AlphaMode::blend)
+            if (item.isBlended())
                 blendItems.push_back (item);
             else
                 opaqueItems.push_back (item);

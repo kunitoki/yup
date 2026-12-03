@@ -44,7 +44,9 @@ if (key)
 
 Several meshes or lights on one object are child entities, one node each. A
 `MaterialNode` overrides the material of every mesh in the entity's subtree,
-its own mesh included; the nearest override up the tree wins.
+its own mesh included; the nearest override up the tree wins. An `OpacityNode`
+fades them instead, on top of the material each is drawn with: the opacities up
+the tree multiply, and a mesh faded below 1 is drawn as a blended surface.
 
 ## Transforms and bounds
 

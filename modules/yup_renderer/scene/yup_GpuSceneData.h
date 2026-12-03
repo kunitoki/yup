@@ -54,7 +54,7 @@ static_assert (sizeof (GpuLight) == 64);
 struct YUP_API GpuMaterial
 {
     float specular[4];  ///< rgb specularColorFactor, w specularFactor (KHR_materials_specular).
-    float extended[4];  ///< x ior (KHR_materials_ior), y emissiveStrength (KHR_materials_emissive_strength), zw reserved (0).
+    float extended[4];  ///< x ior (KHR_materials_ior), y emissiveStrength (KHR_materials_emissive_strength), z the fade of a draw in its forward MaterialBlock (1 - its opacity, 0 in a material table entry), w reserved (0).
     float clearcoat[4]; ///< x clearcoatFactor, y clearcoatRoughnessFactor (KHR_materials_clearcoat), zw reserved (0).
     float sheen[4];     ///< rgb sheenColorFactor, w sheenRoughnessFactor (KHR_materials_sheen).
 };

@@ -28,7 +28,7 @@ namespace yup
     The override applies to the entity's own meshes and to all of its descendants, and the
     nearest MaterialNode up the tree wins.
 
-    @see Material, Entity
+    @see Material, OpacityNode, Entity
 */
 class YUP_API MaterialNode : public Node
 {

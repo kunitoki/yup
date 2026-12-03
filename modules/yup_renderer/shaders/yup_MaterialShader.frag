@@ -36,7 +36,8 @@
 // The color is written as yup_ForwardPass.frag writes its own (lib/forward.glsl): exposed and
 // encoded per output mode, with the motion of the fragment on the full tier. Its alpha follows the
 // alpha mode of the material of the mesh (materialAlpha() in lib/material.glsl): ignored when the
-// material is opaque, compared with its cutoff when it is alpha masked, blended otherwise.
+// material is opaque, compared with its cutoff when it is alpha masked, blended otherwise, and
+// faded by the opacity of the draw.
 //
 // Compiled with YUP_3D_MATERIAL_SOURCE, the stage includes the material file from the include path
 // under the name yup_MaterialSource.glsl, and MaterialShader::createFromSource() puts the text of

@@ -776,6 +776,35 @@ TEST_F (SceneNodeComponentTests, HidingANodeHidesItsEntityAndWhatIsUnderIt)
     EXPECT_TRUE (inner->getEntity().isActive());
 }
 
+TEST_F (SceneNodeComponentTests, AnOpacityBelowOneFadesTheEntityOfTheNode)
+{
+    YuiDocument document;
+    load (document, R"yui(
+        style {
+            .dim { opacity: 0.5; }
+        }
+
+        Scene3D { Node3D { id: item; } })yui");
+
+    auto* item = document.findById<SceneNodeComponent> ("item");
+    ASSERT_NE (item, nullptr);
+
+    // A node that does not fade has no part for it
+    auto& context = *document.getRoot()->getStyleContext();
+    EXPECT_FALSE (item->getEntity().has<OpacityNode>());
+
+    item->addStyleClass (Identifier ("dim"));
+    context.restyleNow();
+
+    const auto* fade = item->getEntity().get<OpacityNode>();
+    ASSERT_NE (fade, nullptr);
+    EXPECT_NEAR (fade->opacity, 0.5f, 1.0f / 255.0f);
+
+    item->removeStyleClass (Identifier ("dim"));
+    context.restyleNow();
+    EXPECT_FALSE (item->getEntity().has<OpacityNode>());
+}
+
 TEST_F (SceneNodeComponentTests, FillsItsSceneAndTakesNoMouseEventWhereItShowsNothing)
 {
     YuiDocument document;
@@ -938,6 +967,46 @@ TEST_F (SceneNodeComponentTests, AnEntityTwoNodesAreBoundToGetsBackWhatTheModelG
         expectVector (knob.get<TransformNode>()->getPosition(), 1.0f, 2.0f, 3.0f);
         EXPECT_TRUE (knob.isVisible());
     }
+}
+
+TEST_F (SceneNodeComponentTests, ABoundNodeFadesThePartOfTheModelUntilItLetsGoOfIt)
+{
+    files["device.gltf"] = modelFile();
+
+    YuiDocument document;
+    serve (document);
+    load (document, R"yui(
+        Scene3D {
+            Model3D {
+                id: device; source: "device.gltf";
+
+                Node3D { id: faded; node: "Knob"; opacity: 0.25; }
+                Node3D { id: plain; node: "Knob"; }
+            }
+        })yui");
+
+    auto* device = document.findById<SceneModelComponent> ("device");
+    auto* faded = document.findById<SceneNodeComponent> ("faded");
+    auto* plain = document.findById<SceneNodeComponent> ("plain");
+
+    ASSERT_NE (device, nullptr);
+    ASSERT_NE (faded, nullptr);
+    ASSERT_NE (plain, nullptr);
+
+    const auto knob = faded->getEntity();
+    ASSERT_TRUE (knob.isValid());
+    ASSERT_EQ (plain->getEntity(), knob);
+
+    // A node that sets no opacity leaves the part as the other one fades it, when it is bound and when it goes
+    ASSERT_NE (knob.get<OpacityNode>(), nullptr);
+    EXPECT_NEAR (knob.get<OpacityNode>()->opacity, 0.25f, 1.0f / 255.0f);
+
+    device->removeChildComponent (plain);
+    EXPECT_TRUE (knob.has<OpacityNode>());
+
+    device->removeChildComponent (faded);
+    ASSERT_TRUE (knob.isValid());
+    EXPECT_FALSE (knob.has<OpacityNode>());
 }
 
 TEST_F (SceneNodeComponentTests, ABoundNodeTurningAJointBendsTheSkinBeforeTheSceneIsPainted)

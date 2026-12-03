@@ -38,6 +38,11 @@ namespace yup
     by material, to limit state changes. Blended items are sorted back to front, so they are drawn over what is behind them.
     Their distance is the one of the center of their bounds, which tells little of a large surface
     lying under small ones, as a decal: Material::blendOrder comes before it, lower values first.
+
+    The opacities of the OpacityNode parts from an entity up to the root multiply into
+    DrawItem::opacity, which fades the item on top of its material. An item faded below 1 is a
+    blended one, whatever its material: it is drawn and sorted with them, an alpha masked material
+    still cutting it out, and as them it casts no shadow. One faded to 0 is not in the list.
     Items equal in what they are sorted by keep the order they were collected in, so the order of
     the opaque items does not follow the camera.
 
@@ -82,6 +87,7 @@ public:
         int primitiveIndex = 0;                      ///< The primitive within the mesh.
         const Mesh::Primitive* primitive = nullptr;  ///< The primitive.
         const Material* material = nullptr;          ///< The resolved material, never nullptr.
+        float opacity = 1.0f;                        ///< What multiplies the alpha the material draws with: the opacities of the OpacityNode parts up to the root, multiplied.
         float viewDistance = 0.0f;                   ///< Distance of the bounds center along the view direction.
         bool mirrored = false;                       ///< True if the world transform mirrors, which reverses the winding.
         bool inView = true;                          ///< False when the world bounds of the primitive are outside the view of BuildOptions::projection: the passes drawing the view skip the item.
@@ -91,6 +97,9 @@ public:
         std::array<int, 2> reflectionProbes { -1, -1 }; ///< Indices into getReflectionProbes(), the most influential first, -1 when unused, see BuildOptions::selectLightsPerDraw.
         int irradianceVolume = -1;                   ///< Index into getIrradianceVolumes(), -1 for none, see BuildOptions::selectLightsPerDraw.
         const MaterialShaderNode* materialShader = nullptr; ///< The part whose MaterialShader colors the item instead of the lighting of its material, or nullptr, see BuildOptions::materialShaders.
+
+        /** True when the item is blended over what is behind it: its material blends, or its opacity is below 1. */
+        bool isBlended() const noexcept { return opacity < 1.0f || material->alphaMode == Material::AlphaMode::blend; }
     };
 
     /** One light, in world space. */
@@ -283,13 +292,15 @@ private:
     static int selectLights (const BoundingBox& worldBounds, Span<const Light> lights, Span<const LightRanking> rankings,
                              std::array<uint16, maxLightsPerDraw>& indices, std::array<float, maxLightsPerDraw>& weights);
 
-    /** Whether an entity is visible up to the root of the build, the nearest MaterialNode override
-        and the nearest MaterialShaderNode coloring its meshes.
+    /** Whether an entity is visible up to the root of the build, the nearest MaterialNode override,
+        the nearest MaterialShaderNode coloring its meshes and the opacities of the OpacityNode
+        parts up to the root, multiplied.
     */
     struct EntityState
     {
         uint32 stamp = 0;
         bool active = false;
+        float opacity = 1.0f;
         const Material* overrideMaterial = nullptr;
         const MaterialShaderNode* materialShader = nullptr;
     };

@@ -283,6 +283,7 @@ void SceneNodeComponent::updateEntity (bool canKeepEntity)
             entity.setVisible (isVisible());
 
         applyTransform();
+        applyOpacity();
         entityChanged();
 
         if (checker.shouldBailOut())
@@ -323,6 +324,9 @@ void SceneNodeComponent::releaseEntity()
             // The entity of a model gets back what the model gave it, for what the node drove
             entity.setVisible (boundVisible);
 
+            if (drivesOpacity)
+                entity.detach<OpacityNode>();
+
             if (auto* transform = entity.get<TransformNode>())
             {
                 const auto given = boundTransform.value_or (Transform());
@@ -346,7 +350,7 @@ void SceneNodeComponent::releaseEntity()
     entityScene = nullptr;
     boundTransform.reset();
     boundVisible = true;
-    drivesPosition = drivesRotation = drivesScale = false;
+    drivesPosition = drivesRotation = drivesScale = drivesOpacity = false;
 }
 
 SceneComponent* SceneNodeComponent::getLeftScene() const
@@ -550,6 +554,24 @@ void SceneNodeComponent::setTransformValue (var SceneNodeComponent::* member, co
 
     if (! checker.shouldBailOut())
         notifyPropertyChanged (property);
+}
+
+void SceneNodeComponent::applyOpacity()
+{
+    if (! entity.isValid())
+        return;
+
+    // Only a node that fades has the part: the others cost nothing, and leave the entity of a model as another node
+    // bound to it fades it
+    if (const auto opacity = getOpacity(); opacity < 1.0f)
+    {
+        entity.getOrAttach<OpacityNode>().opacity = opacity;
+        drivesOpacity = true;
+    }
+    else if (std::exchange (drivesOpacity, false))
+    {
+        entity.detach<OpacityNode>();
+    }
 }
 
 Vector3<float> SceneNodeComponent::getRestPosition() const
@@ -937,6 +959,12 @@ void SceneNodeComponent::visibilityChanged()
     // rendered again now that they are
     if (surface != nullptr)
         surface->repaintComponents();
+}
+
+void SceneNodeComponent::opacityChanged()
+{
+    applyOpacity();
+    repaintScene();
 }
 
 void SceneNodeComponent::enablementChanged()

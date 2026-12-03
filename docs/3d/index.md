@@ -33,9 +33,10 @@ transitions on all of them.
   element.
 - **Nodes** (`Node` subclasses) - give an entity its data and behavior.
   `TransformNode` places it, `MeshNode` draws a mesh, `CameraNode` and
-  `LightNode` place a camera and a light, and `MaterialNode` overrides the
-  material of every mesh in the subtree. `AnimationNode` plays the clips of a
-  model and `DeformNode` bends a mesh after its joints and its morph targets.
+  `LightNode` place a camera and a light, `MaterialNode` overrides the
+  material of every mesh in the subtree and `OpacityNode` fades them.
+  `AnimationNode` plays the clips of a model and `DeformNode` bends a mesh
+  after its joints and its morph targets.
   An entity has at most one node of each type; an entity with no nodes is a
   plain group.
 - **Systems** (`System` subclasses) - logic run once per `Scene::update()`
