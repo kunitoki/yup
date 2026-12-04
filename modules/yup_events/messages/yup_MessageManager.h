@@ -111,7 +111,7 @@ public:
         between, and the messages keep at least half of the interval when a read is slow.
 
         A shorter interval reads the devices more often, and wakes the message thread more
-        often. The default is 16 milliseconds on macOS and 8 on Windows, Linux and Android.
+        often. The default is 16 milliseconds on macOS, Windows, Linux and Android.
         The loops of iOS and Emscripten are paced by the system and don't use it.
 
         This can be called from any thread.
