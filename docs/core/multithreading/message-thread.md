@@ -32,9 +32,9 @@ event loop. Create and destroy them on the thread that will act as the message
 thread.
 
 The loop dispatches messages as they arrive, and reads the events of the
-windowing system at a fixed interval in between: 16 milliseconds on macOS and 8
-on Windows, Linux and Android. A shorter interval reads devices that are
-polled, such as gamepads, more often, and wakes the message thread more often:
+windowing system at a fixed interval of 16 milliseconds on macOS, Windows, Linux
+and Android. A shorter interval reads devices that are polled, such as gamepads,
+more often, and wakes the message thread more often:
 
 ```cpp
 yup::MessageManager::getInstance()->setEventLoopInterval (4);
