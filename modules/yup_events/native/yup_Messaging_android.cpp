@@ -53,13 +53,17 @@ public:
     //==============================================================================
     void postMessage (MessageManager::MessageBase* const msg) noexcept
     {
-        const ScopedLock sl (lock);
+        {
+            const ScopedLock sl (lock);
 
-        queue.add (msg);
+            queue.add (msg);
+        }
+
+        messagePosted.signal();
     }
 
     //==============================================================================
-    bool dispatchNextMessage (bool returnIfNoPendingMessages)
+    bool dispatchNextMessage (int millisecondsToWait)
     {
         ReferenceCountedArray<MessageManager::MessageBase> currentEvents;
 
@@ -74,10 +78,8 @@ public:
 
             if (currentEvents.isEmpty())
             {
-                if (returnIfNoPendingMessages)
+                if (millisecondsToWait == 0 || ! messagePosted.wait (millisecondsToWait))
                     return false;
-
-                Thread::sleep (1); // TODO - Make this better somehow ?
             }
             else
             {
@@ -100,14 +102,15 @@ public:
 private:
     CriticalSection lock;
     ReferenceCountedArray<MessageManager::MessageBase> queue;
+    WaitableEvent messagePosted;
 };
 
 YUP_IMPLEMENT_SINGLETON (InternalMessageQueue)
 
 //==============================================================================
-bool yup_dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages)
+bool yup_dispatchNextMessageOnSystemQueue (int millisecondsToWait)
 {
-    return InternalMessageQueue::getInstance()->dispatchNextMessage (returnIfNoPendingMessages);
+    return InternalMessageQueue::getInstance()->dispatchNextMessage (millisecondsToWait);
 }
 
 //==============================================================================

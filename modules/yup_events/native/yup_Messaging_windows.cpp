@@ -106,40 +106,45 @@ public:
         PostMessage (yup_messageWindowHandle, customMessageID, 0, 0);
     }
 
-    bool dispatchNextMessage (bool returnIfNoPendingMessages)
+    bool dispatchNextMessage (int millisecondsToWait)
     {
         MSG m;
 
-        if (returnIfNoPendingMessages && ! PeekMessage (&m, nullptr, 0, 0, PM_NOREMOVE))
-            return false;
-
-        if (GetMessage (&m, nullptr, 0, 0) >= 0)
+        if (millisecondsToWait < 0)
         {
-            if (m.message == customMessageID && m.hwnd == yup_messageWindowHandle)
-            {
-                dispatchMessages();
-            }
-            else if (m.message == WM_QUIT)
-            {
-                if (auto* app = YUPApplicationBase::getInstance())
-                    app->systemRequestedQuit();
-            }
-            else
-            {
-                if ((m.message == WM_LBUTTONDOWN || m.message == WM_RBUTTONDOWN)
-                    && ! YupWindowIdentifier::isYUPWindow (m.hwnd))
-                {
-                    // if it's someone else's window being clicked on, and the focus is
-                    // currently on a yup window, pass the kb focus over..
-                    auto currentFocus = GetFocus();
+            if (GetMessage (&m, nullptr, 0, 0) < 0)
+                return true;
+        }
+        else if (! PeekMessage (&m, nullptr, 0, 0, PM_REMOVE))
+        {
+            if (millisecondsToWait == 0
+                || MsgWaitForMultipleObjectsEx (0, nullptr, static_cast<DWORD> (millisecondsToWait), QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0
+                || ! PeekMessage (&m, nullptr, 0, 0, PM_REMOVE))
+                return false;
+        }
 
-                    if (currentFocus == nullptr || YupWindowIdentifier::isYUPWindow (currentFocus))
-                        SetFocus (m.hwnd);
-                }
+        if (m.message == customMessageID && m.hwnd == yup_messageWindowHandle)
+        {
+            dispatchMessages();
+        }
+        else if (m.message == WM_QUIT)
+        {
+            if (auto* app = YUPApplicationBase::getInstance())
+                app->systemRequestedQuit();
+        }
+        else
+        {
+            if ((m.message == WM_LBUTTONDOWN || m.message == WM_RBUTTONDOWN)
+                && ! YupWindowIdentifier::isYUPWindow (m.hwnd))
+            {
+                auto currentFocus = GetFocus();
 
-                TranslateMessage (&m);
-                DispatchMessage (&m);
+                if (currentFocus == nullptr || YupWindowIdentifier::isYUPWindow (currentFocus))
+                    SetFocus (m.hwnd);
             }
+
+            TranslateMessage (&m);
+            DispatchMessage (&m);
         }
 
         return true;
@@ -261,10 +266,10 @@ YUP_IMPLEMENT_SINGLETON (InternalMessageQueue)
 const TCHAR InternalMessageQueue::messageWindowName[] = _T("YUPWindow");
 
 //==============================================================================
-bool yup_dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages)
+bool yup_dispatchNextMessageOnSystemQueue (int millisecondsToWait)
 {
     if (auto* queue = InternalMessageQueue::getInstanceWithoutCreating())
-        return queue->dispatchNextMessage (returnIfNoPendingMessages);
+        return queue->dispatchNextMessage (millisecondsToWait);
 
     return false;
 }

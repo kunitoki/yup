@@ -60,6 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed `Watchdog` never reporting a change on Windows: the notifications it read were dropped and its thread stopped after the first ones, so watching a folder, and with it the hot reload of `.yui` files, did nothing there. `File::isHidden` no longer tells a file that does not exist as hidden on Windows, which made the watcher drop every deletion there.
 - `yup_ai`: added `MCPStdioServerTransport`, the stdio transport of an MCP server started by its client as a child process (one JSON-RPC message per line), which `MCPServer::startStdio` now starts instead of failing.
 - Fixed Linux plugins using `URL` / `WebInputStream` (or the Vulkan backend) crashing their host on exit or unload: libcurl and the Vulkan loader were closed from a static destructor, which could unload the plugin while that destructor was running. They now stay loaded for the lifetime of the process, through the new `DynamicLibrary::release()`.
+- Added `MessageManager::setEventLoopInterval`, the interval at which the dispatch loop reads windowing and input events: 16 ms on macOS, 8 ms on Windows, Linux and Android. The reads are evenly spaced whatever the message traffic, and the loop no longer sleeps between them. **Behavior change:** on Windows, Linux and Android the events are no longer read once per dispatched message.
+- Fixed Linux applications never leaving `MessageManager::runDispatchLoop` after `stopDispatchLoop`, as the quit message was not delivered. On Windows, Linux and Android the loop now also ends when that message is lost.
 
 ### Graphics
 
