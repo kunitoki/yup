@@ -23,6 +23,7 @@
 
 #include <yup_rhi/yup_rhi.h>
 
+#include <array>
 #include <set>
 
 using namespace yup;
@@ -475,8 +476,9 @@ TEST_F (GpuPipelineGLSamplerTests, ASharedSamplerIsPairedWithEachOfItsTextures)
     const auto pairs = makeGLTextureSamplerPairsBlob (fs->reflection);
     ASSERT_EQ (pairs.size(), 8u);
 
-    std::set<std::vector<uint8_t>> pairSet { { pairs.begin(), pairs.begin() + 4 }, { pairs.begin() + 4, pairs.end() } };
-    EXPECT_EQ (pairSet, (std::set<std::vector<uint8_t>> { { 1, 3, 0, 3 }, { 2, 3, 0, 3 } }));
+    using Pair = std::array<uint8_t, 4>;
+    const std::set<Pair> pairSet { { pairs[0], pairs[1], pairs[2], pairs[3] }, { pairs[4], pairs[5], pairs[6], pairs[7] } };
+    EXPECT_EQ (pairSet, (std::set<Pair> { { 1, 3, 0, 3 }, { 2, 3, 0, 3 } }));
 }
 
 TEST_F (GpuPipelineGLSamplerTests, PairsMatchCombinedNamesSpirvCrossSanitized)

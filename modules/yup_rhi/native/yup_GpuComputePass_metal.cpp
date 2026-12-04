@@ -34,12 +34,13 @@ class GpuComputePassImplMetal final : public GpuComputePass::Impl
 public:
     /** Encodes into @p commandBufferToEncode, and commits it on finish() when
         @p commitOnFinish is set: a frame commits its own command buffer. A pass of a
-        frame measuring its scopes is created with @p passDescriptor, which samples it. */
+        frame measuring its scopes is created with @p passDescriptor, the MTLComputePassDescriptor
+        which samples it: an id, as the class only exists from macOS 11 and iOS 14. */
     GpuComputePassImplMetal (id<MTLDevice> device,
                              rive::ore::Context* oreCtx,
                              id<MTLCommandBuffer> commandBufferToEncode,
                              bool commitOnFinish,
-                             MTLComputePassDescriptor* passDescriptor = nil)
+                             id passDescriptor = nil)
         : device (device)
         , oreCtx (oreCtx)
     {
@@ -240,7 +241,7 @@ std::unique_ptr<GpuComputePass::Impl> yup_createComputePassImplMetal (GpuDevice&
 std::unique_ptr<GpuComputePass::Impl> yup_createComputePassImplMetal (GpuDevice& ctx, rive::ore::Context& frameContext, void* passDescriptor)
 {
     auto& metalCtx = static_cast<GpuDeviceMetal&> (ctx);
-    MTLComputePassDescriptor* descriptor = (__bridge_transfer MTLComputePassDescriptor*) passDescriptor;
+    id descriptor = (__bridge_transfer id) passDescriptor;
 
     id<MTLCommandBuffer> frameCommandBuffer = static_cast<rive::ore::ContextMetal&> (frameContext).commandBuffer();
     jassert (frameCommandBuffer != nil); // Only set between the frame's begin and its submission

@@ -33,8 +33,11 @@ namespace yup
 /** The counter sample buffers of the measuring frames of one device, recycled once their frame
     completed. Metal lets only 32 of them live at once in a process, so a device keeps at most a
     few: a frame finding none left measures no scope, and other devices still can.
+
+    Only the methods using the counter sampling of Metal are restricted to the systems having it,
+    so a device holds the pool on any system.
 */
-class API_AVAILABLE (macos (11.0), ios (14.0)) GpuCounterSampleBufferPool
+class GpuCounterSampleBufferPool
 {
 public:
     static constexpr int maxBuffers = 8;
@@ -42,6 +45,7 @@ public:
     /** A buffer holds at most 32 KB of 8-byte timestamps. */
     static constexpr NSUInteger samplesPerBuffer = 4096;
 
+    API_AVAILABLE (macos (11.0), ios (14.0))
     GpuCounterSampleBufferPool (id<MTLDevice> deviceToUse, id<MTLCounterSet> timestampCounters)
         : device (deviceToUse)
         , counters (timestampCounters)
@@ -50,6 +54,7 @@ public:
     }
 
     /** Returns an idle buffer, or a new one while the device has fewer than maxBuffers, or nil. */
+    API_AVAILABLE (macos (11.0), ios (14.0))
     id<MTLCounterSampleBuffer> acquire()
     {
         {
@@ -93,6 +98,7 @@ public:
     }
 
     /** Takes back a buffer the GPU no longer writes. */
+    API_AVAILABLE (macos (11.0), ios (14.0))
     void release (id<MTLCounterSampleBuffer> buffer)
     {
         const ScopedLock sl (lock);
@@ -109,9 +115,9 @@ public:
 
 private:
     id<MTLDevice> device = nil;
-    id<MTLCounterSet> counters = nil;
+    id counters = nil; // id<MTLCounterSet>
     CriticalSection lock;
-    std::vector<id<MTLCounterSampleBuffer>> idle;
+    std::vector<id> idle; // id<MTLCounterSampleBuffer>
     int numBuffers = 0;
     std::atomic<double> nanosecondsPerTick { 1.0 };
 };

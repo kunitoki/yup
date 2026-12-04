@@ -309,7 +309,9 @@ ApplicationTheme::Ptr createThemeVersion1 (const ThemePalette& palette)
         if (auto font = Font::loadFontFromData (Span (&MonaSansFont_data[0], MonaSansFont_size)); font.failed())
             yup::Logger::outputDebugString (font.getErrorMessage());
         else
-            theme->setDefaultFont (font.getValue());
+            theme->setDefaultFont (font.getValue()
+                .withAxisValue("wdth", 90.0f)
+                .withAxisValue("wght", 290.0f));
     }
 #else
     if (auto font = Font::loadSerifSystemTextFont(); font.wasOk())
