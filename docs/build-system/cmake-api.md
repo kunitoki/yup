@@ -110,6 +110,24 @@ Debug information of the Emscripten Debug test runners, passed as `EMSCRIPTEN_DE
 
 Builds Emscripten targets with threads and shared memory. ON by default. A page only runs such a build when it is cross-origin isolated, which a page embedded by another one often can't be: the webview of an editor, or an `iframe` on a site that doesn't send the isolation headers. Set it to OFF for an interface that must run there. Timers and rendering then run on the main thread, a `Thread` can't be started, and a target using `yup_audio_devices` is refused while configuring, because audio is played by a worklet running on its own thread.
 
+### `YUP_ENABLE_SDL_<SUBSYSTEM>`
+
+Build SDL with a subsystem YUP does not use itself, for an application calling SDL directly. All OFF by default.
+
+| Option | SDL subsystem | What the application adds |
+|---|---|---|
+| `YUP_ENABLE_SDL_CAMERA` | Cameras | Apple: `NSCameraUsageDescription` in a `CUSTOM_PLIST`, and the camera entitlement under the hardened runtime. Android: the `CAMERA` permission. |
+| `YUP_ENABLE_SDL_JOYSTICK` | Joysticks and gamepads | - |
+| `YUP_ENABLE_SDL_HAPTIC` | Force feedback, needs `YUP_ENABLE_SDL_JOYSTICK` | Android: the `VIBRATE` permission. |
+| `YUP_ENABLE_SDL_HIDAPI` | HID devices, and the HIDAPI controller drivers of the joystick subsystem (libusb is not used) | iOS: `NSBluetoothAlwaysUsageDescription` in a `CUSTOM_PLIST`, as SDL then links CoreBluetooth. |
+| `YUP_ENABLE_SDL_POWER` | Battery state | - |
+| `YUP_ENABLE_SDL_SENSOR` | Accelerometers and gyroscopes (Android, iOS, Windows and the web) | - |
+| `YUP_ENABLE_SDL_TRAY` | System tray icons (macOS, Windows and Linux) | Linux: GTK 3 and an AppIndicator library, loaded when the tray is created. |
+
+SDL links the system libraries and frameworks of each subsystem, and every target linking SDL gets them: there is nothing to add to a target. The permissions above are not in the Android manifest YUP generates.
+
+YUP starts the video and events subsystems only, so start the others with `SDL_InitSubSystem` (`SDL_INIT_GAMEPAD`, `SDL_INIT_CAMERA`, ...). YUP reads the SDL event queue: get their events with `SDL_AddEventWatch`.
+
 ### `YUP_BUILD_BENCHMARKS`
 
 Controls whether targets are added for benchmark projects. OFF by default.
