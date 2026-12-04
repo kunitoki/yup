@@ -72,6 +72,9 @@ class SceneSurface;
       its range, in its own space: a knob turns around its own axis, whatever way its rotation
       orients it.
     - `value`: where the node is along its travel and its turn, from 0 to 1.
+    - `fineDragScale`, `fineDragModifier`: what a drag is multiplied by while a key is held,
+      0.1 and `shift` unless set, and that key: `none`, `shift`, `ctrl`, `alt` or `command`.
+    - `unboundedDrag`: true for a drag to go on past the edges of the screen, the cursor hidden.
     - `visible`: false hides the entity, and so everything under it.
     - `opacity`: from 0 to 1, fades the meshes of the entity and of everything under it, on top
       of the materials they are drawn with: the opacities of the nodes a mesh is in multiply.
@@ -144,7 +147,9 @@ class SceneSurface;
     or up and down for a node that only turns, the whole range taking 200 units of the pointer.
     The pointer keeps the node until it is released, also when it leaves what the node shows. A
     press that moved the value is not a click. The value tells its changes, so `<=>` links it
-    with the value of a Slider, or of a model.
+    with the value of a Slider, or of a model. The drag is finer while the fine drag modifier is
+    held, and with `unboundedDrag` it hides the cursor and is not stopped by the edges of the
+    screen.
 
     @code
     Model3D {
@@ -254,6 +259,48 @@ public:
     double getValue() const noexcept { return currentValue; }
 
     //==============================================================================
+    /** Sets how much slower a drag moves the value while the fine drag modifier is held.
+
+        The movement of the pointer is multiplied by it, so 0.1, the default, makes the node move
+        ten times slower.
+
+        @param scale The multiplier, above 0.
+
+        @see setFineDragModifiers
+    */
+    void setFineDragScale (double scale) noexcept { fineDragScale = jmax (0.001, scale); }
+
+    /** Returns how much slower a drag moves the value while the fine drag modifier is held. */
+    double getFineDragScale() const noexcept { return fineDragScale; }
+
+    /** Sets the modifier keys that make a drag fine while they are held, Shift by default.
+
+        Pressing or releasing them during a drag goes on from the value the node has, with no jump.
+
+        @param modifiers The keys, all of which are to be held, such as KeyModifiers::shiftMask.
+                         No key, a default KeyModifiers, for no fine drag.
+
+        @see setFineDragScale
+    */
+    void setFineDragModifiers (KeyModifiers modifiers) noexcept { fineDragModifiers = modifiers; }
+
+    /** Returns the modifier keys that make a drag fine. */
+    KeyModifiers getFineDragModifiers() const noexcept { return fineDragModifiers; }
+
+    /** Sets whether a drag goes on past the edges of the screen, with the cursor hidden. Defaults to false.
+
+        The value stops at the ends of its range and moves again as soon as the drag turns back,
+        and the cursor shows again where the node was pressed when the drag ends. Where the window
+        can't do it, the drag stops at the edges of the screen as it does without.
+
+        @see Component::enableUnboundedMouseMovement
+    */
+    void setUnboundedDrag (bool shouldBeUnbounded) noexcept { unboundedDrag = shouldBeUnbounded; }
+
+    /** Returns true if a drag goes on past the edges of the screen. */
+    bool isUnboundedDrag() const noexcept { return unboundedDrag; }
+
+    //==============================================================================
     /** Called when the node is clicked: pressed, then released over it while it is enabled.
 
         A press on a component shown on the mesh of the node is the one of that component, and
@@ -356,6 +403,7 @@ private:
         Point<float> position;      // Where the pointer was, in the scene
         double value = 0.0;         // Where the node was along its range
         bool hasMovedValue = false; // A press that dragged the node is not a click
+        double scale = 1.0;         // What the drag is multiplied by: the fine drag scale while its modifier is held
     };
 
     bool isBound() const;
@@ -369,6 +417,7 @@ private:
     void applyOpacity();
     Vector3<float> getRestPosition() const;
     std::optional<double> getDraggedValue (Point<float> pointerPosition);
+    double getDragScale (const KeyModifiers& modifiers) const;
     void updateBounds();
     var getTransformValue (const var& value, const var& identity) const;
     void setTransformValue (var SceneNodeComponent::* member, const var& newValue, const Identifier& property);
@@ -394,6 +443,9 @@ private:
     var travel;
     var turn;
     double currentValue = 0.0;
+    double fineDragScale = 0.1;
+    KeyModifiers fineDragModifiers { KeyModifiers::shiftMask };
+    bool unboundedDrag = false;
     var morphWeights;
     std::optional<std::vector<float>> modelWeights; // What the morph targets of the mesh had when the node first set their weights
     SurfaceSlot surfaceSlot = SurfaceSlot::emissive;

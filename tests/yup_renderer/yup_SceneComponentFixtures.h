@@ -375,7 +375,7 @@ protected:
 
         Component* getFocusedComponent() const override { return nullptr; }
 
-        Component* getPointerTarget() const override { return nullptr; }
+        Component* getPointerTarget() const override { return pointerTarget; }
 
         bool isContinuousRepaintingEnabled() const override { return false; }
 
@@ -427,8 +427,20 @@ protected:
 
         GraphicsContext* getGraphicsContext() override { return nullptr; }
 
+        void enableUnboundedMouseMovement (bool shouldBeEnabled, std::optional<Point<float>> cursorPosition) override
+        {
+            unboundedMouseMovement = shouldBeEnabled;
+            unboundedCursorPosition = cursorPosition;
+        }
+
+        bool isUnboundedMouseMovementEnabled() const override { return unboundedMouseMovement; }
+
         using ComponentNative::callFrameListeners;
         using ComponentNative::hasFrameListeners;
+
+        Component* pointerTarget = nullptr; // The component a test says is pressed
+        bool unboundedMouseMovement = false;
+        std::optional<Point<float>> unboundedCursorPosition;
 
     private:
         RectangleList<float> repaintAreas;
