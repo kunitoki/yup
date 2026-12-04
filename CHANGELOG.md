@@ -179,6 +179,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added `Component::setAlwaysOnTop`, keeping a component in front of the siblings added or raised later. Dialogs inside a parent, popup menus, dragged images and the in-place text editor use it.
 - Fixed transparent windows showing only the repainted areas after a partial repaint: a window whose clear color is not opaque now paints all of itself on every frame it renders.
 - Added `MouseWheelData::isReversed`, true when the system reverses the scroll direction (natural scrolling on macOS), which SDL reported and YUP dropped. Also bound in Python.
+- Added `Component::SafePointer`, a typed pointer to a component that becomes null when the component is deleted, to guard the callbacks of `FileChooser`, `MessageManager::callAsync` and timers.
 
 ### Audio
 

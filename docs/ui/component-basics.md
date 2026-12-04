@@ -85,6 +85,24 @@ private:
 };
 ```
 
+### Safe pointers
+
+A callback can run after the component that set it up was deleted: the one of a
+`FileChooser`, of `MessageManager::callAsync` or of a timer.
+`Component::SafePointer` is a typed pointer to a component that becomes null
+when the component is deleted. Capture it in place of `this` and check it:
+
+```cpp
+MessageManager::callAsync ([safeThis = SafePointer (this)]
+{
+    if (safeThis != nullptr)
+        safeThis->refresh();
+});
+```
+
+`SafePointer<MyComponent>` names the type where it can't be deduced, as for a
+member. Like `WeakReference`, which it is built on, use it on the message thread.
+
 ---
 
 ## Parent/child tree

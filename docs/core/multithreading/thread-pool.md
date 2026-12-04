@@ -146,19 +146,19 @@ Jobs run on pool threads, so results that touch the UI must be posted to the
 message thread:
 
 ```cpp
-pool.addJob ([file, weakThis = yup::WeakReference<yup::Component> (this)]
+pool.addJob ([file, safeThis = SafePointer (this)]
 {
     auto image = decodeThumbnail (file);
 
-    yup::MessageManager::callAsync ([weakThis, image]
+    yup::MessageManager::callAsync ([safeThis, image]
     {
-        if (auto* view = dynamic_cast<ThumbnailView*> (weakThis.get()))
-            view->setImage (image);
+        if (safeThis != nullptr)
+            safeThis->setImage (image);
     });
 });
 ```
 
-The `WeakReference` makes the callback harmless if the component was deleted
+The `Component::SafePointer` makes the callback harmless if the component was deleted
 while the job was running. See [the message thread](message-thread.md) for the
 other ways of getting back to it.
 

@@ -5637,3 +5637,62 @@ TEST_F (ComponentHitShapeTests, TheOutlineOfADrawingIsKeptUntilTheComponentIsRep
     EXPECT_EQ (pointer.moveTo ({ 40.0f, 50.0f }), &root);
     EXPECT_EQ (pointer.moveTo ({ 20.0f, 50.0f }), &target);
 }
+
+// =============================================================================
+
+class ComponentSafePointerTests : public ::testing::Test
+{
+protected:
+    struct Panel : Component
+    {
+        int loads = 0;
+    };
+};
+
+TEST_F (ComponentSafePointerTests, IsNullUntilGivenAComponent)
+{
+    Component::SafePointer<Panel> pointer;
+
+    EXPECT_EQ (pointer.getComponent(), nullptr);
+    EXPECT_TRUE (pointer == nullptr);
+
+    Panel panel;
+    pointer = &panel;
+
+    EXPECT_EQ (pointer.getComponent(), &panel);
+    EXPECT_TRUE (pointer == &panel);
+    EXPECT_TRUE (pointer != nullptr);
+}
+
+TEST_F (ComponentSafePointerTests, BecomesNullWhenTheComponentIsDeleted)
+{
+    auto panel = std::make_unique<Panel>();
+
+    const Component::SafePointer pointer (panel.get());
+    const auto copy = pointer;
+
+    pointer->loads = 3;
+    EXPECT_EQ (panel->loads, 3);
+    EXPECT_TRUE (copy == pointer);
+
+    panel.reset();
+
+    EXPECT_EQ (pointer.getComponent(), nullptr);
+    EXPECT_EQ (copy.getComponent(), nullptr);
+    EXPECT_TRUE (pointer == nullptr);
+}
+
+TEST_F (ComponentSafePointerTests, ABasePointerFollowsADerivedComponent)
+{
+    auto panel = std::make_unique<Panel>();
+
+    Component::SafePointer<Component> pointer;
+    pointer = panel.get();
+
+    EXPECT_EQ (pointer.getComponent(), panel.get());
+    EXPECT_TRUE (Component::SafePointer<Panel> (panel.get()) == pointer);
+
+    panel.reset();
+
+    EXPECT_EQ (pointer.getComponent(), nullptr);
+}

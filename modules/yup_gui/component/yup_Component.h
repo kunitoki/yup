@@ -2357,6 +2357,65 @@ public:
         WeakReference<Component> componentWeak;
     };
 
+    //==============================================================================
+    /** A pointer to a component that becomes null when the component is deleted.
+
+        Capture one in a callback that can run after the component is gone, such as the one of a
+        FileChooser or of MessageManager::callAsync, and check it before using the component:
+
+        @code
+        chooser->browseForFileToOpen ([safeThis = SafePointer (this)] (bool success, const Array<File>& results)
+        {
+            if (safeThis != nullptr && success)
+                safeThis->load (results.getFirst());
+        });
+        @endcode
+
+        @see WeakReference
+     */
+    template <class ComponentType>
+    class SafePointer
+    {
+    public:
+        /** Creates a null pointer. */
+        SafePointer() = default;
+
+        /** Creates a pointer to a component. */
+        SafePointer (ComponentType* component)
+            : weakReference (component)
+        {
+        }
+
+        /** Makes this point to another component. */
+        SafePointer& operator= (ComponentType* newComponent)
+        {
+            weakReference = newComponent;
+            return *this;
+        }
+
+        /** Returns the component, or nullptr if it was deleted. */
+        ComponentType* getComponent() const noexcept
+        {
+            return dynamic_cast<ComponentType*> (weakReference.get());
+        }
+
+        /** Returns the component, or nullptr if it was deleted. */
+        operator ComponentType*() const noexcept
+        {
+            return getComponent();
+        }
+
+        /** Returns the component, which must not have been deleted. */
+        ComponentType* operator->() const noexcept
+        {
+            jassert (getComponent() != nullptr);
+            return getComponent();
+        }
+
+    private:
+        WeakReference<Component> weakReference;
+    };
+
 protected:
     /** Tells the style context the component's styling may have changed, so it restyles it and its
         descendants on the next frame.
