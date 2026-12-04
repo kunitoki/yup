@@ -171,7 +171,7 @@ bool displayEventDispatcher (void* userdata, SDL_Event* event)
 
             auto cursorPosition = Point<float> { x / displayScale, y / displayScale };
             auto keyModifiers = toKeyModifiers (SDL_GetModState());
-            auto mouseWheelData = MouseWheelData { static_cast<float> (event->wheel.x), static_cast<float> (event->wheel.y) };
+            auto mouseWheelData = toMouseWheelData (event->wheel);
 
             MouseEvent mouseEvent (
                 MouseEvent::noButtons,

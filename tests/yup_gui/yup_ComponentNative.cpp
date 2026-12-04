@@ -726,3 +726,48 @@ TEST_F (ComponentNativeTouchThreadTests, CanceledTouchExitsTheComponent)
     EXPECT_EQ (1, recorder.mouseEnterCount.load());
     EXPECT_EQ (1, recorder.mouseExitCount.load());
 }
+
+TEST_F (ComponentNativeTouchThreadTests, WheelEventsCarryTheScrollDirectionOfTheSystem)
+{
+    struct WheelRecorder final : MouseListener
+        , DesktopInputFilter
+    {
+        bool mouseWheel (const MouseEvent&, const MouseWheelData& wheelData) override
+        {
+            fromListener = wheelData;
+            return false;
+        }
+
+        bool mouseWheelFiltered (Component&, const MouseEvent&, const MouseWheelData& wheelData) override
+        {
+            fromFilter = wheelData;
+            return true;
+        }
+
+        MouseWheelData fromListener, fromFilter;
+    };
+
+    WheelRecorder wheelRecorder;
+    Desktop::getInstance()->addGlobalMouseListener (&wheelRecorder);
+    Desktop::getInstance()->addInputFilter (&wheelRecorder);
+
+    for (const auto direction : { SDL_MOUSEWHEEL_FLIPPED, SDL_MOUSEWHEEL_NORMAL })
+    {
+        SDL_Event event {};
+        event.wheel.type = SDL_EVENT_MOUSE_WHEEL;
+        event.wheel.windowID = windowId;
+        event.wheel.x = 1.0f;
+        event.wheel.y = -2.0f;
+        event.wheel.direction = direction;
+
+        SDL_PushEvent (&event);
+        runDispatchLoopUntil (50);
+
+        const MouseWheelData expected (1.0f, -2.0f, direction == SDL_MOUSEWHEEL_FLIPPED);
+        EXPECT_EQ (expected, wheelRecorder.fromListener);
+        EXPECT_EQ (expected, wheelRecorder.fromFilter);
+    }
+
+    Desktop::getInstance()->removeInputFilter (&wheelRecorder);
+    Desktop::getInstance()->removeGlobalMouseListener (&wheelRecorder);
+}

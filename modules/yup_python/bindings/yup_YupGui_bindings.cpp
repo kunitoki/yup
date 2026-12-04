@@ -1583,13 +1583,16 @@ void registerYupGuiBindings (py::module_& m)
 
     classMouseWheelData
         .def (py::init<>())
-        .def (py::init<float, float>(), "deltaX"_a, "deltaY"_a)
+        .def (py::init<float, float, bool>(), "deltaX"_a, "deltaY"_a, "reversed"_a = false)
         .def ("getDeltaX", &MouseWheelData::getDeltaX)
         .def ("getDeltaY", &MouseWheelData::getDeltaY)
+        .def ("isReversed", &MouseWheelData::isReversed)
         .def ("setDeltaX", &MouseWheelData::setDeltaX, "deltaX"_a, py::return_value_policy::reference_internal)
         .def ("setDeltaY", &MouseWheelData::setDeltaY, "deltaY"_a, py::return_value_policy::reference_internal)
+        .def ("setReversed", &MouseWheelData::setReversed, "reversed"_a, py::return_value_policy::reference_internal)
         .def ("withDeltaX", &MouseWheelData::withDeltaX, "deltaX"_a)
         .def ("withDeltaY", &MouseWheelData::withDeltaY, "deltaY"_a)
+        .def ("withReversed", &MouseWheelData::withReversed, "reversed"_a)
         .def (py::self == py::self)
         .def (py::self != py::self);
 

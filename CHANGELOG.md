@@ -178,6 +178,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `DialogWindow`: the parent behind a dialog shown inside it is now blurred (`backdropBlur`, 8 by default, 0 for none), and a window dialog without decoration is transparent around its panel, which has round corners and a shadow. A window dialog is now owned by the focused window of the application instead of being above every window: it goes behind the other applications with it.
 - Added `Component::setAlwaysOnTop`, keeping a component in front of the siblings added or raised later. Dialogs inside a parent, popup menus, dragged images and the in-place text editor use it.
 - Fixed transparent windows showing only the repainted areas after a partial repaint: a window whose clear color is not opaque now paints all of itself on every frame it renders.
+- Added `MouseWheelData::isReversed`, true when the system reverses the scroll direction (natural scrolling on macOS), which SDL reported and YUP dropped. Also bound in Python.
 
 ### Audio
 

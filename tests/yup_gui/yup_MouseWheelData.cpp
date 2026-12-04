@@ -157,6 +157,40 @@ TEST (MouseWheelDataTests, WithDeltaXAndYChainTogether)
     EXPECT_FLOAT_EQ (10.0f, modified.getDeltaY());
 }
 
+TEST (MouseWheelDataTests, IsNotReversedUnlessToldSo)
+{
+    EXPECT_FALSE (MouseWheelData().isReversed());
+    EXPECT_FALSE (MouseWheelData (1.0f, 2.0f).isReversed());
+    EXPECT_TRUE (MouseWheelData (1.0f, 2.0f, true).isReversed());
+}
+
+TEST (MouseWheelDataTests, SetAndWithReversedKeepTheDeltas)
+{
+    MouseWheelData data (1.0f, 2.0f);
+    const MouseWheelData modified = data.withReversed (true);
+
+    EXPECT_FALSE (data.isReversed());
+    EXPECT_EQ (modified, MouseWheelData (1.0f, 2.0f, true));
+
+    data.setReversed (true).setDeltaX (3.0f);
+
+    EXPECT_EQ (data, MouseWheelData (3.0f, 2.0f, true));
+}
+
+TEST (MouseWheelDataTests, WithDeltaKeepsReversed)
+{
+    const MouseWheelData data (1.0f, 2.0f, true);
+
+    EXPECT_EQ (data.withDeltaX (5.0f), MouseWheelData (5.0f, 2.0f, true));
+    EXPECT_EQ (data.withDeltaY (6.0f), MouseWheelData (1.0f, 6.0f, true));
+}
+
+TEST (MouseWheelDataTests, EqualityDifferentReversed)
+{
+    EXPECT_FALSE (MouseWheelData (1.0f, 2.0f) == MouseWheelData (1.0f, 2.0f, true));
+    EXPECT_TRUE (MouseWheelData (1.0f, 2.0f) != MouseWheelData (1.0f, 2.0f, true));
+}
+
 TEST (MouseWheelDataTests, EqualitySameValues)
 {
     EXPECT_TRUE (MouseWheelData (1.0f, 2.0f) == MouseWheelData (1.0f, 2.0f));

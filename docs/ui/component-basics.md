@@ -696,6 +696,17 @@ bool MyList::mouseWheel (const MouseEvent& event, const MouseWheelData& wheel)
 }
 ```
 
+The amounts are the ones the system reports, ready to scroll with.
+`wheel.isReversed()` tells when the system reverses the scroll direction, as
+natural scrolling does on macOS: the amounts then have the opposite sign of the
+movement of the wheel or the fingers. A canvas that follows that movement
+whatever the setting negates them back:
+
+```cpp
+const auto direction = wheel.isReversed() ? -1.0f : 1.0f;
+panBy (wheel.getDeltaX() * direction, wheel.getDeltaY() * direction);
+```
+
 ### Pointer events without a window
 
 A component on no window gets no pointer event. `PointerSimulator` stands for

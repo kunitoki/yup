@@ -67,6 +67,11 @@ MouseEvent::Buttons toMouseButtons (Uint32 sdlButtons) noexcept
     return static_cast<MouseEvent::Buttons> (buttons);
 }
 
+MouseWheelData toMouseWheelData (const SDL_MouseWheelEvent& wheel) noexcept
+{
+    return { wheel.x, wheel.y, wheel.direction == SDL_MOUSEWHEEL_FLIPPED };
+}
+
 //==============================================================================
 
 KeyModifiers toKeyModifiers (Uint16 sdlMod) noexcept

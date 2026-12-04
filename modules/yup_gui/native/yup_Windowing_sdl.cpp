@@ -3374,7 +3374,7 @@ void SDLComponentNative::handleEvent (SDL_Event* event)
         {
             YUP_MODULE_DBG (GUI_WINDOWING, "SDL_EVENT_MOUSE_WHEEL " << event->wheel.x << " " << event->wheel.y);
 
-            auto wheelDelta = MouseWheelData { static_cast<float> (event->wheel.x), static_cast<float> (event->wheel.y) };
+            auto wheelDelta = toMouseWheelData (event->wheel);
 
             if (event->wheel.windowID == SDL_GetWindowID (window))
                 processEvent ([this, wheelDelta] { handleMouseWheel (getCursorPosition(), wheelDelta); });
