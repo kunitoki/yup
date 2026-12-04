@@ -94,7 +94,7 @@ protected:
         editor.startParameterListening (processor, 0);
     }
 
-    AudioParameter::Ptr parameter (int index) const { return processor.getParameters()[static_cast<std::size_t> (index)]; }
+    const AudioParameter::Ptr& parameter (int index) const { return processor.getParameters()[static_cast<std::size_t> (index)]; }
 
     TestProcessor processor;
     TestEditor editor;
