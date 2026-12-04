@@ -184,6 +184,9 @@ for instance, and still gives the raster one where the device can't run it.
 | `travel` | number[3] | not set | How far the node moves over its range, see [Draggable parts](#draggable-parts). |
 | `turn` | number[3] | not set | The angles the node turns by over its range. |
 | `value` | number | `0` | Where the node is along its travel and its turn, from 0 to 1. |
+| `fineDragScale` | number | `0.1` | What a drag is multiplied by while the fine drag modifier is held. |
+| `fineDragModifier` | `none`, `shift`, `ctrl`, `alt`, `command` | `shift` | The key that makes a drag fine while it is held. |
+| `unboundedDrag` | boolean | `false` | Whether a drag goes on past the edges of the screen, with the cursor hidden. |
 | `morphWeights` | number[] | not set | The weights of the morph targets of its mesh, see [Clips and morph weights](#clips-and-morph-weights). |
 | `surface` | `emissive`, `baseColor` | `emissive` | How the components written inside the node show on its mesh, see [Components on 3D objects](#components-on-3d-objects). |
 | `onClick` | signal | | The node was clicked, see [Interaction](#interaction). |
@@ -624,6 +627,9 @@ Column {
 | `travel` | number[3] | How far the node moves over its range, in the space of its parent. Set, the node is a slider. |
 | `turn` | number[3] | The Euler angles the node turns by over its range, in its own space. Set without `travel`, the node is a knob. |
 | `value` | number | Where the node is along both, from 0 to 1. It tells its changes, so it links with `<=>`. |
+| `fineDragScale` | number | What a drag is multiplied by while the fine drag modifier is held, `0.1` unless set. |
+| `fineDragModifier` | `none`, `shift`, `ctrl`, `alt`, `command` | The key that makes a drag fine while it is held, `shift` unless set. |
+| `unboundedDrag` | boolean | `true` hides the cursor while the node is dragged, and the drag goes on past the edges of the screen. |
 
 Where the node is:
 
@@ -650,6 +656,11 @@ How it is dragged:
   meanwhile.
 - A press that changed the value is not a click: `onClick` is for a press
   released without one.
+- While the `fineDragModifier` key is held the drag is `fineDragScale` times as
+  fast. Pressing or releasing it goes on from the value the node has.
+- With `unboundedDrag` the cursor is hidden for as long as the node is dragged
+  and shows again where it was pressed. The value stops at the ends of its
+  range and moves again as soon as the drag turns back.
 - Link the value with `<=>`. A one-way binding on `value` is dropped by the
   first drag, as the one of a `Slider` is.
 

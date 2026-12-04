@@ -36,6 +36,9 @@ struct SceneNodeComponentIds
     static inline const Identifier travel { "travel" };
     static inline const Identifier turn { "turn" };
     static inline const Identifier value { "value" };
+    static inline const Identifier fineDragScale { "fineDragScale" };
+    static inline const Identifier fineDragModifier { "fineDragModifier" };
+    static inline const Identifier unboundedDrag { "unboundedDrag" };
     static inline const Identifier morphWeights { "morphWeights" };
     static inline const Identifier surface { "surface" };
 };
@@ -628,14 +631,19 @@ std::optional<double> SceneNodeComponent::getDraggedValue (Point<float> pointerP
         if (line.magnitude() < sceneShortestDraggedTravel)
             return std::nullopt;
 
-        return jlimit (0.0, 1.0, press->value + static_cast<double> (dragged.dotProduct (line) / line.dotProduct (line)));
+        return jlimit (0.0, 1.0, press->value + press->scale * static_cast<double> (dragged.dotProduct (line) / line.dotProduct (line)));
     }
 
     // A node that only turns follows the pointer up and down, as a rotary slider does
     if (readSceneVector (turn).has_value())
-        return jlimit (0.0, 1.0, press->value - static_cast<double> (dragged.getY() / sceneTurnDragDistance));
+        return jlimit (0.0, 1.0, press->value - press->scale * static_cast<double> (dragged.getY() / sceneTurnDragDistance));
 
     return std::nullopt;
+}
+
+double SceneNodeComponent::getDragScale (const KeyModifiers& modifiers) const
+{
+    return modifiers.testAllFlags (fineDragModifiers.getFlags()) ? fineDragScale : 1.0;
 }
 
 void SceneNodeComponent::applyMorphWeights (bool isLeaving)
@@ -859,6 +867,9 @@ const ComponentTypeInfo& SceneNodeComponent::getClassTypeInfo()
                                  .addProperty (transformProperty (SceneNodeComponentIds::travel, Type::array, &SceneNodeComponent::travel, var(), "How far the node moves over its range, as [x, y, z] relative to its parent, from where it is without it. Set, the node is dragged along that line as the handle of a slider is."))
                                  .addProperty (transformProperty (SceneNodeComponentIds::turn, Type::array, &SceneNodeComponent::turn, var(), "The Euler angles in radians [x, y, z], as those of the rotation, the node turns by over its range, in its own space. Set without a travel, the node is dragged up and down as a knob is."))
                                  .styleableProperty (SceneNodeComponentIds::value, &SceneNodeComponent::getValue, &SceneNodeComponent::setValue, 0.0, "Where the node is along its travel and its turn, from 0 to 1.")
+                                 .property (SceneNodeComponentIds::fineDragScale, &SceneNodeComponent::getFineDragScale, &SceneNodeComponent::setFineDragScale, 0.1, "What the movement of a drag is multiplied by while the fine drag modifier is held.")
+                                 .modifier (SceneNodeComponentIds::fineDragModifier, &SceneNodeComponent::getFineDragModifiers, &SceneNodeComponent::setFineDragModifiers, "shift", "The key that makes a drag fine while it is held.")
+                                 .property (SceneNodeComponentIds::unboundedDrag, &SceneNodeComponent::isUnboundedDrag, &SceneNodeComponent::setUnboundedDrag, false, "Whether a drag goes on past the edges of the screen, with the cursor hidden until it ends.")
                                  .addProperty (ComponentProperty {
                                      .name = SceneNodeComponentIds::morphWeights,
                                      .type = Type::array,
@@ -926,11 +937,18 @@ bool SceneNodeComponent::hitTest (float x, float y)
 
 void SceneNodeComponent::mouseDown (const MouseEvent& event)
 {
-    press = Press { event.getPosition(), currentValue, false };
+    press = Press { event.getPosition(), currentValue, false, getDragScale (event.getModifiers()) };
+
+    if (unboundedDrag && ! (travel.isVoid() && turn.isVoid()))
+        enableUnboundedMouseMovement (true);
 }
 
 void SceneNodeComponent::mouseDrag (const MouseEvent& event)
 {
+    // The fine drag modifier pressed or released goes on from the value the node has, at the speed it now asks for
+    if (const auto scale = getDragScale (event.getModifiers()); press.has_value() && ! exactlyEqual (scale, press->scale))
+        press = Press { event.getPosition(), currentValue, press->hasMovedValue, scale };
+
     const auto dragged = getDraggedValue (event.getPosition());
 
     if (! dragged.has_value())
@@ -940,6 +958,13 @@ void SceneNodeComponent::mouseDrag (const MouseEvent& event)
     if (*dragged != currentValue)
         press->hasMovedValue = true;
 
+    // A hidden cursor shows no way back: what of the drag goes past an end of the range is dropped, so the value moves as soon as the drag turns back
+    if (isUnboundedMouseMovementEnabled())
+    {
+        press->position = event.getPosition();
+        press->value = *dragged;
+    }
+
     // Last: who hears about the change may destroy the node
     setValue (*dragged);
 }
@@ -948,6 +973,9 @@ void SceneNodeComponent::mouseUp (const MouseEvent& event)
 {
     // As a Button: a node that is not enabled is given the release of a press it was not given
     const auto released = std::exchange (press, std::nullopt);
+
+    if (isUnboundedMouseMovementEnabled())
+        enableUnboundedMouseMovement (false);
 
     if (released.has_value() && ! released->hasMovedValue && isEnabled() && onClick != nullptr && hitTest (event.getPosition().getX(), event.getPosition().getY()))
         onClick();

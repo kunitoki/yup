@@ -449,6 +449,93 @@ TEST_F (SceneDraggablePartTests, ANodeThatOnlyTurnsFollowsThePointerUpAndDown)
     expectRotation (rotationOf (*knob), aroundZ (189.0f));
 }
 
+TEST_F (SceneDraggablePartTests, TheFineDragModifierSlowsTheDragAndGoesOnFromTheValueWhenItChanges)
+{
+    YuiDocument document;
+    load (document, sceneOf (handle ("knob", "turn: [0, 0, 270deg]; value: 0.5;")));
+
+    auto* view = showSceneOf (document);
+    auto* knob = document.findById<SceneMeshComponent> ("knob");
+
+    ASSERT_NE (view, nullptr);
+    ASSERT_NE (knob, nullptr);
+
+    const KeyModifiers none, shift (KeyModifiers::shiftMask), alt (KeyModifiers::altMask);
+
+    const auto dragTo = [&] (float y, KeyModifiers modifiers)
+    {
+        knob->mouseDrag (MouseEvent (MouseEvent::leftButton, modifiers, { 100.0f, y }));
+        return knob->getValue();
+    };
+
+    knob->mouseDown (MouseEvent (MouseEvent::leftButton, none, { 100.0f, 100.0f }));
+    EXPECT_NEAR (dragTo (80.0f, none), 0.6, 1.0e-4);
+
+    // Shift is a tenth as fast, from the value the node has where the key is pressed, and where it is released
+    EXPECT_NEAR (dragTo (60.0f, shift), 0.6, 1.0e-4);
+    EXPECT_NEAR (dragTo (40.0f, shift), 0.61, 1.0e-4);
+    EXPECT_NEAR (dragTo (20.0f, none), 0.61, 1.0e-4);
+    EXPECT_NEAR (dragTo (0.0f, none), 0.71, 1.0e-4);
+    knob->mouseUp (MouseEvent (MouseEvent::noButtons, none, { 100.0f, 0.0f }));
+
+    // The key and the scale are the ones the node is given
+    knob->setProperty ("fineDragScale", 0.5);
+    knob->setProperty ("fineDragModifier", "alt");
+    EXPECT_EQ (knob->getFineDragModifiers(), alt);
+
+    knob->mouseDown (MouseEvent (MouseEvent::leftButton, alt, { 100.0f, 100.0f }));
+    EXPECT_NEAR (dragTo (80.0f, alt), 0.76, 1.0e-4);
+    EXPECT_NEAR (dragTo (60.0f, shift), 0.76, 1.0e-4);
+    EXPECT_NEAR (dragTo (40.0f, shift), 0.86, 1.0e-4);
+}
+
+TEST_F (SceneDraggablePartTests, AnUnboundedDragHidesTheCursorAndLeavesAnEndOfTheRangeAsSoonAsItTurnsBack)
+{
+    Component window;
+    auto& native = makeWindow (window);
+
+    YuiDocument document;
+    load (document, sceneOf (handle ("knob", "turn: [0, 0, 270deg];")));
+
+    auto* view = showSceneOf (document);
+    auto* knob = document.findById<SceneMeshComponent> ("knob");
+
+    ASSERT_NE (view, nullptr);
+    ASSERT_NE (knob, nullptr);
+
+    window.addChildComponent (*view);
+    native.pointerTarget = knob;
+
+    // Pressed at half its range, dragged a whole range past its end and back by a tenth of it
+    const auto dragPastTheEndAndBack = [&]
+    {
+        knob->setValue (0.5);
+        knob->mouseDown (MouseEvent (MouseEvent::leftButton, KeyModifiers(), { 100.0f, 100.0f }));
+        const auto isHidden = native.unboundedMouseMovement;
+
+        knob->mouseDrag (MouseEvent (MouseEvent::leftButton, KeyModifiers(), { 100.0f, -200.0f }));
+        EXPECT_DOUBLE_EQ (knob->getValue(), 1.0);
+
+        knob->mouseDrag (MouseEvent (MouseEvent::leftButton, KeyModifiers(), { 100.0f, -180.0f }));
+        knob->mouseUp (MouseEvent (MouseEvent::noButtons, KeyModifiers(), { 100.0f, -180.0f }));
+
+        return isHidden;
+    };
+
+    // The cursor of a drag that shows is to come back to where the range ended first
+    EXPECT_FALSE (dragPastTheEndAndBack());
+    EXPECT_DOUBLE_EQ (knob->getValue(), 1.0);
+
+    knob->setProperty ("unboundedDrag", true);
+
+    EXPECT_TRUE (dragPastTheEndAndBack());
+    EXPECT_NEAR (knob->getValue(), 0.9, 1.0e-4);
+
+    // Released, the cursor shows again where it was hidden
+    EXPECT_FALSE (native.unboundedMouseMovement);
+    EXPECT_FALSE (native.unboundedCursorPosition.has_value());
+}
+
 TEST_F (SceneDraggablePartTests, TheValueIsLinkedBothWaysWithASlider)
 {
     // The slider is written over the scene, under where the handle travels

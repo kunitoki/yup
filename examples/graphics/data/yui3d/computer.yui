@@ -126,12 +126,13 @@ Scene3D {
         }
 
         // A part with `travel` is a slider and one with `turn` a knob, where the model put them: the faders at the
-        // front of their slots. A knob starts from the `rotation` it is given, its mark at seven o'clock
+        // front of their slots. A knob starts from the `rotation` it is given, its mark at seven o'clock. Shift makes
+        // a drag fine, and `unboundedDrag` hides the cursor of the knobs, which then turn past the edges of the screen
         Node3D { node: "FaderA"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> lamp.value; }
         Node3D { node: "FaderB"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> shade.value; }
         Node3D { node: "FaderC"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> ring.value; }
-        Node3D { node: "KnobA"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; value <=> orbit.value; }
-        Node3D { node: "KnobB"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; value <=> key.value; }
+        Node3D { node: "KnobA"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; unboundedDrag: true; value <=> orbit.value; }
+        Node3D { node: "KnobB"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; unboundedDrag: true; value <=> key.value; }
 
         // The eight pads, two rows of four: each gets a material in one of four hues, for the rules to light
         repeat i in 0 .. 8 {
