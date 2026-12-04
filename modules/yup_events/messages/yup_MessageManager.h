@@ -393,11 +393,7 @@ private:
     std::function<void()> loopCallback;
     std::vector<std::function<void()>> shutdownCallbacks;
 
-#if YUP_MAC
     static constexpr int defaultEventLoopInterval = 16;
-#else
-    static constexpr int defaultEventLoopInterval = 8;
-#endif
 
     Atomic<int> eventLoopInterval { defaultEventLoopInterval };
 
