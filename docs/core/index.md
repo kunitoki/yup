@@ -6,7 +6,7 @@ error handling, time, data interchange (`var`/JSON/XML), threads and
 synchronization, system information, and networking - the portable C++ backbone
 of the framework.
 
-**Modules covered:** `yup_core`, `yup_events`, `yup_simd`, `yup_expression`.
+**Modules covered:** `yup_core`, `yup_yaml`, `yup_javascript`, `yup_events`, `yup_simd`, `yup_expression`.
 
 ## In this area
 

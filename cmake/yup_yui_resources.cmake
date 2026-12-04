@@ -25,7 +25,7 @@
 #   yup_add_yui_resources (<library_name>
 #       [BASE_DIR         <dir>]        # default: CMAKE_CURRENT_SOURCE_DIR
 #       [NAMESPACE        <namespace>]  # default: yup
-#       [VERIFY]                        # check FILES when configuring
+#       [VERIFY]                        # check FILES when building
 #       [VERIFY_MODELS    <file>]       # with VERIFY, the models FILES bind to
 #       FILES             <file>...     # .yui files
 #       [ASSETS           <file>...]    # files embedded as they are
@@ -45,9 +45,13 @@
 # and two files can't differ by it alone: the file systems of macOS and Windows
 # don't tell them apart, nor what is generated for them.
 #
-# FILES and ASSETS are embedded when configuring, and editing one configures
-# again. ASSETS are the files a document reads besides its texts, such as
-# models, textures and compiled shader bundles.
+# Nothing is embedded or verified when configuring, which only needs the names
+# of the files: editing one builds what depends on it again, and configures
+# nothing. Adding or removing a file is what configures again.
+#
+# FILES and ASSETS are embedded at build time, each when it changed. ASSETS are
+# the files a document reads besides its texts, such as models, textures and
+# compiled shader bundles.
 #
 # SHADERS are the GLSL fragment stages `shader` blocks name with `fragment`.
 # Each is compiled at build time by yup_shader_bundler, behind the vertex stage
@@ -63,45 +67,55 @@
 # editing one builds it again, but they are not where a material is compiled
 # from its source (a development build, yup_yui_tool, VERIFY).
 #
-# Editing a shader only builds its bundles again, without configuring, unless
-# VERIFY is given.
+# VERIFY checks FILES with `yup_yui_tool verify` when the library is built,
+# which fails the build with the errors found. The tool loads them as the
+# library serves them: it finds the files listed here and no other, so a file a
+# document reads that is not listed fails the build, instead of being missing
+# when the application runs. It compiles the SHADERS and MATERIAL_SHADERS they
+# name from their sources, with the shader transpiler it is built with: one
+# that does not compile fails as well. All are verified again when a file
+# listed here or a models file changed, or the tool was built again. The tool
+# is built for the host by the first build needing it, into the build tree, so
+# the option costs a build of yup_gui with its theme, widgets, code editor and
+# dialogs, of yup_gui_markup, of yup_renderer, of yup_audio_gui and of that
+# transpiler. VERIFY_MODELS is the JSON file declaring the models the files
+# bind to (see `--models`). Without it, each file is checked with the
+# `<name>.models.json` next to it, when there is one.
+
+#==============================================================================
+# Adds the target that builds the host yup_yui_tool at build time, once per
+# build tree, and returns the path of the executable it produces.
 #
-# VERIFY checks FILES with `yup_yui_tool verify` when configuring, which fails
-# with the errors found. The tool loads them as the library serves them: it
-# finds the files listed here and no other, so a file a document reads that is
-# not listed fails the configuration, instead of being missing when the
-# application runs. It compiles the SHADERS and MATERIAL_SHADERS they name from
-# their sources, with the shader transpiler it is built with: one that does
-# not compile fails as well, and editing one configures again. The tool is
-# built for the host the first time, into the build tree, so the option costs a
-# build of yup_gui, of yup_gui_markup, of yup_renderer, of yup_audio_gui and of that transpiler. VERIFY_MODELS is
-# the JSON file declaring the models the files bind to (see `--models`). Without
-# it, each file is checked with the `<name>.models.json` next to it, when there
-# is one.
+# Configuring a project never builds the tool: only building a library that
+# verifies its files does.
 
-function (_yup_build_yui_tool output_variable)
-    get_property (tool_executable GLOBAL PROPERTY YUP_YUI_TOOL_EXECUTABLE)
+function (_yup_add_yui_tool_host_target output_executable output_target)
+    set (tool_target yup_yui_tool_host)
+    set (tool_executable_name "yup_yui_tool")
+    if (CMAKE_HOST_WIN32)
+        string (APPEND tool_executable_name ".exe")
+    endif()
+    set (tool_executable "${CMAKE_BINARY_DIR}/_yup_host_tools/bin/${tool_executable_name}")
 
-    if (NOT tool_executable)
-        set (tool_executable_name "yup_yui_tool")
-        if (CMAKE_HOST_WIN32)
-            string (APPEND tool_executable_name ".exe")
-        endif()
+    if (NOT TARGET ${tool_target})
+        get_filename_component (tool_source_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/yui_tool" ABSOLUTE)
 
-        set (tool_executable "${CMAKE_BINARY_DIR}/_yup_host_tools/bin/${tool_executable_name}")
+        add_custom_target (${tool_target}
+            COMMAND "${CMAKE_COMMAND}"
+                -DSOURCE_DIR=${tool_source_dir}
+                -DBUILD_DIR=${CMAKE_BINARY_DIR}/_yup_host_tools/yui_tool
+                -DEXECUTABLE_NAME=${tool_executable_name}
+                -DOUTPUT=${tool_executable}
+                -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/yup_build_host_tool.cmake"
+            BYPRODUCTS "${tool_executable}"
+            COMMENT "Building host yup_yui_tool"
+            VERBATIM)
 
-        _yup_message (STATUS "Building host yup_yui_tool")
-        _yup_execute_process_or_fail ("${CMAKE_COMMAND}"
-            "-DSOURCE_DIR=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/yui_tool"
-            "-DBUILD_DIR=${CMAKE_BINARY_DIR}/_yup_host_tools/yui_tool"
-            "-DEXECUTABLE_NAME=${tool_executable_name}"
-            "-DOUTPUT=${tool_executable}"
-            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/yup_build_host_tool.cmake")
-
-        set_property (GLOBAL PROPERTY YUP_YUI_TOOL_EXECUTABLE "${tool_executable}")
+        set_target_properties (${tool_target} PROPERTIES FOLDER "Tools")
     endif()
 
-    set (${output_variable} "${tool_executable}" PARENT_SCOPE)
+    set (${output_executable} "${tool_executable}" PARENT_SCOPE)
+    set (${output_target} "${tool_target}" PARENT_SCOPE)
 endfunction()
 
 #==============================================================================
@@ -190,14 +204,15 @@ function (yup_add_yui_resources library_name)
 
     set (output_path "${CMAKE_CURRENT_BINARY_DIR}/${library_name}")
     set (scratch_path "${output_path}/scratch")
+    set (embed_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/yup_embed_file.cmake")
 
     set (resource_names "")
     set (resource_keys "")
     set (resource_sources "")
-    set (resource_files "")
     set (resource_includes "")
     set (resource_entries "")
     set (source_keys "")
+    set (source_files "")
     set (embedded_list "")
     set (yui_files "")
 
@@ -222,6 +237,7 @@ function (yup_add_yui_resources library_name)
                     "(the case of a name does not count)")
             endif()
             list (APPEND source_keys "${source_key}")
+            list (APPEND source_files "${file_path}")
 
             file (RELATIVE_PATH resource_path "${base_dir}" "${file_path}")
             file (TO_CMAKE_PATH "${resource_path}" resource_path)
@@ -258,9 +274,16 @@ function (yup_add_yui_resources library_name)
                 list (APPEND resource_sources "${file_path}")
                 string (APPEND resource_entries "        { \"${escaped_resource_path}\", ${resource_name}_data, ${resource_name}_size },\n")
 
-                # ==== The file as it is, embedded when configuring, or a bundle built from it
+                # ==== The file as it is, or a bundle built from it: both at build time
                 if (embedded_path STREQUAL resource_path)
-                    list (APPEND resource_files "${file_path}")
+                    set (embed_path "${output_path}/files/${resource_name}.inc")
+                    add_custom_command (
+                        OUTPUT "${embed_path}"
+                        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${file_path}" "-DOUTPUT=${embed_path}" -P "${embed_script}"
+                        DEPENDS "${file_path}" "${embed_script}"
+                        COMMENT "Embedding ${embedded_path}"
+                        VERBATIM)
+                    list (APPEND resource_includes "${embed_path}")
                 else()
                     set (bundle_path "${output_path}/shaders/${resource_name}")
                     _yup_add_yui_shader_bundle (${argument} "${file_path}" "${bundle_path}" "${embedded_path}")
@@ -270,36 +293,59 @@ function (yup_add_yui_resources library_name)
         endforeach()
     endforeach()
 
-    set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${resource_files})
-
-    if (YUP_ARG_VERIFY)
-        set (verify_arguments "")
-
-        if (YUP_ARG_VERIFY_MODELS)
-            get_filename_component (models_path "${YUP_ARG_VERIFY_MODELS}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-            set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${models_path}")
-            list (APPEND verify_arguments --models "${models_path}")
-        endif()
-
-        # ==== The documents are loaded as the library serves them: with the files listed here and no other, a shader
-        #      standing for the bundles built from it, which the tool compiles. So each is verified again when it changes
-        set (embedded_list_name "${library_identifier}_embedded.txt")
-        file (WRITE "${scratch_path}/${embedded_list_name}" "${embedded_list}")
-        configure_file ("${scratch_path}/${embedded_list_name}" "${output_path}/${embedded_list_name}" COPYONLY)
-        list (APPEND verify_arguments --embedded-base "${base_dir}" --embedded "${output_path}/${embedded_list_name}")
-        set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${resource_sources})
-
-        _yup_build_yui_tool (yui_tool)
-        _yup_execute_process_or_fail ("${yui_tool}" verify ${verify_arguments} ${yui_files})
-    endif()
-
     yup_add_embedded_binary_resources (${library_name}
         OUT_DIR "${library_name}"
         HEADER "${library_identifier}Data.h"
         NAMESPACE ${YUP_ARG_NAMESPACE}
         RESOURCE_NAMES ${resource_names}
-        RESOURCES ${resource_files}
         INCLUDES ${resource_includes})
+
+    if (YUP_ARG_VERIFY)
+        set (verify_arguments "")
+        set (verify_depends "")
+
+        if (YUP_ARG_VERIFY_MODELS)
+            get_filename_component (models_path "${YUP_ARG_VERIFY_MODELS}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+            if (NOT EXISTS "${models_path}")
+                _yup_message (FATAL_ERROR "yup_add_yui_resources: models file not found: ${models_path}")
+            endif()
+
+            list (APPEND verify_arguments --models "${models_path}")
+            list (APPEND verify_depends "${models_path}")
+        else()
+            # Each file is checked with the models next to it: one added later is seen by the next configuration
+            foreach (yui_file IN LISTS yui_files)
+                cmake_path (GET yui_file PARENT_PATH yui_dir)
+                cmake_path (GET yui_file STEM LAST_ONLY yui_name)
+                if (EXISTS "${yui_dir}/${yui_name}.models.json")
+                    list (APPEND verify_depends "${yui_dir}/${yui_name}.models.json")
+                endif()
+            endforeach()
+        endif()
+
+        # ==== The documents are loaded as the library serves them: with the files listed here and no other, a shader
+        #      standing for the bundles built from it, which the tool compiles. So all are verified again when one changes
+        set (embedded_list_name "${library_identifier}_embedded.txt")
+        file (WRITE "${scratch_path}/${embedded_list_name}" "${embedded_list}")
+        configure_file ("${scratch_path}/${embedded_list_name}" "${output_path}/${embedded_list_name}" COPYONLY)
+        list (APPEND verify_arguments --embedded-base "${base_dir}" --embedded "${output_path}/${embedded_list_name}")
+
+        _yup_add_yui_tool_host_target (yui_tool yui_tool_target)
+
+        set (verify_stamp "${output_path}/${library_identifier}_verified.stamp")
+        add_custom_command (
+            OUTPUT "${verify_stamp}"
+            COMMAND "${yui_tool}" verify ${verify_arguments} ${yui_files}
+            COMMAND "${CMAKE_COMMAND}" -E touch "${verify_stamp}"
+            DEPENDS ${yui_tool_target} "${yui_tool}" ${source_files} ${verify_depends} "${output_path}/${embedded_list_name}"
+            COMMENT "Verifying the .yui files of ${library_name}"
+            VERBATIM)
+
+        # ==== The library is not built from files that do not verify
+        add_custom_target (${library_name}_verify DEPENDS "${verify_stamp}")
+        add_dependencies (${library_name} ${library_name}_verify)
+        set_target_properties (${library_name}_verify PROPERTIES FOLDER "EmbeddedResources")
+    endif()
 
     file (WRITE "${scratch_path}/${library_name}.h"
         "#pragma once\n"

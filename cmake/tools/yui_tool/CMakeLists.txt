@@ -35,8 +35,8 @@ include ("${yup_root}/cmake/yup.cmake")
 # about half as large again. Without them it only loads the shaders a build compiled into .ysl bundles
 option (YUP_YUI_TOOL_WEB_SHADER_COMPILER "Compile the shaders written in GLSL in the tool built for the web" ON)
 
-# Only add yup_gui_markup, the modules it depends on and the ones its documents show 3D scenes and audio components
-# with. yup_audio_gui comes without yup_audio_devices, which needs the threads the tool for the web is built without
+# Only add yup_gui_markup, the modules it depends on, the stock theme and the ones its documents show code editors,
+# dialogs, 3D scenes and audio components with. yup_audio_gui comes without yup_audio_devices, which needs the threads the tool for the web is built without
 set (yup_modules
     yup_core
     yup_events
@@ -47,6 +47,10 @@ set (yup_modules
     yup_rhi
     yup_graphics
     yup_gui
+    yup_gui_theme
+    yup_gui_widgets
+    yup_gui_code
+    yup_gui_dialogs
     yup_gui_markup
     yup_3d
     yup_renderer
@@ -54,7 +58,6 @@ set (yup_modules
     yup_dsp
     yup_audio_formats
     yup_audio_processors
-    yup_audio_graph
     yup_audio_gui)
 
 set (thirdparty_modules
@@ -145,9 +148,14 @@ if (YUP_PLATFORM_EMSCRIPTEN)
             yup::yup_events
             yup::yup_graphics
             yup::yup_gui
+            yup::yup_gui_theme
+            yup::yup_gui_widgets
+            yup::yup_gui_code
+            yup::yup_gui_dialogs
             yup::yup_gui_markup
             yup::yup_3d
             yup::yup_renderer
+            yup::yup_audio_formats
             yup::yup_audio_gui
             tinygltf
             libpng
@@ -175,10 +183,15 @@ else()
             yup::yup_events
             yup::yup_graphics
             yup::yup_gui
+            yup::yup_gui_theme
+            yup::yup_gui_widgets
+            yup::yup_gui_code
+            yup::yup_gui_dialogs
             yup::yup_gui_markup
             yup::yup_ai
             yup::yup_3d
             yup::yup_renderer
+            yup::yup_audio_formats
             yup::yup_audio_gui
             tinygltf
             libpng

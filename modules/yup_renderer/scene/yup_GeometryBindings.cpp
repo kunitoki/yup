@@ -81,7 +81,7 @@ GeometryBindings::DrawBlock GeometryBindings::makeDrawBlock (const SceneDrawList
     return block;
 }
 
-GeometryBindings::MaterialBlock GeometryBindings::makeMaterialBlock (const Material& material, bool hasNormalTexture) noexcept
+GeometryBindings::MaterialBlock GeometryBindings::makeMaterialBlock (const Material& material, bool hasNormalTexture, float opacity) noexcept
 {
     MaterialBlock block {};
 
@@ -100,6 +100,9 @@ GeometryBindings::MaterialBlock GeometryBindings::makeMaterialBlock (const Mater
     block.flags[3] = hasNormalTexture ? 1.0f : 0.0f;
 
     block.extension = GpuSceneData::packMaterial (material);
+
+    // The fade and not the opacity: a block that sets none, 0 as the rest of what is reserved, fades nothing
+    block.extension.extended[2] = 1.0f - opacity;
 
     return block;
 }
@@ -166,7 +169,7 @@ bool GeometryBindings::draw (GpuRenderPass& pass, const GpuDevice::Ptr& device, 
     bindTexture (6, material.emissiveTexture, whiteTexture);
 
     const auto drawBlock = makeDrawBlock (item, materialId);
-    const auto materialBlock = makeMaterialBlock (material, hasNormalMap);
+    const auto materialBlock = makeMaterialBlock (material, hasNormalMap, item.opacity);
 
     pass.setUniformBuffer (2, 0, &drawBlock, sizeof (drawBlock));
     pass.setUniformBuffer (2, 1, &materialBlock, sizeof (materialBlock));

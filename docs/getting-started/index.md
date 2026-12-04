@@ -55,6 +55,12 @@ The repository ships with working example apps you can build immediately:
 - [Building audio plugins](../build-system/building-plugins.md)
 - [CMake API reference](../build-system/cmake-api.md)
 
+A target lists in `MODULES` the [modules](../modules.md) it uses, and nothing
+else is compiled into it. A GUI application starts from `yup::yup_gui` and
+`yup::yup_gui_theme`, the stock look and its fonts, and adds
+`yup::yup_gui_widgets` for the buttons, sliders and lists: without a theme
+module it runs unstyled, and the build warns about it.
+
 ## Learn the areas
 
 Once you are building, dive into the area that matches your work:

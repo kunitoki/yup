@@ -842,6 +842,42 @@ TEST_F (GraphicsTest, DrawImage_ShrunkToSmallerAreaDoesNotCrash)
 }
 
 // =============================================================================
+// drawFittedImage
+// =============================================================================
+
+TEST_F (GraphicsTest, DrawFittedImage_ClipsToTheAreaOnlyWhenTheImageOverflowsIt)
+{
+    Image testImage (64, 32, PixelFormat::RGBA);
+    testImage.fill (0xFFFF0000u);
+    testImage.createTextureIfNotPresent (*context);
+
+    graphics->setDrawingArea (Rectangle<float> (0.0f, 0.0f, 200.0f, 200.0f));
+
+    const Rectangle<float> area (10.0f, 10.0f, 40.0f, 40.0f);
+
+    graphics->drawFittedImage (testImage, area, Fitting::scaleToFit);
+    EXPECT_TRUE (graphics->getClipPath().isEmpty());
+
+    graphics->drawFittedImage (testImage, area, Fitting::scaleToFill);
+    expectBoundsNear (graphics->getClipPath(), area);
+}
+
+TEST_F (GraphicsTest, DrawFittedImage_TilesWithOneFillAndNoClip)
+{
+    Image testImage (16, 16, PixelFormat::RGBA);
+    testImage.fill (0xFF0000FFu);
+    testImage.createTextureIfNotPresent (*context);
+
+    graphics->setDrawingArea (Rectangle<float> (0.0f, 0.0f, 200.0f, 200.0f));
+    graphics->setFeather (2.0f);
+
+    graphics->drawFittedImage (testImage, { 10.0f, 10.0f, 100.0f, 60.0f }, Fitting::tile);
+
+    EXPECT_TRUE (graphics->getClipPath().isEmpty());
+    EXPECT_FLOAT_EQ (graphics->getFeather(), 0.0f);
+}
+
+// =============================================================================
 // Offscreen rendering: Graphics(context, Image) — readPixelsToImage / commitToImage
 // =============================================================================
 

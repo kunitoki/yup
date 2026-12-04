@@ -64,7 +64,7 @@ public:
         float emissiveFactor[4]; ///< rgb emissive, w alpha cutoff.
         float params[4];         ///< Metallic, roughness, normal scale, occlusion strength.
         float flags[4];          ///< Alpha mode, base color sRGB, emissive sRGB, has normal texture.
-        GpuMaterial extension;   ///< Specular, ior, emissive strength, clearcoat and sheen.
+        GpuMaterial extension;   ///< Specular, ior, emissive strength, clearcoat and sheen, with the fade of the draw in extended[2].
     };
 
     //==============================================================================
@@ -82,8 +82,10 @@ public:
     /** Packs the transforms of an item, and the material id the G-buffer stores for it. */
     static DrawBlock makeDrawBlock (const SceneDrawList::DrawItem& item, int materialId) noexcept;
 
-    /** Packs a material. @p hasNormalTexture tells whether its normal texture could be uploaded. */
-    static MaterialBlock makeMaterialBlock (const Material& material, bool hasNormalTexture) noexcept;
+    /** Packs a material. @p hasNormalTexture tells whether its normal texture could be uploaded,
+        and @p opacity is the one of the item drawn with it (SceneDrawList::DrawItem::opacity).
+    */
+    static MaterialBlock makeMaterialBlock (const Material& material, bool hasNormalTexture, float opacity = 1.0f) noexcept;
 
     /** Creates a 1x1 rgba8 texture of one color, 0xRRGGBBAA, or returns nullptr. */
     static GpuTexture::Ptr createSolidTexture (const GpuDevice::Ptr& device, uint32 rgba);

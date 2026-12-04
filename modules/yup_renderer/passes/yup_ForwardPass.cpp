@@ -131,7 +131,7 @@ static_assert (sizeof (ForwardProbeListBlock) == 384);
 
 size_t getForwardPipelineIndex (const SceneDrawList::DrawItem& item) noexcept
 {
-    return (item.material->alphaMode == Material::AlphaMode::blend ? GeometryBindings::numRasterStates : 0u)
+    return (item.isBlended() ? GeometryBindings::numRasterStates : 0u)
          + GeometryBindings::getRasterState (item);
 }
 

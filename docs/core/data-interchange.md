@@ -105,6 +105,9 @@ rejects documents nested deeper than 256 levels.
 
 ## YAML
 
+YAML is in the `yup_yaml` module: add it to the `MODULES` of your target and
+include `<yup_yaml/yup_yaml.h>`.
+
 The `YAML` class converts between YAML text and `var`, mirroring the `JSON`
 interface: `parse` (with `Result` error detail), `fromString`, `toString` and
 `writeToStream`, plus `FormatOptions` to choose spacing style and number

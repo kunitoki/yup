@@ -21,7 +21,7 @@
                 <ul class="modules">
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_core" target="_blank" rel="noopener">yup_core</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_core" target="_blank" rel="noopener">source</a></h3>
-                        <p data-filter-text>Strings, containers, files and streams, memory, math, time, threading, networking and data interchange. No YUP dependencies.</p>
+                        <p data-filter-text>Strings, containers, files and streams, memory, math, time, threading, networking, JSON and XML. No YUP dependencies.</p>
                         <p class="muted">needs zlib</p>
                     </li>
                     <li data-module>
@@ -39,6 +39,16 @@
                         <p data-filter-text>The DataTree model: hierarchical, observable, transactional and schema-validatable data with an XPath-like query engine.</p>
                         <p class="muted">needs yup_events</p>
                     </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_javascript" target="_blank" rel="noopener">yup_javascript</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_javascript" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>A small Javascript interpreter running scripts on YUP variants and objects.</p>
+                        <p class="muted">needs yup_core</p>
+                    </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_yaml" target="_blank" rel="noopener">yup_yaml</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_yaml" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>YAML parsing and formatting of YUP variants.</p>
+                        <p class="muted">needs yup_core</p>
+                    </li>
                 </ul>
             </section>
 
@@ -49,6 +59,11 @@
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_audio_basics" target="_blank" rel="noopener">yup_audio_basics</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_audio_basics" target="_blank" rel="noopener">source</a></h3>
                         <p data-filter-text>Audio buffers, MIDI messages, synthesis helpers and processing utilities.</p>
                         <p class="muted">needs yup_core, yup_simd</p>
+                    </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_audio_mpe" target="_blank" rel="noopener">yup_audio_mpe</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_audio_mpe" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>MIDI Polyphonic Expression: zone layouts, instruments and synthesisers.</p>
+                        <p class="muted">needs yup_audio_basics</p>
                     </li>
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_audio_devices" target="_blank" rel="noopener">yup_audio_devices</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_audio_devices" target="_blank" rel="noopener">source</a></h3>
@@ -68,7 +83,7 @@
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_dsp_jit" target="_blank" rel="noopener">yup_dsp_jit</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_dsp_jit" target="_blank" rel="noopener">source</a></h3>
                         <p data-filter-text>YDSP: a realtime JIT-compiled DSP language compiling patches to native x86-64 and AArch64 code that runs allocation-free in the audio callback.</p>
-                        <p class="muted">needs yup_core, yup_dsp, yup_audio_basics</p>
+                        <p class="muted">needs yup_core, yup_yaml, yup_dsp, yup_audio_basics, yup_audio_mpe</p>
                     </li>
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_audio_processors" target="_blank" rel="noopener">yup_audio_processors</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_audio_processors" target="_blank" rel="noopener">source</a></h3>
@@ -114,7 +129,7 @@
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_animation" target="_blank" rel="noopener">yup_animation</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_animation" target="_blank" rel="noopener">source</a></h3>
                         <p data-filter-text>A Lottie-compatible animation model with playback, rendering and export.</p>
-                        <p class="muted">needs yup_core, yup_graphics</p>
+                        <p class="muted">needs yup_core, yup_graphics, yup_javascript</p>
                     </li>
                 </ul>
             </section>
@@ -124,13 +139,33 @@
                 <ul class="modules">
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_gui" target="_blank" rel="noopener">yup_gui</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_gui" target="_blank" rel="noopener">source</a></h3>
-                        <p data-filter-text>Components, windowing, events, layout and widgets that paint through the graphics stack and bind to the data model.</p>
+                        <p data-filter-text>The GUI kernel: components, windowing, events, layout, styling, bindings and menus that paint through the graphics stack and bind to the data model.</p>
                         <p class="muted">needs yup_events, yup_data_model, yup_graphics, rive</p>
                     </li>
                     <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_gui_theme" target="_blank" rel="noopener">yup_gui_theme</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_gui_theme" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>The stock theme and its embedded fonts, installed at startup when listed in MODULES.</p>
+                        <p class="muted">needs yup_gui</p>
+                    </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_gui_widgets" target="_blank" rel="noopener">yup_gui_widgets</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_gui_widgets" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>Buttons, labels, text editors, sliders, combo boxes, lists, trees, tabs and scrolling.</p>
+                        <p class="muted">needs yup_gui</p>
+                    </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_gui_code" target="_blank" rel="noopener">yup_gui_code</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_gui_code" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>The code editor, with its document, tokenisers, syntax definitions and find bar.</p>
+                        <p class="muted">needs yup_gui_widgets</p>
+                    </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_gui_dialogs" target="_blank" rel="noopener">yup_gui_dialogs</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_gui_dialogs" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>The dialog window, native file chooser and native message box.</p>
+                        <p class="muted">needs yup_gui_widgets</p>
+                    </li>
+                    <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_audio_gui" target="_blank" rel="noopener">yup_audio_gui</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_audio_gui" target="_blank" rel="noopener">source</a></h3>
-                        <p data-filter-text>Waveforms, meters, spectrum analyzers and audio-graph editor views bridging the UI and audio stacks.</p>
-                        <p class="muted">needs yup_audio_basics, yup_audio_devices, yup_audio_formats, yup_audio_processors, yup_audio_graph, yup_dsp, yup_gui</p>
+                        <p data-filter-text>Keyboards, meters, spectrum analyzers, and waveforms and audio-graph editor views when their modules are linked, bridging the UI and audio stacks.</p>
+                        <p class="muted">needs yup_audio_basics, yup_audio_processors, yup_dsp, yup_gui_widgets</p>
                     </li>
                 </ul>
             </section>

@@ -1085,6 +1085,22 @@ public:
      */
     void toBack();
 
+    /** Keeps this component in front of its siblings that are not always on top.
+
+        A sibling added, raised or brought to the front later stays behind it, unless it is always
+        on top too: the ones that are keep among themselves the order they are given. This is how
+        a dialog, a popup menu or a dragged image stays above what the interface adds meanwhile.
+
+        It orders a component among its siblings. For a window see
+        ComponentNative::Options::withAlwaysOnTop.
+
+        @param shouldBeAlwaysOnTop True to keep the component in front of the others.
+    */
+    void setAlwaysOnTop (bool shouldBeAlwaysOnTop);
+
+    /** Returns true if this component stays in front of its siblings that are not always on top. */
+    bool isAlwaysOnTop() const;
+
     /** Raises this component above the specified component in the z-order.
 
         @param component The component to raise above.
@@ -2341,6 +2357,65 @@ public:
         WeakReference<Component> componentWeak;
     };
 
+    //==============================================================================
+    /** A pointer to a component that becomes null when the component is deleted.
+
+        Capture one in a callback that can run after the component is gone, such as the one of a
+        FileChooser or of MessageManager::callAsync, and check it before using the component:
+
+        @code
+        chooser->browseForFileToOpen ([safeThis = SafePointer (this)] (bool success, const Array<File>& results)
+        {
+            if (safeThis != nullptr && success)
+                safeThis->load (results.getFirst());
+        });
+        @endcode
+
+        @see WeakReference
+     */
+    template <class ComponentType>
+    class SafePointer
+    {
+    public:
+        /** Creates a null pointer. */
+        SafePointer() = default;
+
+        /** Creates a pointer to a component. */
+        SafePointer (ComponentType* component)
+            : weakReference (component)
+        {
+        }
+
+        /** Makes this point to another component. */
+        SafePointer& operator= (ComponentType* newComponent)
+        {
+            weakReference = newComponent;
+            return *this;
+        }
+
+        /** Returns the component, or nullptr if it was deleted. */
+        ComponentType* getComponent() const noexcept
+        {
+            return dynamic_cast<ComponentType*> (weakReference.get());
+        }
+
+        /** Returns the component, or nullptr if it was deleted. */
+        operator ComponentType*() const noexcept
+        {
+            return getComponent();
+        }
+
+        /** Returns the component, which must not have been deleted. */
+        ComponentType* operator->() const noexcept
+        {
+            jassert (getComponent() != nullptr);
+            return getComponent();
+        }
+
+    private:
+        WeakReference<Component> weakReference;
+    };
+
 protected:
     /** Tells the style context the component's styling may have changed, so it restyles it and its
         descendants on the next frame.
@@ -2607,6 +2682,7 @@ private:
         bool paintAsOffscreenRoot : 1;
         bool manuallyComposited : 1;
         bool popupContainer : 1;
+        bool alwaysOnTop : 1;
         bool isHovered : 1;
         bool isPressed : 1;
         bool isFocused : 1;

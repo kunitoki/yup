@@ -382,6 +382,17 @@ public:
     bool isShowingPlaceholders() const noexcept { return showsPlaceholders; }
 
     //==============================================================================
+    /** Sets what the `edit (...)` calls of a document type a value in, closing the edit under way.
+
+        A builder comes with one showing an InPlaceTextEditor in the applications linking
+        yup_gui_widgets, and with none otherwise: a document calling `edit` is then reported. Set it
+        before building, as the next build is the one telling whether `edit` can be called.
+
+        @param editor  The editor, or nullptr for the documents to edit no value as a text.
+    */
+    void setValueEditor (std::unique_ptr<YuiValueEditor> editor);
+
+    //==============================================================================
     /** Returns the bindings keeping the built properties up to date. */
     BindingGraph& getBindings() noexcept { return bindings; }
 
@@ -604,7 +615,7 @@ private:
 
     // What the ranges of the last build keep on their parents, to remove what a build no longer reads
     std::vector<std::pair<WeakReference<Component>, Identifier>> rangeProperties;
-    InPlaceTextEditor valueEditor;
+    std::unique_ptr<YuiValueEditor> valueEditor;
     std::unique_ptr<TreeWatcher> treeWatcher;
     std::unique_ptr<ChangeUpdater> changeUpdater;
 
@@ -659,9 +670,11 @@ private:
 //==============================================================================
 /** Registers the component types a `.yui` document can be written with.
 
-    These are the built-in types of yup_gui (see registerBuiltInComponentTypes), and, in the
-    applications linking yup_renderer too, its 3D components: `Scene3D`, `Node3D`, `Camera3D`,
-    `Light3D`, `Mesh3D`, `Model3D` and `Material3D`.
+    These are the built-in types of yup_gui (see registerBuiltInComponentTypes). In the applications
+    linking yup_gui_widgets they are its widgets too (see registerGuiWidgetsComponentTypes), in the
+    ones linking yup_gui_code its `CodeEditor`, in the ones linking yup_gui_dialogs its
+    `DialogWindow`, and in the ones linking yup_renderer its 3D components: `Scene3D`, `Node3D`,
+    `Camera3D`, `Light3D`, `Mesh3D`, `Model3D` and `Material3D`.
 
     In the applications linking yup_audio_gui they are its components too: `MidiKeyboard`,
     `PitchWheel`, `ModWheel`, `SpectrumAnalyzer`, `Spectrogram`, `KMeter`, `AudioView` and

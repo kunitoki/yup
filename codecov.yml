@@ -24,6 +24,7 @@ coverage:
           - yup_audio_formats
           - yup_audio_graph
           - yup_audio_gui
+          - yup_audio_mpe
           - yup_audio_plugin_client
           - yup_audio_plugin_host
           - yup_audio_processors
@@ -35,12 +36,18 @@ coverage:
           - yup_expression
           - yup_graphics
           - yup_gui
+          - yup_gui_code
+          - yup_gui_dialogs
           - yup_gui_markup
+          - yup_gui_theme
+          - yup_gui_widgets
+          - yup_javascript
           - yup_python
           - yup_renderer
           - yup_rhi
           - yup_shading
           - yup_simd
+          - yup_yaml
     patch:
       default:
         informational: true
@@ -57,6 +64,7 @@ flags:
   yup_audio_formats:         { paths: [modules/yup_audio_formats/], carryforward: true }
   yup_audio_graph:           { paths: [modules/yup_audio_graph/], carryforward: true }
   yup_audio_gui:             { paths: [modules/yup_audio_gui/], carryforward: true }
+  yup_audio_mpe:             { paths: [modules/yup_audio_mpe/], carryforward: true }
   yup_audio_plugin_client:   { paths: [modules/yup_audio_plugin_client/], carryforward: true }
   yup_audio_plugin_host:     { paths: [modules/yup_audio_plugin_host/], carryforward: true }
   yup_audio_processors:      { paths: [modules/yup_audio_processors/], carryforward: true }
@@ -68,21 +76,28 @@ flags:
   yup_expression:            { paths: [modules/yup_expression/], carryforward: true }
   yup_graphics:              { paths: [modules/yup_graphics/], carryforward: true }
   yup_gui:                   { paths: [modules/yup_gui/], carryforward: true }
+  yup_gui_code:              { paths: [modules/yup_gui_code/], carryforward: true }
+  yup_gui_dialogs:           { paths: [modules/yup_gui_dialogs/], carryforward: true }
   yup_gui_markup:            { paths: [modules/yup_gui_markup/], carryforward: true }
+  yup_gui_theme:             { paths: [modules/yup_gui_theme/], carryforward: true }
+  yup_gui_widgets:           { paths: [modules/yup_gui_widgets/], carryforward: true }
+  yup_javascript:            { paths: [modules/yup_javascript/], carryforward: true }
   yup_python:                { paths: [modules/yup_python/], carryforward: true }
   yup_renderer:              { paths: [modules/yup_renderer/], carryforward: true }
   yup_rhi:                   { paths: [modules/yup_rhi/], carryforward: true }
   yup_shading:               { paths: [modules/yup_shading/], carryforward: true }
   yup_simd:                  { paths: [modules/yup_simd/], carryforward: true }
+  yup_yaml:                  { paths: [modules/yup_yaml/], carryforward: true }
 
 ignore:
-  - "thirdparty/**/*"
-  - "examples/**/*"
-  - "tests/**/*"
-  - "tools/**/*"
   - "cmake/**/*"
   - "docs/**/*"
+  - "examples/**/*"
   - "modules/*/native/**"
+  - "tests/**/*"
+  - "thirdparty/**/*"
+  - "tools/**/*"
+  - "website/**/*"
 
 comment:
   layout: "header, reach, diff, flags, components, files, footer"

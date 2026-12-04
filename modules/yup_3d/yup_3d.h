@@ -86,6 +86,7 @@
 #include "nodes/yup_TransformNode.h"
 #include "nodes/yup_MeshNode.h"
 #include "nodes/yup_MaterialNode.h"
+#include "nodes/yup_OpacityNode.h"
 #include "nodes/yup_CameraNode.h"
 #include "nodes/yup_LightNode.h"
 #include "nodes/yup_AnimationNode.h"

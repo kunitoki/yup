@@ -423,4 +423,19 @@ private:
     YUP_LEAK_DETECTOR (ApplicationTheme)
 };
 
+//==============================================================================
+/**
+    Creates the theme the windowing installs as the global one when it starts.
+
+    yup_gui declares it and never defines it: the module tagged `providesTheme` in its declaration
+    does, and listing that module in the `MODULES` of a target is what makes the windowing call it.
+    yup_gui_theme is the stock provider. Without a provider the global theme is an empty
+    ApplicationTheme, with no styles and no fonts.
+
+    @returns  The theme to install, never nullptr.
+
+    @see ApplicationTheme::setGlobalTheme
+*/
+ApplicationTheme::Ptr createApplicationTheme();
+
 } // namespace yup

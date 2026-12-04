@@ -51,7 +51,9 @@ SpectrumAnalyzerState::~SpectrumAnalyzerState()
 //==============================================================================
 void SpectrumAnalyzerState::pushSample (float sample) noexcept
 {
-    pushSamples (&sample, 1);
+    // A single sample never wraps around the buffer, and is dropped when it does not fit
+    if (const auto writeScope = audioFifo.write (jmin (1, getFreeSpace())); writeScope.blockSize1 > 0)
+        sampleBuffer[static_cast<size_t> (writeScope.startIndex1)] = sample;
 }
 
 void SpectrumAnalyzerState::pushSamples (const float* samples, int numSamples) noexcept

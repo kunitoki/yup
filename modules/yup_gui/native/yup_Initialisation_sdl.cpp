@@ -171,7 +171,7 @@ bool displayEventDispatcher (void* userdata, SDL_Event* event)
 
             auto cursorPosition = Point<float> { x / displayScale, y / displayScale };
             auto keyModifiers = toKeyModifiers (SDL_GetModState());
-            auto mouseWheelData = MouseWheelData { static_cast<float> (event->wheel.x), static_cast<float> (event->wheel.y) };
+            auto mouseWheelData = toMouseWheelData (event->wheel);
 
             MouseEvent mouseEvent (
                 MouseEvent::noButtons,
@@ -187,6 +187,17 @@ bool displayEventDispatcher (void* userdata, SDL_Event* event)
     }
 
     return true;
+}
+
+// The global theme is dereferenced unchecked, so without a provider it is an empty theme rather than none
+ApplicationTheme::Ptr createDefaultApplicationTheme()
+{
+#if YUP_MODULE_PROVIDES_THEME
+    if (auto theme = createApplicationTheme())
+        return theme;
+#endif
+
+    return new ApplicationTheme;
 }
 
 } // namespace
@@ -245,7 +256,7 @@ YUP_API void YUP_CALLTYPE initialiseYup_Windowing()
 
     // Set the default theme now in all platforms except ios
 #if ! YUP_IOS
-    ApplicationTheme::setGlobalTheme (createThemeVersion1());
+    ApplicationTheme::setGlobalTheme (createDefaultApplicationTheme());
     YUP_MODULE_DBG (GUI_WINDOWING, "SDL: registered default theme");
 #endif
 
@@ -277,7 +288,7 @@ YUP_API void YUP_CALLTYPE initialiseYup_Windowing()
 #if YUP_IOS
     {
         const MessageManagerLock mmLock;
-        ApplicationTheme::setGlobalTheme (createThemeVersion1());
+        ApplicationTheme::setGlobalTheme (createDefaultApplicationTheme());
         YUP_MODULE_DBG (GUI_WINDOWING, "SDL: registered default theme");
     }
 #endif

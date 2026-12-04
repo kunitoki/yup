@@ -21,7 +21,7 @@
 
 #include "Figures.h"
 
-#include <yup_gui/themes/theme_v1/yup_ThemeVersion1_Icons.h>
+#include <yup_gui/themes/yup_ThemeIcons.h>
 
 namespace
 {

@@ -102,7 +102,8 @@ drawing Field {
 - The parts of a `TextEditor` are where the editor puts them. `caret` paints
   nothing while the caret is hidden, so it needs no `visible`.
 - A `CodeEditor` is one part, `content`: the editor as the theme paints it,
-  with the colors of its scheme. A drawing frames it, or paints over it.
+  with the colors of its scheme. A drawing frames it, or paints over it. A
+  document writes it when `yup_gui_code` is linked.
 
 ## Lists, trees and tabs
 

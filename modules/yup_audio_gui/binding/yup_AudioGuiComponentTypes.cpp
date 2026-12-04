@@ -31,9 +31,12 @@ void registerAudioGuiComponentTypes()
         SpectrumAnalyzerComponent::getClassTypeInfo(),
         SpectrogramComponent::getClassTypeInfo(),
         KMeterComponent::getClassTypeInfo(),
-        AudioViewComponent::getClassTypeInfo(),
         CartesianPlane::getClassTypeInfo(),
     });
+
+#if YUP_MODULE_AVAILABLE_yup_audio_formats
+    ComponentTypeRegistry::getInstance().registerDefaultType (AudioViewComponent::getClassTypeInfo());
+#endif
 }
 
 } // namespace yup

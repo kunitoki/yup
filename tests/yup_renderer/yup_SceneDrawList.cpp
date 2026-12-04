@@ -442,6 +442,57 @@ TEST_F (SceneDrawListTests, ItemsPointToTheirMeshNode)
     EXPECT_EQ (drawList.getBlendItems()[0].node, &transparentNode);
 }
 
+TEST_F (SceneDrawListTests, OpacitiesMultiplyDownTheTreeAndBlendTheItemsTheyFade)
+{
+    auto solid = makeMaterial ("solid");
+    auto group = makeEntity();
+    auto part = group.createChild();
+    auto other = makeEntity();
+
+    group.attach<MeshNode> (makeTriangle (solid));
+    part.attach<MeshNode> (makeTriangle (solid));
+    other.attach<MeshNode> (makeTriangle (solid));
+
+    group.attach<OpacityNode> (0.5f);
+    part.attach<OpacityNode> (0.5f);
+
+    drawList.build (root, {});
+
+    ASSERT_EQ (drawList.getOpaqueItems().size(), 1u);
+    EXPECT_EQ (drawList.getOpaqueItems()[0].node, other.get<MeshNode>());
+    EXPECT_FLOAT_EQ (drawList.getOpaqueItems()[0].opacity, 1.0f);
+    EXPECT_FALSE (drawList.getOpaqueItems()[0].isBlended());
+
+    // Faded on top of the material of the mesh, which stays the one they are drawn with
+    ASSERT_EQ (drawList.getBlendItems().size(), 2u);
+
+    for (const auto& item : drawList.getBlendItems())
+    {
+        EXPECT_EQ (item.material, solid.get());
+        EXPECT_TRUE (item.isBlended());
+        EXPECT_FLOAT_EQ (item.opacity, item.node == part.get<MeshNode>() ? 0.25f : 0.5f);
+    }
+}
+
+TEST_F (SceneDrawListTests, AMeshFadedOutIsNotDrawnAndAnOpacityIsLimitedToItsRange)
+{
+    auto entity = makeEntity();
+    entity.attach<MeshNode> (makeTriangle());
+    auto& fade = entity.attach<OpacityNode> (-1.0f);
+
+    drawList.build (root, {});
+
+    EXPECT_TRUE (drawList.getOpaqueItems().empty());
+    EXPECT_TRUE (drawList.getBlendItems().empty());
+
+    fade.opacity = 2.0f;
+    drawList.build (root, {});
+
+    EXPECT_TRUE (drawList.getBlendItems().empty());
+    ASSERT_EQ (drawList.getOpaqueItems().size(), 1u);
+    EXPECT_FLOAT_EQ (drawList.getOpaqueItems()[0].opacity, 1.0f);
+}
+
 TEST_F (SceneDrawListTests, NewMeshNodesHaveNoPreviousStamp)
 {
     const MeshNode node (makeTriangle());

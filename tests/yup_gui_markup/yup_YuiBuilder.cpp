@@ -20,6 +20,7 @@
 */
 
 #include <yup_gui_markup/yup_gui_markup.h>
+#include <yup_gui_code/yup_gui_code.h>
 
 #include <gtest/gtest.h>
 
@@ -3657,6 +3658,72 @@ TEST_F (YuiBuilderTests, ReportsTheEditsWithNoPropertyToEdit)
                                                   "11:26: TextButton.onClick: unknown function 'nobody.edit'",
                                               })
                                                   .joinIntoString ("\n"));
+}
+
+TEST_F (YuiBuilderTests, AnEditHandlerOpensTheValueEditorItIsGiven)
+{
+    struct RecordingEditor final : YuiValueEditor
+    {
+        void open (Component& anchorToUse, const String& textToUse, Component*, Commit onCommit) override
+        {
+            anchor = &anchorToUse;
+            text = textToUse;
+            commit = std::move (onCommit);
+        }
+
+        void close() override { commit = nullptr; }
+
+        Component* anchor = nullptr;
+        String text;
+        Commit commit;
+    };
+
+    auto editor = std::make_unique<RecordingEditor>();
+    auto* recorded = editor.get();
+
+    YuiBuilder builder;
+    builder.setValueEditor (std::move (editor));
+
+    const auto result = builder.build (parse (R"yui(
+        Component {
+            width: 200; height: 100;
+
+            Slider { id: dial; x: 0; y: 0; width: 200; height: 60; maximum: 10; value: 2.5; }
+            Label { id: readout; x: 20; y: 60; width: 160; height: 20; onDoubleClick: edit (dial.value); }
+        })yui"));
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    auto* dial = builder.findById<Slider> ("dial");
+    ASSERT_NE (dial, nullptr);
+
+    builder.getRoot()->setVisible (true);
+    PointerSimulator pointer (*builder.getRoot());
+    pointer.doubleClick ({ 100.0f, 70.0f });
+
+    // The editor that was given opens, over the component the handler is on, and not the one of the widgets
+    EXPECT_EQ (recorded->anchor, builder.findById<Label> ("readout"));
+    EXPECT_EQ (recorded->text, "2.5");
+    EXPECT_EQ (findOpenEditor (builder), nullptr);
+    ASSERT_TRUE (recorded->commit != nullptr);
+
+    recorded->commit ("7.5");
+    EXPECT_DOUBLE_EQ (dial->getValue(), 7.5);
+}
+
+TEST_F (YuiBuilderTests, AnEditHandlerIsReportedWithoutAValueEditor)
+{
+    YuiBuilder builder;
+    builder.setValueEditor (nullptr);
+
+    builder.build (parse (R"yui(
+        Component {
+            Label { text: "init"; onDoubleClick: edit (self.text); }
+        })yui"));
+
+    EXPECT_TRUE (DataTreeDiagnostic::join (builder.getDiagnostics()).contains ("edit has no value editor to open"))
+        << DataTreeDiagnostic::join (builder.getDiagnostics());
 }
 
 TEST_F (YuiBuilderTests, ButtonsLinkedToOneSelectionAreExclusiveInAnyParent)

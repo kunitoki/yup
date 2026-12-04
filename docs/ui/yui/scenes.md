@@ -179,6 +179,7 @@ for instance, and still gives the raster one where the device can't run it.
 | `scale` | number or number[3] | `1` | Its scale. |
 | `lookAt` | number[3] | not set | A point the node turns to. Replaces the rotation. |
 | `visible` | boolean | `true` | `false` hides the node and everything inside it. |
+| `opacity` | number | `1` | Fades the meshes of the node and of everything inside it, see [Fading a node](#fading-a-node). |
 | `node` | string | `""` | Binds the node to a part of the model it is in, see [Parts of a model](#parts-of-a-model). |
 | `travel` | number[3] | not set | How far the node moves over its range, see [Draggable parts](#draggable-parts). |
 | `turn` | number[3] | not set | The angles the node turns by over its range. |
@@ -188,8 +189,8 @@ for instance, and still gives the raster one where the device can't run it.
 | `onClick` | signal | | The node was clicked, see [Interaction](#interaction). |
 
 A node paints nothing and takes no room in a layout: the 2D properties every
-component has (`x`, `width`, `flexGrow`, `opacity`, the 2D `transform`) do
-nothing on it. A node that sets none of its own is a plain group.
+component has (`x`, `width`, `flexGrow`, the 2D `transform`) do nothing on it,
+but for `opacity`. A node that sets none of its own is a plain group.
 
 ### `Camera3D`
 
@@ -307,7 +308,8 @@ whole model, and directly inside the `Scene3D` the one of the whole scene.
 - A new material is **fully metallic and fully rough**, as in glTF: give a
   plain colored surface `metallic: 0`.
 - A `Material3D` on a model replaces the materials of the file, textures
-  included: it is not blended with them.
+  included: it is not blended with them. To fade a model with the materials it
+  has, give it an [`opacity`](#fading-a-node).
 - Blended meshes are drawn from the farthest to the nearest, by the middle of
   each mesh. A large one lying under small ones, as a decal across a panel
   under its clear buttons, is then drawn over them from some angles: give it
@@ -408,6 +410,28 @@ style {
 - `@keyframes` hold the values themselves. To move several objects the same
   way around where each stands, put each in a `Node3D` that places it, and
   animate the object inside.
+
+### Fading a node
+
+`opacity` fades the meshes of a node, and of everything inside it, on top of
+the materials they are drawn with. A part of a model keeps its colors and its
+textures, where a `Material3D` would replace them:
+
+```yui
+style {
+    .band > Model3D          { opacity: 1; transition: opacity 150ms easeOut; }
+    .band:disabled > Model3D { opacity: 0.5; }
+}
+```
+
+- The opacities of the nodes a mesh is in multiply, as those of components do.
+- It is the alpha of each mesh that is multiplied: a material that blends
+  already is fainter, an opaque or a masked one is blended while it is faded.
+- A faded mesh is drawn as a blended surface: it casts no shadow, and shows
+  the meshes behind it, those of its own model included.
+- At `0` the meshes are not drawn. The node is still there for the pointer:
+  hide it with `visible` to take it out.
+- A node bound to a part of a model fades that part, and what is under it.
 
 ## Clips and morph weights
 

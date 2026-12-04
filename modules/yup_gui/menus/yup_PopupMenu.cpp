@@ -455,6 +455,7 @@ PopupMenu::PopupMenu (const Options& options)
     : options (options)
 {
     setOpaque (false);
+    setAlwaysOnTop (true);
     setWantsKeyboardFocus (true);
     setMouseCursor (MouseCursor::Hand);
 }

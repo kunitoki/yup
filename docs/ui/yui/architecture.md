@@ -477,8 +477,10 @@ flowchart LR
   connected, and tells it each event before handling it itself: a handler
   taking the event has the component skip what it does. See
   [Input and behavior](input.md).
-- An `edit (...)` call opens the one `InPlaceTextEditor` of the builder over a
-  component, inside the document root. The text it opens with and the value of
+- An `edit (...)` call opens the one `YuiValueEditor` of the builder over a
+  component, inside the document root: the `InPlaceTextEditor` of
+  `yup_gui_widgets` when that module is linked, or the one the application
+  gives with `setValueEditor`. The text it opens with and the value of
   what is typed come from the expressions of the call, else from the provider
   of the model the property is linked to, which `BindingGraph::findLinkedModel`
   finds through the aliases between the two.

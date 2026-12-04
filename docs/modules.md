@@ -91,6 +91,31 @@ flowchart LR
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
 ```
 
+### yup_javascript
+
+`JavascriptEngine`, a small Javascript interpreter running scripts on YUP
+variants and objects. It is opt-in: JSON stays in `yup_core`, and only what
+runs scripts, as the expressions of a Lottie animation, links it.
+
+```mermaid
+flowchart LR
+    yup_javascript:::self --> yup_core
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+```
+
+### yup_yaml
+
+`YAML`, parsing YAML text into variants and formatting variants back. It is
+opt-in: link it where a project reads or writes YAML files.
+
+```mermaid
+flowchart LR
+    yup_yaml:::self --> yup_core
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+```
+
 ## Events & multithreading
 
 The event loop and messaging layer. See the [Multithreading](core/multithreading/index.md)
@@ -206,6 +231,7 @@ layered on top of the graphics stack.
 flowchart LR
     yup_animation:::self --> yup_core
     yup_animation --> yup_graphics
+    yup_animation --> yup_javascript
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
 ```
@@ -232,8 +258,10 @@ The GUI toolkit. See the [UI](ui/index.md) area.
 
 ### yup_gui
 
-The GUI toolkit: components, windowing, events, layout, and widgets that paint
-through the graphics stack and bind to the data model.
+The kernel of the GUI toolkit: components, windowing, events, layout, styling,
+drawing, bindings, effects, drag and drop and menus, painting through the
+graphics stack and binding to the data model. It knows no widget and no theme:
+those are the modules below, and a product links the ones it uses.
 
 ```mermaid
 flowchart LR
@@ -245,19 +273,85 @@ flowchart LR
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
 ```
 
+### yup_gui_theme
+
+The stock look: `createThemeVersion1()` with its painters, its palette mapping
+and its embedded fonts (the `YUP_EMBED_DEFAULT_THEME_*` flags). It is the
+[theme provider](ui/component-styling.md#theme-providers) of the YUP tree: list
+it in `MODULES` and the windowing installs its theme when it starts. Without a
+provider an application runs with an empty theme, unstyled and without fonts,
+and the build warns about it. It styles the components of `yup_gui`, and those
+of `yup_gui_widgets`, `yup_gui_code`, `yup_gui_dialogs` and `yup_audio_gui`
+when they are in the build.
+
+```mermaid
+flowchart LR
+    yup_gui_theme:::self --> yup_gui
+    yup_gui_theme -. optional .-> yup_gui_widgets:::opt
+    yup_gui_theme -. optional .-> yup_gui_code:::opt
+    yup_gui_theme -. optional .-> yup_gui_dialogs:::opt
+    yup_gui_theme -. optional .-> yup_audio_gui:::opt
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+    classDef opt fill:#fff7ed,color:#9a3412,stroke:#fb923c,stroke-dasharray:2 2;
+```
+
+### yup_gui_widgets
+
+The widgets: buttons, `Label`, `TextEditor`, `Slider`, `ComboBox`,
+`ProgressBar`, `ImageComponent`, `ScrollBar`, `Viewport`, `ResizableDivider`,
+`JoystickComponent`, and the list, tree and tab components.
+
+```mermaid
+flowchart LR
+    yup_gui_widgets:::self --> yup_gui
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+```
+
+### yup_gui_code
+
+The [code editor](ui/code-editor.md): `CodeEditor` with its `CodeDocument`,
+tokenisers, syntax definitions, color schemes and find bar.
+
+```mermaid
+flowchart LR
+    yup_gui_code:::self --> yup_gui_widgets
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+```
+
+### yup_gui_dialogs
+
+Dialogs: `DialogWindow`, built of widgets, and the native `FileChooser` and
+`NativeMessageBox`.
+
+```mermaid
+flowchart LR
+    yup_gui_dialogs:::self --> yup_gui_widgets
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+```
+
 ### yup_gui_markup
 
 [YUI](ui/yui/index.md), the declarative language of `.yui` files: the parser
 and the writer, the builder turning a document into components, `YuiDocument`,
 `YuiLoader` and `YuiView` with hot reload, and the SVG importer. It is opt-in:
-an interface written in C++ needs `yup_gui` only. Link `yup_renderer` next to
-it and a document can write [3D scenes](ui/yui/scenes.md) too, link
-`yup_audio_gui` and it can write its
+an interface written in C++ needs `yup_gui` and the widgets it uses only. Its
+only hard dependency is `yup_gui`: link `yup_gui_widgets` next to it and a
+document can write the widgets, link `yup_gui_code` or `yup_gui_dialogs` and
+it can write a `CodeEditor` or a `DialogWindow`, link
+`yup_renderer` and it can write
+[3D scenes](ui/yui/scenes.md) too, link `yup_audio_gui` and it can write its
 [audio components](audio/audio-gui.md#in-yui-documents).
 
 ```mermaid
 flowchart LR
     yup_gui_markup:::self --> yup_gui
+    yup_gui_markup -. optional .-> yup_gui_widgets:::opt
+    yup_gui_markup -. optional .-> yup_gui_code:::opt
+    yup_gui_markup -. optional .-> yup_gui_dialogs:::opt
     yup_gui_markup -. optional .-> yup_renderer:::opt
     yup_gui_markup -. optional .-> yup_audio_gui:::opt
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
@@ -282,19 +376,21 @@ flowchart LR
 
 ### yup_audio_gui
 
-Audio-specific GUI components - waveforms, meters, spectrum analyzers, and
-audio-graph editor views - bridging the UI and audio stacks. Link
-`yup_audio_devices` next to it for the device settings panels.
+Audio-specific GUI components - keyboards, meters, spectrum analyzers and
+plots - bridging the UI and audio stacks. Link `yup_audio_devices` next to it
+for the device settings panels, `yup_audio_formats` for the waveforms
+(`AudioThumbnail`, `AudioViewComponent`) and `yup_audio_graph` for the
+audio-graph editor views.
 
 ```mermaid
 flowchart LR
     yup_audio_gui:::self --> yup_audio_basics
-    yup_audio_gui --> yup_audio_formats
     yup_audio_gui --> yup_audio_processors
-    yup_audio_gui --> yup_audio_graph
     yup_audio_gui --> yup_dsp
-    yup_audio_gui --> yup_gui
+    yup_audio_gui --> yup_gui_widgets
     yup_audio_gui -. optional .-> yup_audio_devices:::opt
+    yup_audio_gui -. optional .-> yup_audio_formats:::opt
+    yup_audio_gui -. optional .-> yup_audio_graph:::opt
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
     classDef opt fill:#fff7ed,color:#9a3412,stroke:#fb923c,stroke-dasharray:2 2;
@@ -353,6 +449,19 @@ helpers, and processing utilities.
 flowchart LR
     yup_audio_basics:::self --> yup_core
     yup_audio_basics --> yup_simd
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+```
+
+### yup_audio_mpe
+
+MIDI Polyphonic Expression: zone layouts, the `MPEInstrument` tracking the
+notes of a zone, and the MPE synthesiser classes. It is opt-in: an audio
+product without MPE needs `yup_audio_basics` only.
+
+```mermaid
+flowchart LR
+    yup_audio_mpe:::self --> yup_audio_basics
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
 ```
@@ -423,7 +532,10 @@ module for vectorized 4-lane math (`u35` under fastMath, `u10` otherwise);
 ```mermaid
 flowchart LR
     yup_dsp_jit:::self --> yup_core
+    yup_dsp_jit --> yup_yaml
     yup_dsp_jit --> yup_dsp
+    yup_dsp_jit --> yup_audio_basics
+    yup_dsp_jit --> yup_audio_mpe
     yup_dsp_jit --> asmjit_library:::ext
     yup_dsp_jit --> sleef_library:::ext
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
@@ -479,11 +591,14 @@ flowchart LR
 In-process hosting of third-party VST3, CLAP, LV2, and AU (v2/v3) plugins.
 Plugin editors are compiled when `yup_gui` is linked; without it plugins are
 still scanned, loaded and processed (see [Headless audio](audio/headless.md)).
+The stand-in editor of a plugin hosted out of process shows its hint with a
+`Label` when `yup_gui_widgets` is linked too.
 
 ```mermaid
 flowchart LR
     yup_audio_plugin_host:::self --> yup_audio_processors
     yup_audio_plugin_host -. optional .-> yup_gui:::opt
+    yup_audio_plugin_host -. optional .-> yup_gui_widgets:::opt
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
     classDef opt fill:#fff7ed,color:#9a3412,stroke:#fb923c,stroke-dasharray:2 2;
@@ -497,9 +612,9 @@ Bindings for driving YUP from scripts. See the [Scripting](scripting/index.md) a
 
 Python bindings for creating and driving YUP applications from scripts. Its only
 hard dependency is `yup_core`; it additionally generates bindings for
-`yup_events`, `yup_expression`, `yup_data_model`, `yup_graphics`, `yup_gui`, `yup_gui_markup`, `yup_ai`,
-`yup_audio_basics`, `yup_audio_devices`, and `yup_audio_processors` when those modules are present in
-the build.
+`yup_yaml`, `yup_events`, `yup_expression`, `yup_data_model`, `yup_graphics`, `yup_gui`, `yup_gui_widgets`,
+`yup_gui_markup`, `yup_ai`, `yup_audio_basics`, `yup_audio_devices`, and `yup_audio_processors` when those
+modules are present in the build.
 
 ```mermaid
 flowchart LR
@@ -515,6 +630,9 @@ flowchart LR
     yup_python -. optional .-> yup_graphics:::opt
     yup_python -. optional .-> yup_gui:::opt
     yup_python -. optional .-> yup_gui_markup:::opt
+    yup_python -. optional .-> yup_gui_theme:::opt
+    yup_python -. optional .-> yup_gui_widgets:::opt
+    yup_python -. optional .-> yup_yaml:::opt
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
     classDef opt fill:#fff7ed,color:#9a3412,stroke:#fb923c,stroke-dasharray:2 2;
@@ -530,6 +648,8 @@ flowchart TD
     simd[yup_simd] --> core[yup_core]
     events[yup_events] --> core
     expression[yup_expression] --> core
+    javascript[yup_javascript] --> core
+    yaml[yup_yaml] --> core
     shading[yup_shading] --> core
     rhi[yup_rhi] --> core
     rhi --> shading
@@ -545,12 +665,21 @@ flowchart TD
 
     animation[yup_animation] --> core
     animation --> graphics
+    animation --> javascript
 
     data[yup_data_model] --> events
 
     gui[yup_gui] --> events
     gui --> data
     gui --> graphics
+
+    theme[yup_gui_theme] --> gui
+
+    widgets[yup_gui_widgets] --> gui
+
+    code[yup_gui_code] --> widgets
+
+    dialogs[yup_gui_dialogs] --> widgets
 
     markup[yup_gui_markup] --> gui
 
@@ -564,6 +693,8 @@ flowchart TD
 
     ab[yup_audio_basics] --> core
     ab --> simd
+
+    mpe[yup_audio_mpe] --> ab
 
     dsp[yup_dsp] --> core
     dsp --> ab
@@ -588,11 +719,9 @@ flowchart TD
     ahost[yup_audio_plugin_host] --> aproc
 
     agui[yup_audio_gui] --> ab
-    agui --> afmt
     agui --> aproc
-    agui --> agraph
     agui --> dsp
-    agui --> gui
+    agui --> widgets
 ```
 
 ## See also

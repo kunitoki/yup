@@ -37,7 +37,6 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # The merge ref of a closed pull request may be gone, the other events check out the default branch or the chosen one
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.repository.default_branch || '' }}

@@ -795,6 +795,18 @@ public:
     */
     void drawImageAt (const Image& image, const Point<float>& pos);
 
+    /** Draws an image fitted in an area and clipped to it, or tiled over it from its corner.
+
+        A tiled image is one fill, however many tiles the area holds. The fill, the feather and the
+        clip are left as the image needed them: save the state around the call to keep them.
+
+        @param image The image to draw.
+        @param area The area the image is fitted in, in the current coordinate space.
+        @param fitting How the image is scaled to the area, or `Fitting::tile` to repeat it.
+        @param justification Where the image goes in the area when it does not cover it.
+    */
+    void drawFittedImage (const Image& image, const Rectangle<float>& area, Fitting fitting, Justification justification = Justification::center);
+
     /** Draws an image into a target rectangle.
 
         @param image The image to draw.
@@ -802,6 +814,7 @@ public:
     */
     void drawImage (const Image& image, const Rectangle<float>& targetArea);
 
+    //==============================================================================
     /** Draws a GPU texture directly into a target rectangle, without materialising an Image.
 
         This avoids the CPU-side ImagePixelData allocation that Image::fromTexture() requires.
@@ -813,6 +826,7 @@ public:
     */
     void drawTexture (const GpuTexture::Ptr& texture, const Rectangle<float>& targetArea);
 
+    //==============================================================================
     /** Draws the content of a PaintSource into a target rectangle, through its filter when it has one.
 
         The content box of the source is stretched over the rectangle. Its raster is made
@@ -828,6 +842,7 @@ public:
     */
     bool drawSource (PaintSource& source, const Rectangle<float>& targetArea);
 
+    //==============================================================================
     /** Draws an image mapped onto a triangle mesh.
 
         The mesh is drawn with the current transform, opacity, tint, blend mode and additive

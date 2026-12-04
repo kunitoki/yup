@@ -33,6 +33,7 @@
     license:              ISC
 
     dependencies:         yup_core
+    testDeps:             yup_javascript
 
   END_YUP_MODULE_DECLARATION
 

@@ -39,7 +39,7 @@ yup_audio_plugin (
     TARGET_APP_NAMESPACE "com.mycompany"
     PLUGIN_CREATE_CLAP ON
     PLUGIN_CREATE_VST3 ON
-    MODULES yup::yup_gui yup::yup_audio_processors)
+    MODULES yup::yup_gui yup::yup_gui_theme yup::yup_audio_processors)
 
 file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/*.cpp")
 target_sources (${target_name}_shared PRIVATE ${sources})
@@ -109,6 +109,24 @@ Debug information of the Emscripten Debug test runners, passed as `EMSCRIPTEN_DE
 ### `YUP_ENABLE_EMSCRIPTEN_THREADS`
 
 Builds Emscripten targets with threads and shared memory. ON by default. A page only runs such a build when it is cross-origin isolated, which a page embedded by another one often can't be: the webview of an editor, or an `iframe` on a site that doesn't send the isolation headers. Set it to OFF for an interface that must run there. Timers and rendering then run on the main thread, a `Thread` can't be started, and a target using `yup_audio_devices` is refused while configuring, because audio is played by a worklet running on its own thread.
+
+### `YUP_ENABLE_SDL_<SUBSYSTEM>`
+
+Build SDL with a subsystem YUP does not use itself, for an application calling SDL directly. All OFF by default.
+
+| Option | SDL subsystem | What the application adds |
+|---|---|---|
+| `YUP_ENABLE_SDL_CAMERA` | Cameras | Apple: `NSCameraUsageDescription` in a `CUSTOM_PLIST`, and the camera entitlement under the hardened runtime. Android: the `CAMERA` permission. |
+| `YUP_ENABLE_SDL_JOYSTICK` | Joysticks and gamepads | - |
+| `YUP_ENABLE_SDL_HAPTIC` | Force feedback, needs `YUP_ENABLE_SDL_JOYSTICK` | Android: the `VIBRATE` permission. |
+| `YUP_ENABLE_SDL_HIDAPI` | HID devices, and the HIDAPI controller drivers of the joystick subsystem (libusb is not used) | iOS: `NSBluetoothAlwaysUsageDescription` in a `CUSTOM_PLIST`, as SDL then links CoreBluetooth. |
+| `YUP_ENABLE_SDL_POWER` | Battery state | - |
+| `YUP_ENABLE_SDL_SENSOR` | Accelerometers and gyroscopes (Android, iOS, Windows and the web) | - |
+| `YUP_ENABLE_SDL_TRAY` | System tray icons (macOS, Windows and Linux) | Linux: GTK 3 and an AppIndicator library, loaded when the tray is created. |
+
+SDL links the system libraries and frameworks of each subsystem, and every target linking SDL gets them: there is nothing to add to a target. The permissions above are not in the Android manifest YUP generates.
+
+YUP starts the video and events subsystems only, so start the others with `SDL_InitSubSystem` (`SDL_INIT_GAMEPAD`, `SDL_INIT_CAMERA`, ...). YUP reads the SDL event queue: get their events with `SDL_AddEventWatch`.
 
 ### `YUP_BUILD_BENCHMARKS`
 
@@ -293,7 +311,7 @@ All codesigning options are macOS-only and have no effect on other platforms.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `MODULES` | list | *(required)* | YUP module dependencies (e.g. `yup::yup_gui yup::yup_audio_processors`). |
+| `MODULES` | list | *(required)* | YUP module dependencies (e.g. `yup::yup_gui yup::yup_gui_theme yup::yup_audio_processors`). A target linking `yup_gui` lists one [theme provider](../ui/component-styling.md#theme-providers): none is a warning, two an error. |
 | `DEFINITIONS` | list | - | Additional compile definitions applied to all format targets. |
 | `OPTIONS` | list | - | Additional compile options applied to all format targets. |
 | `LINK_OPTIONS` | list | - | Additional linker options applied to all format targets. |
@@ -330,7 +348,7 @@ also be used independently for non-plugin GUI applications.
 | `TARGET_STATIC_LIBRARY` | ON\|OFF | OFF | Build the `MODULES` once into a static library instead of an executable. Apps listing it in their `MODULES` link it and get the same compile settings, without compiling the modules again. |
 | `DEFINITIONS` | list | - | Additional compile definitions. |
 | `COMPILE_OPTIONS` | list | - | Additional compile options. |
-| `MODULES` | list | - | YUP and thirdparty module dependencies, with or without the `yup::` prefix (e.g. `yup::yup_gui yup::libpng`). |
+| `MODULES` | list | - | YUP and thirdparty module dependencies, with or without the `yup::` prefix (e.g. `yup::yup_gui yup::yup_gui_theme yup::libpng`). A target linking `yup_gui` lists one [theme provider](../ui/component-styling.md#theme-providers): none is a warning, two an error. |
 | `SOURCES` | list | - | Additional source files. |
 | `PRECOMPILE_HEADERS` | list | - | Headers to precompile for the target's C++ sources, see [Precompiled headers](#precompiled-headers). |
 | `LINK_OPTIONS` | list | - | Additional linker options. |
@@ -355,7 +373,8 @@ yup_standalone_app (
     PRECOMPILE_HEADERS
         <yup_gui/yup_gui.h>
     MODULES
-        yup::yup_gui)
+        yup::yup_gui
+        yup::yup_gui_theme)
 ```
 
 List them in angle brackets or as absolute paths, and prefer the headers that rarely change:
@@ -516,6 +535,7 @@ yup_standalone_app(
     # ...
     MODULES
         yup::yup_gui
+        yup::yup_gui_theme
         libpng
         "${target_name}_binary_data")   # << add the resources library
 ```
@@ -576,8 +596,8 @@ What each argument embeds, and under which path the function finds it:
 
 | Argument | Embeds | Found as |
 |---|---|---|
-| `FILES` | The `.yui` files, when configuring. | `ui.yui`, `parts/style.yui` |
-| `ASSETS` | The files a document reads besides its texts, as they are: models, textures, compiled shader bundles. When configuring. | `models/knob.glb` |
+| `FILES` | The `.yui` files, at build time. | `ui.yui`, `parts/style.yui` |
+| `ASSETS` | The files a document reads besides its texts, as they are: models, textures, compiled shader bundles. At build time. | `models/knob.glb` |
 | `SHADERS` | The GLSL fragment stages that `shader` blocks name with `fragment`. Each is compiled at build time by `yup_shader_bundler`, behind the vertex stage of `GpuImageShader`. | `fx/crt.frag.ysl` |
 | `MATERIAL_SHADERS` | The GLSL materials that `shader` blocks name with `material`. Each is compiled at build time inside the material template of `yup_renderer`, once for each tier of the renderer. | `fx/hologram.glsl.raster.ysl`, `fx/hologram.glsl.full.ysl` |
 
@@ -592,26 +612,27 @@ What each argument embeds, and under which path the function finds it:
   [WebGPU target](../graphics/rhi/wgsl-shaders.md) takes.
 - A material is one file, which can include the shader library of the renderer
   (`lib/...`).
-- Editing an embedded file or asset configures the project again on the next
-  build. Editing a shader only builds its bundles again, unless `VERIFY` is
-  given.
+- Nothing is embedded when configuring: editing a file, an asset or a shader
+  only builds what depends on it again. Adding or removing a file is what
+  configures the project again.
 - Every file is listed once, and two files can't differ by the case of their
   names alone: the file systems of macOS and Windows do not tell them apart.
 - Embed a model as a `.glb`: the buffers and the images a `.gltf` keeps in
   other files are not read from embedded resources.
 
 With `VERIFY`, the `FILES` are checked with
-[`yup_yui_tool verify`](../ui/yui/tooling.md#checking-while-configuring) while
-configuring, and an invalid file fails the configuration with its errors, so a
+[`yup_yui_tool verify`](../ui/yui/tooling.md#checking-while-building) when the
+library is built, and an invalid file fails the build with its errors, so a
 broken interface never reaches a release build. The tool loads them as the
 library serves them: it finds the files the call lists and no other, so a file
-a document reads that is not listed fails the configuration, and it compiles
-the shaders they name from their sources, so one that does not compile fails
-as well. Editing a shader then configures again. The tool is built for the
-host into the build tree the first time it is needed. It links `yup_gui_markup`,
-`yup_renderer`, `yup_audio_gui` and the shader transpiler, so that first
-configuration takes as long as building them. Files binding to the models of the application
-(`value <=> params.cutoff`) need `VERIFY_MODELS`, the JSON file declaring them.
+a document reads that is not listed fails the build, and it compiles the
+shaders they name from their sources, so one that does not compile fails as
+well. All are checked again when a listed file or a models file changed, and
+not otherwise. The tool is built for the host into the build tree by the first
+build that needs it. It links `yup_gui_markup`, `yup_renderer`, `yup_audio_gui`
+and the shader transpiler, so that first build takes as long as building them.
+Files binding to the models of the application (`value <=> params.cutoff`) need
+`VERIFY_MODELS`, the JSON file declaring them.
 
 #### Arguments
 
@@ -620,7 +641,7 @@ configuration takes as long as building them. Files binding to the models of the
 | `<library_name>` | string | *(required)* | Name of the generated `OBJECT` library target, also used for the header and function names. |
 | `BASE_DIR` | path | current source dir | Folder the lookup paths are relative to. |
 | `NAMESPACE` | string | `yup` | C++ namespace wrapping the function. |
-| `VERIFY` | flag | off | Check the `FILES` when configuring, loaded as the library serves them, failing on errors. |
+| `VERIFY` | flag | off | Check the `FILES` when building, loaded as the library serves them, failing on errors. |
 | `VERIFY_MODELS` | path | *(none)* | With `VERIFY`, the JSON file declaring the models the files bind to. Without it, each file is checked with the `<name>.models.json` next to it, when there is one. |
 | `FILES` | list | *(required)* | The `.yui` files, relative to the current source dir or absolute. |
 | `ASSETS` | list | - | Files embedded as they are: models, textures, compiled bundles, anything a document reads. |

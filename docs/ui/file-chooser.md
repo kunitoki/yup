@@ -7,12 +7,16 @@ thread once the user confirms or cancels.
 ```cpp
 fileChooser = FileChooser::create ("Load an image", File(), "*.png;*.jpg");
 
-fileChooser->browseForFileToOpen ([this] (bool success, const Array<File>& results)
+fileChooser->browseForFileToOpen ([safeThis = SafePointer (this)] (bool success, const Array<File>& results)
 {
-    if (success)
-        loadImage (results.getFirst());
+    if (safeThis != nullptr && success)
+        safeThis->loadImage (results.getFirst());
 });
 ```
+
+The dialog can outlive the component that opened it, as when the application
+quits while it is shown: the callback reaches the component through a
+`Component::SafePointer`, which is null once the component is deleted.
 
 Patterns are separated by `;` or `,`; an empty string allows every file.
 
@@ -23,6 +27,9 @@ Patterns are separated by `;` or `,`; an empty string allows every file.
 | `browseForDirectory` | a directory |
 | `browseForMultipleFilesOrDirectoriesToOpen` | files or directories (a directory on the web) |
 | `browseForFileToSave` | the location of a file to write |
+
+**Module:** `yup_gui_dialogs`. Add it to the `MODULES` of your target and
+include `<yup_gui_dialogs/yup_gui_dialogs.h>`.
 
 ## Web
 

@@ -20,6 +20,7 @@
 */
 
 #include <yup_expression/yup_expression.h>
+#include <yup_javascript/yup_javascript.h>
 
 #include <gtest/gtest.h>
 

@@ -28,6 +28,7 @@ DragImageComponent::DragImageComponent()
 {
     setVisible (false);
     setOpaque (false);
+    setAlwaysOnTop (true);
 }
 
 DragImageComponent::~DragImageComponent()

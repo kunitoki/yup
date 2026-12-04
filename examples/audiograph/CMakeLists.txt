@@ -42,6 +42,9 @@ yup_standalone_app (
         yup::yup_events
         yup::yup_graphics
         yup::yup_gui
+        yup::yup_gui_theme
+        yup::yup_gui_widgets
+        yup::yup_gui_dialogs
         yup::yup_audio_formats
         yup::yup_audio_gui
         yup::yup_audio_processors

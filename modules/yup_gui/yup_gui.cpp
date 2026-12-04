@@ -39,8 +39,6 @@
 //==============================================================================
 
 #include <atomic>
-#include <regex>
-#include <unordered_set>
 
 //==============================================================================
 
@@ -67,20 +65,14 @@
 #if YUP_MAC
 #import <AppKit/AppKit.h>
 #import <Cocoa/Cocoa.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#include "native/yup_FileChooser_mac.mm"
-#include "native/yup_NativeMessageBox_mac.mm"
 #include "native/yup_Windowing_mac.mm"
 #include "native/yup_NativeDragAndDrop_mac.mm"
 #endif
 
 #if YUP_IOS
 #import <UIKit/UIKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#include "native/yup_FileChooser_ios.mm"
-#include "native/yup_NativeMessageBox_ios.mm"
 #include "native/yup_Windowing_ios.mm"
 #endif
 
@@ -96,37 +88,18 @@
 #undef KeyPress
 #undef SIZEOF
 
-#include "native/yup_FileChooser_linux.cpp"
-#include "native/yup_NativeMessageBox_linux.cpp"
 #include "native/yup_Windowing_linux.cpp"
 #include "native/yup_NativeDragAndDrop_linux.cpp"
 
 //==============================================================================
 
 #elif YUP_WINDOWS
-#include <commdlg.h>
-#include <shobjidl.h>
-#include <shlwapi.h>
-#include <objbase.h>
-
-#include <thread>
-
 #if ! YUP_DONT_AUTOLINK_TO_WIN32_LIBRARIES
 #pragma comment(lib, "shell32.lib")
 #endif
 
-#include "native/yup_FileChooser_windows.cpp"
-#include "native/yup_NativeMessageBox_windows.cpp"
 #include "native/yup_Windowing_windows.cpp"
 #include "native/yup_NativeDragAndDrop_windows.cpp"
-
-//==============================================================================
-
-#elif YUP_ANDROID
-#include <jni.h>
-
-#include "native/yup_FileChooser_android.cpp"
-#include "native/yup_NativeMessageBox_android.cpp"
 
 //==============================================================================
 
@@ -135,8 +108,6 @@
 #include <emscripten/html5.h>
 #include <emscripten/bind.h>
 
-#include "native/yup_FileChooser_wasm.cpp"
-#include "native/yup_NativeMessageBox_wasm.cpp"
 #include "native/yup_SystemClipboard_emscripten.cpp"
 #endif
 
@@ -178,6 +149,7 @@
 #include "drawing/yup_DrawingScope.cpp"
 #include "drawing/yup_PropertyFunctions.cpp"
 #include "drawing/yup_PropertyExpression.cpp"
+#include "drawing/yup_DrawingSourceHelpers.h"
 #include "drawing/yup_DrawingStyle.cpp"
 #include "binding/yup_DataTreeBindingProvider.cpp"
 #include "binding/yup_BindingModel.cpp"
@@ -197,46 +169,8 @@
 #include "dragdrop/yup_NativeDragAndDrop.cpp"
 #include "menus/yup_PopupMenu.cpp"
 #include "menus/yup_MenuComponent.cpp"
-#include "buttons/yup_Button.cpp"
-#include "buttons/yup_TextButton.cpp"
-#include "buttons/yup_ToggleButton.cpp"
-#include "buttons/yup_ImageButton.cpp"
-#include "buttons/yup_SwitchButton.cpp"
-#include "code/yup_CodeRegex.cpp"
-#include "code/yup_CodeDocument.cpp"
-#include "code/yup_CodeTokeniser.cpp"
-#include "code/yup_SyntaxDefinition.cpp"
-#include "code/yup_CodeEditorScheme.cpp"
-#include "widgets/yup_TextEditor.cpp"
-#include "widgets/yup_InPlaceTextEditor.cpp"
-#include "widgets/yup_Label.cpp"
-#include "widgets/yup_Slider.cpp"
-#include "widgets/yup_ComboBox.cpp"
-#include "widgets/yup_ScrollBar.cpp"
-#include "widgets/yup_Viewport.cpp"
-#include "code/yup_CodeEditor.cpp"
-#include "code/yup_CodeFindBar.cpp"
-#include "widgets/yup_ProgressBar.cpp"
-#include "widgets/yup_ImageComponent.cpp"
-#include "widgets/yup_ResizableCorner.cpp"
-#include "widgets/yup_ResizableDivider.cpp"
-#include "widgets/yup_JoystickComponent.cpp"
-#include "widgets/yup_RowContentHolder.h"
-#include "widgets/yup_RowContentHolder.cpp"
-#include "widgets/yup_ListBoxItem.cpp"
-#include "widgets/yup_ListBox.cpp"
-#include "widgets/yup_TreeViewItem.cpp"
-#include "widgets/yup_TreeViewRow.cpp"
-#include "widgets/yup_TreeItemComponent.cpp"
-#include "widgets/yup_TreeView.cpp"
-#include "widgets/yup_DataTreeViewItem.cpp"
-#include "widgets/yup_TabButton.cpp"
-#include "widgets/yup_TabBar.cpp"
-#include "widgets/yup_TabComponent.cpp"
+#include "windowing/yup_ResizableCorner.cpp"
 #include "windowing/yup_DocumentWindow.cpp"
-#include "dialogs/yup_FileChooser.cpp"
-#include "dialogs/yup_DialogWindow.cpp"
-#include "dialogs/yup_NativeMessageBox.cpp"
 #include "layout/yup_FlexItem.cpp"
 #include "layout/yup_FlexBox.cpp"
 #include "layout/yup_GridItem.cpp"
@@ -250,11 +184,6 @@
 #include "themes/yup_ThemePalette.cpp"
 #include "themes/yup_TextSizeCache.cpp"
 #include "themes/yup_ApplicationTheme.cpp"
-
-//==============================================================================
-
-#include "themes/theme_v1/yup_ThemeVersion1.cpp"
-#include "themes/theme_v1/yup_ThemeVersion1_Resources.cpp"
 
 //==============================================================================
 

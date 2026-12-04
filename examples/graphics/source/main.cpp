@@ -23,6 +23,14 @@
 #include <yup_events/yup_events.h>
 #include <yup_graphics/yup_graphics.h>
 #include <yup_gui/yup_gui.h>
+#include <yup_gui_widgets/yup_gui_widgets.h>
+
+#if YUP_MODULE_AVAILABLE_yup_gui_code
+#include <yup_gui_code/yup_gui_code.h>
+#endif
+#if YUP_MODULE_AVAILABLE_yup_gui_dialogs
+#include <yup_gui_dialogs/yup_gui_dialogs.h>
+#endif
 
 #if YUP_MODULE_AVAILABLE_yup_artboard
 #include <yup_artboard/yup_artboard.h>

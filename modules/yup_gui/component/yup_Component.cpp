@@ -1253,6 +1253,23 @@ void Component::toFront (bool shouldGainKeyboardFocus)
         takeKeyboardFocus();
 }
 
+void Component::setAlwaysOnTop (bool shouldBeAlwaysOnTop)
+{
+    if (flags.alwaysOnTop == shouldBeAlwaysOnTop)
+        return;
+
+    flags.alwaysOnTop = shouldBeAlwaysOnTop;
+
+    // It goes where it now belongs among its siblings: above them all, or right under the ones always on top
+    if (parentComponent != nullptr)
+        parentComponent->addChildComponent (this, parentComponent->getNumChildComponents());
+}
+
+bool Component::isAlwaysOnTop() const
+{
+    return flags.alwaysOnTop;
+}
+
 void Component::toBack()
 {
     if (parentComponent == nullptr)
@@ -1344,6 +1361,31 @@ void Component::addChildComponent (Component* component, int index)
     component->parentComponent = this;
 
     const int currentIndex = children.indexOf (component);
+
+    // The children always on top stay above the others, whatever index either kind is given
+    int numBelow = 0;
+    int numOnTop = 0;
+
+    for (const auto* other : children)
+    {
+        if (other == component)
+            continue;
+
+        if (other->flags.alwaysOnTop)
+            ++numOnTop;
+        else
+            ++numBelow;
+    }
+
+    if (component->flags.alwaysOnTop)
+    {
+        if (isPositiveAndBelow (index, numBelow))
+            index = numBelow;
+    }
+    else if (numOnTop > 0 && ! isPositiveAndNotGreaterThan (index, numBelow))
+    {
+        index = numBelow;
+    }
 
     if (isPositiveAndBelow (currentIndex, children.size()))
     {

@@ -17,6 +17,9 @@ pieces:
   <img class="rounded" src="../_static/images/yup_code_editor.jpg" alt="The code editor, in the graphics example" width="640">
 </p>
 
+**Module:** `yup_gui_code`, on top of `yup_gui_widgets`. Add it to the `MODULES`
+of your target and include `<yup_gui_code/yup_gui_code.h>`.
+
 ## CodeDocument
 
 `CodeDocument` stores text as a list of lines (without trailing newlines) and

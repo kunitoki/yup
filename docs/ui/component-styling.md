@@ -10,6 +10,8 @@ These cascade: a component inherits values from its parent and from the global
 
 ```cpp
 #include <yup_gui/yup_gui.h>
+#include <yup_gui_widgets/yup_gui_widgets.h> // the widgets the examples style
+#include <yup_gui_theme/yup_gui_theme.h>     // createThemeVersion1()
 ```
 
 ---
@@ -472,10 +474,57 @@ void MyButton::styleChanged() override
 The global theme singleton holds fonts, default colors and properties, and
 type→style mappings.
 
-### Creating and setting the global theme
+### Theme providers
+
+`yup_gui` knows no theme by name. A module tagged `providesTheme` in its
+[declaration](../build-system/module-format.md) defines the hook the windowing
+calls when it starts, and listing that module in the `MODULES` of a target is
+what installs its theme:
+
+```cmake
+yup_standalone_app (
+    TARGET_NAME my_app
+    MODULES
+        yup::yup_gui
+        yup::yup_gui_widgets
+        yup::yup_gui_theme) # the stock look
+```
+
+`yup_gui_theme` is the provider of the YUP tree. A target linking `yup_gui`
+with no provider still runs, with an empty `ApplicationTheme`: no styles and no
+fonts, so its components paint nothing by themselves. `yup_standalone_app` and
+`yup_audio_plugin` warn when that is the case, and stop when two providers are
+listed.
+
+To ship your own look, write a module that depends on `yup_gui`, tag it and
+define the hook, then list it in place of `yup_gui_theme`:
 
 ```cpp
-auto theme = createThemeVersion1(); // built-in theme (Roboto + FontAwesome7)
+// my_theme/my_theme.h, in its module declaration:
+//   dependencies:   yup_gui yup_gui_widgets
+//   providesTheme:  ON
+
+// my_theme/my_theme.cpp
+namespace yup
+{
+
+ApplicationTheme::Ptr createApplicationTheme()
+{
+    ApplicationTheme::Ptr theme (new ApplicationTheme);
+    theme->setDefaultFont (Font::loadSerifSystemTextFont().valueOr (Font()));
+    theme->setComponentStyle<TextButton> (ComponentStyle::createStyle<TextButton> (paintMyButton));
+    return theme;
+}
+
+} // namespace yup
+```
+
+### Creating and setting the global theme
+
+A theme can also be set at runtime, in place of the one the provider installed:
+
+```cpp
+auto theme = createThemeVersion1(); // yup_gui_theme (Mona Sans + FontAwesome7)
 ApplicationTheme::setGlobalTheme (std::move (theme));
 ```
 
@@ -621,12 +670,13 @@ one set on it or a parent.
 
 ## Icons
 
-The built-in theme (`createThemeVersion1()`) registers FontAwesome 7 as the icon
-font. Icons are rendered as text using the icon font. ~600+ icon glyphs are
-available as `YUP_ICON_*` macros:
+The built-in theme (`createThemeVersion1()`, in `yup_gui_theme`) registers
+FontAwesome 7 as the icon font. Icons are rendered as text using the icon font.
+~600+ icon glyphs are available as `YUP_ICON_*` macros, which `yup_gui` comes
+with:
 
 ```cpp
-#include <yup_gui/themes/theme_v1/yup_ThemeVersion1_Icons.h>
+#include <yup_gui/themes/yup_ThemeIcons.h>
 
 // The macros are UTF-8 literals, which a String only takes through fromUTF8
 String iconText  = String::fromUTF8 (YUP_ICON_GEAR);         // ⚙

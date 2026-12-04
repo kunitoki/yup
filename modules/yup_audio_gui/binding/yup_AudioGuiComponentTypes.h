@@ -26,7 +26,8 @@ namespace yup
 
 //==============================================================================
 /** Registers the type infos of the audio components a `.yui` document is written with: `MidiKeyboard`,
-    `PitchWheel`, `ModWheel`, `SpectrumAnalyzer`, `Spectrogram`, `KMeter`, `AudioView` and `CartesianPlane`.
+    `PitchWheel`, `ModWheel`, `SpectrumAnalyzer`, `Spectrogram`, `KMeter`, `CartesianPlane` and, in the
+    applications linking yup_audio_formats, `AudioView`.
 
     A document writes how they look and behave. The state or the data each one shows belongs to the
     application, which gives it once the component is created (see YuiDocument::setInitializer).

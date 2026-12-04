@@ -238,6 +238,7 @@ yup_audio_plugin (
     PLUGIN_CREATE_STANDALONE ON
     MODULES
         yup::yup_gui
+        yup::yup_gui_theme
         yup::yup_audio_processors)
 
 # Add source files
@@ -245,6 +246,24 @@ file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/*.cpp")
 source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${sources})
 target_sources (${target_name}_shared PRIVATE ${sources})
 ```
+
+`MODULES` lists what the plugin uses. `yup_gui` is the kernel the editor is made of and
+`yup_gui_theme` gives it the stock look and its fonts: a plugin linking `yup_gui` without a
+[theme provider](../ui/component-styling.md#theme-providers) shows an unstyled editor, and
+`yup_audio_plugin` warns about it when configuring. Add what the editor shows, each with its
+`<module/module.h>` header:
+
+| Module | Add it for |
+|---|---|
+| `yup::yup_gui_widgets` | Buttons, labels, text editors, sliders, lists, trees, tabs |
+| `yup::yup_gui_code` | `CodeEditor` |
+| `yup::yup_gui_dialogs` | `DialogWindow`, `FileChooser`, `NativeMessageBox` |
+| `yup::yup_gui_markup` | An editor written as a `.yui` document |
+| `yup::yup_audio_gui` | Keyboards, meters, spectrum analyzers; waveforms with `yup::yup_audio_formats` |
+
+With `PLUGIN_CREATE_STANDALONE ON` the standalone application adds `yup_audio_devices` and
+`yup_audio_gui` by itself, for its settings window. They are part of every format binary of
+that plugin, and bring `yup_gui_widgets` along.
 
 The sources added to `${target_name}_shared` are compiled once and shared by every plugin format,
 so keep them `PRIVATE`. For the same reason the format macros (`YUP_AUDIO_PLUGIN_ENABLE_CLAP` and

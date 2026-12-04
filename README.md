@@ -453,7 +453,9 @@ yup_standalone_app (
     TARGET_APP_NAMESPACE "my.company"
     TARGET_CXX_STANDARD 20
     INITIAL_MEMORY 268435456
-    MODULES yup::yup_gui)
+    MODULES
+        yup::yup_gui
+        yup::yup_gui_theme)
 
 if (NOT YUP_TARGET_ANDROID)
     file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/*.cpp")
@@ -461,6 +463,8 @@ if (NOT YUP_TARGET_ANDROID)
     target_sources (${target_name} PRIVATE ${sources})
 endif()
 ```
+
+`MODULES` lists what the application uses, and their dependencies come along. `yup_gui` is the kernel of the toolkit and `yup_gui_theme` gives it the stock look and its fonts: without a theme module the application runs unstyled, and the build warns about it. Add `yup::yup_gui_widgets` for buttons, sliders, text editors, lists and tabs, `yup::yup_gui_code` for the code editor and `yup::yup_gui_dialogs` for dialogs and file choosers, each with its `<module/module.h>` header. See the [module catalog](https://yup.readthedocs.io/en/latest/modules.html).
 
 
 ## Contributing

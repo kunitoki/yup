@@ -38,6 +38,8 @@ coordinates.
 | `setFineDragScale`, `setFineDragModifiers` | How much slower the thumb moves while a key is held, 0.1 and Shift by default. |
 | `setUnboundedDrag` | Hide the cursor during a drag, which then goes on past the edges of the screen. |
 
+**Module:** `yup_gui_widgets`
+
 ## Interaction
 
 - With `GrabMode::anywhere`, a click moves the thumb under the pointer and

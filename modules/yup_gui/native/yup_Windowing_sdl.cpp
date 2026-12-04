@@ -1597,6 +1597,12 @@ bool SDLComponentNative::renderFrame()
         if (! renderContinuous && repaintAreas.isEmpty())
             return false;
 
+        if (! renderContinuous && loadAction == rive::gpu::LoadAction::clear)
+        {
+            repaintAreas.clearQuick();
+            repaintAreas.add (Rectangle<float>().withSize (screenBounds.getSize().to<float>()));
+        }
+
 #if ! YUP_EMSCRIPTEN
         glContextLock.enter();
         glContextLocked = true;
@@ -3368,7 +3374,7 @@ void SDLComponentNative::handleEvent (SDL_Event* event)
         {
             YUP_MODULE_DBG (GUI_WINDOWING, "SDL_EVENT_MOUSE_WHEEL " << event->wheel.x << " " << event->wheel.y);
 
-            auto wheelDelta = MouseWheelData { static_cast<float> (event->wheel.x), static_cast<float> (event->wheel.y) };
+            auto wheelDelta = toMouseWheelData (event->wheel);
 
             if (event->wheel.windowID == SDL_GetWindowID (window))
                 processEvent ([this, wheelDelta] { handleMouseWheel (getCursorPosition(), wheelDelta); });

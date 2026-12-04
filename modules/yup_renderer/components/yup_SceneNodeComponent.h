@@ -52,7 +52,8 @@ class SceneSurface;
     attached to them is then not kept: a subclass attaches it from entityChanged().
 
     A node paints nothing and takes no room in a layout: the properties of a 2D component it
-    inherits (its bounds, the layout item ones, the 2D transform, the opacity) have no effect.
+    inherits (its bounds, the layout item ones, the 2D transform) have no effect, but for its
+    opacity, which fades its meshes.
     Its own ones place the node, and are properties like any other, so bindings, style rules,
     transitions and keyframes drive them:
 
@@ -72,6 +73,9 @@ class SceneSurface;
       orients it.
     - `value`: where the node is along its travel and its turn, from 0 to 1.
     - `visible`: false hides the entity, and so everything under it.
+    - `opacity`: from 0 to 1, fades the meshes of the entity and of everything under it, on top
+      of the materials they are drawn with: the opacities of the nodes a mesh is in multiply.
+      A faded mesh is drawn as a blended one (Material::AlphaMode::blend), see OpacityNode.
     - `morphWeights`: [w0, w1, ...], the weight of each morph target of the mesh the entity
       deforms, in the order of the targets, for a node bound to the part of a model that has
       them. A target given no weight keeps the one of the model. Not set, the weights stay as
@@ -96,7 +100,7 @@ class SceneSurface;
     With `node`, a `Node3D` inside a `Model3D` (directly, or inside another bound node of it) is
     bound to an entity of the model instead of making one: `node` is the name of the entity, the
     first one of that name met depth first, or the names leading to it from the root of the
-    model separated by `/`. The node then drives the transform and the visibility of that
+    model separated by `/`. The node then drives the transform, the visibility and the opacity of that
     entity, which it does not own: what it does not set is left as the model has it, and reads
     as nothing, and the entity gets back what the model gave it when the node stops setting it
     or goes. The 3D components inside a bound node make their entities under the entity of the
@@ -285,6 +289,8 @@ public:
     /** @internal */
     void visibilityChanged() override;
     /** @internal */
+    void opacityChanged() override;
+    /** @internal */
     void enablementChanged() override;
     /** @internal */
     void parentHierarchyChanged() override;
@@ -360,6 +366,7 @@ private:
     Entity findModelEntity (String& problem);
     void placeEntity (Entity parentEntity);
     void applyTransform();
+    void applyOpacity();
     Vector3<float> getRestPosition() const;
     std::optional<double> getDraggedValue (Point<float> pointerPosition);
     void updateBounds();
@@ -378,6 +385,7 @@ private:
     bool drivesPosition = false;
     bool drivesRotation = false;
     bool drivesScale = false;
+    bool drivesOpacity = false;
     String nodeName;
     var position;
     var rotation;

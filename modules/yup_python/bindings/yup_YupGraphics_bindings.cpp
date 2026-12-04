@@ -2295,6 +2295,7 @@ void registerYupGraphicsBindings (py::module_& m)
         // Image operations
         .def ("drawImageAt", &Graphics::drawImageAt)
         .def ("drawImage", &Graphics::drawImage)
+        .def ("drawFittedImage", &Graphics::drawFittedImage, "image"_a, "area"_a, "fitting"_a, "justification"_a = Justification::center)
         .def ("drawImageMesh", &Graphics::drawImageMesh, "image"_a, "mesh"_a, "sampling"_a = ImageSampling())
         .def ("drawImageMeshInstanced", [] (Graphics& self, const Image& image, const ImageMesh& mesh, const std::vector<ImageMeshInstance>& instances, ImageSampling sampling)
         {

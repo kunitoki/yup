@@ -62,7 +62,7 @@ jobs:
     runs-on: macos-latest
     needs: [configure]
     if: inputs.tests
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

@@ -30,6 +30,7 @@ def names_of(descriptors):
 
 def registry():
     yup.registerBuiltInComponentTypes()
+    yup.registerGuiWidgetsComponentTypes()
 
     return yup.ComponentTypeRegistry.getInstance()
 

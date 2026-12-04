@@ -1,6 +1,6 @@
 # Tabs
 
-Three classes in `yup_gui` make tabs:
+Three classes in `yup_gui_widgets` make tabs:
 
 - `TabBar` is a strip of tabs with one of them selected. On its own it works as
   a segmented control.

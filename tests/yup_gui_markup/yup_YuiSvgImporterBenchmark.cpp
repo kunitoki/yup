@@ -20,6 +20,7 @@
 */
 
 #include <yup_gui_markup/yup_gui_markup.h>
+#include <yup_gui_code/yup_gui_code.h>
 
 #include <gtest/gtest.h>
 

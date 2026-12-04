@@ -246,8 +246,6 @@ extern char** environ;
 #include "containers/yup_Variant.cpp"
 #include "javascript/yup_JSON.cpp"
 #include "javascript/yup_JSONUtils.cpp"
-#include "javascript/yup_Javascript.cpp"
-#include "yaml/yup_YAML.cpp"
 #include "containers/yup_DynamicObject.cpp"
 #include "xml/yup_XmlDocument.cpp"
 #include "xml/yup_XmlElement.cpp"

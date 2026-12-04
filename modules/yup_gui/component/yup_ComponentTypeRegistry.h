@@ -29,9 +29,9 @@ namespace yup
     A process-wide registry mapping type names to component type infos.
 
     The registry is the single table that drives `.yui` instantiation, the CLI
-    schema, editor completions and Python introspection. Built-in widgets register
-    their type infos through registerBuiltInComponentTypes(); other modules and
-    applications register their own types the same way.
+    schema, editor completions and Python introspection. The yup_gui components register
+    their type infos through registerBuiltInComponentTypes(); other modules, as yup_gui_widgets
+    with registerGuiWidgetsComponentTypes(), and applications register their own types the same way.
 
     Entries point at the shared, statically owned ComponentTypeInfo returned by each
     type's Component::getTypeInfo(), so the registry never owns the infos. A type info

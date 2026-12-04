@@ -313,6 +313,7 @@ text.
 ```cpp
 g.drawImageAt (image, { x, y });          // draw at a point, natural size
 g.drawImage (image, targetRect);          // scale into a rectangle
+g.drawFittedImage (image, area, Fitting::scaleToFit); // fit, crop or tile in an area
 g.drawTexture (gpuTexture, targetRect);   // draw a GPU texture directly
 ```
 

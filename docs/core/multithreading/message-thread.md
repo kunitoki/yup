@@ -65,17 +65,17 @@ void Downloader::run()
 {
     auto data = fetch();
 
-    yup::MessageManager::callAsync ([weakEditor = yup::WeakReference<yup::Component> (editor),
+    yup::MessageManager::callAsync ([safeEditor = yup::Component::SafePointer<Editor> (editor),
                                      data = std::move (data)]
     {
-        if (auto* e = weakEditor.get())
-            static_cast<Editor*> (e)->show (data);
+        if (safeEditor != nullptr)
+            safeEditor->show (data);
     });
 }
 ```
 
 The function may run after the object that posted it is gone. Capture data by
-value, and reach components through a `WeakReference<Component>`, which becomes
+value, and reach components through a `Component::SafePointer`, which becomes
 null when the component is deleted.
 
 `callFunctionOnMessageThread` is the blocking form: it waits until the callback

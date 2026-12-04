@@ -29,6 +29,7 @@ yup_audio_plugin (
     PLUGIN_CREATE_STANDALONE ON
     MODULES
         yup::yup_gui
+        yup::yup_gui_theme
         yup::yup_audio_processors)
 
 target_sources (my_plugin_shared PRIVATE plugin.cpp)

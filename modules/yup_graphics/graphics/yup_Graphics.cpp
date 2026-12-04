@@ -1370,6 +1370,27 @@ void Graphics::drawImage (const Image& image, const Rectangle<float>& targetArea
     renderTexture (image.getTexture(), targetArea);
 }
 
+void Graphics::drawFittedImage (const Image& image, const Rectangle<float>& area, Fitting fitting, Justification justification)
+{
+    if (fitting == Fitting::tile)
+    {
+        setFillImage (image, AffineTransform::translation (area.getX(), area.getY()), { ImageWrap::Repeat, ImageWrap::Repeat, ImageFilter::Linear });
+        setFeather (0.0f);
+        fillRect (area);
+        return;
+    }
+
+    const Rectangle<float> sourceBounds { 0.0f, 0.0f, static_cast<float> (image.getWidth()), static_cast<float> (image.getHeight()) };
+    const auto destBounds = sourceBounds.transformed (sourceBounds.getTransformToFit (area, fitting, justification));
+    if (destBounds.isEmpty())
+        return;
+
+    if (! area.contains (destBounds))
+        setClipPath (area);
+
+    drawImage (image, destBounds);
+}
+
 void Graphics::drawImageMesh (const Image& image, const ImageMesh& mesh, ImageSampling sampling)
 {
     if (! image.createTextureIfNotPresent (context))

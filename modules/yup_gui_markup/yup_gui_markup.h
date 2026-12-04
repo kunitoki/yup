@@ -33,7 +33,8 @@
     license:              ISC
 
     dependencies:         yup_gui
-    optionalDeps:         yup_renderer yup_audio_gui
+    optionalDeps:         yup_gui_widgets yup_gui_code yup_gui_dialogs yup_renderer yup_audio_gui
+    testDeps:             yup_gui_theme
 
   END_YUP_MODULE_DECLARATION
 
@@ -51,6 +52,7 @@
 #include "markup/yup_YuiWriter.h"
 #include "markup/yup_YuiSvgImporter.h"
 #include "markup/yup_YuiTreeDiff.h"
+#include "markup/yup_YuiValueEditor.h"
 #include "markup/yup_YuiBuilder.h"
 #include "markup/yup_YuiDocument.h"
 #include "markup/yup_YuiLoader.h"

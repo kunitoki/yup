@@ -513,6 +513,47 @@ endfunction()
 
 #==============================================================================
 
+# Checks the theme providers among the modules of a target and their dependencies: a module
+# tagged `providesTheme` defines the createApplicationTheme() hook that yup_gui installs at startup.
+function (_yup_module_check_theme_providers context_name module_targets)
+    set (modules_to_visit ${module_targets})
+    set (visited_modules "")
+    set (theme_providers "")
+
+    while (modules_to_visit)
+        list (POP_FRONT modules_to_visit module_name)
+        _yup_module_normalize_dependency_target ("${module_name}" module_target)
+        if (module_target IN_LIST visited_modules OR NOT TARGET "${module_target}")
+            continue()
+        endif()
+
+        get_target_property (module_path "${module_target}" YUP_MODULE_PATH)
+        if (NOT module_path)
+            continue()
+        endif()
+
+        list (APPEND visited_modules "${module_target}")
+
+        get_target_property (module_provides_theme "${module_target}" YUP_MODULE_PROVIDES_THEME)
+        if (module_provides_theme)
+            list (APPEND theme_providers "${module_target}")
+        endif()
+
+        get_target_property (module_dependencies "${module_target}" YUP_MODULE_DEPENDENCIES)
+        list (APPEND modules_to_visit ${module_dependencies})
+    endwhile()
+
+    list (LENGTH theme_providers theme_providers_count)
+    if (theme_providers_count GREATER 1)
+        list (JOIN theme_providers ", " theme_providers_message)
+        _yup_message (FATAL_ERROR "${context_name} links more than one theme provider (${theme_providers_message}): keep a single module tagged providesTheme in MODULES")
+    elseif (theme_providers_count EQUAL 0 AND "yup_gui" IN_LIST visited_modules)
+        _yup_message (WARNING "${context_name} links yup_gui with no theme provider, its components will render unstyled and without fonts: add yup_gui_theme (or another module tagged providesTheme) to MODULES")
+    endif()
+endfunction()
+
+#==============================================================================
+
 function (_yup_module_setup_target module_name
                                    module_path
                                    module_cpp_standard
@@ -818,6 +859,8 @@ function (yup_add_module module_path modules_definitions module_group)
             set (module_cpp_standard "${value}")
         elseif (${key} MATCHES "^needsPython$")
             _yup_boolean_property ("${value}" module_needs_python)
+        elseif (${key} MATCHES "^providesTheme$")
+            _yup_boolean_property ("${value}" module_provides_theme)
         elseif (${key} MATCHES "^upstream$")
             set (module_upstream "${value}")
         elseif (${key} MATCHES "^sha256$")
@@ -843,6 +886,7 @@ function (yup_add_module module_path modules_definitions module_group)
 
     _yup_set_default (module_cpp_standard "20")
     _yup_set_default (module_needs_python OFF)
+    _yup_set_default (module_provides_theme OFF)
     _yup_set_default (module_submodules ON)
     _yup_resolve_variable_paths ("${module_searchpaths}" module_searchpaths)
 
@@ -996,6 +1040,10 @@ function (yup_add_module module_path modules_definitions module_group)
         list (APPEND module_defines ${module_definition})
     endforeach()
 
+    if (module_provides_theme)
+        list (APPEND module_defines YUP_MODULE_PROVIDES_THEME=1)
+    endif()
+
     if ("${module_name}" STREQUAL "yup_audio_plugin_host")
         _yup_collect_audio_plugin_host_dependencies ("${module_defines}" audio_plugin_host_dependencies)
         list (APPEND module_dependencies ${audio_plugin_host_dependencies})
@@ -1117,7 +1165,8 @@ function (yup_add_module module_path modules_definitions module_group)
         YUP_MODULE_FRAMEWORK "${module_frameworks}"
         YUP_MODULE_DEPENDENCIES "${module_dependencies}"
         YUP_MODULE_OPTIONAL_DEPENDENCIES "${module_optionalDeps}"
-        YUP_MODULE_TEST_DEPENDENCIES "${module_testDeps}")
+        YUP_MODULE_TEST_DEPENDENCIES "${module_testDeps}"
+        YUP_MODULE_PROVIDES_THEME "${module_provides_theme}")
 
     # ==== Add Java support for Android if available (after target properties are set)
     if (YUP_PLATFORM_ANDROID AND YUP_BUILD_JAVA_SUPPORT)
@@ -1170,6 +1219,9 @@ macro (yup_add_default_modules modules_path)
     if (YUP_ARG_ENABLE_PYTHON)
         if (NOT YUP_BUILD_WHEEL)
             set (python_modules "Interpreter;Development.Embed")
+            if (NOT DEFINED Python_FIND_VIRTUALENV)
+                set (Python_FIND_VIRTUALENV STANDARD)
+            endif()
         else()
             set (python_modules "Interpreter;Development.Module")
         endif()

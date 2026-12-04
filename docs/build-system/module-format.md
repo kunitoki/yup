@@ -133,6 +133,9 @@ Possible values:
 - testDeps
   - (Optional) A list (space or comma-separated) of modules that the module's **tests** use beyond its own dependencies. They are linked into the test runners only when the module's tests are built, and a change to them reruns those tests in the smart CI.
 
+- providesTheme
+  - (Optional) `ON` when the module defines `yup::createApplicationTheme()`, the theme `yup_gui` installs when the windowing starts (see [Theme providers](../ui/component-styling.md#theme-providers)). Targets linking it get the `YUP_MODULE_PROVIDES_THEME=1` definition. A target lists one such module: `yup_standalone_app` and `yup_audio_plugin` warn when a target links `yup_gui` with none, and fail when it links two.
+
 - website
   - (Optional) A URL linking to useful info about the module.
 

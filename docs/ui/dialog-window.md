@@ -23,6 +23,9 @@ fields. Closing the window, pressing Escape and `dismiss()` report
 A shown dialog is kept alive until it is answered, so the pointer the show
 functions return can be dropped.
 
+**Module:** `yup_gui_dialogs`, on top of `yup_gui_widgets`. Add it to the
+`MODULES` of your target and include `<yup_gui_dialogs/yup_gui_dialogs.h>`.
+
 ## Asking for a name
 
 `showTextInput` is a dialog with one text field, OK and Cancel. The field has
@@ -47,10 +50,20 @@ from:
 
 - **With a component**, the dialog is added where the popups of that component
   go (`getPopupParentComponent()`): the top level component, so it covers the
-  whole window. What is behind is dimmed, clicks on it are swallowed, and the
-  panel sits in the middle and follows the window when it is resized.
-- **Without a component**, the dialog is a window of its own, always on top
-  and centered on the screen the mouse pointer is on.
+  whole window. What is behind is blurred and dimmed, clicks on it are
+  swallowed, and the panel sits in the middle and follows the window when it is
+  resized. The blur is of the parent as it was when the dialog opened. The
+  dialog is always on top in that component: what the interface adds or brings
+  to the front meanwhile stays behind it, and the menus it opens go above it.
+- **Without a component**, the dialog is a window of its own, centered on the
+  screen the mouse pointer is on. The window of the application that has the
+  keyboard focus owns it: the dialog stays in front of it while the application
+  is active, and goes behind the other applications with it. With no such
+  window, or where a window can't be owned (Wayland), it is in front of every
+  window. It has the title bar and
+  the frame of the system, or with `withDecoration (false)` none: the window is
+  then transparent around the panel, which has its round corners and casts its
+  shadow.
 
 To keep the dialogs opened inside a part of the interface within its bounds,
 mark that part as a popup container:
@@ -157,8 +170,10 @@ tracks of the components it holds stand out on it. The first button, the one
 Return chooses, is filled with the default button color. The icon is drawn in
 a round badge of its own color, faded.
 
-`cornerRadius` (12) and `outlineWidth` (1) shape the panel inside a parent. A
-window dialog has square corners, and no border when it is decorated.
+`cornerRadius` (12) and `outlineWidth` (1) shape the panel inside a parent and
+in a window without decoration. A decorated window has the corners and the
+border of the system. `backdropBlur` (8) is the radius the parent is blurred
+with behind a dialog inside it, 0 for none.
 
 ```cpp
 dialog->setColor (DialogWindow::Style::iconColorId, Colors::orange);
@@ -166,7 +181,7 @@ dialog->setColor (DialogWindow::Style::iconColorId, Colors::orange);
 
 ```yui
 style {
-    DialogWindow { cornerRadius: 12; scrimColor: #000000a0; }
+    DialogWindow { cornerRadius: 12; scrimColor: #000000a0; backdropBlur: 4; }
 }
 ```
 

@@ -101,6 +101,15 @@ option (YUP_ENABLE_VULKAN "Build the Vulkan renderer backend (the loader is reso
 option (YUP_ANDROID_VALIDATION_LAYERS "Package the Khronos validation layer from the NDK into Android debug builds" OFF)
 option (YUP_ENABLE_EMSCRIPTEN_THREADS "Build Emscripten targets with threads and shared memory, which audio needs and only cross-origin isolated pages can run" ON)
 
+# SDL subsystems YUP does not use itself, for applications calling SDL directly
+option (YUP_ENABLE_SDL_CAMERA "Build SDL with its camera subsystem" OFF)
+option (YUP_ENABLE_SDL_JOYSTICK "Build SDL with its joystick and gamepad subsystems" OFF)
+option (YUP_ENABLE_SDL_HAPTIC "Build SDL with its haptic subsystem, which needs YUP_ENABLE_SDL_JOYSTICK" OFF)
+option (YUP_ENABLE_SDL_HIDAPI "Build SDL with its HIDAPI subsystem, and the HIDAPI drivers of the joystick subsystem" OFF)
+option (YUP_ENABLE_SDL_POWER "Build SDL with its power subsystem" OFF)
+option (YUP_ENABLE_SDL_SENSOR "Build SDL with its sensor subsystem" OFF)
+option (YUP_ENABLE_SDL_TRAY "Build SDL with its system tray subsystem" OFF)
+
 #==============================================================================
 
 # Common includes

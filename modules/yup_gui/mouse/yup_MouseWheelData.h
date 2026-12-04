@@ -26,7 +26,8 @@ namespace yup
 /** Data associated with mouse wheel events.
 
     This class encapsulates information about the movement of the mouse wheel,
-    including the amount of scrolling in both the horizontal and vertical directions.
+    including the amount of scrolling in both the horizontal and vertical directions
+    and whether the system reverses the scroll direction.
 
     @see MouseListener::mouseWheel
 */
@@ -37,10 +38,11 @@ public:
     /** Default constructor. */
     constexpr MouseWheelData() noexcept = default;
 
-    /** Constructor with delta values. */
-    constexpr MouseWheelData (float deltaX, float deltaY) noexcept
+    /** Constructor with delta values and whether the system reverses the scroll direction. */
+    constexpr MouseWheelData (float deltaX, float deltaY, bool reversed = false) noexcept
         : deltaX (deltaX)
         , deltaY (deltaY)
+        , reversed (reversed)
     {
     }
 
@@ -76,7 +78,7 @@ public:
     */
     constexpr MouseWheelData withDeltaX (float newDeltaX) const noexcept
     {
-        return { newDeltaX, deltaY };
+        return { newDeltaX, deltaY, reversed };
     }
 
     //==============================================================================
@@ -104,22 +106,54 @@ public:
     */
     constexpr MouseWheelData withDeltaY (float newDeltaY) const noexcept
     {
-        return { deltaX, newDeltaY };
+        return { deltaX, newDeltaY, reversed };
+    }
+
+    //==============================================================================
+    /** Returns true when the system reverses the scroll direction, as natural scrolling does on macOS.
+
+        The scroll amounts are the ones the system reports: when reversed they have the opposite
+        sign of the movement of the wheel or the fingers, negate them to get it back.
+    */
+    constexpr bool isReversed() const noexcept
+    {
+        return reversed;
+    }
+
+    /** Sets whether the system reverses the scroll direction.
+
+        @param shouldBeReversed True when the scroll direction is reversed.
+        @return A reference to this MouseWheelData object.
+    */
+    constexpr MouseWheelData& setReversed (bool shouldBeReversed) noexcept
+    {
+        reversed = shouldBeReversed;
+        return *this;
+    }
+
+    /** Returns a new MouseWheelData object with the specified reversed state.
+
+        @param shouldBeReversed True when the scroll direction is reversed.
+        @return A new MouseWheelData object with the updated reversed state.
+    */
+    constexpr MouseWheelData withReversed (bool shouldBeReversed) const noexcept
+    {
+        return { deltaX, deltaY, shouldBeReversed };
     }
 
     //==============================================================================
     /** Compares two MouseWheelData objects for equality.
     
-        @return True if both objects have the same deltaX and deltaY values, false otherwise.
+        @return True if both objects have the same deltaX, deltaY and reversed values, false otherwise.
     */
     constexpr bool operator== (const MouseWheelData& other) const noexcept
     {
-        return deltaX == other.deltaX && deltaY == other.deltaY;
+        return deltaX == other.deltaX && deltaY == other.deltaY && reversed == other.reversed;
     }
 
     /** Compares two MouseWheelData objects for inequality.
     
-        @return True if the objects have different deltaX or deltaY values, false otherwise.
+        @return True if the objects have different deltaX, deltaY or reversed values, false otherwise.
     */
     constexpr bool operator!= (const MouseWheelData& other) const noexcept
     {
@@ -129,6 +163,7 @@ public:
 private:
     float deltaX = 0.0f;
     float deltaY = 0.0f;
+    bool reversed = false;
 };
 
 } // namespace yup

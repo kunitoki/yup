@@ -22,6 +22,16 @@
 namespace yup
 {
 
+#if YUP_MODULE_AVAILABLE_yup_gui_code
+// Defined by yup_gui_code: declared here rather than including that module for one function
+YUP_API void registerGuiCodeComponentTypes();
+#endif
+
+#if YUP_MODULE_AVAILABLE_yup_gui_dialogs
+// Defined by yup_gui_dialogs: declared here rather than including that module for one function
+YUP_API void registerGuiDialogsComponentTypes();
+#endif
+
 #if YUP_MODULE_AVAILABLE_yup_renderer
 // Defined by yup_renderer: declared here rather than including that module for one function
 YUP_API void registerSceneComponentTypes();
@@ -35,6 +45,21 @@ YUP_API void registerAudioGuiComponentTypes();
 void registerYuiComponentTypes()
 {
     registerBuiltInComponentTypes();
+
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
+    static std::once_flag widgetsOnce;
+    std::call_once (widgetsOnce, registerGuiWidgetsComponentTypes);
+#endif
+
+#if YUP_MODULE_AVAILABLE_yup_gui_code
+    static std::once_flag codeOnce;
+    std::call_once (codeOnce, registerGuiCodeComponentTypes);
+#endif
+
+#if YUP_MODULE_AVAILABLE_yup_gui_dialogs
+    static std::once_flag dialogsOnce;
+    std::call_once (dialogsOnce, registerGuiDialogsComponentTypes);
+#endif
 
 #if YUP_MODULE_AVAILABLE_yup_renderer
     static std::once_flag once;
@@ -139,6 +164,24 @@ var readEditedValue (const BindingGraph& bindings, const Component& component, c
 
     return type == ComponentProperty::Type::integer ? var (roundToInt (*number)) : var (*number);
 }
+
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
+// The value editor a builder comes with: the InPlaceTextEditor of yup_gui_widgets
+class InPlaceValueEditor final : public YuiValueEditor
+{
+public:
+    void open (Component& anchor, const String& text, Component* parent, Commit onCommit) override
+    {
+        editor.onCommit = std::move (onCommit);
+        editor.open (anchor, text, parent);
+    }
+
+    void close() override { editor.close(); }
+
+private:
+    InPlaceTextEditor editor;
+};
+#endif
 
 // Where an element is in its document, as the indices leading to it from the root
 String makeElementKey (const DataTree& element)
@@ -410,6 +453,10 @@ YuiBuilder::YuiBuilder()
     , listWatcher (std::make_unique<ListWatcher> (*this))
 {
     registerYuiComponentTypes();
+
+#if YUP_MODULE_AVAILABLE_yup_gui_widgets
+    valueEditor = std::make_unique<InPlaceValueEditor>();
+#endif
 
     bindings.onDiagnostic = [this] (Component* target, const Identifier& property, const String& message)
     {
@@ -749,7 +796,9 @@ void YuiBuilder::resetBindings (bool keepsPresses)
     pending.clear();
     connections.clear();
     watchers.clear();
-    valueEditor.close();
+
+    if (valueEditor != nullptr)
+        valueEditor->close();
 
     if (! keepsPresses)
         valueDrags.clear();
@@ -921,6 +970,14 @@ void YuiBuilder::setFactoryForId (const String& id, Factory factory)
         idFactories[id] = std::make_shared<const Factory> (std::move (factory));
     else
         idFactories.erase (id);
+}
+
+void YuiBuilder::setValueEditor (std::unique_ptr<YuiValueEditor> editor)
+{
+    if (valueEditor != nullptr)
+        valueEditor->close();
+
+    valueEditor = std::move (editor);
 }
 
 // The name an element leaves its component to the application with, empty when it does not
@@ -2774,6 +2831,9 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
         }
         else if (editAnchor != nullptr)
         {
+            if (valueEditor == nullptr)
+                return fail ("edit has no value editor to open: link yup_gui_widgets, or set one with setValueEditor");
+
             if ((call.arguments.size() != 1 && call.arguments.size() != 3) || ! namesProperty (call.arguments[0]))
                 return fail ("edit expects the property to edit, as element.property, then the text shown and the value of the text typed, or neither");
 
@@ -3055,13 +3115,13 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
                     auto* anchor = step.anchor.get();
 
                     // Nothing is edited of a component that is disabled, as a control that is locked
-                    if (target == nullptr || anchor == nullptr || ! target->isEnabled())
+                    if (owner.valueEditor == nullptr || target == nullptr || anchor == nullptr || ! target->isEnabled())
                         continue;
 
                     const auto text = step.shown != nullptr ? toEditedText (step.shown->evaluate())
                                                             : readEditedText (owner.bindings, *target, step.name);
 
-                    owner.valueEditor.onCommit = [&owner, heldScope, heldSteps, &step, localValues] (const String& typed)
+                    auto onCommit = [&owner, heldScope, heldSteps, &step, localValues] (const String& typed)
                     {
                         auto* edited = step.target.get();
 
@@ -3098,7 +3158,7 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
                     while (ancestor != nullptr && ancestor != root)
                         ancestor = ancestor->getParentComponent();
 
-                    owner.valueEditor.open (*anchor, text, ancestor != nullptr ? parent : root);
+                    owner.valueEditor->open (*anchor, text, ancestor != nullptr ? parent : root, std::move (onCommit));
                 }
                 else if (step.kind == Step::Kind::write)
                 {

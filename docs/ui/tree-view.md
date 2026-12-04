@@ -1,6 +1,6 @@
 # Tree View
 
-`TreeView` (module `yup_gui`) shows a hierarchy of items as an indented,
+`TreeView` (module `yup_gui_widgets`) shows a hierarchy of items as an indented,
 scrollable list. You describe the hierarchy with `TreeViewItem` subclasses; the
 view shows the items whose parents are open, one row each. The rows live in an
 internal `ListBox`, so scrolling, recycling, selection and keyboard navigation

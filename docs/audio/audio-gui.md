@@ -115,6 +115,9 @@ again as soon as a level moves. A hidden meter reports no level.
 
 ## Waveforms and thumbnails
 
+The waveform classes are compiled when `yup_audio_formats` is linked too: list
+it in the `MODULES` of your target next to `yup_audio_gui`.
+
 `AudioViewComponent` draws a zoomable, scrollable multi-channel waveform. Give it
 a buffer that outlives the view, or a reader it takes ownership of:
 
@@ -413,6 +416,9 @@ once, with the spring-back and `onDragEnd`, so a gesture never stays open.
 
 ## Graph editor
 
+The graph editor is compiled when `yup_audio_graph` is linked too: list it in
+the `MODULES` of your target next to `yup_audio_gui`.
+
 `AudioGraphComponent` is a zoomable, pannable node editor for an
 [audio graph](audio-graph.md). The graph model stays the source of truth: the
 component draws node views and wires, and turns user gestures into requests that
@@ -529,7 +535,7 @@ a [`.yui` document](../ui/yui/documents.md) creates:
 | `SpectrumAnalyzer` | `SpectrumAnalyzerComponent` | `setState()` with a `SpectrumAnalyzerState` |
 | `Spectrogram` | `SpectrogramComponent` | `setState()` with a `SpectrumAnalyzerState` |
 | `KMeter` | `KMeterComponent` | `setState()` with a `KMeterState` |
-| `AudioView` | `AudioViewComponent` | `setSource()` with a buffer or a reader |
+| `AudioView` (with `yup_audio_formats`) | `AudioViewComponent` | `setSource()` with a buffer or a reader |
 | `CartesianPlane` | `CartesianPlane` | The signals, the grid lines and the axis labels |
 
 The document writes how a component looks and behaves. What it shows belongs
