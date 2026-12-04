@@ -155,6 +155,7 @@ function (_yup_audio_plugin_create_au)
         "-framework AudioToolbox"
         "-framework CoreAudio"
         "-framework CoreFoundation"
+        "-framework CoreMIDI"
         "-framework AppKit")
 
     _yup_module_apply_arc_to_target_sources (${target_name}_au_plugin
