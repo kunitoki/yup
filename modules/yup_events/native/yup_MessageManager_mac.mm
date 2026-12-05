@@ -432,17 +432,17 @@ void initialiseNSApplication()
     }
 }
 
-static bool runNSApplication(int millisecondsToRunFor, Atomic<int>& quitMessagePosted)
+static bool runNSApplication(double millisecondsToRunFor, Atomic<int>& quitMessagePosted)
 {
     jassert(millisecondsToRunFor >= 0);
 
-    auto endTime = Time::currentTimeMillis() + millisecondsToRunFor;
+    auto endTime = Time::getMillisecondCounterHiRes() + millisecondsToRunFor;
 
     while (quitMessagePosted.get() == 0)
     {
         YUP_AUTORELEASEPOOL
         {
-            auto msRemaining = endTime - Time::currentTimeMillis();
+            auto msRemaining = endTime - Time::getMillisecondCounterHiRes();
             if (msRemaining <= 0)
                 break;
 
@@ -483,13 +483,15 @@ void MessageManager::runDispatchLoop()
     // must only be called by the message thread!
     jassert(isThisTheMessageThread());
 
-    constexpr int millisecondsToRunFor = static_cast<int>(1000.0f / 60.0f); // TODO
+    auto nextCallbackTime = Time::getMillisecondCounterHiRes();
 
     while (quitMessagePosted.get() == 0)
     {
         YUP_TRY
         {
-            if (runNSApplication(millisecondsToRunFor, quitMessagePosted))
+            nextCallbackTime = getNextEventLoopCallbackTime(nextCallbackTime);
+
+            if (runNSApplication(nextCallbackTime - Time::getMillisecondCounterHiRes(), quitMessagePosted))
             {
                 if (loopCallback)
                     loopCallback();

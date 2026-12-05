@@ -104,6 +104,31 @@ public:
 #endif
 
     //==============================================================================
+    /** Sets the interval at which runDispatchLoop() reads the events of the windowing system.
+
+        This is when windows receive their input and when polled devices, such as gamepads,
+        are updated. The reads are evenly spaced, however many messages are dispatched in
+        between, and the messages keep at least half of the interval when a read is slow.
+
+        A shorter interval reads the devices more often, and wakes the message thread more
+        often. The default is 16 milliseconds on macOS, Windows, Linux and Android.
+        The loops of iOS and Emscripten are paced by the system and don't use it.
+
+        This can be called from any thread.
+
+        @param milliseconds  the interval, raised to 1 when it is lower
+
+        @see getEventLoopInterval
+    */
+    void setEventLoopInterval (int milliseconds) noexcept;
+
+    /** Returns the interval at which runDispatchLoop() reads the events of the windowing system.
+
+        @see setEventLoopInterval
+    */
+    int getEventLoopInterval() const noexcept;
+
+    //==============================================================================
     /** Asynchronously invokes a function or C++11 lambda on the message thread.
 
         @returns  true if the message was successfully posted to the message queue,
@@ -334,7 +359,8 @@ public:
     //==============================================================================
     /** @internal Register an event loop callback that will be processed as the event dispatch loop.
 
-        Only one event loop callback can be registered at any time.
+        Only one event loop callback can be registered at any time. The dispatch loop calls it
+        every getEventLoopInterval() milliseconds.
     */
     void registerEventLoopCallback (std::function<void()> loopCallbackToSet);
 
@@ -364,8 +390,14 @@ private:
     Atomic<int> quitMessagePosted { 0 }, quitMessageReceived { 0 };
     Atomic<Thread::ThreadID> messageThreadId;
     Atomic<Thread::ThreadID> threadWithLock;
-    std::function<void()> loopCallback = [] {};
+    std::function<void()> loopCallback;
     std::vector<std::function<void()>> shutdownCallbacks;
+
+    static constexpr int defaultEventLoopInterval = 16;
+
+    Atomic<int> eventLoopInterval { defaultEventLoopInterval };
+
+    double getNextEventLoopCallbackTime (double previousTime) const noexcept;
 
     static bool postMessageToSystemQueue (MessageBase*);
     static void* exitModalLoopCallback (void*);

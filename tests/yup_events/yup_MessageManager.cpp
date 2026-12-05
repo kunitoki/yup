@@ -78,6 +78,19 @@ TEST_F (MessageManagerTests, HasStopMessageNotBeenSentInitially)
     EXPECT_FALSE (mm->hasStopMessageBeenSent());
 }
 
+TEST_F (MessageManagerTests, EventLoopIntervalIsAtLeastOneMillisecond)
+{
+    const auto previousInterval = mm->getEventLoopInterval();
+
+    mm->setEventLoopInterval (4);
+    EXPECT_EQ (4, mm->getEventLoopInterval());
+
+    mm->setEventLoopInterval (0);
+    EXPECT_EQ (1, mm->getEventLoopInterval());
+
+    mm->setEventLoopInterval (previousInterval);
+}
+
 #if YUP_EMSCRIPTEN && YUP_ENABLE_ALLOCATION_HOOKS
 TEST_F (MessageManagerTests, TriggerAsyncUpdateDoesNotAllocate)
 {

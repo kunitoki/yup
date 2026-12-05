@@ -278,7 +278,8 @@ YUP_API void YUP_CALLTYPE initialiseYup_Windowing()
                 break;
         }
 
-#if ! YUP_WASM
+#if YUP_IOS
+        // The dispatch loop of iOS calls this back to back, the others wait in between
         if (! timeoutDetector.hasTimedOut())
             Thread::sleep (1);
 #endif

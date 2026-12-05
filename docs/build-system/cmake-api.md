@@ -128,6 +128,8 @@ SDL links the system libraries and frameworks of each subsystem, and every targe
 
 YUP starts the video and events subsystems only, so start the others with `SDL_InitSubSystem` (`SDL_INIT_GAMEPAD`, `SDL_INIT_CAMERA`, ...). YUP reads the SDL event queue: get their events with `SDL_AddEventWatch`.
 
+YUP pumps SDL every `MessageManager::getEventLoopInterval()` milliseconds and not while the message thread is busy, so what SDL only updates when pumped, like gamepads and sensors, is read at that rate: shorten it with `setEventLoopInterval`. For updates that don't depend on the message thread set `SDL_HINT_AUTO_UPDATE_JOYSTICKS` (or `SDL_HINT_AUTO_UPDATE_SENSORS`) to `0` and call `SDL_UpdateGamepads` (or `SDL_UpdateSensors`) from a thread of the application, the same one that started the subsystem: the event watch is then called on that thread.
+
 ### `YUP_BUILD_BENCHMARKS`
 
 Controls whether targets are added for benchmark projects. OFF by default.

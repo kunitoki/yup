@@ -111,6 +111,23 @@ void MessageManager::registerEventLoopCallback (std::function<void()> loopCallba
     loopCallback = std::move (loopCallbackToSet);
 }
 
+void MessageManager::setEventLoopInterval (int milliseconds) noexcept
+{
+    eventLoopInterval = jmax (1, milliseconds);
+}
+
+int MessageManager::getEventLoopInterval() const noexcept
+{
+    return eventLoopInterval.get();
+}
+
+double MessageManager::getNextEventLoopCallbackTime (double previousTime) const noexcept
+{
+    const auto interval = static_cast<double> (eventLoopInterval.get());
+
+    return jmax (previousTime + interval, Time::getMillisecondCounterHiRes() + interval * 0.5);
+}
+
 //==============================================================================
 void MessageManager::registerShutdownCallback (std::function<void()> shutdownCallbackToAdd)
 {
@@ -122,7 +139,8 @@ void MessageManager::registerShutdownCallback (std::function<void()> shutdownCal
 //==============================================================================
 #if ! (YUP_APPLE || YUP_WASM)
 // implemented in platform-specific code (yup_Messaging_linux.cpp, yup_Messaging_android.cpp and yup_Messaging_windows.cpp)
-bool yup_dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages);
+// Waits for a message up to a number of milliseconds, forever when it is negative, and returns whether one was dispatched
+bool yup_dispatchNextMessageOnSystemQueue (int millisecondsToWait);
 
 class MessageManager::QuitMessage final : public MessageManager::MessageBase
 {
@@ -142,17 +160,38 @@ void MessageManager::runDispatchLoop()
 {
     jassert (isThisTheMessageThread()); // must only be called by the message thread
 
+    auto nextCallbackTime = Time::getMillisecondCounterHiRes();
+
     while (quitMessageReceived.get() == 0)
     {
         YUP_TRY
         {
-            loopCallback();
+            int millisecondsToWait = -1;
 
-            if (quitMessageReceived.get() != 0)
-                break;
+            if (loopCallback != nullptr)
+            {
+                if (Time::getMillisecondCounterHiRes() >= nextCallbackTime)
+                {
+                    loopCallback();
 
-            if (! yup_dispatchNextMessageOnSystemQueue (false))
-                Thread::sleep (1);
+                    if (quitMessageReceived.get() != 0)
+                        break;
+
+                    nextCallbackTime = getNextEventLoopCallbackTime (nextCallbackTime);
+                }
+
+                millisecondsToWait = jmax (1, static_cast<int> (std::ceil (nextCallbackTime - Time::getMillisecondCounterHiRes())));
+            }
+
+            const auto isStopping = quitMessagePosted.get() != 0;
+
+            if (! yup_dispatchNextMessageOnSystemQueue (isStopping ? 0 : millisecondsToWait))
+            {
+                if (isStopping)
+                    quitMessageReceived = true;
+                else if (millisecondsToWait < 0)
+                    Thread::sleep (1);
+            }
         }
         YUP_CATCH_EXCEPTION
     }
@@ -179,9 +218,10 @@ bool MessageManager::runDispatchLoopUntil (int millisecondsToRunFor)
     {
         YUP_TRY
         {
-            loopCallback();
+            if (loopCallback != nullptr)
+                loopCallback();
 
-            if (! yup_dispatchNextMessageOnSystemQueue (millisecondsToRunFor >= 0))
+            if (! yup_dispatchNextMessageOnSystemQueue (millisecondsToRunFor >= 0 ? 0 : -1))
                 Thread::sleep (1);
         }
         YUP_CATCH_EXCEPTION

@@ -331,18 +331,12 @@ static void installKeyboardBreakHandler()
 
 //==============================================================================
 // this function expects that it will NEVER be called simultaneously for two concurrent threads
-bool yup_dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages)
+bool yup_dispatchNextMessageOnSystemQueue (int millisecondsToWait)
 {
     for (;;)
     {
         if (LinuxErrorHandling::keyboardBreakOccurred)
             YUPApplicationBase::quit();
-
-        if (auto* mm = MessageManager::getInstanceWithoutCreating())
-        {
-            if (mm->hasStopMessageBeenSent())
-                return false;
-        }
 
         auto* runLoop = InternalRunLoop::getInstanceWithoutCreating();
         if (runLoop == nullptr)
@@ -351,10 +345,17 @@ bool yup_dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages)
         if (runLoop->dispatchPendingEvents())
             break;
 
-        if (returnIfNoPendingMessages)
+        if (millisecondsToWait == 0)
             return false;
 
-        runLoop->sleepUntilNextEvent (2000);
+        if (auto* mm = MessageManager::getInstanceWithoutCreating())
+        {
+            if (mm->hasStopMessageBeenSent())
+                return false;
+        }
+
+        if (! runLoop->sleepUntilNextEvent (millisecondsToWait < 0 ? 2000 : millisecondsToWait) && millisecondsToWait > 0)
+            return false;
     }
 
     return true;
