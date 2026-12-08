@@ -4,6 +4,8 @@ on:
   push:
     branches-ignore:
       - gh-pages
+    paths-ignore:
+      - "modules/*/tools/vscode-*/**"
   workflow_dispatch:
     inputs:
       base:
