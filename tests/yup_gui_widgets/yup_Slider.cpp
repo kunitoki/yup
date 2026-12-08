@@ -1340,9 +1340,15 @@ TEST_F (SliderTest, TheTrackLeavesRoomForTheThumbAsLargeAsItIsStyled)
 class SliderGpuTest : public ::testing::Test
 {
 protected:
+    /** The shaders of Rive are compiled synchronously, as in ComponentEffectGpuTest: what its
+        fallback shaders draw in the meantime is a level off.
+    */
     static void SetUpTestSuite()
     {
-        gpuContext = GraphicsContext::createContext (GpuPlatform::Metal, {});
+        GraphicsContext::Options options;
+        options.synchronousShaderCompilations = true;
+
+        gpuContext = GraphicsContext::createContext (GpuPlatform::Metal, options);
         if (gpuContext == nullptr)
             return;
 
