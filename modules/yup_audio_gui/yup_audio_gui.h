@@ -77,6 +77,7 @@
 #include "displays/yup_CartesianPlane.h"
 #include "metering/yup_KMeterComponent.h"
 #include "binding/yup_AudioParameterBindingProvider.h"
+#include "binding/yup_GenericAudioProcessorEditor.h"
 #include "binding/yup_AudioGuiComponentTypes.h"
 
 #if YUP_MODULE_AVAILABLE_yup_audio_formats

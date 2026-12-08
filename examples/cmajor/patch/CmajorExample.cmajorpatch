@@ -1,0 +1,12 @@
+{
+    "CmajorVersion":    1,
+    "ID":               "org.yup.examples.cmajor",
+    "version":          "1.0",
+    "name":             "YupCmajor",
+    "description":      "A small polyphonic synth written in Cmajor.",
+    "category":         "generator",
+    "manufacturer":     "yup",
+    "isInstrument":     true,
+
+    "source":           "CmajorExample.cmajor"
+}

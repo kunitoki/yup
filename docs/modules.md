@@ -573,6 +573,22 @@ flowchart LR
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
 ```
 
+### yup_cmajor
+
+Runs [Cmajor](https://cmajor.dev) patches as `AudioProcessor`s, from the C++
+class the Cmajor tools generate for them when building: no JIT and nothing of
+Cmajor is linked. Without an editor of its own, a patch opens the generic
+editor when `yup_audio_gui` is linked. See [Cmajor patches](audio/cmajor.md).
+
+```mermaid
+flowchart LR
+    yup_cmajor:::self --> yup_audio_processors
+    yup_cmajor -. optional .-> yup_audio_gui:::opt
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+    classDef opt fill:#fff7ed,color:#9a3412,stroke:#fb923c,stroke-dasharray:2 2;
+```
+
 ### yup_audio_plugin_client
 
 Wrap your own `AudioProcessor` as a CLAP or VST3 plugin (and a standalone app).
@@ -712,6 +728,8 @@ flowchart TD
 
     agraph[yup_audio_graph] --> aproc
     agraph --> data
+
+    cmajor[yup_cmajor] --> aproc
 
     aclient[yup_audio_plugin_client] --> aproc
     aclient --> gui

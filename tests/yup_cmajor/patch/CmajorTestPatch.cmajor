@@ -1,0 +1,68 @@
+/*
+    The patch tests/yup_cmajor runs. After editing it, generate its class again with the Cmajor
+    release pinned in cmake/tools/yup_cmajor_generate.cmake:
+
+        cmaj generate --target=cpp --maxFramesPerBlock=64 --output=CmajorTestPatch.h CmajorTestPatch.cmajorpatch
+*/
+processor CmajorTestPatch  [[ main ]]
+{
+    input stream float<2> in;
+    input stream float sidechain;
+    output stream float<2> out;
+    output stream float64 frames;
+
+    input event std::midi::Message midiIn;
+    output event std::midi::Message midiOut;
+
+    input event std::timeline::Tempo tempoIn;
+    input event std::timeline::TimeSignature timeSignatureIn;
+    input event std::timeline::TransportState transportIn;
+    input event std::timeline::Position positionIn;
+
+    input value float gain    [[ name: "Gain", min: 0.0, max: 2.0, init: 1.0, unit: "x", group: "Main" ]];
+    input event float offset  [[ name: "Offset", min: -1.0, max: 1.0, init: 0.0, text: "%+2f" ]];
+    input value bool mute     [[ name: "Mute", boolean ]];
+    input value int32 mode    [[ name: "Mode", text: "Thru|Half|Double", automatable: false ]];
+    input value float cutoff  [[ name: "Cutoff", min: 20, max: 20000, mid: 1000, init: 440, unit: "Hz" ]];
+
+    output value float tempo          [[ name: "Tempo", min: 0, max: 300 ]];
+    output value int32 numerator      [[ min: 0, max: 32 ]];
+    output value float64 quarterNote  [[ min: 0, max: 100000 ]];
+    output event bool playing;
+    output event int32 note           [[ min: 0, max: 127 ]];
+    output event (float, int32) pair;
+
+    float offsetValue;
+    int64 frame;
+
+    event offset (float newOffset)                                  { offsetValue = newOffset; }
+    event tempoIn (std::timeline::Tempo newTempo)                   { tempo <- newTempo.bpm; }
+    event timeSignatureIn (std::timeline::TimeSignature signature)  { numerator <- signature.numerator; }
+    event transportIn (std::timeline::TransportState state)         { playing <- state.isPlaying(); }
+    event positionIn (std::timeline::Position newPosition)          { quarterNote <- newPosition.quarterNote; }
+
+    event midiIn (std::midi::Message message)
+    {
+        midiOut <- message;
+        note <- (message.message >> 8) & 127;
+        pair <- float (message.message & 127) / 127.0f;
+        pair <- message.message >> 16;
+    }
+
+    void main()
+    {
+        loop
+        {
+            let scale = mode == 1 ? 0.5f : (mode == 2 ? 2.0f : 1.0f);
+
+            if (mute)
+                out <- float<2> (0.0f, 0.0f);
+            else
+                out <- in * (gain * scale) + offsetValue + sidechain;
+
+            frames <- float64 (frame);
+            frame++;
+            advance();
+        }
+    }
+}

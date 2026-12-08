@@ -49,6 +49,7 @@
 #include "displays/yup_CartesianPlane.cpp"
 #include "metering/yup_KMeterComponent.cpp"
 #include "binding/yup_AudioParameterBindingProvider.cpp"
+#include "binding/yup_GenericAudioProcessorEditor.cpp"
 #include "binding/yup_AudioGuiComponentTypes.cpp"
 
 #if YUP_MODULE_AVAILABLE_yup_audio_formats

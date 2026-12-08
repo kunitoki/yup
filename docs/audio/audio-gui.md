@@ -2,8 +2,8 @@
 
 `yup_audio_gui` holds the components an audio application usually needs on
 screen: device settings, level meters, waveform views, spectrum analyzers and
-spectrograms, plots, a MIDI keyboard with its wheels, and the node editor of the
-[audio graph](audio-graph.md). The displays read data that the audio thread
+spectrograms, plots, a MIDI keyboard with its wheels, the node editor of the
+[audio graph](audio-graph.md) and a generic editor for processors. The displays read data that the audio thread
 pushes into lock-free state objects, so the audio callback never touches a
 component.
 
@@ -522,6 +522,24 @@ Each parameter holds its real (not normalized) value. Edits from the UI become
 change gestures that the host records as automation, and read-only parameters
 ignore them. The editor must outlive the provider, and parameter IDs must be
 valid identifiers.
+
+## Generic editor
+
+`GenericAudioProcessorEditor` is an editor for a processor that has none of its
+own: a row for each parameter, with its name and a control.
+
+```cpp
+yup::AudioProcessorEditor* MyProcessor::createEditor()
+{
+    return new yup::GenericAudioProcessorEditor (*this);
+}
+```
+
+A parameter of two values is a switch, an enumerated one a list and any other a
+slider with the range and the skew of the parameter, next to its value as text.
+A meter is a bar. Rows come in the order of the parameters, under their module
+path when they have one, and scroll when they don't fit. The controls write
+inside a change gesture and follow the changes made by the host.
 
 ## In `.yui` documents
 

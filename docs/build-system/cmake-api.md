@@ -690,6 +690,60 @@ See [Hot reloading `.yui` files](../ui/yui/hot-reload.md),
 
 ---
 
+### `yup_add_cmajor_patch`
+
+```cmake
+yup_add_cmajor_patch(<library_name>
+    PATCH                  <file.cmajorpatch>
+    [MAX_FRAMES_PER_BLOCK  <frames>])
+```
+
+Generates the C++ class of a [Cmajor patch](../audio/cmajor.md) with
+`cmaj generate --target=cpp`, for `yup::CmajorProgram::fromGenerated`. Link
+`<library_name>` and include `<patch>.h`, named after the patch file: it defines
+a class named after the main processor of the patch, in the global namespace.
+
+#### Arguments
+
+| Argument | Meaning |
+|----------|---------|
+| `PATCH` | The manifest of the patch. |
+| `MAX_FRAMES_PER_BLOCK` | The most frames the class renders at once, 512 by default. Longer blocks are rendered in several times. |
+
+#### When it runs
+
+The class is generated when building, and nothing is read from the patch when
+configuring. Editing the manifest, a source or a file the patch loads generates
+it again and builds what includes it, without CMake running again: the files
+are tracked through a dependency file written with the class, so a source
+added to the manifest is followed too.
+
+#### The cmaj tool
+
+| Host | Where `cmaj` comes from |
+|------|-------------------------|
+| macOS, Linux (x64, arm64) | The pinned Cmajor release, downloaded into the build tree by the first build needing it. |
+| Windows | Cmajor ships as an installer there: install it and set `YUP_CMAJOR_TOOL`. |
+
+`YUP_CMAJOR_TOOL` is a cache variable holding the path of a `cmaj` executable to
+use instead, on any host.
+
+#### Example
+
+```cmake
+yup_add_cmajor_patch (my_synth_patch PATCH "patch/MySynth.cmajorpatch")
+
+target_link_libraries (my_synth_shared PRIVATE my_synth_patch)
+```
+
+```cpp
+#include "MySynth.h"
+
+auto program = yup::CmajorProgram::fromGenerated<MySynth>();
+```
+
+---
+
 ### `yup_add_test_runner`
 
 Adds YUP's shared GoogleTest runner to a test executable, so each test target
