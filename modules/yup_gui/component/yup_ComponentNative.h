@@ -749,9 +749,25 @@ public:
     //==============================================================================
     /** Gets the native handle for the component.
 
+        This is the NSWindow on macOS, the UIWindow on iOS, the HWND on Windows, the X11 window on Linux and the
+        ANativeWindow on Android, or nullptr when the platform has none to hand out (Wayland, the web).
+
         @return The native handle as a void pointer.
+
+        @see getNativeSurfaceHandle
     */
     virtual void* getNativeHandle() const = 0;
+
+    /** Gets the native surface the component is drawn to.
+
+        This is the wl_surface on Wayland, where getNativeHandle() returns nullptr, and the same as
+        getNativeHandle() elsewhere.
+
+        @return The native surface as a void pointer.
+
+        @see getNativeHandle
+    */
+    virtual void* getNativeSurfaceHandle() const { return getNativeHandle(); }
 
     //==============================================================================
     /** Gets the Rive factory associated with this component.

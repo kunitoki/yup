@@ -66,8 +66,15 @@ cmake --build build --config Release
 
 **Linux:**
 ```bash
-cmake -G "Ninja" . -B build
+cmake -G "Ninja Multi-Config" . -B build
 cmake --build build --config Release
+```
+
+Or with single-config Ninja:
+
+```bash
+cmake -G "Ninja" -DCMAKE_BUILD_TYPE=Release . -B build
+cmake --build build
 ```
 
 ### Building universal binaries for macOS
@@ -787,12 +794,14 @@ On macOS, `PLUGIN_CODESIGN_TEAM` also sets the `DEVELOPMENT_TEAM` Xcode attribut
 
 ### Plugin Install Locations
 
-Plugins are automatically copied/symlinked after building when `PLUGIN_COPY_AFTER_BUILD` is ON (the default).
+Plugins are automatically copied/symlinked after building when `PLUGIN_COPY_AFTER_BUILD` is ON (the default). An installed
+plugin of the same name is replaced: turn the option OFF to keep a build inside its build directory.
 
-| Format | macOS |
-|---|---|
-| CLAP | `~/Library/Audio/Plug-Ins/CLAP/` |
-| VST3 | `~/Library/Audio/Plug-Ins/VST3/` |
-| AU | `~/Library/Audio/Plug-Ins/Components/` |
-| AUv3 | `~/Library/Audio/Plug-Ins/AppExtensions/` |
-| AAX | `~/Library/Application Support/Avid/Audio/Plug-Ins/` |
+| Format | macOS | Linux |
+|---|---|---|
+| CLAP | `~/Library/Audio/Plug-Ins/CLAP/` | `~/.clap/` |
+| VST3 | `~/Library/Audio/Plug-Ins/VST3/` | `~/.vst3/` |
+| LV2 | `~/Library/Audio/Plug-Ins/LV2/` | `~/.lv2/` |
+| AU | `~/Library/Audio/Plug-Ins/Components/` | - |
+| AUv3 | `~/Library/Audio/Plug-Ins/AppExtensions/` | - |
+| AAX | `/Library/Application Support/Avid/Audio/Plug-Ins/` | - |

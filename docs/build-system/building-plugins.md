@@ -285,21 +285,24 @@ directory of its own: `CLAP`, `AU`, `AUv3`, `AAX` and `LV2` in the binary direct
 
 ### macOS
 ```bash
-cmake -G "Xcode" . -B build -DYUP_ENABLE_TESTS=OFF -DYUP_ENABLE_EXAMPLES=OFF
+cmake -G "Xcode" . -B build -DYUP_BUILD_TESTS=OFF -DYUP_BUILD_EXAMPLES=OFF
 cmake --build build --config Release
 ```
 
 ### Windows
 ```bash
-cmake -G "Visual Studio 17 2022" -A x64 . -B build -DYUP_ENABLE_TESTS=OFF -DYUP_ENABLE_EXAMPLES=OFF
+cmake -G "Visual Studio 17 2022" -A x64 . -B build -DYUP_BUILD_TESTS=OFF -DYUP_BUILD_EXAMPLES=OFF
 cmake --build build --config Release
 ```
 
 ### Linux
 ```bash
-cmake -G "Ninja" . -B build -DYUP_ENABLE_TESTS=OFF -DYUP_ENABLE_EXAMPLES=OFF
+cmake -G "Ninja Multi-Config" . -B build -DYUP_BUILD_TESTS=OFF -DYUP_BUILD_EXAMPLES=OFF
 cmake --build build --config Release
 ```
+
+Linux hosts embed plugin editors in X11 windows, so plugins prefer X11 to Wayland, using XWayland in a Wayland session.
+Setting `SDL_VIDEODRIVER` in the environment overrides it.
 
 ## Standalone Application
 
@@ -405,6 +408,7 @@ lets AI assistants design sounds, play the synth and listen to it.
 ### Linux
 - VST3: `~/.vst3/`
 - CLAP: `~/.clap/`
+- LV2: `~/.lv2/`
 
 ## Best Practices
 

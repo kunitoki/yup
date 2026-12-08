@@ -1,5 +1,8 @@
 alias c := clean
 
+host_platform := if os() == "macos" { "mac" } else if os() == "linux" { "linux" } else if os() == "windows" { "win" } else { "ninja" }
+host_generator := if os() == "macos" { "Xcode" } else { "Ninja Multi-Config" }
+
 [doc("list available recipes")]
 default:
   @just --list
@@ -10,7 +13,7 @@ default:
 
 [confirm("Are you sure you want to clean the build/{{PLATFORM}} folder? [y/N]")]
 [doc("clean single platform build artifacts")]
-clean PLATFORM="mac":
+clean PLATFORM=host_platform:
   rm -Rf build/{{PLATFORM}}/*
 
 [confirm("Are you sure you want to clean the build folder? [y/N]")]
@@ -23,7 +26,7 @@ cleanall:
 #==================================================================================================
 
 [doc("build project using cmake")]
-build PLATFORM="mac" CONFIG="Debug" TARGET="yup_tests":
+build PLATFORM=host_platform CONFIG="Debug" TARGET="yup_tests":
   cmake --build build/{{PLATFORM}} --config {{CONFIG}} --target {{TARGET}}
 
 [doc("generate and open project using Ninja multi config")]
@@ -32,10 +35,11 @@ ninja PROFILING="OFF" VULKAN="OFF":
 
 [doc("execute unit tests using cmake and ctest (MODULE selects a single module, e.g. yup_core)")]
 [macos]
+[linux]
 test CONFIG="Debug" GTEST_FILTER="*" MODULE="":
-  cmake -G Xcode -B build/mac
-  cmake --build build/mac --target yup_tests --config {{CONFIG}}
-  GTEST_FILTER="{{GTEST_FILTER}}" ctest --test-dir build/mac/tests -C {{CONFIG}} --output-on-failure -R "^{{MODULE}}"
+  cmake -G "{{host_generator}}" -B build/{{host_platform}}
+  cmake --build build/{{host_platform}} --target yup_tests --config {{CONFIG}}
+  GTEST_FILTER="{{GTEST_FILTER}}" ctest --test-dir build/{{host_platform}}/tests -C {{CONFIG}} --output-on-failure -R "^{{MODULE}}"
 
 #==================================================================================================
 # Platform configuration
@@ -55,8 +59,8 @@ win PROFILING="OFF":
 
 [doc("generate project in Linux using Ninja")]
 [linux]
-linux PROFILING="OFF":
-  @just ninja {{PROFILING}}
+linux PROFILING="OFF" VULKAN="OFF":
+  cmake -G "Ninja Multi-Config" -B build/linux -DYUP_ENABLE_PROFILING={{PROFILING}} -DYUP_ENABLE_VULKAN={{VULKAN}}
 
 [doc("generate and open project for iOS using Xcode")]
 [macos]

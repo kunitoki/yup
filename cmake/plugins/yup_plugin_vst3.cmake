@@ -188,7 +188,12 @@ function (_yup_audio_plugin_create_vst3)
         set_target_properties (${target_name}_vst3_plugin PROPERTIES SUFFIX ".vst3")
     endif()
 
-    _yup_audio_plugin_apply_binary_optimizations (${target_name}_vst3_plugin)
+    if (YUP_PLATFORM_LINUX)
+        _yup_audio_plugin_apply_binary_optimizations (${target_name}_vst3_plugin
+            EXPORTED_SYMBOLS GetPluginFactory ModuleEntry ModuleExit)
+    else()
+        _yup_audio_plugin_apply_binary_optimizations (${target_name}_vst3_plugin)
+    endif()
 
     set (vst3_plugin_binary_path "$<TARGET_FILE:${target_name}_vst3_plugin>")
     set (vst3_pluginval_path "${vst3_plugin_binary_path}")

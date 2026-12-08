@@ -4624,6 +4624,29 @@ TEST (ComponentDesktopAttachmentTests, APendingAspectRatioIsAppliedWhenTheWindow
     EXPECT_FALSE (comp.isOnDesktop());
 }
 
+#if YUP_LINUX
+TEST (ComponentDesktopAttachmentTests, TheNativeHandleIsTheX11WindowOrNothing)
+{
+    Component comp;
+    comp.setBounds (0.0f, 0.0f, 40.0f, 20.0f);
+
+    comp.addToDesktop (ComponentNative::Options {}
+                           .withDecoration (false)
+                           .withFocusable (false)
+                           .withTemporaryWindow (true));
+
+    if (auto* native = comp.getNativeComponent())
+    {
+        EXPECT_EQ (static_cast<uint64> (reinterpret_cast<pointer_sized_uint> (native->getNativeHandle())), native->getSystemWindowId());
+
+        if (native->getNativeHandle() != nullptr)
+            EXPECT_EQ (native->getNativeHandle(), native->getNativeSurfaceHandle());
+    }
+
+    comp.removeFromDesktop();
+}
+#endif
+
 // =============================================================================
 // Components deleted from inside their own notifications
 // =============================================================================

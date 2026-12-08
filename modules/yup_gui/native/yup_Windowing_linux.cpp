@@ -91,10 +91,13 @@ private:
 
     X11Functions()
     {
-        libraryHandle = dlopen ("libX11.so", RTLD_GLOBAL | RTLD_LAZY);
+        libraryHandle = dlopen ("libX11.so.6", RTLD_LOCAL | RTLD_LAZY);
+        if (libraryHandle == nullptr)
+            libraryHandle = dlopen ("libX11.so", RTLD_LOCAL | RTLD_LAZY);
+
         if (libraryHandle == nullptr)
         {
-            YUP_DBG ("Failed to load libX11.so");
+            YUP_DBG ("Failed to load libX11");
             return;
         }
 
@@ -104,7 +107,7 @@ private:
             || ! lookupFunction ("XFlush", this->XFlush))
             return;
 
-        xfixesHandle = dlopen ("libXfixes.so.3", RTLD_GLOBAL | RTLD_LAZY);
+        xfixesHandle = dlopen ("libXfixes.so.3", RTLD_LOCAL | RTLD_LAZY);
         if (xfixesHandle == nullptr)
             return;
 
@@ -117,6 +120,14 @@ private:
 };
 
 YUP_IMPLEMENT_SINGLETON (X11Functions)
+
+//==============================================================================
+
+bool isX11VideoDriver()
+{
+    const auto* driver = SDL_GetCurrentVideoDriver();
+    return driver != nullptr && SDL_strcmp (driver, "x11") == 0;
+}
 
 //==============================================================================
 

@@ -193,6 +193,12 @@ function (_yup_sdl_configure_private_static_target target_name output_target)
         _yup_message (FATAL_ERROR "Cannot configure private SDL symbols for ${target_name}: sdl::sdl target is not available.")
     endif()
 
+    # Objective-C classes share one runtime registry per process on Apple; other platforms isolate symbols per binary
+    if (NOT YUP_PLATFORM_APPLE)
+        set (${output_target} "sdl::sdl" PARENT_SCOPE)
+        return()
+    endif()
+
     _yup_sdl_get_private_common_target (common_sdl_target)
     _yup_sdl_split_sources (sdl_c_sources sdl_objc_sources)
 

@@ -293,12 +293,6 @@ void* getNativeWindowHandle (SDL_Window* window)
         Window xwindow = static_cast<Window> (SDL_GetNumberProperty (props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
         return reinterpret_cast<void*> (xwindow);
     }
-    else if (videoDriver == StringRef ("wayland"))
-    {
-        //struct wl_display* display = (struct wl_display*) SDL_GetPointerProperty (props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
-        struct wl_surface* surface = (struct wl_surface*) SDL_GetPointerProperty (props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
-        return reinterpret_cast<void*> (surface);
-    }
 
     return nullptr;
 #elif YUP_ANDROID
@@ -417,7 +411,7 @@ bool setMouseCursorHidden (SDL_Window* window, bool shouldBeHidden)
     if (! x11->isX11Available() || x11->XFixesHideCursor == nullptr || x11->XFixesShowCursor == nullptr)
         return false;
 
-    if (const auto* driver = SDL_GetCurrentVideoDriver(); driver == nullptr || SDL_strcmp (driver, "x11") != 0)
+    if (! isX11VideoDriver())
         return false;
 
     auto* display = reinterpret_cast<::Display*> (getNativeDisplayHandle (window));
@@ -501,6 +495,9 @@ public:
         startTimerHz (10);
 
 #elif YUP_LINUX
+        if (! isX11VideoDriver())
+            return;
+
         if (! X11Functions::getInstance()->isX11Available())
             return;
 
@@ -977,7 +974,7 @@ uint64 getSystemWindowId (SDL_Window* window)
 #elif YUP_WINDOWS
     return static_cast<uint64> (reinterpret_cast<pointer_sized_uint> (getNativeWindowHandle (window)));
 #elif YUP_LINUX
-    if (StringRef (SDL_GetCurrentVideoDriver()) != StringRef ("x11"))
+    if (! isX11VideoDriver())
         return 0;
 
     return static_cast<uint64> (SDL_GetNumberProperty (SDL_GetWindowProperties (window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));

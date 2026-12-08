@@ -225,13 +225,24 @@ Xcode 15.2 (and command-line tools).
 
 
 ### Linux
-Required packages:
+Required packages (Ubuntu/Debian):
 
 ```bash
 sudo apt-get update && sudo apt-get install -y \
     libasound2-dev libjack-jackd2-dev ladspa-sdk libcurl4-openssl-dev libfreetype6-dev \
     libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev \
-    libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+    libxrandr-dev libxrender-dev libxfixes-dev libxkbcommon-dev \
+    libglu1-mesa-dev libegl1-mesa-dev mesa-common-dev zenity
+```
+
+On Arch-based distributions (Arch, Artix):
+
+```bash
+sudo pacman -S --needed \
+    alsa-lib jack ladspa curl freetype2 \
+    libx11 libxcomposite libxcursor libxext libxi libxinerama \
+    libxrandr libxrender libxfixes libxkbcommon \
+    mesa glu zenity
 ```
 
 
@@ -262,8 +273,8 @@ To ease bootstrapping, the provided `justfile` wraps common CMake workflows (see
 ❯ just
 Available recipes:
     android                                      # generate and open project for Android using Android Studio (macos)
-    build PLATFORM="mac" CONFIG="Debug" TARGET="yup_tests" # build project using cmake
-    clean PLATFORM="mac"                         # clean single platform build artifacts [alias: c]
+    build PLATFORM=host_platform CONFIG="Debug" TARGET="yup_tests" # build project using cmake
+    clean PLATFORM=host_platform                 # clean single platform build artifacts [alias: c]
     cleanall                                     # clean project build artifacts
     default                                      # list available recipes
     emscripten CONFIG="Debug" TARGET="yup_tests" # generate and build project for WASM
@@ -284,6 +295,8 @@ Available recipes:
     shader_bundler *COMPILE_ARGS                 # compile and invoke shader_bundler tool
     test CONFIG="Debug" GTEST_FILTER="*" MODULE=""     # execute unit tests using cmake and ctest (MODULE selects a single module, e.g. yup_core)
 ```
+
+The list depends on the host, here macOS. On Linux, `just linux` generates `build/linux`, which `just build` and `just test` then use.
 
 
 ## Preparing the build directory
