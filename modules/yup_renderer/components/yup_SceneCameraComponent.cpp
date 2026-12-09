@@ -33,6 +33,9 @@ struct SceneCameraComponentIds
     static inline const Identifier farPlane { "far" };
     static inline const Identifier projection { "projection" };
     static inline const Identifier orthographicSize { "orthographicSize" };
+    static inline const Identifier fStop { "fStop" };
+    static inline const Identifier focusDistance { "focusDistance" };
+    static inline const Identifier apertureBlades { "apertureBlades" };
     static inline const Identifier active { "active" };
 };
 
@@ -95,6 +98,24 @@ void SceneCameraComponent::setOrthographicSize (float newSize)
         setValue (settings.yMag, newSize, SceneCameraComponentIds::orthographicSize);
 }
 
+void SceneCameraComponent::setFStop (float newFStop)
+{
+    if (checkValue (SceneCameraComponentIds::fStop, newFStop >= 0.0f && std::isfinite (newFStop), "expected an f-number, or 0 to blur nothing"))
+        setValue (settings.fStop, newFStop, SceneCameraComponentIds::fStop);
+}
+
+void SceneCameraComponent::setFocusDistance (float newDistance)
+{
+    if (checkValue (SceneCameraComponentIds::focusDistance, newDistance > 0.0f && std::isfinite (newDistance), "expected a distance above 0"))
+        setValue (settings.focusDistance, newDistance, SceneCameraComponentIds::focusDistance);
+}
+
+void SceneCameraComponent::setApertureBlades (int newCount)
+{
+    if (checkValue (SceneCameraComponentIds::apertureBlades, newCount >= 0, "expected a count that is not negative"))
+        setValue (settings.apertureBlades, newCount, SceneCameraComponentIds::apertureBlades);
+}
+
 void SceneCameraComponent::setActive (bool shouldBeActive)
 {
     if (active == shouldBeActive)
@@ -125,6 +146,9 @@ void SceneCameraComponent::updateCamera()
         camera.zNear = settings.zNear;
         camera.zFar = settings.zFar;
         camera.yMag = settings.yMag;
+        camera.fStop = settings.fStop;
+        camera.focusDistance = settings.focusDistance;
+        camera.apertureBlades = settings.apertureBlades;
 
         // An orthographic view is as wide as the shape of the scene, which the node has, makes it
         camera.xMag = getHeight() > 0.0f ? settings.yMag * getWidth() / getHeight() : settings.yMag;
@@ -202,6 +226,9 @@ const ComponentTypeInfo& SceneCameraComponent::getClassTypeInfo()
                 &SceneCameraComponent::setProjection,
                 "Whether what is far looks smaller (perspective) or keeps its size (orthographic).")
             .styleableProperty (SceneCameraComponentIds::orthographicSize, &SceneCameraComponent::getOrthographicSize, &SceneCameraComponent::setOrthographicSize, defaults.yMag, "Half the height of what an orthographic camera sees, in world units. The width follows the shape of the scene.")
+            .styleableProperty (SceneCameraComponentIds::fStop, &SceneCameraComponent::getFStop, &SceneCameraComponent::setFStop, defaults.fStop, "The f-number of the aperture of the depth of field: smaller blurs more, and 0 blurs nothing.")
+            .styleableProperty (SceneCameraComponentIds::focusDistance, &SceneCameraComponent::getFocusDistance, &SceneCameraComponent::setFocusDistance, defaults.focusDistance, "The distance along the view that the depth of field leaves sharp, in world units read as meters.")
+            .styleableProperty (SceneCameraComponentIds::apertureBlades, &SceneCameraComponent::getApertureBlades, &SceneCameraComponent::setApertureBlades, defaults.apertureBlades, "The blades shaping what the depth of field blurs: a polygon with that many sides, round below 3.")
             .styleableProperty (SceneCameraComponentIds::active, &SceneCameraComponent::isActive, &SceneCameraComponent::setActive, true, "Whether the camera may be the one of the scene, which is the first active camera written in it.")
             .build();
     }();

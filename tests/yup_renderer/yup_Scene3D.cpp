@@ -295,6 +295,65 @@ TEST_F (Scene3DTests, PropertiesSetTheSettingsOfTheRenderer)
     EXPECT_FALSE (renderer.getRenderSettings().bloom);
 }
 
+TEST_F (Scene3DTests, EveryRenderSettingIsAProperty)
+{
+    YuiDocument document;
+    load (document, R"yui(
+        Scene3D {
+            id: view;
+
+            tier: full; taaSamples: 8; upscaling: temporal; renderScale: 0.75;
+            bloom: true; bloomThreshold: 2; bloomIntensity: 0.125; bloomRadius: 0.5;
+            depthOfField: true; depthOfFieldMaxSize: 16;
+            motionBlur: true; motionBlurShutter: 0.25;
+            sunCascades: 3; shadowResolution: 1024;
+            softShadows: off; contactShadows: false;
+            ambientOcclusion: on; aoDistance: 0.5;
+            screenSpaceReflections: off; screenSpaceGI: on;
+            debugView: normals; wireframe: true;
+        })yui");
+
+    auto* view = document.findById<SceneComponent> ("view");
+    ASSERT_NE (view, nullptr);
+
+    RenderSettings expected;
+    expected.tier = RenderSettings::TierPreference::full;
+    expected.taaSamples = 8;
+    expected.upscaling = RenderSettings::Upscaling::temporal;
+    expected.renderScale = 0.75f;
+    expected.bloom = true;
+    expected.bloomThreshold = 2.0f;
+    expected.bloomIntensity = 0.125f;
+    expected.bloomRadius = 0.5f;
+    expected.depthOfField = true;
+    expected.depthOfFieldMaxSize = 16.0f;
+    expected.motionBlur = true;
+    expected.motionBlurShutter = 0.25f;
+    expected.sunCascades = 3;
+    expected.shadowResolution = 1024;
+    expected.softShadows = false;
+    expected.contactShadows = false;
+    expected.ambientOcclusion = true;
+    expected.aoDistance = 0.5f;
+    expected.screenSpaceReflections = false;
+    expected.screenSpaceGI = true;
+    expected.debugView = RenderSettings::DebugView::normals;
+    expected.wireframe = true;
+
+    EXPECT_TRUE (view->getRenderer().getRenderSettings() == expected);
+
+    // A setting the tier decides reads back as it was asked for
+    EXPECT_EQ (view->getProperty (Identifier ("softShadows")).toString(), "off");
+    EXPECT_EQ (view->getProperty (Identifier ("ambientOcclusion")).toString(), "on");
+
+    // Taken out of the document, every setting goes back to the one a new renderer has
+    load (document, "Scene3D { id: view; }");
+    ASSERT_EQ (document.findById<SceneComponent> ("view"), view);
+
+    EXPECT_TRUE (view->getRenderer().getRenderSettings() == RenderSettings());
+    EXPECT_EQ (view->getProperty (Identifier ("softShadows")).toString(), "automatic");
+}
+
 TEST_F (Scene3DTests, ATranslucentBackgroundMakesTheComponentNotOpaque)
 {
     YuiDocument document;

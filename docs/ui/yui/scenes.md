@@ -109,6 +109,7 @@ Every element also has the properties of a component: `id`, `class`,
 | `tier` | `automatic`, `raster`, `full` | `automatic` | The tier of the renderer drawing the scene, see below. |
 | `samples` | integer | `4` | The samples per pixel that smooth the edges on the raster tier, rounded down to a power of two the device supports. `1` turns it off. |
 | `bloom` | boolean | `false` | A glow around the bright highlights, where the device can draw it. |
+| `depthOfField` | boolean | `false` | Blurs what is nearer or further than the camera focuses at, see [Renderer settings](#renderer-settings). |
 | `environment` | string | `""` | The path of a panorama lighting the scene, see below and [Assets and hot reload](#assets-and-hot-reload). |
 | `environmentIntensity` | number | `1` | The multiplier applied to the light of the environment. |
 | `environmentVisible` | boolean | `false` | Draws the environment behind the scene, instead of the `background`. |
@@ -122,8 +123,7 @@ Every element also has the properties of a component: `id`, `class`,
   which can read `parent.width` and `parent.height`.
 - Clips, transitions, keyframes and shaders given the time repaint the scene by
   themselves. `continuous` is for scenes that code animates.
-- The fog and the other settings of the renderer have no property: see
-  [What is left to C++](#what-is-left-to-c).
+- The fog has no property: see [What is left to C++](#what-is-left-to-c).
 
 `environment` lights the scene from an image: every surface reflects it,
 sharply when smooth and blurred when rough, and receives its soft light, which
@@ -170,6 +170,46 @@ Scene3D {
 for instance, and still gives the raster one where the device can't run it.
 [Platform tiers](../../3d/platform-tiers.md) tells what each device runs.
 
+#### Renderer settings
+
+Every field of the [render settings](../../3d/render-settings.md) is a
+property of the `Scene3D`, with the name and the default it has there. The
+pages of the [3D area](../../3d/index.md) tell what each does, and on which
+tier.
+
+```yui
+Scene3D {
+    tier: raster; softShadows: on; ambientOcclusion: on; depthOfField: true;
+
+    Camera3D { position: [0, 0.4, 1.2]; lookAt: [0, 0.1, 0]; fStop: 1.4; focusDistance: 1.24; }
+    Model3D  { source: "models/computer.glb"; }
+}
+```
+
+| Property | Type | Default |
+| --- | --- | --- |
+| `taaSamples` | integer | `16` |
+| `upscaling` | `off`, `temporal` | `off` |
+| `renderScale` | number | `0.5` |
+| `bloomThreshold`, `bloomIntensity`, `bloomRadius` | number | `1`, `0.05`, `0.85` |
+| `depthOfFieldMaxSize` | number | `32` |
+| `motionBlur` | boolean | `false` |
+| `motionBlurShutter` | number | `0.5` |
+| `sunCascades` | integer | `0` |
+| `shadowResolution` | integer | `2048` |
+| `softShadows`, `ambientOcclusion`, `screenSpaceReflections`, `screenSpaceGI` | `automatic`, `on`, `off` | `automatic` |
+| `contactShadows` | boolean | `true` |
+| `aoDistance` | number | `0.2` |
+| `debugView` | `none`, `ambientOcclusion`, `reflections`, `indirectDiffuse`, `circleOfConfusion`, `depth`, `normals`, `motionVectors`, `baseColor`, `roughness`, `metallic` | `none` |
+| `wireframe` | boolean | `false` |
+
+- `automatic` leaves a setting to the tier: soft shadows, ambient occlusion
+  and reflections are on with the full tier and off with the raster one.
+  `on` asks the raster tier for the first two, at a lower quality.
+- A setting the device or the tier can't provide is ignored.
+- The depth of field is `depthOfField` and the lens of the
+  [`Camera3D`](#camera3d): its `fStop` and its `focusDistance`.
+
 ### `Node3D`
 
 | Property | Type | Default | Meaning |
@@ -207,6 +247,9 @@ A `Node3D`, with:
 | `projection` | `perspective`, `orthographic` | `perspective` | The kind of projection. |
 | `orthographicSize` | number | `1` | Half the height of what an orthographic camera sees. The width follows the shape of the `Scene3D`. |
 | `active` | boolean | `true` | Whether the camera may be the one of the scene. |
+| `fStop` | number | `2.8` | The f-number of the aperture of the [depth of field](../../3d/post-effects.md#depth-of-field): smaller blurs more, `0` blurs nothing. |
+| `focusDistance` | number | `10` | The distance along the view that stays sharp. |
+| `apertureBlades` | integer | `0` | The shape of what is out of focus: a polygon with that many sides, round below `3`. |
 
 The camera of the scene is the first `Camera3D` that is `active`, in the order
 the elements are written. Switching cameras is switching `active`:
@@ -218,6 +261,10 @@ Camera3D { position: [0, 8, 2]; lookAt: [0, 0, 0]; projection: orthographic; ort
 
 Without an active `Camera3D` the scene is seen through a camera of one of its
 models, or else from `[0, 0, 5]` towards the origin.
+
+The lens blurs once the `depthOfField` of the `Scene3D` is on. Its properties
+are styled and animated as the others, so a transition on `focusDistance`
+pulls the focus from one thing to another.
 
 ### `Light3D`
 
@@ -942,8 +989,8 @@ missing meanwhile, and a clip plays on from where it was.
 
 ## What is left to C++
 
-A document describes the scene. The renderer and what has no property are
-reached through the component:
+A document describes the scene. What has no property is reached through the
+component:
 
 ```cpp
 auto* view = document.findById<yup::SceneComponent> ("view");     // Scene3D { id: view; }
@@ -951,20 +998,19 @@ auto* view = document.findById<yup::SceneComponent> ("view");     // Scene3D { i
 // An environment made by code, as a sky, and the fog are nodes of the root of the scene
 view->getOrCreateScene().getRoot().attach<yup::EnvironmentNode> (environment);
 
-// The settings of the renderer that have no property, such as the depth of field
-auto settings = view->getRenderer().getRenderSettings();
-settings.depthOfField = true;
-view->getRenderer().setRenderSettings (settings);
-
-// What a camera or a light has beyond its properties
-if (auto* camera = document.findById<yup::SceneCameraComponent> ("camera"))
-    if (auto* lens = camera->getEntity().get<yup::CameraNode>())
-        lens->fStop = 1.4f;
+// What a light has beyond its properties
+if (auto* lamp = document.findById<yup::SceneLightComponent> ("lamp"))
+    if (auto* light = lamp->getEntity().get<yup::LightNode>())
+        light->contactShadows = true;
 ```
 
-- The `tier` and the `bloom` of the [`Scene3D`](#scene3d) are two of the
-  settings of the renderer: change the ones it has, as above, and not new
-  ones, which would bring back the `automatic` tier.
+- The settings of the renderer are properties of the [`Scene3D`](#scene3d).
+  Code changing them changes the ones the renderer has, read with
+  `getRenderer().getRenderSettings()`, and not new ones, which would bring
+  back the `automatic` tier.
+- What a `Camera3D` has is set through it, with the properties or the setters
+  of `SceneCameraComponent`: it gives its `CameraNode` its values again
+  whenever one changes.
 - `SceneNodeComponent::getEntity()` is the entity of an element, and
   `SceneModelComponent::getInstance()` the root of the model it shows, for
   code that attaches nodes of its own. They stay the same when the element
