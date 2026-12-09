@@ -69,8 +69,10 @@ again, even for a source added to the manifest. The name, the ID and the kind
 of the plugin are those given to `yup_audio_plugin`, not those of the manifest.
 
 The `cmaj` tool is downloaded by the first build needing it, at a pinned
-version, on macOS and Linux. On Windows, where Cmajor ships as an installer,
-install it and set `YUP_CMAJOR_TOOL` to `cmaj.exe`. See the
+version, on macOS and Linux. On Linux it needs the WebKitGTK 4.0 runtime
+(`libwebkit2gtk-4.0-37`), which recent distributions no longer package. On
+Windows, where Cmajor ships as an installer, install it and set
+`YUP_CMAJOR_TOOL` to `cmaj.exe`. See the
 [CMake API](../build-system/cmake-api.md#yup_add_cmajor_patch).
 
 ## What the host sees

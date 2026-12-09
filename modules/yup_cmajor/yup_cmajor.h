@@ -34,6 +34,7 @@
 
     dependencies:         yup_audio_processors
     optionalDeps:         yup_audio_gui
+    windowsOptions:       /Zc:__cplusplus
 
   END_YUP_MODULE_DECLARATION
 
