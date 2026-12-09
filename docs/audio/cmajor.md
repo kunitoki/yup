@@ -11,8 +11,8 @@ YUP editor.
 
 ```mermaid
 flowchart LR
-    patch[".cmajorpatch<br/>.cmajor"] -- "cmaj generate<br/>when building" --> class["Generated C++ class"]
-    class --> processor["CmajorProcessor"]
+    patch[".cmajorpatch<br/>.cmajor"] -- "cmaj generate<br/>when building" --> generated["Generated C++ class"]
+    generated --> processor["CmajorProcessor"]
     processor --> formats["CLAP, VST3, AU, AUv3,<br/>LV2, AAX, standalone"]
     processor --> editor["YUP editor"]
 ```
