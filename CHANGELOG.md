@@ -53,6 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `yup_gui` is now an optional dependency of `yup_audio_plugin_host`: without it plugins are still scanned, loaded and processed, and instances report no editor. See the new headless audio page of the documentation.
 - Fixed LV2 plugins blocking the audio thread: `run()` try-locks the process lock like the other wrappers, no longer reserves the parameter change buffer on its first call and no longer calls the parameter listeners when the host sets a value. Suspended LV2 plugins now output silence instead of passing their input through.
 - Fixed LV2 plugins crashing the host after it unloaded them once a `Timer` had run (in the processor or the editor): each instance now holds a `ScopedYupInitialiser_GUI` like the other wrappers, so YUP and its timer thread shut down with the last instance.
+- Linux: plugins prefer X11 to Wayland, as hosts embed editors in X11 windows, and `libX11` is loaded without its development package. `PLUGIN_COPY_AFTER_BUILD` now installs CLAP, VST3 and LV2 plugins in `~/.clap`, `~/.vst3` and `~/.lv2`, and Release VST3 plugins export only their entry points.
 - AAX: host automation now reaches the processor with the audio block it belongs to instead of ahead of it, edits and gestures made in the editor are reported to Pro Tools so automation can be written from the plugin window, and the Pro Tools automation shortcuts (automation menu, show automation lane) work on the controls reported by `AudioProcessorEditor::getParameterAt()` and are ignored elsewhere in the editor. AAX and AUv3 editors get the wrapper `ResizableCorner`, and an AAX editor resizing itself resizes the Pro Tools window.
 
 ### Core
@@ -102,6 +103,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Emscripten: a WebGPU build also holds the WebGL2 renderer and falls back to it in a browser without WebGPU, or one giving no adapter or device, instead of stopping at the loading screen. `GpuDevice::isPlatformSupported (GpuPlatform::WebGPU, {})` tells whether the page provided a device.
 - `Graphics::beginTransparencyLayer` makes a layer with the pixels its area takes on the device, with the scale of the display and the current transform. Layers had one pixel a unit, so what was faded, blended or masked through one, as a `layer` of a drawing or of an animation, was blurred on dense displays and when scaled up. A layer whose area is not whole pixels is no longer squeezed into it.
 - Added `Graphics::drawFittedImage`, drawing an image fitted, cropped or tiled in an area.
+- **Breaking:** HLSL is no longer a shader source language: `ShaderTranspiler`, `ShaderBundleCompiler` and `yup_shader_bundler --source-lang` take `glsl` or `essl`, and fail on `hlsl`. HLSL is still a target language.
 
 ### UI
 
@@ -182,6 +184,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed transparent windows showing only the repainted areas after a partial repaint: a window whose clear color is not opaque now paints all of itself on every frame it renders.
 - Added `MouseWheelData::isReversed`, true when the system reverses the scroll direction (natural scrolling on macOS), which SDL reported and YUP dropped. Also bound in Python.
 - Added `Component::SafePointer`, a typed pointer to a component that becomes null when the component is deleted, to guard the callbacks of `FileChooser`, `MessageManager::callAsync` and timers.
+- **Behavior change:** on Wayland `Component::getNativeHandle()` returns `nullptr` instead of the Wayland surface, which plugin hosts handed to plugins as an X11 window. The new `ComponentNative::getNativeSurfaceHandle()` returns the surface.
 
 ### Audio
 
@@ -248,9 +251,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - CMake: `yup_add_embedded_binary_resources` takes `RESOURCES` and `INCLUDES` together, and fails when `RESOURCE_NAMES` does not name each of them.
 - CMake: `yup_standalone_app` and `yup_audio_plugin` take `PRECOMPILE_HEADERS`, headers precompiled for the C++ sources of the target and not for the modules it compiles. Editing one of the nine sources of the `docsimg` example rebuilds in about half the time. `just build_stats` tells where the time of a build goes.
 - CMake: the Python an application embeds is no longer taken from the active virtual environment, whose interpreter may be a standalone build that cannot find its standard library once embedded. Wheels still build against it, and `-DPython_FIND_VIRTUALENV=FIRST` restores the lookup.
+- Linux: fixed plugin targets failing to generate where SDL finds optional `pkg-config` dependencies (`Target "PkgConfig::PC_FRIBIDI" not found` on Arch). SDL is built without `fribidi` and `libthai`, `just linux` generates `build/linux`, `just build` and `just clean` default to the host platform, and `just test` runs on Linux.
 - Tests: configuring fails when a `tests/<module>/yup_*.cpp` file is not included by its `module.cpp`; eight such files (116 tests) were never compiled and now are. Added `just perf_2d`, a 2D paint benchmark next to `just perf_3d`.
 - CI: the `.yui` tool, its WebAssembly build and the VS Code extension are tested on the pull requests that touch them, which no longer schedule every platform build. The extension is packaged and published by the `vsce` its `package-lock.json` pins.
 - CI: the compiler caches stay inside the 10 GB of the repository, which evicted the ones of whole platforms on every run: only `main` and `dev/**` save them, with a size limit per job, Debug builds keep line tables only, and `cache_cleanup.yml` deletes replaced caches and the build trees of finished runs. The coverage build is cached too.
+- Building the shader tools needs less memory: `glslang` and `spirv_cross` only compile what YUP uses (no HLSL frontend, C interfaces, disassembler, C++ and reflection backends), the largest sources of `glslang`, `spirv_cross` and `spirv_tools` are compiled in parts, and the host tools are built with a bounded number of jobs (the `YUP_HOST_TOOL_JOBS` CMake option, by default from the cores and memory of the machine) instead of every source at once. They also build with GCC 16, which crashed on `spirv_cross`.
 
 ---
 

@@ -281,6 +281,9 @@ bool performNativeDrag (Component&,
                         const DragAndDropData& data,
                         std::function<void (std::optional<DragAndDropAction>)> onComplete)
 {
+    if (! isX11VideoDriver())
+        return false;
+
     XdndConnection connection;
 
     if (! connection.isValid())

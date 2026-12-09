@@ -175,6 +175,7 @@ function (_yup_add_shader_bundler_host_target output_executable output_target)
                 -DBUILD_DIR=${CMAKE_BINARY_DIR}/_yup_host_tools/shader_bundler
                 -DEXECUTABLE_NAME=${tool_executable_name}
                 -DOUTPUT=${tool_executable}
+                -DJOBS=${YUP_HOST_TOOL_JOBS}
                 -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/yup_build_host_tool.cmake"
             BYPRODUCTS "${tool_executable}"
             COMMENT "Building host yup_shader_bundler"

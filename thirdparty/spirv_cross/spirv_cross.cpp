@@ -85,22 +85,11 @@
 
 #include "spirv_cross.h"
 
-#define SPIRV_CROSS_C_API_GLSL 1
-#define SPIRV_CROSS_C_API_HLSL 1
-#define SPIRV_CROSS_C_API_MSL 1
-#define SPIRV_CROSS_C_API_REFLECT 1
-
 #include "upstream/spirv_cfg.cpp"
 #include "upstream/spirv_cross_parsed_ir.cpp"
 #include "upstream/spirv_parser.cpp"
 #include "upstream/spirv_cross.cpp"
 #include "upstream/spirv_cross_util.cpp"
-#include "upstream/spirv_glsl.cpp"
-#include "upstream/spirv_hlsl.cpp"
-#include "upstream/spirv_msl.cpp"
-#include "upstream/spirv_cpp.cpp"
-#include "upstream/spirv_reflect.cpp"
-#include "upstream/spirv_cross_c.cpp"
 
 #if defined (__clang__)
  #pragma clang diagnostic pop

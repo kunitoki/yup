@@ -186,7 +186,7 @@ static void printUsage()
         "  --compress <level>      LZAV compression: none, fast, high (default: high)\n"
         "\n"
         "Source options:\n"
-        "  --source-lang <lang>    Source language: glsl, hlsl, essl (default: glsl)\n"
+        "  --source-lang <lang>    Source language: glsl, essl (default: glsl)\n"
         "  --target-langs <list>   Comma-separated target languages\n"
         "                          (default: glsl,essl,hlsl,msl)\n"
         "  --entry <name>          Entry point name (default: main)\n"

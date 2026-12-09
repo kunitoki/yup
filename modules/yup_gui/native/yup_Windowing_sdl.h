@@ -150,6 +150,7 @@ public:
 
     //==============================================================================
     void* getNativeHandle() const override;
+    void* getNativeSurfaceHandle() const override;
 
     //==============================================================================
     void setGlobalMouseCaptureActive (bool shouldBeActive) override;

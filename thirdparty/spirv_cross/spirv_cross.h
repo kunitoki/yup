@@ -46,6 +46,4 @@
 #include "upstream/spirv_glsl.hpp"
 #include "upstream/spirv_hlsl.hpp"
 #include "upstream/spirv_msl.hpp"
-#include "upstream/spirv_reflect.hpp"
 #include "upstream/spirv_cross_util.hpp"
-#include "upstream/spirv_cross_c.h"

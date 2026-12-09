@@ -221,9 +221,9 @@ public:
     /**
         Compile shader source to SPIR-V binary.
 
-        @param source       The shader source code (GLSL or HLSL).
+        @param source       The shader source code.
         @param stage        Pipeline stage of the shader.
-        @param sourceLang   Source language (glsl, essl, or hlsl).
+        @param sourceLang   Source language (glsl or essl).
         @param options      Compilation options (entry point, defines, version).
 
         @returns A ResultValue containing SPIR-V binary data on success,
@@ -261,7 +261,7 @@ public:
 
         @param source       The shader source code.
         @param stage        Pipeline stage.
-        @param sourceLang   Source language (glsl, essl, or hlsl).
+        @param sourceLang   Source language (glsl or essl).
         @param targetLang   Target language (glsl, essl, hlsl, msl).
         @param options      Transpilation options.
 
@@ -282,7 +282,7 @@ public:
 
         @param source       The shader source code.
         @param stage        Pipeline stage.
-        @param sourceLang   Source language (glsl, essl, or hlsl).
+        @param sourceLang   Source language (glsl or essl).
 
         @returns A ResultValue containing ShaderReflection on success,
                  or an error message on failure.

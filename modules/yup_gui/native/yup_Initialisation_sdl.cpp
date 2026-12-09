@@ -200,6 +200,15 @@ ApplicationTheme::Ptr createDefaultApplicationTheme()
     return new ApplicationTheme;
 }
 
+bool isStandaloneApplication()
+{
+#if YUP_STANDALONE_APPLICATION
+    return true;
+#else
+    return YUPApplicationBase::isStandaloneApp();
+#endif
+}
+
 } // namespace
 
 //==============================================================================
@@ -216,6 +225,12 @@ YUP_API void YUP_CALLTYPE initialiseYup_Windowing()
     // Do not install signal handlers
     SDL_SetHint (SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     YUP_MODULE_DBG (GUI_WINDOWING, "SDL: disabled SDL signal handlers");
+
+#if YUP_LINUX
+    // Linux plugin formats (VST3, CLAP, LV2) embed into X11 host windows: a video driver set in the environment still wins
+    if (! isStandaloneApplication())
+        SDL_SetHint (SDL_HINT_VIDEO_DRIVER, "x11,wayland");
+#endif
 
     // Initialise SDL
     SDL_SetMainReady();
@@ -341,13 +356,7 @@ YUP_API void YUP_CALLTYPE shutdownYup_Windowing()
     SDL_QuitSubSystem (sdlDefaultSubsystems);
     YUP_MODULE_DBG (GUI_WINDOWING, "SDL: subsystems quit");
 
-#if YUP_STANDALONE_APPLICATION
-    constexpr bool isStandaloneApplication = true;
-#else
-    const bool isStandaloneApplication = YUPApplicationBase::isStandaloneApp();
-#endif
-
-    if (isStandaloneApplication)
+    if (isStandaloneApplication())
     {
         std::atexit (&SDL_Quit);
         YUP_MODULE_DBG (GUI_WINDOWING, "SDL: registered SDL_Quit at exit");

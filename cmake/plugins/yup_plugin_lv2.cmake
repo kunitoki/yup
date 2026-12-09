@@ -383,6 +383,9 @@ function (_yup_audio_plugin_create_lv2)
         # bundle directly - this is also what hosts actually load.
         yup_validate_pluginval (${target_name}_lv2_plugin
             "$ENV{HOME}/Library/Audio/Plug-Ins/LV2/${lv2_bundle_name}")
+    elseif (YUP_ARG_PLUGIN_COPY_AFTER_BUILD AND YUP_PLATFORM_LINUX AND NOT "$ENV{HOME}" STREQUAL "")
+        yup_validate_pluginval (${target_name}_lv2_plugin
+            "$ENV{HOME}/.lv2/${lv2_bundle_name}")
     else()
         yup_validate_pluginval (${target_name}_lv2_plugin "${lv2_bundle_dir}")
     endif()

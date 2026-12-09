@@ -172,6 +172,7 @@ function (yup_standalone_app)
 
     # ==== Definitions and link libraries
     target_compile_options (${target_name} PRIVATE
+        $<$<CXX_COMPILER_ID:GNU>:-fno-ipa-cp-clone>
         ${additional_options}
         ${YUP_ARG_COMPILE_OPTIONS})
 

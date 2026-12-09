@@ -384,6 +384,10 @@ Inside the window, after `addAndMakeVisible (*editor)`, call
 `isResizable()` is `true`, and keep `getPreferredAspectRatioSize()` when
 `shouldPreserveAspectRatio()` is `true`. Destroy the editor before the instance.
 
+On Linux plugins embed their editors in X11 windows only, so a host running on
+Wayland shows none. Start the host with `SDL_VIDEODRIVER=x11` to run it on X11,
+through XWayland in a Wayland session.
+
 ## Running plugins out of process
 
 `RemoteAudioPluginInstance` runs a plugin in its own `AudioPluginBridgeServer`

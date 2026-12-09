@@ -300,7 +300,11 @@ endfunction()
 #==============================================================================
 
 function (yup_audio_plugin_copy_bundle target_name plugin_type plugin_product_name)
-    if (NOT YUP_PLATFORM_MAC)
+    if (NOT YUP_PLATFORM_MAC AND NOT YUP_PLATFORM_LINUX)
+        return()
+    endif()
+
+    if (YUP_PLATFORM_LINUX AND "$ENV{HOME}" STREQUAL "")
         return()
     endif()
 
@@ -310,7 +314,14 @@ function (yup_audio_plugin_copy_bundle target_name plugin_type plugin_product_na
     string (TOUPPER "${plugin_type}" plugin_type_upper)
     set (dependency_target ${target_name}_${plugin_type}_plugin)
 
-    if ("${plugin_type}" STREQUAL "au")
+    if (YUP_PLATFORM_LINUX)
+        if ("${plugin_type}" STREQUAL "clap" OR "${plugin_type}" STREQUAL "vst3" OR "${plugin_type}" STREQUAL "lv2")
+            set (target_file_name "${plugin_product_name}.${plugin_type}")
+            set (plugin_target_path "$ENV{HOME}/.${plugin_type}")
+        else()
+            return()
+        endif()
+    elseif ("${plugin_type}" STREQUAL "au")
         set (target_file_name "${plugin_product_name}.component")
         set (plugin_target_path "$ENV{HOME}/Library/Audio/Plug-Ins/Components")
     elseif ("${plugin_type}" STREQUAL "auv3")
@@ -329,10 +340,16 @@ function (yup_audio_plugin_copy_bundle target_name plugin_type plugin_product_na
     _yup_message (STATUS "Generating rule to copy ${plugin_type} plugin ${target_name}")
 
     if ("${plugin_type}" STREQUAL "clap")
+        if (YUP_PLATFORM_MAC)
+            set (source_plugin_path "$<TARGET_BUNDLE_DIR:${dependency_target}>")
+        else()
+            set (source_plugin_path "$<TARGET_FILE:${dependency_target}>")
+        endif()
+
         add_custom_command(TARGET ${dependency_target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "${plugin_target_path}"
             COMMAND ${CMAKE_COMMAND} -E rm -rf "${plugin_path}"
-            COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_BUNDLE_DIR:${dependency_target}>" "${plugin_path}"
+            COMMAND ${CMAKE_COMMAND} -E create_symlink "${source_plugin_path}" "${plugin_path}"
             COMMENT "Symlinking CLAP plugin ${plugin_type_upper} plugin to ${plugin_path}"
             VERBATIM)
     elseif ("${plugin_type}" STREQUAL "vst3")
@@ -372,11 +389,16 @@ function (yup_audio_plugin_copy_bundle target_name plugin_type plugin_product_na
             COMMENT "Copying AAX plugin ${plugin_type_upper} to ${plugin_path}"
             VERBATIM)
     elseif ("${plugin_type}" STREQUAL "lv2")
-        # The .lv2 bundle is already assembled in the build dir; symlink it into the system location
+        set (lv2_ds_store_cleanup "")
+        if (YUP_PLATFORM_MAC)
+            set (lv2_ds_store_cleanup COMMAND ${CMAKE_COMMAND} -E rm -rf "${plugin_target_path}/.DS_Store")
+        endif()
+
+        # The .lv2 bundle is already assembled in the build dir; copy it into the user location
         add_custom_command(TARGET ${dependency_target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory "${plugin_target_path}"
             COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${ARG_LV2_BUNDLE_DIR}" "${plugin_path}"
-            COMMAND ${CMAKE_COMMAND} -E rm -rf "${plugin_target_path}/.DS_Store"
+            ${lv2_ds_store_cleanup}
             COMMENT "Copying LV2 bundle to ${plugin_path}"
             VERBATIM)
     else()

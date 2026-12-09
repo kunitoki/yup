@@ -1214,6 +1214,16 @@ void* SDLComponentNative::getNativeHandle() const
 #endif
 }
 
+void* SDLComponentNative::getNativeSurfaceHandle() const
+{
+#if YUP_LINUX
+    if (window != nullptr && ! isX11VideoDriver())
+        return SDL_GetPointerProperty (SDL_GetWindowProperties (window), SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
+#endif
+
+    return getNativeHandle();
+}
+
 //==============================================================================
 
 void SDLComponentNative::startTextInput (Component& component)

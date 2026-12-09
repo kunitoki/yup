@@ -170,20 +170,6 @@ static EShLanguage toGlslangStage (ShaderStage stage)
     return EShLangVertex;
 }
 
-static glslang::EShSource toGlslangSource (ShaderLanguage lang)
-{
-    switch (lang)
-    {
-        case ShaderLanguage::glsl:
-        case ShaderLanguage::essl:
-            return glslang::EShSourceGlsl;
-        case ShaderLanguage::hlsl:
-            return glslang::EShSourceHlsl;
-        default:
-            return glslang::EShSourceNone;
-    }
-}
-
 static ShaderReflection::BaseType toBaseType (spirv_cross::SPIRType::BaseType bt)
 {
     switch (bt)
@@ -1257,7 +1243,7 @@ static ResultValue<String> preprocessGlsl (const String& source,
     const auto glslStage = toGlslangStage (stage);
 
     glslang::TShader shader (glslStage);
-    shader.setEnvInput (toGlslangSource (sourceLang), glslStage, glslang::EShClientVulkan, 100);
+    shader.setEnvInput (glslang::EShSourceGlsl, glslStage, glslang::EShClientVulkan, 100);
 
     auto sourceUtf8 = source.toStdString();
     const char* srcPtr = sourceUtf8.c_str();
@@ -1336,18 +1322,17 @@ ResultValue<MemoryBlock> ShaderTranspiler::compileToSPIRV (const String& source,
                                                            ShaderLanguage sourceLang,
                                                            const TranspileOptions& options)
 {
-    if (sourceLang != ShaderLanguage::glsl && sourceLang != ShaderLanguage::essl && sourceLang != ShaderLanguage::hlsl)
+    if (sourceLang != ShaderLanguage::glsl && sourceLang != ShaderLanguage::essl)
         return makeResultValueFail ("Unsupported source language for SPIR-V compilation");
 
     const auto glslStage = toGlslangStage (stage);
 
     glslang::TShader shader (glslStage);
-    shader.setEnvInput (toGlslangSource (sourceLang), glslStage, glslang::EShClientVulkan, 100);
+    shader.setEnvInput (glslang::EShSourceGlsl, glslStage, glslang::EShClientVulkan, 100);
 
     // glslang only implements invertY for HLSL. GLSL entry points get wrapped instead: the
     // preamble renames the shader's entry point, and an appended one calls it, then flips Y
-    const bool invertY = options.spirvInvertY && stage == ShaderStage::vertex;
-    const bool wrapEntryPoint = invertY && sourceLang != ShaderLanguage::hlsl;
+    const bool wrapEntryPoint = options.spirvInvertY && stage == ShaderStage::vertex;
 
     const auto entryName = options.entryPoint.isNotEmpty() ? options.entryPoint : String ("main");
     const auto wrappedEntryName = "yup_spirv_inverted_" + entryName;
@@ -1378,9 +1363,6 @@ ResultValue<MemoryBlock> ShaderTranspiler::compileToSPIRV (const String& source,
     // order, the same rule the WGSL transpiler applies, instead of all landing on binding 0
     shader.setAutoMapBindings (true);
 
-    if (invertY && ! wrapEntryPoint)
-        shader.setInvertY (true);
-
     // Inject defines as a preamble
     String preamble;
 
@@ -1405,9 +1387,6 @@ ResultValue<MemoryBlock> ShaderTranspiler::compileToSPIRV (const String& source,
 
     if (sourceLang != ShaderLanguage::essl)
         messages = static_cast<EShMessages> (messages | EShMsgVulkanRules);
-
-    if (sourceLang == ShaderLanguage::hlsl)
-        messages = static_cast<EShMessages> (messages | EShMsgReadHlsl);
 
     int defaultVersion = (sourceLang == ShaderLanguage::essl) ? 300 : 100;
 

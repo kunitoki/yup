@@ -91,9 +91,6 @@
 #include "upstream/SPIRV/SpvBuilder.cpp"
 #include "upstream/SPIRV/SpvPostProcess.cpp"
 #include "upstream/SPIRV/SpvTools.cpp"
-#include "upstream/SPIRV/disassemble.cpp"
-#include "upstream/SPIRV/doc.cpp"
-#include "upstream/SPIRV/CInterface/spirv_c_interface.cpp"
 
 #if defined(__clang__)
 #pragma clang diagnostic pop
