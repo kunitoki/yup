@@ -28,6 +28,7 @@ coverage:
           - yup_audio_plugin_client
           - yup_audio_plugin_host
           - yup_audio_processors
+          - yup_cmajor
           - yup_core
           - yup_data_model
           - yup_dsp
@@ -68,6 +69,7 @@ flags:
   yup_audio_plugin_client:   { paths: [modules/yup_audio_plugin_client/], carryforward: true }
   yup_audio_plugin_host:     { paths: [modules/yup_audio_plugin_host/], carryforward: true }
   yup_audio_processors:      { paths: [modules/yup_audio_processors/], carryforward: true }
+  yup_cmajor:                { paths: [modules/yup_cmajor/], carryforward: true }
   yup_core:                  { paths: [modules/yup_core/], carryforward: true }
   yup_data_model:            { paths: [modules/yup_data_model/], carryforward: true }
   yup_dsp:                   { paths: [modules/yup_dsp/], carryforward: true }

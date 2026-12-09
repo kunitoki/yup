@@ -10,7 +10,8 @@ wrappers all ship in the same framework, on desktop, mobile and the web.
 
 **Modules covered:** `yup_audio_basics`, `yup_audio_devices`,
 `yup_audio_formats`, `yup_audio_processors`, `yup_audio_graph`,
-`yup_audio_plugin_host`, `yup_audio_plugin_client`, `yup_audio_gui`. Signal
+`yup_audio_plugin_host`, `yup_audio_plugin_client`, `yup_audio_gui`,
+`yup_cmajor`. Signal
 processing building blocks (filters, FFTs, oscillators, dynamics) live in the
 [DSP](dsp/index.md) area.
 
@@ -98,6 +99,8 @@ lock-free patterns to talk to the UI, are in
 - [Audio graph](audio-graph.md) - realtime routing of processors and plugins.
 - [Headless audio](headless.md) - the audio engine in a console application,
   without `yup_gui`.
+- [Cmajor patches](cmajor.md) - a patch written in Cmajor as a processor, a
+  plugin and a standalone application.
 
 **[DSP](dsp/index.md)**
 
@@ -120,6 +123,8 @@ lock-free patterns to talk to the UI, are in
   a modular host with a node editor, plugin scanning and hosting.
 - [plugin](https://github.com/kunitoki/yup/tree/main/examples/plugin) - a small
   polyphonic instrument, built in every format and as a standalone app.
+- [cmajor](https://github.com/kunitoki/yup/tree/main/examples/cmajor) - a synth
+  written in Cmajor, as a plugin and a standalone app.
 - [Retrace](https://github.com/kunitoki/retrace) - a spectral FM synthesiser, a full plugin in a
   repository of its own.
 - [graphics](https://github.com/kunitoki/yup/tree/main/examples/graphics) -

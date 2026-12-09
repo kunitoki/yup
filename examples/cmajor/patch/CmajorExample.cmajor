@@ -1,0 +1,169 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+/// A small polyphonic synth: eight voices of two detuned oscillators, one on each side,
+/// through an attack and release envelope. Its endpoints are what the plugin shows:
+/// the annotated inputs are the parameters and `level` is a meter.
+graph CmajorExample  [[ main ]]
+{
+    input event std::midi::Message midiIn;
+    output stream float<2> out;
+    output value float level  [[ name: "Level", min: 0, max: 1 ]];
+
+    input event float shape    [[ name: "Shape", text: "Sine|Saw|Square", init: 1, group: "Oscillator" ]];
+    input event float detune   [[ name: "Detune", min: 0, max: 50, init: 8, unit: "cents", group: "Oscillator" ]];
+    input event float attack   [[ name: "Attack", min: 1, max: 2000, mid: 200, init: 5, unit: "ms", group: "Envelope" ]];
+    input event float release  [[ name: "Release", min: 1, max: 4000, mid: 400, init: 250, unit: "ms", group: "Envelope" ]];
+    input value float volume   [[ name: "Volume", min: -48, max: 0, init: -12, unit: "dB", group: "Output", rampFrames: 256 ]];
+    input value bool wide      [[ name: "Wide", boolean, init: true, group: "Output" ]];
+
+    let numVoices = 8;
+
+    node voices = Voice[numVoices];
+    node allocator = std::voices::VoiceAllocator (numVoices);
+    node master = Master;
+
+    connection
+    {
+        midiIn -> std::midi::MPEConverter -> allocator;
+        allocator.voiceEventOut -> voices.noteIn;
+
+        shape -> voices.shape;
+        detune -> voices.detune;
+        attack -> voices.attack;
+        release -> voices.release;
+
+        voices.out -> master.in;
+        volume -> master.volume;
+        wide -> master.wide;
+
+        master.out -> out;
+        master.level -> level;
+    }
+}
+
+//==============================================================================
+processor Voice
+{
+    input event (std::notes::NoteOn, std::notes::NoteOff) noteIn;
+    input event float shape;
+    input event float detune;
+    input event float attack;
+    input event float release;
+    output stream float<2> out;
+
+    float pitch = 60.0f;
+    float gate;
+    int waveform = 1;
+    float spread = 1.0f;
+    float attackRate = 1.0f;
+    float releaseRate = 1.0f;
+
+    event noteIn (std::notes::NoteOn note)    { pitch = note.pitch; gate = note.velocity; }
+    event noteIn (std::notes::NoteOff note)   { gate = 0.0f; }
+    event shape (float newShape)              { waveform = int (newShape + 0.5f); }
+    event detune (float cents)                { spread = pow (2.0f, cents / 2400.0f); }
+    event attack (float milliseconds)         { attackRate = getRate (milliseconds); }
+    event release (float milliseconds)        { releaseRate = getRate (milliseconds); }
+
+    /// The share of the way to its target the envelope covers at each frame
+    float getRate (float milliseconds)
+    {
+        return 1.0f - exp (-1000.0f / (milliseconds * float (processor.frequency)));
+    }
+
+    /// What takes the edge off a step of a waveform, around the frame it happens at
+    float smoothStep (float phase, float increment)
+    {
+        if (phase < increment)
+        {
+            let t = phase / increment;
+            return t + t - t * t - 1.0f;
+        }
+
+        if (phase > 1.0f - increment)
+        {
+            let t = (phase - 1.0f) / increment;
+            return t * t + t + t + 1.0f;
+        }
+
+        return 0.0f;
+    }
+
+    float getSample (float phase, float increment)
+    {
+        if (waveform == 0)
+            return sin (phase * float (twoPi));
+
+        if (waveform == 1)
+            return 2.0f * phase - 1.0f - smoothStep (phase, increment);
+
+        return (phase < 0.5f ? 1.0f : -1.0f) + smoothStep (phase, increment) - smoothStep (fmod (phase + 0.5f, 1.0f), increment);
+    }
+
+    void main()
+    {
+        float<2> phase;
+        float envelope;
+
+        loop
+        {
+            let frequency = std::notes::noteToFrequency (pitch);
+            let increment = float<2> (frequency / spread, frequency * spread) * float (processor.period);
+
+            envelope += (gate - envelope) * (gate > envelope ? attackRate : releaseRate);
+
+            out <- float<2> (getSample (phase[0], increment[0]), getSample (phase[1], increment[1])) * envelope * 0.25f;
+
+            phase = fmod (phase + increment, float<2> (1.0f, 1.0f));
+            advance();
+        }
+    }
+}
+
+//==============================================================================
+processor Master
+{
+    input stream float<2> in;
+    input value float volume;
+    input value bool wide;
+    output stream float<2> out;
+    output value float level;
+
+    void main()
+    {
+        float peak;
+
+        loop
+        {
+            let gain = std::levels::dBtoGain (volume);
+            let mono = (in[0] + in[1]) * 0.5f;
+            let frame = (wide ? in : float<2> (mono, mono)) * gain;
+
+            // The meter holds the peak and lets it fall over about a third of a second
+            peak = max (max (abs (frame[0]), abs (frame[1])), peak * (1.0f - 3.0f * float (processor.period)));
+
+            out <- frame;
+            level <- min (1.0f, peak);
+            advance();
+        }
+    }
+}

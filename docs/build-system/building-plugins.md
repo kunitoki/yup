@@ -389,6 +389,13 @@ and banks with a browser, tests and benchmarks linked to the plugin core,
 installers for every platform, and an embedded [MCP](../ai/mcp.md) server that
 lets AI assistants design sounds, play the synth and listen to it.
 
+## Plugins written in Cmajor
+
+The DSP of a plugin can be a [Cmajor](https://cmajor.dev) patch instead of C++:
+`yup_add_cmajor_patch` generates its class when building and a
+`CmajorProcessor` runs it, with the parameters, the MIDI and the buses the
+patch declares. See [Cmajor patches](../audio/cmajor.md).
+
 ## Plugin Installation
 
 ### macOS
@@ -454,5 +461,6 @@ lets AI assistants design sounds, play the synth and listen to it.
 - [CMake API Reference](cmake-api.md) - Full reference of all CMake options and functions
 - [Audio processors](../audio/processors.md) - The processor model in depth: buses, parameters, state and editors
 - [Writing plugins](../audio/plugin-client.md) - How the format wrappers behave in hosts
+- [Cmajor patches](../audio/cmajor.md) - A plugin whose DSP is written in Cmajor
 - [CLAP Documentation](https://cleveraudio.org/)
 - [VST3 Documentation](https://developer.steinberg.help/hub/display/VST)

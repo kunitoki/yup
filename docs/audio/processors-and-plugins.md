@@ -13,6 +13,8 @@ routed in a graph.
 - [Audio graph](audio-graph.md) - realtime routing of processors and plugins.
 - [Headless audio](headless.md) - the audio engine in a console application,
   without `yup_gui`.
+- [Cmajor patches](cmajor.md) - a patch written in Cmajor as a processor, a
+  plugin and a standalone application.
 
 ```{toctree}
 :hidden:
@@ -24,4 +26,5 @@ plugin-client
 plugin-hosting
 audio-graph
 headless
+cmajor
 ```

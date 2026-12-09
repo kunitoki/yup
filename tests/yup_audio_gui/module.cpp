@@ -35,4 +35,5 @@
 #include "yup_SpectrumBinMapping.cpp"
 #include "yup_AudioDeviceManagerPanel.cpp"
 #include "yup_AudioParameterBindingProvider.cpp"
+#include "yup_GenericAudioProcessorEditor.cpp"
 #include "yup_ModuleIntegration.cpp"
