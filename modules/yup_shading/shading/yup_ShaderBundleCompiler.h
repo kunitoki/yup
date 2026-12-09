@@ -61,7 +61,7 @@ struct ShaderBundleCompileRequest
     /** The shader source code to compile, unless an entry carries its own. */
     String source;
 
-    /** Language of @c source (glsl, essl, or hlsl). */
+    /** Language of @c source (glsl or essl). */
     ShaderLanguage sourceLanguage = ShaderLanguage::glsl;
 
     /** One entry per pipeline stage to include in the bundle. */

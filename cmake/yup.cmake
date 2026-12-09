@@ -100,6 +100,7 @@ endif()
 option (YUP_ENABLE_VULKAN "Build the Vulkan renderer backend (the loader is resolved at runtime, never linked)" ${yup_enable_vulkan_default})
 option (YUP_ANDROID_VALIDATION_LAYERS "Package the Khronos validation layer from the NDK into Android debug builds" OFF)
 option (YUP_ENABLE_EMSCRIPTEN_THREADS "Build Emscripten targets with threads and shared memory, which audio needs and only cross-origin isolated pages can run" ON)
+set (YUP_HOST_TOOL_JOBS "" CACHE STRING "Sources compiled at once when building a host tool (empty to derive it from the cores and memory of the machine)")
 
 # SDL subsystems YUP does not use itself, for applications calling SDL directly
 option (YUP_ENABLE_SDL_CAMERA "Build SDL with its camera subsystem" OFF)

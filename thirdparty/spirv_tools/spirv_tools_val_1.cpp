@@ -83,15 +83,33 @@
 #pragma warning(disable : 4996)
 #endif
 
-#include "glslang.h"
+#include "spirv_tools.h"
 
-#include "upstream/glslang/HLSL/hlslAttributes.cpp"
-#include "upstream/glslang/HLSL/hlslGrammar.cpp"
-#include "upstream/glslang/HLSL/hlslOpMap.cpp"
-#include "upstream/glslang/HLSL/hlslParseHelper.cpp"
-#include "upstream/glslang/HLSL/hlslParseables.cpp"
-#include "upstream/glslang/HLSL/hlslScanContext.cpp"
-#include "upstream/glslang/HLSL/hlslTokenStream.cpp"
+#if YUP_SPIRV_TOOLS_ENABLE_LINTER
+#include "upstream/source/val/basic_block.cpp"
+#include "upstream/source/val/construct.cpp"
+#include "upstream/source/val/function.cpp"
+#include "upstream/source/val/instruction.cpp"
+#include "upstream/source/val/validate.cpp"
+#include "upstream/source/val/validate_adjacency.cpp"
+#include "upstream/source/val/validate_annotation.cpp"
+#include "upstream/source/val/validate_arithmetics.cpp"
+#include "upstream/source/val/validate_atomics.cpp"
+#include "upstream/source/val/validate_barriers.cpp"
+#include "upstream/source/val/validate_bitwise.cpp"
+#include "upstream/source/val/validate_builtins.cpp"
+#include "upstream/source/val/validate_capability.cpp"
+#include "upstream/source/val/validate_cfg.cpp"
+#include "upstream/source/val/validate_composites.cpp"
+#include "upstream/source/val/validate_constants.cpp"
+#include "upstream/source/val/validate_conversion.cpp"
+#include "upstream/source/val/validate_debug.cpp"
+#include "upstream/source/val/validate_decorations.cpp"
+#include "upstream/source/val/validate_derivatives.cpp"
+#include "upstream/source/val/validate_dot_product.cpp"
+#include "upstream/source/val/validate_execution_limitations.cpp"
+#include "upstream/source/val/validate_extensions.cpp"
+#endif // YUP_SPIRV_TOOLS_ENABLE_LINTER
 
 #if defined(__clang__)
 #pragma clang diagnostic pop

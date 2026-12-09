@@ -33,7 +33,6 @@
     license:            BSD-3-Clause
 
     optionalDeps:       spirv_tools
-    defines:            ENABLE_HLSL=1
     searchpaths:        upstream upstream/SPIRV
 
   END_YUP_MODULE_DECLARATION
@@ -44,7 +43,6 @@
 #pragma once
 
 #include "upstream/glslang/Public/ShaderLang.h"
-#include "upstream/glslang/Public/ResourceLimits.h"
 #include "upstream/SPIRV/GlslangToSpv.h"
 
 #if YUP_MODULE_AVAILABLE_spirv_tools

@@ -83,70 +83,27 @@
 #pragma warning(disable : 4996)
 #endif
 
-#include "spirv_tools.h"
+#include "glslang.h"
 
-#if YUP_SPIRV_TOOLS_ENABLE_LINTER
-#include "upstream/source/val/basic_block.cpp"
-#include "upstream/source/val/construct.cpp"
-#include "upstream/source/val/function.cpp"
-#include "upstream/source/val/instruction.cpp"
-#include "upstream/source/val/validate.cpp"
-#include "upstream/source/val/validate_adjacency.cpp"
-#include "upstream/source/val/validate_annotation.cpp"
-#include "upstream/source/val/validate_arithmetics.cpp"
-#include "upstream/source/val/validate_atomics.cpp"
-#include "upstream/source/val/validate_barriers.cpp"
-#include "upstream/source/val/validate_bitwise.cpp"
-#include "upstream/source/val/validate_builtins.cpp"
-#include "upstream/source/val/validate_capability.cpp"
-#include "upstream/source/val/validate_cfg.cpp"
-#include "upstream/source/val/validate_composites.cpp"
-#include "upstream/source/val/validate_constants.cpp"
-#include "upstream/source/val/validate_conversion.cpp"
-#include "upstream/source/val/validate_debug.cpp"
-#include "upstream/source/val/validate_decorations.cpp"
-#include "upstream/source/val/validate_derivatives.cpp"
-#include "upstream/source/val/validate_dot_product.cpp"
-#include "upstream/source/val/validate_execution_limitations.cpp"
-#include "upstream/source/val/validate_extensions.cpp"
-#include "upstream/source/val/validate_function.cpp"
-#include "upstream/source/val/validate_graph.cpp"
-#include "upstream/source/val/validate_group.cpp"
-#include "upstream/source/val/validate_id.cpp"
-#include "upstream/source/val/validate_image.cpp"
-#include "upstream/source/val/validate_instruction.cpp"
-#include "upstream/source/val/validate_interfaces.cpp"
-#include "upstream/source/val/validate_invalid_type.cpp"
-#include "upstream/source/val/validate_layout.cpp"
-#include "upstream/source/val/validate_literals.cpp"
-#include "upstream/source/val/validate_logical_pointers.cpp"
-#include "upstream/source/val/validate_logicals.cpp"
-#include "upstream/source/val/validate_memory.cpp"
-#include "upstream/source/val/validate_memory_semantics.cpp"
-#include "upstream/source/val/validate_mesh_shading.cpp"
-#include "upstream/source/val/validate_misc.cpp"
-#include "upstream/source/val/validate_mode_setting.cpp"
-#include "upstream/source/val/validate_non_uniform.cpp"
-#include "upstream/source/val/validate_pipe.cpp"
-#include "upstream/source/val/validate_primitives.cpp"
-#define ValidateRayQueryPointer ValidateRayQueryPointer_rayQuery
-#define GetArrayLength GetArrayLength_rayQuery
-#include "upstream/source/val/validate_ray_query.cpp"
-#undef ValidateRayQueryPointer
-#undef GetArrayLength
-#include "upstream/source/val/validate_ray_tracing.cpp"
-#include "upstream/source/val/validate_ray_tracing_reorder.cpp"
-#include "upstream/source/val/validate_scopes.cpp"
-#include "upstream/source/val/validate_small_type_uses.cpp"
-#include "upstream/source/val/validate_tensor.cpp"
-#include "upstream/source/val/validate_tensor_layout.cpp"
-#include "upstream/source/val/validate_type.cpp"
-#include "upstream/source/val/validation_state.cpp"
+// --- GenericCodeGen -------------------------------------------------------
 
-#include "upstream/source/lint/divergence_analysis.cpp"
-#include "upstream/source/lint/lint_divergent_derivatives.cpp"
-#include "upstream/source/lint/linter.cpp"
-#endif // YUP_SPIRV_TOOLS_ENABLE_LINTER
+#include "upstream/glslang/GenericCodeGen/CodeGen.cpp"
+#include "upstream/glslang/GenericCodeGen/Link.cpp"
+
+// --- MachineIndependent ---------------------------------------------------
+
+#include "upstream/glslang/MachineIndependent/PoolAlloc.cpp"
+#include "upstream/glslang/MachineIndependent/InfoSink.cpp"
+#include "upstream/glslang/MachineIndependent/Constant.cpp"
+#include "upstream/glslang/MachineIndependent/Intermediate.cpp"
+#include "upstream/glslang/MachineIndependent/IntermTraverse.cpp"
+#include "upstream/glslang/MachineIndependent/intermOut.cpp"
+#include "upstream/glslang/MachineIndependent/SymbolTable.cpp"
+#include "upstream/glslang/MachineIndependent/Versions.cpp"
+#include "upstream/glslang/MachineIndependent/Initialize.cpp"
+#include "upstream/glslang/MachineIndependent/Scan.cpp"
+
+// --- End diagnostic suppression -------------------------------------------
 
 #if defined(__clang__)
 #pragma clang diagnostic pop

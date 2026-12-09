@@ -30,9 +30,6 @@ get_filename_component (yup_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 set (YUP_FETCH_UPSTREAM_MODULES ON CACHE BOOL "Fetch missing YUP module upstream sources" FORCE)
 include (${yup_root}/cmake/yup.cmake)
 
-# Only add the modules actually needed by the shader bundler tool.
-# Adding all default modules would pull in audio modules that require host
-# system packages (e.g. alsa, pulseaudio) which may not be available.
 yup_add_module ("${yup_root}/thirdparty/zlib" "" "Thirdparty")
 yup_add_module ("${yup_root}/thirdparty/lzav_library" "" "Thirdparty")
 yup_add_module ("${yup_root}/thirdparty/glslang" "" "Thirdparty")

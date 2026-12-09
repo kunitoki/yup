@@ -224,7 +224,7 @@ flags verbatim.
 ### Source options
 
 ```text
---source-lang <lang>     Source language: glsl, hlsl, essl (default: glsl)
+--source-lang <lang>     Source language: glsl, essl (default: glsl)
 --target-langs <list>    Comma-separated target languages
                          (default: glsl,essl,hlsl,msl,spirv,wgsl)
 --entry <name>           Entry point name (default: main)

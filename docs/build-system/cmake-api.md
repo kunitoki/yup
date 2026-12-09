@@ -109,6 +109,10 @@ Setting `GTEST_OUTPUT=xml:<folder>/` (or passing `--gtest_output=xml:<folder>/`)
 
 Maximum number of test runners linked at the same time with Ninja generators, to bound the memory used by the links. `2` by default, `0` removes the limit.
 
+### `YUP_HOST_TOOL_JOBS`
+
+Number of sources compiled at the same time when a build compiles a host tool (`yup_shader_bundler`, `yup_yui_tool`), to bound the memory it uses. Empty by default, which takes the logical cores of the machine, lowered to one job for every 3 GiB of its memory. Set a lower number on a machine that runs out of memory, e.g. `-DYUP_HOST_TOOL_JOBS=2`.
+
 ### `YUP_TEST_WASM_DEBUG_INFO`
 
 Debug information of the Emscripten Debug test runners, passed as `EMSCRIPTEN_DEBUG_INFO` to `yup_standalone_app`. `NAMES` by default, for fast links with function names in stack traces; set `FULL` to debug the runners with DWARF and source maps in a browser.

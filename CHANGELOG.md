@@ -101,6 +101,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Emscripten: a WebGPU build also holds the WebGL2 renderer and falls back to it in a browser without WebGPU, or one giving no adapter or device, instead of stopping at the loading screen. `GpuDevice::isPlatformSupported (GpuPlatform::WebGPU, {})` tells whether the page provided a device.
 - `Graphics::beginTransparencyLayer` makes a layer with the pixels its area takes on the device, with the scale of the display and the current transform. Layers had one pixel a unit, so what was faded, blended or masked through one, as a `layer` of a drawing or of an animation, was blurred on dense displays and when scaled up. A layer whose area is not whole pixels is no longer squeezed into it.
 - Added `Graphics::drawFittedImage`, drawing an image fitted, cropped or tiled in an area.
+- **Breaking:** HLSL is no longer a shader source language: `ShaderTranspiler`, `ShaderBundleCompiler` and `yup_shader_bundler --source-lang` take `glsl` or `essl`, and fail on `hlsl`. HLSL is still a target language.
 
 ### UI
 
@@ -252,6 +253,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tests: configuring fails when a `tests/<module>/yup_*.cpp` file is not included by its `module.cpp`; eight such files (116 tests) were never compiled and now are. Added `just perf_2d`, a 2D paint benchmark next to `just perf_3d`.
 - CI: the `.yui` tool, its WebAssembly build and the VS Code extension are tested on the pull requests that touch them, which no longer schedule every platform build. The extension is packaged and published by the `vsce` its `package-lock.json` pins.
 - CI: the compiler caches stay inside the 10 GB of the repository, which evicted the ones of whole platforms on every run: only `main` and `dev/**` save them, with a size limit per job, Debug builds keep line tables only, and `cache_cleanup.yml` deletes replaced caches and the build trees of finished runs. The coverage build is cached too.
+- Building the shader tools needs less memory: `glslang` and `spirv_cross` only compile what YUP uses (no HLSL frontend, C interfaces, disassembler, C++ and reflection backends), the largest sources of `glslang`, `spirv_cross` and `spirv_tools` are compiled in parts, and the host tools are built with a bounded number of jobs (the `YUP_HOST_TOOL_JOBS` CMake option, by default from the cores and memory of the machine) instead of every source at once. They also build with GCC 16, which crashed on `spirv_cross`.
 
 ---
 

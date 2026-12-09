@@ -31,12 +31,8 @@ set (YUP_FETCH_UPSTREAM_MODULES ON CACHE BOOL "Fetch missing YUP module upstream
 set (YUP_ENABLE_EMSCRIPTEN_THREADS OFF CACHE BOOL "An editor runs the module in pages that can't be cross-origin isolated" FORCE)
 include ("${yup_root}/cmake/yup.cmake")
 
-# The tool built for the web compiles the shaders written in GLSL as the native one does, which glslang and spirv_cross make
-# about half as large again. Without them it only loads the shaders a build compiled into .ysl bundles
 option (YUP_YUI_TOOL_WEB_SHADER_COMPILER "Compile the shaders written in GLSL in the tool built for the web" ON)
 
-# Only add yup_gui_markup, the modules it depends on, the stock theme and the ones its documents show code editors,
-# dialogs, 3D scenes and audio components with. yup_audio_gui comes without yup_audio_devices, which needs the threads the tool for the web is built without
 set (yup_modules
     yup_core
     yup_events
@@ -78,8 +74,6 @@ set (thirdparty_modules
     glad
     vulkan_library)
 
-# The tool loads what a development build of an application loads: the 3D scenes of yup_renderer with their models and
-# their textures, and the shaders written in GLSL, which glslang and spirv_cross make yup_shading compile
 list (APPEND thirdparty_modules libjpeg libwebp)
 
 set (shader_compiler_modules glslang spirv_cross)
@@ -89,7 +83,6 @@ endif()
 
 list (APPEND thirdparty_modules ${shader_compiler_modules})
 
-# It serves agents by itself with yup_ai, which the module a host calls into has no use for
 if (NOT YUP_PLATFORM_EMSCRIPTEN)
     list (APPEND yup_modules yup_ai)
 endif()
@@ -106,16 +99,30 @@ endforeach()
 # ==== Prepare sources: the commands are the same everywhere, the entry point is the one of the platform
 file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/source/*.cpp")
 
+set (base_modules
+    yup::yup_core
+    yup::yup_events
+    yup::yup_graphics
+    yup::yup_gui
+    yup::yup_gui_theme
+    yup::yup_gui_widgets
+    yup::yup_gui_code
+    yup::yup_gui_dialogs
+    yup::yup_gui_markup
+    yup::yup_3d
+    yup::yup_renderer
+    yup::yup_audio_formats
+    yup::yup_audio_gui
+    tinygltf
+    libpng
+    libjpeg
+    libwebp)
+
 # ==== Prepare target
 if (YUP_PLATFORM_EMSCRIPTEN)
-    # For the web the tool is a module a host calls into, such as an editor extension: it runs the commands
-    # on files given in memory, and is the application showing an interface live in the canvas of a page
     list (REMOVE_ITEM sources "${CMAKE_CURRENT_LIST_DIR}/source/main.cpp" "${CMAKE_CURRENT_LIST_DIR}/source/yup_YuiMcpCommand.cpp")
     list (APPEND sources "${CMAKE_CURRENT_LIST_DIR}/web/main.cpp")
 
-    # A material is compiled around the template of yup_renderer, which reads it from its folder of shaders. The
-    # module has no disk, so the template and the library it includes are files of its own, in a folder that is the
-    # same whoever builds it rather than at the path of its builder: the module tells the renderer to read them there
     set (material_shader_folder "/yup_renderer/shaders")
     set (material_shader_sources "")
     set (material_shader_options "")
@@ -144,31 +151,12 @@ if (YUP_PLATFORM_EMSCRIPTEN)
             -sNODEJS_CATCH_REJECTION=0
             ${material_shader_options}
         MODULES
-            yup::yup_core
-            yup::yup_events
-            yup::yup_graphics
-            yup::yup_gui
-            yup::yup_gui_theme
-            yup::yup_gui_widgets
-            yup::yup_gui_code
-            yup::yup_gui_dialogs
-            yup::yup_gui_markup
-            yup::yup_3d
-            yup::yup_renderer
-            yup::yup_audio_formats
-            yup::yup_audio_gui
-            tinygltf
-            libpng
-            libjpeg
-            libwebp
+            ${base_modules}
             ${shader_compiler_modules})
 
-    # The host loads the script by itself, with no page around it
     set_target_properties (${target_name} PROPERTIES SUFFIX ".js")
     set_property (TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS ${material_shader_sources})
     target_compile_definitions (${target_name} PRIVATE YUP_YUI_TOOL_MATERIAL_SHADERS="${material_shader_folder}")
-
-    # Nor does what is compiled tell where its builder keeps the sources: the renderer names its own file to find its shaders
     target_compile_options (${target_name} PRIVATE "-fmacro-prefix-map=${yup_root}=.")
 else()
     yup_standalone_app (
@@ -179,28 +167,11 @@ else()
         TARGET_APP_NAMESPACE "audio.yup"
         TARGET_CONSOLE ON
         MODULES
-            yup::yup_core
-            yup::yup_events
-            yup::yup_graphics
-            yup::yup_gui
-            yup::yup_gui_theme
-            yup::yup_gui_widgets
-            yup::yup_gui_code
-            yup::yup_gui_dialogs
-            yup::yup_gui_markup
+            ${base_modules}
             yup::yup_ai
-            yup::yup_3d
-            yup::yup_renderer
-            yup::yup_audio_formats
-            yup::yup_audio_gui
-            tinygltf
-            libpng
-            libjpeg
-            libwebp
             glslang
             spirv_cross)
 
-    # yup_gui always compiles its SDL windowing, which a console application doesn't link by itself
     _yup_fetch_sdl()
     target_link_libraries (${target_name} PRIVATE sdl::sdl)
 endif()

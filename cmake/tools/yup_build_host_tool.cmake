@@ -19,9 +19,12 @@
 
 # Builds a host tool at build time, with the host compiler, and copies its executable to OUTPUT.
 #
-#   cmake -DSOURCE_DIR=<dir> -DBUILD_DIR=<dir> -DEXECUTABLE_NAME=<name> -DOUTPUT=<path> -P yup_build_host_tool.cmake
+#   cmake -DSOURCE_DIR=<dir> -DBUILD_DIR=<dir> -DEXECUTABLE_NAME=<name> -DOUTPUT=<path> [-DJOBS=<count>] -P yup_build_host_tool.cmake
 #
 # The copy only happens when the executable changed, so whatever depends on OUTPUT rebuilds only then.
+#
+# JOBS is the number of sources compiled at once. Without it, it is the number of logical cores,
+# lowered to what the memory of the machine holds at 3 GiB a compiler.
 
 foreach (required_variable SOURCE_DIR BUILD_DIR EXECUTABLE_NAME OUTPUT)
     if (NOT DEFINED ${required_variable})
@@ -44,8 +47,22 @@ if (NOT EXISTS "${BUILD_DIR}/CMakeCache.txt")
     endif()
 endif()
 
+if (NOT JOBS)
+    cmake_host_system_information (RESULT JOBS QUERY NUMBER_OF_LOGICAL_CORES)
+    cmake_host_system_information (RESULT memory_megabytes QUERY TOTAL_PHYSICAL_MEMORY)
+    math (EXPR memory_jobs "${memory_megabytes} / 3072")
+
+    if (JOBS GREATER memory_jobs)
+        set (JOBS ${memory_jobs})
+    endif()
+
+    if (JOBS LESS 1)
+        set (JOBS 1)
+    endif()
+endif()
+
 execute_process (
-    COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIR}" --config Release --parallel
+    COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIR}" --config Release --parallel ${JOBS}
     RESULT_VARIABLE result)
 
 if (NOT result EQUAL 0)

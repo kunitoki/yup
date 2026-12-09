@@ -85,23 +85,8 @@
 
 #include "glslang.h"
 
-// --- GenericCodeGen -------------------------------------------------------
-
-#include "upstream/glslang/GenericCodeGen/CodeGen.cpp"
-#include "upstream/glslang/GenericCodeGen/Link.cpp"
-
 // --- MachineIndependent ---------------------------------------------------
 
-#include "upstream/glslang/MachineIndependent/PoolAlloc.cpp"
-#include "upstream/glslang/MachineIndependent/InfoSink.cpp"
-#include "upstream/glslang/MachineIndependent/Constant.cpp"
-#include "upstream/glslang/MachineIndependent/Intermediate.cpp"
-#include "upstream/glslang/MachineIndependent/IntermTraverse.cpp"
-#include "upstream/glslang/MachineIndependent/intermOut.cpp"
-#include "upstream/glslang/MachineIndependent/SymbolTable.cpp"
-#include "upstream/glslang/MachineIndependent/Versions.cpp"
-#include "upstream/glslang/MachineIndependent/Initialize.cpp"
-#include "upstream/glslang/MachineIndependent/Scan.cpp"
 #include "upstream/glslang/MachineIndependent/ParseContextBase.cpp"
 #include "upstream/glslang/MachineIndependent/ParseHelper.cpp"
 #include "upstream/glslang/MachineIndependent/parseConst.cpp"
@@ -122,15 +107,6 @@
 #include "upstream/glslang/MachineIndependent/preprocessor/PpContext.cpp"
 #include "upstream/glslang/MachineIndependent/preprocessor/PpScanner.cpp"
 #include "upstream/glslang/MachineIndependent/preprocessor/PpTokens.cpp"
-
-// --- C Interface ----------------------------------------------------------
-
-#include "upstream/glslang/CInterface/glslang_c_interface.cpp"
-
-// --- ResourceLimits -------------------------------------------------------
-
-#include "upstream/glslang/ResourceLimits/ResourceLimits.cpp"
-#include "upstream/glslang/ResourceLimits/resource_limits_c.cpp"
 
 // --- End diagnostic suppression -------------------------------------------
 
