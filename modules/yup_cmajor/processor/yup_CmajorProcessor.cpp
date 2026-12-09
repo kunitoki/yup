@@ -393,6 +393,8 @@ private:
         uint32 size = 0;
     };
 
+    static constexpr size_t eventHeaderSize = sizeof (EventHeader);
+
     void sendEverythingAgain() noexcept;
     void sendParameters();
     void sendTimeline (AudioPlayHead* playHead);
@@ -565,7 +567,7 @@ CmajorProcessor::Engine::Engine (const CmajorProgram& program)
     scalarData.resize (jmax (size_t (8), static_cast<size_t> (program.maxOutputEventSize)));
     midiOutput.ensureSize (2048);
 
-    eventSlotSize = sizeof (EventHeader) + scalarData.size();
+    eventSlotSize = eventHeaderSize + scalarData.size();
     eventSlots.resize (eventSlotSize * static_cast<size_t> (eventFifo.getTotalSize()));
 }
 
@@ -847,8 +849,8 @@ void CmajorProcessor::Engine::queueOutputEvent (size_t endpoint, const CmajorPro
     header.size = jmin (event.size, static_cast<uint32> (scalarData.size()));
 
     auto* slot = eventSlots.data() + static_cast<size_t> (scope.startIndex1) * eventSlotSize;
-    std::memcpy (slot, &header, sizeof (header));
-    std::memcpy (slot + sizeof (header), scalarData.data(), header.size);
+    std::memcpy (slot, &header, eventHeaderSize);
+    std::memcpy (slot + eventHeaderSize, scalarData.data(), header.size);
 }
 
 void CmajorProcessor::Engine::dispatchOutputEvents (const OutputEventCallback& callback)
@@ -860,10 +862,10 @@ void CmajorProcessor::Engine::dispatchOutputEvents (const OutputEventCallback& c
         const auto* slot = eventSlots.data() + static_cast<size_t> (index) * eventSlotSize;
 
         EventHeader header;
-        std::memcpy (&header, slot, sizeof (header));
+        std::memcpy (&header, slot, eventHeaderSize);
 
         if (callback != nullptr)
-            callback (eventOutputs[header.endpoint].endpointID, header.type, slot + sizeof (header), header.size);
+            callback (eventOutputs[header.endpoint].endpointID, header.type, slot + eventHeaderSize, header.size);
     });
 }
 
