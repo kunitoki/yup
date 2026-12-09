@@ -36,7 +36,27 @@ struct SceneComponentIds
     static inline const Identifier continuous { "continuous" };
     static inline const Identifier tier { "tier" };
     static inline const Identifier samples { "samples" };
+    static inline const Identifier taaSamples { "taaSamples" };
+    static inline const Identifier upscaling { "upscaling" };
+    static inline const Identifier renderScale { "renderScale" };
     static inline const Identifier bloom { "bloom" };
+    static inline const Identifier bloomThreshold { "bloomThreshold" };
+    static inline const Identifier bloomIntensity { "bloomIntensity" };
+    static inline const Identifier bloomRadius { "bloomRadius" };
+    static inline const Identifier depthOfField { "depthOfField" };
+    static inline const Identifier depthOfFieldMaxSize { "depthOfFieldMaxSize" };
+    static inline const Identifier motionBlur { "motionBlur" };
+    static inline const Identifier motionBlurShutter { "motionBlurShutter" };
+    static inline const Identifier sunCascades { "sunCascades" };
+    static inline const Identifier shadowResolution { "shadowResolution" };
+    static inline const Identifier softShadows { "softShadows" };
+    static inline const Identifier contactShadows { "contactShadows" };
+    static inline const Identifier ambientOcclusion { "ambientOcclusion" };
+    static inline const Identifier aoDistance { "aoDistance" };
+    static inline const Identifier screenSpaceReflections { "screenSpaceReflections" };
+    static inline const Identifier screenSpaceGI { "screenSpaceGI" };
+    static inline const Identifier debugView { "debugView" };
+    static inline const Identifier wireframe { "wireframe" };
     static inline const Identifier environment { "environment" };
     static inline const Identifier environmentIntensity { "environmentIntensity" };
     static inline const Identifier environmentVisible { "environmentVisible" };
@@ -1403,6 +1423,26 @@ void SceneComponent::requestFrame()
 
 const ComponentTypeInfo& SceneComponent::getClassTypeInfo()
 {
+    // A property that is a field of the RenderSettings: it reads what the renderer holds, and gives it the field alone
+    const auto get = []<class Value> (Value RenderSettings::* setting)
+    {
+        return [setting] (const SceneComponent& view)
+        {
+            return view.renderer.getRenderSettings().*setting;
+        };
+    };
+
+    const auto set = []<class Value> (Value RenderSettings::* setting, const Identifier& property)
+    {
+        return [setting, &property] (SceneComponent& view, Value value)
+        {
+            view.setRenderSetting (setting, value, property);
+        };
+    };
+
+    // A setting the tier decides unless it is turned on or off
+    const std::initializer_list<std::pair<const char*, std::optional<bool>>> perTier = { { "automatic", std::nullopt }, { "on", true }, { "off", false } };
+
     static const auto info = ComponentTypeBuilder<SceneComponent> (Identifier ("Scene3D"))
                                  .description ("The component showing a scene, laid out as any other. It holds the 3D types, and paints what else it holds over the scene.")
                                  .styleableProperty (SceneComponentIds::background, &SceneComponent::getBackgroundColor, &SceneComponent::setBackgroundColor, SceneSettings().backgroundColor, "The color the scene is cleared to. With an alpha below 1 what lies behind the scene shows through where no surface is drawn.")
@@ -1439,7 +1479,48 @@ const ComponentTypeInfo& SceneComponent::getClassTypeInfo()
                                      },
                                      SceneRenderer().getSampleCount(),
                                      "The MSAA samples per pixel of the raster tier, rounded down to a power of two the device supports. 1 turns multisampling off.")
+                                 .property (SceneComponentIds::taaSamples, get (&RenderSettings::taaSamples), set (&RenderSettings::taaSamples, SceneComponentIds::taaSamples), RenderSettings().taaSamples, "The jittered frames the full tier accumulates before its picture is final. 1 or less turns temporal anti-aliasing off.")
+                                 .enumeration<RenderSettings::Upscaling> (
+                                     SceneComponentIds::upscaling,
+                                     { { "off", RenderSettings::Upscaling::off },
+                                       { "temporal", RenderSettings::Upscaling::temporal } },
+                                     get (&RenderSettings::upscaling),
+                                     set (&RenderSettings::upscaling, SceneComponentIds::upscaling),
+                                     "Whether the full tier shades the scene at renderScale of its size and rebuilds the picture from the frames it accumulates (temporal).")
+                                 .property (SceneComponentIds::renderScale, get (&RenderSettings::renderScale), set (&RenderSettings::renderScale, SceneComponentIds::renderScale), RenderSettings().renderScale, "The share of the width and height the scene is shaded at with upscaling, from 0.5 to 1.")
                                  .property (SceneComponentIds::bloom, [] (const SceneComponent& view) { return view.renderer.getRenderSettings().bloom; }, [] (SceneComponent& view, bool bloom) { view.setRenderSetting (&RenderSettings::bloom, bloom, SceneComponentIds::bloom); }, RenderSettings().bloom, "Whether the bright highlights glow, where the device can draw it.")
+                                 .property (SceneComponentIds::bloomThreshold, get (&RenderSettings::bloomThreshold), set (&RenderSettings::bloomThreshold, SceneComponentIds::bloomThreshold), RenderSettings().bloomThreshold, "The exposed radiance above which a pixel glows.")
+                                 .property (SceneComponentIds::bloomIntensity, get (&RenderSettings::bloomIntensity), set (&RenderSettings::bloomIntensity, SceneComponentIds::bloomIntensity), RenderSettings().bloomIntensity, "How much of the blurred glow is added to the picture.")
+                                 .property (SceneComponentIds::bloomRadius, get (&RenderSettings::bloomRadius), set (&RenderSettings::bloomRadius, SceneComponentIds::bloomRadius), RenderSettings().bloomRadius, "How far the glow spreads, from 0 to 1.")
+                                 .property (SceneComponentIds::depthOfField, get (&RenderSettings::depthOfField), set (&RenderSettings::depthOfField, SceneComponentIds::depthOfField), RenderSettings().depthOfField, "Whether what is nearer or further than the focusDistance of the camera blurs, by its fStop, where the device can draw it.")
+                                 .property (SceneComponentIds::depthOfFieldMaxSize, get (&RenderSettings::depthOfFieldMaxSize), set (&RenderSettings::depthOfFieldMaxSize, SceneComponentIds::depthOfFieldMaxSize), RenderSettings().depthOfFieldMaxSize, "The largest blur of the depth of field, a diameter in pixels of the picture, at most 64.")
+                                 .property (SceneComponentIds::motionBlur, get (&RenderSettings::motionBlur), set (&RenderSettings::motionBlur, SceneComponentIds::motionBlur), RenderSettings().motionBlur, "Whether what moves on screen smears along its motion, on the full tier.")
+                                 .property (SceneComponentIds::motionBlurShutter, get (&RenderSettings::motionBlurShutter), set (&RenderSettings::motionBlurShutter, SceneComponentIds::motionBlurShutter), RenderSettings().motionBlurShutter, "The share of the time of a frame the shutter of motion blur stays open, from 0 to 1.")
+                                 .property (SceneComponentIds::sunCascades, get (&RenderSettings::sunCascades), set (&RenderSettings::sunCascades, SceneComponentIds::sunCascades), RenderSettings().sunCascades, "The shadow cascades of the directional light casting shadows, from 1 to 4. 0 leaves them to the tier.")
+                                 .property (SceneComponentIds::shadowResolution, get (&RenderSettings::shadowResolution), set (&RenderSettings::shadowResolution, SceneComponentIds::shadowResolution), RenderSettings().shadowResolution, "The texels per side of a shadow cascade, from 256 to 4096, which also sizes the shadow maps of the point and spot lights.")
+                                 .enumeration<std::optional<bool>> (SceneComponentIds::softShadows, perTier, get (&RenderSettings::softShadows), set (&RenderSettings::softShadows, SceneComponentIds::softShadows), "Whether shadows soften with the radius of their light and the distance to what casts them: on the full tier only (automatic), or as asked.")
+                                 .property (SceneComponentIds::contactShadows, get (&RenderSettings::contactShadows), set (&RenderSettings::contactShadows, SceneComponentIds::contactShadows), RenderSettings().contactShadows, "Whether the lights asking for them cast short shadows where objects touch, on the full tier.")
+                                 .enumeration<std::optional<bool>> (SceneComponentIds::ambientOcclusion, perTier, get (&RenderSettings::ambientOcclusion), set (&RenderSettings::ambientOcclusion, SceneComponentIds::ambientOcclusion), "Whether the indirect light darkens in creases and contacts: on the full tier only (automatic), or as asked, where the device can draw it.")
+                                 .property (SceneComponentIds::aoDistance, get (&RenderSettings::aoDistance), set (&RenderSettings::aoDistance, SceneComponentIds::aoDistance), RenderSettings().aoDistance, "The distance within which surfaces occlude each other for ambient occlusion, in world units. 0 or less turns it off.")
+                                 .enumeration<std::optional<bool>> (SceneComponentIds::screenSpaceReflections, perTier, get (&RenderSettings::screenSpaceReflections), set (&RenderSettings::screenSpaceReflections, SceneComponentIds::screenSpaceReflections), "Whether smooth surfaces reflect what the camera sees, on the full tier: on there (automatic), or as asked.")
+                                 .enumeration<std::optional<bool>> (SceneComponentIds::screenSpaceGI, perTier, get (&RenderSettings::screenSpaceGI), set (&RenderSettings::screenSpaceGI, SceneComponentIds::screenSpaceGI), "Whether nearby lit surfaces bounce their light onto each other, on the full tier with ambient occlusion: off (automatic), or as asked.")
+                                 .enumeration<RenderSettings::DebugView> (
+                                     SceneComponentIds::debugView,
+                                     { { "none", RenderSettings::DebugView::none },
+                                       { "ambientOcclusion", RenderSettings::DebugView::ambientOcclusion },
+                                       { "reflections", RenderSettings::DebugView::reflections },
+                                       { "indirectDiffuse", RenderSettings::DebugView::indirectDiffuse },
+                                       { "circleOfConfusion", RenderSettings::DebugView::circleOfConfusion },
+                                       { "depth", RenderSettings::DebugView::depth },
+                                       { "normals", RenderSettings::DebugView::normals },
+                                       { "motionVectors", RenderSettings::DebugView::motionVectors },
+                                       { "baseColor", RenderSettings::DebugView::baseColor },
+                                       { "roughness", RenderSettings::DebugView::roughness },
+                                       { "metallic", RenderSettings::DebugView::metallic } },
+                                     get (&RenderSettings::debugView),
+                                     set (&RenderSettings::debugView, SceneComponentIds::debugView),
+                                     "An intermediate picture of the full tier shown in place of the final one.")
+                                 .property (SceneComponentIds::wireframe, get (&RenderSettings::wireframe), set (&RenderSettings::wireframe, SceneComponentIds::wireframe), RenderSettings().wireframe, "Whether the edges of the triangles of every mesh are drawn over the picture.")
                                  .property (SceneComponentIds::environment, &SceneComponent::getEnvironment, &SceneComponent::setEnvironment, String(), "The path of a panorama lighting the scene, twice as wide as it is high: the surfaces reflect it and receive its diffuse light.")
                                  .styleableProperty (
                                      SceneComponentIds::environmentIntensity,

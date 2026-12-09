@@ -87,6 +87,43 @@ TEST_F (SceneCameraComponentTests, PropertiesReachTheCameraNode)
     EXPECT_FLOAT_EQ (static_cast<float> (camera->getProperty (Identifier ("fov"))), 1.0f);
 }
 
+TEST_F (SceneCameraComponentTests, TheDepthOfFieldPropertiesReachTheCameraNode)
+{
+    YuiDocument document;
+    load (document, R"yui(
+        Scene3D {
+            id: view;
+
+            Camera3D { id: camera; fStop: 1.5; focusDistance: 2.5; apertureBlades: 6; }
+        })yui");
+
+    auto* view = document.findById<SceneComponent> ("view");
+    auto* camera = document.findById<SceneCameraComponent> ("camera");
+
+    ASSERT_NE (view, nullptr);
+    ASSERT_NE (camera, nullptr);
+
+    const auto* node = camera->getEntity().get<CameraNode>();
+    ASSERT_NE (node, nullptr);
+
+    EXPECT_FLOAT_EQ (node->fStop, 1.5f);
+    EXPECT_FLOAT_EQ (node->focusDistance, 2.5f);
+    EXPECT_EQ (node->apertureBlades, 6);
+
+    // They are the component's to give: the node has them again after what makes the camera update it
+    camera->setFocusDistance (4.0f);
+    view->setBounds (0.0f, 0.0f, 200.0f, 100.0f);
+
+    EXPECT_FLOAT_EQ (node->fStop, 1.5f);
+    EXPECT_FLOAT_EQ (node->focusDistance, 4.0f);
+    EXPECT_FLOAT_EQ (static_cast<float> (camera->getProperty (Identifier ("focusDistance"))), 4.0f);
+
+    // An f-number of 0 blurs nothing, and is one a camera can have
+    camera->setFStop (0.0f);
+    EXPECT_FLOAT_EQ (node->fStop, 0.0f);
+    EXPECT_EQ (Internals::getNumProblems (*view), 0u);
+}
+
 TEST_F (SceneCameraComponentTests, TheFirstActiveCameraIsTheOneOfTheScene)
 {
     YuiDocument document;
@@ -214,6 +251,9 @@ TEST_F (SceneCameraComponentTests, AValueACameraCanNotHaveIsReportedAndNotKept)
                                                  "        near: -1;\n"
                                                  "        far: -5;\n"
                                                  "        orthographicSize: 0;\n"
+                                                 "        fStop: -1;\n"
+                                                 "        focusDistance: 0;\n"
+                                                 "        apertureBlades: -2;\n"
                                                  "    }\n"
                                                  "}");
 
@@ -223,7 +263,10 @@ TEST_F (SceneCameraComponentTests, AValueACameraCanNotHaveIsReportedAndNotKept)
     expectDiagnostic (document, "Camera3D.near: expected a distance above 0");
     expectDiagnostic (document, "Camera3D.far: expected a distance, or 0 for a perspective camera to see infinitely far");
     expectDiagnostic (document, "Camera3D.orthographicSize: expected a size above 0");
-    EXPECT_EQ (document.getDiagnostics().size(), 4u) << DataTreeDiagnostic::join (document.getDiagnostics());
+    expectDiagnostic (document, "Camera3D.fStop: expected an f-number, or 0 to blur nothing");
+    expectDiagnostic (document, "Camera3D.focusDistance: expected a distance above 0");
+    expectDiagnostic (document, "Camera3D.apertureBlades: expected a count that is not negative");
+    EXPECT_EQ (document.getDiagnostics().size(), 7u) << DataTreeDiagnostic::join (document.getDiagnostics());
 
     // Where the value is written
     const auto* diagnostic = findDiagnostic (document, "Camera3D.fov");
@@ -245,6 +288,9 @@ TEST_F (SceneCameraComponentTests, AValueACameraCanNotHaveIsReportedAndNotKept)
     EXPECT_FLOAT_EQ (node->zNear, defaults.zNear);
     EXPECT_FLOAT_EQ (node->zFar, defaults.zFar);
     EXPECT_FLOAT_EQ (node->yMag, defaults.yMag);
+    EXPECT_FLOAT_EQ (node->fStop, defaults.fStop);
+    EXPECT_FLOAT_EQ (node->focusDistance, defaults.focusDistance);
+    EXPECT_EQ (node->apertureBlades, defaults.apertureBlades);
     EXPECT_FLOAT_EQ (camera->getFieldOfView(), defaults.yFov);
 
     // So it does with a value that is not a number, or not a finite one, which does not ask for the scene to be painted
@@ -258,13 +304,13 @@ TEST_F (SceneCameraComponentTests, AValueACameraCanNotHaveIsReportedAndNotKept)
     EXPECT_FLOAT_EQ (node->yFov, defaults.yFov);
     EXPECT_FLOAT_EQ (node->zNear, defaults.zNear);
     EXPECT_FALSE (Internals::takeRepaintRequest (*view));
-    EXPECT_EQ (Internals::getNumProblems (*view), 4u);
+    EXPECT_EQ (Internals::getNumProblems (*view), 7u);
 
     // A value it can have is kept, and withdraws what was reported about the property
     camera->setFieldOfView (1.0f);
 
     EXPECT_FLOAT_EQ (node->yFov, 1.0f);
-    EXPECT_EQ (Internals::getNumProblems (*view), 3u);
+    EXPECT_EQ (Internals::getNumProblems (*view), 6u);
 }
 
 TEST_F (SceneCameraComponentTests, AnOrthographicCameraWhoseFarPlaneIsNotBeyondItsNearOneIsReported)
@@ -307,7 +353,7 @@ TEST_F (SceneCameraComponentTests, AnOrthographicCameraWhoseFarPlaneIsNotBeyondI
     EXPECT_EQ (Internals::getNumProblems (*view), 1u);
 }
 
-TEST_F (SceneCameraComponentTests, WhatCodeSetsOnTheCameraNodeIsKeptWhenTheCameraMovesToAnotherParent)
+TEST_F (SceneCameraComponentTests, TheCameraNodeIsKeptWhenTheCameraMovesToAnotherParent)
 {
     SceneComponent view;
     SceneNodeComponent left, right;
@@ -321,9 +367,8 @@ TEST_F (SceneCameraComponentTests, WhatCodeSetsOnTheCameraNodeIsKeptWhenTheCamer
     ASSERT_NE (lens, nullptr);
     ASSERT_EQ (view.getScene()->getActiveCamera(), lens);
 
-    // The depth of field has no property
-    lens->fStop = 1.4f;
-    lens->focusDistance = 3.0f;
+    camera.setFStop (1.4f);
+    camera.setFocusDistance (3.0f);
 
     right.addAndMakeVisible (camera);
 

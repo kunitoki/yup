@@ -42,15 +42,16 @@ namespace yup
     hands the view over to the next. A camera that is not active has no CameraNode. Without
     any active camera the scene falls back on a camera of a model, or on its default one.
 
-    The depth of field of CameraNode has no property: set it on the CameraNode of getEntity(),
-    which keeps it for as long as the camera is active and keeps its entity, so also when it
-    moves to another parent of its scene.
+    The depth of field of the camera is its `fStop`, its `focusDistance` and its `apertureBlades`,
+    which blur the scene once the `depthOfField` of its `Scene3D` is on. As its other values they
+    are the component's to give to the CameraNode: set them here, not on the node.
 
     A value a camera can't have is reported in the diagnostics of the document, and the camera
     keeps the one it had: a field of view that is not above 0 and below 180deg, a near plane or
     an orthographic size that is not above 0, a far plane that is negative, and for any of them
     a value that is not a finite number. So is an orthographic camera whose far plane is not
-    beyond its near one, as `far: 0` leaves it: it has no infinite far plane.
+    beyond its near one, as `far: 0` leaves it: it has no infinite far plane. So are an
+    f-number or a count of blades that is negative, and a focus distance that is not above 0.
 
     @see SceneNodeComponent, CameraNode
 */
@@ -104,6 +105,33 @@ public:
 
     /** Returns half the height of the view of an orthographic camera, in world units. */
     float getOrthographicSize() const noexcept { return settings.yMag; }
+
+    //==============================================================================
+    /** Changes the aperture of the depth of field, the `fStop` of a `Camera3D`.
+
+        @param newFStop The f-number: smaller blurs more, and 0 blurs nothing.
+
+        @see RenderSettings::depthOfField
+    */
+    void setFStop (float newFStop);
+
+    /** Returns the f-number of the aperture. */
+    float getFStop() const noexcept { return settings.fStop; }
+
+    /** Changes the distance along the view that stays sharp, the `focusDistance` of a `Camera3D`. */
+    void setFocusDistance (float newDistance);
+
+    /** Returns the distance along the view that stays sharp. */
+    float getFocusDistance() const noexcept { return settings.focusDistance; }
+
+    /** Changes the shape of what is out of focus, the `apertureBlades` of a `Camera3D`.
+
+        @param newCount The blades of the diaphragm: a polygon with that many sides, round below 3.
+    */
+    void setApertureBlades (int newCount);
+
+    /** Returns the blades of the diaphragm. */
+    int getApertureBlades() const noexcept { return settings.apertureBlades; }
 
     //==============================================================================
     /** Chooses whether the camera may be the one of the scene, the `active` of a `Camera3D`.

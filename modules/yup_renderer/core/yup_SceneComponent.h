@@ -76,12 +76,13 @@ class SceneNodeComponent;
     }
     @endcode
 
-    Three more properties are settings of the renderer, which stay when the component is given
-    another scene: `tier` is its RenderSettings::tier (`automatic`, `raster` or `full`), `samples`
-    its sample count (SceneRenderer::setSampleCount) and `bloom` its RenderSettings::bloom. They
-    read what the renderer holds, so they follow what code sets on getRenderer(), which tells no
-    change: repaint the component after it. The fog and the other RenderSettings have no property:
-    set them from code, on the scene and on getRenderer().
+    The other properties are the settings of the renderer, which stay when the component is given
+    another scene: `samples` is its sample count (SceneRenderer::setSampleCount), and every field of
+    its RenderSettings is a property of the same name, as `tier`, `bloom`, `depthOfField` or
+    `taaSamples`. A setting the tier decides unless it is told (`softShadows`, `ambientOcclusion`,
+    `screenSpaceReflections`, `screenSpaceGI`) is `automatic`, `on` or `off`. They read what the
+    renderer holds, so they follow what code sets on getRenderer(), which tells no change: repaint
+    the component after it. The fog has no property: it is a node of the root of the scene.
 
     `environment` is the path of an image lighting the scene, see setEnvironment(), and
     `environmentIntensity` and `environmentVisible` are the fields of the EnvironmentNode of the

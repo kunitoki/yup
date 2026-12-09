@@ -5,6 +5,8 @@
 // - A tour is keyframes on the position, around the set and back, while the camera keeps looking at one point.
 // - A dolly zoom is keyframes on the position and the field of view together: the camera comes closer as it sees
 //   wider, so the computer keeps its size while everything around it changes.
+// - The scene turns the depth of field on, and a shot focuses on the point it looks at: `focusDistance` is how
+//   far that point is, and its transition pulls the focus as the camera flies.
 //
 // Keyframes start at their first one. The tour and the dolly zoom start where the wide shot stands: picked from
 // that shot the camera leaves without a jump, from another it cuts there first. Leaving them is a transition.
@@ -37,17 +39,18 @@ style {
 
     @keyframes blink { from { opacity: 1; } to { opacity: 0.2; } }
 
-    // The wide shot, for a camera that is asked for no other. `lookAt` aims the camera again whenever it moves
+    // The wide shot, for a camera that is asked for no other. `lookAt` aims the camera again whenever it moves.
+    // The set is meters across: an aperture wider than a lens has blurs it as one blurs a table top
     Camera3D {
-        position: [3.3, 2.9, 5.2]; lookAt: [-0.4, 0.55, 0]; fov: 32deg;
-        transition: position 900ms easeInOut, lookAt 900ms easeInOut, fov 900ms easeInOut;
+        position: [3.3, 2.9, 5.2]; lookAt: [-0.4, 0.55, 0]; fov: 32deg; fStop: 0.5; focusDistance: 6.8;
+        transition: position 900ms easeInOut, lookAt 900ms easeInOut, fov 900ms easeInOut, focusDistance 900ms easeInOut;
     }
 
     // The screen is seen from inside the arc of the lamp, and the pads from above them: the lamp is in neither
-    Scene3D[shot=top] Camera3D    { position: [0, 10, 1.7]; lookAt: [0, 0, 0.6]; fov: 36deg; }
-    Scene3D[shot=screen] Camera3D { position: [0.15, 1.6, 0.36]; lookAt: [0.24, 1.08, -1.3]; fov: 70deg; }
-    Scene3D[shot=pads] Camera3D   { position: [-1.3, 1, 2.3]; lookAt: [-0.25, 0.05, 0.55]; fov: 40deg; }
-    Scene3D[shot=back] Camera3D   { position: [3, 3.4, -4.4]; lookAt: [0, 0.75, -1.2]; fov: 38deg; }
+    Scene3D[shot=top] Camera3D    { position: [0, 10, 1.7]; lookAt: [0, 0, 0.6]; fov: 36deg; focusDistance: 10.06; }
+    Scene3D[shot=screen] Camera3D { position: [0.15, 1.6, 0.36]; lookAt: [0.24, 1.08, -1.3]; fov: 70deg; focusDistance: 1.74; }
+    Scene3D[shot=pads] Camera3D   { position: [-1.3, 1, 2.3]; lookAt: [-0.25, 0.05, 0.55]; fov: 40deg; focusDistance: 2.25; }
+    Scene3D[shot=back] Camera3D   { position: [3, 3.4, -4.4]; lookAt: [0, 0.75, -1.2]; fov: 38deg; focusDistance: 5.12; }
 
     // The easing runs between each pair of keyframes: this one slows the camera down at every stop of the tour
     // without halting it. The dolly zoom spaces its keyframes instead, so it goes straight from one to the next
@@ -65,20 +68,21 @@ style {
     }
 
     // Along the line from the wide shot to the point it looks at. At every keyframe the distance to that point
-    // times the tangent of half the field of view is the same, 1.95: what stands there is seen as large
+    // times the tangent of half the field of view is the same, 1.95: what stands there is seen as large, and
+    // stays in focus
     @keyframes dolly {
-        0%   { position: [3.3, 2.9, 5.2]; fov: 32deg; }
-        17%  { position: [3.17, 2.82, 5.02]; fov: 33.1deg; }
-        33%  { position: [2.85, 2.61, 4.56]; fov: 36.2deg; }
-        50%  { position: [2.37, 2.31, 3.9]; fov: 41.8deg; }
-        67%  { position: [1.9, 2.01, 3.24]; fov: 49.5deg; }
-        83%  { position: [1.58, 1.81, 2.78]; fov: 56.4deg; }
-        100% { position: [1.45, 1.72, 2.6]; fov: 59.7deg; }
+        0%   { position: [3.3, 2.9, 5.2]; fov: 32deg; focusDistance: 6.8; }
+        17%  { position: [3.17, 2.82, 5.02]; fov: 33.1deg; focusDistance: 6.56; }
+        33%  { position: [2.85, 2.61, 4.56]; fov: 36.2deg; focusDistance: 5.97; }
+        50%  { position: [2.37, 2.31, 3.9]; fov: 41.8deg; focusDistance: 5.11; }
+        67%  { position: [1.9, 2.01, 3.24]; fov: 49.5deg; focusDistance: 4.23; }
+        83%  { position: [1.58, 1.81, 2.78]; fov: 56.4deg; focusDistance: 3.64; }
+        100% { position: [1.45, 1.72, 2.6]; fov: 59.7deg; focusDistance: 3.4; }
     }
 }
 
 Scene3D {
-    background: #101116; ambient: #2a3040; toneMapping: aces;
+    background: #101116; ambient: #2a3040; toneMapping: aces; depthOfField: true;
 
     // The toggles name the shot, and the rules of that name place the camera
     shot: shotTop.checked ? "top" : shotScreen.checked ? "screen" : shotPads.checked ? "pads" : shotBack.checked ? "back"
