@@ -272,6 +272,19 @@ protected:
         `srcVec` when valid or a zeroed vector otherwise (YdspIrOp::vinsertF). */
     virtual void emitInsertFloat (const YdspFp& dst, const YdspFp& srcVec, const YdspFp& srcScalar, int lane) = 0;
 
+    /** True when a vector filled lane by lane from scalars is better built in
+        one go by emitGatherFloat() than by one emitInsertFloat() per lane. */
+    virtual bool gathersWholeVectors() const noexcept { return false; }
+
+    /** Every lane of dst = the matching scalar, one per lane of the active
+        vector width. Only called when gathersWholeVectors() is true. */
+    virtual void emitGatherFloat (const YdspFp& dst, const std::vector<YdspFp>& scalars)
+    {
+        (void) dst;
+        (void) scalars;
+        jassertfalse;
+    }
+
     /** Extracts `lane` from float32 vector `srcVec` into scalar `dst`
         (YdspIrOp::vextractF). */
     virtual void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) = 0;
@@ -401,6 +414,10 @@ protected:
     void planCompareFusion (const YdspIrFunction& fn);
     void emitPlannedIntCompareToFlags (const YdspIrInst& compare);
     void planOperandLowering (const YdspIrFunction& fn);
+
+    /** Finds the vectors a block fills lane by lane from scalars, each insert
+        feeding only the next, so the last one can build the whole vector. */
+    void planGathers (const YdspIrFunction& fn);
 
     /** Finds the subtractions (and additions) whose own flags can stand in
         for a following `x < 0` / `x >= 0` test of their result, which is the
@@ -539,6 +556,8 @@ protected:
     std::set<YdspInstPosition> zeroVectorSplats;
     std::map<YdspInstPosition, int> fusedProductSubtracts;
     std::set<YdspInstPosition> elidedNegations;
+    std::map<YdspInstPosition, std::vector<int>> gatherChains; // last insert -> the scalar of each lane
+    std::set<YdspInstPosition> elidedGatherInserts;
 
     /** A loop that counts up to zero: see planEndRelativeLoops(). */
     struct EndRelativeLoop
@@ -583,11 +602,12 @@ protected:
         int step = 1;
         int startValue = -1;
         std::optional<int64_t> startConst;
+        bool indexed = false;
         std::vector<LoopPointer> pointers;
     };
 
     std::vector<AdvancingPointerLoop> advancingPointerLoops;
-    std::map<YdspInstPosition, YdspGp> loopPointerAccesses;
+    std::map<YdspInstPosition, YdspMem> loopPointerAccesses;
     std::set<YdspInstPosition> elidedLoopOffsetAdds;
 
     std::set<YdspInstPosition> flagSettingArithmetic;

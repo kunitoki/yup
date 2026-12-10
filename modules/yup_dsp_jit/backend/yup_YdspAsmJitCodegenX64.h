@@ -87,6 +87,8 @@ protected:
     void emitSplatInt (const YdspFp& dst, const YdspGp& src) override;
     void emitReduceAddFloat (const YdspFp& dst, const YdspFp& src) override;
     void emitInsertFloat (const YdspFp& dst, const YdspFp& srcVec, const YdspFp& srcScalar, int lane) override;
+    bool gathersWholeVectors() const noexcept override { return activeVectorWidth == 8; }
+    void emitGatherFloat (const YdspFp& dst, const std::vector<YdspFp>& scalars) override;
     void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) override;
     void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) override;
     void emitBitcastIntToFloat (const YdspFp& dst, const YdspGp& src) override;

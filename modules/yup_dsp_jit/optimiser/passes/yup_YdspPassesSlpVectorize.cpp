@@ -1752,8 +1752,11 @@ private:
                     break;
 
                 case SlpNodeKind::reduceAdd:
+                    // Summing the lanes takes two pairwise steps at least: priced as one,
+                    // four gathered products with hoisted weights looked cheaper than the
+                    // multiply and three adds they replace.
                     oldCost += W - 1;
-                    newCost += 1;
+                    newCost += 2;
                     break;
 
                 case SlpNodeKind::splat:

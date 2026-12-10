@@ -1525,6 +1525,27 @@ void YdspAsmJitCodegenX64::emitInsertFloat (const YdspFp& dst, const YdspFp& src
     cc->shufps (dst, tmp, asmjit::Imm (0x84));
 }
 
+void YdspAsmJitCodegenX64::emitGatherFloat (const YdspFp& dst, const std::vector<YdspFp>& scalars)
+{
+    jassert (scalars.size() == 8);
+
+    // Each half on its own, then joined once: a lane inserted into the upper
+    // half of the full register has to extract and reinsert that half, and
+    // every insert waits for the one before.
+    const auto buildHalf = [&] (const YdspFp& half, size_t first)
+    {
+        cc->vinsertps (half.xmm(), scalars[first], scalars[first + 1], asmjit::Imm (1 << 4));
+        cc->vinsertps (half.xmm(), half.xmm(), scalars[first + 2], asmjit::Imm (2 << 4));
+        cc->vinsertps (half.xmm(), half.xmm(), scalars[first + 3], asmjit::Imm (3 << 4));
+    };
+
+    YdspFp low = newFpVector ("gatherLow");
+    YdspFp high = newFp128 ("gatherHigh");
+    buildHalf (low, 0);
+    buildHalf (high, 4);
+    cc->vinsertf128 (dst, low, high, asmjit::Imm (1));
+}
+
 void YdspAsmJitCodegenX64::emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane)
 {
     jassert (lane >= 0 && lane < activeVectorWidth);

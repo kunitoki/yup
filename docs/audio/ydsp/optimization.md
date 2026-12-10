@@ -58,10 +58,12 @@ which it was.
   rounded operation. With `fastMath` off, nothing is contracted and every
   operation rounds separately. An explicit `fma()` in the source stays one
   rounding in every tier.
-- **Order of operations.** The additions of a contracted chain such as
-  `a * b + c - d * e` may be reordered so the product that arrives last - the
-  output of the previous stage, or a value fed back from the previous sample -
-  is added last, and `x * k1 * k2` multiplies by `k1 * k2` once when both are
+- **Order of operations.** Where a contracted chain such as
+  `a * b + c - d * e` computes state the next sample waits for, its additions
+  may be reordered so the product that arrives last - a value fed back from the
+  previous sample, or the output of the stage before - is added last. A chain
+  that feeds no state keeps its order, so it rounds the same in a short block
+  as in a long one. `x * k1 * k2` multiplies by `k1 * k2` once when both are
   fixed for the block. A sum built one term at a time over many statements -
   `acc = acc + c[i] * h[i]` across the taps of a FIR - may be added up in a
   few partial sums side by side. The result differs from the order as written

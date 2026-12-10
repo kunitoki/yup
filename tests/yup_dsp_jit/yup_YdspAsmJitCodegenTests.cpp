@@ -1611,6 +1611,73 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsOnIntegerConditionsKeepTheirResult)
         }
 }
 
+TEST (YdspAsmJitCodegenTests, EightLaneGatherIsBuiltFromTwoHalvesOnX64)
+{
+    // Values 1-8 are the scalars, 9-16 the vector after each lane insert.
+    YdspIrFunction fn;
+    fn.name = "Gather";
+    fn.float32ArrayElements = 16;
+    fn.vectorized = true;
+    fn.vectorWidth = 8;
+    fn.valueTypes.assign (17, YdspValueType::float32Type);
+    fn.valueTypes[0] = YdspValueType::int32Type;
+    fn.valueLanes.assign (17, 1);
+    fn.blocks.resize (1);
+    auto& insts = fn.blocks[0].insts;
+    insts.push_back ({ YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 });
+
+    for (int lane = 0; lane < 8; ++lane)
+        insts.push_back ({ YdspIrOp::loadStateArrayF, 1 + lane, 0, -1, -1, lane });
+
+    for (int lane = 0; lane < 8; ++lane)
+    {
+        fn.valueLanes[static_cast<size_t> (9 + lane)] = 8;
+        insts.push_back ({ YdspIrOp::vinsertF, 9 + lane, lane == 0 ? -1 : 8 + lane, 1 + lane, -1, lane });
+    }
+
+    insts.push_back ({ YdspIrOp::storeStateArrayF, -1, 0, 16, -1, 8 });
+
+    // Lane by lane through the whole register, each insert into the upper half extracts
+    // and reinserts it, and every one waits for the one before.
+    YdspDiagnostics diagnostics;
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+    ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+    const auto listing = diagnostics.toString();
+    int halves = 0, laneInserts = 0;
+
+    for (const auto& line : StringArray::fromLines (listing))
+    {
+        halves += line.trimStart().startsWith ("vinsertf128 ") ? 1 : 0;
+        laneInserts += line.trimStart().startsWith ("vinsertps ") ? 1 : 0;
+    }
+
+    EXPECT_EQ (1, halves) << listing;
+    EXPECT_EQ (6, laneInserts) << listing;
+    EXPECT_FALSE (listing.contains ("vextractf128")) << listing;
+
+#if ASMJIT_ARCH_X86
+    if (const auto& features = asmjit::CpuInfo::host().features().x86(); ! features.has_avx2())
+        return;
+#endif
+
+    asmjit::JitRuntime runtime;
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    ASSERT_NE (nullptr, compiled) << diagnostics.toString();
+
+    std::vector<float> state (16, 0.0f);
+    for (int lane = 0; lane < 8; ++lane)
+        state[static_cast<size_t> (lane)] = static_cast<float> (lane + 1);
+
+    YdspKernelContext ctx;
+    ctx.numSamples = 1;
+    ctx.state = state.data();
+    ctx.stateArrays = state.data();
+    compiled (&ctx);
+
+    for (int lane = 0; lane < 8; ++lane)
+        EXPECT_EQ (static_cast<float> (lane + 1), state[static_cast<size_t> (8 + lane)]) << "lane " << lane;
+}
+
 TEST (YdspAsmJitCodegenTests, SharedSelectComparisonsFuseOnlyWhileEveryUseIsStable)
 {
     for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
@@ -4816,7 +4883,7 @@ TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolled
             EXPECT_EQ (3, stepAddCount) << listing;
         }
 
-        // x64: advancing pointers step by 16 at the latch.
+        // x64: the induction indexes the arrays in the addressing mode, so nothing steps.
         {
             YdspDiagnostics x64Diag;
             const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag);
@@ -4832,7 +4899,8 @@ TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolled
                     ++stepLeaCount;
             }
 
-            EXPECT_EQ (3, stepLeaCount) << listing;
+            EXPECT_EQ (0, stepLeaCount) << listing;
+            EXPECT_TRUE (listing.contains ("*4+128]")) << listing;
         }
 
         YdspDiagnostics diagnostics;

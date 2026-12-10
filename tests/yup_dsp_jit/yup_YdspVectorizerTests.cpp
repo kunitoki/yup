@@ -1531,6 +1531,13 @@ TEST (YdspVectorizerTests, RecurrenceStateStaysInARegisterNextToWidenedCode)
         if ((text.startsWith ("j") || text.startsWith ("short j")) && loopLabel.isNotEmpty() && text.endsWith (" " + loopLabel))
             for (const auto& slot : written)
                 EXPECT_FALSE (read.contains (slot)) << slot << " is carried through memory in the loop at " << loopLabel;
+
+        // The loop counter indexes the buffers of a chunk: no pointer is stepped next to it
+        if (text.startsWith ("lea "))
+        {
+            const auto pointer = operands[0].trim();
+            EXPECT_FALSE (operands.size() == 2 && operands[1].trim().startsWith ("[" + pointer + "+")) << text;
+        }
     }
 
     if (::testing::Test::HasFailure())
