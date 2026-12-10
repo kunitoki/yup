@@ -1465,11 +1465,16 @@ TEST (YdspVectorizerTests, EmitsPackedStreamInstructions)
     EXPECT_TRUE (listing.contains (".4s"))
         << "expected an ASIMD vector form for the stream loop in the listing";
 #elif ASMJIT_ARCH_X86
-    EXPECT_TRUE (listing.contains ("movups"))
-        << "expected packed stream loads/stores in the listing";
-    EXPECT_TRUE (listing.contains ("mulps") || listing.contains ("addps")
-                 || listing.contains ("vfmadd") || listing.contains ("vfmsub"))
-        << "expected packed arithmetic (or a packed fused multiply-add) in the listing";
+    // Without a packed fused multiply-add the fusable chain is kept scalar: see YdspVectorizer::run
+    const auto& features = asmjit::CpuInfo::host().features().x86();
+    const bool packed = features.has_avx2() && features.has_fma();
+
+    EXPECT_EQ (packed, listing.contains ("movups"))
+        << "expected packed stream loads/stores in the listing only with a packed fused multiply-add";
+    EXPECT_EQ (packed, listing.contains ("vfmadd") || listing.contains ("vfmsub"))
+        << "expected a packed fused multiply-add in the listing only when the host has one";
+    EXPECT_NE (packed, listing.contains ("cvtss2sd"))
+        << "expected the exact float64 expansion in the listing only without a fused multiply-add";
 #endif
 
     if (::testing::Test::HasFailure())

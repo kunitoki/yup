@@ -316,6 +316,22 @@ protected:
         of those touch the flags on either target - the same assumption the
         existing compare-then-`cset`/`setcc` sequences already rely on. */
     virtual void emitSelectFloatOnFlags (YdspCond cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) = 0;
+
+    /** dst = (a <compare> b) ? whenTrue : whenFalse for a float comparison,
+        without leaving the float registers. Returns false when the target has
+        nothing better than emitFloatCompareToFlags() + emitSelectFloatOnFlags(),
+        which the caller then emits; the result must be the one they give. */
+    virtual bool emitSelectFloatOnFloatCompare (YdspIrOp compare, const YdspFp& a, const YdspFp& b, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
+    {
+        (void) compare;
+        (void) a;
+        (void) b;
+        (void) dst;
+        (void) whenTrue;
+        (void) whenFalse;
+        return false;
+    }
+
     virtual void emitSelectIntOnFlags (YdspCond cond, const YdspGp& dst, const YdspGp& whenTrue, const YdspGp& whenFalse) = 0;
 
     /** dst = (value >= bound) ? 0 : value, without a branch (see YdspIrOp::wrapI). */

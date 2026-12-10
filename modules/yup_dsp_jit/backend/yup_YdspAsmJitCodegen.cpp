@@ -3430,6 +3430,10 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
             {
                 const auto& compare = it->second;
 
+                if (isFloatResult && isFloatComparison (compare.op)
+                    && emitSelectFloatOnFloatCompare (compare.op, fp (compare.a), fp (compare.b), fp (inst.result), fp (inst.b), fp (inst.c)))
+                    return;
+
                 if (isFloatComparison (compare.op))
                     emitFloatCompareToFlags (fp (compare.a), fp (compare.b));
                 else
