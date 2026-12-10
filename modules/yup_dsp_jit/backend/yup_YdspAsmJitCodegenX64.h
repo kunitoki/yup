@@ -132,6 +132,7 @@ private:
     bool isDoubleFloat (const YdspFp& reg) const;
     asmjit::InstId scalarFloatInst (YdspIrOp op, bool is64) const noexcept;
     void emitFloatBits (const asmjit::Reg& dst, const asmjit::Reg& src);
+    void emitBlendFloatOnBits (const YdspGp& bits, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse);
     bool isIntVector (const YdspFp& reg) const;
     void emitSaturatingVectorIntAddSub (bool isAdd, const YdspFp& dst, const YdspFp& srcA, const YdspFp& srcB);
     void emitSaturatingVectorIntMul (const YdspFp& dst, const YdspFp& srcA, const YdspFp& srcB);

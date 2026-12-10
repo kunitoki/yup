@@ -1481,6 +1481,64 @@ TEST (YdspVectorizerTests, EmitsPackedStreamInstructions)
         std::cout << "\n[AsmJit] " << listing << std::endl;
 }
 
+#if ASMJIT_ARCH_X86
+
+TEST (YdspVectorizerTests, RecurrenceStateStaysInARegisterNextToWidenedCode)
+{
+    YdspCompiler compiler;
+    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float env;
+            process {
+                let a = abs (in);
+                env = select (a > env, a, env * 0.9995);
+                let hi = select (in > 0.7, 0.7, in);
+                let lo = select (hi < -0.7, -0.7, hi);
+                out = lo * (1.0 - env * 0.5);
+            }
+        }
+    )YDSP"),
+                                         compiler);
+
+    ASSERT_TRUE (graph.isValid());
+
+    // A stack slot that an innermost loop both reads and writes is state carried through
+    // memory: the widened half of the kernel must not take every vector register from it.
+    const auto listing = graph.getDiagnostics().toString();
+    String loopLabel;
+    StringArray read, written;
+
+    for (const auto& line : StringArray::fromLines (listing))
+    {
+        const auto text = line.upToFirstOccurrenceOf (";", false, false).trim();
+
+        if (text.startsWith ("L") && text.endsWith (":"))
+        {
+            loopLabel = text.dropLastCharacters (1);
+            read.clear();
+            written.clear();
+            continue;
+        }
+
+        const auto operands = StringArray::fromTokens (text.fromFirstOccurrenceOf (" ", false, false), ",", {});
+
+        for (int i = 0; i < operands.size(); ++i)
+            if (operands[i].contains ("[rsp"))
+                (i == 0 ? written : read).addIfNotAlreadyThere (operands[i].fromFirstOccurrenceOf ("[rsp", true, false));
+
+        if ((text.startsWith ("j") || text.startsWith ("short j")) && loopLabel.isNotEmpty() && text.endsWith (" " + loopLabel))
+            for (const auto& slot : written)
+                EXPECT_FALSE (read.contains (slot)) << slot << " is carried through memory in the loop at " << loopLabel;
+    }
+
+    if (::testing::Test::HasFailure())
+        std::cout << "\n[AsmJit] " << listing << std::endl;
+}
+
+#endif
+
 #endif
 
 //==============================================================================

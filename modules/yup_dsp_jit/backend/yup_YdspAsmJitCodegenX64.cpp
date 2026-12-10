@@ -1765,34 +1765,59 @@ void YdspAsmJitCodegenX64::emitNotB (const YdspGp& dst, const YdspGp& src)
 
 void YdspAsmJitCodegenX64::emitFloatCompare (YdspCond cond, const YdspFp& a, const YdspFp& b, const YdspGp& dst)
 {
-    emitFloatCompareToFlags (a, b);
-
-    YdspGp tmp = cc->new_gp32 ("cmp");
-    cc->set (cond, tmp.r8());
-    cc->movzx (dst, tmp.r8());
+    emitFloatCompareToReg (cond, a, b, dst);
 }
 
 void YdspAsmJitCodegenX64::emitIntCompare (YdspCond cond, const YdspGp& a, const YdspGp& b, const YdspGp& dst)
 {
+    // setcc writes one byte: zeroed ahead of the compare, the register holds
+    // nothing from before, so it neither waits for its old contents nor stays
+    // live - and spilled - around the loop.
+    const bool aliased = dst.id() == a.id() || dst.id() == b.id();
+    const YdspGp result = aliased ? cc->new_gp32 ("cmp") : dst;
+
+    cc->xor_ (result.r32(), result.r32());
     cc->cmp (a, b);
-    YdspGp tmp = cc->new_gp32 ("cmp");
-    cc->set (cond, tmp.r8());
-    cc->movzx (dst, tmp.r8());
+    cc->set (cond, result.r8());
+
+    if (aliased)
+        cc->mov (dst.r32(), result.r32());
 }
 
 void YdspAsmJitCodegenX64::emitFloatCompareToReg (YdspCond cond, const YdspFp& a, const YdspFp& b, const YdspGp& dst)
 {
+    cc->xor_ (dst.r32(), dst.r32());
     emitFloatCompareToFlags (a, b);
-
     cc->set (cond, dst.r8());
-    cc->movzx (dst, dst.r8());
 }
 
 //==============================================================================
 
+void YdspAsmJitCodegenX64::emitBlendFloatOnBits (const YdspGp& bits, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
+{
+    namespace Inst = asmjit::x86::Inst;
+    const bool is64 = isDoubleFloat (dst);
+
+    // One move into the float registers instead of both operands out and the result back.
+    YdspFp mask = is64 ? newFp64 ("selMask") : newFp ("selMask");
+    emitFloatBits (mask, bits);
+    cc->emit (is64 ? Inst::kIdVblendvpd : Inst::kIdVblendvps, dst.xmm(), whenFalse.xmm(), whenTrue.xmm(), mask.xmm());
+}
+
 void YdspAsmJitCodegenX64::emitSelectFloat (const YdspGp& cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
 {
     const bool is64 = isDoubleFloat (dst);
+
+    if (hasAvx)
+    {
+        // A boolean is 0 or 1: negated, its sign is what the blend tests.
+        YdspGp bits = is64 ? cc->new_gp64 ("selBits") : cc->new_gp32 ("selBits");
+        cc->mov (bits.r32(), cond.r32());
+        cc->neg (bits);
+        emitBlendFloatOnBits (bits, dst, whenTrue, whenFalse);
+        return;
+    }
+
     YdspGp selected = is64 ? cc->new_gp64 ("sel") : cc->new_gp32 ("sel");
     YdspGp whenTrueBits = is64 ? cc->new_gp64 ("selTrue") : cc->new_gp32 ("selTrue");
     YdspGp whenFalseBits = is64 ? cc->new_gp64 ("selFalse") : cc->new_gp32 ("selFalse");
@@ -1824,6 +1849,17 @@ void YdspAsmJitCodegenX64::emitIntCompareToFlags (const YdspGp& a, const YdspGp&
 void YdspAsmJitCodegenX64::emitSelectFloatOnFlags (YdspCond cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
 {
     const bool is64 = isDoubleFloat (dst);
+
+    if (hasAvx)
+    {
+        YdspGp bits = is64 ? cc->new_gp64 ("selBits") : cc->new_gp32 ("selBits");
+        cc->mov (bits.r32(), asmjit::Imm (0)); // not xor, which would lose the flags
+        cc->set (cond, bits.r8());
+        cc->neg (bits);
+        emitBlendFloatOnBits (bits, dst, whenTrue, whenFalse);
+        return;
+    }
+
     YdspGp selected = is64 ? cc->new_gp64 ("sel") : cc->new_gp32 ("sel");
     YdspGp whenTrueBits = is64 ? cc->new_gp64 ("selTrue") : cc->new_gp32 ("selTrue");
     YdspGp whenFalseBits = is64 ? cc->new_gp64 ("selFalse") : cc->new_gp32 ("selFalse");

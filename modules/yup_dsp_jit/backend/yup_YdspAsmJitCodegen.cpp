@@ -606,14 +606,20 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         // Loop induction variables (live across the back edge) and every
         // widened value (a spilled 4/8-lane vector costs several loads/stores
         // per sample) are kept in registers outright.
+        //
+        // Not the widened values on x86-64: it has half the vector registers,
+        // and reads a spilled one straight from its slot as a memory operand,
+        // while pinning them all leaves the state of a scalar recurrence in
+        // memory - a store and a reload on the one path that sets its speed.
         std::vector<bool> pinned (regs.size(), false);
 
         for (const auto& loop : fn.loops)
             if (loop.induction >= 0 && static_cast<size_t> (loop.induction) < regs.size())
                 pinned[static_cast<size_t> (loop.induction)] = true;
 
-        for (size_t i = 0; i < valueLanes.size() && i < regs.size(); ++i)
-            pinned[i] = pinned[i] || valueLanes[i] > 1;
+        if constexpr (! Traits::isX64)
+            for (size_t i = 0; i < valueLanes.size() && i < regs.size(); ++i)
+                pinned[i] = pinned[i] || valueLanes[i] > 1;
 
         for (size_t i = 0; i < regs.size(); ++i)
             setWeight (regs[i], pinned[i] ? 255u : weightFor (references[i]));

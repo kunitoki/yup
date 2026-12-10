@@ -1508,6 +1508,8 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsFusedWithFloatComparisonsKeepTheirResu
                 const auto listing = diagnostics.toString();
                 const bool blends = avx || (op != YdspIrOp::eqF && op != YdspIrOp::neF);
                 EXPECT_EQ (blends, listing.contains (avx ? "vblendvp" : "andnps")) << listing;
+                EXPECT_EQ (avx, ! listing.contains ("cmov")) << listing;
+                EXPECT_FALSE (listing.contains ("movzx")) << listing;
 
                 if (avx && ! hostAvx)
                     continue;
@@ -1531,6 +1533,82 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsFusedWithFloatComparisonsKeepTheirResu
                     }
                 }
             }
+}
+
+TEST (YdspAsmJitCodegenTests, FloatSelectsOnIntegerConditionsKeepTheirResult)
+{
+    bool hostAvx = false;
+#if ASMJIT_ARCH_X86
+    const auto& features = asmjit::CpuInfo::host().features().x86();
+    hostAvx = features.has_avx2() && features.has_fma();
+#endif
+
+    for (const auto op : { YdspIrOp::ltI, YdspIrOp::leI, YdspIrOp::gtI, YdspIrOp::geI, YdspIrOp::eqI, YdspIrOp::neI })
+        for (const bool avx : { false, true })
+        {
+            SCOPED_TRACE (String (static_cast<int> (op)) + (avx ? " avx" : " sse"));
+            YdspIrFunction fn;
+            fn.name = "IntegerSelect";
+            fn.float32ArrayElements = 4;
+            fn.valueTypes = { YdspValueType::int32Type, YdspValueType::float32Type, YdspValueType::float32Type,
+                              YdspValueType::boolType, YdspValueType::float32Type, YdspValueType::float32Type,
+                              YdspValueType::float32Type, YdspValueType::boolType, YdspValueType::float32Type,
+                              YdspValueType::int32Type, YdspValueType::int32Type };
+            fn.packedFmaAvailable = avx;
+            fn.blocks.resize (1);
+            auto& insts = fn.blocks[0].insts;
+            insts = {
+                { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+                { YdspIrOp::loadStateArrayF, 1, 0, -1, -1, 0 },
+                { YdspIrOp::loadStateArrayF, 2, 0, -1, -1, 1 },
+                { YdspIrOp::ftoi, 9, 1 },
+                { YdspIrOp::ftoi, 10, 2 },
+                { YdspIrOp::constF, 5, -1, -1, -1, -1, 1.0 },
+                { YdspIrOp::constF, 6, -1, -1, -1, -1, 2.0 },
+                { op, 3, 9, 10 },
+                { YdspIrOp::selectB, 4, 3, 5, 6 },
+                { YdspIrOp::storeStateArrayF, -1, 0, 4, -1, 2 },
+                // Converting an operand again keeps this comparison apart from its select
+                { op, 7, 9, 10 },
+                { YdspIrOp::ftoi, 9, 1 },
+                { YdspIrOp::selectB, 8, 7, 5, 6 },
+                { YdspIrOp::storeStateArrayF, -1, 0, 8, -1, 3 },
+            };
+            insts[3].boundedFloatToInt = insts[4].boundedFloatToInt = insts[11].boundedFloatToInt = true;
+
+            // Neither select leaves the vector registers under AVX, and no comparison
+            // is materialized into a register that still holds something else
+            YdspDiagnostics diagnostics;
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+            ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+            const auto listing = diagnostics.toString();
+            EXPECT_EQ (avx, ! listing.contains ("cmov")) << listing;
+            EXPECT_FALSE (listing.contains ("movzx")) << listing;
+
+            if (avx && ! hostAvx)
+                continue;
+
+            asmjit::JitRuntime runtime;
+            const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+            ASSERT_NE (nullptr, compiled) << diagnostics.toString();
+
+            for (const auto [a, b] : { std::pair { 1, 2 }, { 2, 1 }, { 1, 1 }, { -3, 2 } })
+            {
+                SCOPED_TRACE (String (a) + " ? " + String (b));
+                std::vector<float> state { static_cast<float> (a), static_cast<float> (b), 0.0f, 0.0f };
+                YdspKernelContext ctx;
+                ctx.numSamples = 1;
+                ctx.state = state.data();
+                ctx.stateArrays = state.data();
+                compiled (&ctx);
+
+                const bool expected = op == YdspIrOp::ltI ? a < b : op == YdspIrOp::leI ? a <= b
+                                    : op == YdspIrOp::gtI ? a > b : op == YdspIrOp::geI ? a >= b
+                                    : op == YdspIrOp::eqI ? a == b : a != b;
+                EXPECT_EQ (expected ? 1.0f : 2.0f, state[2]);
+                EXPECT_EQ (expected ? 1.0f : 2.0f, state[3]);
+            }
+        }
 }
 
 TEST (YdspAsmJitCodegenTests, SharedSelectComparisonsFuseOnlyWhileEveryUseIsStable)
