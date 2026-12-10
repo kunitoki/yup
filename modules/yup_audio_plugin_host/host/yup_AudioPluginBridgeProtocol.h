@@ -25,9 +25,6 @@
 namespace yup
 {
 
-namespace
-{
-
 //==============================================================================
 /** Wire format shared by plugin host processes and their scanner and bridge worker processes.
 
@@ -399,7 +396,5 @@ struct AudioPluginBridgeProtocol
         }
     }
 };
-
-} // namespace
 
 } // namespace yup

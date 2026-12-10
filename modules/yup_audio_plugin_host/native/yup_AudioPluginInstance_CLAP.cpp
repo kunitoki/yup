@@ -1109,8 +1109,6 @@ std::optional<clap_event_transport_t> createCLAPTransport (AudioPlayHead* playHe
     return transport;
 }
 
-} // namespace
-
 //==============================================================================
 
 class CLAPInstance
@@ -2180,6 +2178,8 @@ private:
     clap_plugin_render_mode currentRenderMode = -1;
     int currentPreset = 0;
 };
+
+} // namespace
 
 //==============================================================================
 

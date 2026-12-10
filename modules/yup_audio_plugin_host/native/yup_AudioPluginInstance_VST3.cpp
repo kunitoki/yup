@@ -322,7 +322,7 @@ public:
         FUNKNOWN_DTOR
     }
 
-    tresult PLUGIN_API setInt (Vst::IAttributeList::AttrID id, int64 value) override
+    tresult PLUGIN_API setInt (Vst::IAttributeList::AttrID id, Steinberg::int64 value) override
     {
         if (id == nullptr)
             return kInvalidArgument;
@@ -331,7 +331,7 @@ public:
         return kResultTrue;
     }
 
-    tresult PLUGIN_API getInt (Vst::IAttributeList::AttrID id, int64& value) override
+    tresult PLUGIN_API getInt (Vst::IAttributeList::AttrID id, Steinberg::int64& value) override
     {
         if (const auto* attribute = findAttribute (id, Attribute::Type::integer))
         {
@@ -435,7 +435,7 @@ private:
 
         Attribute() = default;
 
-        explicit Attribute (int64 value)
+        explicit Attribute (Steinberg::int64 value)
             : type (Type::integer)
             , intValue (value)
         {
@@ -448,7 +448,7 @@ private:
         }
 
         Type type = Type::integer;
-        int64 intValue = 0;
+        Steinberg::int64 intValue = 0;
         double floatValue = 0.0;
         std::vector<Vst::TChar> stringValue;
         MemoryBlock binaryValue;
@@ -1238,8 +1238,6 @@ tresult PLUGIN_API VST3EditorFrame::resizeView (IPlugView* view, ViewRect* newSi
 }
 #endif
 
-} // namespace
-
 //==============================================================================
 
 template <class Interface>
@@ -1646,10 +1644,10 @@ public:
 
         auto attributes = IPtr<Vst::IAttributeList>::adopt (new HostAttributeList());
         attributes->setString (Vst::ChannelContext::kChannelNameKey, name);
-        attributes->setInt (Vst::ChannelContext::kChannelNameLengthKey, static_cast<int64> (jmin (static_cast<size_t> (127), newInfo.trackName.toUTF16().length())));
+        attributes->setInt (Vst::ChannelContext::kChannelNameLengthKey, static_cast<Steinberg::int64> (jmin (static_cast<size_t> (127), newInfo.trackName.toUTF16().length())));
 
         if (newInfo.trackColor.has_value())
-            attributes->setInt (Vst::ChannelContext::kChannelColorKey, static_cast<int64> (*newInfo.trackColor));
+            attributes->setInt (Vst::ChannelContext::kChannelColorKey, static_cast<Steinberg::int64> (*newInfo.trackColor));
 
         listener->setChannelContextInfos (attributes.get());
     }
@@ -2728,9 +2726,6 @@ private:
 };
 
 //==============================================================================
-
-namespace
-{
 
 AudioPluginDescription makeVST3Description (const File& file,
                                             const TUID& classId,

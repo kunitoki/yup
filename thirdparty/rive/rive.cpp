@@ -28,6 +28,7 @@
  #pragma GCC diagnostic push
  #pragma GCC diagnostic ignored "-Wattributes"
  #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+ #pragma GCC diagnostic ignored "-Wstringop-overread"
 #elif _MSC_VER
  #pragma warning (push)
  #pragma warning (disable : 4244)
