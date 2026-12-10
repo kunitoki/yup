@@ -459,35 +459,18 @@ public:
 
     void performRealFFTForwardPacked (const SampleType* realInput, SampleType* packedOutput) override
     {
-        if (packedOutput != realInput)
-            std::copy_n (realInput, this->fftSize, packedOutput);
-
-        SplitComplex splitInOut = { packedOutput, packedOutput + 1 };
+        performRealFFTPacked (realInput, packedOutput, kFFTDirection_Forward);
 
         // vDSP outputs twice the transform: halve it to match the other engines
         if constexpr (std::is_same_v<SampleType, double>)
-        {
-            vDSP_fft_zripD (fftSetup, &splitInOut, 2, order, kFFTDirection_Forward);
             vDSP_vsmulD (packedOutput, 1, &forwardNormalisation, packedOutput, 1, static_cast<vDSP_Length> (this->fftSize));
-        }
         else
-        {
-            vDSP_fft_zrip (fftSetup, &splitInOut, 2, order, kFFTDirection_Forward);
             vDSP_vsmul (packedOutput, 1, &forwardNormalisation, packedOutput, 1, static_cast<vDSP_Length> (this->fftSize));
-        }
     }
 
     void performRealFFTInversePacked (const SampleType* packedInput, SampleType* realOutput) override
     {
-        if (realOutput != packedInput)
-            std::copy_n (packedInput, this->fftSize, realOutput);
-
-        SplitComplex splitInOut = { realOutput, realOutput + 1 };
-
-        if constexpr (std::is_same_v<SampleType, double>)
-            vDSP_fft_zripD (fftSetup, &splitInOut, 2, order, kFFTDirection_Inverse);
-        else
-            vDSP_fft_zrip (fftSetup, &splitInOut, 2, order, kFFTDirection_Inverse);
+        performRealFFTPacked (packedInput, realOutput, kFFTDirection_Inverse);
     }
 
     void performComplexFFTForward (const SampleType* complexInput, SampleType* complexOutput) override
@@ -531,6 +514,29 @@ public:
 private:
     using SplitComplex = std::conditional_t<std::is_same_v<SampleType, double>, DSPDoubleSplitComplex, DSPSplitComplex>;
     using SetupType = std::conditional_t<std::is_same_v<SampleType, double>, FFTSetupD, FFTSetup>;
+
+    // The transform runs on split data with a stride of 1 (in tempBuffer), which vDSP does about three
+    // times faster than on the interleaved data with a stride of 2; the buffers may be the same.
+    void performRealFFTPacked (const SampleType* input, SampleType* output, FFTDirection direction)
+    {
+        const auto halfSize = static_cast<vDSP_Length> (this->fftSize / 2);
+        SampleType* temp = tempBuffer.data();
+        SplitComplex split = { temp, temp + halfSize };
+        SplitComplex scratch = { temp + 2 * halfSize, temp + 3 * halfSize };
+
+        if constexpr (std::is_same_v<SampleType, double>)
+        {
+            vDSP_ctozD (reinterpret_cast<const DSPDoubleComplex*> (input), 2, &split, 1, halfSize);
+            vDSP_fft_zriptD (fftSetup, &split, 1, &scratch, order, direction);
+            vDSP_ztocD (&split, 1, reinterpret_cast<DSPDoubleComplex*> (output), 2, halfSize);
+        }
+        else
+        {
+            vDSP_ctoz (reinterpret_cast<const DSPComplex*> (input), 2, &split, 1, halfSize);
+            vDSP_fft_zript (fftSetup, &split, 1, &scratch, order, direction);
+            vDSP_ztoc (&split, 1, reinterpret_cast<DSPComplex*> (output), 2, halfSize);
+        }
+    }
 
     SetupType fftSetup = nullptr;
     vDSP_Length order = 0;
