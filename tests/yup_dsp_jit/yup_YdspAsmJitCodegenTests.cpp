@@ -1656,9 +1656,9 @@ TEST (YdspAsmJitCodegenTests, EightLaneGatherIsBuiltFromTwoHalvesOnX64)
     EXPECT_FALSE (listing.contains ("vextractf128")) << listing;
 
 #if ASMJIT_ARCH_X86
-    if (const auto& features = asmjit::CpuInfo::host().features().x86(); ! features.has_avx2())
+    // Eight lanes only run where the host has them.
+    if (! asmjit::CpuInfo::host().features().x86().has_avx2())
         return;
-#endif
 
     asmjit::JitRuntime runtime;
     const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
@@ -1676,6 +1676,7 @@ TEST (YdspAsmJitCodegenTests, EightLaneGatherIsBuiltFromTwoHalvesOnX64)
 
     for (int lane = 0; lane < 8; ++lane)
         EXPECT_EQ (static_cast<float> (lane + 1), state[static_cast<size_t> (8 + lane)]) << "lane " << lane;
+#endif
 }
 
 TEST (YdspAsmJitCodegenTests, SharedSelectComparisonsFuseOnlyWhileEveryUseIsStable)

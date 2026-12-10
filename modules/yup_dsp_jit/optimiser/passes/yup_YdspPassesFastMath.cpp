@@ -159,8 +159,13 @@ public:
     {
         const auto id = dst >= 0 ? dst : newValue (type, lanes);
         out.push_back ({ op, id, a, b });
+        out.back().keepsSeparateRounding = keepsSeparateRounding && (op == YdspIrOp::addF || op == YdspIrOp::subF);
         return id;
     }
+
+    /** Set while lowering the scalar twin of a lane that rounds twice: the adds
+        of its polynomial then stay apart from their multiplies too. */
+    bool keepsSeparateRounding = false;
 
     int emitTernary (YdspIrOp op, YdspValueType type, int a, int b, int c, int lanes, int dst = -1)
     {
@@ -620,6 +625,7 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
             changed = true;
             const int lanes = fn.laneCountOf (inst.result);
             const int a = builder.ensureLanes (inst.a, lanes);
+            builder.keepsSeparateRounding = inst.keepsSeparateRounding;
 
             switch (inst.op)
             {
