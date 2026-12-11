@@ -734,7 +734,7 @@ added to the manifest is followed too.
 | Host | Where `cmaj` comes from |
 |------|-------------------------|
 | macOS, Linux (x64, arm64) | The pinned Cmajor release, downloaded into the build tree by the first build needing it. On Linux it needs the WebKitGTK 4.0 runtime (`libwebkit2gtk-4.0-37`). |
-| Windows | Cmajor ships as an installer there: install it and set `YUP_CMAJOR_TOOL`. |
+| Windows (x64, arm64) | The package of the Cmajor VS Code extension at the same pinned version, downloaded the same way: the Cmajor release is an installer there. |
 
 `YUP_CMAJOR_TOOL` is a cache variable holding the path of a `cmaj` executable to
 use instead, on any host.
