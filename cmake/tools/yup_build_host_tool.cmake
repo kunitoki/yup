@@ -22,6 +22,8 @@
 #   cmake -DSOURCE_DIR=<dir> -DBUILD_DIR=<dir> -DEXECUTABLE_NAME=<name> -DOUTPUT=<path> [-DJOBS=<count>] -P yup_build_host_tool.cmake
 #
 # The copy only happens when the executable changed, so whatever depends on OUTPUT rebuilds only then.
+# The tool is configured once: when its build fails it is configured again and built once more,
+# which is what a source added to or removed from a module needs.
 #
 # JOBS is the number of sources compiled at once. Without it, it is the number of logical cores,
 # lowered to what the memory of the machine holds at 3 GiB a compiler.
@@ -37,10 +39,12 @@ foreach (variable SDKROOT CC CXX CFLAGS CXXFLAGS LDFLAGS CPATH LIBRARY_PATH IPHO
     unset (ENV{${variable}})
 endforeach()
 
+set (configure_command "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=)
+set (was_configured TRUE)
+
 if (NOT EXISTS "${BUILD_DIR}/CMakeCache.txt")
-    execute_process (
-        COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=
-        RESULT_VARIABLE result)
+    set (was_configured FALSE)
+    execute_process (COMMAND ${configure_command} RESULT_VARIABLE result)
 
     if (NOT result EQUAL 0)
         message (FATAL_ERROR "yup_build_host_tool: failed to configure ${SOURCE_DIR}")
@@ -61,9 +65,18 @@ if (NOT JOBS)
     endif()
 endif()
 
-execute_process (
-    COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIR}" --config Release --parallel ${JOBS}
-    RESULT_VARIABLE result)
+set (build_command "${CMAKE_COMMAND}" --build "${BUILD_DIR}" --config Release --parallel ${JOBS})
+execute_process (COMMAND ${build_command} RESULT_VARIABLE result)
+
+# A tree configured before a source was added, renamed or removed still lists the old ones: configure it again, once
+if (NOT result EQUAL 0 AND was_configured)
+    message (STATUS "yup_build_host_tool: build failed, configuring ${SOURCE_DIR} again")
+    execute_process (COMMAND ${configure_command} RESULT_VARIABLE result)
+
+    if (result EQUAL 0)
+        execute_process (COMMAND ${build_command} RESULT_VARIABLE result)
+    endif()
+endif()
 
 if (NOT result EQUAL 0)
     message (FATAL_ERROR "yup_build_host_tool: failed to build ${SOURCE_DIR}")

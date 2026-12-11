@@ -436,6 +436,30 @@ void populateConstantElements (const YdspAnalyzedProcessor& processor,
 
 //==============================================================================
 
+std::unique_ptr<YdspIrFunction> YdspIrBuilder::buildProcessKernel (const YdspAnalyzedProcessor& processor,
+                                                                   const detail::YdspStateLayout& layout,
+                                                                   const std::vector<YdspAnalyzedFunc>* programFunctions,
+                                                                   std::vector<YdspTraceSite>* traceSites,
+                                                                   YdspDiagnostics& diagnostics)
+{
+    auto function = std::make_unique<YdspIrFunction>();
+
+    detail::YdspRingBoundsProof ringProof (processor);
+    Config config;
+    config.provenArrayAccesses = &ringProof.accesses;
+    config.boundedFloatCasts = &ringProof.casts;
+    config.boundedIntegerArithmetic = &ringProof.arithmetic;
+    config.programFunctions = programFunctions;
+    config.traceSites = traceSites;
+
+    YdspIrBuilder builder (*function, processor, diagnostics, layout, config);
+    builder.build();
+
+    return function;
+}
+
+//==============================================================================
+
 YdspIrBuilder::YdspIrBuilder (YdspIrFunction& fn, const YdspAnalyzedProcessor& processor, YdspDiagnostics& diagnostics, const detail::YdspStateLayout& layout, Config config)
     : fn (fn)
     , processor (processor)

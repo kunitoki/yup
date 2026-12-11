@@ -94,6 +94,14 @@ public:
 
     YdspIrBuilder (YdspIrFunction& fn, const YdspAnalyzedProcessor& processor, YdspDiagnostics& diagnostics, const detail::YdspStateLayout& layout, Config config);
 
+    /** Lowers the process body of a processor to IR, without the checks its ring proof makes
+        redundant. Errors are reported to the diagnostics. */
+    static std::unique_ptr<YdspIrFunction> buildProcessKernel (const YdspAnalyzedProcessor& processor,
+                                                              const detail::YdspStateLayout& layout,
+                                                              const std::vector<YdspAnalyzedFunc>* programFunctions,
+                                                              std::vector<YdspTraceSite>* traceSites,
+                                                              YdspDiagnostics& diagnostics);
+
     void build();
 
 private:

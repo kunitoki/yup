@@ -96,6 +96,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <unordered_map>
@@ -113,9 +115,18 @@
 #include "runtime/yup_YdspProcessRequest.h"
 #include "runtime/yup_YdspParameterInfo.h"
 #include "runtime/yup_YdspExecutionReport.h"
-#include "runtime/yup_YdspAudioGraph.h"
-
 #include "compiler/yup_YdspDiagnostics.h"
+
+// Runtime: what a graph is made of
+#include "backend/yup_YdspWasmRuntime.h"
+#include "runtime/yup_YdspAlignedBytes.h"
+#include "runtime/yup_YdspStreamConnection.h"
+#include "runtime/yup_YdspRateConverter.h"
+#include "runtime/yup_YdspVoiceGroup.h"
+#include "runtime/yup_YdspParameterBank.h"
+#include "runtime/yup_YdspGraphNode.h"
+#include "runtime/yup_YdspEventRouter.h"
+#include "runtime/yup_YdspAudioGraph.h"
 
 // Program: a patch compiled into the application, and the types that describe one
 #include "runtime/yup_YdspGraphDescription.h"

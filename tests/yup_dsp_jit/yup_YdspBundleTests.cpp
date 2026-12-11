@@ -118,8 +118,7 @@ TEST (YdspBundleTests, CompileAndLoadMemoryRoundTrip)
 
     auto graph = loaded.getReference().instantiate();
     ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
-    EXPECT_TRUE (graph.getReference().isValid());
-    YdspBundleArtifactTests::expectGain (graph.getReference(), 1.0f);
+    YdspBundleArtifactTests::expectGain (*graph.getReference(), 1.0f);
 }
 
 TEST (YdspBundleTests, FileRoundTripPreservesBundle)
@@ -226,7 +225,7 @@ TEST (YdspBundleTests, StoresImportedSourceClosure)
     // The packaged import must remain usable after its source file is gone.
     auto graph = loaded.getReference().instantiate();
     ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
-    YdspBundleArtifactTests::expectGain (graph.getReference(), 1.0f);
+    YdspBundleArtifactTests::expectGain (*graph.getReference(), 1.0f);
 }
 
 TEST_F (YdspBundleArtifactTests, EmitsBothArchitecturesAndPortableWasm)
@@ -306,7 +305,7 @@ TEST_F (YdspBundleArtifactTests, PreservesExactIntegerLiteralsThroughSerializati
     ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
     auto instance = loaded.getReference().instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
-    auto& graph = instance.getReference();
+    auto& graph = *instance.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     float output = 0.0f;
     YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -343,7 +342,7 @@ TEST_F (YdspBundleArtifactTests, EmitsSaturatingFloatConversionsForEveryTarget)
     ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
     auto instance = loaded.getReference().instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
-    auto& graph = instance.getReference();
+    auto& graph = *instance.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     float output = 0.0f;
     YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -385,7 +384,7 @@ TEST_F (YdspBundleArtifactTests, EmitsSaturatingIntegerOperationsForEveryTarget)
     ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
     auto instance = loaded.getReference().instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
-    auto& graph = instance.getReference();
+    auto& graph = *instance.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     float output = 0.0f;
     YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -442,14 +441,14 @@ TEST_F (YdspBundleArtifactTests, ResolvesLibmAndInitKernelsAfterSerialization)
 
     auto graph = loaded.getReference().instantiate();
     ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
-    graph.getReference().prepare (48000.0, 1);
+    graph.getReference()->prepare (48000.0, 1);
 
     const float input = 0.25f;
     float output = 0.0f;
     const YdspInputBuffer inputs[] { Span<const float> (&input, 1) };
     YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
 
-    ASSERT_EQ (YdspProcessResult::ok, graph.getReference().process (yup::YdspProcessRequest { inputs, outputs, 1 }));
+    ASSERT_EQ (YdspProcessResult::ok, graph.getReference()->process (yup::YdspProcessRequest { inputs, outputs, 1 }));
     EXPECT_NEAR (0.5f + std::sin (input), output, 1.0e-6f);
 }
 
@@ -528,14 +527,14 @@ TEST_F (YdspBundleArtifactTests, LoadsEventHandlersAndRebindsEmissionHelper)
 
     auto graph = loaded.getReference().instantiate();
     ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
-    graph.getReference().prepare (48000.0, 4);
+    graph.getReference()->prepare (48000.0, 4);
 
     const std::array<float, 4> input { 0.0f, 0.0f, 1.0f, 0.0f };
     std::array<float, 4> output {};
     const YdspInputBuffer inputs[] { Span<const float> (input.data(), input.size()) };
     YdspOutputBuffer outputs[] { Span<float> (output.data(), output.size()) };
 
-    ASSERT_EQ (YdspProcessResult::ok, graph.getReference().process (yup::YdspProcessRequest { inputs, outputs, 4 }));
+    ASSERT_EQ (YdspProcessResult::ok, graph.getReference()->process (yup::YdspProcessRequest { inputs, outputs, 4 }));
     EXPECT_FLOAT_EQ (0.0f, output[0]);
     EXPECT_FLOAT_EQ (0.0f, output[1]);
     EXPECT_FLOAT_EQ (72.5f, output[2]);
@@ -601,7 +600,7 @@ TEST_F (YdspBundleArtifactTests, TraceRoundTripPreservesSitesAndAllTargetHelpers
     ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
     auto instance = loaded.getReference().instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
-    auto& graph = instance.getReference();
+    auto& graph = *instance.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     float sample = 0.0f;
     YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
@@ -632,7 +631,7 @@ TEST_F (YdspBundleArtifactTests, MatchRoundTripPreservesArmSelection)
     ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
     auto instance = loaded.getReference().instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
-    auto& graph = instance.getReference();
+    auto& graph = *instance.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 2).wasOk());
     float samples[2] {};
     YdspOutputBuffer outputs[] { Span<float> (samples, 2) };

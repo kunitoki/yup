@@ -101,7 +101,7 @@ auto graph = patch.instantiate();
 
 if (graph.wasOk())
 {
-    graph.getReference().prepare (48000.0, 512);
+    graph.getReference()->prepare (48000.0, 512);
     // process() as for a graph the compiler made
 }
 ```

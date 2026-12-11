@@ -35,7 +35,7 @@ if (loaded.wasOk())
 {
     auto graph = loaded.getReference().instantiate();
     if (graph.wasOk())
-        graph.getReference().prepare (48000.0, 512);
+        graph.getReference()->prepare (48000.0, 512);
 }
 ```
 

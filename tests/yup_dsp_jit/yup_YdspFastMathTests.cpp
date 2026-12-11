@@ -183,7 +183,8 @@ protected:
         if (! result.wasOk())
             return {};
 
-        auto graph = std::move (result).getValue();
+        auto graphOwner = std::move (result).getValue();
+        auto& graph = *graphOwner;
         graph.prepare (48000.0, static_cast<int> (input.size()));
 
         std::vector<float> output (input.size(), 0.0f);
@@ -206,7 +207,8 @@ protected:
         if (! result.wasOk())
             return {};
 
-        auto graph = std::move (result).getValue();
+        auto graphOwner = std::move (result).getValue();
+        auto& graph = *graphOwner;
         graph.prepare (48000.0, static_cast<int> (inputA.size()));
 
         std::vector<float> output (inputA.size(), 0.0f);
@@ -632,7 +634,8 @@ TEST_F (YdspFastMathTests, VectorizedBankLoopMatchesStrictLibm)
         YdspCompiler compiler;
         auto result = compiler.compile (source, options);
         EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
-        auto graph = std::move (result).getValue();
+        auto graphOwner = std::move (result).getValue();
+        auto& graph = *graphOwner;
         graph.prepare (48000.0, static_cast<int> (input.size()));
         std::vector<float> output (input.size(), 0.0f);
         std::vector<YdspInputBuffer> inputs { YdspInputBuffer (Span<const float> (input.data(), input.size())) };
@@ -744,7 +747,8 @@ TEST_F (YdspFastMathTests, LowerStrictVectorTranscendentalsPreservesOneUlpOnTanh
     YdspCompiler compiler;
     auto strictResult = compiler.compile (tanhSource, hostStrictOptions());
     ASSERT_TRUE (strictResult.wasOk()) << compiler.getDiagnostics().toString();
-    auto graph = std::move (strictResult).getValue();
+    auto graphOwner = std::move (strictResult).getValue();
+    auto& graph = *graphOwner;
 
     std::vector<float> input;
     for (int i = -1200; i <= 1200; ++i)

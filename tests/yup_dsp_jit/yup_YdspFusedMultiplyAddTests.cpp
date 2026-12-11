@@ -116,7 +116,8 @@ std::vector<float> fmaRun (StringRef source, const std::vector<float>& input, St
     if (! result.wasOk())
         return {};
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, static_cast<int> (input.size()));
 
     if (listing != nullptr)

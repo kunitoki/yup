@@ -74,7 +74,7 @@ public:
         On failure the returned ResultValue is a failure and the detailed
         diagnostics are available through getDiagnostics().
     */
-    ResultValue<YdspAudioGraph> compile (StringRef source, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
+    ResultValue<std::unique_ptr<YdspAudioGraph>> compile (StringRef source, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
 
     /** Compiles YDSP source text with an explicit native-code policy.
 
@@ -82,7 +82,7 @@ public:
         backward-compatible overload above. `baselineTarget` is only used
         when options.targetPolicy is YdspTargetPolicy::baseline.
     */
-    ResultValue<YdspAudioGraph> compile (StringRef source, const YdspCompileOptions& options, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
+    ResultValue<std::unique_ptr<YdspAudioGraph>> compile (StringRef source, const YdspCompileOptions& options, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
 
     //==============================================================================
     /** Loads a .ydsp-project manifest and compiles its listed source files.
@@ -97,7 +97,7 @@ public:
         All file IO, YAML parsing and compilation happen on the calling control
         thread, with explicit imports optionally parsed using threadPool.
     */
-    ResultValue<YdspAudioGraph> compileProject (const File& projectFile, const YdspCompileOptions& options = {}, StringRef mainOverride = {}, ThreadPool* threadPool = nullptr);
+    ResultValue<std::unique_ptr<YdspAudioGraph>> compileProject (const File& projectFile, const YdspCompileOptions& options = {}, StringRef mainOverride = {}, ThreadPool* threadPool = nullptr);
 
     /** Compiles a project's selected processor or graph into a self-contained bundle.
         Explicit imports are resolved relative to their source files. mainOverride,
@@ -144,7 +144,7 @@ public:
 private:
     friend class YdspBundle;
 
-    ResultValue<YdspAudioGraph> compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project = nullptr, StringRef mainOverride = {}, bool validationOnly = false, YdspGeneratedSource* generatedOutput = nullptr, const YdspGenerateOptions* generateOptions = nullptr);
+    ResultValue<std::unique_ptr<YdspAudioGraph>> compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project = nullptr, StringRef mainOverride = {}, bool validationOnly = false, YdspGeneratedSource* generatedOutput = nullptr, const YdspGenerateOptions* generateOptions = nullptr);
 
     struct Pimpl;
     std::unique_ptr<Pimpl> pimpl;

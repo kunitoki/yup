@@ -25,28 +25,25 @@ namespace yup
 {
 
 class YdspDiagnostics;
+struct YdspGraphDescription;
 
 //==============================================================================
 /** A compiled YDSP patch ready to run in the audio callback.
 
-    Creation (YdspCompiler::compile) and prepare() must happen on the
-    control thread. process() is the realtime entry point: it performs no
-    heap allocation, takes no locks, and never throws.
+    A graph is made by YdspCompiler::compile, YdspBundle::instantiate or
+    YdspPatch::instantiate, which return it in a std::unique_ptr: one that exists
+    is always ready to prepare. Creation and prepare() must happen on the control
+    thread. process() is the realtime entry point: it performs no heap allocation,
+    takes no locks, and never throws.
 
-    @see YdspCompiler
+    @see YdspCompiler, YdspPatch
 */
 class YUP_API YdspAudioGraph
 {
 public:
     //==============================================================================
-    /** Constructs an invalid graph (as returned by a failed compile). */
-    YdspAudioGraph();
-
     /** Destructor. */
     ~YdspAudioGraph();
-
-    YdspAudioGraph (YdspAudioGraph&&) noexcept;
-    YdspAudioGraph& operator= (YdspAudioGraph&&) noexcept;
 
     //==============================================================================
     /** Switches MIDI ingestion to MPE, using the given zone layout.
@@ -81,10 +78,6 @@ public:
         @see setMpeZoneLayout
     */
     void setLegacyMidiMode (int pitchbendRangeSemitones = 2);
-
-    //==============================================================================
-    /** Returns true if this graph was produced by a successful compile. */
-    bool isValid() const noexcept;
 
     //==============================================================================
     /** Pre-registers the compiled wasm kernels in the calling JS realm.
@@ -428,8 +421,132 @@ private:
     friend class YdspCompiler;
     friend class YdspPatch;
 
-    struct Pimpl;
-    std::unique_ptr<Pimpl> pimpl;
+    using Node = detail::YdspGraphNode;
+    using StreamConnection = detail::YdspStreamConnection;
+    using VoiceGroup = detail::YdspVoiceGroup;
+
+    //==============================================================================
+    YdspAudioGraph();
+
+    /** Creates the graph of a description. `kernels` is the table the `function` indices of
+        the description address, and `kernelOwner` what their code lives in, if anything. */
+    static ResultValue<std::unique_ptr<YdspAudioGraph>> create (const YdspGraphDescription& description,
+                                                                const std::vector<YdspCompiledKernel>& kernels,
+                                                                std::unique_ptr<detail::YdspKernelOwner> kernelOwner);
+
+    //==============================================================================
+    // Building: what a description becomes, once
+
+    Result build (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels);
+    void buildNodes (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels);
+    void buildVoiceGroups (const YdspGraphDescription& description);
+    void buildEventRoutes (const YdspGraphDescription& description);
+    void buildStreamConnections (const YdspGraphDescription& description);
+    void buildParameters (const YdspGraphDescription& description);
+    void buildMeters (const YdspGraphDescription& description);
+
+    //==============================================================================
+    // Preparing: the memory of the nodes, for a sample rate and a block size
+
+    Result checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock) const;
+    void prepareNodes (int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock);
+    void planScratch();
+    void prepareOutputIsolation (int maxBlockSize);
+    void prepareBatchKernels (int maxBlockSize);
+
+    //==============================================================================
+    // Processing: one block
+
+    YdspProcessResult checkRequest (const YdspProcessRequest& request) const;
+    void queueBlockEvents (const YdspProcessRequest& request);
+    void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
+
+    //==============================================================================
+    // Parameters
+
+    template <typename Value>
+    void queueParameter (int slot, YdspValueType type, Value value) noexcept
+    {
+        if (! parameterBank.writeParameter (slot, type, value))
+            droppedEventCount.fetch_add (1, std::memory_order_relaxed);
+    }
+
+    void copyGraphParameters (const Node& node) noexcept;
+    void applyAutomation (Node& node, const Node::PendingAutomation& autoEvent, const YdspKernelContext& ctx);
+    void snapshotAutomationParams (Node& node, const YdspKernelContext& ctx);
+    void restoreAutomationParams (Node& node, const YdspKernelContext& ctx);
+
+    //==============================================================================
+    // Streams: what a node reads, before its kernel runs, and what the graph outputs
+
+    const void* connectionSourceData (const StreamConnection& connection, Span<const YdspInputBuffer> inputs) const noexcept;
+    const void* connectionSourceAtVoice (const StreamConnection& connection, Span<const YdspInputBuffer> inputs, int voice) const noexcept;
+    void resolveNodeInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize);
+    void mixNodeInput (Node& node, int s, Span<const YdspInputBuffer> inputs, int blockSize);
+    void resolveGroupMemberInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize, int voice);
+    void mixGraphOutputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize);
+
+    bool outputsOverlapInputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept;
+    void copyOutputs (Span<YdspOutputBuffer> destination, Span<YdspOutputBuffer> source, int blockSize) const noexcept;
+
+    //==============================================================================
+    // Kernels: running the voices of a node, split where its events fall
+
+    void runInitKernels();
+    void invokeEventHandler (Node& node, const Node::PendingHandlerCall& call, const YdspKernelContext& ctx);
+    void processPolyphonicGroup (VoiceGroup& group,
+                                 int topoStart,
+                                 YdspKernelContext& ctx,
+                                 Span<const YdspInputBuffer> inputs,
+                                 Span<YdspOutputBuffer> outputs,
+                                 int blockSize,
+                                 MidiBuffer* midiOut);
+    void processNodeWithSplits (Node& node, YdspKernelContext& ctx, int blockSize);
+    void runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, const int* voices, size_t count, int blockSize);
+    void runNodeVoice (Node& node, YdspKernelContext& ctx, int voice, int blockSize, bool clearIdlePolyScratch = false);
+    void runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic);
+    bool voiceIsIdle (const Node& node, int voice) const noexcept;
+    void clearVoiceSpan (Node& node, int offset, int length, bool polyphonic);
+    void silenceVoice (Node& node, YdspKernelContext& ctx);
+
+    //==============================================================================
+    // What the kernels of the nodes live in. Null for a generated program.
+    std::unique_ptr<detail::YdspKernelOwner> kernelOwner;
+
+    double sampleRate = 44100.0;
+    int maxBlockSize = 0;
+    int latencySamples = 0;
+
+    YdspExecutionReport report;
+    YdspDiagnostics diagnostics;
+    YdspTraceQueue traceQueue;
+
+    std::vector<Node> nodes;
+    std::vector<VoiceGroup> voiceGroups;
+    std::vector<int> topoOrder;
+
+    detail::YdspParameterBank parameterBank;
+    std::vector<std::vector<std::pair<int, int>>> paramSlotToNode;
+
+    std::vector<YdspValueType> inputStreamTypes;
+    std::vector<YdspValueType> outputStreamTypes;
+
+    std::vector<StreamConnection> graphOutputSources;
+    std::vector<int> graphOutputSourceStart;
+    std::vector<bool> graphOutputDirect;
+    bool hasMixedGraphOutputs = false; // some output is not written straight by one node
+
+    detail::YdspAlignedBytes state;
+    detail::YdspAlignedBytes scratch;
+
+    // Stand-ins for the host output buffers, used for a block whose outputs
+    // overlap its inputs. Empty when the graph is one kernel, which keeps the
+    // scalar read/write order on its own.
+    detail::YdspAlignedBytes isolatedOutputData;
+    std::vector<YdspOutputBuffer> isolatedOutputs;
+
+    std::atomic<uint64_t> droppedEventCount { 0 };
+    detail::YdspEventRouter eventRouter { nodes, voiceGroups, droppedEventCount };
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspAudioGraph)
 };

@@ -1880,17 +1880,19 @@ yup::YdspCompiler compiler;
 auto result = compiler.compile (sourceString);   // control thread
 if (result.wasOk())
 {
-    auto graph = std::move (result).getValue();  // YdspAudioGraph (move-only)
-    graph.prepare (44100.0, 512);                // preallocates everything
-    graph.setParameter ("sat.drive", 1.5f);          // host write between blocks
-    graph.process (yup::YdspProcessRequest { inputs, outputs, 512 });
-    auto level = graph.getOutputValue ("sat.level");
+    auto graph = std::move (result).getValue();  // std::unique_ptr<YdspAudioGraph>
+    graph->prepare (44100.0, 512);               // preallocates everything
+    graph->setParameter ("sat.drive", 1.5f);     // host write between blocks
+    graph->process (yup::YdspProcessRequest { inputs, outputs, 512 });
+    auto level = graph->getOutputValue ("sat.level");
 }
 ```
 
 - `YdspCompiler::compile(source, importBasePath = {}, threadPool = nullptr)
-  -> ResultValue<YdspAudioGraph>` plus `YdspDiagnostics`
-  (line/column/message/severity) on failure. `importBasePath` anchors the
+  -> ResultValue<std::unique_ptr<YdspAudioGraph>>` plus `YdspDiagnostics`
+  (line/column/message/severity) on failure. A graph is not copied or moved:
+  it lives in the `std::unique_ptr` it is returned in, and one that exists is
+  always ready to prepare. `importBasePath` anchors the
   top-level imports (see [1.3](#13-imports)). When `threadPool` is non-null,
   reading, lexing and parsing the imported files runs in parallel on that
   pool — the merge into the program stays single-threaded, the results are

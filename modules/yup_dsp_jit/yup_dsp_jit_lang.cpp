@@ -30,16 +30,10 @@
 
 #include "yup_dsp_jit.h"
 
-#if YUP_MODULE_AVAILABLE_yup_audio_processors && YUP_MODULE_AVAILABLE_yup_audio_gui
-#include <yup_audio_gui/yup_audio_gui.h>
-#endif
-
 //==============================================================================
 
 #include <algorithm>
 #include <cmath>
-#include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -49,7 +43,6 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <set>
 #include <string>
 #include <tuple>
@@ -60,18 +53,11 @@
 
 //==============================================================================
 
-#if YUP_EMSCRIPTEN
-#include <emscripten/emscripten.h>
-#endif
-
-//==============================================================================
-
 #if YUP_DSP_JIT_ENABLE_COMPILER
 
 // Language front-end: lexer, AST and parser
 #include "language/yup_YdspLexer.cpp"
 #include "language/yup_YdspParser.cpp"
-#include "compiler/yup_YdspBundle.cpp"
 
 // Semantic analysis: type system and realtime-safety enforcement
 #include "analysis/semantic/yup_YdspSemanticTypeSystem.cpp"
@@ -120,55 +106,4 @@
 #include "optimiser/yup_YdspVectorizer.cpp"
 #include "optimiser/yup_YdspOptimizer.cpp"
 
-// Backend: native emission on every compiler host; installation is native-only.
-#include "backend/yup_YdspAsmJitCodegen.cpp"
-#include "backend/yup_YdspAsmJitCodegenX64.cpp"
-#include "backend/yup_YdspAsmJitCodegenARM64.cpp"
-
-// WebAssembly backend: wasm binary emission and IR lowering (pure C++)
-#include "backend/yup_YdspWasmEmitter.cpp"
-#include "backend/yup_YdspWasmCodegen.cpp"
-
-// C backend: IR lowering to the kernels of a generated program (pure C++)
-#include "backend/yup_YdspKernelSources.inc"
-#include "backend/yup_YdspCCodegen.cpp"
-
 #endif // YUP_DSP_JIT_ENABLE_COMPILER
-
-// Kernels: what the graph calls, whichever backend made them
-#include "backend/yup_YdspWasmRuntime.h"
-
-// WebAssembly backend: JS glue for the browser's native WebAssembly API
-#if YUP_EMSCRIPTEN
-#include "native/yup_YdspWasmRuntime_emscripten.cpp"
-#endif
-
-// Runtime: the realtime graph
-#include "runtime/yup_YdspStreamConnection.h"
-#include "runtime/yup_YdspRateConverter.h"
-#include "runtime/yup_YdspVoiceGroup.h"
-#include "runtime/yup_YdspParameterBank.h"
-#include "runtime/yup_YdspGraphInternal.h"
-#include "runtime/yup_YdspStreamConnection.cpp"
-#include "runtime/yup_YdspRateConverter.cpp"
-#include "runtime/yup_YdspVoiceGroup.cpp"
-#include "runtime/yup_YdspParameterBank.cpp"
-#include "runtime/yup_YdspGraphDescription.cpp"
-#include "runtime/yup_YdspAudioGraph.cpp"
-#include "runtime/yup_YdspGraphBuilder.cpp"
-#include "runtime/yup_YdspPatch.cpp"
-#include "runtime/yup_YdspGraphPimpl.cpp"
-#include "runtime/yup_YdspGraphQuery.cpp"
-
-#include "compiler/yup_YdspDiagnostics.cpp"
-
-// Compiler: the control-thread compiler
-#if YUP_DSP_JIT_ENABLE_COMPILER
-#include "compiler/yup_YdspProject.cpp"
-#include "compiler/yup_YdspCompiler.cpp"
-#endif
-
-// Processor: a program as an AudioProcessor
-#if YUP_MODULE_AVAILABLE_yup_audio_processors
-#include "processor/yup_YdspProcessor.cpp"
-#endif

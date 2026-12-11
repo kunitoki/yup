@@ -50,7 +50,6 @@ enum class YdspElementType
 enum class YdspProcessResult
 {
     ok,                 // the block was processed
-    invalidGraph,       // the graph is null or failed to compile
     invalidBufferCount, // inputs/outputs span size != declared stream counts
     bufferTypeMismatch, // a buffer's variant alternative != declared stream type
     bufferTooShort,     // a buffer holds fewer than numSamples elements

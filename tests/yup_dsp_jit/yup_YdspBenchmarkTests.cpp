@@ -1763,10 +1763,11 @@ protected:
 
         for (size_t i = 0; i < options.size(); ++i)
         {
-            auto graph = compilePatch (source, compiler, options[i]);
-            EXPECT_TRUE (graph.isValid());
-            if (! graph.isValid())
+            auto graphOwner = compilePatch (source, compiler, options[i]);
+            if (graphOwner == nullptr)
                 continue;
+
+            auto& graph = *graphOwner;
 
             graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
@@ -1825,8 +1826,9 @@ protected:
 
 TEST_F (YdspBenchmarkTests, DelayTapsAgainstNative)
 {
-    auto graph = compilePatch (benchmarkDelaySource, compiler, allOptimizations());
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (benchmarkDelaySource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -1852,8 +1854,9 @@ TEST_F (YdspBenchmarkTests, DelayTapsAgainstNative)
     benchmarkDumpListingIfRequested ("delay", graph);
     benchmarkReportListing ("delay", benchmarkAnalyzeListing (graph));
 
-    auto baseline = compilePatch (benchmarkDelaySource, compiler, noVectorisation());
-    ASSERT_TRUE (baseline.isValid());
+    auto baselineOwner = compilePatch (benchmarkDelaySource, compiler, noVectorisation());
+    ASSERT_TRUE (baselineOwner != nullptr);
+    auto& baseline = *baselineOwner;
     baseline.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     std::vector<float> baselineOutput (static_cast<size_t> (benchmarkTotalSamples), 0.0f);
@@ -1864,9 +1867,10 @@ TEST_F (YdspBenchmarkTests, DelayTapsAgainstNative)
 
 TEST_F (YdspBenchmarkTests, LadderFilterAgainstNative)
 {
-    auto graph = compilePatch (benchmarkLadderSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkLadderSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("ladder", graph);
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -1907,8 +1911,9 @@ TEST_F (YdspBenchmarkTests, LadderFilterAgainstNative)
 
     benchmarkReportContraction ("ladder filter", nativeOutput, uncontractedOutput);
 
-    auto fused = compilePatch (benchmarkLadderFusedSource, compiler, allOptimizations());
-    ASSERT_TRUE (fused.isValid());
+    auto fusedOwner = compilePatch (benchmarkLadderFusedSource, compiler, allOptimizations());
+    ASSERT_TRUE (fusedOwner != nullptr);
+    auto& fused = *fusedOwner;
     fused.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     std::vector<float> fusedOutput (static_cast<size_t> (benchmarkTotalSamples), 0.0f);
@@ -1939,10 +1944,12 @@ TEST_F (YdspBenchmarkTests, RepresentativePatchesAcrossOptimizationPolicies)
 
     for (const auto source : sources)
     {
-        auto optimized = compilePatch (source, compiler, allOptimizations());
-        auto baseline = compilePatch (source, compiler, noVectorisation());
-        ASSERT_TRUE (optimized.isValid());
-        ASSERT_TRUE (baseline.isValid());
+        auto optimizedOwner = compilePatch (source, compiler, allOptimizations());
+        ASSERT_TRUE (optimizedOwner != nullptr);
+        auto& optimized = *optimizedOwner;
+        auto baselineOwner = compilePatch (source, compiler, noVectorisation());
+        ASSERT_TRUE (baselineOwner != nullptr);
+        auto& baseline = *baselineOwner;
 
         optimized.prepare (benchmarkSampleRate, benchmarkBlockSize);
         baseline.prepare (benchmarkSampleRate, benchmarkBlockSize);
@@ -1981,9 +1988,10 @@ TEST_F (YdspBenchmarkTests, BiquadAgainstNativeAcrossOptimizationPolicies)
 
 TEST_F (YdspBenchmarkTests, HarmonicBankAgainstNative)
 {
-    auto graph = compilePatch (benchmarkBankSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkBankSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("harmonic", graph);
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -2021,8 +2029,9 @@ TEST_F (YdspBenchmarkTests, HarmonicBankAgainstNative)
 
 TEST_F (YdspBenchmarkTests, SineBankAgainstNative)
 {
-    auto graph = compilePatch (benchmarkSineBankSource, compiler, allOptimizations());
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (benchmarkSineBankSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -2067,9 +2076,10 @@ TEST_F (YdspBenchmarkTests, SineBankAgainstNative)
 
 TEST_F (YdspBenchmarkTests, TanhShaperAgainstNative)
 {
-    auto graph = compilePatch (benchmarkTanhShaperSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkTanhShaperSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("tanh shaper", graph);
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -2099,9 +2109,10 @@ TEST_F (YdspBenchmarkTests, TanhShaperAgainstNative)
 
 TEST_F (YdspBenchmarkTests, ExpEnvelopeAgainstNative)
 {
-    auto graph = compilePatch (benchmarkExpEnvelopeSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkExpEnvelopeSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("exp envelope", graph);
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -2131,9 +2142,10 @@ TEST_F (YdspBenchmarkTests, ExpEnvelopeAgainstNative)
 
 TEST_F (YdspBenchmarkTests, WaveShaperAgainstNative)
 {
-    auto graph = compilePatch (benchmarkShaperSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkShaperSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("wave shaper", graph);
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -2160,9 +2172,10 @@ TEST_F (YdspBenchmarkTests, WaveShaperAgainstNative)
 
 TEST_F (YdspBenchmarkTests, ModalBankAgainstNative)
 {
-    auto graph = compilePatch (benchmarkModalSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkModalSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("modal", graph);
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -2191,9 +2204,10 @@ TEST_F (YdspBenchmarkTests, ModalBankAgainstNative)
 
 TEST_F (YdspBenchmarkTests, WaveFolderAgainstNative)
 {
-    auto graph = compilePatch (benchmarkFolderSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkFolderSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("wave folder", graph);
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3200,10 +3214,11 @@ private:
 
 TEST_F (YdspBenchmarkTests, EchoFeedbackDelayAgainstNative)
 {
-    auto graph = compilePatch (benchmarkEchoSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkEchoSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("echo", graph);
     benchmarkReportListing ("echo", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3230,10 +3245,11 @@ TEST_F (YdspBenchmarkTests, EchoFeedbackDelayAgainstNative)
 
 TEST_F (YdspBenchmarkTests, ChorusAgainstNative)
 {
-    auto graph = compilePatch (benchmarkChorusSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkChorusSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("chorus", graph);
     benchmarkReportListing ("chorus", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3262,10 +3278,11 @@ TEST_F (YdspBenchmarkTests, ChorusAgainstNative)
 
 TEST_F (YdspBenchmarkTests, ReverbAgainstNative)
 {
-    auto graph = compilePatch (benchmarkReverbSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkReverbSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("reverb", graph);
     benchmarkReportListing ("reverb", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3292,10 +3309,11 @@ TEST_F (YdspBenchmarkTests, ReverbAgainstNative)
 
 TEST_F (YdspBenchmarkTests, CompressorAgainstNative)
 {
-    auto graph = compilePatch (benchmarkCompressorSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkCompressorSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("compressor", graph);
     benchmarkReportListing ("compressor", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3324,10 +3342,11 @@ TEST_F (YdspBenchmarkTests, CompressorAgainstNative)
 
 TEST_F (YdspBenchmarkTests, DistortionAgainstNative)
 {
-    auto graph = compilePatch (benchmarkDistortionSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkDistortionSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("distortion", graph);
     benchmarkReportListing ("distortion", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3356,10 +3375,11 @@ TEST_F (YdspBenchmarkTests, DistortionAgainstNative)
 
 TEST_F (YdspBenchmarkTests, SvfAgainstNative)
 {
-    auto graph = compilePatch (benchmarkSvfSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkSvfSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("svf", graph);
     benchmarkReportListing ("svf", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3386,10 +3406,11 @@ TEST_F (YdspBenchmarkTests, SvfAgainstNative)
 
 TEST_F (YdspBenchmarkTests, PhaserAgainstNative)
 {
-    auto graph = compilePatch (benchmarkPhaserSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkPhaserSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("phaser", graph);
     benchmarkReportListing ("phaser", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3418,10 +3439,11 @@ TEST_F (YdspBenchmarkTests, PhaserAgainstNative)
 
 TEST_F (YdspBenchmarkTests, KarplusStrongAgainstNative)
 {
-    auto graph = compilePatch (benchmarkKarplusSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkKarplusSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("karplus", graph);
     benchmarkReportListing ("karplus", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3448,10 +3470,11 @@ TEST_F (YdspBenchmarkTests, KarplusStrongAgainstNative)
 
 TEST_F (YdspBenchmarkTests, LoFiAgainstNative)
 {
-    auto graph = compilePatch (benchmarkLoFiSource, compiler, allOptimizations());
+    auto graphOwner = compilePatch (benchmarkLoFiSource, compiler, allOptimizations());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     benchmarkDumpListingIfRequested ("lo-fi", graph);
     benchmarkReportListing ("lo-fi", benchmarkAnalyzeListing (graph));
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
     const auto jitTiming = benchmarkTimeRepeats ([&]
@@ -3514,8 +3537,9 @@ TEST_F (YdspBenchmarkTests, PreparedRequestsMatchExistingRunnerWithAndWithoutInp
 {
     for (const auto* source : { benchmarkDelaySource, benchmarkSineBankSource })
     {
-        auto graph = compilePatch (source, compiler);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = compilePatch (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (benchmarkSampleRate, 2048).wasOk());
         graph.prewarmKernels();
         graph.reset();
@@ -3597,7 +3621,8 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
         auto result = measurementCompiler.compile (sources[shape], options);
         const auto compileSeconds = elapsed (start);
         ASSERT_TRUE (result.wasOk()) << measurementCompiler.getDiagnostics().toString();
-        auto graph = std::move (result).getValue();
+        auto graphOwner = std::move (result).getValue();
+        auto& graph = *graphOwner;
         ASSERT_LE (graph.getInputStreamCount(), 1);
         ASSERT_EQ (graph.getOutputStreamCount(), 1);
 
@@ -3699,7 +3724,8 @@ TEST_F (YdspBenchmarkTests, AutomaticTierAgainstBaseline)
     ASSERT_TRUE (automaticResult.wasOk()) << automaticCompiler.getDiagnostics().toString();
 
     const auto automaticReport = automaticCompiler.getOptimizationReport();
-    auto automatic = std::move (automaticResult).getValue();
+    auto automaticOwner = std::move (automaticResult).getValue();
+    auto& automatic = *automaticOwner;
 
     YdspCompileOptions baselineOptions;
     baselineOptions.optimizationTier = YdspOptimizationTier::baseline;
@@ -3712,7 +3738,8 @@ TEST_F (YdspBenchmarkTests, AutomaticTierAgainstBaseline)
     ASSERT_TRUE (baselineResult.wasOk()) << baselineCompiler.getDiagnostics().toString();
 
     const auto baselineReport = baselineCompiler.getOptimizationReport();
-    auto baseline = std::move (baselineResult).getValue();
+    auto baselineOwner = std::move (baselineResult).getValue();
+    auto& baseline = *baselineOwner;
 
     automatic.prepare (benchmarkSampleRate, benchmarkBlockSize);
     baseline.prepare (benchmarkSampleRate, benchmarkBlockSize);
@@ -3776,11 +3803,13 @@ TEST_F (YdspBenchmarkTests, AutomaticTierAgainstBaseline)
 
 TEST_F (YdspBenchmarkTests, ModalBankReductionCost)
 {
-    auto withSum = compilePatch (benchmarkModalSource, compiler);
-    auto noSum = compilePatch (benchmarkModalNoSumSource, compiler);
+    auto withSumOwner = compilePatch (benchmarkModalSource, compiler);
+    ASSERT_TRUE (withSumOwner != nullptr);
+    auto& withSum = *withSumOwner;
+    auto noSumOwner = compilePatch (benchmarkModalNoSumSource, compiler);
+    ASSERT_TRUE (noSumOwner != nullptr);
+    auto& noSum = *noSumOwner;
 
-    ASSERT_TRUE (withSum.isValid());
-    ASSERT_TRUE (noSum.isValid());
 
     withSum.prepare (benchmarkSampleRate, benchmarkBlockSize);
     noSum.prepare (benchmarkSampleRate, benchmarkBlockSize);
@@ -3849,11 +3878,13 @@ TEST_F (YdspBenchmarkTests, ModalBankReductionCost)
 
 TEST_F (YdspBenchmarkTests, ChainedNodesAgainstAFusedProcessor)
 {
-    auto chained = compilePatch (benchmarkChainedSource, compiler);
-    auto fused = compilePatch (benchmarkFusedSource, compiler);
+    auto chainedOwner = compilePatch (benchmarkChainedSource, compiler);
+    ASSERT_TRUE (chainedOwner != nullptr);
+    auto& chained = *chainedOwner;
+    auto fusedOwner = compilePatch (benchmarkFusedSource, compiler);
+    ASSERT_TRUE (fusedOwner != nullptr);
+    auto& fused = *fusedOwner;
 
-    ASSERT_TRUE (chained.isValid());
-    ASSERT_TRUE (fused.isValid());
 
     const auto hasFusedKernel = [] (const YdspAudioGraph& graph)
     {
@@ -3902,11 +3933,13 @@ TEST_F (YdspBenchmarkTests, IdleVoiceSkippingAgainstEveryVoiceRunning)
 
     ASSERT_NE (annotated, unannotated);
 
-    auto skipping = compilePatch (annotated, compiler);
-    auto everyVoice = compilePatch (unannotated, compiler);
+    auto skippingOwner = compilePatch (annotated, compiler);
+    ASSERT_TRUE (skippingOwner != nullptr);
+    auto& skipping = *skippingOwner;
+    auto everyVoiceOwner = compilePatch (unannotated, compiler);
+    ASSERT_TRUE (everyVoiceOwner != nullptr);
+    auto& everyVoice = *everyVoiceOwner;
 
-    ASSERT_TRUE (skipping.isValid());
-    ASSERT_TRUE (everyVoice.isValid());
 
     skipping.prepare (benchmarkSampleRate, benchmarkBlockSize);
     everyVoice.prepare (benchmarkSampleRate, benchmarkBlockSize);
@@ -3949,8 +3982,9 @@ TEST_F (YdspBenchmarkTests, GraphLevelDryWetAgainstAnInlinedDryWet)
     YdspCompiler fannedCompiler;
     auto fannedResult = fannedCompiler.compile (benchmarkFannedDryWetSource);
 
-    auto inlined = compilePatch (benchmarkInlineDryWetSource, compiler);
-    ASSERT_TRUE (inlined.isValid());
+    auto inlinedOwner = compilePatch (benchmarkInlineDryWetSource, compiler);
+    ASSERT_TRUE (inlinedOwner != nullptr);
+    auto& inlined = *inlinedOwner;
 
     inlined.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
@@ -3971,8 +4005,8 @@ TEST_F (YdspBenchmarkTests, GraphLevelDryWetAgainstAnInlinedDryWet)
                      << fannedCompiler.getDiagnostics().toString();
     }
 
-    auto fanned = std::move (fannedResult).getValue();
-    ASSERT_TRUE (fanned.isValid());
+    auto fannedOwner = std::move (fannedResult).getValue();
+    auto& fanned = *fannedOwner;
 
     fanned.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
@@ -3997,8 +4031,9 @@ TEST_F (YdspBenchmarkTests, GraphLevelDryWetAgainstAnInlinedDryWet)
         return seconds * 1.0e9 / static_cast<double> (benchmarkTotalSamples);
     };
 
-    auto split = compilePatch (benchmarkSplitDryWetSource, compiler);
-    ASSERT_TRUE (split.isValid());
+    auto splitOwner = compilePatch (benchmarkSplitDryWetSource, compiler);
+    ASSERT_TRUE (splitOwner != nullptr);
+    auto& split = *splitOwner;
 
     split.prepare (benchmarkSampleRate, benchmarkBlockSize);
 
@@ -4097,7 +4132,7 @@ TEST_F (YdspBenchmarkTests, DenseEventsAcrossSmallBlockSizes)
     for (const int blockSize : { 16, 32, 64, 512 })
     {
         YdspCompiler compiler;
-        auto graph = compilePatch (R"YDSP(
+        auto graphOwner = compilePatch (R"YDSP(
             processor Voice {
                 input event midi;
                 input parameter float gain = 1.0;
@@ -4117,7 +4152,8 @@ TEST_F (YdspBenchmarkTests, DenseEventsAcrossSmallBlockSizes)
             }
         )YDSP", compiler);
 
-        ASSERT_TRUE (graph.isValid());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, blockSize, 1024, 1024).wasOk());
 
         MidiBuffer notes, controllers;
@@ -4218,10 +4254,12 @@ TEST_F (YdspBenchmarkTests, MatchAgainstEquivalentIfAcrossOptimizationPolicies)
                 YdspCompileOptions options;
                 options.optimizationTier = tier;
 
-                auto ifGraph = compilePatch (source (ifStatement), compiler, options);
-                auto matchGraph = compilePatch (source (matchStatement), compiler, options);
-                ASSERT_TRUE (ifGraph.isValid());
-                ASSERT_TRUE (matchGraph.isValid());
+                auto ifGraphOwner = compilePatch (source (ifStatement), compiler, options);
+                ASSERT_TRUE (ifGraphOwner != nullptr);
+                auto& ifGraph = *ifGraphOwner;
+                auto matchGraphOwner = compilePatch (source (matchStatement), compiler, options);
+                ASSERT_TRUE (matchGraphOwner != nullptr);
+                auto& matchGraph = *matchGraphOwner;
                 ASSERT_TRUE (ifGraph.prepare (benchmarkSampleRate, benchmarkBlockSize).wasOk());
                 ASSERT_TRUE (matchGraph.prepare (benchmarkSampleRate, benchmarkBlockSize).wasOk());
 

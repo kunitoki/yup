@@ -580,11 +580,11 @@ ResultValue<YdspBundle> YdspBundle::loadFromMemoryBlock (const MemoryBlock& bloc
     return loadFromData (block.getData(), block.getSize());
 }
 
-ResultValue<YdspAudioGraph> YdspBundle::instantiate() const
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspBundle::instantiate() const
 {
     const auto root = std::find_if (sources.begin(), sources.end(), [] (const SourceFile& source) { return source.isRoot; });
     if (root == sources.end())
-        return ResultValue<YdspAudioGraph>::fail ("YdspBundle: no root source");
+        return makeResultValueFail ("YdspBundle: no root source");
 
     YdspCompiler compiler;
     YdspCompileOptions options;

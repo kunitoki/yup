@@ -135,8 +135,9 @@ protected:
 
     struct Rendering
     {
-        explicit Rendering (YdspAudioGraph graphToRender)
-            : graph (std::move (graphToRender))
+        explicit Rendering (std::unique_ptr<YdspAudioGraph> graphToRender)
+            : owner (std::move (graphToRender))
+            , graph (*owner)
         {
             for (int stream = 0; stream < graph.getInputStreamCount(); ++stream)
                 inputs.push_back (makeSamples (graph.getInputStreamType (stream)));
@@ -162,7 +163,7 @@ protected:
                     return Span<typename std::decay_t<decltype (values)>::value_type> (values.data(), values.size());
                 }, output));
 
-            const std::vector<const MidiBuffer*> eventInputs (static_cast<size_t> (graph.getEventInputCount()), &events);
+            std::vector<const MidiBuffer*> eventInputs (static_cast<size_t> (graph.getEventInputCount()), &events);
             midiOut.clear();
 
             YdspProcessRequest request;
@@ -181,7 +182,8 @@ protected:
             return graph.process (request);
         }
 
-        YdspAudioGraph graph;
+        std::unique_ptr<YdspAudioGraph> owner;
+        YdspAudioGraph& graph;
         std::vector<Samples> inputs;
         std::vector<Samples> outputs;
         MidiBuffer midiOut;

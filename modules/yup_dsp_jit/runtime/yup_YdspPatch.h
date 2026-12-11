@@ -44,7 +44,7 @@ struct YdspKernelFunction
     @code
     #include "MySynth.h" // generated, defines the class MySynth
 
-    auto graph = YdspPatch::fromGenerated<MySynth>().instantiate();
+    auto graph = YdspPatch::fromGenerated<MySynth>().instantiate(); // a ResultValue of a std::unique_ptr<YdspAudioGraph>
     @endcode
 
     The kernels of the patch are C functions of the application and the graph is built from
@@ -78,7 +78,7 @@ public:
 
         @return The graph, or a failure for a description its kernels don't match.
     */
-    ResultValue<YdspAudioGraph> instantiate() const;
+    ResultValue<std::unique_ptr<YdspAudioGraph>> instantiate() const;
 
     //==============================================================================
     /** What a generated class fills. */

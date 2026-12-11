@@ -147,7 +147,7 @@ TEST_F (YdspProjectTests, CompilesProcessorEntryWithExplicitFunctionImport)
         YdspCompiler compiler;
         auto compiled = compiler.compileProject (manifest, options);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
-        expectOutput (compiled.getReference(), 0.5f);
+        expectOutput (*compiled.getReference(), 0.5f);
     }
 }
 
@@ -170,10 +170,10 @@ TEST_F (YdspProjectTests, HostOverrideSelectsAnotherProcessorWithoutChangingMani
     YdspCompiler compiler;
     auto first = compiler.compileProject (manifest);
     ASSERT_TRUE (first.wasOk()) << compiler.getDiagnostics().toString();
-    expectOutput (first.getReference(), 0.25f);
+    expectOutput (*first.getReference(), 0.25f);
     auto second = compiler.compileProject (manifest, {}, "Second");
     ASSERT_TRUE (second.wasOk()) << compiler.getDiagnostics().toString();
-    expectOutput (second.getReference(), 0.75f);
+    expectOutput (*second.getReference(), 0.75f);
     EXPECT_TRUE (manifest.loadFileAsString().contains ("main: First"));
     EXPECT_FALSE (compiler.compileProject (manifest, {}, "Missing").wasOk());
     EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("Unknown project main"));
@@ -192,7 +192,7 @@ TEST_F (YdspProjectTests, GraphSelectionOverridesMainAnnotationAndResolvesNested
     YdspCompiler compiler;
     auto compiled = compiler.compileProject (manifest, {}, {}, &pool);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
-    expectOutput (compiled.getReference(), 0.5f);
+    expectOutput (*compiled.getReference(), 0.5f);
 }
 
 TEST_F (YdspProjectTests, RejectsAmbiguousEntryNamesAcrossIndependentFiles)
@@ -237,7 +237,7 @@ TEST_F (YdspProjectTests, ProcessorEntryExposesParameterDefaults)
     YdspCompiler compiler;
     auto compiled = compiler.compileProject (manifest);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
-    expectOutput (compiled.getReference(), 0.5f);
+    expectOutput (*compiled.getReference(), 0.5f);
 }
 
 
@@ -249,7 +249,7 @@ TEST_F (YdspProjectTests, ProcessorEntryExposesMetersAndEventInputs)
     YdspCompiler compiler;
     auto compiled = compiler.compileProject (manifest);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
-    auto& graph = compiled.getReference();
+    auto& graph = *compiled.getReference();
     EXPECT_EQ (1, graph.getEventInputCount());
     EXPECT_EQ ("midi", graph.getEventInputName (0));
     expectOutput (graph, 0.25f);
@@ -276,13 +276,13 @@ TEST_F (YdspProjectTests, NestedLibraryFunctionsGainOuterPrefixWithoutCapturingL
     YdspCompiler compiler;
     auto compiled = compiler.compileProject (manifest);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
-    expectOutput (compiled.getReference(), 0.5f);
+    expectOutput (*compiled.getReference(), 0.5f);
     auto alternate = compiler.compileProject (manifest, {}, "Alternative");
     ASSERT_TRUE (alternate.wasOk()) << compiler.getDiagnostics().toString();
-    expectOutput (alternate.getReference(), 1.25f);
+    expectOutput (*alternate.getReference(), 1.25f);
     auto direct = compiler.compile (source, directory.getChildFile ("Main.ydsp").getFullPathName());
     ASSERT_TRUE (direct.wasOk()) << compiler.getDiagnostics().toString();
-    expectOutput (direct.getReference(), 1.25f);
+    expectOutput (*direct.getReference(), 1.25f);
 }
 
 TEST_F (YdspProjectTests, BundlesPreserveMainOverrideAndNestedImportsWithoutSourceFiles)
@@ -312,7 +312,7 @@ TEST_F (YdspProjectTests, BundlesPreserveMainOverrideAndNestedImportsWithoutSour
         ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
         auto graph = loaded.getReference().instantiate();
         ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
-        expectOutput (graph.getReference(), i == 0 ? 0.25f : 0.5f);
+        expectOutput (*graph.getReference(), i == 0 ? 0.25f : 0.5f);
     }
 }
 
@@ -328,7 +328,7 @@ TEST_F (YdspProjectTests, EditorOverridesIncludeManifestAndImportedSources)
     YdspCompiler compiler;
     auto graph = compiler.compileProject (manifest, options);
     ASSERT_TRUE (graph.wasOk()) << compiler.getDiagnostics().toString();
-    expectOutput (graph.getReference(), 0.5f);
+    expectOutput (*graph.getReference(), 0.5f);
     options.sourceOverrides[importedPath] = "processor Gain { input stream in; output stream out; process { out = missing; } }";
     EXPECT_FALSE (compiler.compileProject (manifest, options).wasOk());
     EXPECT_TRUE (compiler.getDiagnostics().toString().contains (importedPath + ":"));

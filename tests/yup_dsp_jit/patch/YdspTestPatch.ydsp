@@ -2,7 +2,8 @@
   The patch of the YdspProcessor tests: generated when building them, by yup_add_ydsp_patch.
 
   A stereo gain driven by a parameter of the graph, with a discrete parameter and a meter for
-  each channel. A note scales the left channel by its velocity, and is sent on an octave above.
+  each channel. A note scales the left channel by its velocity, and is sent on an octave above:
+  the right channel takes no events, as every event endpoint of a node has to be connected.
 */
 
 processor Channel {
@@ -28,6 +29,20 @@ processor Channel {
     }
 }
 
+processor PlainChannel {
+    input stream in;
+    output stream out;
+
+    input parameter float gain = 0.5 [[ name: "Gain", min: 0.0, max: 2.0, unit: "x" ]];
+    input parameter float mode = 1.0 [[ name: "Mode", min: 0.0, max: 2.0, values: { "Mute", "Half", "Full" } ]];
+    output parameter float level;
+
+    process {
+        out = in * gain * mode;
+        level = gain * 0.5;
+    }
+}
+
 graph YdspTestPatch {
     input stream inL, inR;
     output stream outL, outR;
@@ -38,7 +53,7 @@ graph YdspTestPatch {
     output parameter float level;
 
     node left = Channel;
-    node right = Channel;
+    node right = PlainChannel;
 
     connection {
         inL -> left.in;

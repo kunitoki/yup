@@ -205,7 +205,7 @@ public:
 
         @return The instantiated graph, or a descriptive failure.
     */
-    ResultValue<YdspAudioGraph> instantiate() const;
+    ResultValue<std::unique_ptr<YdspAudioGraph>> instantiate() const;
 
     //==============================================================================
     /** Get the diagnostics for the YdspBundle. */

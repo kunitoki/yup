@@ -72,9 +72,9 @@ public:
     ~YdspProcessor() override;
 
     //==============================================================================
-    /** Returns the graph the processor runs, to query: it is invalid for a patch that
-        failed to instantiate, which renders silence. Processing it belongs to the processor. */
-    const YdspAudioGraph& getGraph() const noexcept;
+    /** Returns the graph the processor runs, to query, or nullptr for a patch that failed
+        to instantiate, which renders silence. Processing it belongs to the processor. */
+    const YdspAudioGraph* getGraph() const noexcept;
 
     //==============================================================================
     /** @internal */

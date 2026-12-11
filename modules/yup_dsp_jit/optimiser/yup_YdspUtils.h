@@ -81,4 +81,113 @@ inline bool isInlineFastMathTranscendental (YdspIrOp op) noexcept
     }
 }
 
+//==============================================================================
+/** Returns true when an operand of an instruction names a value, and not a slot. */
+inline bool isValueIdOperand (YdspIrOp op, int operand)
+{
+    if (op == YdspIrOp::phi)
+        return false;
+
+    return ! ydspFirstOperandIsSlot (op) || operand != 0;
+}
+
+//==============================================================================
+/** Calls visitor (blockIndex, instIndex, operand, value) for every use of a value: the
+    operands of the instructions, the incoming values of the phis (the operand is their
+    index) and the conditions of the branches (instIndex and operand are -1). */
+template <typename F>
+void forEachValueUse (const YdspIrFunction& fn, F&& visitor)
+{
+    const auto fieldOf = [] (const YdspIrInst& inst, int operand) noexcept -> int
+    {
+        return operand == 0 ? inst.a : (operand == 1 ? inst.b : inst.c);
+    };
+
+    for (int blockIndex = 0; blockIndex < static_cast<int> (fn.blocks.size()); ++blockIndex)
+    {
+        const auto& block = fn.blocks[static_cast<size_t> (blockIndex)];
+
+        for (int instIndex = 0; instIndex < static_cast<int> (block.insts.size()); ++instIndex)
+        {
+            const auto& inst = block.insts[static_cast<size_t> (instIndex)];
+
+            if (inst.op == YdspIrOp::phi)
+            {
+                for (int operand = 0; operand < static_cast<int> (inst.phiIncoming.size()); ++operand)
+                {
+                    const int value = inst.phiIncoming[static_cast<size_t> (operand)].second;
+
+                    if (value >= 0)
+                        visitor (blockIndex, instIndex, operand, value);
+                }
+
+                continue;
+            }
+
+            for (int operand = 0; operand < 3; ++operand)
+            {
+                if (! isValueIdOperand (inst.op, operand))
+                    continue;
+
+                const int value = fieldOf (inst, operand);
+
+                if (value >= 0)
+                    visitor (blockIndex, instIndex, operand, value);
+            }
+        }
+
+        if (block.term == YdspIrTerm::branchIf && block.termCond >= 0)
+            visitor (blockIndex, -1, -1, block.termCond);
+    }
+}
+
+//==============================================================================
+namespace detail
+{
+
+/** How many times each value of a function is defined and used. */
+struct YdspValueUseCounts
+{
+    std::vector<int> definitions;
+    std::vector<int> uses;
+
+    explicit YdspValueUseCounts (const YdspIrFunction& fn)
+        : definitions (fn.valueTypes.size(), 0)
+        , uses (fn.valueTypes.size(), 0)
+    {
+        for (const auto& block : fn.blocks)
+        {
+            for (const auto& inst : block.insts)
+            {
+                if (inst.result >= 0 && static_cast<size_t> (inst.result) < definitions.size())
+                    ++definitions[static_cast<size_t> (inst.result)];
+            }
+        }
+
+        forEachValueUse (fn, [this] (int, int, int, int value)
+        {
+            if (value >= 0 && static_cast<size_t> (value) < uses.size())
+                ++uses[static_cast<size_t> (value)];
+        });
+    }
+
+    bool definedOnce (int value) const
+    {
+        return value >= 0
+            && static_cast<size_t> (value) < definitions.size()
+            && definitions[static_cast<size_t> (value)] == 1;
+    }
+
+    int useCount (int value) const
+    {
+        return value >= 0 && static_cast<size_t> (value) < uses.size()
+                 ? uses[static_cast<size_t> (value)]
+                 : 0;
+    }
+};
+
+} // namespace detail
+
+using YdspValueUseCounts = detail::YdspValueUseCounts;
+
 } // namespace yup

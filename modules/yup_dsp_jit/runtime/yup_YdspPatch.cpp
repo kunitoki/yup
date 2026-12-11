@@ -24,7 +24,7 @@ namespace yup
 
 //==============================================================================
 
-ResultValue<YdspAudioGraph> YdspPatch::instantiate() const
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspPatch::instantiate() const
 {
     std::vector<YdspCompiledKernel> compiledKernels;
     compiledKernels.reserve (kernels.size());
@@ -33,15 +33,7 @@ ResultValue<YdspAudioGraph> YdspPatch::instantiate() const
         compiledKernels.push_back (kernel.isEventHandler ? YdspCompiledKernel (ydspFnPtrCast<YdspEventHandlerFn> (kernel.function))
                                                          : YdspCompiledKernel (ydspFnPtrCast<YdspKernelFn> (kernel.function)));
 
-    auto graphPimpl = std::make_unique<YdspAudioGraph::Pimpl>();
-
-    if (const auto built = graphPimpl->build (description, compiledKernels); built.failed())
-        return ResultValue<YdspAudioGraph>::fail (built.getErrorMessage());
-
-    YdspAudioGraph graph;
-    graph.pimpl = std::move (graphPimpl);
-
-    return ResultValue<YdspAudioGraph>::ok (std::move (graph));
+    return YdspAudioGraph::create (description, compiledKernels, nullptr);
 }
 
 } // namespace yup

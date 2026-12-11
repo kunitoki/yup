@@ -68,6 +68,9 @@ public:
     static ResultValue<YdspNativeArtifact> emit (const YdspTargetTriple& target, const YdspIrFunction& fn, YdspDiagnostics& diagnostics);
 
 #if ! YUP_WASM
+    /** Returns the OS and the architecture of this process. */
+    static YdspTargetTriple getNativeHostTarget() noexcept;
+
     /** Installs an artifact only when its OS/architecture matches this process.
         The artifact must come from a trusted compiler/bundle.
     */

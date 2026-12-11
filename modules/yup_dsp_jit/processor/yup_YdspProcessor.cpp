@@ -122,7 +122,7 @@ public:
     String name;
     AudioBusLayout busLayout;
     std::vector<AudioParameter::Ptr> parameters;
-    YdspAudioGraph graph;
+    std::unique_ptr<YdspAudioGraph> graph; // null for a patch that failed to instantiate
 
 private:
     // The queue of the graph takes a bounded number of values a block: the others wait for the next one
@@ -169,20 +169,26 @@ private:
 YdspProcessor::Engine::Engine (const YdspPatch& patch, const String& nameToUse)
     : name (nameToUse)
 {
-    // A patch that doesn't match its kernels leaves the graph invalid: the processor renders silence
+    // A patch that doesn't match its kernels has no graph: the processor renders silence
     if (auto instantiated = patch.instantiate())
         graph = std::move (instantiated).getValue();
 
     std::vector<AudioBus> inputBuses, outputBuses;
     std::unordered_set<uint32> hostParameterIDs;
 
-    if (graph.getInputStreamCount() > 0)
-        inputBuses.emplace_back ("Input", AudioBus::Type::Audio, AudioBus::Direction::Input, graph.getInputStreamCount(), AudioBus::Role::Main);
+    const auto numInputStreams = graph != nullptr ? graph->getInputStreamCount() : 0;
+    const auto numOutputStreams = graph != nullptr ? graph->getOutputStreamCount() : 0;
+    const auto numEventInputs = graph != nullptr ? graph->getEventInputCount() : 0;
+    const auto numParameters = graph != nullptr ? graph->getParameterCount() : 0;
+    const auto numMeters = graph != nullptr ? graph->getOutputValueCount() : 0;
 
-    if (graph.getOutputStreamCount() > 0)
-        outputBuses.emplace_back ("Output", AudioBus::Type::Audio, AudioBus::Direction::Output, graph.getOutputStreamCount(), AudioBus::Role::Main);
+    if (numInputStreams > 0)
+        inputBuses.emplace_back ("Input", AudioBus::Type::Audio, AudioBus::Direction::Input, numInputStreams, AudioBus::Role::Main);
 
-    if (graph.getEventInputCount() > 0)
+    if (numOutputStreams > 0)
+        outputBuses.emplace_back ("Output", AudioBus::Type::Audio, AudioBus::Direction::Output, numOutputStreams, AudioBus::Role::Main);
+
+    if (numEventInputs > 0)
         inputBuses.emplace_back ("MIDI In", AudioBus::Type::Midi, AudioBus::Direction::Input, 0);
 
     const auto& eventEdges = patch.description.eventEdges;
@@ -191,12 +197,12 @@ YdspProcessor::Engine::Engine (const YdspPatch& patch, const String& nameToUse)
 
     busLayout = AudioBusLayout (std::move (inputBuses), std::move (outputBuses));
 
-    for (int slot = 0; slot < graph.getParameterCount(); ++slot)
+    for (int slot = 0; slot < numParameters; ++slot)
     {
-        const auto& info = graph.getParameterInfo (slot);
+        const auto& info = graph->getParameterInfo (slot);
 
         Input input;
-        input.slot = graph.getParameterSlot (info.name);
+        input.slot = graph->getParameterSlot (info.name);
         input.type = info.type;
         input.parameter = makeYdspParameter (info, hostParameterIDs);
         input.sentValue = input.parameter->getValue();
@@ -205,19 +211,19 @@ YdspProcessor::Engine::Engine (const YdspPatch& patch, const String& nameToUse)
         inputs.push_back (std::move (input));
     }
 
-    for (int slot = 0; slot < graph.getOutputValueCount(); ++slot)
+    for (int slot = 0; slot < numMeters; ++slot)
     {
         Meter meter;
         meter.slot = slot;
-        meter.parameter = makeYdspMeter (graph.getOutputValueName (slot), hostParameterIDs);
+        meter.parameter = makeYdspMeter (graph->getOutputValueName (slot), hostParameterIDs);
 
         parameters.push_back (meter.parameter);
         meters.push_back (std::move (meter));
     }
 
-    inputViews.resize (static_cast<size_t> (graph.getInputStreamCount()));
-    outputViews.resize (static_cast<size_t> (graph.getOutputStreamCount()));
-    eventInputs.resize (static_cast<size_t> (graph.getEventInputCount()));
+    inputViews.resize (static_cast<size_t> (numInputStreams));
+    outputViews.resize (static_cast<size_t> (numOutputStreams));
+    eventInputs.resize (static_cast<size_t> (numEventInputs));
 }
 
 YdspProcessor::Engine::Samples YdspProcessor::Engine::makeSamples (YdspElementType type, int numSamples)
@@ -248,18 +254,18 @@ YdspProcessor::Engine::Samples YdspProcessor::Engine::makeSamples (YdspElementTy
 void YdspProcessor::Engine::prepare (double sampleRate, int maxBlockSizeToUse)
 {
     maxBlockSize = jmax (1, maxBlockSizeToUse);
-    isPrepared = graph.isValid() && graph.prepare (sampleRate, maxBlockSize).wasOk();
+    isPrepared = graph != nullptr && graph->prepare (sampleRate, maxBlockSize).wasOk();
 
     inputSamples.clear();
     outputSamples.clear();
 
-    for (int stream = 0; stream < graph.getInputStreamCount(); ++stream)
-        inputSamples.push_back (makeSamples (graph.getInputStreamType (stream), maxBlockSize));
+    for (size_t stream = 0; stream < inputViews.size(); ++stream)
+        inputSamples.push_back (makeSamples (graph->getInputStreamType (static_cast<int> (stream)), maxBlockSize));
 
-    for (int stream = 0; stream < graph.getOutputStreamCount(); ++stream)
-        outputSamples.push_back (makeSamples (graph.getOutputStreamType (stream), maxBlockSize));
+    for (size_t stream = 0; stream < outputViews.size(); ++stream)
+        outputSamples.push_back (makeSamples (graph->getOutputStreamType (static_cast<int> (stream)), maxBlockSize));
 
-    const auto midiSize = jmax (size_t (2048), isPrepared ? graph.getMidiOutputBufferSizeBytes() : size_t (0));
+    const auto midiSize = jmax (size_t (2048), isPrepared ? graph->getMidiOutputBufferSizeBytes() : size_t (0));
     chunkMidiInput.ensureSize (midiSize);
     chunkMidiOutput.ensureSize (midiSize);
     midiOutput.ensureSize (midiSize);
@@ -321,17 +327,17 @@ void YdspProcessor::Engine::sendParameters()
         switch (input.type)
         {
             case YdspElementType::float32:
-                graph.setParameterBySlot (input.slot, value);
+                graph->setParameterBySlot (input.slot, value);
                 break;
 
             case YdspElementType::float64:
-                graph.setDoubleParameterBySlot (input.slot, static_cast<double> (value));
+                graph->setDoubleParameterBySlot (input.slot, static_cast<double> (value));
                 break;
 
             case YdspElementType::int32:
             case YdspElementType::int64:
             case YdspElementType::boolean:
-                graph.setIntParameterBySlot (input.slot, static_cast<int64_t> (std::llround (value)));
+                graph->setIntParameterBySlot (input.slot, static_cast<int64_t> (std::llround (value)));
                 break;
         }
 
@@ -418,7 +424,7 @@ void YdspProcessor::Engine::render (AudioProcessContext<float>& context, int pos
     if (! eventInputs.empty())
         request.eventInputs = Span<const MidiBuffer*> (eventInputs.data(), eventInputs.size());
 
-    const auto rendered = graph.process (request) == YdspProcessResult::ok;
+    const auto rendered = graph->process (request) == YdspProcessResult::ok;
     jassert (rendered);
 
     for (size_t stream = 0; stream < outputViews.size(); ++stream)
@@ -448,13 +454,13 @@ void YdspProcessor::Engine::readMeters()
     // A meter is of one type, and reads as zero through the getters of the others
     for (auto& meter : meters)
     {
-        auto value = static_cast<double> (graph.getOutputValueBySlot (meter.slot));
+        auto value = static_cast<double> (graph->getOutputValueBySlot (meter.slot));
 
         if (value == 0.0)
-            value = graph.getDoubleOutputValueBySlot (meter.slot);
+            value = graph->getDoubleOutputValueBySlot (meter.slot);
 
         if (value == 0.0)
-            value = static_cast<double> (graph.getIntOutputValueBySlot (meter.slot));
+            value = static_cast<double> (graph->getIntOutputValueBySlot (meter.slot));
 
         meter.parameter->setValue (static_cast<float> (value));
     }
@@ -474,14 +480,14 @@ YdspProcessor::YdspProcessor (std::unique_ptr<Engine> engineToUse)
     for (const auto& parameter : engine->parameters)
         addParameter (parameter);
 
-    setLatencySamples (engine->graph.getLatencySamples());
+    setLatencySamples (engine->graph != nullptr ? engine->graph->getLatencySamples() : 0);
 }
 
 YdspProcessor::~YdspProcessor() = default;
 
-const YdspAudioGraph& YdspProcessor::getGraph() const noexcept
+const YdspAudioGraph* YdspProcessor::getGraph() const noexcept
 {
-    return engine->graph;
+    return engine->graph.get();
 }
 
 //==============================================================================
@@ -502,7 +508,8 @@ void YdspProcessor::processBlock (AudioProcessContext<float>& context)
 
 void YdspProcessor::flush()
 {
-    engine->graph.reset();
+    if (engine->graph != nullptr)
+        engine->graph->reset();
 }
 
 //==============================================================================

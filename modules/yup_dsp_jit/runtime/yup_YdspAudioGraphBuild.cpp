@@ -25,6 +25,70 @@ namespace yup
 namespace detail
 {
 
+double annotationValue (const YdspGraphDescription::Endpoint& endpoint, StringRef key, double fallback)
+{
+    for (const auto& [k, v] : endpoint.annotations)
+        if (k == key)
+            return v.getDoubleValue();
+
+    return fallback;
+}
+
+String annotationString (const YdspGraphDescription::Endpoint& endpoint, StringRef key, String fallback)
+{
+    for (const auto& [k, v] : endpoint.annotations)
+        if (k == key)
+            return v;
+
+    return fallback;
+}
+
+StringArray annotationValues (const YdspGraphDescription::Endpoint& endpoint, StringRef key)
+{
+    for (const auto& [k, v] : endpoint.annotations)
+    {
+        if (k != key)
+            continue;
+
+        StringArray values;
+
+        for (const auto& token : StringArray::fromTokens (v, ",", ""))
+        {
+            const auto trimmed = token.trim();
+
+            if (trimmed.isNotEmpty())
+                values.add (trimmed);
+        }
+
+        return values;
+    }
+
+    return {};
+}
+
+std::optional<double> annotationOptionalValue (const YdspGraphDescription::Endpoint& endpoint, StringRef key)
+{
+    for (const auto& [k, v] : endpoint.annotations)
+        if (k == key)
+            return v.getDoubleValue();
+
+    return std::nullopt;
+}
+
+bool annotationBool (const YdspGraphDescription::Endpoint& endpoint, StringRef key, bool fallback)
+{
+    for (const auto& [k, v] : endpoint.annotations)
+        if (k == key)
+            return v.trim().equalsIgnoreCase ("true") || v.getIntValue() != 0;
+
+    return fallback;
+}
+
+double constDefaultAsDouble (const YdspConstValue& value)
+{
+    return isFloatValueType (value.type) ? value.asDouble : static_cast<double> (value.asInt);
+}
+
 YdspParameterInfo makeParameterInfo (const YdspGraphDescription::Endpoint& endpoint, const String& name, const YdspConstValue& defaultValue)
 {
     YdspParameterInfo info;
@@ -44,15 +108,9 @@ YdspParameterInfo makeParameterInfo (const YdspGraphDescription::Endpoint& endpo
     return info;
 }
 
-} // namespace detail
-
-//==============================================================================
-
-Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels)
+/** Fails when a kernel or an event handler the description names is not in the table. */
+Result checkKernels (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels)
 {
-    if (const auto validated = description.validate(); validated.failed())
-        return validated;
-
     for (const auto& kernel : description.kernels)
     {
         const auto isMissing = [&] (int function)
@@ -69,120 +127,199 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
                     return Result::fail ("Processor '" + kernel.processorName + "' has no handler for '" + table.inputName + "'");
     }
 
-    traceQueue.sites = description.traceSites;
+    return Result::ok();
+}
 
-    inputStreamTypes = description.inputStreamTypes;
-    outputStreamTypes = description.outputStreamTypes;
+/** Returns the name a host sees for a parameter or a meter of a node. A fused node stands
+    for several nodes, and carries the names they had. */
+String publicEndpointName (const std::vector<String>& publicNames, int index, const YdspGraphNode& node, const YdspGraphDescription::Endpoint& endpoint)
+{
+    if (static_cast<size_t> (index) < publicNames.size())
+        return publicNames[static_cast<size_t> (index)];
 
-    eventInputNames = description.eventInputNames;
-    graphInputRouting.resize (eventInputNames.size());
+    return node.instanceName + "." + endpoint.name;
+}
 
-    latencySamples = description.latencySamples;
+/** Creates the node of a described node: its kernels, event handlers and stream layout. */
+YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const YdspGraphDescription::Node& node, const std::vector<YdspCompiledKernel>& kernels)
+{
+    const auto& processor = description.processors[static_cast<size_t> (node.processor)];
 
-    // ---- Build node table ----
-    for (const auto& node : description.nodes)
+    YdspGraphNode runtimeNode;
+    runtimeNode.instanceName = node.instanceName;
+    runtimeNode.processorName = processor.name;
+
+    const auto* kernelInfo = description.findProcessKernel (processor.name);
+
+    runtimeNode.kernel = kernels[static_cast<size_t> (kernelInfo->function)];
+    runtimeNode.overwritesOutputs = kernelInfo->overwritesOutputs;
+    runtimeNode.numInputs = kernelInfo->numInputs;
+    runtimeNode.numOutputs = kernelInfo->numOutputs;
+    runtimeNode.numParams = kernelInfo->numParams;
+    runtimeNode.numParamOuts = kernelInfo->numParamOuts;
+    runtimeNode.stateSize = kernelInfo->stateSize;
+    runtimeNode.stateScalarSize = kernelInfo->stateScalarSize;
+    runtimeNode.activityByteOffset = kernelInfo->activityByteOffset;
+    runtimeNode.rateMultiplier = node.rateMultiplier;
+    runtimeNode.rateDivider = node.rateDivider;
+
+    if (YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs))
+        runtimeNode.rateConverter = std::make_unique<YdspRateConverter> (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs);
+
+    runtimeNode.voiceCount = node.voiceCount;
+    runtimeNode.isEventDriven = node.isEventDriven;
+    runtimeNode.isMidiOnly = node.isMidiOnly;
+
+    if (runtimeNode.voiceCount >= 4 && runtimeNode.rateMultiplier == 1 && runtimeNode.rateDivider == 1
+        && kernelInfo->batchFunction >= 0)
     {
-        const auto& processor = description.processors[static_cast<size_t> (node.processor)];
+        runtimeNode.batchKernel = kernels[static_cast<size_t> (kernelInfo->batchFunction)];
+        runtimeNode.batchVoiceWidth = kernelInfo->batchVoiceWidth;
+        runtimeNode.batchFloat32Scalars = kernelInfo->batchFloat32Scalars;
+        runtimeNode.batchInt32Scalars = kernelInfo->batchInt32Scalars;
+    }
+    // One event binding per input event endpoint this processor declares,
+    // keyed by its local position (not by any graph port) - the handler
+    // table for that input is the processor's, shared by every node
+    // instantiating it. Which graph input or node feeds this slot, if
+    // any, is a separate question resolved entirely through explicit
+    // connections (see the event-edge routing table below).
+    int localEventInputSlot = 0;
 
-        Node runtimeNode;
-        runtimeNode.instanceName = node.instanceName;
-        runtimeNode.processorName = processor.name;
+    for (const auto& eventInput : processor.endpoints)
+    {
+        if (eventInput.kind != YdspEndpointKind::inputEvent)
+            continue;
 
-        const auto* kernelInfo = description.findProcessKernel (processor.name);
+        const auto table = std::find_if (kernelInfo->eventHandlerTables.begin(),
+                                         kernelInfo->eventHandlerTables.end(),
+                                         [&] (const YdspGraphDescription::EventHandlerTable& candidate)
+                                         {
+            return candidate.inputName == eventInput.name;
+        });
 
-        runtimeNode.kernel = kernels[static_cast<size_t> (kernelInfo->function)];
-        runtimeNode.overwritesOutputs = kernelInfo->overwritesOutputs;
-        runtimeNode.numInputs = kernelInfo->numInputs;
-        runtimeNode.numOutputs = kernelInfo->numOutputs;
-        runtimeNode.numParams = kernelInfo->numParams;
-        runtimeNode.numParamOuts = kernelInfo->numParamOuts;
-        runtimeNode.stateSize = kernelInfo->stateSize;
-        runtimeNode.stateScalarSize = kernelInfo->stateScalarSize;
-        runtimeNode.activityByteOffset = kernelInfo->activityByteOffset;
-        runtimeNode.rateMultiplier = node.rateMultiplier;
-        runtimeNode.rateDivider = node.rateDivider;
-
-        if (detail::YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs))
-            runtimeNode.rateConverter = std::make_unique<detail::YdspRateConverter> (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs);
-
-        runtimeNode.voiceCount = node.voiceCount;
-        runtimeNode.isEventDriven = node.isEventDriven;
-        runtimeNode.isMidiOnly = node.isMidiOnly;
-
-        if (runtimeNode.voiceCount >= 4 && runtimeNode.rateMultiplier == 1 && runtimeNode.rateDivider == 1
-            && kernelInfo->batchFunction >= 0)
+        if (table != kernelInfo->eventHandlerTables.end())
         {
-            runtimeNode.batchKernel = kernels[static_cast<size_t> (kernelInfo->batchFunction)];
-            runtimeNode.batchVoiceWidth = kernelInfo->batchVoiceWidth;
-            runtimeNode.batchFloat32Scalars = kernelInfo->batchFloat32Scalars;
-            runtimeNode.batchInt32Scalars = kernelInfo->batchInt32Scalars;
-        }
-        // One event binding per input event endpoint this processor declares,
-        // keyed by its local position (not by any graph port) - the handler
-        // table for that input is the processor's, shared by every node
-        // instantiating it. Which graph input or node feeds this slot, if
-        // any, is a separate question resolved entirely through explicit
-        // connections (see the event-edge routing table below).
-        int localEventInputSlot = 0;
+            YdspGraphNode::EventInputBinding binding;
+            binding.eventInputSlot = localEventInputSlot;
 
-        for (const auto& eventInput : processor.endpoints)
-        {
-            if (eventInput.kind != YdspEndpointKind::inputEvent)
-                continue;
+            for (size_t shape = 0; shape < binding.handlers.size(); ++shape)
+                if (table->handlers[shape] >= 0)
+                    binding.handlers[shape] = kernels[static_cast<size_t> (table->handlers[shape])];
 
-            const auto table = std::find_if (kernelInfo->eventHandlerTables.begin(),
-                                             kernelInfo->eventHandlerTables.end(),
-                                             [&] (const YdspGraphDescription::EventHandlerTable& candidate)
-                                             {
-                return candidate.inputName == eventInput.name;
-            });
-
-            if (table != kernelInfo->eventHandlerTables.end())
-            {
-                Node::EventInputBinding binding;
-                binding.eventInputSlot = localEventInputSlot;
-
-                for (size_t shape = 0; shape < binding.handlers.size(); ++shape)
-                    if (table->handlers[shape] >= 0)
-                        binding.handlers[shape] = kernels[static_cast<size_t> (table->handlers[shape])];
-
-                runtimeNode.eventInputs.push_back (std::move (binding));
-            }
-
-            ++localEventInputSlot;
+            runtimeNode.eventInputs.push_back (std::move (binding));
         }
 
-        runtimeNode.voicePendingCalls.assign (static_cast<size_t> (runtimeNode.voiceCount), {});
-
-        // Element sizes and types per stream, from the processor's endpoint
-        // types. The sizes drive buffer arithmetic; the types drive the mix
-        // path, which cannot tell int32 from float32 by width alone.
-        for (const auto& endpoint : processor.endpoints)
-        {
-            const auto type = endpoint.type;
-
-            if (endpoint.kind == YdspEndpointKind::inputStream)
-            {
-                runtimeNode.inputElemSizes.push_back (elementSizeBytes (type));
-                runtimeNode.inputElemTypes.push_back (type);
-            }
-            else if (endpoint.kind == YdspEndpointKind::outputStream)
-            {
-                runtimeNode.outputElemSizes.push_back (elementSizeBytes (type));
-                runtimeNode.outputElemTypes.push_back (type);
-            }
-        }
-
-        runtimeNode.inputConnectionStart.assign (static_cast<size_t> (runtimeNode.numInputs) + 1, 0);
-        runtimeNode.inputMixPtrs.assign (static_cast<size_t> (runtimeNode.numInputs), nullptr);
-        runtimeNode.outputSlotBuffer.assign (static_cast<size_t> (runtimeNode.numOutputs), -2);
-        runtimeNode.outputSlotScratch.assign (static_cast<size_t> (runtimeNode.numOutputs), -1);
-        runtimeNode.outputSlotGraphOut.assign (static_cast<size_t> (runtimeNode.numOutputs), 0);
-
-        nodes.push_back (std::move (runtimeNode));
+        ++localEventInputSlot;
     }
 
-    // ---- Voice groups ----
+    runtimeNode.voicePendingCalls.assign (static_cast<size_t> (runtimeNode.voiceCount), {});
+
+    // Element sizes and types per stream, from the processor's endpoint
+    // types. The sizes drive buffer arithmetic; the types drive the mix
+    // path, which cannot tell int32 from float32 by width alone.
+    for (const auto& endpoint : processor.endpoints)
+    {
+        const auto type = endpoint.type;
+
+        if (endpoint.kind == YdspEndpointKind::inputStream)
+        {
+            runtimeNode.inputElemSizes.push_back (elementSizeBytes (type));
+            runtimeNode.inputElemTypes.push_back (type);
+        }
+        else if (endpoint.kind == YdspEndpointKind::outputStream)
+        {
+            runtimeNode.outputElemSizes.push_back (elementSizeBytes (type));
+            runtimeNode.outputElemTypes.push_back (type);
+        }
+    }
+
+    runtimeNode.inputConnectionStart.assign (static_cast<size_t> (runtimeNode.numInputs) + 1, 0);
+    runtimeNode.inputMixPtrs.assign (static_cast<size_t> (runtimeNode.numInputs), nullptr);
+    runtimeNode.outputSlotBuffer.assign (static_cast<size_t> (runtimeNode.numOutputs), -2);
+    runtimeNode.outputSlotScratch.assign (static_cast<size_t> (runtimeNode.numOutputs), -1);
+    runtimeNode.outputSlotGraphOut.assign (static_cast<size_t> (runtimeNode.numOutputs), 0);
+
+    return runtimeNode;
+}
+
+} // namespace detail
+
+//==============================================================================
+
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspAudioGraph::create (const YdspGraphDescription& description,
+                                                                     const std::vector<YdspCompiledKernel>& kernels,
+                                                                     std::unique_ptr<detail::YdspKernelOwner> kernelOwner)
+{
+    std::unique_ptr<YdspAudioGraph> graph (new YdspAudioGraph());
+
+    if (const auto built = graph->build (description, kernels); built.failed())
+        return makeResultValueFail (built.getErrorMessage());
+
+    graph->kernelOwner = std::move (kernelOwner);
+
+    return makeResultValueOk (std::move (graph));
+}
+
+//==============================================================================
+
+Result YdspAudioGraph::build (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels)
+{
+    if (const auto validated = description.validate(); validated.failed())
+        return validated;
+
+    if (const auto checked = detail::checkKernels (description, kernels); checked.failed())
+        return checked;
+
+    traceQueue.sites = description.traceSites;
+    inputStreamTypes = description.inputStreamTypes;
+    outputStreamTypes = description.outputStreamTypes;
+    latencySamples = description.latencySamples;
+    topoOrder = description.topoOrder;
+
+    eventRouter.setEventInputs (description.eventInputNames);
+
+    buildNodes (description, kernels);
+    buildVoiceGroups (description);
+    buildEventRoutes (description);
+    buildStreamConnections (description);
+    buildParameters (description);
+    buildMeters (description);
+
+    parameterBank.finishBuilding();
+    eventRouter.buildEventRouteBuckets();
+
+    return Result::ok();
+}
+
+//==============================================================================
+
+void YdspAudioGraph::buildNodes (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels)
+{
+    nodes.reserve (description.nodes.size());
+
+    for (const auto& node : description.nodes)
+        nodes.push_back (detail::makeGraphNode (description, node, kernels));
+
+    // One-shot init kernels
+    for (const auto& info : description.kernels)
+    {
+        if (! info.isInit)
+            continue;
+
+        for (auto& node : nodes)
+        {
+            if (node.processorName == info.processorName)
+            {
+                node.initKernel = kernels[static_cast<size_t> (info.function)];
+                break;
+            }
+        }
+    }
+}
+
+void YdspAudioGraph::buildVoiceGroups (const YdspGraphDescription& description)
+{
     voiceGroups.clear();
     voiceGroups.reserve (nodes.size());
 
@@ -260,8 +397,10 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
 
         nodes[n].accumulatesToRuntimeOutputs = boundary;
     }
+}
 
-    // ---- Runtime event-edge routing table ----
+void YdspAudioGraph::buildEventRoutes (const YdspGraphDescription& description)
+{
     // edge.dstEndpoint is already the destination's own local input-event
     // slot (its position among that processor's declared input events), so
     // it is used directly - no more indirection through a per-node graph-port
@@ -288,27 +427,13 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
         }
         else
         {
-            graphInputRouting[static_cast<size_t> (edge.srcEndpoint)].push_back (routed);
+            eventRouter.addGraphInputRoute (edge.srcEndpoint, routed);
         }
     }
+}
 
-    // ---- Attach one-shot init kernels to their nodes ----
-    for (const auto& info : description.kernels)
-    {
-        if (! info.isInit)
-            continue;
-
-        for (auto& node : nodes)
-        {
-            if (node.processorName == info.processorName)
-            {
-                node.initKernel = kernels[static_cast<size_t> (info.function)];
-                break;
-            }
-        }
-    }
-
-    // ---- Resolve stream wiring from edges ----
+void YdspAudioGraph::buildStreamConnections (const YdspGraphDescription& description)
+{
     //
     // Any destination may be fed by several edges, so this is built by counting
     // then placing rather than by assignment: count per slot, prefix-sum into
@@ -426,8 +551,10 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
         srcNode.outputSlotBuffer[static_cast<size_t> (source.srcIndex)] = -1;
         srcNode.outputSlotGraphOut[static_cast<size_t> (source.srcIndex)] = o;
     }
+}
 
-    // ---- Parameters ----
+void YdspAudioGraph::buildParameters (const YdspGraphDescription& description)
+{
     // Layout: graph input values first, then one contiguous byte block per
     // node. Slots can have heterogeneous element sizes (f32/f64/i32/i64).
     for (size_t i = 0; i < description.inputValues.size(); ++i)
@@ -457,14 +584,6 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
         // from its own (synthesized) instance name.
         const auto& publicNames = description.nodes[n].paramPublicNames;
 
-        const auto publicName = [&] (int index, const YdspGraphDescription::Endpoint& endpoint)
-        {
-            if (static_cast<size_t> (index) < publicNames.size())
-                return publicNames[static_cast<size_t> (index)];
-
-            return node.instanceName + "." + endpoint.name;
-        };
-
         int paramIndex = 0;
 
         for (const auto& endpoint : processor->endpoints)
@@ -473,7 +592,7 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
                 continue;
 
             const auto& defaultValue = description.nodes[n].paramDefaults[static_cast<size_t> (paramIndex)];
-            const auto name = publicName (paramIndex, endpoint);
+            const auto name = detail::publicEndpointName (publicNames, paramIndex, node, endpoint);
 
             node.paramByteOffsets.push_back (parameterBank.getParameterBlockSize() - node.paramOffset);
 
@@ -519,8 +638,10 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
             ++paramIndex;
         }
     }
+}
 
-    // ---- Meters ----
+void YdspAudioGraph::buildMeters (const YdspGraphDescription& description)
+{
     for (size_t n = 0; n < nodes.size(); ++n)
     {
         auto& node = nodes[n];
@@ -532,14 +653,6 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
         // name of each meter, because it stands for several original nodes.
         const auto& publicNames = description.nodes[n].meterPublicNames;
 
-        const auto publicName = [&] (int index, const YdspGraphDescription::Endpoint& endpoint)
-        {
-            if (static_cast<size_t> (index) < publicNames.size())
-                return publicNames[static_cast<size_t> (index)];
-
-            return node.instanceName + "." + endpoint.name;
-        };
-
         int meterIndex = 0;
 
         for (const auto& endpoint : processor->endpoints)
@@ -547,7 +660,7 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
             if (endpoint.kind != YdspEndpointKind::outputParameter)
                 continue;
 
-            const auto slot = parameterBank.addMeter (endpoint.type, publicName (meterIndex, endpoint));
+            const auto slot = parameterBank.addMeter (endpoint.type, detail::publicEndpointName (publicNames, meterIndex, node, endpoint));
 
             // A meter routed to a graph-scope `output parameter` is seen by a
             // host under that graph-level name, which replaces the qualified one.
@@ -565,14 +678,6 @@ Result YdspAudioGraph::Pimpl::build (const YdspGraphDescription& description, co
 
         node.numParamOuts = meterIndex;
     }
-
-    parameterBank.finishBuilding();
-
-    topoOrder = description.topoOrder;
-    buildEventRouteBuckets();
-    valid = true;
-
-    return Result::ok();
 }
 
 } // namespace yup

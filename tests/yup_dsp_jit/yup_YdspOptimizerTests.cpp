@@ -6161,8 +6161,10 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
         auto optResult = compiler.compile (mixer16Source, fastOptions);
         ASSERT_TRUE (optResult.wasOk()) << compiler.getDiagnostics().toString();
 
-        auto refGraph = std::move (refResult).getValue();
-        auto optGraph = std::move (optResult).getValue();
+        auto refGraphOwner = std::move (refResult).getValue();
+        auto& refGraph = *refGraphOwner;
+        auto optGraphOwner = std::move (optResult).getValue();
+        auto& optGraph = *optGraphOwner;
 
         refGraph.prepare (48000.0, numSamples);
         optGraph.prepare (48000.0, numSamples);
@@ -6201,8 +6203,10 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
         auto optResult = compiler.compile (hoaDecoderSource, fastOptions);
         ASSERT_TRUE (optResult.wasOk()) << compiler.getDiagnostics().toString();
 
-        auto refGraph = std::move (refResult).getValue();
-        auto optGraph = std::move (optResult).getValue();
+        auto refGraphOwner = std::move (refResult).getValue();
+        auto& refGraph = *refGraphOwner;
+        auto optGraphOwner = std::move (optResult).getValue();
+        auto& optGraph = *optGraphOwner;
 
         refGraph.prepare (48000.0, numSamples);
         optGraph.prepare (48000.0, numSamples);

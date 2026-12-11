@@ -38,7 +38,7 @@ namespace
 constexpr const char* subgraphGainProcessor =
     "processor Gain { input stream in; output stream out; input parameter float g = 2.0; process { out = in * g; } }\n";
 
-YdspAudioGraph subgraphCompile (StringRef source, YdspCompiler& compiler)
+std::unique_ptr<YdspAudioGraph> subgraphCompile (StringRef source, YdspCompiler& compiler)
 {
     auto result = compiler.compile (String (subgraphGainProcessor) + source);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
@@ -81,7 +81,7 @@ TEST (YdspSubgraphTests, InlinesASubgraphUnderTheParentNodeNamePrefix)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -97,7 +97,8 @@ TEST (YdspSubgraphTests, InlinesASubgraphUnderTheParentNodeNamePrefix)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     EXPECT_TRUE (graph.hasParameter ("s.a.g"));
@@ -114,7 +115,7 @@ TEST (YdspSubgraphTests, SingleGraphNeedsNoMainAnnotation)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Only {
             input stream x;
             output stream y;
@@ -124,7 +125,8 @@ TEST (YdspSubgraphTests, SingleGraphNeedsNoMainAnnotation)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto output = subgraphRun (graph, subgraphInput);
@@ -159,7 +161,7 @@ TEST (YdspSubgraphTests, NodeOverrideSetsTheInnerNodeDefault)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -176,7 +178,8 @@ TEST (YdspSubgraphTests, NodeOverrideSetsTheInnerNodeDefault)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     EXPECT_NEAR (5.0f, graph.getParameter ("s.a.g"), 1e-6f);
@@ -191,7 +194,7 @@ TEST (YdspSubgraphTests, InstantiatesTheSameSubgraphTwiceIndependently)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -209,7 +212,8 @@ TEST (YdspSubgraphTests, InstantiatesTheSameSubgraphTwiceIndependently)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     EXPECT_NEAR (2.0f, graph.getParameter ("s1.a.g"), 1e-6f);
@@ -225,7 +229,7 @@ TEST (YdspSubgraphTests, ParentGraphParameterAliasesThroughASubgraph)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -243,7 +247,8 @@ TEST (YdspSubgraphTests, ParentGraphParameterAliasesThroughASubgraph)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     ASSERT_TRUE (graph.hasParameter ("master"));
@@ -263,7 +268,7 @@ TEST (YdspSubgraphTests, SubgraphParameterDrivesSeveralInnerNodes)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -282,7 +287,8 @@ TEST (YdspSubgraphTests, SubgraphParameterDrivesSeveralInnerNodes)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     EXPECT_EQ (graph.getParameterSlot ("master"), graph.getParameterSlot ("s.a.g"));
@@ -300,7 +306,7 @@ TEST (YdspSubgraphTests, MeterAliasesOutThroughASubgraph)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         processor Peak {
             input stream in;
             output stream out;
@@ -324,7 +330,8 @@ TEST (YdspSubgraphTests, MeterAliasesOutThroughASubgraph)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     subgraphRun (graph, subgraphInput);
@@ -336,7 +343,7 @@ TEST (YdspSubgraphTests, NestsTwoLevelsDeep)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Inner {
             input stream in;
             output stream out;
@@ -359,7 +366,8 @@ TEST (YdspSubgraphTests, NestsTwoLevelsDeep)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     EXPECT_TRUE (graph.hasParameter ("m.i.a.g"));
@@ -375,7 +383,7 @@ TEST (YdspSubgraphTests, AccumulatesInlineDelaysAcrossTheBoundary)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -391,7 +399,8 @@ TEST (YdspSubgraphTests, AccumulatesInlineDelaysAcrossTheBoundary)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto output = subgraphRun (graph, subgraphInput);
@@ -404,7 +413,7 @@ TEST (YdspSubgraphTests, ResolvesAGraphLeafInTheAlgebraForm)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -421,7 +430,8 @@ TEST (YdspSubgraphTests, ResolvesAGraphLeafInTheAlgebraForm)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     EXPECT_TRUE (graph.hasParameter ("s.a.g"));
@@ -447,7 +457,7 @@ TEST (YdspSubgraphTests, AllowsAVoiceBankOfAGraphWithAnEventInput)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         processor PitchVoice {
             output stream out;
             input event midi;
@@ -471,7 +481,8 @@ TEST (YdspSubgraphTests, AllowsAVoiceBankOfAGraphWithAnEventInput)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     EXPECT_TRUE (graph.hasParameter ("v.gain.g"));
@@ -613,8 +624,8 @@ TEST (YdspSubgraphTests, ImportsAGraphUnderItsAlias)
     auto result = compiler.compile (patch, tempDir.getChildFile ("Patch.ydsp").getFullPathName());
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     EXPECT_TRUE (graph.hasParameter ("master.first.g"));
@@ -635,7 +646,7 @@ TEST (YdspSubgraphTests, SplicesFanOutAndFanInInsideASubgraph)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -652,7 +663,8 @@ TEST (YdspSubgraphTests, SplicesFanOutAndFanInInsideASubgraph)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto output = subgraphRun (graph, subgraphInput);
@@ -665,7 +677,7 @@ TEST (YdspSubgraphTests, SplicesSeveralParentSourcesIntoASubgraphInput)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -683,7 +695,8 @@ TEST (YdspSubgraphTests, SplicesSeveralParentSourcesIntoASubgraphInput)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto output = subgraphRun (graph, subgraphInput);
@@ -696,7 +709,7 @@ TEST (YdspSubgraphTests, SplicesASubgraphOutputReadFromSeveralPlaces)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -714,7 +727,8 @@ TEST (YdspSubgraphTests, SplicesASubgraphOutputReadFromSeveralPlaces)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto output = subgraphRun (graph, subgraphInput);
@@ -727,7 +741,7 @@ TEST (YdspSubgraphTests, SplicesAPassThroughSubgraphFannedOnBothSides)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Wire {
             input stream in;
             output stream out;
@@ -755,7 +769,8 @@ TEST (YdspSubgraphTests, SplicesAPassThroughSubgraphFannedOnBothSides)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto output = subgraphRun (graph, subgraphInput);
@@ -768,7 +783,7 @@ TEST (YdspSubgraphTests, AccumulatesInlineDelaysAcrossAFannedBoundary)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         graph Sub {
             input stream in;
             output stream out;
@@ -792,7 +807,8 @@ TEST (YdspSubgraphTests, AccumulatesInlineDelaysAcrossAFannedBoundary)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     const std::vector<float> impulse { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -830,7 +846,7 @@ TEST (YdspSubgraphTests, RoutesASubgraphsOutputEventOntoAParentNodeAfterCompacti
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         processor Arp {
             input stream trig;
             output event noteOn;
@@ -873,7 +889,8 @@ TEST (YdspSubgraphTests, RoutesASubgraphsOutputEventOntoAParentNodeAfterCompacti
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto output = subgraphRun (graph, subgraphInput);
@@ -886,7 +903,7 @@ TEST (YdspSubgraphTests, FansASubgraphsOutputEventToTwoParentDestinations)
 {
     YdspCompiler compiler;
 
-    auto graph = subgraphCompile (R"YDSP(
+    auto graphOwner = subgraphCompile (R"YDSP(
         processor Arp {
             input stream trig;
             output event noteOn;
@@ -922,7 +939,8 @@ TEST (YdspSubgraphTests, FansASubgraphsOutputEventToTwoParentDestinations)
     )YDSP",
                                   compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto output = subgraphRun (graph, subgraphInput);
@@ -1091,12 +1109,14 @@ TEST (YdspSubgraphTests, CrossVoiceSimdPolySynthMatchesScalarBaselineAcrossVoice
     )YDSP";
 
     YdspCompiler baselineCompiler;
-    auto baselineGraph = yup::test::patches::compilePatch (polySynthSource, baselineCompiler, crossVoiceBaselineOptions());
-    ASSERT_TRUE (baselineGraph.isValid());
+    auto baselineGraphOwner = yup::test::patches::compilePatch (polySynthSource, baselineCompiler, crossVoiceBaselineOptions());
+    ASSERT_TRUE (baselineGraphOwner != nullptr);
+    auto& baselineGraph = *baselineGraphOwner;
 
     YdspCompiler simdCompiler;
-    auto simdGraph = yup::test::patches::compilePatch (polySynthSource, simdCompiler, crossVoiceSimdOptions());
-    ASSERT_TRUE (simdGraph.isValid());
+    auto simdGraphOwner = yup::test::patches::compilePatch (polySynthSource, simdCompiler, crossVoiceSimdOptions());
+    ASSERT_TRUE (simdGraphOwner != nullptr);
+    auto& simdGraph = *simdGraphOwner;
 
     constexpr double sampleRate = 44100.0;
     constexpr int blockSize = 64;
@@ -1219,12 +1239,14 @@ TEST (YdspSubgraphTests, CrossVoiceSimdWithSharedInputAndNonZeroBiasMatchesBasel
     )YDSP";
 
     YdspCompiler baselineCompiler;
-    auto baselineGraph = yup::test::patches::compilePatch (sharedInputSource, baselineCompiler, crossVoiceBaselineOptions());
-    ASSERT_TRUE (baselineGraph.isValid());
+    auto baselineGraphOwner = yup::test::patches::compilePatch (sharedInputSource, baselineCompiler, crossVoiceBaselineOptions());
+    ASSERT_TRUE (baselineGraphOwner != nullptr);
+    auto& baselineGraph = *baselineGraphOwner;
 
     YdspCompiler simdCompiler;
-    auto simdGraph = yup::test::patches::compilePatch (sharedInputSource, simdCompiler, crossVoiceSimdOptions());
-    ASSERT_TRUE (simdGraph.isValid());
+    auto simdGraphOwner = yup::test::patches::compilePatch (sharedInputSource, simdCompiler, crossVoiceSimdOptions());
+    ASSERT_TRUE (simdGraphOwner != nullptr);
+    auto& simdGraph = *simdGraphOwner;
 
     constexpr double sampleRate = 44100.0;
     constexpr int blockSize = 32;
@@ -1281,12 +1303,14 @@ TEST (YdspSubgraphTests, CrossVoiceSimdWithSharedInputAndNonZeroBiasMatchesBasel
 TEST (YdspSubgraphTests, CrossVoiceSimdElectricPianoMatchesBaselineAndDoesNotAllocate)
 {
     YdspCompiler baselineCompiler;
-    auto baselineGraph = yup::test::patches::compilePatch (yup::test::patches::electricPiano, baselineCompiler, crossVoiceBaselineOptions());
-    ASSERT_TRUE (baselineGraph.isValid());
+    auto baselineGraphOwner = yup::test::patches::compilePatch (yup::test::patches::electricPiano, baselineCompiler, crossVoiceBaselineOptions());
+    ASSERT_TRUE (baselineGraphOwner != nullptr);
+    auto& baselineGraph = *baselineGraphOwner;
 
     YdspCompiler simdCompiler;
-    auto simdGraph = yup::test::patches::compilePatch (yup::test::patches::electricPiano, simdCompiler, crossVoiceSimdOptions());
-    ASSERT_TRUE (simdGraph.isValid());
+    auto simdGraphOwner = yup::test::patches::compilePatch (yup::test::patches::electricPiano, simdCompiler, crossVoiceSimdOptions());
+    ASSERT_TRUE (simdGraphOwner != nullptr);
+    auto& simdGraph = *simdGraphOwner;
 
     constexpr double sampleRate = 44100.0;
     constexpr int blockSize = 64;

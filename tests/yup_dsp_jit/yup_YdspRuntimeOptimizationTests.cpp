@@ -42,7 +42,7 @@ protected:
         return options;
     }
 
-    YdspAudioGraph chain (bool doublePrecision, bool readsOutput = false)
+    std::unique_ptr<YdspAudioGraph> chain (bool doublePrecision, bool readsOutput = false)
     {
         const String type = doublePrecision ? "float64" : "float";
         const auto expression = readsOutput ? "in + out" : "in + 1.0";
@@ -92,8 +92,9 @@ TEST_F (YdspRuntimeOptimizationTests, IntegerLiteralsRemainExactThroughDefaultsS
     {
         YdspCompileOptions options;
         options.optimizationTier = tier;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
         std::array<float, 1> output {};
         YdspOutputBuffer outputs[] { Span<float> (output) };
@@ -153,8 +154,9 @@ TEST_F (YdspRuntimeOptimizationTests, IntegerNegationAbsoluteValueAndDivisionSat
                 SCOPED_TRACE (::testing::Message() << "wide=" << wide << ", tier=" << static_cast<int> (tier) << ", fastMath=" << fastMath);
                 options.optimizationTier = tier;
                 options.fastMath = fastMath;
-                auto graph = yup::test::patches::compilePatch (source, compiler, options);
-                ASSERT_TRUE (graph.isValid());
+                auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+                ASSERT_TRUE (graphOwner != nullptr);
+                auto& graph = *graphOwner;
                 ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
                 float output = 0.0f;
                 YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -231,8 +233,9 @@ TEST_F (YdspRuntimeOptimizationTests, IntegerBinaryArithmeticSaturatesAtBothWidt
                 auto options = strictOptions();
                 options.optimizationTier = tier;
                 options.fastMath = fastMath;
-                auto graph = yup::test::patches::compilePatch (source, compiler, options);
-                ASSERT_TRUE (graph.isValid());
+                auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+                ASSERT_TRUE (graphOwner != nullptr);
+                auto& graph = *graphOwner;
                 ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
                 float output = 0.0f;
                 YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -283,8 +286,9 @@ TEST_F (YdspRuntimeOptimizationTests, FloatToIntegerConversionsSaturateAndMapNaN
                 auto options = strictOptions();
                 options.optimizationTier = tier;
                 options.fastMath = fastMath;
-                auto graph = yup::test::patches::compilePatch (source, compiler, options);
-                ASSERT_TRUE (graph.isValid());
+                auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+                ASSERT_TRUE (graphOwner != nullptr);
+                auto& graph = *graphOwner;
                 ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
                 float output = 0.0f;
                 YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -331,8 +335,9 @@ TEST_F (YdspRuntimeOptimizationTests, FoldedAndRuntimeIntegerOverflowComparisons
             auto options = strictOptions();
             options.optimizationTier = tier;
             options.fastMath = fastMath;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
             float output = 0.0f;
             YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -372,8 +377,9 @@ TEST_F (YdspRuntimeOptimizationTests, FoldedAndRuntimeShiftsAgreeAtBothWidths)
                     auto options = strictOptions();
                     options.optimizationTier = tier;
                     options.fastMath = fastMath;
-                    auto graph = yup::test::patches::compilePatch (source, compiler, options);
-                    ASSERT_TRUE (graph.isValid());
+                    auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+                    ASSERT_TRUE (graphOwner != nullptr);
+                    auto& graph = *graphOwner;
                     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
                     float output = 0.0f;
                     YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -406,8 +412,9 @@ TEST_F (YdspRuntimeOptimizationTests, ValueIdentifierAndOutputParameterPreserveM
             connection { x -> p.in; p.out -> y; gain -> p.gain; p.level -> level; }
         }
     )YDSP";
-    auto graph = yup::test::patches::compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = yup::test::patches::compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     const std::array<float, 1> input { 0.25f };
     std::array<float, 1> output {};
@@ -446,8 +453,9 @@ TEST_F (YdspRuntimeOptimizationTests, ConditionalExpressionsEvaluateOnlyTheSelec
             YdspCompileOptions options;
             options.optimizationTier = tier;
             options.fastMath = fastMath;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 5).wasOk());
             const std::array<float, 5> input { 1.0f, -1.0f, 1.0f, 0.0f, -1.0f };
             std::array<float, 5> output {};
@@ -480,8 +488,9 @@ TEST_F (YdspRuntimeOptimizationTests, InitializationPreservesShortCircuitSideEff
         }
         graph G { output stream y; node p = P; connection { p.out -> y; } }
     )YDSP";
-    auto graph = yup::test::patches::compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = yup::test::patches::compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     std::array<float, 1> output {};
     YdspOutputBuffer outputs[] { Span<float> (output) };
@@ -521,8 +530,9 @@ TEST_F (YdspRuntimeOptimizationTests, InvalidArrayAndStructIndicesReadZeroAndDis
     {
         YdspCompileOptions options;
         options.optimizationTier = tier;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 7).wasOk());
         const std::array<float, 7> input { -1.0f, 2.0f, -2147483648.0f, 2147483520.0f, 3.0f, 0.0f, 1.0f };
         std::array<float, 7> output {};
@@ -554,8 +564,9 @@ TEST_F (YdspRuntimeOptimizationTests, BranchlessArrayReadsHandleExtremeIndicesAt
         {
             YdspCompileOptions options;
             options.optimizationTier = tier;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
             std::array<float, 1> output {};
             YdspOutputBuffer outputs[] { Span<float> (output) };
@@ -590,8 +601,9 @@ TEST_F (YdspRuntimeOptimizationTests, ProvenMaskedAndClampedIndicesPreserveReads
             )YDSP").replace ("EXPRESSION", masked ? "raw & 7" : "clamp (raw, 0, 7)");
             YdspCompileOptions options;
             options.optimizationTier = tier;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
             std::array<float, 8> expectedState {};
             std::array<float, 1> output {};
@@ -629,8 +641,9 @@ TEST_F (YdspRuntimeOptimizationTests, ProvenStridedArrayAccessMatchesReferenceAc
             auto options = strictOptions();
             options.optimizationTier = tier;
             options.fastMath = fastMath;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 8).wasOk());
             const float input[] { -1, 0, 1, 2, 3, -5, 1000000, -1000000 };
             float output[8] {};
@@ -677,8 +690,9 @@ TEST_F (YdspRuntimeOptimizationTests, InvalidConstantRingUpdateReadsZeroAndDisca
             YdspCompileOptions options;
             options.optimizationTier = tier;
             options.fastMath = fastMath;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 4).wasOk());
             const std::array<float, 4> input { 11, 22, 33, 44 };
             std::array<float, 4> output {};
@@ -722,8 +736,9 @@ TEST_F (YdspRuntimeOptimizationTests, ProvenRingTapsSurviveWrapsParameterChanges
             YdspCompileOptions options;
             options.optimizationTier = tier;
             options.fastMath = fastMath;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
             for (int reset = 0; reset < 2; ++reset)
             {
@@ -777,8 +792,9 @@ TEST_F (YdspRuntimeOptimizationTests, IndexedStreamsCheckTheActualBlockLength)
         }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP";
-    auto graph = yup::test::patches::compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = yup::test::patches::compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 7).wasOk());
     const std::array<float, 7> input { 1, 2, 3, 4, 5, 6, 7 };
     std::array<float, 7> output {};
@@ -811,8 +827,9 @@ TEST_F (YdspRuntimeOptimizationTests, MismatchedLoopAndBufferLengthsRetainBounds
         {
             YdspCompileOptions options;
             options.optimizationTier = tier;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 13).wasOk());
             std::array<float, 13> input;
             std::array<float, 14> output;
@@ -875,8 +892,9 @@ TEST_F (YdspRuntimeOptimizationTests, VectorFmaPreservesSharedAddendsAcrossBlock
             }
             graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
         )YDSP";
-        auto graph = yup::test::patches::compilePatch (source, compiler);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
         std::vector<float> input (17), output (17);
         const YdspInputBuffer inputs[] { Span<const float> (input) };
@@ -918,8 +936,9 @@ TEST_F (YdspRuntimeOptimizationTests, UnrolledVectorBankPreservesEveryElementAcr
     {
         YdspCompileOptions options;
         options.fastMath = fast;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
         std::vector<float> input (17, 0.125f), output (17);
         const YdspInputBuffer inputs[] { Span<const float> (input) };
@@ -961,8 +980,9 @@ TEST_F (YdspRuntimeOptimizationTests, UnrolledLoopsPreserveCarriedValuesAndArray
     {
         YdspCompileOptions options;
         options.fastMath = fast;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
         std::vector<float> input (17), output (17);
         float state[8] {};
@@ -1007,8 +1027,9 @@ TEST_F (YdspRuntimeOptimizationTests, RematerializedDryWetAndConstantProductsMat
     {
         auto options = strictOptions();
         options.fastMath = fast;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 65).wasOk());
         std::vector<float> input (65), output (65);
         for (size_t i = 0; i < input.size(); ++i)
@@ -1043,8 +1064,9 @@ TEST_F (YdspRuntimeOptimizationTests, HoistedLocalClampsPreserveOutputAcrossBloc
             }
             graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
         )YDSP";
-        auto graph = yup::test::patches::compilePatch (source, compiler, strictOptions());
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, strictOptions());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
         std::vector<float> input (17, 3.0f), output (17);
         const YdspInputBuffer inputs[] { Span<const float> (input) };
@@ -1079,8 +1101,9 @@ TEST_F (YdspRuntimeOptimizationTests, GuardedClampHoistingTracksParameterChanges
     {
         auto options = strictOptions();
         options.fastMath = fastMath;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 4).wasOk());
         const std::array<float, 4> input { -1.0f, 0.0f, 1.0f, 2.0f };
         std::array<float, 4> output {};
@@ -1108,8 +1131,9 @@ TEST_F (YdspRuntimeOptimizationTests, ConstantBasePowerMatchesReferenceAcrossGai
         {
             auto options = strictOptions();
             options.fastMath = fastMath;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             std::vector<float> input (97), output (97);
             for (size_t i = 0; i < input.size(); ++i)
                 input[i] = -12.0f + static_cast<float> (i) * 0.25f;
@@ -1144,8 +1168,9 @@ TEST_F (YdspRuntimeOptimizationTests, SharedDelayTapsPreserveSamplesAcrossWrapsB
     {
         auto options = strictOptions();
         options.fastMath = fastMath;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 257).wasOk());
 
         for (int pass = 0; pass < 2; ++pass)
@@ -1213,8 +1238,9 @@ TEST_F (YdspRuntimeOptimizationTests, StateCopyChainsPreserveSampleHistoryAcross
     {
         auto options = strictOptions();
         options.fastMath = fastMath;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
         int position = 0;
 
@@ -1266,8 +1292,9 @@ TEST_F (YdspRuntimeOptimizationTests, LocalInitializersRemainIndependentOfLaterA
     {
         auto options = strictOptions();
         options.fastMath = fastMath;
-        auto graph = yup::test::patches::compilePatch (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 4).wasOk());
         const std::vector<float> input { -2.0f, 0.0f, 3.0f, 7.0f };
         std::vector<float> a (input.size()), b (input.size());
@@ -1285,9 +1312,10 @@ TEST_F (YdspRuntimeOptimizationTests, LocalInitializersRemainIndependentOfLaterA
 
 TEST_F (YdspRuntimeOptimizationTests, ReusesIntermediateBuffersAndSupportsRepeatedPreparation)
 {
-    auto graph = chain (false);
+    auto graphOwner = chain (false);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (0u, graph.getScratchMemorySizeBytes());
 
     for (const int size : { 17, 64, 9 })
@@ -1314,9 +1342,10 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesIntermediateBuffersAndSupportsRepeat
 
 TEST_F (YdspRuntimeOptimizationTests, ReusesFloat64RegionsAtOddBlockSizes)
 {
-    auto graph = chain (true);
+    auto graphOwner = chain (true);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
     EXPECT_EQ (2u * ydspAlignStateBytes (17u * sizeof (double)), graph.getScratchMemorySizeBytes());
 
@@ -1333,16 +1362,17 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesFloat64RegionsAtOddBlockSizes)
 
 TEST_F (YdspRuntimeOptimizationTests, PinsOutputStorageWhenKernelsReadItsPreviousContents)
 {
-    auto graph = chain (false, true);
+    auto graphOwner = chain (false, true);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 16).wasOk());
     EXPECT_EQ (3u * 16u * sizeof (float), graph.getScratchMemorySizeBytes());
 }
 
 TEST_F (YdspRuntimeOptimizationTests, FanOutKeepsSourcesAliveUntilTheirFinalConsumer)
 {
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor Step {
             input stream in; output stream out;
             process { out = in + 1.0; }
@@ -1357,7 +1387,8 @@ TEST_F (YdspRuntimeOptimizationTests, FanOutKeepsSourcesAliveUntilTheirFinalCons
         }
     )YDSP", compiler, strictOptions());
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
 
     std::array<float, 17> input {}, output {};
@@ -1373,7 +1404,7 @@ TEST_F (YdspRuntimeOptimizationTests, FanOutKeepsSourcesAliveUntilTheirFinalCons
 
 TEST_F (YdspRuntimeOptimizationTests, DelayWrappingMatchesTheGlobalTimelineAcrossVariableBlocks)
 {
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor Pass { input stream in; output stream out; process { out = in; } }
         graph G {
             input stream x; output stream y; node p = Pass;
@@ -1381,7 +1412,8 @@ TEST_F (YdspRuntimeOptimizationTests, DelayWrappingMatchesTheGlobalTimelineAcros
         }
     )YDSP", compiler, strictOptions());
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
 
     int position = 0;
@@ -1412,9 +1444,10 @@ TEST_F (YdspRuntimeOptimizationTests, StrictSubtractionPreservesSignedZeroAndSpe
         const auto source = String ("processor Sub { input stream ") + type + " in; output stream " + type
             + " out; process { out = in - (-0.0); } } graph G { input stream " + type
             + " x; output stream " + type + " y; node p = Sub; connection { x -> p.in; p.out -> y; } }";
-        auto graph = yup::test::patches::compilePatch (source, compiler, strictOptions());
+        auto graphOwner = yup::test::patches::compilePatch (source, compiler, strictOptions());
 
-        ASSERT_TRUE (graph.isValid());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 6).wasOk());
 
         const auto verify = [&]<typename Float>()
@@ -1498,8 +1531,9 @@ TEST_F (YdspRuntimeOptimizationTests, TraceCapturesScalarsInOrderAndCanBeDisable
             YdspCompileOptions options;
             options.optimizationTier = tier;
             options.enableTracing = enabled;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 2).wasOk());
             auto messages = graph.drainTraceMessages();
             ASSERT_EQ (enabled ? 1 : 0, messages.size());
@@ -1532,14 +1566,15 @@ TEST_F (YdspRuntimeOptimizationTests, TraceQueueDropsWholeMessagesAndReusesDrain
 {
     YdspCompileOptions options;
     options.enableTracing = true;
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor P {
             output stream out; state int count;
             process { trace("{count}"); count = count + 1; out = 0.0; }
         }
         graph G { output stream y; node p = P; connection { p.out -> y; } }
     )YDSP", compiler, options);
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 300).wasOk());
     float samples[300] {};
     YdspOutputBuffer outputs[] { Span<float> (samples, 300) };
@@ -1597,7 +1632,7 @@ TEST_F (YdspRuntimeOptimizationTests, TraceCapturesEventAndFunctionLocals)
 {
     YdspCompileOptions options;
     options.enableTracing = true;
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor P {
             input event midi; output stream out;
             func twice (x: float) : float { trace("function {x}"); return x * 2.0; }
@@ -1607,7 +1642,8 @@ TEST_F (YdspRuntimeOptimizationTests, TraceCapturesEventAndFunctionLocals)
         graph G { input event midi; output stream y; node p = P;
             connection { midi -> p.midi; p.out -> y; } }
     )YDSP", compiler, options);
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     float sample = 0.0f;
     YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
@@ -1626,7 +1662,7 @@ TEST_F (YdspRuntimeOptimizationTests, TraceOnlyCapturesTakenFunctionReturnBranch
 {
     YdspCompileOptions options;
     options.enableTracing = true;
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor P {
             output stream out;
             func record (x: int) : int { trace("chosen {x}"); return x; }
@@ -1643,7 +1679,8 @@ TEST_F (YdspRuntimeOptimizationTests, TraceOnlyCapturesTakenFunctionReturnBranch
         }
         graph G { output stream y; node p = P; connection { p.out -> y; } }
     )YDSP", compiler, options);
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     float sample = 0.0f;
     YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
@@ -1661,7 +1698,7 @@ TEST_F (YdspRuntimeOptimizationTests, TraceFormatsBooleansAndIntegerCastsAsInteg
 {
     YdspCompileOptions options;
     options.enableTracing = true;
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor P {
             output stream out; state bool flag;
             process {
@@ -1679,7 +1716,8 @@ TEST_F (YdspRuntimeOptimizationTests, TraceFormatsBooleansAndIntegerCastsAsInteg
         }
         graph G { output stream y; node p = P; connection { p.out -> y; } }
     )YDSP", compiler, options);
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
     float sample = 0.0f;
     YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
@@ -1695,14 +1733,15 @@ TEST_F (YdspRuntimeOptimizationTests, TraceCanBeDrainedConcurrentlyWithProcessin
 {
     YdspCompileOptions options;
     options.enableTracing = true;
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor P {
             output stream out; state int count;
             process { trace("{count}"); count = count + 1; out = 0.0; }
         }
         graph G { output stream y; node p = P; connection { p.out -> y; } }
     )YDSP", compiler, options);
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 64).wasOk());
     std::atomic<bool> done { false };
     bool success = true;
@@ -1768,8 +1807,9 @@ TEST_F (YdspRuntimeOptimizationTests, MatchEvaluatesSelectorOnceAndScopesSelecte
             YdspCompileOptions options;
             options.optimizationTier = tier;
             options.fastMath = fastMath;
-            auto graph = yup::test::patches::compilePatch (source, compiler, options);
-            ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+            auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 5).wasOk());
             float samples[5] {};
             YdspOutputBuffer outputs[] { Span<float> (samples, 5) };
@@ -1782,7 +1822,7 @@ TEST_F (YdspRuntimeOptimizationTests, MatchEvaluatesSelectorOnceAndScopesSelecte
 
 TEST_F (YdspRuntimeOptimizationTests, MatchPreservesWidePatternsAndFunctionReturns)
 {
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor P {
             output stream out; state int64 value = 9007199254740992;
             func classify (x: int64) : float {
@@ -1797,7 +1837,8 @@ TEST_F (YdspRuntimeOptimizationTests, MatchPreservesWidePatternsAndFunctionRetur
         }
         graph G { output stream y; node p = P; connection { p.out -> y; } }
     )YDSP", compiler);
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 3).wasOk());
     float samples[3] {};
     YdspOutputBuffer outputs[] { Span<float> (samples, 3) };
@@ -1839,7 +1880,7 @@ TEST_F (YdspRuntimeOptimizationTests, MatchRejectsInvalidPatternsSelectorsAndArm
 
 TEST_F (YdspRuntimeOptimizationTests, MatchWorksInInitAndEventsAndWithDynamicBooleans)
 {
-    auto graph = yup::test::patches::compilePatch (R"YDSP(
+    auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor P {
             input event midi; output stream out; state int note; state int count;
             init { match (1) { _ => { note = 5; } } }
@@ -1856,7 +1897,8 @@ TEST_F (YdspRuntimeOptimizationTests, MatchWorksInInitAndEventsAndWithDynamicBoo
         graph G { input event midi; output stream y; node p = P;
             connection { midi -> p.midi; p.out -> y; } }
     )YDSP", compiler);
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 2).wasOk());
     float samples[2] {};
     YdspOutputBuffer outputs[] { Span<float> (samples, 2) };
@@ -2513,10 +2555,12 @@ TEST_F (YdspRuntimeOptimizationTests, PromotedStateArraysPreserveRoundTripSemant
         autoOptions.optimizationTier = YdspOptimizationTier::automatic;
         autoOptions.targetPolicy = YdspTargetPolicy::host;
 
-        auto baseGraph = yup::test::patches::compilePatch (source, compiler, baselineOptions);
-        auto autoGraph = yup::test::patches::compilePatch (source, compiler, autoOptions);
-        ASSERT_TRUE (baseGraph.isValid());
-        ASSERT_TRUE (autoGraph.isValid());
+        auto baseGraphOwner = yup::test::patches::compilePatch (source, compiler, baselineOptions);
+        ASSERT_TRUE (baseGraphOwner != nullptr);
+        auto& baseGraph = *baseGraphOwner;
+        auto autoGraphOwner = yup::test::patches::compilePatch (source, compiler, autoOptions);
+        ASSERT_TRUE (autoGraphOwner != nullptr);
+        auto& autoGraph = *autoGraphOwner;
         ASSERT_TRUE (baseGraph.prepare (48000.0, 16).wasOk());
         ASSERT_TRUE (autoGraph.prepare (48000.0, 16).wasOk());
 
@@ -2673,8 +2717,9 @@ TEST_F (YdspRuntimeOptimizationTests, WideInt64LcgAndReassignedLocalsProveOverfl
                 auto options = strictOptions();
                 options.optimizationTier = tier;
                 options.fastMath = fastMath;
-                auto graph = yup::test::patches::compilePatch (source, compiler, options);
-                ASSERT_TRUE (graph.isValid());
+                auto graphOwner = yup::test::patches::compilePatch (source, compiler, options);
+                ASSERT_TRUE (graphOwner != nullptr);
+                auto& graph = *graphOwner;
                 ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
                 float output = 0.0f;
                 YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -2861,8 +2906,9 @@ TEST_F (YdspRuntimeOptimizationTests, BoundedFloatToIntCoversMinMaxClampFloorAnd
             auto options = strictOptions();
             options.optimizationTier = tier;
             options.fastMath = fastMath;
-            auto graph = yup::test::patches::compilePatch (runtimeSource, compiler, options);
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = yup::test::patches::compilePatch (runtimeSource, compiler, options);
+            ASSERT_TRUE (graphOwner != nullptr);
+            auto& graph = *graphOwner;
             ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
             float output = 0.0f;
             YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
@@ -2955,13 +3001,15 @@ TEST_F (YdspRuntimeOptimizationTests, PromotesBlockModeUnrolledBiquadCascadeStat
     // Numerical equivalence against baseline scalar execution across odd block sizes.
     auto baselineOpts = strictOptions();
     baselineOpts.optimizationTier = YdspOptimizationTier::baseline;
-    auto baselineGraph = yup::test::patches::compilePatch (source, compiler, baselineOpts);
-    ASSERT_TRUE (baselineGraph.isValid());
+    auto baselineGraphOwner = yup::test::patches::compilePatch (source, compiler, baselineOpts);
+    ASSERT_TRUE (baselineGraphOwner != nullptr);
+    auto& baselineGraph = *baselineGraphOwner;
 
     auto hostOpts = YdspCompileOptions {};
     hostOpts.fastMath = true;
-    auto hostGraph = yup::test::patches::compilePatch (source, compiler, hostOpts);
-    ASSERT_TRUE (hostGraph.isValid());
+    auto hostGraphOwner = yup::test::patches::compilePatch (source, compiler, hostOpts);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
 
     ASSERT_TRUE (baselineGraph.prepare (48000.0, 64).wasOk());
     ASSERT_TRUE (hostGraph.prepare (48000.0, 64).wasOk());
@@ -3049,13 +3097,15 @@ TEST_F (YdspRuntimeOptimizationTests, FoldsUnrolledConstantTableTranscendentalsO
 
     auto baselineOpts = strictOptions();
     baselineOpts.optimizationTier = YdspOptimizationTier::baseline;
-    auto baselineGraph = yup::test::patches::compilePatch (source, compiler, baselineOpts);
-    ASSERT_TRUE (baselineGraph.isValid());
+    auto baselineGraphOwner = yup::test::patches::compilePatch (source, compiler, baselineOpts);
+    ASSERT_TRUE (baselineGraphOwner != nullptr);
+    auto& baselineGraph = *baselineGraphOwner;
 
     auto hostOpts = YdspCompileOptions {};
     hostOpts.fastMath = true;
-    auto hostGraph = yup::test::patches::compilePatch (source, compiler, hostOpts);
-    ASSERT_TRUE (hostGraph.isValid());
+    auto hostGraphOwner = yup::test::patches::compilePatch (source, compiler, hostOpts);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
 
     ASSERT_TRUE (baselineGraph.prepare (48000.0, 32).wasOk());
     ASSERT_TRUE (hostGraph.prepare (48000.0, 32).wasOk());
@@ -3142,13 +3192,15 @@ TEST_F (YdspRuntimeOptimizationTests, UnrollsTenBandCascadeAndPromotesFilterStat
 
     auto baselineOpts = strictOptions();
     baselineOpts.optimizationTier = YdspOptimizationTier::baseline;
-    auto baselineGraph = yup::test::patches::compilePatch (source, compiler, baselineOpts);
-    ASSERT_TRUE (baselineGraph.isValid());
+    auto baselineGraphOwner = yup::test::patches::compilePatch (source, compiler, baselineOpts);
+    ASSERT_TRUE (baselineGraphOwner != nullptr);
+    auto& baselineGraph = *baselineGraphOwner;
 
     auto hostOpts = YdspCompileOptions {};
     hostOpts.fastMath = true;
-    auto hostGraph = yup::test::patches::compilePatch (source, compiler, hostOpts);
-    ASSERT_TRUE (hostGraph.isValid());
+    auto hostGraphOwner = yup::test::patches::compilePatch (source, compiler, hostOpts);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
 
     ASSERT_TRUE (baselineGraph.prepare (48000.0, 64).wasOk());
     ASSERT_TRUE (hostGraph.prepare (48000.0, 64).wasOk());

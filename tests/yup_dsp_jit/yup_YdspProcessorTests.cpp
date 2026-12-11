@@ -76,7 +76,7 @@ TEST_F (YdspProcessorTests, DeclaresABusForStreamsAndMidi)
     const auto& layout = processor->getBusLayout();
 
     EXPECT_EQ (String ("TestPatch"), processor->getName());
-    EXPECT_TRUE (processor->getGraph().isValid());
+    EXPECT_TRUE (processor->getGraph() != nullptr);
 
     EXPECT_EQ (1, layout.getNumAudioBuses (true));
     EXPECT_EQ (2, layout.getAudioBusNumChannels (0, true));
@@ -283,7 +283,7 @@ TEST_F (YdspProcessorTests, RendersSilenceForAPatchWithoutItsKernels)
     patch.kernels.clear();
 
     YdspProcessor broken (patch);
-    EXPECT_FALSE (broken.getGraph().isValid());
+    EXPECT_TRUE (broken.getGraph() == nullptr);
     EXPECT_TRUE (broken.getParameters().empty());
 
     broken.prepareToPlay (AudioSpec (48000.0f, blockSize, numChannels));

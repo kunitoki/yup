@@ -115,7 +115,7 @@ TEST (YdspJitGraphTests, ArrayReadBackAfterWriteMatchesMemory)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         let size = 4;
 
         processor P {
@@ -148,7 +148,8 @@ TEST (YdspJitGraphTests, ArrayReadBackAfterWriteMatchesMemory)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 4);
 
     std::vector<float> input { 1.0f, 2.0f, -0.5f, 0.25f };
@@ -192,7 +193,7 @@ TEST (YdspJitGraphTests, SelectsSharingAndReusingComparisons)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Selects {
             input stream in;
             output stream out;
@@ -216,7 +217,8 @@ TEST (YdspJitGraphTests, SelectsSharingAndReusingComparisons)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 4);
 
     std::vector<float> input { -1.0f, 0.3f, 0.75f, 0.0f };
@@ -250,7 +252,7 @@ TEST (YdspJitGraphTests, NegatingZeroProducesNegativeZero)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Neg {
             input stream in;
             output stream out;
@@ -260,7 +262,8 @@ TEST (YdspJitGraphTests, NegatingZeroProducesNegativeZero)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     std::vector<float> input { 0.0f, -0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -283,7 +286,7 @@ TEST (YdspJitGraphTests, RunsGainKernel)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -293,7 +296,8 @@ TEST (YdspJitGraphTests, RunsGainKernel)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     auto input = makeRamp (64);
@@ -313,7 +317,7 @@ TEST (YdspJitGraphTests, RunsOversampledNodeThroughResampler)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Pass {
             input stream in;
             output stream out;
@@ -323,7 +327,8 @@ TEST (YdspJitGraphTests, RunsOversampledNodeThroughResampler)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> input (64, 1.0f);
@@ -361,7 +366,7 @@ TEST (YdspJitGraphTests, RunsOnePoleWithPrevState)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor OnePole {
             input stream in;
             output stream out;
@@ -372,7 +377,8 @@ TEST (YdspJitGraphTests, RunsOnePoleWithPrevState)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -398,7 +404,7 @@ TEST (YdspJitGraphTests, StatePersistsAcrossBlocks)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor OnePole {
             input stream in;
             output stream out;
@@ -408,7 +414,8 @@ TEST (YdspJitGraphTests, StatePersistsAcrossBlocks)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     std::vector<float> fullInput (32);
@@ -441,7 +448,7 @@ TEST (YdspJitGraphTests, CommaSeparatedStateDeclarationsStayIndependentAcrossBlo
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Counter {
             output stream out;
             state float x, y, z;
@@ -456,7 +463,8 @@ TEST (YdspJitGraphTests, CommaSeparatedStateDeclarationsStayIndependentAcrossBlo
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 4);
 
     std::vector<float> output (12, 0.0f);
@@ -480,7 +488,7 @@ TEST (YdspJitGraphTests, RunsTanhIntrinsic)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Tanh {
             input stream in;
             output stream out;
@@ -490,7 +498,8 @@ TEST (YdspJitGraphTests, RunsTanhIntrinsic)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, 64);
 
     auto input = makeRamp (64, -0.5f);
@@ -510,7 +519,7 @@ TEST (YdspJitGraphTests, RunsTanhAndMathIntrinsics)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor SoftClip {
             input stream in;
             output stream out;
@@ -520,7 +529,8 @@ TEST (YdspJitGraphTests, RunsTanhAndMathIntrinsics)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, 64);
 
     auto input = makeRamp (64, -0.5f);
@@ -544,7 +554,7 @@ TEST (YdspJitGraphTests, RunsFixedDelayPrimitive)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Delay3 {
             input stream in;
             output stream out;
@@ -554,7 +564,8 @@ TEST (YdspJitGraphTests, RunsFixedDelayPrimitive)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -577,7 +588,7 @@ TEST (YdspJitGraphTests, GraphParameterDrivesSeveralNodeParameters)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain { input stream in; output stream out; input parameter float g = 1.0; process { out = in * g; } }
         graph G {
             input stream x;
@@ -590,7 +601,8 @@ TEST (YdspJitGraphTests, GraphParameterDrivesSeveralNodeParameters)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     EXPECT_EQ (graph.getParameterSlot ("master"), graph.getParameterSlot ("a.g"));
@@ -615,7 +627,7 @@ TEST (YdspJitGraphTests, AutomationReachesEveryNodeAGraphParameterDrives)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain { input stream in; output stream out; input parameter float g = 1.0; process { out = in * g; } }
         graph G {
             input stream x;
@@ -628,7 +640,8 @@ TEST (YdspJitGraphTests, AutomationReachesEveryNodeAGraphParameterDrives)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     const auto slot = graph.getParameterSlot ("master");
@@ -653,13 +666,14 @@ TEST (YdspJitGraphTests, RunsInlineConnectionDelay)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Pass { input stream in; output stream out; process { out = in; } }
         graph G { input stream x; output stream y; node p = Pass; connection { x -> [3] -> p.in; p.out -> y; } }
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32, 1.0f);
@@ -699,13 +713,14 @@ TEST (YdspJitGraphTests, PreparesTwiceAtDifferentBlockSizesWithAnInlineDelay)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Pass { input stream in; output stream out; process { out = in; } }
         graph G { input stream x; output stream y; node p = Pass; connection { x -> [3] -> p.in; p.out -> y; } }
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     for (const int blockSize : { 16, 64, 32 })
     {
@@ -732,13 +747,14 @@ TEST (YdspJitGraphTests, ResetClearsTheInlineDelayRing)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Pass { input stream in; output stream out; process { out = in; } }
         graph G { input stream x; output stream y; node p = Pass; connection { x -> [3] -> p.in; p.out -> y; } }
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     std::vector<float> loud (8, 1.0f);
@@ -808,8 +824,8 @@ TEST (YdspJitGraphTests, ResolvesImportsRelativeToBasePath)
         auto result = compiler.compile (patch, tempDir.getChildFile ("Patch.ydsp").getFullPathName());
         ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-        auto graph = std::move (result).getValue();
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = std::move (result).getValue();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 32);
 
         // The imported node's parameter is exposed on the graph.
@@ -837,7 +853,7 @@ TEST (YdspJitGraphTests, CallsTopLevelFunctionFromProcessorBody)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         func scale (x: float) : float { return x * 2.0; }
         func addOne (x: float) : float { return scale (x) + 1.0; }
         processor P { input stream in; output stream out; process { out = addOne (in); } }
@@ -845,7 +861,8 @@ TEST (YdspJitGraphTests, CallsTopLevelFunctionFromProcessorBody)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -869,7 +886,7 @@ TEST (YdspJitGraphTests, InlinedFunctionParameterReassignedInAnIfStaysDefined)
     // function parameter reassigned inside an `if`, whose value the join block
     // after the inlined call reads. Compiles and runs only when every such
     // read still resolves to a definition (the <Reg-0>?255 failure).
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -892,7 +909,8 @@ TEST (YdspJitGraphTests, InlinedFunctionParameterReassignedInAnIfStaysDefined)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -938,8 +956,9 @@ TEST (YdspJitGraphTests, FusedAdjacentLoopsComputeTheUnfusedResult)
     strict.fastMath = false; // keep contraction off so both builds round identically
 
     YdspCompiler fusedCompiler;
-    auto fused = compilePatch (source, fusedCompiler, strict);
-    ASSERT_TRUE (fused.isValid()) << fusedCompiler.getDiagnostics().toString();
+    auto fusedOwner = compilePatch (source, fusedCompiler, strict);
+    ASSERT_TRUE (fusedOwner != nullptr) << fusedCompiler.getDiagnostics().toString();
+    auto& fused = *fusedOwner;
 
     YdspCompileOptions scalar;
     scalar.optimizationTier = YdspOptimizationTier::baseline;
@@ -948,8 +967,9 @@ TEST (YdspJitGraphTests, FusedAdjacentLoopsComputeTheUnfusedResult)
     scalar.fastMath = false;
 
     YdspCompiler scalarCompiler;
-    auto unfused = compilePatch (source, scalarCompiler, scalar);
-    ASSERT_TRUE (unfused.isValid()) << scalarCompiler.getDiagnostics().toString();
+    auto unfusedOwner = compilePatch (source, scalarCompiler, scalar);
+    ASSERT_TRUE (unfusedOwner != nullptr) << scalarCompiler.getDiagnostics().toString();
+    auto& unfused = *unfusedOwner;
 
     fused.prepare (44100.0, 32);
     unfused.prepare (44100.0, 32);
@@ -982,13 +1002,14 @@ TEST (YdspJitGraphTests, StrictMulByZeroPreservesTheProductsSignedZero)
     options.fastMath = false;
 
     YdspCompiler compiler;
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P { input stream in; output stream out; process { out = in * 0.0; } }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                compiler, options);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     std::vector<float> input (32, -1.0f);
@@ -1011,13 +1032,14 @@ TEST (YdspJitGraphTests, StrictAddZeroDoesNotEraseASignedZeroOperand)
     options.fastMath = false;
 
     YdspCompiler compiler;
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P { input stream in; output stream out; process { out = in + 0.0; } }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                compiler, options);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     std::vector<float> input (32, -0.0f);
@@ -1055,8 +1077,8 @@ TEST (YdspJitGraphTests, CallsImportedLibraryFunctions)
     auto result = compiler.compile (patch, tempDir.getFullPathName());
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -1097,8 +1119,8 @@ TEST (YdspJitGraphTests, ImportedProcessorCallsItsLibraryFunctions)
     auto result = compiler.compile (patch, tempDir.getFullPathName());
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -1142,8 +1164,8 @@ TEST (YdspJitGraphTests, ImportedProcessorLocalFunctionCallsItsLibraryFunctions)
     auto result = compiler.compile (patch, tempDir.getFullPathName());
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -1163,7 +1185,7 @@ TEST (YdspJitGraphTests, ProcessorFunctionShadowsTopLevelFunction)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         func scale (x: float) : float { return x * 2.0; }
         processor P {
             input stream in;
@@ -1175,7 +1197,8 @@ TEST (YdspJitGraphTests, ProcessorFunctionShadowsTopLevelFunction)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -1293,8 +1316,8 @@ TEST (YdspJitGraphTests, ImportDottedPathMapsToFileAndLastSegmentNamespace)
     auto result = compiler.compile (patch, tempDir.getFullPathName());
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -1330,8 +1353,8 @@ TEST (YdspJitGraphTests, ImportAliasOverridesDefaultNamespace)
     auto result = compiler.compile (patch, tempDir.getFullPathName());
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -1545,7 +1568,8 @@ TEST (YdspJitGraphTests, ParallelImportCompilationMatchesSequential)
         if (! result.wasOk())
             return {};
 
-        auto graph = std::move (result).getValue();
+        auto graphOwner = std::move (result).getValue();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 32);
 
         std::vector<float> output (32, 0.0f);
@@ -1652,8 +1676,8 @@ TEST (YdspJitGraphTests, ImportsTheSameLibraryFromTwoFilesUnderDifferentNamespac
     auto result = compiler.compile (patch, tempDir.getFullPathName());
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -1739,8 +1763,8 @@ TEST (YdspJitGraphTests, ParallelImportsMatchSequentialForDiamondsAndFailures)
 
         if (patch == diamondPatch && parallel.wasOk())
         {
-            auto graph = std::move (parallel).getValue();
-            ASSERT_TRUE (graph.isValid());
+            auto graphOwner = std::move (parallel).getValue();
+            auto& graph = *graphOwner;
             graph.prepare (44100.0, 32);
 
             auto input = makeRamp (32);
@@ -1762,7 +1786,7 @@ TEST (YdspJitGraphTests, RoutesSeparateEventInputsByName)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor A {
             input event midi1;
             output stream out;
@@ -1789,7 +1813,8 @@ TEST (YdspJitGraphTests, RoutesSeparateEventInputsByName)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     EXPECT_EQ (2, graph.getEventInputCount());
@@ -1850,7 +1875,7 @@ TEST (YdspJitGraphTests, NoteOffOnOneEventInputDoesNotReleaseTheOtherInputsVoice
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input event inA;
@@ -1872,7 +1897,8 @@ TEST (YdspJitGraphTests, NoteOffOnOneEventInputDoesNotReleaseTheOtherInputsVoice
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -1913,7 +1939,7 @@ TEST (YdspJitGraphTests, MonoNoteOffOnOneEventInputDoesNotRemoveTheOtherInputsHe
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input event inA;
@@ -1935,7 +1961,8 @@ TEST (YdspJitGraphTests, MonoNoteOffOnOneEventInputDoesNotRemoveTheOtherInputsHe
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -1986,7 +2013,7 @@ TEST (YdspJitGraphTests, AllSoundOffOnEachInputSilencesAtItsOwnOffset)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input event inA;
@@ -2005,7 +2032,8 @@ TEST (YdspJitGraphTests, AllSoundOffOnEachInputSilencesAtItsOwnOffset)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -2044,7 +2072,7 @@ TEST (YdspJitGraphTests, AllSoundOffSilencesANoteRetriggeredAfterIt)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input event inA;
@@ -2063,7 +2091,8 @@ TEST (YdspJitGraphTests, AllSoundOffSilencesANoteRetriggeredAfterIt)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -2109,7 +2138,7 @@ TEST (YdspJitGraphTests, AssemblesKernelsWithLargeStateLayouts)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor DelayLine {
             input stream in;
             output stream out;
@@ -2136,7 +2165,8 @@ TEST (YdspJitGraphTests, AssemblesKernelsWithLargeStateLayouts)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -2156,7 +2186,7 @@ TEST (YdspJitGraphTests, RunsReverbStyleMultipleDelays)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor ReverbLike {
             input stream in;
             output stream out;
@@ -2190,7 +2220,8 @@ TEST (YdspJitGraphTests, RunsReverbStyleMultipleDelays)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -2214,7 +2245,7 @@ TEST (YdspJitGraphTests, RunsBlockModeWithLoop)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor BlockGain {
             input stream in;
             output stream out;
@@ -2227,7 +2258,8 @@ TEST (YdspJitGraphTests, RunsBlockModeWithLoop)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -2247,7 +2279,7 @@ TEST (YdspJitGraphTests, SetsAndReadsParameters)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -2265,7 +2297,8 @@ TEST (YdspJitGraphTests, SetsAndReadsParameters)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_TRUE (graph.hasParameter ("master"));
     EXPECT_TRUE (graph.hasParameter ("g.drive"));
     EXPECT_EQ (0.5f, graph.getParameter ("master"));
@@ -2292,7 +2325,7 @@ TEST (YdspJitGraphTests, RunsMultiNodeGraphWithSidechain)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Saturator {
             input stream in;
             input stream side;
@@ -2320,7 +2353,8 @@ TEST (YdspJitGraphTests, RunsMultiNodeGraphWithSidechain)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto dry = makeRamp (32);
@@ -2347,7 +2381,7 @@ TEST (YdspJitGraphTests, AlgebraAndConnectionsProduceSameResult)
     YdspCompiler compilerA;
     YdspCompiler compilerB;
 
-    auto graphA = compilePatch (R"YDSP(
+    auto graphAOwner = compilePatch (R"YDSP(
         processor Gain { input stream in; output stream out; input parameter float g = 1; process { out = in * g; } }
         graph G {
             input stream dry;
@@ -2358,8 +2392,10 @@ TEST (YdspJitGraphTests, AlgebraAndConnectionsProduceSameResult)
         }
     )YDSP",
                                 compilerA);
+    ASSERT_TRUE (graphAOwner != nullptr);
+    auto& graphA = *graphAOwner;
 
-    auto graphB = compilePatch (R"YDSP(
+    auto graphBOwner = compilePatch (R"YDSP(
         processor Gain { input stream in; output stream out; input parameter float g = 1; process { out = in * g; } }
         graph G {
             input stream dry;
@@ -2368,9 +2404,9 @@ TEST (YdspJitGraphTests, AlgebraAndConnectionsProduceSameResult)
         }
     )YDSP",
                                 compilerB);
+    ASSERT_TRUE (graphBOwner != nullptr);
+    auto& graphB = *graphBOwner;
 
-    ASSERT_TRUE (graphA.isValid());
-    ASSERT_TRUE (graphB.isValid());
 
     graphA.prepare (44100.0, 32);
     graphB.prepare (44100.0, 32);
@@ -2408,7 +2444,7 @@ TEST (YdspJitGraphTests, ExposesExecutionReport)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Taps {
             input stream in;
             output stream out;
@@ -2420,7 +2456,8 @@ TEST (YdspJitGraphTests, ExposesExecutionReport)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     const auto& report = graph.getExecutionReport();
     ASSERT_EQ (1u, report.getKernels().size());
@@ -2436,7 +2473,7 @@ TEST (YdspJitGraphTests, RunsBiquadLowpass)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor BiquadLP {
             input stream in;
             output stream out;
@@ -2458,7 +2495,8 @@ TEST (YdspJitGraphTests, RunsBiquadLowpass)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     constexpr int kBlockSize = 512;
     constexpr float dcGain = (0.0002414f + 0.0004827f + 0.0002414f) / (1.0f + (-1.9556f) + 0.9565f);
@@ -2482,7 +2520,7 @@ TEST (YdspJitGraphTests, RunsBiquadHighpass)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor BiquadHP {
             input stream in;
             output stream out;
@@ -2504,7 +2542,8 @@ TEST (YdspJitGraphTests, RunsBiquadHighpass)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     constexpr int kBlockSize = 512;
     constexpr float dcGain = (0.9780f + (-1.9561f) + 0.9780f) / (1.0f + (-1.9556f) + 0.9565f);
@@ -2528,7 +2567,7 @@ TEST (YdspJitGraphTests, RunsEnvelopeFollower)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor EnvFollower {
             input stream in;
             output stream out;
@@ -2546,7 +2585,8 @@ TEST (YdspJitGraphTests, RunsEnvelopeFollower)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     auto input = makeRamp (64);
@@ -2573,7 +2613,7 @@ TEST (YdspJitGraphTests, RunsPeakDetector)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor PeakDet {
             input stream in;
             output stream out;
@@ -2588,7 +2628,8 @@ TEST (YdspJitGraphTests, RunsPeakDetector)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     std::vector<float> input (32, 1.0f);
@@ -2607,7 +2648,7 @@ TEST (YdspJitGraphTests, RunsRingModulator)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor RingMod {
             input stream in;
             output stream out;
@@ -2622,7 +2663,8 @@ TEST (YdspJitGraphTests, RunsRingModulator)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> input (64, 1.0f);
@@ -2647,7 +2689,7 @@ TEST (YdspJitGraphTests, ParameterModulationFromHost)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor ModGain {
             input stream in;
             output stream out;
@@ -2664,7 +2706,8 @@ TEST (YdspJitGraphTests, ParameterModulationFromHost)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     auto input = makeRamp (16);
@@ -2690,7 +2733,7 @@ TEST (YdspJitGraphTests, MeterOutputsReflectLastBlock)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor RMS {
             input stream in;
             output stream out;
@@ -2707,7 +2750,8 @@ TEST (YdspJitGraphTests, MeterOutputsReflectLastBlock)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     auto input = makeRamp (16, 0.5f);
@@ -2727,7 +2771,7 @@ TEST (YdspJitGraphTests, MultiBlockAccumulation)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Acc {
             input stream in;
             output stream out;
@@ -2738,7 +2782,8 @@ TEST (YdspJitGraphTests, MultiBlockAccumulation)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     std::vector<float> input (16, 2.0f);
@@ -2764,7 +2809,7 @@ TEST (YdspJitGraphTests, GraphWithMultipleInputsAndOutputs)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Mixer {
             input stream a;
             input stream b;
@@ -2786,7 +2831,8 @@ TEST (YdspJitGraphTests, GraphWithMultipleInputsAndOutputs)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto left = makeRamp (32, 0.1f);
@@ -2814,7 +2860,7 @@ TEST (YdspJitGraphTests, BlockModeCircularBufferDelay)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor CircDelay {
             input stream in;
             output stream out;
@@ -2833,7 +2879,8 @@ TEST (YdspJitGraphTests, BlockModeCircularBufferDelay)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -2861,12 +2908,14 @@ TEST (YdspJitGraphTests, IdenticalGraphsProduceIdenticalOutput)
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP";
 
-    auto graphA = compilePatch (source, compiler);
+    auto graphAOwner = compilePatch (source, compiler);
+    ASSERT_TRUE (graphAOwner != nullptr);
+    auto& graphA = *graphAOwner;
     YdspCompiler compilerB;
-    auto graphB = compilePatch (source, compilerB);
+    auto graphBOwner = compilePatch (source, compilerB);
+    ASSERT_TRUE (graphBOwner != nullptr);
+    auto& graphB = *graphBOwner;
 
-    ASSERT_TRUE (graphA.isValid());
-    ASSERT_TRUE (graphB.isValid());
     graphA.prepare (44100.0, 128);
     graphB.prepare (44100.0, 128);
 
@@ -2890,13 +2939,14 @@ TEST (YdspJitGraphTests, HandlesSmallBlockSize)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P { input stream in; output stream out; process { out = in * 2; } }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 1);
 
     std::vector<float> input = { 0.5f };
@@ -2915,13 +2965,14 @@ TEST (YdspJitGraphTests, HandlesLargeBlockSize)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P { input stream in; output stream out; process { out = in; } }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     auto input = makeRamp (512);
@@ -2935,25 +2986,6 @@ TEST (YdspJitGraphTests, HandlesLargeBlockSize)
         EXPECT_NEAR (input[static_cast<size_t> (i)], output[static_cast<size_t> (i)], 1e-6f);
 
     dumpAsmOnFailure (graph);
-}
-
-TEST (YdspJitGraphTests, InvalidGraphReturnsFalse)
-{
-    YdspAudioGraph graph;
-    EXPECT_FALSE (graph.isValid());
-}
-
-TEST (YdspJitGraphTests, GetParamOnNonexistentReturnsZero)
-{
-    YdspAudioGraph graph;
-    EXPECT_EQ (0.0f, graph.getParameter ("nonexistent"));
-    EXPECT_FALSE (graph.hasParameter ("nonexistent"));
-}
-
-TEST (YdspJitGraphTests, GetOutputValueOnNonexistentReturnsZero)
-{
-    YdspAudioGraph graph;
-    EXPECT_EQ (0.0f, graph.getOutputValue ("nonexistent"));
 }
 
 TEST (YdspJitGraphTests, HandlesPatchWithoutGraph)
@@ -2971,7 +3003,7 @@ TEST (YdspJitGraphTests, RunsProcessorWithFunctionCall)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -2984,7 +3016,8 @@ TEST (YdspJitGraphTests, RunsProcessorWithFunctionCall)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -3004,7 +3037,7 @@ TEST (YdspJitGraphTests, RunsProcessorWithMultiParamFunction)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -3017,7 +3050,8 @@ TEST (YdspJitGraphTests, RunsProcessorWithMultiParamFunction)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -3042,7 +3076,7 @@ TEST (YdspJitGraphTests, FunctionParameterMutationDoesNotClobberCallerLocal)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -3059,7 +3093,8 @@ TEST (YdspJitGraphTests, FunctionParameterMutationDoesNotClobberCallerLocal)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     auto input = makeRamp (32);
@@ -3079,7 +3114,7 @@ TEST (YdspJitGraphTests, FunctionParameterMutationPreservesStateStore)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             output stream out;
             state float phase;
@@ -3097,7 +3132,8 @@ TEST (YdspJitGraphTests, FunctionParameterMutationPreservesStateStore)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     std::vector<float> output (32, 0.0f);
@@ -3122,7 +3158,7 @@ TEST (YdspJitGraphTests, CompoundAssignmentOnAnIndexedTargetComputesCorrectly)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -3137,7 +3173,8 @@ TEST (YdspJitGraphTests, CompoundAssignmentOnAnIndexedTargetComputesCorrectly)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     auto input = makeRamp (8, 1.0f);
@@ -3183,7 +3220,7 @@ TEST (YdspJitGraphTests, RunsFloat64StreamGraph)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor F64Gain {
             input stream float64 in;
             output stream float64 out;
@@ -3200,7 +3237,8 @@ TEST (YdspJitGraphTests, RunsFloat64StreamGraph)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     EXPECT_EQ (YdspElementType::float64, graph.getInputStreamType (0));
     EXPECT_EQ (YdspElementType::float64, graph.getOutputStreamType (0));
@@ -3240,7 +3278,7 @@ TEST (YdspJitGraphTests, RunsInt64ParamAndState)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Counter {
             input stream in;
             output stream out;
@@ -3261,7 +3299,8 @@ TEST (YdspJitGraphTests, RunsInt64ParamAndState)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     EXPECT_EQ (YdspElementType::int64, graph.getParameterType ("seed"));
     EXPECT_EQ (100, graph.getIntParameter ("seed"));
@@ -3293,7 +3332,7 @@ TEST (YdspJitGraphTests, RunsBitwiseInt32Ops)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Bit {
             output stream float out;
             process {
@@ -3313,7 +3352,8 @@ TEST (YdspJitGraphTests, RunsBitwiseInt32Ops)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3334,7 +3374,7 @@ TEST (YdspJitGraphTests, RunsHexAndBinaryIntegerLiterals)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Bit {
             output stream float out;
             process {
@@ -3348,7 +3388,8 @@ TEST (YdspJitGraphTests, RunsHexAndBinaryIntegerLiterals)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     std::vector<float> output (32, 0.0f);
@@ -3369,7 +3410,7 @@ TEST (YdspJitGraphTests, RunsBitwiseInt64Ops)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Bit64 {
             output stream float out;
             process {
@@ -3390,7 +3431,8 @@ TEST (YdspJitGraphTests, RunsBitwiseInt64Ops)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3411,7 +3453,7 @@ TEST (YdspJitGraphTests, BitwisePrecedenceMatchesC)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Pre {
             output stream float out;
             process {
@@ -3428,7 +3470,8 @@ TEST (YdspJitGraphTests, BitwisePrecedenceMatchesC)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3449,7 +3492,7 @@ TEST (YdspJitGraphTests, RunsCompoundBitwiseAssignment)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Acc {
             output stream float out;
             state int acc;
@@ -3464,7 +3507,8 @@ TEST (YdspJitGraphTests, RunsCompoundBitwiseAssignment)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3490,7 +3534,7 @@ TEST (YdspJitGraphTests, RunsLfsrNoiseGenerator)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Lfsr {
             output stream float out;
             state int64 mem;
@@ -3510,7 +3554,8 @@ TEST (YdspJitGraphTests, RunsLfsrNoiseGenerator)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3538,7 +3583,7 @@ TEST (YdspJitGraphTests, RunsMaskedRingBuffer)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Ring {
             input stream in;
             output stream out;
@@ -3554,7 +3599,8 @@ TEST (YdspJitGraphTests, RunsMaskedRingBuffer)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     auto input = makeRamp (64);
@@ -3584,7 +3630,7 @@ TEST (YdspJitGraphTests, RunsStructState)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor S {
             input stream in;
             output stream out;
@@ -3601,7 +3647,8 @@ TEST (YdspJitGraphTests, RunsStructState)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     auto input = makeRamp (64);
@@ -3631,7 +3678,7 @@ TEST (YdspJitGraphTests, RunsStructArray)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor SA {
             output stream float out;
             struct Voice { float freq; float phase; }
@@ -3646,7 +3693,8 @@ TEST (YdspJitGraphTests, RunsStructArray)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3665,7 +3713,7 @@ TEST (YdspJitGraphTests, RunsInitBlock)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor I {
             input stream in;
             output stream out;
@@ -3677,7 +3725,8 @@ TEST (YdspJitGraphTests, RunsInitBlock)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     auto input = makeRamp (64);
@@ -3697,7 +3746,7 @@ TEST (YdspJitGraphTests, RunsInitWithStructFieldsAndReset)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor R {
             output stream float out;
             struct C { float acc; }
@@ -3709,7 +3758,8 @@ TEST (YdspJitGraphTests, RunsInitWithStructFieldsAndReset)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3787,7 +3837,7 @@ TEST (YdspJitGraphTests, MonosynthReceivesMidiNoteOn)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -3797,7 +3847,8 @@ TEST (YdspJitGraphTests, MonosynthReceivesMidiNoteOn)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3817,9 +3868,10 @@ TEST (YdspJitGraphTests, FourNoteOnsLandInFourDistinctVoices)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3839,9 +3891,10 @@ TEST (YdspJitGraphTests, HeldNotesSurviveEventFreeBlocks)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3866,9 +3919,10 @@ TEST (YdspJitGraphTests, FifthNoteOnStealsOldestTriggeredVoice)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3888,9 +3942,10 @@ TEST (YdspJitGraphTests, SecondNoteOnAtSamePitchAndChannelRetriggers)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -3913,9 +3968,10 @@ TEST (YdspJitGraphTests, SamePitchOnTwoMpeMemberChannelsStaysIndependent)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     yup::MPEZoneLayout layout;
     layout.setLowerZone (15);
@@ -3946,9 +4002,10 @@ TEST (YdspJitGraphTests, NoteOnAndNoteOffInSameBlockFireAtExactSampleOffsets)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -3974,7 +4031,7 @@ TEST (YdspJitGraphTests, AutomationEventChangesParamAtExactSampleOffset)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor GainVoice {
             output stream out;
             input event midi;
@@ -3994,7 +4051,8 @@ TEST (YdspJitGraphTests, AutomationEventChangesParamAtExactSampleOffset)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -4022,7 +4080,7 @@ TEST (YdspJitGraphTests, PolyphonicAutomationAppliesTheSameTimelineToEveryVoice)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor GainVoice {
             output stream out;
             input event midi;
@@ -4040,7 +4098,8 @@ TEST (YdspJitGraphTests, PolyphonicAutomationAppliesTheSameTimelineToEveryVoice)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -4070,7 +4129,7 @@ TEST (YdspJitGraphTests, SmoothedAutomationRampsInsteadOfStepping)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -4081,7 +4140,8 @@ TEST (YdspJitGraphTests, SmoothedAutomationRampsInsteadOfStepping)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     const std::vector<float> input (512, 1.0f);
@@ -4129,7 +4189,7 @@ TEST (YdspJitGraphTests, ResetRePrimesSmoothedParameter)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -4140,7 +4200,8 @@ TEST (YdspJitGraphTests, ResetRePrimesSmoothedParameter)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     const std::vector<float> input (512, 1.0f);
@@ -4165,7 +4226,7 @@ TEST (YdspJitGraphTests, SmoothsAProcessorParameterDrivenByAGraphEndpoint)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -4182,7 +4243,8 @@ TEST (YdspJitGraphTests, SmoothsAProcessorParameterDrivenByAGraphEndpoint)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     const std::vector<float> input (512, 1.0f);
@@ -4218,7 +4280,7 @@ TEST (YdspJitGraphTests, ConstantSmoothedParameterMatchesUnsmoothedOutput)
 {
     YdspCompiler smoothedCompiler;
 
-    auto smoothed = compilePatch (R"YDSP(
+    auto smoothedOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -4228,10 +4290,12 @@ TEST (YdspJitGraphTests, ConstantSmoothedParameterMatchesUnsmoothedOutput)
         graph G { input stream x; output stream y; node p = Gain; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                   smoothedCompiler);
+    ASSERT_TRUE (smoothedOwner != nullptr);
+    auto& smoothed = *smoothedOwner;
 
     YdspCompiler steppedCompiler;
 
-    auto stepped = compilePatch (R"YDSP(
+    auto steppedOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -4241,9 +4305,9 @@ TEST (YdspJitGraphTests, ConstantSmoothedParameterMatchesUnsmoothedOutput)
         graph G { input stream x; output stream y; node p = Gain; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                  steppedCompiler);
+    ASSERT_TRUE (steppedOwner != nullptr);
+    auto& stepped = *steppedOwner;
 
-    ASSERT_TRUE (smoothed.isValid());
-    ASSERT_TRUE (stepped.isValid());
 
     smoothed.prepare (44100.0, 256);
     stepped.prepare (44100.0, 256);
@@ -4269,7 +4333,7 @@ TEST (YdspJitGraphTests, SmoothIntrinsicMatchesSmoothingAnnotation)
 {
     YdspCompiler sugarCompiler;
 
-    auto sugar = compilePatch (R"YDSP(
+    auto sugarOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -4279,10 +4343,12 @@ TEST (YdspJitGraphTests, SmoothIntrinsicMatchesSmoothingAnnotation)
         graph G { input stream x; output stream y; node p = Gain; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                sugarCompiler);
+    ASSERT_TRUE (sugarOwner != nullptr);
+    auto& sugar = *sugarOwner;
 
     YdspCompiler intrinsicCompiler;
 
-    auto intrinsic = compilePatch (R"YDSP(
+    auto intrinsicOwner = compilePatch (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -4295,9 +4361,9 @@ TEST (YdspJitGraphTests, SmoothIntrinsicMatchesSmoothingAnnotation)
         graph G { input stream x; output stream y; node p = Gain; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                    intrinsicCompiler);
+    ASSERT_TRUE (intrinsicOwner != nullptr);
+    auto& intrinsic = *intrinsicOwner;
 
-    ASSERT_TRUE (sugar.isValid());
-    ASSERT_TRUE (intrinsic.isValid());
 
     sugar.prepare (44100.0, 512);
     intrinsic.prepare (44100.0, 512);
@@ -4331,7 +4397,7 @@ TEST (YdspJitGraphTests, BlockWithNoSplitPointsTakesSingleKernelCall)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Counter {
             output stream out;
             input event midi;
@@ -4351,7 +4417,8 @@ TEST (YdspJitGraphTests, BlockWithNoSplitPointsTakesSingleKernelCall)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     {
@@ -4386,7 +4453,7 @@ TEST (YdspJitGraphTests, DefaultRequestMatchesExplicitEmptyEvents)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor OnePole {
             input stream in;
             output stream out;
@@ -4397,7 +4464,8 @@ TEST (YdspJitGraphTests, DefaultRequestMatchesExplicitEmptyEvents)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     auto input = makeRamp (64);
@@ -4428,7 +4496,7 @@ TEST (YdspJitGraphTests, RequestMidiOutputRemainsEmptyWithoutOutputEvents)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor OnePole {
             input stream in;
             output stream out;
@@ -4439,7 +4507,8 @@ TEST (YdspJitGraphTests, RequestMidiOutputRemainsEmptyWithoutOutputEvents)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     auto input = makeRamp (64);
@@ -4470,13 +4539,14 @@ TEST (YdspJitGraphTests, IgnoresMismatchedStreamBuffers)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain { input stream in; output stream out; process { out = in * 2; } }
         graph G { input stream x; output stream y; node g = Gain; connection { x -> g.in; g.out -> y; } }
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> input (64, 0.5f);
@@ -4521,7 +4591,7 @@ TEST (YdspJitGraphTests, ExposesParamMetadataForUi)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input parameter float cutoff = 1500.0 [[ name: "Cutoff", min: 60.0, max: 12000.0 ]];
@@ -4537,7 +4607,8 @@ TEST (YdspJitGraphTests, ExposesParamMetadataForUi)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_EQ (0, graph.getInputStreamCount());
     ASSERT_EQ (1, graph.getOutputStreamCount());
     ASSERT_EQ (3, graph.getParameterCount());
@@ -4568,7 +4639,7 @@ TEST (YdspJitGraphTests, ExposesParamMetadataForUi)
 
     EXPECT_TRUE (graph.getParameterInfo (99).name.isEmpty());
 
-    auto aliased = compilePatch (R"YDSP(
+    auto aliasedOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input parameter float drive = 1.0;
@@ -4583,7 +4654,8 @@ TEST (YdspJitGraphTests, ExposesParamMetadataForUi)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (aliased.isValid());
+    ASSERT_TRUE (aliasedOwner != nullptr);
+    auto& aliased = *aliasedOwner;
     ASSERT_EQ (1, aliased.getParameterCount());
     EXPECT_EQ ("master", aliased.getParameterInfo (0).name);
     EXPECT_EQ (aliased.getParameterSlot ("master"), aliased.getParameterSlot ("v.drive"));
@@ -4595,7 +4667,7 @@ TEST (YdspJitGraphTests, ExposesUnitStepAndStyleForUi)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input parameter float cutoff = 1500.0 [[ name: "Cutoff", min: 60.0, max: 12000.0, unit: "Hz", step: 10.0, style: "knob" ]];
@@ -4606,7 +4678,8 @@ TEST (YdspJitGraphTests, ExposesUnitStepAndStyleForUi)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     const auto cutoff = graph.getParameterInfo (graph.getParameterSlot ("v.cutoff"));
     EXPECT_EQ ("Hz", cutoff.unit);
@@ -4625,7 +4698,7 @@ TEST (YdspJitGraphTests, ExposesMidAndBipolarForUi)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input parameter float cutoff = 1500.0 [[ name: "Cutoff", min: 60.0, max: 12000.0, mid: 632.46, bipolar: true ]];
@@ -4641,7 +4714,8 @@ TEST (YdspJitGraphTests, ExposesMidAndBipolarForUi)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_EQ (3, graph.getParameterCount());
 
     const auto master = graph.getParameterInfo (0);
@@ -4666,7 +4740,7 @@ TEST (YdspJitGraphTests, ExposesDiscreteValuesForUi)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input parameter float wave = 0.0 [[ name: "Waveform", min: 0.0, max: 3.0, values: { "Saw", "Square", "Triangle", "Pulse" } ]];
@@ -4680,7 +4754,8 @@ TEST (YdspJitGraphTests, ExposesDiscreteValuesForUi)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_EQ (1, graph.getParameterCount());
 
     const auto info = graph.getParameterInfo (0);
@@ -4698,7 +4773,7 @@ TEST (YdspJitGraphTests, ExposesDiscreteValuesForUi)
     EXPECT_EQ ("Saw", info.labelForValue (-5.0));   // clamps below the range
     EXPECT_EQ ("Pulse", info.labelForValue (99.0)); // clamps above the range
 
-    auto continuous = compilePatch (R"YDSP(
+    auto continuousOwner = compilePatch (R"YDSP(
         processor Voice {
             output stream out;
             input parameter float cutoff = 1500.0 [[ name: "Cutoff", min: 60.0, max: 12000.0 ]];
@@ -4712,7 +4787,8 @@ TEST (YdspJitGraphTests, ExposesDiscreteValuesForUi)
     )YDSP",
                                     compiler);
 
-    ASSERT_TRUE (continuous.isValid());
+    ASSERT_TRUE (continuousOwner != nullptr);
+    auto& continuous = *continuousOwner;
 
     const auto plain = continuous.getParameterInfo (0);
     EXPECT_TRUE (plain.discreteValues.isEmpty());
@@ -4765,7 +4841,7 @@ TEST (YdspJitGraphTests, ExposesDiscreteValuesOnAGraphParameterAliasedOntoNodes)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Band {
             input stream in;
             output stream out;
@@ -4795,7 +4871,8 @@ TEST (YdspJitGraphTests, ExposesDiscreteValuesOnAGraphParameterAliasedOntoNodes)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     ASSERT_EQ (1, graph.getParameterCount());
 
@@ -4828,9 +4905,10 @@ TEST (YdspJitGraphTests, DroppedEventsAreCountedNotAllocated)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     graph.prepare (44100.0, 64, 1, 1);
 
@@ -4850,7 +4928,7 @@ TEST (YdspJitGraphTests, AutomatingANonFloat32ParameterRejectsTheRequest)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -4861,7 +4939,8 @@ TEST (YdspJitGraphTests, AutomatingANonFloat32ParameterRejectsTheRequest)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     const auto slot = graph.getParameterSlot ("p.mode");
@@ -4979,7 +5058,7 @@ TEST (YdspJitGraphTests, ControlChangeReachesEveryVoiceAtItsSampleOffset)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (controlVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (controlVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -4989,7 +5068,8 @@ TEST (YdspJitGraphTests, ControlChangeReachesEveryVoiceAtItsSampleOffset)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 256);
 
     std::vector<float> output (256, 0.0f);
@@ -5014,7 +5094,7 @@ TEST (YdspJitGraphTests, ProgramChangeReachesTheHandler)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (controlVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (controlVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -5024,7 +5104,8 @@ TEST (YdspJitGraphTests, ProgramChangeReachesTheHandler)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -5046,7 +5127,7 @@ TEST (YdspJitGraphTests, ChannelPitchBendAndPressureBroadcastInLegacyMode)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -5056,7 +5137,8 @@ TEST (YdspJitGraphTests, ChannelPitchBendAndPressureBroadcastInLegacyMode)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.setLegacyMidiMode (12); // a full-octave bend range makes the maths exact
     graph.prepare (44100.0, 256);
 
@@ -5087,7 +5169,7 @@ TEST (YdspJitGraphTests, PolyAftertouchFoldsIntoTheAffectedNotesPressure)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -5097,7 +5179,8 @@ TEST (YdspJitGraphTests, PolyAftertouchFoldsIntoTheAffectedNotesPressure)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 256);
 
     std::vector<float> output (256, 0.0f);
@@ -5123,7 +5206,7 @@ TEST (YdspJitGraphTests, PerNoteMpeExpressionReachesOnlyTheOwningVoice)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -5133,7 +5216,8 @@ TEST (YdspJitGraphTests, PerNoteMpeExpressionReachesOnlyTheOwningVoice)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     yup::MPEZoneLayout layout;
     layout.setLowerZone (15, 12, 2); // 12-semitone per-note bend range
@@ -5168,7 +5252,7 @@ TEST (YdspJitGraphTests, ExpressionForAnUnownedNoteIsDiscardedAndCounted)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -5178,7 +5262,8 @@ TEST (YdspJitGraphTests, ExpressionForAnUnownedNoteIsDiscardedAndCounted)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     yup::MPEZoneLayout layout;
     layout.setLowerZone (15, 12, 2);
@@ -5221,9 +5306,10 @@ TEST (YdspJitGraphTests, StealingPolicySelectsWhichVoiceIsReused)
     {
         YdspCompiler compiler;
 
-        auto graph = compilePatch (std::string (activeVoiceSource) + "graph G { input event midi; output stream y; node v = ActiveVoice[2] [[ " + policy.annotation + " ]]; connection { midi -> v.midi; v.out -> y; } }", compiler);
+        auto graphOwner = compilePatch (std::string (activeVoiceSource) + "graph G { input event midi; output stream y; node v = ActiveVoice[2] [[ " + policy.annotation + " ]]; connection { midi -> v.midi; v.out -> y; } }", compiler);
 
-        ASSERT_TRUE (graph.isValid()) << policy.annotation;
+        ASSERT_TRUE (graphOwner != nullptr) << policy.annotation;
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 64);
 
         std::vector<float> output (64, 0.0f);
@@ -5314,7 +5400,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphRunsEachVoiceThroughTheWholeChain)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (pitchChainGraph) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (pitchChainGraph) + R"YDSP(
         graph G [[ main ]] {
             input event midi;
             output stream y;
@@ -5324,7 +5410,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphRunsEachVoiceThroughTheWholeChain)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     // Two notes held across the whole block: each voice carries its own pitch
@@ -5362,7 +5449,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphKeepsEachVoiceDelayRingIndependent)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (delayedPitchChainGraph) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (delayedPitchChainGraph) + R"YDSP(
         graph G [[ main ]] {
             input event midi;
             output stream y;
@@ -5372,7 +5459,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphKeepsEachVoiceDelayRingIndependent)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     // The intra-chain `-> [10] ->` delay is per voice: the first voice starts
@@ -5397,7 +5485,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphAtOneVoiceMatchesTheInlineChain)
 {
     YdspCompiler compiler;
 
-    auto banked = compilePatch (R"YDSP(
+    auto bankedOwner = compilePatch (R"YDSP(
         processor Amp {
             input stream in;
             output stream out;
@@ -5419,8 +5507,10 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphAtOneVoiceMatchesTheInlineChain)
         }
     )YDSP",
                                       compiler);
+    ASSERT_TRUE (bankedOwner != nullptr);
+    auto& banked = *bankedOwner;
 
-    auto flat = compilePatch (R"YDSP(
+    auto flatOwner = compilePatch (R"YDSP(
         processor Amp {
             input stream in;
             output stream out;
@@ -5436,9 +5526,9 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphAtOneVoiceMatchesTheInlineChain)
         }
     )YDSP",
                                     compiler);
+    ASSERT_TRUE (flatOwner != nullptr);
+    auto& flat = *flatOwner;
 
-    ASSERT_TRUE (banked.isValid());
-    ASSERT_TRUE (flat.isValid());
 
     banked.prepare (44100.0, 8);
     flat.prepare (44100.0, 8);
@@ -5463,7 +5553,7 @@ TEST (YdspJitGraphTests, VoiceBankSumsItsVoicesIntoEachOutputStream)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor StereoVoice {
             output stream outL, outR;
             input event midi;
@@ -5482,7 +5572,8 @@ TEST (YdspJitGraphTests, VoiceBankSumsItsVoicesIntoEachOutputStream)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> left (64, 0.0f);
@@ -5524,7 +5615,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphSumsItsVoicesIntoEachOutputStream)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor PitchVoice {
             output stream out;
             input event midi;
@@ -5553,7 +5644,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphSumsItsVoicesIntoEachOutputStream)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> left (64, 0.0f);
@@ -5611,7 +5703,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphDeliversEachNoteToEveryMemberOnTheSa
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (voicePairFixture) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (voicePairFixture) + R"YDSP(
         graph G [[ main ]] {
             input event midi;
             output stream y;
@@ -5621,7 +5713,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphDeliversEachNoteToEveryMemberOnTheSa
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     // Four notes fill the bank, the fifth steals voice 0. With one group-level
@@ -5641,7 +5734,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphAllSoundOffSilencesEveryMember)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (voicePairFixture) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (voicePairFixture) + R"YDSP(
         graph G [[ main ]] {
             input event midi;
             output stream y;
@@ -5651,7 +5744,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphAllSoundOffSilencesEveryMember)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     EXPECT_EQ (0, graph.getActiveVoiceCount ("v"));
@@ -5682,7 +5776,7 @@ TEST (YdspJitGraphTests, PerVoiceChainEffectDiffersFromThePostMixEffect)
     // the post-mix layout (one clip after the summed bank) produce
     // clip(60+64), which is numerically different - that difference is the
     // whole point of per-voice effect chains.
-    auto perVoice = compilePatch (std::string (patches::voiceChainPV) + R"YDSP(
+    auto perVoiceOwner = compilePatch (std::string (patches::voiceChainPV) + R"YDSP(
         graph G [[ main ]] {
             input event midi;
             output stream y;
@@ -5691,8 +5785,10 @@ TEST (YdspJitGraphTests, PerVoiceChainEffectDiffersFromThePostMixEffect)
         }
     )YDSP",
                                   compiler);
+    ASSERT_TRUE (perVoiceOwner != nullptr);
+    auto& perVoice = *perVoiceOwner;
 
-    auto postMix = compilePatch (std::string (patches::voiceChainPV) + R"YDSP(
+    auto postMixOwner = compilePatch (std::string (patches::voiceChainPV) + R"YDSP(
         graph G [[ main ]] {
             input event midi;
             output stream y;
@@ -5702,9 +5798,9 @@ TEST (YdspJitGraphTests, PerVoiceChainEffectDiffersFromThePostMixEffect)
         }
     )YDSP",
                                  compiler);
+    ASSERT_TRUE (postMixOwner != nullptr);
+    auto& postMix = *postMixOwner;
 
-    ASSERT_TRUE (perVoice.isValid());
-    ASSERT_TRUE (postMix.isValid());
 
     perVoice.prepare (44100.0, 64);
     postMix.prepare (44100.0, 64);
@@ -5739,7 +5835,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphFusesAdjacentEffectMembers)
     // eligible for same-group fusion: the analyzer merges them into a single
     // kernel that still runs once per voice. Output must be identical to the
     // unfused chain - per voice the pitch is scaled by 2 then 3.
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor PitchVoice {
             output stream out;
             input event midi;
@@ -5770,7 +5866,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphFusesAdjacentEffectMembers)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     const auto bothMidi = makeNoteBuffer ({ { 0, 60, 1.0f }, { 0, 64, 1.0f } });
@@ -5808,7 +5905,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphSkipsVoicesWhoseWholeChainIsAsleep)
     // allowed to declare the flag too. A voice runs only while any member is
     // awake or held, so after release and tail silence the whole voice is
     // skipped instead of the effect running every block for every voice.
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor FlagVoice {
             output stream out;
             input event midi;
@@ -5843,7 +5940,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphSkipsVoicesWhoseWholeChainIsAsleep)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     EXPECT_EQ (0, graph.getActiveVoiceCount ("v"));
@@ -5889,7 +5987,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphIdleVoicesDoNotLeakScratchAcrossWake
     {
         YdspCompiler compiler;
 
-        auto graph = compilePatch (R"YDSP(
+        auto graphOwner = compilePatch (R"YDSP(
             processor FlagOsc {
                 output stream out;
                 input event midi;
@@ -5920,7 +6018,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphIdleVoicesDoNotLeakScratchAcrossWake
         )YDSP",
                                    compiler);
 
-        ASSERT_TRUE (graph.isValid());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 64);
 
         const auto noteOn = makeNoteBuffer ({ { 0, 60, 1.0f }, { 0, 64, 1.0f } });
@@ -5955,7 +6054,7 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphIdleVoicesDoNotLeakScratchAcrossWake
     {
         YdspCompiler compiler;
 
-        auto graph = compilePatch (R"YDSP(
+        auto graphOwner = compilePatch (R"YDSP(
             processor ConditionalOsc {
                 output stream out;
                 input event midi;
@@ -5994,7 +6093,8 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphIdleVoicesDoNotLeakScratchAcrossWake
         )YDSP",
                                    compiler);
 
-        ASSERT_TRUE (graph.isValid());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 64);
 
         const auto firstVoice = makeNoteBuffer ({ { 0, 60, 1.0f } });
@@ -6022,7 +6122,7 @@ TEST (YdspJitGraphTests, MonoNodeFollowsTheHeldNoteStackWithLegato)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (monoVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (monoVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -6032,7 +6132,8 @@ TEST (YdspJitGraphTests, MonoNodeFollowsTheHeldNoteStackWithLegato)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -6067,9 +6168,10 @@ TEST (YdspJitGraphTests, MonoNotePriorityChoosesTheSoundingNote)
     {
         YdspCompiler compiler;
 
-        auto graph = compilePatch (std::string (monoVoiceSource) + "graph G { input event midi; output stream y; node bass = MonoVoice [[ mode: mono, priority: " + priority + " ]]; connection { midi -> bass.midi; bass.out -> y; } }", compiler);
+        auto graphOwner = compilePatch (std::string (monoVoiceSource) + "graph G { input event midi; output stream y; node bass = MonoVoice [[ mode: mono, priority: " + priority + " ]]; connection { midi -> bass.midi; bass.out -> y; } }", compiler);
 
-        ASSERT_TRUE (graph.isValid()) << priority;
+        ASSERT_TRUE (graphOwner != nullptr) << priority;
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 256);
 
         std::vector<float> output (256, 0.0f);
@@ -6091,9 +6193,10 @@ TEST (YdspJitGraphTests, SustainPedalHoldsAReleasedNoteWithoutYdspSustainState)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -6120,9 +6223,10 @@ TEST (YdspJitGraphTests, SostenutoPedalHoldsOnlyTheNotesHeldWhenItWentDown)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -6156,9 +6260,10 @@ TEST (YdspJitGraphTests, AllNotesOffAndResetAllControllersReleaseWithoutZeroingS
     {
         YdspCompiler compiler;
 
-        auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+        auto graphOwner = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
 
-        ASSERT_TRUE (graph.isValid());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 512);
 
         std::vector<float> output (512, 0.0f);
@@ -6183,7 +6288,7 @@ TEST (YdspJitGraphTests, AllSoundOffSilencesAndReRunsInit)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor InitVoice {
             output stream out;
             input event midi;
@@ -6203,7 +6308,8 @@ TEST (YdspJitGraphTests, AllSoundOffSilencesAndReRunsInit)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -6231,7 +6337,7 @@ TEST (YdspJitGraphTests, DenseMpeTrafficDoesNotAllocateDuringProcess)
 #else
     YdspCompiler compiler;
 
-    auto graph = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
+    auto graphOwner = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -6241,7 +6347,8 @@ TEST (YdspJitGraphTests, DenseMpeTrafficDoesNotAllocateDuringProcess)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     yup::MPEZoneLayout layout;
     layout.setLowerZone (15, 12, 2);
@@ -6298,7 +6405,7 @@ TEST (YdspJitGraphTests, PolySineCompilesAndRunsSampleAccurately)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         declare name "PolySine";
 
         processor Voice {
@@ -6349,7 +6456,8 @@ TEST (YdspJitGraphTests, PolySineCompilesAndRunsSampleAccurately)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_FALSE (compiler.getDiagnostics().hasErrors());
 
     EXPECT_TRUE (graph.getExecutionReport().isProvenRealtimeSafe());
@@ -6630,9 +6738,10 @@ TEST (YdspJitGraphTests, ExpressiveMpeSynthRespondsToEveryEventClass)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (expressiveSynthSource, compiler);
+    auto graphOwner = compilePatch (expressiveSynthSource, compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_FALSE (compiler.getDiagnostics().hasErrors());
 
     yup::MPEZoneLayout layout;
@@ -6752,7 +6861,7 @@ TEST (YdspJitGraphTests, NoteOnCarriesCurrentPitchBend)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor BendVoice {
             output stream out;
             input event midi;
@@ -6769,7 +6878,8 @@ TEST (YdspJitGraphTests, NoteOnCarriesCurrentPitchBend)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 128;
     graph.prepare (44100.0, blockSize);
@@ -6808,7 +6918,7 @@ TEST (YdspJitGraphTests, MonoNoteOnCarriesCurrentPitchBend)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor BendVoice {
             output stream out;
             input event midi;
@@ -6825,7 +6935,8 @@ TEST (YdspJitGraphTests, MonoNoteOnCarriesCurrentPitchBend)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 128;
     graph.prepare (44100.0, blockSize);
@@ -6853,7 +6964,7 @@ TEST (YdspJitGraphTests, LoopNestedInsideAnIfRunsExactlyOnce)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -6878,7 +6989,8 @@ TEST (YdspJitGraphTests, LoopNestedInsideAnIfRunsExactlyOnce)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 8;
     graph.prepare (44100.0, blockSize);
@@ -6917,20 +7029,22 @@ protected:
     static constexpr double sampleRate = 44100.0;
 
     YdspElectricPianoTests()
-        : graph (patches::cachedPatch (patches::electricPiano))
+        : cachedGraph (patches::cachedPatch (patches::electricPiano))
+        , graph (*cachedGraph)
     {
     }
 
     void SetUp() override
     {
-        ASSERT_TRUE (graph.isValid()) << patches::cachedPatchDiagnostics (patches::electricPiano);
+        ASSERT_TRUE (cachedGraph != nullptr) << patches::cachedPatchDiagnostics (patches::electricPiano);
 
         patches::restoreFreshState (graph, sampleRate, blockSize);
     }
 
     void TearDown() override
     {
-        dumpAsmOnFailure (graph);
+        if (cachedGraph != nullptr)
+            dumpAsmOnFailure (graph);
     }
 
     float runBlock (const yup::MidiBuffer* midi = nullptr)
@@ -6946,6 +7060,7 @@ protected:
         return energy;
     }
 
+    YdspAudioGraph* const cachedGraph;
     YdspAudioGraph& graph;
 
     std::vector<float> left = std::vector<float> (blockSize, 0.0f);
@@ -7119,7 +7234,7 @@ TEST (YdspJitGraphTests, IdleVoiceBankProducesExactSilence)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7129,7 +7244,8 @@ TEST (YdspJitGraphTests, IdleVoiceBankProducesExactSilence)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -7149,7 +7265,7 @@ TEST (YdspJitGraphTests, GetActiveVoiceCountIsSafeBeforePrepare)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7159,7 +7275,8 @@ TEST (YdspJitGraphTests, GetActiveVoiceCountIsSafeBeforePrepare)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     EXPECT_EQ (16, graph.getActiveVoiceCount ("voices"));
 
@@ -7170,7 +7287,7 @@ TEST (YdspJitGraphTests, OnlySoundingVoicesContributeToTheMix)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7180,7 +7297,8 @@ TEST (YdspJitGraphTests, OnlySoundingVoicesContributeToTheMix)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -7202,7 +7320,7 @@ TEST (YdspJitGraphTests, VoiceRunsToTheBlockBoundaryThenSleeps)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7212,7 +7330,8 @@ TEST (YdspJitGraphTests, VoiceRunsToTheBlockBoundaryThenSleeps)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -7247,7 +7366,7 @@ TEST (YdspJitGraphTests, NoteOnMidBlockRendersTheWholeBlock)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7257,7 +7376,8 @@ TEST (YdspJitGraphTests, NoteOnMidBlockRendersTheWholeBlock)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 256);
 
     std::vector<float> output (256, 0.0f);
@@ -7280,7 +7400,7 @@ TEST (YdspJitGraphTests, WokenIdleVoiceLeavesNoStaleScratchBehind)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7290,7 +7410,8 @@ TEST (YdspJitGraphTests, WokenIdleVoiceLeavesNoStaleScratchBehind)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 256);
 
     std::vector<float> output (256, 0.0f);
@@ -7324,7 +7445,7 @@ TEST (YdspJitGraphTests, AutomationStillAppliesToAFullyIdleVoiceBank)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor LevelProbe {
             output stream out;
             input parameter float level = 0.5;
@@ -7343,7 +7464,8 @@ TEST (YdspJitGraphTests, AutomationStillAppliesToAFullyIdleVoiceBank)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 256);
 
     std::vector<float> output (256, 0.0f);
@@ -7376,7 +7498,7 @@ TEST (YdspJitGraphTests, MonoVoiceSleepsWhenIdle)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7386,7 +7508,8 @@ TEST (YdspJitGraphTests, MonoVoiceSleepsWhenIdle)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 256);
 
     std::vector<float> output (256, 0.0f);
@@ -7414,7 +7537,7 @@ TEST (YdspJitGraphTests, HeldVoiceRunsEvenWithItsFlagCleared)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor LyingProbe {
             output stream out;
             input event midi;
@@ -7432,7 +7555,8 @@ TEST (YdspJitGraphTests, HeldVoiceRunsEvenWithItsFlagCleared)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 256);
 
     std::vector<float> output (256, 0.0f);
@@ -7462,7 +7586,7 @@ TEST (YdspJitGraphTests, WriteOnlyActivityFlagStillPutsTheVoiceToSleep)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor DecayProbe {
             output stream out;
             input event midi;
@@ -7485,7 +7609,8 @@ TEST (YdspJitGraphTests, WriteOnlyActivityFlagStillPutsTheVoiceToSleep)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -7515,7 +7640,7 @@ TEST (YdspJitGraphTests, VoiceBankWithoutTheAnnotationRunsEveryVoice)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor PlainProbe {
             output stream out;
             input event midi;
@@ -7533,7 +7658,8 @@ TEST (YdspJitGraphTests, VoiceBankWithoutTheAnnotationRunsEveryVoice)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 256);
 
     std::vector<float> output (256, 0.0f);
@@ -7553,7 +7679,7 @@ TEST (YdspJitGraphTests, AllSoundOffSilencesAndSleepsTheVoices)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7563,7 +7689,8 @@ TEST (YdspJitGraphTests, AllSoundOffSilencesAndSleepsTheVoices)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 512);
 
     std::vector<float> output (512, 0.0f);
@@ -7595,7 +7722,7 @@ TEST (YdspJitGraphTests, ActiveVoiceCountIsZeroForAnUnknownNode)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (String (sleepProbeSource) + R"YDSP(
+    auto graphOwner = compilePatch (String (sleepProbeSource) + R"YDSP(
         graph G {
             input event midi;
             output stream y;
@@ -7605,7 +7732,8 @@ TEST (YdspJitGraphTests, ActiveVoiceCountIsZeroForAnUnknownNode)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     EXPECT_EQ (0, graph.getActiveVoiceCount ("nope"));
@@ -7622,7 +7750,7 @@ constexpr const char* fanProcessors =
     "processor Gain { input stream in; output stream out; input parameter float g = 1.0; process { out = in * g; } }\n"
     "processor Sub { input stream a; input stream b; output stream out; process { out = a - b; } }\n";
 
-YdspAudioGraph fanCompile (StringRef body, YdspCompiler& compiler)
+std::unique_ptr<YdspAudioGraph> fanCompile (StringRef body, YdspCompiler& compiler)
 {
     return compilePatch (String (fanProcessors) + body, compiler);
 }
@@ -7662,7 +7790,7 @@ TEST (YdspJitGraphTests, FansOutAGraphInputToTwoNodes)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream doubled;
@@ -7674,7 +7802,8 @@ TEST (YdspJitGraphTests, FansOutAGraphInputToTwoNodes)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 2);
@@ -7692,7 +7821,7 @@ TEST (YdspJitGraphTests, SumsTwoSourcesIntoANodeInput)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -7704,7 +7833,8 @@ TEST (YdspJitGraphTests, SumsTwoSourcesIntoANodeInput)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 1);
@@ -7719,7 +7849,7 @@ TEST (YdspJitGraphTests, SumsTwoSourcesIntoAGraphOutput)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -7730,7 +7860,8 @@ TEST (YdspJitGraphTests, SumsTwoSourcesIntoAGraphOutput)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 1);
@@ -7745,7 +7876,7 @@ TEST (YdspJitGraphTests, SumsThreeSourcesIntoOneSlot)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -7757,7 +7888,8 @@ TEST (YdspJitGraphTests, SumsThreeSourcesIntoOneSlot)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const std::vector<float> ones (8, 1.0f);
@@ -7773,7 +7905,7 @@ TEST (YdspJitGraphTests, NodeOutputFeedsAGraphOutputAndANode)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream tap;
@@ -7785,7 +7917,8 @@ TEST (YdspJitGraphTests, NodeOutputFeedsAGraphOutputAndANode)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 2);
@@ -7803,7 +7936,7 @@ TEST (YdspJitGraphTests, NodeOutputFeedsANodeAndAGraphOutputInTheOtherOrder)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream tap;
@@ -7815,7 +7948,8 @@ TEST (YdspJitGraphTests, NodeOutputFeedsANodeAndAGraphOutputInTheOtherOrder)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 2);
@@ -7833,7 +7967,7 @@ TEST (YdspJitGraphTests, NodeOutputDrivesTwoGraphOutputs)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream left;
@@ -7844,7 +7978,8 @@ TEST (YdspJitGraphTests, NodeOutputDrivesTwoGraphOutputs)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 2);
@@ -7862,7 +7997,7 @@ TEST (YdspJitGraphTests, AppliesPerEdgeDelayBeforeSumming)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -7872,7 +8007,8 @@ TEST (YdspJitGraphTests, AppliesPerEdgeDelayBeforeSumming)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 1);
@@ -7890,7 +8026,7 @@ TEST (YdspJitGraphTests, SumsIntoOneSlotWithoutDisturbingTheOther)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             input stream w;
@@ -7901,7 +8037,8 @@ TEST (YdspJitGraphTests, SumsIntoOneSlotWithoutDisturbingTheOther)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const std::vector<float> w { 10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f };
@@ -7917,7 +8054,7 @@ TEST (YdspJitGraphTests, AppliesADelayOnAnEdgeIntoAGraphOutput)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -7927,7 +8064,8 @@ TEST (YdspJitGraphTests, AppliesADelayOnAnEdgeIntoAGraphOutput)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 1);
@@ -7942,7 +8080,7 @@ TEST (YdspJitGraphTests, WiresAGraphInputStraightToAGraphOutput)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -7953,7 +8091,8 @@ TEST (YdspJitGraphTests, WiresAGraphInputStraightToAGraphOutput)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 2);
@@ -7971,7 +8110,7 @@ TEST (YdspJitGraphTests, SumsAGraphInputAndANodeOutputIntoOneGraphOutput)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -7981,7 +8120,8 @@ TEST (YdspJitGraphTests, SumsAGraphInputAndANodeOutputIntoOneGraphOutput)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 1);
@@ -7996,7 +8136,7 @@ TEST (YdspJitGraphTests, SumsFanInOnAFloat64Stream)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor WideGain { input stream float64 in; output stream float64 out; input parameter float64 g = 1.0; process { out = in * g; } }
         graph G {
             input stream float64 x;
@@ -8008,7 +8148,8 @@ TEST (YdspJitGraphTests, SumsFanInOnAFloat64Stream)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     std::vector<double> input (fanInput.begin(), fanInput.end());
@@ -8027,7 +8168,7 @@ TEST (YdspJitGraphTests, FanInSurvivesASecondPrepareAtADifferentBlockSize)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -8039,7 +8180,8 @@ TEST (YdspJitGraphTests, FanInSurvivesASecondPrepareAtADifferentBlockSize)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     for (const int blockSize : { 8, 64, 16 })
     {
@@ -8060,7 +8202,7 @@ TEST (YdspJitGraphTests, AccumulatesMultipleFloat32AndFloat64SourcesCorrectly)
     {
         YdspCompiler compiler;
 
-        auto graph = fanCompile (R"YDSP(
+        auto graphOwner = fanCompile (R"YDSP(
             graph G {
                 input stream x;
                 output stream y;
@@ -8084,7 +8226,8 @@ TEST (YdspJitGraphTests, AccumulatesMultipleFloat32AndFloat64SourcesCorrectly)
         )YDSP",
                                  compiler);
 
-        ASSERT_TRUE (graph.isValid());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         constexpr int blockSize = 37;
         graph.prepare (44100.0, blockSize);
 
@@ -8104,7 +8247,7 @@ TEST (YdspJitGraphTests, AccumulatesMultipleFloat32AndFloat64SourcesCorrectly)
     {
         YdspCompiler compiler;
 
-        auto graph = compilePatch (R"YDSP(
+        auto graphOwner = compilePatch (R"YDSP(
             processor WideGain { input stream float64 in; output stream float64 out; input parameter float64 g = 1.0; process { out = in * g; } }
             graph G {
                 input stream float64 x;
@@ -8128,7 +8271,8 @@ TEST (YdspJitGraphTests, AccumulatesMultipleFloat32AndFloat64SourcesCorrectly)
         )YDSP",
                                    compiler);
 
-        ASSERT_TRUE (graph.isValid());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         constexpr int blockSize = 19;
         graph.prepare (44100.0, blockSize);
 
@@ -8154,7 +8298,7 @@ TEST (YdspJitGraphTests, SplitMergeAlgebraMatchesTheHandWrittenConnectionBlock)
     YdspCompiler algebraCompiler;
     YdspCompiler wiredCompiler;
 
-    auto algebra = fanCompile (R"YDSP(
+    auto algebraOwner = fanCompile (R"YDSP(
         graph G {
             input stream dry;
             output stream wet;
@@ -8162,8 +8306,10 @@ TEST (YdspJitGraphTests, SplitMergeAlgebraMatchesTheHandWrittenConnectionBlock)
         }
     )YDSP",
                                algebraCompiler);
+    ASSERT_TRUE (algebraOwner != nullptr);
+    auto& algebra = *algebraOwner;
 
-    auto wired = fanCompile (R"YDSP(
+    auto wiredOwner = fanCompile (R"YDSP(
         graph G {
             input stream dry;
             output stream wet;
@@ -8173,9 +8319,9 @@ TEST (YdspJitGraphTests, SplitMergeAlgebraMatchesTheHandWrittenConnectionBlock)
         }
     )YDSP",
                              wiredCompiler);
+    ASSERT_TRUE (wiredOwner != nullptr);
+    auto& wired = *wiredOwner;
 
-    ASSERT_TRUE (algebra.isValid());
-    ASSERT_TRUE (wired.isValid());
 
     algebra.prepare (44100.0, 8);
     wired.prepare (44100.0, 8);
@@ -8194,7 +8340,7 @@ TEST (YdspJitGraphTests, SplitMergeCarriesTheIdentityFanThroughToRealEdges)
 {
     YdspCompiler compiler;
 
-    auto graph = fanCompile (R"YDSP(
+    auto graphOwner = fanCompile (R"YDSP(
         graph G {
             input stream dry;
             output stream wet;
@@ -8203,7 +8349,8 @@ TEST (YdspJitGraphTests, SplitMergeCarriesTheIdentityFanThroughToRealEdges)
     )YDSP",
                              compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto out = fanRun (graph, { fanInput }, 1);
@@ -8221,7 +8368,7 @@ TEST (YdspJitGraphTests, RoutedNoteOnSoundsTheDestinationVoiceAtTheRoutedPitch)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Arp {
             input stream trig;
             output event noteOn;
@@ -8245,7 +8392,8 @@ TEST (YdspJitGraphTests, RoutedNoteOnSoundsTheDestinationVoiceAtTheRoutedPitch)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> trig (64, 0.0f);
@@ -8303,8 +8451,8 @@ TEST (YdspJitGraphTests, AnImportedProcessorsEmitStatementSurvivesTheImportClone
     auto result = compiler.compile (patch, tempDir.getChildFile ("Patch.ydsp").getFullPathName());
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> trig (64, 0.0f);
@@ -8336,7 +8484,7 @@ TEST (YdspJitGraphTests, MidiOnlyNodeReceivesEveryHeldNoteWithoutSyntheticSteali
     // releases injected by voice stealing.
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Collector {
             input event midi;
             output parameter float noteOffs;
@@ -8353,7 +8501,8 @@ TEST (YdspJitGraphTests, MidiOnlyNodeReceivesEveryHeldNoteWithoutSyntheticSteali
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     yup::MidiBuffer midiA;
@@ -8376,7 +8525,7 @@ TEST (YdspJitGraphTests, TwoSourceNodesRoutingTheSamePitchDoNotCollideOnOneVoice
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor ArpA {
             input stream trig;
             output event noteOn;
@@ -8423,7 +8572,8 @@ TEST (YdspJitGraphTests, TwoSourceNodesRoutingTheSamePitchDoNotCollideOnOneVoice
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> trigAOn (64, 0.0f);
@@ -8468,7 +8618,7 @@ TEST (YdspJitGraphTests, LatencyAnnotatedEmitterDelaysTheRoutedEventByItsDeclare
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Source [[ latency: 8 ]] {
             input stream trig;
             output event noteOn;
@@ -8491,7 +8641,8 @@ TEST (YdspJitGraphTests, LatencyAnnotatedEmitterDelaysTheRoutedEventByItsDeclare
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> trig (64, 0.0f);
@@ -8517,7 +8668,7 @@ TEST (YdspJitGraphTests, ACompensatedEventStraddlingTheBlockBoundaryCarriesToThe
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Source [[ latency: 100 ]] {
             input stream trig;
             output event noteOn;
@@ -8540,7 +8691,8 @@ TEST (YdspJitGraphTests, ACompensatedEventStraddlingTheBlockBoundaryCarriesToThe
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> trigOn (64, 0.0f);
@@ -8581,7 +8733,7 @@ TEST (YdspJitGraphTests, ACompensatedCarriedEventSurvivesASmallerNextBlock)
     // sample 80 = 64 (end of block 1) + 16 into block 2.
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Source [[ latency: 80 ]] {
             input stream trig;
             output event noteOn;
@@ -8604,7 +8756,8 @@ TEST (YdspJitGraphTests, ACompensatedCarriedEventSurvivesASmallerNextBlock)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> trigOn (64, 0.0f);
@@ -8645,7 +8798,7 @@ TEST (YdspJitGraphTests, FeedbackVoicesEachStartFromTheirOwnScratch)
     // leftover would make the second voice count 2.0 and the mix 3.0.
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Tick {
             output stream out;
             input event midi;
@@ -8663,7 +8816,8 @@ TEST (YdspJitGraphTests, FeedbackVoicesEachStartFromTheirOwnScratch)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> output (64, 0.0f);
@@ -8683,7 +8837,7 @@ TEST (YdspJitGraphTests, CarryQueueOverflowIncrementsTheDroppedOutputEventCounte
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Source [[ latency: 2000 ]] {
             input stream trig;
             output event noteOn;
@@ -8701,7 +8855,8 @@ TEST (YdspJitGraphTests, CarryQueueOverflowIncrementsTheDroppedOutputEventCounte
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64, 64, 32, 1);
 
     const auto before = graph.getDroppedOutputEventCount();
@@ -8725,7 +8880,7 @@ TEST (YdspJitGraphTests, RoutedNoteOnReachesTheHostMidiOutBuffer)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Arp {
             input stream trig;
             output event noteOn;
@@ -8746,7 +8901,8 @@ TEST (YdspJitGraphTests, RoutedNoteOnReachesTheHostMidiOutBuffer)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> trig (64, 0.0f);
@@ -8788,13 +8944,14 @@ TEST (YdspJitGraphTests, ProcessOverMaxBlockSizeReportsBlockTooLarge)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P { input stream in; output stream out; process { out = in * 0.5; } }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     // A 65-sample request must be reported, not silently truncated to 64.
@@ -8819,7 +8976,7 @@ TEST (YdspJitGraphTests, ResetClearsTheDroppedEventCounters)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Source [[ latency: 2000 ]] {
             input stream trig;
             output event noteOn;
@@ -8837,7 +8994,8 @@ TEST (YdspJitGraphTests, ResetClearsTheDroppedEventCounters)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64, 64, 32, 1);
 
     std::vector<float> trig (64, 0.0f);
@@ -8866,7 +9024,7 @@ protected:
     std::array<float, 64> input {};
     std::array<float, 64> output {};
 
-    YdspAudioGraph makeSnapshotGraph()
+    std::unique_ptr<YdspAudioGraph> makeSnapshotGraph()
     {
         return compilePatch (R"YDSP(
             processor Values {
@@ -8892,7 +9050,7 @@ protected:
         )YDSP", compiler);
     }
 
-    YdspAudioGraph makeDelayedGraph (int latency, bool toHost = false)
+    std::unique_ptr<YdspAudioGraph> makeDelayedGraph (int latency, bool toHost = false)
     {
         auto source = String ("processor Source [[ latency: ") + String (latency) + R"YDSP( ]] {
             input stream trig;
@@ -8953,9 +9111,10 @@ protected:
 
 TEST_F (YdspRuntimeSchedulingTests, GettersDoNotConsumeUpdatesAndSnapshotsPreserveAllTypes)
 {
-    auto graph = makeSnapshotGraph();
+    auto graphOwner = makeSnapshotGraph();
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (48000.0, 64);
 
     const auto gain = graph.getParameterSlot ("v.gain");
@@ -8987,9 +9146,10 @@ TEST_F (YdspRuntimeSchedulingTests, GettersDoNotConsumeUpdatesAndSnapshotsPreser
 
 TEST_F (YdspRuntimeSchedulingTests, ReadingSnapshotsDoesNotCreateASecondQueueConsumer)
 {
-    auto graph = makeSnapshotGraph();
+    auto graphOwner = makeSnapshotGraph();
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (48000.0, 64);
 
     const auto gain = graph.getParameterSlot ("v.gain");
@@ -9009,9 +9169,10 @@ TEST_F (YdspRuntimeSchedulingTests, ReadingSnapshotsDoesNotCreateASecondQueueCon
 #if ! YUP_WASM
 TEST_F (YdspRuntimeSchedulingTests, ConcurrentControlReadsAndWritesWithAudioProcessing)
 {
-    auto graph = makeSnapshotGraph();
+    auto graphOwner = makeSnapshotGraph();
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
-    ASSERT_TRUE (graph.isValid());
     graph.prepare (48000.0, 64);
 
     const auto gain = graph.getParameterSlot ("v.gain");
@@ -9042,10 +9203,12 @@ TEST_F (YdspRuntimeSchedulingTests, ConcurrentControlReadsAndWritesWithAudioProc
 
 TEST_F (YdspRuntimeSchedulingTests, DelayedEventsSurviveSeveralVariableSizedBlocks)
 {
-    auto graph = makeDelayedGraph (200);
-    auto hostGraph = makeDelayedGraph (200, true);
-    ASSERT_TRUE (graph.isValid());
-    ASSERT_TRUE (hostGraph.isValid());
+    auto graphOwner = makeDelayedGraph (200);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
+    auto hostGraphOwner = makeDelayedGraph (200, true);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
     graph.prepare (48000.0, 64);
     hostGraph.prepare (48000.0, 64);
     input[0] = 2.0f;
@@ -9073,10 +9236,12 @@ TEST_F (YdspRuntimeSchedulingTests, DelayedEventsSurviveSeveralVariableSizedBloc
 
 TEST_F (YdspRuntimeSchedulingTests, ExactBoundaryEventsUseOffsetZeroOfTheFollowingBlock)
 {
-    auto graph = makeDelayedGraph (128);
-    auto hostGraph = makeDelayedGraph (128, true);
-    ASSERT_TRUE (graph.isValid());
-    ASSERT_TRUE (hostGraph.isValid());
+    auto graphOwner = makeDelayedGraph (128);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
+    auto hostGraphOwner = makeDelayedGraph (128, true);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
     graph.prepare (48000.0, 64);
     hostGraph.prepare (48000.0, 64);
     input[0] = 1.0f;
@@ -9096,9 +9261,10 @@ TEST_F (YdspRuntimeSchedulingTests, ExactBoundaryEventsUseOffsetZeroOfTheFollowi
 
 TEST_F (YdspRuntimeSchedulingTests, ResetDiscardsLongDelayedEvents)
 {
-    auto graph = makeDelayedGraph (200);
+    auto graphOwner = makeDelayedGraph (200);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, 64);
     input[0] = 1.0f;
     ASSERT_EQ (YdspProcessResult::ok, process (graph));
@@ -9116,9 +9282,10 @@ TEST_F (YdspRuntimeSchedulingTests, ResetDiscardsLongDelayedEvents)
 
 TEST_F (YdspRuntimeSchedulingTests, RetainedEventsConsumeCarryCapacityUntilDelivery)
 {
-    auto graph = makeDelayedGraph (200);
+    auto graphOwner = makeDelayedGraph (200);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, 64, 8, 8, 1);
     input[0] = 1.0f;
     ASSERT_EQ (YdspProcessResult::ok, process (graph));
@@ -9138,7 +9305,7 @@ TEST_F (YdspRuntimeSchedulingTests, RetainedEventsConsumeCarryCapacityUntilDeliv
 
 TEST_F (YdspRuntimeSchedulingTests, DenseUnsortedAutomationHasTheSameStableTimelineForEveryVoice)
 {
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             input event midi;
             input parameter float gain = 0.0;
@@ -9155,7 +9322,8 @@ TEST_F (YdspRuntimeSchedulingTests, DenseUnsortedAutomationHasTheSameStableTimel
         }
     )YDSP", compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, 64, 8, 128);
     const auto slot = graph.getParameterSlot ("v.gain");
     std::vector<YdspAutomationEvent> automation;
@@ -9186,7 +9354,7 @@ TEST_F (YdspRuntimeSchedulingTests, DenseUnsortedAutomationHasTheSameStableTimel
 
 TEST_F (YdspRuntimeSchedulingTests, EqualOffsetsApplyAutomationThenSilenceThenHandlersInArrivalOrder)
 {
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             input event midi;
             input parameter float gain = 1.0;
@@ -9204,7 +9372,8 @@ TEST_F (YdspRuntimeSchedulingTests, EqualOffsetsApplyAutomationThenSilenceThenHa
         }
     )YDSP", compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, 64);
 
     const auto slot = graph.getParameterSlot ("v.gain");
@@ -9233,8 +9402,9 @@ TEST_F (YdspRuntimeSchedulingTests, EqualOffsetsApplyAutomationThenSilenceThenHa
 
 TEST_F (YdspRuntimeSchedulingTests, NamedParameterCallsAcceptYupStringsWithoutAmbiguity)
 {
-    auto graph = makeSnapshotGraph();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = makeSnapshotGraph();
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     const String gain ("v.gain"), precise ("v.precise"), counter ("v.counter");
     graph.setParameter (gain, 4.0f);
@@ -9255,8 +9425,9 @@ TEST_F (YdspRuntimeSchedulingTests, NamedParameterCallsAcceptYupStringsWithoutAm
 
 TEST_F (YdspRuntimeSchedulingTests, PreparationRejectsInvalidSettingsWithoutReplacingThePreviousConfiguration)
 {
-    auto graph = makeSnapshotGraph();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = makeSnapshotGraph();
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     EXPECT_EQ (YdspProcessResult::notPrepared, process (graph));
 
@@ -9283,8 +9454,9 @@ TEST_F (YdspRuntimeSchedulingTests, PreparationRejectsInvalidSettingsWithoutRepl
 
 TEST_F (YdspRuntimeSchedulingTests, InvalidRequestsDoNotConsumeParametersOrChangeOutputsAndCounters)
 {
-    auto graph = makeSnapshotGraph();
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = makeSnapshotGraph();
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 64).wasOk());
 
     const int slot = graph.getParameterSlot ("v.gain");
@@ -9366,9 +9538,10 @@ TEST_F (YdspRuntimeSchedulingTests, RateConvertedAutomationIsRejectedBeforeAnyPr
             graph G { input stream x; output stream y; node p = Gain
         )YDSP") + rate + "; connection { x -> p.in; p.out -> y; } }";
 
-        auto graph = compilePatch (source, compiler);
+        auto graphOwner = compilePatch (source, compiler);
 
-        ASSERT_TRUE (graph.isValid());
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, 64).wasOk());
 
         const auto slot = graph.getParameterSlot ("p.gain");
@@ -9399,7 +9572,7 @@ TEST_F (YdspRuntimeSchedulingTests, RateConvertedAutomationIsRejectedBeforeAnyPr
 
 TEST_F (YdspRuntimeSchedulingTests, InvalidMidiDoesNotChangeVoiceStateOrOutputMidi)
 {
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Voice {
             input event midi; output stream out; state float sounding;
             event midi (e: noteOn) { sounding = e.pitch; }
@@ -9409,7 +9582,8 @@ TEST_F (YdspRuntimeSchedulingTests, InvalidMidiDoesNotChangeVoiceStateOrOutputMi
                   connection { midi -> v.midi; v.out -> y; } }
     )YDSP", compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 64).wasOk());
 
     MidiBuffer midi, midiOut;
@@ -9446,9 +9620,10 @@ TEST_F (YdspRuntimeSchedulingTests, InvalidMidiDoesNotChangeVoiceStateOrOutputMi
 
 TEST_F (YdspRuntimeSchedulingTests, RejectedBlockDoesNotAdvanceCarriedEvents)
 {
-    auto graph = makeDelayedGraph (128);
+    auto graphOwner = makeDelayedGraph (128);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 64).wasOk());
 
     input[0] = 1.0f;
@@ -9468,9 +9643,8 @@ TEST_F (YdspRuntimeSchedulingTests, RejectedBlockDoesNotAdvanceCarriedEvents)
 
 TEST (YdspJitGraphTests, ReservedHostMidiOutputCapacityCoversDenseOutputWithoutAllocation)
 {
-    EXPECT_EQ (0u, YdspAudioGraph().getMidiOutputBufferSizeBytes());
     YdspCompiler compiler;
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             output stream out;
             output event noteOn;
@@ -9483,7 +9657,8 @@ TEST (YdspJitGraphTests, ReservedHostMidiOutputCapacityCoversDenseOutputWithoutA
             connection { p.out -> out; p.noteOn -> noteOn; }
         }
     )YDSP", compiler);
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 64, 64, 32, 64).wasOk());
     graph.prewarmKernels();
     MidiBuffer midi;
@@ -9517,7 +9692,7 @@ TEST (YdspJitGraphTests, InPlaceBuffersKeepInputsIntactAcrossNodes)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor Gain { input stream in; output stream out; process { out = in * 0.5; } }
         graph G {
             input stream l; input stream r; output stream outL; output stream outR;
@@ -9527,7 +9702,8 @@ TEST (YdspJitGraphTests, InPlaceBuffersKeepInputsIntactAcrossNodes)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> left (37), right (37);
@@ -9565,7 +9741,7 @@ TEST (YdspJitGraphTests, InPlaceBuffersKeepInputsIntactForPassThroughConnections
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         graph G {
             input stream l; input stream r; output stream outL; output stream outR;
             connection { l -> outR; r -> outL; }
@@ -9573,7 +9749,8 @@ TEST (YdspJitGraphTests, InPlaceBuffersKeepInputsIntactForPassThroughConnections
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> left (37), right (37);
@@ -9599,7 +9776,7 @@ TEST (YdspJitGraphTests, InPlaceBufferSeesItsOwnWritesAtAFixedIndex)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -9611,7 +9788,8 @@ TEST (YdspJitGraphTests, InPlaceBufferSeesItsOwnWritesAtAFixedIndex)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     std::vector<float> buffer (37);
@@ -9649,13 +9827,14 @@ TEST (YdspJitGraphTests, CounterWrapIdiomMatchesTheSourceForEveryOperatorAndStar
                 SCOPED_TRACE (String (op) + " step " + String (step) + " start " + String (start));
 
                 YdspCompiler compiler;
-                auto graph = compilePatch (String ("processor P { output stream out; state int n; init { n = ") + String (start)
+                auto graphOwner = compilePatch (String ("processor P { output stream out; state int n; init { n = ") + String (start)
                                            + "; } process { n = n + " + String (step) + "; if (n " + op
                                            + " 12) { n = 0; } out = float (n) * 0.001; } }"
                                              " graph G { output stream y; node p = P; connection { p.out -> y; } }",
                                            compiler);
 
-                ASSERT_TRUE (graph.isValid());
+                ASSERT_TRUE (graphOwner != nullptr);
+                auto& graph = *graphOwner;
                 ASSERT_TRUE (graph.prepare (44100.0, 64).wasOk());
 
                 std::vector<float> output (40);
@@ -9686,7 +9865,7 @@ TEST (YdspJitGraphTests, StateRotationReadsTheValuesOfThePreviousSample)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -9707,7 +9886,8 @@ TEST (YdspJitGraphTests, StateRotationReadsTheValuesOfThePreviousSample)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (44100.0, 64).wasOk());
 
     std::vector<float> input (64), output (64);
@@ -9738,7 +9918,7 @@ TEST (YdspJitGraphTests, ConstantIndexedStateArrayPersistsAcrossBlocksAndResets)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -9760,7 +9940,8 @@ TEST (YdspJitGraphTests, ConstantIndexedStateArrayPersistsAcrossBlocksAndResets)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (44100.0, 64).wasOk());
 
     std::vector<float> input (96), output (96);

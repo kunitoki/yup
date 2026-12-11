@@ -4508,9 +4508,7 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegen::emit (const YdspTargetTriple&
 }
 
 #if ! YUP_WASM
-namespace
-{
-YdspTargetTriple nativeHostTriple()
+YdspTargetTriple YdspAsmJitCodegen::getNativeHostTarget() noexcept
 {
     YdspTargetTriple target;
 #if YUP_WINDOWS
@@ -4527,7 +4525,6 @@ YdspTargetTriple nativeHostTriple()
 #endif
     return target;
 }
-} // namespace
 
 YdspKernelFn YdspAsmJitCodegen::load (asmjit::JitRuntime& runtime, const YdspTargetTriple& target, const YdspNativeArtifact& artifact, YdspDiagnostics& diagnostics)
 {
@@ -4537,7 +4534,7 @@ YdspKernelFn YdspAsmJitCodegen::load (asmjit::JitRuntime& runtime, const YdspTar
         return nullptr;
     };
 
-    if (target != nativeHostTriple() || sizeof (void*) != 8)
+    if (target != getNativeHostTarget() || sizeof (void*) != 8)
         return fail ("Native artifact target does not match the current process");
     if (artifact.code.empty())
         return fail ("Native artifact has no code");
@@ -4590,7 +4587,7 @@ YdspKernelFn YdspAsmJitCodegen::compile (asmjit::JitRuntime& runtime, const Ydsp
     }
     if (generatedCodeSize != nullptr)
         *generatedCodeSize = artifact.getReference().code.size();
-    return load (runtime, nativeHostTriple(), artifact.getReference(), diagnostics);
+    return load (runtime, getNativeHostTarget(), artifact.getReference(), diagnostics);
 }
 
 YdspEventHandlerFn YdspAsmJitCodegen::compileEventHandler (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize)

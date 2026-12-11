@@ -713,17 +713,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     if (localDiagnostics.hasErrors())
         return nullptr;
 
-    auto fn = std::make_unique<YdspIrFunction>();
-    detail::YdspRingBoundsProof ringProof (processor);
-    YdspIrBuilder::Config builderConfig;
-    builderConfig.provenArrayAccesses = &ringProof.accesses;
-    builderConfig.boundedFloatCasts = &ringProof.casts;
-    builderConfig.boundedIntegerArithmetic = &ringProof.arithmetic;
-    builderConfig.programFunctions = &programFunctions;
-    builderConfig.traceSites = nullptr;
-
-    YdspIrBuilder builder (*fn, processor, localDiagnostics, layout, builderConfig);
-    builder.build();
+    auto fn = YdspIrBuilder::buildProcessKernel (processor, layout, &programFunctions, nullptr, localDiagnostics);
 
     if (localDiagnostics.hasErrors())
         return nullptr;
@@ -1874,7 +1864,7 @@ const YdspOptimizationReport& YdspCompiler::getOptimizationReport() const noexce
 
 //==============================================================================
 
-ResultValue<YdspAudioGraph> YdspCompiler::compile (StringRef source, StringRef importBasePath, ThreadPool* threadPool)
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compile (StringRef source, StringRef importBasePath, ThreadPool* threadPool)
 {
     return compile (source, YdspCompileOptions {}, importBasePath, threadPool);
 }
@@ -1940,7 +1930,7 @@ ResultValue<YdspGeneratedSource> YdspCompiler::generateProjectSource (const File
 
 //==============================================================================
 
-ResultValue<YdspAudioGraph> YdspCompiler::compile (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool)
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compile (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool)
 {
     return compileInternal (source, options, importBasePath, threadPool, nullptr, nullptr, nullptr);
 }
@@ -1977,7 +1967,7 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
     return makeResultValueOk (std::move (bundle));
 }
 
-ResultValue<YdspAudioGraph> YdspCompiler::compileProject (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProject (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
     pimpl->diagnostics = YdspDiagnostics();
     pimpl->optimizationReport = YdspOptimizationReport {};
@@ -1994,7 +1984,7 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileProject (const File& projectFil
     return result;
 }
 
-ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project, StringRef mainOverride, bool validationOnly, YdspGeneratedSource* generatedOutput, const YdspGenerateOptions* generateOptions)
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project, StringRef mainOverride, bool validationOnly, YdspGeneratedSource* generatedOutput, const YdspGenerateOptions* generateOptions)
 {
     pimpl->diagnostics = YdspDiagnostics();
     pimpl->optimizationReport = YdspOptimizationReport {};
@@ -2537,10 +2527,10 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
     YdspSemanticAnalyzer analyzer (diagnostics);
     auto analyzed = analyzer.analyze (std::move (program), ! validationOnly);
     if (analyzed == nullptr || diagnostics.hasErrors())
-        return ResultValue<YdspAudioGraph>::fail (diagnostics.getItem (0).message);
+        return makeResultValueFail (diagnostics.getItem (0).message);
 
     if (validationOnly)
-        return makeResultValueOk (YdspAudioGraph());
+        return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
 
     // 4. Build + optimise IR
     YdspOptimizer optimizer (diagnostics);
@@ -2611,7 +2601,7 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
 
     auto ir = optimizer.build (*analyzed);
     if (ir == nullptr || diagnostics.hasErrors())
-        return ResultValue<YdspAudioGraph>::fail (diagnostics.getItem (0).message);
+        return makeResultValueFail (diagnostics.getItem (0).message);
 
     if (options.emitOptimizationReport)
     {
@@ -2712,7 +2702,7 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
             item.range.sourceId = item.sourceId;
             bundleOutput->diagnostics.add (std::move (item));
         }
-        return makeResultValueOk (YdspAudioGraph());
+        return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
     }
 
     size_t artifactIndex = 0;
@@ -2721,7 +2711,7 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
     if (bundleInput != nullptr)
     {
         for (const auto& candidate : bundleInput->nativeArtifacts)
-            if (candidate.target == nativeHostTriple())
+            if (candidate.target == YdspAsmJitCodegen::getNativeHostTarget())
                 bundledTarget = &candidate;
         if (bundledTarget == nullptr)
             return makeResultValueFail ("Bundle has no native artifact for the current OS and architecture");
@@ -2756,9 +2746,9 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
                                                       target, fastMath, enableUnrolling, hasVectorMath, diagnostics, *generatedOutput);
 
         if (generated.failed())
-            return ResultValue<YdspAudioGraph>::fail (diagnostics.hasErrors() ? diagnostics.getItem (0).message : generated.getErrorMessage());
+            return makeResultValueFail (diagnostics.hasErrors() ? diagnostics.getItem (0).message : generated.getErrorMessage());
 
-        return makeResultValueOk (YdspAudioGraph());
+        return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
     }
 
 #if YUP_WASM
@@ -2811,7 +2801,7 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
 #endif
 
         if (! compiledKernel.isValid())
-            return ResultValue<YdspAudioGraph>::fail (diagnostics.getItem (0).message);
+            return makeResultValueFail (diagnostics.getItem (0).message);
 
         info.function = static_cast<int> (kernelTable.size());
         kernelTable.push_back (compiledKernel);
@@ -2871,7 +2861,7 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
 #endif
 
         if (! handlerFn.isValid())
-            return ResultValue<YdspAudioGraph>::fail (diagnostics.getItem (0).message);
+            return makeResultValueFail (diagnostics.getItem (0).message);
 
         const auto shapeIndex = eventShapeIndex (handler->eventShape);
 
@@ -2905,20 +2895,16 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
     }
 
     // ---- Build the graph ----
-    auto graphPimpl = std::make_unique<YdspAudioGraph::Pimpl>();
+    auto created = YdspAudioGraph::create (description, kernelTable, std::move (kernelOwner));
 
-    if (const auto built = graphPimpl->build (description, kernelTable); built.failed())
-        return ResultValue<YdspAudioGraph>::fail (built.getErrorMessage());
+    if (created.failed())
+        return makeResultValueFail (created.getErrorMessage());
 
-    graphPimpl->kernelOwner = std::move (kernelOwner);
+    auto graph = std::move (created).getValue();
+    YdspOptimizer::buildReport (*ir, graph->report);
+    graph->diagnostics = diagnostics;
 
-    YdspOptimizer::buildReport (*ir, graphPimpl->report);
-    graphPimpl->diagnostics = diagnostics;
-
-    YdspAudioGraph graph;
-    graph.pimpl = std::move (graphPimpl);
-
-    return ResultValue<YdspAudioGraph>::ok (std::move (graph));
+    return makeResultValueOk (std::move (graph));
 }
 
 } // namespace yup

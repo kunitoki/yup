@@ -3546,8 +3546,8 @@ TEST (YdspAsmJitCodegenTests, FourLaneVectorLoweringRespectsSse2VsAvxOnX64)
     ASSERT_TRUE (hostGraph.wasOk()) << hostGraph.getErrorMessage();
 
     constexpr int numSamples = 64;
-    ASSERT_TRUE (scalarGraph.getReference().prepare (48000.0, numSamples).wasOk());
-    ASSERT_TRUE (hostGraph.getReference().prepare (48000.0, numSamples).wasOk());
+    ASSERT_TRUE (scalarGraph.getReference()->prepare (48000.0, numSamples).wasOk());
+    ASSERT_TRUE (hostGraph.getReference()->prepare (48000.0, numSamples).wasOk());
 
     auto input = makeRampCodegen (numSamples, -1.5f);
     std::vector<float> scalarOut (numSamples, 0.0f);
@@ -3560,8 +3560,8 @@ TEST (YdspAsmJitCodegenTests, FourLaneVectorLoweringRespectsSse2VsAvxOnX64)
     std::vector<YdspOutputBuffer> hostOutBufs;
     hostOutBufs.emplace_back (Span<float> (hostOut.data(), static_cast<size_t> (numSamples)));
 
-    scalarGraph.getReference().process (YdspProcessRequest { inBufs, scalarOutBufs, numSamples });
-    hostGraph.getReference().process (YdspProcessRequest { inBufs, hostOutBufs, numSamples });
+    scalarGraph.getReference()->process (YdspProcessRequest { inBufs, scalarOutBufs, numSamples });
+    hostGraph.getReference()->process (YdspProcessRequest { inBufs, hostOutBufs, numSamples });
 
     for (int i = 0; i < numSamples; ++i)
         EXPECT_NEAR (scalarOut[static_cast<size_t> (i)], hostOut[static_cast<size_t> (i)], 1e-6f) << i;

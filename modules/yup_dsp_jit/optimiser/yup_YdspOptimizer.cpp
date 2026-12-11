@@ -180,18 +180,7 @@ std::unique_ptr<YdspIrProgram> YdspOptimizer::build (const YdspAnalyzedProgram& 
         if (diagnostics.hasErrors())
             return nullptr;
 
-        auto function = std::make_unique<YdspIrFunction>();
-
-        detail::YdspRingBoundsProof ringProof (processor);
-        YdspIrBuilder::Config builderConfig;
-        builderConfig.provenArrayAccesses = &ringProof.accesses;
-        builderConfig.boundedFloatCasts = &ringProof.casts;
-        builderConfig.boundedIntegerArithmetic = &ringProof.arithmetic;
-        builderConfig.programFunctions = &program.functions;
-        builderConfig.traceSites = tracingEnabled ? &ir->traceSites : nullptr;
-
-        YdspIrBuilder builder (*function, processor, diagnostics, layout, builderConfig);
-        builder.build();
+        auto function = YdspIrBuilder::buildProcessKernel (processor, layout, &program.functions, tracingEnabled ? &ir->traceSites : nullptr, diagnostics);
 
         // Resolve the voice-activity flag to a byte offset in the scalar
         // segment, whose region order is [f32][i32][f64][i64]. This has to run
