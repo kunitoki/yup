@@ -48,8 +48,8 @@ namespace yup
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK)                                            \
     METHOD (getYupAndroidMidiInputDeviceNameAndIDs, "getYupAndroidMidiInputDeviceNameAndIDs", "()[Ljava/lang/String;")   \
     METHOD (getYupAndroidMidiOutputDeviceNameAndIDs, "getYupAndroidMidiOutputDeviceNameAndIDs", "()[Ljava/lang/String;") \
-    METHOD (openMidiInputPortWithID, "openMidiInputPortWithID", "(IJ)Lorg/kunitoki/yup/YupMidiSupport$YupMidiPort;")     \
-    METHOD (openMidiOutputPortWithID, "openMidiOutputPortWithID", "(I)Lorg/kunitoki/yup/YupMidiSupport$YupMidiPort;")
+    METHOD (openMidiInputPortWithID, "openMidiInputPortWithID", "(IJ)Laudio/yup/YupMidiSupport$YupMidiPort;")     \
+    METHOD (openMidiOutputPortWithID, "openMidiOutputPortWithID", "(I)Laudio/yup/YupMidiSupport$YupMidiPort;")
 
 DECLARE_JNI_CLASS_WITH_MIN_SDK (MidiDeviceManager, "audio/yup/YupMidiSupport$MidiDeviceManager", 23)
 #undef JNI_CLASS_MEMBERS
@@ -253,8 +253,8 @@ private:
 
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK)                                                                                   \
     CALLBACK (handleDevicesChanged, "handleDevicesChanged", "()V")                                                                                              \
-    STATICMETHOD (getAndroidMidiDeviceManager, "getAndroidMidiDeviceManager", "(Landroid/content/Context;)Lorg/kunitoki/yup/YupMidiSupport$MidiDeviceManager;") \
-    STATICMETHOD (getAndroidBluetoothManager, "getAndroidBluetoothManager", "(Landroid/content/Context;)Lorg/kunitoki/yup/YupMidiSupport$BluetoothMidiManager;")
+    STATICMETHOD (getAndroidMidiDeviceManager, "getAndroidMidiDeviceManager", "(Landroid/content/Context;)Laudio/yup/YupMidiSupport$MidiDeviceManager;") \
+    STATICMETHOD (getAndroidBluetoothManager, "getAndroidBluetoothManager", "(Landroid/content/Context;)Laudio/yup/YupMidiSupport$BluetoothMidiManager;")
 
     DECLARE_JNI_CLASS_WITH_BYTECODE (YupMidiSupport, "audio/yup/YupMidiSupport", 23, javaYupMidiSupport)
 #undef JNI_CLASS_MEMBERS

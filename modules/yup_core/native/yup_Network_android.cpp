@@ -54,7 +54,7 @@ DECLARE_JNI_CLASS (StringBuffer, "java/lang/StringBuffer")
 
 //==============================================================================
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK)                                                                                                      \
-    STATICMETHOD (createHTTPStream, "createHTTPStream", "(Ljava/lang/String;Z[BLjava/lang/String;I[ILjava/lang/StringBuffer;ILjava/lang/String;)Lorg/kunitoki/yup/YupHTTPStream;") \
+    STATICMETHOD (createHTTPStream, "createHTTPStream", "(Ljava/lang/String;Z[BLjava/lang/String;I[ILjava/lang/StringBuffer;ILjava/lang/String;)Laudio/yup/YupHTTPStream;") \
     METHOD (connect, "connect", "()Z")                                                                                                                                             \
     METHOD (release, "release", "()V")                                                                                                                                             \
     METHOD (read, "read", "([BI)I")                                                                                                                                                \
