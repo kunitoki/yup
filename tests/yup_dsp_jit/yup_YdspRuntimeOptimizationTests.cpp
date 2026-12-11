@@ -1294,7 +1294,7 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesIntermediateBuffersAndSupportsRepeat
     {
         ASSERT_TRUE (graph.prepare (48000.0, size).wasOk());
 
-        const auto regionBytes = YdspIrFunction::alignStateBytes (static_cast<size_t> (size) * sizeof (float));
+        const auto regionBytes = ydspAlignStateBytes (static_cast<size_t> (size) * sizeof (float));
         EXPECT_EQ (2 * regionBytes, graph.getScratchMemorySizeBytes());
 
         std::vector<float> input (static_cast<size_t> (size), 2.0f);
@@ -1318,7 +1318,7 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesFloat64RegionsAtOddBlockSizes)
 
     ASSERT_TRUE (graph.isValid());
     ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
-    EXPECT_EQ (2u * YdspIrFunction::alignStateBytes (17u * sizeof (double)), graph.getScratchMemorySizeBytes());
+    EXPECT_EQ (2u * ydspAlignStateBytes (17u * sizeof (double)), graph.getScratchMemorySizeBytes());
 
     std::array<double, 17> input {}, output {};
     input.fill (0.25);

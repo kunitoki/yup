@@ -53,6 +53,7 @@ int runYdspCompilerCommand (int argc, char** argv)
 {
     File input;
     File output;
+    File dependencyFile;
     bool fastMath = false;
     String mainOverride;
     std::vector<YdspTargetTriple> targets;
@@ -89,6 +90,12 @@ int runYdspCompilerCommand (int argc, char** argv)
         if (argument == "--output" && i + 1 < argc)
         {
             output = File::getCurrentWorkingDirectory().getChildFile (argv[++i]);
+            continue;
+        }
+
+        if (argument == "--depfile" && i + 1 < argc)
+        {
+            dependencyFile = File::getCurrentWorkingDirectory().getChildFile (argv[++i]);
             continue;
         }
 
@@ -134,6 +141,12 @@ int runYdspCompilerCommand (int argc, char** argv)
     if (saved.failed())
     {
         std::cerr << saved.getErrorMessage().toStdString() << "\n";
+        return 3;
+    }
+
+    if (dependencyFile != File() && ! writeYdspDependencyFile (dependencyFile, output, input, compiler.getDiagnostics().getSourceIds()))
+    {
+        std::cerr << "Failed to write " << dependencyFile.getFullPathName().toStdString() << "\n";
         return 3;
     }
 

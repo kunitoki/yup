@@ -110,7 +110,8 @@ lock-free patterns to talk to the UI, are in
 **[YDSP](ydsp/index.md)**
 
 - [YDSP](ydsp/index.md) - a realtime audio DSP language JIT-compiled to native
-  code while the application runs.
+  code while the application runs, or [compiled into it](ydsp/generated-c.md)
+  when it is built.
 
 **User interface**
 
@@ -125,6 +126,8 @@ lock-free patterns to talk to the UI, are in
   polyphonic instrument, built in every format and as a standalone app.
 - [cmajor](https://github.com/kunitoki/yup/tree/main/examples/cmajor) - a synth
   written in Cmajor, as a plugin and a standalone app.
+- [ydsp](https://github.com/kunitoki/yup/tree/main/examples/ydsp) - the same
+  synth written in YDSP, compiled into a plugin and a standalone app.
 - [Retrace](https://github.com/kunitoki/retrace) - a spectral FM synthesiser, a full plugin in a
   repository of its own.
 - [graphics](https://github.com/kunitoki/yup/tree/main/examples/graphics) -

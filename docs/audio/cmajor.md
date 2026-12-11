@@ -163,6 +163,6 @@ processor.dispatchOutputEvents ([this] (const yup::String& endpointID, yup::uint
 - [Writing plugins](plugin-client.md) - the formats a processor is built as.
 - [Audio GUI](audio-gui.md) - the generic editor and parameter binding.
 - [YDSP](ydsp/index.md) - the DSP language of YUP, compiled while the
-  application runs.
+  application runs, or [into it](ydsp/generated-c.md) the way a Cmajor patch is.
 - [cmajor example](https://github.com/kunitoki/yup/tree/main/examples/cmajor) -
   a small synth as a plugin and a standalone application.

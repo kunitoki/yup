@@ -33,8 +33,8 @@ yup_standalone_app (
     TARGET_NAME ${target_name}
     TARGET_VERSION ${target_version}
     TARGET_IDE_GROUP "Examples"
-    TARGET_APP_ID "org.yup.${target_name}"
-    TARGET_APP_NAMESPACE "org.yup"
+    TARGET_APP_ID "audio.yup.${target_name}"
+    TARGET_APP_NAMESPACE "audio.yup"
     DEFINITIONS
         "YUP_DOCSIMG_PATH=\"${CMAKE_CURRENT_LIST_DIR}\""
     PRECOMPILE_HEADERS

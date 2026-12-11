@@ -73,35 +73,30 @@ int YdspAudioGraph::getLatencySamples() const noexcept
 
 int YdspAudioGraph::getParameterCount() const noexcept
 {
-    return pimpl != nullptr ? static_cast<int> (pimpl->paramInfos.size()) : 0;
+    return pimpl != nullptr ? static_cast<int> (pimpl->parameterBank.getParameterInfos().size()) : 0;
 }
 
 const YdspParameterInfo& YdspAudioGraph::getParameterInfo (int slot) const noexcept
 {
     static const YdspParameterInfo empty;
 
-    if (pimpl == nullptr || slot < 0 || static_cast<size_t> (slot) >= pimpl->paramInfos.size())
+    if (pimpl == nullptr)
         return empty;
 
-    return pimpl->paramInfos[static_cast<size_t> (slot)];
+    const auto& infos = pimpl->parameterBank.getParameterInfos();
+    return slot >= 0 && static_cast<size_t> (slot) < infos.size() ? infos[static_cast<size_t> (slot)] : empty;
 }
 
 YdspElementType YdspAudioGraph::getParameterType (StringRef qualifiedName) const noexcept
 {
-    if (pimpl == nullptr)
-        return YdspElementType::float32;
+    const auto slot = getParameterSlot (qualifiedName);
 
-    const auto slot = pimpl->paramSlot (qualifiedName);
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->paramSlotTypes.size())
-        return YdspElementType::float32;
-
-    return detail::toElementType (pimpl->paramSlotTypes[static_cast<size_t> (slot)]);
+    return slot >= 0 ? detail::toElementType (pimpl->parameterBank.getParameterType (slot)) : YdspElementType::float32;
 }
 
 bool YdspAudioGraph::hasParameter (StringRef qualifiedName) const noexcept
 {
-    return pimpl != nullptr && pimpl->paramSlot (qualifiedName) >= 0;
+    return getParameterSlot (qualifiedName) >= 0;
 }
 
 float YdspAudioGraph::getParameter (StringRef qualifiedName) const noexcept
@@ -111,17 +106,7 @@ float YdspAudioGraph::getParameter (StringRef qualifiedName) const noexcept
 
 float YdspAudioGraph::getParameterBySlot (int slot) const noexcept
 {
-    if (pimpl == nullptr)
-        return 0.0f;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->paramSlotTypes.size()
-        || pimpl->paramSlotTypes[static_cast<size_t> (slot)] != YdspValueType::float32Type)
-        return 0.0f;
-
-    float value = 0.0f;
-    const auto bits = pimpl->parameterSnapshots[static_cast<size_t> (slot)].load (std::memory_order_relaxed);
-    std::memcpy (&value, &bits, sizeof (value));
-    return value;
+    return pimpl != nullptr ? pimpl->parameterBank.readParameter<float> (slot, YdspValueType::float32Type) : 0.0f;
 }
 
 void YdspAudioGraph::setParameter (StringRef qualifiedName, float value)
@@ -131,18 +116,8 @@ void YdspAudioGraph::setParameter (StringRef qualifiedName, float value)
 
 void YdspAudioGraph::setParameterBySlot (int slot, float value)
 {
-    if (pimpl == nullptr)
-        return;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->paramSlotTypes.size()
-        || pimpl->paramSlotTypes[static_cast<size_t> (slot)] != YdspValueType::float32Type)
-        return;
-
-    uint64_t bits = 0;
-    std::memcpy (&bits, &value, sizeof (value));
-
-    if (! pimpl->pushHostParam (slot, bits))
-        pimpl->droppedEventCount.fetch_add (1, std::memory_order_relaxed);
+    if (pimpl != nullptr)
+        pimpl->queueParameter (slot, YdspValueType::float32Type, value);
 }
 
 double YdspAudioGraph::getDoubleParameter (StringRef qualifiedName) const noexcept
@@ -152,17 +127,7 @@ double YdspAudioGraph::getDoubleParameter (StringRef qualifiedName) const noexce
 
 double YdspAudioGraph::getDoubleParameterBySlot (int slot) const noexcept
 {
-    if (pimpl == nullptr)
-        return 0.0;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->paramSlotTypes.size()
-        || pimpl->paramSlotTypes[static_cast<size_t> (slot)] != YdspValueType::float64Type)
-        return 0.0;
-
-    double value = 0.0;
-    const auto bits = pimpl->parameterSnapshots[static_cast<size_t> (slot)].load (std::memory_order_relaxed);
-    std::memcpy (&value, &bits, sizeof (value));
-    return value;
+    return pimpl != nullptr ? pimpl->parameterBank.readParameter<double> (slot, YdspValueType::float64Type) : 0.0;
 }
 
 void YdspAudioGraph::setDoubleParameter (StringRef qualifiedName, double value)
@@ -172,18 +137,8 @@ void YdspAudioGraph::setDoubleParameter (StringRef qualifiedName, double value)
 
 void YdspAudioGraph::setDoubleParameterBySlot (int slot, double value)
 {
-    if (pimpl == nullptr)
-        return;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->paramSlotTypes.size()
-        || pimpl->paramSlotTypes[static_cast<size_t> (slot)] != YdspValueType::float64Type)
-        return;
-
-    uint64_t bits = 0;
-    std::memcpy (&bits, &value, sizeof (value));
-
-    if (! pimpl->pushHostParam (slot, bits))
-        pimpl->droppedEventCount.fetch_add (1, std::memory_order_relaxed);
+    if (pimpl != nullptr)
+        pimpl->queueParameter (slot, YdspValueType::float64Type, value);
 }
 
 int64_t YdspAudioGraph::getIntParameter (StringRef qualifiedName) const noexcept
@@ -193,17 +148,7 @@ int64_t YdspAudioGraph::getIntParameter (StringRef qualifiedName) const noexcept
 
 int64_t YdspAudioGraph::getIntParameterBySlot (int slot) const noexcept
 {
-    if (pimpl == nullptr)
-        return 0;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->paramSlotTypes.size()
-        || pimpl->paramSlotTypes[static_cast<size_t> (slot)] != YdspValueType::int64Type)
-        return 0;
-
-    int64_t value = 0;
-    const auto bits = pimpl->parameterSnapshots[static_cast<size_t> (slot)].load (std::memory_order_relaxed);
-    std::memcpy (&value, &bits, sizeof (value));
-    return value;
+    return pimpl != nullptr ? pimpl->parameterBank.readParameter<int64_t> (slot, YdspValueType::int64Type) : 0;
 }
 
 void YdspAudioGraph::setIntParameter (StringRef qualifiedName, int64_t value)
@@ -213,30 +158,18 @@ void YdspAudioGraph::setIntParameter (StringRef qualifiedName, int64_t value)
 
 void YdspAudioGraph::setIntParameterBySlot (int slot, int64_t value)
 {
-    if (pimpl == nullptr)
-        return;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->paramSlotTypes.size()
-        || pimpl->paramSlotTypes[static_cast<size_t> (slot)] != YdspValueType::int64Type)
-        return;
-
-    uint64_t bits = 0;
-    std::memcpy (&bits, &value, sizeof (value));
-
-    if (! pimpl->pushHostParam (slot, bits))
-        pimpl->droppedEventCount.fetch_add (1, std::memory_order_relaxed);
+    if (pimpl != nullptr)
+        pimpl->queueParameter (slot, YdspValueType::int64Type, value);
 }
 
 int YdspAudioGraph::getParameterSlot (StringRef qualifiedName) const noexcept
 {
-    return pimpl != nullptr ? pimpl->paramSlot (qualifiedName) : -1;
+    return pimpl != nullptr ? pimpl->parameterBank.findParameter (qualifiedName) : -1;
 }
 
 bool YdspAudioGraph::supportsSampleAccurateAutomation (int slot) const noexcept
 {
-    if (pimpl == nullptr || slot < 0
-        || static_cast<size_t> (slot) >= pimpl->paramSlotTypes.size()
-        || pimpl->paramSlotTypes[static_cast<size_t> (slot)] != YdspValueType::float32Type)
+    if (pimpl == nullptr || ! pimpl->parameterBank.isParameter (slot, YdspValueType::float32Type))
         return false;
 
     for (const auto& [nodeIndex, localIndex] : pimpl->paramSlotToNode[static_cast<size_t> (slot)])
@@ -287,20 +220,21 @@ uint64_t YdspAudioGraph::getDroppedOutputEventCount() const noexcept
 
 int YdspAudioGraph::getOutputValueCount() const noexcept
 {
-    return pimpl != nullptr ? static_cast<int> (pimpl->meterSlotNames.size()) : 0;
+    return pimpl != nullptr ? static_cast<int> (pimpl->parameterBank.getMeterNames().size()) : 0;
 }
 
 int YdspAudioGraph::getOutputValueSlot (StringRef qualifiedName) const noexcept
 {
-    return pimpl != nullptr ? pimpl->meterSlot (qualifiedName) : -1;
+    return pimpl != nullptr ? pimpl->parameterBank.findMeter (qualifiedName) : -1;
 }
 
 String YdspAudioGraph::getOutputValueName (int slot) const noexcept
 {
-    if (pimpl == nullptr || slot < 0 || static_cast<size_t> (slot) >= pimpl->meterSlotNames.size())
+    if (pimpl == nullptr)
         return {};
 
-    return pimpl->meterSlotNames[static_cast<size_t> (slot)];
+    const auto& names = pimpl->parameterBank.getMeterNames();
+    return slot >= 0 && static_cast<size_t> (slot) < names.size() ? names[static_cast<size_t> (slot)] : String();
 }
 
 float YdspAudioGraph::getOutputValue (StringRef qualifiedName) const noexcept
@@ -310,18 +244,7 @@ float YdspAudioGraph::getOutputValue (StringRef qualifiedName) const noexcept
 
 float YdspAudioGraph::getOutputValueBySlot (int slot) const noexcept
 {
-    if (pimpl == nullptr)
-        return 0.0f;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->meterSlotTypes.size()
-        || static_cast<size_t> (slot) >= pimpl->meterOffsets.size()
-        || pimpl->meterSlotTypes[static_cast<size_t> (slot)] != YdspValueType::float32Type)
-        return 0.0f;
-
-    float value = 0.0f;
-    const auto bits = pimpl->meterSnapshots[static_cast<size_t> (slot)].load (std::memory_order_relaxed);
-    std::memcpy (&value, &bits, sizeof (value));
-    return value;
+    return pimpl != nullptr ? pimpl->parameterBank.readMeter<float> (slot, YdspValueType::float32Type) : 0.0f;
 }
 
 double YdspAudioGraph::getDoubleOutputValue (StringRef qualifiedName) const noexcept
@@ -331,18 +254,7 @@ double YdspAudioGraph::getDoubleOutputValue (StringRef qualifiedName) const noex
 
 double YdspAudioGraph::getDoubleOutputValueBySlot (int slot) const noexcept
 {
-    if (pimpl == nullptr)
-        return 0.0;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->meterSlotTypes.size()
-        || static_cast<size_t> (slot) >= pimpl->meterOffsets.size()
-        || pimpl->meterSlotTypes[static_cast<size_t> (slot)] != YdspValueType::float64Type)
-        return 0.0;
-
-    double value = 0.0;
-    const auto bits = pimpl->meterSnapshots[static_cast<size_t> (slot)].load (std::memory_order_relaxed);
-    std::memcpy (&value, &bits, sizeof (value));
-    return value;
+    return pimpl != nullptr ? pimpl->parameterBank.readMeter<double> (slot, YdspValueType::float64Type) : 0.0;
 }
 
 int64_t YdspAudioGraph::getIntOutputValue (StringRef qualifiedName) const noexcept
@@ -352,18 +264,7 @@ int64_t YdspAudioGraph::getIntOutputValue (StringRef qualifiedName) const noexce
 
 int64_t YdspAudioGraph::getIntOutputValueBySlot (int slot) const noexcept
 {
-    if (pimpl == nullptr)
-        return 0;
-
-    if (slot < 0 || static_cast<size_t> (slot) >= pimpl->meterSlotTypes.size()
-        || static_cast<size_t> (slot) >= pimpl->meterOffsets.size()
-        || pimpl->meterSlotTypes[static_cast<size_t> (slot)] != YdspValueType::int64Type)
-        return 0;
-
-    int64_t value = 0;
-    const auto bits = pimpl->meterSnapshots[static_cast<size_t> (slot)].load (std::memory_order_relaxed);
-    std::memcpy (&value, &bits, sizeof (value));
-    return value;
+    return pimpl != nullptr ? pimpl->parameterBank.readMeter<int64_t> (slot, YdspValueType::int64Type) : 0;
 }
 
 int YdspAudioGraph::getActiveVoiceCount (StringRef nodeName) const noexcept
@@ -406,15 +307,7 @@ int YdspAudioGraph::getActiveVoiceCount (StringRef nodeName) const noexcept
         }
 
         if (activityMember < 0)
-        {
-            int count = 0;
-
-            for (const auto& slot : group.voiceSlots)
-                if (slot.held)
-                    ++count;
-
-            return count;
-        }
+            return group.getNumHeldVoices();
 
         const auto& node = pimpl->nodes[static_cast<size_t> (activityMember)];
 

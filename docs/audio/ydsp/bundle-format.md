@@ -209,7 +209,8 @@ Diagnostics are retained for inspection. This chunk is optional.
 
 The loader checks chunk bounds, required metadata/version/source records,
 source uniqueness, import references, native-target uniqueness, symbol-slot
-bounds and WebAssembly headers. At least one target must be present.
+bounds and WebAssembly headers. At least one target must be present, and a
+bundle larger than 256 MiB is rejected.
 Instantiation also checks that the selected target's kernel count matches
 the graph reconstructed from the sources.
 
@@ -228,11 +229,19 @@ yup_dsp_compiler --inspect patch.ydsb --list
 WebAssembly is included by default; without `--target` the bundle is
 WebAssembly-only. `--fast-math` enables relaxed numerical transformations.
 
-For CMake projects, `yup_add_ydsp_bundle()` invokes the host compiler at build
-time. Include the native targets your application will instantiate:
+For CMake projects, `yup_add_ydsp_bundle()` compiles and embeds a bundle when
+building: the compiler is built for the host by the first build needing it, and
+editing the source or a file it imports compiles the bundle again without CMake
+running. Include the native targets your application will instantiate:
 
 ```cmake
 yup_add_ydsp_bundle (MyPatch
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/patch.ydsp"
     TARGETS macos-arm64 windows-x64)
 ```
+
+See the [CMake API](../../build-system/cmake-api.md#yup_add_ydsp_bundle). A
+bundle is machine code loaded while the application runs, and needs the
+compiler to rebuild the graph it belongs to. A patch known when the application
+is built can instead be [compiled into it](generated-c.md), with no compiler in
+the binary.

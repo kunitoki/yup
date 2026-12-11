@@ -1040,7 +1040,10 @@ already-compensated audio its source node produces in the same block.
 #### Voice banks and voice modes
 
 `node v = Voice[8];` runs eight independent copies of the processor
-(independent per-voice state, shared parameters) and sums their outputs.
+(independent per-voice state, shared parameters) and sums their outputs. A
+voice may declare several float32 output streams, such as the two sides of a
+stereo voice (`output stream outL, outR;`): each is summed across the voices
+on its own.
 `Voice[1]` (or a bare `Voice`) is a degenerate one-voice bank and still
 receives MIDI. A voice bank is only legal on processors that declare event
 handlers, and event-driven nodes cannot use oversampling.
@@ -1075,8 +1078,8 @@ filter and delay - so two simultaneous notes never share effect state. The
 runtime keeps one kernel per member and N state slices; only the *unit* the
 voice loop wraps around changes (voice-major over the group's members, with
 intra-group delay rings strided per voice). A banked graph must declare at
-least one `input event` and exactly one float32 output stream, and contain at
-least one member that declares an event handler. Members must be ordinary
+least one `input event` and at least one output stream, all of them float32,
+and contain at least one member that declares an event handler. Members must be ordinary
 single-voice float32 processors: nested voice banks, per-member
 over/undersampling and midi-only members are all rejected. Annotations are
 accepted on the banked instantiation only (`mode: mono` is still rejected on
@@ -1532,7 +1535,7 @@ an explicit diagnostic:
 | Rejected | Why |
 |----------|-----|
 | `node v = Chain[8];` where `Chain` has no `input event` | a banked graph must be event-driven: a bank replicates state per voice, and only events create voices |
-| `node v = Chain[8];` where `Chain` does not declare exactly one float32 output stream | the group's per-voice summing path needs one float32 output to sum into |
+| `node v = Chain[8];` where `Chain` declares no output stream, or one that is not float32 | the group's per-voice summing path sums float32 outputs |
 | `node v = Chain[8];` where no member declares an event handler | nothing in the chain would ever respond to a note |
 | `node v = Chain[8];` with `[[ mode: mono ]]` | mono needs exactly one voice; use a single-voice processor instead |
 | `node v = Outer[8];` where `Outer` itself contains a banked graph | nested voice banks are not supported (a bank inside a bank would need two-level voice state) |
@@ -2009,15 +2012,15 @@ before starting audio, that the patch fits its CPU budget.
 - Mono streams only (the ABI already passes `float*` arrays; multichannel is a
   natural extension). `stream[N]` with `N != 1` is a compile error rather than
   a silently-truncated channel count. An event-driven processor with at least
-  one audio stream must declare exactly one float32 output stream (the
-  runtime's per-voice summing path); a processor with no streams at all
-  (MIDI-only) is exempt.
+  one audio stream must declare at least one output stream, and its output
+  streams must be float32 (the runtime's per-voice summing path); a processor
+  with no streams at all (MIDI-only) is exempt.
 - A subgraph that declares any `input event` can be instantiated as a node
   only when the instantiation is a voice bank (`Sub[4]`); a plain
   single-voice instantiation is rejected, because graph-scope event handling
   is what the bank's group-level routing is built on. The bank itself must
-  expose the event input, one float32 output stream and at least one
-  event-handler member.
+  expose the event input, float32 output streams (at least one) and at least
+  one event-handler member.
 - Nested voice banks (a banked graph inside another banked graph) are not
   supported in v1; a banked graph's members must be ordinary single-voice
   float32 processors with no per-member rate change.
@@ -2141,6 +2144,7 @@ sources:
 a nonempty list of explicit `.ydsp` paths. Paths resolve relative to the
 manifest's directory; duplicate paths and missing files are errors. Wildcards
 are not expanded. Every file reached through imports must appear in the list.
+A manifest or a source larger than 16 MiB is rejected.
 
 Optional metadata fields `id`, `name`, `version`, `description`,
 `manufacturer`, `author`, `license` and `category` must be strings;

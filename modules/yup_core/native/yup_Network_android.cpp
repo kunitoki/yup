@@ -63,7 +63,7 @@ DECLARE_JNI_CLASS (StringBuffer, "java/lang/StringBuffer")
     METHOD (isExhausted, "isExhausted", "()Z")                                                                                                                                     \
     METHOD (setPosition, "setPosition", "(J)Z")
 
-DECLARE_JNI_CLASS_WITH_BYTECODE (HTTPStream, "org/kunitoki/yup/YupHTTPStream", 16, javaYupHttpStream)
+DECLARE_JNI_CLASS_WITH_BYTECODE (HTTPStream, "audio/yup/YupHTTPStream", 16, javaYupHttpStream)
 #undef JNI_CLASS_MEMBERS
 
 //==============================================================================

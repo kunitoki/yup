@@ -74,7 +74,7 @@ TEST_F (YdspProjectTests, ParsesYamlMetadataAndSourceList)
     YdspDiagnostics diagnostics;
     auto parsed = YdspProject::parse (
         "formatVersion: 1\nmain: Main\nsources:\n  - Main.ydsp\n  - lib/Math.ydsp\n"
-        "id: org.yup.test\nname: 'Patch: test'\nversion: \"1.0\"\nisInstrument: false\n"
+        "id: audio.yup.test\nname: 'Patch: test'\nversion: \"1.0\"\nisInstrument: false\n"
         "description: |\n  A reusable patch.\n  With explicit imports.\n",
         manifest, diagnostics);
     ASSERT_TRUE (parsed.wasOk()) << diagnostics.toString();

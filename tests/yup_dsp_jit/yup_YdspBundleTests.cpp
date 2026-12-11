@@ -153,6 +153,18 @@ TEST (YdspBundleTests, RejectsCorruptHeader)
     EXPECT_TRUE (YdspBundle::loadFromMemoryBlock (bytes).failed());
 }
 
+TEST (YdspBundleTests, RejectsBundlesPastTheSizeLimit)
+{
+    MemoryOutputStream header;
+    header.write ("RIFF", 4);
+    header.writeInt (std::numeric_limits<int>::max());
+    header.write ("YDSP", 4);
+
+    const auto loaded = YdspBundle::loadFromData (header.getData(), header.getDataSize());
+    ASSERT_TRUE (loaded.failed());
+    EXPECT_TRUE (loaded.getErrorMessage().contains ("too large"));
+}
+
 TEST (YdspBundleTests, RejectsOldLanguageVersionWithParameterMigrationDiagnostic)
 {
     YdspCompiler compiler;

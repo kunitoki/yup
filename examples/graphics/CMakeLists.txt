@@ -223,8 +223,8 @@ yup_standalone_app (
     TARGET_NAME ${target_name}
     TARGET_VERSION ${target_version}
     TARGET_IDE_GROUP "Examples"
-    TARGET_APP_ID "org.yup.${target_name}"
-    TARGET_APP_NAMESPACE "org.yup"
+    TARGET_APP_ID "audio.yup.${target_name}"
+    TARGET_APP_NAMESPACE "audio.yup"
     PTHREAD_POOL_SIZE 16
     STACK_SIZE 4194304
     DEFINITIONS

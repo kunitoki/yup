@@ -210,17 +210,6 @@ struct YdspStmt
 using YdspStmtPtr = std::unique_ptr<YdspStmt>;
 
 //==============================================================================
-/** The endpoint kinds of processors and graphs. */
-enum class YdspEndpointKind
-{
-    inputStream,
-    outputStream,
-    inputParameter,  // parameter (read by kernels, written by the host)
-    outputParameter, // meter (written by kernels, read by the host)
-    inputEvent,  // a MIDI-style event input (noteOn/noteOff at processor scope, midi at graph scope)
-    outputEvent   // a MIDI-style event output (noteOn/noteOff at processor scope, midi at graph scope)
-};
-
 /** A processor or graph endpoint declaration. */
 struct YdspEndpointDecl
 {

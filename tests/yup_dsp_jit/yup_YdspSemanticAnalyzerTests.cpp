@@ -2602,7 +2602,63 @@ TEST (YdspSemanticAnalyzerTests, RejectsEventDrivenProcessorWithInputStreamButNo
 
     bool found = false;
     for (int i = 0; i < diagnostics.getCount(); ++i)
-        if (diagnostics.getItem (i).message.contains ("must declare exactly one output stream"))
+        if (diagnostics.getItem (i).message.contains ("must declare an output stream"))
+            found = true;
+
+    EXPECT_TRUE (found);
+}
+
+TEST (YdspSemanticAnalyzerTests, AcceptsEventDrivenProcessorWithSeveralOutputStreams)
+{
+    YdspDiagnostics diagnostics;
+
+    auto analyzed = analyze (R"YDSP(
+        processor P {
+            input event midi;
+            output stream outL, outR;
+            event midi (e: noteOn) { }
+            process { outL = 0.0; outR = 0.0; }
+        }
+        graph G {
+            input event midi;
+            output stream l, r;
+            node p = P[4];
+            connection { midi -> p.midi; p.outL -> l; p.outR -> r; }
+        }
+    )YDSP",
+                             diagnostics);
+
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, analyzed);
+    EXPECT_TRUE (analyzed->graph.nodes[0].isEventDriven);
+    EXPECT_FALSE (analyzed->graph.nodes[0].isMidiOnly);
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsEventDrivenProcessorWithAnOutputStreamThatIsNotFloat32)
+{
+    YdspDiagnostics diagnostics;
+
+    analyze (R"YDSP(
+        processor P {
+            input event midi;
+            output stream float64 wide;
+            output stream narrow;
+            event midi (e: noteOn) { }
+            process { wide = 0.0; narrow = 0.0; }
+        }
+        graph G {
+            input event midi;
+            output stream float64 x;
+            output stream y;
+            node p = P;
+            connection { midi -> p.midi; p.wide -> x; p.narrow -> y; }
+        }
+    )YDSP",
+             diagnostics);
+
+    bool found = false;
+    for (int i = 0; i < diagnostics.getCount(); ++i)
+        if (diagnostics.getItem (i).message.contains ("must declare float32 output streams"))
             found = true;
 
     EXPECT_TRUE (found);

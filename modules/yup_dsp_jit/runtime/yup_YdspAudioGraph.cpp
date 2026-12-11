@@ -63,6 +63,9 @@ extern "C" void EMSCRIPTEN_KEEPALIVE ydspCommitOutputEvent (YdspOutputEventQueue
 extern "C" void ydspCommitOutputEvent (YdspOutputEventQueue* queue, int64_t shapeTag, int32_t sampleOffset, int32_t endpointIndex)
 #endif
 {
+    if (queue == nullptr)
+        return;
+
     if (queue->entries.size() < queue->entries.capacity())
     {
         queue->entries.push_back ({ sampleOffset, endpointIndex, shapeTag, queue->staging });
@@ -100,7 +103,7 @@ bool YdspAudioGraph::isValid() const noexcept
 
 extern "C" void ydspTraceInt (YdspTraceQueue* queue, int32_t slot, int64_t value)
 {
-    if (queue != nullptr && slot >= 0 && slot < 8)
+    if (queue != nullptr && slot >= 0 && static_cast<size_t> (slot) < YdspTraceQueue::maxValues)
         queue->staging.values[static_cast<size_t> (slot)] = std::bit_cast<uint64_t> (value);
 }
 
@@ -118,7 +121,7 @@ EMSCRIPTEN_KEEPALIVE
 #endif
 void ydspTraceFloat (YdspTraceQueue* queue, int32_t slot, double value)
 {
-    if (queue != nullptr && slot >= 0 && slot < 8)
+    if (queue != nullptr && slot >= 0 && static_cast<size_t> (slot) < YdspTraceQueue::maxValues)
         queue->staging.values[static_cast<size_t> (slot)] = std::bit_cast<uint64_t> (value);
 }
 
@@ -237,30 +240,11 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
     pimpl->droppedEventCount.store (0, std::memory_order_relaxed);
     pimpl->ensureEventInputs();
 
-    const auto prepareConnectionDelay = [maxBlockSize] (Pimpl::StreamConnection& connection, int voiceCount = 1)
-    {
-        const bool strided = connection.readsVoiceScratch && voiceCount > 1;
-        const auto lanes = static_cast<size_t> (strided ? voiceCount : 1);
-
-        connection.delayWritePos.assign (lanes, 0);
-
-        if (connection.delaySamples <= 0)
-        {
-            connection.delayData.clear();
-            connection.delayOutput.clear();
-            return;
-        }
-
-        const auto ring = static_cast<size_t> (connection.delaySamples + maxBlockSize);
-        connection.delayData.assign (ring * lanes, 0.0f);
-        connection.delayOutput.assign (static_cast<size_t> (maxBlockSize), 0.0f);
-    };
-
     size_t stateBytes = 0;
 
     for (auto& node : pimpl->nodes)
     {
-        stateBytes = YdspIrFunction::alignStateBytes (stateBytes);
+        stateBytes = ydspAlignStateBytes (stateBytes);
         node.stateOffset = static_cast<int> (stateBytes);
         stateBytes += node.stateSize * static_cast<size_t> (node.voiceCount);
 
@@ -289,118 +273,18 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
                 node.voiceScratchPtrs[static_cast<size_t> (ch)] = node.voiceScratch.data() + static_cast<size_t> (ch) * static_cast<size_t> (maxBlockSize);
         }
 
-        if (node.rateMultiplier > 1 && node.numOutputs > 0 && (node.numInputs == node.numOutputs || node.numInputs == 0))
-        {
-            const auto factor = node.rateMultiplier;
-            const auto osBlockSize = maxBlockSize * factor;
-            const auto channels = jmax (node.numInputs, node.numOutputs);
+        // A node of other rates or stream counts runs at the rate of the graph
+        jassert (node.rateConverter != nullptr || (node.rateMultiplier == 1 && node.rateDivider == 1));
 
-            node.oversampleInPtrs.resize (static_cast<size_t> (node.numInputs));
-            node.oversampleOutPtrs.resize (static_cast<size_t> (node.numOutputs));
-
-            if (node.numInputs > 0)
-            {
-                node.oversampleInputBuf.assign (static_cast<size_t> (node.numInputs * osBlockSize), 0.0f);
-            }
-            else
-            {
-                node.oversampleZeroBuf.assign (static_cast<size_t> (node.numOutputs * osBlockSize), 0.0f);
-                node.oversampleZeroInPtrs.resize (static_cast<size_t> (node.numOutputs));
-
-                for (int ch = 0; ch < node.numOutputs; ++ch)
-                    node.oversampleZeroInPtrs[static_cast<size_t> (ch)] = node.oversampleZeroBuf.data() + static_cast<size_t> (ch) * static_cast<size_t> (osBlockSize);
-            }
-
-            switch (factor)
-            {
-                case 2:
-                    node.oversampler2x = std::make_unique<SincOversampler<float, 2, ydspOversamplerSincRadius>>();
-                    node.oversampler2x->prepare (sampleRate, channels, maxBlockSize);
-                    break;
-
-                case 4:
-                    node.oversampler4x = std::make_unique<SincOversampler<float, 4, ydspOversamplerSincRadius>>();
-                    node.oversampler4x->prepare (sampleRate, channels, maxBlockSize);
-                    break;
-
-                case 8:
-                    node.oversampler8x = std::make_unique<SincOversampler<float, 8, ydspOversamplerSincRadius>>();
-                    node.oversampler8x->prepare (sampleRate, channels, maxBlockSize);
-                    break;
-
-                default:
-                    jassertfalse; // unsupported oversampling factor: the node runs at 1x
-                    break;
-            }
-        }
-        else if (node.rateMultiplier > 1)
-        {
-            jassertfalse; // oversampling requires equal input/output stream counts (or no inputs)
-        }
-
-        if (node.rateDivider > 1 && node.numOutputs > 0 && (node.numInputs == node.numOutputs || node.numInputs == 0))
-        {
-            const auto factor = node.rateDivider;
-            const auto channels = jmax (node.numInputs, node.numOutputs);
-            const auto baseBlockSize = (maxBlockSize + factor - 1) / factor;
-
-            node.decimInputBuf.assign (static_cast<size_t> (channels * baseBlockSize), 0.0f);
-            node.decimOutputBuf.assign (static_cast<size_t> (channels * baseBlockSize), 0.0f);
-            node.decimInPtrs.resize (static_cast<size_t> (node.numInputs));
-            node.decimOutPtrs.resize (static_cast<size_t> (node.numOutputs));
-
-            for (int ch = 0; ch < node.numInputs; ++ch)
-                node.decimInPtrs[static_cast<size_t> (ch)] = node.decimInputBuf.data() + static_cast<size_t> (ch) * static_cast<size_t> (baseBlockSize);
-
-            for (int ch = 0; ch < node.numOutputs; ++ch)
-                node.decimOutPtrs[static_cast<size_t> (ch)] = node.decimOutputBuf.data() + static_cast<size_t> (ch) * static_cast<size_t> (baseBlockSize);
-
-            node.pendingInBuf.assign (static_cast<size_t> (node.numInputs * (factor - 1)), 0.0f);
-            node.pendingOutBuf.assign (static_cast<size_t> (node.numOutputs * (factor - 1)), 0.0f);
-            node.pendingInCount = 0;
-            node.pendingOutCount = factor - 1;
-
-            const auto prepareBoth = [&] (auto& decimator, auto& interpolator)
-            {
-                using ResamplerType = typename std::remove_reference_t<decltype (decimator)>::element_type;
-
-                decimator = std::make_unique<ResamplerType>();
-                decimator->prepare (sampleRate / factor, channels, baseBlockSize);
-
-                interpolator = std::make_unique<ResamplerType>();
-                interpolator->prepare (sampleRate / factor, channels, baseBlockSize);
-            };
-
-            switch (factor)
-            {
-                case 2:
-                    prepareBoth (node.decimator2x, node.interpolator2x);
-                    break;
-
-                case 4:
-                    prepareBoth (node.decimator4x, node.interpolator4x);
-                    break;
-
-                case 8:
-                    prepareBoth (node.decimator8x, node.interpolator8x);
-                    break;
-
-                default:
-                    jassertfalse; // unsupported undersampling factor: the node runs at 1x
-                    break;
-            }
-        }
-        else if (node.rateDivider > 1)
-        {
-            jassertfalse; // undersampling requires equal input/output stream counts (or no inputs)
-        }
+        if (node.rateConverter != nullptr)
+            node.rateConverter->prepare (sampleRate, maxBlockSize);
 
         for (auto& connection : node.inputConnections)
-            prepareConnectionDelay (connection, node.voiceCount);
+            connection.prepareDelay (maxBlockSize, node.voiceCount);
     }
 
     for (auto& source : pimpl->graphOutputSources)
-        prepareConnectionDelay (source);
+        source.prepareDelay (maxBlockSize, 1);
 
     pimpl->state.resize (stateBytes);
 
@@ -467,7 +351,7 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
 
     const auto allocateRegion = [&] (int first, int last, int elementSize)
     {
-        const auto bytes = YdspIrFunction::alignStateBytes (static_cast<size_t> (maxBlockSize) * static_cast<size_t> (elementSize));
+        const auto bytes = ydspAlignStateBytes (static_cast<size_t> (maxBlockSize) * static_cast<size_t> (elementSize));
 
         for (auto& region : regions)
             if (region.lastUse < first && region.bytes == bytes && region.elementSize == elementSize)
@@ -528,7 +412,7 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
     pimpl->hasMixedGraphOutputs = std::find (pimpl->graphOutputDirect.begin(), pimpl->graphOutputDirect.end(), false) != pimpl->graphOutputDirect.end();
 
     pimpl->runInitKernels();
-    pimpl->publishValueSnapshots();
+    pimpl->parameterBank.publish();
     return Result::ok();
 }
 
@@ -547,12 +431,7 @@ void YdspAudioGraph::reset()
     pimpl->droppedEventCount.store (0, std::memory_order_relaxed);
 
     for (auto& group : pimpl->voiceGroups)
-    {
-        group.voiceSlots.assign (group.voiceSlots.size(), {});
-        group.numMonoHeldNotes = 0;
-        group.voiceTriggerCounter = 0;
-        group.voiceReleaseCounter = 0;
-    }
+        group.reset();
 
     for (auto& node : pimpl->nodes)
     {
@@ -563,45 +442,18 @@ void YdspAudioGraph::reset()
         for (auto& calls : node.voicePendingCalls)
             calls.clear();
 
-        if (node.oversampler2x != nullptr)
-            node.oversampler2x->reset();
-
-        if (node.oversampler4x != nullptr)
-            node.oversampler4x->reset();
-
-        if (node.oversampler8x != nullptr)
-            node.oversampler8x->reset();
-
-        const auto resetResampler = [] (auto& resampler)
-        {
-            if (resampler != nullptr)
-                resampler->reset();
-        };
-
-        resetResampler (node.decimator2x);
-        resetResampler (node.interpolator2x);
-        resetResampler (node.decimator4x);
-        resetResampler (node.interpolator4x);
-        resetResampler (node.decimator8x);
-        resetResampler (node.interpolator8x);
-
-        if (node.rateDivider > 1)
-        {
-            std::fill (node.pendingInBuf.begin(), node.pendingInBuf.end(), 0.0f);
-            std::fill (node.pendingOutBuf.begin(), node.pendingOutBuf.end(), 0.0f);
-            node.pendingInCount = 0;
-            node.pendingOutCount = node.rateDivider - 1;
-        }
+        if (node.rateConverter != nullptr)
+            node.rateConverter->reset();
 
         for (auto& connection : node.inputConnections)
-            Pimpl::clearConnectionDelay (connection);
+            connection.clearDelay();
     }
 
     for (auto& source : pimpl->graphOutputSources)
-        Pimpl::clearConnectionDelay (source);
+        source.clearDelay();
 
     pimpl->runInitKernels();
-    pimpl->publishValueSnapshots();
+    pimpl->parameterBank.publish();
 }
 
 //==============================================================================
@@ -639,12 +491,8 @@ void YdspAudioGraph::setLegacyMidiMode (int pitchbendRangeSemitones)
 
 void YdspAudioGraph::prewarmKernels()
 {
-#if YUP_WASM
-    if (pimpl == nullptr || pimpl->wasmModules.empty())
-        return;
-
-    YdspWasmRuntime::prewarmInCurrentRealm (pimpl->wasmHandles, pimpl->wasmModules);
-#endif
+    if (pimpl != nullptr && pimpl->kernelOwner != nullptr)
+        pimpl->kernelOwner->prewarm();
 }
 
 //==============================================================================
@@ -716,9 +564,7 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
 
     for (const auto& event : automation)
     {
-        if (event.parameterSlot < 0
-            || static_cast<size_t> (event.parameterSlot) >= pimpl->paramSlotTypes.size()
-            || pimpl->paramSlotTypes[static_cast<size_t> (event.parameterSlot)] != YdspValueType::float32Type
+        if (! pimpl->parameterBank.isParameter (event.parameterSlot, YdspValueType::float32Type)
             || event.sampleOffset < 0 || event.sampleOffset >= blockSize)
             return YdspProcessResult::invalidAutomation;
 
@@ -751,7 +597,7 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
         outputs = pimpl->isolatedOutputs;
     }
 
-    pimpl->drainHostParams();
+    pimpl->parameterBank.applyUpdates();
 
     for (auto& node : pimpl->nodes)
     {
@@ -868,20 +714,13 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
 
         ctx.inputs = node.runtimeInputs.data();
         ctx.outputs = node.runtimeOutputs.data();
-        ctx.params = pimpl->params.data() + node.paramOffset;
-        ctx.paramOut = pimpl->paramOut.data() + node.paramOutOffset;
+        ctx.params = pimpl->parameterBank.getParameterData() + node.paramOffset;
+        ctx.paramOut = pimpl->parameterBank.getMeterData() + node.paramOutOffset;
         ctx.state = pimpl->state.data() + node.stateOffset;
         ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
         ctx.outputEvents = &node.outputEventQueue;
 
-        for (const auto& [graphSlot, localIndex] : node.paramCopies)
-        {
-            const auto localByteOffset = node.paramByteOffsets[static_cast<size_t> (localIndex)];
-            const auto size = static_cast<size_t> (elementSizeBytes (pimpl->paramSlotTypes[static_cast<size_t> (graphSlot)]));
-            std::memcpy (static_cast<uint8_t*> (ctx.params) + static_cast<size_t> (localByteOffset),
-                         pimpl->params.data() + static_cast<size_t> (pimpl->paramOffsets[static_cast<size_t> (graphSlot)]),
-                         size);
-        }
+        pimpl->copyGraphParameters (node);
 
         bool hasSplits = ! node.pendingAutomation.empty() || ! node.pendingAllSoundOffOffsets.empty();
         if (! hasSplits && node.isEventDriven)
@@ -898,70 +737,10 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
 
         if (! hasSplits && node.voiceCount == 1 && ! node.isEventDriven)
         {
-            if (node.rateMultiplier > 1)
-            {
-                if (node.numOutputs > 0 && (node.numInputs == node.numOutputs || node.numInputs == 0))
-                {
-                    switch (node.rateMultiplier)
-                    {
-                        case 2:
-                            pimpl->runOversampledKernel (*node.oversampler2x, node, ctx, blockSize);
-                            break;
-
-                        case 4:
-                            pimpl->runOversampledKernel (*node.oversampler4x, node, ctx, blockSize);
-                            break;
-
-                        case 8:
-                            pimpl->runOversampledKernel (*node.oversampler8x, node, ctx, blockSize);
-                            break;
-
-                        default:
-                            jassertfalse; // unsupported oversampling factor: the node runs at 1x
-                            node.kernel (&ctx);
-                            break;
-                    }
-                }
-                else
-                {
-                    jassertfalse; // oversampling requires equal input/output stream counts (or no inputs)
-                    node.kernel (&ctx);
-                }
-            }
-            else if (node.rateDivider > 1)
-            {
-                if (node.numOutputs > 0 && (node.numInputs == node.numOutputs || node.numInputs == 0))
-                {
-                    switch (node.rateDivider)
-                    {
-                        case 2:
-                            pimpl->runUndersampledKernel (*node.decimator2x, *node.interpolator2x, node, ctx, blockSize);
-                            break;
-
-                        case 4:
-                            pimpl->runUndersampledKernel (*node.decimator4x, *node.interpolator4x, node, ctx, blockSize);
-                            break;
-
-                        case 8:
-                            pimpl->runUndersampledKernel (*node.decimator8x, *node.interpolator8x, node, ctx, blockSize);
-                            break;
-
-                        default:
-                            jassertfalse; // unsupported undersampling factor: the node runs at 1x
-                            node.kernel (&ctx);
-                            break;
-                    }
-                }
-                else
-                {
-                    jassertfalse; // undersampling requires equal input/output stream counts (or no inputs)
-                    node.kernel (&ctx);
-                }
-            }
+            if (node.rateConverter != nullptr)
+                node.rateConverter->process (node.kernel, ctx, node.runtimeOutputs.data(), blockSize);
             else
-            {
                 node.kernel (&ctx);
-            }
 
             pimpl->drainOutputEvents (node, nodeIndex, blockSize, midiOut);
 
@@ -982,7 +761,7 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
     if (isolateOutputs)
         pimpl->copyOutputs (request.outputs, outputs, blockSize);
 
-    pimpl->publishValueSnapshots();
+    pimpl->parameterBank.publish();
 
     return YdspProcessResult::ok;
 }

@@ -35,6 +35,7 @@ namespace yup
 class YUP_API YdspCompiler
 {
 public:
+    //==============================================================================
     /** Constructor. */
     YdspCompiler();
 
@@ -43,6 +44,14 @@ public:
 
     YdspCompiler (YdspCompiler&&) = default;
     YdspCompiler& operator= (YdspCompiler&&) = default;
+
+    //==============================================================================
+    /** Parses, resolves imports, and checks semantics without generating code.
+        Processor and function libraries do not need a graph. Sources containing
+        a root graph still receive graph validation. Unsaved imports may be
+        supplied through options.sourceOverrides. Diagnostics retain file ranges.
+    */
+    Result validate (StringRef source, const YdspCompileOptions& options = {}, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
 
     //==============================================================================
     /** Compiles YDSP source text into a runnable graph.
@@ -75,13 +84,7 @@ public:
     */
     ResultValue<YdspAudioGraph> compile (StringRef source, const YdspCompileOptions& options, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
 
-    /** Parses, resolves imports, and checks semantics without generating code.
-        Processor and function libraries do not need a graph. Sources containing
-        a root graph still receive graph validation. Unsaved imports may be
-        supplied through options.sourceOverrides. Diagnostics retain file ranges.
-    */
-    Result validate (StringRef source, const YdspCompileOptions& options = {}, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
-
+    //==============================================================================
     /** Loads a .ydsp-project manifest and compiles its listed source files.
 
         Files retain separate scopes and require explicit imports. Each file
@@ -110,6 +113,24 @@ public:
     */
     ResultValue<YdspBundle> compileBundle (StringRef source, const YdspBundleCompileOptions& options, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
 
+    //==============================================================================
+    /** Generates the kernels of a patch as C, with the C++ class describing it.
+
+        The two are what `yup_add_ydsp_patch` builds and YdspPatch::fromGenerated
+        runs: nothing of the compiler is needed where they do. The patch is
+        optimised as for the JIT, for four lanes on every target. Imports
+        resolve as in compile().
+
+        @see YdspGenerateOptions, YdspPatch
+    */
+    ResultValue<YdspGeneratedSource> generateSource (StringRef source, const YdspGenerateOptions& options, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
+
+    /** Generates the selected processor or graph of a project, as generateSource() does.
+        mainOverride, when nonempty, replaces the manifest's main.
+    */
+    ResultValue<YdspGeneratedSource> generateProjectSource (const File& projectFile, const YdspGenerateOptions& options, StringRef mainOverride = {}, ThreadPool* threadPool = nullptr);
+
+    //==============================================================================
     /** Returns the diagnostics of the most recent compile. */
     const YdspDiagnostics& getDiagnostics() const noexcept;
 
@@ -123,7 +144,7 @@ public:
 private:
     friend class YdspBundle;
 
-    ResultValue<YdspAudioGraph> compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project = nullptr, StringRef mainOverride = {}, bool validationOnly = false);
+    ResultValue<YdspAudioGraph> compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project = nullptr, StringRef mainOverride = {}, bool validationOnly = false, YdspGeneratedSource* generatedOutput = nullptr, const YdspGenerateOptions* generateOptions = nullptr);
 
     struct Pimpl;
     std::unique_ptr<Pimpl> pimpl;

@@ -108,6 +108,21 @@ private:
     int emitInst (YdspIrInst inst);
     int emitInstInPrologue (YdspIrInst inst);
 
+    // Stamps the instructions lowered while it lives with the line of a
+    // statement. What is hoisted to the prologue belongs to no statement.
+    struct ScopedSourceLine
+    {
+        ScopedSourceLine (YdspIrBuilder& builderToStamp, const YdspLocation& location);
+        ~ScopedSourceLine();
+
+        YdspIrBuilder& builder;
+        int savedSourceIndex;
+        int savedSourceLine;
+    };
+
+    int currentSourceIndex = -1;
+    int currentSourceLine = 0;
+
     int emitConstFFor (double value, YdspValueType type);
     int emitConstF (double value);
     int emitConstF64 (double value);

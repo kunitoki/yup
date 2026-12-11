@@ -399,6 +399,15 @@ The DSP of a plugin can be a [Cmajor](https://cmajor.dev) patch instead of C++:
 `CmajorProcessor` runs it, with the parameters, the MIDI and the buses the
 patch declares. See [Cmajor patches](../audio/cmajor.md).
 
+## Plugins written in YDSP
+
+The DSP of a plugin can also be a [YDSP](../audio/ydsp/index.md) patch:
+`yup_add_ydsp_patch` compiles it into the plugin when building and a
+`YdspProcessor` runs it, with the parameters, the MIDI and the streams the
+patch declares. With `YUP_DSP_JIT_ENABLE_COMPILER=0` nothing of the YDSP
+compiler is in the plugin. See
+[Compiled patches](../audio/ydsp/generated-c.md).
+
 ## Plugin Installation
 
 ### macOS
@@ -466,5 +475,6 @@ patch declares. See [Cmajor patches](../audio/cmajor.md).
 - [Audio processors](../audio/processors.md) - The processor model in depth: buses, parameters, state and editors
 - [Writing plugins](../audio/plugin-client.md) - How the format wrappers behave in hosts
 - [Cmajor patches](../audio/cmajor.md) - A plugin whose DSP is written in Cmajor
+- [Compiled YDSP patches](../audio/ydsp/generated-c.md) - A plugin whose DSP is written in YDSP
 - [CLAP Documentation](https://cleveraudio.org/)
 - [VST3 Documentation](https://developer.steinberg.help/hub/display/VST)

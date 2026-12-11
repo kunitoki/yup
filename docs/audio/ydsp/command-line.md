@@ -1,9 +1,10 @@
 # YDSP compiler and player
 
-`yup_dsp_compiler` builds bundles, supplies VS Code diagnostics, and plays patches
-through the computer's audio and MIDI devices. The standalone host tool lives in
-`cmake/tools/ydsp_compiler`. `main.cpp` handles dispatch; compiler, inspector,
-devices, player, and LSP modes each have their own `yup_Ydsp*Command.cpp` implementation.
+`yup_dsp_compiler` builds bundles, generates patches as C, supplies VS Code
+diagnostics, and plays patches through the computer's audio and MIDI devices.
+The standalone host tool lives in `cmake/tools/ydsp_compiler`. `main.cpp` handles
+dispatch; compiler, generator, inspector, devices, player, and LSP modes each
+have their own `yup_Ydsp*Command.cpp` implementation.
 
 ## Bundles
 
@@ -26,8 +27,39 @@ continue to use version 2. Older readers reject project bundles.
 bundle through the library requires its native target. `--fast-math` enables
 fast math in bundles; source playback uses the compiler's default host policy.
 
+`--depfile FILE` writes the sources the bundle was compiled from as a rule a
+build system reads, which is how `yup_add_ydsp_bundle` compiles a bundle again
+when one of them changes.
+
 The corresponding library API is
 `YdspCompiler::compileProjectBundle(file, bundleOptions, mainOverride)`.
+
+## Generated C
+
+```sh
+yup_dsp_compiler generate Main.ydsp --output generated
+yup_dsp_compiler generate Patch.ydsp-project --output generated --name MySynth --main AlternateMain
+yup_dsp_compiler generate Main.ydsp --output generated --no-fast-math --no-line-directives --depfile generated/Main.d
+```
+
+`generate` writes `<name>.c`, the kernels of the patch, and `<name>.h`, the
+class describing its graph, into the output directory. `--name` is the name of
+the class and of the files, the name of the input file by default: it must be a
+C identifier. Neither file includes anything of YUP. See
+[Compiled patches](generated-c.md) for what they are and how an application
+runs them; `yup_add_ydsp_patch` invokes this mode when building.
+
+| Option | Effect |
+| --- | --- |
+| `--main NAME` | Of a project: the processor or graph to generate, in the place of its `main`. |
+| `--no-fast-math` | Strict numerics, as `fastMath = false` for the JIT. Fast math is on by default, as it is for playback. |
+| `--trace` | Keeps `trace` statements recording. |
+| `--no-vector-math` | Keeps loops calling a transcendental scalar, for targets built without `sleef_library` (WebAssembly, iOS). |
+| `--no-line-directives` | Leaves out the `#line` directives mapping the kernels to the patch. |
+| `--depfile FILE` | Writes the sources the patch was generated from as a rule a build system reads. |
+
+The corresponding library API is `YdspCompiler::generateSource(source, options, path)`
+and `YdspCompiler::generateProjectSource(file, options, mainOverride)`.
 
 ## Devices and playback
 
@@ -181,9 +213,12 @@ then run:
 - `YdspJitDiagnosticsTests.*` for the registered source ids that drive hot reload.
 - `YdspJitGraphTests.ReservedHostMidiOutputCapacityCoversDenseOutputWithoutAllocation`,
   preferably with allocation hooks enabled.
+- `YdspGeneratedProgramTests.*`, `YdspSourceGenerationTests.*` and
+  `YdspKernelSupportTests.*` for generated C: the example patches beside the
+  JIT, the generated text, and what the kernels are written with.
 - `python3 cmake/tools/ydsp_compiler/tests/test_cli.py /absolute/path/to/yup_dsp_compiler`
-  for bundle CLI, invalid arguments, standalone `--hotreload`, and LSP
-  framing/ranges/unsaved imports.
+  for bundle CLI, `generate`, invalid arguments, standalone `--hotreload`, and
+  LSP framing/ranges/unsaved imports.
 - The VS Code extension's TypeScript build, then open a source and manifest,
   introduce an imported-file error, and verify Problems and its caret range.
 - On hardware: enumerate devices, play a generator and an audio-input effect,

@@ -1275,7 +1275,7 @@ YdspStmtPtr YdspParser::parseTraceStatement()
             bool valid = ! name.isEmpty() && validFirst (name[0]);
             for (int j = 1; j < name.length(); ++j)
                 valid = valid && (validFirst (name[j]) || (name[j] >= '0' && name[j] <= '9'));
-            if (i == token.text.length() || ! valid || stmt->traceValues.size() == 8)
+            if (i == token.text.length() || ! valid || stmt->traceValues.size() == YdspTraceQueue::maxValues)
             {
                 diagnostics.addError (token.range, "Invalid trace placeholder: use {variable}, at most 8 per message; escape literal braces as {{ and }}");
                 return nullptr;

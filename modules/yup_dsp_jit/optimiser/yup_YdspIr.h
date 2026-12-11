@@ -386,6 +386,12 @@ struct YdspIrInst
 
     // Incoming (predecessor block, value id) pairs for YdspIrOp::phi.
     std::vector<std::pair<int, int>> phiIncoming;
+
+    // The statement the instruction was lowered from: an index into
+    // YdspIrFunction::sourceIds and a 1-based line, or none. No pass reads
+    // them; a backend maps what it generates back to the patch with them.
+    int sourceIndex = -1;
+    int sourceLine = 0;
 };
 
 //==============================================================================
@@ -540,6 +546,10 @@ struct YdspIrFunction
     std::vector<YdspIrBlock> blocks;
     std::vector<YdspIrLoop> loops;
 
+    // The sources YdspIrInst::sourceIndex addresses: file paths, or the names
+    // of sources that are not files.
+    std::vector<String> sourceIds;
+
     /** Returns the lane count of a value id (1 unless the vectoriser widened it). */
     int laneCountOf (int value) const noexcept
     {
@@ -551,21 +561,6 @@ struct YdspIrFunction
 
     /** Returns the total number of instructions across all blocks. */
     int getInstructionCount() const noexcept;
-
-    /** The boundary, in bytes, that the array segment and each of its typed
-        regions start on - one cache line, which is also the widest vector any
-        target loads - so every element sits at a multiple of its own size.
-        Arrays inside a region stay packed: aligning each one measured no
-        faster. The host must hand the kernel a state block aligned to it for
-        these offsets to be real addresses. */
-    static constexpr int stateAlignmentBytes = 64;
-
-    /** Rounds a byte count up to the next stateAlignmentBytes boundary. */
-    template <typename Integer>
-    static constexpr Integer alignStateBytes (Integer bytes) noexcept
-    {
-        return static_cast<Integer> ((bytes + (stateAlignmentBytes - 1)) / stateAlignmentBytes * stateAlignmentBytes);
-    }
 
     /** True when the function has an array segment at all. */
     bool hasStateArrays() const noexcept
@@ -579,24 +574,24 @@ struct YdspIrFunction
         (every array element: delay lines, rings). This layout is shared by
         every codegen backend and by the host runtime, which allocates state
         from it. With an array segment the size is a multiple of
-        stateAlignmentBytes, so consecutive voices keep the alignment. */
+        ydspStateAlignmentBytes, so consecutive voices keep the alignment. */
     size_t stateSize() const noexcept
     {
         if (! hasStateArrays())
             return stateScalarSize();
 
-        return stateScalarSize() + static_cast<size_t> (alignStateBytes (int64ArrayRegionOffset() + int64ArrayElements * 8));
+        return stateScalarSize() + static_cast<size_t> (ydspAlignStateBytes (int64ArrayRegionOffset() + int64ArrayElements * 8));
     }
 
     /** Returns the scalar segment's size in bytes (stateArrays = state + this).
 
-        Padded up to stateAlignmentBytes when an array segment follows it. */
+        Padded up to ydspStateAlignmentBytes when an array segment follows it. */
     size_t stateScalarSize() const noexcept
     {
         const auto bytes = static_cast<size_t> (float32Scalars * 4 + int32Scalars * 4
                                                 + float64Scalars * 8 + int64Scalars * 8);
 
-        return hasStateArrays() ? alignStateBytes (bytes) : bytes;
+        return hasStateArrays() ? ydspAlignStateBytes (bytes) : bytes;
     }
 
     //==============================================================================
@@ -609,7 +604,7 @@ struct YdspIrFunction
     // immediate addressing range. Region order within each segment is
     // [f32][i32][f64][i64]; every codegen backend derives its addressing from
     // the helpers below, so the layout lives in one place. Each array region
-    // starts on a stateAlignmentBytes boundary.
+    // starts on a ydspStateAlignmentBytes boundary.
 
     /** Byte offset where the int32 scalar region begins within the scalar segment. */
     int int32ScalarRegionOffset() const noexcept { return float32Scalars * 4; }
@@ -621,13 +616,13 @@ struct YdspIrFunction
     int int64ScalarRegionOffset() const noexcept { return float64ScalarRegionOffset() + float64Scalars * 8; }
 
     /** Byte offset where the int32 array region begins within the array segment. */
-    int int32ArrayRegionOffset() const noexcept { return alignStateBytes (float32ArrayElements * 4); }
+    int int32ArrayRegionOffset() const noexcept { return ydspAlignStateBytes (float32ArrayElements * 4); }
 
     /** Byte offset where the float64 array region begins within the array segment. */
-    int float64ArrayRegionOffset() const noexcept { return alignStateBytes (int32ArrayRegionOffset() + int32ArrayElements * 4); }
+    int float64ArrayRegionOffset() const noexcept { return ydspAlignStateBytes (int32ArrayRegionOffset() + int32ArrayElements * 4); }
 
     /** Byte offset where the int64 array region begins within the array segment. */
-    int int64ArrayRegionOffset() const noexcept { return alignStateBytes (float64ArrayRegionOffset() + float64ArrayElements * 8); }
+    int int64ArrayRegionOffset() const noexcept { return ydspAlignStateBytes (float64ArrayRegionOffset() + float64ArrayElements * 8); }
 
     /** Returns the byte offset of the scalar state slot of the given type
         within the scalar segment. */

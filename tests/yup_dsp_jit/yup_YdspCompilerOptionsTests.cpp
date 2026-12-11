@@ -173,6 +173,15 @@ TEST (YdspCompilerOptionsTests, ScalarFloat32ExpInlinePathIsUsedUnderFastMathOnA
 #endif
 }
 
+TEST (YdspCompilerOptionsTests, RejectsSourcesPastTheSizeLimit)
+{
+    YdspCompiler compiler;
+    const auto source = String::repeatedString (" ", static_cast<int> (YdspInputLimits::maxSourceBytes) + 1);
+
+    EXPECT_FALSE (compiler.compile (source).wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("Source is too large"));
+}
+
 TEST (YdspCompilerOptionsTests, ValidationAcceptsLibrariesWithoutAnExecutableGraph)
 {
     for (const auto* source : {

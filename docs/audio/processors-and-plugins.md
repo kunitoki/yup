@@ -15,6 +15,8 @@ routed in a graph.
   without `yup_gui`.
 - [Cmajor patches](cmajor.md) - a patch written in Cmajor as a processor, a
   plugin and a standalone application.
+- [Compiled YDSP patches](ydsp/generated-c.md) - a patch written in YDSP,
+  compiled into a processor, a plugin and a standalone application.
 
 ```{toctree}
 :hidden:

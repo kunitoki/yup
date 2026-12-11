@@ -51,7 +51,7 @@ namespace yup
     METHOD (openMidiInputPortWithID, "openMidiInputPortWithID", "(IJ)Lorg/kunitoki/yup/YupMidiSupport$YupMidiPort;")     \
     METHOD (openMidiOutputPortWithID, "openMidiOutputPortWithID", "(I)Lorg/kunitoki/yup/YupMidiSupport$YupMidiPort;")
 
-DECLARE_JNI_CLASS_WITH_MIN_SDK (MidiDeviceManager, "org/kunitoki/yup/YupMidiSupport$MidiDeviceManager", 23)
+DECLARE_JNI_CLASS_WITH_MIN_SDK (MidiDeviceManager, "audio/yup/YupMidiSupport$MidiDeviceManager", 23)
 #undef JNI_CLASS_MEMBERS
 
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \
@@ -61,7 +61,7 @@ DECLARE_JNI_CLASS_WITH_MIN_SDK (MidiDeviceManager, "org/kunitoki/yup/YupMidiSupp
     METHOD (sendMidi, "sendMidi", "([BII)V")                                  \
     METHOD (getName, "getName", "()Ljava/lang/String;")
 
-DECLARE_JNI_CLASS_WITH_MIN_SDK (YupMidiPort, "org/kunitoki/yup/YupMidiSupport$YupMidiPort", 23)
+DECLARE_JNI_CLASS_WITH_MIN_SDK (YupMidiPort, "audio/yup/YupMidiSupport$YupMidiPort", 23)
 #undef JNI_CLASS_MEMBERS
 
 //==============================================================================
@@ -183,7 +183,7 @@ private:
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \
     CALLBACK (generatedCallback<&MidiInput::Pimpl::handleReceive>, "handleReceive", "(J[BIIJ)V")
 
-DECLARE_JNI_CLASS_WITH_MIN_SDK (YupMidiInputPort, "org/kunitoki/yup/YupMidiSupport$YupMidiInputPort", 23)
+DECLARE_JNI_CLASS_WITH_MIN_SDK (YupMidiInputPort, "audio/yup/YupMidiSupport$YupMidiInputPort", 23)
 #undef JNI_CLASS_MEMBERS
 
 //==============================================================================
@@ -256,7 +256,7 @@ private:
     STATICMETHOD (getAndroidMidiDeviceManager, "getAndroidMidiDeviceManager", "(Landroid/content/Context;)Lorg/kunitoki/yup/YupMidiSupport$MidiDeviceManager;") \
     STATICMETHOD (getAndroidBluetoothManager, "getAndroidBluetoothManager", "(Landroid/content/Context;)Lorg/kunitoki/yup/YupMidiSupport$BluetoothMidiManager;")
 
-    DECLARE_JNI_CLASS_WITH_BYTECODE (YupMidiSupport, "org/kunitoki/yup/YupMidiSupport", 23, javaYupMidiSupport)
+    DECLARE_JNI_CLASS_WITH_BYTECODE (YupMidiSupport, "audio/yup/YupMidiSupport", 23, javaYupMidiSupport)
 #undef JNI_CLASS_MEMBERS
 
     GlobalRef deviceManager { LocalRef<jobject> (getEnv()->CallStaticObjectMethod (YupMidiSupport,

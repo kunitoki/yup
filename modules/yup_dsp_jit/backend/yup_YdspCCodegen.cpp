@@ -1,0 +1,1212 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+namespace yup
+{
+
+namespace
+{
+
+//==============================================================================
+class YdspCCodegenImpl
+{
+public:
+    YdspCCodegenImpl (const YdspIrFunction& fnToCompile, const YdspCCodegen::Options& optionsToUse, YdspDiagnostics& diagnosticsToUse)
+        : fn (fnToCompile)
+        , options (optionsToUse)
+        , diagnostics (diagnosticsToUse)
+        , valueTypes (resolveValueTypes (fnToCompile))
+        , paramOffsets (ydspEndpointByteOffsets (fnToCompile.paramTypes))
+        , paramOutOffsets (ydspEndpointByteOffsets (fnToCompile.paramOutTypes))
+        , outputLine (optionsToUse.firstLine)
+    {
+    }
+
+    String compile()
+    {
+        if (fn.vectorized && fn.vectorWidth > 4)
+        {
+            fail ("the kernel was vectorized for " + String (fn.vectorWidth) + " lanes, a C kernel has four");
+            return {};
+        }
+
+        analyze();
+
+        if (failed)
+            return {};
+
+        emitPrologue();
+
+        for (size_t block = 0; block < fn.blocks.size(); ++block)
+            emitBlock (static_cast<int> (block));
+
+        emitEpilogue();
+
+        return failed ? String() : text;
+    }
+
+private:
+    //==============================================================================
+    // Types and names
+
+    static YdspValueType storageType (YdspValueType type) noexcept
+    {
+        return type == YdspValueType::boolType ? YdspValueType::int32Type : type;
+    }
+
+    static const char* scalarType (YdspValueType type) noexcept
+    {
+        switch (storageType (type))
+        {
+            case YdspValueType::float32Type: return "float";
+            case YdspValueType::float64Type: return "double";
+            case YdspValueType::int64Type:   return "int64_t";
+            default:                         return "int32_t";
+        }
+    }
+
+    static const char* suffix (YdspValueType type) noexcept
+    {
+        switch (storageType (type))
+        {
+            case YdspValueType::float32Type: return "f32";
+            case YdspValueType::float64Type: return "f64";
+            case YdspValueType::int64Type:   return "i64";
+            default:                         return "i32";
+        }
+    }
+
+    YdspValueType typeOf (int value) const noexcept
+    {
+        return value >= 0 && static_cast<size_t> (value) < valueTypes.size()
+                 ? valueTypes[static_cast<size_t> (value)]
+                 : YdspValueType::boolType;
+    }
+
+    bool isVector (int value) const noexcept { return fn.laneCountOf (value) > 1; }
+    bool isFloat (int value) const noexcept { return isFloatValueType (typeOf (value)); }
+    bool is64Bit (int value) const noexcept { return is64BitValueType (typeOf (value)); }
+
+    static String v (int value) { return "v" + String (value); }
+
+    // The value, converted when it is not of the type the operation takes.
+    String as (int value, YdspValueType wanted) const
+    {
+        if (storageType (typeOf (value)) == storageType (wanted))
+            return v (value);
+
+        return "(" + String (scalarType (wanted)) + ") " + v (value);
+    }
+
+    String index (int value) const { return "(ptrdiff_t) " + v (value); }
+
+    static String call (const String& name, const String& a) { return name + " (" + a + ")"; }
+    static String call (const String& name, const String& a, const String& b) { return name + " (" + a + ", " + b + ")"; }
+    static String call (const String& name, const String& a, const String& b, const String& c) { return name + " (" + a + ", " + b + ", " + c + ")"; }
+
+    static String floatLiteral (double value, YdspValueType type)
+    {
+        const bool isSingle = type != YdspValueType::float64Type;
+        const double shown = isSingle ? static_cast<double> (static_cast<float> (value)) : value;
+
+        if (std::isnan (shown))
+            return isSingle ? "NAN" : "(double) NAN";
+
+        if (std::isinf (shown))
+            return String (shown < 0.0 ? "-" : "") + (isSingle ? "INFINITY" : "(double) INFINITY");
+
+        // Enough digits to read back the same value. The decimal point is the one of C whatever the locale.
+        auto literal = String::formatted (isSingle ? "%.9g" : "%.17g", shown).replaceCharacter (',', '.');
+
+        if (! literal.containsAnyOf (".e"))
+            literal << ".0";
+
+        return isSingle ? literal + "f" : literal;
+    }
+
+    static String intLiteral (int64_t value, YdspValueType type)
+    {
+        if (type == YdspValueType::int64Type)
+            return value == std::numeric_limits<int64_t>::min() ? String ("INT64_MIN") : "INT64_C (" + String (value) + ")";
+
+        const auto narrowed = static_cast<int32_t> (value);
+        return narrowed == std::numeric_limits<int32_t>::min() ? String ("INT32_MIN") : String (narrowed);
+    }
+
+    // The field of YdspEventContext at a byte offset of the compiling host.
+    static const char* eventFieldName (int hostOffset) noexcept
+    {
+        struct Field
+        {
+            size_t offset;
+            const char* name;
+        };
+
+        static constexpr Field fields[] = {
+            { offsetof (YdspEventContext, pitch), "pitch" },
+            { offsetof (YdspEventContext, velocity), "velocity" },
+            { offsetof (YdspEventContext, pressure), "pressure" },
+            { offsetof (YdspEventContext, slide), "slide" },
+            { offsetof (YdspEventContext, bend), "bend" },
+            { offsetof (YdspEventContext, value), "value" },
+            { offsetof (YdspEventContext, index), "index" },
+            { offsetof (YdspEventContext, flags), "flags" },
+            { offsetof (YdspEventContext, channel), "channel" },
+            { offsetof (YdspEventContext, sampleOffset), "sampleOffset" }
+        };
+
+        for (const auto& field : fields)
+            if (static_cast<int> (field.offset) == hostOffset)
+                return field.name;
+
+        return nullptr;
+    }
+
+    struct MathFunction
+    {
+        const char* name = nullptr;
+        bool isBinary = false;
+        bool hasLanes = false; // SLEEF has it for four lanes
+        bool hasFastLanes = false; // and at its u35 accuracy
+    };
+
+    static MathFunction mathFunction (YdspIrOp op) noexcept
+    {
+        switch (op)
+        {
+            case YdspIrOp::sinF:      return { "sin", false, true, true };
+            case YdspIrOp::cosF:      return { "cos", false, true, true };
+            case YdspIrOp::tanF:      return { "tan", false, true, true };
+            case YdspIrOp::asinF:     return { "asin", false, true, true };
+            case YdspIrOp::acosF:     return { "acos", false, true, true };
+            case YdspIrOp::atanF:     return { "atan", false, true, true };
+            case YdspIrOp::sinhF:     return { "sinh", false, true, true };
+            case YdspIrOp::coshF:     return { "cosh", false, true, true };
+            case YdspIrOp::tanhF:     return { "tanh", false, true, true };
+            case YdspIrOp::asinhF:    return { "asinh", false, true, false };
+            case YdspIrOp::acoshF:    return { "acosh", false, true, false };
+            case YdspIrOp::atanhF:    return { "atanh", false, true, false };
+            case YdspIrOp::expF:      return { "exp", false, true, false };
+            case YdspIrOp::logF:      return { "log", false, true, true };
+            case YdspIrOp::log10F:    return { "log10", false, true, false };
+            case YdspIrOp::roundF:    return { "round", false, false, false };
+            case YdspIrOp::powF:      return { "pow", true, true, false };
+            case YdspIrOp::atan2F:    return { "atan2", true, true, true };
+            case YdspIrOp::fmodF:     return { "fmod", true, true, false };
+            case YdspIrOp::copysignF: return { "copysign", true, false, false };
+            default:                  return {};
+        }
+    }
+
+    //==============================================================================
+    // Output
+
+    void write (const String& line)
+    {
+        text << line << "\n";
+        ++outputLine;
+    }
+
+    void fail (const String& message)
+    {
+        if (! failed)
+            diagnostics.addError (YdspSourceRange {}, "C codegen: " + message + " (kernel '" + fn.name + "')");
+
+        failed = true;
+    }
+
+    void statement (const String& code) { write ("    " + code + ";"); }
+    void assign (const YdspIrInst& inst, const String& expression) { statement (v (inst.result) + " = " + expression); }
+
+    static String quotedPath (const String& path)
+    {
+        return "\"" + path.replaceCharacter ('\\', '/').replace ("\"", "\\\"") + "\"";
+    }
+
+    // Maps what follows to the statement of the patch an instruction comes from. One a pass made,
+    // which has none, stays with the statement before it, and with the generated file at the start of a block.
+    void setLocation (const YdspIrInst& inst, bool isFirstOfBlock)
+    {
+        if (! options.lineDirectives)
+            return;
+
+        const bool hasSource = inst.sourceLine > 0
+                            && inst.sourceIndex >= 0
+                            && static_cast<size_t> (inst.sourceIndex) < fn.sourceIds.size()
+                            && fn.sourceIds[static_cast<size_t> (inst.sourceIndex)].isNotEmpty();
+
+        if (! hasSource)
+        {
+            if (isFirstOfBlock)
+                resetLocation();
+
+            return;
+        }
+
+        if (inst.sourceIndex == currentSourceIndex && inst.sourceLine == currentSourceLine)
+            return;
+
+        write ("#line " + String (inst.sourceLine) + " " + quotedPath (fn.sourceIds[static_cast<size_t> (inst.sourceIndex)]));
+        currentSourceIndex = inst.sourceIndex;
+        currentSourceLine = inst.sourceLine;
+    }
+
+    void resetLocation()
+    {
+        if (currentSourceIndex < 0)
+            return;
+
+        write ("#line " + String (outputLine + 1) + " " + quotedPath (options.generatedFileName));
+        currentSourceIndex = -1;
+        currentSourceLine = 0;
+    }
+
+    //==============================================================================
+    // Analysis: the values to declare, the memory to reach and the blocks to label
+
+    YdspValueType streamType (bool isInput, int stream, YdspValueType fallback) const noexcept
+    {
+        const auto& declared = isInput ? fn.inputTypes : fn.outputTypes;
+
+        return stream >= 0 && static_cast<size_t> (stream) < declared.size()
+                 ? storageType (declared[static_cast<size_t> (stream)])
+                 : storageType (fallback);
+    }
+
+    void analyze()
+    {
+        const auto useValue = [this] (int value)
+        {
+            if (value >= 0)
+                usedValues.insert (value);
+        };
+
+        const auto useStream = [this] (bool isInput, int stream, YdspValueType accessType)
+        {
+            if (stream < 0)
+            {
+                fail ("a stream is addressed before the first one");
+                return;
+            }
+
+            auto& streams = isInput ? inputStreams : outputStreams;
+            streams.try_emplace (stream, streamType (isInput, stream, accessType));
+        };
+
+        for (size_t b = 0; b < fn.blocks.size(); ++b)
+        {
+            const auto& block = fn.blocks[b];
+            const auto next = static_cast<int> (b) + 1;
+
+            for (const auto& inst : block.insts)
+            {
+                useValue (inst.result);
+
+                if (! ydspFirstOperandIsSlot (inst.op))
+                    useValue (inst.a);
+
+                useValue (inst.b);
+                useValue (inst.c);
+
+                switch (inst.op)
+                {
+                    case YdspIrOp::loadStateF:
+                    case YdspIrOp::loadStateI:
+                    case YdspIrOp::storeStateF:
+                    case YdspIrOp::storeStateI:
+                        usesState = true;
+                        break;
+
+                    case YdspIrOp::loadStateArrayF:
+                    case YdspIrOp::loadStateArrayI:
+                    case YdspIrOp::storeStateArrayF:
+                    case YdspIrOp::storeStateArrayI:
+                        usesStateArrays = true;
+                        break;
+
+                    case YdspIrOp::loadParam:
+                    case YdspIrOp::storeParam:
+                        usesParams = true;
+                        break;
+
+                    case YdspIrOp::loadParamOut:
+                    case YdspIrOp::storeParamOut:
+                        usesParamOut = true;
+                        break;
+
+                    case YdspIrOp::storeEventFieldF:
+                    case YdspIrOp::storeEventFieldI:
+                    case YdspIrOp::emitEvent:
+                        usesOutputEvents = true;
+                        break;
+
+                    case YdspIrOp::traceInt:
+                    case YdspIrOp::traceFloat:
+                    case YdspIrOp::traceCommit:
+                        usesTraceQueue = true;
+                        break;
+
+                    case YdspIrOp::loadSampleRate:
+                        usesSampleRate = true;
+                        break;
+
+                    case YdspIrOp::loadBlockSize:
+                        usesNumSamples = true;
+                        break;
+
+                    case YdspIrOp::loadInput:
+                        useStream (true, inst.memIndex, typeOf (inst.result));
+                        break;
+
+                    case YdspIrOp::loadInputAddress:
+                        useStream (true, inst.memIndex, YdspValueType::float32Type);
+                        break;
+
+                    case YdspIrOp::loadOutput:
+                        useStream (false, inst.memIndex, typeOf (inst.result));
+                        break;
+
+                    case YdspIrOp::storeOutput:
+                        useStream (false, inst.memIndex, typeOf (inst.b));
+                        break;
+
+                    case YdspIrOp::loadOutputAddress:
+                        useStream (false, inst.memIndex, YdspValueType::float32Type);
+                        break;
+
+                    default:
+                        break;
+                }
+            }
+
+            if (block.term == YdspIrTerm::branch && block.termTarget >= 0 && block.termTarget != next)
+            {
+                branchTargets.insert (block.termTarget);
+            }
+            else if (block.term == YdspIrTerm::branchIf && block.termTarget >= 0 && block.termTarget2 >= 0)
+            {
+                useValue (block.termCond);
+
+                if (block.termTarget != next)
+                    branchTargets.insert (block.termTarget);
+
+                if (block.termTarget2 != next)
+                    branchTargets.insert (block.termTarget2);
+            }
+        }
+
+        for (const int value : usedValues)
+            if (isVector (value) && is64BitValueType (typeOf (value)))
+                fail ("a 64-bit value has lanes");
+
+        if (fn.isEventHandler && (usesParamOut || usesNumSamples || ! inputStreams.empty() || ! outputStreams.empty()))
+            fail ("an event handler reaches a stream, a meter or the block size");
+    }
+
+    //==============================================================================
+    // The function around the blocks
+
+    void emitPrologue()
+    {
+        // The context is taken untyped, so that what declares the function needs no type of this file.
+        const String signature = "void " + options.functionName + " (void* context)";
+        const String contextType = fn.isEventHandler ? "YdspEventContext" : "YdspKernelContext";
+
+        write (signature + ";");
+        write ({});
+        write (signature);
+        write ("{");
+        statement (contextType + "* const ctx = (" + contextType + "*) context");
+
+        for (const int value : usedValues)
+        {
+            if (! isVector (value))
+                statement (String (scalarType (typeOf (value))) + " " + v (value) + " = 0");
+            else if (isFloat (value))
+                statement ("ydsp_f32x4 " + v (value) + " = ydsp_f32x4_zero()");
+            else
+                statement ("ydsp_i32x4 " + v (value) + " = ydsp_i32x4_splat (0)");
+        }
+
+        // The memory of the graph is no host buffer, and each of these is the only way in the function to its own.
+        if (usesState)
+            statement ("uint8_t* YDSP_KERNEL_RESTRICT const state = (uint8_t*) ctx->state");
+
+        if (usesStateArrays)
+            statement ("uint8_t* YDSP_KERNEL_RESTRICT const arrays = (uint8_t*) ctx->stateArrays");
+
+        if (usesParams)
+            statement ("uint8_t* const params = (uint8_t*) ctx->params");
+
+        if (usesParamOut)
+            statement ("uint8_t* const paramOut = (uint8_t*) ctx->paramOut");
+
+        if (usesSampleRate)
+            statement ("const float sampleRate = ctx->sampleRate");
+
+        if (usesNumSamples)
+            statement ("const int32_t numSamples = ctx->numSamples");
+
+        if (usesOutputEvents)
+            statement ("void* const outputEvents = ctx->outputEvents");
+
+        if (usesTraceQueue)
+            statement ("void* const traceQueue = ctx->traceQueue");
+
+        for (const auto& [stream, type] : inputStreams)
+            statement ("const " + String (scalarType (type)) + "* const in" + String (stream)
+                       + " = (const " + scalarType (type) + "*) ctx->inputs[" + String (stream) + "]");
+
+        for (const auto& [stream, type] : outputStreams)
+            statement (String (scalarType (type)) + "* const out" + String (stream)
+                       + " = (" + scalarType (type) + "*) ctx->outputs[" + String (stream) + "]");
+
+        statement ("(void) ctx");
+    }
+
+    void emitEpilogue()
+    {
+        if (usesExitLabel)
+            write ("Lexit: ;");
+
+        if (options.lineDirectives)
+            resetLocation();
+
+        write ("}");
+    }
+
+    String label (int block)
+    {
+        if (static_cast<size_t> (block) < fn.blocks.size())
+            return "L" + String (block);
+
+        usesExitLabel = true;
+        return "Lexit";
+    }
+
+    void emitBlock (int blockIndex)
+    {
+        const auto& block = fn.blocks[static_cast<size_t> (blockIndex)];
+        const auto next = blockIndex + 1;
+
+        if (branchTargets.count (blockIndex) != 0)
+            write ("L" + String (blockIndex) + ": ;");
+
+        bool isFirst = true;
+
+        for (const auto& inst : block.insts)
+        {
+            if (isMoveOpcode (inst.op) && inst.result == inst.a)
+                continue;
+
+            setLocation (inst, isFirst);
+            isFirst = false;
+
+            emitInstruction (inst);
+        }
+
+        switch (block.term)
+        {
+            case YdspIrTerm::fallthrough:
+                break;
+
+            case YdspIrTerm::branch:
+                if (block.termTarget >= 0 && block.termTarget != next)
+                    statement ("goto " + label (block.termTarget));
+
+                break;
+
+            case YdspIrTerm::branchIf:
+                if (block.termTarget < 0 || block.termTarget2 < 0)
+                    break;
+
+                if (block.termTarget == next)
+                {
+                    if (block.termTarget2 != next)
+                        statement ("if (! " + v (block.termCond) + ") goto " + label (block.termTarget2));
+
+                    break;
+                }
+
+                statement ("if (" + v (block.termCond) + ") goto " + label (block.termTarget));
+
+                if (block.termTarget2 != next)
+                    statement ("goto " + label (block.termTarget2));
+
+                break;
+        }
+    }
+
+    //==============================================================================
+    // Memory
+
+    String streamPointer (bool isInput, int stream, YdspValueType accessType) const
+    {
+        const auto name = String (isInput ? "in" : "out") + String (stream);
+        const auto& streams = isInput ? inputStreams : outputStreams;
+        const auto declared = streams.find (stream);
+
+        if (declared != streams.end() && declared->second == storageType (accessType))
+            return name;
+
+        return "((" + String (isInput ? "const " : "") + scalarType (accessType) + "*) " + name + ")";
+    }
+
+    // The element of a state array an instruction addresses, as a pointer.
+    String arrayPointer (YdspValueType type, int base, int indexValue, bool isConst) const
+    {
+        return "((" + String (isConst ? "const " : "") + scalarType (type) + "*) (arrays + (" + String (fn.stateArrayByteOffset (type, base)) + ")) + " + index (indexValue) + ")";
+    }
+
+    String lanesLoad (int result, const String& pointer) const
+    {
+        return call (isFloat (result) ? "ydsp_f32x4_load" : "ydsp_i32x4_load", pointer);
+    }
+
+    String lanesStore (int value, const String& pointer) const
+    {
+        return call (isFloat (value) ? "ydsp_f32x4_store" : "ydsp_i32x4_store", pointer, v (value));
+    }
+
+    //==============================================================================
+    // Instructions
+
+    void emitInstruction (const YdspIrInst& inst)
+    {
+        const auto resultType = typeOf (inst.result);
+        const bool lanes = isVector (inst.result);
+        const String a = v (inst.a), b = v (inst.b), c = v (inst.c);
+
+        switch (inst.op)
+        {
+            // ---- constants ----
+            case YdspIrOp::constF:
+                assign (inst, floatLiteral (inst.fvalue, resultType));
+                return;
+
+            case YdspIrOp::constI:
+                assign (inst, intLiteral (inst.ivalue, resultType));
+                return;
+
+            case YdspIrOp::constB:
+                assign (inst, inst.bvalue ? "1" : "0");
+                return;
+
+            // ---- runtime values ----
+            case YdspIrOp::loadBlockSize:
+                assign (inst, "numSamples");
+                return;
+
+            case YdspIrOp::loadSampleRate:
+                assign (inst, resultType == YdspValueType::float64Type ? "(double) sampleRate" : "sampleRate");
+                return;
+
+            case YdspIrOp::loadEventFieldF:
+            case YdspIrOp::loadEventFieldI:
+            {
+                const auto* field = eventFieldName (inst.memIndex);
+
+                if (field == nullptr || ! fn.isEventHandler)
+                {
+                    fail ("an event field is read outside the payload of a handler");
+                    return;
+                }
+
+                assign (inst, call (inst.op == YdspIrOp::loadEventFieldF ? "ydsp_load_f32" : "ydsp_load_i32", "&ctx->" + String (field)));
+                return;
+            }
+
+            case YdspIrOp::storeEventFieldF:
+            case YdspIrOp::storeEventFieldI:
+            {
+                const auto* field = eventFieldName (inst.memIndex);
+
+                if (field == nullptr)
+                {
+                    fail ("an event field is written outside the payload of an event");
+                    return;
+                }
+
+                const auto isFloatField = inst.op == YdspIrOp::storeEventFieldF;
+
+                statement (call (isFloatField ? "ydsp_store_f32" : "ydsp_store_i32",
+                                 "&((YdspEventContext*) outputEvents)->" + String (field),
+                                 as (inst.a, isFloatField ? YdspValueType::float32Type : YdspValueType::int32Type)));
+                return;
+            }
+
+            case YdspIrOp::traceInt:
+                statement (call ("ydspTraceInt", "traceQueue", String (inst.memIndex), "(int64_t) " + a));
+                return;
+
+            case YdspIrOp::traceFloat:
+                statement (call ("ydspTraceFloat", "traceQueue", String (inst.memIndex), "(double) " + a));
+                return;
+
+            case YdspIrOp::traceCommit:
+                statement (call ("ydspTraceCommit", "traceQueue", String (inst.memIndex)));
+                return;
+
+            case YdspIrOp::emitEvent:
+                statement ("ydspCommitOutputEvent (outputEvents, " + intLiteral (inst.ivalue, YdspValueType::int64Type) + ", "
+                           + as (inst.a, YdspValueType::int32Type) + ", " + String (inst.memIndex) + ")");
+                return;
+
+            // ---- params and meters ----
+            case YdspIrOp::loadParam:
+            case YdspIrOp::loadParamOut:
+            case YdspIrOp::storeParam:
+            case YdspIrOp::storeParamOut:
+            {
+                const bool isParam = inst.op == YdspIrOp::loadParam || inst.op == YdspIrOp::storeParam;
+                const bool isLoad = inst.op == YdspIrOp::loadParam || inst.op == YdspIrOp::loadParamOut;
+                const auto& offsets = isParam ? paramOffsets : paramOutOffsets;
+                const auto slot = isLoad ? inst.a : inst.memIndex;
+
+                if (slot < 0 || static_cast<size_t> (slot) >= offsets.size())
+                {
+                    fail (String (isParam ? "a parameter" : "a meter") + " is addressed outside those of the processor");
+                    return;
+                }
+
+                const auto address = String (isParam ? "params" : "paramOut") + " + " + String (offsets[static_cast<size_t> (slot)]);
+
+                if (isLoad)
+                    assign (inst, call ("ydsp_load_" + String (suffix (resultType)), address));
+                else
+                    statement (call ("ydsp_store_" + String (suffix (typeOf (inst.a))), address, a));
+
+                return;
+            }
+
+            // ---- state scalars ----
+            case YdspIrOp::loadStateF:
+            case YdspIrOp::loadStateI:
+                assign (inst, call ("ydsp_load_" + String (suffix (resultType)), "state + (" + String (fn.stateScalarByteOffset (resultType, inst.a)) + ")"));
+                return;
+
+            case YdspIrOp::storeStateF:
+            case YdspIrOp::storeStateI:
+                statement (call ("ydsp_store_" + String (suffix (typeOf (inst.a))), "state + (" + String (fn.stateScalarByteOffset (typeOf (inst.a), inst.memIndex)) + ")", a));
+                return;
+
+            // ---- state arrays ----
+            case YdspIrOp::loadStateArrayF:
+            case YdspIrOp::loadStateArrayI:
+            {
+                const auto pointer = arrayPointer (resultType, inst.memIndex, inst.a, true);
+                assign (inst, lanes ? lanesLoad (inst.result, pointer) : "*" + pointer);
+                return;
+            }
+
+            case YdspIrOp::storeStateArrayF:
+            case YdspIrOp::storeStateArrayI:
+            {
+                const auto pointer = arrayPointer (typeOf (inst.b), inst.memIndex, inst.a, false);
+
+                if (isVector (inst.b))
+                    statement (lanesStore (inst.b, pointer));
+                else
+                    statement ("*" + pointer + " = " + b);
+
+                return;
+            }
+
+            // ---- streams ----
+            case YdspIrOp::loadInputAddress:
+            case YdspIrOp::loadOutputAddress:
+                assign (inst, "(int64_t) (uintptr_t) " + String (inst.op == YdspIrOp::loadInputAddress ? "in" : "out") + String (inst.memIndex));
+                return;
+
+            case YdspIrOp::loadInput:
+            case YdspIrOp::loadOutput:
+            {
+                const auto pointer = "(" + streamPointer (inst.op == YdspIrOp::loadInput, inst.memIndex, resultType) + " + " + index (inst.a) + ")";
+                assign (inst, lanes ? lanesLoad (inst.result, pointer) : "*" + pointer);
+                return;
+            }
+
+            case YdspIrOp::storeOutput:
+            {
+                const auto pointer = "(" + streamPointer (false, inst.memIndex, typeOf (inst.b)) + " + " + index (inst.a) + ")";
+
+                if (isVector (inst.b))
+                    statement (lanesStore (inst.b, pointer));
+                else
+                    statement ("*" + pointer + " = " + b);
+
+                return;
+            }
+
+            // ---- float arithmetic ----
+            case YdspIrOp::addF:
+            case YdspIrOp::subF:
+            case YdspIrOp::mulF:
+            case YdspIrOp::divF:
+            {
+                const char* const names[] = { "add", "sub", "mul", "div" };
+                const char* const operators[] = { " + ", " - ", " * ", " / " };
+                const auto which = inst.op == YdspIrOp::addF ? 0 : (inst.op == YdspIrOp::subF ? 1 : (inst.op == YdspIrOp::mulF ? 2 : 3));
+
+                assign (inst, lanes ? call ("ydsp_f32x4_" + String (names[which]), a, b) : a + operators[which] + b);
+                return;
+            }
+
+            case YdspIrOp::minF:
+            case YdspIrOp::maxF:
+            {
+                const String name = inst.op == YdspIrOp::minF ? "min" : "max";
+                assign (inst, call (lanes ? "ydsp_f32x4_" + name : "ydsp_" + name + "_" + suffix (resultType), a, b));
+                return;
+            }
+
+            case YdspIrOp::modF:
+                assign (inst, call ("ydsp_mod_" + String (suffix (resultType)), a, b));
+                return;
+
+            case YdspIrOp::negF:
+                assign (inst, lanes ? call ("ydsp_f32x4_neg", a) : "-" + a);
+                return;
+
+            case YdspIrOp::absF:
+            case YdspIrOp::sqrtF:
+            case YdspIrOp::floorF:
+            case YdspIrOp::ceilF:
+            case YdspIrOp::rintF:
+            {
+                const String name = inst.op == YdspIrOp::absF   ? "abs"
+                                  : inst.op == YdspIrOp::sqrtF  ? "sqrt"
+                                  : inst.op == YdspIrOp::floorF ? "floor"
+                                  : inst.op == YdspIrOp::ceilF  ? "ceil"
+                                                                : "rint";
+
+                if (lanes)
+                    assign (inst, call ("ydsp_f32x4_" + name, a));
+                else
+                    assign (inst, call ((inst.op == YdspIrOp::absF ? "fabs" : name) + (is64Bit (inst.result) ? "" : "f"), a));
+
+                return;
+            }
+
+            // The clamped value goes second in both steps, as in the native backends: where a min or a max
+            // returns its second operand for a NaN, the NaN is passed through.
+            case YdspIrOp::clampF:
+                if (lanes)
+                    assign (inst, call ("ydsp_f32x4_min", c, call ("ydsp_f32x4_max", b, a)));
+                else
+                    assign (inst, call ("ydsp_min_" + String (suffix (resultType)), c, call ("ydsp_max_" + String (suffix (resultType)), b, a)));
+
+                return;
+
+            case YdspIrOp::lerpF:
+                if (lanes)
+                    assign (inst, call ("ydsp_f32x4_add", call ("ydsp_f32x4_mul", call ("ydsp_f32x4_sub", b, a), c), a));
+                else
+                    assign (inst, "(" + b + " - " + a + ") * " + c + " + " + a);
+
+                return;
+
+            case YdspIrOp::fmaF:
+            case YdspIrOp::fmsubF:
+            {
+                const String name = inst.op == YdspIrOp::fmaF ? "fma" : "fmsub";
+
+                if (! lanes && resultType != YdspValueType::float32Type)
+                {
+                    fail ("a fused multiply-add is not float32");
+                    return;
+                }
+
+                assign (inst, call (lanes ? "ydsp_f32x4_" + name : "ydsp_" + name + "_f32", a, b, c));
+                return;
+            }
+
+            // ---- int arithmetic ----
+            case YdspIrOp::addI:
+            case YdspIrOp::subI:
+            case YdspIrOp::mulI:
+            {
+                const String name = String (inst.op == YdspIrOp::addI ? "add" : (inst.op == YdspIrOp::subI ? "sub" : "mul"))
+                                  + (inst.saturatingIntegerArithmetic ? "_sat" : "");
+
+                assign (inst, call (lanes ? "ydsp_i32x4_" + name : "ydsp_" + name + "_" + suffix (resultType), a, lanes ? b : as (inst.b, resultType)));
+                return;
+            }
+
+            case YdspIrOp::andI:
+            case YdspIrOp::orI:
+            case YdspIrOp::xorI:
+            case YdspIrOp::andB:
+            case YdspIrOp::orB:
+            {
+                const bool isAnd = inst.op == YdspIrOp::andI || inst.op == YdspIrOp::andB;
+                const bool isOr = inst.op == YdspIrOp::orI || inst.op == YdspIrOp::orB;
+
+                if (lanes)
+                    assign (inst, call (isAnd ? "ydsp_i32x4_and" : (isOr ? "ydsp_i32x4_or" : "ydsp_i32x4_xor"), a, b));
+                else
+                    assign (inst, a + (isAnd ? " & " : (isOr ? " | " : " ^ ")) + b);
+
+                return;
+            }
+
+            case YdspIrOp::shlI:
+            case YdspIrOp::shrI:
+            {
+                const String name = inst.op == YdspIrOp::shlI ? "shl" : "shr";
+
+                if (! lanes)
+                    assign (inst, call ("ydsp_" + name + "_" + suffix (resultType), a, as (inst.b, resultType)));
+                else if (isVector (inst.b))
+                    assign (inst, call ("ydsp_i32x4_" + name + "_lanes", a, b));
+                else
+                    assign (inst, call ("ydsp_i32x4_" + name, a, as (inst.b, YdspValueType::int32Type)));
+
+                return;
+            }
+
+            case YdspIrOp::negI:
+            case YdspIrOp::absI:
+            {
+                const String name = inst.op == YdspIrOp::negI ? "neg" : "abs";
+                assign (inst, call (lanes ? "ydsp_i32x4_" + name : "ydsp_" + name + "_" + suffix (resultType), a));
+                return;
+            }
+
+            case YdspIrOp::divI:
+            case YdspIrOp::modI:
+                assign (inst, call (String (inst.op == YdspIrOp::divI ? "ydsp_div_" : "ydsp_mod_") + suffix (resultType), a, as (inst.b, resultType)));
+                return;
+
+            case YdspIrOp::wrapI:
+                assign (inst, call ("ydsp_wrap_" + String (suffix (resultType)), a, as (inst.b, resultType)));
+                return;
+
+            case YdspIrOp::advanceWrapI:
+                assign (inst, call ("ydsp_advance_wrap_" + String (suffix (resultType)), a, intLiteral (inst.ivalue, storageType (resultType))));
+                return;
+
+            case YdspIrOp::minI:
+            case YdspIrOp::maxI:
+            {
+                const String name = inst.op == YdspIrOp::minI ? "min" : "max";
+                assign (inst, call (lanes ? "ydsp_i32x4_" + name : "ydsp_" + name + "_" + suffix (resultType), a, lanes ? b : as (inst.b, resultType)));
+                return;
+            }
+
+            case YdspIrOp::clampI:
+                if (lanes)
+                    assign (inst, call ("ydsp_i32x4_min", call ("ydsp_i32x4_max", a, b), c));
+                else
+                    assign (inst, call ("ydsp_min_" + String (suffix (resultType)), call ("ydsp_max_" + String (suffix (resultType)), a, as (inst.b, resultType)), as (inst.c, resultType)));
+
+                return;
+
+            case YdspIrOp::signI:
+                assign (inst, call ("ydsp_sign_" + String (suffix (resultType)), a));
+                return;
+
+            // ---- comparisons ----
+            case YdspIrOp::eqF:
+            case YdspIrOp::neF:
+            case YdspIrOp::ltF:
+            case YdspIrOp::leF:
+            case YdspIrOp::gtF:
+            case YdspIrOp::geF:
+            case YdspIrOp::eqI:
+            case YdspIrOp::neI:
+            case YdspIrOp::ltI:
+            case YdspIrOp::leI:
+            case YdspIrOp::gtI:
+            case YdspIrOp::geI:
+            {
+                const bool isFloatCompare = inst.op == YdspIrOp::eqF || inst.op == YdspIrOp::neF || inst.op == YdspIrOp::ltF
+                                         || inst.op == YdspIrOp::leF || inst.op == YdspIrOp::gtF || inst.op == YdspIrOp::geF;
+
+                const bool isEqual = inst.op == YdspIrOp::eqF || inst.op == YdspIrOp::eqI;
+                const bool isNotEqual = inst.op == YdspIrOp::neF || inst.op == YdspIrOp::neI;
+                const bool isLess = inst.op == YdspIrOp::ltF || inst.op == YdspIrOp::ltI;
+                const bool isLessEqual = inst.op == YdspIrOp::leF || inst.op == YdspIrOp::leI;
+                const bool isGreater = inst.op == YdspIrOp::gtF || inst.op == YdspIrOp::gtI;
+
+                if (lanes)
+                {
+                    const String name = isEqual ? "eq" : (isNotEqual ? "ne" : (isLess ? "lt" : (isLessEqual ? "le" : (isGreater ? "gt" : "ge"))));
+                    assign (inst, call ((isFloatCompare ? "ydsp_f32x4_" : "ydsp_i32x4_") + name, a, b));
+                }
+                else
+                {
+                    const String comparison = isEqual ? " == " : (isNotEqual ? " != " : (isLess ? " < " : (isLessEqual ? " <= " : (isGreater ? " > " : " >= "))));
+                    assign (inst, "(int32_t) (" + a + comparison + as (inst.b, typeOf (inst.a)) + ")");
+                }
+
+                return;
+            }
+
+            case YdspIrOp::ltUI:
+                if (lanes)
+                    assign (inst, call ("ydsp_i32x4_ltu", a, b));
+                else if (is64Bit (inst.a))
+                    assign (inst, "(int32_t) ((uint64_t) " + a + " < (uint64_t) " + b + ")");
+                else
+                    assign (inst, "(int32_t) ((uint32_t) " + a + " < (uint32_t) " + b + ")");
+
+                return;
+
+            // ---- logic ----
+            case YdspIrOp::notB:
+                assign (inst, lanes ? call ("ydsp_i32x4_not", a) : a + " ^ 1");
+                return;
+
+            // ---- conversions ----
+            case YdspIrOp::itof:
+                assign (inst, lanes ? call ("ydsp_f32x4_from_i32x4", a) : "(" + String (scalarType (resultType)) + ") " + a);
+                return;
+
+            case YdspIrOp::ftoi:
+                if (lanes)
+                    assign (inst, call (inst.boundedFloatToInt ? "ydsp_i32x4_from_f32x4_bounded" : "ydsp_i32x4_from_f32x4", a));
+                else if (inst.boundedFloatToInt)
+                    assign (inst, "(" + String (scalarType (resultType)) + ") " + a);
+                else
+                    assign (inst, call ("ydsp_" + String (suffix (typeOf (inst.a))) + "_to_" + suffix (resultType), a));
+
+                return;
+
+            case YdspIrOp::extI:
+                assign (inst, "(int64_t) " + a);
+                return;
+
+            case YdspIrOp::truncI:
+                assign (inst, "(int32_t) (uint32_t) (uint64_t) " + a);
+                return;
+
+            case YdspIrOp::extF:
+                assign (inst, "(double) " + a);
+                return;
+
+            case YdspIrOp::truncF:
+                assign (inst, "(float) " + a);
+                return;
+
+            case YdspIrOp::bitcastFtoI:
+                assign (inst, call (lanes ? "ydsp_i32x4_cast_f32x4" : "ydsp_f32_bits", a));
+                return;
+
+            case YdspIrOp::bitcastItoF:
+                assign (inst, call (lanes ? "ydsp_f32x4_cast_i32x4" : "ydsp_f32_from_bits", a));
+                return;
+
+            // ---- moves ----
+            case YdspIrOp::movF:
+            case YdspIrOp::movI:
+            case YdspIrOp::movB:
+                assign (inst, lanes ? a : as (inst.a, resultType));
+                return;
+
+            // ---- select ----
+            case YdspIrOp::selectB:
+                if (lanes)
+                    assign (inst, call (isFloat (inst.result) ? "ydsp_f32x4_select" : "ydsp_i32x4_select", a, b, c));
+                else
+                    assign (inst, a + " ? " + as (inst.b, resultType) + " : " + as (inst.c, resultType));
+
+                return;
+
+            case YdspIrOp::signF:
+            {
+                const auto sign = call ("ydsp_sign_" + String (suffix (typeOf (inst.a))), a);
+                assign (inst, storageType (typeOf (inst.a)) == storageType (resultType) ? sign : "(" + String (scalarType (resultType)) + ") " + sign);
+                return;
+            }
+
+            // ---- C library and SLEEF ----
+            case YdspIrOp::sinF:
+            case YdspIrOp::cosF:
+            case YdspIrOp::tanF:
+            case YdspIrOp::asinF:
+            case YdspIrOp::acosF:
+            case YdspIrOp::atanF:
+            case YdspIrOp::sinhF:
+            case YdspIrOp::coshF:
+            case YdspIrOp::tanhF:
+            case YdspIrOp::asinhF:
+            case YdspIrOp::acoshF:
+            case YdspIrOp::atanhF:
+            case YdspIrOp::expF:
+            case YdspIrOp::logF:
+            case YdspIrOp::log10F:
+            case YdspIrOp::roundF:
+            case YdspIrOp::powF:
+            case YdspIrOp::atan2F:
+            case YdspIrOp::fmodF:
+            case YdspIrOp::copysignF:
+            {
+                const auto function = mathFunction (inst.op);
+                String name;
+
+                if (lanes)
+                {
+                    if (! function.hasLanes)
+                    {
+                        fail (String (function.name) + "() has lanes");
+                        return;
+                    }
+
+                    name = "ydsp_f32x4_" + String (function.name) + (fn.fastMath && function.hasFastLanes ? "_u35" : "_u10");
+                }
+                else if (inst.op == YdspIrOp::expF && fn.fastMath && typeOf (inst.a) == YdspValueType::float32Type)
+                {
+                    name = "ydsp_exp_fast_f32";
+                }
+                else
+                {
+                    name = String (function.name) + (is64Bit (inst.a) ? "" : "f");
+                }
+
+                assign (inst, function.isBinary ? call (name, a, lanes ? b : as (inst.b, typeOf (inst.a))) : call (name, a));
+                return;
+            }
+
+            // ---- lane movement ----
+            case YdspIrOp::vsplat:
+                assign (inst, isFloat (inst.result) ? call ("ydsp_f32x4_splat", as (inst.a, YdspValueType::float32Type))
+                                                    : call ("ydsp_i32x4_splat", as (inst.a, YdspValueType::int32Type)));
+                return;
+
+            case YdspIrOp::vrampF:
+                assign (inst, call ("ydsp_f32x4_ramp", a));
+                return;
+
+            case YdspIrOp::vreduceAddF:
+                assign (inst, call ("ydsp_f32x4_reduce_add", a));
+                return;
+
+            case YdspIrOp::vinsertF:
+            case YdspIrOp::vextractF:
+                if (inst.memIndex < 0 || inst.memIndex >= 4)
+                {
+                    fail ("a lane is addressed outside the four of a value");
+                    return;
+                }
+
+                if (inst.op == YdspIrOp::vextractF)
+                    assign (inst, call ("ydsp_f32x4_extract", a, String (inst.memIndex)));
+                else
+                    assign (inst, call ("ydsp_f32x4_insert", inst.a >= 0 ? a : String ("ydsp_f32x4_zero()"), String (inst.memIndex), b));
+
+                return;
+
+            default:
+                break;
+        }
+
+        fail ("an instruction has no C form");
+    }
+
+    //==============================================================================
+
+    const YdspIrFunction& fn;
+    const YdspCCodegen::Options& options;
+    YdspDiagnostics& diagnostics;
+
+    const std::vector<YdspValueType> valueTypes;
+    const std::vector<int> paramOffsets;
+    const std::vector<int> paramOutOffsets;
+
+    std::set<int> usedValues;
+    std::set<int> branchTargets;
+    std::map<int, YdspValueType> inputStreams;
+    std::map<int, YdspValueType> outputStreams;
+
+    bool usesState = false;
+    bool usesStateArrays = false;
+    bool usesParams = false;
+    bool usesParamOut = false;
+    bool usesSampleRate = false;
+    bool usesNumSamples = false;
+    bool usesOutputEvents = false;
+    bool usesTraceQueue = false;
+    bool usesExitLabel = false;
+
+    String text;
+    int outputLine = 1;
+    int currentSourceIndex = -1;
+    int currentSourceLine = 0;
+    bool failed = false;
+};
+
+//==============================================================================
+String kernelSupportFileText (const detail::YdspKernelSourceFile& file)
+{
+    String text;
+
+    for (int chunk = 0; chunk < file.numChunks; ++chunk)
+        text << String::fromUTF8 (file.chunks[chunk]);
+
+    return text;
+}
+
+} // namespace
+
+//==============================================================================
+
+String YdspCCodegen::compile (const YdspIrFunction& fn, const Options& options, YdspDiagnostics& diagnostics)
+{
+    return YdspCCodegenImpl (fn, options, diagnostics).compile();
+}
+
+std::vector<std::pair<String, String>> YdspCCodegen::getSupportFiles()
+{
+    std::vector<std::pair<String, String>> files;
+
+    for (const auto& file : detail::ydspKernelSourceFiles)
+        files.emplace_back (String (file.name), kernelSupportFileText (file));
+
+    return files;
+}
+
+String YdspCCodegen::getSupportSource()
+{
+    String result;
+
+    // The files follow one another under the license of the first
+    bool isInLicense = false;
+
+    for (const auto& file : detail::ydspKernelSourceFiles)
+    {
+        for (const auto& line : StringArray::fromLines (kernelSupportFileText (file)))
+        {
+            const auto directive = line.trimStart();
+
+            if (isInLicense)
+                isInLicense = directive != "*/";
+            else if (! directive.startsWith ("#pragma once"))
+                result << line << "\n";
+        }
+
+        isInLicense = true;
+    }
+
+    return result;
+}
+
+} // namespace yup

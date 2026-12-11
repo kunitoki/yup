@@ -26,7 +26,9 @@
 
 static void printHelp()
 {
-    std::cerr << "yup_dsp_compiler <input.ydsp|input.ydsp-project> --output <output.ydsb> [--main NAME] [--target <os>-<arch>]... [--fast-math]\n"
+    std::cerr << "yup_dsp_compiler <input.ydsp|input.ydsp-project> --output <output.ydsb> [--main NAME] [--target <os>-<arch>]... [--fast-math] [--depfile FILE]\n"
+              << "yup_dsp_compiler generate <input.ydsp|input.ydsp-project> --output <directory> [--name CLASS] [--main NAME]\n"
+              << "  [--no-fast-math] [--trace] [--no-vector-math] [--no-line-directives] [--depfile FILE]\n"
               << "yup_dsp_compiler --inspect <bundle.ydsb> [--list]\n"
               << "yup_dsp_compiler devices [--json]\n"
               << "yup_dsp_compiler run <input.ydsp|input.ydsp-project> [--main NAME] [--hotreload]\n"
@@ -57,5 +59,7 @@ int main (int argc, char** argv)
         return runYdspDevicesCommand (argc, argv);
     if (mode == "run")
         return runYdspPlayerCommand (argc, argv);
+    if (mode == "generate")
+        return runYdspGenerateCommand (argc, argv);
     return runYdspCompilerCommand (argc, argv);
 }

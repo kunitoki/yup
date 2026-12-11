@@ -260,6 +260,9 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
         return makeResultValueFail ("YdspBundle: invalid RIFF header");
 
     const auto size = static_cast<uint32_t> (input.readInt());
+    if (size > static_cast<uint32_t> (YdspInputLimits::maxBundleBytes))
+        return makeResultValueFail ("YdspBundle: the bundle is too large");
+
     if (size < 4 || size - 4 > static_cast<uint32_t> (input.getNumBytesRemaining()) || static_cast<uint32_t> (input.readInt()) != form)
         return makeResultValueFail ("YdspBundle: invalid RIFF payload");
 

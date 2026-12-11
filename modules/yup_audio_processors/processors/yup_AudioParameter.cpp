@@ -55,6 +55,16 @@ AudioParameter::AudioParameter (const String& id,
     setValue (this->metadata.defaultValue);
 }
 
+uint32 AudioParameter::makeHostParameterID (StringRef parameterID) noexcept
+{
+    uint32 hash = 2166136261u;
+
+    for (auto* text = parameterID.text.getAddress(); *text != 0; ++text)
+        hash = (hash ^ static_cast<uint8> (*text)) * 16777619u;
+
+    return hash & maximumHostParameterID;
+}
+
 AudioParameter::~AudioParameter()
 {
     jassert (isInsideGesture == 0); // Unbalanced calls to begin and end change gesture found!

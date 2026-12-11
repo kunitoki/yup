@@ -96,11 +96,6 @@ YdspAudioGraph::Pimpl::~Pimpl()
 {
     for (size_t i = 0; i < mpeInstruments.size(); ++i)
         mpeInstruments[i]->removeListener (&eventIngests[i]);
-
-#if YUP_WASM
-    for (const auto handle : wasmHandles)
-        YdspWasmRuntime::freeKernel (handle);
-#endif
 }
 
 //==============================================================================
@@ -188,24 +183,14 @@ void YdspAudioGraph::Pimpl::scheduleAllSoundOff (int eventInputIndex)
         if (node.pendingAllSoundOffOffsets.size() < node.pendingAllSoundOffOffsets.capacity())
         {
             node.pendingAllSoundOffOffsets.push_back (currentSampleOffset);
-            group.voiceSlots.assign (group.voiceSlots.size(), {});
-            group.numMonoHeldNotes = 0;
+            group.releaseAllNotes();
         }
         else
         {
             droppedEventCount.fetch_add (1, std::memory_order_relaxed);
         }
 
-        for (auto& calls : node.voicePendingCalls)
-        {
-            calls.erase (std::remove_if (calls.begin(),
-                                         calls.end(),
-                                         [this] (const Node::PendingHandlerCall& call)
-            {
-                return call.sampleOffset >= currentSampleOffset;
-            }),
-                         calls.end());
-        }
+        cancelPendingCalls (node);
     }
 
     for (const auto& bucket : groupEventBuckets[static_cast<size_t> (eventInputIndex)])
@@ -230,28 +215,32 @@ void YdspAudioGraph::Pimpl::scheduleAllSoundOff (int eventInputIndex)
             continue;
         }
 
-        group.voiceSlots.assign (group.voiceSlots.size(), {});
-        group.numMonoHeldNotes = 0;
+        group.releaseAllNotes();
 
         for (const int member : group.members)
         {
             auto& node = nodes[static_cast<size_t> (member)];
             node.pendingAllSoundOffOffsets.push_back (currentSampleOffset);
 
-            for (auto& calls : node.voicePendingCalls)
-            {
-                calls.erase (std::remove_if (calls.begin(),
-                                             calls.end(),
-                                             [this] (const Node::PendingHandlerCall& call)
-                {
-                    return call.sampleOffset >= currentSampleOffset;
-                }),
-                             calls.end());
-            }
+            cancelPendingCalls (node);
         }
     }
 
     mpeInstruments[static_cast<size_t> (eventInputIndex)]->releaseAllNotes();
+}
+
+void YdspAudioGraph::Pimpl::cancelPendingCalls (Node& node)
+{
+    for (auto& calls : node.voicePendingCalls)
+    {
+        calls.erase (std::remove_if (calls.begin(),
+                                     calls.end(),
+                                     [this] (const Node::PendingHandlerCall& call)
+        {
+            return call.sampleOffset >= currentSampleOffset;
+        }),
+                     calls.end());
+    }
 }
 
 //==============================================================================
@@ -344,87 +333,33 @@ void YdspAudioGraph::Pimpl::dispatchEventToGroup (const GroupEventBucket& bucket
     {
         case YdspEventShape::noteOn:
         {
-            int chosen = -1;
-            uint64_t oldestRelease = std::numeric_limits<uint64_t>::max();
+            const auto voice = group.chooseVoice();
 
-            for (int v = 0; v < group.voiceCount; ++v)
-            {
-                const auto& slot = group.voiceSlots[static_cast<size_t> (v)];
-
-                if (! slot.held && slot.releaseOrder < oldestRelease)
-                {
-                    oldestRelease = slot.releaseOrder;
-                    chosen = v;
-                }
-            }
-
-            if (chosen < 0 && group.stealing != YdspVoiceStealing::none)
-            {
-                const bool stealOldest = group.stealing == YdspVoiceStealing::oldest;
-                uint64_t bestTrigger = stealOldest ? std::numeric_limits<uint64_t>::max() : 0;
-
-                for (int v = 0; v < group.voiceCount; ++v)
-                {
-                    const auto& slot = group.voiceSlots[static_cast<size_t> (v)];
-
-                    if (! slot.held)
-                        continue;
-
-                    if (stealOldest ? slot.triggerOrder < bestTrigger : slot.triggerOrder >= bestTrigger)
-                    {
-                        bestTrigger = slot.triggerOrder;
-                        chosen = v;
-                    }
-                }
-            }
-
-            if (chosen < 0)
+            if (voice < 0)
                 break;
 
-            auto& slot = group.voiceSlots[static_cast<size_t> (chosen)];
-
-            if (slot.held)
+            if (group.isVoiceHeld (voice))
             {
                 YdspEventPayload stolen;
-                stolen.pitch = static_cast<float> (slot.currentPitch);
+                stolen.pitch = static_cast<float> (group.getVoice (voice).currentPitch);
 
-                pushToTargets (chosen, YdspEventShape::noteOff, stolen, sampleOffset);
-                slot.held = false;
+                pushToTargets (voice, YdspEventShape::noteOff, stolen, sampleOffset);
             }
 
-            slot.noteId = noteId;
-            slot.currentPitch = static_cast<int> (payload.pitch);
-            slot.eventInputIndex = origin;
-            slot.held = true;
-            slot.triggerOrder = group.voiceTriggerCounter++;
-
-            pushToTargets (chosen, YdspEventShape::noteOn, payload, sampleOffset);
+            group.holdVoice (voice, noteId, static_cast<int> (payload.pitch), origin);
+            pushToTargets (voice, YdspEventShape::noteOn, payload, sampleOffset);
             break;
         }
 
         case YdspEventShape::noteOff:
         {
-            int chosen = -1;
+            const auto voice = group.findVoice (noteId, origin);
 
-            for (int v = 0; v < group.voiceCount; ++v)
-            {
-                const auto& slot = group.voiceSlots[static_cast<size_t> (v)];
-
-                if (slot.held && slot.noteId == noteId && slot.eventInputIndex == origin)
-                {
-                    chosen = v;
-                    break;
-                }
-            }
-
-            if (chosen < 0)
+            if (voice < 0)
                 break;
 
-            auto& slot = group.voiceSlots[static_cast<size_t> (chosen)];
-            slot.held = false;
-            slot.releaseOrder = group.voiceReleaseCounter++;
-
-            pushToTargets (chosen, YdspEventShape::noteOff, payload, sampleOffset);
+            group.releaseVoice (voice);
+            pushToTargets (voice, YdspEventShape::noteOff, payload, sampleOffset);
             break;
         }
 
@@ -432,26 +367,15 @@ void YdspAudioGraph::Pimpl::dispatchEventToGroup (const GroupEventBucket& bucket
         case YdspEventShape::pressure:
         case YdspEventShape::slide:
         {
-            int chosen = -1;
+            const auto voice = group.findVoice (noteId, origin);
 
-            for (int v = 0; v < group.voiceCount; ++v)
-            {
-                const auto& slot = group.voiceSlots[static_cast<size_t> (v)];
-
-                if (slot.held && slot.noteId == noteId && slot.eventInputIndex == origin)
-                {
-                    chosen = v;
-                    break;
-                }
-            }
-
-            if (chosen < 0)
+            if (voice < 0)
             {
                 droppedEventCount.fetch_add (1, std::memory_order_relaxed);
                 break;
             }
 
-            pushToTargets (chosen, shape, payload, sampleOffset);
+            pushToTargets (voice, shape, payload, sampleOffset);
             break;
         }
 
@@ -501,7 +425,7 @@ void YdspAudioGraph::Pimpl::dispatchEventToNode (Node& node, YdspEventShape shap
             if (! handlesShape (node, eventInputIndex, shape))
                 break;
 
-            const auto voice = findVoiceForNote (node, group, noteId, eventInputIndex);
+            const auto voice = group.findVoice (noteId, eventInputIndex);
 
             if (voice < 0)
             {
@@ -668,36 +592,6 @@ void YdspAudioGraph::Pimpl::deliverResolvedEvent (int dstNode, int dstEventInput
 
 //==============================================================================
 
-const void* YdspAudioGraph::Pimpl::runConnectionDelay (StreamConnection& connection, const void* source, int blockSize, int voice) noexcept
-{
-    const auto lane = voice >= 0 ? voice : 0;
-    const auto numLanes = static_cast<int> (connection.delayWritePos.size());
-    const auto stride = static_cast<int> (connection.delayData.size()) / numLanes;
-    const auto base = static_cast<size_t> (lane) * static_cast<size_t> (stride);
-
-    const auto* __restrict src = static_cast<const float*> (source);
-    auto* __restrict delayed = connection.delayOutput.data();
-    auto* __restrict ring = connection.delayData.data() + base;
-    auto& writePos = connection.delayWritePos[static_cast<size_t> (lane)];
-    auto readPos = writePos - connection.delaySamples;
-    if (readPos < 0)
-        readPos += stride;
-
-    for (int i = 0; i < blockSize; ++i)
-    {
-        ring[static_cast<size_t> (writePos)] = src[i];
-        delayed[i] = ring[static_cast<size_t> (readPos)];
-        if (++writePos == stride)
-            writePos = 0;
-        if (++readPos == stride)
-            readPos = 0;
-    }
-
-    return delayed;
-}
-
-//==============================================================================
-
 void YdspAudioGraph::Pimpl::mixNodeInput (Node& node, int s, Span<const YdspInputBuffer> inputs, int blockSize)
 {
     const auto first = node.inputConnectionStart[static_cast<size_t> (s)];
@@ -709,19 +603,10 @@ void YdspAudioGraph::Pimpl::mixNodeInput (Node& node, int s, Span<const YdspInpu
 
     const auto type = node.inputElemTypes[static_cast<size_t> (s)];
 
-    auto& firstConn = node.inputConnections[static_cast<size_t> (first)];
-    auto& secondConn = node.inputConnections[static_cast<size_t> (first + 1)];
-    const auto* data0 = applyConnectionDelay (firstConn, connectionSourceData (firstConn, inputs), blockSize);
-    const auto* data1 = applyConnectionDelay (secondConn, connectionSourceData (secondConn, inputs), blockSize);
-
-    combineStreams (mix, data0, data1, type, blockSize);
-
-    for (int c = first + 2; c < last; ++c)
+    detail::mixStreams (mix, &node.inputConnections[static_cast<size_t> (first)], last - first, type, blockSize, [&] (StreamConnection& connection)
     {
-        auto& connection = node.inputConnections[static_cast<size_t> (c)];
-        const auto* data = applyConnectionDelay (connection, connectionSourceData (connection, inputs), blockSize);
-        accumulateStream (mix, data, type, blockSize);
-    }
+        return connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
+    });
 
     node.runtimeInputs[static_cast<size_t> (s)] = mix;
 }
@@ -758,7 +643,7 @@ void YdspAudioGraph::Pimpl::resolveGroupMemberInputs (Node& node, Span<const Yds
                     auto& connection = node.inputConnections[static_cast<size_t> (c)];
 
                     if (! connection.readsVoiceScratch)
-                        connection.blockSource = applyConnectionDelay (connection, connectionSourceData (connection, inputs), blockSize);
+                        connection.blockSource = connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
                 }
 
                 continue;
@@ -767,7 +652,7 @@ void YdspAudioGraph::Pimpl::resolveGroupMemberInputs (Node& node, Span<const Yds
             if (last - first == 1)
             {
                 auto& connection = node.inputConnections[static_cast<size_t> (first)];
-                connection.blockSource = applyConnectionDelay (connection, connectionSourceData (connection, inputs), blockSize);
+                connection.blockSource = connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
                 node.runtimeInputs[static_cast<size_t> (s)] = const_cast<void*> (connection.blockSource);
                 continue;
             }
@@ -775,19 +660,11 @@ void YdspAudioGraph::Pimpl::resolveGroupMemberInputs (Node& node, Span<const Yds
             auto* mix = node.inputMixPtrs[static_cast<size_t> (s)];
             jassert (mix != nullptr);
 
-            auto& firstConn = node.inputConnections[static_cast<size_t> (first)];
-            auto& secondConn = node.inputConnections[static_cast<size_t> (first + 1)];
-            firstConn.blockSource = applyConnectionDelay (firstConn, connectionSourceData (firstConn, inputs), blockSize);
-            secondConn.blockSource = applyConnectionDelay (secondConn, connectionSourceData (secondConn, inputs), blockSize);
-
-            combineStreams (mix, firstConn.blockSource, secondConn.blockSource, type, blockSize);
-
-            for (int c = first + 2; c < last; ++c)
+            detail::mixStreams (mix, &node.inputConnections[static_cast<size_t> (first)], last - first, type, blockSize, [&] (StreamConnection& connection)
             {
-                auto& connection = node.inputConnections[static_cast<size_t> (c)];
-                connection.blockSource = applyConnectionDelay (connection, connectionSourceData (connection, inputs), blockSize);
-                accumulateStream (mix, connection.blockSource, type, blockSize);
-            }
+                connection.blockSource = connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
+                return connection.blockSource;
+            });
 
             node.runtimeInputs[static_cast<size_t> (s)] = mix;
             continue;
@@ -801,7 +678,7 @@ void YdspAudioGraph::Pimpl::resolveGroupMemberInputs (Node& node, Span<const Yds
             auto& connection = node.inputConnections[static_cast<size_t> (first)];
 
             const auto* data = connection.readsVoiceScratch
-                                 ? applyConnectionDelay (connection, connectionSourceAtVoice (connection, inputs, voice), blockSize, voice)
+                                 ? connection.applyDelay (connectionSourceAtVoice (connection, inputs, voice), blockSize, voice)
                                  : connection.blockSource;
 
             node.runtimeInputs[static_cast<size_t> (s)] = const_cast<void*> (data);
@@ -814,17 +691,11 @@ void YdspAudioGraph::Pimpl::resolveGroupMemberInputs (Node& node, Span<const Yds
         const auto resolveSource = [&] (StreamConnection& connection)
         {
             return connection.readsVoiceScratch
-                     ? applyConnectionDelay (connection, connectionSourceAtVoice (connection, inputs, voice), blockSize, voice)
+                     ? connection.applyDelay (connectionSourceAtVoice (connection, inputs, voice), blockSize, voice)
                      : connection.blockSource;
         };
 
-        const auto* data0 = resolveSource (node.inputConnections[static_cast<size_t> (first)]);
-        const auto* data1 = resolveSource (node.inputConnections[static_cast<size_t> (first + 1)]);
-
-        combineStreams (mix, data0, data1, type, blockSize);
-
-        for (int c = first + 2; c < last; ++c)
-            accumulateStream (mix, resolveSource (node.inputConnections[static_cast<size_t> (c)]), type, blockSize);
+        detail::mixStreams (mix, &node.inputConnections[static_cast<size_t> (first)], last - first, type, blockSize, resolveSource);
 
         node.runtimeInputs[static_cast<size_t> (s)] = mix;
     }
@@ -856,18 +727,11 @@ void YdspAudioGraph::Pimpl::processPolyphonicGroup (VoiceGroup& group,
                 node.runtimeOutputs[static_cast<size_t> (s)] = const_cast<void*> (detail::getStreamBufferView (outputs[node.outputSlotGraphOut[static_cast<size_t> (s)]]).data);
         }
 
-        ctx.params = params.data() + node.paramOffset;
-        ctx.paramOut = paramOut.data() + node.paramOutOffset;
+        ctx.params = parameterBank.getParameterData() + node.paramOffset;
+        ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
         ctx.outputEvents = &node.outputEventQueue;
 
-        for (const auto& [graphSlot, localIndex] : node.paramCopies)
-        {
-            const auto localByteOffset = node.paramByteOffsets[static_cast<size_t> (localIndex)];
-            const auto size = static_cast<size_t> (elementSizeBytes (paramSlotTypes[static_cast<size_t> (graphSlot)]));
-            std::memcpy (static_cast<uint8_t*> (ctx.params) + static_cast<size_t> (localByteOffset),
-                         params.data() + static_cast<size_t> (paramOffsets[static_cast<size_t> (graphSlot)]),
-                         size);
-        }
+        copyGraphParameters (node);
 
         if (! node.pendingAutomation.empty())
             snapshotAutomationParams (node, ctx);
@@ -935,8 +799,8 @@ void YdspAudioGraph::Pimpl::processPolyphonicGroup (VoiceGroup& group,
             if (node.handledAsBatchThisBlock)
                 continue;
 
-            ctx.params = params.data() + node.paramOffset;
-            ctx.paramOut = paramOut.data() + node.paramOutOffset;
+            ctx.params = parameterBank.getParameterData() + node.paramOffset;
+            ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
             ctx.outputEvents = &node.outputEventQueue;
 
             if (v > 0 && ! node.pendingAutomation.empty())
@@ -990,7 +854,7 @@ void YdspAudioGraph::Pimpl::mixGraphOutputs (Span<const YdspInputBuffer> inputs,
         if (last - first == 1)
         {
             auto& source = graphOutputSources[static_cast<size_t> (first)];
-            const auto* data = applyConnectionDelay (source, connectionSourceData (source, inputs), blockSize);
+            const auto* data = source.applyDelay (connectionSourceData (source, inputs), blockSize);
 
             if (destination != data)
                 std::memmove (destination, data, static_cast<size_t> (blockSize) * elemSize);
@@ -998,19 +862,10 @@ void YdspAudioGraph::Pimpl::mixGraphOutputs (Span<const YdspInputBuffer> inputs,
             continue;
         }
 
-        auto& firstSource = graphOutputSources[static_cast<size_t> (first)];
-        auto& secondSource = graphOutputSources[static_cast<size_t> (first + 1)];
-        const auto* data0 = applyConnectionDelay (firstSource, connectionSourceData (firstSource, inputs), blockSize);
-        const auto* data1 = applyConnectionDelay (secondSource, connectionSourceData (secondSource, inputs), blockSize);
-
-        combineStreams (destination, data0, data1, type, blockSize);
-
-        for (int c = first + 2; c < last; ++c)
+        detail::mixStreams (destination, &graphOutputSources[static_cast<size_t> (first)], last - first, type, blockSize, [&] (StreamConnection& source)
         {
-            auto& source = graphOutputSources[static_cast<size_t> (c)];
-            const auto* data = applyConnectionDelay (source, connectionSourceData (source, inputs), blockSize);
-            accumulateStream (destination, data, type, blockSize);
-        }
+            return source.applyDelay (connectionSourceData (source, inputs), blockSize);
+        });
     }
 }
 
@@ -1030,9 +885,9 @@ void YdspAudioGraph::Pimpl::prepareBatchKernels (int maxBlockSize)
 
         const auto width = static_cast<size_t> (node.batchVoiceWidth);
         const auto float32Bytes = static_cast<size_t> (node.batchFloat32Scalars + 1) * width * sizeof (float);
-        const auto int32Offset = YdspIrFunction::alignStateBytes (float32Bytes);
+        const auto int32Offset = ydspAlignStateBytes (float32Bytes);
         const auto int32Bytes = static_cast<size_t> (node.batchInt32Scalars) * width * sizeof (int32_t);
-        const auto totalBytes = YdspIrFunction::alignStateBytes (int32Offset + int32Bytes);
+        const auto totalBytes = ydspAlignStateBytes (int32Offset + int32Bytes);
 
         node.batchInt32ArrayOffset = static_cast<int> (int32Offset);
         node.batchState.resize (totalBytes);
@@ -1074,7 +929,7 @@ void YdspAudioGraph::Pimpl::prepareOutputIsolation (int maxBlockSize)
     for (const auto type : outputStreamTypes)
     {
         offsets.push_back (totalBytes);
-        totalBytes += YdspIrFunction::alignStateBytes (numElements * static_cast<size_t> (elementSizeBytes (type)));
+        totalBytes += ydspAlignStateBytes (numElements * static_cast<size_t> (elementSizeBytes (type)));
     }
 
     isolatedOutputData.resize (totalBytes);
@@ -1138,6 +993,18 @@ void YdspAudioGraph::Pimpl::copyOutputs (Span<YdspOutputBuffer> destination, Spa
 
 //==============================================================================
 
+void YdspAudioGraph::Pimpl::copyGraphParameters (const Node& node) noexcept
+{
+    auto* nodeParameters = parameterBank.getParameterData() + node.paramOffset;
+
+    for (const auto& [graphSlot, localIndex] : node.paramCopies)
+        std::memcpy (nodeParameters + node.paramByteOffsets[static_cast<size_t> (localIndex)],
+                     parameterBank.getParameterData (graphSlot),
+                     parameterBank.getParameterSize (graphSlot));
+}
+
+//==============================================================================
+
 void YdspAudioGraph::Pimpl::runInitKernels()
 {
     YdspKernelContext ctx;
@@ -1154,8 +1021,8 @@ void YdspAudioGraph::Pimpl::runInitKernels()
         if (! node.initKernel.isValid())
             continue;
 
-        ctx.params = params.data() + node.paramOffset;
-        ctx.paramOut = paramOut.data() + node.paramOutOffset;
+        ctx.params = parameterBank.getParameterData() + node.paramOffset;
+        ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
         ctx.outputEvents = &node.outputEventQueue;
 
         for (int v = 0; v < node.voiceCount; ++v)
@@ -1187,137 +1054,45 @@ void YdspAudioGraph::Pimpl::pushPendingCall (Node& node, int voice, int sampleOf
 
 //==============================================================================
 
-int YdspAudioGraph::Pimpl::findVoiceForNote (const Node& node, const VoiceGroup& group, uint16_t noteId, int eventInputIndex) const
-{
-    jassert (group.voiceCount == node.voiceCount);
-
-    for (int v = 0; v < group.voiceCount; ++v)
-    {
-        const auto& slot = group.voiceSlots[static_cast<size_t> (v)];
-
-        if (slot.held && slot.noteId == noteId && slot.eventInputIndex == eventInputIndex)
-            return v;
-    }
-
-    return -1;
-}
-
-//==============================================================================
-
 void YdspAudioGraph::Pimpl::resolveNoteOn (Node& node, VoiceGroup& group, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex)
 {
     jassert (group.voiceCount == node.voiceCount);
 
-    int chosen = -1;
-    uint64_t oldestRelease = std::numeric_limits<uint64_t>::max();
+    const auto voice = group.chooseVoice();
 
-    for (int v = 0; v < group.voiceCount; ++v)
-    {
-        const auto& slot = group.voiceSlots[static_cast<size_t> (v)];
-
-        if (! slot.held && slot.releaseOrder < oldestRelease)
-        {
-            oldestRelease = slot.releaseOrder;
-            chosen = v;
-        }
-    }
-
-    if (chosen < 0 && group.stealing != YdspVoiceStealing::none)
-    {
-        const bool stealOldest = group.stealing == YdspVoiceStealing::oldest;
-        uint64_t bestTrigger = stealOldest ? std::numeric_limits<uint64_t>::max() : 0;
-
-        for (int v = 0; v < group.voiceCount; ++v)
-        {
-            const auto& slot = group.voiceSlots[static_cast<size_t> (v)];
-
-            if (! slot.held)
-                continue;
-
-            if (stealOldest ? slot.triggerOrder < bestTrigger : slot.triggerOrder >= bestTrigger)
-            {
-                bestTrigger = slot.triggerOrder;
-                chosen = v;
-            }
-        }
-    }
-
-    if (chosen < 0)
+    if (voice < 0)
         return;
 
-    auto& slot = group.voiceSlots[static_cast<size_t> (chosen)];
-
-    if (slot.held)
+    if (group.isVoiceHeld (voice))
     {
         YdspEventPayload stolen;
-        stolen.pitch = static_cast<float> (slot.currentPitch);
+        stolen.pitch = static_cast<float> (group.getVoice (voice).currentPitch);
 
-        pushPendingCall (node, chosen, sampleOffset, YdspEventShape::noteOff, stolen, eventInputIndex);
-        slot.held = false;
+        pushPendingCall (node, voice, sampleOffset, YdspEventShape::noteOff, stolen, eventInputIndex);
     }
 
-    slot.noteId = noteId;
-    slot.currentPitch = static_cast<int> (payload.pitch);
-    slot.eventInputIndex = eventInputIndex;
-    slot.held = true;
-    slot.triggerOrder = group.voiceTriggerCounter++;
-
-    pushPendingCall (node, chosen, sampleOffset, YdspEventShape::noteOn, payload, eventInputIndex);
+    group.holdVoice (voice, noteId, static_cast<int> (payload.pitch), eventInputIndex);
+    pushPendingCall (node, voice, sampleOffset, YdspEventShape::noteOn, payload, eventInputIndex);
 }
-
-//==============================================================================
 
 void YdspAudioGraph::Pimpl::resolveNoteOff (Node& node, VoiceGroup& group, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex)
 {
-    const auto chosen = findVoiceForNote (node, group, noteId, eventInputIndex);
+    const auto voice = group.findVoice (noteId, eventInputIndex);
 
-    if (chosen < 0)
+    if (voice < 0)
         return;
 
-    auto& slot = group.voiceSlots[static_cast<size_t> (chosen)];
-    slot.held = false;
-    slot.releaseOrder = group.voiceReleaseCounter++;
-
-    pushPendingCall (node, chosen, sampleOffset, YdspEventShape::noteOff, payload, eventInputIndex);
+    group.releaseVoice (voice);
+    pushPendingCall (node, voice, sampleOffset, YdspEventShape::noteOff, payload, eventInputIndex);
 }
 
 //==============================================================================
 
-int YdspAudioGraph::Pimpl::chooseMonoNote (const Node& node, const VoiceGroup& group) const
-{
-    jassert (node.voiceCount == 1);
-
-    if (group.numMonoHeldNotes == 0)
-        return -1;
-
-    if (group.monoPriority == YdspMonoPriority::last)
-        return group.numMonoHeldNotes - 1;
-
-    const bool wantLowest = group.monoPriority == YdspMonoPriority::low;
-    int chosen = 0;
-
-    for (int i = 1; i < group.numMonoHeldNotes; ++i)
-    {
-        const auto pitch = group.monoHeldNotes[static_cast<size_t> (i)].pitch;
-        const auto bestPitch = group.monoHeldNotes[static_cast<size_t> (chosen)].pitch;
-
-        if (wantLowest ? pitch < bestPitch : pitch > bestPitch)
-            chosen = i;
-    }
-
-    return chosen;
-}
-
 void YdspAudioGraph::Pimpl::soundMonoNote (Node& node, VoiceGroup& group, int heldIndex, int sampleOffset, bool isLegato)
 {
-    const auto& held = group.monoHeldNotes[static_cast<size_t> (heldIndex)];
+    const auto& held = group.getHeldNote (heldIndex);
 
-    auto& slot = group.voiceSlots.front();
-    slot.noteId = held.noteId;
-    slot.currentPitch = held.pitch;
-    slot.eventInputIndex = held.eventInputIndex;
-    slot.held = true;
-    slot.triggerOrder = group.voiceTriggerCounter++;
+    group.holdVoice (0, held.noteId, held.pitch, held.eventInputIndex);
 
     YdspEventPayload payload;
     payload.pitch = static_cast<float> (held.pitch);
@@ -1330,23 +1105,21 @@ void YdspAudioGraph::Pimpl::soundMonoNote (Node& node, VoiceGroup& group, int he
 
 void YdspAudioGraph::Pimpl::resolveMonoNoteOn (Node& node, VoiceGroup& group, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex)
 {
-    if (group.numMonoHeldNotes >= VoiceGroup::maxMonoHeldNotes)
+    jassert (node.voiceCount == 1);
+
+    if (! group.addHeldNote ({ noteId, static_cast<int> (payload.pitch), payload.velocity, payload.bend, eventInputIndex }))
     {
         droppedEventCount.fetch_add (1, std::memory_order_relaxed);
         return;
     }
 
-    group.monoHeldNotes[static_cast<size_t> (group.numMonoHeldNotes++)] = { noteId, static_cast<int> (payload.pitch), payload.velocity, payload.bend, eventInputIndex };
-
-    const auto& slot = group.voiceSlots.front();
-    const bool wasSounding = slot.held;
-
-    const auto chosen = chooseMonoNote (node, group);
+    const bool wasSounding = group.isVoiceHeld (0);
+    const auto chosen = group.chooseHeldNote();
 
     if (chosen < 0)
         return;
 
-    if (wasSounding && slot.noteId == group.monoHeldNotes[static_cast<size_t> (chosen)].noteId)
+    if (wasSounding && group.getVoice (0).noteId == group.getHeldNote (chosen).noteId)
         return;
 
     soundMonoNote (node, group, chosen, sampleOffset, wasSounding);
@@ -1354,39 +1127,19 @@ void YdspAudioGraph::Pimpl::resolveMonoNoteOn (Node& node, VoiceGroup& group, ui
 
 void YdspAudioGraph::Pimpl::resolveMonoNoteOff (Node& node, VoiceGroup& group, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex)
 {
-    int index = -1;
+    jassert (node.voiceCount == 1);
 
-    for (int i = 0; i < group.numMonoHeldNotes; ++i)
-    {
-        const auto& held = group.monoHeldNotes[static_cast<size_t> (i)];
-
-        if (held.noteId == noteId && held.eventInputIndex == eventInputIndex)
-        {
-            index = i;
-            break;
-        }
-    }
-
-    if (index < 0)
+    if (! group.removeHeldNote (noteId, eventInputIndex))
         return;
 
-    for (int i = index; i + 1 < group.numMonoHeldNotes; ++i)
-        group.monoHeldNotes[static_cast<size_t> (i)] = group.monoHeldNotes[static_cast<size_t> (i + 1)];
-
-    --group.numMonoHeldNotes;
-
-    auto& slot = group.voiceSlots.front();
-
-    if (! slot.held || slot.noteId != noteId)
+    if (! group.isVoiceHeld (0) || group.getVoice (0).noteId != noteId)
         return;
 
-    const auto next = chooseMonoNote (node, group);
+    const auto next = group.chooseHeldNote();
 
     if (next < 0)
     {
-        slot.held = false;
-        slot.releaseOrder = group.voiceReleaseCounter++;
-
+        group.releaseVoice (0);
         pushPendingCall (node, 0, sampleOffset, YdspEventShape::noteOff, payload, eventInputIndex);
         return;
     }
@@ -1429,8 +1182,8 @@ void YdspAudioGraph::Pimpl::applyAutomation (Node& node, const Node::PendingAuto
     const auto byteOffset = node.paramByteOffsets[static_cast<size_t> (autoEvent.localParamIndex)];
     std::memcpy (static_cast<uint8_t*> (ctx.params) + byteOffset, &autoEvent.value, sizeof (autoEvent.value));
 
-    if (autoEvent.globalParamSlot >= 0 && static_cast<size_t> (autoEvent.globalParamSlot) < paramOffsets.size())
-        std::memcpy (params.data() + static_cast<size_t> (paramOffsets[static_cast<size_t> (autoEvent.globalParamSlot)]), &autoEvent.value, sizeof (autoEvent.value));
+    if (parameterBank.isParameter (autoEvent.globalParamSlot))
+        std::memcpy (parameterBank.getParameterData (autoEvent.globalParamSlot), &autoEvent.value, sizeof (autoEvent.value));
 }
 
 //==============================================================================
@@ -1462,15 +1215,18 @@ void YdspAudioGraph::Pimpl::restoreAutomationParams (Node& node, const YdspKerne
 void YdspAudioGraph::Pimpl::invokeEventHandler (Node& node, const Node::PendingHandlerCall& call, const YdspKernelContext& ctx)
 {
     const auto shapeIndex = eventShapeIndex (call.shape);
-    jassert (shapeIndex >= 0);
 
     const auto binding = std::find_if (node.eventInputs.begin(), node.eventInputs.end(), [&] (const Node::EventInputBinding& b)
     {
         return b.eventInputSlot == call.eventInputIndex;
     });
 
-    jassert (binding != node.eventInputs.end());
-    jassert (binding->handlers[static_cast<size_t> (shapeIndex)].isValid());
+    // A call is only queued for a handler that exists
+    if (shapeIndex < 0 || binding == node.eventInputs.end() || ! binding->handlers[static_cast<size_t> (shapeIndex)].isValid())
+    {
+        jassertfalse;
+        return;
+    }
 
     YdspEventContext eventCtx;
     eventCtx.state = static_cast<float*> (ctx.state);
@@ -1562,7 +1318,7 @@ void YdspAudioGraph::Pimpl::runVoiceBatchChunk (Node& node, YdspKernelContext& c
     else
     {
         for (int ch = 0; ch < node.numOutputs; ++ch)
-            accumulateStream (node.runtimeOutputs[static_cast<size_t> (ch)],
+            detail::accumulateStream (node.runtimeOutputs[static_cast<size_t> (ch)],
                               node.batchOutputPtrs[static_cast<size_t> (ch)],
                               YdspValueType::float32Type,
                               blockSize);
@@ -1777,7 +1533,7 @@ void YdspAudioGraph::Pimpl::runNodeVoice (Node& node, YdspKernelContext& ctx, in
         else
         {
             for (int ch = 0; ch < node.numOutputs; ++ch)
-                accumulateStream (node.runtimeOutputs[static_cast<size_t> (ch)],
+                detail::accumulateStream (node.runtimeOutputs[static_cast<size_t> (ch)],
                                   node.voiceScratchPtrs[static_cast<size_t> (ch)],
                                   YdspValueType::float32Type,
                                   blockSize);

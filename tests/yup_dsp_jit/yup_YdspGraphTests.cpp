@@ -5459,6 +5459,119 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphAtOneVoiceMatchesTheInlineChain)
         EXPECT_FLOAT_EQ (flatWithInput[static_cast<size_t> (i)], bankedWithInput[static_cast<size_t> (i)]) << "at " << i;
 }
 
+TEST (YdspJitGraphTests, VoiceBankSumsItsVoicesIntoEachOutputStream)
+{
+    YdspCompiler compiler;
+
+    auto graph = compilePatch (R"YDSP(
+        processor StereoVoice {
+            output stream outL, outR;
+            input event midi;
+            state float gate;
+            state float note;
+            event midi (e: noteOn) { gate = 1.0; note = e.pitch; }
+            event midi (e: noteOff) { gate = 0.0; }
+            process { outL = gate; outR = note * gate; }
+        }
+        graph G {
+            input event midi;
+            output stream l, r;
+            node v = StereoVoice[4];
+            connection { midi -> v.midi; v.outL -> l; v.outR -> r; }
+        }
+    )YDSP",
+                               compiler);
+
+    ASSERT_TRUE (graph.isValid());
+    graph.prepare (44100.0, 64);
+
+    std::vector<float> left (64, 0.0f);
+    std::vector<float> right (64, 0.0f);
+    float* outPtrs[] = { left.data(), right.data() };
+
+    // Each note starts at its own sample, on both streams
+    const auto noteOns = makeNoteBuffer ({ { 0, 60, 1.0f }, { 16, 64, 1.0f }, { 32, 67, 1.0f } });
+    runProcess (graph, nullptr, 0, outPtrs, 2, 64, &noteOns);
+
+    for (int i = 0; i < 64; ++i)
+    {
+        EXPECT_FLOAT_EQ (i < 16 ? 1.0f : (i < 32 ? 2.0f : 3.0f), left[static_cast<size_t> (i)]) << "at " << i;
+        EXPECT_FLOAT_EQ (i < 16 ? 60.0f : (i < 32 ? 124.0f : 191.0f), right[static_cast<size_t> (i)]) << "at " << i;
+    }
+
+    // A block without events sums the held voices at once, where the target batches them
+    runProcess (graph, nullptr, 0, outPtrs, 2, 64);
+
+    for (int i = 0; i < 64; ++i)
+    {
+        EXPECT_FLOAT_EQ (3.0f, left[static_cast<size_t> (i)]) << "at " << i;
+        EXPECT_FLOAT_EQ (191.0f, right[static_cast<size_t> (i)]) << "at " << i;
+    }
+
+    const auto noteOff = makeNoteBuffer ({ { 8, 64, 0.0f } });
+    runProcess (graph, nullptr, 0, outPtrs, 2, 64, &noteOff);
+
+    for (int i = 0; i < 64; ++i)
+    {
+        EXPECT_FLOAT_EQ (i < 8 ? 3.0f : 2.0f, left[static_cast<size_t> (i)]) << "at " << i;
+        EXPECT_FLOAT_EQ (i < 8 ? 191.0f : 127.0f, right[static_cast<size_t> (i)]) << "at " << i;
+    }
+
+    dumpAsmOnFailure (graph);
+}
+
+TEST (YdspJitGraphTests, VoiceBankedSubgraphSumsItsVoicesIntoEachOutputStream)
+{
+    YdspCompiler compiler;
+
+    auto graph = compilePatch (R"YDSP(
+        processor PitchVoice {
+            output stream out;
+            input event midi;
+            state float s;
+            event midi (e: noteOn) { s = e.pitch; }
+            process { out = s; }
+        }
+        processor Split {
+            input stream in;
+            output stream half, twice;
+            process { half = in * 0.5; twice = in * 2.0; }
+        }
+        graph StereoChain {
+            input event midi;
+            output stream outL, outR;
+            node osc = PitchVoice;
+            node split = Split;
+            connection { midi -> osc.midi; osc.out -> split.in; split.half -> outL; split.twice -> outR; }
+        }
+        graph G [[ main ]] {
+            input event midi;
+            output stream l, r;
+            node v = StereoChain[2];
+            connection { midi -> v.midi; v.outL -> l; v.outR -> r; }
+        }
+    )YDSP",
+                               compiler);
+
+    ASSERT_TRUE (graph.isValid());
+    graph.prepare (44100.0, 64);
+
+    std::vector<float> left (64, 0.0f);
+    std::vector<float> right (64, 0.0f);
+    float* outPtrs[] = { left.data(), right.data() };
+
+    const auto midi = makeNoteBuffer ({ { 0, 60, 1.0f }, { 0, 64, 1.0f } });
+    runProcess (graph, nullptr, 0, outPtrs, 2, 64, &midi);
+
+    for (int i = 0; i < 64; ++i)
+    {
+        EXPECT_FLOAT_EQ (62.0f, left[static_cast<size_t> (i)]) << "at " << i;
+        EXPECT_FLOAT_EQ (248.0f, right[static_cast<size_t> (i)]) << "at " << i;
+    }
+
+    dumpAsmOnFailure (graph);
+}
+
 //==============================================================================
 
 namespace
