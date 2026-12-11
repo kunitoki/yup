@@ -1060,7 +1060,7 @@ typedef struct YdspKernelContext
 
     Every event shape shares this one payload block; which fields carry meaning
     depends on the shape that dispatched the handler (see ydspEventShapes in
-    yup_YdspTypes.h, the single source of truth). Fields the shape does not
+    yup_YdspValueType.h, the single source of truth). Fields the shape does not
     carry are zero. The IR addresses the payload by byte offset, so a shape may
     grow a field without a new opcode.
 */

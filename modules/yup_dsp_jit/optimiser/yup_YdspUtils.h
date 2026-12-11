@@ -60,6 +60,50 @@ inline bool isIntComparison (YdspIrOp op) noexcept
     }
 }
 
+/** True for the transcendentals of the C library, which SLEEF has for four lanes as well. */
+inline bool isTranscendental (YdspIrOp op) noexcept
+{
+    switch (op)
+    {
+        case YdspIrOp::sinF:
+        case YdspIrOp::cosF:
+        case YdspIrOp::tanF:
+        case YdspIrOp::asinF:
+        case YdspIrOp::acosF:
+        case YdspIrOp::atanF:
+        case YdspIrOp::sinhF:
+        case YdspIrOp::coshF:
+        case YdspIrOp::tanhF:
+        case YdspIrOp::asinhF:
+        case YdspIrOp::acoshF:
+        case YdspIrOp::atanhF:
+        case YdspIrOp::expF:
+        case YdspIrOp::logF:
+        case YdspIrOp::log10F:
+        case YdspIrOp::powF:
+        case YdspIrOp::atan2F:
+        case YdspIrOp::fmodF:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+/** True for what a kernel calls the C library for. */
+inline bool isLibraryCall (YdspIrOp op) noexcept
+{
+    return isTranscendental (op) || op == YdspIrOp::roundF || op == YdspIrOp::copysignF;
+}
+
+/** True for what a kernel may leave for a function: the C library, an event or a trace. */
+inline bool mayCallFunction (YdspIrOp op) noexcept
+{
+    return isLibraryCall (op) || op == YdspIrOp::emitEvent
+        || op == YdspIrOp::traceInt || op == YdspIrOp::traceFloat || op == YdspIrOp::traceCommit;
+}
+
+/** True for the transcendentals fast math lowers to IR, which then run inline at any width. */
 inline bool isInlineFastMathTranscendental (YdspIrOp op) noexcept
 {
     switch (op)
@@ -140,6 +184,86 @@ void forEachValueUse (const YdspIrFunction& fn, F&& visitor)
             visitor (blockIndex, -1, -1, block.termCond);
     }
 }
+
+//==============================================================================
+/** The parts of a kernel context the instructions of a kernel read or write: what a backend
+    loads, or declares, ahead of the code of the kernel. */
+struct YdspContextUsage
+{
+    bool inputs = false; // read through the channel array: a stream address is no use of it
+    bool outputs = false;
+    bool params = false;
+    bool paramOut = false;
+    bool state = false;
+    bool stateArrays = false;
+    bool blockSize = false;
+    bool sampleRate = false;
+    bool outputEvents = false;
+    bool traceQueue = false;
+
+    /** Adds what an instruction uses. */
+    void add (YdspIrOp op) noexcept
+    {
+        switch (op)
+        {
+            case YdspIrOp::loadInput:
+                inputs = true;
+                break;
+
+            case YdspIrOp::loadOutput:
+            case YdspIrOp::storeOutput:
+                outputs = true;
+                break;
+
+            case YdspIrOp::loadParam:
+            case YdspIrOp::storeParam:
+                params = true;
+                break;
+
+            case YdspIrOp::loadParamOut:
+            case YdspIrOp::storeParamOut:
+                paramOut = true;
+                break;
+
+            case YdspIrOp::loadStateF:
+            case YdspIrOp::loadStateI:
+            case YdspIrOp::storeStateF:
+            case YdspIrOp::storeStateI:
+                state = true;
+                break;
+
+            case YdspIrOp::loadStateArrayF:
+            case YdspIrOp::loadStateArrayI:
+            case YdspIrOp::storeStateArrayF:
+            case YdspIrOp::storeStateArrayI:
+                stateArrays = true;
+                break;
+
+            case YdspIrOp::loadBlockSize:
+                blockSize = true;
+                break;
+
+            case YdspIrOp::loadSampleRate:
+                sampleRate = true;
+                break;
+
+            case YdspIrOp::storeEventFieldF:
+            case YdspIrOp::storeEventFieldI:
+            case YdspIrOp::emitEvent:
+                outputEvents = true;
+                break;
+
+            case YdspIrOp::traceInt:
+            case YdspIrOp::traceFloat:
+            case YdspIrOp::traceCommit:
+                traceQueue = true;
+                break;
+
+            default:
+                break;
+        }
+    }
+};
 
 //==============================================================================
 namespace detail

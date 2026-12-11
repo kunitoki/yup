@@ -92,36 +92,7 @@ bool isPackedFloatOp (YdspIrOp op, bool allowVectorMath, bool allowPackedFma, bo
     if (allowFastMath && isInlineFastMathTranscendental (op))
         return true;
 
-    if (allowVectorMath)
-    {
-        switch (op)
-        {
-            case YdspIrOp::sinF:
-            case YdspIrOp::cosF:
-            case YdspIrOp::tanF:
-            case YdspIrOp::asinF:
-            case YdspIrOp::acosF:
-            case YdspIrOp::atanF:
-            case YdspIrOp::sinhF:
-            case YdspIrOp::coshF:
-            case YdspIrOp::tanhF:
-            case YdspIrOp::asinhF:
-            case YdspIrOp::acoshF:
-            case YdspIrOp::atanhF:
-            case YdspIrOp::expF:
-            case YdspIrOp::logF:
-            case YdspIrOp::log10F:
-            case YdspIrOp::powF:
-            case YdspIrOp::atan2F:
-            case YdspIrOp::fmodF:
-                return true;
-
-            default:
-                return false;
-        }
-    }
-
-    return false;
+    return allowVectorMath && isTranscendental (op);
 }
 
 bool isPackedIntOp (YdspIrOp op) noexcept
@@ -454,15 +425,10 @@ private:
         // first would keep packed transcendental calls at runtime.
         if (loop.bound.kind == YdspLoopBoundKind::constant && (loop.bound.constant - start) <= 32)
         {
-            const auto isTranscendental = [] (YdspIrOp op) noexcept
-            {
-                return isCallBoundary (op) || isInlineFastMathTranscendental (op) || op == YdspIrOp::expF;
-            };
-
             const auto& bodyInsts = fn.blocks[static_cast<size_t> (body)].insts;
             const bool hasTranscendental = std::any_of (bodyInsts.begin(), bodyInsts.end(), [&] (const YdspIrInst& inst)
             {
-                return isTranscendental (inst.op);
+                return isLibraryCall (inst.op);
             });
 
             if (hasTranscendental)
@@ -492,7 +458,7 @@ private:
                         });
                     }
 
-                    if (isTranscendental (inst.op))
+                    if (isLibraryCall (inst.op))
                         return true;
 
                     switch (inst.op)
@@ -539,7 +505,7 @@ private:
                             foldable[static_cast<size_t> (inst.result)] = 1;
                     }
 
-                    if (isTranscendental (inst.op) && (inst.result < 0 || ! foldable[static_cast<size_t> (inst.result)]))
+                    if (isLibraryCall (inst.op) && (inst.result < 0 || ! foldable[static_cast<size_t> (inst.result)]))
                     {
                         allCallsFoldable = false;
                         break;

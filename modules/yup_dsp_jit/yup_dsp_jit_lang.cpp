@@ -81,6 +81,10 @@
 
 // Optimization: compiler passes
 #include "optimiser/passes/yup_YdspPassesShared.cpp"
+#include "optimiser/passes/yup_YdspPassesCommonSubexpressionElimination.cpp"
+#include "optimiser/passes/yup_YdspPassesFormAdvanceWrap.cpp"
+#include "optimiser/passes/yup_YdspPassesFoldStateWriteBacks.cpp"
+#include "optimiser/passes/yup_YdspPassesRematerializePostCallLeaves.cpp"
 #include "optimiser/passes/yup_YdspPassesSsa.cpp"
 #include "optimiser/passes/yup_YdspPassesConstantFolding.cpp"
 #include "optimiser/passes/yup_YdspPassesBoundsChecks.cpp"

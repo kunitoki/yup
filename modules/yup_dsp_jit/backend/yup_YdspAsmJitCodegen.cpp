@@ -324,52 +324,29 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     }
     else
     {
-        bool needsInputs = false;
-        bool needsOutputs = false;
-        bool needsParams = false;
-        bool needsParamOut = false;
-        bool needsState = false;
-        bool needsStateArrays = false;
-        bool needsBlockSize = false;
-        bool needsSampleRate = false;
-        bool needsOutputEvents = false;
+        YdspContextUsage usage;
 
         for (const auto& block : fn.blocks)
-        {
             for (const auto& inst : block.insts)
-            {
-                needsParams = needsParams || inst.op == YdspIrOp::loadParam || inst.op == YdspIrOp::storeParam;
-                needsParamOut = needsParamOut || inst.op == YdspIrOp::loadParamOut || inst.op == YdspIrOp::storeParamOut;
-                needsInputs = needsInputs || inst.op == YdspIrOp::loadInput;
-                needsOutputs = needsOutputs || inst.op == YdspIrOp::loadOutput || inst.op == YdspIrOp::storeOutput;
-                needsState = needsState || inst.op == YdspIrOp::loadStateF || inst.op == YdspIrOp::storeStateF
-                          || inst.op == YdspIrOp::loadStateI || inst.op == YdspIrOp::storeStateI;
-                needsStateArrays = needsStateArrays || inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::storeStateArrayF
-                                || inst.op == YdspIrOp::loadStateArrayI || inst.op == YdspIrOp::storeStateArrayI;
-                needsBlockSize = needsBlockSize || inst.op == YdspIrOp::loadBlockSize;
-                needsSampleRate = needsSampleRate || inst.op == YdspIrOp::loadSampleRate;
-                needsOutputEvents = needsOutputEvents || inst.op == YdspIrOp::emitEvent
-                                 || inst.op == YdspIrOp::storeEventFieldF || inst.op == YdspIrOp::storeEventFieldI;
-            }
-        }
+                usage.add (inst.op);
 
-        if (needsInputs)
+        if (usage.inputs)
             loadGpFromMem (inputsReg, memPtr (ctxReg, 0));
-        if (needsOutputs)
+        if (usage.outputs)
             loadGpFromMem (outputsReg, memPtr (ctxReg, 8));
-        if (needsParams)
+        if (usage.params)
             loadGpFromMem (paramsReg, memPtr (ctxReg, 16));
-        if (needsParamOut)
+        if (usage.paramOut)
             loadGpFromMem (paramOutReg, memPtr (ctxReg, 24));
-        if (needsState)
+        if (usage.state)
             loadGpFromMem (stateReg, memPtr (ctxReg, 32));
-        if (needsStateArrays)
+        if (usage.stateArrays)
             loadGpFromMem (stateArraysReg, memPtr (ctxReg, 40));
-        if (needsBlockSize)
+        if (usage.blockSize)
             loadGpFromMem (numSamplesReg, memPtr (ctxReg, 52));
-        if (needsSampleRate)
+        if (usage.sampleRate)
             loadFloatFromMem (sampleRateReg, memPtr (ctxReg, 48));
-        if (needsOutputEvents)
+        if (usage.outputEvents)
             loadGpFromMem (outputEventsReg, memPtr (ctxReg, 56));
 
         // Hoist the per-stream channel pointers out of the sample loop: they
@@ -1860,41 +1837,6 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
         return std::nullopt;
     };
 
-    const auto isCallInLoop = [] (const YdspIrInst& inst) noexcept
-    {
-        switch (inst.op)
-        {
-            case YdspIrOp::sinF:
-            case YdspIrOp::cosF:
-            case YdspIrOp::tanF:
-            case YdspIrOp::asinF:
-            case YdspIrOp::acosF:
-            case YdspIrOp::atanF:
-            case YdspIrOp::sinhF:
-            case YdspIrOp::coshF:
-            case YdspIrOp::tanhF:
-            case YdspIrOp::asinhF:
-            case YdspIrOp::acoshF:
-            case YdspIrOp::atanhF:
-            case YdspIrOp::expF:
-            case YdspIrOp::logF:
-            case YdspIrOp::log10F:
-            case YdspIrOp::powF:
-            case YdspIrOp::atan2F:
-            case YdspIrOp::fmodF:
-            case YdspIrOp::roundF:
-            case YdspIrOp::copysignF:
-            case YdspIrOp::emitEvent:
-            case YdspIrOp::traceInt:
-            case YdspIrOp::traceFloat:
-            case YdspIrOp::traceCommit:
-                return true;
-
-            default:
-                return false;
-        }
-    };
-
     for (const auto& loop : fn.loops)
     {
         const int header = loop.headerBlock;
@@ -2127,7 +2069,7 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
             {
                 const auto& inst = insts[static_cast<size_t> (i)];
 
-                if (isCallInLoop (inst))
+                if (mayCallFunction (inst.op))
                     hasCall = true;
 
                 if (b == header)
@@ -2472,41 +2414,6 @@ void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn)
     vrampRegs.clear();
     loopRampConsts.clear();
 
-    const auto mayEmitCall = [] (const YdspIrInst& inst) noexcept
-    {
-        switch (inst.op)
-        {
-            case YdspIrOp::sinF:
-            case YdspIrOp::cosF:
-            case YdspIrOp::tanF:
-            case YdspIrOp::asinF:
-            case YdspIrOp::acosF:
-            case YdspIrOp::atanF:
-            case YdspIrOp::sinhF:
-            case YdspIrOp::coshF:
-            case YdspIrOp::tanhF:
-            case YdspIrOp::asinhF:
-            case YdspIrOp::acoshF:
-            case YdspIrOp::atanhF:
-            case YdspIrOp::expF:
-            case YdspIrOp::logF:
-            case YdspIrOp::log10F:
-            case YdspIrOp::powF:
-            case YdspIrOp::atan2F:
-            case YdspIrOp::fmodF:
-            case YdspIrOp::roundF:
-            case YdspIrOp::copysignF:
-            case YdspIrOp::emitEvent:
-            case YdspIrOp::traceInt:
-            case YdspIrOp::traceFloat:
-            case YdspIrOp::traceCommit:
-                return true;
-
-            default:
-                return false;
-        }
-    };
-
     const int numBlocks = static_cast<int> (fn.blocks.size());
     std::vector<bool> loopEligible (fn.loops.size(), false);
     std::vector<bool> loopHasCall (fn.loops.size(), false);
@@ -2541,7 +2448,7 @@ void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn)
 
         for (int b = header; b < exit && ! loopHasCall[l]; ++b)
             for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
-                if (mayEmitCall (inst))
+                if (mayCallFunction (inst.op))
                 {
                     loopHasCall[l] = true;
                     break;
@@ -2557,7 +2464,7 @@ void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn)
     {
         if (blockLoopScope[b] < 0 && ! topLevelHasCall)
             for (const auto& inst : fn.blocks[b].insts)
-                if (mayEmitCall (inst))
+                if (mayCallFunction (inst.op))
                 {
                     topLevelHasCall = true;
                     break;

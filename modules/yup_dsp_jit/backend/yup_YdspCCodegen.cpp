@@ -325,53 +325,10 @@ private:
 
                 useValue (inst.b);
                 useValue (inst.c);
+                usage.add (inst.op);
 
                 switch (inst.op)
                 {
-                    case YdspIrOp::loadStateF:
-                    case YdspIrOp::loadStateI:
-                    case YdspIrOp::storeStateF:
-                    case YdspIrOp::storeStateI:
-                        usesState = true;
-                        break;
-
-                    case YdspIrOp::loadStateArrayF:
-                    case YdspIrOp::loadStateArrayI:
-                    case YdspIrOp::storeStateArrayF:
-                    case YdspIrOp::storeStateArrayI:
-                        usesStateArrays = true;
-                        break;
-
-                    case YdspIrOp::loadParam:
-                    case YdspIrOp::storeParam:
-                        usesParams = true;
-                        break;
-
-                    case YdspIrOp::loadParamOut:
-                    case YdspIrOp::storeParamOut:
-                        usesParamOut = true;
-                        break;
-
-                    case YdspIrOp::storeEventFieldF:
-                    case YdspIrOp::storeEventFieldI:
-                    case YdspIrOp::emitEvent:
-                        usesOutputEvents = true;
-                        break;
-
-                    case YdspIrOp::traceInt:
-                    case YdspIrOp::traceFloat:
-                    case YdspIrOp::traceCommit:
-                        usesTraceQueue = true;
-                        break;
-
-                    case YdspIrOp::loadSampleRate:
-                        usesSampleRate = true;
-                        break;
-
-                    case YdspIrOp::loadBlockSize:
-                        usesNumSamples = true;
-                        break;
-
                     case YdspIrOp::loadInput:
                         useStream (true, inst.memIndex, typeOf (inst.result));
                         break;
@@ -417,7 +374,7 @@ private:
             if (isVector (value) && is64BitValueType (typeOf (value)))
                 fail ("a 64-bit value has lanes");
 
-        if (fn.isEventHandler && (usesParamOut || usesNumSamples || ! inputStreams.empty() || ! outputStreams.empty()))
+        if (fn.isEventHandler && (usage.paramOut || usage.blockSize || ! inputStreams.empty() || ! outputStreams.empty()))
             fail ("an event handler reaches a stream, a meter or the block size");
     }
 
@@ -447,28 +404,28 @@ private:
         }
 
         // The memory of the graph is no host buffer, and each of these is the only way in the function to its own.
-        if (usesState)
+        if (usage.state)
             statement ("uint8_t* YDSP_KERNEL_RESTRICT const state = (uint8_t*) ctx->state");
 
-        if (usesStateArrays)
+        if (usage.stateArrays)
             statement ("uint8_t* YDSP_KERNEL_RESTRICT const arrays = (uint8_t*) ctx->stateArrays");
 
-        if (usesParams)
+        if (usage.params)
             statement ("uint8_t* const params = (uint8_t*) ctx->params");
 
-        if (usesParamOut)
+        if (usage.paramOut)
             statement ("uint8_t* const paramOut = (uint8_t*) ctx->paramOut");
 
-        if (usesSampleRate)
+        if (usage.sampleRate)
             statement ("const float sampleRate = ctx->sampleRate");
 
-        if (usesNumSamples)
+        if (usage.blockSize)
             statement ("const int32_t numSamples = ctx->numSamples");
 
-        if (usesOutputEvents)
+        if (usage.outputEvents)
             statement ("void* const outputEvents = ctx->outputEvents");
 
-        if (usesTraceQueue)
+        if (usage.traceQueue)
             statement ("void* const traceQueue = ctx->traceQueue");
 
         for (const auto& [stream, type] : inputStreams)
@@ -1237,14 +1194,7 @@ private:
     std::map<int, YdspValueType> inputStreams;
     std::map<int, YdspValueType> outputStreams;
 
-    bool usesState = false;
-    bool usesStateArrays = false;
-    bool usesParams = false;
-    bool usesParamOut = false;
-    bool usesSampleRate = false;
-    bool usesNumSamples = false;
-    bool usesOutputEvents = false;
-    bool usesTraceQueue = false;
+    YdspContextUsage usage;
     bool usesExitLabel = false;
 
     String text;

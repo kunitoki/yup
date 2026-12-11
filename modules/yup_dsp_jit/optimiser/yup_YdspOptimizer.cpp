@@ -308,35 +308,8 @@ bool functionUsesSleefVectorMath (const YdspIrFunction& fn)
 {
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
-            switch (inst.op)
-            {
-                case YdspIrOp::asinF:
-                case YdspIrOp::acosF:
-                case YdspIrOp::sinhF:
-                case YdspIrOp::coshF:
-                case YdspIrOp::asinhF:
-                case YdspIrOp::acoshF:
-                case YdspIrOp::atanhF:
-                case YdspIrOp::fmodF:
-                    return true;
-
-                case YdspIrOp::sinF:
-                case YdspIrOp::cosF:
-                case YdspIrOp::tanF:
-                case YdspIrOp::atanF:
-                case YdspIrOp::tanhF:
-                case YdspIrOp::expF:
-                case YdspIrOp::logF:
-                case YdspIrOp::log10F:
-                case YdspIrOp::powF:
-                case YdspIrOp::atan2F:
-                    if (! fn.fastMath)
-                        return true;
-                    break;
-
-                default:
-                    break;
-            }
+            if (isTranscendental (inst.op) && ! (fn.fastMath && isInlineFastMathTranscendental (inst.op)))
+                return true;
 
     return false;
 }

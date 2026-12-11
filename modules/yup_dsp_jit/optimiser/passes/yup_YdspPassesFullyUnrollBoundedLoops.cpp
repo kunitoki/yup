@@ -76,37 +76,6 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
     constexpr int maxAccumulationUnrolledInstructions = 320;
     constexpr int maxTripCount = 32;
 
-    const auto hasNativeCall = [] (const YdspIrInst& inst)
-    {
-        switch (inst.op)
-        {
-            case YdspIrOp::sinF:
-            case YdspIrOp::cosF:
-            case YdspIrOp::tanF:
-            case YdspIrOp::asinF:
-            case YdspIrOp::acosF:
-            case YdspIrOp::atanF:
-            case YdspIrOp::sinhF:
-            case YdspIrOp::coshF:
-            case YdspIrOp::tanhF:
-            case YdspIrOp::asinhF:
-            case YdspIrOp::acoshF:
-            case YdspIrOp::atanhF:
-            case YdspIrOp::roundF:
-            case YdspIrOp::expF:
-            case YdspIrOp::logF:
-            case YdspIrOp::log10F:
-            case YdspIrOp::powF:
-            case YdspIrOp::fmodF:
-            case YdspIrOp::atan2F:
-            case YdspIrOp::copysignF:
-                return true;
-
-            default:
-                return false;
-        }
-    };
-
     if (fn.isInit)
         return;
 
@@ -252,7 +221,7 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
                     });
                 }
 
-                if (hasNativeCall (inst))
+                if (isLibraryCall (inst.op))
                     return true;
 
                 switch (inst.op)
@@ -313,7 +282,7 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
 
         const auto isUnfoldedNativeCall = [&] (const YdspIrInst& inst)
         {
-            if (! hasNativeCall (inst))
+            if (! isLibraryCall (inst.op))
                 return false;
 
             return inst.result < 0
@@ -362,7 +331,7 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
             for (auto it = bodyBlock.insts.rbegin(); it != bodyBlock.insts.rend(); ++it)
             {
                 live.erase (it->result);
-                if (hasNativeCall (*it))
+                if (isLibraryCall (it->op))
                 {
                     const auto vectors = std::count_if (live.begin(), live.end(), [&fn] (int value)
                     {
