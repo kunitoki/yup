@@ -133,6 +133,23 @@ protected:
         }, samples);
     }
 
+    // Names the first sample two renderings disagree on, for the message of a failure
+    static std::string describeDifference (const Samples& expected, const Samples& actual)
+    {
+        return std::visit ([&] (const auto& values) -> std::string
+        {
+            const auto& others = std::get<std::decay_t<decltype (values)>> (actual);
+
+            for (size_t i = 0; i < values.size(); ++i)
+                if (! (values[i] == others[i]))
+                    return ("sample " + String (static_cast<int> (i)) + ": the JIT has " + String (static_cast<double> (values[i]), 9)
+                            + ", the program " + String (static_cast<double> (others[i]), 9))
+                        .toStdString();
+
+            return "no sample";
+        }, expected);
+    }
+
     struct Rendering
     {
         explicit Rendering (std::unique_ptr<YdspAudioGraph> graphToRender)
@@ -207,14 +224,22 @@ protected:
         return events;
     }
 
-    static void expectSameInterface (const YdspAudioGraph& generated, const YdspAudioGraph& reference)
+    // Returns false when the two have not the same endpoints, which is what rendering them side by side needs
+    static bool expectSameInterface (const YdspAudioGraph& generated, const YdspAudioGraph& reference)
     {
-        ASSERT_EQ (reference.getInputStreamCount(), generated.getInputStreamCount());
-        ASSERT_EQ (reference.getOutputStreamCount(), generated.getOutputStreamCount());
-        ASSERT_EQ (reference.getEventInputCount(), generated.getEventInputCount());
-        ASSERT_EQ (reference.getParameterCount(), generated.getParameterCount());
-        ASSERT_EQ (reference.getOutputValueCount(), generated.getOutputValueCount());
+        EXPECT_EQ (reference.getInputStreamCount(), generated.getInputStreamCount());
+        EXPECT_EQ (reference.getOutputStreamCount(), generated.getOutputStreamCount());
+        EXPECT_EQ (reference.getEventInputCount(), generated.getEventInputCount());
+        EXPECT_EQ (reference.getParameterCount(), generated.getParameterCount());
+        EXPECT_EQ (reference.getOutputValueCount(), generated.getOutputValueCount());
         EXPECT_EQ (reference.getLatencySamples(), generated.getLatencySamples());
+
+        if (reference.getInputStreamCount() != generated.getInputStreamCount()
+            || reference.getOutputStreamCount() != generated.getOutputStreamCount()
+            || reference.getEventInputCount() != generated.getEventInputCount()
+            || reference.getParameterCount() != generated.getParameterCount()
+            || reference.getOutputValueCount() != generated.getOutputValueCount())
+            return false;
 
         for (int stream = 0; stream < reference.getInputStreamCount(); ++stream)
             EXPECT_EQ (reference.getInputStreamType (stream), generated.getInputStreamType (stream));
@@ -244,6 +269,8 @@ protected:
 
         for (int slot = 0; slot < reference.getOutputValueCount(); ++slot)
             EXPECT_EQ (reference.getOutputValueName (slot), generated.getOutputValueName (slot));
+
+        return true;
     }
 
     // Renders a program beside the JIT compilation of the patch it was generated from.
@@ -262,8 +289,7 @@ protected:
         Rendering reference (std::move (compiled).getValue());
         Rendering generated (std::move (instantiated).getValue());
 
-        expectSameInterface (generated.graph, reference.graph);
-        if (::testing::Test::HasFatalFailure())
+        if (! expectSameInterface (generated.graph, reference.graph))
             return;
 
         ASSERT_TRUE (reference.graph.prepare (48000.0, blockSize).wasOk());
@@ -286,7 +312,8 @@ protected:
             for (size_t stream = 0; stream < reference.outputs.size(); ++stream)
             {
                 if (isExact)
-                    ASSERT_TRUE (reference.outputs[stream] == generated.outputs[stream]) << "output " << stream << " differs in block " << block;
+                    ASSERT_TRUE (reference.outputs[stream] == generated.outputs[stream])
+                        << "output " << stream << " differs in block " << block << ", " << describeDifference (reference.outputs[stream], generated.outputs[stream]);
                 else
                     ASSERT_EQ (isFinite (reference.outputs[stream]), isFinite (generated.outputs[stream])) << "output " << stream << " in block " << block;
             }

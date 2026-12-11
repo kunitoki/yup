@@ -458,6 +458,17 @@ protected:
     void loadFloatConst (const YdspFp& dst, double value, YdspValueType type);
     void emitStateAccess (YdspValueType type, bool isLoad, const asmjit::Reg& reg, int base, int indexValue);
     void emitInstruction (const YdspIrFunction& fn, const YdspIrInst& inst, int blockIndex, int instIndex);
+
+    // What emitInstruction is made of. Each returns false for an instruction that is not its own
+    bool emitPlannedLowering (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitMemoryAccess (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitFloatArithmetic (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitIntArithmetic (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitValue (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitConversion (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitComparison (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitLaneMovement (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitMathCall (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
     void emitTerminator (const YdspIrBlock& block, int blockIndex);
 
     void emitLibmUnary (float (*f32fn) (float), double (*f64fn) (double), const YdspIrInst& inst);

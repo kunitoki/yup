@@ -149,8 +149,10 @@ C compiler then optimizes that, whatever the configuration of the build: a Debug
 application runs the kernels it will ship.
 
 It is given no license to change a result. The kernels are compiled without
-contraction or fast math, and call the C library where the patch does. A patch
-generated with `--no-fast-math` renders the samples of the JIT bit for bit. With
+contraction or fast math, and call the C library where the patch does: without
+fast math a `float` call is evaluated in `double` and rounded once, as the JIT
+does. A patch generated with `--no-fast-math` renders the samples of the JIT
+bit for bit. With
 fast math, the default, it does so on ARM; on x86-64 the JIT at four lanes has
 no fused multiply-add, so some samples round differently by one unit in the last
 place.
