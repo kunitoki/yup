@@ -272,6 +272,19 @@ protected:
         `srcVec` when valid or a zeroed vector otherwise (YdspIrOp::vinsertF). */
     virtual void emitInsertFloat (const YdspFp& dst, const YdspFp& srcVec, const YdspFp& srcScalar, int lane) = 0;
 
+    /** True when a vector filled lane by lane from scalars is better built in
+        one go by emitGatherFloat() than by one emitInsertFloat() per lane. */
+    virtual bool gathersWholeVectors() const noexcept { return false; }
+
+    /** Every lane of dst = the matching scalar, one per lane of the active
+        vector width. Only called when gathersWholeVectors() is true. */
+    virtual void emitGatherFloat (const YdspFp& dst, const std::vector<YdspFp>& scalars)
+    {
+        (void) dst;
+        (void) scalars;
+        jassertfalse;
+    }
+
     /** Extracts `lane` from float32 vector `srcVec` into scalar `dst`
         (YdspIrOp::vextractF). */
     virtual void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) = 0;
@@ -316,6 +329,22 @@ protected:
         of those touch the flags on either target - the same assumption the
         existing compare-then-`cset`/`setcc` sequences already rely on. */
     virtual void emitSelectFloatOnFlags (YdspCond cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) = 0;
+
+    /** dst = (a <compare> b) ? whenTrue : whenFalse for a float comparison,
+        without leaving the float registers. Returns false when the target has
+        nothing better than emitFloatCompareToFlags() + emitSelectFloatOnFlags(),
+        which the caller then emits; the result must be the one they give. */
+    virtual bool emitSelectFloatOnFloatCompare (YdspIrOp compare, const YdspFp& a, const YdspFp& b, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
+    {
+        (void) compare;
+        (void) a;
+        (void) b;
+        (void) dst;
+        (void) whenTrue;
+        (void) whenFalse;
+        return false;
+    }
+
     virtual void emitSelectIntOnFlags (YdspCond cond, const YdspGp& dst, const YdspGp& whenTrue, const YdspGp& whenFalse) = 0;
 
     /** dst = (value >= bound) ? 0 : value, without a branch (see YdspIrOp::wrapI). */
@@ -385,6 +414,10 @@ protected:
     void planCompareFusion (const YdspIrFunction& fn);
     void emitPlannedIntCompareToFlags (const YdspIrInst& compare);
     void planOperandLowering (const YdspIrFunction& fn);
+
+    /** Finds the vectors a block fills lane by lane from scalars, each insert
+        feeding only the next, so the last one can build the whole vector. */
+    void planGathers (const YdspIrFunction& fn);
 
     /** Finds the subtractions (and additions) whose own flags can stand in
         for a following `x < 0` / `x >= 0` test of their result, which is the
@@ -523,6 +556,8 @@ protected:
     std::set<YdspInstPosition> zeroVectorSplats;
     std::map<YdspInstPosition, int> fusedProductSubtracts;
     std::set<YdspInstPosition> elidedNegations;
+    std::map<YdspInstPosition, std::vector<int>> gatherChains; // last insert -> the scalar of each lane
+    std::set<YdspInstPosition> elidedGatherInserts;
 
     /** A loop that counts up to zero: see planEndRelativeLoops(). */
     struct EndRelativeLoop
@@ -567,11 +602,12 @@ protected:
         int step = 1;
         int startValue = -1;
         std::optional<int64_t> startConst;
+        bool indexed = false;
         std::vector<LoopPointer> pointers;
     };
 
     std::vector<AdvancingPointerLoop> advancingPointerLoops;
-    std::map<YdspInstPosition, YdspGp> loopPointerAccesses;
+    std::map<YdspInstPosition, YdspMem> loopPointerAccesses;
     std::set<YdspInstPosition> elidedLoopOffsetAdds;
 
     std::set<YdspInstPosition> flagSettingArithmetic;

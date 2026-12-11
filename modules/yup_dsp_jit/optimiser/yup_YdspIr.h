@@ -382,6 +382,7 @@ struct YdspIrInst
     bool saturatingIntegerArithmetic = false; // source add/sub/mul; internal address arithmetic wraps
     bool overflowFreeIntegerArithmetic = false; // source add/sub/mul proven to stay in range, so left to wrap
     bool keepsSeparateRounding = false; // add/sub never fused with its multiply: the scalar twin of a lane that rounds twice
+    int distributedStage = -1; // stage of a distributed sample loop: on the stage's own loop and on its copy in the scalar remainder
 
     // Incoming (predecessor block, value id) pairs for YdspIrOp::phi.
     std::vector<std::pair<int, int>> phiIncoming;

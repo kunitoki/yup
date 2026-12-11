@@ -1741,6 +1741,8 @@ private:
             foldBlock = emitRuntimeEpilogue (oldBody);
         }
 
+        keepLaneRoundingInDistributedRemainder (oldBody);
+
         std::vector<YdspIrInst> reduceOnExit;
 
         for (const auto& reduction : reductions)
@@ -1783,8 +1785,29 @@ private:
     */
     void keepLaneRounding (YdspIrInst& inst) const noexcept
     {
-        if (scalarOnlyContraction && (inst.op == YdspIrOp::addF || inst.op == YdspIrOp::subF))
+        // Every instruction, not only the adds: what a later lowering expands
+        // it into - the polynomial of a transcendental - inherits the mark.
+        if (scalarOnlyContraction)
             inst.keepsSeparateRounding = true;
+    }
+
+    /** The scalar remainder of a distributed sample loop holds a copy of each
+        stage: the copy of the one widened here rounds like its lanes too.
+    */
+    void keepLaneRoundingInDistributedRemainder (const std::vector<YdspIrInst>& oldBody)
+    {
+        if (! scalarOnlyContraction)
+            return;
+
+        const auto staged = std::find_if (oldBody.begin(), oldBody.end(), [] (const YdspIrInst& inst) { return inst.distributedStage >= 0; });
+
+        if (staged == oldBody.end())
+            return;
+
+        for (auto& block : fn.blocks)
+            for (auto& inst : block.insts)
+                if (inst.distributedStage == staged->distributedStage)
+                    keepLaneRounding (inst);
     }
 
     void emitPeel (const std::vector<YdspIrInst>& oldBody)

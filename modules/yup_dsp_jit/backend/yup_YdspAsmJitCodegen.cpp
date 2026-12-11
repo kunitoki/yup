@@ -606,14 +606,20 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         // Loop induction variables (live across the back edge) and every
         // widened value (a spilled 4/8-lane vector costs several loads/stores
         // per sample) are kept in registers outright.
+        //
+        // Not the widened values on x86-64: it has half the vector registers,
+        // and reads a spilled one straight from its slot as a memory operand,
+        // while pinning them all leaves the state of a scalar recurrence in
+        // memory - a store and a reload on the one path that sets its speed.
         std::vector<bool> pinned (regs.size(), false);
 
         for (const auto& loop : fn.loops)
             if (loop.induction >= 0 && static_cast<size_t> (loop.induction) < regs.size())
                 pinned[static_cast<size_t> (loop.induction)] = true;
 
-        for (size_t i = 0; i < valueLanes.size() && i < regs.size(); ++i)
-            pinned[i] = pinned[i] || valueLanes[i] > 1;
+        if constexpr (! Traits::isX64)
+            for (size_t i = 0; i < valueLanes.size() && i < regs.size(); ++i)
+                pinned[i] = pinned[i] || valueLanes[i] > 1;
 
         for (size_t i = 0; i < regs.size(); ++i)
             setWeight (regs[i], pinned[i] ? 255u : weightFor (references[i]));
@@ -625,6 +631,7 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     // before any block is emitted, so the addresses dominate every use.
     planCompareFusion (fn);
     planOperandLowering (fn);
+    planGathers (fn);
     planFlagReuse (fn);
     planEndRelativeLoops (fn);
     planLoopPointers (fn);
@@ -1066,6 +1073,74 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
     for (const int value : floatZeroLiterals)
         if (static_cast<size_t> (value) < remainingUses.size() && remainingUses[static_cast<size_t> (value)] == 0)
             elidedFloatConstants.insert (value);
+}
+
+template <typename Traits>
+void YdspAsmJitCodegenImpl<Traits>::planGathers (const YdspIrFunction& fn)
+{
+    gatherChains.clear();
+    elidedGatherInserts.clear();
+
+    if (! gathersWholeVectors())
+        return;
+
+    const YdspValueUseCounts counts (fn);
+    const auto lanes = activeVectorWidth;
+
+    for (size_t b = 0; b < fn.blocks.size(); ++b)
+    {
+        const auto& insts = fn.blocks[b].insts;
+
+        for (size_t last = 0; last < insts.size(); ++last)
+        {
+            if (insts[last].op != YdspIrOp::vinsertF || insts[last].memIndex != lanes - 1 || fn.laneCountOf (insts[last].result) != lanes)
+                continue;
+
+            std::vector<int> scalars (static_cast<size_t> (lanes), -1);
+            std::vector<size_t> positions (static_cast<size_t> (lanes), last);
+            auto current = last;
+            bool complete = true;
+
+            for (int lane = lanes - 1; lane >= 0 && complete; --lane)
+            {
+                const auto& insert = insts[current];
+                complete = insert.op == YdspIrOp::vinsertF && insert.memIndex == lane && insert.b >= 0 && (lane == 0) == (insert.a < 0);
+
+                if (! complete)
+                    break;
+
+                scalars[static_cast<size_t> (lane)] = insert.b;
+                positions[static_cast<size_t> (lane)] = current;
+
+                if (lane == 0)
+                    break;
+
+                // The vector so far must feed this insert and nothing else.
+                complete = counts.definedOnce (insert.a) && counts.useCount (insert.a) == 1;
+
+                auto previous = current;
+                while (complete && previous-- > 0)
+                    if (insts[previous].result == insert.a)
+                        break;
+
+                complete = complete && previous < current && insts[previous].result == insert.a;
+                current = previous;
+            }
+
+            // Each scalar is read where the last insert is, not where its own was.
+            for (int lane = 0; lane < lanes && complete; ++lane)
+                for (size_t k = positions[static_cast<size_t> (lane)] + 1; k < last && complete; ++k)
+                    complete = insts[k].result != scalars[static_cast<size_t> (lane)];
+
+            if (! complete)
+                continue;
+
+            for (int lane = 0; lane < lanes - 1; ++lane)
+                elidedGatherInserts.insert ({ static_cast<int> (b), static_cast<int> (positions[static_cast<size_t> (lane)]) });
+
+            gatherChains.emplace (YdspInstPosition { static_cast<int> (b), static_cast<int> (last) }, std::move (scalars));
+        }
+    }
 }
 
 template <typename Traits>
@@ -2152,6 +2227,11 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
                 selected.push_back (std::move (cand));
         }
 
+        const bool indexed = Traits::isX64 && startConst.has_value() && *startConst >= 0;
+
+        if (indexed)
+            std::erase_if (selected, [] (const PtrCandidate& cand) { return cand.pointer.offsetValue < 0; });
+
         if (selected.empty())
             continue;
 
@@ -2175,6 +2255,7 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
         plan.step = static_cast<int> (stepConst);
         plan.startValue = startValue;
         plan.startConst = startConst;
+        plan.indexed = indexed;
 
         std::unordered_map<int, int> replacedOffsetUseCount;
 
@@ -2187,8 +2268,11 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
 
             cand.pointer.ptrReg = ptr;
 
+            const auto access = indexed ? memPtrIndexed (ptr, gp (loop.induction), cand.pointer.elemBytes == 8 ? 3u : 2u, 0)
+                                        : memPtr (ptr, 0);
+
             for (const auto& pos : cand.positions)
-                loopPointerAccesses.emplace (pos, ptr);
+                loopPointerAccesses.emplace (pos, access);
 
             for (const int offVal : cand.replacedOffsetValues)
                 ++replacedOffsetUseCount[offVal];
@@ -2224,6 +2308,18 @@ void YdspAsmJitCodegenImpl<Traits>::emitLoopPointerSetup (int preheaderBlock)
                                      ? stateArraysReg
                                      : streamBase (lp.streamAccessBlock, lp.isInput, lp.streamSlot);
             const int32_t baseOffset = lp.kind == LoopPointer::Kind::stateArray ? lp.baseOffset : 0;
+
+            if (loop.indexed)
+            {
+                if constexpr (Traits::isX64)
+                {
+                    YdspGp offset64 = cc->new_gp64 ("ptrIdx");
+                    emitExtendInt (offset64, gp (lp.offsetValue));
+                    cc->lea (lp.ptrReg, memPtrIndexed (baseReg, offset64, scaleLog2, baseOffset));
+                }
+
+                continue;
+            }
 
             if (lp.offsetValue < 0 && loop.startConst.has_value())
             {
@@ -2301,7 +2397,7 @@ void YdspAsmJitCodegenImpl<Traits>::emitLoopPointerAdvance (int latchBlock)
 {
     for (const auto& loop : advancingPointerLoops)
     {
-        if (loop.latchBlock != latchBlock)
+        if (loop.latchBlock != latchBlock || loop.indexed)
             continue;
 
         for (const auto& lp : loop.pointers)
@@ -2873,7 +2969,7 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
 
             if (const auto ptrIt = loopPointerAccesses.find (position); ptrIt != loopPointerAccesses.end())
             {
-                const auto mem = memPtr (ptrIt->second, 0);
+                const auto mem = ptrIt->second;
 
                 if (isVectorValue (valueId))
                 {
@@ -2940,7 +3036,7 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
 
             if (const auto ptrIt = loopPointerAccesses.find (position); ptrIt != loopPointerAccesses.end())
             {
-                const auto mem = memPtr (ptrIt->second, 0);
+                const auto mem = ptrIt->second;
 
                 if (isVectorValue (valueId))
                 {
@@ -3046,8 +3142,23 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
             return;
 
         case YdspIrOp::vinsertF:
+        {
+            if (elidedGatherInserts.count ({ blockIndex, instIndex }) != 0)
+                return;
+
+            if (const auto gather = gatherChains.find ({ blockIndex, instIndex }); gather != gatherChains.end())
+            {
+                std::vector<YdspFp> scalars;
+                for (const int value : gather->second)
+                    scalars.push_back (fp (value));
+
+                emitGatherFloat (fp (inst.result), scalars);
+                return;
+            }
+
             emitInsertFloat (fp (inst.result), inst.a >= 0 ? fp (inst.a) : YdspFp {}, fp (inst.b), inst.memIndex);
             return;
+        }
 
         case YdspIrOp::vextractF:
             emitExtractFloat (fp (inst.result), fp (inst.a), inst.memIndex);
@@ -3429,6 +3540,10 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
             if (const auto it = fusedSelectCompares.find ({ blockIndex, instIndex }); it != fusedSelectCompares.end())
             {
                 const auto& compare = it->second;
+
+                if (isFloatResult && isFloatComparison (compare.op)
+                    && emitSelectFloatOnFloatCompare (compare.op, fp (compare.a), fp (compare.b), fp (inst.result), fp (inst.b), fp (inst.c)))
+                    return;
 
                 if (isFloatComparison (compare.op))
                     emitFloatCompareToFlags (fp (compare.a), fp (compare.b));

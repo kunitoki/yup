@@ -168,33 +168,75 @@ void YdspAsmJitCodegenX64::storeGpToMem (const YdspMem& dst, const YdspGp& src)
 
 void YdspAsmJitCodegenX64::loadFloatFromMem (const YdspFp& dst, const YdspMem& src)
 {
+    namespace Inst = asmjit::x86::Inst;
+
     if (isDoubleFloat (dst))
-        cc->movsd (dst, src);
+        cc->emit (hasAvx ? Inst::kIdVmovsd : Inst::kIdMovsd, dst, src);
     else
-        cc->movss (dst, src);
+        cc->emit (hasAvx ? Inst::kIdVmovss : Inst::kIdMovss, dst, src);
 }
 
 void YdspAsmJitCodegenX64::storeFloatToMem (const YdspMem& dst, const YdspFp& src)
 {
+    namespace Inst = asmjit::x86::Inst;
+
     if (isDoubleFloat (src))
-        cc->movsd (dst, src);
+        cc->emit (hasAvx ? Inst::kIdVmovsd : Inst::kIdMovsd, dst, src);
     else
-        cc->movss (dst, src);
+        cc->emit (hasAvx ? Inst::kIdVmovss : Inst::kIdMovss, dst, src);
 }
 
 void YdspAsmJitCodegenX64::moveFloat (const YdspFp& dst, const YdspFp& src)
 {
-    if (isDoubleFloat (dst))
-        cc->movsd (dst, src);
+    // Never movss/movsd between registers: they merge into the destination,
+    // so the copy waits for its old contents and is not eliminated at rename.
+    if (hasAvx)
+        cc->vmovaps (dst.xmm(), src.xmm());
     else
-        cc->movss (dst, src);
+        cc->movaps (dst, src);
 }
 
 //==============================================================================
 
+asmjit::InstId YdspAsmJitCodegenX64::scalarFloatInst (YdspIrOp op, bool is64) const noexcept
+{
+    namespace Inst = asmjit::x86::Inst;
+
+    // Legacy float32, legacy float64, VEX float32, VEX float64.
+    static constexpr struct
+    {
+        YdspIrOp op;
+        asmjit::InstId ids[4];
+    } table[] = {
+        { YdspIrOp::addF, { Inst::kIdAddss, Inst::kIdAddsd, Inst::kIdVaddss, Inst::kIdVaddsd } },
+        { YdspIrOp::subF, { Inst::kIdSubss, Inst::kIdSubsd, Inst::kIdVsubss, Inst::kIdVsubsd } },
+        { YdspIrOp::mulF, { Inst::kIdMulss, Inst::kIdMulsd, Inst::kIdVmulss, Inst::kIdVmulsd } },
+        { YdspIrOp::divF, { Inst::kIdDivss, Inst::kIdDivsd, Inst::kIdVdivss, Inst::kIdVdivsd } },
+        { YdspIrOp::minF, { Inst::kIdMinss, Inst::kIdMinsd, Inst::kIdVminss, Inst::kIdVminsd } },
+        { YdspIrOp::maxF, { Inst::kIdMaxss, Inst::kIdMaxsd, Inst::kIdVmaxss, Inst::kIdVmaxsd } },
+        { YdspIrOp::sqrtF, { Inst::kIdSqrtss, Inst::kIdSqrtsd, Inst::kIdVsqrtss, Inst::kIdVsqrtsd } },
+    };
+
+    for (const auto& entry : table)
+        if (entry.op == op)
+            return entry.ids[(hasAvx ? 2 : 0) + (is64 ? 1 : 0)];
+
+    return Inst::kIdNone;
+}
+
 void YdspAsmJitCodegenX64::floatBinary (YdspIrOp op, const YdspFp& dst, const YdspFp& srcA, const YdspFp& srcB)
 {
     const bool is64 = isDoubleFloat (dst);
+    const auto inst = scalarFloatInst (op, is64);
+
+    if (inst == asmjit::x86::Inst::kIdNone)
+        return;
+
+    if (hasAvx)
+    {
+        cc->emit (inst, dst, srcA, srcB);
+        return;
+    }
 
     // The SSE forms compute into their left operand: with the destination as
     // the right one (`y = a - y`), loading the left into it first would lose it.
@@ -215,58 +257,7 @@ void YdspAsmJitCodegenX64::floatBinary (YdspIrOp op, const YdspFp& dst, const Yd
     if (dst != srcA)
         moveFloat (dst, srcA);
 
-    if (is64)
-    {
-        switch (op)
-        {
-            case YdspIrOp::addF:
-                cc->addsd (dst, srcB);
-                break;
-            case YdspIrOp::subF:
-                cc->subsd (dst, srcB);
-                break;
-            case YdspIrOp::mulF:
-                cc->mulsd (dst, srcB);
-                break;
-            case YdspIrOp::divF:
-                cc->divsd (dst, srcB);
-                break;
-            case YdspIrOp::minF:
-                cc->minsd (dst, srcB);
-                break;
-            case YdspIrOp::maxF:
-                cc->maxsd (dst, srcB);
-                break;
-            default:
-                break;
-        }
-    }
-    else
-    {
-        switch (op)
-        {
-            case YdspIrOp::addF:
-                cc->addss (dst, srcB);
-                break;
-            case YdspIrOp::subF:
-                cc->subss (dst, srcB);
-                break;
-            case YdspIrOp::mulF:
-                cc->mulss (dst, srcB);
-                break;
-            case YdspIrOp::divF:
-                cc->divss (dst, srcB);
-                break;
-            case YdspIrOp::minF:
-                cc->minss (dst, srcB);
-                break;
-            case YdspIrOp::maxF:
-                cc->maxss (dst, srcB);
-                break;
-            default:
-                break;
-        }
-    }
+    cc->emit (inst, dst, srcB);
 }
 
 void YdspAsmJitCodegenX64::emitFusedMultiplyAdd (const YdspFp& dst, const YdspFp& a, const YdspFp& b, const YdspFp& c)
@@ -366,30 +357,45 @@ void YdspAsmJitCodegenX64::floatUnary (YdspIrOp op, const YdspFp& dst, const Yds
     switch (op)
     {
         case YdspIrOp::sqrtF:
-            if (is64)
-                cc->sqrtsd (dst, src);
-            else
-                cc->sqrtss (dst, src);
-            break;
-        case YdspIrOp::negF:
         {
-            moveFloat (dst, src);
+            const auto inst = scalarFloatInst (op, is64);
 
-            if (is64)
-                cc->xorpd (dst, packedConstMem (0x8000000000000000ull, true));
-            else
-                cc->xorps (dst, packedConstMem (0x80000000ull, false));
+            // The source doubles as the merge operand, so the result waits for nothing else.
+            if (hasAvx)
+            {
+                cc->emit (inst, dst, src, src);
+                break;
+            }
 
+            if (dst != src)
+                moveFloat (dst, src);
+
+            cc->emit (inst, dst, dst);
             break;
         }
+        case YdspIrOp::negF:
         case YdspIrOp::absF:
         {
+            const bool negate = op == YdspIrOp::negF;
+            const auto mask = is64 ? packedConstMem (negate ? 0x8000000000000000ull : 0x7FFFFFFFFFFFFFFFull, true)
+                                   : packedConstMem (negate ? 0x80000000ull : 0x7FFFFFFFull, false);
+
+            if (hasAvx)
+            {
+                if (negate)
+                    cc->vxorps (dst.xmm(), src.xmm(), mask);
+                else
+                    cc->vandps (dst.xmm(), src.xmm(), mask);
+
+                break;
+            }
+
             moveFloat (dst, src);
 
-            if (is64)
-                cc->andpd (dst, packedConstMem (0x7FFFFFFFFFFFFFFFull, true));
+            if (negate)
+                cc->xorps (dst, mask);
             else
-                cc->andps (dst, packedConstMem (0x7FFFFFFFull, false));
+                cc->andps (dst, mask);
 
             break;
         }
@@ -400,7 +406,9 @@ void YdspAsmJitCodegenX64::floatUnary (YdspIrOp op, const YdspFp& dst, const Yds
             const auto mode = op == YdspIrOp::rintF ? 0 : op == YdspIrOp::floorF ? 1
                                                                                  : 2;
 
-            moveFloat (dst, src);
+            if (dst != src)
+                moveFloat (dst, src);
+
             roundFloat (dst, mode);
             break;
         }
@@ -1352,8 +1360,7 @@ void YdspAsmJitCodegenX64::emitReduceAddFloat (const YdspFp& dst, const YdspFp& 
         cc->vshufps (swapped, reduced, reduced, asmjit::Imm (0xB1)); // [b a d c]
         cc->vaddps (swapped, swapped, reduced);
         cc->vshufps (halves, swapped, swapped, asmjit::Imm (0x4E)); // swap the 64-bit halves
-        cc->vaddss (swapped, swapped, halves);
-        cc->vmovss (dst, swapped, swapped);
+        cc->vaddss (dst, swapped, halves);
         return;
     }
 
@@ -1365,8 +1372,7 @@ void YdspAsmJitCodegenX64::emitReduceAddFloat (const YdspFp& dst, const YdspFp& 
         cc->vshufps (swapped, src, src, asmjit::Imm (0xB1));
         cc->vaddps (swapped, swapped, src);
         cc->vshufps (halves, swapped, swapped, asmjit::Imm (0x4E));
-        cc->vaddss (swapped, swapped, halves);
-        cc->vmovss (dst, swapped, swapped);
+        cc->vaddss (dst, swapped, halves);
         return;
     }
 
@@ -1381,7 +1387,7 @@ void YdspAsmJitCodegenX64::emitReduceAddFloat (const YdspFp& dst, const YdspFp& 
     cc->shufps (halves, halves, asmjit::Imm (0x4E)); // swap the 64-bit halves
     cc->addss (swapped, halves);
 
-    cc->movss (dst, swapped);
+    moveFloat (dst, swapped);
 }
 
 void YdspAsmJitCodegenX64::emitInsertFloat (const YdspFp& dst, const YdspFp& srcVec, const YdspFp& srcScalar, int lane)
@@ -1519,6 +1525,27 @@ void YdspAsmJitCodegenX64::emitInsertFloat (const YdspFp& dst, const YdspFp& src
     cc->shufps (dst, tmp, asmjit::Imm (0x84));
 }
 
+void YdspAsmJitCodegenX64::emitGatherFloat (const YdspFp& dst, const std::vector<YdspFp>& scalars)
+{
+    jassert (scalars.size() == 8);
+
+    // Each half on its own, then joined once: a lane inserted into the upper
+    // half of the full register has to extract and reinsert that half, and
+    // every insert waits for the one before.
+    const auto buildHalf = [&] (const YdspFp& half, size_t first)
+    {
+        cc->vinsertps (half.xmm(), scalars[first], scalars[first + 1], asmjit::Imm (1 << 4));
+        cc->vinsertps (half.xmm(), half.xmm(), scalars[first + 2], asmjit::Imm (2 << 4));
+        cc->vinsertps (half.xmm(), half.xmm(), scalars[first + 3], asmjit::Imm (3 << 4));
+    };
+
+    YdspFp low = newFpVector ("gatherLow");
+    YdspFp high = newFp128 ("gatherHigh");
+    buildHalf (low, 0);
+    buildHalf (high, 4);
+    cc->vinsertf128 (dst, low, high, asmjit::Imm (1));
+}
+
 void YdspAsmJitCodegenX64::emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane)
 {
     jassert (lane >= 0 && lane < activeVectorWidth);
@@ -1572,20 +1599,25 @@ void YdspAsmJitCodegenX64::emitExtractFloat (const YdspFp& dst, const YdspFp& sr
         cc->pshufd (dst, srcVec, asmjit::Imm (lane));
 }
 
+void YdspAsmJitCodegenX64::emitFloatBits (const asmjit::Reg& dst, const asmjit::Reg& src)
+{
+    namespace Inst = asmjit::x86::Inst;
+    const bool is64 = dst.is_gp64() || src.is_gp64();
+
+    if (hasAvx)
+        cc->emit (is64 ? Inst::kIdVmovq : Inst::kIdVmovd, dst, src);
+    else
+        cc->emit (is64 ? Inst::kIdMovq : Inst::kIdMovd, dst, src);
+}
+
 void YdspAsmJitCodegenX64::emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src)
 {
-    if (hasAvx)
-        cc->vmovd (dst, src);
-    else
-        cc->movd (dst, src);
+    emitFloatBits (dst, src);
 }
 
 void YdspAsmJitCodegenX64::emitBitcastIntToFloat (const YdspFp& dst, const YdspGp& src)
 {
-    if (hasAvx)
-        cc->vmovd (dst, src);
-    else
-        cc->movd (dst, src);
+    emitFloatBits (dst, src);
 }
 
 void YdspAsmJitCodegenX64::emitAddPointerImm (const YdspGp& dst, const YdspGp& src, int32_t imm)
@@ -1603,12 +1635,13 @@ void YdspAsmJitCodegenX64::emitAddPointerImm (const YdspGp& dst, const YdspGp& s
 
 void YdspAsmJitCodegenX64::roundFloat (const YdspFp& reg, int mode)
 {
+    namespace Inst = asmjit::x86::Inst;
     const bool is64 = isDoubleFloat (reg);
 
-    if (is64)
-        cc->roundsd (reg, reg, asmjit::Imm (mode | 8));
+    if (hasAvx)
+        cc->emit (is64 ? Inst::kIdVroundsd : Inst::kIdVroundss, reg, reg, reg, asmjit::Imm (mode | 8));
     else
-        cc->roundss (reg, reg, asmjit::Imm (mode | 8));
+        cc->emit (is64 ? Inst::kIdRoundsd : Inst::kIdRoundss, reg, reg, asmjit::Imm (mode | 8));
 }
 
 void YdspAsmJitCodegenX64::emitSaturatingIntBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB)
@@ -1753,73 +1786,80 @@ void YdspAsmJitCodegenX64::emitNotB (const YdspGp& dst, const YdspGp& src)
 
 void YdspAsmJitCodegenX64::emitFloatCompare (YdspCond cond, const YdspFp& a, const YdspFp& b, const YdspGp& dst)
 {
-    if (isDoubleFloat (a))
-        cc->comisd (a, b);
-    else
-        cc->comiss (a, b);
-
-    YdspGp tmp = cc->new_gp32 ("cmp");
-    cc->set (cond, tmp.r8());
-    cc->movzx (dst, tmp.r8());
+    emitFloatCompareToReg (cond, a, b, dst);
 }
 
 void YdspAsmJitCodegenX64::emitIntCompare (YdspCond cond, const YdspGp& a, const YdspGp& b, const YdspGp& dst)
 {
+    // setcc writes one byte: zeroed ahead of the compare, the register holds
+    // nothing from before, so it neither waits for its old contents nor stays
+    // live - and spilled - around the loop.
+    const bool aliased = dst.id() == a.id() || dst.id() == b.id();
+    const YdspGp result = aliased ? cc->new_gp32 ("cmp") : dst;
+
+    cc->xor_ (result.r32(), result.r32());
     cc->cmp (a, b);
-    YdspGp tmp = cc->new_gp32 ("cmp");
-    cc->set (cond, tmp.r8());
-    cc->movzx (dst, tmp.r8());
+    cc->set (cond, result.r8());
+
+    if (aliased)
+        cc->mov (dst.r32(), result.r32());
 }
 
 void YdspAsmJitCodegenX64::emitFloatCompareToReg (YdspCond cond, const YdspFp& a, const YdspFp& b, const YdspGp& dst)
 {
-    const bool is64 = isDoubleFloat (b);
-
-    if (is64)
-        cc->comisd (a, b);
-    else
-        cc->comiss (a, b);
-
+    cc->xor_ (dst.r32(), dst.r32());
+    emitFloatCompareToFlags (a, b);
     cc->set (cond, dst.r8());
-    cc->movzx (dst, dst.r8());
 }
 
 //==============================================================================
 
+void YdspAsmJitCodegenX64::emitBlendFloatOnBits (const YdspGp& bits, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
+{
+    namespace Inst = asmjit::x86::Inst;
+    const bool is64 = isDoubleFloat (dst);
+
+    // One move into the float registers instead of both operands out and the result back.
+    YdspFp mask = is64 ? newFp64 ("selMask") : newFp ("selMask");
+    emitFloatBits (mask, bits);
+    cc->emit (is64 ? Inst::kIdVblendvpd : Inst::kIdVblendvps, dst.xmm(), whenFalse.xmm(), whenTrue.xmm(), mask.xmm());
+}
+
 void YdspAsmJitCodegenX64::emitSelectFloat (const YdspGp& cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
 {
     const bool is64 = isDoubleFloat (dst);
+
+    if (hasAvx)
+    {
+        // A boolean is 0 or 1: negated, its sign is what the blend tests.
+        YdspGp bits = is64 ? cc->new_gp64 ("selBits") : cc->new_gp32 ("selBits");
+        cc->mov (bits.r32(), cond.r32());
+        cc->neg (bits);
+        emitBlendFloatOnBits (bits, dst, whenTrue, whenFalse);
+        return;
+    }
+
     YdspGp selected = is64 ? cc->new_gp64 ("sel") : cc->new_gp32 ("sel");
     YdspGp whenTrueBits = is64 ? cc->new_gp64 ("selTrue") : cc->new_gp32 ("selTrue");
     YdspGp whenFalseBits = is64 ? cc->new_gp64 ("selFalse") : cc->new_gp32 ("selFalse");
 
-    if (is64)
-    {
-        cc->movq (whenTrueBits, whenTrue);
-        cc->movq (whenFalseBits, whenFalse);
-    }
-    else
-    {
-        cc->movd (whenTrueBits, whenTrue);
-        cc->movd (whenFalseBits, whenFalse);
-    }
+    emitFloatBits (whenTrueBits, whenTrue);
+    emitFloatBits (whenFalseBits, whenFalse);
 
     cc->mov (selected, whenFalseBits);
     cc->test (cond, cond);
     cc->cmov (YdspCond::kNotEqual, selected, whenTrueBits);
-
-    if (is64)
-        cc->movq (dst, selected);
-    else
-        cc->movd (dst, selected);
+    emitFloatBits (dst, selected);
 }
 
 void YdspAsmJitCodegenX64::emitFloatCompareToFlags (const YdspFp& a, const YdspFp& b)
 {
+    namespace Inst = asmjit::x86::Inst;
+
     if (isDoubleFloat (a))
-        cc->comisd (a, b);
+        cc->emit (hasAvx ? Inst::kIdVcomisd : Inst::kIdComisd, a, b);
     else
-        cc->comiss (a, b);
+        cc->emit (hasAvx ? Inst::kIdVcomiss : Inst::kIdComiss, a, b);
 }
 
 void YdspAsmJitCodegenX64::emitIntCompareToFlags (const YdspGp& a, const YdspGp& b)
@@ -1830,28 +1870,90 @@ void YdspAsmJitCodegenX64::emitIntCompareToFlags (const YdspGp& a, const YdspGp&
 void YdspAsmJitCodegenX64::emitSelectFloatOnFlags (YdspCond cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
 {
     const bool is64 = isDoubleFloat (dst);
+
+    if (hasAvx)
+    {
+        YdspGp bits = is64 ? cc->new_gp64 ("selBits") : cc->new_gp32 ("selBits");
+        cc->mov (bits.r32(), asmjit::Imm (0)); // not xor, which would lose the flags
+        cc->set (cond, bits.r8());
+        cc->neg (bits);
+        emitBlendFloatOnBits (bits, dst, whenTrue, whenFalse);
+        return;
+    }
+
     YdspGp selected = is64 ? cc->new_gp64 ("sel") : cc->new_gp32 ("sel");
     YdspGp whenTrueBits = is64 ? cc->new_gp64 ("selTrue") : cc->new_gp32 ("selTrue");
     YdspGp whenFalseBits = is64 ? cc->new_gp64 ("selFalse") : cc->new_gp32 ("selFalse");
 
-    if (is64)
-    {
-        cc->movq (whenTrueBits, whenTrue);
-        cc->movq (whenFalseBits, whenFalse);
-    }
-    else
-    {
-        cc->movd (whenTrueBits, whenTrue);
-        cc->movd (whenFalseBits, whenFalse);
-    }
+    emitFloatBits (whenTrueBits, whenTrue);
+    emitFloatBits (whenFalseBits, whenFalse);
 
     cc->mov (selected, whenFalseBits);
     cc->cmov (cond, selected, whenTrueBits);
+    emitFloatBits (dst, selected);
+}
 
-    if (is64)
-        cc->movq (dst, selected);
-    else
-        cc->movd (dst, selected);
+bool YdspAsmJitCodegenX64::emitSelectFloatOnFloatCompare (YdspIrOp compare, const YdspFp& a, const YdspFp& b, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
+{
+    namespace Inst = asmjit::x86::Inst;
+
+    // The predicates give what comiss and conditionForComparison() give, unordered
+    // operands included: `<`, `<=` and `==` hold for a NaN there, the others do not.
+    uint32_t predicate = 0;
+    bool swapped = true;
+
+    switch (compare)
+    {
+        case YdspIrOp::ltF:
+            predicate = 6; // not (b <= a)
+            break;
+        case YdspIrOp::leF:
+            predicate = 5; // not (b < a)
+            break;
+        case YdspIrOp::gtF:
+            predicate = 1; // b < a
+            break;
+        case YdspIrOp::geF:
+            predicate = 2; // b <= a
+            break;
+        case YdspIrOp::eqF:
+            predicate = 0x08; // equal or unordered, VEX only
+            swapped = false;
+            break;
+        case YdspIrOp::neF:
+            predicate = 0x0c; // ordered and not equal, VEX only
+            swapped = false;
+            break;
+        default:
+            return false;
+    }
+
+    const bool is64 = isDoubleFloat (dst);
+
+    if (isDoubleFloat (a) != is64 || (! hasAvx && predicate > 7))
+        return false;
+
+    const auto& left = swapped ? b : a;
+    const auto& right = swapped ? a : b;
+    YdspFp mask = is64 ? newFp64 ("selMask") : newFp ("selMask");
+
+    if (hasAvx)
+    {
+        cc->emit (is64 ? Inst::kIdVcmpsd : Inst::kIdVcmpss, mask, left, right, asmjit::Imm (predicate));
+        cc->emit (is64 ? Inst::kIdVblendvpd : Inst::kIdVblendvps, dst.xmm(), whenFalse.xmm(), whenTrue.xmm(), mask.xmm());
+        return true;
+    }
+
+    moveFloat (mask, left);
+    cc->emit (is64 ? Inst::kIdCmpsd : Inst::kIdCmpss, mask, right, asmjit::Imm (predicate));
+
+    YdspFp selected = is64 ? newFp64 ("sel") : newFp ("sel");
+    moveFloat (selected, mask);
+    cc->andps (selected, whenTrue);
+    cc->andnps (mask, whenFalse);
+    cc->orps (selected, mask);
+    moveFloat (dst, selected);
+    return true;
 }
 
 void YdspAsmJitCodegenX64::emitSelectIntOnFlags (YdspCond cond, const YdspGp& dst, const YdspGp& whenTrue, const YdspGp& whenFalse)
@@ -1918,18 +2020,29 @@ void YdspAsmJitCodegenX64::emitAdvanceWrapInt (const YdspGp& dst, const YdspGp& 
 
 void YdspAsmJitCodegenX64::emitIntToFloat (const YdspFp& dst, const YdspGp& src)
 {
-    if (isDoubleFloat (dst))
-        cc->cvtsi2sd (dst, src);
-    else
-        cc->cvtsi2ss (dst, src);
+    namespace Inst = asmjit::x86::Inst;
+    const bool is64 = isDoubleFloat (dst);
+
+    // The conversion merges into its destination: zeroed first, it waits for nothing.
+    if (hasAvx)
+    {
+        cc->vxorps (dst.xmm(), dst.xmm(), dst.xmm());
+        cc->emit (is64 ? Inst::kIdVcvtsi2sd : Inst::kIdVcvtsi2ss, dst, dst, src);
+        return;
+    }
+
+    cc->xorps (dst, dst);
+    cc->emit (is64 ? Inst::kIdCvtsi2sd : Inst::kIdCvtsi2ss, dst, src);
 }
 
 void YdspAsmJitCodegenX64::emitFloatToInt (const YdspGp& dst, const YdspFp& src, bool bounded)
 {
+    namespace Inst = asmjit::x86::Inst;
+
     if (isDoubleFloat (src))
-        cc->cvttsd2si (dst, src);
+        cc->emit (hasAvx ? Inst::kIdVcvttsd2si : Inst::kIdCvttsd2si, dst, src);
     else
-        cc->cvttss2si (dst, src);
+        cc->emit (hasAvx ? Inst::kIdVcvttss2si : Inst::kIdCvttss2si, dst, src);
 
     if (bounded)
         return;
@@ -1960,12 +2073,19 @@ void YdspAsmJitCodegenX64::emitTruncateInt (const YdspGp& dst, const YdspGp& src
 
 void YdspAsmJitCodegenX64::emitExtendFloat (const YdspFp& dst, const YdspFp& src)
 {
-    cc->cvtss2sd (dst, src);
+    // Under VEX the source doubles as the merge operand, so the result waits for nothing else.
+    if (hasAvx)
+        cc->vcvtss2sd (dst, src, src);
+    else
+        cc->cvtss2sd (dst, src);
 }
 
 void YdspAsmJitCodegenX64::emitTruncateFloat (const YdspFp& dst, const YdspFp& src)
 {
-    cc->cvtsd2ss (dst, src);
+    if (hasAvx)
+        cc->vcvtsd2ss (dst, src, src);
+    else
+        cc->cvtsd2ss (dst, src);
 }
 
 //==============================================================================

@@ -579,6 +579,58 @@ TEST_F (YdspSlpVectorizerTests, RejectsUnprofitableSingleLevelGatherReduction)
 
 //==============================================================================
 
+TEST_F (YdspSlpVectorizerTests, RejectsGatheredReductionWhoseWeightsAreHoisted)
+{
+    // Biquad shape: four products of values held in registers. With the weights
+    // hoisted out of the loop the gather still costs a lane insert per value and
+    // the sum two steps, against a multiply and three multiply-adds - and one
+    // of the values is the feedback the next sample waits for.
+    constexpr auto biquadSource = R"YDSP(
+        processor Biquad {
+            input stream in;
+            output stream out;
+            state float x1;
+            state float x2;
+            state float y1;
+            state float y2;
+            process {
+                let y = 0.206572 * in + 0.413144 * x1 + 0.206572 * x2
+                      + 0.369527 * y1 - 0.195816 * y2;
+                x2 = x1;
+                x1 = in;
+                y2 = y1;
+                y1 = y;
+                out = y;
+            }
+        }
+
+        graph G {
+            input stream x;
+            output stream y;
+            node b = Biquad;
+            connection { x -> b.in; b.out -> y; }
+        }
+    )YDSP";
+
+    YdspDiagnostics diagnostics;
+    auto ir = buildIrFromSource (biquadSource, diagnostics);
+
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, ir);
+    ASSERT_FALSE (ir->kernels.empty());
+
+    auto& fn = *ir->kernels[0];
+
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setVectorWidth (4);
+
+    EXPECT_FALSE (optimizer.slpVectorize (fn));
+    EXPECT_EQ (0, countOp (fn, YdspIrOp::vreduceAddF));
+    EXPECT_EQ (0, countOp (fn, YdspIrOp::vinsertF));
+}
+
+//==============================================================================
+
 TEST_F (YdspSlpVectorizerTests, RespectsExistingVectorWidthWhenAlreadyVectorized)
 {
     YdspIrFunction fn;

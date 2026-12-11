@@ -434,6 +434,36 @@ TEST (YdspLoopDistributionTests, DistributesAndVectorizesCompressorAcrossBlockSi
     }
 }
 
+TEST (YdspLoopDistributionTests, DistributedCompressorGivesTheSameSamplesAtEveryBlockSize)
+{
+    constexpr int totalSamples = 4096;
+    const auto source = loopDistPatch (loopDistCompressorSource);
+    const auto input = loopDistMakeSignal (totalSamples);
+
+    // A block shorter than a chunk, or the end of a longer one, runs the scalar form of the
+    // stage the chunks run widened: both have to fuse and order their products alike - and
+    // where the lanes cannot fuse at all, neither may their scalar copy.
+    const auto render = [&] (int blockSize)
+    {
+        YdspCompiler compiler;
+        auto graph = loopDistCompileGraph (source, compiler);
+        std::vector<float> output (static_cast<size_t> (totalSamples), 0.0f);
+
+        if (! graph.isValid() || ! graph.prepare (48000.0, 512).wasOk())
+            return output;
+
+        for (int offset = 0; offset < totalSamples; offset += blockSize)
+            loopDistRunBlock (graph, input.data() + offset, output.data() + offset, std::min (blockSize, totalSamples - offset));
+
+        return output;
+    };
+
+    const auto expected = render (512);
+
+    for (const int blockSize : { 1, 7, 32, 63, 64, 65, 100, 129 })
+        EXPECT_EQ (expected, render (blockSize)) << "block size " << blockSize;
+}
+
 TEST (YdspLoopDistributionTests, DistributesArithmeticHeavyStatelessStageWithoutVectorMath)
 {
     const auto source = loopDistPatch (R"YDSP(

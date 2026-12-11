@@ -1465,16 +1465,86 @@ TEST (YdspVectorizerTests, EmitsPackedStreamInstructions)
     EXPECT_TRUE (listing.contains (".4s"))
         << "expected an ASIMD vector form for the stream loop in the listing";
 #elif ASMJIT_ARCH_X86
-    EXPECT_TRUE (listing.contains ("movups"))
-        << "expected packed stream loads/stores in the listing";
-    EXPECT_TRUE (listing.contains ("mulps") || listing.contains ("addps")
-                 || listing.contains ("vfmadd") || listing.contains ("vfmsub"))
-        << "expected packed arithmetic (or a packed fused multiply-add) in the listing";
+    // Without a packed fused multiply-add the fusable chain is kept scalar: see YdspVectorizer::run
+    const auto& features = asmjit::CpuInfo::host().features().x86();
+    const bool packed = features.has_avx2() && features.has_fma();
+
+    EXPECT_EQ (packed, listing.contains ("movups"))
+        << "expected packed stream loads/stores in the listing only with a packed fused multiply-add";
+    EXPECT_EQ (packed, listing.contains ("vfmadd") || listing.contains ("vfmsub"))
+        << "expected a packed fused multiply-add in the listing only when the host has one";
+    EXPECT_NE (packed, listing.contains ("cvtss2sd"))
+        << "expected the exact float64 expansion in the listing only without a fused multiply-add";
 #endif
 
     if (::testing::Test::HasFailure())
         std::cout << "\n[AsmJit] " << listing << std::endl;
 }
+
+#if ASMJIT_ARCH_X86
+
+TEST (YdspVectorizerTests, RecurrenceStateStaysInARegisterNextToWidenedCode)
+{
+    YdspCompiler compiler;
+    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float env;
+            process {
+                let a = abs (in);
+                env = select (a > env, a, env * 0.9995);
+                let hi = select (in > 0.7, 0.7, in);
+                let lo = select (hi < -0.7, -0.7, hi);
+                out = lo * (1.0 - env * 0.5);
+            }
+        }
+    )YDSP"),
+                                         compiler);
+
+    ASSERT_TRUE (graph.isValid());
+
+    // A stack slot that an innermost loop both reads and writes is state carried through
+    // memory: the widened half of the kernel must not take every vector register from it.
+    const auto listing = graph.getDiagnostics().toString();
+    String loopLabel;
+    StringArray read, written;
+
+    for (const auto& line : StringArray::fromLines (listing))
+    {
+        const auto text = line.upToFirstOccurrenceOf (";", false, false).trim();
+
+        if (text.startsWith ("L") && text.endsWith (":"))
+        {
+            loopLabel = text.dropLastCharacters (1);
+            read.clear();
+            written.clear();
+            continue;
+        }
+
+        const auto operands = StringArray::fromTokens (text.fromFirstOccurrenceOf (" ", false, false), ",", {});
+
+        for (int i = 0; i < operands.size(); ++i)
+            if (operands[i].contains ("[rsp"))
+                (i == 0 ? written : read).addIfNotAlreadyThere (operands[i].fromFirstOccurrenceOf ("[rsp", true, false));
+
+        if ((text.startsWith ("j") || text.startsWith ("short j")) && loopLabel.isNotEmpty() && text.endsWith (" " + loopLabel))
+            for (const auto& slot : written)
+                EXPECT_FALSE (read.contains (slot)) << slot << " is carried through memory in the loop at " << loopLabel;
+
+        // The loop counter indexes the buffers of a chunk: no pointer is stepped next to it
+        if (text.startsWith ("lea "))
+        {
+            const auto pointer = operands[0].trim();
+            EXPECT_FALSE (operands.size() == 2 && operands[1].trim().startsWith ("[" + pointer + "+")) << text;
+        }
+    }
+
+    if (::testing::Test::HasFailure())
+        std::cout << "\n[AsmJit] " << listing << std::endl;
+}
+
+#endif
 
 #endif
 

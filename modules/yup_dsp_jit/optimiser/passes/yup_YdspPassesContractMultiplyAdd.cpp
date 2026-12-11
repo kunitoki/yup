@@ -22,6 +22,74 @@
 namespace yup
 {
 
+namespace
+{
+
+/** Flags the instructions of a block whose result reaches, inside the block,
+    the next value of something the block read before writing it: the ones on
+    a path a recurrence pays for on every pass.
+
+    Which product a multiply-add fuses, and the order a chain adds its products
+    in, only shorten such a path - and they change the rounding. Anything else
+    keeps the form it was written in, so the scalar copy of a stage rounds like
+    its widened lanes whatever state the instructions around it carry.
+*/
+std::vector<char> contractionRecurrencePaths (const YdspIrFunction& fn, const std::vector<YdspIrInst>& insts)
+{
+    const auto numValues = fn.valueTypes.size();
+    std::vector<char> defined (numValues, 0), readFirst (numValues, 0), carried (numValues, 0);
+
+    const auto forEachOperand = [] (const YdspIrInst& inst, auto&& visit)
+    {
+        if (isValueIdOperand (inst.op, 0) && inst.a >= 0)
+            visit (static_cast<size_t> (inst.a));
+        if (isValueIdOperand (inst.op, 1) && inst.b >= 0)
+            visit (static_cast<size_t> (inst.b));
+        if (isValueIdOperand (inst.op, 2) && inst.c >= 0)
+            visit (static_cast<size_t> (inst.c));
+    };
+
+    for (const auto& inst : insts)
+    {
+        forEachOperand (inst, [&] (size_t value)
+        {
+            if (! defined[value])
+                readFirst[value] = 1;
+        });
+
+        if (inst.result < 0)
+            continue;
+
+        const auto result = static_cast<size_t> (inst.result);
+        carried[result] = readFirst[result] && isFloatValueType (fn.valueTypes[result]);
+        defined[result] = 1;
+    }
+
+    std::vector<char> reaches (numValues, 0), onPath (insts.size(), 0);
+
+    for (size_t i = insts.size(); i-- > 0;)
+    {
+        const auto& inst = insts[i];
+
+        if (inst.result < 0)
+            continue;
+
+        const auto result = static_cast<size_t> (inst.result);
+        const bool reached = carried[result] || reaches[result];
+        reaches[result] = 0;
+
+        if (! reached)
+            continue;
+
+        onPath[i] = 1;
+        forEachOperand (inst, [&] (size_t value) { reaches[value] = 1; });
+    }
+
+    return onPath;
+}
+
+} // namespace
+
 //==============================================================================
 
 void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
@@ -47,6 +115,8 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
         for (size_t value = 0; value < depth.size(); ++value)
             if (isFusableFloat32 (static_cast<int> (value)) && ! counts.definedOnce (static_cast<int> (value)))
                 depth[value] = 0;
+
+        const auto onRecurrencePath = contractionRecurrencePaths (fn, insts);
 
         std::vector<int> recurrenceDepth (insts.size(), -1);
         for (size_t i = 0; i < insts.size(); ++i)
@@ -103,7 +173,7 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
 
             auto chosen = fromA.value_or (fromB.value_or (0));
 
-            if (fromA.has_value() && fromB.has_value() && recurrenceDepth[*fromB] > recurrenceDepth[*fromA])
+            if (fromA.has_value() && fromB.has_value() && onRecurrencePath[i] && recurrenceDepth[*fromB] > recurrenceDepth[*fromA])
                 chosen = *fromB;
 
             if (insts[i].op == YdspIrOp::subF && fromB.has_value())
@@ -274,6 +344,8 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
             }
         }
 
+        const auto onRecurrencePath = contractionRecurrencePaths (fn, insts);
+
         // Each swap moves a late product one multiply-add further down its
         // chain, so a chain of n settles in at most n rounds.
         for (int round = 0; round < 8; ++round)
@@ -304,7 +376,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
 
                 const auto innerIndex = isFusedOp (outer.op) && outer.c >= 0 ? definedAt[static_cast<size_t> (outer.c)] : -1;
 
-                if (innerIndex < 0 || ! isFusedOp (insts[static_cast<size_t> (innerIndex)].op)
+                if (innerIndex < 0 || ! onRecurrencePath[r] || ! isFusedOp (insts[static_cast<size_t> (innerIndex)].op)
                     || outer.a == outer.c || outer.b == outer.c || outer.result < 0
                     || ! counts.definedOnce (outer.c) || counts.uses[static_cast<size_t> (outer.c)] != 1
                     || fn.laneCountOf (outer.result) != 1 || fn.laneCountOf (outer.c) != 1)

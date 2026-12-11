@@ -87,6 +87,8 @@ protected:
     void emitSplatInt (const YdspFp& dst, const YdspGp& src) override;
     void emitReduceAddFloat (const YdspFp& dst, const YdspFp& src) override;
     void emitInsertFloat (const YdspFp& dst, const YdspFp& srcVec, const YdspFp& srcScalar, int lane) override;
+    bool gathersWholeVectors() const noexcept override { return activeVectorWidth == 8; }
+    void emitGatherFloat (const YdspFp& dst, const std::vector<YdspFp>& scalars) override;
     void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) override;
     void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) override;
     void emitBitcastIntToFloat (const YdspFp& dst, const YdspGp& src) override;
@@ -108,6 +110,7 @@ protected:
     void emitFloatCompareToFlags (const YdspFp& a, const YdspFp& b) override;
     void emitIntCompareToFlags (const YdspGp& a, const YdspGp& b) override;
     void emitSelectFloatOnFlags (YdspCond cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) override;
+    bool emitSelectFloatOnFloatCompare (YdspIrOp compare, const YdspFp& a, const YdspFp& b, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) override;
     void emitSelectIntOnFlags (YdspCond cond, const YdspGp& dst, const YdspGp& whenTrue, const YdspGp& whenFalse) override;
     void emitWrapInt (const YdspGp& dst, const YdspGp& value, const YdspGp& bound) override;
     void emitAdvanceWrapInt (const YdspGp& dst, const YdspGp& value, int32_t bound) override;
@@ -129,6 +132,9 @@ private:
     bool hasSse4_1 = false;
 
     bool isDoubleFloat (const YdspFp& reg) const;
+    asmjit::InstId scalarFloatInst (YdspIrOp op, bool is64) const noexcept;
+    void emitFloatBits (const asmjit::Reg& dst, const asmjit::Reg& src);
+    void emitBlendFloatOnBits (const YdspGp& bits, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse);
     bool isIntVector (const YdspFp& reg) const;
     void emitSaturatingVectorIntAddSub (bool isAdd, const YdspFp& dst, const YdspFp& srcA, const YdspFp& srcB);
     void emitSaturatingVectorIntMul (const YdspFp& dst, const YdspFp& srcA, const YdspFp& srcB);

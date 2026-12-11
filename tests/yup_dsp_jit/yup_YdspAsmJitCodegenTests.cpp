@@ -1385,6 +1385,300 @@ TEST (YdspAsmJitCodegenTests, ProvenFloatConversionsKeepTheDirectInstructionPath
         }
 }
 
+TEST (YdspAsmJitCodegenTests, ScalarFloatCodeOnX64MatchesTheKernelEncoding)
+{
+    for (const bool avx : { false, true })
+    {
+        SCOPED_TRACE (avx);
+        YdspIrFunction fn;
+        fn.name = "ScalarEncoding";
+        fn.numInputs = fn.numOutputs = 1;
+        fn.inputTypes = fn.outputTypes = { YdspValueType::float32Type };
+        fn.valueTypes = { YdspValueType::int32Type, YdspValueType::float32Type, YdspValueType::float32Type,
+                          YdspValueType::float32Type, YdspValueType::float32Type, YdspValueType::float32Type,
+                          YdspValueType::float32Type, YdspValueType::float32Type, YdspValueType::float32Type };
+        fn.packedFmaAvailable = avx;
+        fn.blocks.resize (1);
+        fn.blocks[0].insts = {
+            { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+            { YdspIrOp::loadInput, 1, 0, -1, -1, 0 },
+            { YdspIrOp::itof, 2, 0 },
+            { YdspIrOp::subF, 3, 1, 2 },
+            { YdspIrOp::mulF, 4, 1, 3 },
+            { YdspIrOp::sqrtF, 5, 4 },
+            { YdspIrOp::negF, 6, 5 },
+            { YdspIrOp::floorF, 7, 6 },
+            { YdspIrOp::maxF, 8, 7, 1 },
+            { YdspIrOp::storeOutput, -1, 0, 8, -1, 0 },
+        };
+        YdspDiagnostics diagnostics;
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+        ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+        const auto listing = diagnostics.toString();
+
+        for (const auto& line : StringArray::fromLines (listing))
+        {
+            const auto text = line.upToFirstOccurrenceOf (";", false, false).trim();
+            if (! text.contains ("xmm"))
+                continue;
+
+            // An AVX kernel must not fall back to legacy SSE, which stalls next to 256-bit code
+            EXPECT_EQ (avx, text.startsWith ("v")) << listing;
+
+            // movss between registers merges into its destination: it is never the way to copy
+            const auto operands = text.fromFirstOccurrenceOf (" ", false, false);
+            EXPECT_FALSE (text.startsWith ("movss ")
+                          && operands.upToFirstOccurrenceOf (",", false, false).trim().startsWith ("xmm")
+                          && operands.fromFirstOccurrenceOf (",", false, false).trim().startsWith ("xmm"))
+                << listing;
+        }
+
+        // An integer conversion merges into a register nothing else depends on
+        EXPECT_TRUE (listing.contains (avx ? "vxorps" : "xorps")) << listing;
+        EXPECT_TRUE (listing.contains (avx ? "vcvtsi2ss" : "cvtsi2ss")) << listing;
+    }
+}
+
+TEST (YdspAsmJitCodegenTests, FloatSelectsFusedWithFloatComparisonsKeepTheirResult)
+{
+    const auto makeFunction = [] (YdspIrOp op, YdspValueType type, bool avx)
+    {
+        YdspIrFunction fn;
+        fn.name = "FloatSelect";
+        (type == YdspValueType::float64Type ? fn.float64ArrayElements : fn.float32ArrayElements) = 4;
+        fn.valueTypes = { YdspValueType::int32Type, type, type, YdspValueType::boolType, type,
+                          type, type, YdspValueType::boolType, type };
+        fn.packedFmaAvailable = avx;
+        fn.blocks.resize (1);
+        fn.blocks[0].insts = {
+            { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+            { YdspIrOp::loadStateArrayF, 1, 0, -1, -1, 0 },
+            { YdspIrOp::loadStateArrayF, 2, 0, -1, -1, 1 },
+            { YdspIrOp::constF, 5, -1, -1, -1, -1, 1.0 },
+            { YdspIrOp::constF, 6, -1, -1, -1, -1, 2.0 },
+            { op, 3, 1, 2 },
+            { YdspIrOp::selectB, 4, 3, 5, 6 },
+            { YdspIrOp::storeStateArrayF, -1, 0, 4, -1, 2 },
+            // Reloading an operand keeps this comparison apart from its select
+            { op, 7, 1, 2 },
+            { YdspIrOp::loadStateArrayF, 1, 0, -1, -1, 0 },
+            { YdspIrOp::selectB, 8, 7, 5, 6 },
+            { YdspIrOp::storeStateArrayF, -1, 0, 8, -1, 3 },
+        };
+        return fn;
+    };
+
+    const auto run = [] (const YdspIrFunction& fn, auto a, auto b)
+    {
+        YdspDiagnostics diagnostics;
+        asmjit::JitRuntime runtime;
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        EXPECT_NE (nullptr, compiled) << diagnostics.toString();
+
+        std::vector<decltype (a)> state { a, b, 0, 0 };
+        if (compiled != nullptr)
+        {
+            YdspKernelContext ctx;
+            ctx.numSamples = 1;
+            ctx.state = state.data();
+            ctx.stateArrays = state.data();
+            compiled (&ctx);
+        }
+
+        return std::pair { state[2], state[3] };
+    };
+
+    bool hostAvx = false;
+#if ASMJIT_ARCH_X86
+    const auto& features = asmjit::CpuInfo::host().features().x86();
+    hostAvx = features.has_avx2() && features.has_fma();
+#endif
+
+    for (const auto op : { YdspIrOp::ltF, YdspIrOp::leF, YdspIrOp::gtF, YdspIrOp::geF, YdspIrOp::eqF, YdspIrOp::neF })
+        for (const auto type : { YdspValueType::float32Type, YdspValueType::float64Type })
+            for (const bool avx : { false, true })
+            {
+                SCOPED_TRACE (String (static_cast<int> (op)) + (type == YdspValueType::float64Type ? " float64" : " float32") + (avx ? " avx" : " sse"));
+                const auto fn = makeFunction (op, type, avx);
+
+                // The fused select stays in the vector registers on x86-64: SSE has no unordered-equal predicate
+                YdspDiagnostics diagnostics;
+                const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+                ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+                const auto listing = diagnostics.toString();
+                const bool blends = avx || (op != YdspIrOp::eqF && op != YdspIrOp::neF);
+                EXPECT_EQ (blends, listing.contains (avx ? "vblendvp" : "andnps")) << listing;
+                EXPECT_EQ (avx, ! listing.contains ("cmov")) << listing;
+                EXPECT_FALSE (listing.contains ("movzx")) << listing;
+
+                if (avx && ! hostAvx)
+                    continue;
+
+                // Whether a select is fused with its comparison never changes what it picks, NaN included
+                const float nan = std::numeric_limits<float>::quiet_NaN();
+                for (const auto [a, b] : { std::pair { 1.0f, 2.0f }, { 2.0f, 1.0f }, { 1.0f, 1.0f }, { nan, 1.0f }, { 1.0f, nan }, { nan, nan } })
+                {
+                    SCOPED_TRACE (String (a) + " ? " + String (b));
+                    if (type == YdspValueType::float64Type)
+                    {
+                        const auto [fused, materialized] = run (fn, static_cast<double> (a), static_cast<double> (b));
+                        EXPECT_EQ (materialized, fused);
+                        EXPECT_TRUE (fused == 1.0 || fused == 2.0);
+                    }
+                    else
+                    {
+                        const auto [fused, materialized] = run (fn, a, b);
+                        EXPECT_EQ (materialized, fused);
+                        EXPECT_TRUE (fused == 1.0f || fused == 2.0f);
+                    }
+                }
+            }
+}
+
+TEST (YdspAsmJitCodegenTests, FloatSelectsOnIntegerConditionsKeepTheirResult)
+{
+    bool hostAvx = false;
+#if ASMJIT_ARCH_X86
+    const auto& features = asmjit::CpuInfo::host().features().x86();
+    hostAvx = features.has_avx2() && features.has_fma();
+#endif
+
+    for (const auto op : { YdspIrOp::ltI, YdspIrOp::leI, YdspIrOp::gtI, YdspIrOp::geI, YdspIrOp::eqI, YdspIrOp::neI })
+        for (const bool avx : { false, true })
+        {
+            SCOPED_TRACE (String (static_cast<int> (op)) + (avx ? " avx" : " sse"));
+            YdspIrFunction fn;
+            fn.name = "IntegerSelect";
+            fn.float32ArrayElements = 4;
+            fn.valueTypes = { YdspValueType::int32Type, YdspValueType::float32Type, YdspValueType::float32Type,
+                              YdspValueType::boolType, YdspValueType::float32Type, YdspValueType::float32Type,
+                              YdspValueType::float32Type, YdspValueType::boolType, YdspValueType::float32Type,
+                              YdspValueType::int32Type, YdspValueType::int32Type };
+            fn.packedFmaAvailable = avx;
+            fn.blocks.resize (1);
+            auto& insts = fn.blocks[0].insts;
+            insts = {
+                { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+                { YdspIrOp::loadStateArrayF, 1, 0, -1, -1, 0 },
+                { YdspIrOp::loadStateArrayF, 2, 0, -1, -1, 1 },
+                { YdspIrOp::ftoi, 9, 1 },
+                { YdspIrOp::ftoi, 10, 2 },
+                { YdspIrOp::constF, 5, -1, -1, -1, -1, 1.0 },
+                { YdspIrOp::constF, 6, -1, -1, -1, -1, 2.0 },
+                { op, 3, 9, 10 },
+                { YdspIrOp::selectB, 4, 3, 5, 6 },
+                { YdspIrOp::storeStateArrayF, -1, 0, 4, -1, 2 },
+                // Converting an operand again keeps this comparison apart from its select
+                { op, 7, 9, 10 },
+                { YdspIrOp::ftoi, 9, 1 },
+                { YdspIrOp::selectB, 8, 7, 5, 6 },
+                { YdspIrOp::storeStateArrayF, -1, 0, 8, -1, 3 },
+            };
+            insts[3].boundedFloatToInt = insts[4].boundedFloatToInt = insts[11].boundedFloatToInt = true;
+
+            // Neither select leaves the vector registers under AVX, and no comparison
+            // is materialized into a register that still holds something else
+            YdspDiagnostics diagnostics;
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+            ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+            const auto listing = diagnostics.toString();
+            EXPECT_EQ (avx, ! listing.contains ("cmov")) << listing;
+            EXPECT_FALSE (listing.contains ("movzx")) << listing;
+
+            if (avx && ! hostAvx)
+                continue;
+
+            asmjit::JitRuntime runtime;
+            const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+            ASSERT_NE (nullptr, compiled) << diagnostics.toString();
+
+            for (const auto [a, b] : { std::pair { 1, 2 }, { 2, 1 }, { 1, 1 }, { -3, 2 } })
+            {
+                SCOPED_TRACE (String (a) + " ? " + String (b));
+                std::vector<float> state { static_cast<float> (a), static_cast<float> (b), 0.0f, 0.0f };
+                YdspKernelContext ctx;
+                ctx.numSamples = 1;
+                ctx.state = state.data();
+                ctx.stateArrays = state.data();
+                compiled (&ctx);
+
+                const bool expected = op == YdspIrOp::ltI ? a < b : op == YdspIrOp::leI ? a <= b
+                                    : op == YdspIrOp::gtI ? a > b : op == YdspIrOp::geI ? a >= b
+                                    : op == YdspIrOp::eqI ? a == b : a != b;
+                EXPECT_EQ (expected ? 1.0f : 2.0f, state[2]);
+                EXPECT_EQ (expected ? 1.0f : 2.0f, state[3]);
+            }
+        }
+}
+
+TEST (YdspAsmJitCodegenTests, EightLaneGatherIsBuiltFromTwoHalvesOnX64)
+{
+    // Values 1-8 are the scalars, 9-16 the vector after each lane insert.
+    YdspIrFunction fn;
+    fn.name = "Gather";
+    fn.float32ArrayElements = 16;
+    fn.vectorized = true;
+    fn.vectorWidth = 8;
+    fn.valueTypes.assign (17, YdspValueType::float32Type);
+    fn.valueTypes[0] = YdspValueType::int32Type;
+    fn.valueLanes.assign (17, 1);
+    fn.blocks.resize (1);
+    auto& insts = fn.blocks[0].insts;
+    insts.push_back ({ YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 });
+
+    for (int lane = 0; lane < 8; ++lane)
+        insts.push_back ({ YdspIrOp::loadStateArrayF, 1 + lane, 0, -1, -1, lane });
+
+    for (int lane = 0; lane < 8; ++lane)
+    {
+        fn.valueLanes[static_cast<size_t> (9 + lane)] = 8;
+        insts.push_back ({ YdspIrOp::vinsertF, 9 + lane, lane == 0 ? -1 : 8 + lane, 1 + lane, -1, lane });
+    }
+
+    insts.push_back ({ YdspIrOp::storeStateArrayF, -1, 0, 16, -1, 8 });
+
+    // Lane by lane through the whole register, each insert into the upper half extracts
+    // and reinserts it, and every one waits for the one before.
+    YdspDiagnostics diagnostics;
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+    ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+    const auto listing = diagnostics.toString();
+    int halves = 0, laneInserts = 0;
+
+    for (const auto& line : StringArray::fromLines (listing))
+    {
+        halves += line.trimStart().startsWith ("vinsertf128 ") ? 1 : 0;
+        laneInserts += line.trimStart().startsWith ("vinsertps ") ? 1 : 0;
+    }
+
+    EXPECT_EQ (1, halves) << listing;
+    EXPECT_EQ (6, laneInserts) << listing;
+    EXPECT_FALSE (listing.contains ("vextractf128")) << listing;
+
+#if ASMJIT_ARCH_X86
+    // Eight lanes only run where the host has them.
+    if (! asmjit::CpuInfo::host().features().x86().has_avx2())
+        return;
+
+    asmjit::JitRuntime runtime;
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    ASSERT_NE (nullptr, compiled) << diagnostics.toString();
+
+    std::vector<float> state (16, 0.0f);
+    for (int lane = 0; lane < 8; ++lane)
+        state[static_cast<size_t> (lane)] = static_cast<float> (lane + 1);
+
+    YdspKernelContext ctx;
+    ctx.numSamples = 1;
+    ctx.state = state.data();
+    ctx.stateArrays = state.data();
+    compiled (&ctx);
+
+    for (int lane = 0; lane < 8; ++lane)
+        EXPECT_EQ (static_cast<float> (lane + 1), state[static_cast<size_t> (8 + lane)]) << "lane " << lane;
+#endif
+}
+
 TEST (YdspAsmJitCodegenTests, SharedSelectComparisonsFuseOnlyWhileEveryUseIsStable)
 {
     for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
@@ -3316,7 +3610,7 @@ TEST (YdspAsmJitCodegenTests, TwoAddressAndScalarFmaCoalescingAvoidsRedundantMov
         for (const auto& line : StringArray::fromLines (listing))
         {
             const auto inst = line.trimStart();
-            if (inst.startsWith ("movss "))
+            if (inst.startsWith ("movss ") || inst.startsWith ("vmovss "))
                 EXPECT_TRUE (inst.contains ("[")) << listing;
         }
     }
@@ -3351,7 +3645,7 @@ TEST (YdspAsmJitCodegenTests, TwoAddressAndScalarFmaCoalescingAvoidsRedundantMov
         for (const auto& line : StringArray::fromLines (listing))
         {
             const auto inst = line.trimStart();
-            if (inst.startsWith ("movss "))
+            if (inst.startsWith ("movss ") || inst.startsWith ("vmovss "))
                 EXPECT_TRUE (inst.contains ("[")) << listing;
         }
 
@@ -4590,7 +4884,7 @@ TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolled
             EXPECT_EQ (3, stepAddCount) << listing;
         }
 
-        // x64: advancing pointers step by 16 at the latch.
+        // x64: the induction indexes the arrays in the addressing mode, so nothing steps.
         {
             YdspDiagnostics x64Diag;
             const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag);
@@ -4606,7 +4900,8 @@ TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolled
                     ++stepLeaCount;
             }
 
-            EXPECT_EQ (3, stepLeaCount) << listing;
+            EXPECT_EQ (0, stepLeaCount) << listing;
+            EXPECT_TRUE (listing.contains ("*4+128]")) << listing;
         }
 
         YdspDiagnostics diagnostics;

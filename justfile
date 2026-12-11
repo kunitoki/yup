@@ -41,6 +41,13 @@ test CONFIG="Debug" GTEST_FILTER="*" MODULE="":
   cmake --build build/{{host_platform}} --target yup_tests --config {{CONFIG}}
   GTEST_FILTER="{{GTEST_FILTER}}" ctest --test-dir build/{{host_platform}}/tests -C {{CONFIG}} --output-on-failure -R "^{{MODULE}}"
 
+[doc("execute unit tests as x86_64 through Rosetta: AVX=1 advertises AVX2 and FMA, AVX=0 leaves SSE4.2 (temporary, for the YDSP x64 work)")]
+[macos]
+test_x64 CONFIG="Debug" GTEST_FILTER="*" MODULE="yup_dsp_jit" AVX="1" *CTEST_ARGS:
+  cmake -G Xcode -B build/mac_x64 -DCMAKE_OSX_ARCHITECTURES=x86_64 -DYUP_TEST_MODULES={{MODULE}}
+  cmake --build build/mac_x64 --target yup_tests --config {{CONFIG}}
+  {{ if AVX == "1" { "ROSETTA_ADVERTISE_AVX=1" } else { "" } }} ACTION_RUNNER=github-actions GTEST_FILTER="{{GTEST_FILTER}}" ctest --test-dir build/mac_x64/tests -C {{CONFIG}} --output-on-failure -R "^{{MODULE}}" {{CTEST_ARGS}}
+
 #==================================================================================================
 # Platform configuration
 #==================================================================================================
