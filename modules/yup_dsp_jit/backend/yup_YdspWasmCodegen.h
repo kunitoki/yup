@@ -54,7 +54,7 @@ public:
     
         @return empty bytes and records a diagnostic on failure.
     */
-    static std::vector<uint8_t> compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics);
+    static std::vector<uint8_t> compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool emitListing = false);
 
     /** Renders an emitted module in the WebAssembly text format (a readable
         debug dump of types, imports, exports, locals and instructions).

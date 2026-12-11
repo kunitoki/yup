@@ -90,9 +90,13 @@ bool vectorizerWidens (StringRef processorBody)
     return ir->kernels[0]->vectorized;
 }
 
-std::unique_ptr<YdspAudioGraph> vectorizerCompileGraph (StringRef source, YdspCompiler& compiler)
+// The tests read the assembly of the kernels in the diagnostics of the graph
+std::unique_ptr<YdspAudioGraph> vectorizerCompileGraph (StringRef source, YdspCompiler& compiler, const YdspCompileOptions& options)
 {
-    auto result = compiler.compile (source);
+    auto listingOptions = options;
+    listingOptions.emitAssemblyListing = true;
+
+    auto result = compiler.compile (source, listingOptions);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
     if (! result.wasOk())
@@ -101,15 +105,9 @@ std::unique_ptr<YdspAudioGraph> vectorizerCompileGraph (StringRef source, YdspCo
     return std::move (result).getValue();
 }
 
-std::unique_ptr<YdspAudioGraph> vectorizerCompileGraph (StringRef source, YdspCompiler& compiler, const YdspCompileOptions& options)
+std::unique_ptr<YdspAudioGraph> vectorizerCompileGraph (StringRef source, YdspCompiler& compiler)
 {
-    auto result = compiler.compile (source, options);
-    EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
-
-    if (! result.wasOk())
-        return {};
-
-    return std::move (result).getValue();
+    return vectorizerCompileGraph (source, compiler, YdspCompileOptions {});
 }
 
 void vectorizerRunBlock (YdspAudioGraph& graph, const float* input, float* output, int numSamples)
@@ -668,7 +666,7 @@ TEST (YdspVectorizerTests, RejectsFixedIndexReadsFromWrittenArrays)
 TEST (YdspVectorizerTests, WidensALoopContainingRoundingIntrinsics)
 {
     // floor/ceil/rint lower to one native packed instruction on both SIMD
-    // targets (frintm/frintp/frintn, roundps), so a quantiser loop may widen.
+    // targets (frintm/frintp/frintn, roundps), so a quantizer loop may widen.
     EXPECT_TRUE (vectorizerWidens (R"YDSP(
         processor P {
             input stream in;

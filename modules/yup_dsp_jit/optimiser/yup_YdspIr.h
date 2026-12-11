@@ -80,7 +80,7 @@ enum class YdspIrOp
     storeOutput, // float outputs[memIndex][a] = b
 
     // The address of a stream's first element, as an int64. Only the
-    // vectoriser emits these, to test at run time whether the host handed a
+    // vectorizer emits these, to test at run time whether the host handed a
     // widened loop buffers that overlap.
     loadInputAddress,  // int64 (address of inputs[memIndex])
     loadOutputAddress, // int64 (address of outputs[memIndex])
@@ -206,8 +206,8 @@ enum class YdspIrOp
     movI,
     movB,
 
-    // SSA join node (populated during SSA optimisation passes and lowered out
-    // by destructSsa before vectorisation / unrolling / backend codegen).
+    // SSA join node (populated during SSA optimization passes and lowered out
+    // by destructSsa before vectorization / unrolling / backend codegen).
     phi,
 
     // Lane movement (the only opcodes whose operand and result lane counts
@@ -215,7 +215,7 @@ enum class YdspIrOp
     // a 4-lane value *is* a packed add).
     vsplat,      // every lane of the result = the scalar a
     vrampF,      // lane k of the result = the scalar a + k (a widened `float (i)`)
-    vreduceAddF, // scalar result = sum of a's lanes (reassociates - see the vectoriser)
+    vreduceAddF, // scalar result = sum of a's lanes (reassociates - see the vectorizer)
     vinsertF,    // vector result = vector a (or zero if < 0) with lane memIndex set to scalar b
     vextractF,   // scalar result = lane memIndex of vector a
     bitcastFtoI, // bitwise float32 -> int32 reinterpretation (scalar or packed)
@@ -226,8 +226,8 @@ enum class YdspIrOp
 //==============================================================================
 /** Infers the storage type of a value id from its producing opcode.
 
-    Used as a defensive fallback when the optimiser did not persist explicit
-    value types; the optimiser normally fills YdspIrFunction::valueTypes, which
+    Used as a defensive fallback when the optimizer did not persist explicit
+    value types; the optimizer normally fills YdspIrFunction::valueTypes, which
     is authoritative. bool values are stored as i32.
 */
 inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
@@ -469,7 +469,7 @@ struct YdspIrFunction
         or any event handler of the processor writes to the array.
 
         `compileTimeConstant` is true when the array is written only by its
-        declaration's literal `{ ... }` initialiser list (with omitted trailing
+        declaration's literal `{ ... }` initializer list (with omitted trailing
         elements zeroed) and by nothing in `process`, functions, or event
         handlers. `constFloatValues` (for float32/float64 arrays) or
         `constIntValues` (for int32/int64 arrays) holds every element value so
@@ -501,21 +501,21 @@ struct YdspIrFunction
     std::vector<YdspValueType> paramOutTypes; // output parameter endpoints, in order
 
     // The value type of every value id (indexed by value id). Populated by the
-    // optimiser; the codegen dispatches on operand/result width.
+    // optimizer; the codegen dispatches on operand/result width.
     std::vector<YdspValueType> valueTypes;
 
     // The lane count of every value id, parallel to valueTypes. Left empty
-    // unless the vectoriser ran, and 1 for every value it did not widen, so
+    // unless the vectorizer ran, and 1 for every value it did not widen, so
     // laneCountOf() answers 1 for an untouched function.
     std::vector<int> valueLanes;
 
-    // Set by the vectoriser when it widened at least one loop.
+    // Set by the vectorizer when it widened at least one loop.
     bool vectorized = false;
     int vectorWidth = 1;
 
-    // Populated by the vectoriser whenever it runs: one entry per original
+    // Populated by the vectorizer whenever it runs: one entry per original
     // loop (see YdspVectorizationResult), recording whether it was widened or
-    // the exact reason it stayed scalar. Empty when the vectoriser did not run.
+    // the exact reason it stayed scalar. Empty when the vectorizer did not run.
     std::vector<YdspVectorizationResult> vectorizationResults;
 
     // Set when a widened accumulator was halved. Unlike the loop flags this is
@@ -523,23 +523,23 @@ struct YdspIrFunction
     // and after unrolling that block no longer belongs to any loop.
     bool reductionSplit = false;
 
-    // Compile-mode flags mirrored onto the function by the optimiser, so the
+    // Compile-mode flags mirrored onto the function by the optimizer, so the
     // codegen picks a lowering without receiving the options object:
     //  - fastMath selects the SLEEF `u35` tier for widened transcendentals
     //    (native targets; scalar float32 values always stay on libm).
     //  - vectorMathEnabled admits the SLEEF-backed transcendental op set to the
-    //    vectoriser, so a widened sin()/exp()/... can be lowered to 4-lane
+    //    vectorizer, so a widened sin()/exp()/... can be lowered to 4-lane
     //    SLEEF calls instead of refusing the loop. Wasm leaves both false: its
     //    backend keeps strict libm-only numerics.
     bool fastMath = false;
     bool vectorMathEnabled = false;
 
     // Whether the target has a packed fused multiply-add, mirrored so the
-    // vectoriser only widens a spelled fma()/fmsub() when the codegen can emit
+    // vectorizer only widens a spelled fma()/fmsub() when the codegen can emit
     // it (x86 vector FMA has no safe scalar fallback on an SSE2 target).
     bool packedFmaAvailable = false;
 
-    // Whether the target lowers `vrampF`, so the vectoriser may widen a loop
+    // Whether the target lowers `vrampF`, so the vectorizer may widen a loop
     // that converts its induction variable to float.
     bool vectorRampAvailable = false;
 
@@ -550,7 +550,7 @@ struct YdspIrFunction
     // of sources that are not files.
     std::vector<String> sourceIds;
 
-    /** Returns the lane count of a value id (1 unless the vectoriser widened it). */
+    /** Returns the lane count of a value id (1 unless the vectorizer widened it). */
     int laneCountOf (int value) const noexcept
     {
         if (value < 0 || static_cast<size_t> (value) >= valueLanes.size())
@@ -657,7 +657,7 @@ struct YdspIrFunction
 /** Resolves the value type of every value id in the function, returned as a
     vector indexed by value id (size = the highest result id + 1).
 
-    The optimiser persists the exact per-value types in
+    The optimizer persists the exact per-value types in
     YdspIrFunction::valueTypes; when that vector is incomplete (a hand-built
     function), the types are derived by walking the instructions and inferring
     each from its producing opcode, with a `selectB` taking its `b` operand's

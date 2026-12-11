@@ -31,7 +31,7 @@ namespace yup
     event handler) the other backends take, so the graph runs it as it runs a
     JIT-compiled kernel. It is written with getSupportSource(): every
     operation whose result the language pins is a helper of it, and a value
-    the vectoriser widened is four lanes of it.
+    the vectorizer widened is four lanes of it.
 
     Value ids become locals and blocks labels, so the function is the IR, one
     statement an instruction: with line directives, a debugger steps through

@@ -58,6 +58,44 @@ constexpr auto compilerOptionsSource = R"YDSP(
 
 //==============================================================================
 
+TEST (YdspCompilerOptionsTests, DiagnosticsReceiveTheAssemblyOnlyWhenAskedFor)
+{
+    const auto countInfos = [] (const YdspDiagnostics& diagnostics)
+    {
+        int count = 0;
+
+        for (int i = 0; i < diagnostics.getCount(); ++i)
+            if (diagnostics.getItem (i).severity == YdspSeverity::info)
+                ++count;
+
+        return count;
+    };
+
+    YdspCompiler quietCompiler;
+    ASSERT_TRUE (quietCompiler.compile (compilerOptionsSource).wasOk());
+    EXPECT_EQ (0, countInfos (quietCompiler.getDiagnostics()));
+
+    YdspCompileOptions options;
+    options.emitAssemblyListing = true;
+
+    YdspCompiler listingCompiler;
+    ASSERT_TRUE (listingCompiler.compile (compilerOptionsSource, options).wasOk());
+    EXPECT_GT (countInfos (listingCompiler.getDiagnostics()), 0);
+
+    YdspBundleCompileOptions bundleOptions;
+    bundleOptions.includeWasm = true;
+
+    YdspCompiler bundleCompiler;
+    const auto quietBundle = bundleCompiler.compileBundle (compilerOptionsSource, bundleOptions);
+    ASSERT_TRUE (quietBundle.wasOk());
+    EXPECT_EQ (0, countInfos (quietBundle.getReference().getDiagnostics()));
+
+    bundleOptions.emitAssemblyListing = true;
+    const auto listingBundle = bundleCompiler.compileBundle (compilerOptionsSource, bundleOptions);
+    ASSERT_TRUE (listingBundle.wasOk());
+    EXPECT_GT (countInfos (listingBundle.getReference().getDiagnostics()), 0);
+}
+
 TEST (YdspCompilerOptionsTests, BaselineScalarTierLeavesTheKernelScalar)
 {
     YdspCompileOptions options;
@@ -139,6 +177,7 @@ TEST (YdspCompilerOptionsTests, ScalarFloat32ExpInlinePathIsUsedUnderFastMathOnA
     options.optimizationTier = YdspOptimizationTier::baseline;
     options.targetPolicy = YdspTargetPolicy::baseline;
     options.baselineTarget = YdspNativeTarget::scalar;
+    options.emitAssemblyListing = true;
 
     options.fastMath = false;
     YdspCompiler strictCompiler;

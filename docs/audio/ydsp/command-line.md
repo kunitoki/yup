@@ -26,6 +26,8 @@ continue to use version 2. Older readers reject project bundles.
 `--target`, the bundle contains only WebAssembly artifacts. Native playback of a
 bundle through the library requires its native target. `--fast-math` enables
 fast math in bundles; source playback uses the compiler's default host policy.
+`--listing` keeps the assembly of every kernel in the diagnostics of the
+bundle, which makes it larger and slower to compile.
 
 `--depfile FILE` writes the sources the bundle was compiled from as a rule a
 build system reads, which is how `yup_add_ydsp_bundle` compiles a bundle again

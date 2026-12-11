@@ -102,7 +102,7 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
                    "Latency compensation needs to delay a " + String (yup::toString (source->type))
                        + " stream by " + String (edge.compensationSamples)
                        + " samples, but the runtime's delay ring is float32-only in this version. Either make the stream float32, "
-                         "or equalise the branches by hand with an explicit '-> [N] ->' and remove the '[[ latency ]]' declaration");
+                         "or equalize the branches by hand with an explicit '-> [N] ->' and remove the '[[ latency ]]' declaration");
         }
     }
 

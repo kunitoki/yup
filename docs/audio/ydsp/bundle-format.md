@@ -12,7 +12,7 @@ memory support disabled.
 
 Native bundle kernels use baseline scalar instructions, independent of the
 compiler host's CPU features. `fastMath` controls numerical transformations.
-The normal `YdspCompiler::compile()` API still selects and optimises for the
+The normal `YdspCompiler::compile()` API still selects and optimizes for the
 running host.
 
 ## Creating and loading a bundle
@@ -47,7 +47,7 @@ targets at all is an error. Duplicate native targets are emitted once.
 exact OS/architecture pair; in a WebAssembly build it uses the stored wasm32
 modules. A missing target is an error, with no source-code fallback.
 
-Instantiation currently parses and analyses the packaged sources and rebuilds
+Instantiation currently parses and analyzes the packaged sources and rebuilds
 IR to reconstruct graph wiring, state layout and kernel metadata. It loads
 the stored code instead of running machine-code generation again. Imports
 resolve exclusively through the bundle's source IDs and import map, so the
@@ -203,7 +203,9 @@ An `int32` diagnostic count followed by these fields per record:
 | Diagnostic code | String |
 | Message | String |
 
-Diagnostics are retained for inspection. This chunk is optional.
+Diagnostics are retained for inspection. This chunk is optional. The assembly
+of the kernels is among them only for a bundle compiled with
+`emitAssemblyListing`, or `--listing`.
 
 ## Validation and compatibility
 

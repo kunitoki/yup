@@ -321,8 +321,8 @@ struct YdspAnalyzedNode
     bool isEventDriven = false; // true when the processor declares event handlers
     bool isMidiOnly = false;
 
-    // Voice behaviour, from the node's annotations. The defaults reproduce the
-    // behaviour of an unannotated node.
+    // Voice behavior, from the node's annotations. The defaults reproduce the
+    // behavior of an unannotated node.
     YdspVoiceMode voiceMode = YdspVoiceMode::poly;
     YdspVoiceStealing stealing = YdspVoiceStealing::oldest;
     YdspMonoPriority monoPriority = YdspMonoPriority::last;
@@ -339,7 +339,7 @@ struct YdspAnalyzedNode
     // Samples of *artifact* latency this node contributes, at the graph's rate:
     // the oversampler's group delay plus the processor's declared `[[ latency ]]`
     // converted out of its own sample domain. The sole source of truth once
-    // analyzeGraph() has run - a fused node synthesises a new processor
+    // analyzeGraph() has run - a fused node synthesizes a new processor
     // declaration that would report 0, so it is set from its members' sum.
     int latencySamples = 0;
 
@@ -466,7 +466,7 @@ struct YdspAnalyzedGraph
 
     // Artifact latency of the whole graph, in samples: the figure a plugin
     // wrapper reports to its host. One scalar, because that is all any plugin
-    // format can represent - which is why the pass equalises across separate
+    // format can represent - which is why the pass equalizes across separate
     // graph outputs rather than leaving each with its own.
     int latencySamples = 0;
 };

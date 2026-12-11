@@ -91,6 +91,8 @@ struct YdspBundleCompileOptions
     bool fastMath = false;
     /** Preserve trace recording in bundled kernels. Disabled by default. */
     bool enableTracing = false;
+    /** Keep the assembly of every kernel in the diagnostics of the bundle. Disabled by default. */
+    bool emitAssemblyListing = false;
 };
 
 //==============================================================================

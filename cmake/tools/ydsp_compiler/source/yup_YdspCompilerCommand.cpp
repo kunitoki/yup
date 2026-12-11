@@ -55,6 +55,7 @@ int runYdspCompilerCommand (int argc, char** argv)
     File output;
     File dependencyFile;
     bool fastMath = false;
+    bool listing = false;
     String mainOverride;
     std::vector<YdspTargetTriple> targets;
 
@@ -65,6 +66,12 @@ int runYdspCompilerCommand (int argc, char** argv)
         if (argument == "--fast-math")
         {
             fastMath = true;
+            continue;
+        }
+
+        if (argument == "--listing")
+        {
+            listing = true;
             continue;
         }
 
@@ -120,6 +127,7 @@ int runYdspCompilerCommand (int argc, char** argv)
 
     YdspBundleCompileOptions options;
     options.fastMath = fastMath;
+    options.emitAssemblyListing = listing;
     options.nativeTargets = std::move (targets);
 
     if (! input.existsAsFile() || (! input.hasFileExtension ("ydsp;ydsp-project"))

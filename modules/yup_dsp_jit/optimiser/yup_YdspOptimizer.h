@@ -36,12 +36,12 @@ struct YdspIrProgram
 };
 
 //==============================================================================
-/** Builds the typed IR from an analyzed program and optimises it.
+/** Builds the typed IR from an analyzed program and optimizes it.
 
     The builder lowers each processor's AST into a block-structured IR with
     mutable virtual registers, enforcing the parameter sampling semantics
     (params loaded once per block) and lowering the delay primitives (' and
-    @) into hidden state. The optimiser then runs constant folding, algebraic
+    @) into hidden state. The optimizer then runs constant folding, algebraic
     simplification, copy propagation, dead-code elimination and loop-invariant
     code motion, and can produce a worst-case execution report.
 */
@@ -56,11 +56,11 @@ public:
     void setTracingEnabled (bool enabled) noexcept { tracingEnabled = enabled; }
 
     //==============================================================================
-    /** Builds and optimises the IR for the given analyzed program. */
+    /** Builds and optimizes the IR for the given analyzed program. */
     std::unique_ptr<YdspIrProgram> build (const YdspAnalyzedProgram& program);
 
     //==============================================================================
-    /** Enables the bounded-loop vectoriser (off by default).
+    /** Enables the bounded-loop vectorizer (off by default).
 
         Only the native backends lower `lanes > 1`, so the caller enables this
         for a target that has a packed float unit. YdspWasmCodegen has no
@@ -70,7 +70,7 @@ public:
     */
     void setVectorizationEnabled (bool shouldVectorize) noexcept { vectorizationEnabled = shouldVectorize; }
 
-    /** Sets the float32 lane count used by the vectoriser when enabled.
+    /** Sets the float32 lane count used by the vectorizer when enabled.
 
         Native callers use 4 for SSE2/ASIMD and 8 for AVX2. Invalid widths
         leave the function scalar rather than producing malformed IR.
@@ -81,7 +81,7 @@ public:
 
         Trading code size for branches is only the right trade where the code is
         already resident: a wasm module is downloaded and parsed before it runs,
-        and the browser's own engine re-optimises the loop anyway, so that target
+        and the browser's own engine re-optimizes the loop anyway, so that target
         leaves it off. Leaving it off also lets a caller inspect the IR a
         specific pass produced without a later one having multiplied it.
 
@@ -93,7 +93,7 @@ public:
 
         Kept separate from the unroller it depends on for two reasons: it
         re-associates a sum a second time, so a caller that wants exactly the
-        vectoriser's association can decline it; and whether shortening the
+        vectorizer's association can decline it; and whether shortening the
         serial chain wins depends on whether the reduction is latency-bound or
         throughput-bound on the target, which is a measurement rather than a
         rule.
@@ -113,7 +113,7 @@ public:
         makes both disagree with the unfused build, which is why it is opt-in
         rather than the default.
 
-        Runs after the vectoriser and the unroller. It forms a widened FMA only
+        Runs after the vectorizer and the unroller. It forms a widened FMA only
         when setTargetHasPackedFusedMultiplyAdd() permits it; otherwise it
         leaves a bank loop unchanged. The scalar shapes this exists for are
         per-sample recurrences, where it removes a link from the critical path
@@ -129,27 +129,27 @@ public:
         stay on libm either way - the platform libm scalar is per-target tuned,
         and measured SLEEF scalar calls regressed against it.
 
-        The flag is mirrored onto each YdspIrFunction the optimiser builds, so
+        The flag is mirrored onto each YdspIrFunction the optimizer builds, so
         the codegen can read it from the IR it is given.
 
         @see YdspIrFunction::fastMath
     */
     void setFastMath (bool isEnabled) noexcept { fastMath = isEnabled; }
 
-    /** Tells the optimiser whether the target can lower a widened
+    /** Tells the optimizer whether the target can lower a widened
         transcendental at all (native targets link sleef_library; wasm does
         not).
 
-        When true, the vectoriser admits the SLEEF-backed transcendental
+        When true, the vectorizer admits the SLEEF-backed transcendental
         opcodes to its packed set, so a loop whose widened value feeds a
-        `sin()`/`exp()`/... is vectorised instead of being refused. The codegen
+        `sin()`/`exp()`/... is vectorized instead of being refused. The codegen
         then lowers those calls at `u35` under fastMath and `u10` otherwise.
 
         @see YdspIrFunction::vectorMathEnabled
     */
     void setTargetHasVectorMath (bool isSupported) noexcept { vectorMathEnabled = isSupported; }
 
-    /** Tells the optimiser whether the target lowers `fmaF` natively (true by
+    /** Tells the optimizer whether the target lowers `fmaF` natively (true by
         default).
 
         When false, every `fmaF` - whether written as `fma()` in the patch or
@@ -170,7 +170,7 @@ public:
     */
     void setTargetHasFusedMultiplyAdd (bool isSupported) noexcept { targetHasFusedMultiplyAdd = isSupported; }
 
-    /** Tells the optimiser whether this target can lower packed float32 FMA.
+    /** Tells the optimizer whether this target can lower packed float32 FMA.
 
         The contraction pass only forms a widened fmaF when this is true;
         lowerFusedMultiplyAdd() has an exact scalar fallback but deliberately
@@ -178,7 +178,7 @@ public:
     */
     void setTargetHasPackedFusedMultiplyAdd (bool isSupported) noexcept { targetHasPackedFusedMultiplyAdd = isSupported; }
 
-    /** Tells the vectoriser whether the target can build a vector that counts
+    /** Tells the vectorizer whether the target can build a vector that counts
         up from a scalar (`vrampF`).
 
         With it, a bank loop that uses `float (i)` or `float (i + c)` - the
@@ -204,7 +204,7 @@ public:
     bool constructSsa (YdspIrFunction& fn);
 
     /** Lowers SSA `phi` nodes out of the function back into standard non-SSA
-        IR suitable for the loop transforms, vectoriser and codegen backends.
+        IR suitable for the loop transforms, vectorizer and codegen backends.
 
         Trivial `phi` nodes are simplified, non-interfering preheader values are
         copy-coalesced (preserving canonical constant-bound loop induction moves),
@@ -290,7 +290,7 @@ public:
         ladder filter's per-stage `fmov`s, a ring buffer's `wp = wp + 1`
         `mov`s, and the sample loop's own induction move). The canonical
         write-back of a constant-bound loop's induction is left alone - fusion,
-        unrolling and the vectoriser pattern-match the loop body on it before
+        unrolling and the vectorizer pattern-match the loop body on it before
         this pass runs - while per-sample carried state and the blockSize-bound
         sample-loop induction fold.
 
@@ -414,7 +414,7 @@ public:
         one sample to the next no longer goes through memory.
 
         Arrays with any other access keep their loads and stores: an index the
-        optimiser cannot fold, a widened access, an access outside the sample
+        optimizer cannot fold, a widened access, an access outside the sample
         loop. So do arrays longer than a few elements, and everything once the
         kernel already carries enough promoted elements, since each one holds a
         register for the whole loop. Init and event-handler functions are left
@@ -430,7 +430,7 @@ public:
         instead of two.
 
         The product of the two fixed factors is computed once in the entry
-        block. Regrouping a product changes its rounding, so the optimiser only
+        block. Regrouping a product changes its rounding, so the optimizer only
         runs this under fastMath.
 
         @returns true if the function was changed.
@@ -502,7 +502,7 @@ public:
         read or written by the other (see the pass source for the exact
         preconditions).
 
-        Runs after loop-invariant code motion and before the vectoriser, so a
+        Runs after loop-invariant code motion and before the vectorizer, so a
         fused loop is widened and unrolled as one.
 
         @see fullyUnrollBoundedLoops
@@ -526,7 +526,7 @@ public:
         so no backend tries to recover a loop region around blocks that no
         longer branch.
 
-        Runs after the vectoriser, so a widened loop is unrolled at its widened
+        Runs after the vectorizer, so a widened loop is unrolled at its widened
         trip count (16 modes at four lanes is four copies, not sixteen) - and
         running before it would leave nothing loop-shaped to widen.
 
@@ -559,7 +559,7 @@ public:
         each split would go further, and has not been measured.
 
         A *widened* accumulator is always eligible. Its association has already
-        been changed by the vectoriser - lane j sums elements j, j+4, j+8 … and
+        been changed by the vectorizer - lane j sums elements j, j+4, j+8 … and
         the lanes are then folded pairwise - and that is documented as not
         bit-exact, so this stays inside a licence the language already takes.
 
@@ -645,7 +645,7 @@ public:
     */
     bool scheduleInstructions (YdspIrFunction& fn);
 
-    /** Populates the execution report from an optimised IR program. */
+    /** Populates the execution report from an optimized IR program. */
     static void buildReport (const YdspIrProgram& program, YdspExecutionReport& report);
 
 private:

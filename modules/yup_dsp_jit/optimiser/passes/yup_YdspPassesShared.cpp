@@ -133,7 +133,7 @@ bool hasValueResult (YdspIrOp op)
         // listing them would be sound for dead-code elimination - but it would
         // also expose them to constant folding and copy propagation, which know
         // nothing about lanes and would happily fold a splat of a literal into a
-        // scalar constant. Only the vectoriser creates them, it runs after every
+        // scalar constant. Only the vectorizer creates them, it runs after every
         // pass here, and it never creates one that is unused.
         default:
             return false;

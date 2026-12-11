@@ -453,6 +453,20 @@ TEST (YdspSubgraphTests, ReportsAGraphInstantiationCycle)
     EXPECT_TRUE (message.contains ("A -> B -> A"));
 }
 
+TEST (YdspSubgraphTests, ReportsGraphsNestedTooDeeply)
+{
+    String source = "processor P { input stream in; output stream out; process { out = in; } }\n"
+                    "graph G0 { input stream in; output stream out; node n = P; connection { in -> n.in; n.out -> out; } }\n";
+
+    const int numGraphs = YdspRecursionGuard::maxDepth + 50;
+
+    for (int i = 1; i < numGraphs; ++i)
+        source += "graph G" + String (i) + (i == numGraphs - 1 ? " [[ main ]]" : "")
+                + " { input stream in; output stream out; node n = G" + String (i - 1) + "; connection { in -> n.in; n.out -> out; } }\n";
+
+    EXPECT_TRUE (subgraphCompileError (source).contains ("nested too deeply"));
+}
+
 TEST (YdspSubgraphTests, AllowsAVoiceBankOfAGraphWithAnEventInput)
 {
     YdspCompiler compiler;

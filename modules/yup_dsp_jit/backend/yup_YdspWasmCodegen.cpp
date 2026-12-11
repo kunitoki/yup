@@ -189,7 +189,7 @@ uint8_t floatUnaryOpcode (YdspIrOp op, bool is64) noexcept
 
 #if defined(__wasm_simd128__)
 
-// Packed f32x4 twins of the scalar float opcodes the vectoriser widens. The
+// Packed f32x4 twins of the scalar float opcodes the vectorizer widens. The
 // returned subopcode is emitted behind the 0xFD prefix; 0 means "not packed".
 uint32_t packedFloatBinarySimdOp (YdspIrOp op) noexcept
 {
@@ -497,7 +497,7 @@ struct LibmSignature
 };
 
 //==============================================================================
-// Renders an emitted module in the WebAssembly text format — a readable debug
+// Renders an emitted module in the WebAssembly text format - a readable debug
 // dump of types, imports, exports, locals and instructions. It is a one-way
 // listing (the wasm counterpart of the asmjit assembly log), not a
 // round-trippable wat source. Only the MVP instruction subset emitted by
@@ -1452,7 +1452,7 @@ private:
 class YdspWasmCodegenImpl
 {
 public:
-    std::vector<uint8_t> compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics)
+    std::vector<uint8_t> compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool emitListing)
     {
         this->fn = &fn;
         this->diagnostics = &diagnostics;
@@ -1581,7 +1581,7 @@ public:
         emitter.endSection();
 
         auto bytes = emitter.takeBytes();
-        if (! bytes.empty())
+        if (emitListing && ! bytes.empty())
             diagnostics.addInfo ({}, WasmTextRenderer::render (bytes));
         return bytes;
     }
@@ -1773,7 +1773,7 @@ private:
     }
 
     // The type of a libm operand, inferred from the producing opcode when the
-    // optimiser's valueTypes are not authoritative.
+    // optimizer's valueTypes are not authoritative.
     YdspValueType inferOperandType (const YdspIrFunction& fn, const YdspIrInst& inst, int operand) const
     {
         if (static_cast<size_t> (operand) < fn.valueTypes.size())
@@ -4074,7 +4074,7 @@ private:
 
 //==============================================================================
 
-std::vector<uint8_t> YdspWasmCodegen::compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics)
+std::vector<uint8_t> YdspWasmCodegen::compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool emitListing)
 {
 #if defined(__wasm_simd128__)
     // wasm SIMD is 128-bit: the f32x4 lowering covers YdspVectorizer's
@@ -4088,7 +4088,7 @@ std::vector<uint8_t> YdspWasmCodegen::compile (const YdspIrFunction& fn, YdspDia
 #else
     // There is no `simd128` lowering in a build without -msimd128, so a
     // widened function would emit scalar code for packed values and silently
-    // compute the wrong thing. The compiler only enables the vectoriser when
+    // compute the wrong thing. The compiler only enables the vectorizer when
     // `__wasm_simd128__` is defined; this is the guard for anything that
     // reaches the wasm backend by another route.
     if (fn.vectorized)
@@ -4099,7 +4099,7 @@ std::vector<uint8_t> YdspWasmCodegen::compile (const YdspIrFunction& fn, YdspDia
 #endif
 
     YdspWasmCodegenImpl impl;
-    return impl.compile (fn, diagnostics);
+    return impl.compile (fn, diagnostics, emitListing);
 }
 
 String YdspWasmCodegen::toText (const std::vector<uint8_t>& module)

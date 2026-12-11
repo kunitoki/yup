@@ -49,7 +49,7 @@ namespace
 {
 
 //==============================================================================
-// The shapes below each isolate one codegen or optimiser property of the JIT,
+// The shapes below each isolate one codegen or optimizer property of the JIT,
 // measured against a hand-written C++ routine computing the same thing:
 //
 //   BenchmarkDelayTaps    - the `@` ring-buffer wrap, lowered to the dedicated
@@ -58,7 +58,7 @@ namespace
 //                           native target)
 //   BenchmarkLadderFilter - per-sample scalar `state` round-trips
 //   BenchmarkHarmonicBank - constant-heavy inner loop (float-constant
-//                           materialisation, array addressing, register
+//                           materialization, array addressing, register
 //                           pressure)
 //   BenchmarkWaveShaper   - compares and `select` inside the sample loop
 //   BenchmarkModalBank    - work that is invariant across an inner loop but
@@ -87,7 +87,7 @@ constexpr double benchmarkRatioLimit = 10.0;
 // guard catches it getting *worse* rather than only catching a collapse.
 //
 // The mode bank came down in four steps: 11.7x before
-// per-loop invariant code motion, 7.5x before the vectoriser widened its 16
+// per-loop invariant code motion, 7.5x before the vectorizer widened its 16
 // modes the way the reference is compiled, 2.2x before the unroller wrote the
 // four widened iterations out straight, 1.24x before the accumulator was
 // halved. Shape 7 sizes what is left of the reduction at ~1.0-1.5 ns/sample of
@@ -145,7 +145,7 @@ struct BenchmarkTiming
 
 /** Hands a native reference a parameter the way a kernel gets one: a value
     the compiler cannot fold, read once per block. Without it the references
-    would be specialised for the default values of the patch they mirror. */
+    would be specialized for the default values of the patch they mirror. */
 template <typename Type>
 Type benchmarkParameter (Type value) noexcept
 {
@@ -316,7 +316,7 @@ struct BenchmarkListingStats
 
     The `mathCalls` bucket is what makes the transcendental work observable: a
     libm transcendental is lowered as a call through a register whose address
-    was just materialised (`mov <gp>, Imm` + `call <gp>`, or `blr` on AArch64),
+    was just materialized (`mov <gp>, Imm` + `call <gp>`, or `blr` on AArch64),
     so the register-indirect sites are exactly the per-sample math calls in the
     shapes below. A register-indirect call to a non-math helper (the `@`
     modulo helper on x86-64, event emission) lands here too, which is why the
@@ -1733,20 +1733,22 @@ protected:
     {
         YdspCompileOptions options;
         options.fastMath = true;
+        options.emitAssemblyListing = true; // for the listing statistics and YUP_DUMP_KERNEL
         return options;
     }
 
-    static YdspCompileOptions noVectorisation()
+    static YdspCompileOptions noVectorization()
     {
         YdspCompileOptions options;
         options.optimizationTier = YdspOptimizationTier::baseline;
         options.fastMath = false; // keep the scalar reference row strict
+        options.emitAssemblyListing = true;
         return options;
     }
 
     std::array<BenchmarkTiming, 4> benchmarkPolicies (StringRef source, const char* listingLabel = nullptr)
     {
-        const auto baselineOptions = noVectorisation();
+        const auto baselineOptions = noVectorization();
         auto baselineFastOptions = baselineOptions;
         baselineFastOptions.fastMath = true;
 
@@ -1755,7 +1757,8 @@ protected:
         auto hostStrictOptions = YdspCompileOptions {};
         hostStrictOptions.fastMath = false;
 
-        const auto hostFastOptions = YdspCompileOptions {};
+        auto hostFastOptions = YdspCompileOptions {};
+        hostFastOptions.emitAssemblyListing = true; // the row YUP_DUMP_KERNEL lists
 
         const std::array<YdspCompileOptions, 4> options { baselineOptions, baselineFastOptions, hostStrictOptions, hostFastOptions };
 
@@ -1854,7 +1857,7 @@ TEST_F (YdspBenchmarkTests, DelayTapsAgainstNative)
     benchmarkDumpListingIfRequested ("delay", graph);
     benchmarkReportListing ("delay", benchmarkAnalyzeListing (graph));
 
-    auto baselineOwner = compilePatch (benchmarkDelaySource, compiler, noVectorisation());
+    auto baselineOwner = compilePatch (benchmarkDelaySource, compiler, noVectorization());
     ASSERT_TRUE (baselineOwner != nullptr);
     auto& baseline = *baselineOwner;
     baseline.prepare (benchmarkSampleRate, benchmarkBlockSize);
@@ -1947,7 +1950,7 @@ TEST_F (YdspBenchmarkTests, RepresentativePatchesAcrossOptimizationPolicies)
         auto optimizedOwner = compilePatch (source, compiler, allOptimizations());
         ASSERT_TRUE (optimizedOwner != nullptr);
         auto& optimized = *optimizedOwner;
-        auto baselineOwner = compilePatch (source, compiler, noVectorisation());
+        auto baselineOwner = compilePatch (source, compiler, noVectorization());
         ASSERT_TRUE (baselineOwner != nullptr);
         auto& baseline = *baselineOwner;
 
@@ -3500,7 +3503,7 @@ TEST_F (YdspBenchmarkTests, LoFiAgainstNative)
 }
 
 //==============================================================================
-// Optimisation-policy and graph-shape comparisons (no independent C++ row).
+// Optimization-policy and graph-shape comparisons (no independent C++ row).
 
 TEST_F (YdspBenchmarkTests, ListingMnemonicPreservesHexLikeOpcodes)
 {

@@ -71,7 +71,7 @@ YdspStateLayout computeStateLayout (const YdspAnalyzedProcessor& processor, Ydsp
 //==============================================================================
 /** Lowers one analyzed processor into an YdspIrFunction.
 
-    Internal to the optimiser: the builder lowers each processor's AST into a
+    Internal to the optimizer: the builder lowers each processor's AST into a
     block-structured IR with mutable virtual registers, enforcing the parameter
     sampling semantics (params loaded once per block) and lowering the delay
     primitives (' and @) into hidden state.

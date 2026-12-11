@@ -241,17 +241,17 @@ struct YdspStateDecl
 
     YdspPrimitiveType type = YdspPrimitiveType::float32Type;
     String name;
-    int arraySize = 0;    // 0 = scalar, otherwise compile-time constant size; -1 while parsing means the size must be inferred from the `{ ... }` initialiser list
+    int arraySize = 0;    // 0 = scalar, otherwise compile-time constant size; -1 while parsing means the size must be inferred from the `{ ... }` initializer list
     String arraySizeName; // non-empty when the size was written as a program constant
     String structName;    // non-empty when the state is a struct instance/array
     YdspLocation location;
 
-    // Optional initialiser: one expression for a scalar, or up to `arraySize`
+    // Optional initializer: one expression for a scalar, or up to `arraySize`
     // expressions for an array (trailing elements stay zero). Lowered into the
     // processor's `init` kernel by the semantic analyzer.
-    std::vector<YdspExprPtr> initialisers;
+    std::vector<YdspExprPtr> initializers;
 
-    // [[ key: value, ... ]] annotations. The only recognised key is
+    // [[ key: value, ... ]] annotations. The only recognized key is
     // `role: voiceActivity`, which marks the per-voice activity flag the
     // runtime reads to skip an idle released voice.
     std::vector<std::pair<String, String>> annotations;
@@ -388,7 +388,7 @@ struct YdspNodeDecl
     // parameter overrides: (paramName, valueExpr)
     std::vector<std::pair<String, YdspExprPtr>> overrides;
 
-    // [[ mode: ..., stealing: ..., priority: ... ]] voice-behaviour annotations
+    // [[ mode: ..., stealing: ..., priority: ... ]] voice-behavior annotations
     std::vector<std::pair<String, String>> annotations;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspNodeDecl)

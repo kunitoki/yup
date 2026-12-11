@@ -185,7 +185,7 @@ public:
         returns its full voice count. Returns 0 for an unknown node name.
 
         Useful as a voice meter, and the observable side of the voice-skipping
-        optimisation: this shares the scheduler's predicate exactly, so the
+        optimization: this shares the scheduler's predicate exactly, so the
         reported count can never disagree with what actually ran.
     */
     int getActiveVoiceCount (StringRef nodeName) const noexcept;
@@ -411,7 +411,7 @@ public:
     size_t getScratchMemorySizeBytes() const noexcept;
 
     //==============================================================================
-    /** Returns the optimiser's worst-case execution report. */
+    /** Returns the optimizer's worst-case execution report. */
     const YdspExecutionReport& getExecutionReport() const noexcept;
 
     /** Returns the diagnostics produced during compilation (empty on success). */

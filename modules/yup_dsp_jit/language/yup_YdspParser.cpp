@@ -719,7 +719,7 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
             if (at (YdspTokenType::rBracket))
             {
                 // `[]` without a size: the element count comes from the
-                // `{ ... }` initialiser list parsed below (-1 = to be inferred).
+                // `{ ... }` initializer list parsed below (-1 = to be inferred).
                 state.arraySize = -1;
             }
             else if (at (YdspTokenType::identifier))
@@ -747,7 +747,7 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
                 {
                     for (;;)
                     {
-                        state.initialisers.push_back (parseExpression());
+                        state.initializers.push_back (parseExpression());
 
                         if (! match (YdspTokenType::comma))
                             break;
@@ -757,14 +757,14 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
                     }
                 }
 
-                expect (YdspTokenType::rBrace, "'}' to close the state initialiser list");
+                expect (YdspTokenType::rBrace, "'}' to close the state initializer list");
 
-                if (state.arraySize < 0 && state.structName.isEmpty() && ! state.initialisers.empty())
-                    state.arraySize = static_cast<int> (state.initialisers.size());
+                if (state.arraySize < 0 && state.structName.isEmpty() && ! state.initializers.empty())
+                    state.arraySize = static_cast<int> (state.initializers.size());
             }
             else
             {
-                state.initialisers.push_back (parseExpression());
+                state.initializers.push_back (parseExpression());
             }
         }
 
@@ -1705,6 +1705,93 @@ YdspFuncDecl YdspParser::parseFunction()
 
 //==============================================================================
 
+namespace
+{
+
+struct YdspBinaryOperator
+{
+    int level = -1;
+    YdspOperator op = YdspOperator::none;
+};
+
+constexpr int numBinaryLevels = 11;
+
+/** Returns the precedence level of a binary operator, the loosest being 0, and what it
+    makes. All of them are left-associative. `a @ n` is a delay, not an operator. */
+constexpr YdspBinaryOperator binaryOperatorOf (YdspTokenType token) noexcept
+{
+    switch (token)
+    {
+        case YdspTokenType::orOr:
+            return { 0, YdspOperator::orL };
+        case YdspTokenType::andAnd:
+            return { 1, YdspOperator::andL };
+        case YdspTokenType::pipe:
+            return { 2, YdspOperator::bitOr };
+        case YdspTokenType::caret:
+            return { 3, YdspOperator::bitXor };
+        case YdspTokenType::ampersand:
+            return { 4, YdspOperator::bitAnd };
+        case YdspTokenType::equal:
+            return { 5, YdspOperator::eq };
+        case YdspTokenType::notEqual:
+            return { 5, YdspOperator::ne };
+        case YdspTokenType::less:
+            return { 6, YdspOperator::lt };
+        case YdspTokenType::lessEqual:
+            return { 6, YdspOperator::le };
+        case YdspTokenType::greater:
+            return { 6, YdspOperator::gt };
+        case YdspTokenType::greaterEqual:
+            return { 6, YdspOperator::ge };
+        case YdspTokenType::shl:
+            return { 7, YdspOperator::shl };
+        case YdspTokenType::shr:
+            return { 7, YdspOperator::shr };
+        case YdspTokenType::at:
+            return { 8, YdspOperator::none };
+        case YdspTokenType::plus:
+            return { 9, YdspOperator::add };
+        case YdspTokenType::minus:
+            return { 9, YdspOperator::sub };
+        case YdspTokenType::star:
+            return { 10, YdspOperator::mul };
+        case YdspTokenType::slash:
+            return { 10, YdspOperator::div };
+        case YdspTokenType::percent:
+            return { 10, YdspOperator::mod };
+        default:
+            return {};
+    }
+}
+
+} // namespace
+
+//==============================================================================
+
+YdspParser::ChainDepth::ChainDepth (YdspParser& parserToUse) noexcept
+    : parser (parserToUse)
+    , outerDeepestNesting (std::exchange (parserToUse.deepestNesting, parserToUse.recursionDepth))
+{
+}
+
+YdspParser::ChainDepth::~ChainDepth() noexcept
+{
+    parser.deepestNesting = jmax (parser.deepestNesting, outerDeepestNesting);
+}
+
+bool YdspParser::ChainDepth::extend()
+{
+    // The new link sits above every operand of the chain so far, however deep they went
+    if (++parser.deepestNesting <= YdspRecursionGuard::maxDepth)
+        return true;
+
+    parser.errorCurrent ("Expression nested too deeply");
+    return false;
+}
+
+//==============================================================================
+
 YdspExprPtr YdspParser::parseExpression()
 {
     YdspRecursionGuard guard (recursionDepth);
@@ -1715,12 +1802,14 @@ YdspExprPtr YdspParser::parseExpression()
         return std::make_unique<YdspExpr>();
     }
 
+    deepestNesting = jmax (deepestNesting, recursionDepth);
+
     return parseTernary();
 }
 
 YdspExprPtr YdspParser::parseTernary()
 {
-    auto cond = parseOr();
+    auto cond = parseBinary (0);
 
     if (match (YdspTokenType::question))
     {
@@ -1744,160 +1833,31 @@ YdspExprPtr YdspParser::parseTernary()
     return cond;
 }
 
-YdspExprPtr YdspParser::parseOr()
+YdspExprPtr YdspParser::parseBinary (int level)
 {
-    auto lhs = parseAnd();
-
-    while (at (YdspTokenType::orOr))
+    const auto parseOperand = [this, level]
     {
-        const auto& opToken = tokens[index++];
-        auto rhs = parseAnd();
-        lhs = YdspExprFactory::makeBinary (opToken.range, YdspOperator::orL, std::move (lhs), std::move (rhs));
-    }
+        return level + 1 < numBinaryLevels ? parseBinary (level + 1) : parseUnary();
+    };
 
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseAnd()
-{
-    auto lhs = parseBitOr();
-
-    while (at (YdspTokenType::andAnd))
-    {
-        const auto& opToken = tokens[index++];
-        auto rhs = parseBitOr();
-        lhs = YdspExprFactory::makeBinary (opToken.range, YdspOperator::andL, std::move (lhs), std::move (rhs));
-    }
-
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseBitOr()
-{
-    auto lhs = parseBitXor();
-
-    while (at (YdspTokenType::pipe))
-    {
-        const auto& opToken = tokens[index++];
-        auto rhs = parseBitXor();
-        lhs = YdspExprFactory::makeBinary (opToken.range, YdspOperator::bitOr, std::move (lhs), std::move (rhs));
-    }
-
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseBitXor()
-{
-    auto lhs = parseBitAnd();
-
-    while (at (YdspTokenType::caret))
-    {
-        const auto& opToken = tokens[index++];
-        auto rhs = parseBitAnd();
-        lhs = YdspExprFactory::makeBinary (opToken.range, YdspOperator::bitXor, std::move (lhs), std::move (rhs));
-    }
-
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseBitAnd()
-{
-    auto lhs = parseEquality();
-
-    while (at (YdspTokenType::ampersand))
-    {
-        const auto& opToken = tokens[index++];
-        auto rhs = parseEquality();
-        lhs = YdspExprFactory::makeBinary (opToken.range, YdspOperator::bitAnd, std::move (lhs), std::move (rhs));
-    }
-
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseEquality()
-{
-    auto lhs = parseRelational();
+    ChainDepth chain (*this);
+    auto lhs = parseOperand();
 
     for (;;)
     {
-        YdspOperator op = YdspOperator::none;
+        const auto binary = binaryOperatorOf (current().type);
 
-        if (at (YdspTokenType::equal))
-            op = YdspOperator::eq;
-        else if (at (YdspTokenType::notEqual))
-            op = YdspOperator::ne;
-
-        if (op == YdspOperator::none)
+        if (binary.level != level || ! chain.extend())
             break;
 
         const auto& opToken = tokens[index++];
-        auto rhs = parseRelational();
-        lhs = YdspExprFactory::makeBinary (opToken.range, op, std::move (lhs), std::move (rhs));
-    }
+        auto rhs = parseOperand();
 
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseRelational()
-{
-    auto lhs = parseShift();
-
-    for (;;)
-    {
-        YdspOperator op = YdspOperator::none;
-
-        if (at (YdspTokenType::less))
-            op = YdspOperator::lt;
-        else if (at (YdspTokenType::lessEqual))
-            op = YdspOperator::le;
-        else if (at (YdspTokenType::greater))
-            op = YdspOperator::gt;
-        else if (at (YdspTokenType::greaterEqual))
-            op = YdspOperator::ge;
-
-        if (op == YdspOperator::none)
-            break;
-
-        const auto& opToken = tokens[index++];
-        auto rhs = parseShift();
-        lhs = YdspExprFactory::makeBinary (opToken.range, op, std::move (lhs), std::move (rhs));
-    }
-
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseShift()
-{
-    auto lhs = parseDelay();
-
-    for (;;)
-    {
-        YdspOperator op = YdspOperator::none;
-
-        if (at (YdspTokenType::shl))
-            op = YdspOperator::shl;
-        else if (at (YdspTokenType::shr))
-            op = YdspOperator::shr;
-
-        if (op == YdspOperator::none)
-            break;
-
-        const auto& opToken = tokens[index++];
-        auto rhs = parseDelay();
-        lhs = YdspExprFactory::makeBinary (opToken.range, op, std::move (lhs), std::move (rhs));
-    }
-
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseDelay()
-{
-    auto lhs = parseAdditive();
-
-    while (at (YdspTokenType::at))
-    {
-        const auto& opToken = tokens[index++];
-        auto rhs = parseAdditive();
+        if (binary.op != YdspOperator::none)
+        {
+            lhs = YdspExprFactory::makeBinary (opToken.range, binary.op, std::move (lhs), std::move (rhs));
+            continue;
+        }
 
         auto expr = std::make_unique<YdspExpr>();
         expr->kind = YdspExprKind::delay;
@@ -1905,56 +1865,6 @@ YdspExprPtr YdspParser::parseDelay()
         expr->children.push_back (std::move (lhs));
         expr->children.push_back (std::move (rhs));
         lhs = std::move (expr);
-    }
-
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseAdditive()
-{
-    auto lhs = parseMultiplicative();
-
-    for (;;)
-    {
-        YdspOperator op = YdspOperator::none;
-
-        if (at (YdspTokenType::plus))
-            op = YdspOperator::add;
-        else if (at (YdspTokenType::minus))
-            op = YdspOperator::sub;
-
-        if (op == YdspOperator::none)
-            break;
-
-        const auto& opToken = tokens[index++];
-        auto rhs = parseMultiplicative();
-        lhs = YdspExprFactory::makeBinary (opToken.range, op, std::move (lhs), std::move (rhs));
-    }
-
-    return lhs;
-}
-
-YdspExprPtr YdspParser::parseMultiplicative()
-{
-    auto lhs = parseUnary();
-
-    for (;;)
-    {
-        YdspOperator op = YdspOperator::none;
-
-        if (at (YdspTokenType::star))
-            op = YdspOperator::mul;
-        else if (at (YdspTokenType::slash))
-            op = YdspOperator::div;
-        else if (at (YdspTokenType::percent))
-            op = YdspOperator::mod;
-
-        if (op == YdspOperator::none)
-            break;
-
-        const auto& opToken = tokens[index++];
-        auto rhs = parseUnary();
-        lhs = YdspExprFactory::makeBinary (opToken.range, op, std::move (lhs), std::move (rhs));
     }
 
     return lhs;
@@ -1969,6 +1879,8 @@ YdspExprPtr YdspParser::parseUnary()
         errorCurrent ("Expression nested too deeply");
         return std::make_unique<YdspExpr>();
     }
+
+    deepestNesting = jmax (deepestNesting, recursionDepth);
 
     if (at (YdspTokenType::minus))
     {
@@ -2003,10 +1915,16 @@ YdspExprPtr YdspParser::parseUnary()
 
 YdspExprPtr YdspParser::parsePostfix()
 {
+    ChainDepth chain (*this);
     auto expr = parsePrimary();
 
     for (;;)
     {
+        const auto continues = at (YdspTokenType::apostrophe) || at (YdspTokenType::lBracket) || at (YdspTokenType::dot);
+
+        if (! continues || ! chain.extend())
+            break;
+
         if (match (YdspTokenType::apostrophe))
         {
             auto prevExpr = std::make_unique<YdspExpr>();
@@ -2074,10 +1992,7 @@ YdspExprPtr YdspParser::parsePostfix()
             memberExpr->children.push_back (std::move (expr));
 
             expr = std::move (memberExpr);
-            continue;
         }
-
-        break;
     }
 
     return expr;
@@ -2181,14 +2096,17 @@ YdspExprPtr YdspParser::parseAlgebra()
         return std::make_unique<YdspExpr>();
     }
 
+    deepestNesting = jmax (deepestNesting, recursionDepth);
+
     return parseAlgebraParallel();
 }
 
 YdspExprPtr YdspParser::parseAlgebraParallel()
 {
+    ChainDepth chain (*this);
     auto lhs = parseAlgebraSequential();
 
-    while (at (YdspTokenType::comma))
+    while (at (YdspTokenType::comma) && chain.extend())
     {
         const auto& opToken = tokens[index++];
         auto rhs = parseAlgebraSequential();
@@ -2207,6 +2125,7 @@ YdspExprPtr YdspParser::parseAlgebraParallel()
 
 YdspExprPtr YdspParser::parseAlgebraSequential()
 {
+    ChainDepth chain (*this);
     auto lhs = parseAlgebraRecursive();
 
     for (;;)
@@ -2220,7 +2139,7 @@ YdspExprPtr YdspParser::parseAlgebraSequential()
         else if (at (YdspTokenType::colonGreater))
             op = YdspOperator::merge;
 
-        if (op == YdspOperator::none)
+        if (op == YdspOperator::none || ! chain.extend())
             break;
 
         const auto& opToken = tokens[index++];
@@ -2248,9 +2167,12 @@ YdspExprPtr YdspParser::parseAlgebraRecursive()
         return std::make_unique<YdspExpr>();
     }
 
+    deepestNesting = jmax (deepestNesting, recursionDepth);
+
+    ChainDepth chain (*this);
     auto lhs = parseAlgebraPrimary();
 
-    while (at (YdspTokenType::tilde))
+    while (at (YdspTokenType::tilde) && chain.extend())
     {
         const auto& opToken = tokens[index++];
         auto rhs = parseAlgebraRecursive();

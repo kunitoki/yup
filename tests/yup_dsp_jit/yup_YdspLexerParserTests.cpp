@@ -660,7 +660,7 @@ TEST (YdspParserTests, ParsesStateArrayWithoutExplicitSizeInferringFromTheList)
     ASSERT_EQ (1u, processor.states.size());
     EXPECT_EQ ("melodyPitch", processor.states[0].name);
     EXPECT_EQ (4, processor.states[0].arraySize);
-    EXPECT_EQ (4u, processor.states[0].initialisers.size());
+    EXPECT_EQ (4u, processor.states[0].initializers.size());
 }
 
 TEST (YdspParserTests, ParsesMultipleStateDeclarationsSharingOneType)
@@ -697,7 +697,7 @@ TEST (YdspParserTests, ParsesMultipleStateDeclarationsSharingOneType)
     EXPECT_LT (processor.states[1].location.startColumn, processor.states[2].location.startColumn);
 }
 
-TEST (YdspParserTests, ParsesMultipleStateDeclarationsWithArrayAndInitialiserMix)
+TEST (YdspParserTests, ParsesMultipleStateDeclarationsWithArrayAndInitializerMix)
 {
     YdspDiagnostics diagnostics;
 
@@ -718,19 +718,19 @@ TEST (YdspParserTests, ParsesMultipleStateDeclarationsWithArrayAndInitialiserMix
 
     EXPECT_EQ ("amp", processor.states[0].name);
     EXPECT_EQ (2, processor.states[0].arraySize);
-    ASSERT_EQ (2u, processor.states[0].initialisers.size());
+    ASSERT_EQ (2u, processor.states[0].initializers.size());
 
     EXPECT_EQ ("freq", processor.states[1].name);
     EXPECT_EQ (0, processor.states[1].arraySize);
-    ASSERT_EQ (1u, processor.states[1].initialisers.size());
+    ASSERT_EQ (1u, processor.states[1].initializers.size());
 
     EXPECT_EQ ("table", processor.states[2].name);
     EXPECT_EQ (3, processor.states[2].arraySize);
-    ASSERT_EQ (3u, processor.states[2].initialisers.size());
+    ASSERT_EQ (3u, processor.states[2].initializers.size());
 
     EXPECT_EQ ("inc", processor.states[3].name);
     EXPECT_EQ (0, processor.states[3].arraySize);
-    EXPECT_TRUE (processor.states[3].initialisers.empty());
+    EXPECT_TRUE (processor.states[3].initializers.empty());
 }
 
 TEST (YdspParserTests, ParsesMultipleStructAndAnnotatedStateDeclarations)
@@ -898,6 +898,60 @@ TEST (YdspParserTests, ReportsDeeplyNestedExpressionsInsteadOfOverflowingTheStac
     auto program = parse (source, diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
+}
+
+TEST (YdspParserTests, ReportsLongOperatorChainsInsteadOfOverflowingTheStack)
+{
+    // A chain is parsed by a loop: no recursion of the parser gets deep, the tree it builds does
+    for (const auto* link : { " + 1.0", "'", "[0]", ".x" })
+    {
+        YdspDiagnostics diagnostics;
+
+        String source = "processor P { output stream out; process { out = a";
+
+        for (int i = 0; i < 200000; ++i)
+            source += link;
+
+        source += "; } }";
+
+        auto program = parse (source, diagnostics);
+
+        EXPECT_TRUE (diagnostics.hasErrors()) << link;
+        EXPECT_TRUE (diagnostics.toString().contains ("nested too deeply")) << link;
+    }
+}
+
+TEST (YdspParserTests, AcceptsOperatorChainsBelowTheNestingLimit)
+{
+    YdspDiagnostics diagnostics;
+
+    String source = "processor P { output stream out; process { out = 1.0";
+
+    for (int i = 0; i < 200; ++i)
+        source += " + 1.0";
+
+    source += "; } }";
+
+    auto program = parse (source, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+}
+
+TEST (YdspParserTests, ReportsLongGraphChainsInsteadOfOverflowingTheStack)
+{
+    YdspDiagnostics diagnostics;
+
+    String source = "graph G { input stream x; output stream y; node a = P; process = x";
+
+    for (int i = 0; i < 200000; ++i)
+        source += " : a";
+
+    source += " : y; }";
+
+    auto program = parse (source, diagnostics);
+
+    EXPECT_TRUE (diagnostics.hasErrors());
+    EXPECT_TRUE (diagnostics.toString().contains ("nested too deeply"));
 }
 
 TEST (YdspParserTests, ParsesBlockProcessWithForLoop)
@@ -1977,7 +2031,7 @@ TEST (YdspParserTests, ParsesStateAnnotations)
     EXPECT_TRUE (states[1].annotations.empty());
 
     EXPECT_EQ (4, states[2].arraySize);
-    ASSERT_EQ (2u, states[2].initialisers.size());
+    ASSERT_EQ (2u, states[2].initializers.size());
     ASSERT_EQ (1u, states[2].annotations.size());
     EXPECT_EQ ("whatever", states[2].annotations[0].second);
 }

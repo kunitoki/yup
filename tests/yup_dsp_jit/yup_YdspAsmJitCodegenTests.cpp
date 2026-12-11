@@ -92,7 +92,7 @@ CompiledKernel compileKernel (StringRef source, const char* kernelName, YdspDiag
 
     // Codegen
     static asmjit::JitRuntime jitRuntime;
-    auto kernelFn = YdspAsmJitCodegen::compile (jitRuntime, *targetFn, diagnostics);
+    auto kernelFn = YdspAsmJitCodegen::compile (jitRuntime, *targetFn, diagnostics, nullptr, true);
 
     if (kernelFn == nullptr || diagnostics.hasErrors())
         return {};
@@ -695,8 +695,8 @@ TEST (YdspAsmJitCodegenTests, TwoIterationVectorMathUnrollPreservesOutputAndStat
     EXPECT_EQ (YdspAsmJitCodegen::stateSize (rolled), YdspAsmJitCodegen::stateSize (unrolled));
 
     asmjit::JitRuntime runtime;
-    const auto rolledKernel = YdspAsmJitCodegen::compile (runtime, rolled, diagnostics);
-    const auto unrolledKernel = YdspAsmJitCodegen::compile (runtime, unrolled, diagnostics);
+    const auto rolledKernel = YdspAsmJitCodegen::compile (runtime, rolled, diagnostics, nullptr, true);
+    const auto unrolledKernel = YdspAsmJitCodegen::compile (runtime, unrolled, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, rolledKernel) << diagnostics.toString();
     ASSERT_NE (nullptr, unrolledKernel) << diagnostics.toString();
     const auto bytes = YdspAsmJitCodegen::stateSize (rolled);
@@ -956,7 +956,7 @@ TEST (YdspAsmJitCodegenTests, VectorMathTargetsAreLoadedOnceBeforeCalls)
                 { YdspIrOp::storeStateArrayF, -1, 0, 4, -1, 4 }
             };
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
             const auto& symbols = artifact.getReference().symbols;
@@ -1010,7 +1010,7 @@ TEST (YdspAsmJitCodegenTests, ReservesArrayBasesOnlyForIndexedAccesses)
             fn.blocks[0].insts.push_back ({ YdspIrOp::storeStateArrayF, -1, 2, 1, -1, 64 });
         }
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         int addressAdds = 0;
         for (const auto& line : StringArray::fromLines (diagnostics.toString()))
@@ -1049,7 +1049,7 @@ TEST (YdspAsmJitCodegenTests, VectorFusedOperationsReuseOnlyDeadLocalAddends)
                 if (shared)
                     fn.blocks[0].insts.push_back ({ YdspIrOp::storeStateArrayF, -1, 0, 4, -1, 16 });
                 YdspDiagnostics diagnostics;
-                const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+                const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
                 ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
                 ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
                 const auto listing = diagnostics.toString();
@@ -1115,12 +1115,12 @@ TEST (YdspAsmJitCodegenTests, ArrayLoadEliminationPreservesOverlappingVectorWrit
         }
         for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
         {
-            auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, forwarded, diagnostics);
+            auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, forwarded, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         }
         asmjit::JitRuntime runtime;
-        const auto before = YdspAsmJitCodegen::compile (runtime, original, diagnostics);
-        const auto after = YdspAsmJitCodegen::compile (runtime, forwarded, diagnostics);
+        const auto before = YdspAsmJitCodegen::compile (runtime, original, diagnostics, nullptr, true);
+        const auto after = YdspAsmJitCodegen::compile (runtime, forwarded, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, before) << diagnostics.toString();
         ASSERT_NE (nullptr, after) << diagnostics.toString();
         std::vector<float> reference (32, 0.0f);
@@ -1162,7 +1162,7 @@ TEST (YdspAsmJitCodegenTests, ConstantVectorArrayOffsetsRespectEncodingLimits)
                 { YdspIrOp::storeStateArrayF, -1, 0, 1, -1, 0 }
             };
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
             const auto listing = diagnostics.toString();
@@ -1200,7 +1200,7 @@ TEST (YdspAsmJitCodegenTests, ConstantArrayIndicesUseByteDisplacementsOnBothTarg
             for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
             {
                 YdspDiagnostics diagnostics;
-                const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+                const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
                 ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
                 ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
                 if (architecture == YdspTargetArchitecture::arm64)
@@ -1250,7 +1250,7 @@ TEST (YdspAsmJitCodegenTests, OperandLoweringEmitsFusedSubtractAndImmediatesOnBo
         for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
         {
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
             const auto listing = diagnostics.toString();
@@ -1293,7 +1293,7 @@ TEST (YdspAsmJitCodegenTests, FusedIntegerComparisonsUseWidthCorrectImmediatesOn
             };
 
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             const auto listing = diagnostics.toString();
             bool sawImmediate = false;
@@ -1334,7 +1334,7 @@ TEST (YdspAsmJitCodegenTests, IntegerSaturationOnlyEmitsOverflowHandlingWhenRequ
                     };
                     insts[4].saturatingIntegerArithmetic = saturating;
                     YdspDiagnostics diagnostics;
-                    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+                    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
                     ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
                     const auto listing = diagnostics.toString();
                     if (architecture == YdspTargetArchitecture::x64)
@@ -1368,7 +1368,7 @@ TEST (YdspAsmJitCodegenTests, ProvenFloatConversionsKeepTheDirectInstructionPath
             };
             insts[2].boundedFloatToInt = bounded;
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             const auto listing = diagnostics.toString();
             if (architecture == YdspTargetArchitecture::x64)
@@ -1412,7 +1412,7 @@ TEST (YdspAsmJitCodegenTests, ScalarFloatCodeOnX64MatchesTheKernelEncoding)
             { YdspIrOp::storeOutput, -1, 0, 8, -1, 0 },
         };
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         const auto listing = diagnostics.toString();
 
@@ -1472,7 +1472,7 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsFusedWithFloatComparisonsKeepTheirResu
     {
         YdspDiagnostics diagnostics;
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         EXPECT_NE (nullptr, compiled) << diagnostics.toString();
 
         std::vector<decltype (a)> state { a, b, 0, 0 };
@@ -1503,7 +1503,7 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsFusedWithFloatComparisonsKeepTheirResu
 
                 // The fused select stays in the vector registers on x86-64: SSE has no unordered-equal predicate
                 YdspDiagnostics diagnostics;
-                const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+                const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
                 ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
                 const auto listing = diagnostics.toString();
                 const bool blends = avx || (op != YdspIrOp::eqF && op != YdspIrOp::neF);
@@ -1579,7 +1579,7 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsOnIntegerConditionsKeepTheirResult)
             // Neither select leaves the vector registers under AVX, and no comparison
             // is materialized into a register that still holds something else
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             const auto listing = diagnostics.toString();
             EXPECT_EQ (avx, ! listing.contains ("cmov")) << listing;
@@ -1589,7 +1589,7 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsOnIntegerConditionsKeepTheirResult)
                 continue;
 
             asmjit::JitRuntime runtime;
-            const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+            const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
             ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
             for (const auto [a, b] : { std::pair { 1, 2 }, { 2, 1 }, { 1, 1 }, { -3, 2 } })
@@ -1640,7 +1640,7 @@ TEST (YdspAsmJitCodegenTests, EightLaneGatherIsBuiltFromTwoHalvesOnX64)
     // Lane by lane through the whole register, each insert into the upper half extracts
     // and reinserts it, and every one waits for the one before.
     YdspDiagnostics diagnostics;
-    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
     ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
     const auto listing = diagnostics.toString();
     int halves = 0, laneInserts = 0;
@@ -1661,7 +1661,7 @@ TEST (YdspAsmJitCodegenTests, EightLaneGatherIsBuiltFromTwoHalvesOnX64)
         return;
 
     asmjit::JitRuntime runtime;
-    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
     std::vector<float> state (16, 0.0f);
@@ -1711,7 +1711,7 @@ TEST (YdspAsmJitCodegenTests, SharedSelectComparisonsFuseOnlyWhileEveryUseIsStab
             insts.push_back ({ YdspIrOp::storeOutput, -1, 0, 8, -1, 0 });
 
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             bool materializedBoolean = false;
             for (const auto& line : StringArray::fromLines (diagnostics.toString()))
@@ -2708,7 +2708,7 @@ CompiledEventHandler compileEventHandlerFn (StringRef source, const char* handle
         return {};
 
     static asmjit::JitRuntime jitRuntime;
-    auto handlerFn = YdspAsmJitCodegen::compileEventHandler (jitRuntime, *targetFn, diagnostics);
+    auto handlerFn = YdspAsmJitCodegen::compileEventHandler (jitRuntime, *targetFn, diagnostics, nullptr, true);
 
     if (handlerFn == nullptr || diagnostics.hasErrors())
         return {};
@@ -2716,7 +2716,7 @@ CompiledEventHandler compileEventHandlerFn (StringRef source, const char* handle
     return { handlerFn, YdspAsmJitCodegen::stateSize (*targetFn), YdspAsmJitCodegen::stateScalarSize (*targetFn), targetFn->numParams };
 }
 
-/** A zero-initialised event context wired to the handler's state and params, so
+/** A zero-initialized event context wired to the handler's state and params, so
     a payload field the test does not set reads as zero rather than as garbage. */
 YdspEventContext makeEventContext (const CompiledEventHandler& handler,
                                    std::vector<float>& state,
@@ -3213,7 +3213,7 @@ TEST (YdspAsmJitCodegenTests, BranchlessAdvanceWrapOnX64)
 
     {
         YdspDiagnostics x64Diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << x64Diagnostics.toString();
         const auto listing = x64Diagnostics.toString();
 
@@ -3271,7 +3271,7 @@ TEST (YdspAsmJitCodegenTests, EndRelativeLoopAndFlagReuseOnX64)
         ASSERT_FALSE (ir->kernels.empty());
 
         YdspDiagnostics x64Diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, *ir->kernels.front(), x64Diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, *ir->kernels.front(), x64Diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << x64Diagnostics.toString();
         const auto listing = x64Diagnostics.toString();
 
@@ -3315,7 +3315,7 @@ TEST (YdspAsmJitCodegenTests, EndRelativeLoopAndFlagReuseOnX64)
         ASSERT_FALSE (ir->kernels.empty());
 
         YdspDiagnostics x64Diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, *ir->kernels.front(), x64Diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, *ir->kernels.front(), x64Diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << x64Diagnostics.toString();
         const auto listing = x64Diagnostics.toString();
 
@@ -3358,7 +3358,7 @@ TEST (YdspAsmJitCodegenTests, ZeroFloatConstUsesXorpsAndVxorpsOnX64)
         };
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         const auto listing = diagnostics.toString();
 
@@ -3409,7 +3409,7 @@ TEST (YdspAsmJitCodegenTests, ZeroFloatConstUsesXorpsAndVxorpsOnX64)
 
     YdspDiagnostics diagnostics;
     asmjit::JitRuntime runtime;
-    const auto compiled = YdspAsmJitCodegen::compile (runtime, runtimeFn, diagnostics);
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, runtimeFn, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
     std::vector<uint8_t> state (YdspAsmJitCodegen::stateSize (runtimeFn), 0xff);
@@ -3485,7 +3485,7 @@ TEST (YdspAsmJitCodegenTests, FourLaneVectorLoweringRespectsSse2VsAvxOnX64)
         };
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         const auto listing = diagnostics.toString();
 
@@ -3600,7 +3600,7 @@ TEST (YdspAsmJitCodegenTests, TwoAddressAndScalarFmaCoalescingAvoidsRedundantMov
         };
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         const auto listing = diagnostics.toString();
 
@@ -3638,7 +3638,7 @@ TEST (YdspAsmJitCodegenTests, TwoAddressAndScalarFmaCoalescingAvoidsRedundantMov
         };
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         const auto listing = diagnostics.toString();
 
@@ -3651,7 +3651,7 @@ TEST (YdspAsmJitCodegenTests, TwoAddressAndScalarFmaCoalescingAvoidsRedundantMov
 
         // Verify numerical equivalence on host.
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         std::vector<float> state (8, 0.0f);
@@ -3709,7 +3709,7 @@ TEST (YdspAsmJitCodegenTests, ZeroFloatConstAndVectorZeroSplatUseFmovAndMoviOnAr
     };
 
     YdspDiagnostics diagnostics;
-    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
     ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
     ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
     const auto listing = diagnostics.toString();
@@ -3740,7 +3740,7 @@ TEST (YdspAsmJitCodegenTests, ZeroFloatConstAndVectorZeroSplatUseFmovAndMoviOnAr
 
     // Verify +0.0 / -0.0 signbit preservation and zeroed vectors on host.
     asmjit::JitRuntime runtime;
-    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
     std::vector<uint8_t> state (YdspAsmJitCodegen::stateSize (fn), 0xff);
@@ -3844,7 +3844,7 @@ TEST (YdspAsmJitCodegenTests, VrampFConstantIsHoistedOutOfLoopsOnArm64)
     fn.loops.push_back (loop);
 
     YdspDiagnostics diagnostics;
-    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
     ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
     ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
     const auto listing = diagnostics.toString();
@@ -3872,7 +3872,7 @@ TEST (YdspAsmJitCodegenTests, VrampFConstantIsHoistedOutOfLoopsOnArm64)
 
     // Verify execution on host.
     asmjit::JitRuntime runtime;
-    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
     std::vector<uint8_t> state (YdspAsmJitCodegen::stateSize (fn), 0);
@@ -3959,7 +3959,7 @@ TEST (YdspAsmJitCodegenTests, VectorFmaCoalescesCarriedAccumulatorsAndPreservesA
         fn.loops.push_back (loop);
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
         const auto listing = diagnostics.toString();
@@ -4011,7 +4011,7 @@ TEST (YdspAsmJitCodegenTests, VectorFmaCoalescesCarriedAccumulatorsAndPreservesA
         };
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         const auto listing = diagnostics.toString();
 
@@ -4030,7 +4030,7 @@ TEST (YdspAsmJitCodegenTests, VectorFmaCoalescesCarriedAccumulatorsAndPreservesA
         EXPECT_EQ (0, vectorCopies) << listing;
 
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         std::vector<float> state (20, 0.0f);
@@ -4080,12 +4080,12 @@ TEST (YdspAsmJitCodegenTests, VectorFmaCoalescesCarriedAccumulatorsAndPreservesA
             };
 
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
 
             asmjit::JitRuntime runtime;
-            const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+            const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
             ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
             std::vector<float> state (16, 0.0f);
@@ -4201,7 +4201,7 @@ TEST (YdspAsmJitCodegenTests, HighArrayCountKernelCapsHoistedBasesAndReducesSpil
         fn.loops.push_back (loop);
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
 
@@ -4229,7 +4229,7 @@ TEST (YdspAsmJitCodegenTests, HighArrayCountKernelCapsHoistedBasesAndReducesSpil
         EXPECT_LE (stackAccesses, 8) << listing;
 
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         std::vector<uint8_t> state (YdspAsmJitCodegen::stateSize (fn), 0);
@@ -4353,7 +4353,7 @@ TEST (YdspAsmJitCodegenTests, HighArrayCountKernelCapsHoistedBasesAndReducesSpil
         fn.loops.push_back (loop);
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
 
@@ -4381,7 +4381,7 @@ TEST (YdspAsmJitCodegenTests, HighArrayCountKernelCapsHoistedBasesAndReducesSpil
         EXPECT_LT (stackAccesses, 32) << listing;
 
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         std::vector<uint8_t> state (YdspAsmJitCodegen::stateSize (fn), 0);
@@ -4458,7 +4458,7 @@ TEST (YdspAsmJitCodegenTests, AddGpImmUsesImmediateEncodingWithoutTemporaryOnArm
         };
 
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
         ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
 
@@ -4503,7 +4503,7 @@ TEST (YdspAsmJitCodegenTests, AddGpImmUsesImmediateEncodingWithoutTemporaryOnArm
 
     YdspDiagnostics diagnostics;
     asmjit::JitRuntime runtime;
-    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
     std::vector<float> state (2064, 0.0f);
@@ -4550,14 +4550,14 @@ TEST (YdspAsmJitCodegenTests, BitcastFloatAndIntScalarAndVectorRoundTrip)
         for (const auto arch : { YdspTargetArchitecture::x64, YdspTargetArchitecture::arm64 })
         {
             YdspDiagnostics diagnostics;
-            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, arch }, fn, diagnostics);
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, arch }, fn, diagnostics, true);
             ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
             ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
         }
 
         YdspDiagnostics diagnostics;
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         for (const float x : { 0.0f, -0.0f, 1.5f, -3.25f, 42.125f })
@@ -4610,19 +4610,19 @@ TEST (YdspAsmJitCodegenTests, BitcastFloatAndIntScalarAndVectorRoundTrip)
         if (width == 4)
         {
             YdspDiagnostics armDiag;
-            const auto armArt = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, armDiag);
+            const auto armArt = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, armDiag, true);
             ASSERT_TRUE (armArt.wasOk()) << armDiag.toString();
         }
 
         YdspDiagnostics x64Diag;
-        const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag);
+        const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag, true);
         ASSERT_TRUE (x64Art.wasOk()) << x64Diag.toString();
 
         if (width == 4)
         {
             YdspDiagnostics diagnostics;
             asmjit::JitRuntime runtime;
-            const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+            const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
             ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
             std::vector<float> state (16, 0.0f);
@@ -4706,14 +4706,14 @@ TEST (YdspAsmJitCodegenTests, VectorInsertAndExtractAllLanesAndCoalescing)
             }
 
             YdspDiagnostics x64Diag;
-            const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag);
+            const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag, true);
             ASSERT_TRUE (x64Art.wasOk()) << x64Diag.toString();
             ASSERT_FALSE (x64Diag.hasErrors()) << x64Diag.toString();
 
             if (width == 4 && ! enableAvx)
             {
                 YdspDiagnostics armDiag;
-                const auto armArt = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, armDiag);
+                const auto armArt = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, armDiag, true);
                 ASSERT_TRUE (armArt.wasOk()) << armDiag.toString();
                 ASSERT_FALSE (armDiag.hasErrors()) << armDiag.toString();
 
@@ -4735,7 +4735,7 @@ TEST (YdspAsmJitCodegenTests, VectorInsertAndExtractAllLanesAndCoalescing)
 
                 YdspDiagnostics runtimeDiag;
                 asmjit::JitRuntime runtime;
-                const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, runtimeDiag);
+                const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, runtimeDiag, nullptr, true);
                 ASSERT_NE (nullptr, compiled) << runtimeDiag.toString();
 
                 std::vector<float> state (32, 0.0f);
@@ -4782,7 +4782,7 @@ TEST (YdspAsmJitCodegenTests, VectorInsertAndExtractAllLanesAndCoalescing)
 
         YdspDiagnostics diagnostics;
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         std::vector<float> state (8, 99.0f);
@@ -4864,7 +4864,7 @@ TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolled
         // ARM64: advancing pointers eliminate sxtw + lsl inside the loop.
         {
             YdspDiagnostics armDiag;
-            const auto armArt = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, armDiag);
+            const auto armArt = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, armDiag, true);
             ASSERT_TRUE (armArt.wasOk()) << armDiag.toString();
 
             const auto listing = armDiag.toString();
@@ -4887,7 +4887,7 @@ TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolled
         // x64: the induction indexes the arrays in the addressing mode, so nothing steps.
         {
             YdspDiagnostics x64Diag;
-            const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag);
+            const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag, true);
             ASSERT_TRUE (x64Art.wasOk()) << x64Diag.toString();
 
             const auto listing = x64Diag.toString();
@@ -4906,7 +4906,7 @@ TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolled
 
         YdspDiagnostics diagnostics;
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         std::vector<float> state (static_cast<size_t> (count * 3), 0.0f);
@@ -5017,13 +5017,13 @@ TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolled
         for (const auto arch : { YdspTargetArchitecture::x64, YdspTargetArchitecture::arm64 })
         {
             YdspDiagnostics diag;
-            const auto art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, arch }, fn, diag);
+            const auto art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, arch }, fn, diag, true);
             ASSERT_TRUE (art.wasOk()) << diag.toString();
         }
 
         YdspDiagnostics diagnostics;
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         std::vector<float> input (32);
@@ -5100,7 +5100,7 @@ TEST (YdspAsmJitCodegenTests, NegativeRingWrapReusesSubFlagsAndEliminatesCompare
         // ARM64: subs + add + csel mi, zero cmp.
         {
             YdspDiagnostics armDiag;
-            const auto armArt = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, armDiag);
+            const auto armArt = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, armDiag, true);
             ASSERT_TRUE (armArt.wasOk()) << armDiag.toString();
 
             const auto listing = armDiag.toString();
@@ -5129,7 +5129,7 @@ TEST (YdspAsmJitCodegenTests, NegativeRingWrapReusesSubFlagsAndEliminatesCompare
         // x64: sub + lea + cmovs, zero cmp.
         {
             YdspDiagnostics x64Diag;
-            const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag);
+            const auto x64Art = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, x64Diag, true);
             ASSERT_TRUE (x64Art.wasOk()) << x64Diag.toString();
 
             const auto listing = x64Diag.toString();
@@ -5151,7 +5151,7 @@ TEST (YdspAsmJitCodegenTests, NegativeRingWrapReusesSubFlagsAndEliminatesCompare
 
         YdspDiagnostics diagnostics;
         asmjit::JitRuntime runtime;
-        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
         ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
         for (const int idx : { 0, 2, 4, 10 })
@@ -5277,7 +5277,7 @@ TEST (YdspAsmJitCodegenTests, StrictScalarLibmCachesDoubleTargetInPrologueOnArm6
     fn.loops.push_back ({ 0, 1, 3, 3, { YdspLoopBoundKind::blockSize, 0 }, false });
 
     YdspDiagnostics diag;
-    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diag);
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diag, true);
     ASSERT_TRUE (artifact.wasOk()) << diag.toString();
     const auto listing = diag.toString();
 
@@ -5330,7 +5330,7 @@ TEST (YdspAsmJitCodegenTests, ReusesAdjacentUnhoistedArrayBaseOnArm64)
     }
 
     YdspDiagnostics diag;
-    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diag);
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diag, true);
     ASSERT_TRUE (artifact.wasOk()) << diag.toString();
     const auto listing = diag.toString();
 
@@ -5450,7 +5450,7 @@ TEST (YdspAsmJitCodegenTests, LocalizesExcessRingIndicesUnderHighGpPressureOnArm
 
     // Verify compiled runtime behavior matches scalar ring reference across blocks.
     asmjit::JitRuntime runtime;
-    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, compiled) << diagnostics.toString();
 
     std::vector<uint8_t> state (YdspAsmJitCodegen::stateSize (fn), 0);
@@ -5533,7 +5533,7 @@ TEST (YdspAsmJitCodegenTests, SubtractionIntoItsRightOperandKeepsBothOperands)
 
     {
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
 
         // A subtraction of a register from itself is the lost operand.
@@ -5552,7 +5552,7 @@ TEST (YdspAsmJitCodegenTests, SubtractionIntoItsRightOperandKeepsBothOperands)
 
     YdspDiagnostics diagnostics;
     asmjit::JitRuntime runtime;
-    const auto kernel = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    const auto kernel = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, kernel) << diagnostics.toString();
 
     const auto intRegion = static_cast<size_t> (fn.int32ArrayRegionOffset());
@@ -5622,7 +5622,7 @@ TEST (YdspAsmJitCodegenTests, X64SpillsEightLaneVectorsAtFullWidth)
     insts.push_back ({ YdspIrOp::storeStateArrayF, -1, outIndex, sum, -1, 0 });
 
     YdspDiagnostics diagnostics;
-    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics);
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
     ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
 
     const auto listing = diagnostics.toString();
@@ -5669,13 +5669,13 @@ TEST (YdspAsmJitCodegenTests, SpillsBeyondTheLoadStoreOffsetRangeAssemble)
     for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
     {
         YdspDiagnostics diagnostics;
-        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics);
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
         ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
     }
 
     YdspDiagnostics diagnostics;
     asmjit::JitRuntime runtime;
-    const auto kernel = YdspAsmJitCodegen::compile (runtime, fn, diagnostics);
+    const auto kernel = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
     ASSERT_NE (nullptr, kernel) << diagnostics.toString();
 
     std::vector<float> stateArrays (static_cast<size_t> (numElements + 1), 0.0f);

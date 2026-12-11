@@ -74,7 +74,7 @@ std::unique_ptr<YdspIrProgram> buildIrWithLoopTransforms (StringRef source, Ydsp
     if (analyzed == nullptr)
         return nullptr;
 
-    // Host-like tier: vectorisation at four lanes plus unrolling, which is the
+    // Host-like tier: vectorization at four lanes plus unrolling, which is the
     // configuration under which loop fusion is enabled.
     YdspOptimizer optimizer (diagnostics);
     optimizer.setVectorizationEnabled (true);
@@ -350,7 +350,7 @@ TEST (YdspOptimizerTests, ConstantFoldingKeepsBoundedLoopInductionLive)
     EXPECT_TRUE (fn.hasGuardedControlFlow);
     EXPECT_EQ (1, countInst (fn, YdspIrOp::addI));
     // The constant-bound loop keeps its canonical seed and write-back moves
-    // (fusion, unrolling and the vectoriser pattern-match on them), so both
+    // (fusion, unrolling and the vectorizer pattern-match on them), so both
     // movIs survive the write-back fold.
     EXPECT_EQ (2, countInst (fn, YdspIrOp::movI));
 }
@@ -3147,7 +3147,7 @@ TEST (YdspOptimizerTests, LeavesAScalarAccumulatorAlone)
 {
     YdspDiagnostics plainDiagnostics, splitDiagnostics;
 
-    // No vectoriser, so the accumulator never becomes a widened one - and a
+    // No vectorizer, so the accumulator never becomes a widened one - and a
     // scalar sum carries no licence to be re-associated.
     const auto build = [] (YdspDiagnostics& diagnostics, bool splitReductions)
     {
@@ -4406,7 +4406,7 @@ TEST (YdspOptimizerTests, ConstantConversionsRespectSourceStorageWidth)
     EXPECT_EQ (2147483648, fn.blocks[0].insts[4].ivalue);
 }
 
-TEST (YdspOptimizerTests, ConstantFoldingDoesNotMaterialiseAnUnknownConversion)
+TEST (YdspOptimizerTests, ConstantFoldingDoesNotMaterializeAnUnknownConversion)
 {
     YdspDiagnostics diagnostics;
     YdspOptimizer optimizer (diagnostics);
@@ -5098,7 +5098,7 @@ TEST (YdspOptimizerTests, WideIntermediateOfA32BitCongruentialStepDoesNotSaturat
     EXPECT_EQ (0, countSaturatingArithmetic (fn));
 }
 
-TEST (YdspOptimizerTests, StateArrayWrittenOnlyByItsInitialiserIsATableOfConstants)
+TEST (YdspOptimizerTests, StateArrayWrittenOnlyByItsInitializerIsATableOfConstants)
 {
     for (const auto* extra : { "", "m[3] = in;" })
     {

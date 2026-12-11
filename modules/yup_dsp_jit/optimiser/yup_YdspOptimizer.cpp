@@ -186,7 +186,7 @@ std::unique_ptr<YdspIrProgram> YdspOptimizer::build (const YdspAnalyzedProgram& 
         // segment, whose region order is [f32][i32][f64][i64]. This has to run
         // after build(): the hidden ' / @ / smooth slots it allocates grow
         // float32Scalars past the declared layout and so shift the i32 region
-        // base (the declared slot index itself is stable). The optimiser passes
+        // base (the declared slot index itself is stable). The optimizer passes
         // never change the counts, so running before or after them is the same.
         if (processor.activityState != nullptr)
         {
@@ -382,7 +382,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
     // Construct SSA, run dominator-tree GVN and cross-block scalar passes to a
     // fixed point, hoist loop invariants, then lower cleanly out of SSA before
-    // structured loop transforms, vectorisation and backend codegen.
+    // structured loop transforms, vectorization and backend codegen.
     constructSsa (fn);
 
     for (int i = 0; i < 4; ++i)
@@ -419,13 +419,13 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     if (fastMath && combineInvariantFactors (fn))
         deadCodeElimination (fn);
 
-    // Fuse adjacent same-bound loops before the vectoriser so the merged loop
+    // Fuse adjacent same-bound loops before the vectorizer so the merged loop
     // is widened and unrolled as one (the per-loop overhead it removes only
     // matters once loop transforms run, so the scalar baseline skips it).
     if (vectorizationEnabled || unrollingEnabled)
         loopFusion (fn);
 
-    // The vectoriser runs last, and deliberately so: it relies on LICM having
+    // The vectorizer runs last, and deliberately so: it relies on LICM having
     // already hoisted the loop-invariant work (a bank's shared drive term, its
     // coefficients) into the preheader, where it stays scalar and is broadcast
     // once, and the scalar algebraic passes do not preserve lanes - constant
@@ -433,7 +433,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     //
     // On a target that contracts but has no packed fused multiply-add, an
     // implicit per-sample stream loop holding a fusable mul->add/sub chain is
-    // kept scalar (see the vectoriser docs): the chain is fused here
+    // kept scalar (see the vectorizer docs): the chain is fused here
     // afterwards and lowered through the exact float64 expansion, whereas a
     // widened chain would round twice. Constant-bound bank loops are
     // unaffected.
@@ -453,7 +453,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
             deadCodeElimination (fn);
     }
 
-    // After the vectoriser, so a widened loop is unrolled at its widened trip
+    // After the vectorizer, so a widened loop is unrolled at its widened trip
     // count - four copies of a four-lane body, not sixteen of a scalar one -
     // and because unrolling first would leave nothing loop-shaped to widen.
     // The DCE that follows collects the bound compare the unroll orphans.
@@ -507,7 +507,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
     // After the loop transforms, deliberately: contraction forms a widened
     // operation only when the selected target supports packed FMA. Running it
-    // earlier would otherwise fuse work the vectoriser was about to widen and
+    // earlier would otherwise fuse work the vectorizer was about to widen and
     // then have to decline. The dead-code pass collects the multiplies it
     // orphans - without it the pass adds an instruction rather than removing
     // one.

@@ -198,7 +198,7 @@ public:
 
     bool tryWiden (YdspVectorizationReason& reason)
     {
-        if (! analyse())
+        if (! analyze())
         {
             reason = rejectionReason;
             return false;
@@ -309,7 +309,7 @@ private:
         bool operator== (const StreamRef& other) const noexcept { return isInput == other.isInput && slot == other.slot; }
     };
 
-    /** One recognised `acc = acc + x` accumulation in the loop body. */
+    /** One recognized `acc = acc + x` accumulation in the loop body. */
     struct Reduction
     {
         int accumulator = -1; // the scalar the loop accumulates into
@@ -322,7 +322,7 @@ private:
     //==============================================================================
     // Analysis
 
-    bool analyse()
+    bool analyze()
     {
         if (loop.bound.kind != YdspLoopBoundKind::constant
             && loop.bound.kind != YdspLoopBoundKind::blockSize
@@ -2145,7 +2145,7 @@ private:
     // When the target contracts fused multiply-add without a packed fused
     // instruction, an implicit per-sample stream loop whose body holds a
     // fusable mul->add/sub chain is kept scalar so the chain still rounds once
-    // (see analyse). Constant-bound bank loops widen and stay unfused.
+    // (see analyze). Constant-bound bank loops widen and stay unfused.
     const bool scalarOnlyContraction = false;
 
     YdspVectorizationReason rejectionReason = YdspVectorizationReason::notVectorizable;

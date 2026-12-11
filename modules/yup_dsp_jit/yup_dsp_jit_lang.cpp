@@ -71,7 +71,7 @@
 #include "analysis/semantic/yup_YdspSemanticGraphLatency.cpp"
 #include "analysis/semantic/yup_YdspSemanticFunctions.cpp"
 
-// Optimisation: typed IL
+// Optimization: typed IL
 #include "optimiser/builder/yup_YdspBuilder.h"
 #include "optimiser/builder/yup_YdspRingBoundsProof.cpp"
 #include "optimiser/builder/yup_YdspBuilderCore.cpp"
@@ -79,7 +79,7 @@
 #include "optimiser/builder/yup_YdspBuilderStatements.cpp"
 #include "optimiser/builder/yup_YdspBuilderFunctions.cpp"
 
-// Optimisation: compiler passes
+// Optimization: compiler passes
 #include "optimiser/passes/yup_YdspPassesShared.cpp"
 #include "optimiser/passes/yup_YdspPassesSsa.cpp"
 #include "optimiser/passes/yup_YdspPassesConstantFolding.cpp"
@@ -102,7 +102,7 @@
 #include "optimiser/passes/yup_YdspPassesLowerFusedMultiplyAdd.cpp"
 #include "optimiser/passes/yup_YdspPassesSchedule.cpp"
 
-// Optimisation: vectorisation
+// Optimization: vectorization
 #include "optimiser/yup_YdspVectorizer.cpp"
 #include "optimiser/yup_YdspOptimizer.cpp"
 

@@ -156,6 +156,12 @@ namespace
         @see YdspWasmRuntime::registerKernel
     */
     std::atomic<int> ydspNextWasmKernelId { 1 };
+
+    /** The size of a module as the JS side takes it. Zero, which is no module, when it does not fit. */
+    int ydspWasmModuleSize (size_t numBytes) noexcept
+    {
+        return numBytes <= static_cast<size_t> (std::numeric_limits<int>::max()) ? static_cast<int> (numBytes) : 0;
+    }
 }
 
 //==============================================================================
@@ -164,9 +170,21 @@ YdspWasmKernelHandle YdspWasmRuntime::registerKernel (const uint8_t* bytes, size
 {
     char errorBuffer[512] = {};
 
+    if (bytes == nullptr || ydspWasmModuleSize (numBytes) == 0)
+    {
+        errorMessage = "Wasm kernel module is empty or too large";
+        return -1;
+    }
+
     const auto handle = ydspNextWasmKernelId.fetch_add (1);
 
-    if (yupDspWasmRegisterKernelAt (handle, bytes, static_cast<int> (numBytes), errorBuffer, static_cast<int> (sizeof (errorBuffer))) != 0)
+    if (handle <= 0)
+    {
+        errorMessage = "Too many wasm kernels were registered";
+        return -1;
+    }
+
+    if (yupDspWasmRegisterKernelAt (handle, bytes, ydspWasmModuleSize (numBytes), errorBuffer, static_cast<int> (sizeof (errorBuffer))) != 0)
     {
         errorMessage = errorBuffer;
         return -1;
@@ -179,27 +197,35 @@ void YdspWasmRuntime::callKernel (YdspWasmKernelHandle handle, const uint8_t* by
 {
     jassert (handle >= 0);
 
-    yupDspWasmCallKernel (handle, bytes, static_cast<int> (numBytes), static_cast<int> (reinterpret_cast<uintptr_t> (ctx)));
+    if (handle < 0)
+        return;
+
+    yupDspWasmCallKernel (handle, bytes, ydspWasmModuleSize (numBytes), static_cast<int> (reinterpret_cast<uintptr_t> (ctx)));
 }
 
 void YdspWasmRuntime::callEventHandler (YdspWasmKernelHandle handle, const uint8_t* bytes, size_t numBytes, YdspEventContext* ctx)
 {
     jassert (handle >= 0);
 
-    yupDspWasmCallKernel (handle, bytes, static_cast<int> (numBytes), static_cast<int> (reinterpret_cast<uintptr_t> (ctx)));
+    if (handle < 0)
+        return;
+
+    yupDspWasmCallKernel (handle, bytes, ydspWasmModuleSize (numBytes), static_cast<int> (reinterpret_cast<uintptr_t> (ctx)));
 }
 
 void YdspWasmRuntime::freeKernel (YdspWasmKernelHandle handle)
 {
     jassert (handle >= 0);
 
-    yupDspWasmFreeKernel (handle);
+    if (handle >= 0)
+        yupDspWasmFreeKernel (handle);
 }
 
 void YdspWasmRuntime::prewarmInCurrentRealm (const std::vector<YdspWasmKernelHandle>& kernelIds, const std::vector<std::vector<uint8_t>>& modules)
 {
     for (size_t i = 0; i < modules.size() && i < kernelIds.size(); ++i)
-        yupDspWasmRegisterKernelAt (kernelIds[i], modules[i].data(), static_cast<int> (modules[i].size()), nullptr, 0);
+        if (kernelIds[i] >= 0)
+            yupDspWasmRegisterKernelAt (kernelIds[i], modules[i].data(), ydspWasmModuleSize (modules[i].size()), nullptr, 0);
 }
 
 } // namespace yup

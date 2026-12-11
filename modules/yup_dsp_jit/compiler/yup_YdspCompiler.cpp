@@ -124,8 +124,8 @@ YdspStateDecl cloneState (const YdspStateDecl& state)
     copy.structName = state.structName;
     copy.location = state.location;
 
-    for (const auto& initialiser : state.initialisers)
-        copy.initialisers.push_back (initialiser != nullptr ? YdspExprFactory::clone (*initialiser) : nullptr);
+    for (const auto& initializer : state.initializers)
+        copy.initializers.push_back (initializer != nullptr ? YdspExprFactory::clone (*initializer) : nullptr);
 
     copy.annotations = state.annotations;
     return copy;
@@ -318,9 +318,9 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
                 renameLibraryCalls (*endpoint.defaultValue, localNames, nsPrefix);
 
         for (auto& state : importedProcessor.states)
-            for (auto& initialiser : state.initialisers)
-                if (initialiser != nullptr)
-                    renameLibraryCalls (*initialiser, localNames, nsPrefix);
+            for (auto& initializer : state.initializers)
+                if (initializer != nullptr)
+                    renameLibraryCalls (*initializer, localNames, nsPrefix);
 
         if (importedProcessor.process != nullptr)
             renameLibraryCalls (importedProcessor.process->body, localNames, nsPrefix);
@@ -1875,6 +1875,7 @@ ResultValue<YdspBundle> YdspCompiler::compileBundle (StringRef source, const Yds
     YdspCompileOptions compileOptions;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
+    compileOptions.emitAssemblyListing = options.emitAssemblyListing;
     compileOptions.optimizationTier = YdspOptimizationTier::baseline;
     compileOptions.targetPolicy = YdspTargetPolicy::baseline;
 
@@ -1955,6 +1956,7 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
     YdspCompileOptions compileOptions;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
+    compileOptions.emitAssemblyListing = options.emitAssemblyListing;
     compileOptions.optimizationTier = YdspOptimizationTier::baseline;
     compileOptions.targetPolicy = YdspTargetPolicy::baseline;
     auto result = compileInternal ({}, compileOptions, projectFile.getFullPathName(), threadPool,
@@ -2176,6 +2178,8 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
         std::unordered_map<String, ParsedImport> parsedImports;
         std::unordered_set<String> queuedParses;
 
+        std::vector<String> pendingParses; // without a thread pool: a chain of imports is no recursion
+
         std::function<void (const String&)> parseOneFile;
         parseOneFile = [&] (const String& resolvedPath)
         {
@@ -2269,8 +2273,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
             }
             else
             {
-                for (const auto& nestedPath : toEnqueue)
-                    parseOneFile (nestedPath);
+                pendingParses.insert (pendingParses.end(), toEnqueue.begin(), toEnqueue.end());
             }
 
             parseLatch.countDown();
@@ -2306,8 +2309,15 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
             }
             else
             {
-                parseOneFile (resolvedPath);
+                pendingParses.push_back (resolvedPath);
             }
+        }
+
+        while (! pendingParses.empty())
+        {
+            const auto resolvedPath = std::move (pendingParses.back());
+            pendingParses.pop_back();
+            parseOneFile (resolvedPath);
         }
 
         parseLatch.wait();
@@ -2422,6 +2432,12 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
                 if (! seenCombos.insert (comboKey).second)
                     continue;
 
+                if (resolvingPaths.size() >= static_cast<size_t> (YdspRecursionGuard::maxDepth))
+                {
+                    diagnostics.addError (importDecl.location, "Import '" + importDecl.path + "' is nested too deeply");
+                    continue;
+                }
+
                 auto workingProg = cloneProgram (*parsedIt->second.program);
 
                 // Recursively merge the imported program's own imports first.
@@ -2532,7 +2548,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
     if (validationOnly)
         return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
 
-    // 4. Build + optimise IR
+    // 4. Build + optimize IR
     YdspOptimizer optimizer (diagnostics);
 
     const bool useNativeTier = options.optimizationTier != YdspOptimizationTier::baseline;
@@ -2546,7 +2562,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
 #endif
 
     // The wasm SIMD backend (compiled with -msimd128, the emscripten default)
-    // applies the same automatic-tier transform set as native: vectorisation
+    // applies the same automatic-tier transform set as native: vectorization
     // at four f32x4 lanes, unrolling of the widened loops, and splitting of
     // the widened reduction chains the unrolled copies expose. All three are
     // pure IR passes that run before codegen, so the wasm backend consumes
@@ -2664,7 +2680,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
             artifact.target = requested;
             if (! emitFunctions ([&] (const YdspIrFunction& function)
                                  {
-                auto result = YdspAsmJitCodegen::emit (requested, function, diagnostics);
+                auto result = YdspAsmJitCodegen::emit (requested, function, diagnostics, options.emitAssemblyListing);
                 if (! result)
                     return false;
                 artifact.kernels.push_back (std::move (result.getReference()));
@@ -2681,7 +2697,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
 
         if (bundleOptions->includeWasm && ! emitFunctions ([&] (const YdspIrFunction& function)
                                                            {
-            auto bytes = YdspWasmCodegen::compile (function, diagnostics);
+            auto bytes = YdspWasmCodegen::compile (function, diagnostics, options.emitAssemblyListing);
             if (bytes.empty() || diagnostics.hasErrors())
                 return false;
             bundleOutput->wasmModules.push_back (std::move (bytes));
@@ -2757,7 +2773,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
     // in other realms and owns the handle.
     auto compileWasmFn = [&kernelOwner, &optimizationReport, &options, bundleInput, &artifactIndex] (const YdspIrFunction& irFn, YdspDiagnostics& diag) -> YdspCompiledKernel
     {
-        auto bytes = bundleInput != nullptr ? bundleInput->wasmModules[artifactIndex++] : YdspWasmCodegen::compile (irFn, diag);
+        auto bytes = bundleInput != nullptr ? bundleInput->wasmModules[artifactIndex++] : YdspWasmCodegen::compile (irFn, diag, options.emitAssemblyListing);
 
         if (bytes.empty() || diag.hasErrors())
             return {};
@@ -2794,7 +2810,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
         size_t generatedCodeSize = 0;
         const auto compiledKernel = YdspCompiledKernel (bundledTarget != nullptr
                                                             ? YdspAsmJitCodegen::load (kernelOwner->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)
-                                                            : YdspAsmJitCodegen::compile (kernelOwner->runtime, *kernel, diagnostics, &generatedCodeSize));
+                                                            : YdspAsmJitCodegen::compile (kernelOwner->runtime, *kernel, diagnostics, &generatedCodeSize, options.emitAssemblyListing));
 
         if (options.emitOptimizationReport)
             optimizationReport.generatedCodeSize += generatedCodeSize;
@@ -2854,7 +2870,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
         size_t generatedCodeSize = 0;
         auto handlerFn = bundledTarget != nullptr
                            ? YdspCompiledKernel (ydspFnPtrCast<YdspEventHandlerFn> (YdspAsmJitCodegen::load (kernelOwner->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)))
-                           : YdspCompiledKernel (YdspAsmJitCodegen::compileEventHandler (kernelOwner->runtime, *handler, diagnostics, &generatedCodeSize));
+                           : YdspCompiledKernel (YdspAsmJitCodegen::compileEventHandler (kernelOwner->runtime, *handler, diagnostics, &generatedCodeSize, options.emitAssemblyListing));
 
         if (options.emitOptimizationReport)
             optimizationReport.generatedCodeSize += generatedCodeSize;

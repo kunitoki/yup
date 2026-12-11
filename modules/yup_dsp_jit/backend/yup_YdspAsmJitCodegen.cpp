@@ -219,18 +219,20 @@ private:
 //==============================================================================
 
 template <typename Traits>
-ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmjit::Environment& environment, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool isEventHandler)
+ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmjit::Environment& environment, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool isEventHandler, bool emitListing)
 {
     asmjit::CodeHolder code;
 
-    // Attach diagnostics so asmjit logs are captured for error reporting
     AsmJitErrorCollector errorCollector;
     asmjit::StringLogger logger;
-    code.set_logger (&logger);
     code.set_error_handler (&errorCollector);
 
-    // Include binary machine code in the log alongside assembly
-    logger.add_flags (asmjit::FormatFlags::kMachineCode);
+    // Formatting every instruction costs about a third of the emission: only when asked for
+    if (emitListing)
+    {
+        code.set_logger (&logger);
+        logger.add_flags (asmjit::FormatFlags::kMachineCode);
+    }
 
     if (code.init (environment) != asmjit::kErrorOk)
     {
@@ -439,7 +441,7 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
 
     regs.resize (static_cast<size_t> (maxResult) + 1);
 
-    // Pre-compute value types to avoid O(N²×M) scanning. The optimiser
+    // Pre-compute value types to avoid O(N²×M) scanning. The optimizer
     // persists the exact per-value types; fall back to op-based inference
     // defensively.
     valueTypes = resolveValueTypes (fn);
@@ -728,12 +730,8 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     for (const auto& [name, label] : externalSymbols)
         artifact.symbols.push_back ({ name, code.label_offset_from_base (label) });
 
-    // Always emit the generated assembly as an info diagnostic
     if (logger.data_size() > 0)
-    {
-        const String info (logger.data(), logger.data_size());
-        diagnostics.addInfo ({}, info);
-    }
+        diagnostics.add ({ YdspSeverity::info, {}, {}, {}, String::fromUTF8 (logger.data(), static_cast<int> (logger.data_size())) });
 
     return makeResultValueOk (std::move (artifact));
 }
@@ -781,9 +779,17 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
             local[static_cast<size_t> (value)] = false;
     });
 
+    // The last instruction of the block being planned that defines each value
+    std::vector<int> lastDefinitionInBlock (fn.valueTypes.size(), -1);
+
     for (size_t b = 0; b < fn.blocks.size(); ++b)
     {
         const auto& insts = fn.blocks[b].insts;
+
+        for (size_t i = 0; i < insts.size(); ++i)
+            if (insts[i].result >= 0)
+                lastDefinitionInBlock[static_cast<size_t> (insts[i].result)] = static_cast<int> (i);
+
         for (size_t i = 0; i < insts.size(); ++i)
         {
             const auto& inst = insts[i];
@@ -935,6 +941,10 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                     || valueTypes[static_cast<size_t> (initialResult)] != valueTypes[static_cast<size_t> (addend)])
                     return false;
 
+                // The addend is carried by a move that defines it again, further down the block
+                if (lastDefinitionInBlock[static_cast<size_t> (addend)] <= static_cast<int> (i))
+                    return false;
+
                 const auto usesOperand = [] (const YdspIrInst& candidate, int value) noexcept
                 {
                     for (int opIndex = 0; opIndex < 3; ++opIndex)
@@ -1064,6 +1074,10 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                 }
             }
         }
+
+        for (const auto& inst : insts)
+            if (inst.result >= 0)
+                lastDefinitionInBlock[static_cast<size_t> (inst.result)] = -1;
     }
 
     for (const auto& [value, literal] : literals)
@@ -2810,7 +2824,7 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
     {
         case YdspIrOp::constF:
             // A packed constant would read 16 bytes from a 4-byte pool entry:
-            // the vectoriser keeps constants scalar and splats them instead.
+            // the vectorizer keeps constants scalar and splats them instead.
             jassert (! isVectorValue (inst.result));
 
             loadFloatConst (fp (inst.result), inst.fvalue, valueTypes[static_cast<size_t> (inst.result)]);
@@ -4480,7 +4494,7 @@ int YdspAsmJitCodegenImpl<Traits>::stateArrayBase (YdspValueType type, int eleme
 
 //==============================================================================
 
-ResultValue<YdspNativeArtifact> YdspAsmJitCodegen::emit (const YdspTargetTriple& target, const YdspIrFunction& fn, YdspDiagnostics& diagnostics)
+ResultValue<YdspNativeArtifact> YdspAsmJitCodegen::emit (const YdspTargetTriple& target, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool emitListing)
 {
     if ((target.architecture != YdspTargetArchitecture::x64 && target.architecture != YdspTargetArchitecture::arm64)
         || (target.operatingSystem != YdspTargetOperatingSystem::windowsTarget
@@ -4500,8 +4514,8 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegen::emit (const YdspTargetTriple&
                                                                                         : asmjit::PlatformABI::kGNU;
     const asmjit::Environment environment (arch, asmjit::SubArch::kUnknown, asmjit::Vendor::kUnknown, platform, abi);
     auto result = target.architecture == YdspTargetArchitecture::x64
-                    ? YdspAsmJitCodegenX64().emit (environment, fn, diagnostics, fn.isEventHandler)
-                    : YdspAsmJitCodegenARM64().emit (environment, fn, diagnostics, fn.isEventHandler);
+                    ? YdspAsmJitCodegenX64().emit (environment, fn, diagnostics, fn.isEventHandler, emitListing)
+                    : YdspAsmJitCodegenARM64().emit (environment, fn, diagnostics, fn.isEventHandler, emitListing);
     if (! result && ! diagnostics.hasErrors())
         diagnostics.addError ({}, result.getErrorMessage());
     return result;
@@ -4572,13 +4586,13 @@ YdspKernelFn YdspAsmJitCodegen::load (asmjit::JitRuntime& runtime, const YdspTar
     return result;
 }
 
-YdspKernelFn YdspAsmJitCodegen::compile (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize)
+YdspKernelFn YdspAsmJitCodegen::compile (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize, bool emitListing)
 {
     if (generatedCodeSize != nullptr)
         *generatedCodeSize = 0;
     auto artifact = runtime.environment().arch() == asmjit::Arch::kX64
-                      ? YdspAsmJitCodegenX64().emit (runtime.environment(), fn, diagnostics, fn.isEventHandler)
-                      : YdspAsmJitCodegenARM64().emit (runtime.environment(), fn, diagnostics, fn.isEventHandler);
+                      ? YdspAsmJitCodegenX64().emit (runtime.environment(), fn, diagnostics, fn.isEventHandler, emitListing)
+                      : YdspAsmJitCodegenARM64().emit (runtime.environment(), fn, diagnostics, fn.isEventHandler, emitListing);
     if (! artifact)
     {
         if (! diagnostics.hasErrors())
@@ -4590,9 +4604,9 @@ YdspKernelFn YdspAsmJitCodegen::compile (asmjit::JitRuntime& runtime, const Ydsp
     return load (runtime, getNativeHostTarget(), artifact.getReference(), diagnostics);
 }
 
-YdspEventHandlerFn YdspAsmJitCodegen::compileEventHandler (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize)
+YdspEventHandlerFn YdspAsmJitCodegen::compileEventHandler (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize, bool emitListing)
 {
-    return ydspFnPtrCast<YdspEventHandlerFn> (compile (runtime, fn, diagnostics, generatedCodeSize));
+    return ydspFnPtrCast<YdspEventHandlerFn> (compile (runtime, fn, diagnostics, generatedCodeSize, emitListing));
 }
 
 #endif

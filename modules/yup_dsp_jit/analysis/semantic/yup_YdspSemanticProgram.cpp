@@ -151,8 +151,8 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
                     substituteConstants (*endpoint.defaultValue);
 
             for (auto& state : processor.states)
-                for (auto& initialiser : state.initialisers)
-                    substituteConstants (*initialiser);
+                for (auto& initializer : state.initializers)
+                    substituteConstants (*initializer);
 
             for (auto& function : processor.functions)
                 substituteConstants (function.body);
@@ -220,7 +220,7 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
         return;
 
     for (auto& processor : program.processors)
-        lowerStateInitialisers (processor);
+        lowerStateInitializers (processor);
 }
 
 //==============================================================================
@@ -448,7 +448,7 @@ void YdspSemanticAnalyzer::resolveStateArraySizes (YdspProcessorDecl& processor)
             if (! state.structName.isEmpty())
                 error (state.location, "An array of struct instances must state its size explicitly, so state '" + state.name + "' cannot use '[]'");
             else
-                error (state.location, "State '" + state.name + "' declares an array without a size; declare one (e.g. '" + state.name + "[4]') or initialise it with a non-empty '{ ... }' list");
+                error (state.location, "State '" + state.name + "' declares an array without a size; declare one (e.g. '" + state.name + "[4]') or initialize it with a non-empty '{ ... }' list");
 
             continue;
         }
@@ -459,24 +459,24 @@ void YdspSemanticAnalyzer::resolveStateArraySizes (YdspProcessorDecl& processor)
             state.arraySize = 1'000'000;
         }
 
-        if (state.initialisers.empty())
+        if (state.initializers.empty())
             continue;
 
         if (! state.structName.isEmpty())
         {
-            error (state.location, "Struct-typed state '" + state.name + "' cannot have an initialiser");
-            state.initialisers.clear();
+            error (state.location, "Struct-typed state '" + state.name + "' cannot have an initializer");
+            state.initializers.clear();
             continue;
         }
 
         const auto expected = state.arraySize > 0 ? static_cast<size_t> (state.arraySize) : size_t (1);
 
-        if (state.initialisers.size() > expected)
+        if (state.initializers.size() > expected)
         {
             error (state.location,
-                   "State '" + state.name + "' has " + String (static_cast<int> (state.initialisers.size()))
-                       + " initialisers but holds only " + String (static_cast<int> (expected)));
-            state.initialisers.resize (expected);
+                   "State '" + state.name + "' has " + String (static_cast<int> (state.initializers.size()))
+                       + " initializers but holds only " + String (static_cast<int> (expected)));
+            state.initializers.resize (expected);
         }
     }
 }
@@ -598,9 +598,9 @@ void YdspSemanticAnalyzer::substituteArraySizeCalls (YdspProcessorDecl& processo
     };
 
     for (auto& state : processor.states)
-        for (auto& initialiser : state.initialisers)
-            if (initialiser != nullptr)
-                substituteExpr (substituteExpr, *initialiser);
+        for (auto& initializer : state.initializers)
+            if (initializer != nullptr)
+                substituteExpr (substituteExpr, *initializer);
 
     for (auto& function : processor.functions)
         substituteBody (function.body);
@@ -617,23 +617,23 @@ void YdspSemanticAnalyzer::substituteArraySizeCalls (YdspProcessorDecl& processo
 
 //==============================================================================
 
-void YdspSemanticAnalyzer::lowerStateInitialisers (YdspProcessorDecl& processor)
+void YdspSemanticAnalyzer::lowerStateInitializers (YdspProcessorDecl& processor)
 {
     std::vector<YdspStmtPtr> assignments;
 
     for (auto& state : processor.states)
     {
-        if (! state.initialisers.empty())
+        if (! state.initializers.empty())
         {
             const auto* role = findAnnotation (state, "role");
 
             if (role != nullptr && *role == "voiceActivity")
-                error (state.location, "A 'voiceActivity' state must not have an initialiser (it starts at 0, i.e. asleep)");
+                error (state.location, "A 'voiceActivity' state must not have an initializer (it starts at 0, i.e. asleep)");
         }
 
-        for (size_t i = 0; i < state.initialisers.size(); ++i)
+        for (size_t i = 0; i < state.initializers.size(); ++i)
         {
-            if (state.initialisers[i] == nullptr)
+            if (state.initializers[i] == nullptr)
                 continue;
 
             auto target = YdspExprFactory::makeIdentifier (state.location, state.name);
@@ -652,12 +652,12 @@ void YdspSemanticAnalyzer::lowerStateInitialisers (YdspProcessorDecl& processor)
             assign->kind = YdspStmtKind::assign;
             assign->location = state.location;
             assign->target = std::move (target);
-            assign->value = std::move (state.initialisers[i]);
+            assign->value = std::move (state.initializers[i]);
 
             assignments.push_back (std::move (assign));
         }
 
-        state.initialisers.clear();
+        state.initializers.clear();
     }
 
     if (assignments.empty())

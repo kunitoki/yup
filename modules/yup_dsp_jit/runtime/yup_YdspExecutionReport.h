@@ -25,10 +25,10 @@ namespace yup
 {
 
 //==============================================================================
-/** Why a bounded loop was widened, or left scalar, by the vectoriser.
+/** Why a bounded loop was widened, or left scalar, by the vectorizer.
 
     One entry per original loop, in loop order, produced only when the
-    vectoriser actually ran for the kernel (the automatic/aggressive tiers on
+    vectorizer actually ran for the kernel (the automatic/aggressive tiers on
     a target with a packed float unit). `widened` means the loop now runs at
     `laneCount` float32 lanes; any other value is the exact reason the loop
     stayed scalar - the "why is this loop scalar?" answer a host can show or
@@ -86,7 +86,7 @@ struct YdspVectorizationResult
 };
 
 //==============================================================================
-/** The vectoriser's outcome for one kernel: one entry per original loop. */
+/** The vectorizer's outcome for one kernel: one entry per original loop. */
 struct YdspVectorizationReport
 {
     /** Per-loop outcomes, parallel to the kernel's original loops. */
@@ -100,9 +100,9 @@ struct YdspVectorizationReport
 };
 
 //==============================================================================
-/** The optimiser's worst-case execution analysis for one generated kernel.
+/** The optimizer's worst-case execution analysis for one generated kernel.
 
-    After optimisation the compiler proves that every loop in the kernel is
+    After optimization the compiler proves that every loop in the kernel is
     statically bounded (constant or blockSize-derived). boundedIterationCount
     is the product of all loop bounds - the maximum number of times the
     kernel's loop bodies can execute per block - and provenRealtimeSafe is
@@ -113,7 +113,7 @@ struct YdspKernelReport
     /** The name of the kernel. */
     String name;
 
-    /** The number of instructions in the kernel's IR after optimisation. */
+    /** The number of instructions in the kernel's IR after optimization. */
     int instructionCount = 0;
 
     /** The product of all statically-known loop bounds in the kernel. If any
@@ -134,9 +134,9 @@ struct YdspKernelReport
     int vectorWidth = 1;
 
     /** Per-loop widening outcomes: `widened` or the exact reason each *original*
-        loop stayed scalar - the loops that existed before the vectoriser ran,
-        in their order (synthetic scalar tail loops the vectoriser appends are
-        not reported). Empty when the vectoriser did not run for this kernel. */
+        loop stayed scalar - the loops that existed before the vectorizer ran,
+        in their order (synthetic scalar tail loops the vectorizer appends are
+        not reported). Empty when the vectorizer did not run for this kernel. */
     yup::YdspVectorizationReport loopVectorization;
 
     /** True when at least one loop was fully unrolled. `boundedIterationCount`
@@ -162,10 +162,10 @@ struct YdspKernelReport
 class YdspExecutionReport
 {
 public:
-    /** Returns the per-kernel worst-case analyses (const). */
+    /** Returns the per-kernel worst-case analyzes (const). */
     const std::vector<YdspKernelReport>& getKernels() const noexcept;
 
-    /** Returns the per-kernel worst-case analyses (mutable, for the optimizer). */
+    /** Returns the per-kernel worst-case analyzes (mutable, for the optimizer). */
     std::vector<YdspKernelReport>& getKernels() noexcept;
 
     /** Returns the total worst-case loop iterations across all kernels. */

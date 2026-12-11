@@ -245,7 +245,7 @@ bool YdspOptimizer::constantFolding (YdspIrFunction& fn)
                 }
 
                 // An element of a table: the array is written by its
-                // initialiser list alone, so a known index names a value.
+                // initializer list alone, so a known index names a value.
                 if (inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI)
                 {
                     if (static_cast<size_t> (inst.result) >= fn.valueTypes.size())

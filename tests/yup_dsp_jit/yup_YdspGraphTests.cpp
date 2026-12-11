@@ -9813,7 +9813,7 @@ TEST (YdspJitGraphTests, InPlaceBufferSeesItsOwnWritesAtAFixedIndex)
 
 TEST (YdspJitGraphTests, CounterWrapIdiomMatchesTheSourceForEveryOperatorAndStart)
 {
-    // `n = n + k; if (n cmp K) n = 0;` in the shape the optimiser turns into one
+    // `n = n + k; if (n cmp K) n = 0;` in the shape the optimizer turns into one
     // increment-and-wrap, and in the shapes it must leave alone: other steps
     // and operators, and a start value where the increment saturates.
     const char* operators[] { ">=", ">", "<", "<=" };

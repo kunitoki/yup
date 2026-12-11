@@ -37,6 +37,9 @@ struct YdspInputLimits
 
     /** The largest bundle, in bytes. */
     static constexpr int64 maxBundleBytes = 256 * 1024 * 1024;
+
+    /** The errors a YdspDiagnostics keeps. One more says that the rest is left out. */
+    static constexpr int maxErrors = 256;
 };
 
 } // namespace yup

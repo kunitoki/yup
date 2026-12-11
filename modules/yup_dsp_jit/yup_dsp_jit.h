@@ -61,7 +61,7 @@
 //==============================================================================
 /** Config: YUP_DSP_JIT_ENABLE_COMPILER
 
-    Set to 0 to leave the YDSP compiler out of the build: the language, its optimiser, the JIT
+    Set to 0 to leave the YDSP compiler out of the build: the language, its optimizer, the JIT
     and bundles. What remains runs the programs `yup_dsp_compiler generate` makes of patches
     when building, with YdspPatch, YdspProcessor and YdspAudioGraph: all an application that
     ships its patches compiled needs.
@@ -115,6 +115,7 @@
 #include "runtime/yup_YdspProcessRequest.h"
 #include "runtime/yup_YdspParameterInfo.h"
 #include "runtime/yup_YdspExecutionReport.h"
+#include "compiler/yup_YdspInputLimits.h"
 #include "compiler/yup_YdspDiagnostics.h"
 
 // Runtime: what a graph is made of
@@ -141,7 +142,6 @@
 
 // Compiler: the control-thread compile API
 #include "compiler/yup_YdspRecursionGuard.h"
-#include "compiler/yup_YdspInputLimits.h"
 #include "compiler/yup_YdspCompileOptions.h"
 #include "compiler/yup_YdspBundle.h"
 #include "compiler/yup_YdspProject.h"

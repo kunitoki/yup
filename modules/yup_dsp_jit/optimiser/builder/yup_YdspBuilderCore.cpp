@@ -354,7 +354,7 @@ bool bodyWritesArrayThroughCalls (const std::vector<YdspStmtPtr>& body,
 }
 
 /** Populates compile-time constant elements of a state array when only its
-    initialiser list writes it (the semantic analyzer has lowered that list
+    initializer list writes it (the semantic analyzer has lowered that list
     into literal assignments at the top of `init`), and nothing in `process`,
     processor functions, or event handlers assigns to it. */
 void populateConstantElements (const YdspAnalyzedProcessor& processor,

@@ -25,7 +25,7 @@ namespace yup
 {
 
 //==============================================================================
-/** The optimisation policy applied to a YDSP compilation.
+/** The optimization policy applied to a YDSP compilation.
 
     `automatic` selects the native target available on the compiler's host.
     It is spelt out instead of `auto`, which is a C++ keyword.
@@ -89,6 +89,10 @@ struct YdspCompileOptions
 
     /** Whether to emit an optimization report after compilation. */
     bool emitOptimizationReport = false;
+
+    /** Whether the diagnostics receive the assembly of every kernel, as info items.
+        Writing it out takes about a third of a compilation. */
+    bool emitAssemblyListing = false;
 
     /** Emit bounded trace recording. False removes all trace work from kernels.
         Trace strings and names are checked even when recording is disabled. */

@@ -182,7 +182,7 @@ TEST (YdspWasmBackendTests, StateAccumulatesAcrossBlocks)
 
 TEST (YdspWasmBackendTests, VectorizedStateBankMatchesScalarReference)
 {
-    // The automatic tier vectorises this constant-bound bank loop to f32x4
+    // The automatic tier vectorizes this constant-bound bank loop to f32x4
     // (the emscripten build compiles with -msimd128), so the module runs the
     // packed lowering: v128 load/store, f32x4 arithmetic, splats and the
     // shuffle-based horizontal reduction. Compare its output against the

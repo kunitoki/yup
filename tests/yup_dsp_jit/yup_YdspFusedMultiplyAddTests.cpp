@@ -110,7 +110,10 @@ std::vector<float> fmaRun (StringRef source, const std::vector<float>& input, St
 {
     YdspCompiler compiler;
 
-    auto result = compiler.compile (source);
+    YdspCompileOptions options;
+    options.emitAssemblyListing = listing != nullptr;
+
+    auto result = compiler.compile (source, options);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
     if (! result.wasOk())

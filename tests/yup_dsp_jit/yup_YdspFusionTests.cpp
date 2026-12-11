@@ -435,7 +435,7 @@ TEST (YdspFusionTests, GraphParameterAliasStillDrivesAFusedMember)
         EXPECT_FLOAT_EQ (input[static_cast<size_t> (i)] * 0.5f, output[static_cast<size_t> (i)]) << "sample " << i;
 }
 
-TEST (YdspFusionTests, FusesMembersCarryingStateInitialisersAndFunctions)
+TEST (YdspFusionTests, FusesMembersCarryingStateInitializersAndFunctions)
 {
     YdspCompiler compiler;
 
@@ -981,7 +981,7 @@ TEST (YdspFusionTests, FusesAMemberWithReverbSizedDelayRings)
 {
     // The shape that crashed: rings of the size a Schroeder reverb uses, so an
     // out-of-bounds state-array store lands well outside the node's slice rather
-    // than merely corrupting a neighbouring scalar.
+    // than merely corrupting a neighboring scalar.
     YdspCompiler compiler;
 
     auto graphOwner = fusionCompile (R"YDSP(

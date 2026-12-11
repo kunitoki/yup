@@ -20,8 +20,8 @@ flowchart LR
     processor --> formats["CLAP, VST3, AU, AUv3,<br/>LV2, AAX, standalone"]
 ```
 
-The patch goes through the whole compiler - parser, analysis, optimiser,
-vectoriser - and only its last step changes: where the JIT writes machine code,
+The patch goes through the whole compiler - parser, analysis, optimizer,
+vectorizer - and only its last step changes: where the JIT writes machine code,
 `generate` writes two files.
 
 | File | What it holds |
@@ -86,7 +86,7 @@ named after it. CMake stops when two patches share one.
 ### Leaving the compiler out
 
 `YUP_DSP_JIT_ENABLE_COMPILER=0` builds `yup_dsp_jit` without the language, the
-optimiser, the JIT and bundles. `YdspPatch`, `YdspProcessor` and
+optimizer, the JIT and bundles. `YdspPatch`, `YdspProcessor` and
 `YdspAudioGraph` remain, which is all a compiled patch needs. It is always 0 on
 iOS, where an application can't make code while running: compiled patches are
 how YDSP runs there.
@@ -141,11 +141,11 @@ to `params.<id>`, meters included.
 
 ## Speed and numbers
 
-The kernels are optimised twice. The YDSP optimiser does what it does for the
-JIT - it vectorises loops, runs the voices of a bank together, fuses
+The kernels are optimized twice. The YDSP optimizer does what it does for the
+JIT - it vectorizes loops, runs the voices of a bank together, fuses
 multiply-adds and removes the checks it can prove - and writes the result with
 SIMD intrinsics: SSE2, NEON or WebAssembly SIMD, four lanes on every target. The
-C compiler then optimises that, whatever the configuration of the build: a Debug
+C compiler then optimizes that, whatever the configuration of the build: a Debug
 application runs the kernels it will ship.
 
 It is given no license to change a result. The kernels are compiled without
@@ -158,8 +158,8 @@ place.
 | | JIT | Compiled |
 | --- | --- | --- |
 | Lanes | 4, or 8 with AVX2 | 4 |
-| Transcendentals of a vectorised loop | `sleef_library` | `sleef_library`, and the C library on WebAssembly and iOS |
-| Optimised for | The CPU it runs on | The flags the application is built with |
+| Transcendentals of a vectorized loop | `sleef_library` | `sleef_library`, and the C library on WebAssembly and iOS |
+| Optimized for | The CPU it runs on | The flags the application is built with |
 
 ## Debugging a patch
 
@@ -169,9 +169,9 @@ there, a debugger steps through the statements of the patch, and a profiler
 attributes time to its lines. Errors of the C compiler, should there be any,
 point at the patch as well.
 
-The kernels are always optimised, so stepping follows optimised code: it can
-jump between lines, run those of a vectorised loop more than once, and not show
-a value that was optimised away. Locals are the values of the compiler, not the
+The kernels are always optimized, so stepping follows optimized code: it can
+jump between lines, run those of a vectorized loop more than once, and not show
+a value that was optimized away. Locals are the values of the compiler, not the
 variables of the patch. What reliably works is breaking on a line and seeing
 where time goes.
 
@@ -181,11 +181,11 @@ generated code itself.
 ## Limits
 
 - Four lanes: an AVX2 host runs bank loops at half the width the JIT gives them.
-- The optimisation report of a graph is empty: it describes decisions of the
+- The optimization report of a graph is empty: it describes decisions of the
   compiler, which is not there.
 - Two patches generated as a class of the same name can't be linked in one
   binary.
-- With the Visual C++ compiler, Debug builds optimise the kernels through
+- With the Visual C++ compiler, Debug builds optimize the kernels through
   pragmas of the generated source.
 
 ## Related pages

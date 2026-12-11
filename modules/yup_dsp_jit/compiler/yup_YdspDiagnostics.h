@@ -158,6 +158,7 @@ public:
 
 private:
     std::vector<YdspDiagnostic> items;
+    int errorCount = 0;
     String currentSourceId;
     std::unordered_map<String, String> sources;
 };
