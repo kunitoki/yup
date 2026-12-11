@@ -2550,9 +2550,6 @@ void YdspAsmJitCodegenImpl<Traits>::loadFloatConst (const YdspFp& dst, double va
 //==============================================================================
 // Memory addressing
 
-// Emits a load or store of a state float/int slot, handling the AArch64
-// indexed-address-with-offset limitation by materializing the base. The
-// element type drives the scale (4 or 8 bytes) and the load/store width.
 template <typename Traits>
 void YdspAsmJitCodegenImpl<Traits>::emitStateAccess (YdspValueType type, bool isLoad, const asmjit::Reg& reg, int base, int indexValue)
 {
@@ -2619,7 +2616,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
     if (emitPlannedLowering (fn, inst, position))
         return;
 
-    // Tried in the order of how often a kernel has them. What none of them emits, a phi for one, has no code
     ignoreUnused (emitMemoryAccess (fn, inst, position)
                   || emitFloatArithmetic (fn, inst, position)
                   || emitIntArithmetic (fn, inst, position)
@@ -2639,7 +2635,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
         || elidedLoopOffsetAdds.count (position) != 0)
         return true;
 
-    // The preheader seeds an end-relative loop's offset itself.
     if (std::any_of (endRelativeLoops.begin(), endRelativeLoops.end(), [&] (const EndRelativeLoop& loop) { return loop.seed == position; }))
         return true;
 
@@ -2675,6 +2670,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
         const bool load = inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI;
         const int value = load ? inst.result : inst.b;
         const auto mem = memPtr (stateArraysReg, displacement->second);
+
         if (isVectorValue (value))
         {
             if (load)
@@ -2696,6 +2692,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
             else
                 storeGpToMem (mem, gp (value));
         }
+
         return true;
     }
 
@@ -2723,6 +2720,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
             else
                 cc->and_ (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));
         }
+
         return true;
     }
 
@@ -2742,8 +2740,10 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
         {
             cc->fnmsub (fp (inst.result), fp (inst.a), fp (inst.b), fp (product->second));
         }
+
         return true;
     }
+
     return false;
 }
 
@@ -2935,8 +2935,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMemoryAccess (const YdspIrFunction& fn, 
                 return true;
             }
 
-            // compile() planned a base for every stream slot referenced by
-            // the IR, so a miss here means the two scans disagree.
             YdspGp base = streamBase (blockIndex, isInput, inst.memIndex);
 
             if (! base.is_valid())
@@ -2978,6 +2976,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMemoryAccess (const YdspIrFunction& fn, 
 
             return true;
         }
+
         default:
             return false;
     }
@@ -2988,7 +2987,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitFloatArithmetic (const YdspIrFunction&, 
 {
     switch (inst.op)
     {
-        // ---- float arithmetic ----
         case YdspIrOp::addF:
         case YdspIrOp::subF:
         case YdspIrOp::mulF:
@@ -3004,7 +3002,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitFloatArithmetic (const YdspIrFunction&, 
 
         case YdspIrOp::modF:
         {
-            // a % b = a - trunc (a / b) * b
             floatBinary (YdspIrOp::divF, fp (inst.result), fp (inst.a), fp (inst.b));
             roundFloat (fp (inst.result), 3);
             floatBinary (YdspIrOp::mulF, fp (inst.result), fp (inst.result), fp (inst.b));
@@ -3027,9 +3024,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitFloatArithmetic (const YdspIrFunction&, 
 
         case YdspIrOp::clampF:
         {
-            // The clamped value goes second in both steps: an x86 min/max
-            // returns its second operand when either one is a NaN, so a NaN is
-            // passed through there too, as AArch64 and wasm do.
             if (isVectorValue (inst.result))
             {
                 YdspFp raised = newFpVector ("clampMax");
@@ -3072,6 +3066,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitFloatArithmetic (const YdspIrFunction&, 
             floatBinary (YdspIrOp::mulF, fp (inst.result), fp (inst.result), fp (inst.c));
             floatBinary (YdspIrOp::addF, fp (inst.result), fp (inst.result), fp (inst.a));
             return true;
+
         default:
             return false;
     }
@@ -3082,7 +3077,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitIntArithmetic (const YdspIrFunction&, co
 {
     switch (inst.op)
     {
-        // ---- int arithmetic ----
         case YdspIrOp::addI:
         case YdspIrOp::subI:
         case YdspIrOp::mulI:
@@ -3207,6 +3201,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitIntArithmetic (const YdspIrFunction&, co
             emitSelectIntOnFlags (YdspCond::kSignedLT, dst, negOne, dst);
             return true;
         }
+
         default:
             return false;
     }
@@ -3218,15 +3213,14 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
     switch (inst.op)
     {
         case YdspIrOp::constF:
-            // A packed constant would read 16 bytes from a 4-byte pool entry:
-            // the vectorizer keeps constants scalar and splats them instead.
             jassert (! isVectorValue (inst.result));
-
             loadFloatConst (fp (inst.result), inst.fvalue, valueTypes[static_cast<size_t> (inst.result)]);
             return true;
+
         case YdspIrOp::constI:
             cc->mov (gp (inst.result), asmjit::Imm (inst.ivalue));
             return true;
+
         case YdspIrOp::constB:
             cc->mov (gp (inst.result), asmjit::Imm (inst.bvalue ? 1 : 0));
             return true;
@@ -3234,21 +3228,27 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
         case YdspIrOp::loadBlockSize:
             moveGp (gp (inst.result), numSamplesReg);
             return true;
+
         case YdspIrOp::loadSampleRate:
             moveFloat (fp (inst.result), sampleRateReg);
             return true;
+
         case YdspIrOp::loadEventFieldF:
             loadFloatFromMem (fp (inst.result), memPtr (eventCtxReg, nativeEventPayloadOffset (inst.memIndex)));
             return true;
+
         case YdspIrOp::loadEventFieldI:
             loadGpFromMem (gp (inst.result), memPtr (eventCtxReg, nativeEventPayloadOffset (inst.memIndex)));
             return true;
+
         case YdspIrOp::storeEventFieldF:
             storeFloatToMem (memPtr (outputEventsReg, nativeEventPayloadOffset (inst.memIndex)), fp (inst.a));
             return true;
+
         case YdspIrOp::storeEventFieldI:
             storeGpToMem (memPtr (outputEventsReg, nativeEventPayloadOffset (inst.memIndex)), gp (inst.a));
             return true;
+
         case YdspIrOp::traceInt:
         case YdspIrOp::traceFloat:
         case YdspIrOp::traceCommit:
@@ -3256,11 +3256,14 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
             auto target = cc->new_gp64 ("traceFn");
             const bool integer = inst.op == YdspIrOp::traceInt;
             const bool commit = inst.op == YdspIrOp::traceCommit;
+
             loadExternalSymbol (target, commit ? reinterpret_cast<const void*> (&ydspTraceCommit)
                                        : integer ? reinterpret_cast<const void*> (&ydspTraceInt)
                                                  : reinterpret_cast<const void*> (&ydspTraceFloat));
+
             auto index = cc->new_gp32 ("traceIndex");
             cc->mov (index, asmjit::Imm (inst.memIndex));
+
             YdspGp integerValue;
             if (integer)
             {
@@ -3287,9 +3290,11 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
             }
             return true;
         }
+
         case YdspIrOp::emitEvent:
             emitEmitEvent (inst);
             return true;
+
         default:
             return false;
     }
@@ -3303,7 +3308,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
 
     switch (inst.op)
     {
-        // ---- conversions ----
         case YdspIrOp::itof:
             if (isVectorValue (inst.result))
                 vectorIntToFloat (fp (inst.result), fp (inst.a));
@@ -3358,7 +3362,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
             }
             return true;
 
-        // ---- moves ----
         case YdspIrOp::movF:
             if (isVectorValue (inst.result))
                 moveVector (fp (inst.result), fp (inst.a));
@@ -3374,7 +3377,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
                 moveGp (gp (inst.result), gp (inst.a));
             return true;
 
-        // ---- select ----
         case YdspIrOp::selectB:
         {
             if (isVectorValue (inst.result))
@@ -3386,13 +3388,8 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
                 return true;
             }
 
-            // Branchless on both targets: a select in a sample loop is almost
-            // always data dependent, so a branch diamond here would be an
-            // unpredictable branch per sample.
             const bool isFloatResult = isFloatValueType (valueTypes[static_cast<size_t> (inst.result)]);
 
-            // The subtraction that produced the tested value left its sign in
-            // the flags, and nothing since has touched them.
             if (const auto reused = flagReusingSelects.find ({ blockIndex, instIndex }); reused != flagReusingSelects.end())
             {
                 const auto cond = reused->second ? YdspCond::kSign : YdspCond::kNotSign;
@@ -3405,8 +3402,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
                 return true;
             }
 
-            // Consume the comparison's flags directly where that is legal,
-            // rather than reading back the 0/1 register it would produce.
             if (const auto it = fusedSelectCompares.find ({ blockIndex, instIndex }); it != fusedSelectCompares.end())
             {
                 const auto& compare = it->second;
@@ -3437,6 +3432,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
 
             return true;
         }
+
         default:
             return false;
     }
@@ -3450,7 +3446,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitComparison (const YdspIrFunction&, const
 
     switch (inst.op)
     {
-        // ---- logic ----
         case YdspIrOp::andB:
         case YdspIrOp::orB:
             if (isVectorValue (inst.result))
@@ -3472,7 +3467,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitComparison (const YdspIrFunction&, const
                 emitNotB (gp (inst.result), gp (inst.a));
             return true;
 
-        // ---- comparisons ----
         case YdspIrOp::eqF:
         case YdspIrOp::neF:
         case YdspIrOp::ltF:
@@ -3520,7 +3514,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitLaneMovement (const YdspIrFunction&, con
 
     switch (inst.op)
     {
-        // ---- lane movement ----
         case YdspIrOp::vsplat:
             if (zeroVectorSplats.count (position) != 0 && emitZeroVector (fp (inst.result)))
                 return true;
@@ -3586,10 +3579,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
 {
     switch (inst.op)
     {
-        // ---- intrinsics (SLEEF/libm calls) ----
-        // Scalar float32 values hit the SLEEF `u35` scalar function under
-        // fastMath and libm otherwise; widened values call the 4-lane SLEEF set
-        // (u35 under fastMath, u10 otherwise). See emitTranscendentalCall.
         case YdspIrOp::sinF:
         case YdspIrOp::cosF:
         case YdspIrOp::tanF:
@@ -3618,9 +3607,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
             emitLibmUnary (&::roundf, &::round, inst);
             return true;
 
-        // copysign is a bit-twiddle, but lowering it branch-free needs a
-        // float bitwise-op hook neither backend exposes yet; it stays on the
-        // scalar libm path for now (see the plan's Phase 4 note).
         case YdspIrOp::copysignF:
             emitLibmBinary (&::copysignf, &::copysign, inst);
             return true;
@@ -3716,10 +3702,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitLibmUnary (float (*f32fn) (float), doubl
 {
     const bool is64 = valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float64Type;
 
-    // Strict (fastMath off) promises 1-ULP behavior, but a float32 libm call is
-    // only ~1 ULP on some platforms (MSVC's tanhf() is ~1.1). Evaluate the
-    // float32 case in float64 and round once - <=0.5 ULP everywhere - while the
-    // default fastMath path keeps the cheaper float32 libm call.
     const bool promoteToDouble = ! is64 && activeFn != nullptr && ! activeFn->fastMath;
     const bool useDouble = is64 || promoteToDouble;
 
@@ -3769,8 +3751,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitLibmBinary (float (*f32fn) (float, float
 {
     const bool is64 = valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float64Type;
 
-    // See emitLibmUnary: strict float32 math is evaluated in float64 so the
-    // result is correctly rounded rather than trusting the platform tanhf() etc.
     const bool promoteToDouble = ! is64 && activeFn != nullptr && ! activeFn->fastMath;
     const bool useDouble = is64 || promoteToDouble;
 
@@ -3822,15 +3802,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitLibmBinary (float (*f32fn) (float, float
 
 //==============================================================================
 // SLEEF float32 math lowering
-//
-// Native builds link sleef_library, whose canonical names the module exports
-// (4-lane Sleef_<name>f4_u10/u35). Only the *widened* path uses SLEEF: a
-// transcendental on a widened float32 value calls the 4-lane set - u35 under
-// fastMath, u10 otherwise, so a strict (fastMath-off) vectorized loop keeps
-// ~1 ULP parity with libm. Scalar transcendentals use libm except for bounded
-// ARM64 fastMath exp lowering below. Measured SLEEF scalar calls (exp
-// on Apple silicon) regressed against platform libm.
-// float64 operands never leave libm either.
 
 namespace
 {
@@ -4129,10 +4100,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitInlineFastExp (const YdspIrInst& inst)
     {
         constexpr auto type = YdspValueType::float32Type;
 
-        // Minimax-style fit of e^x on [-1, 1] (degree 8, fp32-rounded
-        // coefficients, ~1.2e-7 abs error). Clenshaw-free Estrin form keeps the
-        // serial depth to four FMAs: two degree-3 chunks, then x^4 and x^8
-        // corrections.
         const double coeffs[9] = { 1.0,
                                    0.9999998807907104,
                                    0.4999999701976776,
@@ -4150,8 +4117,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitInlineFastExp (const YdspIrInst& inst)
             return reg;
         };
 
-        // |x| > 1 goes back to the libm call: the poly only models [-1, 1]. The
-        // branch is cold for the envelope and modal-decay uses this form targets.
         YdspFp absX = newFpOfType (type, "expAbsX");
         floatUnary (YdspIrOp::absF, absX, fp (inst.a), type);
 
@@ -4209,10 +4174,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTranscendentalCall (const YdspIrFunction
     {
         if constexpr (! Traits::isX64)
         {
-            // fastMath scalar float32 exp is inlined on AArch64 so the per-sample
-            // libm call (and the register spill round-trip the allocator wraps it
-            // in) can be measured against a straight-line form. See
-            // emitInlineFastExp.
             if (fn.fastMath && ! isBinary && inst.op == YdspIrOp::expF
                 && valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float32Type)
             {
@@ -4221,8 +4182,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTranscendentalCall (const YdspIrFunction
             }
         }
 
-        // Remaining scalar calls use platform libm; measured SLEEF scalar
-        // calls regressed against it (exp on Apple silicon).
         if (isBinary)
         {
             if (const auto* entry = sleefBinaryEntry (inst.op))
@@ -4241,8 +4200,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTranscendentalCall (const YdspIrFunction
         return;
     }
 
-    // Widened path: the 4-lane SLEEF set, u35 under fastMath with a fallback
-    // to u10 for the functions that only ship u10.
     const auto vectorSymbol = vectorMathSymbol (inst.op, fn.fastMath);
 
     if (vectorSymbol.isEmpty())
@@ -4261,13 +4218,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTranscendentalCall (const YdspIrFunction
     {
         if (activeVectorWidth == 8)
         {
-            // Split the 8-lane value into two 4-lane calls - SLEEF ships no
-            // 8-lane single-precision set. Each call clobbers the caller-saved
-            // vector registers, so an operand computed before the other call, or
-            // a result that must outlive it, would be read back from a clobbered
-            // register. Stage both operands and the first result through a small
-            // stack buffer instead, so nothing vector-shaped is left live in a
-            // register across a call.
             if (! sleefScratchReady)
             {
                 sleefScratch = cc->new_stack (64, 16, "sleefScratch");
@@ -4281,11 +4231,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTranscendentalCall (const YdspIrFunction
                 return mem;
             };
 
-            // Only the two operands that must outlive a call touch memory: the
-            // second call's input (staged before the first call) and the first
-            // call's result (staged before the second). Each half used by the
-            // call that is about to run stays in a register, so the per-site
-            // cost is one 16-byte store plus one 16-byte load.
             YdspFp loIn = newFp128 ("sleefLoIn");
             YdspFp hiIn = newFp128 ("sleefHiIn");
             cc->vextractf128 (loIn, a, asmjit::Imm (0));
@@ -4338,8 +4283,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTranscendentalCall (const YdspIrFunction
 template <typename Traits>
 void YdspAsmJitCodegenImpl<Traits>::emitEmitEvent (const YdspIrInst& inst)
 {
-    // AArch64's BLR only takes a register operand, so the target address
-    // must be materialized rather than passed as an immediate.
     YdspGp target = cc->new_gp64 ("fn");
     loadExternalSymbol (target, reinterpret_cast<const void*> (&ydspCommitOutputEvent));
 
@@ -4380,8 +4323,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTerminator (const YdspIrBlock& sourceBlo
             && header.termTarget2 == blockIndex + 1
             && fusedBranchCompares.count (sourceBlock.termTarget) != 0)
         {
-            // A comparison-only header has no effects to replay. Test at the
-            // latch and jump straight to the body; retain the entry guard.
             terminatorBlock = &header;
             compareBlockIndex = sourceBlock.termTarget;
         }
@@ -4389,10 +4330,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTerminator (const YdspIrBlock& sourceBlo
 
     const auto& block = *terminatorBlock;
 
-    // Blocks are emitted in index order, so a jump to blockIndex + 1 targets
-    // the label bound on the very next line: skip it and let the code fall
-    // through (asmjit's register allocator recovers the edge from the bound
-    // label).
     const auto isNextBlock = [blockIndex] (int target)
     {
         return target == blockIndex + 1;
@@ -4401,8 +4338,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTerminator (const YdspIrBlock& sourceBlo
     switch (block.term)
     {
         case YdspIrTerm::fallthrough:
-            // By definition the target is blockIndex + 1, which is exactly the
-            // label bound next - nothing to emit.
             return;
 
         case YdspIrTerm::branch:
@@ -4430,8 +4365,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTerminator (const YdspIrBlock& sourceBlo
 
                 if (endRelative != endRelativeLoops.end() && blockIndex == endRelative->latchBlock)
                 {
-                    // The increment set the flags, and the offset is zero
-                    // exactly when the last sample is done.
                     branchOnFlags (YdspCond::kNotEqual, true, thenLabel);
                     return;
                 }
@@ -4459,9 +4392,6 @@ void YdspAsmJitCodegenImpl<Traits>::emitTerminator (const YdspIrBlock& sourceBlo
                 return;
             }
 
-            // Falling through to whichever arm is physically next removes the
-            // unconditional jump; inverting the test is what makes the common
-            // "branch into the body, fall through to the exit" shape free.
             if (isNextBlock (block.termTarget))
             {
                 branchIfZero (gp (block.termCond), elseLabel);
@@ -4509,18 +4439,22 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegen::emit (const YdspTargetTriple&
     }
 
     const auto arch = target.architecture == YdspTargetArchitecture::x64 ? asmjit::Arch::kX64 : asmjit::Arch::kAArch64;
+
     const auto platform = target.operatingSystem == YdspTargetOperatingSystem::windowsTarget ? asmjit::Platform::kWindows
                         : target.operatingSystem == YdspTargetOperatingSystem::macosTarget   ? asmjit::Platform::kOSX
                                                                                              : asmjit::Platform::kLinux;
+
     const auto abi = target.operatingSystem == YdspTargetOperatingSystem::windowsTarget ? asmjit::PlatformABI::kMSVC
                    : target.operatingSystem == YdspTargetOperatingSystem::macosTarget   ? asmjit::PlatformABI::kDarwin
                                                                                         : asmjit::PlatformABI::kGNU;
+
     const asmjit::Environment environment (arch, asmjit::SubArch::kUnknown, asmjit::Vendor::kUnknown, platform, abi);
     auto result = target.architecture == YdspTargetArchitecture::x64
                     ? YdspAsmJitCodegenX64().emit (environment, fn, diagnostics, fn.isEventHandler, emitListing)
                     : YdspAsmJitCodegenARM64().emit (environment, fn, diagnostics, fn.isEventHandler, emitListing);
     if (! result && ! diagnostics.hasErrors())
         diagnostics.addError ({}, result.getErrorMessage());
+
     return result;
 }
 
@@ -4528,6 +4462,7 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegen::emit (const YdspTargetTriple&
 YdspTargetTriple YdspAsmJitCodegen::getNativeHostTarget() noexcept
 {
     YdspTargetTriple target;
+
 #if YUP_WINDOWS
     target.operatingSystem = YdspTargetOperatingSystem::windowsTarget;
 #elif YUP_MAC
@@ -4535,11 +4470,13 @@ YdspTargetTriple YdspAsmJitCodegen::getNativeHostTarget() noexcept
 #else
     target.operatingSystem = YdspTargetOperatingSystem::linuxTarget;
 #endif
-#if ASMJIT_ARCH_ARM == 64
+
+#if ASMJIT_ARCH_ARM
     target.architecture = YdspTargetArchitecture::arm64;
 #else
     target.architecture = YdspTargetArchitecture::x64;
 #endif
+
     return target;
 }
 
@@ -4553,6 +4490,7 @@ YdspKernelFn YdspAsmJitCodegen::load (asmjit::JitRuntime& runtime, const YdspTar
 
     if (target != getNativeHostTarget() || sizeof (void*) != 8)
         return fail ("Native artifact target does not match the current process");
+
     if (artifact.code.empty())
         return fail ("Native artifact has no code");
 
@@ -4561,9 +4499,11 @@ YdspKernelFn YdspAsmJitCodegen::load (asmjit::JitRuntime& runtime, const YdspTar
     {
         if (symbol.offset > bytes.size() || bytes.size() - static_cast<size_t> (symbol.offset) < sizeof (uint64_t))
             return fail ("Native artifact has an invalid symbol offset");
+
         const auto* address = nativeSymbolAddress (symbol.name);
         if (address == nullptr)
             return fail ("Unknown native helper: " + symbol.name);
+
         const auto bits = static_cast<uint64_t> (reinterpret_cast<uintptr_t> (address));
         std::memcpy (bytes.data() + symbol.offset, &bits, sizeof (bits));
     }
@@ -4571,7 +4511,7 @@ YdspKernelFn YdspAsmJitCodegen::load (asmjit::JitRuntime& runtime, const YdspTar
     asmjit::CodeHolder code;
     if (code.init (runtime.environment(), runtime.cpu_features()) != asmjit::kErrorOk)
         return fail ("Failed to initialize native artifact loader");
-    // An architecture assembler is only used to copy already-emitted bytes.
+
     asmjit::Error error;
     if (target.architecture == YdspTargetArchitecture::x64)
     {
@@ -4583,9 +4523,11 @@ YdspKernelFn YdspAsmJitCodegen::load (asmjit::JitRuntime& runtime, const YdspTar
         asmjit::a64::Assembler emitter (&code);
         error = emitter.embed (bytes.data(), bytes.size());
     }
+
     YdspKernelFn result = nullptr;
     if (error != asmjit::kErrorOk || runtime.add (&result, &code) != asmjit::kErrorOk)
         return fail ("Failed to install native artifact");
+
     return result;
 }
 
@@ -4593,6 +4535,7 @@ YdspKernelFn YdspAsmJitCodegen::compile (asmjit::JitRuntime& runtime, const Ydsp
 {
     if (generatedCodeSize != nullptr)
         *generatedCodeSize = 0;
+
     auto artifact = runtime.environment().arch() == asmjit::Arch::kX64
                       ? YdspAsmJitCodegenX64().emit (runtime.environment(), fn, diagnostics, fn.isEventHandler, emitListing)
                       : YdspAsmJitCodegenARM64().emit (runtime.environment(), fn, diagnostics, fn.isEventHandler, emitListing);
@@ -4602,8 +4545,10 @@ YdspKernelFn YdspAsmJitCodegen::compile (asmjit::JitRuntime& runtime, const Ydsp
             diagnostics.addError ({}, artifact.getErrorMessage());
         return nullptr;
     }
+
     if (generatedCodeSize != nullptr)
         *generatedCodeSize = artifact.getReference().code.size();
+
     return load (runtime, getNativeHostTarget(), artifact.getReference(), diagnostics);
 }
 

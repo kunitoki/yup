@@ -48,14 +48,15 @@ protected:
         return ydsp_i32x4_load (lanes);
     }
 
-    static std::array<float, 4> lanesOf (ydsp_f32x4 value)
+    // Two names, not one overloaded: WebAssembly has a single type for the lanes of floats and of integers
+    static std::array<float, 4> floatLanesOf (ydsp_f32x4 value)
     {
         std::array<float, 4> lanes {};
         ydsp_f32x4_store (lanes.data(), value);
         return lanes;
     }
 
-    static std::array<int32_t, 4> lanesOf (ydsp_i32x4 value)
+    static std::array<int32_t, 4> intLanesOf (ydsp_i32x4 value)
     {
         std::array<int32_t, 4> lanes {};
         ydsp_i32x4_store (lanes.data(), value);
@@ -150,7 +151,7 @@ TEST_F (YdspKernelSupportTests, FloatsOutOfRangeSaturateAndNanIsZero)
     EXPECT_EQ (maxInt64, ydsp_f32_to_i64 (infinity));
     EXPECT_EQ (minInt64, ydsp_f64_to_i64 (-1.0e300));
 
-    const auto lanes = lanesOf (ydsp_i32x4_from_f32x4 (floats (nan, infinity, -infinity, -2.75f)));
+    const auto lanes = intLanesOf (ydsp_i32x4_from_f32x4 (floats (nan, infinity, -infinity, -2.75f)));
     EXPECT_EQ (0, lanes[0]);
     EXPECT_EQ (maxInt32, lanes[1]);
     EXPECT_EQ (minInt32, lanes[2]);
@@ -169,13 +170,13 @@ TEST_F (YdspKernelSupportTests, FusedMultiplyAddRoundsOnce)
     EXPECT_EQ (expected, ydsp_fma_f32 (a, b, c));
     EXPECT_EQ (-expected, ydsp_fmsub_f32 (a, b, 1.0f));
 
-    const auto fused = lanesOf (ydsp_f32x4_fma (floats (a, 2.0f, a, 0.0f), floats (b, 3.0f, b, 5.0f), floats (c, 1.0f, c, 4.0f)));
+    const auto fused = floatLanesOf (ydsp_f32x4_fma (floats (a, 2.0f, a, 0.0f), floats (b, 3.0f, b, 5.0f), floats (c, 1.0f, c, 4.0f)));
     EXPECT_EQ (expected, fused[0]);
     EXPECT_EQ (7.0f, fused[1]);
     EXPECT_EQ (expected, fused[2]);
     EXPECT_EQ (4.0f, fused[3]);
 
-    const auto subtracted = lanesOf (ydsp_f32x4_fmsub (floats (a, 2.0f, 0.0f, 1.0f), floats (b, 3.0f, 5.0f, 1.0f), floats (1.0f, 1.0f, 4.0f, 1.0f)));
+    const auto subtracted = floatLanesOf (ydsp_f32x4_fmsub (floats (a, 2.0f, 0.0f, 1.0f), floats (b, 3.0f, 5.0f, 1.0f), floats (1.0f, 1.0f, 4.0f, 1.0f)));
     EXPECT_EQ (-expected, subtracted[0]);
     EXPECT_EQ (-5.0f, subtracted[1]);
     EXPECT_EQ (4.0f, subtracted[2]);
@@ -219,28 +220,28 @@ TEST_F (YdspKernelSupportTests, FloatLanesComputeEachValue)
     const auto a = floats (1.0f, -2.0f, 3.5f, -0.0f);
     const auto b = floats (4.0f, 0.5f, -3.5f, 2.0f);
 
-    EXPECT_EQ ((std::array<float, 4> { 5.0f, -1.5f, 0.0f, 2.0f }), lanesOf (ydsp_f32x4_add (a, b)));
-    EXPECT_EQ ((std::array<float, 4> { -3.0f, -2.5f, 7.0f, -2.0f }), lanesOf (ydsp_f32x4_sub (a, b)));
-    EXPECT_EQ ((std::array<float, 4> { 4.0f, -1.0f, -12.25f, -0.0f }), lanesOf (ydsp_f32x4_mul (a, b)));
-    EXPECT_EQ ((std::array<float, 4> { 0.25f, -4.0f, -1.0f, -0.0f }), lanesOf (ydsp_f32x4_div (a, b)));
-    EXPECT_EQ ((std::array<float, 4> { 1.0f, -2.0f, -3.5f, -0.0f }), lanesOf (ydsp_f32x4_min (a, b)));
-    EXPECT_EQ ((std::array<float, 4> { 4.0f, 0.5f, 3.5f, 2.0f }), lanesOf (ydsp_f32x4_max (a, b)));
-    EXPECT_EQ ((std::array<float, 4> { 1.0f, 2.0f, 3.5f, 0.0f }), lanesOf (ydsp_f32x4_abs (a)));
-    EXPECT_EQ ((std::array<float, 4> { 2.0f, 1.0f, 3.0f, 4.0f }), lanesOf (ydsp_f32x4_sqrt (floats (4.0f, 1.0f, 9.0f, 16.0f))));
-    EXPECT_EQ ((std::array<float, 4> { 1.0f, -2.0f, 3.0f, -3.0f }), lanesOf (ydsp_f32x4_floor (floats (1.5f, -1.5f, 3.0f, -2.5f))));
-    EXPECT_EQ ((std::array<float, 4> { 2.0f, -1.0f, 3.0f, -2.0f }), lanesOf (ydsp_f32x4_ceil (floats (1.5f, -1.5f, 3.0f, -2.5f))));
-    EXPECT_EQ ((std::array<float, 4> { 2.0f, -2.0f, 3.0f, -2.0f }), lanesOf (ydsp_f32x4_rint (floats (1.5f, -1.5f, 3.0f, -2.5f))));
+    EXPECT_EQ ((std::array<float, 4> { 5.0f, -1.5f, 0.0f, 2.0f }), floatLanesOf (ydsp_f32x4_add (a, b)));
+    EXPECT_EQ ((std::array<float, 4> { -3.0f, -2.5f, 7.0f, -2.0f }), floatLanesOf (ydsp_f32x4_sub (a, b)));
+    EXPECT_EQ ((std::array<float, 4> { 4.0f, -1.0f, -12.25f, -0.0f }), floatLanesOf (ydsp_f32x4_mul (a, b)));
+    EXPECT_EQ ((std::array<float, 4> { 0.25f, -4.0f, -1.0f, -0.0f }), floatLanesOf (ydsp_f32x4_div (a, b)));
+    EXPECT_EQ ((std::array<float, 4> { 1.0f, -2.0f, -3.5f, -0.0f }), floatLanesOf (ydsp_f32x4_min (a, b)));
+    EXPECT_EQ ((std::array<float, 4> { 4.0f, 0.5f, 3.5f, 2.0f }), floatLanesOf (ydsp_f32x4_max (a, b)));
+    EXPECT_EQ ((std::array<float, 4> { 1.0f, 2.0f, 3.5f, 0.0f }), floatLanesOf (ydsp_f32x4_abs (a)));
+    EXPECT_EQ ((std::array<float, 4> { 2.0f, 1.0f, 3.0f, 4.0f }), floatLanesOf (ydsp_f32x4_sqrt (floats (4.0f, 1.0f, 9.0f, 16.0f))));
+    EXPECT_EQ ((std::array<float, 4> { 1.0f, -2.0f, 3.0f, -3.0f }), floatLanesOf (ydsp_f32x4_floor (floats (1.5f, -1.5f, 3.0f, -2.5f))));
+    EXPECT_EQ ((std::array<float, 4> { 2.0f, -1.0f, 3.0f, -2.0f }), floatLanesOf (ydsp_f32x4_ceil (floats (1.5f, -1.5f, 3.0f, -2.5f))));
+    EXPECT_EQ ((std::array<float, 4> { 2.0f, -2.0f, 3.0f, -2.0f }), floatLanesOf (ydsp_f32x4_rint (floats (1.5f, -1.5f, 3.0f, -2.5f))));
 
-    const auto negated = lanesOf (ydsp_f32x4_neg (a));
+    const auto negated = floatLanesOf (ydsp_f32x4_neg (a));
     EXPECT_EQ (-1.0f, negated[0]);
     EXPECT_EQ (2.0f, negated[1]);
     EXPECT_FALSE (std::signbit (negated[3]));
 
-    EXPECT_EQ ((std::array<float, 4> { 5.0f, 5.0f, 5.0f, 5.0f }), lanesOf (ydsp_f32x4_splat (5.0f)));
-    EXPECT_EQ ((std::array<float, 4> { 10.0f, 11.0f, 12.0f, 13.0f }), lanesOf (ydsp_f32x4_ramp (10.0f)));
-    EXPECT_EQ ((std::array<float, 4> { 0.0f, 0.0f, 0.0f, 0.0f }), lanesOf (ydsp_f32x4_zero()));
+    EXPECT_EQ ((std::array<float, 4> { 5.0f, 5.0f, 5.0f, 5.0f }), floatLanesOf (ydsp_f32x4_splat (5.0f)));
+    EXPECT_EQ ((std::array<float, 4> { 10.0f, 11.0f, 12.0f, 13.0f }), floatLanesOf (ydsp_f32x4_ramp (10.0f)));
+    EXPECT_EQ ((std::array<float, 4> { 0.0f, 0.0f, 0.0f, 0.0f }), floatLanesOf (ydsp_f32x4_zero()));
     EXPECT_EQ (3.5f, ydsp_f32x4_extract (a, 2));
-    EXPECT_EQ ((std::array<float, 4> { 1.0f, 9.0f, 3.5f, -0.0f }), lanesOf (ydsp_f32x4_insert (a, 1, 9.0f)));
+    EXPECT_EQ ((std::array<float, 4> { 1.0f, 9.0f, 3.5f, -0.0f }), floatLanesOf (ydsp_f32x4_insert (a, 1, 9.0f)));
     EXPECT_EQ (10.0f, ydsp_f32x4_reduce_add (floats (1.0f, 2.0f, 3.0f, 4.0f)));
 }
 
@@ -251,15 +252,15 @@ TEST_F (YdspKernelSupportTests, ComparisonsSelectWholeLanes)
     const auto yes = floats (10.0f, 20.0f, 30.0f, 40.0f);
     const auto no = floats (-1.0f, -2.0f, -3.0f, -4.0f);
 
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, 0, 0, 0 }), lanesOf (ydsp_f32x4_eq (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 0, -1, -1, -1 }), lanesOf (ydsp_f32x4_ne (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 0, -1, 0, 0 }), lanesOf (ydsp_f32x4_lt (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, -1, 0, 0 }), lanesOf (ydsp_f32x4_le (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 0, 0, -1, 0 }), lanesOf (ydsp_f32x4_gt (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, 0, -1, 0 }), lanesOf (ydsp_f32x4_ge (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, 0, 0, 0 }), intLanesOf (ydsp_f32x4_eq (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 0, -1, -1, -1 }), intLanesOf (ydsp_f32x4_ne (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 0, -1, 0, 0 }), intLanesOf (ydsp_f32x4_lt (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, -1, 0, 0 }), intLanesOf (ydsp_f32x4_le (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 0, 0, -1, 0 }), intLanesOf (ydsp_f32x4_gt (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, 0, -1, 0 }), intLanesOf (ydsp_f32x4_ge (a, b)));
 
-    EXPECT_EQ ((std::array<float, 4> { -1.0f, 20.0f, -3.0f, -4.0f }), lanesOf (ydsp_f32x4_select (ydsp_f32x4_lt (a, b), yes, no)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 7, -2, 7, -4 }), lanesOf (ydsp_i32x4_select (ints (-1, 0, -1, 0), ydsp_i32x4_splat (7), ints (-1, -2, -3, -4))));
+    EXPECT_EQ ((std::array<float, 4> { -1.0f, 20.0f, -3.0f, -4.0f }), floatLanesOf (ydsp_f32x4_select (ydsp_f32x4_lt (a, b), yes, no)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 7, -2, 7, -4 }), intLanesOf (ydsp_i32x4_select (ints (-1, 0, -1, 0), ydsp_i32x4_splat (7), ints (-1, -2, -3, -4))));
 }
 
 TEST_F (YdspKernelSupportTests, IntLanesComputeEachValue)
@@ -267,53 +268,53 @@ TEST_F (YdspKernelSupportTests, IntLanesComputeEachValue)
     const auto a = ints (1, -2, maxInt32, minInt32);
     const auto b = ints (3, 5, 1, -1);
 
-    EXPECT_EQ ((std::array<int32_t, 4> { 4, 3, minInt32, maxInt32 }), lanesOf (ydsp_i32x4_add (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 4, 3, maxInt32, minInt32 }), lanesOf (ydsp_i32x4_add_sat (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { -2, -7, maxInt32 - 1, minInt32 + 1 }), lanesOf (ydsp_i32x4_sub (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { -2, -7, maxInt32 - 1, minInt32 + 1 }), lanesOf (ydsp_i32x4_sub_sat (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 3, -10, maxInt32, minInt32 }), lanesOf (ydsp_i32x4_mul (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 3, -10, maxInt32, maxInt32 }), lanesOf (ydsp_i32x4_mul_sat (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, 2, -maxInt32, maxInt32 }), lanesOf (ydsp_i32x4_neg (a)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 1, 2, maxInt32, maxInt32 }), lanesOf (ydsp_i32x4_abs (a)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 1, -2, 1, minInt32 }), lanesOf (ydsp_i32x4_min (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 3, 5, maxInt32, -1 }), lanesOf (ydsp_i32x4_max (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 4, 3, minInt32, maxInt32 }), intLanesOf (ydsp_i32x4_add (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 4, 3, maxInt32, minInt32 }), intLanesOf (ydsp_i32x4_add_sat (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -2, -7, maxInt32 - 1, minInt32 + 1 }), intLanesOf (ydsp_i32x4_sub (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -2, -7, maxInt32 - 1, minInt32 + 1 }), intLanesOf (ydsp_i32x4_sub_sat (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 3, -10, maxInt32, minInt32 }), intLanesOf (ydsp_i32x4_mul (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 3, -10, maxInt32, maxInt32 }), intLanesOf (ydsp_i32x4_mul_sat (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, 2, -maxInt32, maxInt32 }), intLanesOf (ydsp_i32x4_neg (a)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 1, 2, maxInt32, maxInt32 }), intLanesOf (ydsp_i32x4_abs (a)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 1, -2, 1, minInt32 }), intLanesOf (ydsp_i32x4_min (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 3, 5, maxInt32, -1 }), intLanesOf (ydsp_i32x4_max (a, b)));
 
-    EXPECT_EQ ((std::array<int32_t, 4> { 1, 4, 1, -1 }), lanesOf (ydsp_i32x4_and (ints (3, 6, 1, -1), ints (5, 12, -1, -1))));
-    EXPECT_EQ ((std::array<int32_t, 4> { 7, 14, -1, -1 }), lanesOf (ydsp_i32x4_or (ints (3, 6, 1, -1), ints (5, 12, -1, -1))));
-    EXPECT_EQ ((std::array<int32_t, 4> { 6, 10, -2, 0 }), lanesOf (ydsp_i32x4_xor (ints (3, 6, 1, -1), ints (5, 12, -1, -1))));
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, 0, -2, 1 }), lanesOf (ydsp_i32x4_not (ints (0, -1, 1, -2))));
+    EXPECT_EQ ((std::array<int32_t, 4> { 1, 4, 1, -1 }), intLanesOf (ydsp_i32x4_and (ints (3, 6, 1, -1), ints (5, 12, -1, -1))));
+    EXPECT_EQ ((std::array<int32_t, 4> { 7, 14, -1, -1 }), intLanesOf (ydsp_i32x4_or (ints (3, 6, 1, -1), ints (5, 12, -1, -1))));
+    EXPECT_EQ ((std::array<int32_t, 4> { 6, 10, -2, 0 }), intLanesOf (ydsp_i32x4_xor (ints (3, 6, 1, -1), ints (5, 12, -1, -1))));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, 0, -2, 1 }), intLanesOf (ydsp_i32x4_not (ints (0, -1, 1, -2))));
 
-    EXPECT_EQ ((std::array<int32_t, 4> { 4, -8, 12, 0 }), lanesOf (ydsp_i32x4_shl (ints (1, -2, 3, 0), 34)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 2, -2, 0, -1 }), lanesOf (ydsp_i32x4_shr (ints (8, -8, 3, -1), 2)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 2, 8, 3, minInt32 }), lanesOf (ydsp_i32x4_shl_lanes (ints (1, 2, 3, 1), ints (1, 2, 32, 31))));
-    EXPECT_EQ ((std::array<int32_t, 4> { 4, -1, 3, -1 }), lanesOf (ydsp_i32x4_shr_lanes (ints (8, -8, 3, minInt32), ints (1, 3, 32, 31))));
+    EXPECT_EQ ((std::array<int32_t, 4> { 4, -8, 12, 0 }), intLanesOf (ydsp_i32x4_shl (ints (1, -2, 3, 0), 34)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 2, -2, 0, -1 }), intLanesOf (ydsp_i32x4_shr (ints (8, -8, 3, -1), 2)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 2, 8, 3, minInt32 }), intLanesOf (ydsp_i32x4_shl_lanes (ints (1, 2, 3, 1), ints (1, 2, 32, 31))));
+    EXPECT_EQ ((std::array<int32_t, 4> { 4, -1, 3, -1 }), intLanesOf (ydsp_i32x4_shr_lanes (ints (8, -8, 3, minInt32), ints (1, 3, 32, 31))));
 
-    EXPECT_EQ ((std::array<int32_t, 4> { 0, 0, 0, 0 }), lanesOf (ydsp_i32x4_eq (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, -1, -1, -1 }), lanesOf (ydsp_i32x4_ne (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, -1, 0, -1 }), lanesOf (ydsp_i32x4_lt (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, -1, 0, -1 }), lanesOf (ydsp_i32x4_le (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 0, 0, -1, 0 }), lanesOf (ydsp_i32x4_gt (a, b)));
-    EXPECT_EQ ((std::array<int32_t, 4> { 0, 0, -1, 0 }), lanesOf (ydsp_i32x4_ge (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 0, 0, 0, 0 }), intLanesOf (ydsp_i32x4_eq (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, -1, -1, -1 }), intLanesOf (ydsp_i32x4_ne (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, -1, 0, -1 }), intLanesOf (ydsp_i32x4_lt (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, -1, 0, -1 }), intLanesOf (ydsp_i32x4_le (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 0, 0, -1, 0 }), intLanesOf (ydsp_i32x4_gt (a, b)));
+    EXPECT_EQ ((std::array<int32_t, 4> { 0, 0, -1, 0 }), intLanesOf (ydsp_i32x4_ge (a, b)));
 
     // A negative index is above every length once unsigned, which is how a bounds check rejects it
-    EXPECT_EQ ((std::array<int32_t, 4> { -1, 0, 0, 0 }), lanesOf (ydsp_i32x4_ltu (ints (1, -1, 9, 8), ydsp_i32x4_splat (8))));
+    EXPECT_EQ ((std::array<int32_t, 4> { -1, 0, 0, 0 }), intLanesOf (ydsp_i32x4_ltu (ints (1, -1, 9, 8), ydsp_i32x4_splat (8))));
 
-    EXPECT_EQ ((std::array<float, 4> { 1.0f, -2.0f, 0.0f, 100.0f }), lanesOf (ydsp_f32x4_from_i32x4 (ints (1, -2, 0, 100))));
-    EXPECT_EQ ((std::array<int32_t, 4> { 1, -2, 0, 100 }), lanesOf (ydsp_i32x4_from_f32x4_bounded (floats (1.9f, -2.9f, 0.0f, 100.0f))));
-    EXPECT_EQ ((std::array<int32_t, 4> { 0x3f800000, 0, 0x40000000, minInt32 }), lanesOf (ydsp_i32x4_cast_f32x4 (floats (1.0f, 0.0f, 2.0f, -0.0f))));
-    EXPECT_EQ ((std::array<float, 4> { 1.0f, 0.0f, 2.0f, 4.0f }), lanesOf (ydsp_f32x4_cast_i32x4 (ints (0x3f800000, 0, 0x40000000, 0x40800000))));
+    EXPECT_EQ ((std::array<float, 4> { 1.0f, -2.0f, 0.0f, 100.0f }), floatLanesOf (ydsp_f32x4_from_i32x4 (ints (1, -2, 0, 100))));
+    EXPECT_EQ ((std::array<int32_t, 4> { 1, -2, 0, 100 }), intLanesOf (ydsp_i32x4_from_f32x4_bounded (floats (1.9f, -2.9f, 0.0f, 100.0f))));
+    EXPECT_EQ ((std::array<int32_t, 4> { 0x3f800000, 0, 0x40000000, minInt32 }), intLanesOf (ydsp_i32x4_cast_f32x4 (floats (1.0f, 0.0f, 2.0f, -0.0f))));
+    EXPECT_EQ ((std::array<float, 4> { 1.0f, 0.0f, 2.0f, 4.0f }), floatLanesOf (ydsp_f32x4_cast_i32x4 (ints (0x3f800000, 0, 0x40000000, 0x40800000))));
 }
 
 TEST_F (YdspKernelSupportTests, LaneTranscendentalsAreThoseOfEachValue)
 {
     const auto values = floats (0.1f, 0.5f, 1.0f, 2.0f);
-    const auto sines = lanesOf (ydsp_f32x4_sin_u10 (values));
-    const auto fastSines = lanesOf (ydsp_f32x4_sin_u35 (values));
-    const auto powers = lanesOf (ydsp_f32x4_pow_u10 (values, ydsp_f32x4_splat (2.0f)));
+    const auto sines = floatLanesOf (ydsp_f32x4_sin_u10 (values));
+    const auto fastSines = floatLanesOf (ydsp_f32x4_sin_u35 (values));
+    const auto powers = floatLanesOf (ydsp_f32x4_pow_u10 (values, ydsp_f32x4_splat (2.0f)));
 
     for (size_t lane = 0; lane < 4; ++lane)
     {
-        const auto value = lanesOf (values)[lane];
+        const auto value = floatLanesOf (values)[lane];
 
         EXPECT_NEAR (std::sin (value), sines[lane], 1.0e-6f);
         EXPECT_NEAR (std::sin (value), fastSines[lane], 1.0e-5f);

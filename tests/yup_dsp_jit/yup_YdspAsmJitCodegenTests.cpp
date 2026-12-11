@@ -893,12 +893,13 @@ TEST (YdspAsmJitCodegenTests, IntegerImmediateOperandsPreserveSignedArithmetic)
     for (size_t i = 0; i < input.size(); ++i)
         EXPECT_EQ (static_cast<float> (((static_cast<int> (input[i]) + 7) - 3) & 511), output[i]);
 
-#if ASMJIT_ARCH_ARM == 64
+#if ASMJIT_ARCH_ARM
     bool sawImmediateMask = false;
     for (const auto& line : StringArray::fromLines (kernel.asmText))
         sawImmediateMask |= line.trimStart().startsWith ("and ") && line.contains (", 511");
     EXPECT_TRUE (sawImmediateMask) << kernel.asmText;
 #endif
+
     dumpAsmOnFailureCodegen (kernel);
 }
 
@@ -1768,7 +1769,7 @@ TEST (YdspAsmJitCodegenTests, WideIntegerOperandsDoNotSignExtendUnsignedMasks)
     dumpAsmOnFailureCodegen (kernel);
 }
 
-#if ASMJIT_ARCH_ARM == 64
+#if ASMJIT_ARCH_ARM
 TEST (YdspAsmJitCodegenTests, FusedNegatedAddendPreservesSignedZero)
 {
     YdspDiagnostics diagnostics;

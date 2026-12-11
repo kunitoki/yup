@@ -1986,161 +1986,36 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProject (const
     return result;
 }
 
-ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project, StringRef mainOverride, bool validationOnly, YdspGeneratedSource* generatedOutput, const YdspGenerateOptions* generateOptions)
+/** Reads the files a program imports, each of them once, and merges what they declare into it.
+
+    The files are read and parsed on the thread pool when there is one. Merging them is single
+    threaded and follows the order of the imports, so the result does not depend on the pool.
+*/
+class YdspCompiler::ImportResolver
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
-
-    auto& optimizationReport = pimpl->optimizationReport;
-    YdspCompileTimer compileTimer (optimizationReport, options.emitOptimizationReport);
-    auto target = selectTarget (options, pimpl->hostTarget);
-
-    // A generated program is one source for every target: four lanes, which
-    // SSE2, ASIMD and WebAssembly SIMD all have, and a fused multiply-add its
-    // helpers round once wherever it is compiled.
-    if (generatedOutput != nullptr)
+public:
+    /** sourceIdsToUse names the sources of a bundle by their path: the imports are added to it. */
+    ImportResolver (YdspDiagnostics& diagnosticsToUse,
+                    const YdspCompileOptions& optionsToUse,
+                    ThreadPool* threadPoolToUse,
+                    YdspBundle* bundleOutputToUse,
+                    const YdspBundle* bundleInputToUse,
+                    const YdspProject* projectToUse,
+                    std::unordered_map<String, String>& sourceIdsToUse)
+        : diagnostics (diagnosticsToUse)
+        , options (optionsToUse)
+        , threadPool (threadPoolToUse)
+        , bundleOutput (bundleOutputToUse)
+        , bundleInput (bundleInputToUse)
+        , project (projectToUse)
+        , sourceIds (sourceIdsToUse)
     {
-        target = {};
-        target.vectorWidth = 4;
-        target.supportsFusedMultiplyAdd = true;
     }
 
-    // fastMath is the default everywhere, wasm included. The wasm backend
-    // neither links sleef_library nor widens transcendentals (vector math is
-    // off there), so on wasm the flag's practical effects are scalar float32
-    // contraction - a target without a fused multiply-add instruction expands
-    // the fused op through the exact float64 sequence, so it still rounds once
-    // and stays bit-stable with the native default - plus the usual fast-math
-    // algebraic rewrites.
-    const bool fastMath = options.fastMath;
-
-    if (options.emitOptimizationReport)
+    /** Resolves the imports of a program, and of what it imports. Errors are reported to the diagnostics. */
+    void resolve (YdspProgram& program, StringRef importBasePath)
     {
-        optimizationReport.optimizationTier = options.optimizationTier;
-        optimizationReport.fastMath = fastMath;
-        optimizationReport.selectedIsa = target.target;
-        optimizationReport.selectedMicroarchitecture = pimpl->hostTarget.microarchitecture;
-        optimizationReport.vectorWidth = target.vectorWidth;
-        optimizationReport.rejectedTransforms = target.rejectedTransforms;
-        optimizationReport.cacheDecision = "No persistent native-code cache is configured";
-        optimizationReport.benchmarkDecision = "No benchmark feedback was supplied";
-    }
-
-    auto& diagnostics = pimpl->diagnostics;
-    const auto sourcePath = String (importBasePath);
-    const auto sourceId = bundleInput != nullptr ? sourcePath
-                        : sourcePath.isNotEmpty() && ! File::getCurrentWorkingDirectory().getChildFile (sourcePath).isDirectory()
-                            ? File::getCurrentWorkingDirectory().getChildFile (sourcePath).getFullPathName()
-                            : String ("<memory>");
-    diagnostics.setSource (source, sourceId);
-
-    if (bundleOutput != nullptr)
-        bundleOutput->sources.push_back ({ "source-0", String (source), true });
-
-    const auto resolvePath = [&] (const String& spelling, const String& parent)
-    {
-        if (bundleInput != nullptr)
-        {
-            for (const auto& edge : bundleInput->importEdges)
-                if (edge.importingSourceId == parent && edge.spelling == spelling)
-                    return edge.importedSourceId;
-            return String();
-        }
-        return resolveImportPath (spelling, parent);
-    };
-
-    const auto parseSource = [&] (const String& text, const String& path)
-    {
-        if (exceedsSourceLimit (text))
-        {
-            diagnostics.setSource ({}, path);
-            diagnostics.addError ({}, "Source is too large");
-            return std::unique_ptr<YdspProgram>();
-        }
-
-        diagnostics.setSource (text, path);
-        YdspLexer lexer (text, diagnostics);
-        auto tokens = lexer.tokenize();
-        if (diagnostics.hasErrors())
-            return std::unique_ptr<YdspProgram>();
-        YdspParser parser (std::move (tokens), diagnostics);
-        return parser.parseProgram();
-    };
-
-    String rootPath = sourceId;
-    std::unique_ptr<YdspProgram> program;
-    if (project == nullptr)
-    {
-        program = parseSource (String (source), sourceId);
-    }
-    else
-    {
-        const auto main = String (mainOverride).isNotEmpty() ? String (mainOverride) : project->getMain();
-        for (const auto& path : project->getSources())
-        {
-            const auto file = project->getFile().getParentDirectory().getChildFile (path);
-            const auto overlay = options.sourceOverrides.find (file.getFullPathName());
-            FileInputStream stream (file);
-            if (overlay == options.sourceOverrides.end() && stream.failedToOpen())
-            {
-                diagnostics.setSource ({}, file.getFullPathName());
-                diagnostics.addError ({}, "Cannot read project source");
-                return makeResultValueFail (diagnostics.toString());
-            }
-            if (overlay == options.sourceOverrides.end() && stream.getTotalLength() > YdspInputLimits::maxSourceBytes)
-            {
-                diagnostics.setSource ({}, file.getFullPathName());
-                diagnostics.addError ({}, "Source is too large");
-                return makeResultValueFail (diagnostics.toString());
-            }
-            const auto text = overlay != options.sourceOverrides.end() ? overlay->second : stream.readEntireStreamAsString();
-            auto part = parseSource (text, file.getFullPathName());
-            if (part == nullptr || diagnostics.hasErrors())
-                return makeResultValueFail (diagnostics.toString());
-            int matches = 0;
-            for (const auto& processor : part->processors)
-                matches += processor.name == main ? 1 : 0;
-            for (const auto& graph : part->graphs)
-                matches += graph.name == main ? 1 : 0;
-            if (matches > 1 || (matches == 1 && program != nullptr))
-            {
-                diagnostics.addError ({ 1, 1, 1, 1 }, "Ambiguous project main '" + main + "'; use a unique processor or graph name");
-                return makeResultValueFail (diagnostics.toString());
-            }
-            if (matches == 1)
-            {
-                rootPath = file.getFullPathName();
-                if (bundleOutput != nullptr)
-                    bundleOutput->sources.front().source = text;
-                program = std::move (part);
-            }
-        }
-        if (program == nullptr)
-        {
-            diagnostics.setSource (options.sourceOverrides.contains (project->getFile().getFullPathName())
-                                       ? options.sourceOverrides.at (project->getFile().getFullPathName())
-                                       : project->getFile().loadFileAsString(),
-                                   project->getFile().getFullPathName());
-            diagnostics.addError ({ 1, 1, 1, 1 }, "Unknown project main processor or graph '" + main + "'");
-            return makeResultValueFail (diagnostics.toString());
-        }
-    }
-
-    if (program == nullptr || diagnostics.hasErrors())
-        return makeResultValueFail (project != nullptr ? diagnostics.toString() : diagnostics.getItem (0).message);
-
-    const auto importParent = [&] (const YdspImportDecl& declaration, const String& parent)
-    {
-        return project != nullptr ? declaration.location.sourceId : parent;
-    };
-
-    std::unordered_map<String, String> sourceIds;
-    sourceIds.emplace (rootPath, "source-0");
-
-    // 2b. Resolve imports
-    if (! program->imports.empty())
-    {
-        String basePath = importBasePath;
+        basePath = importBasePath;
         if (bundleInput == nullptr && basePath.isNotEmpty())
         {
             const auto isDirectory = File::getCurrentWorkingDirectory().getChildFile (basePath).isDirectory();
@@ -2160,125 +2035,31 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
             }
         }
 
-        // Phase A: read, lex and parse every reachable imported file, each
-        // exactly once. Disk IO and lexing/parsing are isolated per file, so
-        // they run in parallel on the caller's ThreadPool when one is provided
-        // and inline otherwise; the merge into the program stays single
-        // threaded (phase B), so the parallel path is deterministic.
-        struct ParsedImport
-        {
-            std::unique_ptr<YdspProgram> program;
-            String source;
-            bool found = false; // the file exists on disk
-            std::vector<YdspDiagnostic> errors;
-        };
+        parseReachableFiles (program);
 
-        std::mutex parseMutex; // guards parsedImports and queuedParses
-        CountDownLatch parseLatch;
-        std::unordered_map<String, ParsedImport> parsedImports;
-        std::unordered_set<String> queuedParses;
+        // Phase B: merge the parsed programs into the importing ones, in the
+        // same single-threaded traversal order as the sequential resolver.
+        sourceIds.emplace (basePath, "source-0");
 
-        std::vector<String> pendingParses; // without a thread pool: a chain of imports is no recursion
+        std::unordered_set<String> topLevelSeenCombos;
+        resolveImports (program, basePath, topLevelSeenCombos);
+    }
 
-        std::function<void (const String&)> parseOneFile;
-        parseOneFile = [&] (const String& resolvedPath)
-        {
-            ParsedImport parsed;
-            bool tooLarge = false;
-            if (bundleInput != nullptr)
-            {
-                for (const auto& file : bundleInput->sources)
-                    if (file.id == resolvedPath)
-                    {
-                        parsed.found = true;
-                        parsed.source = file.source;
-                        break;
-                    }
-            }
-            else if (const auto overlay = options.sourceOverrides.find (resolvedPath); overlay != options.sourceOverrides.end())
-            {
-                parsed.found = true;
-                parsed.source = overlay->second;
-            }
-            else
-            {
-                const auto file = File::getCurrentWorkingDirectory().getChildFile (resolvedPath);
-                parsed.found = file.existsAsFile();
-                tooLarge = parsed.found && file.getSize() > YdspInputLimits::maxSourceBytes;
-                if (parsed.found && ! tooLarge)
-                    parsed.source = file.loadFileAsString();
-            }
+private:
+    //==============================================================================
+    struct ParsedImport
+    {
+        std::unique_ptr<YdspProgram> program;
+        String source;
+        bool found = false; // the file exists on disk
+        std::vector<YdspDiagnostic> errors;
+    };
 
-            if (tooLarge || exceedsSourceLimit (parsed.source))
-            {
-                parsed.errors.push_back ({ YdspSeverity::error, resolvedPath, {}, {}, "Imported file is too large: '" + resolvedPath + "'" });
-            }
-            else if (parsed.found)
-            {
-                const auto& importedSource = parsed.source;
-
-                // Lex and parse the imported source. Each job owns its lexer,
-                // parser and diagnostics, so no shared state is touched here.
-                YdspDiagnostics importDiagnostics;
-                importDiagnostics.setSource (importedSource, resolvedPath);
-                YdspLexer importLexer (importedSource, importDiagnostics);
-                auto importTokens = importLexer.tokenize();
-
-                if (! importDiagnostics.hasErrors())
-                {
-                    YdspParser importParser (std::move (importTokens), importDiagnostics);
-                    parsed.program = importParser.parseProgram();
-                }
-
-                for (int i = 0; i < importDiagnostics.getCount(); ++i)
-                {
-                    const auto& item = importDiagnostics.getItem (i);
-                    parsed.errors.push_back (item);
-                }
-            }
-            else
-            {
-                parsed.errors.push_back ({ YdspSeverity::error, resolvedPath, {}, {}, "Imported file not found: '" + resolvedPath + "'" });
-            }
-
-            // Discover the file's own imports so the graph stays fully parsed.
-            std::vector<String> nestedPaths;
-
-            if (parsed.program != nullptr)
-                for (const auto& importDecl : parsed.program->imports)
-                    nestedPaths.push_back (resolvePath (importDecl.path, importParent (importDecl, resolvedPath)));
-
-            std::vector<String> toEnqueue;
-
-            {
-                std::lock_guard lock (parseMutex);
-
-                parsedImports[resolvedPath] = std::move (parsed);
-
-                for (const auto& nestedPath : nestedPaths)
-                    if (queuedParses.insert (nestedPath).second)
-                    {
-                        toEnqueue.push_back (nestedPath);
-                        parseLatch.addCount (1);
-                    }
-            }
-
-            if (threadPool != nullptr)
-            {
-                for (const auto& nestedPath : toEnqueue)
-                    threadPool->addJob ([&, nestedPath]
-                                        {
-                        parseOneFile (nestedPath);
-                    });
-            }
-            else
-            {
-                pendingParses.insert (pendingParses.end(), toEnqueue.begin(), toEnqueue.end());
-            }
-
-            parseLatch.countDown();
-        };
-
+    /** Reads, lexes and parses every imported file that can be reached, each exactly once. Disk IO,
+        lexing and parsing are isolated per file, so they run in parallel on the thread pool when
+        there is one and inline otherwise. */
+    void parseReachableFiles (const YdspProgram& program)
+    {
         // Seed the queue with the top-level program's imports. The queue is
         // deduplicated by resolved path, so one job runs per unique file.
         std::vector<String> initialPaths;
@@ -2286,7 +2067,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
         {
             std::lock_guard lock (parseMutex);
 
-            for (const auto& importDecl : program->imports)
+            for (const auto& importDecl : program.imports)
             {
                 const auto resolvedPath = resolvePath (importDecl.path, importParent (importDecl, basePath));
 
@@ -2325,338 +2106,719 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
         for (const auto& [path, parsed] : parsedImports)
             if (parsed.found)
                 diagnostics.registerSource (path, parsed.source);
-
-        // Phase B: merge the parsed programs into the importing ones, in the
-        // same single-threaded traversal order as the sequential resolver.
-        std::unordered_set<String> resolvingPaths;          // files on the current merge stack (cycles)
-        std::unordered_map<String, String> namespaceToFile; // namespace -> resolved file path
-
-        sourceIds.emplace (basePath, "source-0");
-        const auto captureImport = [&] (const String& parent, const String& spelling, const String& path, const ParsedImport& parsed)
-        {
-            if (bundleOutput == nullptr)
-                return;
-            auto [it, inserted] = sourceIds.try_emplace (path, "source-" + String (bundleOutput->sources.size()));
-            if (inserted)
-                bundleOutput->sources.push_back ({ it->second, parsed.source, false });
-            const auto& parentId = sourceIds.at (parent);
-            const auto duplicate = std::any_of (bundleOutput->importEdges.begin(), bundleOutput->importEdges.end(), [&] (const YdspBundle::ImportEdge& edge)
-                                                {
-                return edge.importingSourceId == parentId && edge.spelling == spelling;
-            });
-            if (! duplicate)
-                bundleOutput->importEdges.push_back ({ parentId, spelling, it->second });
-        };
-
-        std::function<void (YdspProgram&, const String&, std::unordered_set<String>&)> resolveImports;
-        resolveImports = [&] (YdspProgram& prog, const String& parentPath, std::unordered_set<String>& seenCombos)
-        {
-            for (const auto& importDecl : prog.imports)
-            {
-                const auto resolvedPath = resolvePath (importDecl.path, importParent (importDecl, parentPath));
-                if (project != nullptr)
-                {
-                    const auto listed = std::any_of (project->getSources().begin(), project->getSources().end(),
-                                                     [&] (const auto& path)
-                                                     {
-                        return project->getFile().getParentDirectory().getChildFile (path).getFullPathName() == resolvedPath;
-                    });
-                    if (! listed)
-                    {
-                        diagnostics.addError (importDecl.location, "Imported file is not listed in project 'sources': '" + resolvedPath + "'");
-                        continue;
-                    }
-                }
-
-                // Detect circular imports: the file is already being merged up
-                // the current import stack.
-                if (resolvingPaths.find (resolvedPath) != resolvingPaths.end())
-                {
-                    diagnostics.addError (importDecl.location, "Circular import detected for '" + importDecl.path + "'");
-                    continue;
-                }
-
-                // Namespace prefix: the alias if provided, otherwise the last
-                // module path segment (`import X.Y.Z` forces access as `Z.*`).
-                String nsPrefix = importDecl.alias;
-                if (nsPrefix.isEmpty())
-                {
-                    const auto lastDot = importDecl.path.lastIndexOfChar ('.');
-                    nsPrefix = lastDot >= 0 ? importDecl.path.substring (lastDot + 1) : importDecl.path;
-                }
-
-                // Two different files resolving to the same namespace make
-                // `Ns.symbol` ambiguous; fail at the offending import.
-                const auto existing = namespaceToFile.find (nsPrefix);
-                if (existing != namespaceToFile.end() && existing->second != resolvedPath)
-                {
-                    diagnostics.addError (importDecl.location,
-                                          "Import '" + importDecl.path + "' would share the namespace '" + nsPrefix
-                                              + "' with '" + existing->second + "'; use 'as' to disambiguate");
-                    continue;
-                }
-
-                const String comboKey = resolvedPath + "\n" + nsPrefix;
-
-                const auto parsedIt = parsedImports.find (resolvedPath);
-
-                const bool importFailed = parsedIt == parsedImports.end()
-                                       || parsedIt->second.program == nullptr
-                                       || ! parsedIt->second.errors.empty();
-
-                if (importFailed)
-                {
-                    // The file failed to read or parse in phase A; report it
-                    // here so diagnostics keep the traversal order.
-                    if (parsedIt != parsedImports.end())
-                    {
-                        if (! parsedIt->second.found)
-                            diagnostics.addError (importDecl.location, "Imported file not found: '" + resolvedPath + "'");
-                        else
-                            for (const auto& diagnostic : parsedIt->second.errors)
-                                diagnostics.add (diagnostic);
-                    }
-                    else
-                    {
-                        // Phase A parses every path phase B can reach, so this
-                        // is a compiler bug rather than a user error; fail
-                        // loudly instead of silently dropping the file.
-                        diagnostics.addError (importDecl.location, "Internal error: import '" + importDecl.path + "' was not parsed");
-                    }
-
-                    continue;
-                }
-
-                captureImport (importParent (importDecl, parentPath), importDecl.path, resolvedPath, parsedIt->second);
-
-                if (! seenCombos.insert (comboKey).second)
-                    continue;
-
-                if (resolvingPaths.size() >= static_cast<size_t> (YdspRecursionGuard::maxDepth))
-                {
-                    diagnostics.addError (importDecl.location, "Import '" + importDecl.path + "' is nested too deeply");
-                    continue;
-                }
-
-                auto workingProg = cloneProgram (*parsedIt->second.program);
-
-                // Recursively merge the imported program's own imports first.
-                resolvingPaths.insert (resolvedPath);
-                std::unordered_set<String> nestedSeenCombos;
-                resolveImports (*workingProg, resolvedPath, nestedSeenCombos);
-                resolvingPaths.erase (resolvedPath);
-
-                mergeImportedDecls (prog, *workingProg, nsPrefix);
-
-                // The file is fully merged; record its namespace so a later
-                // import resolving to the same namespace is flagged above.
-                namespaceToFile[nsPrefix] = resolvedPath;
-            }
-        };
-
-        std::unordered_set<String> topLevelSeenCombos;
-        resolveImports (*program, basePath, topLevelSeenCombos);
     }
 
-    if (project != nullptr || (bundleInput != nullptr && bundleInput->projectMain.isNotEmpty()))
+    /** Parses a file, then queues the ones it imports. */
+    void parseOneFile (const String& resolvedPath)
     {
-        std::unordered_set<String> names;
-        const auto checkNames = [&] (const auto& declarations)
+        ParsedImport parsed;
+        bool tooLarge = false;
+        if (bundleInput != nullptr)
         {
-            for (const auto& declaration : declarations)
-                if (! names.insert (declaration.name).second)
-                    diagnostics.addError (declaration.location, "Duplicate processor or graph '" + declaration.name + "'");
-        };
-        checkNames (program->processors);
-        checkNames (program->graphs);
-        if (diagnostics.hasErrors())
-            return makeResultValueFail (diagnostics.toString());
-
-        const auto main = project != nullptr
-                            ? (String (mainOverride).isNotEmpty() ? String (mainOverride) : project->getMain())
-                            : bundleInput->projectMain;
-        const auto& metadata = project != nullptr ? project->getMetadata() : bundleInput->projectMetadata;
-        YdspGraphDecl* selected = nullptr;
-        for (auto& graph : program->graphs)
-        {
-            std::erase_if (graph.annotations, [] (const auto& item) { return item.first == "main"; });
-            if (graph.name == main)
-                selected = &graph;
-        }
-        if (selected == nullptr)
-        {
-            const auto processor = std::find_if (program->processors.begin(), program->processors.end(),
-                                                  [&] (const auto& item) { return item.name == main; });
-            if (processor != program->processors.end())
-            {
-                YdspGraphDecl graph;
-                graph.name = "$projectMain";
-                graph.location = processor->location;
-                graph.bodyKind = YdspGraphBodyKind::connections;
-                YdspNodeDecl node;
-                node.instanceName = "main";
-                node.processorName = main;
-                node.location = processor->location;
-                graph.nodes.push_back (std::move (node));
-                for (const auto& endpoint : processor->endpoints)
+            for (const auto& file : bundleInput->sources)
+                if (file.id == resolvedPath)
                 {
-                    auto exposed = cloneEndpoint (endpoint);
-                    std::erase_if (exposed.annotations, [] (const auto& item) { return item.first == "smoothing"; });
-                    graph.endpoints.push_back (std::move (exposed));
-                    const bool input = endpoint.kind == YdspEndpointKind::inputStream
-                                    || endpoint.kind == YdspEndpointKind::inputParameter
-                                    || endpoint.kind == YdspEndpointKind::inputEvent;
-                    YdspConnection connection;
-                    connection.location = endpoint.location;
-                    connection.sourcePath = input ? endpoint.name : "main." + endpoint.name;
-                    connection.destPath = input ? "main." + endpoint.name : endpoint.name;
-                    graph.connections.push_back (std::move (connection));
+                    parsed.found = true;
+                    parsed.source = file.source;
+                    break;
                 }
-                program->graphs.push_back (std::move (graph));
-                selected = &program->graphs.back();
+        }
+        else if (const auto overlay = options.sourceOverrides.find (resolvedPath); overlay != options.sourceOverrides.end())
+        {
+            parsed.found = true;
+            parsed.source = overlay->second;
+        }
+        else
+        {
+            const auto file = File::getCurrentWorkingDirectory().getChildFile (resolvedPath);
+            parsed.found = file.existsAsFile();
+            tooLarge = parsed.found && file.getSize() > YdspInputLimits::maxSourceBytes;
+            if (parsed.found && ! tooLarge)
+                parsed.source = file.loadFileAsString();
+        }
+
+        if (tooLarge || exceedsSourceLimit (parsed.source))
+        {
+            parsed.errors.push_back ({ YdspSeverity::error, resolvedPath, {}, {}, "Imported file is too large: '" + resolvedPath + "'" });
+        }
+        else if (parsed.found)
+        {
+            const auto& importedSource = parsed.source;
+
+            // Lex and parse the imported source. Each job owns its lexer,
+            // parser and diagnostics, so no shared state is touched here.
+            YdspDiagnostics importDiagnostics;
+            importDiagnostics.setSource (importedSource, resolvedPath);
+            YdspLexer importLexer (importedSource, importDiagnostics);
+            auto importTokens = importLexer.tokenize();
+
+            if (! importDiagnostics.hasErrors())
+            {
+                YdspParser importParser (std::move (importTokens), importDiagnostics);
+                parsed.program = importParser.parseProgram();
+            }
+
+            for (int i = 0; i < importDiagnostics.getCount(); ++i)
+            {
+                const auto& item = importDiagnostics.getItem (i);
+                parsed.errors.push_back (item);
             }
         }
-        if (selected == nullptr)
+        else
         {
+            parsed.errors.push_back ({ YdspSeverity::error, resolvedPath, {}, {}, "Imported file not found: '" + resolvedPath + "'" });
+        }
+
+        // Discover the file's own imports so the graph stays fully parsed.
+        std::vector<String> nestedPaths;
+
+        if (parsed.program != nullptr)
+            for (const auto& importDecl : parsed.program->imports)
+                nestedPaths.push_back (resolvePath (importDecl.path, importParent (importDecl, resolvedPath)));
+
+        std::vector<String> toEnqueue;
+
+        {
+            std::lock_guard lock (parseMutex);
+
+            parsedImports[resolvedPath] = std::move (parsed);
+
+            for (const auto& nestedPath : nestedPaths)
+                if (queuedParses.insert (nestedPath).second)
+                {
+                    toEnqueue.push_back (nestedPath);
+                    parseLatch.addCount (1);
+                }
+        }
+
+        if (threadPool != nullptr)
+        {
+            for (const auto& nestedPath : toEnqueue)
+                threadPool->addJob ([&, nestedPath]
+                                    {
+                    parseOneFile (nestedPath);
+                });
+        }
+        else
+        {
+            pendingParses.insert (pendingParses.end(), toEnqueue.begin(), toEnqueue.end());
+        }
+
+        parseLatch.countDown();
+    }
+
+    /** Records an import among the sources of the bundle being made. */
+    void captureImport (const String& parent, const String& spelling, const String& path, const ParsedImport& parsed)
+    {
+        if (bundleOutput == nullptr)
+            return;
+        auto [it, inserted] = sourceIds.try_emplace (path, "source-" + String (bundleOutput->sources.size()));
+        if (inserted)
+            bundleOutput->sources.push_back ({ it->second, parsed.source, false });
+        const auto& parentId = sourceIds.at (parent);
+        const auto duplicate = std::any_of (bundleOutput->importEdges.begin(), bundleOutput->importEdges.end(), [&] (const YdspBundle::ImportEdge& edge)
+                                            {
+            return edge.importingSourceId == parentId && edge.spelling == spelling;
+        });
+        if (! duplicate)
+            bundleOutput->importEdges.push_back ({ parentId, spelling, it->second });
+    }
+
+    /** Merges what a program imports into it, the imports of its imports first. */
+    void resolveImports (YdspProgram& prog, const String& parentPath, std::unordered_set<String>& seenCombos)
+    {
+        for (const auto& importDecl : prog.imports)
+        {
+            const auto resolvedPath = resolvePath (importDecl.path, importParent (importDecl, parentPath));
             if (project != nullptr)
-                diagnostics.setSource (options.sourceOverrides.contains (project->getFile().getFullPathName())
-                                       ? options.sourceOverrides.at (project->getFile().getFullPathName())
-                                       : project->getFile().loadFileAsString(),
-                                   project->getFile().getFullPathName());
-            diagnostics.addError ({ 1, 1, 1, 1 }, "Unknown project main processor or graph '" + main + "'");
-            return makeResultValueFail (diagnostics.toString());
-        }
-        selected->isImported = false;
-        selected->annotations.emplace_back ("main", "");
+            {
+                const auto listed = std::any_of (project->getSources().begin(), project->getSources().end(),
+                                                 [&] (const auto& path)
+                                                 {
+                    return project->getFile().getParentDirectory().getChildFile (path).getFullPathName() == resolvedPath;
+                });
+                if (! listed)
+                {
+                    diagnostics.addError (importDecl.location, "Imported file is not listed in project 'sources': '" + resolvedPath + "'");
+                    continue;
+                }
+            }
 
-        for (const auto* key : { "name", "author", "version", "license", "description" })
-        {
-            const auto& value = metadata[key];
-            if (value.isVoid())
+            // Detect circular imports: the file is already being merged up
+            // the current import stack.
+            if (resolvingPaths.find (resolvedPath) != resolvingPaths.end())
+            {
+                diagnostics.addError (importDecl.location, "Circular import detected for '" + importDecl.path + "'");
                 continue;
-            std::erase_if (program->declares, [&] (const auto& item) { return item.key == key; });
-            program->declares.push_back ({ key, value.toString(), { 1, 1, 1, 1, sourceId } });
+            }
+
+            // Namespace prefix: the alias if provided, otherwise the last
+            // module path segment (`import X.Y.Z` forces access as `Z.*`).
+            String nsPrefix = importDecl.alias;
+            if (nsPrefix.isEmpty())
+            {
+                const auto lastDot = importDecl.path.lastIndexOfChar ('.');
+                nsPrefix = lastDot >= 0 ? importDecl.path.substring (lastDot + 1) : importDecl.path;
+            }
+
+            // Two different files resolving to the same namespace make
+            // `Ns.symbol` ambiguous; fail at the offending import.
+            const auto existing = namespaceToFile.find (nsPrefix);
+            if (existing != namespaceToFile.end() && existing->second != resolvedPath)
+            {
+                diagnostics.addError (importDecl.location,
+                                      "Import '" + importDecl.path + "' would share the namespace '" + nsPrefix
+                                          + "' with '" + existing->second + "'; use 'as' to disambiguate");
+                continue;
+            }
+
+            const String comboKey = resolvedPath + "\n" + nsPrefix;
+
+            const auto parsedIt = parsedImports.find (resolvedPath);
+
+            const bool importFailed = parsedIt == parsedImports.end()
+                                   || parsedIt->second.program == nullptr
+                                   || ! parsedIt->second.errors.empty();
+
+            if (importFailed)
+            {
+                // The file failed to read or parse in phase A; report it
+                // here so diagnostics keep the traversal order.
+                if (parsedIt != parsedImports.end())
+                {
+                    if (! parsedIt->second.found)
+                        diagnostics.addError (importDecl.location, "Imported file not found: '" + resolvedPath + "'");
+                    else
+                        for (const auto& diagnostic : parsedIt->second.errors)
+                            diagnostics.add (diagnostic);
+                }
+                else
+                {
+                    // Phase A parses every path phase B can reach, so this
+                    // is a compiler bug rather than a user error; fail
+                    // loudly instead of silently dropping the file.
+                    diagnostics.addError (importDecl.location, "Internal error: import '" + importDecl.path + "' was not parsed");
+                }
+
+                continue;
+            }
+
+            captureImport (importParent (importDecl, parentPath), importDecl.path, resolvedPath, parsedIt->second);
+
+            if (! seenCombos.insert (comboKey).second)
+                continue;
+
+            if (resolvingPaths.size() >= static_cast<size_t> (YdspRecursionGuard::maxDepth))
+            {
+                diagnostics.addError (importDecl.location, "Import '" + importDecl.path + "' is nested too deeply");
+                continue;
+            }
+
+            auto workingProg = cloneProgram (*parsedIt->second.program);
+
+            // Recursively merge the imported program's own imports first.
+            resolvingPaths.insert (resolvedPath);
+            std::unordered_set<String> nestedSeenCombos;
+            resolveImports (*workingProg, resolvedPath, nestedSeenCombos);
+            resolvingPaths.erase (resolvedPath);
+
+            mergeImportedDecls (prog, *workingProg, nsPrefix);
+
+            // The file is fully merged; record its namespace so a later
+            // import resolving to the same namespace is flagged above.
+            namespaceToFile[nsPrefix] = resolvedPath;
         }
     }
 
-    // 3. Analyze
-    YdspSemanticAnalyzer analyzer (diagnostics);
-    auto analyzed = analyzer.analyze (std::move (program), ! validationOnly);
-    if (analyzed == nullptr || diagnostics.hasErrors())
-        return makeResultValueFail (diagnostics.getItem (0).message);
 
-    if (validationOnly)
-        return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
-
-    // 4. Build + optimize IR
-    YdspOptimizer optimizer (diagnostics);
-
-    const bool useNativeTier = options.optimizationTier != YdspOptimizationTier::baseline;
-
-#if YUP_WASM && ! defined(__wasm_simd128__)
-    // A scalar wasm build (no -msimd128) keeps every loop transform off, but
-    // for the C it generates: that is compiled for another target.
-    const bool hasLoopTransforms = generatedOutput != nullptr;
-#else
-    constexpr bool hasLoopTransforms = true;
-#endif
-
-    // The wasm SIMD backend (compiled with -msimd128, the emscripten default)
-    // applies the same automatic-tier transform set as native: vectorization
-    // at four f32x4 lanes, unrolling of the widened loops, and splitting of
-    // the widened reduction chains the unrolled copies expose. All three are
-    // pure IR passes that run before codegen, so the wasm backend consumes
-    // exactly the IR the native suite already validates.
-    const bool enableVectorization = useNativeTier && hasLoopTransforms && target.vectorWidth > 1;
-    const bool enableUnrolling = useNativeTier && hasLoopTransforms;
-    const bool enableReductionSplitting = useNativeTier && hasLoopTransforms;
-
-    // Only fast-math compilation may change an expression's evaluation order.
-    // An explicit YDSP fma() remains a one-rounding operation in every tier;
-    // targetHasFusedMultiplyAdd selects its native or exact float64 lowering.
-    optimizer.setContractionEnabled (fastMath);
-    optimizer.setFastMath (fastMath);
-    optimizer.setTracingEnabled (options.enableTracing);
-    optimizer.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
-    optimizer.setTargetHasPackedFusedMultiplyAdd (target.supportsFusedMultiplyAdd && target.vectorWidth > 1);
-
-    // Native builds link sleef_library, so a widened transcendental lowers to
-    // 4-lane SLEEF calls (u35 under fastMath, u10 <= 1 ULP under strict mode);
-    // wasm keeps strict libm-only numerics and must not widen transcendental
-    // loops (the wasm backend imports libm per call).
-    // A generated program widens them when the target it is compiled for
-    // links sleef_library, which is for who generates it to say.
-#if ! YUP_WASM
-    const bool hasVectorMath = generatedOutput == nullptr || generateOptions->vectorMath;
-#else
-    const bool hasVectorMath = generatedOutput != nullptr && generateOptions->vectorMath;
-#endif
-    optimizer.setTargetHasVectorMath (hasVectorMath);
-    optimizer.setTargetHasVectorRamp (hasVectorMath);
-
-    optimizer.setVectorizationEnabled (enableVectorization);
-    optimizer.setVectorWidth (target.vectorWidth);
-    optimizer.setUnrollingEnabled (enableUnrolling);
-    optimizer.setReductionSplittingEnabled (enableReductionSplitting);
-
-    if (options.emitOptimizationReport)
+    /** Returns the source an import names: a file, or the one a bundle recorded for it. */
+    String resolvePath (const String& spelling, const String& parent) const
     {
-        optimizationReport.vectorizationEnabled = enableVectorization;
-        optimizationReport.unrollingEnabled = enableUnrolling;
-        optimizationReport.reductionSplittingEnabled = enableReductionSplitting;
-        optimizationReport.contractionEnabled = fastMath;
-
-#if YUP_WASM && ! defined(__wasm_simd128__)
-        if (useNativeTier)
-            optimizationReport.rejectedTransforms.add ("WASM SIMD lowering requires compiling with -msimd128");
-#endif
-
-        if (options.optimizationTier == YdspOptimizationTier::aggressive)
-            optimizationReport.rejectedTransforms.add ("Advanced loop versioning, masked tails and e-graph rewrites require benchmark validation and are not enabled");
-    }
-
-    auto ir = optimizer.build (*analyzed);
-    if (ir == nullptr || diagnostics.hasErrors())
-        return makeResultValueFail (diagnostics.getItem (0).message);
-
-    if (options.emitOptimizationReport)
-    {
-        const auto reportConditionals = [&] (const auto& functions)
+        if (bundleInput != nullptr)
         {
-            for (const auto& function : functions)
-                if (function->hasGuardedControlFlow)
-                    optimizationReport.rejectedTransforms.add ("Kernel '" + function->name + "': preserve short-circuit and memory-guard branches; restrict loop-invariant code motion to unconditional blocks");
-        };
-        reportConditionals (ir->kernels);
-        reportConditionals (ir->eventHandlers);
-
-        // Report the width the kernels were actually widened to, not the ISA's
-        // capability: a kernel holding a SLEEF transcendental is capped at the
-        // 4-lane vector-math width (see YdspOptimizer::runPasses), so the
-        // selected-ISA width would overstate what a modal/oscillator kernel uses.
-        int widestKernelWidth = 0;
-        for (const auto& function : ir->kernels)
-            if (function->vectorWidth > widestKernelWidth)
-                widestKernelWidth = function->vectorWidth;
-        for (const auto& function : ir->eventHandlers)
-            if (function->vectorWidth > widestKernelWidth)
-                widestKernelWidth = function->vectorWidth;
-
-        if (widestKernelWidth > 0)
-            optimizationReport.vectorWidth = widestKernelWidth;
+            for (const auto& edge : bundleInput->importEdges)
+                if (edge.importingSourceId == parent && edge.spelling == spelling)
+                    return edge.importedSourceId;
+            return String();
+        }
+        return resolveImportPath (spelling, parent);
     }
 
-    // Missed-vectorization remarks: "why is this loop scalar?", as info
-    // diagnostics, only when the optimization report was asked for - the same
-    // opt-in that LLVM's -Rpass=loop-vectorize uses. The structured per-loop
-    // outcome is always available through YdspKernelReport::loopVectorization.
-    if (options.emitOptimizationReport && enableVectorization)
-        for (const auto& kernel : ir->kernels)
-            for (const auto& result : kernel->vectorizationResults)
-                if (! result.widened())
-                    diagnostics.addInfo ({}, "kernel '" + kernel->name + "': " + result.describe());
+    /** Returns what the path of an import is relative to. */
+    String importParent (const YdspImportDecl& declaration, const String& parent) const
+    {
+        return project != nullptr ? declaration.location.sourceId : parent;
+    }
 
-    if (bundleOutput != nullptr)
+    YdspDiagnostics& diagnostics;
+    const YdspCompileOptions& options;
+    ThreadPool* threadPool;
+    YdspBundle* bundleOutput;
+    const YdspBundle* bundleInput;
+    const YdspProject* project;
+    std::unordered_map<String, String>& sourceIds;
+
+    String basePath;
+
+    std::mutex parseMutex; // guards parsedImports and queuedParses
+    CountDownLatch parseLatch;
+    std::unordered_map<String, ParsedImport> parsedImports;
+    std::unordered_set<String> queuedParses;
+
+    std::vector<String> pendingParses; // without a thread pool: a chain of imports is no recursion
+
+    std::unordered_set<String> resolvingPaths;          // files on the current merge stack (cycles)
+    std::unordered_map<String, String> namespaceToFile; // namespace -> resolved file path
+};
+
+//==============================================================================
+
+/** One compilation: the stages a source goes through to become a graph, a bundle or generated C,
+    and what each of them leaves for the next.
+*/
+class YdspCompiler::Compilation
+{
+public:
+    Compilation (Pimpl& state,
+                 StringRef sourceToCompile,
+                 const YdspCompileOptions& optionsToUse,
+                 StringRef importBasePathToUse,
+                 ThreadPool* threadPoolToUse,
+                 YdspBundle* bundleOutputToUse,
+                 const YdspBundle* bundleInputToUse,
+                 const YdspBundleCompileOptions* bundleOptionsToUse,
+                 const YdspProject* projectToUse,
+                 StringRef mainOverrideToUse,
+                 bool validationOnlyToUse,
+                 YdspGeneratedSource* generatedOutputToUse,
+                 const YdspGenerateOptions* generateOptionsToUse)
+        : diagnostics (state.diagnostics)
+        , optimizationReport (state.optimizationReport)
+        , hostTarget (state.hostTarget)
+        , source (sourceToCompile)
+        , options (optionsToUse)
+        , importBasePath (importBasePathToUse)
+        , threadPool (threadPoolToUse)
+        , bundleOutput (bundleOutputToUse)
+        , bundleInput (bundleInputToUse)
+        , bundleOptions (bundleOptionsToUse)
+        , project (projectToUse)
+        , mainOverride (mainOverrideToUse)
+        , validationOnly (validationOnlyToUse)
+        , generatedOutput (generatedOutputToUse)
+        , generateOptions (generateOptionsToUse)
+    {
+    }
+
+    /** Runs the stages. Only a compilation for the JIT gives a graph: the others give none, or their error. */
+    ResultValue<std::unique_ptr<YdspAudioGraph>> run()
+    {
+        YdspCompileTimer compileTimer (optimizationReport, options.emitOptimizationReport);
+
+        chooseTarget();
+
+        if (const auto loaded = runStages ({ &Compilation::parseProgram, &Compilation::resolveImports, &Compilation::selectProjectMain, &Compilation::analyze }); loaded.failed())
+            return makeResultValueFail (loaded.getErrorMessage());
+
+        if (validationOnly)
+            return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
+
+        if (const auto optimized = optimize(); optimized.failed())
+            return makeResultValueFail (optimized.getErrorMessage());
+
+        if (bundleOutput != nullptr)
+            return withoutGraph (emitBundle());
+
+        if (const auto described = runStages ({ &Compilation::findBundledKernels, &Compilation::describeProgram }); described.failed())
+            return makeResultValueFail (described.getErrorMessage());
+
+        if (generatedOutput != nullptr)
+            return withoutGraph (generateSource());
+
+        if (const auto compiled = runStages ({ &Compilation::compileKernels, &Compilation::compileEventHandlers }); compiled.failed())
+            return makeResultValueFail (compiled.getErrorMessage());
+
+        return createGraph();
+    }
+
+private:
+    //==============================================================================
+    using Stage = Result (Compilation::*)();
+
+    /** Runs stages in order, and returns the failure of the first that fails. */
+    Result runStages (std::initializer_list<Stage> stages)
+    {
+        for (const auto stage : stages)
+            if (const auto result = (this->*stage)(); result.failed())
+                return result;
+
+        return Result::ok();
+    }
+
+    static ResultValue<std::unique_ptr<YdspAudioGraph>> withoutGraph (const Result& result)
+    {
+        if (result.failed())
+            return makeResultValueFail (result.getErrorMessage());
+
+        return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
+    }
+
+    //==============================================================================
+    void chooseTarget()
+    {
+        target = selectTarget (options, hostTarget);
+
+        // A generated program is one source for every target: four lanes, which
+        // SSE2, ASIMD and WebAssembly SIMD all have, and a fused multiply-add its
+        // helpers round once wherever it is compiled.
+        if (generatedOutput != nullptr)
+        {
+            target = {};
+            target.vectorWidth = 4;
+            target.supportsFusedMultiplyAdd = true;
+        }
+
+        // fastMath is the default everywhere, wasm included. The wasm backend
+        // neither links sleef_library nor widens transcendentals (vector math is
+        // off there), so on wasm the flag's practical effects are scalar float32
+        // contraction - a target without a fused multiply-add instruction expands
+        // the fused op through the exact float64 sequence, so it still rounds once
+        // and stays bit-stable with the native default - plus the usual fast-math
+        // algebraic rewrites.
+        fastMath = options.fastMath;
+
+        if (options.emitOptimizationReport)
+        {
+            optimizationReport.optimizationTier = options.optimizationTier;
+            optimizationReport.fastMath = fastMath;
+            optimizationReport.selectedIsa = target.target;
+            optimizationReport.selectedMicroarchitecture = hostTarget.microarchitecture;
+            optimizationReport.vectorWidth = target.vectorWidth;
+            optimizationReport.rejectedTransforms = target.rejectedTransforms;
+            optimizationReport.cacheDecision = "No persistent native-code cache is configured";
+            optimizationReport.benchmarkDecision = "No benchmark feedback was supplied";
+        }
+    }
+
+    /** 1 and 2. Lexes and parses the source, or the sources of a project up to the one with its main. */
+    Result parseProgram()
+    {
+        const auto sourcePath = String (importBasePath);
+        sourceId = bundleInput != nullptr ? sourcePath
+                 : sourcePath.isNotEmpty() && ! File::getCurrentWorkingDirectory().getChildFile (sourcePath).isDirectory()
+                     ? File::getCurrentWorkingDirectory().getChildFile (sourcePath).getFullPathName()
+                     : String ("<memory>");
+        diagnostics.setSource (source, sourceId);
+
+        if (bundleOutput != nullptr)
+            bundleOutput->sources.push_back ({ "source-0", String (source), true });
+
+        const auto parseSource = [&] (const String& text, const String& path)
+        {
+            if (exceedsSourceLimit (text))
+            {
+                diagnostics.setSource ({}, path);
+                diagnostics.addError ({}, "Source is too large");
+                return std::unique_ptr<YdspProgram>();
+            }
+
+            diagnostics.setSource (text, path);
+            YdspLexer lexer (text, diagnostics);
+            auto tokens = lexer.tokenize();
+            if (diagnostics.hasErrors())
+                return std::unique_ptr<YdspProgram>();
+            YdspParser parser (std::move (tokens), diagnostics);
+            return parser.parseProgram();
+        };
+
+        rootPath = sourceId;
+        if (project == nullptr)
+        {
+            program = parseSource (String (source), sourceId);
+        }
+        else
+        {
+            const auto main = String (mainOverride).isNotEmpty() ? String (mainOverride) : project->getMain();
+            for (const auto& path : project->getSources())
+            {
+                const auto file = project->getFile().getParentDirectory().getChildFile (path);
+                const auto overlay = options.sourceOverrides.find (file.getFullPathName());
+                FileInputStream stream (file);
+                if (overlay == options.sourceOverrides.end() && stream.failedToOpen())
+                {
+                    diagnostics.setSource ({}, file.getFullPathName());
+                    diagnostics.addError ({}, "Cannot read project source");
+                    return Result::fail (diagnostics.toString());
+                }
+                if (overlay == options.sourceOverrides.end() && stream.getTotalLength() > YdspInputLimits::maxSourceBytes)
+                {
+                    diagnostics.setSource ({}, file.getFullPathName());
+                    diagnostics.addError ({}, "Source is too large");
+                    return Result::fail (diagnostics.toString());
+                }
+                const auto text = overlay != options.sourceOverrides.end() ? overlay->second : stream.readEntireStreamAsString();
+                auto part = parseSource (text, file.getFullPathName());
+                if (part == nullptr || diagnostics.hasErrors())
+                    return Result::fail (diagnostics.toString());
+                int matches = 0;
+                for (const auto& processor : part->processors)
+                    matches += processor.name == main ? 1 : 0;
+                for (const auto& graph : part->graphs)
+                    matches += graph.name == main ? 1 : 0;
+                if (matches > 1 || (matches == 1 && program != nullptr))
+                {
+                    diagnostics.addError ({ 1, 1, 1, 1 }, "Ambiguous project main '" + main + "'; use a unique processor or graph name");
+                    return Result::fail (diagnostics.toString());
+                }
+                if (matches == 1)
+                {
+                    rootPath = file.getFullPathName();
+                    if (bundleOutput != nullptr)
+                        bundleOutput->sources.front().source = text;
+                    program = std::move (part);
+                }
+            }
+            if (program == nullptr)
+            {
+                diagnostics.setSource (options.sourceOverrides.contains (project->getFile().getFullPathName())
+                                           ? options.sourceOverrides.at (project->getFile().getFullPathName())
+                                           : project->getFile().loadFileAsString(),
+                                       project->getFile().getFullPathName());
+                diagnostics.addError ({ 1, 1, 1, 1 }, "Unknown project main processor or graph '" + main + "'");
+                return Result::fail (diagnostics.toString());
+            }
+        }
+
+        if (program == nullptr || diagnostics.hasErrors())
+            return Result::fail (project != nullptr ? diagnostics.toString() : diagnostics.getItem (0).message);
+
+        sourceIds.emplace (rootPath, "source-0");
+
+        return Result::ok();
+    }
+
+    Result resolveImports()
+    {
+        // 2b. Resolve imports
+        if (! program->imports.empty())
+            ImportResolver (diagnostics, options, threadPool, bundleOutput, bundleInput, project, sourceIds).resolve (*program, importBasePath);
+
+        return Result::ok();
+    }
+
+    /** Makes the main of a project, or of the bundle of one, the main graph of the program. */
+    Result selectProjectMain()
+    {
+        if (project != nullptr || (bundleInput != nullptr && bundleInput->projectMain.isNotEmpty()))
+        {
+            std::unordered_set<String> names;
+            const auto checkNames = [&] (const auto& declarations)
+            {
+                for (const auto& declaration : declarations)
+                    if (! names.insert (declaration.name).second)
+                        diagnostics.addError (declaration.location, "Duplicate processor or graph '" + declaration.name + "'");
+            };
+            checkNames (program->processors);
+            checkNames (program->graphs);
+            if (diagnostics.hasErrors())
+                return Result::fail (diagnostics.toString());
+
+            const auto main = project != nullptr
+                                ? (String (mainOverride).isNotEmpty() ? String (mainOverride) : project->getMain())
+                                : bundleInput->projectMain;
+            const auto& metadata = project != nullptr ? project->getMetadata() : bundleInput->projectMetadata;
+            YdspGraphDecl* selected = nullptr;
+            for (auto& graph : program->graphs)
+            {
+                std::erase_if (graph.annotations, [] (const auto& item) { return item.first == "main"; });
+                if (graph.name == main)
+                    selected = &graph;
+            }
+            if (selected == nullptr)
+            {
+                const auto processor = std::find_if (program->processors.begin(), program->processors.end(),
+                                                      [&] (const auto& item) { return item.name == main; });
+                if (processor != program->processors.end())
+                {
+                    YdspGraphDecl graph;
+                    graph.name = "$projectMain";
+                    graph.location = processor->location;
+                    graph.bodyKind = YdspGraphBodyKind::connections;
+                    YdspNodeDecl node;
+                    node.instanceName = "main";
+                    node.processorName = main;
+                    node.location = processor->location;
+                    graph.nodes.push_back (std::move (node));
+                    for (const auto& endpoint : processor->endpoints)
+                    {
+                        auto exposed = cloneEndpoint (endpoint);
+                        std::erase_if (exposed.annotations, [] (const auto& item) { return item.first == "smoothing"; });
+                        graph.endpoints.push_back (std::move (exposed));
+                        const bool input = endpoint.kind == YdspEndpointKind::inputStream
+                                        || endpoint.kind == YdspEndpointKind::inputParameter
+                                        || endpoint.kind == YdspEndpointKind::inputEvent;
+                        YdspConnection connection;
+                        connection.location = endpoint.location;
+                        connection.sourcePath = input ? endpoint.name : "main." + endpoint.name;
+                        connection.destPath = input ? "main." + endpoint.name : endpoint.name;
+                        graph.connections.push_back (std::move (connection));
+                    }
+                    program->graphs.push_back (std::move (graph));
+                    selected = &program->graphs.back();
+                }
+            }
+            if (selected == nullptr)
+            {
+                if (project != nullptr)
+                    diagnostics.setSource (options.sourceOverrides.contains (project->getFile().getFullPathName())
+                                           ? options.sourceOverrides.at (project->getFile().getFullPathName())
+                                           : project->getFile().loadFileAsString(),
+                                       project->getFile().getFullPathName());
+                diagnostics.addError ({ 1, 1, 1, 1 }, "Unknown project main processor or graph '" + main + "'");
+                return Result::fail (diagnostics.toString());
+            }
+            selected->isImported = false;
+            selected->annotations.emplace_back ("main", "");
+
+            for (const auto* key : { "name", "author", "version", "license", "description" })
+            {
+                const auto& value = metadata[key];
+                if (value.isVoid())
+                    continue;
+                std::erase_if (program->declares, [&] (const auto& item) { return item.key == key; });
+                program->declares.push_back ({ key, value.toString(), { 1, 1, 1, 1, sourceId } });
+            }
+        }
+
+        return Result::ok();
+    }
+
+    Result analyze()
+    {
+        // 3. Analyze
+        YdspSemanticAnalyzer analyzer (diagnostics);
+        analyzed = analyzer.analyze (std::move (program), ! validationOnly);
+        if (analyzed == nullptr || diagnostics.hasErrors())
+            return Result::fail (diagnostics.getItem (0).message);
+
+        return Result::ok();
+    }
+
+    Result optimize()
+    {
+        // 4. Build + optimize IR
+        YdspOptimizer optimizer (diagnostics);
+
+        useNativeTier = options.optimizationTier != YdspOptimizationTier::baseline;
+
+#if YUP_WASM && ! defined(__wasm_simd128__)
+        // A scalar wasm build (no -msimd128) keeps every loop transform off, but
+        // for the C it generates: that is compiled for another target.
+        hasLoopTransforms = generatedOutput != nullptr;
+#else
+        hasLoopTransforms = true;
+#endif
+
+        // The wasm SIMD backend (compiled with -msimd128, the emscripten default)
+        // applies the same automatic-tier transform set as native: vectorization
+        // at four f32x4 lanes, unrolling of the widened loops, and splitting of
+        // the widened reduction chains the unrolled copies expose. All three are
+        // pure IR passes that run before codegen, so the wasm backend consumes
+        // exactly the IR the native suite already validates.
+        const bool enableVectorization = useNativeTier && hasLoopTransforms && target.vectorWidth > 1;
+        enableUnrolling = useNativeTier && hasLoopTransforms;
+        const bool enableReductionSplitting = useNativeTier && hasLoopTransforms;
+
+        // Only fast-math compilation may change an expression's evaluation order.
+        // An explicit YDSP fma() remains a one-rounding operation in every tier;
+        // targetHasFusedMultiplyAdd selects its native or exact float64 lowering.
+        optimizer.setContractionEnabled (fastMath);
+        optimizer.setFastMath (fastMath);
+        optimizer.setTracingEnabled (options.enableTracing);
+        optimizer.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
+        optimizer.setTargetHasPackedFusedMultiplyAdd (target.supportsFusedMultiplyAdd && target.vectorWidth > 1);
+
+        // Native builds link sleef_library, so a widened transcendental lowers to
+        // 4-lane SLEEF calls (u35 under fastMath, u10 <= 1 ULP under strict mode);
+        // wasm keeps strict libm-only numerics and must not widen transcendental
+        // loops (the wasm backend imports libm per call).
+        // A generated program widens them when the target it is compiled for
+        // links sleef_library, which is for who generates it to say.
+#if ! YUP_WASM
+        hasVectorMath = generatedOutput == nullptr || generateOptions->vectorMath;
+#else
+        hasVectorMath = generatedOutput != nullptr && generateOptions->vectorMath;
+#endif
+        optimizer.setTargetHasVectorMath (hasVectorMath);
+        optimizer.setTargetHasVectorRamp (hasVectorMath);
+
+        optimizer.setVectorizationEnabled (enableVectorization);
+        optimizer.setVectorWidth (target.vectorWidth);
+        optimizer.setUnrollingEnabled (enableUnrolling);
+        optimizer.setReductionSplittingEnabled (enableReductionSplitting);
+
+        if (options.emitOptimizationReport)
+        {
+            optimizationReport.vectorizationEnabled = enableVectorization;
+            optimizationReport.unrollingEnabled = enableUnrolling;
+            optimizationReport.reductionSplittingEnabled = enableReductionSplitting;
+            optimizationReport.contractionEnabled = fastMath;
+
+#if YUP_WASM && ! defined(__wasm_simd128__)
+            if (useNativeTier)
+                optimizationReport.rejectedTransforms.add ("WASM SIMD lowering requires compiling with -msimd128");
+#endif
+
+            if (options.optimizationTier == YdspOptimizationTier::aggressive)
+                optimizationReport.rejectedTransforms.add ("Advanced loop versioning, masked tails and e-graph rewrites require benchmark validation and are not enabled");
+        }
+
+        ir = optimizer.build (*analyzed);
+        if (ir == nullptr || diagnostics.hasErrors())
+            return Result::fail (diagnostics.getItem (0).message);
+
+        if (options.emitOptimizationReport)
+        {
+            const auto reportConditionals = [&] (const auto& functions)
+            {
+                for (const auto& function : functions)
+                    if (function->hasGuardedControlFlow)
+                        optimizationReport.rejectedTransforms.add ("Kernel '" + function->name + "': preserve short-circuit and memory-guard branches; restrict loop-invariant code motion to unconditional blocks");
+            };
+            reportConditionals (ir->kernels);
+            reportConditionals (ir->eventHandlers);
+
+            // Report the width the kernels were actually widened to, not the ISA's
+            // capability: a kernel holding a SLEEF transcendental is capped at the
+            // 4-lane vector-math width (see YdspOptimizer::runPasses), so the
+            // selected-ISA width would overstate what a modal/oscillator kernel uses.
+            int widestKernelWidth = 0;
+            for (const auto& function : ir->kernels)
+                if (function->vectorWidth > widestKernelWidth)
+                    widestKernelWidth = function->vectorWidth;
+            for (const auto& function : ir->eventHandlers)
+                if (function->vectorWidth > widestKernelWidth)
+                    widestKernelWidth = function->vectorWidth;
+
+            if (widestKernelWidth > 0)
+                optimizationReport.vectorWidth = widestKernelWidth;
+        }
+
+        // Missed-vectorization remarks: "why is this loop scalar?", as info
+        // diagnostics, only when the optimization report was asked for - the same
+        // opt-in that LLVM's -Rpass=loop-vectorize uses. The structured per-loop
+        // outcome is always available through YdspKernelReport::loopVectorization.
+        if (options.emitOptimizationReport && enableVectorization)
+            for (const auto& kernel : ir->kernels)
+                for (const auto& result : kernel->vectorizationResults)
+                    if (! result.widened())
+                        diagnostics.addInfo ({}, "kernel '" + kernel->name + "': " + result.describe());
+
+        return Result::ok();
+    }
+
+    /** Emits the kernels for each target of a bundle, and keeps the diagnostics in it. */
+    Result emitBundle()
     {
         const auto emitFunctions = [&] (auto&& emit)
         {
@@ -2686,7 +2848,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
                 artifact.kernels.push_back (std::move (result.getReference()));
                 return true;
                 }))
-                return makeResultValueFail ("Failed to emit native bundle target");
+                return Result::fail ("Failed to emit native bundle target");
 
             const String os = requested.operatingSystem == YdspTargetOperatingSystem::macosTarget   ? "macos-"
                             : requested.operatingSystem == YdspTargetOperatingSystem::windowsTarget ? "windows-"
@@ -2703,10 +2865,10 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
             bundleOutput->wasmModules.push_back (std::move (bytes));
             return true;
             }))
-            return makeResultValueFail ("Failed to emit WebAssembly bundle target");
+            return Result::fail ("Failed to emit WebAssembly bundle target");
 
         if (bundleOutput->nativeArtifacts.empty() && bundleOutput->wasmModules.empty())
-            return makeResultValueFail ("A bundle must contain at least one target");
+            return Result::fail ("A bundle must contain at least one target");
 
         for (const auto& file : bundleOutput->sources)
             bundleOutput->diagnostics.registerSource (file.id, file.source);
@@ -2718,60 +2880,68 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
             item.range.sourceId = item.sourceId;
             bundleOutput->diagnostics.add (std::move (item));
         }
-        return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
+        return Result::ok();
     }
 
-    size_t artifactIndex = 0;
-#if ! YUP_WASM
-    const YdspBundle::NativeTarget* bundledTarget = nullptr;
-    if (bundleInput != nullptr)
+    /** Finds the kernels a bundle has for this process, when the program comes from one. */
+    Result findBundledKernels()
     {
-        for (const auto& candidate : bundleInput->nativeArtifacts)
-            if (candidate.target == YdspAsmJitCodegen::getNativeHostTarget())
-                bundledTarget = &candidate;
-        if (bundledTarget == nullptr)
-            return makeResultValueFail ("Bundle has no native artifact for the current OS and architecture");
-        if (bundledTarget->kernels.size() != ir->kernels.size() + ir->eventHandlers.size())
-            return makeResultValueFail ("Bundle kernel count does not match its source");
-    }
+        artifactIndex = 0;
+#if ! YUP_WASM
+        bundledTarget = nullptr;
+        if (bundleInput != nullptr)
+        {
+            for (const auto& candidate : bundleInput->nativeArtifacts)
+                if (candidate.target == YdspAsmJitCodegen::getNativeHostTarget())
+                    bundledTarget = &candidate;
+            if (bundledTarget == nullptr)
+                return Result::fail ("Bundle has no native artifact for the current OS and architecture");
+            if (bundledTarget->kernels.size() != ir->kernels.size() + ir->eventHandlers.size())
+                return Result::fail ("Bundle kernel count does not match its source");
+        }
 #else
-    if (bundleInput != nullptr && bundleInput->wasmModules.size() != ir->kernels.size() + ir->eventHandlers.size())
-        return makeResultValueFail ("Bundle has no compatible WebAssembly kernels");
+        if (bundleInput != nullptr && bundleInput->wasmModules.size() != ir->kernels.size() + ir->eventHandlers.size())
+            return Result::fail ("Bundle has no compatible WebAssembly kernels");
 #endif
 
-    // 5. Codegen: the kernels, and the description the graph is built from
-    auto kernelOwner = std::make_unique<YdspCompiledKernelOwner>();
-    std::vector<YdspCompiledKernel> kernelTable;
-
-    auto description = describeGraph (analyzed->graph);
-    description.traceSites = std::move (ir->traceSites);
-
-    // ---- Compile one kernel per analyzed processor (node) ----
-    std::unordered_set<String> polyphonicProcessors;
-
-    if (useNativeTier && hasLoopTransforms && target.vectorWidth > 1 && bundleInput == nullptr)
-    {
-        for (const auto& node : analyzed->graph.nodes)
-            if (node.voiceCount >= 4 && node.rateMultiplier == 1 && node.rateDivider == 1 && node.processor != nullptr)
-                polyphonicProcessors.insert (node.processor->name);
+        return Result::ok();
     }
 
-    if (generatedOutput != nullptr)
+    Result describeProgram()
+    {
+        // 5. Codegen: the kernels, and the description the graph is built from
+        kernelOwner = std::make_unique<YdspCompiledKernelOwner>();
+
+        description = describeGraph (analyzed->graph);
+        description.traceSites = std::move (ir->traceSites);
+
+        // ---- Compile one kernel per analyzed processor (node) ----
+        if (useNativeTier && hasLoopTransforms && target.vectorWidth > 1 && bundleInput == nullptr)
+        {
+            for (const auto& node : analyzed->graph.nodes)
+                if (node.voiceCount >= 4 && node.rateMultiplier == 1 && node.rateDivider == 1 && node.processor != nullptr)
+                    polyphonicProcessors.insert (node.processor->name);
+        }
+
+        return Result::ok();
+    }
+
+    Result generateSource()
     {
         const auto generated = generateProgramSource (*analyzed, *ir, std::move (description), polyphonicProcessors, *generateOptions,
                                                       target, fastMath, enableUnrolling, hasVectorMath, diagnostics, *generatedOutput);
 
         if (generated.failed())
-            return makeResultValueFail (diagnostics.hasErrors() ? diagnostics.getItem (0).message : generated.getErrorMessage());
+            return Result::fail (diagnostics.hasErrors() ? diagnostics.getItem (0).message : generated.getErrorMessage());
 
-        return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
+        return Result::ok();
     }
 
 #if YUP_WASM
     // Compiles an IR function to a wasm module and registers it in the
     // current (main) JS realm; the graph keeps the bytes for re-registration
     // in other realms and owns the handle.
-    auto compileWasmFn = [&kernelOwner, &optimizationReport, &options, bundleInput, &artifactIndex] (const YdspIrFunction& irFn, YdspDiagnostics& diag) -> YdspCompiledKernel
+    YdspCompiledKernel compileWasmKernel (const YdspIrFunction& irFn, YdspDiagnostics& diag)
     {
         auto bytes = bundleInput != nullptr ? bundleInput->wasmModules[artifactIndex++] : YdspWasmCodegen::compile (irFn, diag, options.emitAssemblyListing);
 
@@ -2797,130 +2967,198 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (Stri
         // bytes in wasmModules, so other realms (e.g. the audio worklet) can
         // lazily instantiate their own copy on first use.
         return YdspCompiledKernel (handle, &kernelOwner->wasmModules, kernelOwner->wasmModules.size() - 1);
-    };
+    }
 #endif
 
-    for (const auto& kernel : ir->kernels)
+    /** Compiles one kernel per analyzed processor, and the one that runs its voices together. */
+    Result compileKernels()
     {
-        auto info = describeKernel (*kernel);
-
-#if YUP_WASM
-        const auto compiledKernel = compileWasmFn (*kernel, diagnostics);
-#else
-        size_t generatedCodeSize = 0;
-        const auto compiledKernel = YdspCompiledKernel (bundledTarget != nullptr
-                                                            ? YdspAsmJitCodegen::load (kernelOwner->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)
-                                                            : YdspAsmJitCodegen::compile (kernelOwner->runtime, *kernel, diagnostics, &generatedCodeSize, options.emitAssemblyListing));
-
-        if (options.emitOptimizationReport)
-            optimizationReport.generatedCodeSize += generatedCodeSize;
-#endif
-
-        if (! compiledKernel.isValid())
-            return makeResultValueFail (diagnostics.getItem (0).message);
-
-        info.function = static_cast<int> (kernelTable.size());
-        kernelTable.push_back (compiledKernel);
-
-        if (! kernel->isInit && polyphonicProcessors.count (kernel->name) != 0)
+        for (const auto& kernel : ir->kernels)
         {
-            const auto procIt = std::find_if (analyzed->processors.begin(),
-                                              analyzed->processors.end(),
-                                              [&] (const YdspAnalyzedProcessor& p)
-            {
-                return p.decl != nullptr && p.decl->name == kernel->name;
-            });
+            auto info = describeKernel (*kernel);
 
-            if (procIt != analyzed->processors.end())
-            {
-                if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
-                {
-                    YdspDiagnostics batchDiagnostics;
 #if YUP_WASM
-                    const auto batchKernel = compileWasmFn (*batchIr, batchDiagnostics);
+            const auto compiledKernel = compileWasmKernel (*kernel, diagnostics);
 #else
-                    size_t batchCodeSize = 0;
-                    const auto batchKernel = YdspCompiledKernel (YdspAsmJitCodegen::compile (kernelOwner->runtime, *batchIr, batchDiagnostics, &batchCodeSize));
+            size_t generatedCodeSize = 0;
+            const auto compiledKernel = YdspCompiledKernel (bundledTarget != nullptr
+                                                                ? YdspAsmJitCodegen::load (kernelOwner->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)
+                                                                : YdspAsmJitCodegen::compile (kernelOwner->runtime, *kernel, diagnostics, &generatedCodeSize, options.emitAssemblyListing));
 
-                    if (batchKernel.isValid() && options.emitOptimizationReport)
-                        optimizationReport.generatedCodeSize += batchCodeSize;
+            if (options.emitOptimizationReport)
+                optimizationReport.generatedCodeSize += generatedCodeSize;
 #endif
 
-                    if (batchKernel.isValid())
+            if (! compiledKernel.isValid())
+                return Result::fail (diagnostics.getItem (0).message);
+
+            info.function = static_cast<int> (kernelTable.size());
+            kernelTable.push_back (compiledKernel);
+
+            if (! kernel->isInit && polyphonicProcessors.count (kernel->name) != 0)
+            {
+                const auto procIt = std::find_if (analyzed->processors.begin(),
+                                                  analyzed->processors.end(),
+                                                  [&] (const YdspAnalyzedProcessor& p)
+                {
+                    return p.decl != nullptr && p.decl->name == kernel->name;
+                });
+
+                if (procIt != analyzed->processors.end())
+                {
+                    if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
                     {
-                        info.batchFunction = static_cast<int> (kernelTable.size());
-                        kernelTable.push_back (batchKernel);
-                        info.batchVoiceWidth = batchIr->vectorWidth;
-                        info.batchFloat32Scalars = kernel->float32Scalars;
-                        info.batchInt32Scalars = kernel->int32Scalars;
+                        YdspDiagnostics batchDiagnostics;
+#if YUP_WASM
+                        const auto batchKernel = compileWasmKernel (*batchIr, batchDiagnostics);
+#else
+                        size_t batchCodeSize = 0;
+                        const auto batchKernel = YdspCompiledKernel (YdspAsmJitCodegen::compile (kernelOwner->runtime, *batchIr, batchDiagnostics, &batchCodeSize));
+
+                        if (batchKernel.isValid() && options.emitOptimizationReport)
+                            optimizationReport.generatedCodeSize += batchCodeSize;
+#endif
+
+                        if (batchKernel.isValid())
+                        {
+                            info.batchFunction = static_cast<int> (kernelTable.size());
+                            kernelTable.push_back (batchKernel);
+                            info.batchVoiceWidth = batchIr->vectorWidth;
+                            info.batchFloat32Scalars = kernel->float32Scalars;
+                            info.batchInt32Scalars = kernel->int32Scalars;
+                        }
                     }
                 }
             }
+
+            description.kernels.push_back (std::move (info));
         }
 
-        description.kernels.push_back (std::move (info));
+        return Result::ok();
     }
 
-    // ---- Compile one event-handler function per analyzed handler ----
-    for (const auto& handler : ir->eventHandlers)
+    /** Compiles one function per analyzed event handler. */
+    Result compileEventHandlers()
     {
+        for (const auto& handler : ir->eventHandlers)
+        {
 #if YUP_WASM
-        auto handlerFn = compileWasmFn (*handler, diagnostics);
+            auto handlerFn = compileWasmKernel (*handler, diagnostics);
 #else
-        size_t generatedCodeSize = 0;
-        auto handlerFn = bundledTarget != nullptr
-                           ? YdspCompiledKernel (ydspFnPtrCast<YdspEventHandlerFn> (YdspAsmJitCodegen::load (kernelOwner->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)))
-                           : YdspCompiledKernel (YdspAsmJitCodegen::compileEventHandler (kernelOwner->runtime, *handler, diagnostics, &generatedCodeSize, options.emitAssemblyListing));
+            size_t generatedCodeSize = 0;
+            auto handlerFn = bundledTarget != nullptr
+                               ? YdspCompiledKernel (ydspFnPtrCast<YdspEventHandlerFn> (YdspAsmJitCodegen::load (kernelOwner->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)))
+                               : YdspCompiledKernel (YdspAsmJitCodegen::compileEventHandler (kernelOwner->runtime, *handler, diagnostics, &generatedCodeSize, options.emitAssemblyListing));
 
-        if (options.emitOptimizationReport)
-            optimizationReport.generatedCodeSize += generatedCodeSize;
+            if (options.emitOptimizationReport)
+                optimizationReport.generatedCodeSize += generatedCodeSize;
 #endif
 
-        if (! handlerFn.isValid())
-            return makeResultValueFail (diagnostics.getItem (0).message);
+            if (! handlerFn.isValid())
+                return Result::fail (diagnostics.getItem (0).message);
 
-        const auto shapeIndex = eventShapeIndex (handler->eventShape);
+            const auto shapeIndex = eventShapeIndex (handler->eventShape);
 
-        if (shapeIndex < 0)
-            continue; // `midi` is graph-scope only and has no handler
+            if (shapeIndex < 0)
+                continue; // `midi` is graph-scope only and has no handler
 
-        const auto handlerIndex = static_cast<int> (kernelTable.size());
-        kernelTable.push_back (handlerFn);
+            const auto handlerIndex = static_cast<int> (kernelTable.size());
+            kernelTable.push_back (handlerFn);
 
-        for (auto& info : description.kernels)
-        {
-            if (info.processorName == handler->ownerProcessorName)
+            for (auto& info : description.kernels)
             {
-                auto table = std::find_if (info.eventHandlerTables.begin(),
-                                           info.eventHandlerTables.end(),
-                                           [&] (const YdspGraphDescription::EventHandlerTable& candidate)
-                                           {
-                    return candidate.inputName == handler->eventInputName;
-                });
-
-                if (table == info.eventHandlerTables.end())
+                if (info.processorName == handler->ownerProcessorName)
                 {
-                    info.eventHandlerTables.push_back ({ handler->eventInputName });
-                    table = info.eventHandlerTables.end() - 1;
-                }
+                    auto table = std::find_if (info.eventHandlerTables.begin(),
+                                               info.eventHandlerTables.end(),
+                                               [&] (const YdspGraphDescription::EventHandlerTable& candidate)
+                                               {
+                        return candidate.inputName == handler->eventInputName;
+                    });
 
-                table->handlers[static_cast<size_t> (shapeIndex)] = handlerIndex;
-                break;
+                    if (table == info.eventHandlerTables.end())
+                    {
+                        info.eventHandlerTables.push_back ({ handler->eventInputName });
+                        table = info.eventHandlerTables.end() - 1;
+                    }
+
+                    table->handlers[static_cast<size_t> (shapeIndex)] = handlerIndex;
+                    break;
+                }
             }
         }
+
+        return Result::ok();
     }
 
-    // ---- Build the graph ----
-    auto created = YdspAudioGraph::create (description, kernelTable, std::move (kernelOwner));
+    ResultValue<std::unique_ptr<YdspAudioGraph>> createGraph()
+    {
+        auto created = YdspAudioGraph::create (description, kernelTable, std::move (kernelOwner));
 
-    if (created.failed())
-        return makeResultValueFail (created.getErrorMessage());
+        if (created.failed())
+            return makeResultValueFail (created.getErrorMessage());
 
-    auto graph = std::move (created).getValue();
-    YdspOptimizer::buildReport (*ir, graph->report);
-    graph->diagnostics = diagnostics;
+        auto graph = std::move (created).getValue();
+        YdspOptimizer::buildReport (*ir, graph->report);
+        graph->diagnostics = diagnostics;
 
-    return makeResultValueOk (std::move (graph));
+        return makeResultValueOk (std::move (graph));
+    }
+
+    //==============================================================================
+    YdspDiagnostics& diagnostics;
+    YdspOptimizationReport& optimizationReport;
+    const YdspHostTargetInfo& hostTarget;
+
+    const StringRef source;
+    const YdspCompileOptions& options;
+    const StringRef importBasePath;
+    ThreadPool* const threadPool;
+    YdspBundle* const bundleOutput;
+    const YdspBundle* const bundleInput;
+    const YdspBundleCompileOptions* const bundleOptions;
+    const YdspProject* const project;
+    const StringRef mainOverride;
+    const bool validationOnly;
+    YdspGeneratedSource* const generatedOutput;
+    const YdspGenerateOptions* const generateOptions;
+
+    // What the stages leave for the next ones
+    YdspTargetSelection target;
+    bool fastMath = false;
+
+    String sourceId;
+    String rootPath;
+    std::unique_ptr<YdspProgram> program;
+    std::unordered_map<String, String> sourceIds;
+    std::unique_ptr<YdspAnalyzedProgram> analyzed;
+
+    bool useNativeTier = false;
+    bool hasLoopTransforms = true;
+    bool enableUnrolling = false;
+    bool hasVectorMath = false;
+    std::unique_ptr<YdspIrProgram> ir;
+
+    size_t artifactIndex = 0;
+#if ! YUP_WASM
+    const YdspBundle::NativeTarget* bundledTarget = nullptr;
+#endif
+    std::unique_ptr<YdspCompiledKernelOwner> kernelOwner;
+    std::vector<YdspCompiledKernel> kernelTable;
+    YdspGraphDescription description;
+    std::unordered_set<String> polyphonicProcessors;
+};
+
+//==============================================================================
+
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project, StringRef mainOverride, bool validationOnly, YdspGeneratedSource* generatedOutput, const YdspGenerateOptions* generateOptions)
+{
+    pimpl->diagnostics = YdspDiagnostics();
+    pimpl->optimizationReport = YdspOptimizationReport {};
+
+    return Compilation (*pimpl, source, options, importBasePath, threadPool, bundleOutput, bundleInput, bundleOptions,
+                        project, mainOverride, validationOnly, generatedOutput, generateOptions)
+        .run();
 }
 
 } // namespace yup

@@ -52,14 +52,14 @@ public:
     /** Constructs an optimizer reporting into the given diagnostics. */
     explicit YdspOptimizer (YdspDiagnostics& diagnostics);
 
-    /** Enables trace recording in generated kernels (disabled by default). */
-    void setTracingEnabled (bool enabled) noexcept { tracingEnabled = enabled; }
-
     //==============================================================================
     /** Builds and optimizes the IR for the given analyzed program. */
     std::unique_ptr<YdspIrProgram> build (const YdspAnalyzedProgram& program);
 
     //==============================================================================
+    /** Enables trace recording in generated kernels (disabled by default). */
+    void setTracingEnabled (bool enabled) noexcept { tracingEnabled = enabled; }
+
     /** Enables the bounded-loop vectorizer (off by default).
 
         Only the native backends lower `lanes > 1`, so the caller enables this
@@ -645,14 +645,15 @@ public:
     */
     bool scheduleInstructions (YdspIrFunction& fn);
 
+    //==============================================================================
     /** Populates the execution report from an optimized IR program. */
     static void buildReport (const YdspIrProgram& program, YdspExecutionReport& report);
 
 private:
-    bool tracingEnabled = false;
     void runPasses (YdspIrFunction& fn);
 
     YdspDiagnostics& diagnostics;
+    bool tracingEnabled = false;
     bool vectorizationEnabled = false;
     int vectorWidth = YdspVectorizer::vectorWidth;
     bool unrollingEnabled = false;
