@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <vector>
 
@@ -1708,3 +1709,98 @@ TEST_F (YdspWasmBitcastAndLaneTests, SlpVectorizedSourceEmitsBalancedGatherAndEx
     EXPECT_TRUE (wat.contains ("f32x4.extract_lane")) << wat;
 }
 #endif
+
+TEST_F (YdspWasmBitcastAndLaneTests, RuntimeValuesReadMoreThanOnceAreCompiled)
+{
+    YdspIrFunction fn;
+    fn.name = "runtime_values";
+    fn.numParamsOut = 2;
+    fn.paramOutTypes = { YdspValueType::float32Type, YdspValueType::float32Type };
+    fn.blocks.resize (1);
+
+    const int rate = emitInst (fn, YdspIrOp::loadSampleRate, newValue (fn, YdspValueType::float32Type));
+    const int rateAgain = emitInst (fn, YdspIrOp::loadSampleRate, newValue (fn, YdspValueType::float32Type));
+    const int rates = emitInst (fn, YdspIrOp::addF, newValue (fn, YdspValueType::float32Type), rate, rateAgain);
+    emitInst (fn, YdspIrOp::storeParamOut, -1, rates, -1, 0);
+
+    const int size = emitInst (fn, YdspIrOp::loadBlockSize, newValue (fn, YdspValueType::int32Type));
+    const int sizeAgain = emitInst (fn, YdspIrOp::loadBlockSize, newValue (fn, YdspValueType::int32Type));
+    const int sizes = emitInst (fn, YdspIrOp::addI, newValue (fn, YdspValueType::int32Type), size, sizeAgain);
+    const int sizesAsFloat = emitInst (fn, YdspIrOp::itof, newValue (fn, YdspValueType::float32Type), sizes);
+    emitInst (fn, YdspIrOp::storeParamOut, -1, sizesAsFloat, -1, 1);
+
+    YdspDiagnostics diagnostics;
+    const auto bytes = YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    EXPECT_FALSE (bytes.empty());
+}
+
+TEST_F (YdspWasmBitcastAndLaneTests, TheSampleRateReadOnceIsLoadedFromTheContext)
+{
+    YdspIrFunction fn;
+    fn.name = "sample_rate";
+    fn.numParamsOut = 1;
+    fn.paramOutTypes = { YdspValueType::float32Type };
+    fn.blocks.resize (1);
+
+    const int rate = emitInst (fn, YdspIrOp::loadSampleRate, newValue (fn, YdspValueType::float32Type));
+    emitInst (fn, YdspIrOp::storeParamOut, -1, rate, -1, 0);
+
+    YdspDiagnostics diagnostics;
+    const auto bytes = YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    EXPECT_FALSE (bytes.empty());
+}
+
+TEST_F (YdspWasmBitcastAndLaneTests, EventHandlersReadTheIntegerFieldsOfTheirPayload)
+{
+    YdspIrFunction fn;
+    fn.name = "event_index";
+    fn.isEventHandler = true;
+    fn.int32Scalars = 1;
+    fn.blocks.resize (1);
+
+    const int index = emitInst (fn, YdspIrOp::loadEventFieldI, newValue (fn, YdspValueType::int32Type), -1, -1, static_cast<int> (offsetof (YdspEventContext, index)));
+    emitInst (fn, YdspIrOp::storeStateI, -1, index, -1, 0);
+
+    YdspDiagnostics diagnostics;
+    const auto bytes = YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    EXPECT_FALSE (bytes.empty());
+}
+
+TEST_F (YdspWasmBitcastAndLaneTests, TracesOfAnInt32ValueAreCompiled)
+{
+    YdspIrFunction fn;
+    fn.name = "trace_int32";
+    fn.blocks.resize (1);
+
+    const int value = emitInst (fn, YdspIrOp::constI, newValue (fn, YdspValueType::int32Type), -1, -1, -1, 0.0, 7);
+    emitInst (fn, YdspIrOp::traceInt, -1, value, -1, 0);
+    emitInst (fn, YdspIrOp::traceCommit, -1, -1, -1, 0);
+
+    YdspDiagnostics diagnostics;
+    const auto bytes = YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    EXPECT_FALSE (bytes.empty());
+}
+
+TEST_F (YdspWasmBitcastAndLaneTests, ReportsAnInstructionThatHasNoWasmForm)
+{
+    YdspIrFunction fn;
+    fn.name = "unlowered_phi";
+    fn.blocks.resize (1);
+
+    // A phi is lowered out of the IR before any backend sees it
+    emitInst (fn, YdspIrOp::phi, newValue (fn, YdspValueType::float32Type));
+
+    YdspDiagnostics diagnostics;
+    YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_TRUE (diagnostics.hasErrors());
+    EXPECT_TRUE (diagnostics.toString().contains ("unsupported instruction in the IR")) << diagnostics.toString();
+}
