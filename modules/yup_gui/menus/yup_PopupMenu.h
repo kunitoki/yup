@@ -27,6 +27,9 @@ namespace yup
     A popup menu that can display a list of items.
 
     This class supports both native system menus and custom rendered menus.
+
+    A shown menu is driven by the keyboard too: Up and Down move the highlight, Enter and Space pick
+    the highlighted item, Left and Right open and close submenus and Escape dismisses the menus.
 */
 class YUP_API PopupMenu
     : public Component
@@ -481,13 +484,12 @@ private:
     void navigateDown();
     void navigateLeft();
     void navigateRight();
+    void navigateToItem (int itemIndex);
     void selectCurrentItem();
     int getSelectedItemIndex() const;
     int getFirstSelectableItemIndex() const;
     int getLastSelectableItemIndex() const;
     int getNextSelectableItemIndex (int currentIndex, bool forward) const;
-    int getNextSelectableItemIndex (int currentIndex) const;
-    int getPreviousSelectableItemIndex (int currentIndex) const;
     bool isItemSelectable (int index) const;
     void enterSubmenuViaKeyboard (int itemIndex);
 
