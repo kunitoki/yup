@@ -900,6 +900,29 @@ TEST (YdspParserTests, ReportsDeeplyNestedExpressionsInsteadOfOverflowingTheStac
     EXPECT_TRUE (diagnostics.hasErrors());
 }
 
+TEST (YdspParserTests, ReportsDeeplyNestedPrecedenceLaddersInsteadOfOverflowingTheStack)
+{
+    // Each operator binds tighter than the one before it, so every one of them recurses before the parenthesis does
+    YdspDiagnostics diagnostics;
+
+    String source = "processor P { output stream out; process { out = ";
+
+    for (int i = 0; i < 1000; ++i)
+        source += "(1 || 1 && 1 | 1 ^ 1 & 1 == 1 < 1 << 1 @ 1 + 1 * ";
+
+    source += "1";
+
+    for (int i = 0; i < 1000; ++i)
+        source += ")";
+
+    source += "; } }";
+
+    auto program = parse (source, diagnostics);
+
+    EXPECT_TRUE (diagnostics.hasErrors());
+    EXPECT_TRUE (diagnostics.toString().contains ("nested too deeply"));
+}
+
 TEST (YdspParserTests, ReportsLongOperatorChainsInsteadOfOverflowingTheStack)
 {
     // A chain is parsed by a loop: no recursion of the parser gets deep, the tree it builds does

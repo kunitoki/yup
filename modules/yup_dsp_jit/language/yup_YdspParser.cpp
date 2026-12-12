@@ -1714,8 +1714,6 @@ struct YdspBinaryOperator
     YdspOperator op = YdspOperator::none;
 };
 
-constexpr int numBinaryLevels = 11;
-
 /** Returns the precedence level of a binary operator, the loosest being 0, and what it
     makes. All of them are left-associative. `a @ n` is a delay, not an operator. */
 constexpr YdspBinaryOperator binaryOperatorOf (YdspTokenType token) noexcept
@@ -1835,23 +1833,27 @@ YdspExprPtr YdspParser::parseTernary()
 
 YdspExprPtr YdspParser::parseBinary (int level)
 {
-    const auto parseOperand = [this, level]
+    YdspRecursionGuard guard (recursionDepth);
+
+    if (guard.exceeded())
     {
-        return level + 1 < numBinaryLevels ? parseBinary (level + 1) : parseUnary();
-    };
+        errorCurrent ("Expression nested too deeply");
+        return std::make_unique<YdspExpr>();
+    }
 
     ChainDepth chain (*this);
-    auto lhs = parseOperand();
+    auto lhs = parseUnary();
 
     for (;;)
     {
         const auto binary = binaryOperatorOf (current().type);
 
-        if (binary.level != level || ! chain.extend())
+        if (binary.level < level || ! chain.extend())
             break;
 
+        // Only the operators binding tighter recurse: a frame per level would be a stack of them per parenthesis
         const auto& opToken = tokens[index++];
-        auto rhs = parseOperand();
+        auto rhs = parseBinary (binary.level + 1);
 
         if (binary.op != YdspOperator::none)
         {
