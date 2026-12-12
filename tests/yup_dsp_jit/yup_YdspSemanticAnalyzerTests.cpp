@@ -1924,7 +1924,7 @@ TEST (YdspSemanticAnalyzerTests, ParsesVoiceModeAnnotationsOnNodes)
     EXPECT_EQ (YdspVoiceMode::mono, analyzed->graph.nodes[1].voiceMode);
     EXPECT_EQ (YdspMonoPriority::low, analyzed->graph.nodes[1].monoPriority);
 
-    // Unannotated defaults must reproduce the previous behaviour exactly.
+    // Unannotated defaults must reproduce the previous behavior exactly.
     EXPECT_EQ (YdspVoiceStealing::oldest, analyzed->graph.nodes[1].stealing);
     EXPECT_EQ (YdspMonoPriority::last, analyzed->graph.nodes[0].monoPriority);
 }
@@ -2602,7 +2602,63 @@ TEST (YdspSemanticAnalyzerTests, RejectsEventDrivenProcessorWithInputStreamButNo
 
     bool found = false;
     for (int i = 0; i < diagnostics.getCount(); ++i)
-        if (diagnostics.getItem (i).message.contains ("must declare exactly one output stream"))
+        if (diagnostics.getItem (i).message.contains ("must declare an output stream"))
+            found = true;
+
+    EXPECT_TRUE (found);
+}
+
+TEST (YdspSemanticAnalyzerTests, AcceptsEventDrivenProcessorWithSeveralOutputStreams)
+{
+    YdspDiagnostics diagnostics;
+
+    auto analyzed = analyze (R"YDSP(
+        processor P {
+            input event midi;
+            output stream outL, outR;
+            event midi (e: noteOn) { }
+            process { outL = 0.0; outR = 0.0; }
+        }
+        graph G {
+            input event midi;
+            output stream l, r;
+            node p = P[4];
+            connection { midi -> p.midi; p.outL -> l; p.outR -> r; }
+        }
+    )YDSP",
+                             diagnostics);
+
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, analyzed);
+    EXPECT_TRUE (analyzed->graph.nodes[0].isEventDriven);
+    EXPECT_FALSE (analyzed->graph.nodes[0].isMidiOnly);
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsEventDrivenProcessorWithAnOutputStreamThatIsNotFloat32)
+{
+    YdspDiagnostics diagnostics;
+
+    analyze (R"YDSP(
+        processor P {
+            input event midi;
+            output stream float64 wide;
+            output stream narrow;
+            event midi (e: noteOn) { }
+            process { wide = 0.0; narrow = 0.0; }
+        }
+        graph G {
+            input event midi;
+            output stream float64 x;
+            output stream y;
+            node p = P;
+            connection { midi -> p.midi; p.wide -> x; p.narrow -> y; }
+        }
+    )YDSP",
+             diagnostics);
+
+    bool found = false;
+    for (int i = 0; i < diagnostics.getCount(); ++i)
+        if (diagnostics.getItem (i).message.contains ("must declare float32 output streams"))
             found = true;
 
     EXPECT_TRUE (found);
@@ -2759,9 +2815,9 @@ TEST (YdspSemanticAnalyzerTests, RejectsUnknownConstantAsArraySize)
 }
 
 //==============================================================================
-// State initialisers
+// State initializers
 
-TEST (YdspSemanticAnalyzerTests, LowersStateInitialisersIntoTheInitBlock)
+TEST (YdspSemanticAnalyzerTests, LowersStateInitializersIntoTheInitBlock)
 {
     YdspDiagnostics diagnostics;
 
@@ -2785,7 +2841,7 @@ TEST (YdspSemanticAnalyzerTests, LowersStateInitialisersIntoTheInitBlock)
     EXPECT_EQ (3u, decl->init->body.size());
 }
 
-TEST (YdspSemanticAnalyzerTests, StateInitialisersRunBeforeAnExplicitInitBlock)
+TEST (YdspSemanticAnalyzerTests, StateInitializersRunBeforeAnExplicitInitBlock)
 {
     YdspDiagnostics diagnostics;
 
@@ -2812,7 +2868,7 @@ TEST (YdspSemanticAnalyzerTests, StateInitialisersRunBeforeAnExplicitInitBlock)
     EXPECT_EQ (YdspExprKind::floatLiteral, decl->init->body[0]->value->kind);
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsTooManyStateInitialisers)
+TEST (YdspSemanticAnalyzerTests, RejectsTooManyStateInitializers)
 {
     YdspDiagnostics diagnostics;
 
@@ -2838,7 +2894,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsTooManyStateInitialisers)
 //==============================================================================
 // State array size inference (`[]`) and the compile-time `size ()` intrinsic
 
-TEST (YdspSemanticAnalyzerTests, InfersStateArraySizeFromTheInitialiserListAndExposesItViaSize)
+TEST (YdspSemanticAnalyzerTests, InfersStateArraySizeFromTheInitializerListAndExposesItViaSize)
 {
     YdspDiagnostics diagnostics;
 
@@ -2965,7 +3021,7 @@ TEST (YdspSemanticAnalyzerTests, SizeIntrinsicOnABlockModeStreamResolvesToBlockS
     EXPECT_NE (nullptr, analyzed);
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsUnsizedArrayStateWithNoInitialiserList)
+TEST (YdspSemanticAnalyzerTests, RejectsUnsizedArrayStateWithNoInitializerList)
 {
     YdspDiagnostics diagnostics;
 
@@ -2988,7 +3044,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsUnsizedArrayStateWithNoInitialiserList)
     EXPECT_TRUE (found);
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsUnsizedArrayStateWithAScalarInitialiser)
+TEST (YdspSemanticAnalyzerTests, RejectsUnsizedArrayStateWithAScalarInitializer)
 {
     YdspDiagnostics diagnostics;
 
@@ -3011,7 +3067,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsUnsizedArrayStateWithAScalarInitialiser)
     EXPECT_TRUE (found);
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsEmptyInitialiserListForAnUnsizedArrayState)
+TEST (YdspSemanticAnalyzerTests, RejectsEmptyInitializerListForAnUnsizedArrayState)
 {
     YdspDiagnostics diagnostics;
 
@@ -3404,14 +3460,14 @@ TEST (YdspSemanticAnalyzerTests, RejectsArrayVoiceActivityState)
     EXPECT_TRUE (anyDiagnosticContains (diagnostics, "must be a scalar 'int'"));
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsInitialisedVoiceActivityState)
+TEST (YdspSemanticAnalyzerTests, RejectsInitializedVoiceActivityState)
 {
     YdspDiagnostics diagnostics;
 
     analyze (voiceActivitySource ("state int active = 1 [[ role: voiceActivity ]];"), diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "must not have an initialiser"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "must not have an initializer"));
 }
 
 TEST (YdspSemanticAnalyzerTests, AcceptsVoiceActivityStateWithoutEventHandlers)

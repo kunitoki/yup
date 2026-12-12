@@ -12,7 +12,7 @@ memory support disabled.
 
 Native bundle kernels use baseline scalar instructions, independent of the
 compiler host's CPU features. `fastMath` controls numerical transformations.
-The normal `YdspCompiler::compile()` API still selects and optimises for the
+The normal `YdspCompiler::compile()` API still selects and optimizes for the
 running host.
 
 ## Creating and loading a bundle
@@ -35,7 +35,7 @@ if (loaded.wasOk())
 {
     auto graph = loaded.getReference().instantiate();
     if (graph.wasOk())
-        graph.getReference().prepare (48000.0, 512);
+        graph.getReference()->prepare (48000.0, 512);
 }
 ```
 
@@ -47,7 +47,7 @@ targets at all is an error. Duplicate native targets are emitted once.
 exact OS/architecture pair; in a WebAssembly build it uses the stored wasm32
 modules. A missing target is an error, with no source-code fallback.
 
-Instantiation currently parses and analyses the packaged sources and rebuilds
+Instantiation currently parses and analyzes the packaged sources and rebuilds
 IR to reconstruct graph wiring, state layout and kernel metadata. It loads
 the stored code instead of running machine-code generation again. Imports
 resolve exclusively through the bundle's source IDs and import map, so the
@@ -203,13 +203,16 @@ An `int32` diagnostic count followed by these fields per record:
 | Diagnostic code | String |
 | Message | String |
 
-Diagnostics are retained for inspection. This chunk is optional.
+Diagnostics are retained for inspection. This chunk is optional. The assembly
+of the kernels is among them only for a bundle compiled with
+`emitAssemblyListing`, or `--listing`.
 
 ## Validation and compatibility
 
 The loader checks chunk bounds, required metadata/version/source records,
 source uniqueness, import references, native-target uniqueness, symbol-slot
-bounds and WebAssembly headers. At least one target must be present.
+bounds and WebAssembly headers. At least one target must be present, and a
+bundle larger than 256 MiB is rejected.
 Instantiation also checks that the selected target's kernel count matches
 the graph reconstructed from the sources.
 
@@ -228,11 +231,19 @@ yup_dsp_compiler --inspect patch.ydsb --list
 WebAssembly is included by default; without `--target` the bundle is
 WebAssembly-only. `--fast-math` enables relaxed numerical transformations.
 
-For CMake projects, `yup_add_ydsp_bundle()` invokes the host compiler at build
-time. Include the native targets your application will instantiate:
+For CMake projects, `yup_add_ydsp_bundle()` compiles and embeds a bundle when
+building: the compiler is built for the host by the first build needing it, and
+editing the source or a file it imports compiles the bundle again without CMake
+running. Include the native targets your application will instantiate:
 
 ```cmake
 yup_add_ydsp_bundle (MyPatch
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/patch.ydsp"
     TARGETS macos-arm64 windows-x64)
 ```
+
+See the [CMake API](../../build-system/cmake-api.md#yup_add_ydsp_bundle). A
+bundle is machine code loaded while the application runs, and needs the
+compiler to rebuild the graph it belongs to. A patch known when the application
+is built can instead be [compiled into it](generated-c.md), with no compiler in
+the binary.

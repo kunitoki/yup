@@ -154,17 +154,6 @@ AudioParameter::ParameterUnit getCmajorUnit (const String& unit)
     return AudioParameter::ParameterUnit::Custom;
 }
 
-// Stable across builds, as hosts store it: FNV-1a of the endpoint ID
-uint32 getCmajorHostParameterID (const String& endpointID) noexcept
-{
-    uint32 hash = 2166136261u;
-
-    for (auto* text = endpointID.toRawUTF8(); *text != 0; ++text)
-        hash = (hash ^ static_cast<uint8> (*text)) * 16777619u;
-
-    return hash & AudioParameter::maximumHostParameterID;
-}
-
 // The `text` of a parameter: %d and %f print the value, with an optional + for the sign and a
 // number of digits, the decimal places of %f: at most that many, or exactly with a leading 0
 String formatCmajorValue (const std::string& format, float value)
@@ -274,7 +263,7 @@ AudioParameter::Ptr makeCmajorParameter (const var& endpoint, CmajorScalar type,
         range.setSkewForCentre (middle);
 
     // Two IDs hashing alike is unlikely: the one built later takes the next free ID
-    auto hostParameterID = getCmajorHostParameterID (endpointID);
+    auto hostParameterID = AudioParameter::makeHostParameterID (endpointID);
     while (! hostParameterIDs.insert (hostParameterID).second)
         hostParameterID = (hostParameterID + 1) & AudioParameter::maximumHostParameterID;
 

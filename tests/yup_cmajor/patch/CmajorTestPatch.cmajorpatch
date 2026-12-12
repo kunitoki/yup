@@ -1,6 +1,6 @@
 {
     "CmajorVersion":    1,
-    "ID":               "org.yup.tests.cmajor",
+    "ID":               "audio.yup.tests.cmajor",
     "version":          "1.0",
     "name":             "Cmajor Test Patch",
     "description":      "The patch behind the yup_cmajor tests",

@@ -1,42 +1,25 @@
-The Java code in the module's native/java subfolders have been used to generate
-dex byte-code in various places in the YUP framework. These are the steps
-required to re-generate the dex byte-code from any Java source code inside the
-native/java subfolders:
+The Java code in the native/java subfolders of the modules is not compiled with
+the app: it is embedded in the framework as gzipped dex byte-code, in the
+native/generated/yup_<ClassName>_bytecode.h headers the native code loads its
+classes from (see DECLARE_JNI_CLASS_WITH_BYTECODE).
 
-1. Create a new YUP android project with the minimal sdk version which is
-required for the Java source code you wish to compile.
+To re-generate the byte-code of every module after editing or adding a .java
+file, run from the root of the repository:
 
-2. If you are creating byte-code for new .java files, move the new files into
-the native/javacore/app folder of the module, or create one if it doesn't
-exist. Remember that .java files need to be in nested sub-folders which
-resemble their package, i.e. a Java class org.kunitoki.yup.HelloWorld.java should
-be in the module's native/javacore/app/org/kunitoki/yup folder.  If you wish to
-modify existing .java files in the YUP modules then just rename native/java to
-native/javacore.
+    just java_bytecode
 
-3. Build your project with Android Studio and run. The app will now use the
-source code in the folder created in step 2 so you can debug your Java code
-this way.
+which runs tools/embed_java_bytecode.py. It needs:
 
-4. Once everything is working rebuild your app in release mode.
+- javac in the PATH (a JDK).
+- ANDROID_SDK_ROOT or ANDROID_HOME pointing to an Android SDK with a platform
+  and the build tools installed. The newest of each is used.
 
-5. Go to your app's Builds/Android folder. Inside there you will find
-build/intermediates/javac/release_Release/compileRelease_ReleaseJavaWithJavac/classes.
-Inside of that folder, you will find all your Java byte-code compiled classes.
-Remove any classes that you are not interested in (typically you'll find
-Java.class and YupApp.class which you will probably want to remove).
+Each .java file is compiled on its own and gives one header, holding the class
+and its nested classes: it can use the Android and Java APIs only, not the
+other .java files. The byte-code targets the minimal sdk version of YUP apps
+(MIN_API in the tool), so guard the use of newer APIs with Build.VERSION.SDK_INT.
 
-6. Inside of
-build/intermediates/javac/release_Release/compileRelease_ReleaseJavaWithJavac/classes
-execute the following dx command:
-
-    <path-to-your-android-sdk>/build-tools/<latest-build-tool-version>/dx --dex --verbose --min-sdk-version=<your-min-sdk-of-your-classes> --output /tmp/JavaDexByteCode.dex .
-
-    (Replace <your-min-sdk-of-your-classes> with the minimal sdk version you used in step 1.)
-
-7. gzip the output:
-
-    gzip /tmp/JavaDexByteCode.dex
-
-8. The output /tmp/JavaDexByteCode.dex.gz is now the byte code that can be
-included into YUP.
+Remember that .java files need to be in nested sub-folders which resemble their
+package, i.e. a Java class audio.yup.HelloWorld.java should be in the module's
+native/java/app/audio/yup folder, and gives the header
+native/generated/yup_HelloWorld_bytecode.h holding javaHelloWorldBytecode.

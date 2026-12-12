@@ -189,7 +189,7 @@ uint8_t floatUnaryOpcode (YdspIrOp op, bool is64) noexcept
 
 #if defined(__wasm_simd128__)
 
-// Packed f32x4 twins of the scalar float opcodes the vectoriser widens. The
+// Packed f32x4 twins of the scalar float opcodes the vectorizer widens. The
 // returned subopcode is emitted behind the 0xFD prefix; 0 means "not packed".
 uint32_t packedFloatBinarySimdOp (YdspIrOp op) noexcept
 {
@@ -497,7 +497,7 @@ struct LibmSignature
 };
 
 //==============================================================================
-// Renders an emitted module in the WebAssembly text format — a readable debug
+// Renders an emitted module in the WebAssembly text format - a readable debug
 // dump of types, imports, exports, locals and instructions. It is a one-way
 // listing (the wasm counterpart of the asmjit assembly log), not a
 // round-trippable wat source. Only the MVP instruction subset emitted by
@@ -1452,7 +1452,7 @@ private:
 class YdspWasmCodegenImpl
 {
 public:
-    std::vector<uint8_t> compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics)
+    std::vector<uint8_t> compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool emitListing)
     {
         this->fn = &fn;
         this->diagnostics = &diagnostics;
@@ -1581,7 +1581,7 @@ public:
         emitter.endSection();
 
         auto bytes = emitter.takeBytes();
-        if (! bytes.empty())
+        if (emitListing && ! bytes.empty())
             diagnostics.addInfo ({}, WasmTextRenderer::render (bytes));
         return bytes;
     }
@@ -1773,7 +1773,7 @@ private:
     }
 
     // The type of a libm operand, inferred from the producing opcode when the
-    // optimiser's valueTypes are not authoritative.
+    // optimizer's valueTypes are not authoritative.
     YdspValueType inferOperandType (const YdspIrFunction& fn, const YdspIrInst& inst, int operand) const
     {
         if (static_cast<size_t> (operand) < fn.valueTypes.size())
@@ -2699,91 +2699,28 @@ private:
 
     bool emitInstruction (const YdspIrInst& inst, const InstEmitPlan& plan)
     {
+        // Tried in the order of how often a kernel has them. Each answers for the instructions
+        // of its family, with whether it emitted one, and has no answer for the others
+        for (const auto emit : { &YdspWasmCodegenImpl::emitMemoryAccess,
+                                 &YdspWasmCodegenImpl::emitFloatArithmetic,
+                                 &YdspWasmCodegenImpl::emitIntSumOrProduct,
+                                 &YdspWasmCodegenImpl::emitIntArithmetic,
+                                 &YdspWasmCodegenImpl::emitValue,
+                                 &YdspWasmCodegenImpl::emitConversion,
+                                 &YdspWasmCodegenImpl::emitComparison,
+                                 &YdspWasmCodegenImpl::emitMathCall,
+                                 &YdspWasmCodegenImpl::emitLaneMovement })
+            if (const auto emitted = (this->*emit) (inst, plan))
+                return *emitted;
+
+        diagnostics->addError ({}, "Wasm codegen: unsupported instruction in the IR");
+        return false;
+    }
+
+    std::optional<bool> emitMemoryAccess (const YdspIrInst& inst, const InstEmitPlan&)
+    {
         switch (inst.op)
         {
-            // ---- constants ----
-            case YdspIrOp::constF:
-                loadFloatConst (inst.fvalue, valueType (inst.result));
-                return true;
-
-            case YdspIrOp::constI:
-                if (valueType (inst.result) == YdspValueType::int64Type)
-                    emitter.i64Const (inst.ivalue);
-                else
-                    emitter.i32Const (static_cast<int32_t> (inst.ivalue));
-                return true;
-
-            case YdspIrOp::constB:
-                emitter.i32Const (inst.bvalue ? 1 : 0);
-                return true;
-
-            // ---- runtime values ----
-            case YdspIrOp::loadBlockSize:
-                if (numSamplesLocal >= 0)
-                    emitter.localGet (static_cast<uint32_t> (numSamplesLocal));
-                else
-                    pushCtxLoad (kernelNumSamplesOff, YdspValueType::int32Type);
-                return true;
-
-            case YdspIrOp::loadSampleRate:
-                if (sampleRateLocal >= 0)
-                    emitter.localGet (static_cast<uint32_t> (sampleRateLocal));
-                else
-                    pushCtxLoad (sampleRateOff, YdspValueType::float32Type);
-                return true;
-
-            case YdspIrOp::loadEventFieldF:
-                pushCtxLoad (wasmEventPayloadOffset (inst.memIndex), YdspValueType::float32Type);
-                return true;
-
-            case YdspIrOp::loadEventFieldI:
-                pushCtxLoad (wasmEventPayloadOffset (inst.memIndex), YdspValueType::int32Type);
-                return true;
-
-            case YdspIrOp::storeEventFieldF:
-            case YdspIrOp::storeEventFieldI:
-                emitStoreAtOffset (outputEventsOff, outputEventsBaseLocal, wasmEventPayloadOffset (inst.memIndex), inst.a, valueType (inst.a));
-                return true;
-
-            case YdspIrOp::traceInt:
-                pushBasePointer (traceQueueOff, traceQueueBaseLocal);
-                emitter.i32Const (inst.memIndex);
-                pushValue (inst.a);
-                if (is64BitValueType (valueType (inst.a)))
-                    emitter.op (YdspWasmEmitter::opI32WrapI64);
-                if (is64BitValueType (valueType (inst.a)))
-                {
-                    pushValue (inst.a);
-                    emitter.i64Const (32);
-                    emitter.op (YdspWasmEmitter::opI64ShrU);
-                    emitter.op (YdspWasmEmitter::opI32WrapI64);
-                }
-                else
-                    emitter.i32Const (0); // bool
-                emitter.call (static_cast<uint32_t> (traceIntFunc));
-                return true;
-
-            case YdspIrOp::traceFloat:
-                pushBasePointer (traceQueueOff, traceQueueBaseLocal);
-                emitter.i32Const (inst.memIndex);
-                pushValue (inst.a);
-                emitter.call (static_cast<uint32_t> (traceFloatFunc));
-                return true;
-
-            case YdspIrOp::traceCommit:
-                pushBasePointer (traceQueueOff, traceQueueBaseLocal);
-                emitter.i32Const (inst.memIndex);
-                emitter.call (static_cast<uint32_t> (traceCommitFunc));
-                return true;
-
-            case YdspIrOp::emitEvent:
-                pushBasePointer (outputEventsOff, outputEventsBaseLocal);
-                emitter.i32Const (static_cast<int32_t> (inst.ivalue));
-                pushValue (inst.a);
-                emitter.i32Const (inst.memIndex);
-                emitter.call (static_cast<uint32_t> (emitEventFuncIndex));
-                return true;
-
             // ---- params and meters ----
             case YdspIrOp::loadParam:
             case YdspIrOp::loadParamOut:
@@ -2925,7 +2862,15 @@ private:
 
                 return true;
             }
+            default:
+                return std::nullopt;
+        }
+    }
 
+    std::optional<bool> emitFloatArithmetic (const YdspIrInst& inst, const InstEmitPlan& plan)
+    {
+        switch (inst.op)
+        {
             // ---- float arithmetic ----
             case YdspIrOp::addF:
             case YdspIrOp::subF:
@@ -3052,7 +2997,15 @@ private:
                 emitter.op (floatBinaryOpcode (YdspIrOp::addF, is64));
                 return true;
             }
+            default:
+                return std::nullopt;
+        }
+    }
 
+    std::optional<bool> emitIntSumOrProduct (const YdspIrInst& inst, const InstEmitPlan& plan)
+    {
+        switch (inst.op)
+        {
             // ---- int arithmetic ----
             case YdspIrOp::addI:
             case YdspIrOp::subI:
@@ -3262,6 +3215,15 @@ private:
                     emitter.end();
                 return true;
             }
+            default:
+                return std::nullopt;
+        }
+    }
+
+    std::optional<bool> emitIntArithmetic (const YdspIrInst& inst, const InstEmitPlan& plan)
+    {
+        switch (inst.op)
+        {
             case YdspIrOp::andI:
             case YdspIrOp::orI:
             case YdspIrOp::xorI:
@@ -3637,7 +3599,106 @@ private:
                 emitter.select();
                 return true;
             }
+            default:
+                return std::nullopt;
+        }
+    }
 
+    std::optional<bool> emitValue (const YdspIrInst& inst, const InstEmitPlan&)
+    {
+        switch (inst.op)
+        {
+            // ---- constants ----
+            case YdspIrOp::constF:
+                loadFloatConst (inst.fvalue, valueType (inst.result));
+                return true;
+
+            case YdspIrOp::constI:
+                if (valueType (inst.result) == YdspValueType::int64Type)
+                    emitter.i64Const (inst.ivalue);
+                else
+                    emitter.i32Const (static_cast<int32_t> (inst.ivalue));
+                return true;
+
+            case YdspIrOp::constB:
+                emitter.i32Const (inst.bvalue ? 1 : 0);
+                return true;
+
+            // ---- runtime values ----
+            case YdspIrOp::loadBlockSize:
+                if (numSamplesLocal >= 0)
+                    emitter.localGet (static_cast<uint32_t> (numSamplesLocal));
+                else
+                    pushCtxLoad (kernelNumSamplesOff, YdspValueType::int32Type);
+                return true;
+
+            case YdspIrOp::loadSampleRate:
+                if (sampleRateLocal >= 0)
+                    emitter.localGet (static_cast<uint32_t> (sampleRateLocal));
+                else
+                    pushCtxLoad (sampleRateOff, YdspValueType::float32Type);
+                return true;
+
+            case YdspIrOp::loadEventFieldF:
+                pushCtxLoad (wasmEventPayloadOffset (inst.memIndex), YdspValueType::float32Type);
+                return true;
+
+            case YdspIrOp::loadEventFieldI:
+                pushCtxLoad (wasmEventPayloadOffset (inst.memIndex), YdspValueType::int32Type);
+                return true;
+
+            case YdspIrOp::storeEventFieldF:
+            case YdspIrOp::storeEventFieldI:
+                emitStoreAtOffset (outputEventsOff, outputEventsBaseLocal, wasmEventPayloadOffset (inst.memIndex), inst.a, valueType (inst.a));
+                return true;
+
+            case YdspIrOp::traceInt:
+                pushBasePointer (traceQueueOff, traceQueueBaseLocal);
+                emitter.i32Const (inst.memIndex);
+                pushValue (inst.a);
+                if (is64BitValueType (valueType (inst.a)))
+                    emitter.op (YdspWasmEmitter::opI32WrapI64);
+                if (is64BitValueType (valueType (inst.a)))
+                {
+                    pushValue (inst.a);
+                    emitter.i64Const (32);
+                    emitter.op (YdspWasmEmitter::opI64ShrU);
+                    emitter.op (YdspWasmEmitter::opI32WrapI64);
+                }
+                else
+                    emitter.i32Const (0); // bool
+                emitter.call (static_cast<uint32_t> (traceIntFunc));
+                return true;
+
+            case YdspIrOp::traceFloat:
+                pushBasePointer (traceQueueOff, traceQueueBaseLocal);
+                emitter.i32Const (inst.memIndex);
+                pushValue (inst.a);
+                emitter.call (static_cast<uint32_t> (traceFloatFunc));
+                return true;
+
+            case YdspIrOp::traceCommit:
+                pushBasePointer (traceQueueOff, traceQueueBaseLocal);
+                emitter.i32Const (inst.memIndex);
+                emitter.call (static_cast<uint32_t> (traceCommitFunc));
+                return true;
+
+            case YdspIrOp::emitEvent:
+                pushBasePointer (outputEventsOff, outputEventsBaseLocal);
+                emitter.i32Const (static_cast<int32_t> (inst.ivalue));
+                pushValue (inst.a);
+                emitter.i32Const (inst.memIndex);
+                emitter.call (static_cast<uint32_t> (emitEventFuncIndex));
+                return true;
+            default:
+                return std::nullopt;
+        }
+    }
+
+    std::optional<bool> emitConversion (const YdspIrInst& inst, const InstEmitPlan&)
+    {
+        switch (inst.op)
+        {
             // ---- conversions ----
             case YdspIrOp::itof:
             case YdspIrOp::ftoi:
@@ -3713,6 +3774,43 @@ private:
                 return true;
             }
 
+            // ---- moves ----
+            case YdspIrOp::movF:
+            case YdspIrOp::movI:
+            case YdspIrOp::movB:
+                pushValue (inst.a);
+                return true;
+
+            // ---- select ----
+            case YdspIrOp::selectB:
+#if defined(__wasm_simd128__)
+                if (fn->laneCountOf (inst.result) > 1)
+                {
+                    // Widened select: bitwise per-lane pick with the mask from
+                    // a widened compare. v128.bitselect (mask ? b : c) pops its
+                    // mask last, so the b, c, a push order matches the scalar
+                    // select below.
+                    pushValue (inst.b);
+                    pushValue (inst.c);
+                    pushValue (inst.a);
+                    emitter.simdOp (YdspWasmEmitter::opV128Bitselect);
+                    return true;
+                }
+#endif
+                pushValue (inst.b);
+                pushValue (inst.c);
+                pushValue (inst.a);
+                emitter.select();
+                return true;
+            default:
+                return std::nullopt;
+        }
+    }
+
+    std::optional<bool> emitComparison (const YdspIrInst& inst, const InstEmitPlan& plan)
+    {
+        switch (inst.op)
+        {
             // ---- comparisons ----
             case YdspIrOp::eqF:
             case YdspIrOp::neF:
@@ -3826,35 +3924,6 @@ private:
                 emitter.op (YdspWasmEmitter::opI32Xor);
                 return true;
 
-            // ---- moves ----
-            case YdspIrOp::movF:
-            case YdspIrOp::movI:
-            case YdspIrOp::movB:
-                pushValue (inst.a);
-                return true;
-
-            // ---- select ----
-            case YdspIrOp::selectB:
-#if defined(__wasm_simd128__)
-                if (fn->laneCountOf (inst.result) > 1)
-                {
-                    // Widened select: bitwise per-lane pick with the mask from
-                    // a widened compare. v128.bitselect (mask ? b : c) pops its
-                    // mask last, so the b, c, a push order matches the scalar
-                    // select below.
-                    pushValue (inst.b);
-                    pushValue (inst.c);
-                    pushValue (inst.a);
-                    emitter.simdOp (YdspWasmEmitter::opV128Bitselect);
-                    return true;
-                }
-#endif
-                pushValue (inst.b);
-                pushValue (inst.c);
-                pushValue (inst.a);
-                emitter.select();
-                return true;
-
             // ---- sign ----
             case YdspIrOp::signF:
             {
@@ -3875,7 +3944,15 @@ private:
                 emitter.op (convertOpcode (YdspIrOp::itof, YdspValueType::int32Type, resultType));
                 return true;
             }
+            default:
+                return std::nullopt;
+        }
+    }
 
+    std::optional<bool> emitMathCall (const YdspIrInst& inst, const InstEmitPlan&)
+    {
+        switch (inst.op)
+        {
             // ---- libm intrinsics ----
             case YdspIrOp::sinF:
             case YdspIrOp::cosF:
@@ -3914,8 +3991,16 @@ private:
                 emitter.call (static_cast<uint32_t> (libmFuncIndex[name]));
                 return true;
             }
+            default:
+                return std::nullopt;
+        }
+    }
 
+    std::optional<bool> emitLaneMovement ([[maybe_unused]] const YdspIrInst& inst, const InstEmitPlan&)
+    {
 #if defined(__wasm_simd128__)
+        switch (inst.op)
+        {
             // ---- lane movement (SIMD) ----
             case YdspIrOp::vsplat:
                 pushValue (inst.a);
@@ -3981,12 +4066,12 @@ private:
                 emitter.f32x4ExtractLane (0);
                 return true;
             }
+            default:
+                break;
+        }
 #endif
 
-            default:
-                diagnostics->addError ({}, "Wasm codegen: unsupported instruction in the IR");
-                return false;
-        }
+        return std::nullopt;
     }
 
     //==============================================================================
@@ -4074,7 +4159,7 @@ private:
 
 //==============================================================================
 
-std::vector<uint8_t> YdspWasmCodegen::compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics)
+std::vector<uint8_t> YdspWasmCodegen::compile (const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool emitListing)
 {
 #if defined(__wasm_simd128__)
     // wasm SIMD is 128-bit: the f32x4 lowering covers YdspVectorizer's
@@ -4088,7 +4173,7 @@ std::vector<uint8_t> YdspWasmCodegen::compile (const YdspIrFunction& fn, YdspDia
 #else
     // There is no `simd128` lowering in a build without -msimd128, so a
     // widened function would emit scalar code for packed values and silently
-    // compute the wrong thing. The compiler only enables the vectoriser when
+    // compute the wrong thing. The compiler only enables the vectorizer when
     // `__wasm_simd128__` is defined; this is the guard for anything that
     // reaches the wasm backend by another route.
     if (fn.vectorized)
@@ -4099,7 +4184,7 @@ std::vector<uint8_t> YdspWasmCodegen::compile (const YdspIrFunction& fn, YdspDia
 #endif
 
     YdspWasmCodegenImpl impl;
-    return impl.compile (fn, diagnostics);
+    return impl.compile (fn, diagnostics, emitListing);
 }
 
 String YdspWasmCodegen::toText (const std::vector<uint8_t>& module)

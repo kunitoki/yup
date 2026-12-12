@@ -605,7 +605,7 @@ constexpr const char* forLoopSource = R"YDSP(
     graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
 )YDSP";
 
-// The vectoriser widens this constant-bound bank loop to four f32 lanes; the
+// The vectorizer widens this constant-bound bank loop to four f32 lanes; the
 // wasm backend emits f32x4 only when compiled with -msimd128.
 constexpr const char* wasmVectorBankSource = R"YDSP(
     let modes = 8;
@@ -1169,7 +1169,7 @@ TEST (YdspWasmTests, DoubleKernelDeclaresF64Locals)
 }
 
 //==============================================================================
-// SIMD lowering: the vectoriser widens the constant-bound bank loop to four
+// SIMD lowering: the vectorizer widens the constant-bound bank loop to four
 // f32 lanes. Without -msimd128 the wasm backend rejects a widened function;
 // with it, the module carries f32x4 opcodes.
 

@@ -98,13 +98,18 @@ ResultValue<YdspProject> YdspProject::parse (StringRef text, const File& project
 
 ResultValue<YdspProject> YdspProject::load (const File& projectFile, YdspDiagnostics& diagnostics)
 {
-    FileInputStream stream (projectFile);
-    if (stream.failedToOpen())
+    const auto fail = [&] (StringRef message) -> ResultValue<YdspProject>
     {
         diagnostics.setSource ({}, projectFile.getFullPathName());
-        diagnostics.addError ({}, "Cannot read project manifest");
+        diagnostics.addError ({}, message);
         return makeResultValueFail (diagnostics.toString());
-    }
+    };
+
+    FileInputStream stream (projectFile);
+    if (stream.failedToOpen())
+        return fail ("Cannot read project manifest");
+    if (stream.getTotalLength() > YdspInputLimits::maxSourceBytes)
+        return fail ("Project manifest is too large");
     return parse (stream.readEntireStreamAsString(), projectFile, diagnostics);
 }
 

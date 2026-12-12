@@ -1,6 +1,6 @@
 {
     "CmajorVersion":    1,
-    "ID":               "org.yup.examples.cmajor",
+    "ID":               "audio.yup.examples.cmajor",
     "version":          "1.0",
     "name":             "YupCmajor",
     "description":      "A small polyphonic synth written in Cmajor.",

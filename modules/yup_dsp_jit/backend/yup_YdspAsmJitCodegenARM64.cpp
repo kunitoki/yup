@@ -167,28 +167,12 @@ int YdspAsmJitCodegenARM64::estimateLiveGpRegs (const YdspIrFunction& fn, int sc
         return block >= loop.headerBlock && block < std::min (loop.exitBlock, numBlocks);
     };
 
-    bool usesStateArrays = false;
-    bool usesState = false;
-    bool usesBlockSize = false;
-    bool usesParams = false;
-    bool usesParamOut = false;
+    YdspContextUsage usage;
 
     for (int b = 0; b < numBlocks; ++b)
-    {
-        if (! inScope (b))
-            continue;
-
-        for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
-        {
-            usesStateArrays = usesStateArrays || inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::storeStateArrayF
-                           || inst.op == YdspIrOp::loadStateArrayI || inst.op == YdspIrOp::storeStateArrayI;
-            usesState = usesState || inst.op == YdspIrOp::loadStateF || inst.op == YdspIrOp::storeStateF
-                     || inst.op == YdspIrOp::loadStateI || inst.op == YdspIrOp::storeStateI;
-            usesBlockSize = usesBlockSize || inst.op == YdspIrOp::loadBlockSize;
-            usesParams = usesParams || inst.op == YdspIrOp::loadParam || inst.op == YdspIrOp::storeParam;
-            usesParamOut = usesParamOut || inst.op == YdspIrOp::loadParamOut || inst.op == YdspIrOp::storeParamOut;
-        }
-    }
+        if (inScope (b))
+            for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
+                usage.add (inst.op);
 
     int streamPtrs = 0;
 
@@ -199,8 +183,8 @@ int YdspAsmJitCodegenARM64::estimateLiveGpRegs (const YdspIrFunction& fn, int sc
             ++streamPtrs;
     }
 
-    const int pointerRegs = streamPtrs + (usesStateArrays ? 1 : 0) + (usesState ? 1 : 0)
-                          + (usesBlockSize ? 1 : 0) + (usesParams ? 1 : 0) + (usesParamOut ? 1 : 0);
+    const int pointerRegs = streamPtrs + (usage.stateArrays ? 1 : 0) + (usage.state ? 1 : 0)
+                          + (usage.blockSize ? 1 : 0) + (usage.params ? 1 : 0) + (usage.paramOut ? 1 : 0);
 
     const auto gpRegIdOf = [this] (int value) noexcept -> uint32_t
     {

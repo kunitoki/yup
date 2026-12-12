@@ -74,6 +74,12 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: sudo apt-get update && sudo apt-get install -y ${INSTALL_DEPS}
+    # cmaj links the WebKitGTK 4.0 runtime, last packaged by Ubuntu 22.04
+    - name: Install Cmajor Dependencies
+      if: matrix.example == 'cmajor'
+      run: |
+        echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu jammy main" | sudo tee /etc/apt/sources.list.d/jammy.list
+        sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.0-37
     - uses: ./.github/actions/ccache
       with:
         key: wasm-example-${{ matrix.example }}

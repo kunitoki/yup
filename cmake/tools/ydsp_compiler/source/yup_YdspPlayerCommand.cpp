@@ -109,8 +109,9 @@ String midiIdentifier (const Array<MidiDeviceInfo>& devices, const String& selec
 
 struct PlaybackState
 {
-    explicit PlaybackState (YdspAudioGraph&& value) : graph (std::move (value)) {}
-    YdspAudioGraph graph;
+    explicit PlaybackState (std::unique_ptr<YdspAudioGraph> value) : owner (std::move (value)), graph (*owner) {}
+    std::unique_ptr<YdspAudioGraph> owner;
+    YdspAudioGraph& graph;
     std::vector<YdspInputBuffer> inputs;
     std::vector<YdspOutputBuffer> outputs;
     std::vector<const MidiBuffer*> events;
@@ -122,7 +123,7 @@ struct PlaybackState
 /** One compiled patch: the graph plus the source closure that produced it. */
 struct CompiledPatch
 {
-    YdspAudioGraph graph;
+    std::unique_ptr<YdspAudioGraph> graph;
     StringArray sourceFiles;
 };
 
@@ -227,7 +228,7 @@ public:
             return Result::fail (compiled.getErrorMessage());
 
         const auto& patch = compiled.getReference();
-        const auto& graph = patch.graph;
+        const auto& graph = *patch.graph;
         inputCount = graph.getInputStreamCount();
         outputCount = graph.getOutputStreamCount();
 
@@ -353,7 +354,6 @@ private:
         switch (processResult.load())
         {
             case YdspProcessResult::ok: return "ok";
-            case YdspProcessResult::invalidGraph: return "invalid graph";
             case YdspProcessResult::invalidBufferCount: return "incorrect stream buffer count";
             case YdspProcessResult::bufferTypeMismatch: return "stream buffer type mismatch";
             case YdspProcessResult::bufferTooShort: return "stream buffer too short";
@@ -383,8 +383,10 @@ private:
         return makeResultValueOk (CompiledPatch { std::move (result.getReference()), compiler.getDiagnostics().getSourceIds() });
     }
 
-    ResultValue<std::unique_ptr<PlaybackState>> prepare (YdspAudioGraph&& graph, const StringArray& sourceFiles)
+    ResultValue<std::unique_ptr<PlaybackState>> prepare (std::unique_ptr<YdspAudioGraph> owner, const StringArray& sourceFiles)
     {
+        auto& graph = *owner;
+
         if (graph.getInputStreamCount() != inputCount || graph.getOutputStreamCount() != outputCount)
             return makeResultValueFail ("Reload changes audio channel counts; stop and run again");
 
@@ -402,7 +404,7 @@ private:
 
         graph.prewarmKernels();
 
-        auto state = std::make_unique<PlaybackState> (std::move (graph));
+        auto state = std::make_unique<PlaybackState> (std::move (owner));
         state->inputs.resize (static_cast<size_t> (inputCount));
         state->outputs.resize (static_cast<size_t> (outputCount));
         state->inputAudio.resize (static_cast<size_t> (blockSize) * static_cast<size_t> (inputCount), 0.0f);

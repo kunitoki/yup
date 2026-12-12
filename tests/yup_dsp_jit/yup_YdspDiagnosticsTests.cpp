@@ -48,6 +48,65 @@ TEST (YdspJitDiagnosticsTests, ShowsFiveLinesWithIssueThirdAndFullPath)
                diagnostics.toString());
 }
 
+TEST (YdspJitDiagnosticsTests, KeepsABoundedNumberOfErrors)
+{
+    YdspDiagnostics diagnostics;
+
+    for (int i = 0; i < YdspInputLimits::maxErrors * 4; ++i)
+    {
+        diagnostics.addError (1, 1, "error");
+        diagnostics.addWarning (1, 1, "warning");
+    }
+
+    int errors = 0;
+
+    for (int i = 0; i < diagnostics.getCount(); ++i)
+        if (diagnostics.getItem (i).severity == YdspSeverity::error)
+            ++errors;
+
+    EXPECT_EQ (YdspInputLimits::maxErrors + 1, errors);
+    EXPECT_EQ (YdspInputLimits::maxErrors * 4 + errors, diagnostics.getCount());
+    EXPECT_TRUE (diagnostics.toString().contains ("Too many errors"));
+}
+
+TEST (YdspJitDiagnosticsTests, CountsErrorsAgainAfterARollback)
+{
+    YdspDiagnostics diagnostics;
+    diagnostics.addWarning (1, 1, "kept");
+
+    const auto marker = diagnostics.mark();
+    diagnostics.addError (1, 1, "speculative");
+    EXPECT_TRUE (diagnostics.hasErrors());
+
+    diagnostics.rollbackTo (marker);
+    EXPECT_FALSE (diagnostics.hasErrors());
+    EXPECT_EQ (1, diagnostics.getCount());
+}
+
+TEST (YdspJitDiagnosticsTests, LeavesLinesTooLongToReadOutOfTheExcerpt)
+{
+    YdspDiagnostics diagnostics;
+    diagnostics.setSource ("short\n" + String::repeatedString ("x", 4096) + "\nlast", "long.ydsp");
+    diagnostics.addError ({ 2, 2000, 2, 2001 }, "in the long line");
+
+    EXPECT_EQ (String ("long.ydsp:2:2000: error: in the long line\n"
+                       "  1 | short\n"
+                       "  3 | last"),
+               diagnostics.toString());
+}
+
+TEST (YdspJitDiagnosticsTests, KeepsTheTabsOfTheLineBelowTheCaret)
+{
+    YdspDiagnostics diagnostics;
+    diagnostics.setSource ("\ta\tbad", "tabs.ydsp");
+    diagnostics.addError ({ 1, 4, 1, 7 }, "issue");
+
+    EXPECT_EQ (String ("tabs.ydsp:1:4: error: issue\n"
+                       "  1 | \ta\tbad\n"
+                       "      \t \t^~~"),
+               diagnostics.toString());
+}
+
 TEST (YdspJitDiagnosticsTests, ClampsContextAtBothFileBoundaries)
 {
     YdspDiagnostics diagnostics;

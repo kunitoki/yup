@@ -248,9 +248,9 @@ function (_yup_audio_plugin_create_lv2)
         set (lv2_uri "${target_app_namespace}/${target_name}")
     endif()
 
-    # LV2 URIs must be absolute IRIs. A bare reverse-domain ID (e.g. "org.yup.Foo")
+    # LV2 URIs must be absolute IRIs. A bare reverse-domain ID (e.g. "audio.yup.Foo")
     # is a relative IRI in Turtle — lilv would resolve it against the bundle base URI,
-    # producing "file:///path/to/bundle/org.yup.Foo", which never matches the
+    # producing "file:///path/to/bundle/audio.yup.Foo", which never matches the
     # lv2_descriptor URI string in the binary. Prefix with "urn:" when no scheme is
     # present to keep the manifest IRI and the C++ string identical.
     if (NOT lv2_uri MATCHES "^[a-zA-Z][a-zA-Z0-9+.-]*:")

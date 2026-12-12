@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <vector>
 
@@ -134,9 +135,10 @@ constexpr const char* wasmSubgraphSource = R"YDSP(
 TEST (YdspWasmBackendTests, CompilesAndRunsPassThrough)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (wasmPassThroughSource, compiler);
+    auto graphOwner = compilePatch (wasmPassThroughSource, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 128);
 
     graph.prewarmKernels();
@@ -156,9 +158,10 @@ TEST (YdspWasmBackendTests, CompilesAndRunsPassThrough)
 TEST (YdspWasmBackendTests, StateAccumulatesAcrossBlocks)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (wasmAccumulateSource, compiler);
+    auto graphOwner = compilePatch (wasmAccumulateSource, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const std::vector<float> ones (8, 1.0f);
@@ -180,13 +183,13 @@ TEST (YdspWasmBackendTests, StateAccumulatesAcrossBlocks)
 
 TEST (YdspWasmBackendTests, VectorizedStateBankMatchesScalarReference)
 {
-    // The automatic tier vectorises this constant-bound bank loop to f32x4
+    // The automatic tier vectorizes this constant-bound bank loop to f32x4
     // (the emscripten build compiles with -msimd128), so the module runs the
     // packed lowering: v128 load/store, f32x4 arithmetic, splats and the
     // shuffle-based horizontal reduction. Compare its output against the
     // scalar recurrence (EXPECT_FLOAT_EQ tolerates the reassociated sum).
     YdspCompiler compiler;
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         let modes = 8;
 
         processor P {
@@ -210,7 +213,8 @@ TEST (YdspWasmBackendTests, VectorizedStateBankMatchesScalarReference)
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP", compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     const std::vector<float> ones (32, 1.0f);
@@ -244,9 +248,10 @@ TEST (YdspWasmBackendTests, VectorizedStateBankMatchesScalarReference)
 TEST (YdspWasmBackendTests, ParamsDriveTheKernel)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (wasmParamSource, compiler);
+    auto graphOwner = compilePatch (wasmParamSource, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.hasParameter ("gain"));
     graph.prepare (44100.0, 64);
 
@@ -266,9 +271,10 @@ TEST (YdspWasmBackendTests, ParamsDriveTheKernel)
 TEST (YdspWasmBackendTests, SinIntrinsicMatchesHostMath)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (wasmSinSource, compiler);
+    auto graphOwner = compilePatch (wasmSinSource, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 128);
 
     const auto input = makeRamp (128, -0.3f);
@@ -286,7 +292,7 @@ TEST (YdspWasmBackendTests, SinIntrinsicMatchesHostMath)
 TEST (YdspWasmBackendTests, PolyphonicVoiceBankWithMidiEvents)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             output stream out;
             input parameter float gain = 0.5;
@@ -310,7 +316,8 @@ TEST (YdspWasmBackendTests, PolyphonicVoiceBankWithMidiEvents)
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 128);
 
     std::vector<float> output (128, 0.0f);
@@ -344,9 +351,10 @@ TEST (YdspWasmBackendTests, ElectricPianoRunsInWasm)
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (yup::test::patches::electricPiano, compiler);
+    auto graphOwner = compilePatch (yup::test::patches::electricPiano, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (2, graph.getOutputStreamCount());
     EXPECT_FLOAT_EQ (4.0f, graph.getParameter ("vibratoRate"));
 
@@ -378,9 +386,10 @@ TEST (YdspWasmBackendTests, ElectricPianoRunsInWasm)
 TEST (YdspWasmBackendTests, SmoothedParameterRampsAcrossBlocks)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (wasmSmoothSource, compiler);
+    auto graphOwner = compilePatch (wasmSmoothSource, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (graph.hasParameter ("p.gain"));
     graph.prepare (44100.0, 256);
 
@@ -410,9 +419,10 @@ TEST (YdspWasmBackendTests, SmoothedParameterRampsAcrossBlocks)
 TEST (YdspWasmBackendTests, DelayRingWrapsWithoutIntegerDivision)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (wasmDelaySource, compiler);
+    auto graphOwner = compilePatch (wasmDelaySource, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     const auto input = makeRamp (32, 1.0f);
@@ -445,7 +455,7 @@ TEST (YdspWasmBackendTests, IntegerMinMaxClampAbsSignMatchTheComposedSelectLower
 {
     YdspCompiler compiler;
 
-    auto graph = compilePatch (R"YDSP(
+    auto graphOwner = compilePatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -463,7 +473,8 @@ TEST (YdspWasmBackendTests, IntegerMinMaxClampAbsSignMatchTheComposedSelectLower
     )YDSP",
                                compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 100);
 
     const auto input = makeRamp (100);
@@ -491,9 +502,10 @@ TEST (YdspWasmBackendTests, IntegerMinMaxClampAbsSignMatchTheComposedSelectLower
 TEST (YdspWasmBackendTests, SubgraphIsInlinedBeforeCodegen)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (wasmSubgraphSource, compiler);
+    auto graphOwner = compilePatch (wasmSubgraphSource, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     EXPECT_TRUE (graph.hasParameter ("s.a.g"));
@@ -535,15 +547,17 @@ TEST (YdspWasmBackendTests, VectorizedInt32BankMatchesScalarReference)
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP";
 
-    auto graph = compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     YdspCompileOptions baselineOptions;
     baselineOptions.optimizationTier = YdspOptimizationTier::baseline;
     auto scalarResult = compiler.compile (source, baselineOptions);
     ASSERT_TRUE (scalarResult.wasOk());
-    auto referenceGraph = std::move (scalarResult).getValue();
+    auto referenceGraphOwner = std::move (scalarResult).getValue();
+    auto& referenceGraph = *referenceGraphOwner;
     referenceGraph.prepare (44100.0, 16);
 
     const std::vector<float> input { 10.0f, -5.0f, 0.0f, 33.0f, -12.0f, 7.0f, 100.0f, -40.0f,
@@ -580,14 +594,16 @@ TEST (YdspWasmBackendTests, VectorizedFloatIntConversionsAndSelectMatchScalarRef
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP";
 
-    auto graph = compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     YdspCompileOptions baselineOptions;
     baselineOptions.optimizationTier = YdspOptimizationTier::baseline;
     auto scalarResult = compiler.compile (source, baselineOptions);
     ASSERT_TRUE (scalarResult.wasOk());
-    auto referenceGraph = std::move (scalarResult).getValue();
+    auto referenceGraphOwner = std::move (scalarResult).getValue();
+    auto& referenceGraph = *referenceGraphOwner;
 
     const std::vector<float> input {
         0.0f, -0.0f, 3.75f, -4.25f,
@@ -703,8 +719,9 @@ TEST (YdspWasmBackendTests, StackForwardingAndLocalTeeReduceLocalsInArithmeticCh
     EXPECT_LE (countWatOccurrences (loopWat, "local.set"), 2);
 
     YdspCompiler compiler;
-    auto graph = compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 64);
 
     const auto input = makeRamp (64, -0.5f);
@@ -753,8 +770,9 @@ TEST (YdspWasmBackendTests, FmaSelectClampAndAdvanceWrapPreserveExactResults)
     EXPECT_GT (countWatOccurrences (wat, "select"), 0);
 
     YdspCompiler compiler;
-    auto graph = compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     const std::vector<float> input { 0.0f, 0.1f, 0.25f, 0.5f, -0.4f, 0.8f, -0.1f, 0.3f,
@@ -813,8 +831,9 @@ TEST (YdspWasmBackendTests, HoistedStreamPointersAvoidRedundantCtxLoadsInLoop)
     EXPECT_GT (countWatOccurrences (wat, "local.tee"), 0);
 
     YdspCompiler compiler;
-    auto graph = compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     const auto in0 = makeRamp (32, 0.0f);
@@ -867,15 +886,17 @@ TEST (YdspWasmBackendTests, VectorizedKernelUsesLocalTeeAndMatchesScalarReferenc
     EXPECT_TRUE (wat.contains ("f32x4.extract_lane"));
 
     YdspCompiler compiler;
-    auto graph = compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     YdspCompileOptions baselineOptions;
     baselineOptions.optimizationTier = YdspOptimizationTier::baseline;
     auto scalarResult = compiler.compile (source, baselineOptions);
     ASSERT_TRUE (scalarResult.wasOk());
-    auto referenceGraph = std::move (scalarResult).getValue();
+    auto referenceGraphOwner = std::move (scalarResult).getValue();
+    auto& referenceGraph = *referenceGraphOwner;
     referenceGraph.prepare (44100.0, 16);
 
     const auto input = makeRamp (16, 0.1f);
@@ -916,7 +937,8 @@ TEST (YdspWasmBackendTests, FastMathBitcastExecutesAccuratelyInWasm)
     options.fastMath = true;
     auto compiled = compiler.compile (source, options);
     ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
-    auto graph = std::move (compiled).getValue();
+    auto graphOwner = std::move (compiled).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 32);
 
     const auto input = makeRamp (32, -1.0f);
@@ -960,8 +982,9 @@ TEST (YdspWasmBackendTests, VectorizedFastMathAndSlpLaneOpsExecuteInWasm)
     )YDSP";
 
     YdspCompiler compiler;
-    auto graph = compilePatch (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 16);
 
     YdspCompileOptions baselineOptions;
@@ -969,7 +992,8 @@ TEST (YdspWasmBackendTests, VectorizedFastMathAndSlpLaneOpsExecuteInWasm)
     baselineOptions.fastMath = false;
     auto scalarResult = compiler.compile (source, baselineOptions);
     ASSERT_TRUE (scalarResult.wasOk());
-    auto referenceGraph = std::move (scalarResult).getValue();
+    auto referenceGraphOwner = std::move (scalarResult).getValue();
+    auto& referenceGraph = *referenceGraphOwner;
     referenceGraph.prepare (44100.0, 16);
 
     const auto input = makeRamp (16, -0.5f);
@@ -1685,3 +1709,98 @@ TEST_F (YdspWasmBitcastAndLaneTests, SlpVectorizedSourceEmitsBalancedGatherAndEx
     EXPECT_TRUE (wat.contains ("f32x4.extract_lane")) << wat;
 }
 #endif
+
+TEST_F (YdspWasmBitcastAndLaneTests, RuntimeValuesReadMoreThanOnceAreCompiled)
+{
+    YdspIrFunction fn;
+    fn.name = "runtime_values";
+    fn.numParamsOut = 2;
+    fn.paramOutTypes = { YdspValueType::float32Type, YdspValueType::float32Type };
+    fn.blocks.resize (1);
+
+    const int rate = emitInst (fn, YdspIrOp::loadSampleRate, newValue (fn, YdspValueType::float32Type));
+    const int rateAgain = emitInst (fn, YdspIrOp::loadSampleRate, newValue (fn, YdspValueType::float32Type));
+    const int rates = emitInst (fn, YdspIrOp::addF, newValue (fn, YdspValueType::float32Type), rate, rateAgain);
+    emitInst (fn, YdspIrOp::storeParamOut, -1, rates, -1, 0);
+
+    const int size = emitInst (fn, YdspIrOp::loadBlockSize, newValue (fn, YdspValueType::int32Type));
+    const int sizeAgain = emitInst (fn, YdspIrOp::loadBlockSize, newValue (fn, YdspValueType::int32Type));
+    const int sizes = emitInst (fn, YdspIrOp::addI, newValue (fn, YdspValueType::int32Type), size, sizeAgain);
+    const int sizesAsFloat = emitInst (fn, YdspIrOp::itof, newValue (fn, YdspValueType::float32Type), sizes);
+    emitInst (fn, YdspIrOp::storeParamOut, -1, sizesAsFloat, -1, 1);
+
+    YdspDiagnostics diagnostics;
+    const auto bytes = YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    EXPECT_FALSE (bytes.empty());
+}
+
+TEST_F (YdspWasmBitcastAndLaneTests, TheSampleRateReadOnceIsLoadedFromTheContext)
+{
+    YdspIrFunction fn;
+    fn.name = "sample_rate";
+    fn.numParamsOut = 1;
+    fn.paramOutTypes = { YdspValueType::float32Type };
+    fn.blocks.resize (1);
+
+    const int rate = emitInst (fn, YdspIrOp::loadSampleRate, newValue (fn, YdspValueType::float32Type));
+    emitInst (fn, YdspIrOp::storeParamOut, -1, rate, -1, 0);
+
+    YdspDiagnostics diagnostics;
+    const auto bytes = YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    EXPECT_FALSE (bytes.empty());
+}
+
+TEST_F (YdspWasmBitcastAndLaneTests, EventHandlersReadTheIntegerFieldsOfTheirPayload)
+{
+    YdspIrFunction fn;
+    fn.name = "event_index";
+    fn.isEventHandler = true;
+    fn.int32Scalars = 1;
+    fn.blocks.resize (1);
+
+    const int index = emitInst (fn, YdspIrOp::loadEventFieldI, newValue (fn, YdspValueType::int32Type), -1, -1, static_cast<int> (offsetof (YdspEventContext, index)));
+    emitInst (fn, YdspIrOp::storeStateI, -1, index, -1, 0);
+
+    YdspDiagnostics diagnostics;
+    const auto bytes = YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    EXPECT_FALSE (bytes.empty());
+}
+
+TEST_F (YdspWasmBitcastAndLaneTests, TracesOfAnInt32ValueAreCompiled)
+{
+    YdspIrFunction fn;
+    fn.name = "trace_int32";
+    fn.blocks.resize (1);
+
+    const int value = emitInst (fn, YdspIrOp::constI, newValue (fn, YdspValueType::int32Type), -1, -1, -1, 0.0, 7);
+    emitInst (fn, YdspIrOp::traceInt, -1, value, -1, 0);
+    emitInst (fn, YdspIrOp::traceCommit, -1, -1, -1, 0);
+
+    YdspDiagnostics diagnostics;
+    const auto bytes = YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    EXPECT_FALSE (bytes.empty());
+}
+
+TEST_F (YdspWasmBitcastAndLaneTests, ReportsAnInstructionThatHasNoWasmForm)
+{
+    YdspIrFunction fn;
+    fn.name = "unlowered_phi";
+    fn.blocks.resize (1);
+
+    // A phi is lowered out of the IR before any backend sees it
+    emitInst (fn, YdspIrOp::phi, newValue (fn, YdspValueType::float32Type));
+
+    YdspDiagnostics diagnostics;
+    YdspWasmCodegen::compile (fn, diagnostics);
+
+    EXPECT_TRUE (diagnostics.hasErrors());
+    EXPECT_TRUE (diagnostics.toString().contains ("unsupported instruction in the IR")) << diagnostics.toString();
+}

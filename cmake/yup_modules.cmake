@@ -1167,12 +1167,6 @@ function (yup_add_module module_path modules_definitions module_group)
         YUP_MODULE_OPTIONAL_DEPENDENCIES "${module_optionalDeps}"
         YUP_MODULE_TEST_DEPENDENCIES "${module_testDeps}"
         YUP_MODULE_PROVIDES_THEME "${module_provides_theme}")
-
-    # ==== Add Java support for Android if available (after target properties are set)
-    if (YUP_PLATFORM_ANDROID AND YUP_BUILD_JAVA_SUPPORT)
-        _yup_android_module_add_java_support (${module_name})
-    endif()
-
 endfunction()
 
 #==============================================================================

@@ -31,7 +31,7 @@ yup_add_cmajor_patch (${target_name}_patch
 
 # ==== Define the audio plugin target and its properties
 set (plugin_name "YupCmajor")
-set (plugin_manufacturer "org.yup")
+set (plugin_manufacturer "audio.yup")
 
 yup_audio_plugin (
     TARGET_NAME ${target_name}
@@ -49,9 +49,7 @@ yup_audio_plugin (
     PLUGIN_URL "https://github.com/kunitoki/yup"
     PLUGIN_IS_SYNTH ON
     PLUGIN_IS_MONO OFF
-    PLUGIN_CREATE_CLAP ON
     PLUGIN_CREATE_VST3 ON
-    PLUGIN_CREATE_AU ON
     PLUGIN_CREATE_STANDALONE ON
     PLUGIN_AU_MANUFACTURER "Yup!"
     PLUGIN_AU_SUBTYPE "YpCm"

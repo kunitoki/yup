@@ -374,6 +374,28 @@ struct ScheduleWorkspace
     std::vector<std::vector<int>> readersSinceDef;
     std::vector<int> touchedValues;
 
+    // The dependency graph of the region being scheduled: the lists keep their capacity from one region to the next
+    std::vector<std::vector<ScheduleEdge>> adj;
+    std::vector<std::vector<int>> rawSuccs;
+    std::vector<std::vector<int>> rawInputs;
+
+    void prepareRegion (size_t numInstructions)
+    {
+        if (adj.size() < numInstructions)
+        {
+            adj.resize (numInstructions);
+            rawSuccs.resize (numInstructions);
+            rawInputs.resize (numInstructions);
+        }
+
+        for (size_t i = 0; i < numInstructions; ++i)
+        {
+            adj[i].clear();
+            rawSuccs[i].clear();
+            rawInputs[i].clear();
+        }
+    }
+
     void prepare (size_t numValues)
     {
         if (lastDef.size() < numValues)
@@ -516,8 +538,9 @@ bool scheduleRegion (YdspIrFunction& fn,
     }
 
     // Build DAG edges: RAW, WAR, WAW on register ids, plus memory aliasing edges.
-    std::vector<std::vector<ScheduleEdge>> adj (static_cast<size_t> (n));
-    std::vector<std::vector<int>> rawSuccs (static_cast<size_t> (n));
+    ws.prepareRegion (static_cast<size_t> (n));
+    auto& adj = ws.adj;
+    auto& rawSuccs = ws.rawSuccs;
     std::vector<int> inDegree (static_cast<size_t> (n), 0);
 
     const auto addEdge = [&adj, &rawSuccs, &inDegree] (int from, int to, int latency, bool isRaw)
@@ -554,7 +577,7 @@ bool scheduleRegion (YdspIrFunction& fn,
     auto& touchedValues = ws.touchedValues;
 
     std::vector<int> liveInValueIds;
-    std::vector<std::vector<int>> rawInputs (static_cast<size_t> (n));
+    auto& rawInputs = ws.rawInputs;
 
     for (int i = 0; i < n; ++i)
     {

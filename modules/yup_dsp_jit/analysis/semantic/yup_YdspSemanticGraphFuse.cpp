@@ -976,8 +976,8 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                 copy.location = state->location;
                 copy.annotations = state->annotations;
 
-                for (const auto& initialiser : state->initialisers)
-                    copy.initialisers.push_back (initialiser != nullptr ? ydspCloneExpr (*initialiser, &member.renames)
+                for (const auto& initializer : state->initializers)
+                    copy.initializers.push_back (initializer != nullptr ? ydspCloneExpr (*initializer, &member.renames)
                                                                         : YdspExprPtr {});
 
                 fused->states.push_back (std::move (copy));

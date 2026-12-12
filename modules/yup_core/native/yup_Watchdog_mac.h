@@ -107,7 +107,7 @@ class Watchdog::Impl final
         context.release = nil;
         context.copyDescription = nil;
 
-        queue = dispatch_queue_create("org.yup.watchdog", DISPATCH_QUEUE_SERIAL);
+        queue = dispatch_queue_create("audio.yup.watchdog", DISPATCH_QUEUE_SERIAL);
 
         stream = FSEventStreamCreate(
             kCFAllocatorDefault, callback, &context,

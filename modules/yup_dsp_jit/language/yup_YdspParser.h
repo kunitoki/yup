@@ -134,17 +134,7 @@ private:
 
     YdspExprPtr parseExpression();
     YdspExprPtr parseTernary();
-    YdspExprPtr parseOr();
-    YdspExprPtr parseAnd();
-    YdspExprPtr parseBitOr();
-    YdspExprPtr parseBitXor();
-    YdspExprPtr parseBitAnd();
-    YdspExprPtr parseEquality();
-    YdspExprPtr parseRelational();
-    YdspExprPtr parseShift();
-    YdspExprPtr parseDelay();
-    YdspExprPtr parseAdditive();
-    YdspExprPtr parseMultiplicative();
+    YdspExprPtr parseBinary (int level);
     YdspExprPtr parseUnary();
     YdspExprPtr parsePostfix();
     YdspExprPtr parsePrimary();
@@ -163,7 +153,26 @@ private:
     YdspDiagnostics& diagnostics;
     size_t index = 0;
 
+    //==============================================================================
+    /** Counts the links of a left-associative chain as nesting, which no recursion of the
+        parser sees: the tree of `a + b + c` is as deep as the chain is long, and what walks
+        it later recurses that deep. Create it before parsing the first operand. */
+    class ChainDepth
+    {
+    public:
+        explicit ChainDepth (YdspParser& parserToUse) noexcept;
+        ~ChainDepth() noexcept;
+
+        /** Adds a link. Reports a chain that got too deep, and returns false. */
+        bool extend();
+
+    private:
+        YdspParser& parser;
+        const int outerDeepestNesting;
+    };
+
     int recursionDepth = 0;
+    int deepestNesting = 0; // the deepest recursion and chain links reached below the innermost ChainDepth
 };
 
 } // namespace yup

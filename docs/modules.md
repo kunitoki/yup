@@ -529,6 +529,13 @@ zero-allocation in the audio callback. Transcendentals link the `sleef_library`
 module for vectorized 4-lane math (`u35` under fastMath, `u10` otherwise);
 `asmjit_library` provides the compiler and register allocator.
 
+A patch can also be [compiled into the application](audio/ydsp/generated-c.md)
+as C when it is built: `YdspPatch` runs it with nothing parsed or compiled,
+and `YdspProcessor` shows it as an `AudioProcessor` when `yup_audio_processors`
+is linked, with the generic editor when `yup_audio_gui` is. Defining
+`YUP_DSP_JIT_ENABLE_COMPILER=0` then leaves the compiler out of the module,
+which is how it builds for iOS.
+
 ```mermaid
 flowchart LR
     yup_dsp_jit:::self --> yup_core
@@ -538,8 +545,11 @@ flowchart LR
     yup_dsp_jit --> yup_audio_mpe
     yup_dsp_jit --> asmjit_library:::ext
     yup_dsp_jit --> sleef_library:::ext
+    yup_dsp_jit -. optional .-> yup_audio_processors:::opt
+    yup_dsp_jit -. optional .-> yup_audio_gui:::opt
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
+    classDef opt fill:#fff7ed,color:#9a3412,stroke:#fb923c,stroke-dasharray:2 2;
 ```
 
 ### yup_audio_processors

@@ -1,5 +1,5 @@
 formatVersion: 1
-id: org.yup.analog_saw
+id: audio.yup.analog_saw
 name: Analog Saw
 version: "1.0"
 description: Analog Saw synthesizer.

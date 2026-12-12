@@ -260,6 +260,9 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
         return makeResultValueFail ("YdspBundle: invalid RIFF header");
 
     const auto size = static_cast<uint32_t> (input.readInt());
+    if (size > static_cast<uint32_t> (YdspInputLimits::maxBundleBytes))
+        return makeResultValueFail ("YdspBundle: the bundle is too large");
+
     if (size < 4 || size - 4 > static_cast<uint32_t> (input.getNumBytesRemaining()) || static_cast<uint32_t> (input.readInt()) != form)
         return makeResultValueFail ("YdspBundle: invalid RIFF payload");
 
@@ -577,11 +580,11 @@ ResultValue<YdspBundle> YdspBundle::loadFromMemoryBlock (const MemoryBlock& bloc
     return loadFromData (block.getData(), block.getSize());
 }
 
-ResultValue<YdspAudioGraph> YdspBundle::instantiate() const
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspBundle::instantiate() const
 {
     const auto root = std::find_if (sources.begin(), sources.end(), [] (const SourceFile& source) { return source.isRoot; });
     if (root == sources.end())
-        return ResultValue<YdspAudioGraph>::fail ("YdspBundle: no root source");
+        return makeResultValueFail ("YdspBundle: no root source");
 
     YdspCompiler compiler;
     YdspCompileOptions options;

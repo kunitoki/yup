@@ -95,7 +95,7 @@ public:
 
     /** Widens every qualifying loop, recording each loop's outcome.
 
-        Same behaviour as run (fn, targetVectorWidth); additionally, every
+        Same behavior as run (fn, targetVectorWidth); additionally, every
         original loop gets a YdspVectorizationResult - `widened` with its lane
         count, or the exact reason it stayed scalar - which is also stored on
         fn.vectorizationResults for the execution report.

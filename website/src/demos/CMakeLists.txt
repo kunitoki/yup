@@ -71,8 +71,8 @@ yup_standalone_app (
     TARGET_NAME ${target_name}
     TARGET_VERSION ${target_version}
     TARGET_IDE_GROUP "Website"
-    TARGET_APP_ID "org.yup.${target_name}"
-    TARGET_APP_NAMESPACE "org.yup"
+    TARGET_APP_ID "audio.yup.${target_name}"
+    TARGET_APP_NAMESPACE "audio.yup"
     CUSTOM_SHELL "${CMAKE_CURRENT_LIST_DIR}/shell.html"
     MODULES
         yup::yup_core

@@ -190,6 +190,10 @@ dsp_compiler *COMPILE_ARGS:
   cmake --build build --config Release -j4
   build/yup_dsp_compiler {{COMPILE_ARGS}}
 
+[doc("embed the C files YDSP kernels are generated with into modules/yup_dsp_jit/backend/yup_YdspKernelSources.inc")]
+ydsp_kernel_sources:
+  uv run python tools/embed_ydsp_kernel.py
+
 [doc("build and install the YDSP VSCode extension")]
 [working-directory: 'modules/yup_dsp_jit/tools/vscode-ydsp']
 vscode_ydsp:
@@ -268,6 +272,10 @@ build_stats CONFIG="Debug" TARGET="yup_tests" NAME="last" BASELINE="" FLAGS="" *
 [macos]
 sample SECONDS="5" NAME="example_graphics" PID="":
   uv run python tools/sample_process.py --name {{NAME}} --seconds {{SECONDS}} {{ if PID != "" { "--pid " + PID } else { "" } }}
+
+[doc("compile the Java sources of the modules into the dex byte-code headers of their native/generated folder")]
+java_bytecode:
+  uv run python tools/embed_java_bytecode.py
 
 [doc("update rive runtime")]
 rive_update REF="runtime-v0.1.700":

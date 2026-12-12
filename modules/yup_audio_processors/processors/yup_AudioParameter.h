@@ -184,6 +184,16 @@ public:
     */
     static constexpr uint32 maximumHostParameterID = 0x7fffffffu;
 
+    /**
+        Returns a host-facing ID for a parameter ID: the FNV-1a hash of its text, within
+        maximumHostParameterID.
+
+        It is the same in every build, as hosts store it, so automation survives parameters
+        being added or reordered. Two IDs can hash alike: a processor gives the next free ID
+        to the one it adds later.
+    */
+    static uint32 makeHostParameterID (StringRef parameterID) noexcept;
+
     /** Metadata used by processors and plugin wrappers when describing this parameter. */
     struct Metadata
     {

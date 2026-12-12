@@ -24,6 +24,7 @@
 namespace yup
 {
 
+//==============================================================================
 /** A YAML .ydsp-project manifest, loaded on the control thread.
 
     Version 1 requires formatVersion: 1, a nonempty sources list and a main

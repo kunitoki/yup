@@ -80,7 +80,7 @@ enum class YdspIrOp
     storeOutput, // float outputs[memIndex][a] = b
 
     // The address of a stream's first element, as an int64. Only the
-    // vectoriser emits these, to test at run time whether the host handed a
+    // vectorizer emits these, to test at run time whether the host handed a
     // widened loop buffers that overlap.
     loadInputAddress,  // int64 (address of inputs[memIndex])
     loadOutputAddress, // int64 (address of outputs[memIndex])
@@ -206,8 +206,8 @@ enum class YdspIrOp
     movI,
     movB,
 
-    // SSA join node (populated during SSA optimisation passes and lowered out
-    // by destructSsa before vectorisation / unrolling / backend codegen).
+    // SSA join node (populated during SSA optimization passes and lowered out
+    // by destructSsa before vectorization / unrolling / backend codegen).
     phi,
 
     // Lane movement (the only opcodes whose operand and result lane counts
@@ -215,7 +215,7 @@ enum class YdspIrOp
     // a 4-lane value *is* a packed add).
     vsplat,      // every lane of the result = the scalar a
     vrampF,      // lane k of the result = the scalar a + k (a widened `float (i)`)
-    vreduceAddF, // scalar result = sum of a's lanes (reassociates - see the vectoriser)
+    vreduceAddF, // scalar result = sum of a's lanes (reassociates - see the vectorizer)
     vinsertF,    // vector result = vector a (or zero if < 0) with lane memIndex set to scalar b
     vextractF,   // scalar result = lane memIndex of vector a
     bitcastFtoI, // bitwise float32 -> int32 reinterpretation (scalar or packed)
@@ -226,8 +226,8 @@ enum class YdspIrOp
 //==============================================================================
 /** Infers the storage type of a value id from its producing opcode.
 
-    Used as a defensive fallback when the optimiser did not persist explicit
-    value types; the optimiser normally fills YdspIrFunction::valueTypes, which
+    Used as a defensive fallback when the optimizer did not persist explicit
+    value types; the optimizer normally fills YdspIrFunction::valueTypes, which
     is authoritative. bool values are stored as i32.
 */
 inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
@@ -386,6 +386,12 @@ struct YdspIrInst
 
     // Incoming (predecessor block, value id) pairs for YdspIrOp::phi.
     std::vector<std::pair<int, int>> phiIncoming;
+
+    // The statement the instruction was lowered from: an index into
+    // YdspIrFunction::sourceIds and a 1-based line, or none. No pass reads
+    // them; a backend maps what it generates back to the patch with them.
+    int sourceIndex = -1;
+    int sourceLine = 0;
 };
 
 //==============================================================================
@@ -463,7 +469,7 @@ struct YdspIrFunction
         or any event handler of the processor writes to the array.
 
         `compileTimeConstant` is true when the array is written only by its
-        declaration's literal `{ ... }` initialiser list (with omitted trailing
+        declaration's literal `{ ... }` initializer list (with omitted trailing
         elements zeroed) and by nothing in `process`, functions, or event
         handlers. `constFloatValues` (for float32/float64 arrays) or
         `constIntValues` (for int32/int64 arrays) holds every element value so
@@ -495,21 +501,21 @@ struct YdspIrFunction
     std::vector<YdspValueType> paramOutTypes; // output parameter endpoints, in order
 
     // The value type of every value id (indexed by value id). Populated by the
-    // optimiser; the codegen dispatches on operand/result width.
+    // optimizer; the codegen dispatches on operand/result width.
     std::vector<YdspValueType> valueTypes;
 
     // The lane count of every value id, parallel to valueTypes. Left empty
-    // unless the vectoriser ran, and 1 for every value it did not widen, so
+    // unless the vectorizer ran, and 1 for every value it did not widen, so
     // laneCountOf() answers 1 for an untouched function.
     std::vector<int> valueLanes;
 
-    // Set by the vectoriser when it widened at least one loop.
+    // Set by the vectorizer when it widened at least one loop.
     bool vectorized = false;
     int vectorWidth = 1;
 
-    // Populated by the vectoriser whenever it runs: one entry per original
+    // Populated by the vectorizer whenever it runs: one entry per original
     // loop (see YdspVectorizationResult), recording whether it was widened or
-    // the exact reason it stayed scalar. Empty when the vectoriser did not run.
+    // the exact reason it stayed scalar. Empty when the vectorizer did not run.
     std::vector<YdspVectorizationResult> vectorizationResults;
 
     // Set when a widened accumulator was halved. Unlike the loop flags this is
@@ -517,30 +523,34 @@ struct YdspIrFunction
     // and after unrolling that block no longer belongs to any loop.
     bool reductionSplit = false;
 
-    // Compile-mode flags mirrored onto the function by the optimiser, so the
+    // Compile-mode flags mirrored onto the function by the optimizer, so the
     // codegen picks a lowering without receiving the options object:
     //  - fastMath selects the SLEEF `u35` tier for widened transcendentals
     //    (native targets; scalar float32 values always stay on libm).
     //  - vectorMathEnabled admits the SLEEF-backed transcendental op set to the
-    //    vectoriser, so a widened sin()/exp()/... can be lowered to 4-lane
+    //    vectorizer, so a widened sin()/exp()/... can be lowered to 4-lane
     //    SLEEF calls instead of refusing the loop. Wasm leaves both false: its
     //    backend keeps strict libm-only numerics.
     bool fastMath = false;
     bool vectorMathEnabled = false;
 
     // Whether the target has a packed fused multiply-add, mirrored so the
-    // vectoriser only widens a spelled fma()/fmsub() when the codegen can emit
+    // vectorizer only widens a spelled fma()/fmsub() when the codegen can emit
     // it (x86 vector FMA has no safe scalar fallback on an SSE2 target).
     bool packedFmaAvailable = false;
 
-    // Whether the target lowers `vrampF`, so the vectoriser may widen a loop
+    // Whether the target lowers `vrampF`, so the vectorizer may widen a loop
     // that converts its induction variable to float.
     bool vectorRampAvailable = false;
 
     std::vector<YdspIrBlock> blocks;
     std::vector<YdspIrLoop> loops;
 
-    /** Returns the lane count of a value id (1 unless the vectoriser widened it). */
+    // The sources YdspIrInst::sourceIndex addresses: file paths, or the names
+    // of sources that are not files.
+    std::vector<String> sourceIds;
+
+    /** Returns the lane count of a value id (1 unless the vectorizer widened it). */
     int laneCountOf (int value) const noexcept
     {
         if (value < 0 || static_cast<size_t> (value) >= valueLanes.size())
@@ -551,21 +561,6 @@ struct YdspIrFunction
 
     /** Returns the total number of instructions across all blocks. */
     int getInstructionCount() const noexcept;
-
-    /** The boundary, in bytes, that the array segment and each of its typed
-        regions start on - one cache line, which is also the widest vector any
-        target loads - so every element sits at a multiple of its own size.
-        Arrays inside a region stay packed: aligning each one measured no
-        faster. The host must hand the kernel a state block aligned to it for
-        these offsets to be real addresses. */
-    static constexpr int stateAlignmentBytes = 64;
-
-    /** Rounds a byte count up to the next stateAlignmentBytes boundary. */
-    template <typename Integer>
-    static constexpr Integer alignStateBytes (Integer bytes) noexcept
-    {
-        return static_cast<Integer> ((bytes + (stateAlignmentBytes - 1)) / stateAlignmentBytes * stateAlignmentBytes);
-    }
 
     /** True when the function has an array segment at all. */
     bool hasStateArrays() const noexcept
@@ -579,24 +574,24 @@ struct YdspIrFunction
         (every array element: delay lines, rings). This layout is shared by
         every codegen backend and by the host runtime, which allocates state
         from it. With an array segment the size is a multiple of
-        stateAlignmentBytes, so consecutive voices keep the alignment. */
+        ydspStateAlignmentBytes, so consecutive voices keep the alignment. */
     size_t stateSize() const noexcept
     {
         if (! hasStateArrays())
             return stateScalarSize();
 
-        return stateScalarSize() + static_cast<size_t> (alignStateBytes (int64ArrayRegionOffset() + int64ArrayElements * 8));
+        return stateScalarSize() + static_cast<size_t> (ydspAlignStateBytes (int64ArrayRegionOffset() + int64ArrayElements * 8));
     }
 
     /** Returns the scalar segment's size in bytes (stateArrays = state + this).
 
-        Padded up to stateAlignmentBytes when an array segment follows it. */
+        Padded up to ydspStateAlignmentBytes when an array segment follows it. */
     size_t stateScalarSize() const noexcept
     {
         const auto bytes = static_cast<size_t> (float32Scalars * 4 + int32Scalars * 4
                                                 + float64Scalars * 8 + int64Scalars * 8);
 
-        return hasStateArrays() ? alignStateBytes (bytes) : bytes;
+        return hasStateArrays() ? ydspAlignStateBytes (bytes) : bytes;
     }
 
     //==============================================================================
@@ -609,7 +604,7 @@ struct YdspIrFunction
     // immediate addressing range. Region order within each segment is
     // [f32][i32][f64][i64]; every codegen backend derives its addressing from
     // the helpers below, so the layout lives in one place. Each array region
-    // starts on a stateAlignmentBytes boundary.
+    // starts on a ydspStateAlignmentBytes boundary.
 
     /** Byte offset where the int32 scalar region begins within the scalar segment. */
     int int32ScalarRegionOffset() const noexcept { return float32Scalars * 4; }
@@ -621,13 +616,13 @@ struct YdspIrFunction
     int int64ScalarRegionOffset() const noexcept { return float64ScalarRegionOffset() + float64Scalars * 8; }
 
     /** Byte offset where the int32 array region begins within the array segment. */
-    int int32ArrayRegionOffset() const noexcept { return alignStateBytes (float32ArrayElements * 4); }
+    int int32ArrayRegionOffset() const noexcept { return ydspAlignStateBytes (float32ArrayElements * 4); }
 
     /** Byte offset where the float64 array region begins within the array segment. */
-    int float64ArrayRegionOffset() const noexcept { return alignStateBytes (int32ArrayRegionOffset() + int32ArrayElements * 4); }
+    int float64ArrayRegionOffset() const noexcept { return ydspAlignStateBytes (int32ArrayRegionOffset() + int32ArrayElements * 4); }
 
     /** Byte offset where the int64 array region begins within the array segment. */
-    int int64ArrayRegionOffset() const noexcept { return alignStateBytes (float64ArrayRegionOffset() + float64ArrayElements * 8); }
+    int int64ArrayRegionOffset() const noexcept { return ydspAlignStateBytes (float64ArrayRegionOffset() + float64ArrayElements * 8); }
 
     /** Returns the byte offset of the scalar state slot of the given type
         within the scalar segment. */
@@ -662,7 +657,7 @@ struct YdspIrFunction
 /** Resolves the value type of every value id in the function, returned as a
     vector indexed by value id (size = the highest result id + 1).
 
-    The optimiser persists the exact per-value types in
+    The optimizer persists the exact per-value types in
     YdspIrFunction::valueTypes; when that vector is incomplete (a hand-built
     function), the types are derived by walking the instructions and inferring
     each from its producing opcode, with a `selectB` taking its `b` operand's

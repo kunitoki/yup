@@ -18,8 +18,9 @@ the audio thread calls.
 The [`yup_dsp`](../dsp/index.md) classes are C++ building blocks you assemble by
 hand, recompiling for every change. YDSP trades that for text the application
 compiles at runtime: a patch can be edited while it plays, shipped as a
-precompiled `.ydsb` bundle, and composed out of subgraphs with automatic delay
-compensation - things that are tedious to maintain as C++ templates.
+precompiled `.ydsb` bundle or compiled into the application as C, and composed
+out of subgraphs with automatic delay compensation - things that are tedious to
+maintain as C++ templates.
 
 Both live side by side: a `YdspAudioGraph` is just another processor inside an
 audio graph, next to filters, dynamics and oscillators written in C++.
@@ -39,6 +40,9 @@ audio graph, next to filters, dynamics and oscillators written in C++.
 - [Bundle format](bundle-format.md) - the RIFF `YDSP` container that carries a
   patch's editable source closure, metadata and diagnostics, and the CMake
   helper that embeds one.
+- [Compiled patches](generated-c.md) - a patch generated as C when the project
+  is built: `yup_add_ydsp_patch`, `YdspPatch` and `YdspProcessor`, a plugin
+  with nothing of the compiler in it, and debugging a patch in its source.
 
 ## Related areas
 
@@ -56,4 +60,5 @@ language
 optimization
 command-line
 bundle-format
+generated-c
 ```

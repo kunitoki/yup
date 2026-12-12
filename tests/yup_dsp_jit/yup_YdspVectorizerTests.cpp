@@ -90,9 +90,13 @@ bool vectorizerWidens (StringRef processorBody)
     return ir->kernels[0]->vectorized;
 }
 
-YdspAudioGraph vectorizerCompileGraph (StringRef source, YdspCompiler& compiler)
+// The tests read the assembly of the kernels in the diagnostics of the graph
+std::unique_ptr<YdspAudioGraph> vectorizerCompileGraph (StringRef source, YdspCompiler& compiler, const YdspCompileOptions& options)
 {
-    auto result = compiler.compile (source);
+    auto listingOptions = options;
+    listingOptions.emitAssemblyListing = true;
+
+    auto result = compiler.compile (source, listingOptions);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
     if (! result.wasOk())
@@ -101,15 +105,9 @@ YdspAudioGraph vectorizerCompileGraph (StringRef source, YdspCompiler& compiler)
     return std::move (result).getValue();
 }
 
-YdspAudioGraph vectorizerCompileGraph (StringRef source, YdspCompiler& compiler, const YdspCompileOptions& options)
+std::unique_ptr<YdspAudioGraph> vectorizerCompileGraph (StringRef source, YdspCompiler& compiler)
 {
-    auto result = compiler.compile (source, options);
-    EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
-
-    if (! result.wasOk())
-        return {};
-
-    return std::move (result).getValue();
+    return vectorizerCompileGraph (source, compiler, YdspCompileOptions {});
 }
 
 void vectorizerRunBlock (YdspAudioGraph& graph, const float* input, float* output, int numSamples)
@@ -422,7 +420,7 @@ TEST (YdspVectorizerTests, WidensATranscendentalLoopWithVectorMath)
     options.emitOptimizationReport = true;
 
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -435,7 +433,8 @@ TEST (YdspVectorizerTests, WidensATranscendentalLoopWithVectorMath)
         }
     )YDSP"), compiler, options);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
 
     const auto& report = graph.getExecutionReport().getKernels()[0].loopVectorization;
 
@@ -667,7 +666,7 @@ TEST (YdspVectorizerTests, RejectsFixedIndexReadsFromWrittenArrays)
 TEST (YdspVectorizerTests, WidensALoopContainingRoundingIntrinsics)
 {
     // floor/ceil/rint lower to one native packed instruction on both SIMD
-    // targets (frintm/frintp/frintn, roundps), so a quantiser loop may widen.
+    // targets (frintm/frintp/frintn, roundps), so a quantizer loop may widen.
     EXPECT_TRUE (vectorizerWidens (R"YDSP(
         processor P {
             input stream in;
@@ -897,9 +896,10 @@ TEST (YdspVectorizerTests, RejectsAnEmitInsideTheLoop)
 TEST (YdspVectorizerTests, WidenedBankProducesTheExpectedOutput)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerBankSource), compiler);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerBankSource), compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const std::vector<float> input (8, 1.0f);
@@ -925,7 +925,7 @@ TEST (YdspVectorizerTests, SplitAccumulatorBankProducesTheExpectedOutput)
     {
         YdspCompiler compiler;
 
-        auto graph = vectorizerCompileGraph (vectorizerPatch (String ("let modes = ") + String (modes) + R"YDSP(;
+        auto graphOwner = vectorizerCompileGraph (vectorizerPatch (String ("let modes = ") + String (modes) + R"YDSP(;
 
             processor P {
                 input stream in;
@@ -947,7 +947,8 @@ TEST (YdspVectorizerTests, SplitAccumulatorBankProducesTheExpectedOutput)
         )YDSP"),
                                              compiler);
 
-        ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 8);
 
         const std::vector<float> input (8, 1.0f);
@@ -973,9 +974,10 @@ TEST (YdspVectorizerTests, SplitAccumulatorBankProducesTheExpectedOutput)
 TEST (YdspVectorizerTests, WidenedElementWiseLoopIsBitExact)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerElementWiseSource), compiler);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerElementWiseSource), compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const std::vector<float> input (8, 1.0f);
@@ -998,9 +1000,10 @@ TEST (YdspVectorizerTests, WidenedElementWiseLoopIsBitExact)
 TEST (YdspVectorizerTests, ReportsTheLaneCountPerKernel)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerBankSource), compiler);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerBankSource), compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const auto& kernels = graph.getExecutionReport().getKernels();
@@ -1031,9 +1034,10 @@ TEST (YdspVectorizerTests, ReportsTheLaneCountPerKernel)
 TEST (YdspVectorizerTests, EmitsPackedInstructions)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerBankSource), compiler);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerBankSource), compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     const auto listing = graph.getDiagnostics().toString();
     ASSERT_FALSE (listing.isEmpty());
@@ -1061,7 +1065,7 @@ TEST (YdspVectorizerTests, PeeledBankProducesTheExpectedOutput)
     {
         YdspCompiler compiler;
 
-        auto graph = vectorizerCompileGraph (vectorizerPatch (String ("let modes = ") + String (modes) + R"YDSP(;
+        auto graphOwner = vectorizerCompileGraph (vectorizerPatch (String ("let modes = ") + String (modes) + R"YDSP(;
 
             processor P {
                 input stream in;
@@ -1083,7 +1087,8 @@ TEST (YdspVectorizerTests, PeeledBankProducesTheExpectedOutput)
         )YDSP"),
                                              compiler);
 
-        ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 8);
 
         const std::vector<float> input (8, 1.0f);
@@ -1110,7 +1115,7 @@ TEST (YdspVectorizerTests, PeeledNonZeroStartLoopProducesTheExpectedOutput)
 {
     YdspCompiler compiler;
 
-    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -1125,7 +1130,8 @@ TEST (YdspVectorizerTests, PeeledNonZeroStartLoopProducesTheExpectedOutput)
     )YDSP"),
                                          compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
 
     const std::vector<float> input (8, 1.0f);
@@ -1156,7 +1162,7 @@ TEST (YdspVectorizerTests, BlockSizeMinusOneStreamLoopProducesTheExpectedOutput)
     {
         YdspCompiler compiler;
 
-        auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
             processor P {
                 input stream in;
                 output stream out;
@@ -1167,7 +1173,8 @@ TEST (YdspVectorizerTests, BlockSizeMinusOneStreamLoopProducesTheExpectedOutput)
         )YDSP"),
                                              compiler);
 
-        ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, blockSize);
 
         std::vector<float> input (static_cast<size_t> (blockSize));
@@ -1196,7 +1203,7 @@ TEST (YdspVectorizerTests, PositiveStartStreamLoopsPreservePrefixesAndTails)
     for (const int start : { 1, 3, 4, 7, 16 })
     {
         YdspCompiler compiler;
-        auto graph = vectorizerCompileGraph (vectorizerPatch (String (R"YDSP(
+        auto graphOwner = vectorizerCompileGraph (vectorizerPatch (String (R"YDSP(
             processor P {
                 input stream in;
                 output stream out;
@@ -1206,7 +1213,8 @@ TEST (YdspVectorizerTests, PositiveStartStreamLoopsPreservePrefixesAndTails)
                 }
             }
         )YDSP"), compiler);
-        ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, 65);
 
         for (int size = 1; size <= 65; ++size)
@@ -1224,7 +1232,7 @@ TEST (YdspVectorizerTests, PositiveStartStreamLoopsPreservePrefixesAndTails)
 TEST (YdspVectorizerTests, IfConvertedStreamLoopsMatchScalarAcrossBlockSizes)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -1238,7 +1246,8 @@ TEST (YdspVectorizerTests, IfConvertedStreamLoopsMatchScalarAcrossBlockSizes)
             }
         }
     )YDSP"), compiler);
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 65);
     for (int size = 1; size <= 65; ++size)
     {
@@ -1259,7 +1268,7 @@ TEST (YdspVectorizerTests, IfConvertedStreamLoopsMatchScalarAcrossBlockSizes)
 TEST (YdspVectorizerTests, FixedIndexArrayReadsObserveEarlierIterations)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -1270,7 +1279,8 @@ TEST (YdspVectorizerTests, FixedIndexArrayReadsObserveEarlierIterations)
             }
         }
     )YDSP"), compiler);
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 8);
     std::vector<float> input (8, 1.0f), output (8);
     for (int block = 0; block < 2; ++block)
@@ -1290,7 +1300,7 @@ TEST (YdspVectorizerTests, WidenedRoundingLoopProducesTheExpectedOutput)
     {
         YdspCompiler compiler;
 
-        auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
             processor P {
                 input stream in;
                 output stream out;
@@ -1303,7 +1313,8 @@ TEST (YdspVectorizerTests, WidenedRoundingLoopProducesTheExpectedOutput)
         )YDSP"),
                                              compiler);
 
-        ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, blockSize);
 
         std::vector<float> input (static_cast<size_t> (blockSize));
@@ -1340,7 +1351,7 @@ TEST (YdspVectorizerTests, StreamLoopProducesTheExpectedOutput)
     {
         YdspCompiler compiler;
 
-        auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
             processor P {
                 input stream in;
                 output stream out;
@@ -1351,7 +1362,8 @@ TEST (YdspVectorizerTests, StreamLoopProducesTheExpectedOutput)
         )YDSP"),
                                              compiler);
 
-        ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, blockSize);
 
         std::vector<float> input (static_cast<size_t> (blockSize));
@@ -1379,7 +1391,7 @@ TEST (YdspVectorizerTests, SampleModeGainProducesTheExpectedOutput)
 {
     YdspCompiler compiler;
 
-    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -1388,7 +1400,8 @@ TEST (YdspVectorizerTests, SampleModeGainProducesTheExpectedOutput)
     )YDSP"),
                                          compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     graph.prepare (44100.0, 10);
 
     const std::vector<float> input (10, 1.0f);
@@ -1409,7 +1422,7 @@ TEST (YdspVectorizerTests, StreamLoopReductionProducesTheExpectedOutput)
     {
         YdspCompiler compiler;
 
-        auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
             processor P {
                 input stream in;
                 output stream out;
@@ -1422,7 +1435,8 @@ TEST (YdspVectorizerTests, StreamLoopReductionProducesTheExpectedOutput)
         )YDSP"),
                                              compiler);
 
-        ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+        auto& graph = *graphOwner;
         graph.prepare (44100.0, blockSize);
 
         // 0.25 is a power of two, so every reassociated partial sum is exact:
@@ -1445,7 +1459,7 @@ TEST (YdspVectorizerTests, StreamLoopReductionProducesTheExpectedOutput)
 TEST (YdspVectorizerTests, EmitsPackedStreamInstructions)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -1456,7 +1470,8 @@ TEST (YdspVectorizerTests, EmitsPackedStreamInstructions)
     )YDSP"),
                                          compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     const auto listing = graph.getDiagnostics().toString();
     ASSERT_FALSE (listing.isEmpty());
@@ -1486,7 +1501,7 @@ TEST (YdspVectorizerTests, EmitsPackedStreamInstructions)
 TEST (YdspVectorizerTests, RecurrenceStateStaysInARegisterNextToWidenedCode)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -1502,7 +1517,8 @@ TEST (YdspVectorizerTests, RecurrenceStateStaysInARegisterNextToWidenedCode)
     )YDSP"),
                                          compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     // A stack slot that an innermost loop both reads and writes is state carried through
     // memory: the widened half of the kernel must not take every vector register from it.
@@ -1619,9 +1635,10 @@ TEST (YdspVectorizerTests, ExecutionReportCarriesPerLoopReasons)
     options.emitOptimizationReport = true;
 
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerMixedReasonsSource), compiler, options);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerMixedReasonsSource), compiler, options);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
 
     const auto& kernels = graph.getExecutionReport().getKernels();
     ASSERT_FALSE (kernels.empty());
@@ -1646,9 +1663,10 @@ TEST (YdspVectorizerTests, MissedVectorizationAppearsAsInfoDiagnostics)
     options.emitOptimizationReport = true;
 
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerMixedReasonsSource), compiler, options);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerMixedReasonsSource), compiler, options);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     // A successful compile moves the diagnostics into the graph.
     const auto text = graph.getDiagnostics().toString();
@@ -1666,9 +1684,10 @@ TEST (YdspVectorizerTests, MissedVectorizationIsSilentUnlessRequested)
 {
     // Without emitOptimizationReport no info diagnostics are produced.
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerMixedReasonsSource), compiler);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerMixedReasonsSource), compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     EXPECT_FALSE (graph.getDiagnostics().toString().contains ("was not vectorized"));
 }
@@ -1720,7 +1739,6 @@ float vectorizerCompareExpected (float x)
 
 void vectorizerCheckCompares (YdspAudioGraph& graph, const char* what)
 {
-    ASSERT_TRUE (graph.isValid());
 
     // Not a multiple of four, so the widened body and the scalar remainder both
     // run and both have to agree.
@@ -1747,7 +1765,9 @@ void vectorizerCheckCompares (YdspAudioGraph& graph, const char* what)
 TEST (YdspVectorizerTests, WidenedComparesProduceTheExpectedValues)
 {
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerCompareSource), compiler);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerCompareSource), compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     vectorizerCheckCompares (graph, "host target");
 
@@ -1765,7 +1785,9 @@ TEST (YdspVectorizerTests, WidenedComparesAgreeOnTheFourLaneBaselineTarget)
     options.baselineTarget = YdspNativeTarget::sse2;
 
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (vectorizerPatch (vectorizerCompareSource), compiler, options);
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (vectorizerCompareSource), compiler, options);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     vectorizerCheckCompares (graph, "sse2 baseline target");
 
@@ -1874,8 +1896,9 @@ TEST (YdspVectorizerTests, WidenedStreamLoopMatchesScalarOrderForOverlappingBuff
         SCOPED_TRACE (offset);
 
         YdspCompiler compiler;
-        auto graph = vectorizerCompileGraph (source, compiler);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = vectorizerCompileGraph (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         graph.prepare (48000.0, 128);
 
         auto expected = vectorizerOverlapStorage();
@@ -1914,8 +1937,9 @@ TEST (YdspVectorizerTests, WidenedStreamLoopMatchesScalarOrderWhenOutputOverlaps
         SCOPED_TRACE (offset);
 
         YdspCompiler compiler;
-        auto graph = vectorizerCompileGraph (source, compiler);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = vectorizerCompileGraph (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         graph.prepare (48000.0, 128);
 
         std::vector<float> first (static_cast<size_t> (vectorizerOverlapSamples));
@@ -1997,8 +2021,9 @@ TEST (YdspVectorizerTests, PeeledIterationsRoundLikeTheWidenedLanes)
     )YDSP");
 
     YdspCompiler compiler;
-    auto graph = vectorizerCompileGraph (source, compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = vectorizerCompileGraph (source, compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, 64);
 
     std::vector<float> input (64), output (64, 1.0f);
@@ -2109,10 +2134,13 @@ TEST (YdspVectorizerTests, WidensALoopThatConvertsItsVariableToFloat)
     scalar.optimizationTier = YdspOptimizationTier::baseline;
 
     YdspCompiler compiler;
-    auto widenedGraph = vectorizerCompileGraph (source, compiler, widened);
-    auto scalarGraph = vectorizerCompileGraph (source, compiler, scalar);
+    auto widenedGraphOwner = vectorizerCompileGraph (source, compiler, widened);
+    ASSERT_TRUE (widenedGraphOwner != nullptr);
+    auto& widenedGraph = *widenedGraphOwner;
+    auto scalarGraphOwner = vectorizerCompileGraph (source, compiler, scalar);
+    ASSERT_TRUE (scalarGraphOwner != nullptr);
+    auto& scalarGraph = *scalarGraphOwner;
 
-    ASSERT_TRUE (widenedGraph.isValid() && scalarGraph.isValid());
     ASSERT_TRUE (widenedGraph.prepare (48000.0, 64).wasOk() && scalarGraph.prepare (48000.0, 64).wasOk());
 
     const auto& loops = widenedGraph.getExecutionReport().getKernels()[0].loopVectorization.loops;
@@ -2161,8 +2189,9 @@ TEST (YdspVectorizerTests, UnrolledAccumulationIsSplitIntoPartialSumsOnlyUnderFa
         options.emitOptimizationReport = true;
 
         YdspCompiler compiler;
-        auto graph = vectorizerCompileGraph (source, compiler, options);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = vectorizerCompileGraph (source, compiler, options);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
 
         const auto& kernel = graph.getExecutionReport().getKernels()[0];
         EXPECT_TRUE (kernel.unrolled) << fastMath;
@@ -2274,11 +2303,16 @@ TEST (YdspVectorizerTests, WidenedInt32StateBankMatchesScalarReference)
     sse2Options.baselineTarget = YdspNativeTarget::sse2;
 
     YdspCompiler compiler;
-    auto scalarGraph = vectorizerCompileGraph (source, compiler, baselineOptions);
-    auto hostGraph = vectorizerCompileGraph (source, compiler, hostOptions);
-    auto sse2Graph = vectorizerCompileGraph (source, compiler, sse2Options);
+    auto scalarGraphOwner = vectorizerCompileGraph (source, compiler, baselineOptions);
+    ASSERT_TRUE (scalarGraphOwner != nullptr);
+    auto& scalarGraph = *scalarGraphOwner;
+    auto hostGraphOwner = vectorizerCompileGraph (source, compiler, hostOptions);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
+    auto sse2GraphOwner = vectorizerCompileGraph (source, compiler, sse2Options);
+    ASSERT_TRUE (sse2GraphOwner != nullptr);
+    auto& sse2Graph = *sse2GraphOwner;
 
-    ASSERT_TRUE (scalarGraph.isValid() && hostGraph.isValid() && sse2Graph.isValid());
 
 #if ! YUP_WASM || defined (__wasm_simd128__)
     EXPECT_TRUE (hostGraph.getExecutionReport().getKernels()[0].vectorized);
@@ -2331,11 +2365,16 @@ TEST (YdspVectorizerTests, WidenedFloatIntConversionsAndSelectMatchScalarReferen
     sse2Options.baselineTarget = YdspNativeTarget::sse2;
 
     YdspCompiler compiler;
-    auto scalarGraph = vectorizerCompileGraph (source, compiler, baselineOptions);
-    auto hostGraph = vectorizerCompileGraph (source, compiler, hostOptions);
-    auto sse2Graph = vectorizerCompileGraph (source, compiler, sse2Options);
+    auto scalarGraphOwner = vectorizerCompileGraph (source, compiler, baselineOptions);
+    ASSERT_TRUE (scalarGraphOwner != nullptr);
+    auto& scalarGraph = *scalarGraphOwner;
+    auto hostGraphOwner = vectorizerCompileGraph (source, compiler, hostOptions);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
+    auto sse2GraphOwner = vectorizerCompileGraph (source, compiler, sse2Options);
+    ASSERT_TRUE (sse2GraphOwner != nullptr);
+    auto& sse2Graph = *sse2GraphOwner;
 
-    ASSERT_TRUE (scalarGraph.isValid() && hostGraph.isValid() && sse2Graph.isValid());
 
 #if ! YUP_WASM || defined (__wasm_simd128__)
     EXPECT_TRUE (hostGraph.getExecutionReport().getKernels()[0].vectorized);
@@ -2399,11 +2438,16 @@ TEST (YdspVectorizerTests, WidenedInt32ComparesProduceExpectedValues)
     sse2Options.baselineTarget = YdspNativeTarget::sse2;
 
     YdspCompiler compiler;
-    auto scalarGraph = vectorizerCompileGraph (source, compiler, baselineOptions);
-    auto hostGraph = vectorizerCompileGraph (source, compiler, hostOptions);
-    auto sse2Graph = vectorizerCompileGraph (source, compiler, sse2Options);
+    auto scalarGraphOwner = vectorizerCompileGraph (source, compiler, baselineOptions);
+    ASSERT_TRUE (scalarGraphOwner != nullptr);
+    auto& scalarGraph = *scalarGraphOwner;
+    auto hostGraphOwner = vectorizerCompileGraph (source, compiler, hostOptions);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
+    auto sse2GraphOwner = vectorizerCompileGraph (source, compiler, sse2Options);
+    ASSERT_TRUE (sse2GraphOwner != nullptr);
+    auto& sse2Graph = *sse2GraphOwner;
 
-    ASSERT_TRUE (scalarGraph.isValid() && hostGraph.isValid() && sse2Graph.isValid());
 
 #if ! YUP_WASM || defined (__wasm_simd128__)
     EXPECT_TRUE (hostGraph.getExecutionReport().getKernels()[0].vectorized);
@@ -2475,11 +2519,16 @@ TEST (YdspVectorizerTests, WidenedSaturatingInt32ArithmeticAndShiftsMatchScalar)
     sse2Options.baselineTarget = YdspNativeTarget::sse2;
 
     YdspCompiler compiler;
-    auto scalarGraph = vectorizerCompileGraph (source, compiler, baselineOptions);
-    auto hostGraph = vectorizerCompileGraph (source, compiler, hostOptions);
-    auto sse2Graph = vectorizerCompileGraph (source, compiler, sse2Options);
+    auto scalarGraphOwner = vectorizerCompileGraph (source, compiler, baselineOptions);
+    ASSERT_TRUE (scalarGraphOwner != nullptr);
+    auto& scalarGraph = *scalarGraphOwner;
+    auto hostGraphOwner = vectorizerCompileGraph (source, compiler, hostOptions);
+    ASSERT_TRUE (hostGraphOwner != nullptr);
+    auto& hostGraph = *hostGraphOwner;
+    auto sse2GraphOwner = vectorizerCompileGraph (source, compiler, sse2Options);
+    ASSERT_TRUE (sse2GraphOwner != nullptr);
+    auto& sse2Graph = *sse2GraphOwner;
 
-    ASSERT_TRUE (scalarGraph.isValid() && hostGraph.isValid() && sse2Graph.isValid());
 
 #if ! YUP_WASM || defined (__wasm_simd128__)
     EXPECT_TRUE (hostGraph.getExecutionReport().getKernels()[0].vectorized);

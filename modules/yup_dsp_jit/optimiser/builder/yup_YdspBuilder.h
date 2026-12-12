@@ -71,7 +71,7 @@ YdspStateLayout computeStateLayout (const YdspAnalyzedProcessor& processor, Ydsp
 //==============================================================================
 /** Lowers one analyzed processor into an YdspIrFunction.
 
-    Internal to the optimiser: the builder lowers each processor's AST into a
+    Internal to the optimizer: the builder lowers each processor's AST into a
     block-structured IR with mutable virtual registers, enforcing the parameter
     sampling semantics (params loaded once per block) and lowering the delay
     primitives (' and @) into hidden state.
@@ -94,6 +94,14 @@ public:
 
     YdspIrBuilder (YdspIrFunction& fn, const YdspAnalyzedProcessor& processor, YdspDiagnostics& diagnostics, const detail::YdspStateLayout& layout, Config config);
 
+    /** Lowers the process body of a processor to IR, without the checks its ring proof makes
+        redundant. Errors are reported to the diagnostics. */
+    static std::unique_ptr<YdspIrFunction> buildProcessKernel (const YdspAnalyzedProcessor& processor,
+                                                              const detail::YdspStateLayout& layout,
+                                                              const std::vector<YdspAnalyzedFunc>* programFunctions,
+                                                              std::vector<YdspTraceSite>* traceSites,
+                                                              YdspDiagnostics& diagnostics);
+
     void build();
 
 private:
@@ -107,6 +115,21 @@ private:
 
     int emitInst (YdspIrInst inst);
     int emitInstInPrologue (YdspIrInst inst);
+
+    // Stamps the instructions lowered while it lives with the line of a
+    // statement. What is hoisted to the prologue belongs to no statement.
+    struct ScopedSourceLine
+    {
+        ScopedSourceLine (YdspIrBuilder& builderToStamp, const YdspLocation& location);
+        ~ScopedSourceLine();
+
+        YdspIrBuilder& builder;
+        int savedSourceIndex;
+        int savedSourceLine;
+    };
+
+    int currentSourceIndex = -1;
+    int currentSourceLine = 0;
 
     int emitConstFFor (double value, YdspValueType type);
     int emitConstF (double value);

@@ -234,6 +234,68 @@ if ("yup_gui_markup" IN_LIST target_modules)
     list (APPEND target_modules YuiTestResources yui-nested-resources)
 endif()
 
+# ==== The example patches as generated programs, which the tests run beside the JIT:
+#      as the compiler generates them, and without fast math
+if ("yup_dsp_jit" IN_LIST target_modules)
+    set (ydsp_patches_dir "${CMAKE_CURRENT_LIST_DIR}/../examples/graphics/data/synths")
+    set (ydsp_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/YdspGeneratedPatches")
+
+    file (GLOB ydsp_patches CONFIGURE_DEPENDS "${ydsp_patches_dir}/*.ydsp")
+    list (SORT ydsp_patches)
+
+    set (ydsp_includes "")
+    set (ydsp_entries "")
+
+    foreach (ydsp_patch IN LISTS ydsp_patches)
+        cmake_path (GET ydsp_patch STEM LAST_ONLY ydsp_name)
+        cmake_path (GET ydsp_patch FILENAME ydsp_file)
+
+        yup_add_ydsp_patch (ydsp_generated_${ydsp_name}
+            PATCH "${ydsp_patch}"
+            CLASS_NAME YdspGenerated${ydsp_name})
+
+        yup_add_ydsp_patch (ydsp_generated_${ydsp_name}_strict
+            PATCH "${ydsp_patch}"
+            CLASS_NAME YdspGenerated${ydsp_name}Strict
+            OPTIONS --no-fast-math)
+
+        list (APPEND target_modules ydsp_generated_${ydsp_name} ydsp_generated_${ydsp_name}_strict)
+
+        string (APPEND ydsp_includes
+            "#include \"YdspGenerated${ydsp_name}.h\"\n"
+            "#include \"YdspGenerated${ydsp_name}Strict.h\"\n")
+        string (APPEND ydsp_entries
+            "    { \"${ydsp_file}\", &yup::YdspPatch::fromGenerated<YdspGenerated${ydsp_name}>, &yup::YdspPatch::fromGenerated<YdspGenerated${ydsp_name}Strict> },\n")
+    endforeach()
+
+    file (CONFIGURE
+        OUTPUT "${ydsp_generated_dir}/YdspGeneratedPatches.h"
+        CONTENT "// Written when configuring the tests: the example patches as generated programs.
+
+#pragma once
+
+@ydsp_includes@
+struct YdspGeneratedPatch
+{
+    const char* file;
+    yup::YdspPatch (*program)();
+    yup::YdspPatch (*strictProgram)();
+};
+
+inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
+@ydsp_entries@};
+"
+        @ONLY)
+
+    # ==== The patch of the YdspProcessor tests
+    yup_add_ydsp_patch (ydsp_test_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTestPatch.ydsp")
+    list (APPEND target_modules ydsp_test_patch)
+
+    add_library (ydsp_generated_patches INTERFACE)
+    target_include_directories (ydsp_generated_patches INTERFACE "${ydsp_generated_dir}")
+    list (APPEND target_modules ydsp_generated_patches)
+endif()
+
 # ==== Shared runtime: the linked modules are compiled once into a static library,
 #      so every test runner only links the objects its tests actually reference.
 set (runtime_target_name ${target_name}_runtime)

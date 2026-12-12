@@ -69,10 +69,9 @@ again, even for a source added to the manifest. The name, the ID and the kind
 of the plugin are those given to `yup_audio_plugin`, not those of the manifest.
 
 The `cmaj` tool is downloaded by the first build needing it, at a pinned
-version, on macOS and Linux. On Linux it needs the WebKitGTK 4.0 runtime
-(`libwebkit2gtk-4.0-37`), which recent distributions no longer package. On
-Windows, where Cmajor ships as an installer, install it and set
-`YUP_CMAJOR_TOOL` to `cmaj.exe`. See the
+version. On Linux it needs the WebKitGTK 4.0 runtime
+(`libwebkit2gtk-4.0-37`), which recent distributions no longer package. Set
+`YUP_CMAJOR_TOOL` to use a `cmaj` of your own instead. See the
 [CMake API](../build-system/cmake-api.md#yup_add_cmajor_patch).
 
 ## What the host sees
@@ -163,6 +162,6 @@ processor.dispatchOutputEvents ([this] (const yup::String& endpointID, yup::uint
 - [Writing plugins](plugin-client.md) - the formats a processor is built as.
 - [Audio GUI](audio-gui.md) - the generic editor and parameter binding.
 - [YDSP](ydsp/index.md) - the DSP language of YUP, compiled while the
-  application runs.
+  application runs, or [into it](ydsp/generated-c.md) the way a Cmajor patch is.
 - [cmajor example](https://github.com/kunitoki/yup/tree/main/examples/cmajor) -
   a small synth as a plugin and a standalone application.

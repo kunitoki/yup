@@ -33,6 +33,7 @@ endforeach()
 
 set (cmajor_version "1.0.3372")
 set (cmajor_url "https://github.com/cmajor-lang/cmajor/releases/download/${cmajor_version}")
+set (cmajor_extension_url "https://CmajorSoftware.gallery.vsassets.io/_apis/public/gallery/publisher/CmajorSoftware/extension/cmajor-tools/${cmajor_version}/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage")
 
 function (_yup_message type)
     message (${type} ${ARGN})
@@ -42,29 +43,53 @@ include ("${CMAKE_CURRENT_LIST_DIR}/../yup_utilities.cmake")
 
 # ==== Fetch the tool
 if (NOT TOOL)
+    cmake_host_system_information (RESULT host_processor QUERY OS_PLATFORM)
+    string (TOLOWER "${host_processor}" host_processor)
+    if (host_processor MATCHES "^(x86_64|amd64)$")
+        set (host_processor "x64")
+    elseif (host_processor MATCHES "^(aarch64|arm64)$")
+        set (host_processor "arm64")
+    endif()
+
     set (archive "")
+    set (archive_members "")
+    set (tool_name "cmaj")
     if (CMAKE_HOST_APPLE)
         set (archive "cmajor.dmg")
         set (archive_sha256 "4b48e8812e82d04fefe03af471843817618648ad6bee8039715cb1822ef48c46")
+    elseif (CMAKE_HOST_WIN32)
+        # The Windows release is an installer: the package of the VS Code extension is an archive holding the tool
+        set (tool_name "cmaj.exe")
+        set (archive_members PATTERNS "extension/bin/${tool_name}")
+        if (host_processor STREQUAL "x64")
+            set (archive "cmajor.win32-x64.vsix")
+            set (archive_sha256 "65e000e4f0a914895d210b115d86abc652ddc08b9036747461cc137d7f994105")
+        elseif (host_processor STREQUAL "arm64")
+            set (archive "cmajor.win32-arm64.vsix")
+            set (archive_sha256 "56fa9018dbfc771928d5b92f051327e0248222649a885800831eda831ffa48b3")
+        endif()
     elseif (CMAKE_HOST_UNIX)
-        cmake_host_system_information (RESULT host_processor QUERY OS_PLATFORM)
-        if (host_processor MATCHES "^(x86_64|amd64)$")
+        if (host_processor STREQUAL "x64")
             set (archive "cmajor.linux.x64.zip")
             set (archive_sha256 "cecc6e6228b9ee5373f23c7ff088fd4ff6602a1554e8782bdef8d781c4130bf4")
-        elseif (host_processor MATCHES "^(aarch64|arm64)$")
+        elseif (host_processor STREQUAL "arm64")
             set (archive "cmajor.linux.arm64.zip")
             set (archive_sha256 "64787b6d8564d7335ed7fa0f469125b9daca028a595951da990fa12932f4f7e1")
         endif()
     endif()
 
-    # The Windows release is an installer, not an archive
     if (NOT archive)
         message (FATAL_ERROR "yup_cmajor_generate: Cmajor ${cmajor_version} can't be downloaded for this host: "
             "install the Cmajor tools and set YUP_CMAJOR_TOOL to the cmaj executable")
     endif()
 
+    set (archive_url "${cmajor_url}/${archive}")
+    if (CMAKE_HOST_WIN32)
+        set (archive_url "${cmajor_extension_url}?targetPlatform=win32-${host_processor}")
+    endif()
+
     set (tool_dir "${CACHE_DIR}/${cmajor_version}")
-    set (TOOL "${tool_dir}/cmaj")
+    set (TOOL "${tool_dir}/${tool_name}")
     file (MAKE_DIRECTORY "${tool_dir}")
 
     # The patches of a first build would all download it
@@ -83,7 +108,7 @@ if (NOT TOOL)
         file (MAKE_DIRECTORY "${scratch_dir}")
 
         message (STATUS "Downloading Cmajor ${cmajor_version}")
-        _yup_download_file ("${cmajor_url}/${archive}" "${tool_dir}/${archive}" "${archive_sha256}")
+        _yup_download_file ("${archive_url}" "${tool_dir}/${archive}" "${archive_sha256}")
 
         if (CMAKE_HOST_APPLE)
             execute_process (
@@ -98,17 +123,17 @@ if (NOT TOOL)
             file (COPY "${scratch_dir}/cmaj" DESTINATION "${partial_dir}")
             execute_process (COMMAND hdiutil detach "${scratch_dir}" OUTPUT_QUIET)
         else()
-            file (ARCHIVE_EXTRACT INPUT "${tool_dir}/${archive}" DESTINATION "${scratch_dir}")
-            file (GLOB_RECURSE extracted_tool "${scratch_dir}/cmaj")
+            file (ARCHIVE_EXTRACT INPUT "${tool_dir}/${archive}" DESTINATION "${scratch_dir}" ${archive_members})
+            file (GLOB_RECURSE extracted_tool "${scratch_dir}/${tool_name}")
             file (COPY ${extracted_tool} DESTINATION "${partial_dir}")
         endif()
 
-        if (NOT EXISTS "${partial_dir}/cmaj")
-            message (FATAL_ERROR "yup_cmajor_generate: cmaj not found in ${archive}")
+        if (NOT EXISTS "${partial_dir}/${tool_name}")
+            message (FATAL_ERROR "yup_cmajor_generate: ${tool_name} not found in ${archive}")
         endif()
 
         # Renamed last: a copy that was interrupted is never taken for the tool
-        file (RENAME "${partial_dir}/cmaj" "${TOOL}")
+        file (RENAME "${partial_dir}/${tool_name}" "${TOOL}")
         file (REMOVE_RECURSE "${scratch_dir}" "${partial_dir}" "${tool_dir}/${archive}")
     endif()
 

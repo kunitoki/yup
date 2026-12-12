@@ -34,6 +34,7 @@ if (! graph)
 | `optimizationTier` | `YdspOptimizationTier::automatic` | `baseline` turns every loop transform off and keeps the kernels scalar. `automatic` enables vectorization, unrolling and reduction splitting. `aggressive` currently behaves like `automatic` and notes in the report what it would additionally need. |
 | `fastMath` | `true` | See [Fast math](#fast-math) below. |
 | `emitOptimizationReport` | `false` | Fills in the report described in [Reading the report](#reading-the-report). It costs a little compile time, nothing at runtime. |
+| `emitAssemblyListing` | `false` | Adds the assembly of every kernel to the diagnostics, as info items. Writing it out takes about a third of a compilation, so it is for inspecting what the compiler made, not for a host. |
 | `enableTracing` | `false` | Keeps `trace` statements alive. When false, all tracing work is removed from the kernels - but trace strings and names are still checked, so a patch that compiles with tracing off compiles with it on. |
 | `sourceOverrides` | empty | Unsaved editor text, keyed by absolute path, used instead of reading those files from disk. This is what a hot-reloading editor compiles from; see [Hot reload](command-line.md#hot-reload). |
 
@@ -189,7 +190,7 @@ A few consequences are worth knowing when you write a patch:
   that depends only on parameters, the sample rate and constants - a `tan`, an
   `exp`, a `?:` that picks between two such values - is moved ahead of the
   sample loop. You do not need to restructure the patch to get that.
-- **A state array that only its `{ ... }` initialiser writes is a table of
+- **A state array that only its `{ ... }` initializer writes is a table of
   constants.** `m[3]` is then the literal you wrote, and is folded like one.
   One assignment to an element anywhere in the processor makes the array
   ordinary state again.

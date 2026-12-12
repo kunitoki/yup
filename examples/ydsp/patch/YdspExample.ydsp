@@ -1,0 +1,173 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+/*
+  A small polyphonic synth: eight voices of two detuned oscillators, one on each side,
+  through an attack and release envelope. Its endpoints are what the plugin shows: the
+  parameters of the graph are the parameters and `level` is a meter.
+
+  It is the patch of the cmajor example, written in YDSP.
+*/
+
+declare name "YupYdsp";
+declare description "A small polyphonic synth written in YDSP.";
+
+//==============================================================================
+processor Voice {
+    input event midi;
+    output stream outL, outR;
+
+    input parameter float shape = 1.0;
+    input parameter float detune = 8.0;
+    input parameter float attack = 5.0;
+    input parameter float release = 250.0;
+
+    state float pitch = 60.0;
+    state float gate;
+    state float envelope;
+    state float phaseL;
+    state float phaseR;
+
+    event midi (e: noteOn) {
+        pitch = e.pitch;
+        gate  = e.velocity;
+    }
+
+    event midi (e: noteOff) {
+        gate = 0.0;
+    }
+
+    func noteToFrequency (note: float) : float {
+        return 440.0 * pow (2.0, (note - 69.0) / 12.0);
+    }
+
+    // The share of the way to its target the envelope covers at each sample
+    func getRate (milliseconds: float) : float {
+        return 1.0 - exp (-1000.0 / (milliseconds * sampleRate));
+    }
+
+    // What takes the edge off a step of a waveform, around the sample it happens at
+    func smoothStep (t: float, dt: float) : float {
+        float r = 0.0;
+        if (t < dt) {
+            t = t / dt;
+            r = t + t - t * t - 1.0;
+        } else if (t > 1.0 - dt) {
+            t = (t - 1.0) / dt;
+            r = t * t + t + t + 1.0;
+        }
+        return r;
+    }
+
+    func squareSample (t: float, dt: float) : float {
+        float falling = t < 0.5 ? t + 0.5 : t - 0.5;
+        float x = select (t < 0.5, 1.0, -1.0)
+                    + smoothStep (t, dt)
+                    - smoothStep (falling, dt);
+        return x;
+    }
+
+    // A sine, a saw or a square, as `waveform` says
+    func getSample (t: float, dt: float, waveform: float) : float {
+        if (waveform < 0.5) { return sin (t * 2.0 * pi); }
+        if (waveform < 1.5) { return 2.0 * t - 1.0 - smoothStep (t, dt); }
+        return squareSample (t, dt);
+    }
+
+    process {
+        float frequency = noteToFrequency (pitch);
+        float spread = pow (2.0, detune / 2400.0);
+        float incrementL = frequency / spread * samplePeriod;
+        float incrementR = frequency * spread * samplePeriod;
+
+        envelope = envelope + (gate - envelope) * getRate (gate > envelope ? attack : release);
+
+        outL = getSample (phaseL, incrementL, shape) * envelope * 0.25;
+        outR = getSample (phaseR, incrementR, shape) * envelope * 0.25;
+
+        phaseL = phaseL + incrementL;
+        if (phaseL >= 1.0) { phaseL = phaseL - 1.0; }
+
+        phaseR = phaseR + incrementR;
+        if (phaseR >= 1.0) { phaseR = phaseR - 1.0; }
+    }
+}
+
+//==============================================================================
+processor Master {
+    input stream inL, inR;
+    output stream outL, outR;
+
+    input parameter float volume = -12.0 [[ smoothing: 0.005 ]];
+    input parameter float wide = 1.0;
+    output parameter float level;
+
+    state float peak;
+
+    process {
+        float gain = pow (10.0, volume / 20.0);
+        float mono = (inL + inR) * 0.5;
+        float left = select (wide > 0.5, inL, mono) * gain;
+        float right = select (wide > 0.5, inR, mono) * gain;
+
+        // The meter holds the peak and lets it fall over about a third of a second
+        peak = max (max (abs (left), abs (right)), peak * (1.0 - 3.0 * samplePeriod));
+
+        outL = left;
+        outR = right;
+        level = min (1.0, peak);
+    }
+}
+
+//==============================================================================
+graph YdspExample {
+    input event midi;
+    output stream outL, outR;
+    output parameter float level;
+
+    input parameter float shape = 1.0 [[ name: "Shape", min: 0.0, max: 2.0, values: { "Sine", "Saw", "Square" } ]];
+    input parameter float detune = 8.0 [[ name: "Detune", min: 0.0, max: 50.0, unit: "cents" ]];
+    input parameter float attack = 5.0 [[ name: "Attack", min: 1.0, max: 2000.0, mid: 200.0, unit: "ms" ]];
+    input parameter float release = 250.0 [[ name: "Release", min: 1.0, max: 4000.0, mid: 400.0, unit: "ms" ]];
+    input parameter float volume = -12.0 [[ name: "Volume", min: -48.0, max: 0.0, unit: "dB" ]];
+    input parameter float wide = 1.0 [[ name: "Wide", min: 0.0, max: 1.0, values: { "Off", "On" } ]];
+
+    node voices = Voice[8];
+    node master = Master;
+
+    connection {
+        midi -> voices.midi;
+
+        shape -> voices.shape;
+        detune -> voices.detune;
+        attack -> voices.attack;
+        release -> voices.release;
+
+        voices.outL -> master.inL;
+        voices.outR -> master.inR;
+        volume -> master.volume;
+        wide -> master.wide;
+
+        master.outL -> outL;
+        master.outR -> outR;
+        master.level -> level;
+    }
+}
