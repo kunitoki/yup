@@ -54,6 +54,40 @@ endmacro()
 
 # ==============================================================================
 
+# Sets `key value` pairs in a plist file, adding the keys it lacks and replacing the others. A key is
+# a plutil key path (`Parent.Child`), a value a string, or plist XML when it starts with `<`.
+function (_yup_apple_set_plist_entries plist_file)
+    set (key "")
+    foreach (item IN LISTS ARGN)
+        if ("${key}" STREQUAL "")
+            set (key "${item}")
+            continue()
+        endif()
+
+        set (value_type -string)
+        if ("${item}" MATCHES "^<")
+            set (value_type -xml)
+        endif()
+
+        execute_process (
+            COMMAND plutil -replace "${key}" ${value_type} "${item}" "${plist_file}"
+            RESULT_VARIABLE result
+            OUTPUT_VARIABLE error_message
+            ERROR_VARIABLE error_message)
+        if (NOT result EQUAL 0)
+            _yup_message (FATAL_ERROR "PLIST_ENTRIES: failed to set ${key}: ${error_message}")
+        endif()
+
+        set (key "")
+    endforeach()
+
+    if (NOT "${key}" STREQUAL "")
+        _yup_message (FATAL_ERROR "PLIST_ENTRIES: ${key} has no value")
+    endif()
+endfunction()
+
+# ==============================================================================
+
 # Applies the platform settings of a yup_standalone_app target. Called from yup_standalone_app,
 # so it reads its parsed YUP_ARG_* arguments and target_* variables directly.
 function (_yup_platform_setup_standalone_app target_name)
@@ -65,6 +99,7 @@ function (_yup_platform_setup_standalone_app target_name)
             set (YUP_APP_CATEGORY "${YUP_ARG_TARGET_APP_CATEGORY}")
             set (YUP_ARG_CUSTOM_PLIST "${CMAKE_CURRENT_BINARY_DIR}/${target_name}.plist")
             configure_file ("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/${YUP_PLATFORM}/ApplicationInfo.plist.in" "${YUP_ARG_CUSTOM_PLIST}" @ONLY)
+            _yup_apple_set_plist_entries ("${YUP_ARG_CUSTOM_PLIST}" ${YUP_ARG_PLIST_ENTRIES})
         endif()
 
         _yup_valid_identifier_string ("${target_app_identifier}" target_app_identifier)
