@@ -316,7 +316,7 @@ All codesigning options are macOS-only and have no effect on other platforms.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `PLUGIN_CUSTOM_PLIST` | list | - | Additional plist key-value strings to merge into the target's Info.plist. |
+| `PLUGIN_CUSTOM_PLIST` | list | - | Apple only: `key value` pairs merged into the `Info.plist` of the standalone and of each plugin bundle, written as the `PLIST_ENTRIES` of `yup_standalone_app`. |
 
 #### Dependencies
 

@@ -182,6 +182,7 @@ function (_yup_audio_plugin_create_au)
     file (WRITE "${au_pkginfo_file}" "BNDL${YUP_ARG_PLUGIN_AU_MANUFACTURER}")
 
     configure_file ("${au_plist_template}" "${au_plist_output}" @ONLY)
+    _yup_apple_set_plist_entries ("${au_plist_output}" ${YUP_ARG_PLUGIN_CUSTOM_PLIST})
 
     set_target_properties (${target_name}_au_plugin PROPERTIES
         C_VISIBILITY_PRESET hidden

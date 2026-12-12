@@ -334,6 +334,16 @@ yup_audio_plugin (
     PLUGIN_MICROPHONE_USAGE "MyPlugin processes the sound of your audio inputs.")
 ```
 
+Other `Info.plist` keys are set with `PLUGIN_CUSTOM_PLIST`, in the standalone and
+in each plugin bundle:
+
+```cmake
+yup_audio_plugin (
+    # ...
+    PLUGIN_CUSTOM_PLIST
+        NSLocalNetworkUsageDescription "MyPlugin finds other devices on your network.")
+```
+
 When the editor's `shouldPreserveAspectRatio()` returns true, the window keeps
 its proportions while resized. Fullscreen, maximized and full browser windows
 are letterboxed: the toolbar, editor and keyboard keep those proportions,
