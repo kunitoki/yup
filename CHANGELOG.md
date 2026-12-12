@@ -185,6 +185,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added `MouseWheelData::isReversed`, true when the system reverses the scroll direction (natural scrolling on macOS), which SDL reported and YUP dropped. Also bound in Python.
 - Added `Component::SafePointer`, a typed pointer to a component that becomes null when the component is deleted, to guard the callbacks of `FileChooser`, `MessageManager::callAsync` and timers.
 - **Behavior change:** on Wayland `Component::getNativeHandle()` returns `nullptr` instead of the Wayland surface, which plugin hosts handed to plugins as an X11 window. The new `ComponentNative::getNativeSurfaceHandle()` returns the surface.
+- Fixed a window removed from the desktop by an input handler (a popup menu picking a submenu item) being destroyed while SDL was still dispatching the event to it, which asserted or crashed on Linux: the native window is now destroyed once the dispatch is over.
 
 ### Audio
 

@@ -547,8 +547,12 @@ protected:
         void mouseUp (const MouseEvent&) override
         {
             mouseUpOrder = ++eventSequence;
+
+            if (removeFromDesktopOnMouseUp)
+                removeFromDesktop();
         }
 
+        bool removeFromDesktopOnMouseUp = false;
         std::atomic<int> mouseDownCount { 0 };
         std::atomic<bool> mouseDownOnMessageThread { false };
         std::atomic<int> mouseEnterCount { 0 };
@@ -725,6 +729,26 @@ TEST_F (ComponentNativeTouchThreadTests, CanceledTouchExitsTheComponent)
 
     EXPECT_EQ (1, recorder.mouseEnterCount.load());
     EXPECT_EQ (1, recorder.mouseExitCount.load());
+}
+
+TEST_F (ComponentNativeTouchThreadTests, WindowRemovedByAnEventHandlerOutlivesTheDispatchOfTheEvent)
+{
+    pushFingerEvent (SDL_EVENT_FINGER_DOWN);
+    runDispatchLoopUntil (50);
+
+    recorder.removeFromDesktopOnMouseUp = true;
+
+    // Pushed from the message thread, the event is handled before SDL_PushEvent returns
+    pushFingerEvent (SDL_EVENT_FINGER_UP);
+
+    EXPECT_FALSE (recorder.isOnDesktop());
+
+    // SDL goes on using the window of the event it was dispatching
+    EXPECT_NE (nullptr, SDL_GetWindowFromID (windowId));
+
+    runDispatchLoopUntil (50);
+
+    EXPECT_EQ (nullptr, SDL_GetWindowFromID (windowId));
 }
 
 TEST_F (ComponentNativeTouchThreadTests, WheelEventsCarryTheScrollDirectionOfTheSystem)

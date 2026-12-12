@@ -302,6 +302,7 @@ private:
     static int mouseCaptureRequestCount;
     static uint32_t lastCapturedMouseButtonState;
     static bool popupDismissalCheckPending;
+    static thread_local int eventDispatchDepth;
 
     friend class WeakReference<SDLComponentNative>;
     WeakReference<SDLComponentNative>::Master masterReference;
