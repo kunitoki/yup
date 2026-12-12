@@ -127,10 +127,10 @@ Build SDL with a subsystem YUP does not use itself, for an application calling S
 
 | Option | SDL subsystem | What the application adds |
 |---|---|---|
-| `YUP_ENABLE_SDL_CAMERA` | Cameras | Apple: `NSCameraUsageDescription` in a `CUSTOM_PLIST`, and the camera entitlement under the hardened runtime. Android: the `CAMERA` permission. |
+| `YUP_ENABLE_SDL_CAMERA` | Cameras | Apple: `NSCameraUsageDescription` in the `PLIST_ENTRIES`, and the camera entitlement under the hardened runtime. Android: the `CAMERA` permission. |
 | `YUP_ENABLE_SDL_JOYSTICK` | Joysticks and gamepads | - |
 | `YUP_ENABLE_SDL_HAPTIC` | Force feedback, needs `YUP_ENABLE_SDL_JOYSTICK` | Android: the `VIBRATE` permission. |
-| `YUP_ENABLE_SDL_HIDAPI` | HID devices, and the HIDAPI controller drivers of the joystick subsystem (libusb is not used) | iOS: `NSBluetoothAlwaysUsageDescription` in a `CUSTOM_PLIST`, as SDL then links CoreBluetooth. |
+| `YUP_ENABLE_SDL_HIDAPI` | HID devices, and the HIDAPI controller drivers of the joystick subsystem (libusb is not used) | iOS: `NSBluetoothAlwaysUsageDescription` in the `PLIST_ENTRIES`, as SDL then links CoreBluetooth. |
 | `YUP_ENABLE_SDL_POWER` | Battery state | - |
 | `YUP_ENABLE_SDL_SENSOR` | Accelerometers and gyroscopes (Android, iOS, Windows and the web) | - |
 | `YUP_ENABLE_SDL_TRAY` | System tray icons (macOS, Windows and Linux) | Linux: GTK 3 and an AppIndicator library, loaded when the tray is created. |
@@ -316,7 +316,7 @@ All codesigning options are macOS-only and have no effect on other platforms.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `PLUGIN_CUSTOM_PLIST` | list | - | Additional plist key-value strings to merge into the target's Info.plist. |
+| `PLUGIN_CUSTOM_PLIST` | list | - | Apple only: `key value` pairs merged into the `Info.plist` of the standalone and of each plugin bundle, written as the `PLIST_ENTRIES` of `yup_standalone_app`. |
 
 #### Dependencies
 
@@ -417,6 +417,20 @@ These arguments only affect the Emscripten build and are ignored elsewhere. Rele
 | `CUSTOM_PLIST` | path | *(built-in)* | Custom `Info.plist` template for the app bundle. |
 | `MICROPHONE_USAGE` | string | `<TARGET_PRODUCT_NAME> needs access to your audio inputs.` | The reason shown when macOS or iOS asks the user to let the app record from an audio input, the `NSMicrophoneUsageDescription` of the built-in `Info.plist`. A `CUSTOM_PLIST` sets the key itself. |
 | `TARGET_APP_CATEGORY` | string | `public.app-category.developer-tools` | The category Finder and the App Store file the app under, the `LSApplicationCategoryType` of the built-in `Info.plist` (one of Apple's [category identifiers](https://developer.apple.com/documentation/bundleresources/information-property-list/lsapplicationcategorytype), e.g. `public.app-category.music`). A `CUSTOM_PLIST` sets the key itself. |
+| `PLIST_ENTRIES` | list | - | `key value` pairs merged into the built-in `Info.plist`: new keys are added, the ones it has are replaced. A value is a string, or plist XML when it starts with `<`, and a key may be a key path into a dictionary (`Parent.Child`). A `CUSTOM_PLIST` sets its keys itself. |
+
+```cmake
+yup_standalone_app (
+    TARGET_NAME my_app
+    TARGET_VERSION "1.0.0"
+    PLIST_ENTRIES
+        NSLocalNetworkUsageDescription "MyApp finds other devices on your network."
+        NSSupportsSuddenTermination "<true/>"
+        NSBonjourServices "<array><string>_myapp._tcp</string></array>"
+    MODULES
+        yup::yup_gui
+        yup::yup_gui_theme)
+```
 
 ---
 

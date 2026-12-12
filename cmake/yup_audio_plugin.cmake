@@ -19,6 +19,7 @@
 
 #==============================================================================
 
+# Called from the plugin format functions, so it reads their parsed YUP_ARG_* arguments directly.
 function (_yup_configure_audio_plugin_bundle_info_plist output_file package_type)
     set (YUP_AUDIO_PLUGIN_BUNDLE_PACKAGE_TYPE "${package_type}")
     if ("${package_type}" STREQUAL "TDMw")
@@ -26,6 +27,7 @@ function (_yup_configure_audio_plugin_bundle_info_plist output_file package_type
     else()
         configure_file ("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/platforms/mac/AudioPluginInfo.plist.in" "${output_file}" @ONLY)
     endif()
+    _yup_apple_set_plist_entries ("${output_file}" ${YUP_ARG_PLUGIN_CUSTOM_PLIST})
 endfunction()
 
 #==============================================================================

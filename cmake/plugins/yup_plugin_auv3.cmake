@@ -119,6 +119,7 @@ function (yup_plugin_auv3)
     string (REGEX REPLACE "[^A-Za-z0-9.-]" "-" auv3_bundle_identifier "${auv3_bundle_identifier}")
 
     configure_file ("${auv3_plist_template}" "${auv3_plist_output}" @ONLY)
+    _yup_apple_set_plist_entries ("${auv3_plist_output}" ${YUP_ARG_PLUGIN_CUSTOM_PLIST})
 
     set_target_properties (${target_name}_auv3_plugin PROPERTIES
         C_VISIBILITY_PRESET hidden
@@ -152,6 +153,7 @@ function (yup_plugin_auv3)
     set (auv3_container_bundle_identifier "${target_bundle_id}")
 
     configure_file ("${auv3_container_plist_template}" "${auv3_container_plist_output}" @ONLY)
+    _yup_apple_set_plist_entries ("${auv3_container_plist_output}" ${YUP_ARG_PLUGIN_CUSTOM_PLIST})
 
     add_executable (${container_target} MACOSX_BUNDLE "${auv3_container_main}")
     add_dependencies (${container_target} ${target_name}_auv3_plugin)
