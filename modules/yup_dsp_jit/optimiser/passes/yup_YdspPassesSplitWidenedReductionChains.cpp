@@ -35,7 +35,7 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
 
     const bool allowScalar = fastMath || fn.fastMath;
 
-    // A widened accumulator has already been re-associated by the vectoriser;
+    // A widened accumulator has already been re-associated by the vectorizer;
     // a scalar one is only re-associated under fastMath.
     if (! allowScalar && (! fn.vectorized || fn.valueLanes.empty()))
         return;

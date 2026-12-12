@@ -990,10 +990,10 @@ class InterProcessLock::Pimpl
 public:
     Pimpl (const String& lockName, int timeOutMillisecs)
     {
-        auto userFolder = getPerUserTempFolder ("org.yup.locks");
+        auto userFolder = getPerUserTempFolder ("audio.yup.locks");
 
 #if YUP_MAC
-        if (! createLockFile (File ("~/Library/Caches/org.yup.locks").getChildFile (lockName), timeOutMillisecs)
+        if (! createLockFile (File ("~/Library/Caches/audio.yup.locks").getChildFile (lockName), timeOutMillisecs)
             && userFolder != File())
             // Fallback if the user's home folder is on a network drive with no ability to lock..
             createLockFile (userFolder.getChildFile (lockName), timeOutMillisecs);

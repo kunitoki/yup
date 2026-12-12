@@ -1,0 +1,957 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+namespace yup
+{
+
+//==============================================================================
+
+inline const void* YdspAudioGraph::connectionSourceData (const StreamConnection& connection, Span<const YdspInputBuffer> inputs) const noexcept
+{
+    if (connection.srcNode < 0)
+        return detail::getStreamBufferView (inputs[static_cast<size_t> (connection.srcIndex)]).data;
+
+    return nodes[static_cast<size_t> (connection.srcNode)].runtimeOutputs[static_cast<size_t> (connection.srcIndex)];
+}
+
+inline const void* YdspAudioGraph::connectionSourceAtVoice (const StreamConnection& connection, Span<const YdspInputBuffer> inputs, int voice) const noexcept
+{
+    if (connection.srcNode < 0)
+        return detail::getStreamBufferView (inputs[static_cast<size_t> (connection.srcIndex)]).data;
+
+    if (connection.readsVoiceScratch)
+        return nodes[static_cast<size_t> (connection.srcNode)].voiceScratchPtrs[static_cast<size_t> (connection.srcIndex)];
+
+    return nodes[static_cast<size_t> (connection.srcNode)].runtimeOutputs[static_cast<size_t> (connection.srcIndex)];
+}
+
+inline void YdspAudioGraph::resolveNodeInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize)
+{
+    for (int s = 0; s < node.numInputs; ++s)
+    {
+        const auto first = node.inputConnectionStart[static_cast<size_t> (s)];
+        const auto last = node.inputConnectionStart[static_cast<size_t> (s) + 1];
+        jassert (last > first);
+
+        if (last - first != 1)
+        {
+            mixNodeInput (node, s, inputs, blockSize);
+            continue;
+        }
+
+        auto& connection = node.inputConnections[static_cast<size_t> (first)];
+        const auto* data = connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
+        node.runtimeInputs[static_cast<size_t> (s)] = const_cast<void*> (data);
+    }
+}
+
+inline bool YdspAudioGraph::voiceIsIdle (const Node& node, int voice) const noexcept
+{
+    if (node.activityByteOffset < 0)
+        return false;
+
+    const auto& group = voiceGroups[static_cast<size_t> (node.groupIndex)];
+
+    if (group.isVoiceHeld (voice))
+        return false;
+
+    const auto offset = static_cast<size_t> (node.stateOffset)
+                      + static_cast<size_t> (voice) * node.stateSize
+                      + static_cast<size_t> (node.activityByteOffset);
+
+    if (offset + sizeof (int32_t) > state.size())
+        return false;
+
+    int32_t flag = 0;
+    std::memcpy (&flag, state.data() + offset, sizeof (flag));
+
+    return flag == 0;
+}
+
+inline void YdspAudioGraph::clearVoiceSpan (Node& node, int offset, int length, bool polyphonic)
+{
+    for (int ch = 0; ch < node.numOutputs; ++ch)
+    {
+        auto* dst = polyphonic
+                      ? node.voiceScratchPtrs[static_cast<size_t> (ch)]
+                      : static_cast<float*> (node.runtimeOutputs[static_cast<size_t> (ch)]);
+
+        std::fill (dst + offset, dst + offset + length, 0.0f);
+    }
+}
+
+//==============================================================================
+
+//==============================================================================
+
+//==============================================================================
+
+//==============================================================================
+
+//==============================================================================
+
+//==============================================================================
+
+//==============================================================================
+
+void YdspAudioGraph::mixNodeInput (Node& node, int s, Span<const YdspInputBuffer> inputs, int blockSize)
+{
+    const auto first = node.inputConnectionStart[static_cast<size_t> (s)];
+    const auto last = node.inputConnectionStart[static_cast<size_t> (s) + 1];
+    jassert (last - first >= 2);
+
+    auto* mix = node.inputMixPtrs[static_cast<size_t> (s)];
+    jassert (mix != nullptr);
+
+    const auto type = node.inputElemTypes[static_cast<size_t> (s)];
+
+    detail::mixStreams (mix, &node.inputConnections[static_cast<size_t> (first)], last - first, type, blockSize, [&] (StreamConnection& connection)
+    {
+        return connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
+    });
+
+    node.runtimeInputs[static_cast<size_t> (s)] = mix;
+}
+
+//==============================================================================
+
+void YdspAudioGraph::resolveGroupMemberInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize, int voice)
+{
+    for (int s = 0; s < node.numInputs; ++s)
+    {
+        const auto first = node.inputConnectionStart[static_cast<size_t> (s)];
+        const auto last = node.inputConnectionStart[static_cast<size_t> (s) + 1];
+        jassert (last > first);
+
+        bool hasIntra = false;
+
+        for (int c = first; c < last; ++c)
+        {
+            if (node.inputConnections[static_cast<size_t> (c)].readsVoiceScratch)
+            {
+                hasIntra = true;
+                break;
+            }
+        }
+
+        const auto type = node.inputElemTypes[static_cast<size_t> (s)];
+
+        if (voice < 0)
+        {
+            if (hasIntra)
+            {
+                for (int c = first; c < last; ++c)
+                {
+                    auto& connection = node.inputConnections[static_cast<size_t> (c)];
+
+                    if (! connection.readsVoiceScratch)
+                        connection.blockSource = connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
+                }
+
+                continue;
+            }
+
+            if (last - first == 1)
+            {
+                auto& connection = node.inputConnections[static_cast<size_t> (first)];
+                connection.blockSource = connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
+                node.runtimeInputs[static_cast<size_t> (s)] = const_cast<void*> (connection.blockSource);
+                continue;
+            }
+
+            auto* mix = node.inputMixPtrs[static_cast<size_t> (s)];
+            jassert (mix != nullptr);
+
+            detail::mixStreams (mix, &node.inputConnections[static_cast<size_t> (first)], last - first, type, blockSize, [&] (StreamConnection& connection)
+            {
+                connection.blockSource = connection.applyDelay (connectionSourceData (connection, inputs), blockSize);
+                return connection.blockSource;
+            });
+
+            node.runtimeInputs[static_cast<size_t> (s)] = mix;
+            continue;
+        }
+
+        if (! hasIntra)
+            continue; // resolved whole-block in the prologue
+
+        if (last - first == 1)
+        {
+            auto& connection = node.inputConnections[static_cast<size_t> (first)];
+
+            const auto* data = connection.readsVoiceScratch
+                                 ? connection.applyDelay (connectionSourceAtVoice (connection, inputs, voice), blockSize, voice)
+                                 : connection.blockSource;
+
+            node.runtimeInputs[static_cast<size_t> (s)] = const_cast<void*> (data);
+            continue;
+        }
+
+        auto* mix = node.inputMixPtrs[static_cast<size_t> (s)];
+        jassert (mix != nullptr);
+
+        const auto resolveSource = [&] (StreamConnection& connection)
+        {
+            return connection.readsVoiceScratch
+                     ? connection.applyDelay (connectionSourceAtVoice (connection, inputs, voice), blockSize, voice)
+                     : connection.blockSource;
+        };
+
+        detail::mixStreams (mix, &node.inputConnections[static_cast<size_t> (first)], last - first, type, blockSize, resolveSource);
+
+        node.runtimeInputs[static_cast<size_t> (s)] = mix;
+    }
+}
+
+//==============================================================================
+
+void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
+                                                    int topoStart,
+                                                    YdspKernelContext& ctx,
+                                                    Span<const YdspInputBuffer> inputs,
+                                                    Span<YdspOutputBuffer> outputs,
+                                                    int blockSize,
+                                                    yup::MidiBuffer* midiOut)
+{
+    const int memberCount = static_cast<int> (group.members.size());
+
+    jassert (memberCount > 1);
+    jassert (group.voiceCount > 1);
+
+    // ---- Per-member prologue, once per block ----
+    for (int m = 0; m < memberCount; ++m)
+    {
+        auto& node = nodes[static_cast<size_t> (topoOrder[static_cast<size_t> (topoStart + m)])];
+
+        for (int s = 0; s < node.numOutputs; ++s)
+        {
+            if (node.outputSlotBuffer[static_cast<size_t> (s)] == -1)
+                node.runtimeOutputs[static_cast<size_t> (s)] = const_cast<void*> (detail::getStreamBufferView (outputs[node.outputSlotGraphOut[static_cast<size_t> (s)]]).data);
+        }
+
+        ctx.params = parameterBank.getParameterData() + node.paramOffset;
+        ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
+        ctx.outputEvents = &node.outputEventQueue;
+
+        copyGraphParameters (node);
+
+        if (! node.pendingAutomation.empty())
+            snapshotAutomationParams (node, ctx);
+
+        resolveGroupMemberInputs (node, inputs, blockSize, -1);
+
+        node.hasAccumulatedThisBlock = false;
+        node.handledAsBatchThisBlock = false;
+
+        if (! node.hasIntraGroupInputs
+            && ! node.hasIntraGroupOutputs
+            && node.accumulatesToRuntimeOutputs
+            && node.batchKernel.isValid()
+            && node.batchVoiceWidth >= 4
+            && node.pendingAllSoundOffOffsets.empty()
+            && node.pendingAutomation.empty())
+        {
+            processNodeWithSplits (node, ctx, blockSize);
+            node.handledAsBatchThisBlock = true;
+        }
+    }
+
+    // ---- Voice-major schedule ----
+    const bool hasBlockWork = [&]
+    {
+        for (int m = 0; m < memberCount; ++m)
+        {
+            const auto& node = nodes[static_cast<size_t> (topoOrder[static_cast<size_t> (topoStart + m)])];
+
+            if (node.handledAsBatchThisBlock)
+                continue;
+
+            if (! node.pendingAllSoundOffOffsets.empty() || ! node.pendingAutomation.empty())
+                return true;
+        }
+
+        return false;
+    }();
+
+    for (int v = 0; v < group.voiceCount; ++v)
+    {
+        bool voiceRuns = hasBlockWork;
+
+        if (! voiceRuns)
+        {
+            for (int m = 0; m < memberCount && ! voiceRuns; ++m)
+            {
+                const auto& node = nodes[static_cast<size_t> (topoOrder[static_cast<size_t> (topoStart + m)])];
+
+                if (node.handledAsBatchThisBlock)
+                    continue;
+
+                if (! voiceIsIdle (node, v) || ! node.voicePendingCalls[static_cast<size_t> (v)].empty())
+                    voiceRuns = true;
+            }
+        }
+
+        if (! voiceRuns)
+            continue;
+
+        for (int m = 0; m < memberCount; ++m)
+        {
+            auto& node = nodes[static_cast<size_t> (topoOrder[static_cast<size_t> (topoStart + m)])];
+
+            if (node.handledAsBatchThisBlock)
+                continue;
+
+            ctx.params = parameterBank.getParameterData() + node.paramOffset;
+            ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
+            ctx.outputEvents = &node.outputEventQueue;
+
+            if (v > 0 && ! node.pendingAutomation.empty())
+                restoreAutomationParams (node, ctx);
+
+            resolveGroupMemberInputs (node, inputs, blockSize, v);
+            runNodeVoice (node, ctx, v, blockSize, m + 1 < memberCount);
+        }
+    }
+
+    // ---- Member teardown ----
+    for (int m = 0; m < memberCount; ++m)
+    {
+        const auto nodeIndex = topoOrder[static_cast<size_t> (topoStart + m)];
+        auto& node = nodes[static_cast<size_t> (nodeIndex)];
+
+        if (node.accumulatesToRuntimeOutputs && ! node.hasAccumulatedThisBlock)
+        {
+            for (int ch = 0; ch < node.numOutputs; ++ch)
+            {
+                auto* dst = static_cast<float*> (node.runtimeOutputs[static_cast<size_t> (ch)]);
+                std::fill (dst, dst + blockSize, 0.0f);
+            }
+        }
+
+        eventRouter.drainOutputEvents (node, nodeIndex, blockSize, midiOut);
+    }
+
+    ctx.numSamples = blockSize;
+}
+
+//==============================================================================
+
+void YdspAudioGraph::mixGraphOutputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize)
+{
+    const auto numOutputs = static_cast<int> (outputStreamTypes.size());
+
+    for (int o = 0; o < numOutputs; ++o)
+    {
+        if (graphOutputDirect[static_cast<size_t> (o)])
+            continue;
+
+        const auto first = graphOutputSourceStart[static_cast<size_t> (o)];
+        const auto last = graphOutputSourceStart[static_cast<size_t> (o) + 1];
+        jassert (last > first);
+
+        auto* destination = const_cast<void*> (detail::getStreamBufferView (outputs[static_cast<size_t> (o)]).data);
+        const auto type = outputStreamTypes[static_cast<size_t> (o)];
+        const auto elemSize = static_cast<size_t> (elementSizeBytes (type));
+
+        if (last - first == 1)
+        {
+            auto& source = graphOutputSources[static_cast<size_t> (first)];
+            const auto* data = source.applyDelay (connectionSourceData (source, inputs), blockSize);
+
+            if (destination != data)
+                std::memmove (destination, data, static_cast<size_t> (blockSize) * elemSize);
+
+            continue;
+        }
+
+        detail::mixStreams (destination, &graphOutputSources[static_cast<size_t> (first)], last - first, type, blockSize, [&] (StreamConnection& source)
+        {
+            return source.applyDelay (connectionSourceData (source, inputs), blockSize);
+        });
+    }
+}
+
+//==============================================================================
+
+void YdspAudioGraph::prepareBatchKernels (int maxBlockSize)
+{
+    for (auto& node : nodes)
+    {
+        node.batchState.resize (0);
+        node.batchScratch.clear();
+        node.batchOutputPtrs.clear();
+        node.activeBatchableVoices.clear();
+
+        if (! node.batchKernel.isValid() || node.batchVoiceWidth < 4)
+            continue;
+
+        const auto width = static_cast<size_t> (node.batchVoiceWidth);
+        const auto float32Bytes = static_cast<size_t> (node.batchFloat32Scalars + 1) * width * sizeof (float);
+        const auto int32Offset = ydspAlignStateBytes (float32Bytes);
+        const auto int32Bytes = static_cast<size_t> (node.batchInt32Scalars) * width * sizeof (int32_t);
+        const auto totalBytes = ydspAlignStateBytes (int32Offset + int32Bytes);
+
+        node.batchInt32ArrayOffset = static_cast<int> (int32Offset);
+        node.batchState.resize (totalBytes);
+
+        node.batchScratch.assign (static_cast<size_t> (node.numOutputs * maxBlockSize), 0.0f);
+        node.batchOutputPtrs.resize (static_cast<size_t> (node.numOutputs), nullptr);
+
+        for (int ch = 0; ch < node.numOutputs; ++ch)
+            node.batchOutputPtrs[static_cast<size_t> (ch)] = node.batchScratch.data() + static_cast<size_t> (ch) * static_cast<size_t> (maxBlockSize);
+
+        node.activeBatchableVoices.reserve (static_cast<size_t> (node.voiceCount));
+    }
+}
+
+void YdspAudioGraph::prepareOutputIsolation (int maxBlockSize)
+{
+    prepareBatchKernels (maxBlockSize);
+
+    isolatedOutputs.clear();
+    isolatedOutputData.resize (0);
+
+    if (inputStreamTypes.empty() || outputStreamTypes.empty())
+        return;
+
+    // One single-voice node that writes every output itself is one kernel
+    // call. Any other shape reads an input after some output was written.
+    bool isSingleKernel = nodes.size() == 1 && nodes.front().voiceCount == 1;
+
+    for (const bool direct : graphOutputDirect)
+        isSingleKernel = isSingleKernel && direct;
+
+    if (isSingleKernel)
+        return;
+
+    const auto numElements = static_cast<size_t> (maxBlockSize);
+    std::vector<size_t> offsets;
+    size_t totalBytes = 0;
+
+    for (const auto type : outputStreamTypes)
+    {
+        offsets.push_back (totalBytes);
+        totalBytes += ydspAlignStateBytes (numElements * static_cast<size_t> (elementSizeBytes (type)));
+    }
+
+    isolatedOutputData.resize (totalBytes);
+    isolatedOutputs.reserve (outputStreamTypes.size());
+
+    for (size_t o = 0; o < outputStreamTypes.size(); ++o)
+    {
+        auto* data = isolatedOutputData.data() + offsets[o];
+
+        switch (detail::toElementType (outputStreamTypes[o]))
+        {
+            case YdspElementType::float32:
+                isolatedOutputs.emplace_back (Span<float> (reinterpret_cast<float*> (data), numElements));
+                break;
+
+            case YdspElementType::float64:
+                isolatedOutputs.emplace_back (Span<double> (reinterpret_cast<double*> (data), numElements));
+                break;
+
+            case YdspElementType::int32:
+            case YdspElementType::boolean:
+                isolatedOutputs.emplace_back (Span<int32_t> (reinterpret_cast<int32_t*> (data), numElements));
+                break;
+
+            case YdspElementType::int64:
+                isolatedOutputs.emplace_back (Span<int64_t> (reinterpret_cast<int64_t*> (data), numElements));
+                break;
+        }
+    }
+}
+
+bool YdspAudioGraph::outputsOverlapInputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept
+{
+    const auto numElements = static_cast<size_t> (blockSize);
+
+    for (size_t o = 0; o < outputs.size(); ++o)
+    {
+        const auto outputBegin = reinterpret_cast<std::uintptr_t> (detail::getStreamBufferView (outputs[o]).data);
+        const auto outputEnd = outputBegin + numElements * static_cast<size_t> (elementSizeBytes (outputStreamTypes[o]));
+
+        for (size_t i = 0; i < inputs.size(); ++i)
+        {
+            const auto inputBegin = reinterpret_cast<std::uintptr_t> (detail::getStreamBufferView (inputs[i]).data);
+            const auto inputEnd = inputBegin + numElements * static_cast<size_t> (elementSizeBytes (inputStreamTypes[i]));
+
+            if (inputBegin < outputEnd && outputBegin < inputEnd)
+                return true;
+        }
+    }
+
+    return false;
+}
+
+void YdspAudioGraph::copyOutputs (Span<YdspOutputBuffer> destination, Span<YdspOutputBuffer> source, int blockSize) const noexcept
+{
+    for (size_t o = 0; o < destination.size(); ++o)
+        std::memcpy (const_cast<void*> (detail::getStreamBufferView (destination[o]).data),
+                     detail::getStreamBufferView (source[o]).data,
+                     static_cast<size_t> (blockSize) * static_cast<size_t> (elementSizeBytes (outputStreamTypes[o])));
+}
+
+//==============================================================================
+
+void YdspAudioGraph::copyGraphParameters (const Node& node) noexcept
+{
+    auto* nodeParameters = parameterBank.getParameterData() + node.paramOffset;
+
+    for (const auto& [graphSlot, localIndex] : node.paramCopies)
+        std::memcpy (nodeParameters + node.paramByteOffsets[static_cast<size_t> (localIndex)],
+                     parameterBank.getParameterData (graphSlot),
+                     parameterBank.getParameterSize (graphSlot));
+}
+
+//==============================================================================
+
+void YdspAudioGraph::runInitKernels()
+{
+    YdspKernelContext ctx;
+    ctx.traceQueue = &traceQueue;
+    ctx.sampleRate = static_cast<float> (sampleRate);
+    ctx.numSamples = 0;
+    ctx.inputs = nullptr;
+    ctx.outputs = nullptr;
+
+    for (const int nodeIndex : topoOrder)
+    {
+        auto& node = nodes[static_cast<size_t> (nodeIndex)];
+
+        if (! node.initKernel.isValid())
+            continue;
+
+        ctx.params = parameterBank.getParameterData() + node.paramOffset;
+        ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
+        ctx.outputEvents = &node.outputEventQueue;
+
+        for (int v = 0; v < node.voiceCount; ++v)
+        {
+            ctx.state = state.data() + node.stateOffset + static_cast<size_t> (v) * node.stateSize;
+            ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
+            node.initKernel (&ctx);
+        }
+    }
+}
+
+//==============================================================================
+
+//==============================================================================
+
+//==============================================================================
+
+//==============================================================================
+
+void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic)
+{
+    ctx.numSamples = length;
+
+    for (int ch = 0; ch < node.numInputs; ++ch)
+    {
+        auto* base = static_cast<uint8_t*> (node.runtimeInputs[static_cast<size_t> (ch)]);
+        node.subBlockInputs[static_cast<size_t> (ch)] = base + static_cast<size_t> (offset) * static_cast<size_t> (node.inputElemSizes[static_cast<size_t> (ch)]);
+    }
+
+    ctx.inputs = node.subBlockInputs.data();
+
+    for (int ch = 0; ch < node.numOutputs; ++ch)
+    {
+        auto* base = static_cast<uint8_t*> (polyphonic
+                                                ? static_cast<void*> (node.voiceScratchPtrs[static_cast<size_t> (ch)])
+                                                : node.runtimeOutputs[static_cast<size_t> (ch)]);
+
+        node.subBlockOutputs[static_cast<size_t> (ch)] = base + static_cast<size_t> (offset) * static_cast<size_t> (node.outputElemSizes[static_cast<size_t> (ch)]);
+    }
+
+    ctx.outputs = node.subBlockOutputs.data();
+
+    node.kernel (&ctx);
+}
+
+//==============================================================================
+
+void YdspAudioGraph::applyAutomation (Node& node, const Node::PendingAutomation& autoEvent, const YdspKernelContext& ctx)
+{
+    const auto byteOffset = node.paramByteOffsets[static_cast<size_t> (autoEvent.localParamIndex)];
+    std::memcpy (static_cast<uint8_t*> (ctx.params) + byteOffset, &autoEvent.value, sizeof (autoEvent.value));
+
+    if (parameterBank.isParameter (autoEvent.globalParamSlot))
+        std::memcpy (parameterBank.getParameterData (autoEvent.globalParamSlot), &autoEvent.value, sizeof (autoEvent.value));
+}
+
+//==============================================================================
+
+void YdspAudioGraph::snapshotAutomationParams (Node& node, const YdspKernelContext& ctx)
+{
+    node.automationParamSnapshot.clear();
+
+    for (const auto& autoEvent : node.pendingAutomation)
+    {
+        const auto byteOffset = node.paramByteOffsets[static_cast<size_t> (autoEvent.localParamIndex)];
+        float value = 0.0f;
+        std::memcpy (&value, static_cast<const uint8_t*> (ctx.params) + byteOffset, sizeof (value));
+        node.automationParamSnapshot.emplace_back (autoEvent.localParamIndex, value);
+    }
+}
+
+void YdspAudioGraph::restoreAutomationParams (Node& node, const YdspKernelContext& ctx)
+{
+    for (const auto& [localParamIndex, value] : node.automationParamSnapshot)
+    {
+        const auto byteOffset = node.paramByteOffsets[static_cast<size_t> (localParamIndex)];
+        std::memcpy (static_cast<uint8_t*> (ctx.params) + byteOffset, &value, sizeof (value));
+    }
+}
+
+//==============================================================================
+
+void YdspAudioGraph::invokeEventHandler (Node& node, const Node::PendingHandlerCall& call, const YdspKernelContext& ctx)
+{
+    const auto shapeIndex = eventShapeIndex (call.shape);
+
+    const auto binding = std::find_if (node.eventInputs.begin(), node.eventInputs.end(), [&] (const Node::EventInputBinding& b)
+    {
+        return b.eventInputSlot == call.eventInputIndex;
+    });
+
+    // A call is only queued for a handler that exists
+    if (shapeIndex < 0 || binding == node.eventInputs.end() || ! binding->handlers[static_cast<size_t> (shapeIndex)].isValid())
+    {
+        jassertfalse;
+        return;
+    }
+
+    YdspEventContext eventCtx;
+    eventCtx.state = static_cast<float*> (ctx.state);
+    eventCtx.stateArrays = eventCtx.state + node.stateScalarSize / sizeof (float);
+    eventCtx.params = static_cast<float*> (ctx.params);
+    eventCtx.sampleRate = ctx.sampleRate;
+    eventCtx.pitch = call.payload.pitch;
+    eventCtx.velocity = call.payload.velocity;
+    eventCtx.pressure = call.payload.pressure;
+    eventCtx.slide = call.payload.slide;
+    eventCtx.bend = call.payload.bend;
+    eventCtx.value = call.payload.value;
+    eventCtx.index = call.payload.index;
+    eventCtx.flags = call.payload.flags;
+    eventCtx.channel = call.payload.channel;
+    eventCtx.sampleOffset = call.sampleOffset;
+    eventCtx.outputEvents = &node.outputEventQueue;
+    eventCtx.traceQueue = ctx.traceQueue;
+
+    binding->handlers[static_cast<size_t> (shapeIndex)](&eventCtx);
+}
+
+//==============================================================================
+
+void YdspAudioGraph::silenceVoice (Node& node, YdspKernelContext& ctx)
+{
+    std::memset (ctx.state, 0, node.stateSize);
+
+    if (node.initKernel.isValid())
+        node.initKernel (&ctx);
+}
+
+//==============================================================================
+
+void YdspAudioGraph::runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, const int* voices, size_t count, int blockSize)
+{
+    jassert (node.batchKernel.isValid());
+    jassert (count > 0 && count <= static_cast<size_t> (node.batchVoiceWidth));
+    jassert (node.batchVoiceWidth <= 8);
+
+    const int width = node.batchVoiceWidth;
+    const uint8_t* voicePtrs[8] {};
+
+    for (int lane = 0; lane < width; ++lane)
+    {
+        const int voiceIndex = lane < static_cast<int> (count) ? voices[lane] : voices[0];
+        voicePtrs[lane] = state.data() + node.stateOffset + static_cast<size_t> (voiceIndex) * node.stateSize;
+    }
+
+    auto* dstF32 = reinterpret_cast<float*> (node.batchState.data());
+
+    for (int slot = 0; slot < node.batchFloat32Scalars; ++slot)
+    {
+        const size_t dstBase = static_cast<size_t> (slot) * static_cast<size_t> (width);
+
+        for (int lane = 0; lane < width; ++lane)
+            dstF32[dstBase + static_cast<size_t> (lane)] = reinterpret_cast<const float*> (voicePtrs[lane])[slot];
+    }
+
+    const size_t maskBase = static_cast<size_t> (node.batchFloat32Scalars) * static_cast<size_t> (width);
+
+    for (int lane = 0; lane < width; ++lane)
+        dstF32[maskBase + static_cast<size_t> (lane)] = lane < static_cast<int> (count) ? 1.0f : 0.0f;
+
+    auto* dstI32 = reinterpret_cast<int32_t*> (node.batchState.data() + node.batchInt32ArrayOffset);
+    const size_t i32ByteOffset = static_cast<size_t> (node.batchFloat32Scalars) * sizeof (float);
+
+    for (int slot = 0; slot < node.batchInt32Scalars; ++slot)
+    {
+        const size_t dstBase = static_cast<size_t> (slot) * static_cast<size_t> (width);
+
+        for (int lane = 0; lane < width; ++lane)
+            dstI32[dstBase + static_cast<size_t> (lane)] = reinterpret_cast<const int32_t*> (voicePtrs[lane] + i32ByteOffset)[slot];
+    }
+
+    YdspKernelContext batchCtx = ctx;
+    batchCtx.numSamples = blockSize;
+    batchCtx.inputs = node.runtimeInputs.data();
+    batchCtx.outputs = node.hasAccumulatedThisBlock ? node.batchOutputPtrs.data() : node.runtimeOutputs.data();
+    batchCtx.state = node.batchState.data();
+    batchCtx.stateArrays = node.batchState.data();
+
+    node.batchKernel (&batchCtx);
+
+    if (! node.hasAccumulatedThisBlock)
+    {
+        node.hasAccumulatedThisBlock = true;
+    }
+    else
+    {
+        for (int ch = 0; ch < node.numOutputs; ++ch)
+            detail::accumulateStream (node.runtimeOutputs[static_cast<size_t> (ch)],
+                              node.batchOutputPtrs[static_cast<size_t> (ch)],
+                              YdspValueType::float32Type,
+                              blockSize);
+    }
+
+    for (size_t lane = 0; lane < count; ++lane)
+    {
+        auto* vState = state.data() + node.stateOffset + static_cast<size_t> (voices[lane]) * node.stateSize;
+        auto* vF32 = reinterpret_cast<float*> (vState);
+
+        for (int slot = 0; slot < node.batchFloat32Scalars; ++slot)
+            vF32[slot] = dstF32[static_cast<size_t> (slot) * static_cast<size_t> (width) + lane];
+
+        auto* vI32 = reinterpret_cast<int32_t*> (vState + i32ByteOffset);
+
+        for (int slot = 0; slot < node.batchInt32Scalars; ++slot)
+            vI32[slot] = dstI32[static_cast<size_t> (slot) * static_cast<size_t> (width) + lane];
+    }
+}
+
+void YdspAudioGraph::processNodeWithSplits (Node& node, YdspKernelContext& ctx, int blockSize)
+{
+    const bool polyphonic = node.voiceCount > 1;
+    node.hasAccumulatedThisBlock = false;
+
+    if (polyphonic
+        && node.batchKernel.isValid()
+        && node.batchVoiceWidth >= 4
+        && node.accumulatesToRuntimeOutputs
+        && node.pendingAllSoundOffOffsets.empty()
+        && node.pendingAutomation.empty())
+    {
+        node.activeBatchableVoices.clear();
+
+        for (int v = 0; v < node.voiceCount; ++v)
+        {
+            if (node.isEventDriven && ! node.voicePendingCalls[static_cast<size_t> (v)].empty())
+            {
+                runNodeVoice (node, ctx, v, blockSize);
+                continue;
+            }
+
+            if (node.isEventDriven && voiceIsIdle (node, v))
+                continue;
+
+            node.activeBatchableVoices.push_back (v);
+        }
+
+        const size_t numBatchable = node.activeBatchableVoices.size();
+        const size_t batchWidth = static_cast<size_t> (node.batchVoiceWidth);
+        size_t cursor = 0;
+
+        while (numBatchable - cursor >= 3)
+        {
+            const size_t chunkCount = std::min (batchWidth, numBatchable - cursor);
+            runVoiceBatchChunk (node, ctx, node.activeBatchableVoices.data() + cursor, chunkCount, blockSize);
+            cursor += chunkCount;
+        }
+
+        for (; cursor < numBatchable; ++cursor)
+            runNodeVoice (node, ctx, node.activeBatchableVoices[cursor], blockSize);
+
+        if (! node.hasAccumulatedThisBlock)
+        {
+            for (int ch = 0; ch < node.numOutputs; ++ch)
+            {
+                auto* dst = static_cast<float*> (node.runtimeOutputs[static_cast<size_t> (ch)]);
+                std::fill (dst, dst + blockSize, 0.0f);
+            }
+        }
+
+        return;
+    }
+
+    const bool rewindAutomation = polyphonic && ! node.pendingAutomation.empty();
+    if (rewindAutomation)
+        snapshotAutomationParams (node, ctx);
+
+    for (int v = 0; v < node.voiceCount; ++v)
+    {
+        if (rewindAutomation && v > 0)
+            restoreAutomationParams (node, ctx);
+
+        runNodeVoice (node, ctx, v, blockSize);
+    }
+
+    if (polyphonic && node.accumulatesToRuntimeOutputs && ! node.hasAccumulatedThisBlock)
+    {
+        for (int ch = 0; ch < node.numOutputs; ++ch)
+        {
+            auto* dst = static_cast<float*> (node.runtimeOutputs[static_cast<size_t> (ch)]);
+            std::fill (dst, dst + blockSize, 0.0f);
+        }
+    }
+}
+
+//==============================================================================
+
+void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice, int blockSize, bool clearIdlePolyScratch)
+{
+    const bool polyphonic = node.voiceCount > 1;
+
+    const auto& calls = node.voicePendingCalls[static_cast<size_t> (voice)];
+
+    bool awake = ! voiceIsIdle (node, voice) || ! node.isEventDriven;
+    if (node.isEventDriven
+        && ! awake
+        && calls.empty()
+        && node.pendingAllSoundOffOffsets.empty()
+        && node.pendingAutomation.empty())
+    {
+        if (! polyphonic || clearIdlePolyScratch)
+            clearVoiceSpan (node, 0, blockSize, polyphonic);
+
+        return;
+    }
+
+    const bool preClearedPolyScratch = polyphonic && ! node.overwritesOutputs;
+    if (preClearedPolyScratch)
+        clearVoiceSpan (node, 0, blockSize, true);
+
+    auto& callOrder = node.pendingCallOrder;
+    callOrder.resize (calls.size());
+    for (size_t i = 0; i < callOrder.size(); ++i)
+        callOrder[i] = i;
+
+    std::sort (callOrder.begin(), callOrder.end(), [&calls] (size_t a, size_t b)
+    {
+        const auto left = calls[a].sampleOffset;
+        const auto right = calls[b].sampleOffset;
+        return left != right ? left < right : a < b;
+    });
+
+    ctx.state = state.data() + node.stateOffset + static_cast<size_t> (voice) * node.stateSize;
+    ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
+
+    bool rendered = false;
+
+    int prevOffset = 0;
+    size_t automationCursor = 0;
+    size_t allSoundOffCursor = 0;
+    size_t callCursor = 0;
+    while (automationCursor < node.automationOrder.size()
+           || allSoundOffCursor < node.pendingAllSoundOffOffsets.size()
+           || callCursor < callOrder.size())
+    {
+        int p = blockSize;
+        if (automationCursor < node.automationOrder.size())
+            p = std::min (p, node.pendingAutomation[node.automationOrder[automationCursor]].sampleOffset);
+        if (allSoundOffCursor < node.pendingAllSoundOffOffsets.size())
+            p = std::min (p, node.pendingAllSoundOffOffsets[allSoundOffCursor]);
+        if (callCursor < callOrder.size())
+            p = std::min (p, calls[callOrder[callCursor]].sampleOffset);
+
+        if (p > prevOffset)
+        {
+            if (awake)
+            {
+                runKernelSubBlock (node, ctx, prevOffset, p - prevOffset, polyphonic);
+                rendered = true;
+            }
+            else if (! preClearedPolyScratch)
+            {
+                clearVoiceSpan (node, prevOffset, p - prevOffset, polyphonic);
+            }
+        }
+
+        while (automationCursor < node.automationOrder.size()
+               && node.pendingAutomation[node.automationOrder[automationCursor]].sampleOffset == p)
+            applyAutomation (node, node.pendingAutomation[node.automationOrder[automationCursor++]], ctx);
+
+        while (allSoundOffCursor < node.pendingAllSoundOffOffsets.size()
+               && node.pendingAllSoundOffOffsets[allSoundOffCursor] == p)
+        {
+            silenceVoice (node, ctx);
+            ++allSoundOffCursor;
+        }
+
+        while (callCursor < callOrder.size() && calls[callOrder[callCursor]].sampleOffset == p)
+            invokeEventHandler (node, calls[callOrder[callCursor++]], ctx);
+
+        if (! awake)
+            awake = ! voiceIsIdle (node, voice);
+
+        prevOffset = p;
+    }
+
+    if (prevOffset < blockSize)
+    {
+        if (awake)
+        {
+            runKernelSubBlock (node, ctx, prevOffset, blockSize - prevOffset, polyphonic);
+            rendered = true;
+        }
+        else if (! preClearedPolyScratch)
+        {
+            clearVoiceSpan (node, prevOffset, blockSize - prevOffset, polyphonic);
+        }
+    }
+
+    if (polyphonic && rendered && node.accumulatesToRuntimeOutputs)
+    {
+        if (! node.hasAccumulatedThisBlock)
+        {
+            for (int ch = 0; ch < node.numOutputs; ++ch)
+                std::memcpy (node.runtimeOutputs[static_cast<size_t> (ch)],
+                             node.voiceScratchPtrs[static_cast<size_t> (ch)],
+                             static_cast<size_t> (blockSize) * sizeof (float));
+
+            node.hasAccumulatedThisBlock = true;
+        }
+        else
+        {
+            for (int ch = 0; ch < node.numOutputs; ++ch)
+                detail::accumulateStream (node.runtimeOutputs[static_cast<size_t> (ch)],
+                                  node.voiceScratchPtrs[static_cast<size_t> (ch)],
+                                  YdspValueType::float32Type,
+                                  blockSize);
+        }
+    }
+}
+
+} // namespace yup

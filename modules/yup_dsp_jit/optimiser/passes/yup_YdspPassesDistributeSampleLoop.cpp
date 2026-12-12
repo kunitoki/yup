@@ -236,35 +236,6 @@ private:
         return false;
     }
 
-    static bool isTranscendentalOp (YdspIrOp op) noexcept
-    {
-        switch (op)
-        {
-            case YdspIrOp::sinF:
-            case YdspIrOp::cosF:
-            case YdspIrOp::tanF:
-            case YdspIrOp::asinF:
-            case YdspIrOp::acosF:
-            case YdspIrOp::atanF:
-            case YdspIrOp::sinhF:
-            case YdspIrOp::coshF:
-            case YdspIrOp::tanhF:
-            case YdspIrOp::asinhF:
-            case YdspIrOp::acoshF:
-            case YdspIrOp::atanhF:
-            case YdspIrOp::expF:
-            case YdspIrOp::logF:
-            case YdspIrOp::log10F:
-            case YdspIrOp::powF:
-            case YdspIrOp::atan2F:
-            case YdspIrOp::fmodF:
-                return true;
-
-            default:
-                return false;
-        }
-    }
-
     void classifyVectorizability (Node& node, int induction) const
     {
         const auto& inst = node.inst;
@@ -400,7 +371,7 @@ private:
                 return;
 
             default:
-                if (isTranscendentalOp (inst.op))
+                if (isTranscendental (inst.op))
                 {
                     const bool canWiden = fn.vectorMathEnabled || (fn.fastMath && isInlineFastMathTranscendental (inst.op));
 

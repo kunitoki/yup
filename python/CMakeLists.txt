@@ -46,8 +46,8 @@ yup_standalone_app (
     TARGET_NAME ${target_name}
     TARGET_VERSION ${target_version}
     TARGET_IDE_GROUP "Wheel"
-    TARGET_APP_ID "org.yup.${target_name}"
-    TARGET_APP_NAMESPACE "org.yup"
+    TARGET_APP_ID "audio.yup.${target_name}"
+    TARGET_APP_NAMESPACE "audio.yup"
     TARGET_WHEEL ON
     MODULES
         yup::yup_ai

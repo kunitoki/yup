@@ -547,8 +547,12 @@ protected:
         void mouseUp (const MouseEvent&) override
         {
             mouseUpOrder = ++eventSequence;
+
+            if (removeFromDesktopOnMouseUp)
+                removeFromDesktop();
         }
 
+        bool removeFromDesktopOnMouseUp = false;
         std::atomic<int> mouseDownCount { 0 };
         std::atomic<bool> mouseDownOnMessageThread { false };
         std::atomic<int> mouseEnterCount { 0 };
@@ -727,6 +731,26 @@ TEST_F (ComponentNativeTouchThreadTests, CanceledTouchExitsTheComponent)
     EXPECT_EQ (1, recorder.mouseExitCount.load());
 }
 
+TEST_F (ComponentNativeTouchThreadTests, WindowRemovedByAnEventHandlerOutlivesTheDispatchOfTheEvent)
+{
+    pushFingerEvent (SDL_EVENT_FINGER_DOWN);
+    runDispatchLoopUntil (50);
+
+    recorder.removeFromDesktopOnMouseUp = true;
+
+    // Pushed from the message thread, the event is handled before SDL_PushEvent returns
+    pushFingerEvent (SDL_EVENT_FINGER_UP);
+
+    EXPECT_FALSE (recorder.isOnDesktop());
+
+    // SDL goes on using the window of the event it was dispatching
+    EXPECT_NE (nullptr, SDL_GetWindowFromID (windowId));
+
+    runDispatchLoopUntil (50);
+
+    EXPECT_EQ (nullptr, SDL_GetWindowFromID (windowId));
+}
+
 TEST_F (ComponentNativeTouchThreadTests, WheelEventsCarryTheScrollDirectionOfTheSystem)
 {
     struct WheelRecorder final : MouseListener
@@ -770,4 +794,60 @@ TEST_F (ComponentNativeTouchThreadTests, WheelEventsCarryTheScrollDirectionOfThe
 
     Desktop::getInstance()->removeInputFilter (&wheelRecorder);
     Desktop::getInstance()->removeGlobalMouseListener (&wheelRecorder);
+}
+
+TEST_F (ComponentNativeTouchThreadTests, WheelGoesToTheComponentUnderThePointerNotTheFocusedOne)
+{
+    struct WheelCounter final : Component
+    {
+        WheelCounter() { setOpaque (false); }
+
+        bool mouseWheel (const MouseEvent&, const MouseWheelData&) override
+        {
+            ++wheelCount;
+            return true;
+        }
+
+        int wheelCount = 0;
+    };
+
+    struct PointerProbe final : DesktopInputFilter
+    {
+        bool mouseWheelFiltered (Component&, const MouseEvent& event, const MouseWheelData&) override
+        {
+            position = event.getPosition();
+            return false;
+        }
+
+        Point<float> position;
+    };
+
+    WheelCounter underPointer, focused;
+    recorder.addAndMakeVisible (underPointer);
+    recorder.addAndMakeVisible (focused);
+    underPointer.setBounds (recorder.getLocalBounds());
+
+    // Out of the window, so the system pointer is never over it wherever it rests
+    focused.setBounds (recorder.getWidth() + 10.0f, 0.0f, 10.0f, 10.0f);
+    focused.setWantsKeyboardFocus (true);
+
+    // Taking the focus raises a window that shows, over the desktop of whoever runs the tests
+    recorder.getNativeComponent()->setVisible (false);
+    focused.takeKeyboardFocus();
+
+    PointerProbe pointerProbe;
+    Desktop::getInstance()->addInputFilter (&pointerProbe);
+
+    SDL_Event event {};
+    event.wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.windowID = windowId;
+    event.wheel.y = 1.0f;
+
+    SDL_PushEvent (&event);
+    runDispatchLoopUntil (50);
+
+    Desktop::getInstance()->removeInputFilter (&pointerProbe);
+
+    EXPECT_EQ (0, focused.wheelCount);
+    EXPECT_EQ (recorder.getLocalBounds().contains (pointerProbe.position) ? 1 : 0, underPointer.wheelCount);
 }

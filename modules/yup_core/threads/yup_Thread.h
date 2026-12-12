@@ -540,14 +540,14 @@ public:
         following java method:
 
         @code
-        org.kunitoki.yup.Java.initialiseYUP (myContext);
+        audio.yup.Java.initialiseYUP (myContext);
         @endcode
 
         If you need to call this from another type of project then you need to add
         the following java file to your project:
 
         @code
-        package org.kunitoki.yup;
+        package audio.yup;
 
         public class Java
         {

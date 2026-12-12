@@ -1,4 +1,4 @@
-# YDSP — A Realtime JIT-Compiled Audio DSP Language
+# YDSP - A Realtime JIT-Compiled Audio DSP Language
 
 YDSP is a small programming language for audio signal processing, embedded in
 the `yup_dsp_jit` module. A YDSP program is compiled ahead of the audio
@@ -56,8 +56,8 @@ its own and is pulled into other programs with `import` (see [1.3](#13-imports))
 A program-scope `let` declares a **compile-time constant**. It is const-folded
 before name resolution, so it is usable in three places: as a `state` array
 size, as a `for` bound, and inside any expression. The purely structural
-integers of the graph — a node's voice count `Processor[N]`, an oversampling
-factor `* N`, a connection's inline delay `[N]` — still require an integer
+integers of the graph - a node's voice count `Processor[N]`, an oversampling
+factor `* N`, a connection's inline delay `[N]` - still require an integer
 literal.
 
 ```ydsp
@@ -70,7 +70,7 @@ processor P {
 }
 ```
 
-The initialiser must fold at compile time: literals, the numeric builtin
+The initializer must fold at compile time: literals, the numeric builtin
 constants (`pi`, `e`), unary `- ~ !`, the arithmetic operators
 `+ - * / %`, and the bitwise/shift operators, over previously declared
 constants. `sampleRate` and `blockSize` are runtime values and are rejected.
@@ -80,7 +80,7 @@ else becomes a `float32`. Constants cost nothing at runtime: no IR is emitted
 for them. Redeclaring a constant's name as an endpoint, state, local, loop
 variable, function, node or event parameter is an error.
 
-Imported constants are namespaced like imported processors — `import x as fx;`
+Imported constants are namespaced like imported processors - `import x as fx;`
 exposes `fx.someConstant`.
 
 ### 1.1 Metadata
@@ -141,7 +141,7 @@ import fx.Delay as fx;
   imported file resolve against that file's folder, and the top-level
   program's imports resolve against the `importBasePath` argument of
   `YdspCompiler::compile()` (falling back to the process's current working
-  directory when it is empty — see [6](#6-public-api-c)). Circular imports are
+  directory when it is empty - see [6](#6-public-api-c)). Circular imports are
   an error, as is importing two different files that would share a namespace
   (use `as` to disambiguate); importing the same file twice is fine. The same
   file may also be pulled in by several importers (a diamond): each importer
@@ -212,7 +212,7 @@ input parameter float cutoff = 1500.0 [[ name: "Cutoff", min: 60.0, max: 12000.0
 labels are exposed through the public API (`YdspParameterInfo::discreteValues`)
 and sit evenly spaced over `[min, max]`, so a UI snaps the control to those
 steps and shows the matching label instead of the raw number. It is legal on any
-`input parameter` parameter — of a processor or of a graph — and needs at least two
+`input parameter` parameter - of a processor or of a graph - and needs at least two
 labels:
 
 ```ydsp
@@ -220,8 +220,8 @@ input parameter float wave = 0.0 [[ name: "Waveform", min: 0.0, max: 3.0,
                                values: { "Saw", "Square", "Triangle", "Pulse" } ]];
 ```
 
-Unlike `[[ smoothing ]]`, it carries no codegen — it is host-facing metadata, like
-the `name`/`min`/`max` a graph endpoint already publishes — so graph scope is
+Unlike `[[ smoothing ]]`, it carries no codegen - it is host-facing metadata, like
+the `name`/`min`/`max` a graph endpoint already publishes - so graph scope is
 allowed, and is where a selector that drives *several* nodes has to declare it. A
 graph parameter aliased onto node parameters replaces them in the host's
 enumeration (see [3.1](#31-graph-declarations)), so labels on the node's own
@@ -254,19 +254,19 @@ connected to (`<name> -> node.event;` in a `connection { }` block - see
 
 `state` variables persist across blocks. They may be scalars (`float`, `int`)
 or arrays of compile-time constant size (`float buf[256]`, or `float buf[N]`
-for a program constant `N` — see [1.0](#10-program-constants)). State memory is
+for a program constant `N` - see [1.0](#10-program-constants)). State memory is
 allocated once in `YdspAudioGraph::prepare()` and lives for the lifetime of the
 graph, and is zeroed by `prepare()` and `reset()`.
 
 One statement may declare several states of the same type by separating the
 declarators with commas: `state float x, y, z;`. Each declarator keeps its own
-array size and optional initialiser (`state float freq = 440.0, table[4] = {
+array size and optional initializer (`state float freq = 440.0, table[4] = {
 1.0, 0.5, 0.25 }, amp;`), so the list is exactly equivalent to one `state`
 statement per declarator. An annotation block applies to the declarator it
 trails: `state int active [[ role: voiceActivity ]], released;` marks only
 `active`.
 
-A `state` declaration may carry an initialiser:
+A `state` declaration may carry an initializer:
 
 ```ydsp
 state float feedback = 0.5;                 // scalar
@@ -293,16 +293,16 @@ takes any expression that names an array:
 instances yields its instance count), and `size (comb.buf)` /
 `size (combs[i].buf)` for a struct array field. A `[]` array must carry a
 **non-empty** `{ ... }` list: `state float a[];`, `state float a[] = {}` or a
-scalar initialiser are errors, and arrays of struct instances always state
+scalar initializer are errors, and arrays of struct instances always state
 their size explicitly. In a block-mode processor the streams are arrays of
 `blockSize` samples, so `size (in)` / `size (out)` resolve to the (runtime)
 block size, exactly like writing `blockSize`.
 
-Initialisers are lowered into the processor's `init` kernel (synthesising one if
+Initializers are lowered into the processor's `init` kernel (synthesizing one if
 the processor has no explicit `init { }` block) and therefore run once per voice
 slice before audio, and again on `reset()`. They are prepended, so an explicit
-`init { }` body observes the initialised values. Supplying more values than the
-array holds is an error, and struct-typed state cannot be initialised this way.
+`init { }` body observes the initialized values. Supplying more values than the
+array holds is an error, and struct-typed state cannot be initialized this way.
 
 #### Struct state
 
@@ -337,10 +337,10 @@ array region of `fields * instances` elements). Access forms are
 `instance.field`, `instances[i].field`, `instance.arrayField[j]` and
 `instances[i].arrayField[j]`. Structs are not a value type: they cannot be
 declared as locals, passed to functions, returned, or used as an endpoint type,
-and struct-typed state cannot carry an initialiser list.
+and struct-typed state cannot carry an initializer list.
 
 Because each field is laid out separately, an array field is *not* interleaved
-per instance — `instances[i].buf[j]` addresses `base + i * fieldSize + j`. Four
+per instance - `instances[i].buf[j]` addresses `base + i * fieldSize + j`. Four
 parallel `state float` arrays remain the better choice when a loop needs to walk
 one field of every instance with unit stride.
 
@@ -350,12 +350,12 @@ one field of every instance with unit stride.
 inside an implicit loop over the block. Stream endpoints are scalars: `in`
 and `out` name a single sample. Reading a scalar `state` variable loads its
 previous value; assigning it persists the new value for the next sample. Local
-variables are re-initialised every sample.
+variables are re-initialized every sample.
 
 **Per-block** (`process block { ... }`): the body is run once per block.
 Stream endpoints are arrays: `in[i]`/`out[i]` index samples (`i` in
 `0..blockSize`). State reads/writes are ordinary memory accesses (the
-optimiser may hoist or reg-promote them). This mode is required for block-wise
+optimizer may hoist or reg-promote them). This mode is required for block-wise
 algorithms (delay-line index updates, meters, FFT-style processing).
 
 State arrays, struct-array instances and array fields, and indexed streams
@@ -400,7 +400,7 @@ process {
 
 Locals are stack slots (AsmJit virtual registers), never heap. `let` bindings
 are immutable; typed locals are mutable. Typing is **strict**: implicit
-conversions are not allowed — only the *contextual literal adaptation* rule
+conversions are not allowed - only the *contextual literal adaptation* rule
 (an integer literal may take any integer type, a float literal any float
 type) and explicit casts (`int32(x)`, `int64(x)`, `float32(x)`, `float64(x)`;
 `int(x)`/`float(x)` are aliases of the 32-bit casts).
@@ -417,7 +417,7 @@ statement = assignment | if_statement | match_statement | for_statement
   or an endpoint value (see below).
 - `if (condition) statement [else statement]`.
 - `match (expression) { literal => { statements }, _ => { statements } }`.
-- `for ident in start .. end statement` — see [2.6](#26-loops).
+- `for ident in start .. end statement` - see [2.6](#26-loops).
 - Local declarations: `let ident = expr;` or `type ident [= expr];`.
 - `{ statement* }` blocks introduce a scope.
 
@@ -455,7 +455,7 @@ floating-point patterns, named constants, and destructuring are not supported.
 
 ### 2.6 Loops
 
-Loops are the only iteration construct — there is **no `while`, `do`, `break`
+Loops are the only iteration construct - there is **no `while`, `do`, `break`
 or `continue`**, and no recursion. A loop bound must be *statically provable*:
 
 ```ydsp
@@ -464,22 +464,22 @@ for j in 0..16     { sum += buf[j]; }               // constant bound
 ```
 
 `0..N` iterates `i = 0, 1, ..., N-1` (upper bound exclusive). `N` must be a
-non-negative integer literal, a program constant (which folds to one — see
+non-negative integer literal, a program constant (which folds to one - see
 [1.0](#10-program-constants)), `size (...)` for an array (substituted for its
 element count: a compile-time constant for a `state` array or struct array
-field, or `blockSize` for a stream in a block-mode processor — see
+field, or `blockSize` for a stream in a block-mode processor - see
 [2.2](#22-state-history)), or `blockSize`
 (or `blockSize` plus/minus an integer literal, e.g. `blockSize - 1`). Inside an
 event handler the bound must be constant. Nested loops are allowed; the product
 of all loop bounds is the loop's worst-case iteration count, reported by the
-optimiser (see [7](#7-realtime-safety-and-the-execution-report)).
+optimizer (see [7](#7-realtime-safety-and-the-execution-report)).
 
 The loop variable is scoped to the body: it is not visible after the loop, and
 sibling loops may reuse the same name.
 
-#### Automatic vectorisation
+#### Automatic vectorization
 
-On the native (asmjit) backends the optimiser widens a constant-bound loop over
+On the native (asmjit) backends the optimizer widens a constant-bound loop over
 parallel `state` arrays - and, in a block-mode processor, the per-sample loop
 over `in[i]` / `out[i]` - to the selected float32 width: four lanes for the
 portable SSE2/ASIMD targets, eight lanes for AVX2, and four f32x4 lanes on the
@@ -494,7 +494,7 @@ for i in 0..16 {
 }
 ```
 
-This is an optimisation, not a language feature: nothing in the patch selects
+This is an optimization, not a language feature: nothing in the patch selects
 it, and a loop that does not qualify simply stays scalar. A loop is widened only
 when **all** of the following hold:
 
@@ -505,7 +505,7 @@ when **all** of the following hold:
   `blockSize` loop gets a rolled scalar tail loop after the vector loop instead
   (a runtime remainder cannot be peeled). A constant-bound `state`-array bank
   whose span is shorter than one vector stays scalar;
-- the body is a single block — no `if`, no nested loop;
+- the body is a single block - no `if`, no nested loop;
 - every array or stream element is reached through the loop variable itself
   (`z[i]`, `in[i]`, `out[i]`, not `z[j]` or `z[wp]`), and the loop variable is
   used for nothing else (`float (i)` disqualifies the loop, because the widened
@@ -517,7 +517,7 @@ when **all** of the following hold:
   (it would write the same element every iteration);
 - the body applies only `+ - * /`, `min`, `max`, `abs`, `sqrt`, `clamp` and
   `lerp` to widened values. A transcendental, a comparison or a `select` on a
-  widened value leaves the loop scalar — but work that is *invariant* across the
+  widened value leaves the loop scalar - but work that is *invariant* across the
   loop (a shared `exp`-derived coefficient, say) has already been hoisted into
   the loop's preheader by then, so it stays scalar and is broadcast once.
 
@@ -560,23 +560,23 @@ over four lanes is four copies, not sixteen - and it declines a loop that is
 nested, runtime-bound, or large enough that the copies would cost more in
 instruction cache than the branches cost in issue slots. A scalar wasm build
 (no `-msimd128`) stays rolled: a module is downloaded and parsed before it
-runs, and the browser's own engine re-optimises the loop regardless.
+runs, and the browser's own engine re-optimizes the loop regardless.
 
 It is bit-exact by construction: the body is copied verbatim, in order,
 including the loop variable's own increment, so the unrolled code is the
 identical instruction sequence the loop executed. Nothing about it is visible to
 a patch, and the execution report still states the worst-case iteration count
-rather than 1 — `YdspKernelReport::unrolled` is what tells the two forms
+rather than 1 - `YdspKernelReport::unrolled` is what tells the two forms
 apart.
 
 Once the copies exist, a **widened accumulator** is halved: the odd copies add
 into a second accumulator and the two are added at the end, which halves the
 serial depth of the reduction for one extra instruction. A long enough chain is
-halved more than once — a 32-partial bank widened to four lanes has eight adds
+halved more than once - a 32-partial bank widened to four lanes has eight adds
 in a row, and ends with four.
 
 This re-associates the sum a second time, and is applied only where the
-vectoriser has already taken that licence — a scalar accumulator, in a loop that
+vectorizer has already taken that licence - a scalar accumulator, in a loop that
 was not widened, is left exactly as written.
 
 ### 2.7 Expressions
@@ -624,20 +624,20 @@ primary    = literal | identifier | call | "(" expression ")" ;
   runtime length of a stream (see [2.2](#22-state-history)).
 - Indexing: `state` arrays (`buf[i]`) and, in block mode, stream arrays
   (`in[i]`). Indices are `int`.
-- The postfix `'` (one-sample delay) — see [2.9](#29-delay-and-smoothing-primitives).
+- The postfix `'` (one-sample delay) - see [2.9](#29-delay-and-smoothing-primitives).
 
 Built-in constants:
 
 | Name | Type | Value |
 |------|------|-------|
 | `sampleRate` | `float32` | sample rate in Hz |
-| `samplePeriod` | `float32` | `1 / sampleRate` — seconds per sample |
+| `samplePeriod` | `float32` | `1 / sampleRate` - seconds per sample |
 | `blockSize` | `int32` | samples per block (the `numSamples` argument) |
 | `pi`, `e` | `float32` | mathematical constants |
 | `true`, `false` | `bool` | booleans |
 
 `samplePeriod` is loop-invariant, so its division is hoisted out of the sample
-loop by the optimiser and paid once per block. `blockSize` is unavailable inside
+loop by the optimizer and paid once per block. `blockSize` is unavailable inside
 an event handler (there is no sample loop to measure); every other builtin is
 available everywhere. Program constants declared with `let` join this table for
 the whole program (see [1.0](#10-program-constants)).
@@ -695,7 +695,7 @@ These rules apply to both float widths and both integer widths, including
 implicit conversions and constant folding, independently of `fastMath`.
 
 `fma(a,b,c)` is `a * b + c` with a **single** rounding rather than two. The
-fast-math contraction pass also recognises `c - a * b` and uses the equivalent
+fast-math contraction pass also recognizes `c - a * b` and uses the equivalent
 fused subtract-multiply operation.
 
 You rarely need to write it. When `YdspCompileOptions::fastMath` is enabled,
@@ -710,7 +710,7 @@ compiled for. This one is exempt because it is not per-target: the fused
 operation has **one defined value**, and a target without the instruction
 (WebAssembly, or x86-64 without FMA3) reaches that same value by computing in
 float64 and rounding once on the way back down. Native and wasm agree. What a
-contracted patch differs from is the *unfused* arithmetic — one rounding where
+contracted patch differs from is the *unfused* arithmetic - one rounding where
 the source reads like two.
 
 Two consequences worth knowing:
@@ -739,7 +739,7 @@ approximations are planned future work.
 
 The stateful primitives are available in **per-sample bodies** only (outside
 loops, never in an event handler), require **float32 operands**, and are lowered
-to hidden `state` slots — one per call site, reserved by the IR builder:
+to hidden `state` slots - one per call site, reserved by the IR builder:
 
 - `x'` and `mem(x)`: the value `x` had one sample ago.
 - `x @ n`: `x` delayed by `n` samples; `n` must be a non-negative integer
@@ -752,7 +752,7 @@ Their hidden slots do not cost memory traffic per sample: like the declared
 scalar `state`, each is loaded into a register once when the kernel is entered
 and written back once when it returns, so the per-sample body only touches
 registers. The `@` ring's write pointer is advanced with a branchless wrap
-rather than an integer modulo — on x86-64 the modulo was a helper call, once
+rather than an integer modulo - on x86-64 the modulo was a helper call, once
 per tap per sample.
 
 ```ydsp
@@ -779,10 +779,10 @@ no denormal tail. The compare tests the step, not the remaining distance: a
 float32 lerp stalls once its increment falls below half an ulp, while still
 short of the target by roughly `ulp / coeff`, so any fixed epsilon would either
 be unreachable (a permanent offset) or loose enough to truncate a fast ramp.
-Testing the step is scale-free — while the ramp advances it advances by at least
+Testing the step is scale-free - while the ramp advances it advances by at least
 one ulp, so it is strictly monotone, and the sample it cannot advance is the
 sample it arrives. The coefficient `1 - exp (-samplePeriod / tau)` is
-loop-invariant for a constant `tau`, so the optimiser hoists the `exp` out of
+loop-invariant for a constant `tau`, so the optimizer hoists the `exp` out of
 the sample loop and it is paid once per kernel invocation.
 
 The primed flag makes the *first* sample snap rather than ramp: `prepare()` and
@@ -810,9 +810,9 @@ process {
 Points to watch:
 
 - **Event handlers and `func` bodies keep reading the raw target.** That is the
-  right semantics for a handler — `envCoeff = pow (0.001, 1.0 / (decay *
+  right semantics for a handler - `envCoeff = pow (0.001, 1.0 / (decay *
   sampleRate))` on `noteOn` wants the value the user dialled in, not a value
-  one third of the way through a ramp — and it is a consequence of the rewrite
+  one third of the way through a ramp - and it is a consequence of the rewrite
   being scoped to the per-sample body. A `func` that reads a smoothed parameter
   directly (rather than taking it as an argument) sees the stepped value; pass
   the smoothed local in as an argument instead. `getParameter()` likewise keeps
@@ -826,17 +826,17 @@ Points to watch:
   `tau` computed from `state` or from a stream is genuinely per-sample and drags
   that `exp` into the loop.
 - **Smoothing a parameter does have a cost, and it is not the `lerp`.** A value
-  derived only from parameters — `float k = 1 - exp (-6.283185307 * cutoff /
-  sampleRate)` — is loop-invariant and hoisted out of the sample loop entirely,
+  derived only from parameters - `float k = 1 - exp (-6.283185307 * cutoff /
+  sampleRate)` - is loop-invariant and hoisted out of the sample loop entirely,
   because a parameter cannot change within one kernel invocation. Smoothing
   `cutoff` makes `k` depend on the smoother's state, so the whole expression
-  drops back into the loop. Smooth the *coefficient* instead — `float k = smooth
-  (1 - exp (...), 0.02)` — to keep the `exp` hoisted and pay only the `lerp`,
+  drops back into the loop. Smooth the *coefficient* instead - `float k = smooth
+  (1 - exp (...), 0.02)` - to keep the `exp` hoisted and pay only the `lerp`,
   or gate the recompute with the `'` idiom below.
 - **A `'` on a smoothed local gates the work downstream of it.** The snap makes
   a settled smoother compare bit-exactly equal to its own previous sample, so a
   per-sample coefficient can be recomputed only while the parameter is actually
-  moving — and, because the snap guarantees exact arrival, the branch really
+  moving - and, because the snap guarantees exact arrival, the branch really
   does close rather than staying alive on a residual offset:
 
   ```ydsp
@@ -849,7 +849,7 @@ Points to watch:
   sample even though it is only read inside the `if`. This trades a uniform
   per-sample cost for a data-dependent branch: the worst case (a parameter under
   continuous automation) is unchanged, only the settled case gets cheaper. Bind
-  the smoother to a local first — `smooth (...)'` re-lowers its operand at flush
+  the smoother to a local first - `smooth (...)'` re-lowers its operand at flush
   time and would allocate a *second* smoother.
 - **The ramp is linear in the smoothed quantity.** For a log-domain sweep, wrap
   it: `float c = exp (smooth (log (cutoff), 0.02));`. Gain should ramp in linear
@@ -883,10 +883,10 @@ struct_declaration = "struct" identifier "{"
     { type identifier [ "[" integer "]" ] ";" } "}" ;
 
 state_declaration = "state" ( type | struct_name ) identifier
-    [ "[" [ ( integer | constant_name ) ] "]" ] [ "=" initialiser ]
+    [ "[" [ ( integer | constant_name ) ] "]" ] [ "=" initializer ]
     [ annotations ] ";" ;
 
-initialiser = expression | "{" [ expression { "," expression } [ "," ] ] "}" ;
+initializer = expression | "{" [ expression { "," expression } [ "," ] ] "}" ;
 
 function_declaration = "func" identifier "(" param_list ")" [ ":" type ]
     "{" { statement } "}" ;
@@ -907,7 +907,7 @@ init_declaration = "init" "{" { statement } "}" ;
 YDSP is a complete MIDI and MPE instrument host: seven fixed event shapes, a
 named `input event <name>;` per processor (several are allowed, like streams)
 with one `event` handler per shape, a voice-bank suffix on node
-instantiations, and voice behaviour declared as node annotations. MIDI byte
+instantiations, and voice behavior declared as node annotations. MIDI byte
 decoding and voice allocation happen in the C++ runtime (`YdspAudioGraph`), not
 in the language.
 
@@ -958,7 +958,7 @@ The seven shapes a handler may select are fixed:
 | `controlChange` | `.control` (`int`), `.value` | any CC |
 | `programChange` | `.program` (`int`) | program change |
 
-All floats are normalised to `[0, 1]` except `.pitch` (MIDI note scale) and
+All floats are normalized to `[0, 1]` except `.pitch` (MIDI note scale) and
 `.bendSemitones` (signed semitones). `.isLegato` is a `bool`, true only for a
 mono-mode legato continuation. Reading a field that does not belong to the
 handler's shape is a compile error naming the legal fields. There are no
@@ -983,7 +983,7 @@ one handler.
 `state` and reads its parameters; streams, meters, `blockSize` and the delay
 primitives (`'`, `@`, `mem`) are not accessible inside a handler, and loop
 bounds must be compile-time constants. A shape the processor declares no
-handler for costs nothing at runtime — it is never queued and forces no
+handler for costs nothing at runtime - it is never queued and forces no
 sub-block split. Two handlers for the same shape on the same input, or a
 handler for an undeclared input, are compile errors.
 
@@ -1040,7 +1040,10 @@ already-compensated audio its source node produces in the same block.
 #### Voice banks and voice modes
 
 `node v = Voice[8];` runs eight independent copies of the processor
-(independent per-voice state, shared parameters) and sums their outputs.
+(independent per-voice state, shared parameters) and sums their outputs. A
+voice may declare several float32 output streams, such as the two sides of a
+stereo voice (`output stream outL, outR;`): each is summed across the voices
+on its own.
 `Voice[1]` (or a bare `Voice`) is a degenerate one-voice bank and still
 receives MIDI. A voice bank is only legal on processors that declare event
 handlers, and event-driven nodes cannot use oversampling.
@@ -1075,8 +1078,8 @@ filter and delay - so two simultaneous notes never share effect state. The
 runtime keeps one kernel per member and N state slices; only the *unit* the
 voice loop wraps around changes (voice-major over the group's members, with
 intra-group delay rings strided per voice). A banked graph must declare at
-least one `input event` and exactly one float32 output stream, and contain at
-least one member that declares an event handler. Members must be ordinary
+least one `input event` and at least one output stream, all of them float32,
+and contain at least one member that declares an event handler. Members must be ordinary
 single-voice float32 processors: nested voice banks, per-member
 over/undersampling and midi-only members are all rejected. Annotations are
 accepted on the banked instantiation only (`mode: mono` is still rejected on
@@ -1089,15 +1092,15 @@ chain always handle a given note on the same voice.
 
 Adjacent members of one chain that are pure per-sample processors (no events,
 no activity flag, one stream in and out, no rate change) are fused by the
-optimiser into a single kernel, exactly as plain chains are - the fused member
+optimizer into a single kernel, exactly as plain chains are - the fused member
 still runs once per voice under the group's slot table, so per-voice state and
-parameter behaviour are unchanged while the intra-group junction stops being a
+parameter behavior are unchanged while the intra-group junction stops being a
 per-voice scratch round-trip. Fusion never crosses a group boundary.
 
 `examples/graphics/data/synths/PerVoiceEcho.ydsp` is the worked example: eight
 sine voices, each with its own feedback delay.
 
-Voice behaviour is declared with node annotations:
+Voice behavior is declared with node annotations:
 
 ```ydsp
 node lead = Voice[8] [[ mode: poly, stealing: oldest ]];
@@ -1110,14 +1113,14 @@ node bass = Bass     [[ mode: mono, priority: last ]];
 | `stealing` | `oldest`, `newest`, `none` | `oldest` |
 | `priority` | `last`, `low`, `high` (mono only) | `last` |
 
-The defaults reproduce the behaviour of an unannotated node exactly.
+The defaults reproduce the behavior of an unannotated node exactly.
 
-- **`mode: poly`** — each note takes its own voice slot: a free slot
+- **`mode: poly`** - each note takes its own voice slot: a free slot
   (oldest-released first) or, when every slot is held, the slot chosen by
   `stealing`. A steal runs the stolen voice's `noteOff` before the new
   `noteOn` at the same instant, so state is never left inconsistent.
   `stealing: none` ignores the note-on instead.
-- **`mode: mono`** — requires exactly one voice (a compile error otherwise)
+- **`mode: mono`** - requires exactly one voice (a compile error otherwise)
   and keeps a fixed-capacity stack of the notes whose keys are still down (16
   entries, no allocation). `priority` selects which one sounds. When a note
   displaces another, the new `noteOn` carries `.isLegato == true` and *no*
@@ -1125,7 +1128,7 @@ The defaults reproduce the behaviour of an unannotated node exactly.
   envelope. Releasing the sounding note falls back to whatever is still held,
   again as a legato `noteOn`.
 
-The mono idiom is to branch the whole note-start on `.isLegato` — a fresh press
+The mono idiom is to branch the whole note-start on `.isLegato` - a fresh press
 re-attacks from silence, a continuation keeps the envelope and slides the pitch:
 
 ```ydsp
@@ -1156,12 +1159,12 @@ state int active [[ role: voiceActivity ]];
 
 The runtime reads that scalar out of each voice's state slice at the top of
 every block. `0` means "this voice will produce nothing until its next event"
-and the kernel is skipped entirely — no call, no output accumulation. Non-zero
+and the kernel is skipped entirely - no call, no output accumulation. Non-zero
 means run it.
 
 The contract is the patch's to keep: **clearing the flag asserts that the voice
 cannot revive on its own.** A sleeping voice does not run, so it cannot set its
-own flag back to 1 — only an incoming event can wake it. Delay lines, high-Q
+own flag back to 1 - only an incoming event can wake it. Delay lines, high-Q
 filters and release curves are the patch's own business, so test what the voice
 actually *emits*, not the envelope behind it:
 
@@ -1178,7 +1181,7 @@ process {
 }
 ```
 
-Never test the output *sample* — an oscillator crosses zero every cycle, and the
+Never test the output *sample* - an oscillator crosses zero every cycle, and the
 flag is only read at block boundaries, so a zero crossing landing on the last
 sample of a block would sleep a loudly sounding voice. Test the amplitude.
 
@@ -1187,8 +1190,8 @@ The rules:
 - **A released voice only.** The runtime predicate is `flag == 0 && ! held`, so
   a voice whose key is still down always runs regardless of its flag. That makes
   clearing the flag too early cost some wasted CPU on a held voice rather than
-  producing a stuck silent one, and the main win — most of a bank idle while a
-  few notes play — lives entirely in released voices anyway. The patch therefore
+  producing a stuck silent one, and the main win - most of a bank idle while a
+  few notes play - lives entirely in released voices anyway. The patch therefore
   never has to reason about held state: it only answers "am I audible?".
 - **Whole-kernel, per block.** The flag is read once per voice per block, and
   re-checked only after an event handler runs (so a mid-block note-on wakes the
@@ -1196,13 +1199,13 @@ The rules:
   mid-block: it keeps rendering to the block boundary and sleeps from the next
   block.
 - **Opt-in, with no runtime switch.** A processor that declares no flag never
-  sleeps a voice, so every patch keeps byte-identical behaviour until it opts
+  sleeps a voice, so every patch keeps byte-identical behavior until it opts
   in. The declaration *is* the switch.
-- **The flag must be a scalar `int` with no initialiser** ("starts at 0,
+- **The flag must be a scalar `int` with no initializer** ("starts at 0,
   therefore starts asleep" is load-bearing), and at most one per processor. An
   unknown `role:` value, a non-`int` or array-typed flag, a second flag or an
-  initialiser are all
-  compile errors — a mis-declared flag would silently never take effect. Writing
+  initializer are all
+  compile errors - a mis-declared flag would silently never take effect. Writing
   the flag from an `init { }` block is not rejected, but do not: `prepare()` and
   `reset()` zero the state, which is exactly the right starting point.
 - **Sleeping freezes the voice's state**, so anything free-running inside it (a
@@ -1256,18 +1259,18 @@ every note on the channel. Under MPE they are resolved per member channel.
 
 A shape with no explicit routing (every host-originated shape, and any
 emitted shape whose channel is left unconnected past its required connection)
-keeps this structural broadcast behaviour:
+keeps this structural broadcast behavior:
 
-- **Note-scoped** (`noteOn`, `noteOff`, `pitchBend`, `pressure`, `slide`) —
+- **Note-scoped** (`noteOn`, `noteOff`, `pitchBend`, `pressure`, `slide`) -
   delivered to the single voice holding that note. Expression for a note with
   no allocated voice is discarded and counted in
   `YdspAudioGraph::getDroppedEventCount()`.
-- **Graph-scoped** (`controlChange`, `programChange`) — broadcast to every voice of
+- **Graph-scoped** (`controlChange`, `programChange`) - broadcast to every voice of
   every event-driven node that declares a handler for the shape.
 
 By default all voices run every block, even idle ones (fixed worst-case
 cost). A processor that declares a `[[ role: voiceActivity ]]` state opts into
-having its released, finished voices skipped — see
+having its released, finished voices skipped - see
 [Skipping idle voices](#skipping-idle-voices).
 
 #### Channel-mode messages
@@ -1278,7 +1281,7 @@ a pedal simply does not receive its `noteOff` until the pedal lifts, so there
 is no separate sustain state in the patch. All-sound-off (CC120) additionally
 silences every event-driven node at its exact sample offset: voice state is
 zeroed and the processor's `init` block re-runs, with no release tail. Every
-CC — including these — is also delivered as a `controlChange` event.
+CC - including these - is also delivered as a `controlChange` event.
 
 ### 2.12 Sample-accurate dispatch and automation
 
@@ -1286,7 +1289,7 @@ Events and parameter automation land at their **exact sample offset** within
 a block, not at the block boundary. The runtime splits the block into
 sub-blocks at each event/automation offset and calls the *same* compiled
 kernel once per sub-block with `ctx.numSamples` and the buffer pointers
-advanced to that offset — no codegen or IR changes are involved, and state
+advanced to that offset - no codegen or IR changes are involved, and state
 persists across the sub-block calls exactly as across blocks.
 
 A node that is **not** event-driven and has no automation in a block takes the
@@ -1297,7 +1300,7 @@ keeping it in one place is worth one extra call per block.
 
 A voice bank's parameters are shared by every voice, so an automation point
 inside a block is applied once per voice and every voice observes the same
-pre/post timeline — the value changes at the same sample in all of them.
+pre/post timeline - the value changes at the same sample in all of them.
 
 Sample-accurate automation currently requires base-rate nodes. Query
 `supportsSampleAccurateAutomation(slot)` before scheduling: if a slot drives
@@ -1329,7 +1332,7 @@ to the audio-thread `process()`. De-zippering is the patch's job: use
 
 A `graph` declares audio inputs/outputs and parameters, instantiates
 processors as nodes, and wires them together. The body must be written in
-**one of two equivalent forms** — a `connection` block, or a Faust-style
+**one of two equivalent forms** - a `connection` block, or a Faust-style
 `process = ...` algebra expression. Both compile to the same internal
 connection graph.
 
@@ -1371,14 +1374,14 @@ graph MyPatch {
 - Every graph input/output stream and every node stream endpoint must be
   connected **at least once**. Beyond that the graph is an arbitrary DAG:
   - a **source** may fan out to any number of destinations
-    (`x -> a.in; x -> b.in;`), which costs nothing — the consumers read the
+    (`x -> a.in; x -> b.in;`), which costs nothing - the consumers read the
     same buffer, and generated code never writes through its inputs;
   - a **destination** fed by more than one source **sums** them
     (`a.out -> y; b.out -> y;`), with no mixer node needed. Implicit summing
     requires a `float32` or `float64` stream; fan-out has no type restriction.
 
   Summation order is the order the edges appear after analysis. It is
-  deterministic for a given patch — and nothing more: subgraph inlining and
+  deterministic for a given patch - and nothing more: subgraph inlining and
   kernel fusion both rebuild the edge list, so it is not "the order you wrote
   them in". Since float addition does not associate, do not depend on it.
 - A graph parameter may drive any number of node parameters, but a node
@@ -1397,7 +1400,7 @@ graph MyPatch {
 - A graph is classified purely by which endpoint kinds it declares, not by a
   keyword: one with only stream endpoints is audio-only, one with only event
   endpoints is MIDI-only (`inputs`/`outputs` are empty spans at the host call
-  site), and a graph mixing both is a hybrid — all three are the same `graph`
+  site), and a graph mixing both is a hybrid - all three are the same `graph`
   construct.
 
 ### 3.2 The Faust-style algebra
@@ -1435,7 +1438,7 @@ process = dry <: (Distort , Chorus) :> wet;   // parallel dry/wet, summed
 ```
 
 Neither operator inserts a relay node. `_` carries no ports of its own, so
-`_ <: (a , b)` and `(a , b) :> _` emit no wires at all — they regroup which
+`_ <: (a , b)` and `(a , b) :> _` emit no wires at all - they regroup which
 channel goes where, and the fan becomes real edges when the value meets an
 actual leaf. An unconstrained `_` takes arity **1** on the side the operator
 governs (left of `<:`, right of `:>`, i.e. the maximum fan) and the known side's
@@ -1465,7 +1468,7 @@ the shared symbol.
 ### 3.3 Subgraphs
 
 A `node` may instantiate a **graph** instead of a processor, which is how a
-reusable chunk of signal flow — an effects chain, a voice architecture — gets a
+reusable chunk of signal flow - an effects chain, a voice architecture - gets a
 name and a parameter surface of its own:
 
 ```ydsp
@@ -1503,7 +1506,7 @@ graph Patch [[ main ]] {
 ```
 
 A subgraph is **compiled away**: the semantic analyzer splices its contents
-into the graph that uses it, so the optimiser, all three backends and the
+into the graph that uses it, so the optimizer, all three backends and the
 runtime only ever see one flat graph of processors. That has a few visible
 consequences:
 
@@ -1519,8 +1522,8 @@ consequences:
   `in -> [3] -> a.in` inside is one edge with a 5-sample delay.
 - A boundary port may be fanned on either side, or on both. Two sources feeding
   `sub.in` are summed inside it; `sub.out` read from two places feeds both. When
-  both sides fan, each internal edge becomes the cross product — a pass-through
-  subgraph with two feeders and two consumers splices into four wires — and each
+  both sides fan, each internal edge becomes the cross product - a pass-through
+  subgraph with two feeders and two consumers splices into four wires - and each
   resulting wire carries its own sum of the delays on the path it stands for.
 - A subgraph may instantiate further subgraphs. A graph that reaches itself,
   directly or transitively, is a compile error naming the loop.
@@ -1532,7 +1535,7 @@ an explicit diagnostic:
 | Rejected | Why |
 |----------|-----|
 | `node v = Chain[8];` where `Chain` has no `input event` | a banked graph must be event-driven: a bank replicates state per voice, and only events create voices |
-| `node v = Chain[8];` where `Chain` does not declare exactly one float32 output stream | the group's per-voice summing path needs one float32 output to sum into |
+| `node v = Chain[8];` where `Chain` declares no output stream, or one that is not float32 | the group's per-voice summing path sums float32 outputs |
 | `node v = Chain[8];` where no member declares an event handler | nothing in the chain would ever respond to a note |
 | `node v = Chain[8];` with `[[ mode: mono ]]` | mono needs exactly one voice; use a single-voice processor instead |
 | `node v = Outer[8];` where `Outer` itself contains a banked graph | nested voice banks are not supported (a bank inside a bank would need two-level voice state) |
@@ -1587,14 +1590,14 @@ element type would be addressed at the wrong stride. Both directions support a
 factor of 2, 4 or 8.
 
 `sampleRate` inside a rate-changed kernel reports the rate that kernel is
-actually running at — `* 4` sees four times the graph's rate and `/ 4` a quarter
-of it — so a processor written rate-agnostically against it keeps its time
+actually running at - `* 4` sees four times the graph's rate and `/ 4` a quarter
+of it - so a processor written rate-agnostically against it keeps its time
 constants in seconds wherever it is deployed, and the rate change stays a
 graph-level decision rather than a rewrite.
 
 `/N` runs the node at 1/N of the graph's rate through a real windowed-sinc
-decimator — its inputs are band-limited and decimated, the kernel runs at the
-lower rate, and its outputs are interpolated back up. It is a CPU optimisation
+decimator - its inputs are band-limited and decimated, the kernel runs at the
+lower rate, and its outputs are interpolated back up. It is a CPU optimization
 for work that does not need full bandwidth (an envelope follower, a slow
 modulator), and it costs bandwidth: anything above the node's own Nyquist is
 filtered away and does not come back.
@@ -1614,13 +1617,13 @@ printing. Listings and instruction histograms are printed outside timed runs.
 
 
 A chain of nodes that only feed each other is compiled into a **single kernel**.
-`x : Osc : Filter : Gain : y` — or the same wiring written as a `connection`
-block — would otherwise be three kernel calls per block passing two `blockSize`
+`x : Osc : Filter : Gain : y` - or the same wiring written as a `connection`
+block - would otherwise be three kernel calls per block passing two `blockSize`
 scratch buffers between them; fused, it is one call that keeps both
 intermediates in registers. Measured at **2.05x** on a three-stage chain
 (`YdspBenchmarkTests`).
 
-Like vectorisation this is an optimisation, not a language feature: nothing in
+Like vectorization this is an optimization, not a language feature: nothing in
 the patch selects it, and a chain that does not qualify simply keeps its
 separate kernels. It runs after subgraph inlining, so a chain assembled out of a
 subgraph's nodes fuses exactly like a hand-written one.
@@ -1628,7 +1631,7 @@ subgraph's nodes fuses exactly like a hand-written one.
 A link between two nodes is fused when:
 
 - the producer feeds **nothing else** and the consumer is fed by **nothing
-  else**, so the intermediate signal is unobservable — tapping `a.out` to a
+  else**, so the intermediate signal is unobservable - tapping `a.out` to a
   second destination keeps the chain intact and unfused;
 - the connection carries no inline delay (`[N]`), which only the runtime's
   delay buffer can provide;
@@ -1637,9 +1640,9 @@ A link between two nodes is fused when:
 - neither is a voice bank, oversampled/undersampled, or event-driven.
 
 **The host-visible surface is unchanged.** Parameters and meters keep the names
-the patch gave them — `first.gain` stays `first.gain` and `first.level` stays
+the patch gave them - `first.gain` stays `first.gain` and `first.level` stays
 `first.level`, even though the node they belonged to no longer exists on its own
-— a graph parameter aliased onto a fused member's parameter still drives it, and
+- a graph parameter aliased onto a fused member's parameter still drives it, and
 a member's meter wired to a graph `output parameter` still reports through it. State,
 `'`, `@` and `smooth` slots are private per member, so two fused stages may use
 the same names for their state, locals and functions without interfering.
@@ -1657,7 +1660,7 @@ scratch buffer.
 
 Once paths can reconverge, misalignment matters: an oversampled branch summed
 against a dry one is comb-filtered rather than merely late. The compiler
-therefore equalises the branches automatically and reports what is left to the
+therefore equalizes the branches automatically and reports what is left to the
 host via `YdspAudioGraph::getLatencySamples()`.
 
 The rule is a principle, not a list of syntax. Latency is an **artifact** when
@@ -1672,21 +1675,21 @@ the author typed the number.
 | `processor P [[ latency: N ]]` | **artifact** | a leak only the processor's author can know about |
 
 Only artifact latency is compensated, and only at the point where paths
-reconverge — never hoisted upstream. A branch with one incoming edge always gets
+reconverge - never hoisted upstream. A branch with one incoming edge always gets
 zero, so a plain chain is untouched.
 
 The decisive case is a **dry/wet delay effect**: the wet path's `@` is
 intentional, so both branches have artifact latency 0, nothing is inserted, and
 the dry stays dry. A naive "total group delay" model would instead delay the dry
-branch — destroying the effect — and tell the host that a 500 ms echo is 500 ms
+branch - destroying the effect - and tell the host that a 500 ms echo is 500 ms
 of plugin latency.
 
-**Separate graph outputs are equalised against each other too.** That is forced,
+**Separate graph outputs are equalized against each other too.** That is forced,
 not chosen: every plugin format reports one scalar (CLAP
 `clap_plugin_latency_t::get`, VST3 `getLatencySamples()`, AUv3 `latency`, AAX
 `SetSignalLatency(int)`, one LV2 port). A per-output latency vector is
 unrepresentable, so a patch whose left is 16 samples later than its right would
-be permanently skewed in every host with no diagnostic — and the point where the
+be permanently skewed in every host with no diagnostic - and the point where the
 two reconverge is often outside the patch (a mono fold, a correlation meter). A
 *wanted* skew is written `-> [16] ->`, which compensation never touches.
 
@@ -1699,7 +1702,7 @@ processor Lookahead [[ latency: 64 ]] {   // declared in this processor's OWN
 ```
 
 `[[ latency: N ]]` is in the processor's own sample domain, so an instance
-running at `* 4` divides it by 4 — and a factor that does not divide it is a
+running at `* 4` divides it by 4 - and a factor that does not divide it is a
 compile error naming both numbers, because rounding would leave a sub-sample
 residual inside the one feature whose job is phase alignment.
 
@@ -1707,7 +1710,7 @@ residual inside the one feature whose job is phase alignment.
 no parameter can reroute it or change an oversampling factor, so latency cannot
 vary while a compiled patch runs and a host never has to be told it changed. A
 plugin that offers an oversampling *selector* implements it by recompiling the
-patch on the control thread and calling `setLatencySamples()` again — which is
+patch on the control thread and calling `setLatencySamples()` again - which is
 also the only thing the plugin formats support, since changing latency requires a
 restart request (`clap_host::request_restart`,
 `restartComponent (kLatencyChanged)`) rather than a realtime notification.
@@ -1721,7 +1724,7 @@ non-float32 stream is a compile error in this version (only reachable by putting
 - Primitive types: `float32` (f32), `float64` (f64), `int32` (i32), `int64`
   (i64), `bool` (stored as i32). The bare keywords `float` and `int` are
   aliases for `float32` and `int32` respectively.
-- Array types: `float32[n]`, `float64[n]`, `int32[n]`, `int64[n]` —
+- Array types: `float32[n]`, `float64[n]`, `int32[n]`, `int64[n]` -
   compile-time constant sizes only.
 - Stream types: per-sample scalar in sample mode, array of `blockSize`
   elements in block mode. The element type follows the declared keyword
@@ -1730,11 +1733,11 @@ non-float32 stream is a compile error in this version (only reachable by putting
   `output parameter`; value endpoints may be any primitive type.
 - **Strict typing**: implicit conversions are not allowed. Operands of
   binary/ternary/`select` expressions must have the same type; the only
-  implicit adaptation is *contextual literals* — an integer literal may bind
+  implicit adaptation is *contextual literals* - an integer literal may bind
   to `int32`/`int64` or any float width, a float literal to `float32`/
   `float64` (never to int).
 - Explicit conversions: `int32(x)`/`int(x)`, `int64(x)`, `float32(x)`/
-  `float(x)`, `float64(x)` — narrowing and widening both require them.
+  `float(x)`, `float64(x)` - narrowing and widening both require them.
 - `if`, `&&`, `||`, `!` and `select()` conditions require `bool` (no implicit
   `int -> bool`).
 - Result type of `a op b` is the common operand type (`float32 + float64`
@@ -1799,7 +1802,7 @@ calls `YdspAudioGraph::process`, which:
 1. never allocates, locks, or throws;
 2. walks the compiled nodes in topological order;
 3. calls each generated kernel with pre-arranged pointers;
-4. reads parameters sampled once per block (host writes land between blocks —
+4. reads parameters sampled once per block (host writes land between blocks -
    writes are performed with atomic stores by the host API);
 5. for event-driven nodes, splits the block at each event/automation sample
    offset and interleaves kernel sub-blocks with compiled event-handler
@@ -1866,7 +1869,7 @@ voice's scalar *and* array state, and read access to the node's parameters.
 Because loops are statically bounded, recursion is absent, and every buffer is
 preallocated, worst-case execution time is **provable at compile time**. The
 execution report covers kernel functions; event-handler functions are not
-analysed by the report in v1.
+analyzed by the report in v1.
 
 ## 6. Public API (C++)
 
@@ -1877,20 +1880,22 @@ yup::YdspCompiler compiler;
 auto result = compiler.compile (sourceString);   // control thread
 if (result.wasOk())
 {
-    auto graph = std::move (result).getValue();  // YdspAudioGraph (move-only)
-    graph.prepare (44100.0, 512);                // preallocates everything
-    graph.setParameter ("sat.drive", 1.5f);          // host write between blocks
-    graph.process (yup::YdspProcessRequest { inputs, outputs, 512 });
-    auto level = graph.getOutputValue ("sat.level");
+    auto graph = std::move (result).getValue();  // std::unique_ptr<YdspAudioGraph>
+    graph->prepare (44100.0, 512);               // preallocates everything
+    graph->setParameter ("sat.drive", 1.5f);     // host write between blocks
+    graph->process (yup::YdspProcessRequest { inputs, outputs, 512 });
+    auto level = graph->getOutputValue ("sat.level");
 }
 ```
 
 - `YdspCompiler::compile(source, importBasePath = {}, threadPool = nullptr)
-  -> ResultValue<YdspAudioGraph>` plus `YdspDiagnostics`
-  (line/column/message/severity) on failure. `importBasePath` anchors the
+  -> ResultValue<std::unique_ptr<YdspAudioGraph>>` plus `YdspDiagnostics`
+  (line/column/message/severity) on failure. A graph is not copied or moved:
+  it lives in the `std::unique_ptr` it is returned in, and one that exists is
+  always ready to prepare. `importBasePath` anchors the
   top-level imports (see [1.3](#13-imports)). When `threadPool` is non-null,
   reading, lexing and parsing the imported files runs in parallel on that
-  pool — the merge into the program stays single-threaded, the results are
+  pool - the merge into the program stays single-threaded, the results are
   identical to the sequential path, and the pool remains caller-owned (the
   compiler never removes jobs it did not add).
 - `YdspCompiler::compile(source, options, importBasePath = {}, threadPool =
@@ -1915,7 +1920,7 @@ if (result.wasOk())
   offset costs one extra kernel invocation per voice, so the per-voice
   capacity bounds the worst-case dispatch cost of a block.
 - `YdspAudioGraph::setLegacyMidiMode(pitchbendRangeSemitones = 2)` /
-  `YdspAudioGraph::setMpeZoneLayout(layout)` — choose how incoming MIDI is
+  `YdspAudioGraph::setMpeZoneLayout(layout)` - choose how incoming MIDI is
   decoded (see [2.11](#211-events)). Legacy (plain MIDI) is the default; both
   are control-thread calls that discard every playing note (voice *state* is
   left alone, so pair them with `reset()` when switching mid-playback).
@@ -1931,20 +1936,20 @@ if (result.wasOk())
   runs straight on the host buffers, in sample order; any other graph renders an
   overlapping block into internal buffers and copies it out, which costs one
   copy in and one copy out per output stream.
-- `YdspAudioGraph::getEventInputCount()` / `getEventInputName(index)` — enumerate
+- `YdspAudioGraph::getEventInputCount()` / `getEventInputName(index)` - enumerate
   the graph's event inputs (declaration order), so a host can build the
   request's `eventInputs` span.
-- `YdspAudioGraph::getParameterSlot("node.param")` — resolves a parameter's integer
+- `YdspAudioGraph::getParameterSlot("node.param")` - resolves a parameter's integer
   slot once on the control thread for use in `YdspAutomationEvent`;
   returns -1 for unknown names.
-- `YdspAudioGraph::getParameterCount()` / `YdspAudioGraph::getParameterInfo(slot)` — build a
+- `YdspAudioGraph::getParameterCount()` / `YdspAudioGraph::getParameterInfo(slot)` - build a
   host UI from the patch: one `YdspParameterInfo` per parameter (in slot
   order), carrying the qualified name, the annotation style `[[ name: ... ]]`
   display name, the type, the declared default value and the `[[ min: ... ]]`
   / `[[ max: ... ]]` bounds (falling back to `0`/`1` when unannotated).
-- `YdspAudioGraph::getInputStreamCount()` / `getOutputStreamCount()` — stream
+- `YdspAudioGraph::getInputStreamCount()` / `getOutputStreamCount()` - stream
   counts (0 for a MIDI-only synth patch).
-- `YdspAudioGraph::getDroppedEventCount()` — how many MIDI/automation events were
+- `YdspAudioGraph::getDroppedEventCount()` - how many MIDI/automation events were
   dropped because a fixed-capacity per-block queue overflowed (never
   allocated on the audio thread).
 - `YdspAudioGraph::getParameter(name)` / `setParameter(name, value)` - typed
@@ -1962,7 +1967,7 @@ if (result.wasOk())
   typed slot-based setters/getters to avoid name lookup and allocation. Lifecycle
   operations (`prepare()`, `reset()`, moving or destroying the graph) must not
   overlap processing or control access.
-- `YdspAudioGraph::getExecutionReport()` — the optimiser's worst-case report
+- `YdspAudioGraph::getExecutionReport()` - the optimizer's worst-case report
   (see below).
 
 The processing API is `process(const YdspProcessRequest&)`. The
@@ -1988,16 +1993,16 @@ without integer-overload ambiguity.
 
 ## 7. Realtime safety and the execution report
 
-After optimisation the compiler emits, per kernel:
+After optimization the compiler emits, per kernel:
 
-- the number of IR instructions after optimisation;
+- the number of IR instructions after optimization;
 - every loop's bound provenance (`constant` or `blockSize`-derived);
-- the product of loop bounds — the kernel's worst-case iterations. This stays
-  the scalar count when a loop is vectorised: it answers "how many iterations
+- the product of loop bounds - the kernel's worst-case iterations. This stays
+  the scalar count when a loop is vectorized: it answers "how many iterations
   could this loop run", not "how many instructions were emitted";
-- whether any loop was vectorised, and at what lane count (1 when none was, and
+- whether any loop was vectorized, and at what lane count (1 when none was, and
   always 1 on a wasm build compiled without `-msimd128` - see
-  [2.6](#automatic-vectorisation));
+  [2.6](#automatic-vectorization));
 - a boolean "proven realtime-safe" that is `true` only if every loop bound is
   statically known and no realtime-unsafe construct remains.
 
@@ -2006,18 +2011,25 @@ before starting audio, that the patch fits its CPU budget.
 
 ## 8. Known limitations (v1)
 
+- Nesting stops at 250 levels, past which the compiler reports `nested too
+  deeply` instead of risking its stack. Blocks, parentheses and calls count,
+  and so does every link of an operator chain: `a + b + c` nests twice, like
+  `(a + b) + c`. The same limit holds for graphs instantiated in graphs and
+  for imports of imports.
+- A compile keeps its first 256 errors. Source lines longer than 1024 bytes
+  are left out of the excerpts below a diagnostic.
 - Mono streams only (the ABI already passes `float*` arrays; multichannel is a
   natural extension). `stream[N]` with `N != 1` is a compile error rather than
   a silently-truncated channel count. An event-driven processor with at least
-  one audio stream must declare exactly one float32 output stream (the
-  runtime's per-voice summing path); a processor with no streams at all
-  (MIDI-only) is exempt.
+  one audio stream must declare at least one output stream, and its output
+  streams must be float32 (the runtime's per-voice summing path); a processor
+  with no streams at all (MIDI-only) is exempt.
 - A subgraph that declares any `input event` can be instantiated as a node
   only when the instantiation is a voice bank (`Sub[4]`); a plain
   single-voice instantiation is rejected, because graph-scope event handling
   is what the bank's group-level routing is built on. The bank itself must
-  expose the event input, one float32 output stream and at least one
-  event-handler member.
+  expose the event input, float32 output streams (at least one) and at least
+  one event-handler member.
 - Nested voice banks (a banked graph inside another banked graph) are not
   supported in v1; a banked graph's members must be ordinary single-voice
   float32 processors with no per-member rate change.
@@ -2043,13 +2055,13 @@ before starting audio, that the patch fits its CPU budget.
   oversampling/undersampling.
 - Idle voices are only skipped when the processor opts in with a
   `[[ role: voiceActivity ]]` state; without it every voice of a bank runs
-  every block. Skipping applies to *released* voices only — a held voice always
-  runs — and is decided per block for the whole kernel, never per sample. In a
+  every block. Skipping applies to *released* voices only - a held voice always
+  runs - and is decided per block for the whole kernel, never per sample. In a
   banked chain the skipped unit is the whole voice and only when *every*
   member opts in (a flag is allowed on effect processors too); fused effect
   members cannot carry a flag, so their voices always run.
 - The realtime-safety report covers kernel functions only; event-handler
-  functions are not analysed (their loops are still statically bounded by the
+  functions are not analyzed (their loops are still statically bounded by the
   analyzer).
 - Parameter automation is stepped (exact-sample value changes), not
   interpolated; opt in per endpoint with `smooth()` or `[[ smoothing ]]`.
@@ -2073,7 +2085,7 @@ before starting audio, that the patch fits its CPU budget.
 - `/N` is lossy by construction: it band-limits to the node's own Nyquist, so it
   suits control-rate work rather than anything that must stay full-bandwidth.
 - Every feedback cycle is rejected, including one whose edges carry an inline
-  delay: `[N]` does not break a cycle in this version — so a feedback delay
+  delay: `[N]` does not break a cycle in this version - so a feedback delay
   network has to be written inside a single processor with `@`, not as a graph.
 - Latency compensation reuses the `float32` inline-delay ring, so a compensated
   non-`float32` stream is a compile error (only reachable by declaring
@@ -2081,7 +2093,7 @@ before starting audio, that the patch fits its CPU budget.
 - The reported latency is a compile-time constant. A graph is a fixed DAG with no
   conditional routing, so it cannot change while a patch runs; a plugin offering
   an oversampling *selector* recompiles the patch and reports again.
-- `_` cannot be combined with another operand inside `,` — `(_ , Gain)` and
+- `_` cannot be combined with another operand inside `,` - `(_ , Gain)` and
   `(Gain , _)` alike: the identity contributes no ports of its own, so the
   result would claim an arity nothing backs. Write the pass-through with an
   explicit `connection` block. `(_ , _)` is fine (it stays an identity).
@@ -2093,9 +2105,9 @@ before starting audio, that the patch fits its CPU budget.
   be a voice bank, cannot be over/undersampled, and cannot declare graph-scope
   MIDI (see [3.3](#33-subgraphs)).
 - Float comparisons with NaN operands follow the platform's unordered-compare
-  behaviour and may differ slightly between x86-64 and AArch64 for `>=`.
+  behavior and may differ slightly between x86-64 and AArch64 for `>=`.
 - Cross-node fusion (compiling a whole graph to a single machine function) is
-  a future optimiser milestone; v1 calls one generated function per node per
+  a future optimizer milestone; v1 calls one generated function per node per
   block, which is a fixed, small overhead.
 
 
@@ -2141,6 +2153,7 @@ sources:
 a nonempty list of explicit `.ydsp` paths. Paths resolve relative to the
 manifest's directory; duplicate paths and missing files are errors. Wildcards
 are not expanded. Every file reached through imports must appear in the list.
+A manifest or a source larger than 16 MiB is rejected.
 
 Optional metadata fields `id`, `name`, `version`, `description`,
 `manufacturer`, `author`, `license` and `category` must be strings;

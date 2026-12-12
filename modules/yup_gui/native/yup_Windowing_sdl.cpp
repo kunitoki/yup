@@ -28,6 +28,7 @@ std::atomic_flag SDLComponentNative::isInitialised = ATOMIC_FLAG_INIT;
 int SDLComponentNative::mouseCaptureRequestCount = 0;
 uint32_t SDLComponentNative::lastCapturedMouseButtonState = 0;
 bool SDLComponentNative::popupDismissalCheckPending = false;
+thread_local int SDLComponentNative::eventDispatchDepth = 0;
 
 //==============================================================================
 
@@ -409,8 +410,21 @@ SDLComponentNative::~SDLComponentNative()
         parentAttachment.reset();
         foreignOwnerTracker.reset();
 
-        SDL_DestroyProperties (SDL_GetWindowProperties (window));
-        SDL_DestroyWindow (window);
+        const auto destroyWindow = [windowToDestroy = window]
+        {
+            SDL_DestroyProperties (SDL_GetWindowProperties (windowToDestroy));
+            SDL_DestroyWindow (windowToDestroy);
+        };
+
+        if (eventDispatchDepth == 0)
+        {
+            destroyWindow();
+        }
+        else
+        {
+            SDL_HideWindow (window);
+            MessageManager::callAsync (destroyWindow);
+        }
 
         YUP_MODULE_DBG (GUI_WINDOWING, "SDL: destroyed window");
         nativeWindowHandle = nullptr;
@@ -2737,20 +2751,8 @@ void SDLComponentNative::handleMouseWheel (const Point<float>& position, const M
 
     updateComponentUnderMouse (event);
 
-    if (lastComponentClicked != nullptr)
-    {
-        event = event.withSourceComponent (lastComponentClicked);
-
-        lastComponentClicked->internalMouseWheel (event.withRelativePositionTo (lastComponentClicked), wheelData);
-    }
-    else if (lastComponentFocused != nullptr)
-    {
-        lastComponentFocused->internalMouseWheel (event.withRelativePositionTo (lastComponentFocused), wheelData);
-    }
-    else if (lastComponentUnderMouse != nullptr)
-    {
-        lastComponentUnderMouse->internalMouseWheel (event.withRelativePositionTo (lastComponentUnderMouse), wheelData);
-    }
+    if (auto* target = getPointerTarget())
+        target->internalMouseWheel (event.withRelativePositionTo (target), wheelData);
 }
 
 //==============================================================================
@@ -3684,6 +3686,9 @@ bool SDLComponentNative::eventDispatcher (void* userdata, SDL_Event* event)
         default:
             break;
     }
+
+    // Outlives the native component held below, which a handler may leave as its last owner
+    const ScopedValueSetter<int> dispatching (eventDispatchDepth, eventDispatchDepth + 1);
 
     if (auto component = Desktop::getInstance()->getNativeComponent (userdata))
     {

@@ -79,7 +79,7 @@ protected:
 
     // Compiles one patch with its own path as the import base, which is what the
     // demo app does, so a patch's relative `import fx.Delay` resolves.
-    YdspAudioGraph compilePatch (const File& patchFile, YdspCompiler& compiler)
+    std::unique_ptr<YdspAudioGraph> compilePatch (const File& patchFile, YdspCompiler& compiler)
     {
         auto result = compiler.compile (patchFile.loadFileAsString(), patchFile.getFullPathName());
 
@@ -88,7 +88,7 @@ protected:
             << compiler.getDiagnostics().toString();
 
         if (! result.wasOk())
-            return YdspAudioGraph {};
+            return {};
 
         return std::move (result).getValue();
     }
@@ -99,12 +99,10 @@ protected:
         ASSERT_TRUE (patchFile.existsAsFile()) << patchName;
 
         YdspCompiler compiler;
-        auto graph = compilePatch (patchFile, compiler);
+        auto graphOwner = compilePatch (patchFile, compiler);
 
-        EXPECT_TRUE (graph.isValid()) << patchName;
-
-        if (! graph.isValid())
-            return;
+        ASSERT_TRUE (graphOwner != nullptr) << patchName;
+        auto& graph = *graphOwner;
 
         const auto patchFileName = patchFile.getFileName();
         const auto hasNoParameters = patchFileName == "HelloWorld.ydsp";
@@ -249,8 +247,9 @@ protected:
 TEST_F (YdspExamplePatchTests, ZitaReverbProducesStereoTailAcrossBlockBoundaries)
 {
     YdspCompiler compiler;
-    auto graph = compilePatch (exampleSynthsFolder().getChildFile ("ZitaReverb.ydsp"), compiler);
-    ASSERT_TRUE (graph.isValid());
+    auto graphOwner = compilePatch (exampleSynthsFolder().getChildFile ("ZitaReverb.ydsp"), compiler);
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_EQ (2, graph.getInputStreamCount());
     ASSERT_EQ (2, graph.getOutputStreamCount());
     ASSERT_TRUE (graph.prepare (48000.0, 512).wasOk());
@@ -373,7 +372,8 @@ TEST_F (YdspExamplePatchTests, NoiseGeneratorsPreserveModulo32BitSequence)
                     YdspCompiler compiler;
                     auto result = compiler.compile (source, options);
                     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
-                    auto graph = std::move (result).getValue();
+                    auto graphOwner = std::move (result).getValue();
+                    auto& graph = *graphOwner;
                     constexpr int blockSize = 64;
                     ASSERT_TRUE (graph.prepare (48000.0, blockSize).wasOk());
                     float samples[blockSize] {};
@@ -412,9 +412,10 @@ TEST_F (YdspExamplePatchTests, ElectricPianoSustainsAtDeclaredDefaults)
     ASSERT_TRUE (patchFile.existsAsFile());
 
     YdspCompiler compiler;
-    auto graph = compilePatch (patchFile, compiler);
+    auto graphOwner = compilePatch (patchFile, compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
 
     // The graph must already hold its declared defaults - no setParameter call.
     const ElectricPianoDefaultParam declaredDefaults[] = {
@@ -466,9 +467,10 @@ TEST_F (YdspExamplePatchTests, ElectricPianoSustainsWhenDefaultsAreExplicitlySet
     const auto patchFile = exampleSynthsFolder().getChildFile ("ElectricPiano.ydsp");
 
     YdspCompiler compiler;
-    auto graph = compilePatch (patchFile, compiler);
+    auto graphOwner = compilePatch (patchFile, compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
 
     // Only the EPVoice envelope params shape the note body.
     const ElectricPianoDefaultParam voiceDefaults[] = {
@@ -609,7 +611,8 @@ TEST (YdspParamProbeTests, VoiceBankNoteOnReadsItsValueParam)
 
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 128;
     graph.prepare (44100.0, blockSize);
@@ -676,7 +679,8 @@ TEST (YdspParamProbeTests, VoiceBankNoteOnReadsAliasedValueParam)
 
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 128;
     graph.prepare (44100.0, blockSize);
@@ -745,7 +749,8 @@ TEST (YdspParamProbeTests, VoiceBankNoteOnHonorsUpdatedValueParam)
 
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 128;
     graph.prepare (44100.0, blockSize);
@@ -814,7 +819,8 @@ TEST (YdspParamProbeTests, VoiceBankNoteOnReadsEventFields)
 
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 128;
     graph.prepare (44100.0, blockSize);
@@ -878,7 +884,8 @@ TEST (YdspParamProbeTests, VoiceBankNoteOnReadsEventPitch)
 
     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 128;
     graph.prepare (44100.0, blockSize);
@@ -958,7 +965,8 @@ graph BranchProbe {
     ASSERT_TRUE (result.wasOk())
         << compiler.getDiagnostics().toString();
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 8;
     constexpr double sampleRate = 48000.0;
@@ -1026,7 +1034,8 @@ graph BranchProbe {
         if (! result.wasOk())
             return 0.0;
 
-        auto graph = std::move (result).getValue();
+        auto graphOwner = std::move (result).getValue();
+        auto& graph = *graphOwner;
 
         constexpr int blockSize = 8;
         constexpr double sampleRate = 48000.0;
@@ -1064,7 +1073,8 @@ double compileAndRender (const char* patch, const std::vector<double>& params)
     if (! result.wasOk())
         return std::numeric_limits<double>::quiet_NaN();
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 8;
     constexpr double sampleRate = 48000.0;

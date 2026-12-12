@@ -64,20 +64,24 @@ class YdspAsmJitCodegen
 public:
     /** Emits a kernel for an explicit target without allocating executable memory.
         Helper calls are recorded as symbols and resolved only by load().
+        With emitListing the diagnostics receive the assembly of the kernel, as an info item.
     */
-    static ResultValue<YdspNativeArtifact> emit (const YdspTargetTriple& target, const YdspIrFunction& fn, YdspDiagnostics& diagnostics);
+    static ResultValue<YdspNativeArtifact> emit (const YdspTargetTriple& target, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, bool emitListing = false);
 
 #if ! YUP_WASM
+    /** Returns the OS and the architecture of this process. */
+    static YdspTargetTriple getNativeHostTarget() noexcept;
+
     /** Installs an artifact only when its OS/architecture matches this process.
         The artifact must come from a trusted compiler/bundle.
     */
     static YdspKernelFn load (asmjit::JitRuntime& runtime, const YdspTargetTriple& target, const YdspNativeArtifact& artifact, YdspDiagnostics& diagnostics);
 
     /** Compiles the IR function; returns nullptr and records a diagnostic on failure. */
-    static YdspKernelFn compile (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize = nullptr);
+    static YdspKernelFn compile (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize = nullptr, bool emitListing = false);
 
     /** Compiles an event-handler IR function; returns nullptr and records a diagnostic on failure. */
-    static YdspEventHandlerFn compileEventHandler (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize = nullptr);
+    static YdspEventHandlerFn compileEventHandler (asmjit::JitRuntime& runtime, const YdspIrFunction& fn, YdspDiagnostics& diagnostics, size_t* generatedCodeSize = nullptr, bool emitListing = false);
 #endif
 
     /** Returns the state memory size in bytes for the given function. */
@@ -114,7 +118,8 @@ public:
     ResultValue<YdspNativeArtifact> emit (const asmjit::Environment& environment,
                                           const YdspIrFunction& fn,
                                           YdspDiagnostics& diagnostics,
-                                          bool isEventHandler);
+                                          bool isEventHandler,
+                                          bool emitListing);
 
 protected:
     virtual ~YdspAsmJitCodegenImpl() = default;
@@ -224,7 +229,7 @@ protected:
 
     /** dst = a * b + c, with a single rounding (YdspIrOp::fmaF), float32.
 
-        Only called when the target reported the instruction: the optimiser
+        Only called when the target reported the instruction: the optimizer
         expands `fmaF` into float64 arithmetic before codegen otherwise, so a
         backend without one never sees the opcode.
 
@@ -238,7 +243,7 @@ protected:
     virtual void emitVectorFusedMultiplySubtract (const YdspFp& dst, const YdspFp& a, const YdspFp& b, const YdspFp& c) = 0;
 
     //==============================================================================
-    // Packed float32 forms, used when the vectoriser widened a value. The lane
+    // Packed float32 forms, used when the vectorizer widened a value. The lane
     // count belongs to the active IR function and is reflected in the virtual
     // register type. Dispatch happens in emitInstruction() from
     // YdspIrFunction::valueLanes, so a target needs no register introspection
@@ -367,7 +372,7 @@ protected:
         `cond`, or fail to satisfy it when `branchWhenTrue` is false.
 
         This is the branch counterpart of the select-on-flags forms: a
-        branchIfZero/branchIfNotZero first materialises the comparison into a
+        branchIfZero/branchIfNotZero first materializes the comparison into a
         0/1 register (setcc/cset) and tests it, and fusion lets the branch
         consume the flags directly instead. It must be emitted back-to-back
         with the compare-to-flags: the pair carries no register operands
@@ -453,6 +458,17 @@ protected:
     void loadFloatConst (const YdspFp& dst, double value, YdspValueType type);
     void emitStateAccess (YdspValueType type, bool isLoad, const asmjit::Reg& reg, int base, int indexValue);
     void emitInstruction (const YdspIrFunction& fn, const YdspIrInst& inst, int blockIndex, int instIndex);
+
+    // What emitInstruction is made of. Each returns false for an instruction that is not its own
+    bool emitPlannedLowering (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitMemoryAccess (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitFloatArithmetic (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitIntArithmetic (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitValue (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitConversion (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitComparison (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitLaneMovement (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
+    bool emitMathCall (const YdspIrFunction& fn, const YdspIrInst& inst, YdspInstPosition position);
     void emitTerminator (const YdspIrBlock& block, int blockIndex);
 
     void emitLibmUnary (float (*f32fn) (float), double (*f64fn) (double), const YdspIrInst& inst);

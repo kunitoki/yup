@@ -42,7 +42,7 @@ struct YdspSourceRange
     int startColumn = 0;
     int endLine = 0;
     int endColumn = 0;
-    String sourceId; ///< File path or virtual source name; empty uses the current source.
+    String sourceId;
 };
 
 /** A compilation diagnostic associated with a source range. */
@@ -74,9 +74,6 @@ public:
     YdspDiagnostics() = default;
 
     //==============================================================================
-    /** Returns true if any error diagnostics are present. */
-    bool hasErrors() const noexcept;
-
     /** Returns the number of diagnostics. */
     int getCount() const noexcept;
 
@@ -87,6 +84,7 @@ public:
     /** Stores the source text so that toString() can render source lines with
         a caret marker at the diagnostic position. */
     void setSource (StringRef source);
+
     /** Sets the source text and its file path or virtual name. */
     void setSource (StringRef source, StringRef sourceId);
 
@@ -106,10 +104,16 @@ public:
         most recent compilation - the files a hot-reload host should watch. */
     StringArray getSourceIds() const;
 
+    //==============================================================================
+    /** Returns true if any error diagnostics are present. */
+    bool hasErrors() const noexcept;
+
     /** Adds an error at the given source range. */
     void addError (YdspSourceRange range, StringRef message);
+
     /** Adds a warning at the given source range. */
     void addWarning (YdspSourceRange range, StringRef message);
+
     /** Adds an informational diagnostic at the given source range. */
     void addInfo (YdspSourceRange range, StringRef message);
 
@@ -139,10 +143,12 @@ public:
         wrote. */
     int mark() const noexcept;
 
+    //==============================================================================
     /** Discards every diagnostic added after `marker`, which must come from a
         previous mark() on this object. */
     void rollbackTo (int marker);
 
+    //==============================================================================
     /** Returns a human-readable, multi-line rendering of all diagnostics.
         When source text has been set via setSource(), each diagnostic is
         followed by up to five source lines (two before and two after the issue),
@@ -152,6 +158,7 @@ public:
 
 private:
     std::vector<YdspDiagnostic> items;
+    int errorCount = 0;
     String currentSourceId;
     std::unordered_map<String, String> sources;
 };

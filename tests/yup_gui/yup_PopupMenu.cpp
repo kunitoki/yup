@@ -1179,6 +1179,102 @@ TEST_F (PopupMenuTest, ScrollingWithCustomComponents)
     EXPECT_TRUE (menu->isVisible());
 }
 
+TEST_F (PopupMenuTest, ScrollsPastASeparatorAtTheTop)
+{
+    auto smallParent = std::make_unique<Component> ("smallParent");
+    smallParent->setBounds (0, 0, 220, 130);
+
+    auto menu = PopupMenu::create (PopupMenu::Options().withParentComponent (smallParent.get()).withPosition (Point<int> (10, 10)));
+    for (int i = 1; i <= 30; ++i)
+    {
+        menu->addItem (String ("Item ") + String (i), i);
+
+        if (i % 3 == 0)
+            menu->addSeparator();
+    }
+
+    menu->show();
+    ASSERT_TRUE (menu->needsScrolling());
+
+    MouseEvent mouseEvent (MouseEvent::leftButton, KeyModifiers(), Point<float> (50, 50));
+    MouseWheelData wheelDown (0.0f, -1.0f);
+    for (int i = 0; i < 100; ++i)
+        menu->mouseWheel (mouseEvent, wheelDown);
+
+    EXPECT_FALSE (menu->canScrollDown());
+}
+
+//==============================================================================
+// Keyboard Navigation
+
+TEST_F (PopupMenuTest, SpaceAndKeypadEnterPickTheHighlightedItem)
+{
+    for (const auto key : { KeyPress::spaceKey, KeyPress::kpEnterKey })
+    {
+        auto menu = PopupMenu::create (PopupMenu::Options().withParentComponent (parentComponent.get()).withPosition (Point<int> (10, 10)));
+        menu->addItem (kPopupTestText1, kPopupTestId1);
+        menu->addItem (kPopupTestText2, kPopupTestId2);
+
+        int selectedId = -1;
+        menu->show ([&selectedId] (int itemId)
+        {
+            selectedId = itemId;
+        });
+
+        menu->keyDown (KeyPress (KeyPress::downKey), {});
+        menu->keyDown (KeyPress (KeyPress::downKey), {});
+        menu->keyDown (KeyPress (key), {});
+
+        EXPECT_EQ (kPopupTestId2, selectedId);
+        EXPECT_FALSE (menu->isBeingShown());
+    }
+}
+
+TEST_F (PopupMenuTest, KeyboardScrollsTheHighlightedItemIntoViewWhenWrapping)
+{
+    auto smallParent = std::make_unique<Component> ("smallParent");
+    smallParent->setBounds (0, 0, 220, 130);
+
+    auto menu = PopupMenu::create (PopupMenu::Options().withParentComponent (smallParent.get()).withPosition (Point<int> (10, 10)));
+    for (int i = 1; i <= 40; ++i)
+        menu->addItem (String ("Item ") + String (i), i);
+
+    menu->show();
+    ASSERT_TRUE (menu->needsScrolling());
+
+    const auto& first = **menu->begin();
+    const auto& last = **(menu->end() - 1);
+
+    // Up with nothing highlighted wraps to the last item, scrolled out when the menu opens
+    menu->keyDown (KeyPress (KeyPress::upKey), {});
+    EXPECT_TRUE (last.isHovered);
+    EXPECT_FALSE (last.area.isEmpty());
+
+    // Down from the last item wraps back to the first one
+    menu->keyDown (KeyPress (KeyPress::downKey), {});
+    EXPECT_TRUE (first.isHovered);
+    EXPECT_FALSE (first.area.isEmpty());
+}
+
+TEST_F (PopupMenuTest, LeftGoesBackFromASubmenuWithNothingHighlighted)
+{
+    auto subMenu = PopupMenu::create();
+    subMenu->addItem (kPopupTestText2, kPopupTestId2);
+
+    auto menu = PopupMenu::create (PopupMenu::Options().withParentComponent (parentComponent.get()).withPosition (Point<int> (10, 10)));
+    menu->addSubMenu (kSubMenuText, subMenu);
+    menu->show();
+
+    // The mouse opens the submenu without highlighting any of its items
+    menu->mouseMove (MouseEvent (MouseEvent::noButtons, KeyModifiers(), (*menu->begin())->area.getCenter()));
+    ASSERT_TRUE (menu->isItemShowingSubmenu (0));
+
+    subMenu->keyDown (KeyPress (KeyPress::leftKey), {});
+
+    EXPECT_FALSE (menu->hasVisibleSubmenu());
+    EXPECT_TRUE (menu->isBeingShown());
+}
+
 TEST_F (PopupMenuTest, IsBeingShownReturnsCorrectState)
 {
     auto menu = PopupMenu::create();

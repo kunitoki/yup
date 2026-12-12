@@ -83,7 +83,7 @@ int loopDistCountWidenedOp (const YdspIrFunction& fn, YdspIrOp op)
     return count;
 }
 
-YdspAudioGraph loopDistCompileGraph (StringRef source, YdspCompiler& compiler, const YdspCompileOptions& options = {})
+std::unique_ptr<YdspAudioGraph> loopDistCompileGraph (StringRef source, YdspCompiler& compiler, const YdspCompileOptions& options = {})
 {
     auto result = compiler.compile (source, options);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
@@ -325,8 +325,9 @@ TEST (YdspLoopDistributionTests, DistributesAndVectorizesDistortionAcrossBlockSi
         SCOPED_TRACE (blockSize);
 
         YdspCompiler compiler;
-        auto graph = loopDistCompileGraph (source, compiler);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = loopDistCompileGraph (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, blockSize).wasOk());
 
 #if ! YUP_WASM
@@ -387,8 +388,9 @@ TEST (YdspLoopDistributionTests, DistributesAndVectorizesCompressorAcrossBlockSi
         SCOPED_TRACE (blockSize);
 
         YdspCompiler compiler;
-        auto graph = loopDistCompileGraph (source, compiler);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = loopDistCompileGraph (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, blockSize).wasOk());
 
 #if ! YUP_WASM
@@ -446,11 +448,13 @@ TEST (YdspLoopDistributionTests, DistributedCompressorGivesTheSameSamplesAtEvery
     const auto render = [&] (int blockSize)
     {
         YdspCompiler compiler;
-        auto graph = loopDistCompileGraph (source, compiler);
+        auto graphOwner = loopDistCompileGraph (source, compiler);
         std::vector<float> output (static_cast<size_t> (totalSamples), 0.0f);
 
-        if (! graph.isValid() || ! graph.prepare (48000.0, 512).wasOk())
+        if (graphOwner == nullptr || ! graphOwner->prepare (48000.0, 512).wasOk())
             return output;
+
+        auto& graph = *graphOwner;
 
         for (int offset = 0; offset < totalSamples; offset += blockSize)
             loopDistRunBlock (graph, input.data() + offset, output.data() + offset, std::min (blockSize, totalSamples - offset));
@@ -500,8 +504,9 @@ TEST (YdspLoopDistributionTests, DistributesArithmeticHeavyStatelessStageWithout
         SCOPED_TRACE (blockSize);
 
         YdspCompiler compiler;
-        auto graph = loopDistCompileGraph (source, compiler);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = loopDistCompileGraph (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, blockSize).wasOk());
 
         const auto input = loopDistMakeSignal (blockSize);
@@ -563,8 +568,9 @@ TEST (YdspLoopDistributionTests, DistributesBothPreAndPostStatefulStages)
         SCOPED_TRACE (blockSize);
 
         YdspCompiler compiler;
-        auto graph = loopDistCompileGraph (source, compiler);
-        ASSERT_TRUE (graph.isValid());
+        auto graphOwner = loopDistCompileGraph (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
         ASSERT_TRUE (graph.prepare (48000.0, blockSize).wasOk());
 
         const auto input = loopDistMakeSignal (blockSize);
@@ -605,11 +611,13 @@ TEST (YdspLoopDistributionTests, OverlappingHostBuffersMatchScalarOrder)
             baselineOptions.optimizationTier = YdspOptimizationTier::baseline;
 
             YdspCompiler compiler;
-            auto scalarGraph = loopDistCompileGraph (source, compiler, baselineOptions);
-            auto optGraph = loopDistCompileGraph (source, compiler);
+            auto scalarGraphOwner = loopDistCompileGraph (source, compiler, baselineOptions);
+            ASSERT_TRUE (scalarGraphOwner != nullptr);
+            auto& scalarGraph = *scalarGraphOwner;
+            auto optGraphOwner = loopDistCompileGraph (source, compiler);
+            ASSERT_TRUE (optGraphOwner != nullptr);
+            auto& optGraph = *optGraphOwner;
 
-            ASSERT_TRUE (scalarGraph.isValid());
-            ASSERT_TRUE (optGraph.isValid());
             ASSERT_TRUE (scalarGraph.prepare (48000.0, 256).wasOk());
             ASSERT_TRUE (optGraph.prepare (48000.0, 256).wasOk());
 
@@ -695,10 +703,12 @@ TEST (YdspLoopDistributionTests, DistributesThreeStageModulatedFilterAndMatchesR
         baselineOptions.fastMath = false;
 
         YdspCompiler compiler;
-        auto refGraph = loopDistCompileGraph (source, compiler, baselineOptions);
-        auto optGraph = loopDistCompileGraph (source, compiler);
-        ASSERT_TRUE (refGraph.isValid());
-        ASSERT_TRUE (optGraph.isValid());
+        auto refGraphOwner = loopDistCompileGraph (source, compiler, baselineOptions);
+        ASSERT_TRUE (refGraphOwner != nullptr);
+        auto& refGraph = *refGraphOwner;
+        auto optGraphOwner = loopDistCompileGraph (source, compiler);
+        ASSERT_TRUE (optGraphOwner != nullptr);
+        auto& optGraph = *optGraphOwner;
         ASSERT_TRUE (refGraph.prepare (48000.0, blockSize).wasOk());
         ASSERT_TRUE (optGraph.prepare (48000.0, blockSize).wasOk());
 
@@ -769,10 +779,12 @@ TEST (YdspLoopDistributionTests, DistributesFourAccumulatorFmPadWhenStatelessHas
         baselineOptions.fastMath = false;
 
         YdspCompiler compiler;
-        auto refGraph = loopDistCompileGraph (source, compiler, baselineOptions);
-        auto optGraph = loopDistCompileGraph (source, compiler);
-        ASSERT_TRUE (refGraph.isValid());
-        ASSERT_TRUE (optGraph.isValid());
+        auto refGraphOwner = loopDistCompileGraph (source, compiler, baselineOptions);
+        ASSERT_TRUE (refGraphOwner != nullptr);
+        auto& refGraph = *refGraphOwner;
+        auto optGraphOwner = loopDistCompileGraph (source, compiler);
+        ASSERT_TRUE (optGraphOwner != nullptr);
+        auto& optGraph = *optGraphOwner;
         ASSERT_TRUE (refGraph.prepare (48000.0, blockSize).wasOk());
         ASSERT_TRUE (optGraph.prepare (48000.0, blockSize).wasOk());
 

@@ -24,29 +24,26 @@
 namespace yup
 {
 
-// Forward declaration (defined in compiler/yup_YdspDiagnostics.h).
 class YdspDiagnostics;
+struct YdspGraphDescription;
 
 //==============================================================================
 /** A compiled YDSP patch ready to run in the audio callback.
 
-    Creation (YdspCompiler::compile) and prepare() must happen on the
-    control thread. process() is the realtime entry point: it performs no
-    heap allocation, takes no locks, and never throws.
+    A graph is made by YdspCompiler::compile, YdspBundle::instantiate or
+    YdspPatch::instantiate, which return it in a std::unique_ptr: one that exists
+    is always ready to prepare. Creation and prepare() must happen on the control
+    thread. process() is the realtime entry point: it performs no heap allocation,
+    takes no locks, and never throws.
 
-    @see YdspCompiler
+    @see YdspCompiler, YdspPatch
 */
 class YUP_API YdspAudioGraph
 {
 public:
-    /** Constructs an invalid graph (as returned by a failed compile). */
-    YdspAudioGraph();
-
+    //==============================================================================
     /** Destructor. */
     ~YdspAudioGraph();
-
-    YdspAudioGraph (YdspAudioGraph&&) noexcept;
-    YdspAudioGraph& operator= (YdspAudioGraph&&) noexcept;
 
     //==============================================================================
     /** Switches MIDI ingestion to MPE, using the given zone layout.
@@ -83,13 +80,19 @@ public:
     void setLegacyMidiMode (int pitchbendRangeSemitones = 2);
 
     //==============================================================================
-    /** Returns true if this graph was produced by a successful compile. */
-    bool isValid() const noexcept;
+    /** Pre-registers the compiled wasm kernels in the calling JS realm.
 
-    /** Returns bytes reserved for shared intermediate stream and mix buffers.
-        Excludes state, delay lines and per-voice/resampler buffers. Zero before
-        prepare(); query only while preparation is not running. */
-    size_t getScratchMemorySizeBytes() const noexcept;
+        On wasm targets each JS realm (the main thread, and the audio-worklet
+        thread, which is its own realm) instantiates its own copy of the
+        generated kernels. This call registers every kernel in the current
+        realm up front, so the first audio block does not pay the one-time
+        instantiation cost. It is idempotent (kernels already registered are
+        left untouched) and a no-op on desktop, where kernels are native code
+        and are always invoked directly.
+
+        @warning This is a no-op on anything else than Emscripten/WebAssembly.
+    */
+    void prewarmKernels();
 
     /** Preallocates all state, buffer and parameter memory.
 
@@ -126,41 +129,6 @@ public:
         process() blocks (not from the realtime audio thread).
     */
     void reset();
-
-    /** Enables or pauses recording in a graph compiled with enableTracing.
-        May be called concurrently with process(). Already queued messages remain
-        available. Has no effect when tracing was compiled out. */
-    void setTracingEnabled (bool enabled) noexcept;
-
-    /** Drains and formats queued trace messages on the calling control thread.
-        Never call on the audio thread: this allocates strings. Exactly one
-        consumer may drain or print, concurrently with one process() producer.
-        Stop both before prepare(), reset(), moving or destroying the graph.
-        At most 256 records are drained per call; a full queue drops new records.
-        Init, event and process messages share the same queue in execution order. */
-    StringArray drainTraceMessages();
-
-    /** Drains and prints trace messages to stdout on the calling control thread.
-        Call periodically from a host timer or control loop, never from process().
-        Uses the same single-consumer contract as drainTraceMessages(). */
-    void printTraceMessages();
-
-    /** Returns the number of trace records dropped since prepare(). Thread-safe. */
-    uint64_t getDroppedTraceCount() const noexcept;
-
-    /** Pre-registers the compiled wasm kernels in the calling JS realm.
-
-        On wasm targets each JS realm (the main thread, and the audio-worklet
-        thread, which is its own realm) instantiates its own copy of the
-        generated kernels. This call registers every kernel in the current
-        realm up front, so the first audio block does not pay the one-time
-        instantiation cost. It is idempotent (kernels already registered are
-        left untouched) and a no-op on desktop, where kernels are native code
-        and are always invoked directly.
-
-        @warning This is a no-op on anything else than Emscripten/WebAssembly.
-    */
-    void prewarmKernels();
 
     /** Processes one block described by non-owning request spans.
 
@@ -208,7 +176,6 @@ public:
     */
     int getLatencySamples() const noexcept;
 
-    //==============================================================================
     /** Returns how many voices of a node will run on the next block.
 
         Counts the voices the scheduler would not skip: a voice is inactive only
@@ -218,41 +185,10 @@ public:
         returns its full voice count. Returns 0 for an unknown node name.
 
         Useful as a voice meter, and the observable side of the voice-skipping
-        optimisation: this shares the scheduler's predicate exactly, so the
+        optimization: this shares the scheduler's predicate exactly, so the
         reported count can never disagree with what actually ran.
     */
     int getActiveVoiceCount (StringRef nodeName) const noexcept;
-
-    //==============================================================================
-    /** Returns the number of MIDI/automation events dropped so far because a
-        per-voice or per-node per-block queue overflowed its fixed capacity.
-
-        The host may log this count to warn the user that the patch is being
-        fed more events than it can handle. The count is reset to 0 on prepare()
-        and reset(), so it is always the number of events dropped since the last
-        prepare() or reset() call. The count is never decremented, so it is safe
-        to read from the audio thread without locking, and it is never reset on
-        process() (which would be racy) - the host must call reset() to clear it.
-    */
-    uint64_t getDroppedEventCount() const noexcept;
-
-    /** Returns the number of `emit`ted output events dropped so far because a
-        node's per-block output-event queue overflowed its fixed capacity
-        (`maxOutputEventsPerBlock` on prepare()).
-
-        Unlike getDroppedEventCount(), which reads one graph-wide counter,
-        this sums each node's own counter, since every node owns its output-
-        event queue independently. Read from the audio thread without
-        locking; never decremented.
-    */
-    uint64_t getDroppedOutputEventCount() const noexcept;
-
-    /** Returns a conservative byte capacity for a host MidiBuffer receiving one
-        process() call's output. Call after prepare(), on the control thread,
-        and reserve this many bytes before processing to avoid reallocations.
-        The host must clear the buffer before each process() call.
-    */
-    size_t getMidiOutputBufferSizeBytes() const noexcept;
 
     //==============================================================================
     /** Returns the number of input streams declared by the graph. */
@@ -415,7 +351,67 @@ public:
     int64_t getIntOutputValueBySlot (int slot) const noexcept;
 
     //==============================================================================
-    /** Returns the optimiser's worst-case execution report. */
+    /** Returns the number of MIDI/automation events dropped so far because a
+        per-voice or per-node per-block queue overflowed its fixed capacity.
+
+        The host may log this count to warn the user that the patch is being
+        fed more events than it can handle. The count is reset to 0 on prepare()
+        and reset(), so it is always the number of events dropped since the last
+        prepare() or reset() call. The count is never decremented, so it is safe
+        to read from the audio thread without locking, and it is never reset on
+        process() (which would be racy) - the host must call reset() to clear it.
+    */
+    uint64_t getDroppedEventCount() const noexcept;
+
+    /** Returns the number of `emit`ted output events dropped so far because a
+        node's per-block output-event queue overflowed its fixed capacity
+        (`maxOutputEventsPerBlock` on prepare()).
+
+        Unlike getDroppedEventCount(), which reads one graph-wide counter,
+        this sums each node's own counter, since every node owns its output-
+        event queue independently. Read from the audio thread without
+        locking; never decremented.
+    */
+    uint64_t getDroppedOutputEventCount() const noexcept;
+
+    //==============================================================================
+    /** Returns a conservative byte capacity for a host MidiBuffer receiving one
+        process() call's output. Call after prepare(), on the control thread,
+        and reserve this many bytes before processing to avoid reallocations.
+        The host must clear the buffer before each process() call.
+    */
+    size_t getMidiOutputBufferSizeBytes() const noexcept;
+
+    //==============================================================================
+    /** Enables or pauses recording in a graph compiled with enableTracing.
+        May be called concurrently with process(). Already queued messages remain
+        available. Has no effect when tracing was compiled out. */
+    void setTracingEnabled (bool enabled) noexcept;
+
+    /** Drains and formats queued trace messages on the calling control thread.
+        Never call on the audio thread: this allocates strings. Exactly one
+        consumer may drain or print, concurrently with one process() producer.
+        Stop both before prepare(), reset(), moving or destroying the graph.
+        At most 256 records are drained per call; a full queue drops new records.
+        Init, event and process messages share the same queue in execution order. */
+    StringArray drainTraceMessages();
+
+    /** Drains and prints trace messages to stdout on the calling control thread.
+        Call periodically from a host timer or control loop, never from process().
+        Uses the same single-consumer contract as drainTraceMessages(). */
+    void printTraceMessages();
+
+    /** Returns the number of trace records dropped since prepare(). Thread-safe. */
+    uint64_t getDroppedTraceCount() const noexcept;
+
+    //==============================================================================
+    /** Returns bytes reserved for shared intermediate stream and mix buffers.
+        Excludes state, delay lines and per-voice/resampler buffers. Zero before
+        prepare(); query only while preparation is not running. */
+    size_t getScratchMemorySizeBytes() const noexcept;
+
+    //==============================================================================
+    /** Returns the optimizer's worst-case execution report. */
     const YdspExecutionReport& getExecutionReport() const noexcept;
 
     /** Returns the diagnostics produced during compilation (empty on success). */
@@ -423,9 +419,134 @@ public:
 
 private:
     friend class YdspCompiler;
+    friend class YdspPatch;
 
-    struct Pimpl;
-    std::unique_ptr<Pimpl> pimpl;
+    using Node = detail::YdspGraphNode;
+    using StreamConnection = detail::YdspStreamConnection;
+    using VoiceGroup = detail::YdspVoiceGroup;
+
+    //==============================================================================
+    YdspAudioGraph();
+
+    /** Creates the graph of a description. `kernels` is the table the `function` indices of
+        the description address, and `kernelOwner` what their code lives in, if anything. */
+    static ResultValue<std::unique_ptr<YdspAudioGraph>> create (const YdspGraphDescription& description,
+                                                                const std::vector<YdspCompiledKernel>& kernels,
+                                                                std::unique_ptr<detail::YdspKernelOwner> kernelOwner);
+
+    //==============================================================================
+    // Building: what a description becomes, once
+
+    Result build (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels);
+    void buildNodes (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels);
+    void buildVoiceGroups (const YdspGraphDescription& description);
+    void buildEventRoutes (const YdspGraphDescription& description);
+    void buildStreamConnections (const YdspGraphDescription& description);
+    void buildParameters (const YdspGraphDescription& description);
+    void buildMeters (const YdspGraphDescription& description);
+
+    //==============================================================================
+    // Preparing: the memory of the nodes, for a sample rate and a block size
+
+    Result checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock) const;
+    void prepareNodes (int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock);
+    void planScratch();
+    void prepareOutputIsolation (int maxBlockSize);
+    void prepareBatchKernels (int maxBlockSize);
+
+    //==============================================================================
+    // Processing: one block
+
+    YdspProcessResult checkRequest (const YdspProcessRequest& request) const;
+    void queueBlockEvents (const YdspProcessRequest& request);
+    void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
+
+    //==============================================================================
+    // Parameters
+
+    template <typename Value>
+    void queueParameter (int slot, YdspValueType type, Value value) noexcept
+    {
+        if (! parameterBank.writeParameter (slot, type, value))
+            droppedEventCount.fetch_add (1, std::memory_order_relaxed);
+    }
+
+    void copyGraphParameters (const Node& node) noexcept;
+    void applyAutomation (Node& node, const Node::PendingAutomation& autoEvent, const YdspKernelContext& ctx);
+    void snapshotAutomationParams (Node& node, const YdspKernelContext& ctx);
+    void restoreAutomationParams (Node& node, const YdspKernelContext& ctx);
+
+    //==============================================================================
+    // Streams: what a node reads, before its kernel runs, and what the graph outputs
+
+    const void* connectionSourceData (const StreamConnection& connection, Span<const YdspInputBuffer> inputs) const noexcept;
+    const void* connectionSourceAtVoice (const StreamConnection& connection, Span<const YdspInputBuffer> inputs, int voice) const noexcept;
+    void resolveNodeInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize);
+    void mixNodeInput (Node& node, int s, Span<const YdspInputBuffer> inputs, int blockSize);
+    void resolveGroupMemberInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize, int voice);
+    void mixGraphOutputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize);
+
+    bool outputsOverlapInputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept;
+    void copyOutputs (Span<YdspOutputBuffer> destination, Span<YdspOutputBuffer> source, int blockSize) const noexcept;
+
+    //==============================================================================
+    // Kernels: running the voices of a node, split where its events fall
+
+    void runInitKernels();
+    void invokeEventHandler (Node& node, const Node::PendingHandlerCall& call, const YdspKernelContext& ctx);
+    void processPolyphonicGroup (VoiceGroup& group,
+                                 int topoStart,
+                                 YdspKernelContext& ctx,
+                                 Span<const YdspInputBuffer> inputs,
+                                 Span<YdspOutputBuffer> outputs,
+                                 int blockSize,
+                                 MidiBuffer* midiOut);
+    void processNodeWithSplits (Node& node, YdspKernelContext& ctx, int blockSize);
+    void runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, const int* voices, size_t count, int blockSize);
+    void runNodeVoice (Node& node, YdspKernelContext& ctx, int voice, int blockSize, bool clearIdlePolyScratch = false);
+    void runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic);
+    bool voiceIsIdle (const Node& node, int voice) const noexcept;
+    void clearVoiceSpan (Node& node, int offset, int length, bool polyphonic);
+    void silenceVoice (Node& node, YdspKernelContext& ctx);
+
+    //==============================================================================
+    // What the kernels of the nodes live in. Null for a generated program.
+    std::unique_ptr<detail::YdspKernelOwner> kernelOwner;
+
+    double sampleRate = 44100.0;
+    int maxBlockSize = 0;
+    int latencySamples = 0;
+
+    YdspExecutionReport report;
+    YdspDiagnostics diagnostics;
+    YdspTraceQueue traceQueue;
+
+    std::vector<Node> nodes;
+    std::vector<VoiceGroup> voiceGroups;
+    std::vector<int> topoOrder;
+
+    detail::YdspParameterBank parameterBank;
+    std::vector<std::vector<std::pair<int, int>>> paramSlotToNode;
+
+    std::vector<YdspValueType> inputStreamTypes;
+    std::vector<YdspValueType> outputStreamTypes;
+
+    std::vector<StreamConnection> graphOutputSources;
+    std::vector<int> graphOutputSourceStart;
+    std::vector<bool> graphOutputDirect;
+    bool hasMixedGraphOutputs = false; // some output is not written straight by one node
+
+    detail::YdspAlignedBytes state;
+    detail::YdspAlignedBytes scratch;
+
+    // Stand-ins for the host output buffers, used for a block whose outputs
+    // overlap its inputs. Empty when the graph is one kernel, which keeps the
+    // scalar read/write order on its own.
+    detail::YdspAlignedBytes isolatedOutputData;
+    std::vector<YdspOutputBuffer> isolatedOutputs;
+
+    std::atomic<uint64_t> droppedEventCount { 0 };
+    detail::YdspEventRouter eventRouter { nodes, voiceGroups, droppedEventCount };
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspAudioGraph)
 };

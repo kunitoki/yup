@@ -73,7 +73,7 @@ protected:
         description.vendor = "YUP";
         description.version = "1.0.0";
         description.category = "Instrument";
-        description.identifier = "org.yup.synth";
+        description.identifier = "audio.yup.synth";
         description.fileOrBundlePath = file.getFullPathName();
         description.isInstrument = true;
         description.numOutputChannels = 2;
@@ -189,7 +189,7 @@ TEST_F (AudioPluginDatabaseTests, SandboxPreferencesFallBackToDefaultAndSurviveR
 {
     const auto description = makeDescription (plugin);
     auto other = description;
-    other.identifier = "org.yup.other";
+    other.identifier = "audio.yup.other";
 
     EXPECT_FALSE (database.getDefaultRunSandboxed());
     EXPECT_FALSE (database.shouldRunSandboxed (description));
@@ -319,7 +319,7 @@ TEST_F (AudioPluginDatabaseTests, FailedWritesRollBack)
     ASSERT_TRUE (database.open (databaseFile()).wasOk());
 
     auto other = makeDescription (plugin);
-    other.identifier = "org.yup.other";
+    other.identifier = "audio.yup.other";
 
     EXPECT_TRUE (database.storeScanResult (plugin, AudioPluginFormatType::clap, { makeDescription (plugin), other }).failed());
     EXPECT_TRUE (database.storeScanFailure (plugin, AudioPluginFormatType::clap, AudioPluginDatabase::FailureReason::error, "broken").failed());

@@ -37,6 +37,8 @@ void YdspIrBuilder::lowerStatements (const std::vector<std::unique_ptr<YdspStmt>
 
 void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
 {
+    const ScopedSourceLine sourceLine (*this, stmt.location);
+
     switch (stmt.kind)
     {
         case YdspStmtKind::block:

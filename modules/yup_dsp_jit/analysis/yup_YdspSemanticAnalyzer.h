@@ -31,7 +31,7 @@ namespace yup
     realtime-safety rules (statically-bounded loops, no recursion, correct
     sample/block mode usage, parameter read/write rules), validates the graph
     (arity analysis for the Faust algebra, connection resolution, topological
-    order) and produces a YdspAnalyzedProgram consumed by the optimiser and
+    order) and produces a YdspAnalyzedProgram consumed by the optimizer and
     the asmjit backend.
 */
 class YdspSemanticAnalyzer
@@ -66,7 +66,7 @@ private:
     void substituteConstants (const std::vector<YdspStmtPtr>& body) const;
     void resolveStateArraySizes (YdspProcessorDecl& processor);
     void substituteArraySizeCalls (YdspProcessorDecl& processor);
-    void lowerStateInitialisers (YdspProcessorDecl& processor);
+    void lowerStateInitializers (YdspProcessorDecl& processor);
     void applyInitAnnotationDefaults (std::vector<YdspEndpointDecl>& endpoints);
     void applySmoothingAnnotations (YdspProcessorDecl& processor);
 

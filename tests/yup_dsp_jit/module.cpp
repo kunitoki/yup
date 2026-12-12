@@ -48,4 +48,11 @@
 #include "yup_SleefLibraryTests.cpp"
 #endif
 
+#include "yup_YdspKernelSupportTests.cpp"
+#include "yup_YdspCCodegenTests.cpp"
+#include "yup_YdspSourceGenerationTests.cpp"
+#include "yup_YdspGeneratedProgramTests.cpp"
+#include "yup_YdspGraphDescriptionTests.cpp"
+#include "yup_YdspProcessorTests.cpp"
+
 #include "yup_YdspBenchmarkTests.cpp"

@@ -619,7 +619,7 @@ public:
 
         const auto graphOutputs = graph != nullptr ? graph->getOutputStreamCount() : 0;
 
-        if (graph == nullptr || ! graph->isValid() || graphOutputs < 1 || graphOutputs > 2)
+        if (graph == nullptr || graphOutputs < 1 || graphOutputs > 2)
         {
             for (int sample = 0; sample < numSamples; ++sample)
                 for (int channel = 0; channel < numOutputChannels; ++channel)
@@ -971,9 +971,7 @@ private:
                 return;
             }
 
-            auto compiled = std::move (result).getValue();
-
-            cached = std::make_shared<yup::YdspAudioGraph> (std::move (compiled));
+            cached = std::move (result).getValue();
         }
 
         graph = cached;
@@ -1085,7 +1083,7 @@ private:
             return;
         }
 
-        auto graph = std::make_shared<yup::YdspAudioGraph> (std::move (result).getValue());
+        std::shared_ptr<yup::YdspAudioGraph> graph = std::move (result).getValue();
 
         if (deviceBufferSize > 0)
             graph->prepare (deviceSampleRate, deviceBufferSize);

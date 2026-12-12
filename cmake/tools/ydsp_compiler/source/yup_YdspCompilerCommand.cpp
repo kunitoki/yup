@@ -53,7 +53,9 @@ int runYdspCompilerCommand (int argc, char** argv)
 {
     File input;
     File output;
+    File dependencyFile;
     bool fastMath = false;
+    bool listing = false;
     String mainOverride;
     std::vector<YdspTargetTriple> targets;
 
@@ -64,6 +66,12 @@ int runYdspCompilerCommand (int argc, char** argv)
         if (argument == "--fast-math")
         {
             fastMath = true;
+            continue;
+        }
+
+        if (argument == "--listing")
+        {
+            listing = true;
             continue;
         }
 
@@ -92,6 +100,12 @@ int runYdspCompilerCommand (int argc, char** argv)
             continue;
         }
 
+        if (argument == "--depfile" && i + 1 < argc)
+        {
+            dependencyFile = File::getCurrentWorkingDirectory().getChildFile (argv[++i]);
+            continue;
+        }
+
         if (input == File() && ! argument.startsWithChar ('-'))
         {
             input = File::getCurrentWorkingDirectory().getChildFile (argument);
@@ -113,6 +127,7 @@ int runYdspCompilerCommand (int argc, char** argv)
 
     YdspBundleCompileOptions options;
     options.fastMath = fastMath;
+    options.emitAssemblyListing = listing;
     options.nativeTargets = std::move (targets);
 
     if (! input.existsAsFile() || (! input.hasFileExtension ("ydsp;ydsp-project"))
@@ -134,6 +149,12 @@ int runYdspCompilerCommand (int argc, char** argv)
     if (saved.failed())
     {
         std::cerr << saved.getErrorMessage().toStdString() << "\n";
+        return 3;
+    }
+
+    if (dependencyFile != File() && ! writeYdspDependencyFile (dependencyFile, output, input, compiler.getDiagnostics().getSourceIds()))
+    {
+        std::cerr << "Failed to write " << dependencyFile.getFullPathName().toStdString() << "\n";
         return 3;
     }
 

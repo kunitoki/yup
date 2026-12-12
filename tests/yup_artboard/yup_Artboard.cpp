@@ -2742,25 +2742,6 @@ TEST_F (ArtboardInputTests, WheelScrollsScrollView)
     EXPECT_NEAR (initialTop, scrollItemTop(), 0.5f);
 }
 
-TEST_F (ArtboardInputTests, WheelOutsideBoundsIsIgnored)
-{
-    // Unscaled and pinned top left in a shorter component, the bottom of the
-    // viewport hangs below the component's bounds.
-    artboard->setFitting (Fitting::none);
-    artboard->setJustification (Justification::topLeft);
-    artboard->setBounds (0.0f, 0.0f, 400.0f, 300.0f);
-    settle();
-
-    const auto initialTop = scrollItemTop();
-
-    wheel ({ 120.0f, 320.0f }, -1.0f);
-    EXPECT_NEAR (initialTop, scrollItemTop(), 0.5f);
-
-    // The same wheel inside the bounds does scroll.
-    wheel ({ 120.0f, 250.0f }, -1.0f);
-    EXPECT_LT (scrollItemTop(), initialTop - 1.0f);
-}
-
 TEST_F (ArtboardInputTests, WantsKeyboardFocusFollowsFocusNodes)
 {
     EXPECT_TRUE (artboard->getWantsKeyboardFocus());

@@ -101,8 +101,8 @@ public:
 
     /** Registers every kernel in `kernelIds`/`modules` in the calling realm.
         
-        Call from a realm before it runs the graph — e.g. post a function to the
-        audio-worklet thread — to avoid the one-time instantiation cost on the
+        Call from a realm before it runs the graph - e.g. post a function to the
+        audio-worklet thread - to avoid the one-time instantiation cost on the
         first audio block.
 
         @warning This is only a performance hint for WASM, it is a no-op on native asmjit.

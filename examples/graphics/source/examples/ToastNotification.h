@@ -47,7 +47,7 @@ public:
     {
         auto* toasts = yup::ToastNotification::getInstance();
         toasts->setAppName ("YUP Graphics Demo");
-        toasts->setAppUserModelId (yup::ToastNotification::configureAUMI ("org.yup", "yup_graphics"));
+        toasts->setAppUserModelId (yup::ToastNotification::configureAUMI ("audio.yup", "yup_graphics"));
 
         // --- Title ---
         titleLabel = std::make_unique<yup::Label> ("titleLabel");

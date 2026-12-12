@@ -58,6 +58,44 @@ constexpr auto compilerOptionsSource = R"YDSP(
 
 //==============================================================================
 
+TEST (YdspCompilerOptionsTests, DiagnosticsReceiveTheAssemblyOnlyWhenAskedFor)
+{
+    const auto countInfos = [] (const YdspDiagnostics& diagnostics)
+    {
+        int count = 0;
+
+        for (int i = 0; i < diagnostics.getCount(); ++i)
+            if (diagnostics.getItem (i).severity == YdspSeverity::info)
+                ++count;
+
+        return count;
+    };
+
+    YdspCompiler quietCompiler;
+    ASSERT_TRUE (quietCompiler.compile (compilerOptionsSource).wasOk());
+    EXPECT_EQ (0, countInfos (quietCompiler.getDiagnostics()));
+
+    YdspCompileOptions options;
+    options.emitAssemblyListing = true;
+
+    YdspCompiler listingCompiler;
+    ASSERT_TRUE (listingCompiler.compile (compilerOptionsSource, options).wasOk());
+    EXPECT_GT (countInfos (listingCompiler.getDiagnostics()), 0);
+
+    YdspBundleCompileOptions bundleOptions;
+    bundleOptions.includeWasm = true;
+
+    YdspCompiler bundleCompiler;
+    const auto quietBundle = bundleCompiler.compileBundle (compilerOptionsSource, bundleOptions);
+    ASSERT_TRUE (quietBundle.wasOk());
+    EXPECT_EQ (0, countInfos (quietBundle.getReference().getDiagnostics()));
+
+    bundleOptions.emitAssemblyListing = true;
+    const auto listingBundle = bundleCompiler.compileBundle (compilerOptionsSource, bundleOptions);
+    ASSERT_TRUE (listingBundle.wasOk());
+    EXPECT_GT (countInfos (listingBundle.getReference().getDiagnostics()), 0);
+}
+
 TEST (YdspCompilerOptionsTests, BaselineScalarTierLeavesTheKernelScalar)
 {
     YdspCompileOptions options;
@@ -85,7 +123,8 @@ TEST (YdspCompilerOptionsTests, BaselineScalarTierLeavesTheKernelScalar)
     EXPECT_FALSE (optimizationReport.cacheHit);
     EXPECT_TRUE (optimizationReport.cacheDecision.contains ("No persistent"));
 
-    const auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    const auto& graph = *graphOwner;
     ASSERT_FALSE (graph.getExecutionReport().getKernels().empty());
     EXPECT_FALSE (graph.getExecutionReport().getKernels().front().vectorized);
     EXPECT_FALSE (graph.getExecutionReport().getKernels().front().unrolled);
@@ -138,14 +177,15 @@ TEST (YdspCompilerOptionsTests, ScalarFloat32ExpInlinePathIsUsedUnderFastMathOnA
     options.optimizationTier = YdspOptimizationTier::baseline;
     options.targetPolicy = YdspTargetPolicy::baseline;
     options.baselineTarget = YdspNativeTarget::scalar;
+    options.emitAssemblyListing = true;
 
     options.fastMath = false;
     YdspCompiler strictCompiler;
     auto strictResult = strictCompiler.compile (source, options);
     ASSERT_TRUE (strictResult.wasOk()) << strictCompiler.getDiagnostics().toString();
 
-    const auto strictGraph = std::move (strictResult).getValue();
-    ASSERT_TRUE (strictGraph.isValid());
+    auto strictGraphOwner = std::move (strictResult).getValue();
+    const auto& strictGraph = *strictGraphOwner;
     const auto strictListing = strictGraph.getDiagnostics().toString();
     EXPECT_TRUE (strictListing.contains ("blr"));
     EXPECT_FALSE (strictListing.contains ("fmadd"));
@@ -155,8 +195,8 @@ TEST (YdspCompilerOptionsTests, ScalarFloat32ExpInlinePathIsUsedUnderFastMathOnA
     auto fastResult = fastCompiler.compile (source, options);
     ASSERT_TRUE (fastResult.wasOk()) << fastCompiler.getDiagnostics().toString();
 
-    const auto fastGraph = std::move (fastResult).getValue();
-    ASSERT_TRUE (fastGraph.isValid());
+    auto fastGraphOwner = std::move (fastResult).getValue();
+    const auto& fastGraph = *fastGraphOwner;
     const auto fastListing = fastGraph.getDiagnostics().toString();
     EXPECT_FALSE (fastListing.contains ("blr")) << "inline fastMath exp must eliminate the libm call";
 
@@ -165,12 +205,21 @@ TEST (YdspCompilerOptionsTests, ScalarFloat32ExpInlinePathIsUsedUnderFastMathOnA
     auto hostScalarResult = hostScalarCompiler.compile (source, options);
     ASSERT_TRUE (hostScalarResult.wasOk()) << hostScalarCompiler.getDiagnostics().toString();
 
-    const auto hostScalarGraph = std::move (hostScalarResult).getValue();
-    ASSERT_TRUE (hostScalarGraph.isValid());
+    auto hostScalarGraphOwner = std::move (hostScalarResult).getValue();
+    const auto& hostScalarGraph = *hostScalarGraphOwner;
     const auto hostScalarListing = hostScalarGraph.getDiagnostics().toString();
     EXPECT_FALSE (hostScalarListing.contains ("blr"));
     EXPECT_TRUE (hostScalarListing.contains ("fmadd")) << "the inline fastMath exp polynomial must use fmadd on AArch64";
 #endif
+}
+
+TEST (YdspCompilerOptionsTests, RejectsSourcesPastTheSizeLimit)
+{
+    YdspCompiler compiler;
+    const auto source = String::repeatedString (" ", static_cast<int> (YdspInputLimits::maxSourceBytes) + 1);
+
+    EXPECT_FALSE (compiler.compile (source).wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("Source is too large"));
 }
 
 TEST (YdspCompilerOptionsTests, ValidationAcceptsLibrariesWithoutAnExecutableGraph)

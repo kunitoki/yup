@@ -27,35 +27,6 @@ namespace yup
 namespace
 {
 
-bool isSlpVectorMathOp (YdspIrOp op) noexcept
-{
-    switch (op)
-    {
-        case YdspIrOp::sinF:
-        case YdspIrOp::cosF:
-        case YdspIrOp::tanF:
-        case YdspIrOp::asinF:
-        case YdspIrOp::acosF:
-        case YdspIrOp::atanF:
-        case YdspIrOp::sinhF:
-        case YdspIrOp::coshF:
-        case YdspIrOp::tanhF:
-        case YdspIrOp::asinhF:
-        case YdspIrOp::acoshF:
-        case YdspIrOp::atanhF:
-        case YdspIrOp::expF:
-        case YdspIrOp::logF:
-        case YdspIrOp::log10F:
-        case YdspIrOp::powF:
-        case YdspIrOp::atan2F:
-        case YdspIrOp::fmodF:
-            return true;
-
-        default:
-            return false;
-    }
-}
-
 bool isSlpFloatOp (YdspIrOp op, bool allowVectorMath, bool allowPackedFma, bool allowFastMath) noexcept
 {
     switch (op)
@@ -83,7 +54,7 @@ bool isSlpFloatOp (YdspIrOp op, bool allowVectorMath, bool allowPackedFma, bool 
 
         default:
             return (allowFastMath && isInlineFastMathTranscendental (op))
-                || (allowVectorMath && isSlpVectorMathOp (op));
+                || (allowVectorMath && isTranscendental (op));
     }
 }
 

@@ -139,8 +139,17 @@ bool YdspSemanticAnalyzer::orderGraphsByDependency (const YdspProgram& program, 
                 continue;
             }
 
-            if (marks[static_cast<size_t> (target)] == Mark::unvisited)
-                visit (target);
+            if (marks[static_cast<size_t> (target)] != Mark::unvisited)
+                continue;
+
+            if (stack.size() >= static_cast<size_t> (YdspRecursionGuard::maxDepth))
+            {
+                error (node.location, "Graph '" + program.graphs[static_cast<size_t> (target)].name + "' is nested too deeply");
+                acyclic = false;
+                continue;
+            }
+
+            visit (target);
         }
 
         stack.pop_back();

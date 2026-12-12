@@ -110,13 +110,17 @@ std::vector<float> fmaRun (StringRef source, const std::vector<float>& input, St
 {
     YdspCompiler compiler;
 
-    auto result = compiler.compile (source);
+    YdspCompileOptions options;
+    options.emitAssemblyListing = listing != nullptr;
+
+    auto result = compiler.compile (source, options);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 
     if (! result.wasOk())
         return {};
 
-    auto graph = std::move (result).getValue();
+    auto graphOwner = std::move (result).getValue();
+    auto& graph = *graphOwner;
     graph.prepare (48000.0, static_cast<int> (input.size()));
 
     if (listing != nullptr)

@@ -38,7 +38,7 @@ constexpr const char* latencyProcessors =
     "processor Ident { input stream in; output stream out; process { out = in; } }\n"
     "processor Diff { input stream a; input stream b; output stream out; process { out = a - b; } }\n";
 
-YdspAudioGraph latencyCompile (StringRef body, YdspCompiler& compiler)
+std::unique_ptr<YdspAudioGraph> latencyCompile (StringRef body, YdspCompiler& compiler)
 {
     auto result = compiler.compile (String (latencyProcessors) + body);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
@@ -128,7 +128,7 @@ TEST (YdspLatencyTests, CancelsAnOversampledBranchAgainstADryOne)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -139,7 +139,8 @@ TEST (YdspLatencyTests, CancelsAnOversampledBranchAgainstADryOne)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (latencyOversamplerDelay, graph.getLatencySamples());
 
     constexpr int blockSize = 256;
@@ -162,7 +163,7 @@ TEST (YdspLatencyTests, AlignsAnImpulseAcrossTwoGraphOutputs)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream left;
@@ -173,7 +174,8 @@ TEST (YdspLatencyTests, AlignsAnImpulseAcrossTwoGraphOutputs)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (latencyOversamplerDelay, graph.getLatencySamples());
 
     constexpr int blockSize = 64;
@@ -205,7 +207,7 @@ TEST (YdspLatencyTests, PreservesAHaasSkewAndReportsNoLatency)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream left;
@@ -216,7 +218,8 @@ TEST (YdspLatencyTests, PreservesAHaasSkewAndReportsNoLatency)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (0, graph.getLatencySamples());
 
     constexpr int blockSize = 512;
@@ -241,7 +244,7 @@ TEST (YdspLatencyTests, ADelayEffectReportsNoLatency)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         processor Echo {
             input stream in;
             output stream out;
@@ -256,7 +259,8 @@ TEST (YdspLatencyTests, ADelayEffectReportsNoLatency)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (0, graph.getLatencySamples());
 }
 
@@ -264,7 +268,7 @@ TEST (YdspLatencyTests, APlainChainReportsNoLatency)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -275,7 +279,8 @@ TEST (YdspLatencyTests, APlainChainReportsNoLatency)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (0, graph.getLatencySamples());
 }
 
@@ -285,7 +290,7 @@ TEST (YdspLatencyTests, ReportsADeclaredProcessorLatency)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         processor Slow [[ latency: 64 ]] {
             input stream in;
             output stream out;
@@ -300,7 +305,8 @@ TEST (YdspLatencyTests, ReportsADeclaredProcessorLatency)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (64, graph.getLatencySamples());
 }
 
@@ -308,7 +314,7 @@ TEST (YdspLatencyTests, DividesADeclaredLatencyByTheOversamplingFactor)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         processor Slow [[ latency: 64 ]] {
             input stream in;
             output stream out;
@@ -323,7 +329,8 @@ TEST (YdspLatencyTests, DividesADeclaredLatencyByTheOversamplingFactor)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (latencyOversamplerDelay + 64 / 4, graph.getLatencySamples());
 }
 
@@ -391,7 +398,7 @@ TEST (YdspLatencyTests, SumsDeclaredLatencyAcrossAFusedChainAndStillFuses)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         processor Stage [[ latency: 8 ]] {
             input stream in;
             output stream out;
@@ -409,7 +416,8 @@ TEST (YdspLatencyTests, SumsDeclaredLatencyAcrossAFusedChainAndStillFuses)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (24, graph.getLatencySamples());
     EXPECT_TRUE (latencyGraphHasFusedKernel (graph)) << "the chain stopped fusing";
 }
@@ -420,7 +428,7 @@ TEST (YdspLatencyTests, CompensatesEachBranchOfAThreeWaySplitToTheLongest)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -431,7 +439,8 @@ TEST (YdspLatencyTests, CompensatesEachBranchOfAThreeWaySplitToTheLongest)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (2 * latencyOversamplerDelay, graph.getLatencySamples());
 
     constexpr int blockSize = 256;
@@ -456,7 +465,7 @@ TEST (YdspLatencyTests, AccumulatesOversamplingAndDeclaredLatencyInSeries)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         processor Look [[ latency: 32 ]] {
             input stream in;
             output stream out;
@@ -472,7 +481,8 @@ TEST (YdspLatencyTests, AccumulatesOversamplingAndDeclaredLatencyInSeries)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (latencyOversamplerDelay + 32, graph.getLatencySamples());
 
     constexpr int blockSize = 256;
@@ -499,7 +509,7 @@ TEST (YdspLatencyTests, UndersampledNodePassesLowFrequencyContentThrough)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -509,7 +519,8 @@ TEST (YdspLatencyTests, UndersampledNodePassesLowFrequencyContentThrough)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     const auto expectedLatency = latencyOversamplerDelay * 4 + 3;
     EXPECT_EQ (expectedLatency, graph.getLatencySamples());
@@ -543,7 +554,7 @@ TEST (YdspLatencyTests, UndersampledNodeSurvivesABlockSizeThatIsNotAMultipleOfTh
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -553,7 +564,8 @@ TEST (YdspLatencyTests, UndersampledNodeSurvivesABlockSizeThatIsNotAMultipleOfTh
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 100; // deliberately not a multiple of 4
     constexpr int blockCount = 16;
@@ -576,7 +588,7 @@ TEST (YdspLatencyTests, CompensatesAnUndersampledBranchAgainstADryOne)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -587,7 +599,8 @@ TEST (YdspLatencyTests, CompensatesAnUndersampledBranchAgainstADryOne)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (latencyOversamplerDelay * 2 + 1, graph.getLatencySamples());
 
     constexpr int blockSize = 256;
@@ -610,7 +623,7 @@ TEST (YdspLatencyTests, UndersampledStereoNodeKeepsEachChannelOnItsOwnSignal)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         processor Pair { input stream a; input stream b; output stream c; output stream d; process { c = a; d = b; } }
         graph G {
             input stream l;
@@ -623,7 +636,8 @@ TEST (YdspLatencyTests, UndersampledStereoNodeKeepsEachChannelOnItsOwnSignal)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     const auto expectedLatency = latencyOversamplerDelay * 4 + 3;
     ASSERT_EQ (expectedLatency, graph.getLatencySamples());
@@ -679,7 +693,7 @@ TEST (YdspLatencyTests, ARateChangedKernelReportsItsOwnSampleRate)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         processor Report { input stream in; output stream out; process { out = sampleRate; } }
         graph G {
             input stream x;
@@ -692,7 +706,8 @@ TEST (YdspLatencyTests, ARateChangedKernelReportsItsOwnSampleRate)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
 
     constexpr int blockSize = 128;
     constexpr double sampleRate = 48000.0;
@@ -728,7 +743,7 @@ TEST (YdspLatencyTests, LeavesAPlainFanInUncompensated)
 {
     YdspCompiler compiler;
 
-    auto graph = latencyCompile (R"YDSP(
+    auto graphOwner = latencyCompile (R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -739,7 +754,8 @@ TEST (YdspLatencyTests, LeavesAPlainFanInUncompensated)
     )YDSP",
                                  compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_EQ (0, graph.getLatencySamples());
 
     constexpr int blockSize = 8;

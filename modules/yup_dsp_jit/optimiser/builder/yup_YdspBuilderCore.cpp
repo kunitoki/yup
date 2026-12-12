@@ -131,7 +131,7 @@ YdspStateLayout computeStateLayout (const YdspAnalyzedProcessor& processor, Ydsp
     uint64_t elements = 0;
     // Leaves room for the padding between the array segment's typed regions.
     constexpr auto maxElements = static_cast<uint64_t> (std::numeric_limits<int32_t>::max()) / 8
-                               - 4 * static_cast<uint64_t> (YdspIrFunction::stateAlignmentBytes);
+                               - 4 * static_cast<uint64_t> (ydspStateAlignmentBytes);
     for (const auto* state : processor.states)
     {
         const auto instances = static_cast<uint64_t> (jmax (1, state->arraySize));
@@ -354,7 +354,7 @@ bool bodyWritesArrayThroughCalls (const std::vector<YdspStmtPtr>& body,
 }
 
 /** Populates compile-time constant elements of a state array when only its
-    initialiser list writes it (the semantic analyzer has lowered that list
+    initializer list writes it (the semantic analyzer has lowered that list
     into literal assignments at the top of `init`), and nothing in `process`,
     processor functions, or event handlers assigns to it. */
 void populateConstantElements (const YdspAnalyzedProcessor& processor,
@@ -433,6 +433,30 @@ void populateConstantElements (const YdspAnalyzedProcessor& processor,
 } // namespace
 
 } // namespace detail
+
+//==============================================================================
+
+std::unique_ptr<YdspIrFunction> YdspIrBuilder::buildProcessKernel (const YdspAnalyzedProcessor& processor,
+                                                                   const detail::YdspStateLayout& layout,
+                                                                   const std::vector<YdspAnalyzedFunc>* programFunctions,
+                                                                   std::vector<YdspTraceSite>* traceSites,
+                                                                   YdspDiagnostics& diagnostics)
+{
+    auto function = std::make_unique<YdspIrFunction>();
+
+    detail::YdspRingBoundsProof ringProof (processor);
+    Config config;
+    config.provenArrayAccesses = &ringProof.accesses;
+    config.boundedFloatCasts = &ringProof.casts;
+    config.boundedIntegerArithmetic = &ringProof.arithmetic;
+    config.programFunctions = programFunctions;
+    config.traceSites = traceSites;
+
+    YdspIrBuilder builder (*function, processor, diagnostics, layout, config);
+    builder.build();
+
+    return function;
+}
 
 //==============================================================================
 
@@ -780,6 +804,32 @@ int YdspIrBuilder::newValue (YdspValueType type)
 
 //==============================================================================
 
+YdspIrBuilder::ScopedSourceLine::ScopedSourceLine (YdspIrBuilder& builderToStamp, const YdspLocation& location)
+    : builder (builderToStamp)
+    , savedSourceIndex (builderToStamp.currentSourceIndex)
+    , savedSourceLine (builderToStamp.currentSourceLine)
+{
+    if (location.startLine <= 0)
+        return;
+
+    auto& sourceIds = builder.fn.sourceIds;
+    const auto found = std::find (sourceIds.begin(), sourceIds.end(), location.sourceId);
+
+    builder.currentSourceIndex = static_cast<int> (found - sourceIds.begin());
+    builder.currentSourceLine = location.startLine;
+
+    if (found == sourceIds.end())
+        sourceIds.push_back (location.sourceId);
+}
+
+YdspIrBuilder::ScopedSourceLine::~ScopedSourceLine()
+{
+    builder.currentSourceIndex = savedSourceIndex;
+    builder.currentSourceLine = savedSourceLine;
+}
+
+//==============================================================================
+
 int YdspIrBuilder::newBlock()
 {
     fn.blocks.emplace_back();
@@ -790,6 +840,9 @@ int YdspIrBuilder::newBlock()
 
 int YdspIrBuilder::emitInst (YdspIrInst inst)
 {
+    inst.sourceIndex = currentSourceIndex;
+    inst.sourceLine = currentSourceLine;
+
     fn.blocks[static_cast<size_t> (currentBlock)].insts.push_back (inst);
     return inst.result;
 }

@@ -38,9 +38,10 @@ set (YUP_CMAJOR_TOOL "" CACHE FILEPATH "The cmaj executable generating C++ from 
 # source added to the manifest needs no configuration either.
 #
 # The cmaj tool is YUP_CMAJOR_TOOL when set. Otherwise the pinned Cmajor release
-# is downloaded by the first build needing it, into the build tree, on macOS and
-# Linux hosts, where it needs the WebKitGTK 4.0 runtime (libwebkit2gtk-4.0-37).
-# The Windows release is an installer: set YUP_CMAJOR_TOOL there.
+# is downloaded by the first build needing it, into the build tree. On Linux
+# hosts it needs the WebKitGTK 4.0 runtime (libwebkit2gtk-4.0-37). On Windows
+# hosts, where the release is an installer, it comes from the package of the
+# Cmajor VS Code extension.
 #
 # The generated code is yours, but the patch format is wider than what is
 # generated: the `view` and the `worker` of a patch are not used.

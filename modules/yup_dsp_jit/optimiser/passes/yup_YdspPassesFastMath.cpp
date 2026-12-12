@@ -27,27 +27,6 @@ namespace yup
 namespace
 {
 
-bool isFastMathLowerableOp (YdspIrOp op) noexcept
-{
-    switch (op)
-    {
-        case YdspIrOp::tanhF:
-        case YdspIrOp::sinF:
-        case YdspIrOp::cosF:
-        case YdspIrOp::tanF:
-        case YdspIrOp::atanF:
-        case YdspIrOp::atan2F:
-        case YdspIrOp::expF:
-        case YdspIrOp::logF:
-        case YdspIrOp::log10F:
-        case YdspIrOp::powF:
-            return true;
-
-        default:
-            return false;
-    }
-}
-
 class FastMathBuilder
 {
 public:
@@ -543,7 +522,7 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
 
     const auto isEligible = [&valueTypeOf] (const YdspIrInst& inst) noexcept -> bool
     {
-        if (! isFastMathLowerableOp (inst.op))
+        if (! isInlineFastMathTranscendental (inst.op))
             return false;
 
         if (valueTypeOf (inst.result) != YdspValueType::float32Type

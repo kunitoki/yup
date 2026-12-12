@@ -229,7 +229,7 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
 
                 int eventInputCount = 0;
                 int outputStreamCount = 0;
-                bool outputIsFloat32 = false;
+                bool outputsAreFloat32 = true;
 
                 for (const auto& endpoint : subgraph->endpoints)
                 {
@@ -239,15 +239,18 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
                     if (endpoint.kind == YdspEndpointKind::outputStream)
                     {
                         ++outputStreamCount;
-                        outputIsFloat32 = (endpoint.type == YdspPrimitiveType::float32Type);
+                        outputsAreFloat32 = outputsAreFloat32 && (endpoint.type == YdspPrimitiveType::float32Type);
                     }
                 }
 
                 if (eventInputCount == 0)
                     error (nodeDecl.location, "Node '" + nodeDecl.instanceName + "': a graph used as a voice bank ([N]) must declare an input event");
 
-                if (outputStreamCount != 1 || ! outputIsFloat32)
-                    error (nodeDecl.location, "Node '" + nodeDecl.instanceName + "': a graph used as a voice bank ([N]) must declare exactly one float32 output stream");
+                if (outputStreamCount == 0)
+                    error (nodeDecl.location, "Node '" + nodeDecl.instanceName + "': a graph used as a voice bank ([N]) must declare an output stream");
+
+                if (! outputsAreFloat32)
+                    error (nodeDecl.location, "Node '" + nodeDecl.instanceName + "': a graph used as a voice bank ([N]) must declare float32 output streams in this version");
 
                 bool hasEventHandlerMember = false;
 
@@ -352,24 +355,16 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
 
             if (node.isEventDriven)
             {
-                const int inputStreamCount = static_cast<int> (processor->inputStreams.size());
-                int outputStreamCount = 0;
-                bool outputIsFloat32 = false;
+                // The voices of a node are summed into each of its output streams as float32
+                const auto& outputStreams = processor->outputStreams;
 
-                for (const auto* endpoint : processor->outputStreams)
-                {
-                    ++outputStreamCount;
-                    outputIsFloat32 = (endpoint->type == YdspPrimitiveType::float32Type);
-                }
+                node.isMidiOnly = processor->inputStreams.empty() && outputStreams.empty();
 
-                const bool isMidiOnly = (inputStreamCount == 0 && outputStreamCount == 0);
-                node.isMidiOnly = isMidiOnly;
+                if (! node.isMidiOnly && outputStreams.empty())
+                    error (nodeDecl.location, "Event-driven processor '" + nodeDecl.processorName + "' must declare an output stream in this version");
 
-                if (! isMidiOnly && outputStreamCount != 1)
-                    error (nodeDecl.location, "Event-driven processor '" + nodeDecl.processorName + "' must declare exactly one output stream in this version");
-
-                if (outputStreamCount == 1 && ! outputIsFloat32)
-                    error (nodeDecl.location, "Event-driven processor '" + nodeDecl.processorName + "' must declare a float32 output stream in this version");
+                if (! std::all_of (outputStreams.begin(), outputStreams.end(), [] (const auto* endpoint) { return endpoint->type == YdspPrimitiveType::float32Type; }))
+                    error (nodeDecl.location, "Event-driven processor '" + nodeDecl.processorName + "' must declare float32 output streams in this version");
             }
         }
 

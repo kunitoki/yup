@@ -92,36 +92,7 @@ bool isPackedFloatOp (YdspIrOp op, bool allowVectorMath, bool allowPackedFma, bo
     if (allowFastMath && isInlineFastMathTranscendental (op))
         return true;
 
-    if (allowVectorMath)
-    {
-        switch (op)
-        {
-            case YdspIrOp::sinF:
-            case YdspIrOp::cosF:
-            case YdspIrOp::tanF:
-            case YdspIrOp::asinF:
-            case YdspIrOp::acosF:
-            case YdspIrOp::atanF:
-            case YdspIrOp::sinhF:
-            case YdspIrOp::coshF:
-            case YdspIrOp::tanhF:
-            case YdspIrOp::asinhF:
-            case YdspIrOp::acoshF:
-            case YdspIrOp::atanhF:
-            case YdspIrOp::expF:
-            case YdspIrOp::logF:
-            case YdspIrOp::log10F:
-            case YdspIrOp::powF:
-            case YdspIrOp::atan2F:
-            case YdspIrOp::fmodF:
-                return true;
-
-            default:
-                return false;
-        }
-    }
-
-    return false;
+    return allowVectorMath && isTranscendental (op);
 }
 
 bool isPackedIntOp (YdspIrOp op) noexcept
@@ -198,7 +169,7 @@ public:
 
     bool tryWiden (YdspVectorizationReason& reason)
     {
-        if (! analyse())
+        if (! analyze())
         {
             reason = rejectionReason;
             return false;
@@ -309,7 +280,7 @@ private:
         bool operator== (const StreamRef& other) const noexcept { return isInput == other.isInput && slot == other.slot; }
     };
 
-    /** One recognised `acc = acc + x` accumulation in the loop body. */
+    /** One recognized `acc = acc + x` accumulation in the loop body. */
     struct Reduction
     {
         int accumulator = -1; // the scalar the loop accumulates into
@@ -322,7 +293,7 @@ private:
     //==============================================================================
     // Analysis
 
-    bool analyse()
+    bool analyze()
     {
         if (loop.bound.kind != YdspLoopBoundKind::constant
             && loop.bound.kind != YdspLoopBoundKind::blockSize
@@ -454,15 +425,10 @@ private:
         // first would keep packed transcendental calls at runtime.
         if (loop.bound.kind == YdspLoopBoundKind::constant && (loop.bound.constant - start) <= 32)
         {
-            const auto isTranscendental = [] (YdspIrOp op) noexcept
-            {
-                return isCallBoundary (op) || isInlineFastMathTranscendental (op) || op == YdspIrOp::expF;
-            };
-
             const auto& bodyInsts = fn.blocks[static_cast<size_t> (body)].insts;
             const bool hasTranscendental = std::any_of (bodyInsts.begin(), bodyInsts.end(), [&] (const YdspIrInst& inst)
             {
-                return isTranscendental (inst.op);
+                return isLibraryCall (inst.op);
             });
 
             if (hasTranscendental)
@@ -492,7 +458,7 @@ private:
                         });
                     }
 
-                    if (isTranscendental (inst.op))
+                    if (isLibraryCall (inst.op))
                         return true;
 
                     switch (inst.op)
@@ -539,7 +505,7 @@ private:
                             foldable[static_cast<size_t> (inst.result)] = 1;
                     }
 
-                    if (isTranscendental (inst.op) && (inst.result < 0 || ! foldable[static_cast<size_t> (inst.result)]))
+                    if (isLibraryCall (inst.op) && (inst.result < 0 || ! foldable[static_cast<size_t> (inst.result)]))
                     {
                         allCallsFoldable = false;
                         break;
@@ -2145,7 +2111,7 @@ private:
     // When the target contracts fused multiply-add without a packed fused
     // instruction, an implicit per-sample stream loop whose body holds a
     // fusable mul->add/sub chain is kept scalar so the chain still rounds once
-    // (see analyse). Constant-bound bank loops widen and stay unfused.
+    // (see analyze). Constant-bound bank loops widen and stay unfused.
     const bool scalarOnlyContraction = false;
 
     YdspVectorizationReason rejectionReason = YdspVectorizationReason::notVectorizable;

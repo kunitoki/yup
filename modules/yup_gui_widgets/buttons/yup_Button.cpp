@@ -218,6 +218,23 @@ void Button::mouseUp (const MouseEvent& event)
         clicked();
 }
 
+bool Button::keyDown (const KeyPress& key, const Point<float>& position)
+{
+    ignoreUnused (position);
+
+    const auto keyCode = key.getKey();
+
+    // With a modifier the key is a shortcut, left to the components around
+    if (! isEnabled()
+        || key.getModifiers().testFlags (KeyModifiers::controlMask | KeyModifiers::commandMask | KeyModifiers::altMask)
+        || (keyCode != KeyPress::spaceKey && keyCode != KeyPress::enterKey && keyCode != KeyPress::kpEnterKey))
+        return false;
+
+    clicked();
+
+    return true;
+}
+
 void Button::clicked()
 {
     if (onClick)

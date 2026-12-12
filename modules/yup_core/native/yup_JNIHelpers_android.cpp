@@ -62,7 +62,7 @@ DECLARE_JNI_CLASS (JavaProxy, "java/lang/reflect/Proxy")
     CALLBACK (yup_invokeImplementer, "dispatchInvoke", "(JLjava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;") \
     CALLBACK (yup_dispatchDelete, "dispatchFinalize", "(J)V")
 
-DECLARE_JNI_CLASS_WITH_BYTECODE (YupInvocationHandler, "org/kunitoki/yup/YupInvocationHandler", 10, invocationHandleByteCode)
+DECLARE_JNI_CLASS_WITH_BYTECODE (YupInvocationHandler, "audio/yup/YupInvocationHandler", 10, invocationHandleByteCode)
 #undef JNI_CLASS_MEMBERS
 
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \
@@ -523,7 +523,7 @@ bool isPermissionDeclaredInManifest (const String& requestedPermission)
     CALLBACK (generatedCallback<&FragmentOverlay::onStartCallback>, "onStartNative", "(J)V")                                             \
     CALLBACK (generatedCallback<&FragmentOverlay::onRequestPermissionsResultCallback>, "onRequestPermissionsResultNative", "(JI[Ljava/lang/String;[I)V")
 
-DECLARE_JNI_CLASS_WITH_BYTECODE (YupFragmentOverlay, "org/kunitoki/yup/FragmentOverlay", 16, javaFragmentOverlay)
+DECLARE_JNI_CLASS_WITH_BYTECODE (YupFragmentOverlay, "audio/yup/FragmentOverlay", 16, javaFragmentOverlay)
 #undef JNI_CLASS_MEMBERS
 
 #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \

@@ -249,10 +249,6 @@ without host code.
   focus moves to another component or the window is deactivated, Rive's focus
   is cleared too.
 
-A focused artboard receives every wheel event of its window, wherever the
-pointer is, and ignores those outside its bounds, so they are not passed on to
-the component under the pointer.
-
 ## Nodes
 
 `findNode` resolves a named node from the `.riv` and returns a refcounted,

@@ -28,11 +28,7 @@ namespace yup
 
 bool YdspDiagnostics::hasErrors() const noexcept
 {
-    for (const auto& item : items)
-        if (item.severity == YdspSeverity::error)
-            return true;
-
-    return false;
+    return errorCount > 0;
 }
 
 int YdspDiagnostics::getCount() const noexcept
@@ -120,6 +116,16 @@ void YdspDiagnostics::addInfo (int line, int column, StringRef message)
 
 void YdspDiagnostics::add (YdspDiagnostic diagnostic)
 {
+    // Source that is not YDSP at all yields an error for each of its tokens
+    if (diagnostic.severity == YdspSeverity::error)
+    {
+        if (errorCount > YdspInputLimits::maxErrors)
+            return;
+
+        if (errorCount++ == YdspInputLimits::maxErrors)
+            diagnostic = { YdspSeverity::error, {}, {}, {}, "Too many errors, the rest is left out" };
+    }
+
     if (diagnostic.range.sourceId.isNotEmpty())
         diagnostic.sourceId = diagnostic.range.sourceId;
     else if (diagnostic.sourceId.isEmpty())
@@ -137,13 +143,24 @@ int YdspDiagnostics::mark() const noexcept
 
 void YdspDiagnostics::rollbackTo (int marker)
 {
-    if (marker >= 0 && static_cast<size_t> (marker) < items.size())
-        items.resize (static_cast<size_t> (marker));
+    if (marker < 0 || static_cast<size_t> (marker) >= items.size())
+        return;
+
+    items.resize (static_cast<size_t> (marker));
+
+    errorCount = static_cast<int> (std::count_if (items.begin(), items.end(), [] (const YdspDiagnostic& item)
+    {
+        return item.severity == YdspSeverity::error;
+    }));
 }
 
 String YdspDiagnostics::toString() const
 {
+    static constexpr size_t maxExcerptBytes = 1024;
+
     String result;
+    std::unordered_map<String, StringArray> sourceLines; // split once, not for each diagnostic
+
     for (const auto& item : items)
     {
         if (result.isNotEmpty())
@@ -160,7 +177,9 @@ String YdspDiagnostics::toString() const
         const auto source = sources.find (item.sourceId);
         if (range.startLine <= 0 || source == sources.end() || source->second.isEmpty())
             continue;
-        const auto lines = StringArray::fromLines (source->second);
+        auto& lines = sourceLines[item.sourceId];
+        if (lines.isEmpty())
+            lines = StringArray::fromLines (source->second);
         if (range.startLine > lines.size())
             continue;
         const int first = jmax (1, range.startLine - 2);
@@ -169,16 +188,24 @@ String YdspDiagnostics::toString() const
         for (int line = first; line <= last; ++line)
         {
             const auto& text = lines[line - 1];
+
+            // A line that long is no source a person reads, and the excerpts of a file of it would not fit in memory
+            if (text.getNumBytesAsUTF8() > maxExcerptBytes)
+                continue;
+
             result += "\n  " + String (line).paddedLeft (' ', width) + " | " + text;
             if (line != range.startLine || range.startColumn <= 0)
                 continue;
-            const int column = jmin (range.startColumn - 1, text.length());
-            String padding;
-            for (int i = 0; i < column; ++i)
-                padding += text[i] == '\t' ? "\t" : " ";
-            const int end = range.endLine > line ? text.length()
-                          : range.endLine == line ? jmin (text.length(), range.endColumn - 1) : column + 1;
-            result += "\n  " + String::repeatedString (" ", width + 3) + padding
+            const int length = text.length();
+            const int column = jmin (range.startColumn - 1, length);
+            std::string padding (static_cast<size_t> (column), ' ');
+            auto character = text.getCharPointer();
+            for (auto& pad : padding)
+                if (character.getAndAdvance() == '\t')
+                    pad = '\t';
+            const int end = range.endLine > line ? length
+                          : range.endLine == line ? jmin (length, range.endColumn - 1) : column + 1;
+            result += "\n  " + String::repeatedString (" ", width + 3) + String (padding)
                     + "^" + String::repeatedString ("~", jmax (0, end - column - 1));
         }
     }

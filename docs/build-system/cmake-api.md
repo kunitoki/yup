@@ -748,7 +748,7 @@ added to the manifest is followed too.
 | Host | Where `cmaj` comes from |
 |------|-------------------------|
 | macOS, Linux (x64, arm64) | The pinned Cmajor release, downloaded into the build tree by the first build needing it. On Linux it needs the WebKitGTK 4.0 runtime (`libwebkit2gtk-4.0-37`). |
-| Windows | Cmajor ships as an installer there: install it and set `YUP_CMAJOR_TOOL`. |
+| Windows (x64, arm64) | The package of the Cmajor VS Code extension at the same pinned version, downloaded the same way: the Cmajor release is an installer there. |
 
 `YUP_CMAJOR_TOOL` is a cache variable holding the path of a `cmaj` executable to
 use instead, on any host.
@@ -765,6 +765,124 @@ target_link_libraries (my_synth_shared PRIVATE my_synth_patch)
 #include "MySynth.h"
 
 auto program = yup::CmajorProgram::fromGenerated<MySynth>();
+```
+
+---
+
+### `yup_add_ydsp_patch`
+
+```cmake
+yup_add_ydsp_patch(<library_name>
+    PATCH        <file.ydsp | file.ydsp-project>
+    [CLASS_NAME  <name>]
+    [MAIN        <name>]
+    [OPTIONS     <option>...])
+```
+
+Compiles a [YDSP patch](../audio/ydsp/generated-c.md) into the application, for
+`yup::YdspPatch::fromGenerated`. Link `<library_name>` and include
+`<CLASS_NAME>.h`: it defines the class of that name, in the global namespace.
+The library holds the kernels of the patch, generated as C by
+`yup_dsp_compiler generate` and compiled on their own as
+`<library_name>_kernels`. Their objects reach whatever is linked in the end,
+also when `<library_name>` is linked into a static library or into the shared
+core of a plugin.
+
+#### Arguments
+
+| Argument | Meaning |
+|----------|---------|
+| `PATCH` | The patch, or the manifest of a project. |
+| `CLASS_NAME` | The name of the class and of the generated files, the name of the patch file by default. A C identifier, unique among the patches of the build: the kernels are functions named after it. |
+| `MAIN` | Of a project: the processor or graph to run, in the place of its `main`. |
+| `OPTIONS` | Options of [`yup_dsp_compiler generate`](../audio/ydsp/command-line.md#generated-c): `--no-fast-math`, `--trace`, `--no-line-directives`. |
+
+#### When it runs
+
+The files are generated when building, and nothing is read from the patch when
+configuring. Editing the patch, a source of its project or a file one of them
+imports generates them again and builds what includes the class, without CMake
+running again: the files are tracked through a dependency file the compiler
+writes.
+
+`yup_dsp_compiler` is built for the host by the first build needing it, into
+the build tree, also when the project is built for another platform.
+
+#### How the kernels are compiled
+
+The same way in every configuration, whatever the flags of the application:
+
+- optimised, with debug information. `#line` directives map them to the
+  statements of the patch, so a debugger steps through the `.ydsp` source;
+- with the arithmetic the compiler wrote: no contraction, no fast math and no
+  folding of the C library;
+- with hidden visibility, so the patches of two plugins never meet in a host.
+
+Loops calling a transcendental run four lanes at a time through `sleef_library`
+on the platforms `yup_dsp_jit` links it for, and a sample at a time on
+WebAssembly and iOS.
+
+#### Example
+
+```cmake
+yup_add_ydsp_patch (my_synth_patch PATCH "patch/MySynth.ydsp")
+
+target_link_libraries (my_synth_shared PRIVATE my_synth_patch)
+```
+
+```cpp
+#include "MySynth.h"
+
+auto patch = yup::YdspPatch::fromGenerated<MySynth>();
+```
+
+---
+
+### `yup_add_ydsp_bundle`
+
+```cmake
+yup_add_ydsp_bundle(<library_name>
+    SOURCE          <file.ydsp | file.ydsp-project>
+    [TARGETS        <os>-<arch>...]
+    [OUTPUT_NAME    <name>]
+    [RESOURCE_NAME  <symbol>]
+    [NAMESPACE      <namespace>]
+    [OPTIONS        <option>...])
+```
+
+Compiles a YDSP source or project into a
+[bundle](../audio/ydsp/bundle-format.md) and embeds it, for
+`yup::YdspBundle::loadFromData`. Link `<library_name>` and include
+`<OUTPUT_NAME>.h`, which declares `<RESOURCE_NAME>_data` and
+`<RESOURCE_NAME>_size`.
+
+#### Arguments
+
+| Argument | Meaning |
+|----------|---------|
+| `SOURCE` | The source, or the manifest of a project. |
+| `TARGETS` | The native targets to emit: `macos`, `linux` or `windows`, then `arm64` or `x64`. WebAssembly is always included. |
+| `OUTPUT_NAME` | The name of the bundle and of the generated header, `<library_name>` by default. |
+| `RESOURCE_NAME` | The symbol of the embedded bundle, `<library_name>` by default. |
+| `NAMESPACE` | The namespace of the symbols, `yup` by default. |
+| `OPTIONS` | Options of `yup_dsp_compiler`: `--fast-math`, `--main <name>`. |
+
+The bundle is compiled when building, by the compiler built for the host by the
+first build needing it. Editing the source, or a file it imports, compiles it
+again without CMake running again.
+
+#### Example
+
+```cmake
+yup_add_ydsp_bundle (MyPatch
+    SOURCE "patch/MyPatch.ydsp"
+    TARGETS macos-arm64 windows-x64)
+```
+
+```cpp
+#include "MyPatch.h"
+
+auto bundle = yup::YdspBundle::loadFromData (yup::MyPatch_data, yup::MyPatch_size);
 ```
 
 ---

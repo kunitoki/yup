@@ -303,7 +303,7 @@ bool NamedPipe::openInternal (const String& pipeName, bool createPipe, bool must
 
     if (! File::isAbsolutePath (file))
     {
-        auto folder = getPerUserTempFolder ("org.yup.pipes");
+        auto folder = getPerUserTempFolder ("audio.yup.pipes");
 
         if (folder == File())
             return false;

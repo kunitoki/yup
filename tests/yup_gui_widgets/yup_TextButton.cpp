@@ -294,6 +294,36 @@ TEST_F (TextButtonTest, AClickIsAPressReleasedOverTheEnabledButton)
     EXPECT_FALSE (textButton->isButtonDown());
 }
 
+TEST_F (TextButtonTest, SpaceAndEnterClickTheEnabledButton)
+{
+    int numClicks = 0;
+
+    textButton->onClick = [&numClicks]
+    {
+        ++numClicks;
+    };
+
+    EXPECT_TRUE (textButton->keyDown (KeyPress (KeyPress::spaceKey), {}));
+    EXPECT_TRUE (textButton->keyDown (KeyPress (KeyPress::enterKey), {}));
+    EXPECT_TRUE (textButton->keyDown (KeyPress (KeyPress::kpEnterKey), {}));
+    EXPECT_EQ (numClicks, 3);
+
+    // Other keys and shortcuts are left to the components around
+    EXPECT_FALSE (textButton->keyDown (KeyPress (KeyPress::textAKey), {}));
+    EXPECT_FALSE (textButton->keyDown (KeyPress (KeyPress::enterKey, KeyModifiers::commandMask), {}));
+    EXPECT_FALSE (textButton->keyDown (KeyPress (KeyPress::spaceKey, KeyModifiers::controlMask), {}));
+    EXPECT_EQ (numClicks, 3);
+
+    textButton->setEnabled (false);
+    EXPECT_FALSE (textButton->keyDown (KeyPress (KeyPress::spaceKey), {}));
+    EXPECT_EQ (numClicks, 3);
+
+    // A toggle button is toggled, as by a click
+    ToggleButton toggle;
+    EXPECT_TRUE (toggle.keyDown (KeyPress (KeyPress::spaceKey), {}));
+    EXPECT_TRUE (toggle.getToggleState());
+}
+
 TEST_F (TextButtonTest, TellsTheSizeItsTextNeedsAsTheSizeOfItsContent)
 {
     const auto loaded = Font::loadFontFromFile (File (__FILE__).getParentDirectory().getParentDirectory().getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf"));

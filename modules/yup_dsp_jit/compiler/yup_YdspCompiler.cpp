@@ -25,6 +25,11 @@ namespace yup
 namespace
 {
 
+bool exceedsSourceLimit (const String& text) noexcept
+{
+    return text.getNumBytesAsUTF8() > static_cast<size_t> (YdspInputLimits::maxSourceBytes);
+}
+
 void renameLibraryCalls (YdspExpr& expr, const std::unordered_set<String>& names, const String& nsPrefix)
 {
     if (expr.kind == YdspExprKind::call && names.find (expr.text) != names.end())
@@ -119,8 +124,8 @@ YdspStateDecl cloneState (const YdspStateDecl& state)
     copy.structName = state.structName;
     copy.location = state.location;
 
-    for (const auto& initialiser : state.initialisers)
-        copy.initialisers.push_back (initialiser != nullptr ? YdspExprFactory::clone (*initialiser) : nullptr);
+    for (const auto& initializer : state.initializers)
+        copy.initializers.push_back (initializer != nullptr ? YdspExprFactory::clone (*initializer) : nullptr);
 
     copy.annotations = state.annotations;
     return copy;
@@ -313,9 +318,9 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
                 renameLibraryCalls (*endpoint.defaultValue, localNames, nsPrefix);
 
         for (auto& state : importedProcessor.states)
-            for (auto& initialiser : state.initialisers)
-                if (initialiser != nullptr)
-                    renameLibraryCalls (*initialiser, localNames, nsPrefix);
+            for (auto& initializer : state.initializers)
+                if (initializer != nullptr)
+                    renameLibraryCalls (*initializer, localNames, nsPrefix);
 
         if (importedProcessor.process != nullptr)
             renameLibraryCalls (importedProcessor.process->body, localNames, nsPrefix);
@@ -708,17 +713,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     if (localDiagnostics.hasErrors())
         return nullptr;
 
-    auto fn = std::make_unique<YdspIrFunction>();
-    detail::YdspRingBoundsProof ringProof (processor);
-    YdspIrBuilder::Config builderConfig;
-    builderConfig.provenArrayAccesses = &ringProof.accesses;
-    builderConfig.boundedFloatCasts = &ringProof.casts;
-    builderConfig.boundedIntegerArithmetic = &ringProof.arithmetic;
-    builderConfig.programFunctions = &programFunctions;
-    builderConfig.traceSites = nullptr;
-
-    YdspIrBuilder builder (*fn, processor, localDiagnostics, layout, builderConfig);
-    builder.build();
+    auto fn = YdspIrBuilder::buildProcessKernel (processor, layout, &programFunctions, nullptr, localDiagnostics);
 
     if (localDiagnostics.hasErrors())
         return nullptr;
@@ -1264,6 +1259,572 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     return batchFn;
 }
 
+//==============================================================================
+#if YUP_WASM
+struct YdspCompiledKernelOwner final : detail::YdspKernelOwner
+{
+    ~YdspCompiledKernelOwner() override
+    {
+        for (const auto handle : wasmHandles)
+            YdspWasmRuntime::freeKernel (handle);
+    }
+
+    void prewarm() override
+    {
+        if (! wasmModules.empty())
+            YdspWasmRuntime::prewarmInCurrentRealm (wasmHandles, wasmModules);
+    }
+
+    std::vector<std::vector<uint8_t>> wasmModules;
+    std::vector<YdspWasmKernelHandle> wasmHandles;
+};
+#else
+struct YdspCompiledKernelOwner final : detail::YdspKernelOwner
+{
+    asmjit::JitRuntime runtime;
+};
+#endif
+
+//==============================================================================
+YdspGraphDescription::Kernel describeKernel (const YdspIrFunction& kernel)
+{
+    YdspGraphDescription::Kernel info;
+    info.processorName = kernel.name;
+    info.isInit = kernel.isInit;
+    info.numInputs = kernel.numInputs;
+    info.numOutputs = kernel.numOutputs;
+    info.numParams = kernel.numParams;
+    info.numParamOuts = kernel.numParamsOut;
+    info.stateSize = kernel.stateSize();
+    info.stateScalarSize = kernel.stateScalarSize();
+    info.activityByteOffset = kernel.activityByteOffset;
+
+    if (kernel.isSampleMode && kernel.loops.size() == 1
+        && kernel.loops.front().bound.kind == YdspLoopBoundKind::blockSize)
+    {
+        const auto& loop = kernel.loops.front();
+        bool linear = true;
+        std::vector<bool> written (static_cast<size_t> (kernel.numOutputs), false);
+
+        for (size_t b = 0; b < kernel.blocks.size(); ++b)
+        {
+            const auto& block = kernel.blocks[b];
+            if (block.term == YdspIrTerm::branchIf && static_cast<int> (b) != loop.headerBlock)
+                linear = false;
+            if (block.term == YdspIrTerm::branch && block.termTarget != loop.headerBlock
+                && block.termTarget != static_cast<int> (b) + 1)
+                linear = false;
+
+            for (const auto& inst : block.insts)
+            {
+                if (inst.op == YdspIrOp::loadOutput)
+                    linear = false;
+                if (inst.op == YdspIrOp::storeOutput
+                    && inst.a == loop.induction && kernel.laneCountOf (inst.b) == 1
+                    && static_cast<int> (b) > loop.headerBlock && static_cast<int> (b) < loop.exitBlock)
+                    written[static_cast<size_t> (inst.memIndex)] = true;
+            }
+        }
+
+        info.overwritesOutputs = linear && std::all_of (written.begin(), written.end(), [] (bool writes) { return writes; });
+    }
+
+    return info;
+}
+
+//==============================================================================
+YdspGraphDescription describeGraph (const YdspAnalyzedGraph& graph)
+{
+    YdspGraphDescription description;
+
+    const auto describeEndpoint = [] (const YdspEndpointDecl& endpoint)
+    {
+        YdspGraphDescription::Endpoint described;
+        described.kind = endpoint.kind;
+        described.type = toStorageType (endpoint.type);
+        described.name = endpoint.name;
+        described.annotations = endpoint.annotations;
+        return described;
+    };
+
+    std::unordered_map<const YdspProcessorDecl*, int> processorIndices;
+
+    for (const auto& node : graph.nodes)
+    {
+        YdspGraphDescription::Node described;
+        described.instanceName = node.instanceName;
+        described.voiceCount = node.voiceCount;
+        described.voiceGroupIndex = node.voiceGroupIndex;
+        described.isEventDriven = node.isEventDriven;
+        described.isMidiOnly = node.isMidiOnly;
+        described.voiceMode = node.voiceMode;
+        described.stealing = node.stealing;
+        described.monoPriority = node.monoPriority;
+        described.rateMultiplier = node.rateMultiplier;
+        described.rateDivider = node.rateDivider;
+        described.paramDefaults = node.paramDefaults;
+        described.paramPublicNames = node.paramPublicNames;
+        described.meterPublicNames = node.meterPublicNames;
+
+        if (node.processor != nullptr)
+        {
+            const auto [found, isNew] = processorIndices.try_emplace (node.processor, static_cast<int> (description.processors.size()));
+
+            if (isNew)
+            {
+                YdspGraphDescription::Processor processor;
+                processor.name = node.processor->name;
+
+                for (const auto& endpoint : node.processor->endpoints)
+                    processor.endpoints.push_back (describeEndpoint (endpoint));
+
+                description.processors.push_back (std::move (processor));
+            }
+
+            described.processor = found->second;
+        }
+
+        description.nodes.push_back (std::move (described));
+    }
+
+    for (const auto* endpoint : graph.inputStreams)
+        description.inputStreamTypes.push_back (toStorageType (endpoint->type));
+
+    for (const auto* endpoint : graph.outputStreams)
+        description.outputStreamTypes.push_back (toStorageType (endpoint->type));
+
+    for (const auto* endpoint : graph.inputEvents)
+        description.eventInputNames.push_back (endpoint->name);
+
+    for (const auto* endpoint : graph.inputValues)
+        description.inputValues.push_back (describeEndpoint (*endpoint));
+
+    description.inputValueDefaults = graph.inputValueDefaults;
+
+    for (const auto* endpoint : graph.outputValues)
+        description.outputValueNames.push_back (endpoint->name);
+
+    // The one place the two delays are summed: `delaySamples` is what the
+    // author wrote and `compensationSamples` is what the latency pass added
+    // to align this edge with its siblings. They stay separate in the
+    // analyzed graph so the fusion predicate keeps its meaning and the pass
+    // stays idempotent; the ring does not care which is which.
+    for (const auto& edge : graph.edges)
+        description.edges.push_back ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples + edge.compensationSamples });
+
+    for (const auto& edge : graph.valueEdges)
+        description.valueEdges.push_back ({ edge.srcParam, edge.dstNode, edge.dstParam });
+
+    for (const auto& edge : graph.meterEdges)
+        description.meterEdges.push_back ({ edge.srcNode, edge.srcMeter, edge.dstMeter });
+
+    for (const auto& edge : graph.eventEdges)
+        description.eventEdges.push_back ({ edge.srcNode, edge.srcEndpoint, edge.dstNode, edge.dstEndpoint, edge.compensationSamples });
+
+    description.topoOrder = graph.topoOrder;
+    description.latencySamples = graph.latencySamples;
+
+    return description;
+}
+
+//==============================================================================
+// Writes a YdspGraphDescription as the C++ that fills one. It names no type but
+// through the description it fills, so the class it is written in needs no
+// header of YUP: enumerations are the numbers YdspGraphDescription pins.
+
+class YdspDescriptionWriter
+{
+public:
+    static String quoted (const String& text)
+    {
+        String literal ("\"");
+
+        for (const auto* utf8 = text.toRawUTF8(); *utf8 != 0; ++utf8)
+        {
+            const auto byte = static_cast<unsigned char> (*utf8);
+
+            if (byte == '"' || byte == '\\')
+                literal << "\\" << String::charToString (static_cast<yup_wchar> (byte));
+            else if (byte < 32 || byte > 126 || byte == '?')
+                literal << String::formatted ("\\%03o", static_cast<unsigned int> (byte));
+            else
+                literal << String::charToString (static_cast<yup_wchar> (byte));
+        }
+
+        return literal + "\"";
+    }
+
+    String write (const YdspGraphDescription& description)
+    {
+        put ("using Description = typename Program::Description;");
+        put ("auto& description = program.description;");
+
+        for (const auto& processor : description.processors)
+        {
+            open ("typename Description::Processor processor;");
+            put ("processor.name = " + text (processor.name) + ";");
+
+            for (const auto& endpoint : processor.endpoints)
+                putEndpoint (endpoint, "processor.endpoints");
+
+            close ("description.processors.push_back (processor);");
+        }
+
+        for (const auto& kernel : description.kernels)
+        {
+            open ("typename Description::Kernel kernel;");
+            put ("kernel.processorName = " + text (kernel.processorName) + ";");
+            put ("kernel.function = " + String (kernel.function) + ";");
+            put ("kernel.batchFunction = " + String (kernel.batchFunction) + ";");
+            put ("kernel.batchVoiceWidth = " + String (kernel.batchVoiceWidth) + ";");
+            put ("kernel.batchFloat32Scalars = " + String (kernel.batchFloat32Scalars) + ";");
+            put ("kernel.batchInt32Scalars = " + String (kernel.batchInt32Scalars) + ";");
+            put ("kernel.isInit = " + boolean (kernel.isInit) + ";");
+            put ("kernel.overwritesOutputs = " + boolean (kernel.overwritesOutputs) + ";");
+            put ("kernel.numInputs = " + String (kernel.numInputs) + ";");
+            put ("kernel.numOutputs = " + String (kernel.numOutputs) + ";");
+            put ("kernel.numParams = " + String (kernel.numParams) + ";");
+            put ("kernel.numParamOuts = " + String (kernel.numParamOuts) + ";");
+            put ("kernel.stateSize = " + String (static_cast<int64> (kernel.stateSize)) + ";");
+            put ("kernel.stateScalarSize = " + String (static_cast<int64> (kernel.stateScalarSize)) + ";");
+            put ("kernel.activityByteOffset = " + String (kernel.activityByteOffset) + ";");
+
+            for (const auto& table : kernel.eventHandlerTables)
+            {
+                open ("typename Description::EventHandlerTable table;");
+                put ("table.inputName = " + text (table.inputName) + ";");
+
+                for (size_t shape = 0; shape < table.handlers.size(); ++shape)
+                    if (table.handlers[shape] >= 0)
+                        put ("table.handlers[" + String (static_cast<int> (shape)) + "] = " + String (table.handlers[shape]) + ";");
+
+                close ("kernel.eventHandlerTables.push_back (table);");
+            }
+
+            close ("description.kernels.push_back (kernel);");
+        }
+
+        for (const auto& node : description.nodes)
+        {
+            open ("typename Description::Node node;");
+            put ("node.instanceName = " + text (node.instanceName) + ";");
+            put ("node.processor = " + String (node.processor) + ";");
+            put ("node.voiceCount = " + String (node.voiceCount) + ";");
+            put ("node.voiceGroupIndex = " + String (node.voiceGroupIndex) + ";");
+            put ("node.isEventDriven = " + boolean (node.isEventDriven) + ";");
+            put ("node.isMidiOnly = " + boolean (node.isMidiOnly) + ";");
+            put ("node.voiceMode = " + enumeration ("VoiceMode", static_cast<int> (node.voiceMode)) + ";");
+            put ("node.stealing = " + enumeration ("VoiceStealing", static_cast<int> (node.stealing)) + ";");
+            put ("node.monoPriority = " + enumeration ("MonoPriority", static_cast<int> (node.monoPriority)) + ";");
+            put ("node.rateMultiplier = " + String (node.rateMultiplier) + ";");
+            put ("node.rateDivider = " + String (node.rateDivider) + ";");
+
+            for (const auto& value : node.paramDefaults)
+                putConstant (value, "node.paramDefaults");
+
+            for (const auto& name : node.paramPublicNames)
+                put ("node.paramPublicNames.push_back (" + text (name) + ");");
+
+            for (const auto& name : node.meterPublicNames)
+                put ("node.meterPublicNames.push_back (" + text (name) + ");");
+
+            close ("description.nodes.push_back (node);");
+        }
+
+        for (const auto type : description.inputStreamTypes)
+            put ("description.inputStreamTypes.push_back (" + enumeration ("ValueType", static_cast<int> (type)) + ");");
+
+        for (const auto type : description.outputStreamTypes)
+            put ("description.outputStreamTypes.push_back (" + enumeration ("ValueType", static_cast<int> (type)) + ");");
+
+        for (const auto& name : description.eventInputNames)
+            put ("description.eventInputNames.push_back (" + text (name) + ");");
+
+        for (const auto& endpoint : description.inputValues)
+            putEndpoint (endpoint, "description.inputValues");
+
+        for (const auto& value : description.inputValueDefaults)
+            putConstant (value, "description.inputValueDefaults");
+
+        for (const auto& name : description.outputValueNames)
+            put ("description.outputValueNames.push_back (" + text (name) + ");");
+
+        for (const auto& edge : description.edges)
+            put ("description.edges.push_back ({ " + list ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples }) + " });");
+
+        for (const auto& edge : description.valueEdges)
+            put ("description.valueEdges.push_back ({ " + list ({ edge.srcParam, edge.dstNode, edge.dstParam }) + " });");
+
+        for (const auto& edge : description.meterEdges)
+            put ("description.meterEdges.push_back ({ " + list ({ edge.srcNode, edge.srcMeter, edge.dstMeter }) + " });");
+
+        for (const auto& edge : description.eventEdges)
+            put ("description.eventEdges.push_back ({ " + list ({ edge.srcNode, edge.srcEndpoint, edge.dstNode, edge.dstEndpoint, edge.compensationSamples }) + " });");
+
+        for (const int node : description.topoOrder)
+            put ("description.topoOrder.push_back (" + String (node) + ");");
+
+        put ("description.latencySamples = " + String (description.latencySamples) + ";");
+
+        for (const auto& site : description.traceSites)
+        {
+            open ("typename Description::TraceSite site;");
+
+            for (const auto& part : site.parts)
+                put ("site.parts.push_back (" + text (part) + ");");
+
+            for (const int type : site.types)
+                put ("site.types.push_back (" + String (type) + ");");
+
+            close ("description.traceSites.push_back (site);");
+        }
+
+        return source;
+    }
+
+private:
+    void put (const String& code)
+    {
+        source << String::repeatedString ("    ", depth) << code << "\n";
+    }
+
+    void open (const String& declaration)
+    {
+        put ("{");
+        ++depth;
+        put (declaration);
+    }
+
+    void close (const String& statement)
+    {
+        put (statement);
+        --depth;
+        put ("}");
+    }
+
+    void putEndpoint (const YdspGraphDescription::Endpoint& endpoint, const String& destination)
+    {
+        open ("typename Description::Endpoint endpoint;");
+        put ("endpoint.kind = " + enumeration ("EndpointKind", static_cast<int> (endpoint.kind)) + ";");
+        put ("endpoint.type = " + enumeration ("ValueType", static_cast<int> (endpoint.type)) + ";");
+        put ("endpoint.name = " + text (endpoint.name) + ";");
+
+        for (const auto& [key, value] : endpoint.annotations)
+            put ("endpoint.annotations.push_back ({ " + text (key) + ", " + text (value) + " });");
+
+        close (destination + ".push_back (endpoint);");
+    }
+
+    void putConstant (const YdspConstValue& value, const String& destination)
+    {
+        // The language has no constant that is not finite
+        const auto number = std::isfinite (value.asDouble) ? String::formatted ("%.17g", value.asDouble).replaceCharacter (',', '.') : String ("0");
+
+        const auto integer = value.asInt == std::numeric_limits<int64_t>::min()
+                               ? String ("(-9223372036854775807LL - 1)")
+                               : String (value.asInt) + "LL";
+
+        open ("typename Description::Constant value;");
+        put ("value.type = " + enumeration ("ValueType", static_cast<int> (value.type)) + ";");
+        put ("value.asDouble = " + number + ";");
+        put ("value.asInt = " + integer + ";");
+        put ("value.asBool = " + boolean (value.asBool) + ";");
+        close (destination + ".push_back (value);");
+    }
+
+    static String text (const String& value) { return "Description::text (" + quoted (value) + ")"; }
+    static String boolean (bool value) { return value ? "true" : "false"; }
+
+    static String enumeration (const String& type, int value)
+    {
+        return "static_cast<typename Description::" + type + "> (" + String (value) + ")";
+    }
+
+    static String list (std::initializer_list<int> values)
+    {
+        StringArray items;
+
+        for (const int value : values)
+            items.add (String (value));
+
+        return items.joinIntoString (", ");
+    }
+
+    String source;
+    int depth = 2;
+};
+
+//==============================================================================
+// Writes the kernels of a program as C, and the class describing it as C++.
+
+Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
+                              const YdspIrProgram& ir,
+                              YdspGraphDescription description,
+                              const std::unordered_set<String>& polyphonicProcessors,
+                              const YdspGenerateOptions& options,
+                              const YdspTargetSelection& target,
+                              bool fastMath,
+                              bool enableUnrolling,
+                              bool hasVectorMath,
+                              YdspDiagnostics& diagnostics,
+                              YdspGeneratedSource& output)
+{
+    const auto& className = options.className;
+
+    if (className.isEmpty()
+        || ! className.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+        || CharacterFunctions::isDigit (className[0]))
+        return Result::fail ("The class name of a generated program must be a C identifier: '" + className + "'");
+
+    struct Function
+    {
+        String name;
+        bool isHandler = false;
+    };
+
+    std::vector<Function> functions;
+
+    // The kernels come after what they are written with, so the source is compiled as it is
+    String source;
+    source << "/* Generated by yup_dsp_compiler from a YDSP patch: do not edit. */\n"
+           << "\n"
+           << YdspCCodegen::getSupportSource()
+           << "\n"
+           << "/* The kernels of the patch. */\n"
+           << "\n";
+
+    int line = 1 + source.retainCharacters ("\n").length();
+
+    YdspCCodegen::Options codegenOptions;
+    codegenOptions.lineDirectives = options.lineDirectives;
+    codegenOptions.generatedFileName = options.kernelSourcePath.isNotEmpty() ? options.kernelSourcePath : className + ".c";
+
+    const auto emitFunction = [&] (const YdspIrFunction& function, bool isHandler, YdspDiagnostics& functionDiagnostics)
+    {
+        codegenOptions.functionName = className + "_kernel" + String (static_cast<int> (functions.size()));
+        codegenOptions.firstLine = line;
+
+        const auto code = YdspCCodegen::compile (function, codegenOptions, functionDiagnostics);
+
+        if (code.isEmpty())
+            return -1;
+
+        source << code << "\n";
+        line += code.retainCharacters ("\n").length() + 1;
+
+        functions.push_back ({ codegenOptions.functionName, isHandler });
+        return static_cast<int> (functions.size()) - 1;
+    };
+
+    for (const auto& kernel : ir.kernels)
+    {
+        auto info = describeKernel (*kernel);
+        info.function = emitFunction (*kernel, false, diagnostics);
+
+        if (info.function < 0)
+            return Result::fail ("Failed to generate the kernel of '" + kernel->name + "'");
+
+        if (! kernel->isInit && polyphonicProcessors.count (kernel->name) != 0)
+        {
+            const auto processor = std::find_if (analyzed.processors.begin(), analyzed.processors.end(), [&] (const YdspAnalyzedProcessor& candidate)
+            {
+                return candidate.decl != nullptr && candidate.decl->name == kernel->name;
+            });
+
+            if (processor != analyzed.processors.end())
+            {
+                // A processor that can't run its voices together runs them one by one.
+                if (const auto batchIr = buildCrossVoiceBatchIr (*processor, analyzed.functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
+                {
+                    YdspDiagnostics batchDiagnostics;
+                    info.batchFunction = emitFunction (*batchIr, false, batchDiagnostics);
+
+                    if (info.batchFunction >= 0)
+                    {
+                        info.batchVoiceWidth = batchIr->vectorWidth;
+                        info.batchFloat32Scalars = kernel->float32Scalars;
+                        info.batchInt32Scalars = kernel->int32Scalars;
+                    }
+                }
+            }
+        }
+
+        description.kernels.push_back (std::move (info));
+    }
+
+    for (const auto& handler : ir.eventHandlers)
+    {
+        const auto shapeIndex = eventShapeIndex (handler->eventShape);
+
+        if (shapeIndex < 0)
+            continue; // `midi` is graph-scope only and has no handler
+
+        const auto function = emitFunction (*handler, true, diagnostics);
+
+        if (function < 0)
+            return Result::fail ("Failed to generate an event handler of '" + handler->ownerProcessorName + "'");
+
+        for (auto& info : description.kernels)
+        {
+            if (info.processorName != handler->ownerProcessorName)
+                continue;
+
+            auto table = std::find_if (info.eventHandlerTables.begin(), info.eventHandlerTables.end(), [&] (const YdspGraphDescription::EventHandlerTable& candidate)
+            {
+                return candidate.inputName == handler->eventInputName;
+            });
+
+            if (table == info.eventHandlerTables.end())
+            {
+                info.eventHandlerTables.push_back ({ handler->eventInputName });
+                table = info.eventHandlerTables.end() - 1;
+            }
+
+            table->handlers[static_cast<size_t> (shapeIndex)] = function;
+            break;
+        }
+    }
+
+    // The class names nothing but its own kernels, so it is included without a header of YUP
+    String header;
+    header << "// Generated by yup_dsp_compiler from a YDSP patch: do not edit.\n"
+           << "//\n"
+           << "// The patch as a class, run with yup::YdspPatch::fromGenerated<" << className << ">(). Its kernels\n"
+           << "// are the C functions of " << className << ".c, compiled with it.\n"
+           << "\n"
+           << "#pragma once\n"
+           << "\n"
+           << "extern \"C\"\n"
+           << "{\n";
+
+    for (const auto& function : functions)
+        header << "void " << function.name << " (void* context);\n";
+
+    header << "}\n"
+           << "\n"
+           << "class " << className << "\n"
+           << "{\n"
+           << "public:\n"
+           << "    static constexpr int kernelAbiRevision = " << String (YDSP_KERNEL_ABI_REVISION) << ";\n"
+           << "\n"
+           << "    template <typename Program>\n"
+           << "    static void describe (Program& program)\n"
+           << "    {\n"
+           << YdspDescriptionWriter().write (description)
+           << "\n";
+
+    for (const auto& function : functions)
+        header << "        program.kernels.push_back ({ &" << function.name << ", " << (function.isHandler ? "true" : "false") << " });\n";
+
+    header << "    }\n"
+           << "};\n";
+
+    output.kernelSource = std::move (source);
+    output.programHeader = std::move (header);
+
+    return Result::ok();
+}
+
 } // namespace
 
 struct YdspCompiler::Pimpl
@@ -1303,7 +1864,7 @@ const YdspOptimizationReport& YdspCompiler::getOptimizationReport() const noexce
 
 //==============================================================================
 
-ResultValue<YdspAudioGraph> YdspCompiler::compile (StringRef source, StringRef importBasePath, ThreadPool* threadPool)
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compile (StringRef source, StringRef importBasePath, ThreadPool* threadPool)
 {
     return compile (source, YdspCompileOptions {}, importBasePath, threadPool);
 }
@@ -1314,6 +1875,7 @@ ResultValue<YdspBundle> YdspCompiler::compileBundle (StringRef source, const Yds
     YdspCompileOptions compileOptions;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
+    compileOptions.emitAssemblyListing = options.emitAssemblyListing;
     compileOptions.optimizationTier = YdspOptimizationTier::baseline;
     compileOptions.targetPolicy = YdspTargetPolicy::baseline;
 
@@ -1329,7 +1891,47 @@ ResultValue<YdspBundle> YdspCompiler::compileBundle (StringRef source, const Yds
 
 //==============================================================================
 
-ResultValue<YdspAudioGraph> YdspCompiler::compile (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool)
+ResultValue<YdspGeneratedSource> YdspCompiler::generateSource (StringRef source, const YdspGenerateOptions& options, StringRef importBasePath, ThreadPool* threadPool)
+{
+    YdspCompileOptions compileOptions;
+    compileOptions.fastMath = options.fastMath;
+    compileOptions.enableTracing = options.enableTracing;
+
+    YdspGeneratedSource generated;
+    const auto result = compileInternal (source, compileOptions, importBasePath, threadPool, nullptr, nullptr, nullptr, nullptr, {}, false, &generated, &options);
+
+    if (! result)
+        return makeResultValueFail (pimpl->diagnostics.hasErrors() ? pimpl->diagnostics.toString() : result.getErrorMessage());
+
+    return makeResultValueOk (std::move (generated));
+}
+
+ResultValue<YdspGeneratedSource> YdspCompiler::generateProjectSource (const File& projectFile, const YdspGenerateOptions& options, StringRef mainOverride, ThreadPool* threadPool)
+{
+    pimpl->diagnostics = YdspDiagnostics();
+    pimpl->optimizationReport = YdspOptimizationReport {};
+
+    auto project = YdspProject::load (projectFile, pimpl->diagnostics);
+    if (! project.wasOk())
+        return makeResultValueFail (project.getErrorMessage());
+
+    YdspCompileOptions compileOptions;
+    compileOptions.fastMath = options.fastMath;
+    compileOptions.enableTracing = options.enableTracing;
+
+    YdspGeneratedSource generated;
+    const auto result = compileInternal ({}, compileOptions, projectFile.getFullPathName(), threadPool, nullptr, nullptr, nullptr,
+                                         &project.getReference(), mainOverride, false, &generated, &options);
+
+    if (! result.wasOk())
+        return makeResultValueFail (pimpl->diagnostics.hasErrors() ? pimpl->diagnostics.toString() : result.getErrorMessage());
+
+    return makeResultValueOk (std::move (generated));
+}
+
+//==============================================================================
+
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compile (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool)
 {
     return compileInternal (source, options, importBasePath, threadPool, nullptr, nullptr, nullptr);
 }
@@ -1354,6 +1956,7 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
     YdspCompileOptions compileOptions;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
+    compileOptions.emitAssemblyListing = options.emitAssemblyListing;
     compileOptions.optimizationTier = YdspOptimizationTier::baseline;
     compileOptions.targetPolicy = YdspTargetPolicy::baseline;
     auto result = compileInternal ({}, compileOptions, projectFile.getFullPathName(), threadPool,
@@ -1366,7 +1969,7 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
     return makeResultValueOk (std::move (bundle));
 }
 
-ResultValue<YdspAudioGraph> YdspCompiler::compileProject (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProject (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
     pimpl->diagnostics = YdspDiagnostics();
     pimpl->optimizationReport = YdspOptimizationReport {};
@@ -1383,138 +1986,36 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileProject (const File& projectFil
     return result;
 }
 
-ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project, StringRef mainOverride, bool validationOnly)
+/** Reads the files a program imports, each of them once, and merges what they declare into it.
+
+    The files are read and parsed on the thread pool when there is one. Merging them is single
+    threaded and follows the order of the imports, so the result does not depend on the pool.
+*/
+class YdspCompiler::ImportResolver
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
-
-    auto& optimizationReport = pimpl->optimizationReport;
-    YdspCompileTimer compileTimer (optimizationReport, options.emitOptimizationReport);
-    const auto target = selectTarget (options, pimpl->hostTarget);
-
-    // fastMath is the default everywhere, wasm included. The wasm backend
-    // neither links sleef_library nor widens transcendentals (vector math is
-    // off there), so on wasm the flag's practical effects are scalar float32
-    // contraction - a target without a fused multiply-add instruction expands
-    // the fused op through the exact float64 sequence, so it still rounds once
-    // and stays bit-stable with the native default - plus the usual fast-math
-    // algebraic rewrites.
-    const bool fastMath = options.fastMath;
-
-    if (options.emitOptimizationReport)
+public:
+    /** sourceIdsToUse names the sources of a bundle by their path: the imports are added to it. */
+    ImportResolver (YdspDiagnostics& diagnosticsToUse,
+                    const YdspCompileOptions& optionsToUse,
+                    ThreadPool* threadPoolToUse,
+                    YdspBundle* bundleOutputToUse,
+                    const YdspBundle* bundleInputToUse,
+                    const YdspProject* projectToUse,
+                    std::unordered_map<String, String>& sourceIdsToUse)
+        : diagnostics (diagnosticsToUse)
+        , options (optionsToUse)
+        , threadPool (threadPoolToUse)
+        , bundleOutput (bundleOutputToUse)
+        , bundleInput (bundleInputToUse)
+        , project (projectToUse)
+        , sourceIds (sourceIdsToUse)
     {
-        optimizationReport.optimizationTier = options.optimizationTier;
-        optimizationReport.fastMath = fastMath;
-        optimizationReport.selectedIsa = target.target;
-        optimizationReport.selectedMicroarchitecture = pimpl->hostTarget.microarchitecture;
-        optimizationReport.vectorWidth = target.vectorWidth;
-        optimizationReport.rejectedTransforms = target.rejectedTransforms;
-        optimizationReport.cacheDecision = "No persistent native-code cache is configured";
-        optimizationReport.benchmarkDecision = "No benchmark feedback was supplied";
     }
 
-    auto& diagnostics = pimpl->diagnostics;
-    const auto sourcePath = String (importBasePath);
-    const auto sourceId = bundleInput != nullptr ? sourcePath
-                        : sourcePath.isNotEmpty() && ! File::getCurrentWorkingDirectory().getChildFile (sourcePath).isDirectory()
-                            ? File::getCurrentWorkingDirectory().getChildFile (sourcePath).getFullPathName()
-                            : String ("<memory>");
-    diagnostics.setSource (source, sourceId);
-
-    if (bundleOutput != nullptr)
-        bundleOutput->sources.push_back ({ "source-0", String (source), true });
-
-    const auto resolvePath = [&] (const String& spelling, const String& parent)
+    /** Resolves the imports of a program, and of what it imports. Errors are reported to the diagnostics. */
+    void resolve (YdspProgram& program, StringRef importBasePath)
     {
-        if (bundleInput != nullptr)
-        {
-            for (const auto& edge : bundleInput->importEdges)
-                if (edge.importingSourceId == parent && edge.spelling == spelling)
-                    return edge.importedSourceId;
-            return String();
-        }
-        return resolveImportPath (spelling, parent);
-    };
-
-    const auto parseSource = [&] (const String& text, const String& path)
-    {
-        diagnostics.setSource (text, path);
-        YdspLexer lexer (text, diagnostics);
-        auto tokens = lexer.tokenize();
-        if (diagnostics.hasErrors())
-            return std::unique_ptr<YdspProgram>();
-        YdspParser parser (std::move (tokens), diagnostics);
-        return parser.parseProgram();
-    };
-
-    String rootPath = sourceId;
-    std::unique_ptr<YdspProgram> program;
-    if (project == nullptr)
-    {
-        program = parseSource (String (source), sourceId);
-    }
-    else
-    {
-        const auto main = String (mainOverride).isNotEmpty() ? String (mainOverride) : project->getMain();
-        for (const auto& path : project->getSources())
-        {
-            const auto file = project->getFile().getParentDirectory().getChildFile (path);
-            const auto overlay = options.sourceOverrides.find (file.getFullPathName());
-            FileInputStream stream (file);
-            if (overlay == options.sourceOverrides.end() && stream.failedToOpen())
-            {
-                diagnostics.setSource ({}, file.getFullPathName());
-                diagnostics.addError ({}, "Cannot read project source");
-                return makeResultValueFail (diagnostics.toString());
-            }
-            const auto text = overlay != options.sourceOverrides.end() ? overlay->second : stream.readEntireStreamAsString();
-            auto part = parseSource (text, file.getFullPathName());
-            if (part == nullptr || diagnostics.hasErrors())
-                return makeResultValueFail (diagnostics.toString());
-            int matches = 0;
-            for (const auto& processor : part->processors)
-                matches += processor.name == main ? 1 : 0;
-            for (const auto& graph : part->graphs)
-                matches += graph.name == main ? 1 : 0;
-            if (matches > 1 || (matches == 1 && program != nullptr))
-            {
-                diagnostics.addError ({ 1, 1, 1, 1 }, "Ambiguous project main '" + main + "'; use a unique processor or graph name");
-                return makeResultValueFail (diagnostics.toString());
-            }
-            if (matches == 1)
-            {
-                rootPath = file.getFullPathName();
-                if (bundleOutput != nullptr)
-                    bundleOutput->sources.front().source = text;
-                program = std::move (part);
-            }
-        }
-        if (program == nullptr)
-        {
-            diagnostics.setSource (options.sourceOverrides.contains (project->getFile().getFullPathName())
-                                       ? options.sourceOverrides.at (project->getFile().getFullPathName())
-                                       : project->getFile().loadFileAsString(),
-                                   project->getFile().getFullPathName());
-            diagnostics.addError ({ 1, 1, 1, 1 }, "Unknown project main processor or graph '" + main + "'");
-            return makeResultValueFail (diagnostics.toString());
-        }
-    }
-
-    if (program == nullptr || diagnostics.hasErrors())
-        return makeResultValueFail (project != nullptr ? diagnostics.toString() : diagnostics.getItem (0).message);
-
-    const auto importParent = [&] (const YdspImportDecl& declaration, const String& parent)
-    {
-        return project != nullptr ? declaration.location.sourceId : parent;
-    };
-
-    std::unordered_map<String, String> sourceIds;
-    sourceIds.emplace (rootPath, "source-0");
-
-    // 2b. Resolve imports
-    if (! program->imports.empty())
-    {
-        String basePath = importBasePath;
+        basePath = importBasePath;
         if (bundleInput == nullptr && basePath.isNotEmpty())
         {
             const auto isDirectory = File::getCurrentWorkingDirectory().getChildFile (basePath).isDirectory();
@@ -1534,118 +2035,31 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
             }
         }
 
-        // Phase A: read, lex and parse every reachable imported file, each
-        // exactly once. Disk IO and lexing/parsing are isolated per file, so
-        // they run in parallel on the caller's ThreadPool when one is provided
-        // and inline otherwise; the merge into the program stays single
-        // threaded (phase B), so the parallel path is deterministic.
-        struct ParsedImport
-        {
-            std::unique_ptr<YdspProgram> program;
-            String source;
-            bool found = false; // the file exists on disk
-            std::vector<YdspDiagnostic> errors;
-        };
+        parseReachableFiles (program);
 
-        std::mutex parseMutex; // guards parsedImports and queuedParses
-        CountDownLatch parseLatch;
-        std::unordered_map<String, ParsedImport> parsedImports;
-        std::unordered_set<String> queuedParses;
+        // Phase B: merge the parsed programs into the importing ones, in the
+        // same single-threaded traversal order as the sequential resolver.
+        sourceIds.emplace (basePath, "source-0");
 
-        std::function<void (const String&)> parseOneFile;
-        parseOneFile = [&] (const String& resolvedPath)
-        {
-            ParsedImport parsed;
-            if (bundleInput != nullptr)
-            {
-                for (const auto& file : bundleInput->sources)
-                    if (file.id == resolvedPath)
-                    {
-                        parsed.found = true;
-                        parsed.source = file.source;
-                        break;
-                    }
-            }
-            else if (const auto overlay = options.sourceOverrides.find (resolvedPath); overlay != options.sourceOverrides.end())
-            {
-                parsed.found = true;
-                parsed.source = overlay->second;
-            }
-            else
-            {
-                const auto file = File::getCurrentWorkingDirectory().getChildFile (resolvedPath);
-                parsed.found = file.existsAsFile();
-                if (parsed.found)
-                    parsed.source = file.loadFileAsString();
-            }
+        std::unordered_set<String> topLevelSeenCombos;
+        resolveImports (program, basePath, topLevelSeenCombos);
+    }
 
-            if (parsed.found)
-            {
-                const auto& importedSource = parsed.source;
+private:
+    //==============================================================================
+    struct ParsedImport
+    {
+        std::unique_ptr<YdspProgram> program;
+        String source;
+        bool found = false; // the file exists on disk
+        std::vector<YdspDiagnostic> errors;
+    };
 
-                // Lex and parse the imported source. Each job owns its lexer,
-                // parser and diagnostics, so no shared state is touched here.
-                YdspDiagnostics importDiagnostics;
-                importDiagnostics.setSource (importedSource, resolvedPath);
-                YdspLexer importLexer (importedSource, importDiagnostics);
-                auto importTokens = importLexer.tokenize();
-
-                if (! importDiagnostics.hasErrors())
-                {
-                    YdspParser importParser (std::move (importTokens), importDiagnostics);
-                    parsed.program = importParser.parseProgram();
-                }
-
-                for (int i = 0; i < importDiagnostics.getCount(); ++i)
-                {
-                    const auto& item = importDiagnostics.getItem (i);
-                    parsed.errors.push_back (item);
-                }
-            }
-            else
-            {
-                parsed.errors.push_back ({ YdspSeverity::error, resolvedPath, {}, {}, "Imported file not found: '" + resolvedPath + "'" });
-            }
-
-            // Discover the file's own imports so the graph stays fully parsed.
-            std::vector<String> nestedPaths;
-
-            if (parsed.program != nullptr)
-                for (const auto& importDecl : parsed.program->imports)
-                    nestedPaths.push_back (resolvePath (importDecl.path, importParent (importDecl, resolvedPath)));
-
-            std::vector<String> toEnqueue;
-
-            {
-                std::lock_guard lock (parseMutex);
-
-                parsedImports[resolvedPath] = std::move (parsed);
-
-                for (const auto& nestedPath : nestedPaths)
-                    if (queuedParses.insert (nestedPath).second)
-                    {
-                        toEnqueue.push_back (nestedPath);
-                        parseLatch.addCount (1);
-                    }
-            }
-
-            if (threadPool != nullptr)
-            {
-                for (const auto& nestedPath : toEnqueue)
-                    threadPool->addJob ([&, nestedPath]
-                                        {
-                        parseOneFile (nestedPath);
-                    });
-            }
-            else
-            {
-                for (const auto& nestedPath : toEnqueue)
-                    parseOneFile (nestedPath);
-            }
-
-            parseLatch.countDown();
-        };
-
+    /** Reads, lexes and parses every imported file that can be reached, each exactly once. Disk IO,
+        lexing and parsing are isolated per file, so they run in parallel on the thread pool when
+        there is one and inline otherwise. */
+    void parseReachableFiles (const YdspProgram& program)
+    {
         // Seed the queue with the top-level program's imports. The queue is
         // deduplicated by resolved path, so one job runs per unique file.
         std::vector<String> initialPaths;
@@ -1653,7 +2067,7 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
         {
             std::lock_guard lock (parseMutex);
 
-            for (const auto& importDecl : program->imports)
+            for (const auto& importDecl : program.imports)
             {
                 const auto resolvedPath = resolvePath (importDecl.path, importParent (importDecl, basePath));
 
@@ -1676,8 +2090,15 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
             }
             else
             {
-                parseOneFile (resolvedPath);
+                pendingParses.push_back (resolvedPath);
             }
+        }
+
+        while (! pendingParses.empty())
+        {
+            const auto resolvedPath = std::move (pendingParses.back());
+            pendingParses.pop_back();
+            parseOneFile (resolvedPath);
         }
 
         parseLatch.wait();
@@ -1685,329 +2106,719 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
         for (const auto& [path, parsed] : parsedImports)
             if (parsed.found)
                 diagnostics.registerSource (path, parsed.source);
-
-        // Phase B: merge the parsed programs into the importing ones, in the
-        // same single-threaded traversal order as the sequential resolver.
-        std::unordered_set<String> resolvingPaths;          // files on the current merge stack (cycles)
-        std::unordered_map<String, String> namespaceToFile; // namespace -> resolved file path
-
-        sourceIds.emplace (basePath, "source-0");
-        const auto captureImport = [&] (const String& parent, const String& spelling, const String& path, const ParsedImport& parsed)
-        {
-            if (bundleOutput == nullptr)
-                return;
-            auto [it, inserted] = sourceIds.try_emplace (path, "source-" + String (bundleOutput->sources.size()));
-            if (inserted)
-                bundleOutput->sources.push_back ({ it->second, parsed.source, false });
-            const auto& parentId = sourceIds.at (parent);
-            const auto duplicate = std::any_of (bundleOutput->importEdges.begin(), bundleOutput->importEdges.end(), [&] (const YdspBundle::ImportEdge& edge)
-                                                {
-                return edge.importingSourceId == parentId && edge.spelling == spelling;
-            });
-            if (! duplicate)
-                bundleOutput->importEdges.push_back ({ parentId, spelling, it->second });
-        };
-
-        std::function<void (YdspProgram&, const String&, std::unordered_set<String>&)> resolveImports;
-        resolveImports = [&] (YdspProgram& prog, const String& parentPath, std::unordered_set<String>& seenCombos)
-        {
-            for (const auto& importDecl : prog.imports)
-            {
-                const auto resolvedPath = resolvePath (importDecl.path, importParent (importDecl, parentPath));
-                if (project != nullptr)
-                {
-                    const auto listed = std::any_of (project->getSources().begin(), project->getSources().end(),
-                                                     [&] (const auto& path)
-                                                     {
-                        return project->getFile().getParentDirectory().getChildFile (path).getFullPathName() == resolvedPath;
-                    });
-                    if (! listed)
-                    {
-                        diagnostics.addError (importDecl.location, "Imported file is not listed in project 'sources': '" + resolvedPath + "'");
-                        continue;
-                    }
-                }
-
-                // Detect circular imports: the file is already being merged up
-                // the current import stack.
-                if (resolvingPaths.find (resolvedPath) != resolvingPaths.end())
-                {
-                    diagnostics.addError (importDecl.location, "Circular import detected for '" + importDecl.path + "'");
-                    continue;
-                }
-
-                // Namespace prefix: the alias if provided, otherwise the last
-                // module path segment (`import X.Y.Z` forces access as `Z.*`).
-                String nsPrefix = importDecl.alias;
-                if (nsPrefix.isEmpty())
-                {
-                    const auto lastDot = importDecl.path.lastIndexOfChar ('.');
-                    nsPrefix = lastDot >= 0 ? importDecl.path.substring (lastDot + 1) : importDecl.path;
-                }
-
-                // Two different files resolving to the same namespace make
-                // `Ns.symbol` ambiguous; fail at the offending import.
-                const auto existing = namespaceToFile.find (nsPrefix);
-                if (existing != namespaceToFile.end() && existing->second != resolvedPath)
-                {
-                    diagnostics.addError (importDecl.location,
-                                          "Import '" + importDecl.path + "' would share the namespace '" + nsPrefix
-                                              + "' with '" + existing->second + "'; use 'as' to disambiguate");
-                    continue;
-                }
-
-                const String comboKey = resolvedPath + "\n" + nsPrefix;
-
-                const auto parsedIt = parsedImports.find (resolvedPath);
-
-                const bool importFailed = parsedIt == parsedImports.end()
-                                       || parsedIt->second.program == nullptr
-                                       || ! parsedIt->second.errors.empty();
-
-                if (importFailed)
-                {
-                    // The file failed to read or parse in phase A; report it
-                    // here so diagnostics keep the traversal order.
-                    if (parsedIt != parsedImports.end())
-                    {
-                        if (! parsedIt->second.found)
-                            diagnostics.addError (importDecl.location, "Imported file not found: '" + resolvedPath + "'");
-                        else
-                            for (const auto& diagnostic : parsedIt->second.errors)
-                                diagnostics.add (diagnostic);
-                    }
-                    else
-                    {
-                        // Phase A parses every path phase B can reach, so this
-                        // is a compiler bug rather than a user error; fail
-                        // loudly instead of silently dropping the file.
-                        diagnostics.addError (importDecl.location, "Internal error: import '" + importDecl.path + "' was not parsed");
-                    }
-
-                    continue;
-                }
-
-                captureImport (importParent (importDecl, parentPath), importDecl.path, resolvedPath, parsedIt->second);
-
-                if (! seenCombos.insert (comboKey).second)
-                    continue;
-
-                auto workingProg = cloneProgram (*parsedIt->second.program);
-
-                // Recursively merge the imported program's own imports first.
-                resolvingPaths.insert (resolvedPath);
-                std::unordered_set<String> nestedSeenCombos;
-                resolveImports (*workingProg, resolvedPath, nestedSeenCombos);
-                resolvingPaths.erase (resolvedPath);
-
-                mergeImportedDecls (prog, *workingProg, nsPrefix);
-
-                // The file is fully merged; record its namespace so a later
-                // import resolving to the same namespace is flagged above.
-                namespaceToFile[nsPrefix] = resolvedPath;
-            }
-        };
-
-        std::unordered_set<String> topLevelSeenCombos;
-        resolveImports (*program, basePath, topLevelSeenCombos);
     }
 
-    if (project != nullptr || (bundleInput != nullptr && bundleInput->projectMain.isNotEmpty()))
+    /** Parses a file, then queues the ones it imports. */
+    void parseOneFile (const String& resolvedPath)
     {
-        std::unordered_set<String> names;
-        const auto checkNames = [&] (const auto& declarations)
+        ParsedImport parsed;
+        bool tooLarge = false;
+        if (bundleInput != nullptr)
         {
-            for (const auto& declaration : declarations)
-                if (! names.insert (declaration.name).second)
-                    diagnostics.addError (declaration.location, "Duplicate processor or graph '" + declaration.name + "'");
-        };
-        checkNames (program->processors);
-        checkNames (program->graphs);
-        if (diagnostics.hasErrors())
-            return makeResultValueFail (diagnostics.toString());
-
-        const auto main = project != nullptr
-                            ? (String (mainOverride).isNotEmpty() ? String (mainOverride) : project->getMain())
-                            : bundleInput->projectMain;
-        const auto& metadata = project != nullptr ? project->getMetadata() : bundleInput->projectMetadata;
-        YdspGraphDecl* selected = nullptr;
-        for (auto& graph : program->graphs)
-        {
-            std::erase_if (graph.annotations, [] (const auto& item) { return item.first == "main"; });
-            if (graph.name == main)
-                selected = &graph;
-        }
-        if (selected == nullptr)
-        {
-            const auto processor = std::find_if (program->processors.begin(), program->processors.end(),
-                                                  [&] (const auto& item) { return item.name == main; });
-            if (processor != program->processors.end())
-            {
-                YdspGraphDecl graph;
-                graph.name = "$projectMain";
-                graph.location = processor->location;
-                graph.bodyKind = YdspGraphBodyKind::connections;
-                YdspNodeDecl node;
-                node.instanceName = "main";
-                node.processorName = main;
-                node.location = processor->location;
-                graph.nodes.push_back (std::move (node));
-                for (const auto& endpoint : processor->endpoints)
+            for (const auto& file : bundleInput->sources)
+                if (file.id == resolvedPath)
                 {
-                    auto exposed = cloneEndpoint (endpoint);
-                    std::erase_if (exposed.annotations, [] (const auto& item) { return item.first == "smoothing"; });
-                    graph.endpoints.push_back (std::move (exposed));
-                    const bool input = endpoint.kind == YdspEndpointKind::inputStream
-                                    || endpoint.kind == YdspEndpointKind::inputParameter
-                                    || endpoint.kind == YdspEndpointKind::inputEvent;
-                    YdspConnection connection;
-                    connection.location = endpoint.location;
-                    connection.sourcePath = input ? endpoint.name : "main." + endpoint.name;
-                    connection.destPath = input ? "main." + endpoint.name : endpoint.name;
-                    graph.connections.push_back (std::move (connection));
+                    parsed.found = true;
+                    parsed.source = file.source;
+                    break;
                 }
-                program->graphs.push_back (std::move (graph));
-                selected = &program->graphs.back();
+        }
+        else if (const auto overlay = options.sourceOverrides.find (resolvedPath); overlay != options.sourceOverrides.end())
+        {
+            parsed.found = true;
+            parsed.source = overlay->second;
+        }
+        else
+        {
+            const auto file = File::getCurrentWorkingDirectory().getChildFile (resolvedPath);
+            parsed.found = file.existsAsFile();
+            tooLarge = parsed.found && file.getSize() > YdspInputLimits::maxSourceBytes;
+            if (parsed.found && ! tooLarge)
+                parsed.source = file.loadFileAsString();
+        }
+
+        if (tooLarge || exceedsSourceLimit (parsed.source))
+        {
+            parsed.errors.push_back ({ YdspSeverity::error, resolvedPath, {}, {}, "Imported file is too large: '" + resolvedPath + "'" });
+        }
+        else if (parsed.found)
+        {
+            const auto& importedSource = parsed.source;
+
+            // Lex and parse the imported source. Each job owns its lexer,
+            // parser and diagnostics, so no shared state is touched here.
+            YdspDiagnostics importDiagnostics;
+            importDiagnostics.setSource (importedSource, resolvedPath);
+            YdspLexer importLexer (importedSource, importDiagnostics);
+            auto importTokens = importLexer.tokenize();
+
+            if (! importDiagnostics.hasErrors())
+            {
+                YdspParser importParser (std::move (importTokens), importDiagnostics);
+                parsed.program = importParser.parseProgram();
+            }
+
+            for (int i = 0; i < importDiagnostics.getCount(); ++i)
+            {
+                const auto& item = importDiagnostics.getItem (i);
+                parsed.errors.push_back (item);
             }
         }
-        if (selected == nullptr)
+        else
         {
+            parsed.errors.push_back ({ YdspSeverity::error, resolvedPath, {}, {}, "Imported file not found: '" + resolvedPath + "'" });
+        }
+
+        // Discover the file's own imports so the graph stays fully parsed.
+        std::vector<String> nestedPaths;
+
+        if (parsed.program != nullptr)
+            for (const auto& importDecl : parsed.program->imports)
+                nestedPaths.push_back (resolvePath (importDecl.path, importParent (importDecl, resolvedPath)));
+
+        std::vector<String> toEnqueue;
+
+        {
+            std::lock_guard lock (parseMutex);
+
+            parsedImports[resolvedPath] = std::move (parsed);
+
+            for (const auto& nestedPath : nestedPaths)
+                if (queuedParses.insert (nestedPath).second)
+                {
+                    toEnqueue.push_back (nestedPath);
+                    parseLatch.addCount (1);
+                }
+        }
+
+        if (threadPool != nullptr)
+        {
+            for (const auto& nestedPath : toEnqueue)
+                threadPool->addJob ([&, nestedPath]
+                                    {
+                    parseOneFile (nestedPath);
+                });
+        }
+        else
+        {
+            pendingParses.insert (pendingParses.end(), toEnqueue.begin(), toEnqueue.end());
+        }
+
+        parseLatch.countDown();
+    }
+
+    /** Records an import among the sources of the bundle being made. */
+    void captureImport (const String& parent, const String& spelling, const String& path, const ParsedImport& parsed)
+    {
+        if (bundleOutput == nullptr)
+            return;
+        auto [it, inserted] = sourceIds.try_emplace (path, "source-" + String (bundleOutput->sources.size()));
+        if (inserted)
+            bundleOutput->sources.push_back ({ it->second, parsed.source, false });
+        const auto& parentId = sourceIds.at (parent);
+        const auto duplicate = std::any_of (bundleOutput->importEdges.begin(), bundleOutput->importEdges.end(), [&] (const YdspBundle::ImportEdge& edge)
+                                            {
+            return edge.importingSourceId == parentId && edge.spelling == spelling;
+        });
+        if (! duplicate)
+            bundleOutput->importEdges.push_back ({ parentId, spelling, it->second });
+    }
+
+    /** Merges what a program imports into it, the imports of its imports first. */
+    void resolveImports (YdspProgram& prog, const String& parentPath, std::unordered_set<String>& seenCombos)
+    {
+        for (const auto& importDecl : prog.imports)
+        {
+            const auto resolvedPath = resolvePath (importDecl.path, importParent (importDecl, parentPath));
             if (project != nullptr)
-                diagnostics.setSource (options.sourceOverrides.contains (project->getFile().getFullPathName())
-                                       ? options.sourceOverrides.at (project->getFile().getFullPathName())
-                                       : project->getFile().loadFileAsString(),
-                                   project->getFile().getFullPathName());
-            diagnostics.addError ({ 1, 1, 1, 1 }, "Unknown project main processor or graph '" + main + "'");
-            return makeResultValueFail (diagnostics.toString());
-        }
-        selected->isImported = false;
-        selected->annotations.emplace_back ("main", "");
+            {
+                const auto listed = std::any_of (project->getSources().begin(), project->getSources().end(),
+                                                 [&] (const auto& path)
+                                                 {
+                    return project->getFile().getParentDirectory().getChildFile (path).getFullPathName() == resolvedPath;
+                });
+                if (! listed)
+                {
+                    diagnostics.addError (importDecl.location, "Imported file is not listed in project 'sources': '" + resolvedPath + "'");
+                    continue;
+                }
+            }
 
-        for (const auto* key : { "name", "author", "version", "license", "description" })
-        {
-            const auto& value = metadata[key];
-            if (value.isVoid())
+            // Detect circular imports: the file is already being merged up
+            // the current import stack.
+            if (resolvingPaths.find (resolvedPath) != resolvingPaths.end())
+            {
+                diagnostics.addError (importDecl.location, "Circular import detected for '" + importDecl.path + "'");
                 continue;
-            std::erase_if (program->declares, [&] (const auto& item) { return item.key == key; });
-            program->declares.push_back ({ key, value.toString(), { 1, 1, 1, 1, sourceId } });
+            }
+
+            // Namespace prefix: the alias if provided, otherwise the last
+            // module path segment (`import X.Y.Z` forces access as `Z.*`).
+            String nsPrefix = importDecl.alias;
+            if (nsPrefix.isEmpty())
+            {
+                const auto lastDot = importDecl.path.lastIndexOfChar ('.');
+                nsPrefix = lastDot >= 0 ? importDecl.path.substring (lastDot + 1) : importDecl.path;
+            }
+
+            // Two different files resolving to the same namespace make
+            // `Ns.symbol` ambiguous; fail at the offending import.
+            const auto existing = namespaceToFile.find (nsPrefix);
+            if (existing != namespaceToFile.end() && existing->second != resolvedPath)
+            {
+                diagnostics.addError (importDecl.location,
+                                      "Import '" + importDecl.path + "' would share the namespace '" + nsPrefix
+                                          + "' with '" + existing->second + "'; use 'as' to disambiguate");
+                continue;
+            }
+
+            const String comboKey = resolvedPath + "\n" + nsPrefix;
+
+            const auto parsedIt = parsedImports.find (resolvedPath);
+
+            const bool importFailed = parsedIt == parsedImports.end()
+                                   || parsedIt->second.program == nullptr
+                                   || ! parsedIt->second.errors.empty();
+
+            if (importFailed)
+            {
+                // The file failed to read or parse in phase A; report it
+                // here so diagnostics keep the traversal order.
+                if (parsedIt != parsedImports.end())
+                {
+                    if (! parsedIt->second.found)
+                        diagnostics.addError (importDecl.location, "Imported file not found: '" + resolvedPath + "'");
+                    else
+                        for (const auto& diagnostic : parsedIt->second.errors)
+                            diagnostics.add (diagnostic);
+                }
+                else
+                {
+                    // Phase A parses every path phase B can reach, so this
+                    // is a compiler bug rather than a user error; fail
+                    // loudly instead of silently dropping the file.
+                    diagnostics.addError (importDecl.location, "Internal error: import '" + importDecl.path + "' was not parsed");
+                }
+
+                continue;
+            }
+
+            captureImport (importParent (importDecl, parentPath), importDecl.path, resolvedPath, parsedIt->second);
+
+            if (! seenCombos.insert (comboKey).second)
+                continue;
+
+            if (resolvingPaths.size() >= static_cast<size_t> (YdspRecursionGuard::maxDepth))
+            {
+                diagnostics.addError (importDecl.location, "Import '" + importDecl.path + "' is nested too deeply");
+                continue;
+            }
+
+            auto workingProg = cloneProgram (*parsedIt->second.program);
+
+            // Recursively merge the imported program's own imports first.
+            resolvingPaths.insert (resolvedPath);
+            std::unordered_set<String> nestedSeenCombos;
+            resolveImports (*workingProg, resolvedPath, nestedSeenCombos);
+            resolvingPaths.erase (resolvedPath);
+
+            mergeImportedDecls (prog, *workingProg, nsPrefix);
+
+            // The file is fully merged; record its namespace so a later
+            // import resolving to the same namespace is flagged above.
+            namespaceToFile[nsPrefix] = resolvedPath;
         }
     }
 
-    // 3. Analyze
-    YdspSemanticAnalyzer analyzer (diagnostics);
-    auto analyzed = analyzer.analyze (std::move (program), ! validationOnly);
-    if (analyzed == nullptr || diagnostics.hasErrors())
-        return ResultValue<YdspAudioGraph>::fail (diagnostics.getItem (0).message);
 
-    if (validationOnly)
-        return makeResultValueOk (YdspAudioGraph());
-
-    // 4. Build + optimise IR
-    YdspOptimizer optimizer (diagnostics);
-
-    const bool useNativeTier = options.optimizationTier != YdspOptimizationTier::baseline;
-
-#if YUP_WASM && ! defined(__wasm_simd128__)
-    // A scalar wasm build (no -msimd128) keeps every loop transform off.
-    constexpr bool hasLoopTransforms = false;
-#else
-    constexpr bool hasLoopTransforms = true;
-#endif
-
-    // The wasm SIMD backend (compiled with -msimd128, the emscripten default)
-    // applies the same automatic-tier transform set as native: vectorisation
-    // at four f32x4 lanes, unrolling of the widened loops, and splitting of
-    // the widened reduction chains the unrolled copies expose. All three are
-    // pure IR passes that run before codegen, so the wasm backend consumes
-    // exactly the IR the native suite already validates.
-    const bool enableVectorization = useNativeTier && hasLoopTransforms && target.vectorWidth > 1;
-    const bool enableUnrolling = useNativeTier && hasLoopTransforms;
-    const bool enableReductionSplitting = useNativeTier && hasLoopTransforms;
-
-    // Only fast-math compilation may change an expression's evaluation order.
-    // An explicit YDSP fma() remains a one-rounding operation in every tier;
-    // targetHasFusedMultiplyAdd selects its native or exact float64 lowering.
-    optimizer.setContractionEnabled (fastMath);
-    optimizer.setFastMath (fastMath);
-    optimizer.setTracingEnabled (options.enableTracing);
-    optimizer.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
-    optimizer.setTargetHasPackedFusedMultiplyAdd (target.supportsFusedMultiplyAdd && target.vectorWidth > 1);
-
-    // Native builds link sleef_library, so a widened transcendental lowers to
-    // 4-lane SLEEF calls (u35 under fastMath, u10 <= 1 ULP under strict mode);
-    // wasm keeps strict libm-only numerics and must not widen transcendental
-    // loops (the wasm backend imports libm per call).
-#if ! YUP_WASM
-    constexpr bool hasVectorMath = true;
-#else
-    constexpr bool hasVectorMath = false;
-#endif
-    optimizer.setTargetHasVectorMath (hasVectorMath);
-    optimizer.setTargetHasVectorRamp (hasVectorMath);
-
-    optimizer.setVectorizationEnabled (enableVectorization);
-    optimizer.setVectorWidth (target.vectorWidth);
-    optimizer.setUnrollingEnabled (enableUnrolling);
-    optimizer.setReductionSplittingEnabled (enableReductionSplitting);
-
-    if (options.emitOptimizationReport)
+    /** Returns the source an import names: a file, or the one a bundle recorded for it. */
+    String resolvePath (const String& spelling, const String& parent) const
     {
-        optimizationReport.vectorizationEnabled = enableVectorization;
-        optimizationReport.unrollingEnabled = enableUnrolling;
-        optimizationReport.reductionSplittingEnabled = enableReductionSplitting;
-        optimizationReport.contractionEnabled = fastMath;
-
-#if YUP_WASM && ! defined(__wasm_simd128__)
-        if (useNativeTier)
-            optimizationReport.rejectedTransforms.add ("WASM SIMD lowering requires compiling with -msimd128");
-#endif
-
-        if (options.optimizationTier == YdspOptimizationTier::aggressive)
-            optimizationReport.rejectedTransforms.add ("Advanced loop versioning, masked tails and e-graph rewrites require benchmark validation and are not enabled");
-    }
-
-    auto ir = optimizer.build (*analyzed);
-    if (ir == nullptr || diagnostics.hasErrors())
-        return ResultValue<YdspAudioGraph>::fail (diagnostics.getItem (0).message);
-
-    if (options.emitOptimizationReport)
-    {
-        const auto reportConditionals = [&] (const auto& functions)
+        if (bundleInput != nullptr)
         {
-            for (const auto& function : functions)
-                if (function->hasGuardedControlFlow)
-                    optimizationReport.rejectedTransforms.add ("Kernel '" + function->name + "': preserve short-circuit and memory-guard branches; restrict loop-invariant code motion to unconditional blocks");
-        };
-        reportConditionals (ir->kernels);
-        reportConditionals (ir->eventHandlers);
-
-        // Report the width the kernels were actually widened to, not the ISA's
-        // capability: a kernel holding a SLEEF transcendental is capped at the
-        // 4-lane vector-math width (see YdspOptimizer::runPasses), so the
-        // selected-ISA width would overstate what a modal/oscillator kernel uses.
-        int widestKernelWidth = 0;
-        for (const auto& function : ir->kernels)
-            if (function->vectorWidth > widestKernelWidth)
-                widestKernelWidth = function->vectorWidth;
-        for (const auto& function : ir->eventHandlers)
-            if (function->vectorWidth > widestKernelWidth)
-                widestKernelWidth = function->vectorWidth;
-
-        if (widestKernelWidth > 0)
-            optimizationReport.vectorWidth = widestKernelWidth;
+            for (const auto& edge : bundleInput->importEdges)
+                if (edge.importingSourceId == parent && edge.spelling == spelling)
+                    return edge.importedSourceId;
+            return String();
+        }
+        return resolveImportPath (spelling, parent);
     }
 
-    // Missed-vectorization remarks: "why is this loop scalar?", as info
-    // diagnostics, only when the optimization report was asked for - the same
-    // opt-in that LLVM's -Rpass=loop-vectorize uses. The structured per-loop
-    // outcome is always available through YdspKernelReport::loopVectorization.
-    if (options.emitOptimizationReport && enableVectorization)
-        for (const auto& kernel : ir->kernels)
-            for (const auto& result : kernel->vectorizationResults)
-                if (! result.widened())
-                    diagnostics.addInfo ({}, "kernel '" + kernel->name + "': " + result.describe());
+    /** Returns what the path of an import is relative to. */
+    String importParent (const YdspImportDecl& declaration, const String& parent) const
+    {
+        return project != nullptr ? declaration.location.sourceId : parent;
+    }
 
-    if (bundleOutput != nullptr)
+    YdspDiagnostics& diagnostics;
+    const YdspCompileOptions& options;
+    ThreadPool* threadPool;
+    YdspBundle* bundleOutput;
+    const YdspBundle* bundleInput;
+    const YdspProject* project;
+    std::unordered_map<String, String>& sourceIds;
+
+    String basePath;
+
+    std::mutex parseMutex; // guards parsedImports and queuedParses
+    CountDownLatch parseLatch;
+    std::unordered_map<String, ParsedImport> parsedImports;
+    std::unordered_set<String> queuedParses;
+
+    std::vector<String> pendingParses; // without a thread pool: a chain of imports is no recursion
+
+    std::unordered_set<String> resolvingPaths;          // files on the current merge stack (cycles)
+    std::unordered_map<String, String> namespaceToFile; // namespace -> resolved file path
+};
+
+//==============================================================================
+
+/** One compilation: the stages a source goes through to become a graph, a bundle or generated C,
+    and what each of them leaves for the next.
+*/
+class YdspCompiler::Compilation
+{
+public:
+    Compilation (Pimpl& state,
+                 StringRef sourceToCompile,
+                 const YdspCompileOptions& optionsToUse,
+                 StringRef importBasePathToUse,
+                 ThreadPool* threadPoolToUse,
+                 YdspBundle* bundleOutputToUse,
+                 const YdspBundle* bundleInputToUse,
+                 const YdspBundleCompileOptions* bundleOptionsToUse,
+                 const YdspProject* projectToUse,
+                 StringRef mainOverrideToUse,
+                 bool validationOnlyToUse,
+                 YdspGeneratedSource* generatedOutputToUse,
+                 const YdspGenerateOptions* generateOptionsToUse)
+        : diagnostics (state.diagnostics)
+        , optimizationReport (state.optimizationReport)
+        , hostTarget (state.hostTarget)
+        , source (sourceToCompile)
+        , options (optionsToUse)
+        , importBasePath (importBasePathToUse)
+        , threadPool (threadPoolToUse)
+        , bundleOutput (bundleOutputToUse)
+        , bundleInput (bundleInputToUse)
+        , bundleOptions (bundleOptionsToUse)
+        , project (projectToUse)
+        , mainOverride (mainOverrideToUse)
+        , validationOnly (validationOnlyToUse)
+        , generatedOutput (generatedOutputToUse)
+        , generateOptions (generateOptionsToUse)
+    {
+    }
+
+    /** Runs the stages. Only a compilation for the JIT gives a graph: the others give none, or their error. */
+    ResultValue<std::unique_ptr<YdspAudioGraph>> run()
+    {
+        YdspCompileTimer compileTimer (optimizationReport, options.emitOptimizationReport);
+
+        chooseTarget();
+
+        if (const auto loaded = runStages ({ &Compilation::parseProgram, &Compilation::resolveImports, &Compilation::selectProjectMain, &Compilation::analyze }); loaded.failed())
+            return makeResultValueFail (loaded.getErrorMessage());
+
+        if (validationOnly)
+            return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
+
+        if (const auto optimized = optimize(); optimized.failed())
+            return makeResultValueFail (optimized.getErrorMessage());
+
+        if (bundleOutput != nullptr)
+            return withoutGraph (emitBundle());
+
+        if (const auto described = runStages ({ &Compilation::findBundledKernels, &Compilation::describeProgram }); described.failed())
+            return makeResultValueFail (described.getErrorMessage());
+
+        if (generatedOutput != nullptr)
+            return withoutGraph (generateSource());
+
+        if (const auto compiled = runStages ({ &Compilation::compileKernels, &Compilation::compileEventHandlers }); compiled.failed())
+            return makeResultValueFail (compiled.getErrorMessage());
+
+        return createGraph();
+    }
+
+private:
+    //==============================================================================
+    using Stage = Result (Compilation::*)();
+
+    /** Runs stages in order, and returns the failure of the first that fails. */
+    Result runStages (std::initializer_list<Stage> stages)
+    {
+        for (const auto stage : stages)
+            if (const auto result = (this->*stage)(); result.failed())
+                return result;
+
+        return Result::ok();
+    }
+
+    static ResultValue<std::unique_ptr<YdspAudioGraph>> withoutGraph (const Result& result)
+    {
+        if (result.failed())
+            return makeResultValueFail (result.getErrorMessage());
+
+        return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
+    }
+
+    //==============================================================================
+    void chooseTarget()
+    {
+        target = selectTarget (options, hostTarget);
+
+        // A generated program is one source for every target: four lanes, which
+        // SSE2, ASIMD and WebAssembly SIMD all have, and a fused multiply-add its
+        // helpers round once wherever it is compiled.
+        if (generatedOutput != nullptr)
+        {
+            target = {};
+            target.vectorWidth = 4;
+            target.supportsFusedMultiplyAdd = true;
+        }
+
+        // fastMath is the default everywhere, wasm included. The wasm backend
+        // neither links sleef_library nor widens transcendentals (vector math is
+        // off there), so on wasm the flag's practical effects are scalar float32
+        // contraction - a target without a fused multiply-add instruction expands
+        // the fused op through the exact float64 sequence, so it still rounds once
+        // and stays bit-stable with the native default - plus the usual fast-math
+        // algebraic rewrites.
+        fastMath = options.fastMath;
+
+        if (options.emitOptimizationReport)
+        {
+            optimizationReport.optimizationTier = options.optimizationTier;
+            optimizationReport.fastMath = fastMath;
+            optimizationReport.selectedIsa = target.target;
+            optimizationReport.selectedMicroarchitecture = hostTarget.microarchitecture;
+            optimizationReport.vectorWidth = target.vectorWidth;
+            optimizationReport.rejectedTransforms = target.rejectedTransforms;
+            optimizationReport.cacheDecision = "No persistent native-code cache is configured";
+            optimizationReport.benchmarkDecision = "No benchmark feedback was supplied";
+        }
+    }
+
+    /** 1 and 2. Lexes and parses the source, or the sources of a project up to the one with its main. */
+    Result parseProgram()
+    {
+        const auto sourcePath = String (importBasePath);
+        sourceId = bundleInput != nullptr ? sourcePath
+                 : sourcePath.isNotEmpty() && ! File::getCurrentWorkingDirectory().getChildFile (sourcePath).isDirectory()
+                     ? File::getCurrentWorkingDirectory().getChildFile (sourcePath).getFullPathName()
+                     : String ("<memory>");
+        diagnostics.setSource (source, sourceId);
+
+        if (bundleOutput != nullptr)
+            bundleOutput->sources.push_back ({ "source-0", String (source), true });
+
+        const auto parseSource = [&] (const String& text, const String& path)
+        {
+            if (exceedsSourceLimit (text))
+            {
+                diagnostics.setSource ({}, path);
+                diagnostics.addError ({}, "Source is too large");
+                return std::unique_ptr<YdspProgram>();
+            }
+
+            diagnostics.setSource (text, path);
+            YdspLexer lexer (text, diagnostics);
+            auto tokens = lexer.tokenize();
+            if (diagnostics.hasErrors())
+                return std::unique_ptr<YdspProgram>();
+            YdspParser parser (std::move (tokens), diagnostics);
+            return parser.parseProgram();
+        };
+
+        rootPath = sourceId;
+        if (project == nullptr)
+        {
+            program = parseSource (String (source), sourceId);
+        }
+        else
+        {
+            const auto main = String (mainOverride).isNotEmpty() ? String (mainOverride) : project->getMain();
+            for (const auto& path : project->getSources())
+            {
+                const auto file = project->getFile().getParentDirectory().getChildFile (path);
+                const auto overlay = options.sourceOverrides.find (file.getFullPathName());
+                FileInputStream stream (file);
+                if (overlay == options.sourceOverrides.end() && stream.failedToOpen())
+                {
+                    diagnostics.setSource ({}, file.getFullPathName());
+                    diagnostics.addError ({}, "Cannot read project source");
+                    return Result::fail (diagnostics.toString());
+                }
+                if (overlay == options.sourceOverrides.end() && stream.getTotalLength() > YdspInputLimits::maxSourceBytes)
+                {
+                    diagnostics.setSource ({}, file.getFullPathName());
+                    diagnostics.addError ({}, "Source is too large");
+                    return Result::fail (diagnostics.toString());
+                }
+                const auto text = overlay != options.sourceOverrides.end() ? overlay->second : stream.readEntireStreamAsString();
+                auto part = parseSource (text, file.getFullPathName());
+                if (part == nullptr || diagnostics.hasErrors())
+                    return Result::fail (diagnostics.toString());
+                int matches = 0;
+                for (const auto& processor : part->processors)
+                    matches += processor.name == main ? 1 : 0;
+                for (const auto& graph : part->graphs)
+                    matches += graph.name == main ? 1 : 0;
+                if (matches > 1 || (matches == 1 && program != nullptr))
+                {
+                    diagnostics.addError ({ 1, 1, 1, 1 }, "Ambiguous project main '" + main + "'; use a unique processor or graph name");
+                    return Result::fail (diagnostics.toString());
+                }
+                if (matches == 1)
+                {
+                    rootPath = file.getFullPathName();
+                    if (bundleOutput != nullptr)
+                        bundleOutput->sources.front().source = text;
+                    program = std::move (part);
+                }
+            }
+            if (program == nullptr)
+            {
+                diagnostics.setSource (options.sourceOverrides.contains (project->getFile().getFullPathName())
+                                           ? options.sourceOverrides.at (project->getFile().getFullPathName())
+                                           : project->getFile().loadFileAsString(),
+                                       project->getFile().getFullPathName());
+                diagnostics.addError ({ 1, 1, 1, 1 }, "Unknown project main processor or graph '" + main + "'");
+                return Result::fail (diagnostics.toString());
+            }
+        }
+
+        if (program == nullptr || diagnostics.hasErrors())
+            return Result::fail (project != nullptr ? diagnostics.toString() : diagnostics.getItem (0).message);
+
+        sourceIds.emplace (rootPath, "source-0");
+
+        return Result::ok();
+    }
+
+    Result resolveImports()
+    {
+        // 2b. Resolve imports
+        if (! program->imports.empty())
+            ImportResolver (diagnostics, options, threadPool, bundleOutput, bundleInput, project, sourceIds).resolve (*program, importBasePath);
+
+        return Result::ok();
+    }
+
+    /** Makes the main of a project, or of the bundle of one, the main graph of the program. */
+    Result selectProjectMain()
+    {
+        if (project != nullptr || (bundleInput != nullptr && bundleInput->projectMain.isNotEmpty()))
+        {
+            std::unordered_set<String> names;
+            const auto checkNames = [&] (const auto& declarations)
+            {
+                for (const auto& declaration : declarations)
+                    if (! names.insert (declaration.name).second)
+                        diagnostics.addError (declaration.location, "Duplicate processor or graph '" + declaration.name + "'");
+            };
+            checkNames (program->processors);
+            checkNames (program->graphs);
+            if (diagnostics.hasErrors())
+                return Result::fail (diagnostics.toString());
+
+            const auto main = project != nullptr
+                                ? (String (mainOverride).isNotEmpty() ? String (mainOverride) : project->getMain())
+                                : bundleInput->projectMain;
+            const auto& metadata = project != nullptr ? project->getMetadata() : bundleInput->projectMetadata;
+            YdspGraphDecl* selected = nullptr;
+            for (auto& graph : program->graphs)
+            {
+                std::erase_if (graph.annotations, [] (const auto& item) { return item.first == "main"; });
+                if (graph.name == main)
+                    selected = &graph;
+            }
+            if (selected == nullptr)
+            {
+                const auto processor = std::find_if (program->processors.begin(), program->processors.end(),
+                                                      [&] (const auto& item) { return item.name == main; });
+                if (processor != program->processors.end())
+                {
+                    YdspGraphDecl graph;
+                    graph.name = "$projectMain";
+                    graph.location = processor->location;
+                    graph.bodyKind = YdspGraphBodyKind::connections;
+                    YdspNodeDecl node;
+                    node.instanceName = "main";
+                    node.processorName = main;
+                    node.location = processor->location;
+                    graph.nodes.push_back (std::move (node));
+                    for (const auto& endpoint : processor->endpoints)
+                    {
+                        auto exposed = cloneEndpoint (endpoint);
+                        std::erase_if (exposed.annotations, [] (const auto& item) { return item.first == "smoothing"; });
+                        graph.endpoints.push_back (std::move (exposed));
+                        const bool input = endpoint.kind == YdspEndpointKind::inputStream
+                                        || endpoint.kind == YdspEndpointKind::inputParameter
+                                        || endpoint.kind == YdspEndpointKind::inputEvent;
+                        YdspConnection connection;
+                        connection.location = endpoint.location;
+                        connection.sourcePath = input ? endpoint.name : "main." + endpoint.name;
+                        connection.destPath = input ? "main." + endpoint.name : endpoint.name;
+                        graph.connections.push_back (std::move (connection));
+                    }
+                    program->graphs.push_back (std::move (graph));
+                    selected = &program->graphs.back();
+                }
+            }
+            if (selected == nullptr)
+            {
+                if (project != nullptr)
+                    diagnostics.setSource (options.sourceOverrides.contains (project->getFile().getFullPathName())
+                                           ? options.sourceOverrides.at (project->getFile().getFullPathName())
+                                           : project->getFile().loadFileAsString(),
+                                       project->getFile().getFullPathName());
+                diagnostics.addError ({ 1, 1, 1, 1 }, "Unknown project main processor or graph '" + main + "'");
+                return Result::fail (diagnostics.toString());
+            }
+            selected->isImported = false;
+            selected->annotations.emplace_back ("main", "");
+
+            for (const auto* key : { "name", "author", "version", "license", "description" })
+            {
+                const auto& value = metadata[key];
+                if (value.isVoid())
+                    continue;
+                std::erase_if (program->declares, [&] (const auto& item) { return item.key == key; });
+                program->declares.push_back ({ key, value.toString(), { 1, 1, 1, 1, sourceId } });
+            }
+        }
+
+        return Result::ok();
+    }
+
+    Result analyze()
+    {
+        // 3. Analyze
+        YdspSemanticAnalyzer analyzer (diagnostics);
+        analyzed = analyzer.analyze (std::move (program), ! validationOnly);
+        if (analyzed == nullptr || diagnostics.hasErrors())
+            return Result::fail (diagnostics.getItem (0).message);
+
+        return Result::ok();
+    }
+
+    Result optimize()
+    {
+        // 4. Build + optimize IR
+        YdspOptimizer optimizer (diagnostics);
+
+        useNativeTier = options.optimizationTier != YdspOptimizationTier::baseline;
+
+#if YUP_WASM && ! defined(__wasm_simd128__)
+        // A scalar wasm build (no -msimd128) keeps every loop transform off, but
+        // for the C it generates: that is compiled for another target.
+        hasLoopTransforms = generatedOutput != nullptr;
+#else
+        hasLoopTransforms = true;
+#endif
+
+        // The wasm SIMD backend (compiled with -msimd128, the emscripten default)
+        // applies the same automatic-tier transform set as native: vectorization
+        // at four f32x4 lanes, unrolling of the widened loops, and splitting of
+        // the widened reduction chains the unrolled copies expose. All three are
+        // pure IR passes that run before codegen, so the wasm backend consumes
+        // exactly the IR the native suite already validates.
+        const bool enableVectorization = useNativeTier && hasLoopTransforms && target.vectorWidth > 1;
+        enableUnrolling = useNativeTier && hasLoopTransforms;
+        const bool enableReductionSplitting = useNativeTier && hasLoopTransforms;
+
+        // Only fast-math compilation may change an expression's evaluation order.
+        // An explicit YDSP fma() remains a one-rounding operation in every tier;
+        // targetHasFusedMultiplyAdd selects its native or exact float64 lowering.
+        optimizer.setContractionEnabled (fastMath);
+        optimizer.setFastMath (fastMath);
+        optimizer.setTracingEnabled (options.enableTracing);
+        optimizer.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
+        optimizer.setTargetHasPackedFusedMultiplyAdd (target.supportsFusedMultiplyAdd && target.vectorWidth > 1);
+
+        // Native builds link sleef_library, so a widened transcendental lowers to
+        // 4-lane SLEEF calls (u35 under fastMath, u10 <= 1 ULP under strict mode);
+        // wasm keeps strict libm-only numerics and must not widen transcendental
+        // loops (the wasm backend imports libm per call).
+        // A generated program widens them when the target it is compiled for
+        // links sleef_library, which is for who generates it to say.
+#if ! YUP_WASM
+        hasVectorMath = generatedOutput == nullptr || generateOptions->vectorMath;
+#else
+        hasVectorMath = generatedOutput != nullptr && generateOptions->vectorMath;
+#endif
+        optimizer.setTargetHasVectorMath (hasVectorMath);
+        optimizer.setTargetHasVectorRamp (hasVectorMath);
+
+        optimizer.setVectorizationEnabled (enableVectorization);
+        optimizer.setVectorWidth (target.vectorWidth);
+        optimizer.setUnrollingEnabled (enableUnrolling);
+        optimizer.setReductionSplittingEnabled (enableReductionSplitting);
+
+        if (options.emitOptimizationReport)
+        {
+            optimizationReport.vectorizationEnabled = enableVectorization;
+            optimizationReport.unrollingEnabled = enableUnrolling;
+            optimizationReport.reductionSplittingEnabled = enableReductionSplitting;
+            optimizationReport.contractionEnabled = fastMath;
+
+#if YUP_WASM && ! defined(__wasm_simd128__)
+            if (useNativeTier)
+                optimizationReport.rejectedTransforms.add ("WASM SIMD lowering requires compiling with -msimd128");
+#endif
+
+            if (options.optimizationTier == YdspOptimizationTier::aggressive)
+                optimizationReport.rejectedTransforms.add ("Advanced loop versioning, masked tails and e-graph rewrites require benchmark validation and are not enabled");
+        }
+
+        ir = optimizer.build (*analyzed);
+        if (ir == nullptr || diagnostics.hasErrors())
+            return Result::fail (diagnostics.getItem (0).message);
+
+        if (options.emitOptimizationReport)
+        {
+            const auto reportConditionals = [&] (const auto& functions)
+            {
+                for (const auto& function : functions)
+                    if (function->hasGuardedControlFlow)
+                        optimizationReport.rejectedTransforms.add ("Kernel '" + function->name + "': preserve short-circuit and memory-guard branches; restrict loop-invariant code motion to unconditional blocks");
+            };
+            reportConditionals (ir->kernels);
+            reportConditionals (ir->eventHandlers);
+
+            // Report the width the kernels were actually widened to, not the ISA's
+            // capability: a kernel holding a SLEEF transcendental is capped at the
+            // 4-lane vector-math width (see YdspOptimizer::runPasses), so the
+            // selected-ISA width would overstate what a modal/oscillator kernel uses.
+            int widestKernelWidth = 0;
+            for (const auto& function : ir->kernels)
+                if (function->vectorWidth > widestKernelWidth)
+                    widestKernelWidth = function->vectorWidth;
+            for (const auto& function : ir->eventHandlers)
+                if (function->vectorWidth > widestKernelWidth)
+                    widestKernelWidth = function->vectorWidth;
+
+            if (widestKernelWidth > 0)
+                optimizationReport.vectorWidth = widestKernelWidth;
+        }
+
+        // Missed-vectorization remarks: "why is this loop scalar?", as info
+        // diagnostics, only when the optimization report was asked for - the same
+        // opt-in that LLVM's -Rpass=loop-vectorize uses. The structured per-loop
+        // outcome is always available through YdspKernelReport::loopVectorization.
+        if (options.emitOptimizationReport && enableVectorization)
+            for (const auto& kernel : ir->kernels)
+                for (const auto& result : kernel->vectorizationResults)
+                    if (! result.widened())
+                        diagnostics.addInfo ({}, "kernel '" + kernel->name + "': " + result.describe());
+
+        return Result::ok();
+    }
+
+    /** Emits the kernels for each target of a bundle, and keeps the diagnostics in it. */
+    Result emitBundle()
     {
         const auto emitFunctions = [&] (auto&& emit)
         {
@@ -2031,13 +2842,13 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
             artifact.target = requested;
             if (! emitFunctions ([&] (const YdspIrFunction& function)
                                  {
-                auto result = YdspAsmJitCodegen::emit (requested, function, diagnostics);
+                auto result = YdspAsmJitCodegen::emit (requested, function, diagnostics, options.emitAssemblyListing);
                 if (! result)
                     return false;
                 artifact.kernels.push_back (std::move (result.getReference()));
                 return true;
                 }))
-                return makeResultValueFail ("Failed to emit native bundle target");
+                return Result::fail ("Failed to emit native bundle target");
 
             const String os = requested.operatingSystem == YdspTargetOperatingSystem::macosTarget   ? "macos-"
                             : requested.operatingSystem == YdspTargetOperatingSystem::windowsTarget ? "windows-"
@@ -2048,16 +2859,16 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
 
         if (bundleOptions->includeWasm && ! emitFunctions ([&] (const YdspIrFunction& function)
                                                            {
-            auto bytes = YdspWasmCodegen::compile (function, diagnostics);
+            auto bytes = YdspWasmCodegen::compile (function, diagnostics, options.emitAssemblyListing);
             if (bytes.empty() || diagnostics.hasErrors())
                 return false;
             bundleOutput->wasmModules.push_back (std::move (bytes));
             return true;
             }))
-            return makeResultValueFail ("Failed to emit WebAssembly bundle target");
+            return Result::fail ("Failed to emit WebAssembly bundle target");
 
         if (bundleOutput->nativeArtifacts.empty() && bundleOutput->wasmModules.empty())
-            return makeResultValueFail ("A bundle must contain at least one target");
+            return Result::fail ("A bundle must contain at least one target");
 
         for (const auto& file : bundleOutput->sources)
             bundleOutput->diagnostics.registerSource (file.id, file.source);
@@ -2069,81 +2880,70 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
             item.range.sourceId = item.sourceId;
             bundleOutput->diagnostics.add (std::move (item));
         }
-        return makeResultValueOk (YdspAudioGraph());
+        return Result::ok();
     }
 
-    size_t artifactIndex = 0;
-#if ! YUP_WASM
-    const YdspBundle::NativeTarget* bundledTarget = nullptr;
-    if (bundleInput != nullptr)
+    /** Finds the kernels a bundle has for this process, when the program comes from one. */
+    Result findBundledKernels()
     {
-        for (const auto& candidate : bundleInput->nativeArtifacts)
-            if (candidate.target == nativeHostTriple())
-                bundledTarget = &candidate;
-        if (bundledTarget == nullptr)
-            return makeResultValueFail ("Bundle has no native artifact for the current OS and architecture");
-        if (bundledTarget->kernels.size() != ir->kernels.size() + ir->eventHandlers.size())
-            return makeResultValueFail ("Bundle kernel count does not match its source");
-    }
+        artifactIndex = 0;
+#if ! YUP_WASM
+        bundledTarget = nullptr;
+        if (bundleInput != nullptr)
+        {
+            for (const auto& candidate : bundleInput->nativeArtifacts)
+                if (candidate.target == YdspAsmJitCodegen::getNativeHostTarget())
+                    bundledTarget = &candidate;
+            if (bundledTarget == nullptr)
+                return Result::fail ("Bundle has no native artifact for the current OS and architecture");
+            if (bundledTarget->kernels.size() != ir->kernels.size() + ir->eventHandlers.size())
+                return Result::fail ("Bundle kernel count does not match its source");
+        }
 #else
-    if (bundleInput != nullptr && bundleInput->wasmModules.size() != ir->kernels.size() + ir->eventHandlers.size())
-        return makeResultValueFail ("Bundle has no compatible WebAssembly kernels");
+        if (bundleInput != nullptr && bundleInput->wasmModules.size() != ir->kernels.size() + ir->eventHandlers.size())
+            return Result::fail ("Bundle has no compatible WebAssembly kernels");
 #endif
 
-    // 5. Codegen into the graph's runtime
-    auto graphPimpl = std::make_unique<YdspAudioGraph::Pimpl>();
-    graphPimpl->traceQueue.sites = std::move (ir->traceSites);
-
-    const auto& analyzedGraph = analyzed->graph;
-
-    // ---- Compile one kernel per analyzed processor (node) ----
-    struct KernelInfo
-    {
-        String processorName;
-        YdspCompiledKernel kernel;
-        YdspCompiledKernel batchKernel;
-        int batchVoiceWidth = 0;
-        int batchFloat32Scalars = 0;
-        int batchInt32Scalars = 0;
-        bool isInit = false;
-        bool overwritesOutputs = false;
-        int numInputs = 0;
-        int numOutputs = 0;
-        int numParams = 0;
-        int numParamOuts = 0;
-        size_t stateSize = 0;
-        size_t stateScalarSize = 0;
-        int activityByteOffset = -1;
-
-        // Compiled event handlers for this processor (shared by its nodes):
-        // one table per declared event input, each indexed by eventShapeIndex().
-        struct EventHandlerTable
-        {
-            String inputName;
-            std::array<YdspCompiledKernel, numProcessorEventShapes> handlers;
-        };
-
-        std::vector<EventHandlerTable> eventHandlerTables;
-    };
-
-    std::unordered_set<String> polyphonicProcessors;
-
-    if (useNativeTier && hasLoopTransforms && target.vectorWidth > 1 && bundleInput == nullptr)
-    {
-        for (const auto& node : analyzedGraph.nodes)
-            if (node.voiceCount >= 4 && node.rateMultiplier == 1 && node.rateDivider == 1 && node.processor != nullptr)
-                polyphonicProcessors.insert (node.processor->name);
+        return Result::ok();
     }
 
-    std::vector<KernelInfo> kernelInfos;
+    Result describeProgram()
+    {
+        // 5. Codegen: the kernels, and the description the graph is built from
+        kernelOwner = std::make_unique<YdspCompiledKernelOwner>();
+
+        description = describeGraph (analyzed->graph);
+        description.traceSites = std::move (ir->traceSites);
+
+        // ---- Compile one kernel per analyzed processor (node) ----
+        if (useNativeTier && hasLoopTransforms && target.vectorWidth > 1 && bundleInput == nullptr)
+        {
+            for (const auto& node : analyzed->graph.nodes)
+                if (node.voiceCount >= 4 && node.rateMultiplier == 1 && node.rateDivider == 1 && node.processor != nullptr)
+                    polyphonicProcessors.insert (node.processor->name);
+        }
+
+        return Result::ok();
+    }
+
+    Result generateSource()
+    {
+        const auto generated = generateProgramSource (*analyzed, *ir, std::move (description), polyphonicProcessors, *generateOptions,
+                                                      target, fastMath, enableUnrolling, hasVectorMath, diagnostics, *generatedOutput);
+
+        if (generated.failed())
+            return Result::fail (diagnostics.hasErrors() ? diagnostics.getItem (0).message : generated.getErrorMessage());
+
+        return Result::ok();
+    }
 
 #if YUP_WASM
     // Compiles an IR function to a wasm module and registers it in the
     // current (main) JS realm; the graph keeps the bytes for re-registration
     // in other realms and owns the handle.
-    auto compileWasmFn = [&graphPimpl, &optimizationReport, &options, bundleInput, &artifactIndex] (const YdspIrFunction& irFn, YdspDiagnostics& diag) -> YdspCompiledKernel
+    YdspCompiledKernel compileWasmKernel (const YdspIrFunction& irFn, YdspDiagnostics& diag)
     {
-        auto bytes = bundleInput != nullptr ? bundleInput->wasmModules[artifactIndex++] : YdspWasmCodegen::compile (irFn, diag);
+        auto bytes = bundleInput != nullptr ? bundleInput->wasmModules[artifactIndex++] : YdspWasmCodegen::compile (irFn, diag, options.emitAssemblyListing);
 
         if (bytes.empty() || diag.hasErrors())
             return {};
@@ -2160,769 +2960,205 @@ ResultValue<YdspAudioGraph> YdspCompiler::compileInternal (StringRef source, con
             return {};
         }
 
-        graphPimpl->wasmModules.push_back (std::move (bytes));
-        graphPimpl->wasmHandles.push_back (handle);
+        kernelOwner->wasmModules.push_back (std::move (bytes));
+        kernelOwner->wasmHandles.push_back (handle);
 
         // The wrapper carries the unique registry key and the position of the
         // bytes in wasmModules, so other realms (e.g. the audio worklet) can
         // lazily instantiate their own copy on first use.
-        return YdspCompiledKernel (handle, &graphPimpl->wasmModules, graphPimpl->wasmModules.size() - 1);
-    };
+        return YdspCompiledKernel (handle, &kernelOwner->wasmModules, kernelOwner->wasmModules.size() - 1);
+    }
 #endif
 
-    for (const auto& kernel : ir->kernels)
+    /** Compiles one kernel per analyzed processor, and the one that runs its voices together. */
+    Result compileKernels()
     {
-        KernelInfo info;
-        info.processorName = kernel->name;
-        info.isInit = kernel->isInit;
-        info.numInputs = kernel->numInputs;
-        info.numOutputs = kernel->numOutputs;
-        info.numParams = kernel->numParams;
-        info.numParamOuts = kernel->numParamsOut;
-        info.stateSize = kernel->stateSize();
-        info.stateScalarSize = kernel->stateScalarSize();
-        info.activityByteOffset = kernel->activityByteOffset;
-
-        if (kernel->isSampleMode && kernel->loops.size() == 1
-            && kernel->loops.front().bound.kind == YdspLoopBoundKind::blockSize)
+        for (const auto& kernel : ir->kernels)
         {
-            const auto& loop = kernel->loops.front();
-            bool linear = true;
-            std::vector<bool> written (static_cast<size_t> (kernel->numOutputs), false);
-
-            for (size_t b = 0; b < kernel->blocks.size(); ++b)
-            {
-                const auto& block = kernel->blocks[b];
-                if (block.term == YdspIrTerm::branchIf && static_cast<int> (b) != loop.headerBlock)
-                    linear = false;
-                if (block.term == YdspIrTerm::branch && block.termTarget != loop.headerBlock
-                    && block.termTarget != static_cast<int> (b) + 1)
-                    linear = false;
-
-                for (const auto& inst : block.insts)
-                {
-                    if (inst.op == YdspIrOp::loadOutput)
-                        linear = false;
-                    if (inst.op == YdspIrOp::storeOutput
-                        && inst.a == loop.induction && kernel->laneCountOf (inst.b) == 1
-                        && static_cast<int> (b) > loop.headerBlock && static_cast<int> (b) < loop.exitBlock)
-                        written[static_cast<size_t> (inst.memIndex)] = true;
-                }
-            }
-
-            info.overwritesOutputs = linear && std::all_of (written.begin(), written.end(), [] (bool writes) { return writes; });
-        }
+            auto info = describeKernel (*kernel);
 
 #if YUP_WASM
-        info.kernel = compileWasmFn (*kernel, diagnostics);
+            const auto compiledKernel = compileWasmKernel (*kernel, diagnostics);
 #else
-        size_t generatedCodeSize = 0;
-        info.kernel = YdspCompiledKernel (bundledTarget != nullptr
-                                              ? YdspAsmJitCodegen::load (graphPimpl->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)
-                                              : YdspAsmJitCodegen::compile (graphPimpl->runtime, *kernel, diagnostics, &generatedCodeSize));
+            size_t generatedCodeSize = 0;
+            const auto compiledKernel = YdspCompiledKernel (bundledTarget != nullptr
+                                                                ? YdspAsmJitCodegen::load (kernelOwner->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)
+                                                                : YdspAsmJitCodegen::compile (kernelOwner->runtime, *kernel, diagnostics, &generatedCodeSize, options.emitAssemblyListing));
 
-        if (options.emitOptimizationReport)
-            optimizationReport.generatedCodeSize += generatedCodeSize;
+            if (options.emitOptimizationReport)
+                optimizationReport.generatedCodeSize += generatedCodeSize;
 #endif
 
-        if (! info.kernel.isValid())
-            return ResultValue<YdspAudioGraph>::fail (diagnostics.getItem (0).message);
+            if (! compiledKernel.isValid())
+                return Result::fail (diagnostics.getItem (0).message);
 
-        if (! kernel->isInit && polyphonicProcessors.count (kernel->name) != 0)
-        {
-            const auto procIt = std::find_if (analyzed->processors.begin(),
-                                              analyzed->processors.end(),
-                                              [&] (const YdspAnalyzedProcessor& p)
-            {
-                return p.decl != nullptr && p.decl->name == kernel->name;
-            });
+            info.function = static_cast<int> (kernelTable.size());
+            kernelTable.push_back (compiledKernel);
 
-            if (procIt != analyzed->processors.end())
+            if (! kernel->isInit && polyphonicProcessors.count (kernel->name) != 0)
             {
-                if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
+                const auto procIt = std::find_if (analyzed->processors.begin(),
+                                                  analyzed->processors.end(),
+                                                  [&] (const YdspAnalyzedProcessor& p)
                 {
-                    YdspDiagnostics batchDiagnostics;
-#if YUP_WASM
-                    info.batchKernel = compileWasmFn (*batchIr, batchDiagnostics);
-#else
-                    size_t batchCodeSize = 0;
-                    info.batchKernel = YdspCompiledKernel (YdspAsmJitCodegen::compile (graphPimpl->runtime, *batchIr, batchDiagnostics, &batchCodeSize));
+                    return p.decl != nullptr && p.decl->name == kernel->name;
+                });
 
-                    if (info.batchKernel.isValid() && options.emitOptimizationReport)
-                        optimizationReport.generatedCodeSize += batchCodeSize;
-#endif
-
-                    if (info.batchKernel.isValid())
+                if (procIt != analyzed->processors.end())
+                {
+                    if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
                     {
-                        info.batchVoiceWidth = batchIr->vectorWidth;
-                        info.batchFloat32Scalars = kernel->float32Scalars;
-                        info.batchInt32Scalars = kernel->int32Scalars;
+                        YdspDiagnostics batchDiagnostics;
+#if YUP_WASM
+                        const auto batchKernel = compileWasmKernel (*batchIr, batchDiagnostics);
+#else
+                        size_t batchCodeSize = 0;
+                        const auto batchKernel = YdspCompiledKernel (YdspAsmJitCodegen::compile (kernelOwner->runtime, *batchIr, batchDiagnostics, &batchCodeSize));
+
+                        if (batchKernel.isValid() && options.emitOptimizationReport)
+                            optimizationReport.generatedCodeSize += batchCodeSize;
+#endif
+
+                        if (batchKernel.isValid())
+                        {
+                            info.batchFunction = static_cast<int> (kernelTable.size());
+                            kernelTable.push_back (batchKernel);
+                            info.batchVoiceWidth = batchIr->vectorWidth;
+                            info.batchFloat32Scalars = kernel->float32Scalars;
+                            info.batchInt32Scalars = kernel->int32Scalars;
+                        }
                     }
                 }
             }
+
+            description.kernels.push_back (std::move (info));
         }
 
-        kernelInfos.push_back (std::move (info));
+        return Result::ok();
     }
 
-    // ---- Compile one event-handler function per analyzed handler ----
-    for (const auto& handler : ir->eventHandlers)
+    /** Compiles one function per analyzed event handler. */
+    Result compileEventHandlers()
     {
+        for (const auto& handler : ir->eventHandlers)
+        {
 #if YUP_WASM
-        auto handlerFn = compileWasmFn (*handler, diagnostics);
+            auto handlerFn = compileWasmKernel (*handler, diagnostics);
 #else
-        size_t generatedCodeSize = 0;
-        auto handlerFn = bundledTarget != nullptr
-                           ? YdspCompiledKernel (ydspFnPtrCast<YdspEventHandlerFn> (YdspAsmJitCodegen::load (graphPimpl->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)))
-                           : YdspCompiledKernel (YdspAsmJitCodegen::compileEventHandler (graphPimpl->runtime, *handler, diagnostics, &generatedCodeSize));
+            size_t generatedCodeSize = 0;
+            auto handlerFn = bundledTarget != nullptr
+                               ? YdspCompiledKernel (ydspFnPtrCast<YdspEventHandlerFn> (YdspAsmJitCodegen::load (kernelOwner->runtime, bundledTarget->target, bundledTarget->kernels[artifactIndex++], diagnostics)))
+                               : YdspCompiledKernel (YdspAsmJitCodegen::compileEventHandler (kernelOwner->runtime, *handler, diagnostics, &generatedCodeSize, options.emitAssemblyListing));
 
-        if (options.emitOptimizationReport)
-            optimizationReport.generatedCodeSize += generatedCodeSize;
+            if (options.emitOptimizationReport)
+                optimizationReport.generatedCodeSize += generatedCodeSize;
 #endif
 
-        if (! handlerFn.isValid())
-            return ResultValue<YdspAudioGraph>::fail (diagnostics.getItem (0).message);
+            if (! handlerFn.isValid())
+                return Result::fail (diagnostics.getItem (0).message);
 
-        const auto shapeIndex = eventShapeIndex (handler->eventShape);
+            const auto shapeIndex = eventShapeIndex (handler->eventShape);
 
-        if (shapeIndex < 0)
-            continue; // `midi` is graph-scope only and has no handler
+            if (shapeIndex < 0)
+                continue; // `midi` is graph-scope only and has no handler
 
-        for (auto& info : kernelInfos)
-        {
-            if (info.processorName == handler->ownerProcessorName)
+            const auto handlerIndex = static_cast<int> (kernelTable.size());
+            kernelTable.push_back (handlerFn);
+
+            for (auto& info : description.kernels)
             {
-                auto table = std::find_if (info.eventHandlerTables.begin(),
-                                           info.eventHandlerTables.end(),
-                                           [&] (const KernelInfo::EventHandlerTable& candidate)
-                                           {
-                    return candidate.inputName == handler->eventInputName;
-                });
-
-                if (table == info.eventHandlerTables.end())
+                if (info.processorName == handler->ownerProcessorName)
                 {
-                    info.eventHandlerTables.push_back ({ handler->eventInputName, {} });
-                    table = info.eventHandlerTables.end() - 1;
-                }
-
-                table->handlers[static_cast<size_t> (shapeIndex)] = handlerFn;
-                break;
-            }
-        }
-    }
-
-    // ---- Graph stream types (drives host buffer element sizes) ----
-    for (const auto* endpoint : analyzedGraph.inputStreams)
-        graphPimpl->inputStreamTypes.push_back (toStorageType (endpoint->type));
-
-    for (const auto* endpoint : analyzedGraph.outputStreams)
-        graphPimpl->outputStreamTypes.push_back (toStorageType (endpoint->type));
-
-    // ---- Graph event inputs (declaration order; feeds the host API and the
-    // per-input MPE instruments) ----
-    for (const auto* endpoint : analyzedGraph.inputEvents)
-        graphPimpl->eventInputNames.push_back (endpoint->name);
-
-    graphPimpl->graphInputRouting.resize (graphPimpl->eventInputNames.size());
-
-    graphPimpl->latencySamples = analyzedGraph.latencySamples;
-
-    // ---- Build node table ----
-    for (const auto& node : analyzedGraph.nodes)
-    {
-        YdspAudioGraph::Pimpl::Node runtimeNode;
-        runtimeNode.instanceName = node.instanceName;
-        runtimeNode.processorName = node.processor->name;
-
-        const KernelInfo* kernelInfo = nullptr;
-
-        for (const auto& candidate : kernelInfos)
-        {
-            if (candidate.processorName == node.processor->name && ! candidate.isInit)
-            {
-                kernelInfo = &candidate;
-                break;
-            }
-        }
-
-        if (kernelInfo == nullptr)
-            return ResultValue<YdspAudioGraph>::fail ("Unknown processor '" + node.processor->name + "' referenced in graph");
-
-        runtimeNode.kernel = kernelInfo->kernel;
-        runtimeNode.overwritesOutputs = kernelInfo->overwritesOutputs;
-        runtimeNode.numInputs = kernelInfo->numInputs;
-        runtimeNode.numOutputs = kernelInfo->numOutputs;
-        runtimeNode.numParams = kernelInfo->numParams;
-        runtimeNode.numParamOuts = kernelInfo->numParamOuts;
-        runtimeNode.stateSize = kernelInfo->stateSize;
-        runtimeNode.stateScalarSize = kernelInfo->stateScalarSize;
-        runtimeNode.activityByteOffset = kernelInfo->activityByteOffset;
-        runtimeNode.rateMultiplier = node.rateMultiplier;
-        runtimeNode.rateDivider = node.rateDivider;
-
-        runtimeNode.voiceCount = node.voiceCount;
-        runtimeNode.isEventDriven = node.isEventDriven;
-        runtimeNode.isMidiOnly = node.isMidiOnly;
-
-        if (runtimeNode.voiceCount >= 4 && runtimeNode.rateMultiplier == 1 && runtimeNode.rateDivider == 1
-            && kernelInfo->batchKernel.isValid())
-        {
-            runtimeNode.batchKernel = kernelInfo->batchKernel;
-            runtimeNode.batchVoiceWidth = kernelInfo->batchVoiceWidth;
-            runtimeNode.batchFloat32Scalars = kernelInfo->batchFloat32Scalars;
-            runtimeNode.batchInt32Scalars = kernelInfo->batchInt32Scalars;
-        }
-        // One event binding per input event endpoint this processor declares,
-        // keyed by its local position (not by any graph port) - the handler
-        // table for that input is the processor's, shared by every node
-        // instantiating it. Which graph input or node feeds this slot, if
-        // any, is a separate question resolved entirely through explicit
-        // connections (see the event-edge routing table below).
-        int localEventInputSlot = 0;
-
-        for (const auto& eventInput : node.processor->endpoints)
-        {
-            if (eventInput.kind != YdspEndpointKind::inputEvent)
-                continue;
-
-            const auto table = std::find_if (kernelInfo->eventHandlerTables.begin(),
-                                             kernelInfo->eventHandlerTables.end(),
-                                             [&] (const KernelInfo::EventHandlerTable& candidate)
-                                             {
-                return candidate.inputName == eventInput.name;
-            });
-
-            if (table != kernelInfo->eventHandlerTables.end())
-            {
-                YdspAudioGraph::Pimpl::Node::EventInputBinding binding;
-                binding.eventInputSlot = localEventInputSlot;
-                binding.handlers = table->handlers;
-                runtimeNode.eventInputs.push_back (std::move (binding));
-            }
-
-            ++localEventInputSlot;
-        }
-
-        runtimeNode.voicePendingCalls.assign (static_cast<size_t> (runtimeNode.voiceCount), {});
-
-        // Element sizes and types per stream, from the processor's endpoint
-        // types. The sizes drive buffer arithmetic; the types drive the mix
-        // path, which cannot tell int32 from float32 by width alone.
-        for (const auto& endpoint : node.processor->endpoints)
-        {
-            const auto type = toStorageType (endpoint.type);
-
-            if (endpoint.kind == YdspEndpointKind::inputStream)
-            {
-                runtimeNode.inputElemSizes.push_back (elementSizeBytes (type));
-                runtimeNode.inputElemTypes.push_back (type);
-            }
-            else if (endpoint.kind == YdspEndpointKind::outputStream)
-            {
-                runtimeNode.outputElemSizes.push_back (elementSizeBytes (type));
-                runtimeNode.outputElemTypes.push_back (type);
-            }
-        }
-
-        runtimeNode.inputConnectionStart.assign (static_cast<size_t> (runtimeNode.numInputs) + 1, 0);
-        runtimeNode.inputMixPtrs.assign (static_cast<size_t> (runtimeNode.numInputs), nullptr);
-        runtimeNode.outputSlotBuffer.assign (static_cast<size_t> (runtimeNode.numOutputs), -2);
-        runtimeNode.outputSlotScratch.assign (static_cast<size_t> (runtimeNode.numOutputs), -1);
-        runtimeNode.outputSlotGraphOut.assign (static_cast<size_t> (runtimeNode.numOutputs), 0);
-
-        graphPimpl->nodes.push_back (std::move (runtimeNode));
-    }
-
-    // ---- Voice groups ----
-    graphPimpl->voiceGroups.clear();
-    graphPimpl->voiceGroups.reserve (graphPimpl->nodes.size());
-
-    std::unordered_map<int, int> groupIndexByStamp;
-
-    for (size_t n = 0; n < graphPimpl->nodes.size(); ++n)
-    {
-        auto& node = graphPimpl->nodes[n];
-        const auto& analyzedNode = analyzedGraph.nodes[n];
-        const int stamp = analyzedNode.voiceGroupIndex;
-
-        int groupIndex = -1;
-
-        if (stamp < 0)
-        {
-            groupIndex = static_cast<int> (graphPimpl->voiceGroups.size());
-
-            YdspAudioGraph::Pimpl::VoiceGroup group;
-            group.name = analyzedNode.instanceName;
-            group.voiceCount = analyzedNode.voiceCount;
-            group.voiceMode = analyzedNode.voiceMode;
-            group.stealing = analyzedNode.stealing;
-            group.monoPriority = analyzedNode.monoPriority;
-            group.voiceSlots.assign (static_cast<size_t> (group.voiceCount), {});
-            group.members.push_back (static_cast<int> (n));
-
-            graphPimpl->voiceGroups.push_back (std::move (group));
-        }
-        else
-        {
-            const auto found = groupIndexByStamp.find (stamp);
-
-            if (found == groupIndexByStamp.end())
-            {
-                groupIndex = static_cast<int> (graphPimpl->voiceGroups.size());
-                groupIndexByStamp[stamp] = groupIndex;
-
-                const auto dot = analyzedNode.instanceName.lastIndexOfChar ('.');
-
-                YdspAudioGraph::Pimpl::VoiceGroup group;
-                group.name = dot > 0 ? analyzedNode.instanceName.substring (0, dot) : analyzedNode.instanceName;
-                group.voiceCount = analyzedNode.voiceCount;
-                group.voiceMode = analyzedNode.voiceMode;
-                group.stealing = analyzedNode.stealing;
-                group.monoPriority = analyzedNode.monoPriority;
-                group.voiceSlots.assign (static_cast<size_t> (group.voiceCount), {});
-                group.members.push_back (static_cast<int> (n));
-
-                graphPimpl->voiceGroups.push_back (std::move (group));
-            }
-            else
-            {
-                groupIndex = found->second;
-                graphPimpl->voiceGroups[static_cast<size_t> (groupIndex)].members.push_back (static_cast<int> (n));
-            }
-        }
-
-        node.groupIndex = groupIndex;
-    }
-
-    // A polyphonic group member whose outputs never leave the group is never
-    // read through runtimeOutputs (its consumers read voiceScratch inside the
-    // group's voice loop), so the runtime can skip summing its voices into
-    // runtimeOutputs. Any edge to the graph boundary or to a node outside the
-    // group marks the member as a boundary member.
-    for (size_t n = 0; n < graphPimpl->nodes.size(); ++n)
-    {
-        const auto& analyzedNode = analyzedGraph.nodes[n];
-
-        if (analyzedNode.voiceGroupIndex < 0)
-            continue;
-
-        bool boundary = false;
-
-        for (const auto& edge : analyzedGraph.edges)
-        {
-            if (edge.srcNode != static_cast<int> (n))
-                continue;
-
-            const int dstGroup = edge.dstNode >= 0 ? analyzedGraph.nodes[static_cast<size_t> (edge.dstNode)].voiceGroupIndex : -1;
-
-            if (edge.dstNode < 0 || dstGroup != analyzedNode.voiceGroupIndex)
-            {
-                boundary = true;
-                break;
-            }
-        }
-
-        graphPimpl->nodes[n].accumulatesToRuntimeOutputs = boundary;
-    }
-
-    // ---- Runtime event-edge routing table ----
-    // edge.dstEndpoint is already the destination's own local input-event
-    // slot (its position among that processor's declared input events), so
-    // it is used directly - no more indirection through a per-node graph-port
-    // mapping.
-    for (const auto& edge : analyzedGraph.eventEdges)
-    {
-        YdspAudioGraph::Pimpl::Node::RoutedEventEdge routed;
-        routed.compensationSamples = edge.compensationSamples;
-
-        if (edge.dstNode >= 0)
-        {
-            routed.dstNode = edge.dstNode;
-            routed.dstEventInputIndex = edge.dstEndpoint;
-        }
-
-        if (edge.srcNode >= 0)
-        {
-            auto& srcNode = graphPimpl->nodes[static_cast<size_t> (edge.srcNode)];
-
-            if (srcNode.outputRouting.size() <= static_cast<size_t> (edge.srcEndpoint))
-                srcNode.outputRouting.resize (static_cast<size_t> (edge.srcEndpoint) + 1);
-
-            srcNode.outputRouting[static_cast<size_t> (edge.srcEndpoint)].push_back (routed);
-        }
-        else
-        {
-            graphPimpl->graphInputRouting[static_cast<size_t> (edge.srcEndpoint)].push_back (routed);
-        }
-    }
-
-    // ---- Attach one-shot init kernels to their nodes ----
-    for (const auto& info : kernelInfos)
-    {
-        if (! info.isInit)
-            continue;
-
-        for (auto& node : graphPimpl->nodes)
-        {
-            if (node.processorName == info.processorName)
-            {
-                node.initKernel = info.kernel;
-                break;
-            }
-        }
-    }
-
-    // ---- Resolve stream wiring from edges ----
-    //
-    // Any destination may be fed by several edges, so this is built by counting
-    // then placing rather than by assignment: count per slot, prefix-sum into
-    // the CSR start arrays, then walk the edges once more placing each at its
-    // slot's running cursor. That last pass is a *counting sort*, deliberately
-    // not std::sort, which is not stable - the summation order of a mix point is
-    // observable (float addition does not associate), and it is defined as the
-    // order the edges appear in analyzedGraph.edges.
-    //
-    // That order is deterministic per patch but is NOT "the order the patch
-    // author wrote them": inlineSubgraphs appends spliced edges after the kept
-    // ones, and fuseNodeChains rebuilds the list. Deterministic is the whole
-    // guarantee.
-    const auto numGraphOutputs = static_cast<int> (graphPimpl->outputStreamTypes.size());
-
-    graphPimpl->graphOutputSourceStart.assign (static_cast<size_t> (numGraphOutputs) + 1, 0);
-    graphPimpl->graphOutputDirect.assign (static_cast<size_t> (numGraphOutputs), false);
-
-    for (const auto& edge : analyzedGraph.edges)
-    {
-        if (edge.dstNode >= 0)
-            ++graphPimpl->nodes[static_cast<size_t> (edge.dstNode)].inputConnectionStart[static_cast<size_t> (edge.dstStream) + 1];
-        else
-            ++graphPimpl->graphOutputSourceStart[static_cast<size_t> (edge.dstStream) + 1];
-    }
-
-    for (auto& node : graphPimpl->nodes)
-        for (size_t s = 1; s < node.inputConnectionStart.size(); ++s)
-            node.inputConnectionStart[s] += node.inputConnectionStart[s - 1];
-
-    for (size_t o = 1; o < graphPimpl->graphOutputSourceStart.size(); ++o)
-        graphPimpl->graphOutputSourceStart[o] += graphPimpl->graphOutputSourceStart[o - 1];
-
-    for (auto& node : graphPimpl->nodes)
-        node.inputConnections.assign (static_cast<size_t> (node.inputConnectionStart.back()), {});
-
-    graphPimpl->graphOutputSources.assign (static_cast<size_t> (graphPimpl->graphOutputSourceStart.back()), {});
-
-    // Running write cursor per slot, seeded from the starts.
-    std::vector<std::vector<int>> nodeCursors (graphPimpl->nodes.size());
-
-    for (size_t n = 0; n < graphPimpl->nodes.size(); ++n)
-        nodeCursors[n] = graphPimpl->nodes[n].inputConnectionStart;
-
-    auto graphOutputCursors = graphPimpl->graphOutputSourceStart;
-
-    for (const auto& edge : analyzedGraph.edges)
-    {
-        YdspAudioGraph::Pimpl::StreamConnection connection;
-        connection.srcNode = edge.srcNode;
-        connection.srcIndex = edge.srcStream;
-        // The one place the two delays are summed: `delaySamples` is what the
-        // author wrote and `compensationSamples` is what the latency pass added
-        // to align this edge with its siblings. They stay separate in the
-        // analyzed graph so the fusion predicate keeps its meaning and the pass
-        // stays idempotent; the ring does not care which is which.
-        connection.delaySamples = edge.delaySamples + edge.compensationSamples;
-
-        if (edge.srcNode >= 0 && edge.dstNode >= 0)
-        {
-            const auto& srcNode = analyzedGraph.nodes[static_cast<size_t> (edge.srcNode)];
-            const auto& dstNode = analyzedGraph.nodes[static_cast<size_t> (edge.dstNode)];
-
-            connection.readsVoiceScratch = (srcNode.voiceGroupIndex >= 0
-                                            && srcNode.voiceGroupIndex == dstNode.voiceGroupIndex
-                                            && srcNode.voiceCount > 1);
-
-            if (connection.readsVoiceScratch)
-            {
-                graphPimpl->nodes[static_cast<size_t> (edge.srcNode)].hasIntraGroupOutputs = true;
-                graphPimpl->nodes[static_cast<size_t> (edge.dstNode)].hasIntraGroupInputs = true;
-            }
-        }
-
-        if (edge.dstNode >= 0)
-        {
-            auto& dstNode = graphPimpl->nodes[static_cast<size_t> (edge.dstNode)];
-            auto& cursor = nodeCursors[static_cast<size_t> (edge.dstNode)][static_cast<size_t> (edge.dstStream)];
-            dstNode.inputConnections[static_cast<size_t> (cursor++)] = std::move (connection);
-        }
-        else
-        {
-            auto& cursor = graphOutputCursors[static_cast<size_t> (edge.dstStream)];
-            graphPimpl->graphOutputSources[static_cast<size_t> (cursor++)] = std::move (connection);
-        }
-    }
-
-    // ---- Direct-write fast path ----
-    // Count each node output's destinations first: whether an output may be
-    // written straight into a host buffer depends on how many places read it,
-    // which is not knowable from any single edge.
-    std::vector<std::vector<int>> outputDestCounts (graphPimpl->nodes.size());
-
-    for (size_t n = 0; n < graphPimpl->nodes.size(); ++n)
-        outputDestCounts[n].assign (static_cast<size_t> (graphPimpl->nodes[n].numOutputs), 0);
-
-    for (const auto& edge : analyzedGraph.edges)
-        if (edge.srcNode >= 0)
-            ++outputDestCounts[static_cast<size_t> (edge.srcNode)][static_cast<size_t> (edge.srcStream)];
-
-    for (int o = 0; o < numGraphOutputs; ++o)
-    {
-        const auto first = graphPimpl->graphOutputSourceStart[static_cast<size_t> (o)];
-        const auto last = graphPimpl->graphOutputSourceStart[static_cast<size_t> (o) + 1];
-
-        if (last - first != 1)
-            continue;
-
-        const auto& source = graphPimpl->graphOutputSources[static_cast<size_t> (first)];
-
-        if (source.srcNode < 0 || source.delaySamples != 0)
-            continue;
-
-        if (outputDestCounts[static_cast<size_t> (source.srcNode)][static_cast<size_t> (source.srcIndex)] != 1)
-            continue;
-
-        graphPimpl->graphOutputDirect[static_cast<size_t> (o)] = true;
-
-        auto& srcNode = graphPimpl->nodes[static_cast<size_t> (source.srcNode)];
-        srcNode.outputSlotBuffer[static_cast<size_t> (source.srcIndex)] = -1;
-        srcNode.outputSlotGraphOut[static_cast<size_t> (source.srcIndex)] = o;
-    }
-
-    // ---- Parameters ----
-    // Layout: graph input values first, then one contiguous byte block per
-    // node. Slots can have heterogeneous element sizes (f32/f64/i32/i64).
-    int paramByteCursor = 0;
-    int paramSlotCount = 0;
-
-    for (size_t i = 0; i < analyzedGraph.inputValues.size(); ++i)
-    {
-        const auto* endpoint = analyzedGraph.inputValues[i];
-        const auto type = toStorageType (endpoint->type);
-
-        YdspParameterInfo info;
-        info.name = endpoint->name;
-        info.displayName = detail::annotationString (*endpoint, "name", endpoint->name);
-        info.type = detail::toElementType (type);
-        info.defaultValue = detail::constDefaultAsDouble (analyzedGraph.inputValueDefaults[i]);
-        info.minValue = detail::annotationValue (*endpoint, "min", 0.0);
-        info.maxValue = detail::annotationValue (*endpoint, "max", 1.0);
-        info.discreteValues = detail::annotationValues (*endpoint, "values");
-        info.unit = detail::annotationString (*endpoint, "unit", {});
-        info.stepSize = detail::annotationValue (*endpoint, "step", 0.0);
-        info.style = detail::annotationString (*endpoint, "style", {});
-        info.midValue = detail::annotationOptionalValue (*endpoint, "mid");
-        info.bipolar = detail::annotationBool (*endpoint, "bipolar", false);
-        graphPimpl->paramInfos.push_back (std::move (info));
-        graphPimpl->paramSlotByName[endpoint->name] = paramSlotCount;
-        graphPimpl->paramSlotTypes.push_back (type);
-        graphPimpl->paramOffsets.push_back (paramByteCursor);
-        paramByteCursor += elementSizeBytes (type);
-        ++paramSlotCount;
-    }
-
-    graphPimpl->paramSlotToNode.assign (static_cast<size_t> (paramSlotCount), std::vector<std::pair<int, int>> {});
-
-    for (size_t n = 0; n < graphPimpl->nodes.size(); ++n)
-    {
-        auto& node = graphPimpl->nodes[n];
-        node.paramOffset = paramByteCursor;
-        node.paramByteOffsets.clear();
-        node.paramGlobalSlots.clear();
-
-        const auto* processor = analyzedGraph.nodes[n].processor;
-
-        // A fused node stands for several original nodes, so it carries the
-        // host-visible name of each parameter rather than letting it be derived
-        // from its own (synthesized) instance name.
-        const auto& publicNames = analyzedGraph.nodes[n].paramPublicNames;
-
-        const auto publicName = [&] (int index, const YdspEndpointDecl& endpoint)
-        {
-            if (static_cast<size_t> (index) < publicNames.size())
-                return publicNames[static_cast<size_t> (index)];
-
-            return node.instanceName + "." + endpoint.name;
-        };
-
-        int paramIndex = 0;
-
-        for (const auto& endpoint : processor->endpoints)
-        {
-            if (endpoint.kind != YdspEndpointKind::inputParameter)
-                continue;
-
-            const auto type = toStorageType (endpoint.type);
-            node.paramByteOffsets.push_back (paramByteCursor - node.paramOffset);
-            node.paramGlobalSlots.push_back (paramSlotCount);
-            graphPimpl->paramSlotTypes.push_back (type);
-            graphPimpl->paramOffsets.push_back (paramByteCursor);
-            paramByteCursor += elementSizeBytes (type);
-
-            YdspParameterInfo info;
-            info.name = publicName (paramIndex, endpoint);
-            info.displayName = detail::annotationString (endpoint, "name", endpoint.name);
-            info.type = detail::toElementType (type);
-            info.defaultValue = detail::constDefaultAsDouble (analyzedGraph.nodes[n].paramDefaults[static_cast<size_t> (paramIndex)]);
-            info.minValue = detail::annotationValue (endpoint, "min", 0.0);
-            info.maxValue = detail::annotationValue (endpoint, "max", 1.0);
-            info.discreteValues = detail::annotationValues (endpoint, "values");
-            info.unit = detail::annotationString (endpoint, "unit", {});
-            info.stepSize = detail::annotationValue (endpoint, "step", 0.0);
-            info.style = detail::annotationString (endpoint, "style", {});
-            info.midValue = detail::annotationOptionalValue (endpoint, "mid");
-            info.bipolar = detail::annotationBool (endpoint, "bipolar", false);
-
-            // The node's own private slot maps straight to its local param
-            // (the audio-thread automation path writes into the node block).
-            graphPimpl->paramSlotToNode.push_back ({ { static_cast<int> (n), paramIndex } });
-
-            // Is this parameter connected from a graph parameter?
-            bool connected = false;
-
-            for (const auto& valueEdge : analyzedGraph.valueEdges)
-            {
-                if (valueEdge.dstNode == static_cast<int> (n) && valueEdge.dstParam == paramIndex)
-                {
-                    // The graph parameter's slot is authoritative; the driver
-                    // copies it into the node's block before each process call.
-                    graphPimpl->paramSlotByName[publicName (paramIndex, endpoint)] = valueEdge.srcParam;
-                    node.paramCopies.emplace_back (valueEdge.srcParam, paramIndex);
-                    connected = true;
-
-                    // Route the graph param's slot to this node as well, so
-                    // automation under the graph-param name lands here too. The
-                    // graph param may drive several nodes, so this appends.
-                    if (valueEdge.srcParam >= 0 && static_cast<size_t> (valueEdge.srcParam) < graphPimpl->paramSlotToNode.size())
-                        graphPimpl->paramSlotToNode[static_cast<size_t> (valueEdge.srcParam)].push_back ({ static_cast<int> (n), paramIndex });
-
+                    auto table = std::find_if (info.eventHandlerTables.begin(),
+                                               info.eventHandlerTables.end(),
+                                               [&] (const YdspGraphDescription::EventHandlerTable& candidate)
+                                               {
+                        return candidate.inputName == handler->eventInputName;
+                    });
+
+                    if (table == info.eventHandlerTables.end())
+                    {
+                        info.eventHandlerTables.push_back ({ handler->eventInputName });
+                        table = info.eventHandlerTables.end() - 1;
+                    }
+
+                    table->handlers[static_cast<size_t> (shapeIndex)] = handlerIndex;
                     break;
                 }
             }
-
-            // A connected node parameter is *aliased* by its graph parameter:
-            // it shares the graph slot, so only the graph parameter appears in
-            // the host-UI enumeration (no separate phantom entry).
-            if (! connected)
-                graphPimpl->paramInfos.push_back (std::move (info));
-
-            if (! connected)
-                graphPimpl->paramSlotByName[publicName (paramIndex, endpoint)] = paramSlotCount;
-
-            ++paramIndex;
-            ++paramSlotCount;
         }
+
+        return Result::ok();
     }
 
-    graphPimpl->params.assign (static_cast<size_t> (paramByteCursor), 0);
-
-    // Initialize parameter values from node defaults (graph params use the
-    // graph-level declared defaults).
-    for (size_t i = 0; i < analyzedGraph.inputValues.size(); ++i)
-        detail::writeConstValue (graphPimpl->params.data() + static_cast<size_t> (graphPimpl->paramOffsets[static_cast<size_t> (i)]),
-                                 analyzedGraph.inputValueDefaults[static_cast<size_t> (i)]);
-
-    for (size_t n = 0; n < graphPimpl->nodes.size(); ++n)
+    ResultValue<std::unique_ptr<YdspAudioGraph>> createGraph()
     {
-        auto& node = graphPimpl->nodes[n];
-        const auto& analyzedNode = analyzedGraph.nodes[n];
+        auto created = YdspAudioGraph::create (description, kernelTable, std::move (kernelOwner));
 
-        for (size_t p = 0; p < analyzedNode.paramDefaults.size(); ++p)
-        {
-            const auto slot = node.paramGlobalSlots[static_cast<size_t> (p)];
-            detail::writeConstValue (graphPimpl->params.data() + static_cast<size_t> (graphPimpl->paramOffsets[static_cast<size_t> (slot)]),
-                                     analyzedNode.paramDefaults[p]);
-        }
+        if (created.failed())
+            return makeResultValueFail (created.getErrorMessage());
+
+        auto graph = std::move (created).getValue();
+        YdspOptimizer::buildReport (*ir, graph->report);
+        graph->diagnostics = diagnostics;
+
+        return makeResultValueOk (std::move (graph));
     }
 
-    // ---- Meters ----
-    int meterByteCursor = 0;
-    int meterSlotCount = 0;
+    //==============================================================================
+    YdspDiagnostics& diagnostics;
+    YdspOptimizationReport& optimizationReport;
+    const YdspHostTargetInfo& hostTarget;
 
-    for (size_t n = 0; n < graphPimpl->nodes.size(); ++n)
-    {
-        auto& node = graphPimpl->nodes[n];
-        node.paramOutOffset = meterByteCursor;
+    const StringRef source;
+    const YdspCompileOptions& options;
+    const StringRef importBasePath;
+    ThreadPool* const threadPool;
+    YdspBundle* const bundleOutput;
+    const YdspBundle* const bundleInput;
+    const YdspBundleCompileOptions* const bundleOptions;
+    const YdspProject* const project;
+    const StringRef mainOverride;
+    const bool validationOnly;
+    YdspGeneratedSource* const generatedOutput;
+    const YdspGenerateOptions* const generateOptions;
 
-        const auto* processor = analyzedGraph.nodes[n].processor;
+    // What the stages leave for the next ones
+    YdspTargetSelection target;
+    bool fastMath = false;
 
-        // As with the parameters above: a fused node carries the host-visible
-        // name of each meter, because it stands for several original nodes.
-        const auto& publicNames = analyzedGraph.nodes[n].meterPublicNames;
+    String sourceId;
+    String rootPath;
+    std::unique_ptr<YdspProgram> program;
+    std::unordered_map<String, String> sourceIds;
+    std::unique_ptr<YdspAnalyzedProgram> analyzed;
 
-        const auto publicName = [&] (int index, const YdspEndpointDecl& endpoint)
-        {
-            if (static_cast<size_t> (index) < publicNames.size())
-                return publicNames[static_cast<size_t> (index)];
+    bool useNativeTier = false;
+    bool hasLoopTransforms = true;
+    bool enableUnrolling = false;
+    bool hasVectorMath = false;
+    std::unique_ptr<YdspIrProgram> ir;
 
-            return node.instanceName + "." + endpoint.name;
-        };
+    size_t artifactIndex = 0;
+#if ! YUP_WASM
+    const YdspBundle::NativeTarget* bundledTarget = nullptr;
+#endif
+    std::unique_ptr<YdspCompiledKernelOwner> kernelOwner;
+    std::vector<YdspCompiledKernel> kernelTable;
+    YdspGraphDescription description;
+    std::unordered_set<String> polyphonicProcessors;
+};
 
-        int meterIndex = 0;
-        int nodeMeterCount = 0;
+//==============================================================================
 
-        for (const auto& endpoint : processor->endpoints)
-        {
-            if (endpoint.kind != YdspEndpointKind::outputParameter)
-                continue;
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project, StringRef mainOverride, bool validationOnly, YdspGeneratedSource* generatedOutput, const YdspGenerateOptions* generateOptions)
+{
+    pimpl->diagnostics = YdspDiagnostics();
+    pimpl->optimizationReport = YdspOptimizationReport {};
 
-            const auto type = toStorageType (endpoint.type);
-            graphPimpl->meterSlotTypes.push_back (type);
-            graphPimpl->meterOffsets.push_back (meterByteCursor);
-            meterByteCursor += elementSizeBytes (type);
-
-            graphPimpl->meterSlotByName[publicName (meterIndex, endpoint)] = meterSlotCount;
-
-            // One name per slot, not one per map insertion: the loop below adds a
-            // second spelling for the same slot when the meter is routed to a
-            // graph-scope `output parameter`, and that graph-level name replaces the
-            // qualified one rather than adding an entry.
-            graphPimpl->meterSlotNames.push_back (publicName (meterIndex, endpoint));
-
-            for (const auto& meterEdge : analyzedGraph.meterEdges)
-            {
-                if (meterEdge.srcNode == static_cast<int> (n) && meterEdge.srcMeter == meterIndex)
-                {
-                    const auto& graphMeterName = analyzedGraph.outputValues[static_cast<size_t> (meterEdge.dstMeter)]->name;
-
-                    graphPimpl->meterSlotByName[graphMeterName] = meterSlotCount;
-                    graphPimpl->meterSlotNames.back() = graphMeterName;
-                    break;
-                }
-            }
-
-            ++meterSlotCount;
-            ++meterIndex;
-            ++nodeMeterCount;
-        }
-
-        node.numParamOuts = nodeMeterCount;
-    }
-
-    graphPimpl->paramOut.assign (static_cast<size_t> (meterByteCursor), 0);
-    graphPimpl->parameterSnapshots = std::make_unique<std::atomic<uint64_t>[]> (graphPimpl->paramOffsets.size());
-    graphPimpl->meterSnapshots = std::make_unique<std::atomic<uint64_t>[]> (graphPimpl->meterOffsets.size());
-    graphPimpl->publishValueSnapshots();
-
-    // ---- Report ----
-    YdspOptimizer::buildReport (*ir, graphPimpl->report);
-
-    graphPimpl->topoOrder = analyzedGraph.topoOrder;
-    graphPimpl->buildEventRouteBuckets();
-    graphPimpl->valid = true;
-    graphPimpl->diagnostics = diagnostics;
-
-    YdspAudioGraph graph;
-    graph.pimpl = std::move (graphPimpl);
-
-    return ResultValue<YdspAudioGraph>::ok (std::move (graph));
+    return Compilation (*pimpl, source, options, importBasePath, threadPool, bundleOutput, bundleInput, bundleOptions,
+                        project, mainOverride, validationOnly, generatedOutput, generateOptions)
+        .run();
 }
 
 } // namespace yup

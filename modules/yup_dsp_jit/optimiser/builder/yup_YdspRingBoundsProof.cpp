@@ -1057,7 +1057,7 @@ public:
             for (const auto& handler : decl.eventHandlers)
                 valid = valid && boundWrites (handler.body, state->name, bound);
 
-            for (const auto& initial : state->initialisers)
+            for (const auto& initial : state->initializers)
             {
                 const auto value = literal (initial.get());
                 valid &= value.integer && value.iLower >= 0 && value.iUpper < bound;

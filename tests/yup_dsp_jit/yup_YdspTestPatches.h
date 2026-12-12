@@ -44,7 +44,7 @@ namespace yup::test::patches
     benchmark test suites, which were each carrying a byte-for-byte identical
     copy of this function.
 */
-inline YdspAudioGraph compilePatch (StringRef source, YdspCompiler& compiler)
+inline std::unique_ptr<YdspAudioGraph> compilePatch (StringRef source, YdspCompiler& compiler)
 {
     auto result = compiler.compile (source);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
@@ -55,7 +55,7 @@ inline YdspAudioGraph compilePatch (StringRef source, YdspCompiler& compiler)
     return std::move (result).getValue();
 }
 
-inline YdspAudioGraph compilePatch (StringRef source, YdspCompiler& compiler, const YdspCompileOptions& options)
+inline std::unique_ptr<YdspAudioGraph> compilePatch (StringRef source, YdspCompiler& compiler, const YdspCompileOptions& options)
 {
     auto result = compiler.compile (source, options);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
@@ -82,7 +82,7 @@ namespace detail
 
 struct CachedPatch
 {
-    YdspAudioGraph graph;
+    std::unique_ptr<YdspAudioGraph> graph;
     String diagnostics;
 };
 
@@ -91,7 +91,7 @@ struct CachedPatch
     initializer, so a failure here would be silently attributed to whichever
     test happens to trigger the first compile, while every later test using the
     same source would receive an invalid graph with no complaint of its own.
-    Callers must check isValid() themselves (see cachedPatch/cachedPatchDiagnostics).
+    Callers must check for a null graph themselves (see cachedPatch/cachedPatchDiagnostics).
 */
 inline CachedPatch& cachedPatchEntry (StringRef source)
 {
@@ -122,13 +122,13 @@ inline CachedPatch& cachedPatchEntry (StringRef source)
     later call with the same source text. The graph outlives the compiler that
     produced it, so this is safe to hold onto for the lifetime of the process.
 
-    Callers must check isValid() (and report cachedPatchDiagnostics() on
-    failure) themselves - see restoreFreshState() for the accompanying
-    per-test state reset.
+    The graph is null when the patch failed to compile: callers must check it
+    (and report cachedPatchDiagnostics() on failure) themselves - see
+    restoreFreshState() for the accompanying per-test state reset.
 */
-inline YdspAudioGraph& cachedPatch (StringRef source)
+inline YdspAudioGraph* cachedPatch (StringRef source)
 {
-    return detail::cachedPatchEntry (source).graph;
+    return detail::cachedPatchEntry (source).graph.get();
 }
 
 /** Returns the compiler diagnostics produced when `source` was first compiled

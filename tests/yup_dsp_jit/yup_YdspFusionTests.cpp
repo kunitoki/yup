@@ -33,7 +33,7 @@ namespace yup::test
 namespace
 {
 
-YdspAudioGraph fusionCompile (StringRef source, YdspCompiler& compiler)
+std::unique_ptr<YdspAudioGraph> fusionCompile (StringRef source, YdspCompiler& compiler)
 {
     auto result = compiler.compile (source);
     EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
@@ -172,9 +172,10 @@ constexpr auto fusionEquivalentSource = R"YDSP(
 TEST (YdspFusionTests, FusesAChainOfThreeNodes)
 {
     YdspCompiler compiler;
-    auto graph = fusionCompile (fusionChainSource, compiler);
+    auto graphOwner = fusionCompile (fusionChainSource, compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph));
 }
 
@@ -182,11 +183,13 @@ TEST (YdspFusionTests, FusedChainMatchesTheEquivalentSingleProcessor)
 {
     YdspCompiler chainCompiler, wholeCompiler;
 
-    auto chain = fusionCompile (fusionChainSource, chainCompiler);
-    auto whole = fusionCompile (fusionEquivalentSource, wholeCompiler);
+    auto chainOwner = fusionCompile (fusionChainSource, chainCompiler);
+    ASSERT_TRUE (chainOwner != nullptr);
+    auto& chain = *chainOwner;
+    auto wholeOwner = fusionCompile (fusionEquivalentSource, wholeCompiler);
+    ASSERT_TRUE (wholeOwner != nullptr);
+    auto& whole = *wholeOwner;
 
-    ASSERT_TRUE (chain.isValid());
-    ASSERT_TRUE (whole.isValid());
     ASSERT_TRUE (fusionHappened (chain));
     ASSERT_FALSE (fusionHappened (whole)); // a single node is not a chain
 
@@ -216,7 +219,7 @@ TEST (YdspFusionTests, FusesTheAlgebraFormIdenticallyToTheConnectionForm)
     // Both syntaxes converge on the same analyzed edges, so both fuse.
     YdspCompiler algebraCompiler, connectionCompiler;
 
-    auto algebra = fusionCompile (R"YDSP(
+    auto algebraOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; state float z; process { z = z * 0.5 + in; out = z; } }
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
         graph G {
@@ -226,8 +229,10 @@ TEST (YdspFusionTests, FusesTheAlgebraFormIdenticallyToTheConnectionForm)
         }
     )YDSP",
                                   algebraCompiler);
+    ASSERT_TRUE (algebraOwner != nullptr);
+    auto& algebra = *algebraOwner;
 
-    auto connections = fusionCompile (R"YDSP(
+    auto connectionsOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; state float z; process { z = z * 0.5 + in; out = z; } }
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
         graph G {
@@ -239,9 +244,9 @@ TEST (YdspFusionTests, FusesTheAlgebraFormIdenticallyToTheConnectionForm)
         }
     )YDSP",
                                       connectionCompiler);
+    ASSERT_TRUE (connectionsOwner != nullptr);
+    auto& connections = *connectionsOwner;
 
-    ASSERT_TRUE (algebra.isValid());
-    ASSERT_TRUE (connections.isValid());
 
     EXPECT_TRUE (fusionHappened (algebra));
     EXPECT_TRUE (fusionHappened (connections));
@@ -266,9 +271,10 @@ TEST (YdspFusionTests, DropsTheKernelsOfTheMembersItAbsorbed)
     // compiling it would be dead machine code - and it would show up in the
     // report as a kernel the patch appears to run.
     YdspCompiler compiler;
-    auto graph = fusionCompile (fusionChainSource, compiler);
+    auto graphOwner = fusionCompile (fusionChainSource, compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_TRUE (fusionHappened (graph));
 
     StringArray names;
@@ -289,7 +295,7 @@ TEST (YdspFusionTests, KeepsAMemberKernelStillInstantiatedElsewhere)
     // the second, so exactly the fused kernel and `Half` survive.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
 
@@ -308,7 +314,8 @@ TEST (YdspFusionTests, KeepsAMemberKernelStillInstantiatedElsewhere)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_TRUE (fusionHappened (graph));
 
     StringArray names;
@@ -329,7 +336,7 @@ TEST (YdspFusionTests, ParameterNamesSurviveFusion)
 {
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -354,7 +361,8 @@ TEST (YdspFusionTests, ParameterNamesSurviveFusion)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (fusionHappened (graph));
 
     // The patch named these `first.g` and `second.t`; fusing the two nodes into
@@ -385,7 +393,7 @@ TEST (YdspFusionTests, GraphParameterAliasStillDrivesAFusedMember)
 {
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Gain {
             input stream in;
             output stream out;
@@ -408,7 +416,8 @@ TEST (YdspFusionTests, GraphParameterAliasStillDrivesAFusedMember)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid());
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
     ASSERT_TRUE (fusionHappened (graph));
 
     graph.prepare (44100.0, fusionBlockSize);
@@ -426,11 +435,11 @@ TEST (YdspFusionTests, GraphParameterAliasStillDrivesAFusedMember)
         EXPECT_FLOAT_EQ (input[static_cast<size_t> (i)] * 0.5f, output[static_cast<size_t> (i)]) << "sample " << i;
 }
 
-TEST (YdspFusionTests, FusesMembersCarryingStateInitialisersAndFunctions)
+TEST (YdspFusionTests, FusesMembersCarryingStateInitializersAndFunctions)
 {
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Scaled {
             input stream in;
             output stream out;
@@ -463,7 +472,8 @@ TEST (YdspFusionTests, FusesMembersCarryingStateInitialisersAndFunctions)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_TRUE (fusionHappened (graph));
 
     graph.prepare (44100.0, fusionBlockSize);
@@ -492,7 +502,7 @@ TEST (YdspFusionTests, MeterNamesSurviveFusion)
     // a patch with more than one meter can tell them apart.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Metered {
             input stream in;
             output stream out;
@@ -518,7 +528,8 @@ TEST (YdspFusionTests, MeterNamesSurviveFusion)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_TRUE (fusionHappened (graph));
 
     graph.prepare (44100.0, fusionBlockSize);
@@ -558,7 +569,7 @@ TEST (YdspFusionTests, MeterEdgeToAGraphMeterSurvivesFusion)
     // word in release builds, so a missed edge stops reporting silently.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
 
         processor Metered {
@@ -581,7 +592,8 @@ TEST (YdspFusionTests, MeterEdgeToAGraphMeterSurvivesFusion)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_TRUE (fusionHappened (graph));
 
     graph.prepare (44100.0, fusionBlockSize);
@@ -608,7 +620,7 @@ TEST (YdspFusionTests, EventEdgeSurvivesCompactionAfterAnUnrelatedFusion)
     // the routed event against stale, pre-compaction node indices.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
 
@@ -643,7 +655,8 @@ TEST (YdspFusionTests, EventEdgeSurvivesCompactionAfterAnUnrelatedFusion)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_TRUE (fusionHappened (graph));
 
     graph.prepare (44100.0, fusionBlockSize);
@@ -680,7 +693,7 @@ TEST (YdspFusionTests, FusesIntoAMultipleInputNode)
 {
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
         processor Mix { input stream a; input stream b; output stream out; process { out = a + b; } }
 
@@ -697,7 +710,8 @@ TEST (YdspFusionTests, FusesIntoAMultipleInputNode)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph));
     EXPECT_EQ (1u, graph.getExecutionReport().getKernels().size());
 
@@ -767,7 +781,7 @@ TEST (YdspFusionTests, FusingAMemberWithHiddenDelayStateMatchesTheUnfusedChain)
     YdspCompiler fusedCompiler;
     YdspCompiler splitCompiler;
 
-    auto fused = fusionCompile (String (fusionHiddenStateBody) + R"YDSP(
+    auto fusedOwner = fusionCompile (String (fusionHiddenStateBody) + R"YDSP(
         graph G {
             input stream x;
             output stream y;
@@ -777,10 +791,12 @@ TEST (YdspFusionTests, FusingAMemberWithHiddenDelayStateMatchesTheUnfusedChain)
         }
     )YDSP",
                                 fusedCompiler);
+    ASSERT_TRUE (fusedOwner != nullptr);
+    auto& fused = *fusedOwner;
 
     // A block-mode identity stage between `r` and `t` prevents fusion, giving
     // an unfused reference that produces the exact same samples.
-    auto split = fusionCompile (String (fusionHiddenStateBody) + R"YDSP(
+    auto splitOwner = fusionCompile (String (fusionHiddenStateBody) + R"YDSP(
         processor BlockPass {
             input stream in;
             output stream out;
@@ -796,9 +812,9 @@ TEST (YdspFusionTests, FusingAMemberWithHiddenDelayStateMatchesTheUnfusedChain)
         }
     )YDSP",
                                 splitCompiler);
+    ASSERT_TRUE (splitOwner != nullptr);
+    auto& split = *splitOwner;
 
-    ASSERT_TRUE (fused.isValid()) << fusedCompiler.getDiagnostics().toString();
-    ASSERT_TRUE (split.isValid()) << splitCompiler.getDiagnostics().toString();
 
     EXPECT_TRUE (fusionHappened (fused));
     EXPECT_FALSE (fusionHappened (split));
@@ -840,7 +856,7 @@ TEST (YdspFusionTests, ReverbSizedDelayRingsWorkWithoutFusion)
     // state on its own; if it passes, fusion is genuinely implicated.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Combs {
             input stream in;
             output stream out;
@@ -870,7 +886,8 @@ TEST (YdspFusionTests, ReverbSizedDelayRingsWorkWithoutFusion)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     ASSERT_FALSE (fusionHappened (graph)); // one node is not a chain
 
     constexpr int blockSize = 64;
@@ -900,7 +917,7 @@ TEST (YdspFusionTests, FusesTwoMembersEachOwningLargeDelayRings)
     // hidden `smooth` slots are interfering with each other's allocation.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor CombA {
             input stream in;
             output stream out;
@@ -937,7 +954,8 @@ TEST (YdspFusionTests, FusesTwoMembersEachOwningLargeDelayRings)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph));
 
     constexpr int blockSize = 64;
@@ -963,10 +981,10 @@ TEST (YdspFusionTests, FusesAMemberWithReverbSizedDelayRings)
 {
     // The shape that crashed: rings of the size a Schroeder reverb uses, so an
     // out-of-bounds state-array store lands well outside the node's slice rather
-    // than merely corrupting a neighbouring scalar.
+    // than merely corrupting a neighboring scalar.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Combs {
             input stream in;
             output stream out;
@@ -1003,7 +1021,8 @@ TEST (YdspFusionTests, FusesAMemberWithReverbSizedDelayRings)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph));
 
     constexpr int blockSize = 64;
@@ -1034,7 +1053,7 @@ TEST (YdspFusionTests, FusesATappedIntermediateIntoMultipleOutputs)
     // `h.out` in a local variable and exports a second output stream for `tap`.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
 
@@ -1051,7 +1070,8 @@ TEST (YdspFusionTests, FusesATappedIntermediateIntoMultipleOutputs)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph));
     EXPECT_EQ (1u, graph.getExecutionReport().getKernels().size());
 
@@ -1082,7 +1102,7 @@ TEST (YdspFusionTests, FusesFannedDryWetGraphToMatchInlinedProcessor)
 {
     YdspCompiler fannedCompiler, inlineCompiler;
 
-    auto fanned = fusionCompile (R"YDSP(
+    auto fannedOwner = fusionCompile (R"YDSP(
         processor DryTrim {
             input stream in;
             output stream out;
@@ -1113,8 +1133,10 @@ TEST (YdspFusionTests, FusesFannedDryWetGraphToMatchInlinedProcessor)
         }
     )YDSP",
                                  fannedCompiler);
+    ASSERT_TRUE (fannedOwner != nullptr);
+    auto& fanned = *fannedOwner;
 
-    auto inlined = fusionCompile (R"YDSP(
+    auto inlinedOwner = fusionCompile (R"YDSP(
         processor InlineDryWet {
             input stream in;
             output stream out;
@@ -1130,9 +1152,9 @@ TEST (YdspFusionTests, FusesFannedDryWetGraphToMatchInlinedProcessor)
         }
     )YDSP",
                                   inlineCompiler);
+    ASSERT_TRUE (inlinedOwner != nullptr);
+    auto& inlined = *inlinedOwner;
 
-    ASSERT_TRUE (fanned.isValid()) << fannedCompiler.getDiagnostics().toString();
-    ASSERT_TRUE (inlined.isValid()) << inlineCompiler.getDiagnostics().toString();
 
     EXPECT_TRUE (fusionHappened (fanned));
     EXPECT_EQ (1u, fanned.getExecutionReport().getKernels().size());
@@ -1162,7 +1184,7 @@ TEST (YdspFusionTests, FusesFannedDryWetAlgebraFormIdentically)
 {
     YdspCompiler algebraCompiler, connectionCompiler;
 
-    auto algebra = fusionCompile (R"YDSP(
+    auto algebraOwner = fusionCompile (R"YDSP(
         processor DryTrim {
             input stream in;
             output stream out;
@@ -1184,8 +1206,10 @@ TEST (YdspFusionTests, FusesFannedDryWetAlgebraFormIdentically)
         }
     )YDSP",
                                   algebraCompiler);
+    ASSERT_TRUE (algebraOwner != nullptr);
+    auto& algebra = *algebraOwner;
 
-    auto connections = fusionCompile (R"YDSP(
+    auto connectionsOwner = fusionCompile (R"YDSP(
         processor DryTrim {
             input stream in;
             output stream out;
@@ -1209,9 +1233,9 @@ TEST (YdspFusionTests, FusesFannedDryWetAlgebraFormIdentically)
         }
     )YDSP",
                                       connectionCompiler);
+    ASSERT_TRUE (connectionsOwner != nullptr);
+    auto& connections = *connectionsOwner;
 
-    ASSERT_TRUE (algebra.isValid()) << algebraCompiler.getDiagnostics().toString();
-    ASSERT_TRUE (connections.isValid()) << connectionCompiler.getDiagnostics().toString();
 
     EXPECT_TRUE (fusionHappened (algebra));
     EXPECT_TRUE (fusionHappened (connections));
@@ -1235,7 +1259,7 @@ TEST (YdspFusionTests, FusesMultiInputMultiOutputDagAndPreservesExternalWiring)
 {
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Scale {
             input stream in;
             output stream out;
@@ -1280,7 +1304,8 @@ TEST (YdspFusionTests, FusesMultiInputMultiOutputDagAndPreservesExternalWiring)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph));
     EXPECT_EQ (1u, graph.getExecutionReport().getKernels().size());
 
@@ -1320,7 +1345,7 @@ TEST (YdspFusionTests, PreservesParameterOverridesRoutingAndMetersOnFusedDag)
 {
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Branch {
             input stream in;
             output stream out;
@@ -1356,7 +1381,8 @@ TEST (YdspFusionTests, PreservesParameterOverridesRoutingAndMetersOnFusedDag)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph));
     EXPECT_EQ (1u, graph.getExecutionReport().getKernels().size());
 
@@ -1397,7 +1423,7 @@ TEST (YdspFusionTests, SplitsDagComponentsCleanlyAcrossDelaysAndNonFusableNodes)
     // `m.b`, so `a` and `m` cannot merge without creating a cycle through `p`.
     // Meanwhile `m -> t` fuses, while `m.out -> [2] -> d.b` prevents `d` from
     // merging into `{m, t}` because of the inline delay.
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
         processor Mix { input stream a; input stream b; output stream out; process { out = a + b; } }
@@ -1431,7 +1457,8 @@ TEST (YdspFusionTests, SplitsDagComponentsCleanlyAcrossDelaysAndNonFusableNodes)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph)); // `m -> t` fuses while `a`, `p`, and `d` stay split
 
     graph.prepare (44100.0, 8);
@@ -1454,7 +1481,7 @@ TEST (YdspFusionTests, FusesSampleModeDagInsidePolyphonicVoiceBank)
 {
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor PitchVoice {
             output stream out;
             input event midi;
@@ -1504,7 +1531,8 @@ TEST (YdspFusionTests, FusesSampleModeDagInsidePolyphonicVoiceBank)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_TRUE (fusionHappened (graph));
 
     // `PitchVoice`, the fused voice DAG (`dry+wet+mix`), and `master` stay distinct
@@ -1546,7 +1574,7 @@ TEST (YdspFusionTests, DoesNotFuseAcrossAnInlineDelay)
     // a register cannot.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
 
@@ -1560,7 +1588,8 @@ TEST (YdspFusionTests, DoesNotFuseAcrossAnInlineDelay)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_FALSE (fusionHappened (graph));
 }
 
@@ -1568,7 +1597,7 @@ TEST (YdspFusionTests, DoesNotFuseABlockModeNode)
 {
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
         processor Blocky {
             input stream in;
@@ -1586,7 +1615,8 @@ TEST (YdspFusionTests, DoesNotFuseABlockModeNode)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_FALSE (fusionHappened (graph));
 }
 
@@ -1596,7 +1626,7 @@ TEST (YdspFusionTests, DoesNotFuseAnOversampledNode)
     // reproduce.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
         processor Twice { input stream in; output stream out; process { out = in * 2.0; } }
 
@@ -1610,7 +1640,8 @@ TEST (YdspFusionTests, DoesNotFuseAnOversampledNode)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_FALSE (fusionHappened (graph));
 }
 
@@ -1623,7 +1654,7 @@ TEST (YdspFusionTests, DoesNotFuseANodeThatOnlyEmitsAnOutputEvent)
     // would collapse into one fused kernel.
     YdspCompiler compiler;
 
-    auto graph = fusionCompile (R"YDSP(
+    auto graphOwner = fusionCompile (R"YDSP(
         processor Half { input stream in; output stream out; process { out = in * 0.5; } }
 
         processor Gate {
@@ -1652,7 +1683,8 @@ TEST (YdspFusionTests, DoesNotFuseANodeThatOnlyEmitsAnOutputEvent)
     )YDSP",
                                 compiler);
 
-    ASSERT_TRUE (graph.isValid()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
     EXPECT_FALSE (fusionHappened (graph));
 }
 

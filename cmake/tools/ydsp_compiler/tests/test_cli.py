@@ -62,6 +62,37 @@ class CompilerCliTests(unittest.TestCase):
         self.assertIn("^", result.stderr)
         self.assertIn("formatVersion", result.stderr)
 
+    def test_generate_writes_kernels_program_and_dependencies(self):
+        for source in ("Main.ydsp", "Patch.ydsp-project"):
+            with self.subTest(source=source):
+                result = self.invoke("generate", source, "--output", "generated", "--name", "Patch", "--depfile", "generated/Patch.d")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                kernels = (self.root / "generated/Patch.c").read_text()
+                program = (self.root / "generated/Patch.h").read_text()
+                dependencies = (self.root / "generated/Patch.d").read_text()
+                self.assertNotIn("yup_dsp_jit", "".join(line for line in kernels.splitlines() if line.startswith("#include")))
+                self.assertIn("void Patch_kernel0 (void* context)", kernels)
+                self.assertIn('#line', kernels)
+                self.assertIn("lib/Gain.ydsp", kernels)
+                self.assertIn("class Patch", program)
+                self.assertIn("void Patch_kernel0 (void* context);", program)
+                self.assertNotIn("#include", program)
+                self.assertNotIn("yup::", "".join(line for line in program.splitlines() if not line.startswith("//")))
+                self.assertTrue(dependencies.startswith(str(self.root / "generated/Patch.c").replace(" ", "\\ ") + ":"))
+                self.assertIn("Main.ydsp", dependencies)
+                self.assertIn("lib/Gain.ydsp", dependencies)
+
+    def test_generate_without_line_directives_is_plain_c(self):
+        result = self.invoke("generate", "Main.ydsp", "--output", "generated", "--no-line-directives")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("#line", (self.root / "generated/Main.c").read_text())
+
+    def test_generate_rejects_a_name_that_is_no_identifier(self):
+        result = self.invoke("generate", "Main.ydsp", "--output", "generated", "--name", "1-patch")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("C identifier", result.stderr)
+        self.assertFalse((self.root / "generated").exists())
+
     def test_run_rejects_invalid_options_before_opening_devices(self):
         for extra in (("--block-size", "oops"), ("--unknown", "value"), ("--test-note", "128"), ("--test-note", "oops")):
             result = self.invoke("run", "Patch.ydsp-project", *extra)
