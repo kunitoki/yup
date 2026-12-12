@@ -27,7 +27,7 @@ function (_yup_configure_audio_plugin_bundle_info_plist output_file package_type
     else()
         configure_file ("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/platforms/mac/AudioPluginInfo.plist.in" "${output_file}" @ONLY)
     endif()
-    _yup_apple_set_plist_entries ("${output_file}" ${YUP_ARG_PLUGIN_CUSTOM_PLIST})
+    _yup_apple_set_plist_entries ("${output_file}" ${YUP_ARG_PLIST_ENTRIES})
 endfunction()
 
 #==============================================================================
@@ -46,7 +46,7 @@ function (yup_audio_plugin)
     set (target_bundle_id "${target_app_id}")
 
     set (additional_definitions "${YUP_ARG_DEFINITIONS}")
-    set (additional_options "${YUP_ARG_OPTIONS}")
+    set (additional_options "${YUP_ARG_COMPILE_OPTIONS}")
     set (additional_libraries "${YUP_ARG_ADDITIONAL_LIBRARIES}")
 
     string (REGEX REPLACE "[^A-Za-z0-9.-]" "-" target_bundle_id "${target_bundle_id}")

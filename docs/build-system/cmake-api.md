@@ -284,8 +284,8 @@ Multiple categories are pipe-joined automatically. Example: `PLUGIN_VST3_CATEGOR
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `PLUGIN_MICROPHONE_USAGE` | string | `<app name> needs access to your audio inputs.` | Apple only: the reason shown when macOS or iOS asks the user to let the standalone record from an audio input, the `NSMicrophoneUsageDescription` of its `Info.plist`. |
-| `PLUGIN_APP_CATEGORY` | string | `public.app-category.music` | Apple only: the category Finder and the App Store file the standalone under, the `LSApplicationCategoryType` of its `Info.plist`. |
+| `MICROPHONE_USAGE` | string | `<app name> needs access to your audio inputs.` | Apple only: the reason shown when macOS or iOS asks the user to let the standalone record from an audio input, the `NSMicrophoneUsageDescription` of its `Info.plist`. |
+| `TARGET_APP_CATEGORY` | string | `public.app-category.music` | Apple only: the category Finder and the App Store file the standalone under, the `LSApplicationCategoryType` of its `Info.plist`. |
 
 #### Codesigning & Entitlements
 
@@ -309,14 +309,13 @@ All codesigning options are macOS-only and have no effect on other platforms.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `PLUGIN_ICON_BIG` | path | *(built-in)* | Path to the icon image of the plugin (PNG). The standalone application takes it as its `TARGET_ICON`, with the files beside it (see `yup_standalone_app`). On Windows the `<name>.ico` beside it is also the folder icon of the VST3 bundle, which otherwise has the one of the VST3 SDK. |
-| `PLUGIN_ICON_SMALL` | path | - | Used as the icon of the plugin when `PLUGIN_ICON_BIG` is not given. |
+| `TARGET_ICON` | path | *(built-in)* | Path to the icon image of the plugin (PNG). The standalone application takes it, with the files beside it (see `yup_standalone_app`). On Windows the `<name>.ico` beside it is also the folder icon of the VST3 bundle, which otherwise has the one of the VST3 SDK. |
 
 #### Custom Plist Injection
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `PLUGIN_CUSTOM_PLIST` | list | - | Apple only: `key value` pairs merged into the `Info.plist` of the standalone and of each plugin bundle, written as the `PLIST_ENTRIES` of `yup_standalone_app`. |
+| `PLIST_ENTRIES` | list | - | Apple only: `key value` pairs merged into the `Info.plist` of the standalone and of each plugin bundle, written as for `yup_standalone_app`. |
 
 #### Dependencies
 
@@ -324,7 +323,7 @@ All codesigning options are macOS-only and have no effect on other platforms.
 |---|---|---|---|
 | `MODULES` | list | *(required)* | YUP module dependencies (e.g. `yup::yup_gui yup::yup_gui_theme yup::yup_audio_processors`). A target linking `yup_gui` lists one [theme provider](../ui/component-styling.md#theme-providers): none is a warning, two an error. |
 | `DEFINITIONS` | list | - | Additional compile definitions applied to all format targets. |
-| `OPTIONS` | list | - | Additional compile options applied to all format targets. |
+| `COMPILE_OPTIONS` | list | - | Additional compile options applied to all format targets. |
 | `LINK_OPTIONS` | list | - | Additional linker options applied to all format targets. |
 | `ADDITIONAL_LIBRARIES` | list | - | Extra libraries to link into all format targets (in addition to `MODULES`). |
 | `PRECOMPILE_HEADERS` | list | - | Headers to precompile for the plugin's C++ sources, see [Precompiled headers](#precompiled-headers). |

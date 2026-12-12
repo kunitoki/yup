@@ -29,7 +29,7 @@
 
 function (_yup_plugin_shared_args one_value_output multi_value_output)
     set (${one_value_output}
-        TARGET_NAME TARGET_VERSION TARGET_APP_ID TARGET_APP_NAMESPACE TARGET_CXX_STANDARD TARGET_IDE_GROUP TARGET_BUNDLE_ID
+        TARGET_NAME TARGET_VERSION TARGET_APP_ID TARGET_APP_NAMESPACE TARGET_APP_CATEGORY TARGET_ICON TARGET_CXX_STANDARD TARGET_IDE_GROUP TARGET_BUNDLE_ID
         PLUGIN_CREATE_CLAP PLUGIN_CREATE_VST3 PLUGIN_CREATE_STANDALONE PLUGIN_CREATE_AU PLUGIN_CREATE_AUv3 PLUGIN_CREATE_AAX PLUGIN_CREATE_LV2
         PLUGIN_ID PLUGIN_NAME PLUGIN_VENDOR PLUGIN_EMAIL PLUGIN_VERSION PLUGIN_DESCRIPTION PLUGIN_URL
         PLUGIN_IS_SYNTH PLUGIN_IS_MONO
@@ -40,17 +40,15 @@ function (_yup_plugin_shared_args one_value_output multi_value_output)
         PLUGIN_CODESIGN_IDENTITY PLUGIN_CODESIGN_TEAM PLUGIN_APPLE_ENTITLEMENTS PLUGIN_HARDENED_RUNTIME
         PLUGIN_COPYRIGHT
         PLUGIN_COPY_AFTER_BUILD
-        PLUGIN_ICON_BIG PLUGIN_ICON_SMALL
-        PLUGIN_MICROPHONE_USAGE PLUGIN_APP_CATEGORY
         HAS_STANDALONE STANDALONE_TARGET
-        CUSTOM_SHELL INITIAL_MEMORY PTHREAD_POOL_SIZE STACK_SIZE
+        MICROPHONE_USAGE CUSTOM_SHELL INITIAL_MEMORY PTHREAD_POOL_SIZE STACK_SIZE
         PARENT_SCOPE)
 
     set (${multi_value_output}
-        DEFINITIONS OPTIONS PRECOMPILE_HEADERS
+        DEFINITIONS COMPILE_OPTIONS PRECOMPILE_HEADERS
         MODULES LINK_OPTIONS SHARED_LIBS ADDITIONAL_LIBRARIES
-        PLUGIN_CLAP_FEATURES PLUGIN_VST3_CATEGORIES PLUGIN_HARDENED_RUNTIME_OPTIONS PLUGIN_CUSTOM_PLIST
-        PRELOAD_FILES
+        PLUGIN_CLAP_FEATURES PLUGIN_VST3_CATEGORIES PLUGIN_HARDENED_RUNTIME_OPTIONS
+        PLIST_ENTRIES PRELOAD_FILES
         PARENT_SCOPE)
 endfunction()
 
@@ -67,13 +65,10 @@ function (_yup_audio_plugin_get_product_name output_variable)
     set (${output_variable} "${product_name}" PARENT_SCOPE)
 endfunction()
 
-# The icon of the plugin: PLUGIN_ICON_BIG, or PLUGIN_ICON_SMALL when it is the only one given.
+# The icon of the plugin: TARGET_ICON as an absolute path, empty without one.
 # Called from the plugin format functions, so it reads their parsed YUP_ARG_* arguments directly.
 function (_yup_audio_plugin_get_icon output_variable)
-    set (plugin_icon "${YUP_ARG_PLUGIN_ICON_BIG}")
-    if ("${plugin_icon}" STREQUAL "")
-        set (plugin_icon "${YUP_ARG_PLUGIN_ICON_SMALL}")
-    endif()
+    set (plugin_icon "${YUP_ARG_TARGET_ICON}")
 
     if (NOT "${plugin_icon}" STREQUAL "")
         get_filename_component (plugin_icon "${plugin_icon}" ABSOLUTE)

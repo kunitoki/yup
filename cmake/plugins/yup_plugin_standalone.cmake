@@ -46,15 +46,15 @@ function (_yup_audio_plugin_create_standalone)
         list (APPEND product_args TARGET_PRODUCT_NAME "${YUP_ARG_PLUGIN_NAME}")
     endif()
 
-    if (YUP_ARG_PLUGIN_MICROPHONE_USAGE)
-        list (APPEND product_args MICROPHONE_USAGE "${YUP_ARG_PLUGIN_MICROPHONE_USAGE}")
+    if (YUP_ARG_MICROPHONE_USAGE)
+        list (APPEND product_args MICROPHONE_USAGE "${YUP_ARG_MICROPHONE_USAGE}")
     endif()
 
-    _yup_set_default (YUP_ARG_PLUGIN_APP_CATEGORY "public.app-category.music")
-    list (APPEND product_args TARGET_APP_CATEGORY "${YUP_ARG_PLUGIN_APP_CATEGORY}")
+    _yup_set_default (YUP_ARG_TARGET_APP_CATEGORY "public.app-category.music")
+    list (APPEND product_args TARGET_APP_CATEGORY "${YUP_ARG_TARGET_APP_CATEGORY}")
 
-    if (YUP_ARG_PLUGIN_CUSTOM_PLIST)
-        list (APPEND product_args PLIST_ENTRIES ${YUP_ARG_PLUGIN_CUSTOM_PLIST})
+    if (YUP_ARG_PLIST_ENTRIES)
+        list (APPEND product_args PLIST_ENTRIES ${YUP_ARG_PLIST_ENTRIES})
     endif()
 
     # ==== The application takes the plugin icon, without one yup_standalone_app keeps its default
