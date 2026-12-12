@@ -166,30 +166,6 @@ public:
         return true;
     }
 
-    bool mouseWheel (const yup::MouseEvent& event, const yup::MouseWheelData& wheelData) override
-    {
-        // The focused component receives the wheel: hand it to the component under the mouse, which passes it up until one uses it
-        auto* target = findComponentAtForMouseEvent (event.getPosition());
-        if (forwardingWheel || target == nullptr || target == this)
-            return false;
-
-        const yup::ScopedValueSetter<bool> forwarding (forwardingWheel, true);
-
-        for (auto* component = target; component != nullptr && component != this; component = component->getParentComponent())
-        {
-            if (! component->isVisible() || ! component->isEnabled())
-                continue;
-
-            const auto componentEvent = event.withPosition (component->getLocalPoint (this, event.getPosition()))
-                                            .withSourceComponent (component);
-
-            if (component->mouseWheel (componentEvent, wheelData))
-                return true;
-        }
-
-        return false;
-    }
-
 private:
     using Tool = PathEditor::PathCanvas::Tool;
 
@@ -303,5 +279,4 @@ private:
     yup::TextButton* undoButton = nullptr;
     yup::TextButton* redoButton = nullptr;
     yup::FileChooser::Ptr fileChooser;
-    bool forwardingWheel = false;
 };

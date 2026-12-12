@@ -1086,8 +1086,7 @@ void Artboard::mouseDrag (const MouseEvent& event)
 
 bool Artboard::mouseWheel (const MouseEvent& event, const MouseWheelData& wheelData)
 {
-    // A focused component gets the wheel wherever the pointer is.
-    if (scene == nullptr || ! getLocalBounds().contains (event.getPosition()))
+    if (scene == nullptr)
         return false;
 
     artboardFile->bindDeferredRecordingThread();

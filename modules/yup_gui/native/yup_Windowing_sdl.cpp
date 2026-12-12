@@ -2751,20 +2751,8 @@ void SDLComponentNative::handleMouseWheel (const Point<float>& position, const M
 
     updateComponentUnderMouse (event);
 
-    if (lastComponentClicked != nullptr)
-    {
-        event = event.withSourceComponent (lastComponentClicked);
-
-        lastComponentClicked->internalMouseWheel (event.withRelativePositionTo (lastComponentClicked), wheelData);
-    }
-    else if (lastComponentFocused != nullptr)
-    {
-        lastComponentFocused->internalMouseWheel (event.withRelativePositionTo (lastComponentFocused), wheelData);
-    }
-    else if (lastComponentUnderMouse != nullptr)
-    {
-        lastComponentUnderMouse->internalMouseWheel (event.withRelativePositionTo (lastComponentUnderMouse), wheelData);
-    }
+    if (auto* target = getPointerTarget())
+        target->internalMouseWheel (event.withRelativePositionTo (target), wheelData);
 }
 
 //==============================================================================

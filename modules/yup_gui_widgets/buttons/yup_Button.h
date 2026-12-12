@@ -29,7 +29,8 @@ namespace yup
 
     The button will automatically track mouse events to determine when it is being hovered over
     or clicked, and will call the onClick callback when it is clicked: once for each press that
-    is released over the button while it is enabled.
+    is released over the button while it is enabled, and once for each Space or Enter pressed
+    while it has the keyboard focus.
 
     @see Component, DrawableButton
 */
@@ -142,9 +143,12 @@ public:
     void mouseDown (const MouseEvent& event) override;
     /** @internal */
     void mouseUp (const MouseEvent& event) override;
+    /** @internal */
+    bool keyDown (const KeyPress& key, const Point<float>& position) override;
 
 protected:
-    /** Called when the button is clicked: pressed, then released over it while it is enabled.
+    /** Called when the button is clicked: pressed, then released over it while it is enabled,
+        or when Space or Enter is pressed while it is enabled and has the keyboard focus.
 
         It runs onClick. A button with a state of its own changes it here instead, when that
         change runs onClick itself, so that a click runs it once.

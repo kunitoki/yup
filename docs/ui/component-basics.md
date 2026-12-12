@@ -698,10 +698,12 @@ A `.yui` document handles the same events with the signals of every component,
 wheel from a widget: see [Input and behavior](yui/input.md).
 
 Mouse button and movement events go only to the component under the mouse. The
-wheel goes further: it starts at the component under the pointer and travels up
-the parent hierarchy until a component handles it. Return `true` to consume the
-wheel or `false` to let the next enabled parent try. The default returns
-`false`, so a scrollable container receives the wheel over any of its children.
+wheel goes further: it starts at the component under the pointer, or at the
+pressed one while a button is held, and travels up the parent hierarchy until a
+component handles it. The keyboard focus plays no part in it. Return `true` to
+consume the wheel or `false` to let the next enabled parent try. The default
+returns `false`, so a scrollable container receives the wheel over any of its
+children.
 
 ```cpp
 bool MyList::mouseWheel (const MouseEvent& event, const MouseWheelData& wheel)
@@ -946,7 +948,9 @@ bool MyPanel::keyDown (const KeyPress& key, const Point<float>&) override
 
 Text editors return `true` for every key that types, edits or moves the caret,
 since typed characters also arrive through `textInput()`, and leave Escape and
-the shortcuts they don't implement to the components around them.
+the shortcuts they don't implement to the components around them. A focused
+button is clicked by Space and Enter, and leaves them alone when Ctrl, Cmd or
+Alt is held.
 
 Two lower-level callbacks report input that `keyDown()` may never see:
 

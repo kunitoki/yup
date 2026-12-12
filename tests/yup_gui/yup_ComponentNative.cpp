@@ -795,3 +795,59 @@ TEST_F (ComponentNativeTouchThreadTests, WheelEventsCarryTheScrollDirectionOfThe
     Desktop::getInstance()->removeInputFilter (&wheelRecorder);
     Desktop::getInstance()->removeGlobalMouseListener (&wheelRecorder);
 }
+
+TEST_F (ComponentNativeTouchThreadTests, WheelGoesToTheComponentUnderThePointerNotTheFocusedOne)
+{
+    struct WheelCounter final : Component
+    {
+        WheelCounter() { setOpaque (false); }
+
+        bool mouseWheel (const MouseEvent&, const MouseWheelData&) override
+        {
+            ++wheelCount;
+            return true;
+        }
+
+        int wheelCount = 0;
+    };
+
+    struct PointerProbe final : DesktopInputFilter
+    {
+        bool mouseWheelFiltered (Component&, const MouseEvent& event, const MouseWheelData&) override
+        {
+            position = event.getPosition();
+            return false;
+        }
+
+        Point<float> position;
+    };
+
+    WheelCounter underPointer, focused;
+    recorder.addAndMakeVisible (underPointer);
+    recorder.addAndMakeVisible (focused);
+    underPointer.setBounds (recorder.getLocalBounds());
+
+    // Out of the window, so the system pointer is never over it wherever it rests
+    focused.setBounds (recorder.getWidth() + 10.0f, 0.0f, 10.0f, 10.0f);
+    focused.setWantsKeyboardFocus (true);
+
+    // Taking the focus raises a window that shows, over the desktop of whoever runs the tests
+    recorder.getNativeComponent()->setVisible (false);
+    focused.takeKeyboardFocus();
+
+    PointerProbe pointerProbe;
+    Desktop::getInstance()->addInputFilter (&pointerProbe);
+
+    SDL_Event event {};
+    event.wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.windowID = windowId;
+    event.wheel.y = 1.0f;
+
+    SDL_PushEvent (&event);
+    runDispatchLoopUntil (50);
+
+    Desktop::getInstance()->removeInputFilter (&pointerProbe);
+
+    EXPECT_EQ (0, focused.wheelCount);
+    EXPECT_EQ (recorder.getLocalBounds().contains (pointerProbe.position) ? 1 : 0, underPointer.wheelCount);
+}
