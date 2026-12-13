@@ -122,19 +122,19 @@ public:
         oreContext = rive::ore::ContextGL::Make();
 
 #if YUP_ENABLE_GL_VERBOSE
-        printf ("GL_VENDOR:   %s\n", glGetString (GL_VENDOR));
-        printf ("GL_RENDERER: %s\n", glGetString (GL_RENDERER));
-        printf ("GL_VERSION:  %s\n", glGetString (GL_VERSION));
+        fprintf (stderr, "GL_VENDOR:   %s\n", glGetString (GL_VENDOR));
+        fprintf (stderr, "GL_RENDERER: %s\n", glGetString (GL_RENDERER));
+        fprintf (stderr, "GL_VERSION:  %s\n", glGetString (GL_VERSION));
 
 #if RIVE_DESKTOP_GL
-        printf ("GL_ANGLE_shader_pixel_local_storage_coherent: %i\n", GLAD_GL_ANGLE_shader_pixel_local_storage_coherent);
+        fprintf (stderr, "GL_ANGLE_shader_pixel_local_storage_coherent: %i\n", GLAD_GL_ANGLE_shader_pixel_local_storage_coherent);
 #endif
 
 #if ! RIVE_ANDROID
         int n;
         glGetIntegerv (GL_NUM_EXTENSIONS, &n);
         for (size_t i = 0; i < n; ++i)
-            printf ("  %s\n", glGetStringi (GL_EXTENSIONS, i));
+            fprintf (stderr, "  %s\n", glGetStringi (GL_EXTENSIONS, i));
 #endif
 #endif // YUP_ENABLE_GL_VERBOSE
 

@@ -500,8 +500,6 @@ std::unique_ptr<GpuDevice> yup_constructDirect3DGpuDevice (GpuDevice::Options fi
     if (! gpu || ! gpuContext)
         return nullptr;
 
-    printf ("D3D device: %S\n", adapterDesc.Description);
-
     return std::make_unique<GpuDeviceD3D> (std::move (gpu), std::move (gpuContext), contextOptions, fiddleOptions);
 }
 
