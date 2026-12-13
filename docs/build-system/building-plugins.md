@@ -309,7 +309,7 @@ Setting `SDL_VIDEODRIVER` in the environment overrides it.
 `PLUGIN_CREATE_STANDALONE ON` builds the plugin as an application. The target is
 `<TARGET_NAME>_standalone_plugin`, while the application itself is named after
 `PLUGIN_NAME` (for example `YupSynth.app`, shown as YupSynth in the macOS menu bar).
-Its icon is the one given with `PLUGIN_ICON_BIG`, the YUP one without it.
+Its icon is the one given with `TARGET_ICON`, the YUP one without it.
 The window shows a slim toolbar above the editor:
 
 - **Settings** opens the audio and MIDI device settings inside the window. Close
@@ -325,13 +325,23 @@ window would no longer be on any screen). On desktop they live in
 `<user application data>/<PLUGIN_VENDOR>/<PLUGIN_NAME>/standalone.xml`.
 
 macOS and iOS ask the user before the standalone records from an audio input.
-`PLUGIN_MICROPHONE_USAGE` sets the reason shown in that request:
+`MICROPHONE_USAGE` sets the reason shown in that request:
 
 ```cmake
 yup_audio_plugin (
     # ...
     PLUGIN_CREATE_STANDALONE ON
-    PLUGIN_MICROPHONE_USAGE "MyPlugin processes the sound of your audio inputs.")
+    MICROPHONE_USAGE "MyPlugin processes the sound of your audio inputs.")
+```
+
+Other `Info.plist` keys are set with `PLIST_ENTRIES`, in the standalone and
+in each plugin bundle:
+
+```cmake
+yup_audio_plugin (
+    # ...
+    PLIST_ENTRIES
+        NSLocalNetworkUsageDescription "MyPlugin finds other devices on your network.")
 ```
 
 When the editor's `shouldPreserveAspectRatio()` returns true, the window keeps

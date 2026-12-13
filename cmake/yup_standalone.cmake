@@ -30,6 +30,8 @@ function (yup_standalone_app)
     set (multi_value_args
         # Globals
         DEFINITIONS COMPILE_OPTIONS MODULES SOURCES PRECOMPILE_HEADERS LINK_OPTIONS BUNDLE_RESOURCES
+        # Apple
+        PLIST_ENTRIES
         # Emscripten
         PRELOAD_FILES EMSCRIPTEN_LINK_OPTIONS)
 
