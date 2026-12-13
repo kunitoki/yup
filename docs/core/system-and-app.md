@@ -47,6 +47,24 @@ bool   empty  = id.isNull();
 Uuid parsed ("550e8400e29b41d4a716446655440000");
 ```
 
+## Hashing
+
+`SHA256` calculates the SHA-256 hash of a block of data, a stream or a file, and
+gives it as 32 raw bytes or as a 64-digit hex string.
+
+```cpp
+SHA256 fromText (String ("hello").toUTF8());
+SHA256 fromData (data, numBytes);
+SHA256 fromFile (File ("/path/to/archive.zip"));   // all zeros if it can't be opened
+
+String hex = fromFile.toHexString();
+Span<const uint8> raw = fromFile.getRawData();
+```
+
+`SHA1` has the same interface. Keep it for formats and identifiers that require
+it, such as version 5 `Uuid`s (`Uuid::fromSHA1`), and use `SHA256` to verify
+that data is what it should be.
+
 ## ConsoleApplication
 
 `ConsoleApplication` builds command-line tools with sub-commands, help, and
