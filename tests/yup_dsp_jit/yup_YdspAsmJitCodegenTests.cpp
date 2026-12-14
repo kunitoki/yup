@@ -1386,6 +1386,40 @@ TEST (YdspAsmJitCodegenTests, ProvenFloatConversionsKeepTheDirectInstructionPath
         }
 }
 
+TEST (YdspAsmJitCodegenTests, ArmUnsignedConversionRequiresBoundedNonnegativeSelection)
+{
+    using Op = YdspIrOp;
+    using Type = YdspValueType;
+    YdspIrFunction fn;
+    fn.name = "GuardedConversion";
+    fn.numInputs = fn.numOutputs = 1;
+    fn.inputTypes = fn.outputTypes = { Type::float32Type };
+    fn.valueTypes = { Type::int32Type, Type::float32Type, Type::float32Type, Type::boolType,
+                      Type::float32Type, Type::int32Type, Type::float32Type };
+    fn.blocks.resize (1);
+    auto& ops = fn.blocks.front().insts;
+    ops = {
+        { Op::constI, 0 },
+        { Op::loadInput, 1, 0, -1, -1, 0 },
+        { Op::constF, 2 },
+        { Op::geF, 3, 1, 2 },
+        { Op::selectB, 4, 3, 1, 2 },
+        { Op::ftoi, 5, 4 },
+        { Op::itof, 6, 5 },
+        { Op::storeOutput, -1, 0, 6, -1, 0 }
+    };
+    for (const bool bounded : { false, true })
+        for (const double floor : { 0.0, 1.0 })
+        {
+            ops[2].fvalue = floor;
+            ops[5].boundedFloatToInt = bounded;
+            YdspDiagnostics diagnostics;
+            const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
+            ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+            EXPECT_EQ (bounded && floor == 0.0, diagnostics.toString().contains ("fcvtzu")) << diagnostics.toString();
+        }
+}
+
 TEST (YdspAsmJitCodegenTests, ScalarFloatCodeOnX64MatchesTheKernelEncoding)
 {
     for (const bool avx : { false, true })

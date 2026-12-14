@@ -4073,6 +4073,14 @@ TEST (YdspJitGraphTests, AutomationEventChangesParamAtExactSampleOffset)
     for (int i = 100; i < 512; ++i)
         EXPECT_FLOAT_EQ (1.0f, output[static_cast<size_t> (i)]) << "after automation at " << i;
 
+    graph.setParameterBySlot (gainSlot, 0.25f);
+    for (int block = 0; block < 2; ++block)
+    {
+        runProcess32 (graph, nullptr, outPtrs, 512);
+        for (const auto sample : output)
+            EXPECT_FLOAT_EQ (0.25f, sample);
+    }
+
     dumpAsmOnFailure (graph);
 }
 

@@ -1188,7 +1188,9 @@ TEST (YdspOptimizerTests, RemovesOnlyRedundantIntegerTapClamps)
                 let tap = int (min (15.0, max (0.0, in)));
                 let a = min (15, max (0, tap));
                 let b = max (min (tap + 1, 15), 0);
-                out = data[a] + data[b];
+                let c = clamp (tap, 0, 15);
+                let d = clamp (tap + 1, 0, 15);
+                out = data[a] + data[b] + data[c] + data[d];
             }
         }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
@@ -1196,6 +1198,7 @@ TEST (YdspOptimizerTests, RemovesOnlyRedundantIntegerTapClamps)
     ASSERT_NE (nullptr, ir) << diagnostics.toString();
     EXPECT_EQ (0, countInst (*ir->kernels.front(), YdspIrOp::maxI));
     EXPECT_EQ (1, countInst (*ir->kernels.front(), YdspIrOp::minI));
+    EXPECT_EQ (1, countInst (*ir->kernels.front(), YdspIrOp::clampI));
 }
 
 TEST (YdspOptimizerTests, RingProofAuditsInitializationEventsAndEveryUpdate)

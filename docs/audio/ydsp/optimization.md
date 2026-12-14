@@ -252,8 +252,9 @@ A few consequences are worth knowing when you write a patch:
   Strict C11 can use the mirror without reordering the sum.
 
 - **Bounds checks disappear when they can be proven redundant.** Integer
-  `min` and `max` clamps also disappear when the operand ranges prove which
-  argument wins. For example, a tap in `[0, 15]` needs no clamp, but its
+  `min` and `max` disappear when the operand ranges prove which argument
+  wins. An integer `clamp` disappears when the value is already in range.
+  For example, a tap in `[0, 15]` needs no clamp, but its
   interpolating neighbor `tap + 1` still needs the upper limit. Indexing a
   delay line with an expression the compiler can bound - a wrapped counter, a
   `%` by the array length, a mask - costs nothing. An index it cannot bound

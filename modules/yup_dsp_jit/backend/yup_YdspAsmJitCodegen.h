@@ -569,6 +569,7 @@ protected:
     std::map<int, int64_t> integerCompareImmediates;
     std::set<int> elidedIntegerConstants;
     std::set<int> elidedFloatConstants;
+    std::map<int, int> unsignedConversionSources;
     std::set<YdspInstPosition> zeroVectorSplats;
     std::map<int, std::pair<int, int>> packedGainLanes;
     std::map<YdspInstPosition, int> fusedProductSubtracts;

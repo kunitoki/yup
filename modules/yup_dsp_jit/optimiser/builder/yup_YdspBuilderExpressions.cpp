@@ -730,6 +730,8 @@ int YdspIrBuilder::lowerCall (const YdspExpr& expr)
         if (anyIsIntValue (argA, argB, argC))
         {
             const auto argType = intWidthOf (argA, argB, argC);
+            if (selectedArgument != nullptr && selectedArgument->contains (&expr))
+                return coerceTo (argA, argType);
             return emitInst ({ YdspIrOp::clampI, newValue (argType), coerceTo (argA, argType), coerceTo (argB, argType), coerceTo (argC, argType) });
         }
 

@@ -175,8 +175,10 @@ void YdspParameterBank::applyUpdates() noexcept
 {
     auto tail = queueTail.load (std::memory_order_relaxed);
     const auto head = queueHead.load (std::memory_order_acquire);
+    if (tail == head)
+        return;
 
-    while (tail != head)
+    do
     {
         const auto& update = queue[static_cast<size_t> (tail % queueCapacity)];
 
@@ -184,7 +186,7 @@ void YdspParameterBank::applyUpdates() noexcept
             std::memcpy (getParameterData (update.slot), &update.bits, getParameterSize (update.slot));
 
         ++tail;
-    }
+    } while (tail != head);
 
     queueTail.store (tail, std::memory_order_release);
 }

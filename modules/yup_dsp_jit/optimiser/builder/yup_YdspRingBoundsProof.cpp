@@ -536,6 +536,8 @@ class YdspRingBoundsProof
             if (args[0].integer && args[1].integer && args[2].integer)
             {
                 const bool isWide = args[0].wide || args[1].wide || args[2].wide;
+                if (args[1].iUpper <= args[0].iLower && args[0].iUpper <= args[2].iLower)
+                    selectedArgument[&expr] = 0;
                 return intRange (std::min (std::max (args[0].iLower, args[1].iLower), args[2].iLower),
                                  std::min (std::max (args[0].iUpper, args[1].iUpper), args[2].iUpper),
                                  isWide);

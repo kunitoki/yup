@@ -771,9 +771,13 @@ void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request)
             calls.clear();
 
         node.pendingAutomation.clear();
+        node.automationOrder.clear();
         node.pendingAllSoundOffOffsets.clear();
         node.outputEventQueue.entries.clear();
     }
+
+    if (automation.empty() && eventInputs.empty())
+        return;
 
     for (const auto& event : automation)
     {

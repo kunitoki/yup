@@ -723,6 +723,7 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
     integerCompareImmediates.clear();
     elidedIntegerConstants.clear();
     elidedFloatConstants.clear();
+    unsignedConversionSources.clear();
     zeroVectorSplats.clear();
     packedGainLanes.clear();
     fusedProductSubtracts.clear();
@@ -826,6 +827,21 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
         {
             const auto& inst = insts[i];
             const YdspInstPosition position { static_cast<int> (b), static_cast<int> (i) };
+
+            if constexpr (! Traits::isX64)
+            {
+                // FCVTZU maps negatives and NaNs to zero. The bound keeps the result in signed range.
+                if (inst.op == YdspIrOp::selectB && i + 1 < insts.size() && floatZeroLiterals.contains (inst.c)
+                    && counts.definedOnce (inst.result) && counts.useCount (inst.result) == 1)
+                {
+                    const auto& cast = insts[i + 1];
+                    const auto cmp = fusedSelectCompares.find (position);
+                    if (cast.op == YdspIrOp::ftoi && cast.boundedFloatToInt && cast.a == inst.result
+                        && valueTypes[cast.result] == YdspValueType::int32Type && cmp != fusedSelectCompares.end()
+                        && cmp->second.op == YdspIrOp::geF && cmp->second.a == inst.b && cmp->second.b == inst.c)
+                        unsignedConversionSources.emplace (inst.result, inst.b);
+                }
+            }
 
             const bool arrayLoad = inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI;
             const bool arrayStore = inst.op == YdspIrOp::storeStateArrayF || inst.op == YdspIrOp::storeStateArrayI;
@@ -3423,6 +3439,14 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
             return true;
 
         case YdspIrOp::ftoi:
+            if constexpr (! Traits::isX64)
+            {
+                if (const auto it = unsignedConversionSources.find (inst.a); it != unsignedConversionSources.end())
+                {
+                    cc->fcvtzu (gp (inst.result), fp (it->second));
+                    return true;
+                }
+            }
             if (isVectorValue (inst.result))
                 vectorFloatToInt (fp (inst.result), fp (inst.a), inst.boundedFloatToInt);
             else
@@ -3486,6 +3510,10 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
 
         case YdspIrOp::selectB:
         {
+            if constexpr (! Traits::isX64)
+                if (unsignedConversionSources.contains (inst.result))
+                    return true;
+
             if (isVectorValue (inst.result))
             {
                 if (isFloatValueType (valueTypes[static_cast<size_t> (inst.result)]))
