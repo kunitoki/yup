@@ -106,6 +106,10 @@ private:
                 simplifySubI (block, inst);
                 break;
 
+            case YdspIrOp::maxI:
+                simplifyMaxI (block, inst);
+                break;
+
             case YdspIrOp::mulF:
                 simplifyMulF (block, inst);
                 break;
@@ -286,6 +290,30 @@ private:
             inst.b = -1;
             return;
         }
+    }
+
+    void simplifyMaxI (YdspIrBlock& block, YdspIrInst& inst)
+    {
+        if (! counts.definedOnce (inst.b) || counts.useCount (inst.b) != 1 || definitionBlocks[inst.b] != &block)
+            return;
+        auto& sub = *definitions[inst.b];
+        if (sub.op != YdspIrOp::subI || ! sub.saturatingIntegerArithmetic || sub.overflowFreeIntegerArithmetic
+            || ! counts.definedOnce (sub.b) || definitions[sub.b]->op != YdspIrOp::constI || definitions[sub.b]->ivalue != 1
+            || &sub + 1 != &inst || sub.a == sub.result || fn.laneCountOf (inst.result) != 1
+            || fn.valueTypes[sub.a] != fn.valueTypes[inst.a] || fn.valueTypes[sub.a] != fn.valueTypes[sub.result])
+            return;
+
+        // max(floor, saturate(x - 1)) only needs the decrement when x > floor.
+        // Even at INT_MIN the wrapped value is never selected.
+        sub.saturatingIntegerArithmetic = false;
+        const int condition = static_cast<int> (fn.valueTypes.size());
+        fn.valueTypes.push_back (YdspValueType::boolType);
+        if (! fn.valueLanes.empty())
+            fn.valueLanes.push_back (1);
+        insertedOperands.push_back ({ &block, static_cast<size_t> (&inst - block.insts.data()),
+                                      { { YdspIrOp::gtI, condition, sub.a, inst.a } } });
+        inst = { YdspIrOp::selectB, inst.result, condition, sub.result, inst.a };
+        changed = true;
     }
 
     void simplifyMulF (YdspIrBlock& block, YdspIrInst& inst)

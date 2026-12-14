@@ -346,6 +346,30 @@ TEST (YdspLoopDistributionTests, DelayedMixHandlesChangingDelaysWrapsAndShortFee
     }
 }
 
+TEST (YdspLoopDistributionTests, HeldCounterSelectsFloorEvenAtIntegerMinimum)
+{
+    const auto patch = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float minimum = -7.0;
+            process {
+                let held = max (int (minimum), int (in) - 1);
+                out = float (held);
+            }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto graph = loopDistCompileGraph (patch, compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 16).wasOk());
+    const float input[] { -2147483648.0f, -9, -7, -6, -5, 0, 13, -2147483648.0f, 2 };
+    float output[std::size (input)] {};
+    loopDistRunBlock (*graph, input, output, static_cast<int> (std::size (input)));
+    for (size_t i = 0; i < std::size (input); ++i)
+        EXPECT_EQ (std::max (-7.0f, input[i] - 1.0f), output[i]) << i;
+}
+
 TEST (YdspLoopDistributionTests, CascadeSharesOnlyIdenticalClearedHistories)
 {
     const auto patch = loopDistPatch (R"YDSP(
