@@ -776,10 +776,17 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                     continue;
 
                 const auto def = definitions[static_cast<size_t> (inst.b)];
-                if (def.first >= 0 && def.first < loop.headerBlock
-                    && fn.blocks[static_cast<size_t> (def.first)].insts[static_cast<size_t> (def.second)].op == YdspIrOp::vsplat
-                    && valueTypes[static_cast<size_t> (inst.b)] == YdspValueType::float32Type)
+                if (def.first < 0 || valueTypes[static_cast<size_t> (inst.b)] != YdspValueType::float32Type)
+                    continue;
+
+                const auto& splat = fn.blocks[static_cast<size_t> (def.first)].insts[static_cast<size_t> (def.second)];
+                if (splat.op != YdspIrOp::vsplat)
+                    continue;
+
+                if (def.first < loop.headerBlock)
                     gains.push_back (inst.b);
+                else if (def.first == loop.headerBlock + 1 && &splat + 1 == &inst && inst.result != splat.a)
+                    packedGainLanes.emplace (inst.b, std::make_pair (splat.a, 0));
             }
 
             if (gains.size() < 16)
@@ -2689,6 +2696,8 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
                 const auto [group, lane] = gain->second;
                 if (inst.op == YdspIrOp::vsplat)
                 {
+                    if (group == inst.a)
+                        return true;
                     if (lane == 0)
                         emitSplatFloat (fp (group), fp (inst.a));
                     else

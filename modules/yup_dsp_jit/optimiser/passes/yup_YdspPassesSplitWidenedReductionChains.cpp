@@ -165,6 +165,14 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
                 else
                 {
                     const auto addend = linkAddends[n];
+                    if (partials.empty() && contractionEnabled && allowScalar && addend != targetRegister
+                        && std::none_of (insts.begin() + links[n].addIndex, insts.begin() + chainEnd + 1,
+                                         [addend] (const auto& inst) { return inst.result == addend; }))
+                    {
+                        leaves.push_back (addend);
+                        continue;
+                    }
+
                     leafSnapshot.result = newAccumulator (addend);
 
                     if (partials.empty() || partials[n % numPartials] < 0)

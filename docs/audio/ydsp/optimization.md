@@ -194,6 +194,10 @@ A few consequences are worth knowing when you write a patch:
 - **A `process block` keeps scalar state in registers too.** It is read once
   and written back once, so a recurrence written inside a
   `for n in 0..blockSize` loop does not go through memory on every sample.
+- **Settled controls.** In fast mode a sample loop can check whether a
+  group of input-independent smoothers would leave every state bit unchanged.
+  If so, their coefficients are computed once for that span. A parameter
+  change or a still-moving smoother keeps the per-sample updates.
 - **Coefficients computed in the process body run once per block.** Anything
   that depends only on parameters, the sample rate and constants - a `tan`, an
   `exp`, a `?:` that picks between two such values - is moved ahead of the

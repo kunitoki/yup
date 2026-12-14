@@ -173,6 +173,62 @@ constexpr auto loopDistCompressorSource = R"YDSP(
 
 //==============================================================================
 
+TEST (YdspLoopDistributionTests, SettledControlsResumeSmoothingOnParameterChanges)
+{
+    const auto source = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float gain = 0.0;
+            input parameter float bias = 0.0;
+            state float gx, ge, bx, be, previous, y;
+            process {
+                ge = 0.5 * ((gx - gain) + ge);
+                gx = gain;
+                be = 0.25 * ((bx - bias) + be);
+                bx = bias;
+                let x = (gain + ge) * in + (bias + be);
+                y = 0.875 * y + x - previous;
+                previous = x;
+                out = y;
+            }
+        }
+    )YDSP");
+    YdspDiagnostics diagnostics;
+    auto ir = loopDistBuildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    ASSERT_EQ (2u, ir->kernels.front()->loops.size());
+    const auto strict = loopDistBuildIr (source, diagnostics, true, false);
+    ASSERT_NE (nullptr, strict) << diagnostics.toString();
+    EXPECT_EQ (1u, strict->kernels.front()->loops.size());
+    YdspCompiler compiler;
+    auto graph = loopDistCompileGraph (source, compiler);
+    ASSERT_NE (nullptr, graph);
+    graph->prepare (48000.0, 257);
+    const auto input = loopDistMakeSignal (257);
+    std::vector<float> output (257);
+    float gx = 0, ge = 0, bx = 0, be = 0, previous = 0;
+    double y = 0;
+    for (const auto [gain, bias, frames] : { std::tuple { 0.0f, 0.0f, 17 }, { 1.0f, 0.5f, 1 },
+                                            { 1.0f, 0.5f, 257 }, { 1.0f, 0.5f, 31 }, { 0.25f, 0.5f, 9 } })
+    {
+        graph->setParameter ("p.gain", gain);
+        graph->setParameter ("p.bias", bias);
+        loopDistRunBlock (*graph, input.data(), output.data(), frames);
+        for (int i = 0; i < frames; ++i)
+        {
+            ge = 0.5f * ((gx - gain) + ge);
+            be = 0.25f * ((bx - bias) + be);
+            gx = gain;
+            bx = bias;
+            const float x = (gain + ge) * input[i] + (bias + be);
+            y = 0.875 * y + x - previous;
+            previous = x;
+            EXPECT_NEAR (y, output[i], 1e-6) << i;
+        }
+    }
+}
+
 TEST (YdspLoopDistributionTests, SkipsTrivialStatefulLoopsWithoutHeavyStatelessWork)
 {
     const char* trivialSources[] = {

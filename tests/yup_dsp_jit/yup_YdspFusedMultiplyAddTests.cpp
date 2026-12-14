@@ -855,6 +855,96 @@ TEST (YdspFusedMultiplyAddTests, UnrollsFir32AndPeq10ScalarLoops)
     }
 }
 
+TEST (YdspFusedMultiplyAddTests, AttackReleasePreservesSelectedUpdateAcrossTransitions)
+{
+    const auto source = fmaPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float attack = 0.25, release = 0.875;
+            state float level;
+            process {
+                let pole = select (in > level, attack, release);
+                level = in * (1.0 - pole) + level * pole;
+                out = level;
+            }
+        }
+    )YDSP");
+    const std::vector<float> input { 0.0f, 1.0f, 0.75f, 0.0f, 0.125f, 1.0f, -0.5f, 0.5f, 0.0f };
+    const auto output = fmaRun (source, input);
+    ASSERT_EQ (input.size(), output.size());
+    float level = 0.0f;
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        const float pole = input[i] > level ? 0.25f : 0.875f;
+        level = std::fma (input[i], 1.0f - pole, level * pole);
+        EXPECT_EQ (level, output[i]);
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, CoupledIntegratorKeepsBothFeedbackTerms)
+{
+    const auto source = fmaPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float v, w;
+            process {
+                let next = v + (in - 0.125 * w - 0.25 * v);
+                w = w + next;
+                v = next;
+                out = next;
+            }
+        }
+    )YDSP");
+    std::vector<float> input (257);
+    input[0] = 1.0f;
+    input[43] = -0.75f;
+    const auto output = fmaRun (source, input);
+    ASSERT_EQ (input.size(), output.size());
+    double v = 0.0, w = 0.0;
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        v += input[i] - 0.125 * w - 0.25 * v;
+        w += v;
+        EXPECT_NEAR (v, output[i], 2e-7) << i;
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, ShortBalancedMixRetainsFusedProducts)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setFastMath (true);
+    optimizer.setContractionEnabled (true);
+    optimizer.setTargetHasPackedFusedMultiplyAdd (true);
+
+    for (const int lanes : { 1, 4 })
+    {
+        YdspIrFunction fn;
+        fn.fastMath = true;
+        fn.vectorized = lanes > 1;
+        fn.valueTypes.resize (31, YdspValueType::float32Type);
+        fn.valueLanes.resize (31, lanes);
+        auto& ops = fn.blocks.emplace_back().insts;
+        for (int i = 0; i < 16; ++i)
+            ops.push_back ({ YdspIrOp::loadStateF, i, i });
+        for (int i = 0; i < 8; ++i)
+            ops.push_back ({ YdspIrOp::mulF, 16 + i, i, i + 8 });
+        int sum = 16;
+        for (int i = 1; i < 8; ++i)
+        {
+            ops.push_back ({ YdspIrOp::addF, 23 + i, sum, 16 + i });
+            sum = 23 + i;
+        }
+        ops.push_back ({ YdspIrOp::storeStateF, -1, sum, -1, -1, 0 });
+        optimizer.splitWidenedReductionChains (fn);
+        ASSERT_TRUE (fn.reductionSplit);
+        optimizer.contractMultiplyAdd (fn);
+        EXPECT_EQ (4, fmaCountInst (fn, YdspIrOp::fmaF));
+    }
+}
+
 TEST (YdspFusedMultiplyAddTests, SplitsScalarReductionChainOnlyUnderFastMath)
 {
     const auto fir32Source = fmaPatch (R"YDSP(

@@ -193,6 +193,32 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             if (! isFusableFloat32 (addend))
                 continue;
 
+            // In a DC blocker, form the input difference independently of the feedback.
+            if (fastMath && onRecurrencePath[i] && insts[i].op == YdspIrOp::addF
+                && i + 1 < insts.size() && counts.definedOnce (insts[i].result) && counts.useCount (insts[i].result) == 1)
+            {
+                auto& next = insts[i + 1];
+                const auto saves = [&] (int dst, int src)
+                {
+                    return std::any_of (insts.begin() + i + 2, insts.end(), [=] (const auto& op)
+                    { return op.op == YdspIrOp::movF && op.result == dst && op.a == src; });
+                };
+                if (next.op == YdspIrOp::subF && next.a == insts[i].result && next.b != next.a
+                    && isFusableFloat32 (next.result) && ! next.keepsSeparateRounding
+                    && ! feedsFloor[next.result] && saves (next.b, addend)
+                    && (saves (factorA, next.result) || saves (factorB, next.result)))
+                {
+                    insts[i].op = YdspIrOp::subF;
+                    insts[i].a = addend;
+                    insts[i].b = next.b;
+                    next.op = YdspIrOp::fmaF;
+                    next.a = factorA;
+                    next.b = factorB;
+                    next.c = insts[i].result;
+                    continue;
+                }
+            }
+
             const bool subtractAddend = insts[i].op == YdspIrOp::subF && insts[chosen].result == insts[i].a;
             insts[i].op = insts[i].op == YdspIrOp::addF || subtractAddend ? YdspIrOp::fmaF : YdspIrOp::fmsubF;
             insts[i].a = factorA;
@@ -220,6 +246,49 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
 
 void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
 {
+    // Evaluate attack and release in parallel, then select the rounded result.
+    for (auto& block : fn.blocks)
+    {
+        auto& ops = block.insts;
+        for (size_t i = 4; i < ops.size(); ++i)
+        {
+            const auto& compare = ops[i - 4];
+            const auto& pole = ops[i - 3];
+            const auto& complement = ops[i - 2];
+            const auto& feedback = ops[i - 1];
+            const auto& update = ops[i];
+            if (update.op != YdspIrOp::fmaF || feedback.op != YdspIrOp::mulF || complement.op != YdspIrOp::subF
+                || pole.op != YdspIrOp::selectB || compare.op != YdspIrOp::gtF || compare.result != pole.a
+                || complement.b != pole.result || feedback.b != pole.result || feedback.a != compare.b
+                || update.a != compare.a || update.b != complement.result || update.c != feedback.result
+                || fn.laneCountOf (update.result) != 1 || fn.valueTypes[update.result] != YdspValueType::float32Type)
+                continue;
+
+            const YdspValueUseCounts uses (fn);
+            if (! uses.definedOnce (pole.result) || uses.useCount (pole.result) != 2
+                || ! uses.definedOnce (complement.result) || uses.useCount (complement.result) != 1
+                || ! uses.definedOnce (feedback.result) || uses.useCount (feedback.result) != 1)
+                continue;
+
+            const int temp = static_cast<int> (fn.valueTypes.size());
+            fn.valueTypes.resize (temp + 3, YdspValueType::float32Type);
+            if (! fn.valueLanes.empty())
+                fn.valueLanes.resize (temp + 3, 1);
+            const YdspIrInst parallel[] {
+                { YdspIrOp::subF, complement.result, complement.a, pole.b },
+                { YdspIrOp::mulF, feedback.result, feedback.a, pole.b },
+                { YdspIrOp::fmaF, pole.result, update.a, complement.result, feedback.result },
+                { YdspIrOp::subF, temp, complement.a, pole.c },
+                { YdspIrOp::mulF, temp + 1, feedback.a, pole.c },
+                { YdspIrOp::fmaF, temp + 2, update.a, temp, temp + 1 },
+                { YdspIrOp::selectB, update.result, pole.a, pole.result, temp + 2 }
+            };
+            std::copy_n (parallel, 4, ops.begin() + i - 3);
+            ops.insert (ops.begin() + i + 1, parallel + 4, std::end (parallel));
+            i += 3;
+        }
+    }
+
     // Rough latencies, in cycles. Only their order matters.
     const auto latencyOf = [] (YdspIrOp op) noexcept
     {
@@ -352,6 +421,25 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
         }
 
         const auto onRecurrencePath = contractionRecurrencePaths (fn, insts);
+
+        // Compute x - a*w and v - b*v independently for coupled integrators.
+        for (size_t i = 2; i < insts.size(); ++i)
+        {
+            auto& sum = insts[i];
+            auto& second = insts[i - 1];
+            auto& first = insts[i - 2];
+            if (sum.op != YdspIrOp::addF || sum.keepsSeparateRounding || ! onRecurrencePath[i]
+                || first.op != YdspIrOp::fmsubF || second.op != YdspIrOp::fmsubF
+                || second.c != first.result || sum.b != second.result
+                || (second.a != sum.a && second.b != sum.a)
+                || ! counts.definedOnce (first.result) || counts.useCount (first.result) != 1
+                || ! counts.definedOnce (second.result) || counts.useCount (second.result) != 1
+                || entryDepth[sum.a] == 0 || fn.laneCountOf (sum.result) != 1
+                || fn.valueTypes[sum.result] != YdspValueType::float32Type)
+                continue;
+
+            std::swap (second.c, sum.a);
+        }
 
         // Each swap moves a late product one multiply-add further down its
         // chain, so a chain of n settles in at most n rounds.

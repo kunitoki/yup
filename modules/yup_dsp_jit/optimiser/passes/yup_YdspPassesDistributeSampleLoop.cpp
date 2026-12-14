@@ -135,6 +135,9 @@ public:
         if (! analyseBody (origLoop.induction, incInst.result, payloadIndices))
             return false;
 
+        if (fn.fastMath && specializeSettledControls (origLoop))
+            return true;
+
         if (! partitionStages())
             return false;
 
@@ -1094,6 +1097,156 @@ private:
         stage2Imports = std::move (midExports);
         useStage0 = true;
         useStage2 = true;
+        return true;
+    }
+
+    bool specializeSettledControls (const YdspIrLoop& loop)
+    {
+        if (fn.blocks.size() != 4 || nodes.size() > 96 || fn.blocks[3].termTarget >= 0 || fn.blocks[3].termTarget2 >= 0)
+            return false;
+
+        // Find input-independent control recurrences, including dependencies
+        // through the back edge. Only speculate pure float32 arithmetic.
+        std::vector<bool> fixed (fn.valueTypes.size());
+        std::vector<bool> defined (fn.valueTypes.size());
+        for (const auto& inst : fn.blocks.front().insts)
+            if (inst.result >= 0)
+                fixed[static_cast<size_t> (inst.result)] = true;
+
+        int updates = 0;
+        for (const auto& node : nodes)
+        {
+            const auto& inst = node.inst;
+            if (! node.isVectorizableOp)
+                return false;
+            if (inst.result < 0)
+                continue;
+            const auto dst = static_cast<size_t> (inst.result);
+            if (defined[dst] || (node.writesCarried && (! fixed[dst] || inst.op != YdspIrOp::movF)))
+                return false;
+            defined[dst] = true;
+            fixed[dst] = ! node.isLoadInput && (! node.isVectorizableTranscendental || inst.op == YdspIrOp::expF);
+            if (node.writesCarried && inst.op == YdspIrOp::movF && node.opNode[0] < 0)
+                ++updates;
+        }
+        if (updates < 2)
+            return false;
+
+        bool changed;
+        do
+        {
+            changed = false;
+            for (const auto& node : nodes)
+            {
+                const auto& inst = node.inst;
+                if (inst.result < 0 || ! fixed[inst.result])
+                    continue;
+                const int operands[] { inst.a, inst.b, inst.c };
+                for (int i = 0; i < 3; ++i)
+                {
+                    if (isValueIdOperand (inst.op, i) && operands[i] >= 0 && ! fixed[operands[i]])
+                    {
+                        fixed[inst.result] = false;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        } while (changed);
+
+        const auto settled = [&] (const Node& node) { return node.inst.result >= 0 && fixed[node.inst.result]; };
+        if (std::count_if (nodes.begin(), nodes.end(), settled) < 8
+            || std::none_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return n.writesCarried && settled (n); }))
+            return false;
+
+        // Only evaluate the guard's dependencies when smoothing is still active.
+        std::vector<bool> guard (fixed.size());
+        for (auto it = nodes.rbegin(); it != nodes.rend(); ++it)
+        {
+            if (! settled (*it) || (! it->writesCarried && ! guard[it->inst.result]))
+                continue;
+            for (const auto producer : it->opNode)
+                if (producer >= 0)
+                    guard[nodes[producer].inst.result] = true;
+        }
+
+        auto& entry = fn.blocks[0];
+        YdspIrBlock setup;
+        YdspIrBlock hot;
+        auto other = loop;
+        other.induction = emitConstI (setup.insts, 0);
+        std::vector<int> remap (fixed.size(), -1);
+        int condition = -1;
+        for (const auto& node : nodes)
+        {
+            auto inst = node.inst;
+            if (node.isLoadInput || node.isStoreOutput)
+                inst.a = other.induction;
+            for (int i = 0; i < 3; ++i)
+                if (node.opNode[i] >= 0)
+                {
+                    const int id = nodes[node.opNode[i]].inst.result;
+                    if (remap[id] >= 0)
+                        setOperand (inst, i, remap[id]);
+                }
+
+            if (node.writesCarried && settled (node))
+            {
+                // A bitwise fixed point preserves signed zero and denormals.
+                const int before = newValue (YdspValueType::int32Type);
+                const int after = newValue (YdspValueType::int32Type);
+                const int equal = newValue (YdspValueType::boolType);
+                entry.insts.push_back ({ YdspIrOp::bitcastFtoI, before, inst.result });
+                entry.insts.push_back ({ YdspIrOp::bitcastFtoI, after, inst.a });
+                entry.insts.push_back ({ YdspIrOp::eqI, equal, before, after });
+                if (condition < 0)
+                    condition = equal;
+                else
+                {
+                    const int both = newValue (YdspValueType::boolType);
+                    entry.insts.push_back ({ YdspIrOp::andB, both, condition, equal });
+                    condition = both;
+                }
+                continue;
+            }
+
+            const bool hoist = settled (node);
+            auto& destination = ! hoist ? hot : guard[inst.result] ? entry : setup;
+            if (inst.result >= 0 && ! node.writesCarried)
+            {
+                const auto id = static_cast<size_t> (inst.result);
+                inst.result = newValue (fn.valueTypes[id]);
+                remap[id] = inst.result;
+            }
+            destination.insts.push_back (inst);
+        }
+
+        const int one = emitConstI (setup.insts, 1);
+        hot.insts.push_back ({ YdspIrOp::addI, other.induction, other.induction, one });
+        hot.term = YdspIrTerm::branch;
+        hot.termTarget = 5;
+        entry.term = YdspIrTerm::branchIf;
+        entry.termCond = condition;
+        entry.termTarget = 4;
+        entry.termTarget2 = 1;
+        auto exit = std::move (fn.blocks[3]);
+        fn.blocks[3] = {};
+        fn.blocks[3].term = YdspIrTerm::branch;
+        fn.blocks[3].termTarget = 7;
+        fn.blocks.push_back (std::move (setup));
+        auto header = fn.blocks[1];
+        header.termCond = newValue (YdspValueType::boolType);
+        header.insts.front().result = header.termCond;
+        header.insts.front().a = other.induction;
+        header.termTarget = 6;
+        header.termTarget2 = 7;
+        fn.blocks.push_back (std::move (header));
+        fn.blocks.push_back (std::move (hot));
+        fn.blocks.push_back (std::move (exit));
+        other.headerBlock = 5;
+        other.exitBlock = 7;
+        other.id = 1;
+        fn.loops.push_back (other);
         return true;
     }
 
