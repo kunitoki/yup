@@ -316,6 +316,7 @@ YUP_END_IGNORE_WARNINGS_MSVC
 #include "system/yup_SystemStats.h"
 #include "memory/yup_HeavyweightLeakedObjectDetector.h"
 #include "cryptography/yup_SHA1.h"
+#include "cryptography/yup_SHA256.h"
 #include "text/yup_TextDiff.h"
 #include "text/yup_LocalisedStrings.h"
 #include "text/yup_Base64.h"

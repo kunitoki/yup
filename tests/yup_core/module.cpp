@@ -92,6 +92,7 @@
 #include "yup_ScopeGuard.cpp"
 #include "yup_SecureRandom.cpp"
 #include "yup_SHA1.cpp"
+#include "yup_SHA256.cpp"
 #include "yup_SharedResourcePointer.cpp"
 #include "yup_Signal.cpp"
 #include "yup_Singleton.cpp"

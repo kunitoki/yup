@@ -54,6 +54,7 @@
 #include "yup_core.h"
 
 #include <atomic>
+#include <bit>
 #include <ctime>
 #include <cctype>
 #include <charconv>
@@ -207,6 +208,7 @@ extern char** environ;
 #include "memory/yup_SharedMemory.cpp"
 #include "memory/yup_AllocationHooks.cpp"
 #include "cryptography/yup_SHA1.cpp"
+#include "cryptography/yup_SHA256.cpp"
 #include "misc/yup_RuntimePermissions.cpp"
 #include "misc/yup_Result.cpp"
 #include "misc/yup_SecureRandom.cpp"

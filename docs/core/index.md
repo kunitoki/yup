@@ -33,7 +33,7 @@ of the framework.
   and evaluated per row or in batches, with custom types.
 - [Multithreading](multithreading/index.md) - threads, thread pools,
   synchronization, the message thread, and cancellation.
-- [System & application](system-and-app.md) - `SystemStats`, `Uuid`,
+- [System & application](system-and-app.md) - `SystemStats`, `Uuid`, `SHA256`,
   `ConsoleApplication`, runtime permissions, and platform macros.
 - [Networking](networking.md) - `URL`, `WebInputStream`, `Socket`, `IPAddress`,
   and `NamedPipe`.
