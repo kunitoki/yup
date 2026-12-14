@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `yup_ai`: added `MCPStdioServerTransport`, the stdio transport of an MCP server started by its client as a child process (one JSON-RPC message per line), which `MCPServer::startStdio` now starts instead of failing.
 - Added `SHA256`, the SHA-256 hash of a block of data, a stream or a file, next to `SHA1`.
 - Fixed Linux plugins using `URL` / `WebInputStream` (or the Vulkan backend) crashing their host on exit or unload: libcurl and the Vulkan loader were closed from a static destructor, which could unload the plugin while that destructor was running. They now stay loaded for the lifetime of the process, through the new `DynamicLibrary::release()`.
+- Fixed `YAML` refusing a line whose trailing comment has a colon and a space, as in `name: yup # the name: in lowercase`, or reading a sequence item with such a comment as a mapping.
 
 ### Graphics
 
