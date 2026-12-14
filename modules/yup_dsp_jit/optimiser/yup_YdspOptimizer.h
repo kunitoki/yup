@@ -591,6 +591,12 @@ public:
     */
     void splitWidenedReductionChains (YdspIrFunction& fn);
 
+    /** Replaces complete signed Walsh-Hadamard sums with shared butterflies in fast mode. */
+    bool factorHadamardSums (YdspIrFunction& fn);
+
+    /** Shares the common and opposite contributions of constant output mixes. */
+    bool factorOppositeMixRows (YdspIrFunction& fn);
+
     /** Rewrites `t = a * b; r = t + c` into `r = fma (a, b, c)`.
 
         Only where the multiply is read by nothing but the add, is defined

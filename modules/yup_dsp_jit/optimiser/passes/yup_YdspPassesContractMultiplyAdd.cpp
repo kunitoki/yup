@@ -514,6 +514,15 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
             {
                 auto& outer = insts[r];
 
+                const auto sinkBeforeOuter = [&] (size_t pos)
+                {
+                    std::rotate (insts.begin() + pos, insts.begin() + pos + 1, insts.begin() + r);
+                    std::rotate (onRecurrencePath.begin() + pos, onRecurrencePath.begin() + pos + 1, onRecurrencePath.begin() + r);
+                    for (size_t j = pos; j < r; ++j)
+                        if (insts[j].result >= 0)
+                            definedAt[insts[j].result] = static_cast<int> (j);
+                };
+
                 const auto recordDepth = [&]
                 {
                     if (outer.result < 0)
@@ -529,6 +538,27 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
                     depth[static_cast<size_t> (outer.result)] = latest + latencyOf (outer.op);
                     definedAt[static_cast<size_t> (outer.result)] = static_cast<int> (r);
                 };
+
+                // Fold the two history terms first when the preceding section
+                // delivers its current sample later: (a*x + h) + k -> a*x + (h + k).
+                if (fastMath && ! fn.isSampleMode && outer.op == Op::addF && ! outer.keepsSeparateRounding
+                    && fn.laneCountOf (outer.result) == 1 && fn.valueTypes[outer.result] == YdspValueType::float32Type
+                    && definedAt[outer.a] >= 0 && definedAt[outer.b] >= 0 && counts.definedOnce (outer.a)
+                    && counts.useCount (outer.a) == 1 && insts[definedAt[outer.b]].op == Op::fmsubF)
+                {
+                    const auto pos = definedAt[outer.a];
+                    const auto mix = insts[pos];
+                    if (mix.op == Op::fmaF && ! mix.keepsSeparateRounding
+                        && definedAt[mix.a] < pos && definedAt[mix.b] < pos && definedAt[mix.c] < pos
+                        && jmax (depth[mix.a], depth[mix.b]) > jmax (depth[mix.c], depth[outer.b]))
+                    {
+                        insts[pos] = { Op::addF, mix.result, mix.c, outer.b };
+                        depth[mix.result] = jmax (depth[mix.c], depth[outer.b]) + latencyOf (Op::addF);
+                        outer = { Op::fmaF, outer.result, mix.a, mix.b, mix.result };
+                        sinkBeforeOuter (pos);
+                        changed = true;
+                    }
+                }
 
                 const auto innerIndex = isFusedOp (outer.op) && outer.c >= 0 ? definedAt[static_cast<size_t> (outer.c)] : -1;
 
@@ -587,13 +617,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
 
                     depth[static_cast<size_t> (inner.result)] = jmax (outerFactors, addend) + 4;
                     if (delayInner)
-                    {
-                        std::rotate (insts.begin() + innerIndex, insts.begin() + innerIndex + 1, insts.begin() + r);
-                        std::rotate (onRecurrencePath.begin() + innerIndex, onRecurrencePath.begin() + innerIndex + 1, onRecurrencePath.begin() + r);
-                        for (size_t j = static_cast<size_t> (innerIndex); j < r; ++j)
-                            if (insts[j].result >= 0)
-                                definedAt[insts[j].result] = static_cast<int> (j);
-                    }
+                        sinkBeforeOuter (innerIndex);
                     changed = true;
                 }
 

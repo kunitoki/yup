@@ -9705,6 +9705,40 @@ TEST (YdspJitGraphTests, ReservedHostMidiOutputCapacityCoversDenseOutputWithoutA
 // Host buffers shared between inputs and outputs: every node must still read
 // the input the host supplied, whatever another node wrote in the meantime.
 
+TEST (YdspJitGraphTests, StereoStreamsRebindAfterRejectedRequest)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            input stream a, b;
+            output stream x, y;
+            process { x = a + b; y = a - b; }
+        }
+        graph G {
+            input stream a, b;
+            output stream x, y;
+            node p = P;
+            connection { a -> p.a; b -> p.b; p.x -> x; p.y -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+
+    float a[] { 4, 7 }, b[] { 2, 1 }, x[2] {}, y[2] {};
+    for (int i = 0; i < 2; ++i)
+    {
+        const YdspInputBuffer inputs[] { Span<const float> (a + i, 1), Span<const float> (b + i, 1) };
+        YdspOutputBuffer outputs[] { Span<float> (x + i, 1), Span<float> (y + i, 1) };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 1 }));
+        outputs[1] = Span<float> (y, 0);
+        EXPECT_EQ (YdspProcessResult::bufferTooShort, graph->process ({ inputs, outputs, 1 }));
+    }
+    EXPECT_EQ (6, x[0]);
+    EXPECT_EQ (2, y[0]);
+    EXPECT_EQ (8, x[1]);
+    EXPECT_EQ (6, y[1]);
+}
+
 TEST (YdspJitGraphTests, InPlaceBuffersKeepInputsIntactAcrossNodes)
 {
     YdspCompiler compiler;

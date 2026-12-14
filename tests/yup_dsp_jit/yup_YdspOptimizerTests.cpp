@@ -33,7 +33,7 @@ using namespace yup;
 namespace
 {
 
-std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagnostics, bool fastMath)
+std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagnostics, bool fastMath, bool vectorize = false)
 {
     YdspLexer lexer (source, diagnostics);
     auto tokens = lexer.tokenize();
@@ -50,6 +50,7 @@ std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagn
 
     YdspOptimizer optimizer (diagnostics);
     optimizer.setFastMath (fastMath);
+    optimizer.setVectorizationEnabled (vectorize);
 
     return optimizer.build (*analyzed);
 }
@@ -6186,10 +6187,10 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
                 0.25, -0.25, 0.0, 0.0,
                 0.25, 0.0,  0.25, 0.0,
                 0.25, 0.0, -0.25, 0.0,
-                0.25, 0.15, 0.15, 0.0,
+                0.25, 0.15, 0.15, 0.125,
                 0.25, -0.15, 0.15, 0.0,
                 0.25, 0.15, -0.15, 0.0,
-                0.25, -0.15, -0.15, 0.0,
+                0.25, -0.15, -0.15, 0.125,
                 0.25, 0.0,  0.15, 0.15,
                 0.25, 0.0,  0.15, -0.15,
                 0.25, 0.0, -0.15, 0.15,
@@ -6256,6 +6257,10 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
         const auto& hoaFn = processKernelOf (*hoaIr);
         EXPECT_EQ (0, countInst (hoaFn, YdspIrOp::loadStateArrayF));
         EXPECT_LE (countInst (hoaFn, YdspIrOp::mulF), 36);
+
+        auto packed = buildIr (hoaDecoderSource, diagnostics, true, true);
+        ASSERT_NE (nullptr, packed) << diagnostics.toString();
+        EXPECT_GT (countInst (processKernelOf (*packed), YdspIrOp::subF), 0);
     }
 
     YdspCompileOptions baselineOptions;

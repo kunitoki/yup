@@ -199,6 +199,52 @@ TEST_F (YdspSlpVectorizerTests, VectorizesContiguousArrayReduction)
 
 //==============================================================================
 
+TEST_F (YdspSlpVectorizerTests, KeepsShortGatheredFeedbackInScalarRegistersWithFma)
+{
+    YdspIrFunction fn;
+    fn.fastMath = true;
+    fn.packedFmaAvailable = true;
+    fn.blocks.resize (4);
+    fn.float32Scalars = 4;
+    fn.numInputs = 4;
+    fn.inputTypes.resize (4, YdspValueType::float32Type);
+    const auto scalar = [&] { return newValue (fn, YdspValueType::float32Type); };
+    const int gain = emitInst (fn, 0, YdspIrOp::constF, scalar(), -1, -1, -1, -1, 0.25);
+    const int damping = emitInst (fn, 0, YdspIrOp::constF, scalar(), -1, -1, -1, -1, 0.75);
+    const int index = emitInst (fn, 0, YdspIrOp::constI, newValue (fn, YdspValueType::int32Type));
+    auto& loop = fn.loops.emplace_back();
+    loop.headerBlock = 1;
+    loop.exitBlock = 3;
+    loop.induction = index;
+    loop.bound = { YdspLoopBoundKind::blockSize, 0 };
+    const int frames = emitInst (fn, 0, YdspIrOp::loadBlockSize, newValue (fn, YdspValueType::int32Type));
+    fn.blocks[1].term = YdspIrTerm::branchIf;
+    fn.blocks[1].termCond = emitInst (fn, 1, YdspIrOp::ltI, newValue (fn, YdspValueType::boolType), index, frames);
+    fn.blocks[1].termTarget = 2;
+    fn.blocks[1].termTarget2 = 3;
+    fn.blocks[2].term = YdspIrTerm::branch;
+    fn.blocks[2].termTarget = 1;
+    for (int i = 0; i < 4; ++i)
+    {
+        const int state = emitInst (fn, 0, YdspIrOp::loadStateF, scalar(), i);
+        const int tap = emitInst (fn, 2, YdspIrOp::loadInput, scalar(), index, -1, -1, i);
+        const int history = emitInst (fn, 2, YdspIrOp::mulF, scalar(), state, damping);
+        const int input = emitInst (fn, 2, YdspIrOp::mulF, scalar(), tap, gain);
+        const int sum = emitInst (fn, 2, YdspIrOp::addF, scalar(), history, input);
+        emitInst (fn, 2, YdspIrOp::movF, state, sum);
+        emitInst (fn, 3, YdspIrOp::storeStateF, -1, state, -1, -1, i);
+    }
+    const int one = emitInst (fn, 0, YdspIrOp::constI, newValue (fn, YdspValueType::int32Type), -1, -1, -1, -1, 0.0, 1);
+    emitInst (fn, 2, YdspIrOp::addI, index, index, one);
+
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setVectorWidth (4);
+    EXPECT_FALSE (optimizer.slpVectorize (fn));
+    fn.packedFmaAvailable = false;
+    EXPECT_TRUE (optimizer.slpVectorize (fn));
+}
+
 TEST_F (YdspSlpVectorizerTests, VectorizesReverbStyleEightParallelCombs)
 {
     // Sample-loop structure: block 0 (preheader), block 1 (header), block 2 (body), block 3 (epilogue).

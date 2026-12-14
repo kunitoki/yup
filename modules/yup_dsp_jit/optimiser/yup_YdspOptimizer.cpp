@@ -433,6 +433,114 @@ bool mirrorTapHistory (YdspIrFunction& fn)
     return true;
 }
 
+// Reverse each group of weights once, then read the mirrored history in
+// ascending address order. Only the taps are parallel, never the samples.
+bool packFirTaps (YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    if (! fn.isSampleMode || fn.isInit || fn.isEventHandler || fn.vectorized || fn.stateArrays.size() != 2 || fn.blocks.empty()
+        || fn.int32ArrayElements || fn.float64ArrayElements || fn.int64ArrayElements)
+        return false;
+
+    const auto& coefficients = fn.stateArrays.front();
+    const auto& ring = fn.stateArrays.back();
+    const int n = ring.length;
+    if (! ring.privateToProcess || ! ring.startsCleared || ! coefficients.readOnlyInProcess
+        || ring.type != YdspValueType::float32Type || coefficients.type != ring.type
+        || n < 16 || n > 64 || ! isPowerOfTwo (n) || coefficients.length != n || ring.base + n != fn.float32ArrayElements)
+        return false;
+
+    const YdspValueUseCounts counts (fn);
+    auto& entry = fn.blocks.front().insts;
+    const auto literal = [&] (int v, int value)
+    {
+        return counts.definedOnce (v) && std::any_of (entry.begin(), entry.end(), [=] (const auto& op)
+        { return op.op == Op::constI && op.result == v && op.ivalue == value; });
+    };
+    int writes = 0;
+    for (const auto& block : fn.blocks)
+        for (const auto& op : block.insts)
+            if (op.op == Op::storeStateArrayF && op.memIndex == ring.base)
+                ++writes;
+    if (writes != 1)
+        return false;
+
+    for (auto& block : fn.blocks)
+    {
+        auto& ops = block.insts;
+        if (&ops == &entry || ops.size() < static_cast<size_t> (3 + 8 * n) || ops[0].op != Op::loadInput
+            || ops[1].op != Op::storeStateArrayF || ops[1].memIndex != ring.base || ops[1].b != ops[0].result || ops[2].op != Op::movF)
+            continue;
+        const int cursor = ops[1].a, acc = ops[2].result;
+        if (fn.valueTypes[acc] != ring.type || fn.laneCountOf (ops[1].b) != 1 || ! counts.definedOnce (ops[2].a)
+            || std::none_of (entry.begin(), entry.end(), [&] (const auto& op)
+            { return op.op == Op::constF && op.result == ops[2].a && op.fvalue == 0; }))
+            return false;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto* t = &ops[3 + 8 * i];
+            for (int k = 0; k < 7; ++k)
+                if (! counts.definedOnce (t[k].result) || counts.useCount (t[k].result) != (k == 0 ? 2 : 1)
+                    || t[k].keepsSeparateRounding)
+                    return false;
+            if (t[0].op != Op::constI || t[0].ivalue != i
+                || t[1].op != Op::loadStateArrayF || t[1].memIndex != coefficients.base || t[1].a != t[0].result
+                || t[2].op != Op::subI || t[2].a != cursor || t[2].b != t[0].result
+                || (t[2].saturatingIntegerArithmetic && ! t[2].overflowFreeIntegerArithmetic)
+                || t[3].op != Op::andI || t[3].a != t[2].result || ! literal (t[3].b, n - 1)
+                || t[4].op != Op::loadStateArrayF || t[4].a != t[3].result || t[4].memIndex != ring.base
+                || t[5].op != Op::mulF || t[5].a != t[1].result || t[5].b != t[4].result
+                || t[6].op != Op::addF || t[6].a != acc || t[6].b != t[5].result
+                || t[7].op != Op::movF || t[7].result != acc || t[7].a != t[6].result)
+                return false;
+        }
+        fn.valueLanes.resize (fn.valueTypes.size(), 1);
+        const auto vector = [&]
+        {
+            fn.valueTypes.push_back (YdspValueType::float32Type);
+            fn.valueLanes.push_back (4);
+            return static_cast<int> (fn.valueTypes.size() - 1);
+        };
+        // Mirroring makes every group contiguous, oldest sample first.
+        std::vector<YdspIrInst> hot { ops[0], ops[1], ops[1] };
+        hot.back().memIndex += n;
+        int sums[4] { -1, -1, -1, -1 };
+        for (int i = 0; i < n; i += 4)
+        {
+            int weights = -1;
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                const auto* t = &ops[3 + 8 * (i + 3 - lane)];
+                entry.push_back (t[0]);
+                entry.push_back (t[1]);
+                const int packed = vector();
+                entry.push_back ({ Op::vinsertF, packed, weights, t[1].result, -1, lane });
+                weights = packed;
+            }
+            const int samples = vector(), next = vector();
+            hot.push_back ({ Op::loadStateArrayF, samples, cursor, -1, -1, ring.base + n - i - 3 });
+            auto& sum = sums[(i / 4) % 4];
+            hot.push_back ({ sum < 0 ? Op::mulF : Op::fmaF, next, samples, weights, sum });
+            sum = next;
+        }
+        for (int stride : { 2, 1 })
+            for (int i = 0; i < stride; ++i)
+            {
+                const int next = vector();
+                hot.push_back ({ Op::addF, next, sums[i], sums[i + stride] });
+                sums[i] = next;
+            }
+        hot.push_back ({ Op::vreduceAddF, acc, sums[0] });
+        hot.insert (hot.end(), ops.begin() + 3 + 8 * n, ops.end());
+        ops = std::move (hot);
+        fn.float32ArrayElements += n;
+        fn.vectorized = true;
+        fn.vectorWidth = 4;
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 //==============================================================================
@@ -533,7 +641,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     {
         removeUnreachableBlocks (fn);
         detail::mergeStraightLineBlocks (fn);
-        if (fastMath && fn.isSampleMode && fn.loops.size() == 1)
+        if (fn.isSampleMode && fn.loops.size() == 1)
             for (int round = 0; round < 4 && fn.blocks.size() > 4 && ifConversion (fn); ++round)
             {
                 removeUnreachableBlocks (fn);
@@ -542,7 +650,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
         if (distributeSampleLoop (fn))
             deadCodeElimination (fn);
-        if (fastMath && fn.directFloatState)
+        if (fn.directFloatState)
             specializeControlArrays (fn);
 
         const int effectiveWidth = (fn.vectorMathEnabled && vectorWidth > 4 && functionUsesSleefVectorMath (fn))
@@ -589,15 +697,21 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
         deadCodeElimination (fn);
     }
 
+    if (factorHadamardSums (fn) || factorOppositeMixRows (fn))
+        deadCodeElimination (fn);
+
     // Pack parallel unrolled / scalar chains (Reverb combs, parallel filters)
     // once unrolling has exposed them and before fast-math lowering expands
     // transcendentals into polynomial sequences.
-    const bool delayedMix = fastMath && vectorizationEnabled && vectorWidth == 4
+    const bool delayedMix = vectorizationEnabled && vectorWidth == 4
                          && targetHasPackedFusedMultiplyAdd && widenDelayedMix (fn);
-    if (fn.directFloatState && fastMath && vectorizationEnabled && vectorWidth == 4 && targetHasPackedFusedMultiplyAdd)
+    if (fn.directFloatState && vectorizationEnabled && vectorWidth == 4 && targetHasPackedFusedMultiplyAdd)
         packStateSections (fn);
     if (vectorizationEnabled && ! fn.isEventHandler && slpVectorize (fn))
         deadCodeElimination (fn);
+
+    const bool packedFir = fastMath && contractionEnabled && reductionSplittingEnabled && vectorizationEnabled
+                        && vectorWidth == 4 && targetHasPackedFusedMultiplyAdd && packFirTaps (fn);
 
     // Lower float32 fast-math transcendentals inline for both scalar and
     // widened loops/SLP trees before reduction splitting, FMA contraction, and
@@ -644,7 +758,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
     // After the fold, which leaves a carried counter incremented in place.
     formAdvanceWrap (fn);
-    if (fn.directFloatState && fastMath)
+    if (fn.directFloatState)
         for (auto& block : fn.blocks)
             for (size_t i = 1; i < block.insts.size(); ++i)
             {
@@ -670,7 +784,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
     localizeHighPressureStateIndices (fn);
 
-    if (! fn.directFloatState && ! delayedMix)
+    if (! fn.directFloatState && ! delayedMix && ! packedFir)
         scheduleInstructions (fn);
 
     if (tapMirroringEnabled && unrollingEnabled && mirrorTapHistory (fn))
@@ -742,11 +856,11 @@ void YdspOptimizer::specializeControlArrays (YdspIrFunction& fn)
         else
         {
             if (op.op != Op::addF && op.op != Op::subF && op.op != Op::mulF
-                && op.op != Op::minF && op.op != Op::maxF && op.op != Op::expF)
+                && op.op != Op::minF && op.op != Op::maxF && op.op != Op::expF && op.op != Op::powF)
                 return;
             if (! available[op.a] || (op.b >= 0 && ! available[op.b]))
                 return;
-            expensive |= op.op == Op::expF;
+            expensive |= op.op == Op::expF || op.op == Op::powF;
         }
         if (op.result >= 0)
         {

@@ -455,7 +455,7 @@ bool YdspOptimizer::widenDelayedMix (YdspIrFunction& fn)
         }
         else
         {
-            const bool swap = op.op == Op::mulF && invariant[op.a];
+            const bool swap = fn.fastMath && op.op == Op::mulF && invariant[op.a];
             mapped[op.result] = emit (hot, op.op, wide (swap ? op.b : op.a), wide (swap ? op.a : op.b), real, 4);
         }
     }
@@ -464,7 +464,96 @@ bool YdspOptimizer::widenDelayedMix (YdspIrFunction& fn)
             op.overflowFreeIntegerArithmetic = true;
     hot.insts.push_back ({ Op::addI, index, index, four });
     hot.term = YdspIrTerm::branch;
-    hot.termTarget = 5;
+
+    // Share a row only when its arithmetic tree and all varying leaves
+    // match. Check the remaining (block-rate) coefficients bit for bit.
+    std::map<int, int> coefficients;
+    for (const auto& op : setup.insts)
+        if (op.op == Op::vsplat)
+            coefficients.emplace (op.result, op.a);
+    std::map<int, const YdspIrInst*> definitions;
+    std::set<std::pair<int, int>> checks;
+    int comparisons = 0;
+    const auto matches = [&] (auto& self, int a, int b, int depth) -> bool
+    {
+        if (++comparisons > 512)
+            return false;
+        if (a == b)
+            return true;
+        if (coefficients.count (a) && coefficients.count (b))
+        {
+            checks.emplace (coefficients.at (a), coefficients.at (b));
+            return true;
+        }
+        if (depth == 0 || ! definitions.count (a) || ! definitions.count (b))
+            return false;
+        const auto& x = *definitions.at (a);
+        const auto& y = *definitions.at (b);
+        return x.op == y.op && self (self, x.a, y.a, depth - 1) && self (self, x.b, y.b, depth - 1);
+    };
+    int firstRow = -1, firstOutput = -1;
+    bool shared = true;
+    for (const auto& op : hot.insts)
+    {
+        if (op.op == Op::addF || op.op == Op::mulF)
+            definitions.emplace (op.result, &op);
+        if (op.op != Op::storeStateArrayF && op.op != Op::storeOutput)
+            continue;
+        auto& first = op.op == Op::storeOutput ? firstOutput : firstRow;
+        if (first < 0)
+            first = op.b;
+        else if (! matches (matches, first, op.b, 16))
+        {
+            shared = false;
+            break;
+        }
+    }
+    shared = shared && checks.size() >= n && checks.size() <= 128;
+    YdspIrBlock guard, commonSetup, commonHeader, commonHot;
+    int commonIndex = -1;
+    if (shared)
+    {
+        int equal = -1;
+        for (const auto& [a, b] : checks)
+        {
+            const int same = emit (guard, Op::eqI, emit (guard, Op::bitcastFtoI, a, -1), emit (guard, Op::bitcastFtoI, b, -1), boolean);
+            equal = equal < 0 ? same : emit (guard, Op::andB, equal, same, boolean);
+        }
+        guard.term = YdspIrTerm::branchIf;
+        guard.termCond = equal;
+        guard.termTarget = 9;
+        guard.termTarget2 = 5;
+        std::map<int, int> renamed;
+        const auto rename = [&] (int v) { return renamed.count (v) ? renamed.at (v) : v; };
+        const auto clone = [&] (const YdspIrBlock& src, YdspIrBlock& dst)
+        {
+            for (auto op : src.insts)
+            {
+                if (op.op == Op::storeStateArrayF)
+                    op.b = firstRow;
+                if (op.op == Op::storeOutput)
+                    op.b = firstOutput;
+                op.a = rename (op.a);
+                op.b = rename (op.b);
+                if (op.result >= 0)
+                {
+                    if (! renamed.count (op.result))
+                        renamed[op.result] = id (fn.valueTypes[op.result], fn.laneCountOf (op.result));
+                    op.result = renamed.at (op.result);
+                }
+                dst.insts.push_back (op);
+            }
+        };
+        clone (setup, commonSetup);
+        clone (hot, commonHot);
+        commonIndex = rename (index);
+        commonHeader.term = YdspIrTerm::branchIf;
+        commonHeader.termCond = emit (commonHeader, Op::ltI, commonIndex, frames, boolean);
+        commonHeader.termTarget = 11;
+        commonHeader.termTarget2 = 12;
+        commonHot.term = YdspIrTerm::branch;
+        commonHot.termTarget = 10;
+    }
     finish.insts.push_back ({ Op::addI, w, w, frames });
     entry.term = YdspIrTerm::branchIf;
     entry.termCond = valid;
@@ -473,22 +562,44 @@ bool YdspOptimizer::widenDelayedMix (YdspIrFunction& fn)
     header.termCond = id (boolean);
     header.insts.front().result = header.termCond;
     header.insts.front().a = index;
-    header.termTarget = 6;
-    header.termTarget2 = 7;
+    const int vectorHeader = shared ? 6 : 5;
+    hot.termTarget = vectorHeader;
+    header.termTarget = vectorHeader + 1;
+    header.termTarget2 = vectorHeader + 2;
     auto exit = std::move (fn.blocks[3]);
     fn.blocks[3] = {};
     fn.blocks[3].term = YdspIrTerm::branch;
-    fn.blocks[3].termTarget = 8;
+    fn.blocks[3].termTarget = shared ? 13 : 8;
+    if (shared)
+        fn.blocks.push_back (std::move (guard));
     fn.blocks.push_back (std::move (setup));
     fn.blocks.push_back (std::move (header));
     fn.blocks.push_back (std::move (hot));
+    if (shared)
+    {
+        auto& done = fn.blocks.emplace_back();
+        done.term = YdspIrTerm::branch;
+        done.termTarget = 12;
+        fn.blocks.push_back (std::move (commonSetup));
+        fn.blocks.push_back (std::move (commonHeader));
+        fn.blocks.push_back (std::move (commonHot));
+    }
     fn.blocks.push_back (std::move (finish));
     fn.blocks.push_back (std::move (exit));
     loop.id = 1;
     loop.induction = index;
-    loop.headerBlock = 5;
-    loop.exitBlock = 7;
+    loop.headerBlock = vectorHeader;
+    loop.exitBlock = vectorHeader + 2;
     fn.loops.push_back (loop);
+    if (shared)
+    {
+        loop.id = 2;
+        loop.induction = commonIndex;
+        loop.headerBlock = 10;
+        loop.exitBlock = 12;
+        fn.loops.push_back (loop);
+        deadCodeElimination (fn);
+    }
     fn.vectorized = true;
     fn.vectorWidth = 4;
     return true;

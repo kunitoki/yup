@@ -1755,7 +1755,9 @@ private:
         }
         else if (tree.isScatterMovSeed)
         {
-            oldCost += W;
+            // Scalar feedback moves fold into the producer; extracting lanes does not.
+            if (! ctx.fn.packedFmaAvailable || ! ctx.fn.fastMath)
+                oldCost += W;
             newCost += W; // each movF replaced 1-for-1 by vextractF
         }
 
@@ -3159,7 +3161,7 @@ void YdspOptimizer::packStateSections (YdspIrFunction& fn)
             else
             {
                 values[k] = id (4);
-                const bool swap = op.op == Op::mulF && def[op.a] < 0;
+                const bool swap = fn.fastMath && op.op == Op::mulF && def[op.a] < 0;
                 const int a = operand (swap ? &YdspIrInst::b : &YdspIrInst::a);
                 const int b = operand (swap ? &YdspIrInst::a : &YdspIrInst::b);
                 out.push_back ({ op.op, values[k], a, b });

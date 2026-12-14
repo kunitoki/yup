@@ -2266,7 +2266,11 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
             return a.positions.size() > b.positions.size();
         });
 
-        const size_t maxPointers = Traits::isX64 ? (hasCall ? 3u : 6u) : (hasCall ? 6u : 12u);
+        const bool denseTaps = std::count_if (selected.begin(), selected.end(), [] (const auto& c)
+        {
+            return c.pointer.kind == LoopPointer::Kind::stateArray && c.pointer.offsetValue >= 0;
+        }) >= 8;
+        const size_t maxPointers = Traits::isX64 ? (hasCall ? 3u : 6u) : (hasCall ? 6u : (denseTaps ? 18u : 12u));
 
         if (selected.size() > maxPointers)
             selected.resize (maxPointers);
@@ -3703,7 +3707,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
         case YdspIrOp::fmodF:
             if constexpr (! Traits::isX64)
             {
-                if (fn.fastMath && ! isVectorValue (inst.result) && valueTypes[inst.result] == YdspValueType::float32Type)
+                if (! isVectorValue (inst.result) && valueTypes[inst.result] == YdspValueType::float32Type)
                 {
                     // A phasor often wraps exactly once. For y <= x < 2*y, x-y is exact.
                     const auto slow = cc->new_label();
@@ -4007,8 +4011,11 @@ const SleefBinaryMathEntry* sleefBinaryEntry (YdspIrOp op) noexcept
     return nullptr;
 }
 
-String vectorMathSymbol (YdspIrOp op, bool fastMath)
+String vectorMathSymbol (const YdspIrInst& inst, bool fastMath)
 {
+    const auto op = inst.op;
+    if (op == YdspIrOp::powF && inst.vectorPowerBase != 0)
+        return inst.vectorPowerBase == 2 ? "exp2.v4.u10" : "exp10.v4.u10";
     if (const auto* entry = sleefUnaryEntry (op))
         return String (entry->name) + (fastMath && entry->hasU35 ? ".v4.u35" : ".v4.u10");
     if (const auto* entry = sleefBinaryEntry (op))
@@ -4032,6 +4039,10 @@ void visitNativeSymbols (Visitor&& visitor)
     for (const auto& entry : sleefBinaryMathTable)
         visit (entry);
 
+#if ! YUP_WASM
+    visitor ("exp2.v4.u10", reinterpret_cast<const void*> (&Sleef_exp2f4_u10));
+    visitor ("exp10.v4.u10", reinterpret_cast<const void*> (&Sleef_exp10f4_u10));
+#endif
     visitor ("round.f32", reinterpret_cast<const void*> (&::roundf));
     visitor ("round.f64", reinterpret_cast<const void*> (static_cast<double (*) (double)> (&::round)));
     visitor ("copysign.f32", reinterpret_cast<const void*> (&::copysignf));
@@ -4102,7 +4113,7 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
 
             if (isVectorValue (inst.result))
             {
-                const auto symbol = vectorMathSymbol (inst.op, fn.fastMath);
+                const auto symbol = vectorMathSymbol (inst, fn.fastMath);
                 if (symbol.isNotEmpty())
                     vectorMathTargetRegs.try_emplace (symbol);
                 continue;
@@ -4325,12 +4336,14 @@ void YdspAsmJitCodegenImpl<Traits>::emitTranscendentalCall (const YdspIrFunction
         return;
     }
 
-    const auto vectorSymbol = vectorMathSymbol (inst.op, fn.fastMath);
+    const auto vectorSymbol = vectorMathSymbol (inst, fn.fastMath);
 
     if (vectorSymbol.isEmpty())
         return;
 
-    const auto a = fp (inst.a);
+    const bool fixedBase = inst.op == YdspIrOp::powF && inst.vectorPowerBase != 0;
+    isBinary = isBinary && ! fixedBase;
+    const auto a = fp (fixedBase ? inst.b : inst.a);
     const auto b = isBinary ? fp (inst.b) : YdspFp();
 
     if (activeVectorWidth == 4)

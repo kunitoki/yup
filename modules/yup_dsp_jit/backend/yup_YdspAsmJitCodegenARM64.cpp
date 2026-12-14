@@ -341,6 +341,7 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
     // indices or base pointers to the stack; unhoisted bases use zero-temp
     // immediate `add` encoding via addGpImm().
     std::map<std::pair<int, int>, double> references;
+    std::vector<int> ringHeads (fn.loops.size());
 
     const auto record = [this, &references] (int value, int region, int block)
     {
@@ -362,6 +363,14 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
                 continue;
 
             const auto& inst = fn.blocks[b].insts[i];
+            const int scope = blockLoopScope[b];
+            if (scope >= 0 && ringHeads[scope] >= 0)
+            {
+                if (mayCallFunction (inst.op))
+                    ringHeads[scope] = -1;
+                else if (inst.op == YdspIrOp::advanceWrapI)
+                    ++ringHeads[scope];
+            }
             switch (inst.op)
             {
                 case YdspIrOp::loadStateArrayF:
@@ -404,9 +413,12 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
     for (auto& [scope, candidates] : candidatesByScope)
     {
         const int estimatedLiveGpRegs = estimateLiveGpRegs (fn, scope);
-        const int maxHoistedBases = estimatedLiveGpRegs >= 22
-                                      ? 0
-                                      : std::clamp (14 - estimatedLiveGpRegs, 2, 8);
+        // In a call-free ring bank the loop test folds into flags. Keep the
+        // bases alongside the cursors if the whole bank fits.
+        const int bases = static_cast<int> (candidates.size());
+        const bool fits = scope >= 0 && ringHeads[scope] >= bases && estimatedLiveGpRegs + bases <= 31;
+        const int conservativeLimit = estimatedLiveGpRegs >= 22 ? 0 : std::clamp (14 - estimatedLiveGpRegs, 2, 8);
+        const int maxHoistedBases = fits ? bases : conservativeLimit;
 
         if (maxHoistedBases == 0)
             continue;

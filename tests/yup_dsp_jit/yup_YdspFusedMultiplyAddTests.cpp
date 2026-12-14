@@ -24,6 +24,7 @@
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
 #include <cmath>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -906,6 +907,40 @@ TEST (YdspFusedMultiplyAddTests, DelaysFeedbackUntilTheCoefficientIsAvailableUnl
     }
 }
 
+TEST (YdspFusedMultiplyAddTests, CombinesHistoriesOnlyWhileLateInputIsAvailable)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setFastMath (true);
+    for (const bool overwrite : { false, true })
+    {
+        YdspIrFunction fn;
+        fn.isSampleMode = false;
+        fn.fastMath = true;
+        fn.valueTypes.resize (11, YdspValueType::float32Type);
+        auto& ops = fn.blocks.emplace_back().insts;
+        ops = {
+            { Op::mulF, 4, 0, 1 },
+            { Op::addF, 5, 4, 2 },
+            { Op::fmaF, 6, 5, 1, 3 },
+            { Op::movF, overwrite ? 5 : 7, 0 },
+            { Op::fmsubF, 8, 0, 1, 2 },
+            { Op::addF, 9, 6, 8 }
+        };
+        optimizer.rebalanceMultiplyAddChains (fn);
+        EXPECT_EQ (overwrite ? Op::addF : Op::fmaF, ops.back().op);
+        if (! overwrite)
+        {
+            EXPECT_EQ (Op::addF, ops[4].op);
+            EXPECT_EQ (3, ops[4].a);
+            EXPECT_EQ (8, ops[4].b);
+            EXPECT_EQ (5, ops.back().a);
+            EXPECT_EQ (ops[4].result, ops.back().c);
+        }
+    }
+}
+
 TEST (YdspFusedMultiplyAddTests, RotatingFeedbackFusesTheMostRecentSample)
 {
     const auto source = fmaPatch (R"YDSP(
@@ -1026,6 +1061,82 @@ TEST (YdspFusedMultiplyAddTests, CoupledIntegratorKeepsBothFeedbackTerms)
         v += input[i] - 0.125 * w - 0.25 * v;
         w += v;
         EXPECT_NEAR (v, output[i], 2e-7) << i;
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, HadamardButterfliesPreserveEverySignedRow)
+{
+    using Op = YdspIrOp;
+    constexpr const char* signs[] = { "++++++++", "+-+-+-+-", "++--++--", "+--++--+",
+                                      "++++----", "+-+--+-+", "++----++", "+--+-++-" };
+    constexpr float samples[] = { 3, -5, 11, -17, 23, 29, -31, 43 };
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    YdspIrFunction fn;
+    for (const int lanes : { 1, 4 })
+    {
+        auto& ops = fn.blocks.emplace_back().insts;
+        const int base = static_cast<int> (fn.valueTypes.size());
+        const auto value = [&]
+        {
+            fn.valueLanes.push_back (lanes);
+            fn.valueTypes.push_back (YdspValueType::float32Type);
+            return static_cast<int> (fn.valueTypes.size() - 1);
+        };
+        for (int i = 0; i < 8; ++i)
+            ops.push_back ({ Op::loadStateF, value(), i });
+        std::map<std::string, int> prefixes;
+        for (int row = 0; row < 8; ++row)
+        {
+            int sum = base;
+            for (int k = 1; k < 8; ++k)
+            {
+                auto [it, inserted] = prefixes.emplace (std::string (signs[row], k + 1), -1);
+                if (inserted)
+                {
+                    it->second = value();
+                    ops.push_back ({ signs[row][k] == '+' ? Op::addF : Op::subF, it->second, sum, base + k });
+                }
+                sum = it->second;
+            }
+            ops.push_back ({ Op::storeStateF, -1, sum, -1, -1, row });
+        }
+    }
+    optimizer.setFastMath (false);
+    EXPECT_FALSE (optimizer.factorHadamardSums (fn));
+    optimizer.setFastMath (true);
+    for (auto& block : fn.blocks)
+        block.insts[8].keepsSeparateRounding = true;
+    EXPECT_FALSE (optimizer.factorHadamardSums (fn));
+    for (auto& block : fn.blocks)
+        block.insts[8].keepsSeparateRounding = false;
+    ASSERT_TRUE (optimizer.factorHadamardSums (fn));
+    optimizer.deadCodeElimination (fn);
+    EXPECT_EQ (48, fmaCountInst (fn, Op::addF) + fmaCountInst (fn, Op::subF));
+    std::vector<float> values (fn.valueTypes.size());
+    for (const auto& block : fn.blocks)
+    {
+        int rows = 0;
+        for (const auto& op : block.insts)
+        {
+            if (op.op == Op::loadStateF)
+                values[op.result] = samples[op.a];
+            else if (op.op == Op::storeStateF)
+            {
+                float expected = 0;
+                for (int k = 0; k < 8; ++k)
+                    expected += signs[op.memIndex][k] == '+' ? samples[k] : -samples[k];
+                EXPECT_EQ (expected, values[op.a]);
+                ++rows;
+            }
+            else
+            {
+                ASSERT_TRUE (op.op == Op::addF || op.op == Op::subF);
+                EXPECT_EQ (fn.laneCountOf (op.a), fn.laneCountOf (op.result));
+                values[op.result] = values[op.a] + (op.op == Op::addF ? values[op.b] : -values[op.b]);
+            }
+        }
+        EXPECT_EQ (8, rows);
     }
 }
 

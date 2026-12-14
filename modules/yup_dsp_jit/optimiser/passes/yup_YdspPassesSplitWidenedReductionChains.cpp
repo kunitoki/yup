@@ -24,6 +24,234 @@ namespace yup
 
 //==============================================================================
 
+bool YdspOptimizer::factorHadamardSums (YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    if (! fastMath)
+        return false;
+
+    std::optional<YdspValueUseCounts> counts;
+    bool changed = false;
+    for (auto& block : fn.blocks)
+    {
+        auto& ops = block.insts;
+        if (std::count_if (ops.begin(), ops.end(), [] (const auto& op) { return op.op == Op::subF; }) < 4)
+            continue;
+        if (! counts)
+            counts.emplace (fn);
+
+        std::map<std::tuple<int, int, Op>, int> sums;
+        std::vector<int> def (fn.valueTypes.size(), -1);
+        for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+        {
+            const auto& op = ops[i];
+            if (! counts->definedOnce (op.result) || fn.valueTypes[op.result] != YdspValueType::float32Type)
+                continue;
+            def[op.result] = i;
+            if ((op.op == Op::addF || op.op == Op::subF) && ! op.keepsSeparateRounding
+                && def[op.a] >= 0 && def[op.b] >= 0
+                && fn.laneCountOf (op.a) == fn.laneCountOf (op.result)
+                && fn.laneCountOf (op.b) == fn.laneCountOf (op.result))
+                sums.emplace (std::make_tuple (op.a, op.b, op.op), i);
+        }
+
+        // Derive the column order from the all-positive row. A shared
+        // prefix is valid only if every signed row actually exists.
+        bool factored = false;
+        for (int width : { 16, 8, 4 })
+        {
+            if (sums.size() < static_cast<size_t> (width * (width - 1) / 2))
+                continue;
+            for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+            {
+                if (ops[i].op != Op::addF)
+                    continue;
+                int inputs[16] {}, roots[16] {};
+                int id = ops[i].result;
+                bool valid = true;
+                for (int k = width - 1; k > 0; --k)
+                {
+                    if (def[id] < 0 || ops[def[id]].op != Op::addF || ops[def[id]].keepsSeparateRounding)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    inputs[k] = ops[def[id]].b;
+                    id = ops[def[id]].a;
+                }
+                if (! valid)
+                    continue;
+                inputs[0] = id;
+                int first = static_cast<int> (ops.size());
+                for (int row = 0; row < width && valid; ++row)
+                {
+                    int sum = inputs[0];
+                    for (int k = 1; k < width; ++k)
+                    {
+                        const auto sign = std::popcount (static_cast<uint32> (row & k)) % 2 == 0 ? Op::addF : Op::subF;
+                        const auto it = sums.find ({ sum, inputs[k], sign });
+                        if (it == sums.end())
+                        {
+                            valid = false;
+                            break;
+                        }
+                        roots[row] = it->second;
+                        sum = ops[it->second].result;
+                    }
+                    if (std::find (roots, roots + row, roots[row]) != roots + row)
+                        valid = false;
+                    first = jmin (first, roots[row]);
+                }
+                if (! valid || std::any_of (inputs, inputs + width, [&] (int v) { return def[v] < 0 || def[v] >= first; }))
+                    continue;
+
+                fn.valueLanes.resize (fn.valueTypes.size(), 1);
+                std::vector<YdspIrInst> butterflies;
+                for (int stride = 1; stride < width; stride *= 2)
+                    for (int k = 0; k < width; ++k)
+                    {
+                        if ((k & stride) != 0)
+                            continue;
+                        const int a = inputs[k], b = inputs[k + stride];
+                        for (int lane : { k, k + stride })
+                        {
+                            const bool final = stride * 2 == width;
+                            const int result = final ? ops[roots[lane]].result : static_cast<int> (fn.valueTypes.size());
+                            if (! final)
+                            {
+                                fn.valueTypes.push_back (YdspValueType::float32Type);
+                                fn.valueLanes.push_back (fn.laneCountOf (a));
+                            }
+                            butterflies.push_back ({ lane == k ? Op::addF : Op::subF, result, a, b });
+                            inputs[lane] = result;
+                        }
+                    }
+                std::sort (roots, roots + width);
+                for (int row = width; row-- > 0;)
+                    ops.erase (ops.begin() + roots[row]);
+                ops.insert (ops.begin() + first, butterflies.begin(), butterflies.end());
+                factored = true;
+                break;
+            }
+            if (factored)
+            {
+                changed = true;
+                break;
+            }
+        }
+    }
+    return changed;
+}
+
+bool YdspOptimizer::factorOppositeMixRows (YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    if (! fastMath || ! fn.vectorized || fn.numOutputs < 2 || fn.blocks.empty())
+        return false;
+
+    const YdspValueUseCounts counts (fn);
+    std::map<int, double> gains;
+    for (const auto& op : fn.blocks.front().insts)
+    {
+        if (! counts.definedOnce (op.result) || fn.valueTypes[op.result] != YdspValueType::float32Type)
+            continue;
+        if (op.op == Op::constF && std::isfinite (op.fvalue))
+            gains.emplace (op.result, op.fvalue);
+        else if (op.op == Op::vsplat && gains.count (op.a))
+            gains.emplace (op.result, gains.at (op.a));
+    }
+    if (gains.empty())
+        return false;
+
+    bool changed = false;
+    for (auto& block : fn.blocks)
+    {
+        auto& ops = block.insts;
+        if (std::count_if (ops.begin(), ops.end(), [] (const auto& op) { return op.op == Op::storeOutput; }) < 2)
+            continue;
+
+        std::map<int, const YdspIrInst*> defs;
+        std::map<size_t, std::vector<int>> rows;
+        for (size_t i = 0; i < ops.size(); ++i)
+        {
+            const auto& op = ops[i];
+            if (counts.definedOnce (op.result) && ! op.keepsSeparateRounding
+                && (op.op == Op::addF || op.op == Op::mulF))
+                defs.emplace (op.result, &op);
+            if (op.op != Op::storeOutput || fn.laneCountOf (op.b) < 2)
+                continue;
+            std::vector<int> row;
+            int v = op.b;
+            while (defs.count (v) && defs.at (v)->op == Op::addF && row.size() < 16)
+            {
+                row.push_back (defs.at (v)->b);
+                v = defs.at (v)->a;
+            }
+            row.push_back (v);
+            const auto isProduct = [&] (int term)
+            {
+                const auto it = defs.find (term);
+                return it != defs.end() && it->second->op == Op::mulF && gains.count (it->second->a)
+                    && counts.definedOnce (it->second->b) && fn.laneCountOf (term) == fn.laneCountOf (op.b);
+            };
+            if (row.size() >= 4 && std::all_of (row.begin(), row.end(), isProduct))
+                rows.emplace (i, std::move (row));
+        }
+        std::map<size_t, std::vector<YdspIrInst>> inserts;
+        for (auto& [i, left] : rows)
+        {
+            if (left.empty())
+                continue;
+            for (auto& [j, right] : rows)
+            {
+                if (j <= i || left.size() != right.size() || fn.laneCountOf (ops[i].b) != fn.laneCountOf (ops[j].b))
+                    continue;
+                std::vector<int> common, opposite;
+                for (size_t k = left.size(); k-- > 0;)
+                {
+                    const auto& a = *defs.at (left[k]);
+                    const auto& b = *defs.at (right[k]);
+                    if (left[k] == right[k])
+                        common.push_back (left[k]);
+                    else if (a.b == b.b && gains.at (a.a) == -gains.at (b.a))
+                        opposite.push_back (left[k]);
+                    else
+                        break;
+                }
+                if (common.empty() || opposite.size() < 2 || common.size() + opposite.size() != left.size())
+                    continue;
+                const int lanes = fn.laneCountOf (ops[i].b);
+                const auto emit = [&] (Op op, int a, int b)
+                {
+                    const int result = static_cast<int> (fn.valueTypes.size());
+                    fn.valueTypes.push_back (YdspValueType::float32Type);
+                    fn.valueLanes.push_back (lanes);
+                    inserts[i].push_back ({ op, result, a, b });
+                    return result;
+                };
+                const auto sum = [&] (const auto& terms)
+                {
+                    int v = terms.front();
+                    for (size_t k = 1; k < terms.size(); ++k)
+                        v = emit (Op::addF, v, terms[k]);
+                    return v;
+                };
+                const int a = sum (common), b = sum (opposite);
+                ops[i].b = emit (Op::addF, a, b);
+                ops[j].b = emit (Op::subF, a, b);
+                right.clear();
+                break;
+            }
+        }
+        for (auto it = inserts.rbegin(); it != inserts.rend(); ++it)
+        {
+            ops.insert (ops.begin() + it->first, it->second.begin(), it->second.end());
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
 {
     constexpr size_t minChainLength = 4;

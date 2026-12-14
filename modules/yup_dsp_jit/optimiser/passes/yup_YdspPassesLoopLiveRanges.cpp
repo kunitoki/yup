@@ -66,7 +66,7 @@ void YdspOptimizer::splitLiveRangesAtLoops (YdspIrFunction& fn)
 
         // A neighboring SIMD stage can otherwise spill scalar feedback on every sample.
         const auto& body = fn.blocks[static_cast<size_t> (header + 1)].insts;
-        const bool distributed = nested && fn.fastMath && fn.vectorized && exit == header + 2
+        const bool distributed = nested && fn.vectorized && exit == header + 2
                               && (fn.directFloatState || std::any_of (body.begin(), body.end(), [] (const auto& op) { return op.distributedStage >= 0; }));
         if (nested && ! distributed)
             continue;

@@ -766,6 +766,7 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
     std::unordered_map<int, std::optional<double>> arrayMaxAbs;
     std::vector<int> defCount (fn.valueTypes.size(), 0);
     std::unordered_map<int, int> floorInputs;
+    std::vector<uint8> powerBase (fn.valueTypes.size());
 
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
@@ -793,11 +794,12 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
         return maxAbs[static_cast<size_t> (id)];
     };
 
+    bool changed = false;
     for (int pass = 0; pass < 3; ++pass)
     {
-        for (const auto& block : fn.blocks)
+        for (auto& block : fn.blocks)
         {
-            for (const auto& inst : block.insts)
+            for (auto& inst : block.insts)
             {
                 if (inst.op == YdspIrOp::storeStateArrayF)
                 {
@@ -824,12 +826,23 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
                 {
                     case YdspIrOp::constF:
                         b = std::abs (inst.fvalue);
+                        if (inst.fvalue == 2.0 || inst.fvalue == 10.0)
+                            powerBase[inst.result] = static_cast<uint8> (inst.fvalue);
                         break;
                     case YdspIrOp::vsplat:
+                        powerBase[inst.result] = powerBase[inst.a];
+                        [[fallthrough]];
                     case YdspIrOp::movF:
                     case YdspIrOp::negF:
                     case YdspIrOp::absF:
                         b = boundOf (inst.a);
+                        break;
+                    case YdspIrOp::powF:
+                        if (fn.laneCountOf (inst.result) > 1 && powerBase[inst.a] != 0 && inst.vectorPowerBase == 0)
+                        {
+                            inst.vectorPowerBase = powerBase[inst.a];
+                            changed = true;
+                        }
                         break;
                     case YdspIrOp::sinF:
                     case YdspIrOp::cosF:
@@ -945,8 +958,6 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
 
         return bestPreheader;
     };
-
-    bool changed = false;
 
     for (size_t blockIndex = 0; blockIndex < fn.blocks.size(); ++blockIndex)
     {

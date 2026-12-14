@@ -1105,6 +1105,11 @@ private:
 
                 if (lanes)
                 {
+                    if (inst.op == YdspIrOp::powF && inst.vectorPowerBase != 0)
+                    {
+                        assign (inst, call (inst.vectorPowerBase == 2 ? "ydsp_f32x4_exp2_u10" : "ydsp_f32x4_exp10_u10", b));
+                        return true;
+                    }
                     if (! function.hasLanes)
                     {
                         fail (String (function.name) + "() has lanes");

@@ -62,6 +62,17 @@ void YdspParameterBank::Table::publish() noexcept
 {
     static_assert (std::atomic<uint64>::is_always_lock_free, "Value snapshots require lock-free 64-bit atomics");
 
+    if (bytes.size() == types.size() * sizeof (uint32))
+    {
+        for (size_t slot = 0; slot < types.size(); ++slot)
+        {
+            uint64 bits = 0;
+            std::memcpy (&bits, bytes.data() + slot * sizeof (uint32), sizeof (uint32));
+            snapshots[slot].store (bits, std::memory_order_relaxed);
+        }
+        return;
+    }
+
     for (size_t slot = 0; slot < types.size(); ++slot)
     {
         uint64 bits = 0;

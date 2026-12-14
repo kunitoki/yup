@@ -810,6 +810,52 @@ TEST_F (YdspFastMathTests, VectorizedBankLoopMatchesStrictLibm)
         EXPECT_NEAR (strictOut[i], fastOut[i], 2.0e-5f) << "sample=" << i;
 }
 
+TEST_F (YdspFastMathTests, StrictVectorPowersKeepOneUlpAcrossRangeBoundaries)
+{
+    const auto source = R"YDSP(
+        processor P {
+            input stream x;
+            output stream a, b;
+            process { a = pow (2.0, x); b = pow (10.0, x); }
+        }
+        graph G {
+            input stream x;
+            output stream a, b;
+            node p = P;
+            connection { x -> p.x; p.a -> a; p.b -> b; }
+        }
+    )YDSP";
+    YdspCompiler compiler;
+    auto result = compiler.compile (source, hostStrictOptions());
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    const float inf = std::numeric_limits<float>::infinity();
+    std::vector<float> input { -inf, inf, std::numeric_limits<float>::quiet_NaN(), -0.0f,
+                               -150.0f, -149.0f, -126.0f, std::nextafter (128.0f, 0.0f),
+                               128.0f, -45.0f, 38.53184f, std::nextafter (38.53184f, 0.0f) };
+    for (int i = -2048; i <= 2048; ++i)
+        input.push_back (i * 0.019f);
+    const int frames = static_cast<int> (input.size());
+    ASSERT_TRUE (graph->prepare (48000.0, frames).wasOk());
+    std::vector<float> a (frames), b (frames);
+    YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (a), Span<float> (b) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, frames }));
+    for (int base : { 2, 10 })
+        for (int i = 0; i < frames; ++i)
+        {
+            const float expected = static_cast<float> (std::pow (static_cast<double> (base), input[i]));
+            const float actual = base == 2 ? a[i] : b[i];
+            if (std::isnan (expected))
+                EXPECT_TRUE (std::isnan (actual));
+            else if (expected == 0 || std::isinf (expected))
+                EXPECT_EQ (expected, actual);
+            else
+                EXPECT_LE (std::abs (static_cast<int64> (std::bit_cast<uint32> (actual)) - std::bit_cast<uint32> (expected)), 1)
+                    << base << " ^ " << input[i];
+        }
+}
+
 TEST_F (YdspFastMathTests, LowerStrictVectorTranscendentalsPreservesOneUlpOnTanhAndBoundedSin)
 {
     YdspDiagnostics diagnostics;

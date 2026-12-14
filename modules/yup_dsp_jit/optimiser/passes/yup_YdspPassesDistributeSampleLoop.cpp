@@ -135,7 +135,7 @@ public:
         if (! analyseBody (origLoop.induction, incInst.result, payloadIndices))
             return false;
 
-        if (fn.fastMath && specializeSettledControls (origLoop))
+        if (specializeSettledControls (origLoop))
             return true;
 
         if (readsAfterOutput || ! partitionStages())
@@ -768,7 +768,7 @@ private:
                 stage2Imports.push_back (static_cast<int> (i));
 
         // A substantial nonlinear output stage can amortize a third scratch stream.
-        const bool heavyOutput = fn.fastMath && stage2Imports.size() == 3
+        const bool heavyOutput = stage2Imports.size() == 3
                               && stage2Transcendentals > 0 && stage2FloatOps >= 2 * minVectorizableFloatOps;
         useStage2 = allStoresInStage2
                  && (heavyOutput || boundaryFits (stage2Imports.size(), stage2Transcendentals, stage2FloatOps));

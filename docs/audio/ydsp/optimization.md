@@ -86,6 +86,10 @@ as well as the processing cost, especially for feedback loops.
 options.fastMath = false; // disable fast approximations and implicit contraction
 ```
 
+In strict SIMD code, `pow(2.0, x)` and `pow(10.0, x)` can use SLEEF's
+dedicated `exp2` and `exp10` functions with the same 1 ULP accuracy target
+as vector `pow`. The last bit can differ. Scalar calls keep the original `pow`.
+
 ```{admonition} Determinism
 :class: tip
 Do not assume bit-identical output across targets. SIMD width, math library
@@ -191,7 +195,7 @@ A few consequences are worth knowing when you write a patch:
 - **Large filter banks on ARM64 and x64.** For sample processors with at least
   128 scalar `float` states, the JIT accesses those states directly on ASIMD,
   SSE2 and AVX2 and keeps each section's instructions together to reduce stack spills.
-  In fast mode, four independent two-state sections can share a SIMD register
+  In either math mode, four independent two-state sections can share a SIMD register
   for each state, even when their coefficients differ. For a bank of smoothed
   gains, the first sample can also establish that the control arrays have
   settled. A new block always runs the first update again.
@@ -203,11 +207,21 @@ A few consequences are worth knowing when you write a patch:
 - **Long allpass cascades.** In fast mode, a mono chain of independent delay
   lines can run in batches that keep the write heads in registers. The batches
   reuse the output buffer, so they need no extra scratch space.
-- **Feedback delay matrices.** Fast mode can process four frames at once when
+- **Hadamard mixing.** Fast mode can share sums and differences across a
+  complete 4-, 8- or 16-channel Walsh-Hadamard mix. An eight-channel mix
+  takes 24 additions and subtractions instead of 56 independent operations.
+  Strict mode keeps the original evaluation order.
+- **Feedback delay matrices.** Both modes can process four frames at once when
   the taps and write head have contiguous, nonoverlapping windows and the
   saved feedback matches the tap history. Short delays, wraps and mismatched
   history use the original sample loop.
-- **Settled controls.** In fast mode a sample loop can check whether a
+  When feedback rows and output rows each use matching expressions, a
+  block can reuse one mix per group. The coefficients must match bit for
+  bit within each group. Changing a gain restores the separate mixes.
+- **Symmetric output mixes.** In fast mode, vectorized outputs with constant
+  gains can share their common terms and add or subtract the terms whose
+  gains have opposite signs.
+- **Settled controls.** In either mode a sample loop can check whether a
   group of input-independent smoothers would leave every state bit unchanged.
   If so, their coefficients and fixed delay taps are computed once for that
   span. Delay heads and buffer accesses still run in sample order. A parameter
@@ -228,11 +242,14 @@ A few consequences are worth knowing when you write a patch:
   stages of a filter written as `z[0]`, `z[1]`, ... (up to 8 elements per
   array, 16 per processor) live in registers for the whole block. An index
   that is only known at run time keeps the array in memory.
-- **Generated C11 can mirror a small FIR history.** For an unrolled loop
+- **FIR filters can mirror a small history.** For an unrolled loop
   reading `history[(cursor - tap) & (size - 1)]`, a second copy of a private,
   initially zero power-of-two ring can replace repeated wrap calculations
   with constant offsets. This costs one extra store per sample and at most
-  512 extra bytes per voice per eligible kernel. It does not reorder the sum.
+  512 extra bytes per voice per eligible kernel. In fast mode, native and
+  C11 kernels with four-lane FMA can also reverse groups of read-only
+  coefficients once per block and sum four adjacent taps at a time.
+  Strict C11 can use the mirror without reordering the sum.
 
 - **Bounds checks disappear when they can be proven redundant.** Indexing a
   delay line with an expression the compiler can bound - a wrapped counter, a

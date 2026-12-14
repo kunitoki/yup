@@ -41,13 +41,17 @@ processor Powers {
 processor Filter {
     input stream in;
     output stream out;
-    state float history[16];
+    state float weights[16], history[16];
     state int cursor;
+
+    init {
+        for i in 0..16 { weights[i] = float (i + 1); }
+    }
 
     process {
         history[cursor] = in;
         float sum = 0.0;
-        for i in 0..16 { sum += float (i + 1) * history[(cursor - i) & 15]; }
+        for i in 0..16 { sum += weights[i] * history[(cursor - i) & 15]; }
         cursor = (cursor + 1) & 15;
         out = sum;
     }

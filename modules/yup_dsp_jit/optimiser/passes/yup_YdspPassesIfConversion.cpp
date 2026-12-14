@@ -297,11 +297,11 @@ bool YdspOptimizer::ifConversion (YdspIrFunction& fn, bool speculateLoopInvarian
 
         // A short-circuit test may compare already available values, but
         // never speculate the expressions that produce those values.
-        const auto onlyNamesAValue = [&fn] (const YdspIrBlock& arm, size_t numTemporaries)
+        const auto onlyNamesAValue = [] (const YdspIrBlock& arm, size_t numTemporaries)
         {
-            return std::all_of (arm.insts.begin(), arm.insts.begin() + static_cast<std::ptrdiff_t> (numTemporaries), [&fn] (const YdspIrInst& inst)
+            return std::all_of (arm.insts.begin(), arm.insts.begin() + static_cast<std::ptrdiff_t> (numTemporaries), [] (const YdspIrInst& inst)
             {
-                return isConstantOp (inst.op) || (fn.fastMath && isFloatComparison (inst.op));
+                return isConstantOp (inst.op) || isFloatComparison (inst.op);
             });
         };
 

@@ -457,7 +457,7 @@ private:
     //==============================================================================
     // Processing: one block
 
-    YdspProcessResult checkRequest (const YdspProcessRequest& request) const;
+    YdspProcessResult checkRequest (const YdspProcessRequest& request);
     void queueBlockEvents (const YdspProcessRequest& request);
     void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
 
@@ -535,6 +535,7 @@ private:
     std::vector<int> graphOutputSourceStart;
     std::vector<bool> graphOutputDirect;
     bool hasMixedGraphOutputs = false; // some output is not written straight by one node
+    bool directStreamOrder = false;
 
     detail::YdspAlignedBytes state;
     detail::YdspAlignedBytes scratch;
