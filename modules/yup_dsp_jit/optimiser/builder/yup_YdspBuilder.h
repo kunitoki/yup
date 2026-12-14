@@ -83,6 +83,7 @@ public:
     {
         const std::unordered_set<const YdspExpr*>* provenArrayAccesses = nullptr;
         const std::unordered_set<const YdspExpr*>* boundedFloatCasts = nullptr;
+        const std::unordered_map<const YdspExpr*, int>* selectedArgument = nullptr;
         const std::unordered_set<const YdspExpr*>* boundedIntegerArithmetic = nullptr;
         std::vector<YdspTraceSite>* traceSites = nullptr;
         bool isInit = false;
@@ -414,6 +415,7 @@ private:
 
     const std::unordered_set<const YdspExpr*>* provenArrayAccesses = nullptr;
     const std::unordered_set<const YdspExpr*>* boundedFloatCasts = nullptr;
+    const std::unordered_map<const YdspExpr*, int>* selectedArgument = nullptr;
     const std::unordered_set<const YdspExpr*>* boundedIntegerArithmetic = nullptr;
     std::vector<YdspTraceSite>* traceSites = nullptr;
     bool isInit = false;

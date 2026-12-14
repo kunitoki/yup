@@ -450,6 +450,7 @@ std::unique_ptr<YdspIrFunction> YdspIrBuilder::buildProcessKernel (const YdspAna
     Config config;
     config.provenArrayAccesses = &ringProof.accesses;
     config.boundedFloatCasts = &ringProof.casts;
+    config.selectedArgument = &ringProof.selectedArgument;
     config.boundedIntegerArithmetic = &ringProof.arithmetic;
     config.programFunctions = programFunctions;
     config.traceSites = traceSites;
@@ -469,6 +470,7 @@ YdspIrBuilder::YdspIrBuilder (YdspIrFunction& fn, const YdspAnalyzedProcessor& p
     , layout (layout)
     , provenArrayAccesses (config.provenArrayAccesses)
     , boundedFloatCasts (config.boundedFloatCasts)
+    , selectedArgument (config.selectedArgument)
     , boundedIntegerArithmetic (config.boundedIntegerArithmetic)
     , traceSites (config.traceSites)
     , isInit (config.isInit)

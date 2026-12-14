@@ -711,6 +711,9 @@ int YdspIrBuilder::lowerCall (const YdspExpr& expr)
         if (anyIsIntValue (argA, argB))
         {
             const auto argType = intWidthOf (argA, argB);
+            if (selectedArgument != nullptr)
+                if (const auto it = selectedArgument->find (&expr); it != selectedArgument->end())
+                    return coerceTo (it->second == 0 ? argA : argB, argType);
             return emitInst ({ callee == "min" ? YdspIrOp::minI : YdspIrOp::maxI, newValue (argType), coerceTo (argA, argType), coerceTo (argB, argType) });
         }
 

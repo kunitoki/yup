@@ -512,6 +512,10 @@ class YdspRingBoundsProof
             if (args[0].integer && args[1].integer)
             {
                 const bool isWide = args[0].wide || args[1].wide;
+                if (args[0].iUpper <= args[1].iLower)
+                    selectedArgument[&expr] = expr.text == "min" ? 0 : 1;
+                else if (args[1].iUpper <= args[0].iLower)
+                    selectedArgument[&expr] = expr.text == "min" ? 1 : 0;
                 return expr.text == "min"
                            ? intRange (std::min (args[0].iLower, args[1].iLower), std::min (args[0].iUpper, args[1].iUpper), isWide)
                            : intRange (std::max (args[0].iLower, args[1].iLower), std::max (args[0].iUpper, args[1].iUpper), isWide);
@@ -1073,6 +1077,7 @@ public:
 
     std::unordered_set<const YdspExpr*> accesses;
     std::unordered_set<const YdspExpr*> casts;
+    std::unordered_map<const YdspExpr*, int> selectedArgument;
     std::unordered_set<const YdspExpr*> arithmetic;
 
 private:
