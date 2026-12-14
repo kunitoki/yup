@@ -1335,6 +1335,123 @@ class YuiToolCliTests(unittest.TestCase):
         # At the top of a file: what it is made of
         self.assertTrue({"import", "style", "Slider"} <= set(self.labels('import "parts.yui";\n')))
 
+    def test_symbols_resolve_a_shared_fragment_in_each_importing_root(self):
+        fragment = ('Column {\n    Dial { id: cutoff; }\n'
+                    '    Label { text: format ("cutoff.level", cutoff.level); } // cutoff.level\n}\n')
+        panel = self.write("parts/panel.yui", fragment)
+        self.write("shared.yui", 'import "parts/panel.yui";\n')
+        for name in ("first", "second"):
+            root = self.write(f"{name}.yui", 'import "shared.yui";\ncomponent Dial : Slider { property level: number = 0; }\n')
+            answer = self.ask("symbols", root.name)
+            self.assertTrue(answer["complete"])
+            self.assertIn(str(panel), answer["files"])
+            symbols = {symbol["name"]: symbol for symbol in answer["symbols"]}
+            self.assertEqual(symbols["cutoff"]["selection"], [2, 16, 2, 22])
+            self.assertEqual(symbols["level"]["file"], str(root))
+            for member in ("cutoff", "level"):
+                references = symbols[member]["references"]
+                self.assertEqual(len(references), 1)
+                self.assertEqual(references[0]["file"], str(panel))
+                self.assertEqual(references[0]["range"][0], 3)
+
+            target = self.ask("definition", root.name, "--source", "parts/panel.yui",
+                              "--at", self.place(fragment, ", cutoff.level", 2))
+            self.assertEqual(target["file"], str(root))
+            self.assertEqual(target["line"], 2)
+
+    def test_symbols_do_not_treat_missing_imports_as_complete(self):
+        self.write("main.yui", 'import "missing.yui";\nColumn { id: panel; }\n')
+        self.assertFalse(self.ask("symbols", "main.yui")["complete"])
+
+    def test_symbols_distinguish_private_ids_aliases_and_signal_uses(self):
+        self.write("parts.yui", 'component Dial : Column {\n'
+                                '    property alias level <=> knob.value;\n'
+                                '    signal turned (amount: number);\n'
+                                '    Slider { id: knob; onValueChanged: root.turned (value); }\n'
+                                '}\n')
+        self.write("ui.yui", 'import "parts.yui";\n'
+                             'Column { Dial { id: knob; turned: action ("turn"); }\n'
+                             '    Slider { value: knob.level; } }\n')
+        answer = self.ask("symbols", "ui.yui")
+        symbols = {(Path(item["file"]).name, item["name"]): item for item in answer["symbols"]}
+
+        def uses(file, name):
+            return [(Path(ref["file"]).name, ref["range"][0]) for ref in symbols[file, name]["references"]]
+
+        self.assertEqual(uses("parts.yui", "knob"), [("parts.yui", 2)])
+        self.assertEqual(uses("ui.yui", "knob"), [("ui.yui", 3)])
+        self.assertEqual(uses("parts.yui", "level"), [("ui.yui", 3)])
+        self.assertCountEqual(uses("parts.yui", "turned"), [("ui.yui", 2), ("parts.yui", 4)])
+        self.assertIn("Slider", answer["reservedNames"])
+
+    def test_complete_and_hover_follow_the_receiver_and_expression_scope(self):
+        self.write("parts.yui", 'component Dial : Slider { property caption: string; signal turned (amount); }\n'
+                                'function scale (level, gain): level * gain;\n')
+        text = ('import "parts.yui";\n'
+                'component Panel : Column { property active: boolean; Label { visible: root.active; } }\n'
+                'drawing Face { let dialSize: 10; circle { radius: di; cap: ro; fill: palette.accent.withAlpha (1); } }\n'
+                'style { Slider { transition: value 120ms; } }\n'
+                'Column { Dial { id: cutoff; } Label { visible: tr; text: cutoff.caption; }\n'
+                '    Slider { value: scale (cutoff.value, 2); } }\n'
+                '// import "ignored"\n')
+        self.write("ui.yui", text)
+
+        def ask(command, marker, inside=0):
+            return self.ask(command, "ui.yui", "--at", self.place(text, marker, inside))
+
+        def labels(marker):
+            return {item["label"] for item in ask("complete", marker)["items"]}
+
+        members = labels("cutoff.ca")
+        self.assertTrue({"value", "caption", "turned"} <= members)
+        self.assertNotIn("active", members)
+        self.assertIn("active", labels("root."))
+        self.assertTrue({"true", "false"} <= labels("visible: tr"))
+        self.assertIn("dialSize", labels("radius: di"))
+        self.assertTrue({"round", "square"} <= labels("cap: ro"))
+        self.assertNotIn("dialSize", labels("value: sc"))
+        self.assertIn("scale", labels("value: sc"))
+        self.assertIn("withAlpha", labels("palette.accent.w"))
+        self.assertIn("ms", labels("120m"))
+        self.assertEqual(ask("complete", 'import "pa')["importPrefix"], "pa")
+        self.assertEqual(ask("complete", '// import "ig'), {"items": []})
+        self.assertIn("caption: string", ask("hover", "cutoff.caption", 1)["code"])
+        self.assertIn("scale (level, gain)", ask("hover", "value: scale", 1)["code"])
+        self.assertIn("withAlpha (", ask("hover", "withAlpha", 1)["code"])
+
+    def test_hover_shows_model_and_event_field_types(self):
+        text = 'Slider { value: params.gain; onPress: (e) => action ("clicked", e.right); }'
+        self.write("ui.yui", text)
+        self.write("ui.models.json", '{"params":{"gain":0.5}}')
+        for field, code in (("params.gain", "gain: number"), ("e.right", "right: boolean")):
+            self.assertEqual(self.ask("hover", "ui.yui", "--at", self.place(text, field, 1))["code"], code)
+
+    def test_complete_marks_only_import_strings_for_path_suggestions(self):
+        for text, prefix in (("import 'parts/di", "parts/di"), ('import "parts.yui"', None),
+                             ('Label { text: "parts/di', None), ('/* import "parts/di', None)):
+            with self.subTest(text=text):
+                self.write("ui.yui", text)
+                found = self.ask("complete", "ui.yui", "--at", "1:99")
+                self.assertEqual(found.get("importPrefix"), prefix)
+
+    def test_signature_tracks_the_innermost_call_and_ignores_quoted_commas(self):
+        self.write("parts.yui", "function pair (first, second): first + second;\n")
+        text = ('import "parts.yui";\n'
+                'Label { text: pair (format ("a,)", clamp (1, 2, 3)), /* , */ pair ("x,y", "z")); }\n')
+        self.write("ui.yui", text)
+
+        def signature(marker):
+            return self.ask("signature", "ui.yui", "--at", self.place(text, marker))
+
+        inner = signature("clamp (1, 2,")
+        self.assertEqual(inner["activeParameter"], 2)
+        self.assertTrue(any(item["label"].startswith("clamp (") for item in inner["signatures"]))
+        outer = signature("3)), /* , */ ")
+        self.assertEqual(outer["activeParameter"], 1)
+        self.assertEqual(outer["signatures"][0]["parameters"], ["first", "second"])
+        self.assertEqual(signature('pair ("x,y"')["activeParameter"], 0)
+        self.assertEqual(signature('"z"))')["signatures"], [])
+
     def test_definition_tells_where_what_is_named_is_declared(self):
         ui = self.write("ui.yui", TYPED)
         parts = self.write("parts.yui", PARTS)

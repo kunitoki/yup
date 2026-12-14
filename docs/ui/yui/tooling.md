@@ -421,12 +421,22 @@ yup_yui_tool outline ui/main.yui
 yup_yui_tool complete ui/main.yui --at 42:17 --models ui/models.json
 yup_yui_tool definition ui/main.yui --at 42:17
 yup_yui_tool hover ui/main.yui --at 42:17
+yup_yui_tool symbols ui/main.yui
+yup_yui_tool signature ui/main.yui --source ui/parts.yui --at 5:24
 ```
 
 `--at <line>:<column>` is a place of the file, both whole numbers from 1. The file is read
 without being loaded, so these also answer for one that has errors, as a
 document being typed has most of the time. The files it imports are read with
-it.
+it. Give `--source` with a position to ask about an imported file in the
+context of the main file.
+
+`symbols` lists the `files` read, the `symbols` they declare and the
+`references` to each declaration, excluding the declaration itself. Each
+location has a `file` and a `range`. A declaration also has a `selection`
+for its name. Editors use `complete`, `renamable` and `reservedNames` to
+guard against partial or conflicting edits. `signature` gives the
+`signatures` of the enclosing call and its zero-based `activeParameter`.
 
 `outline` tells what the file is made of:
 
@@ -445,9 +455,8 @@ it.
 ```
 
 - A `range` is `[line, column, endLine, endColumn]`.
-- The `kind` of a symbol is `drawing`, `shader`, `palette`, `component`,
-  `tokens`, `style`, `rule`, `element` for a component of the interface, or
-  `property`.
+- The `kind` of a symbol describes the declaration, for example `drawing`,
+  `component`, `property` or `function`.
 - `colors` are the color literals, each with its red, green, blue and alpha
   from 0 to 1.
 - `targets` are what `render` can show of the file: its interface, then the
@@ -469,7 +478,8 @@ Without `--models`, the `<name>.models.json` next to the file is used.
 
 `definition` answers the `file`, `line` and `column` what is named at the place
 is declared at: a drawing, a shader (after `effect:`, `use` and `shader:`), a
-component, a palette, a color of a palette, a token, or the file of an import.
+component, a palette, a color of a palette, a token, an id, a custom member,
+a function, a local name or the file of an import.
 `hover` answers what the property or the signal a statement starts with is:
 its `code`, its `text` and the `values` of an enumeration. On the name of a
 shader it answers its block, and on the type a component starts with what the
@@ -784,14 +794,25 @@ support to VS Code:
   `shader`, `scene` and `model`;
 - problems as you type, from `lint`, including those in imported files, in
   shaders and in models;
-- completions, the outline, go to definition, hovers and color swatches, which
+- completions, signature help, the outline, go to definition, hovers and color swatches, which
   are what the tool [answers an editor](#answering-an-editor);
+- Peek Definition, Find All References, Go to Symbol in Workspace and Rename Symbol;
 - `YUI: Open Preview`, a panel beside the editor running the interface, a
   drawing, a palette or a component of the file;
 - the `YUI: Import SVG as Drawing` command, which saves the drawing as a `.yui`
   file;
 - the [tools for agents](#tools-for-agents), once `YUI: Set Up Agent Tools` was
   run in a workspace.
+
+Open the main `.yui` file to navigate its imports. In `cutoff.value`, F12 on
+`cutoff` selects the `id` and typing `cutoff.` suggests its members. If two
+open documents import a fragment and supply different definitions, VS Code
+can show both destinations.
+
+**Open all relevant entry points before renaming.** Search, references and
+rename cover open documents and their transitive imports, not every file on
+disk. F2 edits only unambiguous YUI symbols, not built-ins, paths or external
+model keys. An unopened importer outside this set will not be updated.
 
 ```sh
 just vscode_yui

@@ -102,6 +102,17 @@ struct YuiToolDeclaration
     std::vector<YuiToolMember> members;
 };
 
+/** A named declaration. Its selection begins at offset, within [start, end).
+    The owner is the declaring block, or the element for an id.
+*/
+struct YuiToolSymbol
+{
+    yup::String name, kind, detail;
+    int start, end, offset;
+    const YuiToolBlock* owner;
+    int scopeStart, scopeEnd;
+};
+
 /** A file a document imports, with where its path is written between its quotes. */
 struct YuiToolImport
 {
@@ -138,6 +149,18 @@ public:
 
     /** Returns the drawings, shaders, palettes, components and tokens declared, those of a `style` block included. */
     const std::vector<YuiToolDeclaration>& getDeclarations() const noexcept { return declarations; }
+
+    /** Includes scoped declarations such as ids, function parameters and drawing locals. */
+    const std::vector<YuiToolSymbol>& getSymbols() const noexcept { return symbols; }
+
+    /** Returns the unique element with this id visible at offset, or nullptr. */
+    const YuiToolBlock* findIdAt (const yup::String& name, int offset) const;
+
+    /** Returns whether the cursor is in a line or block comment. */
+    bool isInComment (int offset) const noexcept;
+
+    /** False while the text has unmatched delimiters or unfinished statements. */
+    bool isComplete() const noexcept { return complete; }
 
     /** Returns the declaration of a kind and a name, or nullptr. */
     const YuiToolDeclaration* findDeclaration (const yup::String& kind, const yup::String& name) const;
@@ -195,6 +218,7 @@ private:
     void blankCommentsAndStrings();
     void readBlocks();
     void readDeclarations();
+    void readSymbols (const YuiToolBlock& block);
     void addDeclaration (const YuiToolBlock& block);
     void addMembers (YuiToolDeclaration& declaration) const;
     int readName (int& position, int end, yup::String& name) const;
@@ -205,6 +229,9 @@ private:
     std::vector<int> lineStarts;
     YuiToolBlock document;
     std::vector<YuiToolDeclaration> declarations;
+    std::vector<YuiToolSymbol> symbols;
+    std::vector<yup::Range<int>> comments;
+    bool complete = true;
     std::vector<YuiToolImport> imports;
     const YuiToolBlock* root = nullptr;
 
@@ -217,7 +244,28 @@ struct YuiToolSource
 {
     yup::File file;
     std::unique_ptr<YuiToolIndex> index;
+    bool isRoot = false;
+    bool importsComplete = true;
 };
+
+/** A use selects as many characters as the name of its declaration. */
+struct YuiToolUse
+{
+    const YuiToolSource* source;
+    int offset;
+};
+
+/** References exclude the declaration. Ambiguous uses occur on every candidate. */
+struct YuiToolBinding
+{
+    const YuiToolSource* source;
+    const YuiToolSymbol* symbol;
+    std::vector<YuiToolUse> references;
+    bool renamable;
+};
+
+/** Resolves names across a single import graph. The sources must outlive the bindings. */
+std::vector<YuiToolBinding> resolveYuiToolSymbols (const std::vector<YuiToolSource>& sources);
 
 /** Reads a file and those it imports, itself first: each is looked for next to the one naming it,
     then next to the first.
