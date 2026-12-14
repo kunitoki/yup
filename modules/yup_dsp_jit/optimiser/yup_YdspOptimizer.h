@@ -333,6 +333,20 @@ public:
     */
     void formAdvanceWrap (YdspIrFunction& fn);
 
+    /** Splits a long mono cascade of independent allpass rings into consecutive
+        sample loops so their write heads and base pointers fit in registers.
+        Each loop passes its result to the next through the output stream.
+    */
+    void splitAllpassCascade (YdspIrFunction& fn);
+
+    /** Widens independent samples when a delay matrix's read and write
+        windows are contiguous and disjoint for the entire parameter span. */
+    bool widenDelayedMix (YdspIrFunction& fn);
+
+    /** Packs independent scalar filter sections across lanes, keeping each
+        group of corresponding states in a vector between samples. */
+    void packStateSections (YdspIrFunction& fn);
+
     /** Rematerializes scalar leaf values that would otherwise be parked around
         a libm call.
 
@@ -640,6 +654,12 @@ public:
         chunked loops so stateless feedforward stages can be widened.
     */
     bool distributeSampleLoop (YdspIrFunction& fn);
+
+    /** Bypasses stationary per-channel controls after their first update. */
+    void specializeControlArrays (YdspIrFunction& fn);
+
+    /** Shares cleared private history cells that receive identical updates. */
+    void mergePrivateHistories (YdspIrFunction& fn);
 
     /** Packs isomorphic parallel scalar chains in basic blocks into 4- or
         8-lane vector operations (Superword-Level Parallelism).

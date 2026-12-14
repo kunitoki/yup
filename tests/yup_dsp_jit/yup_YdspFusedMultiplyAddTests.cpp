@@ -861,7 +861,7 @@ TEST (YdspFusedMultiplyAddTests, AttackReleasePreservesSelectedUpdateAcrossTrans
         processor P {
             input stream in;
             output stream out;
-            input parameter float attack = 0.25, release = 0.875;
+            input parameter float attack = 0.27, release = 0.873;
             state float level;
             process {
                 let pole = select (in > level, attack, release);
@@ -876,9 +876,127 @@ TEST (YdspFusedMultiplyAddTests, AttackReleasePreservesSelectedUpdateAcrossTrans
     float level = 0.0f;
     for (size_t i = 0; i < input.size(); ++i)
     {
-        const float pole = input[i] > level ? 0.25f : 0.875f;
+        const float pole = input[i] > level ? 0.27f : 0.873f;
         level = std::fma (input[i], 1.0f - pole, level * pole);
         EXPECT_EQ (level, output[i]);
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, DelaysFeedbackUntilTheCoefficientIsAvailableUnlessTheAddendChanges)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setFastMath (true);
+    for (const bool overwrite : { false, true })
+    {
+        YdspIrFunction fn;
+        fn.fastMath = true;
+        fn.valueTypes.resize (7, YdspValueType::float32Type);
+        auto& ops = fn.blocks.emplace_back().insts;
+        ops = {
+            { YdspIrOp::fmaF, 4, 0, 1, 2 },
+            { YdspIrOp::loadStateF, 5, 0 },
+            { YdspIrOp::movF, overwrite ? 2 : 6, 3 },
+            { YdspIrOp::fmaF, 0, 5, 3, 4 }
+        };
+        optimizer.rebalanceMultiplyAddChains (fn);
+        EXPECT_EQ (overwrite ? 5 : 0, ops.back().a);
+        EXPECT_EQ (overwrite ? YdspIrOp::fmaF : YdspIrOp::loadStateF, ops.front().op);
+        EXPECT_EQ (overwrite ? 0 : 5, ops[overwrite ? 0 : 2].a);
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, RotatingFeedbackFusesTheMostRecentSample)
+{
+    const auto source = fmaPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float a = 1.53, b = 0.72;
+            state float z1, z2;
+            process {
+                let y = in + (a * z1 - b * z2);
+                z2 = z1;
+                z1 = y;
+                out = y;
+            }
+        }
+    )YDSP");
+    std::vector<float> input (64);
+    input.front() = 1.0f;
+    const auto output = fmaRun (source, input);
+    ASSERT_EQ (input.size(), output.size());
+    float z1 = 0.0f, z2 = 0.0f;
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        const float y = input[i] + std::fma (1.53f, z1, -0.72f * z2);
+        EXPECT_EQ (y, output[i]) << i;
+        z2 = z1;
+        z1 = y;
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, BinaryGateFusesTheReturningLevel)
+{
+    const auto source = fmaPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float attack = 0.27, release = 0.873;
+            state float level;
+            process {
+                let gate = abs (max (float (select (in > 0.5, 1, 0)), select (in < 0.0, 1.0, 0.0)));
+                let pole = select (gate > level, attack, release);
+                level = gate * (1.0 - pole) + level * pole;
+                out = level;
+            }
+        }
+    )YDSP");
+    const std::vector<float> input { 1.0f, 0.0f, -1.0f, 0.25f, 1.0f, 1.0f, 0.0f, -0.5f };
+    const auto output = fmaRun (source, input);
+    ASSERT_EQ (input.size(), output.size());
+    float level = 0.0f;
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        const bool open = input[i] > 0.5f || input[i] < 0.0f;
+        level = std::fma (level, open ? 0.27f : 0.873f, open ? 1.0f - 0.27f : 0.0f);
+        EXPECT_EQ (level, output[i]);
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, LadderFeedbackRetainsTheInputAndReturningState)
+{
+    const auto source = fmaPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float amount = 0.17, feedback = -1.75;
+            state float a, b, c, d;
+            process {
+                let pole = 1.0 - amount;
+                a = pole * a + amount * (in + feedback * d);
+                b = pole * b + amount * a;
+                c = pole * c + amount * b;
+                d = pole * d + amount * c;
+                out = d;
+            }
+        }
+    )YDSP");
+    std::vector<float> input (4096);
+    input[0] = 1.0f;
+    input[27] = -0.5f;
+    const auto output = fmaRun (source, input);
+    ASSERT_EQ (input.size(), output.size());
+    double stages[4] {};
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        double x = input[i] - 1.75 * stages[3];
+        for (auto& stage : stages)
+        {
+            stage += 0.17 * (x - stage);
+            x = stage;
+        }
+        EXPECT_NEAR (x, output[i], 1e-7) << i;
     }
 }
 

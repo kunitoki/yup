@@ -295,14 +295,13 @@ bool YdspOptimizer::ifConversion (YdspIrFunction& fn, bool speculateLoopInvarian
         if (std::get<0> (thenArm) < 0 || std::get<0> (elseArm) < 0 || std::get<0> (thenArm) != std::get<0> (elseArm))
             continue;
 
-        // A `?:` promises that only the chosen arm is evaluated. Selecting
-        // between two values that already exist evaluates nothing, so that is
-        // the one shape of it a select may replace.
-        const auto onlyNamesAValue = [] (const YdspIrBlock& arm, size_t numTemporaries)
+        // A short-circuit test may compare already available values, but
+        // never speculate the expressions that produce those values.
+        const auto onlyNamesAValue = [&fn] (const YdspIrBlock& arm, size_t numTemporaries)
         {
-            return std::all_of (arm.insts.begin(), arm.insts.begin() + static_cast<std::ptrdiff_t> (numTemporaries), [] (const YdspIrInst& inst)
+            return std::all_of (arm.insts.begin(), arm.insts.begin() + static_cast<std::ptrdiff_t> (numTemporaries), [&fn] (const YdspIrInst& inst)
             {
-                return isConstantOp (inst.op);
+                return isConstantOp (inst.op) || (fn.fastMath && isFloatComparison (inst.op));
             });
         };
 

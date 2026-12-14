@@ -2101,7 +2101,7 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
         }
 
         // Collect candidate state-array and stream accesses indexed by loop.induction
-        // (or by a loop-invariant offset + loop.induction for streams).
+        // or by a loop-invariant offset + loop.induction.
         // Key: (kindInt, baseOrSlot, isInput, offsetValue)
         using PtrKey = std::tuple<int, int, bool, int>;
 
@@ -2142,8 +2142,15 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
 
                 if (isArrayLoad || isArrayStore)
                 {
+                    int offsetVal = -1;
                     if (inst.a != loop.induction)
-                        continue;
+                    {
+                        const auto offset = streamOffsets.find (inst.a);
+                        if (offset == streamOffsets.end() || offset->second.block != b || offset->second.instIndex >= i
+                            || ! insts[offset->second.instIndex].overflowFreeIntegerArithmetic)
+                            continue;
+                        offsetVal = offset->second.baseValue;
+                    }
 
                     const int valueId = isArrayLoad ? inst.result : inst.b;
 
@@ -2154,13 +2161,14 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
                     const uint32_t elemBytes = is64BitValueType (type) ? 8u : 4u;
                     const int baseOffset = stateArrayBase (type, inst.memIndex);
 
-                    const PtrKey key { 0, baseOffset, false, -1 };
+                    const PtrKey key { 0, baseOffset, false, offsetVal };
                     auto& entry = candidates[key];
 
                     if (entry.positions.empty())
                     {
                         entry.pointer.kind = LoopPointer::Kind::stateArray;
                         entry.pointer.baseOffset = baseOffset;
+                        entry.pointer.offsetValue = offsetVal;
                         entry.pointer.elemBytes = elemBytes;
                     }
                     else if (entry.pointer.elemBytes != elemBytes)
@@ -2169,6 +2177,8 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
                     }
 
                     entry.positions.push_back (pos);
+                    if (offsetVal >= 0)
+                        entry.replacedOffsetValues.push_back (inst.a);
                     entry.refs += referenceCost (b);
                     continue;
                 }
@@ -3690,9 +3700,31 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
             emitTranscendentalCall (fn, inst, false);
             return true;
 
+        case YdspIrOp::fmodF:
+            if constexpr (! Traits::isX64)
+            {
+                if (fn.fastMath && ! isVectorValue (inst.result) && valueTypes[inst.result] == YdspValueType::float32Type)
+                {
+                    // A phasor often wraps exactly once. For y <= x < 2*y, x-y is exact.
+                    const auto slow = cc->new_label();
+                    const auto done = cc->new_label();
+                    const auto remainder = cc->new_vec_s();
+                    cc->fcmp (fp (inst.a), fp (inst.b));
+                    cc->b (asmjit::arm::CondCode::kLT, slow);
+                    cc->fsub (remainder, fp (inst.a), fp (inst.b));
+                    cc->fcmp (remainder, fp (inst.b));
+                    cc->b (asmjit::arm::CondCode::kPL, slow);
+                    moveFloat (fp (inst.result), remainder);
+                    cc->b (done);
+                    cc->bind (slow);
+                    emitTranscendentalCall (fn, inst, true);
+                    cc->bind (done);
+                    return true;
+                }
+            }
+            [[fallthrough]];
         case YdspIrOp::powF:
         case YdspIrOp::atan2F:
-        case YdspIrOp::fmodF:
             emitTranscendentalCall (fn, inst, true);
             return true;
 

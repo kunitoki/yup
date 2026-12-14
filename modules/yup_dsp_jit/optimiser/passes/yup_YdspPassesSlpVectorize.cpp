@@ -2967,4 +2967,232 @@ bool YdspOptimizer::slpVectorize (YdspIrFunction& fn)
     return changed;
 }
 
+void YdspOptimizer::packStateSections (YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    if (! fn.isSampleMode || fn.isInit || fn.isEventHandler || fn.blocks.size() < 4 || fn.blocks[0].term != YdspIrTerm::fallthrough
+        || fn.blocks[1].term != YdspIrTerm::branchIf || fn.blocks[1].termTarget != 2
+        || fn.blocks[1].termTarget2 != static_cast<int> (fn.blocks.size()) - 1)
+        return;
+
+    for (size_t b = 2; b < fn.blocks.size(); ++b)
+        if (fn.blocks[b].termTarget == 0 || fn.blocks[b].termTarget2 == 0
+            || fn.blocks[b].termTarget == 2 || fn.blocks[b].termTarget2 == 2)
+            return;
+
+    const YdspValueUseCounts counts (fn);
+    std::vector<int> accesses (fn.float32Scalars);
+    for (const auto& block : fn.blocks)
+        for (const auto& op : block.insts)
+            if (op.op == Op::loadStateF || op.op == Op::storeStateF)
+            {
+                const int slot = op.op == Op::loadStateF ? op.a : op.memIndex;
+                if (slot < 0 || slot >= fn.float32Scalars || fn.laneCountOf (op.op == Op::loadStateF ? op.result : op.a) != 1)
+                    return;
+                ++accesses[slot];
+            }
+
+    auto& ops = fn.blocks[2].insts;
+    auto& entry = fn.blocks.front().insts;
+    auto& exit = fn.blocks.back().insts;
+    std::vector<int> def (fn.valueTypes.size(), -2);
+    for (const auto& op : entry)
+        if (op.result >= 0)
+            def[op.result] = -1;
+    for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+        if (ops[i].result >= 0)
+            def[ops[i].result] = i;
+
+    // A section owns two private states. Only move it across other
+    // independent sections, and only when all its inputs are available.
+    struct Section
+    {
+        int start, end;
+        bool packed = false;
+    };
+    std::vector<Section> sections;
+    for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+    {
+        if (ops[i].op != Op::loadStateF)
+            continue;
+        int slots[2] {};
+        int loads = 0, stores = 0;
+        for (int j = i; j < static_cast<int> (ops.size()) && j < i + 48; ++j)
+        {
+            const auto& op = ops[j];
+            if (op.keepsSeparateRounding || (op.result >= 0 && (! counts.definedOnce (op.result) || fn.laneCountOf (op.result) != 1
+                                   || fn.valueTypes[op.result] != YdspValueType::float32Type)))
+                break;
+            if (op.op == Op::loadStateF && loads < 2 && accesses[op.a] == 2)
+                slots[loads++] = op.a;
+            else if (op.op == Op::storeStateF && loads == 2 && op.memIndex == slots[stores]
+                     && def[op.a] >= i && ops[def[op.a]].op != Op::loadStateF)
+                ++stores;
+            else if (op.op != Op::addF && op.op != Op::subF && op.op != Op::mulF)
+                break;
+
+            const auto available = [&] (int v)
+            {
+                return v < 0 || (def[v] >= -1 && def[v] < j && counts.definedOnce (v)
+                                 && fn.valueTypes[v] == YdspValueType::float32Type && fn.laneCountOf (v) == 1);
+            };
+            if (op.op != Op::loadStateF && (! available (op.a) || ! available (op.b)))
+                break;
+            if (stores == 2)
+            {
+                if (j >= i + 12)
+                    sections.push_back ({ i, j });
+                i = j;
+                break;
+            }
+        }
+    }
+
+    fn.valueLanes.resize (fn.valueTypes.size(), 1);
+    const auto id = [&] (int lanes)
+    {
+        fn.valueTypes.push_back (YdspValueType::float32Type);
+        fn.valueLanes.push_back (lanes);
+        return static_cast<int> (fn.valueTypes.size()) - 1;
+    };
+    std::vector<YdspIrInst> out, writeback;
+    std::map<std::array<int, 4>, int> packs;
+    int cursor = 0;
+    for (auto& first : sections)
+    {
+        if (first.packed)
+        {
+            out.insert (out.end(), ops.begin() + cursor, ops.begin() + first.start);
+            cursor = first.end + 1;
+            continue;
+        }
+        Section* group[4] {};
+        int n = 0;
+        for (auto& s : sections)
+        {
+            if (s.packed || s.start < first.start || s.end - s.start != first.end - first.start)
+                continue;
+            bool same = true;
+            for (int k = 0; k <= s.end - s.start && same; ++k)
+            {
+                const auto& a = ops[first.start + k];
+                const auto& b = ops[s.start + k];
+                const auto matches = [&] (int x, int y)
+                {
+                    if (x < 0 || y < 0)
+                        return x == y;
+                    return def[x] < first.start ? def[y] < first.start
+                                                : def[x] - first.start == def[y] - s.start;
+                };
+                same = a.op == b.op
+                    && (a.op == Op::loadStateF || (matches (a.a, b.a) && matches (a.b, b.b)));
+            }
+            if (same)
+                group[n++] = &s;
+            if (n == 4)
+                break;
+        }
+        if (n != 4)
+            continue;
+
+        out.insert (out.end(), ops.begin() + cursor, ops.begin() + first.start);
+        cursor = first.end + 1;
+        std::vector<int> values (first.end - first.start + 1, -1);
+        int state[2] {}, loads = 0;
+        std::vector<YdspIrInst> updates;
+        for (int k = 0; k <= first.end - first.start; ++k)
+        {
+            const auto& op = ops[first.start + k];
+            const auto operand = [&] (int YdspIrInst::* field)
+            {
+                const int v = op.*field;
+                if (def[v] >= first.start)
+                    return values[def[v] - first.start];
+                std::array<int, 4> key;
+                for (int lane = 0; lane < 4; ++lane)
+                    key[lane] = ops[group[lane]->start + k].*field;
+                if (auto it = packs.find (key); it != packs.end())
+                    return it->second;
+                if (std::all_of (key.begin(), key.end(), [v] (int x) { return x == v; }))
+                {
+                    const int r = id (4);
+                    out.push_back ({ Op::vsplat, r, v });
+                    return packs[key] = r;
+                }
+                const bool invariant = std::all_of (key.begin(), key.end(), [&] (int x) { return def[x] < 0; });
+                auto& target = invariant ? entry : out;
+                int r = -1;
+                for (int lane = 0; lane < 4; ++lane)
+                {
+                    const int next = id (4);
+                    target.push_back ({ Op::vinsertF, next, r, key[lane], -1, lane });
+                    r = next;
+                }
+                return packs[key] = r;
+            };
+            if (op.op == Op::loadStateF)
+            {
+                int r = -1;
+                state[loads++] = k;
+                for (int lane = 0; lane < 4; ++lane)
+                {
+                    const int scalar = id (1), next = id (4);
+                    entry.push_back ({ Op::loadStateF, scalar, ops[group[lane]->start + k].a });
+                    entry.push_back ({ Op::vinsertF, next, r, scalar, -1, lane });
+                    r = next;
+                }
+                values[k] = r;
+            }
+            else if (op.op == Op::storeStateF)
+            {
+                const int index = ops[first.start + state[0]].a == op.memIndex ? state[0] : state[1];
+                const int r = values[index];
+                const int next = operand (&YdspIrInst::a);
+                updates.push_back ({ Op::movF, r, next });
+                for (int lane = 0; lane < 4; ++lane)
+                {
+                    const int scalar = id (1);
+                    writeback.push_back ({ Op::vextractF, scalar, r, -1, -1, lane });
+                    writeback.push_back ({ Op::storeStateF, -1, scalar, -1, -1, ops[group[lane]->start + index].a });
+                }
+            }
+            else
+            {
+                values[k] = id (4);
+                const bool swap = op.op == Op::mulF && def[op.a] < 0;
+                const int a = operand (swap ? &YdspIrInst::b : &YdspIrInst::a);
+                const int b = operand (swap ? &YdspIrInst::a : &YdspIrInst::b);
+                out.push_back ({ op.op, values[k], a, b });
+            }
+            if (op.result >= 0)
+            {
+                std::array<int, 4> key;
+                for (int lane = 0; lane < 4; ++lane)
+                {
+                    key[lane] = ops[group[lane]->start + k].result;
+                    out.push_back ({ Op::vextractF, ops[group[lane]->start + k].result, values[k], -1, -1, lane });
+                }
+                if (op.op != Op::loadStateF)
+                    packs[key] = values[k];
+            }
+        }
+        out.insert (out.end(), updates.begin(), updates.end());
+        for (auto* s : group)
+        {
+            s->packed = true;
+            for (int j = s->start; j <= s->end; ++j)
+                if (ops[j].result >= 0)
+                    def[ops[j].result] = first.start;
+        }
+    }
+    if (writeback.empty())
+        return;
+    out.insert (out.end(), ops.begin() + cursor, ops.end());
+    ops = std::move (out);
+    exit.insert (exit.begin(), writeback.begin(), writeback.end());
+    fn.vectorized = true;
+    fn.vectorWidth = 4;
+    deadCodeElimination (fn);
+}
+
 } // namespace yup

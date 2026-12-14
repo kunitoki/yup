@@ -429,6 +429,7 @@ struct YdspIrLoop
     // but the header and body blocks are empty and fall through, so there is no
     // longer a region for a backend to recover around them.
     bool unrolled = false;
+    int settledFallback = -1; // original sample header for a fixed-control specialization
 };
 
 //==============================================================================

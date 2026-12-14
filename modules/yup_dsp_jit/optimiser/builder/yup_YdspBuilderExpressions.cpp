@@ -312,7 +312,7 @@ int YdspIrBuilder::lowerIdentifier (const String& name, const YdspLocation& loca
                 // Reuse nearby reads without keeping a whole filter bank live.
                 const auto& insts = fn.blocks[static_cast<size_t> (currentBlock)].insts;
                 const int slot = stateScalarSlot (state);
-                for (size_t i = insts.size(); i > 0 && insts.size() - i < 16; --i)
+                for (size_t i = insts.size(); i > 0 && insts.size() - i < 32; --i)
                 {
                     const auto& inst = insts[i - 1];
                     if (inst.op == YdspIrOp::storeStateF && inst.memIndex == slot)

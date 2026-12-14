@@ -2251,6 +2251,31 @@ TEST (YdspAsmJitCodegenTests, CompilesLogicalOperators)
     dumpAsmOnFailureCodegen (kernel);
 }
 
+TEST (YdspAsmJitCodegenTests, FastFmodPreservesWrapBoundariesAndFallbacks)
+{
+    YdspDiagnostics diagnostics;
+    auto kernel = compileKernel (R"YDSP(
+        processor Wrap { input stream in; output stream out; process { out = fmod (in, 3.25); } }
+        graph G { input stream x; output stream y; node f = Wrap; connection { x -> f.in; f.out -> y; } }
+    )YDSP", "Wrap", diagnostics, true);
+    ASSERT_NE (nullptr, kernel.fn) << diagnostics.toString();
+    const std::vector<float> input {
+        -6.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, std::nextafter (3.25f, 4.0f),
+        std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, 5.0f, std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), 4.0f
+    };
+    const auto output = runKernel (kernel, input, static_cast<int> (input.size()));
+    ASSERT_EQ (input.size(), output.size());
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        const auto expected = std::fmod (input[i], 3.25f);
+        if (std::isnan (expected))
+            EXPECT_TRUE (std::isnan (output[i]));
+        else
+            EXPECT_EQ (std::bit_cast<uint32> (expected), std::bit_cast<uint32> (output[i])) << i;
+    }
+}
+
 TEST (YdspAsmJitCodegenTests, CompilesFmodIntrinsic)
 {
     YdspDiagnostics diagnostics;

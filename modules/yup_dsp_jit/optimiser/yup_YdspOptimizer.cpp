@@ -533,9 +533,17 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     {
         removeUnreachableBlocks (fn);
         detail::mergeStraightLineBlocks (fn);
+        if (fastMath && fn.isSampleMode && fn.loops.size() == 1)
+            for (int round = 0; round < 4 && fn.blocks.size() > 4 && ifConversion (fn); ++round)
+            {
+                removeUnreachableBlocks (fn);
+                detail::mergeStraightLineBlocks (fn);
+            }
 
         if (distributeSampleLoop (fn))
             deadCodeElimination (fn);
+        if (fastMath && fn.directFloatState)
+            specializeControlArrays (fn);
 
         const int effectiveWidth = (fn.vectorMathEnabled && vectorWidth > 4 && functionUsesSleefVectorMath (fn))
                                      ? 4
@@ -569,6 +577,10 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
         deadCodeElimination (fn);
     }
 
+    // Coalesce duplicate histories before choosing which arrays fit in registers.
+    if (fastMath && ! fn.isSampleMode && unrollingEnabled)
+        mergePrivateHistories (fn);
+
     // Promote small constant-indexed state arrays exposed by loop unrolling
     // (for example, unrolled biquad cascades) before SLP vectorizes copies.
     if (unrollingEnabled && promoteStateArrays (fn))
@@ -580,6 +592,10 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // Pack parallel unrolled / scalar chains (Reverb combs, parallel filters)
     // once unrolling has exposed them and before fast-math lowering expands
     // transcendentals into polynomial sequences.
+    const bool delayedMix = fastMath && vectorizationEnabled && vectorWidth == 4
+                         && targetHasPackedFusedMultiplyAdd && widenDelayedMix (fn);
+    if (fn.directFloatState && fastMath && vectorizationEnabled && vectorWidth == 4 && targetHasPackedFusedMultiplyAdd)
+        packStateSections (fn);
     if (vectorizationEnabled && ! fn.isEventHandler && slpVectorize (fn))
         deadCodeElimination (fn);
 
@@ -628,6 +644,21 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
     // After the fold, which leaves a carried counter incremented in place.
     formAdvanceWrap (fn);
+    if (fn.directFloatState && fastMath)
+        for (auto& block : fn.blocks)
+            for (size_t i = 1; i < block.insts.size(); ++i)
+            {
+                const auto& store = block.insts[i - 1];
+                auto& load = block.insts[i];
+                if (store.op == YdspIrOp::storeStateF && load.op == YdspIrOp::loadStateF && store.memIndex == load.a
+                    && fn.valueTypes[store.a] == fn.valueTypes[load.result] && fn.laneCountOf (store.a) == fn.laneCountOf (load.result))
+                {
+                    load.op = YdspIrOp::movF;
+                    load.a = store.a;
+                }
+            }
+    if (fastMath && targetHasFusedMultiplyAdd)
+        splitAllpassCascade (fn);
 
     // Split constants used in one interval between calls, and parameter loads
     // used only after the last call, out of the calls' live ranges.
@@ -639,18 +670,174 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
     localizeHighPressureStateIndices (fn);
 
-    // Scheduling across a large bank separates each section's loads from its consumers.
-    if (! fn.directFloatState)
+    if (! fn.directFloatState && ! delayedMix)
         scheduleInstructions (fn);
 
     if (tapMirroringEnabled && unrollingEnabled && mirrorTapHistory (fn))
         deadCodeElimination (fn);
 
-    // Finally, drop blocks that became unreachable during lowering (the joins
-    // of if/else regions whose both arms return early). Their dangling edges to
-    // live blocks would otherwise reach the register allocator's liveness pass
-    // as a block it never allocated liveness bits for.
     removeUnreachableBlocks (fn);
+}
+
+void YdspOptimizer::specializeControlArrays (YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    if (fn.blocks.size() != 7 || fn.loops.size() != 2 || fn.isEventHandler || ! fn.isSampleMode
+        || fn.blocks[0].term != YdspIrTerm::fallthrough || fn.blocks[1].term != YdspIrTerm::branchIf
+        || fn.blocks[1].termTarget != 2 || fn.blocks[1].termTarget2 != 6
+        || fn.blocks[2].term != YdspIrTerm::fallthrough || fn.blocks[3].term != YdspIrTerm::branchIf
+        || fn.blocks[3].termTarget != 4 || fn.blocks[3].termTarget2 != 5
+        || fn.blocks[4].term != YdspIrTerm::branch || fn.blocks[4].termTarget != 3
+        || fn.blocks[5].term != YdspIrTerm::branch || fn.blocks[5].termTarget != 1
+        || fn.blocks[6].term != YdspIrTerm::fallthrough)
+        return;
+
+    auto& inner = fn.loops[fn.loops[0].headerBlock == 3 ? 0 : 1];
+    auto& outer = fn.loops[fn.loops[0].headerBlock == 3 ? 1 : 0];
+    const auto n = inner.bound.constant;
+    if (outer.headerBlock != 1 || outer.exitBlock != 6 || outer.bound.kind != YdspLoopBoundKind::blockSize
+        || inner.headerBlock != 3 || inner.exitBlock != 5 || inner.bound.kind != YdspLoopBoundKind::constant
+        || n < 4 || n > 32 || fn.blocks[3].insts.size() != 1 || fn.blocks[3].insts.front().op != Op::ltI)
+        return;
+
+    auto& prefix = fn.blocks[2];
+    auto& entry = fn.blocks.front().insts;
+    const auto& body = fn.blocks[4].insts;
+    if (prefix.insts.empty() || prefix.insts.back().op != Op::movI || prefix.insts.back().result != inner.induction
+        || body.size() < 3 || body.back().op != Op::movI || body.back().result != inner.induction
+        || body[body.size() - 2].op != Op::addI || body[body.size() - 2].a != inner.induction
+        || body[body.size() - 2].result != body.back().a)
+        return;
+
+    const YdspValueUseCounts counts (fn);
+    std::vector<bool> available (fn.valueTypes.size());
+    std::vector<bool> local (fn.valueTypes.size());
+    for (const auto& op : entry)
+        if (counts.definedOnce (op.result))
+            available[op.result] = true;
+
+    const auto& comparison = fn.blocks[3].insts.front();
+    if (comparison.a != inner.induction || ! available[comparison.b] || ! available[prefix.insts.back().a]
+        || ! available[body[body.size() - 2].b])
+        return;
+
+    auto split = std::find_if (prefix.insts.begin(), prefix.insts.end(), [] (const auto& op) { return op.op == Op::storeStateArrayF; });
+    if (split == prefix.insts.end())
+        return;
+    for (auto it = split; it != prefix.insts.end() - 1; ++it)
+        if (it->op != Op::storeStateArrayF || ! available[it->a] || ! available[it->b])
+            return;
+
+    std::set<int> reads, writes;
+    bool expensive = false;
+    for (size_t i = 0; i + 2 < body.size(); ++i)
+    {
+        const auto& op = body[i];
+        if (op.op == Op::loadStateArrayF || op.op == Op::storeStateArrayF)
+        {
+            if (op.a != inner.induction || (op.op == Op::storeStateArrayF && ! available[op.b]))
+                return;
+            (op.op == Op::loadStateArrayF ? reads : writes).insert (op.memIndex);
+        }
+        else
+        {
+            if (op.op != Op::addF && op.op != Op::subF && op.op != Op::mulF
+                && op.op != Op::minF && op.op != Op::maxF && op.op != Op::expF)
+                return;
+            if (! available[op.a] || (op.b >= 0 && ! available[op.b]))
+                return;
+            expensive |= op.op == Op::expF;
+        }
+        if (op.result >= 0)
+        {
+            if (! counts.definedOnce (op.result) || fn.valueTypes[op.result] != YdspValueType::float32Type)
+                return;
+            available[op.result] = true;
+            local[op.result] = true;
+        }
+    }
+    if (! expensive)
+        return;
+
+    bool escapes = false;
+    forEachValueUse (fn, [&] (int block, int, int, int value)
+    {
+        if (block != 4 && (local[value] || (value == inner.induction && block != 3)))
+            escapes = true;
+    });
+    if (escapes)
+        return;
+
+    for (const auto& op : fn.blocks[5].insts)
+        if (op.op == Op::storeStateArrayF)
+            return;
+    std::vector<int> feedback;
+    for (int base : reads)
+    {
+        if (! writes.count (base))
+            continue;
+        if (std::none_of (fn.stateArrays.begin(), fn.stateArrays.end(), [&] (const auto& array)
+            { return array.base == base && array.type == YdspValueType::float32Type && array.length == n; }))
+            return;
+        feedback.push_back (base);
+    }
+    if (feedback.empty() || feedback.size() * n > 32)
+        return;
+
+    fn.valueLanes.resize (fn.valueTypes.size(), 1);
+    {
+        YdspIrBlock setup, check, compare;
+        setup.insts.assign (split, prefix.insts.end());
+        prefix.insts.erase (split, prefix.insts.end());
+        const auto emit = [&] (auto& ops, Op op, YdspValueType type, int a = -1, int b = -1, int base = -1)
+        {
+            const int id = static_cast<int> (fn.valueTypes.size());
+            fn.valueTypes.push_back (type);
+            fn.valueLanes.push_back (1);
+            ops.push_back ({ op, id, a, b, -1, base });
+            return id;
+        };
+        const auto integer = YdspValueType::int32Type;
+        const auto real = YdspValueType::float32Type;
+        const auto boolean = YdspValueType::boolType;
+        const int zero = emit (entry, Op::constI, integer);
+        const int run = emit (entry, Op::constI, integer);
+        entry.back().ivalue = 1;
+        int dirty = -1;
+        for (int i = 0; i < n; ++i)
+        {
+            const int index = emit (entry, Op::constI, integer);
+            entry.back().ivalue = i;
+            for (int base : feedback)
+            {
+                const int before = emit (entry, Op::loadStateArrayF, real, index, -1, base);
+                const int after = emit (compare.insts, Op::loadStateArrayF, real, index, -1, base);
+                const int a = emit (compare.insts, Op::bitcastFtoI, integer, before);
+                const int b = emit (compare.insts, Op::bitcastFtoI, integer, after);
+                const int diff = emit (compare.insts, Op::xorI, integer, a, b);
+                dirty = dirty < 0 ? diff : emit (compare.insts, Op::orI, integer, dirty, diff);
+            }
+        }
+        compare.insts.push_back ({ Op::movI, run, dirty });
+        prefix.term = YdspIrTerm::branchIf;
+        prefix.termCond = emit (prefix.insts, Op::neI, boolean, run, zero);
+        prefix.termTarget = 3;
+        prefix.termTarget2 = 8;
+        check.term = YdspIrTerm::branchIf;
+        check.termCond = emit (check.insts, Op::eqI, boolean, outer.induction, zero);
+        check.termTarget = 7;
+        check.termTarget2 = 8;
+        fn.blocks[1].termTarget2 = 9;
+        fn.blocks[3].termTarget = 5;
+        fn.blocks[3].termTarget2 = 6;
+        fn.blocks[4].termTarget = 4;
+        fn.blocks.insert (fn.blocks.begin() + 3, std::move (setup));
+        fn.blocks.insert (fn.blocks.begin() + 6, std::move (check));
+        fn.blocks.insert (fn.blocks.begin() + 7, std::move (compare));
+        inner.headerBlock = 4;
+        inner.exitBlock = 6;
+        outer.exitBlock = 9;
+    }
 }
 
 } // namespace yup

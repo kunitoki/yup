@@ -191,12 +191,26 @@ A few consequences are worth knowing when you write a patch:
 - **Large filter banks on ARM64 and x64.** For sample processors with at least
   128 scalar `float` states, the JIT accesses those states directly on ASIMD,
   SSE2 and AVX2 and keeps each section's instructions together to reduce stack spills.
+  In fast mode, four independent two-state sections can share a SIMD register
+  for each state, even when their coefficients differ. For a bank of smoothed
+  gains, the first sample can also establish that the control arrays have
+  settled. A new block always runs the first update again.
 - **A `process block` keeps scalar state in registers too.** It is read once
   and written back once, so a recurrence written inside a
   `for n in 0..blockSize` loop does not go through memory on every sample.
+  In fast mode, adjacent filter stages can also share a private history
+  when both cells start at zero and always receive the same sample.
+- **Long allpass cascades.** In fast mode, a mono chain of independent delay
+  lines can run in batches that keep the write heads in registers. The batches
+  reuse the output buffer, so they need no extra scratch space.
+- **Feedback delay matrices.** Fast mode can process four frames at once when
+  the taps and write head have contiguous, nonoverlapping windows and the
+  saved feedback matches the tap history. Short delays, wraps and mismatched
+  history use the original sample loop.
 - **Settled controls.** In fast mode a sample loop can check whether a
   group of input-independent smoothers would leave every state bit unchanged.
-  If so, their coefficients are computed once for that span. A parameter
+  If so, their coefficients and fixed delay taps are computed once for that
+  span. Delay heads and buffer accesses still run in sample order. A parameter
   change or a still-moving smoother keeps the per-sample updates.
 - **Coefficients computed in the process body run once per block.** Anything
   that depends only on parameters, the sample rate and constants - a `tan`, an

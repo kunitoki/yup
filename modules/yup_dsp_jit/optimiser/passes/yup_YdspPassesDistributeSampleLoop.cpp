@@ -138,7 +138,7 @@ public:
         if (fn.fastMath && specializeSettledControls (origLoop))
             return true;
 
-        if (! partitionStages())
+        if (readsAfterOutput || ! partitionStages())
             return false;
 
         rewrite (origLoop, blockSizeVal);
@@ -146,6 +146,7 @@ public:
     }
 
 private:
+    bool readsAfterOutput = false;
     static constexpr int chunkSize = 64;
     static constexpr int minVectorizableFloatOps = 4;
     static constexpr size_t maxBoundaryScalarsPerStage = 2;
@@ -496,8 +497,7 @@ private:
                     return false;
 
                 case YdspIrOp::loadInput:
-                    if (sawStoreOutput)
-                        return false;
+                    readsAfterOutput |= sawStoreOutput;
                     break;
 
                 case YdspIrOp::storeOutput:
@@ -767,8 +767,11 @@ private:
             if (importedToStage2[i])
                 stage2Imports.push_back (static_cast<int> (i));
 
+        // A substantial nonlinear output stage can amortize a third scratch stream.
+        const bool heavyOutput = fn.fastMath && stage2Imports.size() == 3
+                              && stage2Transcendentals > 0 && stage2FloatOps >= 2 * minVectorizableFloatOps;
         useStage2 = allStoresInStage2
-                 && boundaryFits (stage2Imports.size(), stage2Transcendentals, stage2FloatOps);
+                 && (heavyOutput || boundaryFits (stage2Imports.size(), stage2Transcendentals, stage2FloatOps));
 
         if (! useStage2)
         {
@@ -1102,11 +1105,11 @@ private:
 
     bool specializeSettledControls (const YdspIrLoop& loop)
     {
-        if (fn.blocks.size() != 4 || nodes.size() > 96 || fn.blocks[3].termTarget >= 0 || fn.blocks[3].termTarget2 >= 0)
+        if (fn.blocks.size() != 4 || nodes.size() > 2048 || fn.blocks[3].termTarget >= 0 || fn.blocks[3].termTarget2 >= 0)
             return false;
 
         // Find input-independent control recurrences, including dependencies
-        // through the back edge. Only speculate pure float32 arithmetic.
+        // through the back edge. Keep integer delay heads and all memory accesses in the loop.
         std::vector<bool> fixed (fn.valueTypes.size());
         std::vector<bool> defined (fn.valueTypes.size());
         for (const auto& inst : fn.blocks.front().insts)
@@ -1117,20 +1120,41 @@ private:
         for (const auto& node : nodes)
         {
             const auto& inst = node.inst;
-            if (! node.isVectorizableOp)
-                return false;
             if (inst.result < 0)
                 continue;
             const auto dst = static_cast<size_t> (inst.result);
-            if (defined[dst] || (node.writesCarried && (! fixed[dst] || inst.op != YdspIrOp::movF)))
+            if (defined[dst] || (node.writesCarried && (! fixed[dst] || (inst.op != YdspIrOp::movF && inst.op != YdspIrOp::movI))))
                 return false;
             defined[dst] = true;
-            fixed[dst] = ! node.isLoadInput && (! node.isVectorizableTranscendental || inst.op == YdspIrOp::expF);
+            fixed[dst] = (node.isVectorizableOp && ! node.isLoadInput)
+                      || (inst.op == YdspIrOp::selectB && fn.valueTypes[dst] == YdspValueType::boolType)
+                      || inst.op == YdspIrOp::ftoi || inst.op == YdspIrOp::addI
+                      || inst.op == YdspIrOp::minI || inst.op == YdspIrOp::maxI;
             if (node.writesCarried && inst.op == YdspIrOp::movF && node.opNode[0] < 0)
                 ++updates;
         }
         if (updates < 2)
             return false;
+
+        // Coupled recurrences such as a quadrature oscillator need not
+        // settle for the independent delay smoothers to become stationary.
+        std::vector<int> source (fixed.size(), -1);
+        for (const auto& node : nodes)
+            if (node.writesCarried && node.opNode[0] >= 0)
+                source[node.inst.result] = node.inst.result;
+        for (const auto& node : nodes)
+        {
+            const auto& inst = node.inst;
+            if (inst.result < 0 || ! fixed[inst.result])
+                continue;
+            const int operands[] { inst.a, inst.b, inst.c };
+            auto& origin = source[inst.result];
+            for (int i = 0; i < 3; ++i)
+                if (isValueIdOperand (inst.op, i) && operands[i] >= 0 && source[operands[i]] != -1)
+                    origin = origin == -1 || origin == source[operands[i]] ? source[operands[i]] : -2;
+            if (node.writesCarried && origin == -2)
+                fixed[inst.result] = false;
+        }
 
         bool changed;
         do
@@ -1180,7 +1204,7 @@ private:
         for (const auto& node : nodes)
         {
             auto inst = node.inst;
-            if (node.isLoadInput || node.isStoreOutput)
+            if ((inst.op == YdspIrOp::loadInput || inst.op == YdspIrOp::storeOutput) && inst.a == loop.induction)
                 inst.a = other.induction;
             for (int i = 0; i < 3; ++i)
                 if (node.opNode[i] >= 0)
@@ -1246,6 +1270,7 @@ private:
         other.headerBlock = 5;
         other.exitBlock = 7;
         other.id = 1;
+        other.settledFallback = fn.blocks.front().termTarget2;
         fn.loops.push_back (other);
         return true;
     }

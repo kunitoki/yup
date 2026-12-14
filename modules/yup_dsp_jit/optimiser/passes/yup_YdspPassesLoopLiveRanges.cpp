@@ -64,10 +64,14 @@ void YdspOptimizer::splitLiveRangesAtLoops (YdspIrFunction& fn)
                 && (other.headerBlock != header || other.exitBlock != exit);
         });
 
-        if (nested)
+        // A neighboring SIMD stage can otherwise spill scalar feedback on every sample.
+        const auto& body = fn.blocks[static_cast<size_t> (header + 1)].insts;
+        const bool distributed = nested && fn.fastMath && fn.vectorized && exit == header + 2
+                              && (fn.directFloatState || std::any_of (body.begin(), body.end(), [] (const auto& op) { return op.distributedStage >= 0; }));
+        if (nested && ! distributed)
             continue;
 
-        // Only worth it when a call ahead of the loop forces what is live
+        // Otherwise only worth it when a call ahead of the loop forces what is live
         // across it into the few registers a call preserves, and the loop
         // itself has no call that would do the same to the copies.
         bool callBefore = false, callInside = false;
@@ -75,7 +79,7 @@ void YdspOptimizer::splitLiveRangesAtLoops (YdspIrFunction& fn)
         for (int b = 0; b < exit; ++b)
             (inside (b) ? callInside : callBefore) |= mayCall (fn.blocks[static_cast<size_t> (b)]);
 
-        if (! callBefore || callInside)
+        if ((! callBefore && ! distributed) || callInside)
             continue;
 
         // Entered from the preheader only and left through the header only,
@@ -151,6 +155,8 @@ void YdspOptimizer::splitLiveRangesAtLoops (YdspIrFunction& fn)
 
             const auto type = fn.valueTypes[value];
             const auto lanes = fn.valueLanes[value];
+            if (distributed && ((! fn.directFloatState && lanes != 1) || ! isFloatValueType (type) || ! crossesIn))
+                continue;
 
             // A value first written after the loop has nothing to bring in,
             // and packed masks have no move.
