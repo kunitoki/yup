@@ -570,6 +570,7 @@ protected:
     std::set<int> elidedIntegerConstants;
     std::set<int> elidedFloatConstants;
     std::set<YdspInstPosition> zeroVectorSplats;
+    std::map<int, std::pair<int, int>> packedGainLanes;
     std::map<YdspInstPosition, int> fusedProductSubtracts;
     std::set<YdspInstPosition> elidedNegations;
     std::map<YdspInstPosition, std::vector<int>> gatherChains; // last insert -> the scalar of each lane

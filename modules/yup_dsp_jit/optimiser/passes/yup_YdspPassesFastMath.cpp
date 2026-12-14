@@ -444,10 +444,10 @@ public:
         return selectF (overflow, constF (std::numeric_limits<float>::infinity(), lanes), res, lanes, dst);
     }
 
-    int emitLogCore (int x, int lanes)
+    int emitLogCore (int x, int lanes, bool clamped = false)
     {
         // Keep the fast path in the normal range.
-        const auto safeX = maxF (x, constF (1.17549435e-38f, lanes), lanes);
+        const auto safeX = clamped ? x : maxF (x, constF (1.17549435e-38f, lanes), lanes);
         const auto bits = emitBitcastFtoI (safeX, lanes);
 
         // Start each bin at the first float above 1/sqrt(2). The signed
@@ -474,19 +474,25 @@ public:
         return addF (eHi, addF (eLo, lm, lanes), lanes);
     }
 
-    void lowerLog (int x, bool base10, int lanes, int dst)
+    void lowerLog (int x, bool base10, int lanes, int dst, bool clamped)
     {
-        auto logVal = emitLogCore (x, lanes);
+        auto logVal = emitLogCore (x, lanes, clamped);
 
         if (base10)
             logVal = mulF (logVal, constF (0.4342944819032518f, lanes), lanes);
+
+        const auto belowInfinity = cmpF (YdspIrOp::ltF, x, constF (std::numeric_limits<float>::infinity(), lanes), lanes);
+        if (clamped)
+        {
+            selectF (belowInfinity, logVal, x, lanes, dst);
+            return;
+        }
 
         const auto zero = constF (0.0f, lanes);
         const auto isZero = cmpF (YdspIrOp::eqF, x, zero, lanes);
         const auto isNeg = cmpF (YdspIrOp::ltF, x, zero, lanes);
 
         const auto zeroHandled = selectF (isZero, constF (-std::numeric_limits<float>::infinity(), lanes), logVal, lanes);
-        const auto belowInfinity = cmpF (YdspIrOp::ltF, x, constF (std::numeric_limits<float>::infinity(), lanes), lanes);
         const auto positiveHandled = selectF (belowInfinity, zeroHandled, x, lanes);
         selectF (isNeg, constF (std::numeric_limits<float>::quiet_NaN(), lanes), positiveHandled, lanes, dst);
     }
@@ -539,11 +545,15 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
         return false;
 
     int maxResultId = -1;
+    bool hasLog = false;
 
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
+        {
+            hasLog |= inst.op == YdspIrOp::logF || inst.op == YdspIrOp::log10F;
             if (inst.result > maxResultId)
                 maxResultId = inst.result;
+        }
 
     if (maxResultId >= 0 && static_cast<size_t> (maxResultId) >= fn.valueTypes.size())
         fn.valueTypes = resolveValueTypes (fn);
@@ -571,6 +581,26 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
 
         return true;
     };
+
+    // Level detectors often clamp to a positive floor before converting to dB.
+    std::unordered_set<int> positiveFloors;
+    if (hasLog)
+    {
+        const YdspValueUseCounts counts (fn);
+        std::unordered_set<int> constants;
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
+            {
+                if (! counts.definedOnce (inst.result))
+                    continue;
+
+                if ((inst.op == YdspIrOp::constF && static_cast<float> (inst.fvalue) >= std::numeric_limits<float>::min())
+                    || (inst.op == YdspIrOp::vsplat && constants.count (inst.a)))
+                    constants.insert (inst.result);
+                else if (inst.op == YdspIrOp::maxF && (constants.count (inst.a) || constants.count (inst.b)))
+                    positiveFloors.insert (inst.result);
+            }
+    }
 
     const auto findConstPreheader = [&fn, &isEligible] (int blockIndex) -> int
     {
@@ -679,11 +709,8 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
                     break;
 
                 case YdspIrOp::logF:
-                    builder.lowerLog (a, false, lanes, inst.result);
-                    break;
-
                 case YdspIrOp::log10F:
-                    builder.lowerLog (a, true, lanes, inst.result);
+                    builder.lowerLog (a, inst.op == YdspIrOp::log10F, lanes, inst.result, positiveFloors.count (inst.a) != 0);
                     break;
 
                 case YdspIrOp::powF:

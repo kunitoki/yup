@@ -2159,6 +2159,68 @@ TEST (YdspVectorizerTests, WidensALoopThatConvertsItsVariableToFloat)
         EXPECT_EQ (scalarOutput[i], widenedOutput[i]) << i;
 }
 
+TEST (YdspVectorizerTests, WidenedMixPreservesGainLanesAndStrictOrderThroughTheTail)
+{
+    constexpr int channels = 17, frames = 19;
+    String ports, routes, sum;
+    std::vector<std::vector<float>> data (channels, std::vector<float> (frames));
+    std::vector<YdspInputBuffer> inputs;
+    std::vector<float> expected (frames);
+    for (int ch = 0; ch < channels; ++ch)
+    {
+        ports << (ch == 0 ? "" : ", ") << "x" << ch;
+        routes << "x" << ch << " -> m.x" << ch << "; ";
+        sum << (ch == 0 ? "" : " + ") << "x" << ch << "[i] * gain[" << ch << "]";
+        for (int i = 0; i < frames; ++i)
+        {
+            const float sample = static_cast<float> ((i * 7 + ch * 3) % 23 - 11);
+            data[ch][i] = sample;
+            expected[i] += sample * static_cast<float> (ch - 9);
+        }
+        inputs.emplace_back (Span<const float> (data[ch]));
+    }
+
+    String source;
+    source << "processor Mix { input stream " << ports << "; output stream out;"
+           << " state float gain[17]; init { for j in 0..17 { gain[j] = float (j) - 9.0; } }"
+           << " process block { for i in 0..blockSize { out[i] = " << sum << "; } } }"
+           << " graph G { input stream " << ports << "; output stream out; node m = Mix;"
+           << " connection { " << routes << "m.out -> out; } }";
+
+    for (const bool fastMath : { true, false })
+    {
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        options.emitAssemblyListing = true;
+        auto graph = vectorizerCompileGraph (source, compiler, options);
+        ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+        graph->prepare (48000.0, frames);
+
+       #if YUP_ARM && YUP_64BIT
+        const auto listing = compiler.getDiagnostics().toString();
+        EXPECT_TRUE (listing.contains (".4s[3]")) << listing;
+        EXPECT_EQ (fastMath, listing.contains ("fmla ")) << listing;
+       #endif
+
+        if (! fastMath)
+        {
+            // The two large products cancel before the fourth term in source order.
+            for (auto& channel : data)
+                std::fill (channel.begin(), channel.end(), 0.0f);
+            std::fill (data[0].begin(), data[0].end(), -7.0f * 0x1p26f);
+            std::fill (data[2].begin(), data[2].end(), 9.0f * 0x1p26f);
+            std::fill (data[3].begin(), data[3].end(), -1.0f);
+            std::fill (expected.begin(), expected.end(), 6.0f);
+        }
+
+        std::vector<float> output (frames);
+        std::vector<YdspOutputBuffer> outputs { Span<float> (output) };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, frames }));
+        EXPECT_EQ (expected, output);
+    }
+}
+
 TEST (YdspVectorizerTests, UnrolledAccumulationIsSplitIntoPartialSumsOnlyUnderFastMath)
 {
     // The taps of a FIR: 32 products added into one sum. Unrolled, each add

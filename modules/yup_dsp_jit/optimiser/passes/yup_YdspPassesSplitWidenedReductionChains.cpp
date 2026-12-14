@@ -135,12 +135,9 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
 
             std::vector<int> leaves;
             leaves.reserve (links.size() + 1);
+            // Bound live addends for long mixes, including those widened across samples.
+            std::vector<int> partials (links.size() > maxTreeLength && allowScalar ? numPartials : 0, -1);
             leaves.push_back (initialAccumulator);
-
-            // A long scalar chain feeds its addends to the partials in turn,
-            // so only those are live at any point; the tree below then sums
-            // them. A widened chain keeps the association it always had.
-            std::vector<int> partials (links.size() > maxTreeLength && fn.laneCountOf (targetRegister) == 1 ? numPartials : 0, -1);
 
             for (size_t n = 0; n < links.size(); ++n)
             {
@@ -395,7 +392,8 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
             const int startResult = insts[start].result;
             const int startLanes = fn.laneCountOf (startResult);
 
-            if ((startLanes <= 1 && ! allowScalar)
+            // Independent lanes can each hold an ordered sum, not a horizontal reduction.
+            if (! allowScalar
                 || fn.valueTypes[static_cast<size_t> (startResult)] != YdspValueType::float32Type
                 || fn.laneCountOf (insts[start].a) != startLanes
                 || fn.laneCountOf (insts[start].b) != startLanes)

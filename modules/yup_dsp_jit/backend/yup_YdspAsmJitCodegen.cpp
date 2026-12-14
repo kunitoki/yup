@@ -724,6 +724,7 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
     elidedIntegerConstants.clear();
     elidedFloatConstants.clear();
     zeroVectorSplats.clear();
+    packedGainLanes.clear();
     fusedProductSubtracts.clear();
     elidedNegations.clear();
 
@@ -755,6 +756,53 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
         if (block != definition.first || instruction <= definition.second)
             local[static_cast<size_t> (value)] = false;
     });
+
+    if constexpr (! Traits::isX64)
+    {
+        // A64 can multiply by one lane. Pack loop-invariant gains from the
+        // same preheader instead of keeping a broadcast register per gain.
+        for (const auto& loop : fn.loops)
+        {
+            if (loop.unrolled || loop.headerBlock < 1 || loop.headerBlock + 1 >= loop.exitBlock
+                || loop.exitBlock > static_cast<int> (fn.blocks.size()))
+                continue;
+
+            std::vector<int> gains;
+            for (const auto& inst : fn.blocks[static_cast<size_t> (loop.headerBlock + 1)].insts)
+            {
+                if ((inst.op != YdspIrOp::mulF && inst.op != YdspIrOp::fmaF) || fn.laneCountOf (inst.result) != 4
+                    || inst.result == inst.a || fn.laneCountOf (inst.b) != 4
+                    || ! counts.definedOnce (inst.b) || counts.useCount (inst.b) != 1)
+                    continue;
+
+                const auto def = definitions[static_cast<size_t> (inst.b)];
+                if (def.first >= 0 && def.first < loop.headerBlock
+                    && fn.blocks[static_cast<size_t> (def.first)].insts[static_cast<size_t> (def.second)].op == YdspIrOp::vsplat
+                    && valueTypes[static_cast<size_t> (inst.b)] == YdspValueType::float32Type)
+                    gains.push_back (inst.b);
+            }
+
+            if (gains.size() < 16)
+                continue;
+
+            std::sort (gains.begin(), gains.end(), [&] (int a, int b)
+            {
+                return definitions[static_cast<size_t> (a)] < definitions[static_cast<size_t> (b)];
+            });
+            int block = -1, group = -1, lane = 0;
+            for (const int gain : gains)
+            {
+                const int defBlock = definitions[static_cast<size_t> (gain)].first;
+                if (block != defBlock || lane == 4)
+                {
+                    group = gain;
+                    block = defBlock;
+                    lane = 0;
+                }
+                packedGainLanes.emplace (gain, std::make_pair (group, lane++));
+            }
+        }
+    }
 
     // The last instruction of the block being planned that defines each value
     std::vector<int> lastDefinitionInBlock (fn.valueTypes.size(), -1);
@@ -857,6 +905,7 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
 
             if (supportsZeroVector()
                 && inst.op == YdspIrOp::vsplat
+                && packedGainLanes.count (inst.result) == 0
                 && inst.result >= 0
                 && inst.a >= 0
                 && static_cast<size_t> (inst.a) < remainingUses.size())
@@ -2630,6 +2679,36 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
 template <typename Traits>
 bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, const YdspIrInst& inst, YdspInstPosition position)
 {
+    if constexpr (! Traits::isX64)
+    {
+        if (inst.op == YdspIrOp::vsplat || inst.op == YdspIrOp::mulF || inst.op == YdspIrOp::fmaF)
+        {
+            const auto gain = packedGainLanes.find (inst.op == YdspIrOp::vsplat ? inst.result : inst.b);
+            if (gain != packedGainLanes.end())
+            {
+                const auto [group, lane] = gain->second;
+                if (inst.op == YdspIrOp::vsplat)
+                {
+                    if (lane == 0)
+                        emitSplatFloat (fp (group), fp (inst.a));
+                    else
+                        cc->ins (fp (group).s (lane), fp (inst.a).s (0));
+                    return true;
+                }
+                const auto dst = fp (inst.result);
+                if (inst.op == YdspIrOp::mulF)
+                    cc->fmul (dst.s4(), fp (inst.a).s4(), fp (group).s (lane));
+                else
+                {
+                    if (dst != fp (inst.c))
+                        moveVector (dst, fp (inst.c));
+                    cc->fmla (dst.s4(), fp (inst.a).s4(), fp (group).s (lane));
+                }
+                return true;
+            }
+        }
+    }
+
     if ((inst.op == YdspIrOp::constI && elidedIntegerConstants.count (inst.result) != 0)
         || (inst.op == YdspIrOp::constF && elidedFloatConstants.count (inst.result) != 0)
         || elidedNegations.count (position) != 0

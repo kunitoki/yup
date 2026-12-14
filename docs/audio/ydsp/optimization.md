@@ -72,9 +72,9 @@ which it was.
   as in a long one. `x * k1 * k2` multiplies by `k1 * k2` once when both are
   fixed for the block. A sum built one term at a time over many statements -
   `acc = acc + c[i] * h[i]` across the taps of a FIR - may be added up in a
-  few partial sums side by side. The result differs from the order as written
-  by a rounding, as with contraction. With `fastMath` off, operations keep the
-  order of the source.
+  few partial sums side by side. This also applies to long channel mixes
+  vectorized across samples. With `fastMath` off, each sample's channel sum
+  keeps source order, including in the scalar tail.
 
 Turn it off when a patch is a reference implementation, when you are comparing
 output against a double-precision model, or when a resonant structure at the

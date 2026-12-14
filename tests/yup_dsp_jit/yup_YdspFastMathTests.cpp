@@ -545,6 +545,34 @@ TEST_F (YdspFastMathTests, ExpMatchesLibmAndHandlesOverflowUnderflow)
     }
 }
 
+TEST_F (YdspFastMathTests, FastLogSkipsDomainChecksOnlyForPositiveNormalFloors)
+{
+    for (const auto floor : { 0.0f, std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::min() })
+    {
+        auto fn = makeBinaryFunction (YdspIrOp::maxF, YdspValueType::float32Type, 1, true);
+        auto& ops = fn.blocks.front().insts;
+        ops[1].op = YdspIrOp::constF;
+        ops[1].fvalue = floor;
+        fn.valueTypes.push_back (YdspValueType::float32Type);
+        ops.back().a = 3;
+        ops.insert (ops.end() - 1, YdspIrInst { YdspIrOp::logF, 3, 2 });
+
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        ASSERT_TRUE (optimizer.lowerFastMathTranscendentals (fn));
+        EXPECT_EQ (floor == std::numeric_limits<float>::min() ? 1 : 2, countInst (fn, YdspIrOp::maxF));
+    }
+
+    const auto inf = std::numeric_limits<float>::infinity();
+    const auto output = runUnary ("log10 (max (0.01, in))", { -1.0f, 0.0f, 1.0f, inf, 10.0f }, hostFastMathOptions());
+    ASSERT_EQ (5u, output.size());
+    EXPECT_NEAR (-2.0f, output[0], 1e-6f);
+    EXPECT_EQ (output[0], output[1]);
+    EXPECT_EQ (0.0f, output[2]);
+    EXPECT_EQ (inf, output[3]);
+    EXPECT_NEAR (1.0f, output[4], 1e-6f);
+}
+
 TEST_F (YdspFastMathTests, FastExpAndLogHandleRangeReductionBoundaries)
 {
     const auto inf = std::numeric_limits<float>::infinity();

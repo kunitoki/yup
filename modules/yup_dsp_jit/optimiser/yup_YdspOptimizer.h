@@ -569,9 +569,9 @@ public:
         the lanes are then folded pairwise - and that is documented as not
         bit-exact, so this stays inside a licence the language already takes.
 
-        A scalar chain carries no such licence and is only touched under
-        `fastMath`: the `acc = acc + x` an unrolled FIR or dot product repeats
-        once per tap. A long one (more than eight links) is not balanced into
+        Scalar chains and single-definition sums across independent samples
+        are only reassociated under `fastMath`. A long fast chain (more
+        than eight links) is not balanced into
         a tree, which would hold every addend at once, but summed into four
         running partials that take the addends in turn.
     */
