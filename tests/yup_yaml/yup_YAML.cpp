@@ -413,6 +413,29 @@ value: 1)");
     EXPECT_EQ (1, static_cast<int> (v["value"]));
 }
 
+TEST_F (YAMLTests, CommentsCanHoldAColonAndASpace)
+{
+    auto v = YAML::parse (R"(name: yup # the name: in lowercase
+items:
+  - first # note: the first one
+  - second
+nested:
+  key: value # see: the docs
+  count: 2 # how many: two)");
+
+    EXPECT_EQ ("yup", v["name"].toString());
+    ASSERT_TRUE (v["items"].isArray());
+    EXPECT_EQ ("first", v["items"][0].toString());
+    EXPECT_EQ ("second", v["items"][1].toString());
+    EXPECT_EQ ("value", v["nested"]["key"].toString());
+    EXPECT_EQ (2, static_cast<int> (v["nested"]["count"]));
+
+    // Outside a comment, a second separator is still refused
+    var result;
+    EXPECT_TRUE (YAML::parse ("key: a: b", result).failed());
+    EXPECT_TRUE (YAML::parse ("- item\n- a: b: c", result).failed());
+}
+
 TEST_F (YAMLTests, EmptyContainersAndNull)
 {
     auto v = YAML::parse ("empty_map: {}\nempty_list: []\nnothing: null\ncomment_only: # nothing");
