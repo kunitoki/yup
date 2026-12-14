@@ -767,40 +767,28 @@ private:
                     return;
                 }
 
-                if (exp == 2.0)
+                if (exp >= 2.0 && exp <= 8.0 && exp == std::trunc (exp))
                 {
+                    // Split the power into two balanced factors, sharing their squares.
+                    const auto multiply = [&] (int a, int b)
+                    {
+                        const int id = newTemp (lanes);
+                        ops.push_back ({ YdspIrOp::mulF, id, a, b });
+                        return id;
+                    };
+
+                    const int power = static_cast<int> (exp);
+                    const int x2 = power >= 3 ? multiply (base, base) : -1;
+                    const int x3 = power >= 5 && power <= 7 ? multiply (x2, base) : -1;
+                    const int x4 = power >= 7 ? multiply (x2, x2) : -1;
+                    const int factors[] { base, x2, x3, x4 };
+                    inst.a = factors[(power - 1) / 2];
+                    inst.b = factors[power / 2 - 1];
+
                     if (! ops.empty())
                         insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
 
                     inst.op = YdspIrOp::mulF;
-                    inst.a = base;
-                    inst.b = base;
-                    inst.c = -1;
-                    changed = true;
-                    return;
-                }
-
-                if (exp == 3.0)
-                {
-                    const int x2 = newTemp (lanes);
-                    ops.push_back ({ YdspIrOp::mulF, x2, base, base });
-                    insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
-                    inst.op = YdspIrOp::mulF;
-                    inst.a = x2;
-                    inst.b = base;
-                    inst.c = -1;
-                    changed = true;
-                    return;
-                }
-
-                if (exp == 4.0)
-                {
-                    const int x2 = newTemp (lanes);
-                    ops.push_back ({ YdspIrOp::mulF, x2, base, base });
-                    insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
-                    inst.op = YdspIrOp::mulF;
-                    inst.a = x2;
-                    inst.b = x2;
                     inst.c = -1;
                     changed = true;
                     return;

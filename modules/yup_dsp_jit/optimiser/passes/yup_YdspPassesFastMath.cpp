@@ -380,16 +380,15 @@ public:
 
     int emitExpCore (int x, int lanes, int dst = -1)
     {
-        // k clamped to [-126, 127] before ftoi so the integer shift stays in normal range.
+        // Keep the reconstructed scale in the normal float32 range.
         const auto rawK = rintF (mulF (x, constF (1.4426950408889634f, lanes), lanes), lanes);
         const auto k = clampF (rawK, constF (-126.0f, lanes), constF (127.0f, lanes), lanes);
 
-        auto r = subF (x, mulF (k, constF (0.693115234375f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (3.193318843841553e-5f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (1.2996506981721723e-8f, lanes), lanes), lanes);
+        // The high part of ln(2) has 15 significant bits, so k * hi is exact.
+        auto r = subF (x, mulF (k, constF (0.693145751953125f, lanes), lanes), lanes);
+        r = subF (r, mulF (k, constF (1.428606765330187e-6f, lanes), lanes), lanes);
 
         const auto r2 = mulF (r, r, lanes);
-        const auto r4 = mulF (r2, r2, lanes);
         auto tail = addF (constF (0.0013888888889f, lanes),
                           mulF (r, constF (0.0001984127f, lanes), lanes),
                           lanes);
@@ -397,40 +396,38 @@ public:
         tail = addF (constF (0.04166666667f, lanes), mulF (r, tail, lanes), lanes);
         tail = addF (constF (0.16666666667f, lanes), mulF (r, tail, lanes), lanes);
         tail = addF (constF (0.5f, lanes), mulF (r, tail, lanes), lanes);
-        (void) r4;
 
         const auto poly = addF (constF (1.0f, lanes), addF (r, mulF (r2, tail, lanes), lanes), lanes);
 
-        const auto ki = emitFtoi (k, lanes, true);
-        const auto biased = addI (ki, constI (127, lanes), lanes);
+        // At 2^23 the float spacing is one. Extract k + 127 from the low
+        // bits without a potentially trapping float-to-int conversion on NaN.
+        const auto biased = emitBitcastFtoI (addF (k, constF (8388608.0f + 127.0f, lanes), lanes), lanes);
         const auto pow2Bits = emitShift (YdspIrOp::shlI, biased, 23, lanes);
         const auto pow2 = emitBitcastItoF (pow2Bits, lanes);
 
         auto res = mulF (poly, pow2, lanes);
-        const auto underflow = cmpF (YdspIrOp::ltF, x, constF (-87.336548f, lanes), lanes);
+        // Scalar x64 treats unordered as below, so use ordered greater-than
+        // to let a NaN propagate through the polynomial instead of flushing it.
+        const auto underflow = cmpF (YdspIrOp::gtF, constF (-87.336548f, lanes), x, lanes);
         res = selectF (underflow, constF (0.0f, lanes), res, lanes);
 
-        const auto overflow = cmpF (YdspIrOp::gtF, x, constF (88.722839f, lanes), lanes);
+        const auto overflow = cmpF (YdspIrOp::geF, x, constF (88.722839f, lanes), lanes);
         return selectF (overflow, constF (std::numeric_limits<float>::infinity(), lanes), res, lanes, dst);
     }
 
     int emitLogCore (int x, int lanes)
     {
-        // Clamp to FLT_MIN so the sign bit is 0 and shrI acts as logical shift.
+        // Keep the fast path in the normal range.
         const auto safeX = maxF (x, constF (1.17549435e-38f, lanes), lanes);
         const auto bits = emitBitcastFtoI (safeX, lanes);
 
-        const auto expBiased = emitShift (YdspIrOp::shrI, bits, 23, lanes);
-        const auto expInt = subI (expBiased, constI (127, lanes), lanes);
-        const auto expFloat = emitItof (expInt, lanes);
-
-        const auto mantMasked = andI (bits, constI (0x007fffff, lanes), lanes);
-        const auto mantBits = orI (mantMasked, constI (0x3f800000, lanes), lanes);
-        const auto m = emitBitcastItoF (mantBits, lanes);
-
-        const auto needAdjust = cmpF (YdspIrOp::gtF, m, constF (1.4142135623730951f, lanes), lanes);
-        const auto mAdj = selectF (needAdjust, mulF (m, constF (0.5f, lanes), lanes), m, lanes);
-        const auto eAdj = selectF (needAdjust, addF (expFloat, constF (1.0f, lanes), lanes), expFloat, lanes);
+        // Start each bin at the first float above 1/sqrt(2). The signed
+        // distance in bins gives the exponent without a per-lane adjustment.
+        const auto delta = subI (bits, constI (0x3f3504f4, lanes), lanes);
+        const auto exponent = emitShift (YdspIrOp::shrI, delta, 23, lanes);
+        const auto eAdj = emitItof (exponent, lanes);
+        const auto scale = andI (delta, constI (-0x00800000, lanes), lanes);
+        const auto mAdj = emitBitcastItoF (subI (bits, scale, lanes), lanes);
 
         const auto one = constF (1.0f, lanes);
         const auto s = divF (subF (mAdj, one, lanes), addF (mAdj, one, lanes), lanes);
@@ -460,12 +457,14 @@ public:
         const auto isNeg = cmpF (YdspIrOp::ltF, x, zero, lanes);
 
         const auto zeroHandled = selectF (isZero, constF (-std::numeric_limits<float>::infinity(), lanes), logVal, lanes);
-        selectF (isNeg, constF (std::numeric_limits<float>::quiet_NaN(), lanes), zeroHandled, lanes, dst);
+        const auto belowInfinity = cmpF (YdspIrOp::ltF, x, constF (std::numeric_limits<float>::infinity(), lanes), lanes);
+        const auto positiveHandled = selectF (belowInfinity, zeroHandled, x, lanes);
+        selectF (isNeg, constF (std::numeric_limits<float>::quiet_NaN(), lanes), positiveHandled, lanes, dst);
     }
 
     void lowerPow (int a, int b, int lanes, int dst)
     {
-        const auto logA = emitLogCore (a, lanes);
+        const auto logA = emitLogCore (absF (a, lanes), lanes);
         const auto prod = mulF (b, logA, lanes);
         const auto expVal = emitExpCore (prod, lanes);
 
@@ -479,8 +478,16 @@ public:
         auto res = selectF (andB (aZero, bPos, lanes), zero, expVal, lanes);
         res = selectF (andB (aZero, bNeg, lanes), constF (std::numeric_limits<float>::infinity(), lanes), res, lanes);
 
-        const auto negBase = selectF (bZero, constF (1.0f, lanes), constF (std::numeric_limits<float>::quiet_NaN(), lanes), lanes);
-        selectF (aNeg, negBase, res, lanes, dst);
+        // Test parity without narrowing the exponent to an integer. Beyond
+        // 2^24 every finite float32 integer is even.
+        const auto half = mulF (b, constF (0.5f, lanes), lanes);
+        const auto integral = cmpF (YdspIrOp::eqF, b, rintF (b, lanes), lanes);
+        const auto even = cmpF (YdspIrOp::eqF, half, rintF (half, lanes), lanes);
+        const auto sign = andI (emitBitcastFtoI (a, lanes), constI (std::numeric_limits<int32>::min(), lanes), lanes);
+        const auto signedResult = emitBitcastItoF (orI (emitBitcastFtoI (res, lanes), sign, lanes), lanes);
+        const auto integerPower = selectF (even, res, signedResult, lanes);
+        const auto fractionalPower = selectF (aNeg, constF (std::numeric_limits<float>::quiet_NaN(), lanes), res, lanes);
+        selectF (bZero, constF (1.0f, lanes), selectF (integral, integerPower, fractionalPower, lanes), lanes, dst);
     }
 
 private:

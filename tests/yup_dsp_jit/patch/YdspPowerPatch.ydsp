@@ -1,0 +1,71 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+processor Powers {
+    input stream base;
+    input stream exponent;
+    output stream dynamicPower;
+    output stream feedback;
+    output stream exponential;
+    output stream logarithm;
+    state float previous;
+
+    process {
+        dynamicPower = pow (base, exponent);
+        previous = pow (base, 7.0) + 0.5 * previous;
+        feedback = previous;
+        exponential = exp (base);
+        logarithm = log (base);
+    }
+
+}
+
+processor Filter {
+    input stream in;
+    output stream out;
+    state float history[16];
+    state int cursor;
+
+    process {
+        history[cursor] = in;
+        float sum = 0.0;
+        for i in 0..16 { sum += float (i + 1) * history[(cursor - i) & 15]; }
+        cursor = (cursor + 1) & 15;
+        out = sum;
+    }
+}
+
+graph YdspPowerPatch {
+    input stream x, n;
+    output stream y, z, expOut, logOut, filtered;
+    node powers = Powers;
+    node filter = Filter;
+    connection {
+        x -> powers.base;
+        n -> powers.exponent;
+        powers.dynamicPower -> y;
+        powers.feedback -> z;
+        powers.exponential -> expOut;
+        powers.logarithm -> logOut;
+        x -> filter.in;
+        filter.out -> filtered;
+    }
+}

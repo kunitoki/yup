@@ -1997,17 +1997,19 @@ After optimization the compiler emits, per kernel:
 
 - the number of IR instructions after optimization;
 - every loop's bound provenance (`constant` or `blockSize`-derived);
-- the product of loop bounds - the kernel's worst-case iterations. This stays
-  the scalar count when a loop is vectorized: it answers "how many iterations
-  could this loop run", not "how many instructions were emitted";
+- a structural count of innermost constant iterations. Two loops of lengths
+  5 and 3 inside a loop of length 7 contribute `7 * (5 + 3)`, not `7 * 5 * 3`.
+  Block-dependent bounds remain symbolic. A kernel without constant loops
+  contributes one unit;
 - whether any loop was vectorized, and at what lane count (1 when none was, and
   always 1 on a wasm build compiled without `-msimd128` - see
   [2.6](#automatic-vectorization));
-- a boolean "proven realtime-safe" that is `true` only if every loop bound is
-  statically known and no realtime-unsafe construct remains.
+- a `provenRealtimeSafe` flag for known kernel bounds. An unrepresentable
+  count or total returns zero and makes the corresponding check fail.
 
-`YdspAudioGraph::getExecutionReport()` exposes this data so a host can verify,
-before starting audio, that the patch fits its CPU budget.
+`YdspAudioGraph::getExecutionReport()` exposes this structural information.
+It does not prove a callback deadline. Measure the prepared graph with its
+actual block sizes, voices, events and host overhead.
 
 ## 8. Known limitations (v1)
 
@@ -2068,8 +2070,8 @@ before starting audio, that the patch fits its CPU budget.
 - `[[ smoothing ]]` rewrites the per-sample body only: event handlers and
   `func` bodies that read the parameter directly still see the stepped value.
 - Stateful primitives (`'`, `mem`, `@`, `smooth`) are per-sample-only.
-- Transcendentals call `libm` (deterministic but not cycle-bounded);
-  polynomial approximations are future work.
+- Some transcendentals still call `libm`, which is not cycle-bounded.
+  See [fast math](optimization.md#fast-math) for inline alternatives.
 - The wasm backend (emscripten/browser) emits a self-contained wasm module
   per kernel: it imports the host's shared linear memory as `env.memory`, so
   generated kernels address host buffers directly (no marshalling), and libm

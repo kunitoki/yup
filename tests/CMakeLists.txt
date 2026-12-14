@@ -291,6 +291,9 @@ inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
     yup_add_ydsp_patch (ydsp_test_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTestPatch.ydsp")
     list (APPEND target_modules ydsp_test_patch)
 
+    yup_add_ydsp_patch (ydsp_power_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspPowerPatch.ydsp")
+    list (APPEND target_modules ydsp_power_patch)
+
     add_library (ydsp_generated_patches INTERFACE)
     target_include_directories (ydsp_generated_patches INTERFACE "${ydsp_generated_dir}")
     list (APPEND target_modules ydsp_generated_patches)

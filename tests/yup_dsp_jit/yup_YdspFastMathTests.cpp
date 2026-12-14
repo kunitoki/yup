@@ -504,6 +504,57 @@ TEST_F (YdspFastMathTests, ExpMatchesLibmAndHandlesOverflowUnderflow)
     }
 }
 
+TEST_F (YdspFastMathTests, FastExpAndLogHandleRangeReductionBoundaries)
+{
+    const auto inf = std::numeric_limits<float>::infinity();
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> values { 1.0f, std::nextafter (1.0f, 0.0f), std::nextafter (1.0f, inf) };
+    for (int e = -126; e <= 127; ++e)
+    {
+        const float center = std::ldexp (std::sqrt (2.0f), e);
+        values.push_back (std::nextafter (center, 0.0f));
+        values.push_back (center);
+        values.push_back (std::nextafter (center, inf));
+    }
+
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        const auto logs = runUnary ("log (in)", values, options);
+        ASSERT_EQ (values.size(), logs.size());
+        EXPECT_EQ (0.0f, logs[0]);
+        const auto restored = runUnary ("exp (in)", logs, options);
+        ASSERT_EQ (values.size(), restored.size());
+        for (size_t i = 0; i < values.size(); ++i)
+        {
+            SCOPED_TRACE (values[i]);
+            const double x = values[i];
+            EXPECT_NEAR (std::log (x), logs[i], 3.0e-7 * std::abs (std::log (x)));
+            EXPECT_NEAR (1.0, restored[i] / x, 1.0e-5);
+        }
+
+        const float overflow = 88.722839f;
+        const std::vector<float> edge { inf, nan, -inf, 0.0f, std::nextafter (overflow, 0.0f), overflow, inf, nan, inf };
+        const auto expOut = runUnary ("exp (in)", edge, options);
+        ASSERT_EQ (edge.size(), expOut.size());
+        EXPECT_EQ (inf, expOut[0]);
+        EXPECT_TRUE (std::isnan (expOut[1]));
+        EXPECT_EQ (0.0f, expOut[2]);
+        EXPECT_EQ (1.0f, expOut[3]);
+        EXPECT_TRUE (std::isfinite (expOut[4]));
+        EXPECT_EQ (inf, expOut[5]);
+        for (const auto* expr : { "log (in)", "log10 (in)" })
+        {
+            const auto out = runUnary (expr, edge, options);
+            ASSERT_EQ (edge.size(), out.size());
+            EXPECT_EQ (inf, out[0]);
+            EXPECT_TRUE (std::isnan (out[1]));
+            EXPECT_TRUE (std::isnan (out[2]));
+            EXPECT_EQ (-inf, out[3]);
+            EXPECT_EQ (inf, out.back());
+        }
+    }
+}
+
 TEST_F (YdspFastMathTests, LogAndLog10MatchLibmAndHandleZeroAndNegative)
 {
     std::vector<float> input { 1.0e-6f, 1.0e-4f, 0.01f, 0.25f, 0.5f, 0.70710678f, 1.0f, 1.41421356f,
@@ -550,6 +601,44 @@ TEST_F (YdspFastMathTests, PowMatchesLibmAndHandlesZeroBase)
             EXPECT_NEAR (ref, out[i], std::max (1.0e-6f, std::abs (ref) * 1.0e-5f))
                 << "a=" << bases[i] << ", b=" << exps[i];
         }
+    }
+}
+
+TEST_F (YdspFastMathTests, PowDistinguishesOddEvenAndFractionalExponentsOnNegativeBases)
+{
+    const std::vector<float> bases { -2, -2, -2, -2, -2, -2, -1, -1, -2, -0.0f };
+    const std::vector<float> exps { 3, 4, -3, -4, 0, 1.5f, 16777215, 16777216, 5, 3 };
+
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        const auto out = runBinary ("pow (a, b)", bases, exps, options);
+        ASSERT_EQ (bases.size(), out.size());
+
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            SCOPED_TRACE (i);
+            const auto ref = std::pow (bases[i], exps[i]);
+            if (std::isnan (ref))
+                EXPECT_TRUE (std::isnan (out[i]));
+            else
+            {
+                EXPECT_NEAR (ref, out[i], std::max (1.0e-6f, std::abs (ref) * 1.0e-5f));
+                EXPECT_EQ (std::signbit (ref), std::signbit (out[i]));
+            }
+        }
+    }
+}
+
+TEST_F (YdspFastMathTests, SmallConstantPowersPreserveNegativeInputsAndScalarTails)
+{
+    const std::vector<float> input { -2, -1, -0.25f, 0, 0.125f, 0.5f, 1, 2, -0.5f };
+    for (int exponent = 2; exponent <= 8; ++exponent)
+    {
+        SCOPED_TRACE (exponent);
+        const auto out = runUnary ("pow (in, " + String (exponent) + ".0)", input, hostFastMathOptions());
+        ASSERT_EQ (input.size(), out.size());
+        for (size_t i = 0; i < input.size(); ++i)
+            EXPECT_FLOAT_EQ (std::pow (input[i], static_cast<float> (exponent)), out[i]);
     }
 }
 

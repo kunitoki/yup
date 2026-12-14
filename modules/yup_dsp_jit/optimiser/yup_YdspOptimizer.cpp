@@ -180,7 +180,10 @@ std::unique_ptr<YdspIrProgram> YdspOptimizer::build (const YdspAnalyzedProgram& 
         if (diagnostics.hasErrors())
             return nullptr;
 
-        auto function = YdspIrBuilder::buildProcessKernel (processor, layout, &program.functions, tracingEnabled ? &ir->traceSites : nullptr, diagnostics);
+        // Beyond several register files, carrying every slot makes the back edge copy spills to spills.
+        const bool directState = largeStateLocalityEnabled && processor.mode == YdspProcessMode::sample
+                              && layout.float32ScalarSlots.size() >= 128;
+        auto function = YdspIrBuilder::buildProcessKernel (processor, layout, &program.functions, tracingEnabled ? &ir->traceSites : nullptr, diagnostics, directState);
 
         // Resolve the voice-activity flag to a byte offset in the scalar
         // segment, whose region order is [f32][i32][f64][i64]. This has to run
@@ -267,19 +270,58 @@ void YdspOptimizer::buildReport (const YdspIrProgram& program, YdspExecutionRepo
         entry.name = String (kernel->name);
         entry.instructionCount = kernel->getInstructionCount();
 
-        int boundedIterations = 1;
-
+        std::vector<const YdspIrLoop*> loops;
         for (const auto& loop : kernel->loops)
         {
-            if (loop.bound.kind == YdspLoopBoundKind::constant)
-                boundedIterations *= loop.bound.constant;
-
-            // blockSize-derived bounds contribute one symbolic unit.
             entry.loopBounds.add (String (loop.bound.toString()));
+            if (loop.bound.kind == YdspLoopBoundKind::constant)
+                loops.push_back (&loop);
         }
 
-        entry.boundedIterationCount = boundedIterations;
-        entry.provenRealtimeSafe = true;
+        // Builders finish inner loops first. Walk in header order instead,
+        // accumulating the enclosing product only at each innermost loop.
+        std::sort (loops.begin(), loops.end(), [] (const auto* a, const auto* b)
+        {
+            return a->headerBlock < b->headerBlock;
+        });
+
+        struct Region
+        {
+            int exit;
+            int product;
+        };
+
+        std::vector<Region> parents;
+        int boundedIterations = loops.empty() ? 1 : 0;
+        for (size_t i = 0; i < loops.size(); ++i)
+        {
+            const auto& loop = *loops[i];
+            while (! parents.empty() && parents.back().exit <= loop.headerBlock)
+                parents.pop_back();
+
+            const int outer = parents.empty() ? 1 : parents.back().product;
+            const int bound = loop.bound.constant;
+            if (bound < 0 || (bound > 0 && outer > std::numeric_limits<int>::max() / bound)
+                || loop.headerBlock < 0 || loop.exitBlock <= loop.headerBlock
+                || (! parents.empty() && loop.exitBlock > parents.back().exit))
+            {
+                entry.provenRealtimeSafe = false;
+                break;
+            }
+
+            const int product = outer * bound;
+            if (i + 1 < loops.size() && loops[i + 1]->headerBlock < loop.exitBlock)
+                parents.push_back ({ loop.exitBlock, product });
+            else if (product > std::numeric_limits<int>::max() - boundedIterations)
+            {
+                entry.provenRealtimeSafe = false;
+                break;
+            }
+            else
+                boundedIterations += product;
+        }
+
+        entry.boundedIterationCount = entry.provenRealtimeSafe ? boundedIterations : 0;
         entry.vectorized = kernel->vectorized;
         entry.vectorWidth = kernel->vectorWidth;
         entry.loopVectorization.loops = kernel->vectorizationResults;
@@ -312,6 +354,83 @@ bool functionUsesSleefVectorMath (const YdspIrFunction& fn)
                 return true;
 
     return false;
+}
+
+// Mirror the last ring so (cursor - tap) & mask becomes a constant
+// displacement from the first tap. Do this after scheduling: the overlapping
+// bases must not be treated as independent arrays by memory optimizations.
+bool mirrorTapHistory (YdspIrFunction& fn)
+{
+    if (fn.int32ArrayElements || fn.float64ArrayElements || fn.int64ArrayElements)
+        return false;
+
+    const auto ring = std::find_if (fn.stateArrays.begin(), fn.stateArrays.end(), [&] (const auto& array)
+    {
+        return array.privateToProcess && array.startsCleared && array.type == YdspValueType::float32Type
+            && array.length >= 8 && array.length <= 128 && isPowerOfTwo (array.length)
+            && array.base + array.length == fn.float32ArrayElements;
+    });
+    if (ring == fn.stateArrays.end())
+        return false;
+
+    const YdspValueUseCounts counts (fn);
+    std::vector<const YdspIrInst*> defs (fn.valueTypes.size());
+    YdspIrBlock* body = nullptr;
+    YdspIrInst* store = nullptr;
+    for (auto& block : fn.blocks)
+        for (auto& inst : block.insts)
+        {
+            if (inst.op == YdspIrOp::constI && counts.definedOnce (inst.result))
+                defs[static_cast<size_t> (inst.result)] = &inst;
+            if (inst.op != YdspIrOp::storeStateArrayF || inst.memIndex != ring->base)
+                continue;
+            if (store != nullptr || fn.laneCountOf (inst.b) != 1)
+                return false;
+            body = &block;
+            store = &inst;
+        }
+    if (store == nullptr)
+        return false;
+
+    const auto definition = [&] (int id) { return id >= 0 ? defs[static_cast<size_t> (id)] : nullptr; };
+    std::vector<std::pair<YdspIrInst*, int>> taps;
+    for (auto& load : body->insts)
+    {
+        if (load.result == store->a)
+            break;
+        if ((load.op == YdspIrOp::subI || load.op == YdspIrOp::andI) && counts.definedOnce (load.result))
+            defs[static_cast<size_t> (load.result)] = &load;
+        if (&load < store)
+            continue;
+        if (load.op != YdspIrOp::loadStateArrayF || load.memIndex != ring->base || fn.laneCountOf (load.result) != 1)
+            continue;
+        const auto* mask = definition (load.a);
+        if (mask == nullptr || mask->op != YdspIrOp::andI)
+            continue;
+        const auto* lengthMask = definition (mask->b);
+        const auto* index = definition (mask->a);
+        if (lengthMask == nullptr || lengthMask->op != YdspIrOp::constI || lengthMask->ivalue != ring->length - 1
+            || index == nullptr || index->op != YdspIrOp::subI || index->a != store->a
+            || (index->saturatingIntegerArithmetic && ! index->overflowFreeIntegerArithmetic))
+            continue;
+        const auto* tap = definition (index->b);
+        if (tap != nullptr && tap->op == YdspIrOp::constI && tap->ivalue >= 0 && tap->ivalue < ring->length)
+            taps.emplace_back (&load, static_cast<int> (tap->ivalue));
+    }
+    if (taps.size() < 8)
+        return false;
+
+    for (const auto& [load, tap] : taps)
+    {
+        load->a = store->a;
+        if (tap != 0)
+            load->memIndex += ring->length - tap;
+    }
+    auto mirror = *store;
+    mirror.memIndex += ring->length;
+    body->insts.insert (body->insts.begin() + (store - body->insts.data()) + 1, mirror);
+    fn.float32ArrayElements += ring->length;
+    return true;
 }
 
 } // namespace
@@ -520,8 +639,12 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
     localizeHighPressureStateIndices (fn);
 
-    // Reorder instructions inside blocks to hide latency and bound register pressure.
-    scheduleInstructions (fn);
+    // Scheduling across a large bank separates each section's loads from its consumers.
+    if (! fn.directFloatState)
+        scheduleInstructions (fn);
+
+    if (tapMirroringEnabled && unrollingEnabled && mirrorTapHistory (fn))
+        deadCodeElimination (fn);
 
     // Finally, drop blocks that became unreachable during lowering (the joins
     // of if/else regions whose both arms return early). Their dangling edges to

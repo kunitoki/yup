@@ -100,13 +100,10 @@ struct YdspVectorizationReport
 };
 
 //==============================================================================
-/** The optimizer's worst-case execution analysis for one generated kernel.
+/** The optimizer's structural loop analysis for one generated kernel.
 
-    After optimization the compiler proves that every loop in the kernel is
-    statically bounded (constant or blockSize-derived). boundedIterationCount
-    is the product of all loop bounds - the maximum number of times the
-    kernel's loop bodies can execute per block - and provenRealtimeSafe is
-    true only when every bound is statically known.
+    Constant loop bounds are multiplied across nesting and summed across
+    siblings. Block-dependent bounds remain symbolic.
 */
 struct YdspKernelReport
 {
@@ -116,11 +113,11 @@ struct YdspKernelReport
     /** The number of instructions in the kernel's IR after optimization. */
     int instructionCount = 0;
 
-    /** The product of all statically-known loop bounds in the kernel. If any
-        loop is unbounded, this is 0 and provenRealtimeSafe is false. */
+    /** Structural count of innermost constant iterations, one without constant
+        loops, or zero if the count cannot be represented. */
     int boundedIterationCount = 0;
 
-    /** True when every loop bound is statically known. */
+    /** True when the constant loop structure is valid and its count fits in an int. */
     bool provenRealtimeSafe = true;
 
     /** Rendered loop bounds ("16", "blockSize", "blockSize - 1"), one per loop. */
@@ -139,11 +136,8 @@ struct YdspKernelReport
         not reported). Empty when the vectorizer did not run for this kernel. */
     yup::YdspVectorizationReport loopVectorization;
 
-    /** True when at least one loop was fully unrolled. `boundedIterationCount`
-        above is unaffected - it still answers "how many iterations could this
-        run", which is the same number whether they are written out or looped -
-        so this is the only way to tell the two forms apart from outside. An
-        unrolled loop is bit-identical to the rolled one. */
+    /** True when at least one loop was fully unrolled. Unrolling retains the
+        original loop bound for the structural count. */
     bool unrolled = false;
 
     /** True when a widened accumulator was halved. Separate from `vectorized`
@@ -154,10 +148,10 @@ struct YdspKernelReport
 };
 
 //==============================================================================
-/** The worst-case execution report of a compiled YDSP patch.
+/** Kernel loop bounds exposed through YdspAudioGraph::getExecutionReport().
 
-    Exposed through YdspAudioGraph::getExecutionReport() so a host can verify,
-    before starting audio, that the patch fits its realtime CPU budget.
+    These do not account for event handlers, voice counts or host overhead and
+    do not prove that an audio callback will meet its deadline.
 */
 class YdspExecutionReport
 {
@@ -168,10 +162,10 @@ public:
     /** Returns the per-kernel worst-case analyzes (mutable, for the optimizer). */
     std::vector<YdspKernelReport>& getKernels() noexcept;
 
-    /** Returns the total worst-case loop iterations across all kernels. */
+    /** Returns the sum of representable kernel counts, or zero if the sum is out of range. */
     int getTotalBoundedIterations() const noexcept;
 
-    /** Returns true if every kernel is proven realtime-safe. */
+    /** Returns true when all reported bounds and their sum are representable. */
     bool isProvenRealtimeSafe() const noexcept;
 
 private:

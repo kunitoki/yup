@@ -440,9 +440,11 @@ std::unique_ptr<YdspIrFunction> YdspIrBuilder::buildProcessKernel (const YdspAna
                                                                    const detail::YdspStateLayout& layout,
                                                                    const std::vector<YdspAnalyzedFunc>* programFunctions,
                                                                    std::vector<YdspTraceSite>* traceSites,
-                                                                   YdspDiagnostics& diagnostics)
+                                                                   YdspDiagnostics& diagnostics,
+                                                                   bool directFloatState)
 {
     auto function = std::make_unique<YdspIrFunction>();
+    function->directFloatState = directFloatState;
 
     detail::YdspRingBoundsProof ringProof (processor);
     Config config;
@@ -616,6 +618,12 @@ void YdspIrBuilder::build()
         entry.length = state->arraySize;
         entry.readOnlyInProcess = readOnlyInProcess;
         entry.privateToProcess = ! isInit && ! isEventHandler && processor.eventHandlers.empty();
+        if (entry.privateToProcess && ! readOnlyInProcess && type == YdspValueType::float32Type)
+        {
+            std::unordered_set<String> visited;
+            entry.startsCleared = processor.decl->init == nullptr
+                               || ! detail::bodyWritesArrayThroughCalls (processor.decl->init->body, state->name, processor.decl->functions, visited);
+        }
 
         if (! isInit)
             detail::populateConstantElements (processor, *state, entry);
@@ -647,6 +655,9 @@ void YdspIrBuilder::loadScalarStateRegisters()
         if (state->arraySize > 0 || ! state->structName.isEmpty())
             continue;
 
+        if (fn.directFloatState && toStorageType (state->type) == YdspValueType::float32Type)
+            continue;
+
         stateRegs[state] = emitInst ({ stateIsInt (state) ? YdspIrOp::loadStateI : YdspIrOp::loadStateF,
                                        newValue (toStorageType (state->type)),
                                        stateScalarSlot (state) });
@@ -657,12 +668,13 @@ void YdspIrBuilder::storeScalarStateRegisters()
 {
     for (const auto* state : processor.states)
     {
-        if (state->arraySize > 0 || ! state->structName.isEmpty())
+        const auto held = stateRegs.find (state);
+        if (held == stateRegs.end())
             continue;
 
         emitInst ({ stateIsInt (state) ? YdspIrOp::storeStateI : YdspIrOp::storeStateF,
                     -1,
-                    stateRegs[state],
+                    held->second,
                     -1,
                     -1,
                     stateScalarSlot (state) });

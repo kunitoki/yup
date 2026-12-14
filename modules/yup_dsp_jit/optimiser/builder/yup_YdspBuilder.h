@@ -100,7 +100,8 @@ public:
                                                               const detail::YdspStateLayout& layout,
                                                               const std::vector<YdspAnalyzedFunc>* programFunctions,
                                                               std::vector<YdspTraceSite>* traceSites,
-                                                              YdspDiagnostics& diagnostics);
+                                                              YdspDiagnostics& diagnostics,
+                                                              bool directFloatState = false);
 
     void build();
 

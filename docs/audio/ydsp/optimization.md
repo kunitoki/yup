@@ -1,6 +1,6 @@
 # YDSP optimization
 
-A YDSP patch compiles to native code every time you load it, so the compiler
+A JIT-compiled YDSP patch is optimized when you load it, so the compiler
 has to decide - on the machine it is running on - how wide to vectorize, which
 transcendental implementations to call and whether to contract multiplies and
 adds. `YdspCompileOptions` lets you steer those decisions, and
@@ -49,16 +49,17 @@ which it was.
 
 `fastMath` is on by default and changes three things:
 
-- **Transcendentals.** A loop calling `sin`, `cos`, `tan`, `atan2`, `tanh`,
-  `exp`, `log`, `pow` and friends is widened to [SLEEF](https://sleef.org)'s
-  four-lane `u35` routines, accurate to 3.5 ULP. With `fastMath` off, those
-  loops stay scalar on the platform's libm - the strict vector path measured
-  slower than the scalar libm it would replace, so it is not taken. Scalar
-  `float` values always go through libm either way.
+- **Transcendentals.** Common float32 operations such as `sin`, `tanh`, `exp`
+  and `log` can use inline polynomials in scalar and vector code. Other paths
+  use the platform math library or [SLEEF](https://sleef.org/) where available.
+  `pow(x, n)` for constant integer exponents 2 through 8 becomes a short
+  chain of multiplies. For finite negative bases, integral exponents keep
+  the sign for odd powers and return a positive magnitude for even powers.
+  Fractional powers of negative bases return NaN.
 - **Contraction.** A multiply followed by an add may be fused into a single
   rounded operation. With `fastMath` off, nothing is contracted and every
-  operation rounds separately. An explicit `fma()` in the source stays one
-  rounding in every tier.
+  operation rounds separately. An explicit `fma()` still requests a fused
+  operation in either mode.
 - **Order of operations.** Where a contracted chain such as
   `a * b + c - d * e` computes state the next sample waits for, its additions
   may be reordered so the product that arrives last - a value fed back from the
@@ -74,19 +75,19 @@ which it was.
 Turn it off when a patch is a reference implementation, when you are comparing
 output against a double-precision model, or when a resonant structure at the
 edge of stability behaves differently from the offline version. Expect it to
-cost throughput in anything built out of transcendentals; for everything else
-the 3.5 ULP tier is far below the noise floor of 24-bit audio.
+cost throughput in code built out of transcendentals. Compare the audio
+as well as the processing cost, especially for feedback loops.
 
 ```cpp
-options.fastMath = false; // strict 1-ULP transcendentals, no contraction or reordering
+options.fastMath = false; // disable fast approximations and implicit contraction
 ```
 
 ```{admonition} Determinism
 :class: tip
-Contraction and reordering are applied consistently, and a target without a fused
-multiply-add instruction - WebAssembly included - expands it through an exact
-double-precision sequence that rounds once. The same source therefore produces
-the same samples on every supported target, with or without `fastMath`.
+Do not assume bit-identical output across targets. SIMD width, math library
+and available instructions can change rounding. The double-precision fallback
+for float32 multiply-add can also round differently near a float32 midpoint.
+Compare representative renders on the targets you ship.
 ```
 
 ## Targets and portability
@@ -183,6 +184,9 @@ and contracts and reorders multiplies and adds where `fastMath` allows it.
 
 A few consequences are worth knowing when you write a patch:
 
+- **Large filter banks on ARM64 and x64.** For sample processors with at least
+  128 scalar `float` states, the JIT accesses those states directly on ASIMD,
+  SSE2 and AVX2 and keeps each section's instructions together to reduce stack spills.
 - **A `process block` keeps scalar state in registers too.** It is read once
   and written back once, so a recurrence written inside a
   `for n in 0..blockSize` loop does not go through memory on every sample.
@@ -202,6 +206,11 @@ A few consequences are worth knowing when you write a patch:
   stages of a filter written as `z[0]`, `z[1]`, ... (up to 8 elements per
   array, 16 per processor) live in registers for the whole block. An index
   that is only known at run time keeps the array in memory.
+- **Generated C11 can mirror a small FIR history.** For an unrolled loop
+  reading `history[(cursor - tap) & (size - 1)]`, a second copy of a private,
+  initially zero power-of-two ring can replace repeated wrap calculations
+  with constant offsets. This costs one extra store per sample and at most
+  512 extra bytes per voice per eligible kernel. It does not reorder the sum.
 
 - **Bounds checks disappear when they can be proven redundant.** Indexing a
   delay line with an expression the compiler can bound - a wrapped counter, a

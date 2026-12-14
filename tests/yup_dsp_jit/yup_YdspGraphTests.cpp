@@ -9350,6 +9350,23 @@ TEST_F (YdspRuntimeSchedulingTests, DenseUnsortedAutomationHasTheSameStableTimel
     for (int i = 0; i < 64; ++i)
         EXPECT_FLOAT_EQ (2.0f * (static_cast<float> (i) + 0.5f), output[static_cast<size_t> (i)]);
     EXPECT_FLOAT_EQ (63.5f, graph.getParameterBySlot (slot));
+
+    // Reuse the same index storage with an already ordered block and equal-offset updates.
+    std::stable_sort (automation.begin(), automation.end(), [] (const auto& a, const auto& b)
+    {
+        return a.sampleOffset < b.sampleOffset;
+    });
+    midi.clear();
+    ASSERT_EQ (YdspProcessResult::ok, graph.process (yup::YdspProcessRequest {
+        {},
+        out,
+        64,
+        processEventInputs,
+        yup::Span<const yup::YdspAutomationEvent> (automation.data(), automation.size())
+    }));
+
+    for (int i = 0; i < 64; ++i)
+        EXPECT_FLOAT_EQ (2.0f * (static_cast<float> (i) + 0.5f), output[static_cast<size_t> (i)]);
 }
 
 TEST_F (YdspRuntimeSchedulingTests, EqualOffsetsApplyAutomationThenSilenceThenHandlersInArrivalOrder)

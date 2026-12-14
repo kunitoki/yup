@@ -26,6 +26,8 @@
 // The example patches as generated programs: tests/CMakeLists.txt generates them when building
 #if __has_include("YdspGeneratedPatches.h")
 #include "YdspGeneratedPatches.h"
+#include "YdspPowerPatch.h"
+#include "YdspTestPatch.h"
 
 using namespace yup;
 
@@ -37,16 +39,11 @@ protected:
 
     using Samples = std::variant<std::vector<float>, std::vector<double>, std::vector<int32_t>, std::vector<int64_t>>;
 
-    void SetUp() override
-    {
-        // On wasm the tests run against a preloaded virtual filesystem that
-        // carries tests/data only, so the patches can't be compiled beside their programs.
-        if (! synthsFolder().isDirectory())
-            GTEST_SKIP() << "example synth folder not available on this platform";
-    }
-
     static File synthsFolder()
     {
+#if YUP_EMSCRIPTEN
+        return File ("/data/synths");
+#else
         return File (__FILE__)
             .getParentDirectory()
             .getParentDirectory()
@@ -55,6 +52,7 @@ protected:
             .getChildFile ("graphics")
             .getChildFile ("data")
             .getChildFile ("synths");
+#endif
     }
 
     // What a generated program is optimized for: four lanes, on every target.
@@ -125,12 +123,41 @@ protected:
         }, samples);
     }
 
-    static bool isFinite (const Samples& samples)
+    static void expectFastSamples (const Samples& expected, const Samples& actual)
     {
-        return std::visit ([] (const auto& values)
+        ASSERT_EQ (expected.index(), actual.index());
+        std::visit ([&] (const auto& values)
         {
-            return std::all_of (values.begin(), values.end(), [] (auto value) { return std::isfinite (static_cast<double> (value)); });
-        }, samples);
+            const auto& others = std::get<std::decay_t<decltype (values)>> (actual);
+            ASSERT_EQ (values.size(), others.size());
+
+            if constexpr (std::is_integral_v<typename std::decay_t<decltype (values)>::value_type>)
+            {
+                EXPECT_EQ (values, others);
+            }
+            else
+            {
+                double energy = 0.0;
+                double error = 0.0;
+                double peak = 0.0;
+                double peakError = 0.0;
+
+                for (size_t i = 0; i < values.size(); ++i)
+                {
+                    const double sample = values[i];
+                    const double delta = sample - others[i];
+                    ASSERT_TRUE (std::isfinite (delta)) << "sample " << i;
+                    energy += sample * sample;
+                    error += delta * delta;
+                    peak = std::max (peak, std::abs (sample));
+                    peakError = std::max (peakError, std::abs (delta));
+                }
+
+                // Bound both sustained drift and isolated spikes, with an absolute floor near silence.
+                EXPECT_LE (std::sqrt (error), 1.0e-3 * std::sqrt (energy) + 1.0e-5 * std::sqrt (static_cast<double> (values.size())));
+                EXPECT_LE (peakError, 1.0e-2 * peak + 1.0e-5);
+            }
+        }, expected);
     }
 
     // Names the first sample two renderings disagree on, for the message of a failure
@@ -163,7 +190,7 @@ protected:
                 outputs.push_back (makeSamples (graph.getOutputStreamType (stream)));
         }
 
-        YdspProcessResult render (const MidiBuffer& events)
+        YdspProcessResult render (const MidiBuffer& events, int frames = blockSize)
         {
             std::vector<YdspInputBuffer> inputViews;
             std::vector<YdspOutputBuffer> outputViews;
@@ -184,7 +211,7 @@ protected:
             midiOut.clear();
 
             YdspProcessRequest request;
-            request.numSamples = blockSize;
+            request.numSamples = frames;
             request.midiOut = &midiOut;
 
             if (! inputViews.empty())
@@ -300,6 +327,7 @@ protected:
 
         for (int block = 0; block < numBlocks; ++block)
         {
+            SCOPED_TRACE (block);
             for (auto& input : reference.inputs)
                 fill (input, noise);
 
@@ -311,28 +339,137 @@ protected:
 
             for (size_t stream = 0; stream < reference.outputs.size(); ++stream)
             {
+                SCOPED_TRACE (stream);
                 if (isExact)
                     ASSERT_TRUE (reference.outputs[stream] == generated.outputs[stream])
                         << "output " << stream << " differs in block " << block << ", " << describeDifference (reference.outputs[stream], generated.outputs[stream]);
                 else
-                    ASSERT_EQ (isFinite (reference.outputs[stream]), isFinite (generated.outputs[stream])) << "output " << stream << " in block " << block;
+                    expectFastSamples (reference.outputs[stream], generated.outputs[stream]);
             }
 
-            if (isExact)
-                ASSERT_TRUE (reference.midiOut.data == generated.midiOut.data) << "events differ in block " << block;
-        }
+            ASSERT_TRUE (reference.midiOut.data == generated.midiOut.data) << "events differ in block " << block;
 
-        if (! isExact)
-            return;
-
-        for (int slot = 0; slot < reference.graph.getOutputValueCount(); ++slot)
-        {
-            EXPECT_EQ (reference.graph.getOutputValueBySlot (slot), generated.graph.getOutputValueBySlot (slot));
-            EXPECT_EQ (reference.graph.getDoubleOutputValueBySlot (slot), generated.graph.getDoubleOutputValueBySlot (slot));
-            EXPECT_EQ (reference.graph.getIntOutputValueBySlot (slot), generated.graph.getIntOutputValueBySlot (slot));
+            for (int slot = 0; slot < reference.graph.getOutputValueCount(); ++slot)
+            {
+                SCOPED_TRACE (slot);
+                const auto meter = reference.graph.getOutputValueBySlot (slot);
+                EXPECT_NEAR (meter, generated.graph.getOutputValueBySlot (slot), isExact ? 0.0f : 1.0e-5f + 1.0e-3f * std::abs (meter));
+                EXPECT_EQ (reference.graph.getDoubleOutputValueBySlot (slot), generated.graph.getDoubleOutputValueBySlot (slot));
+                EXPECT_EQ (reference.graph.getIntOutputValueBySlot (slot), generated.graph.getIntOutputValueBySlot (slot));
+            }
         }
     }
 };
+
+TEST_F (YdspGeneratedProgramTests, KeepsGainEventsAndMetersAlignedAcrossIrregularBlocksAndReset)
+{
+    auto instance = YdspPatch::fromGenerated<YdspTestPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 129).wasOk());
+    ASSERT_EQ (2u, patch.inputs.size());
+    ASSERT_EQ (2u, patch.outputs.size());
+
+    for (const int frames : { 1, 3, 4, 7, 8, 9, 31, 127, 128, 129 })
+    {
+        SCOPED_TRACE (frames);
+        patch.graph.reset();
+        const int offset = frames / 2;
+        const auto note = MidiMessage::noteOn (1, 60, static_cast<uint8> (64));
+        MidiBuffer events;
+        events.addEvent (note, offset);
+
+        for (auto& input : patch.inputs)
+            std::get<std::vector<float>> (input).assign (static_cast<size_t> (frames), 0.5f);
+
+        for (auto& output : patch.outputs)
+            std::get<std::vector<float>> (output).assign (static_cast<size_t> (frames), -1.0f);
+
+        for (const float gain : { 0.5f, 1.5f })
+        {
+            patch.graph.setParameter ("gain", gain);
+            ASSERT_EQ (YdspProcessResult::ok, patch.render (events, frames));
+            EXPECT_FLOAT_EQ (0.5f * gain, patch.graph.getOutputValue ("level"));
+            ASSERT_EQ (events.getNumEvents(), patch.midiOut.getNumEvents());
+            if (! events.isEmpty())
+            {
+                const auto emitted = *patch.midiOut.begin();
+                EXPECT_EQ (offset, emitted.samplePosition);
+                EXPECT_EQ (72, emitted.getMessage().getNoteNumber());
+            }
+
+            for (size_t i = 0; i < static_cast<size_t> (frames); ++i)
+            {
+                const float scale = events.isEmpty() || i >= static_cast<size_t> (offset) ? MPEValue::from7BitInt (64).asUnsignedFloat() : 1.0f;
+                EXPECT_FLOAT_EQ (0.5f * gain * scale, std::get<std::vector<float>> (patch.outputs[0])[i]);
+                EXPECT_FLOAT_EQ (0.5f * gain, std::get<std::vector<float>> (patch.outputs[1])[i]);
+            }
+            events.clear();
+        }
+    }
+}
+
+TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries)
+{
+    auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, blockSize).wasOk());
+    ASSERT_EQ (2u, patch.inputs.size());
+    ASSERT_EQ (5u, patch.outputs.size());
+
+    const std::vector<float> bases { -1, -0.5f, 0.25f, 0.5f, -0.25f, 1, -0.5f, -1, 0 };
+    const std::vector<float> exponents { 5, 2, -2, 3, 3, 0, -1, 4, 2 };
+    patch.inputs[0] = bases;
+    patch.inputs[1] = exponents;
+
+    float previous = 0.0f;
+    for (const int frames : { 9, 3, 8, 1 })
+    {
+        SCOPED_TRACE (frames);
+        ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, frames));
+        for (size_t i = 0; i < static_cast<size_t> (frames); ++i)
+        {
+            previous = std::pow (bases[i], 7.0f) + 0.5f * previous;
+            EXPECT_NEAR (std::pow (bases[i], exponents[i]), std::get<std::vector<float>> (patch.outputs[0])[i], 1.0e-5f);
+            EXPECT_FLOAT_EQ (previous, std::get<std::vector<float>> (patch.outputs[1])[i]);
+            EXPECT_NEAR (std::exp (bases[i]), std::get<std::vector<float>> (patch.outputs[2])[i], 1.0e-6f);
+            const auto logarithm = std::get<std::vector<float>> (patch.outputs[3])[i];
+            if (bases[i] < 0.0f)
+                EXPECT_TRUE (std::isnan (logarithm));
+            else
+                EXPECT_FLOAT_EQ (std::log (bases[i]), logarithm);
+        }
+    }
+}
+
+TEST_F (YdspGeneratedProgramTests, TapHistoryWrapsAcrossBlocksAndClearsOnReset)
+{
+    auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 33).wasOk());
+    auto& input = std::get<std::vector<float>> (patch.inputs.front());
+    const auto& output = std::get<std::vector<float>> (patch.outputs.back());
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        patch.graph.reset();
+        int time = 0;
+        for (const int frames : { 3, 14, 33, 1 })
+        {
+            for (int i = 0; i < frames; ++i)
+                input[static_cast<size_t> (i)] = static_cast<float> (time + i + 1);
+            ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, frames));
+            for (int i = 0; i < frames; ++i, ++time)
+            {
+                int expected = 0;
+                for (int tap = 0; tap < 16 && tap <= time; ++tap)
+                    expected += (tap + 1) * (time - tap + 1);
+                EXPECT_EQ (static_cast<float> (expected), output[static_cast<size_t> (i)]);
+            }
+        }
+    }
+}
 
 TEST_F (YdspGeneratedProgramTests, RendersTheSamplesOfTheJit)
 {

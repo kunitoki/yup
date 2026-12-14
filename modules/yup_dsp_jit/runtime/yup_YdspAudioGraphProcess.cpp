@@ -854,16 +854,7 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
         clearVoiceSpan (node, 0, blockSize, true);
 
     auto& callOrder = node.pendingCallOrder;
-    callOrder.resize (calls.size());
-    for (size_t i = 0; i < callOrder.size(); ++i)
-        callOrder[i] = i;
-
-    std::sort (callOrder.begin(), callOrder.end(), [&calls] (size_t a, size_t b)
-    {
-        const auto left = calls[a].sampleOffset;
-        const auto right = calls[b].sampleOffset;
-        return left != right ? left < right : a < b;
-    });
+    detail::orderBySampleOffset (calls, callOrder);
 
     ctx.state = state.data() + node.stateOffset + static_cast<size_t> (voice) * node.stateSize;
     ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;

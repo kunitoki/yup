@@ -96,6 +96,41 @@ YdspBufferView getStreamBufferView (const BufferVariant& buffer) noexcept
     return view;
 }
 
+template <typename Event>
+void orderBySampleOffset (const std::vector<Event>& events, std::vector<size_t>& order)
+{
+    order.resize (events.size());
+    bool ordered = true;
+    for (size_t i = 0; i < events.size(); ++i)
+    {
+        order[i] = i;
+        if (i != 0 && events[i].sampleOffset < events[i - 1].sampleOffset)
+            ordered = false;
+    }
+
+    if (! ordered)
+        std::sort (order.begin(), order.end(), [&events] (size_t a, size_t b)
+        {
+            const auto left = events[a].sampleOffset;
+            const auto right = events[b].sampleOffset;
+            return left != right ? left < right : a < b;
+        });
+}
+
+static std::optional<int> totalBoundedIterations (const std::vector<YdspKernelReport>& kernels) noexcept
+{
+    int total = 0;
+    for (const auto& kernel : kernels)
+    {
+        const int count = kernel.boundedIterationCount;
+        if (count < 0 || count > std::numeric_limits<int>::max() - total)
+            return std::nullopt;
+
+        total += count;
+    }
+    return total;
+}
+
 } // namespace detail
 
 //==============================================================================
@@ -114,21 +149,13 @@ std::vector<YdspKernelReport>& YdspExecutionReport::getKernels() noexcept
 
 int YdspExecutionReport::getTotalBoundedIterations() const noexcept
 {
-    int total = 0;
-
-    for (const auto& kernel : kernels)
-        total += kernel.boundedIterationCount;
-
-    return total;
+    return detail::totalBoundedIterations (kernels).value_or (0);
 }
 
 bool YdspExecutionReport::isProvenRealtimeSafe() const noexcept
 {
-    for (const auto& kernel : kernels)
-        if (! kernel.provenRealtimeSafe)
-            return false;
-
-    return true;
+    return std::all_of (kernels.begin(), kernels.end(), [] (const auto& kernel) { return kernel.provenRealtimeSafe; })
+        && detail::totalBoundedIterations (kernels).has_value();
 }
 
 //==============================================================================
@@ -758,19 +785,7 @@ void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request)
 
     for (auto& node : nodes)
     {
-        if (node.automationOrder.size() != node.pendingAutomation.size())
-            node.automationOrder.resize (node.pendingAutomation.size());
-
-        for (size_t i = 0; i < node.automationOrder.size(); ++i)
-            node.automationOrder[i] = i;
-
-        if (node.automationOrder.size() > 1)
-            std::sort (node.automationOrder.begin(), node.automationOrder.end(), [&node] (size_t a, size_t b)
-            {
-                const auto left = node.pendingAutomation[a].sampleOffset;
-                const auto right = node.pendingAutomation[b].sampleOffset;
-                return left != right ? left < right : a < b;
-            });
+        detail::orderBySampleOffset (node.pendingAutomation, node.automationOrder);
 
         if (node.pendingAllSoundOffOffsets.size() > 1)
             std::sort (node.pendingAllSoundOffOffsets.begin(), node.pendingAllSoundOffOffsets.end());

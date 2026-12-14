@@ -6,8 +6,9 @@ the realtime JIT-compiled audio DSP language of the
 
 Platform packages launch the bundled `yup_dsp_compiler`. During development, set
 `ydsp.server.path` to an absolute compiler path. The same binary supplies live
-diagnostics over stdio (`--lsp`) and owns playback (`run`); syntax highlighting
-remains available if the binary cannot be started.
+diagnostics and **Go to Symbol in Editor** over stdio (`--lsp`) and owns
+playback (`run`); syntax highlighting remains available if the binary cannot
+be started.
 
 YDSP is a small language for audio signal processing that compiles ahead of the
 audio callback into machine code (AsmJit x86-64/AArch64 or WebAssembly). It

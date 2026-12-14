@@ -89,6 +89,12 @@ public:
     */
     void setUnrollingEnabled (bool shouldUnroll) noexcept { unrollingEnabled = shouldUnroll; }
 
+    /** Allow an extra copy of a small private ring for contiguous tap addressing. */
+    void setTapMirroringEnabled (bool enabled) noexcept { tapMirroringEnabled = enabled; }
+
+    /** Keep large scalar banks in state memory rather than spilling loop-carried registers. */
+    void setLargeStateLocalityEnabled (bool enabled) noexcept { largeStateLocalityEnabled = enabled; }
+
     /** Enables splitting a widened accumulator in two (off by default).
 
         Kept separate from the unroller it depends on for two reasons: it
@@ -657,6 +663,8 @@ private:
     bool vectorizationEnabled = false;
     int vectorWidth = YdspVectorizer::vectorWidth;
     bool unrollingEnabled = false;
+    bool tapMirroringEnabled = false;
+    bool largeStateLocalityEnabled = false;
     bool reductionSplittingEnabled = false;
     bool contractionEnabled = false;
     bool fastMath = false;

@@ -307,6 +307,21 @@ int YdspIrBuilder::lowerIdentifier (const String& name, const YdspLocation& loca
             if (const auto it = stateRegs.find (state); it != stateRegs.end())
                 return it->second;
 
+            if (fn.directFloatState && toStorageType (state->type) == YdspValueType::float32Type)
+            {
+                // Reuse nearby reads without keeping a whole filter bank live.
+                const auto& insts = fn.blocks[static_cast<size_t> (currentBlock)].insts;
+                const int slot = stateScalarSlot (state);
+                for (size_t i = insts.size(); i > 0 && insts.size() - i < 16; --i)
+                {
+                    const auto& inst = insts[i - 1];
+                    if (inst.op == YdspIrOp::storeStateF && inst.memIndex == slot)
+                        break;
+                    if (inst.op == YdspIrOp::loadStateF && inst.a == slot && valueTypes[static_cast<size_t> (inst.result)] == YdspValueType::float32Type)
+                        return inst.result;
+                }
+            }
+
             return emitInst ({ stateIsInt (state) ? YdspIrOp::loadStateI : YdspIrOp::loadStateF,
                                newValue (toStorageType (state->type)),
                                stateScalarSlot (state) });

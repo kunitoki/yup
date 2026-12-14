@@ -78,7 +78,8 @@ class CompilerCliTests(unittest.TestCase):
                 self.assertIn("void Patch_kernel0 (void* context);", program)
                 self.assertNotIn("#include", program)
                 self.assertNotIn("yup::", "".join(line for line in program.splitlines() if not line.startswith("//")))
-                self.assertTrue(dependencies.startswith(str(self.root / "generated/Patch.c").replace(" ", "\\ ") + ":"))
+                target = (self.root / "generated/Patch.c").resolve().as_posix().replace(" ", "\\ ")
+                self.assertTrue(dependencies.startswith(target + ":"), dependencies)
                 self.assertIn("Main.ydsp", dependencies)
                 self.assertIn("lib/Gain.ydsp", dependencies)
 
@@ -143,6 +144,30 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(item["range"]["start"], {"line": 0, "character": expected_column})
         self.assertEqual(item["range"]["end"]["character"], expected_column + len("missing"))
         self.assertTrue(any(d["uri"] == library_uri and not d["diagnostics"] for d in diagnostics))
+
+    def test_lsp_symbols_follow_unsaved_edits_and_utf16_positions(self):
+        uri = (self.root / "Functions.ydsp").as_uri()
+        document = {"uri": uri}
+        prefix = "/* \U0001f3b5 */ func "
+        source = prefix + "twice (x: float) : float { return x * 2.0; }"
+        responses = self.lsp([
+            {"method": "initialize", "id": 1, "params": {}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {**document, "version": 1, "text": source}}},
+            {"method": "textDocument/documentSymbol", "id": 2, "params": {"textDocument": document}},
+            {"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 2},
+                                                            "contentChanges": [{"text": self.gain}]}},
+            {"method": "textDocument/documentSymbol", "id": 3, "params": {"textDocument": document}},
+            {"method": "exit"},
+        ])
+        results = {r["id"]: r["result"] for r in responses if "id" in r}
+        self.assertTrue(results[1]["capabilities"]["documentSymbolProvider"])
+        symbol, = results[2]
+        self.assertEqual((symbol["name"], symbol["kind"]), ("twice", 12))
+        start = len(prefix.encode("utf-16-le")) // 2
+        self.assertEqual(symbol["location"], {"uri": uri, "range": {
+            "start": {"line": 0, "character": start}, "end": {"line": 0, "character": start + 5}}})
+        self.assertIn("Gain", [item["name"] for item in results[3]])
+        self.assertNotIn("twice", [item["name"] for item in results[3]])
 
     def test_lsp_accepts_standalone_processors_and_functions(self):
         # Neither document is listed by Patch.ydsp-project.

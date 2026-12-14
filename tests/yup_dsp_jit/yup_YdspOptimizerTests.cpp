@@ -59,7 +59,7 @@ std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagn
     return buildIr (source, diagnostics, false);
 }
 
-std::unique_ptr<YdspIrProgram> buildIrWithLoopTransforms (StringRef source, YdspDiagnostics& diagnostics)
+std::unique_ptr<YdspIrProgram> buildIrWithLoopTransforms (StringRef source, YdspDiagnostics& diagnostics, bool mirrorTaps = false)
 {
     YdspLexer lexer (source, diagnostics);
     auto tokens = lexer.tokenize();
@@ -80,6 +80,7 @@ std::unique_ptr<YdspIrProgram> buildIrWithLoopTransforms (StringRef source, Ydsp
     optimizer.setVectorizationEnabled (true);
     optimizer.setVectorWidth (4);
     optimizer.setUnrollingEnabled (true);
+    optimizer.setTapMirroringEnabled (mirrorTaps);
 
     return optimizer.build (*analyzed);
 }
@@ -1645,6 +1646,38 @@ TEST (YdspOptimizerTests, LowersPrevIntoHiddenState)
     EXPECT_EQ (0, fn.float64Scalars);
 }
 
+TEST (YdspOptimizerTests, MirrorsOnlyZeroInitializedPrivateTapHistory)
+{
+    for (const bool initialized : { false, true })
+    {
+        YdspDiagnostics diagnostics;
+        const String source = String (R"YDSP(
+            processor Filter {
+                input stream in;
+                output stream out;
+                state float history[32];
+                state int cursor;
+        )YDSP") + (initialized ? "init { history[3] = 1.0; }" : "") + R"YDSP(
+                process {
+                    history[cursor] = in;
+                    float sum = 0.0;
+                    for i in 0..32 { sum += history[(cursor - i) & 31]; }
+                    cursor = (cursor + 1) & 31;
+                    out = sum;
+                }
+            }
+            graph G { input stream x; output stream y; node f = Filter; connection { x -> f.in; f.out -> y; } }
+        )YDSP";
+        const auto ir = buildIrWithLoopTransforms (source, diagnostics, true);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        const auto& fn = *ir->kernels.front();
+        EXPECT_EQ (initialized ? 32 : 64, fn.float32ArrayElements);
+        EXPECT_EQ (initialized ? 1 : 2, countInst (fn, YdspIrOp::storeStateArrayF));
+        if (! initialized)
+            EXPECT_LE (countInst (fn, YdspIrOp::andI), 2);
+    }
+}
+
 TEST (YdspOptimizerTests, LowersDelayIntoRingBuffer)
 {
     YdspDiagnostics diagnostics;
@@ -1810,6 +1843,66 @@ TEST (YdspOptimizerTests, RecordsEachNestedLoopsOwnBound)
     EXPECT_EQ ("5", bounds[0]);
     EXPECT_EQ ("7", bounds[1]);
     EXPECT_EQ (35, kernel.boundedIterationCount);
+}
+
+TEST (YdspOptimizerTests, AddsSiblingLoopBoundsWithinEachEnclosingIteration)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Mixed {
+            output stream out;
+            state float acc;
+            process block {
+                for i in 0..7 {
+                    for j in 0..5 { acc = acc + 1.0; }
+                    for k in 0..3 { acc = acc * 0.5; }
+                }
+                for l in 0..2 { acc = acc - 1.0; }
+                out[0] = acc;
+            }
+        }
+        graph G { output stream y; node n = Mixed; connection { n.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    YdspExecutionReport report;
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_TRUE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (7 * (5 + 3) + 2, report.getTotalBoundedIterations());
+}
+
+TEST (YdspOptimizerTests, RejectsExecutionCountsThatOverflowTheReport)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Nested {
+            output stream out;
+            state float acc;
+            process block {
+                for i in 0..2048 {
+                    for j in 0..2048 {
+                        for k in 0..1024 { acc = acc + 1.0; }
+                    }
+                }
+                out[0] = acc;
+            }
+        }
+        graph G { output stream y; node n = Nested; connection { n.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    YdspExecutionReport report;
+    YdspOptimizer::buildReport (*ir, report);
+    ASSERT_EQ (1u, report.getKernels().size());
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (0, report.getTotalBoundedIterations());
+    EXPECT_EQ (3u, report.getKernels()[0].loopBounds.size());
+
+    report.getKernels().assign (2, YdspKernelReport {});
+    report.getKernels()[0].boundedIterationCount = std::numeric_limits<int>::max();
+    report.getKernels()[1].boundedIterationCount = 1;
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (0, report.getTotalBoundedIterations());
 }
 
 TEST (YdspOptimizerTests, LowersDelayWrapWithoutAnIntegerDivision)
@@ -3891,6 +3984,31 @@ TEST (YdspOptimizerTests, SharedConstantDivisorsKeepTheirOtherUses)
             EXPECT_EQ (4.0, fn.blocks[0].insts[1].fvalue);
             EXPECT_EQ (1, fn.blocks[0].insts.back().b);
         }
+}
+
+TEST (YdspOptimizerTests, SmallPowersShareIntermediateProducts)
+{
+    const int multiplies[] { 1, 2, 2, 3, 3, 4, 3 };
+    for (int power = 2; power <= 8; ++power)
+    {
+        SCOPED_TRACE (power);
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        YdspIrFunction fn;
+        fn.fastMath = true;
+        fn.valueTypes.assign (3, YdspValueType::float32Type);
+        fn.blocks.resize (1);
+        fn.blocks[0].insts = {
+            ydspInst (YdspIrOp::loadParam, 0, 0),
+            ydspInst (YdspIrOp::constF, 1),
+            ydspInst (YdspIrOp::powF, 2, 0, 1)
+        };
+        fn.blocks[0].insts[1].fvalue = power;
+        EXPECT_TRUE (optimizer.algebraicSimplification (fn));
+        EXPECT_EQ (0, countInst (fn, YdspIrOp::powF));
+        EXPECT_EQ (multiplies[power - 2], countInst (fn, YdspIrOp::mulF));
+        EXPECT_EQ (2, fn.blocks[0].insts.back().result);
+    }
 }
 
 TEST (YdspOptimizerTests, ConstantBasePowerSpecializationRespectsMathPolicyAndDomain)

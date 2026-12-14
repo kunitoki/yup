@@ -438,6 +438,7 @@ struct YdspIrFunction
     String name;
 
     bool isSampleMode = true;
+    bool directFloatState = false;
     bool isInit = false; // one-shot init kernel (no sample/block loop)
     bool hasGuardedControlFlow = false; // preserve conditional evaluation and memory guards
 
@@ -484,6 +485,7 @@ struct YdspIrFunction
         bool readOnlyInProcess = false;
         bool compileTimeConstant = false;
         bool privateToProcess = false;
+        bool startsCleared = false;
     };
 
     // The plain (non-struct) state arrays the processor declares.

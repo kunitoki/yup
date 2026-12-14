@@ -2755,6 +2755,11 @@ private:
         optimizer.setVectorizationEnabled (enableVectorization);
         optimizer.setVectorWidth (target.vectorWidth);
         optimizer.setUnrollingEnabled (enableUnrolling);
+        optimizer.setTapMirroringEnabled (generatedOutput != nullptr);
+        optimizer.setLargeStateLocalityEnabled (generatedOutput == nullptr
+                                                && (target.target == YdspNativeTarget::asimd
+                                                    || target.target == YdspNativeTarget::sse2
+                                                    || target.target == YdspNativeTarget::avx2));
         optimizer.setReductionSplittingEnabled (enableReductionSplitting);
 
         if (options.emitOptimizationReport)

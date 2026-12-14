@@ -60,6 +60,40 @@ protected:
     }
 };
 
+TEST_F (YdspRuntimeOptimizationTests, LargeScalarBankPreservesUpdatesAcrossSamplesAndReset)
+{
+    String source = "processor Bank { output stream out; state int count = 0; ";
+    for (int i = 0; i < 128; ++i)
+        source << "state float s" << i << " = " << i << ".0; ";
+
+    source << "process { count = count + 1; s0 = s0 + 1.0; ";
+    for (int i = 1; i < 128; ++i)
+        source << "s" << i << " = 0.25 * (s" << i << " + s" << i << ") + 0.5 * s" << (i - 1) << " + 1.0; ";
+
+    source << "out = s127 + float(count); } } graph G { output stream y; node p = Bank; connection { p.out -> y; } }";
+    for (const bool fastMath : { false, true })
+    {
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        auto graph = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_NE (graph, nullptr);
+        ASSERT_TRUE (graph->prepare (48000.0, 9).wasOk());
+        std::array<float, 9> output {};
+        YdspOutputBuffer outputs[] { Span<float> (output) };
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            graph->reset();
+            int sample = 0;
+            for (const int frames : { 3, 9, 1 })
+            {
+                ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, frames }));
+                for (int i = 0; i < frames; ++i)
+                    EXPECT_EQ (127 + 2 * ++sample, output[static_cast<size_t> (i)]);
+            }
+        }
+    }
+}
+
 TEST_F (YdspRuntimeOptimizationTests, IntegerLiteralsRemainExactThroughDefaultsStateAndConstantSubstitution)
 {
     const auto source = R"YDSP(

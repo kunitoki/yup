@@ -84,6 +84,54 @@ static int utf16Column (const StringArray& lines, int line, int column)
     return units;
 }
 
+static String documentSymbols (const String& uri, const String& source)
+{
+    YdspDiagnostics diagnostics;
+    YdspLexer lexer (source, diagnostics);
+    YdspParser parser (lexer.tokenize(), diagnostics);
+    const auto program = parser.parseProgram();
+    if (program == nullptr)
+        return "[]";
+
+    const auto lines = StringArray::fromLines (source);
+    StringArray symbols;
+    const auto add = [&] (const String& name, const YdspLocation& location, int kind, const String& container = {})
+    {
+        if (name.isEmpty() || location.startLine < 1 || location.startColumn < 1)
+            return;
+
+        const int line = location.startLine - 1;
+        const int start = utf16Column (lines, line, location.startColumn - 1);
+        const int end = utf16Column (lines, line, location.endColumn - 1);
+        symbols.add ("{\"name\":" + quoted (name) + ",\"kind\":" + String (kind)
+                     + ",\"containerName\":" + quoted (container) + ",\"location\":{\"uri\":" + quoted (uri)
+                     + ",\"range\":{\"start\":{\"line\":" + String (line) + ",\"character\":" + String (start)
+                     + "},\"end\":{\"line\":" + String (line) + ",\"character\":" + String (end) + "}}}}");
+    };
+
+    for (const auto& constant : program->constants)
+        add (constant.name, constant.location, 14);
+    for (const auto& function : program->functions)
+        add (function.name, function.location, 12);
+    for (const auto& processor : program->processors)
+    {
+        add (processor.name, processor.location, 5);
+        for (const auto& type : processor.structs)
+            add (type.name, type.location, 23, processor.name);
+        for (const auto& state : processor.states)
+            add (state.name, state.location, 8, processor.name);
+        for (const auto& function : processor.functions)
+            add (function.name, function.location, 6, processor.name);
+    }
+    for (const auto& graph : program->graphs)
+    {
+        add (graph.name, graph.location, 2);
+        for (const auto& node : graph.nodes)
+            add (node.instanceName, node.location, 13, graph.name);
+    }
+    return "[" + symbols.joinIntoString (",") + "]";
+}
+
 int runYdspLspCommand()
 {
     YdspCompileOptions options;
@@ -163,7 +211,20 @@ int runYdspLspCommand()
         const auto id = JSON::toString (message["id"], true);
         const auto& params = message["params"];
         if (method == "initialize")
-            sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"capabilities\":{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}}}}");
+            sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"capabilities\":{\"documentSymbolProvider\":true,\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}}}}");
+        else if (method == "textDocument/documentSymbol")
+        {
+            const auto address = params["textDocument"]["uri"].toString();
+            const URL uri (address);
+            String result = "[]";
+            if (uri.isLocalFile() && uri.getLocalFile().hasFileExtension ("ydsp"))
+            {
+                const auto file = uri.getLocalFile();
+                const auto overlay = options.sourceOverrides.find (file.getFullPathName());
+                result = documentSymbols (address, overlay != options.sourceOverrides.end() ? overlay->second : file.loadFileAsString());
+            }
+            sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":" + result + "}");
+        }
         else if (method == "shutdown")
             sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":null}");
         else if (method == "exit")
