@@ -2492,7 +2492,8 @@ TEST (YdspVectorizerTests, WidenedSaturatingInt32ArithmeticAndShiftsMatchScalar)
                     let ab = abs (x);
                     let shl = x << y;
                     let shr = x >> y;
-                    out[i] = float ((sum ^ diff ^ prod ^ n ^ ab ^ shl ^ shr) & 65535);
+                    let fixed = (x >> 31) ^ (y << 5);
+                    out[i] = float ((sum ^ diff ^ prod ^ n ^ ab ^ shl ^ shr ^ fixed) & 65535);
                 }
                 for j in 0..11 {
                     s[j] = s[j] + 2147483647;

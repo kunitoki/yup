@@ -767,7 +767,7 @@ private:
                     return;
                 }
 
-                if (exp >= 2.0 && exp <= 8.0 && exp == std::trunc (exp))
+                if (exp >= 2.0 && exp <= 10.0 && exp == std::trunc (exp))
                 {
                     // Split the power into two balanced factors, sharing their squares.
                     const auto multiply = [&] (int a, int b)
@@ -779,11 +779,12 @@ private:
 
                     const int power = static_cast<int> (exp);
                     const int x2 = power >= 3 ? multiply (base, base) : -1;
-                    const int x3 = power >= 5 && power <= 7 ? multiply (x2, base) : -1;
-                    const int x4 = power >= 7 ? multiply (x2, x2) : -1;
-                    const int factors[] { base, x2, x3, x4 };
-                    inst.a = factors[(power - 1) / 2];
-                    inst.b = factors[power / 2 - 1];
+                    const int x3 = power >= 5 && power != 8 ? multiply (x2, base) : -1;
+                    const int x4 = power == 7 || power == 8 ? multiply (x2, x2) : -1;
+                    const int x5 = power == 10 ? multiply (x3, x2) : -1;
+                    const int factors[] { base, x2, x3, x4, x5 };
+                    inst.a = power == 9 ? multiply (x3, x3) : factors[(power - 1) / 2];
+                    inst.b = power == 9 ? x3 : factors[power / 2 - 1];
 
                     if (! ops.empty())
                         insertedOperands.push_back ({ &block, instIndex, std::move (ops) });

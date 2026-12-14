@@ -219,7 +219,8 @@ public:
 
         const auto useExp = cmpF (YdspIrOp::gtF, ax, constF (0.625f, lanes), lanes);
         const auto clampedAx = minF (ax, constF (9.5f, lanes), lanes);
-        const auto exp2x = emitExpCore (mulF (constF (2.0f, lanes), clampedAx, lanes), lanes);
+        // The clamped argument is in [0, 19], so neither the exponent nor the result needs clipping.
+        const auto exp2x = emitNormalExp (mulF (constF (2.0f, lanes), clampedAx, lanes), lanes, true);
         const auto one = constF (1.0f, lanes);
         const auto largeMag = subF (one, divF (constF (2.0f, lanes), addF (exp2x, one, lanes), lanes), lanes);
 
@@ -229,7 +230,19 @@ public:
         emitBitcastItoF (orI (emitBitcastFtoI (mag, lanes), signBit, lanes), lanes, dst);
     }
 
-    void lowerSinCos (int x, bool isCos, int lanes, int dst, bool highPrecision = false)
+    struct SinCosPair
+    {
+        int input = -1;
+        int quadrant = -1;
+        int odd = -1;
+        int sine = -1;
+        int cosine = -1;
+        bool separateRounding = false;
+    };
+
+    SinCosPair lastPair;
+
+    SinCosPair reduceSinCos (int x, int lanes, bool highPrecision)
     {
         // Quadrant reduction modulo pi/2 using 3-part Cody-Waite constants
         // (12-bit hi/mid are exact products up to |k| <= 4096).
@@ -281,18 +294,29 @@ public:
             cosPoly = addF (cosBase, mulF (r4, cosTail, lanes), lanes);
         }
 
-        const auto ki = emitFtoi (k, lanes, false);
-        const auto q = isCos ? addI (ki, constI (1, lanes), lanes) : ki;
+        const auto quadrant = emitFtoi (k, lanes, false);
+        const auto parity = andI (quadrant, constI (1, lanes), lanes);
+        const auto odd = cmpI (YdspIrOp::neI, parity, constI (0, lanes), lanes);
+        return { x, quadrant, odd, sinPoly, cosPoly, keepsSeparateRounding };
+    }
 
-        const auto qBit0 = andI (q, constI (1, lanes), lanes);
-        const auto useCos = cmpI (YdspIrOp::neI, qBit0, constI (0, lanes), lanes);
-        const auto mag = selectF (useCos, cosPoly, sinPoly, lanes);
+    void lowerSinCos (int x, bool isCos, int lanes, int dst, bool highPrecision = false)
+    {
+        if (lastPair.input != x || lastPair.separateRounding != keepsSeparateRounding)
+            lastPair = reduceSinCos (x, lanes, highPrecision);
+
+        const auto q = isCos ? addI (lastPair.quadrant, constI (1, lanes), lanes) : lastPair.quadrant;
+
+        const auto mag = isCos ? selectF (lastPair.odd, lastPair.sine, lastPair.cosine, lanes)
+                               : selectF (lastPair.odd, lastPair.cosine, lastPair.sine, lanes);
 
         const auto qBit1 = andI (q, constI (2, lanes), lanes);
         const auto signBit = emitShift (YdspIrOp::shlI, qBit1, 30, lanes);
         const auto magBits = emitBitcastFtoI (mag, lanes);
         const auto resBits = xorI (magBits, signBit, lanes);
         emitBitcastItoF (resBits, lanes, dst);
+        if (dst == x)
+            lastPair.input = -1;
     }
 
     void lowerTan (int x, int lanes, int dst)
@@ -378,11 +402,11 @@ public:
         emitBitcastItoF (resBits, lanes, dst);
     }
 
-    int emitExpCore (int x, int lanes, int dst = -1)
+    int emitNormalExp (int x, int lanes, bool bounded)
     {
         // Keep the reconstructed scale in the normal float32 range.
         const auto rawK = rintF (mulF (x, constF (1.4426950408889634f, lanes), lanes), lanes);
-        const auto k = clampF (rawK, constF (-126.0f, lanes), constF (127.0f, lanes), lanes);
+        const auto k = bounded ? rawK : clampF (rawK, constF (-126.0f, lanes), constF (127.0f, lanes), lanes);
 
         // The high part of ln(2) has 15 significant bits, so k * hi is exact.
         auto r = subF (x, mulF (k, constF (0.693145751953125f, lanes), lanes), lanes);
@@ -405,7 +429,12 @@ public:
         const auto pow2Bits = emitShift (YdspIrOp::shlI, biased, 23, lanes);
         const auto pow2 = emitBitcastItoF (pow2Bits, lanes);
 
-        auto res = mulF (poly, pow2, lanes);
+        return mulF (poly, pow2, lanes);
+    }
+
+    int emitExpCore (int x, int lanes, int dst = -1)
+    {
+        auto res = emitNormalExp (x, lanes, false);
         // Scalar x64 treats unordered as below, so use ordered greater-than
         // to let a NaN propagate through the polynomial instead of flushing it.
         const auto underflow = cmpF (YdspIrOp::gtF, constF (-87.336548f, lanes), x, lanes);
@@ -602,6 +631,9 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
 
         for (const auto& inst : block.insts)
         {
+            if (inst.result == builder.lastPair.input)
+                builder.lastPair.input = -1;
+
             if (! isEligible (inst))
             {
                 lowered.push_back (inst);
@@ -905,6 +937,9 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
 
         for (const auto& inst : block.insts)
         {
+            if (inst.result == builder.lastPair.input)
+                builder.lastPair.input = -1;
+
             if (! isEligible (inst))
             {
                 lowered.push_back (inst);

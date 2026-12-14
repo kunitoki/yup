@@ -50,14 +50,18 @@ which it was.
 `fastMath` is on by default and changes three things:
 
 - **Transcendentals.** Common float32 operations such as `sin`, `tanh`, `exp`
-  and `log` can use inline polynomials in scalar and vector code. Other paths
+  and `log` can use inline polynomials in scalar and vector code. Paired
+  `sin` and `cos` calls on the same angle can share the range reduction
+  and both polynomials within a basic block. Other paths
   use the platform math library or [SLEEF](https://sleef.org/) where available.
-  `pow(x, n)` for constant integer exponents 2 through 8 becomes a short
+  `pow(x, n)` for constant integer exponents 2 through 10 becomes a short
   chain of multiplies. For finite negative bases, integral exponents keep
   the sign for odd powers and return a positive magnitude for even powers.
   Fractional powers of negative bases return NaN.
 - **Contraction.** A multiply followed by an add may be fused into a single
-  rounded operation. With `fastMath` off, nothing is contracted and every
+  rounded operation. A multiply-add feeding `floor` directly stays separate
+  to avoid moving a phase wrap across an integer boundary. With `fastMath`
+  off, nothing is contracted and every
   operation rounds separately. An explicit `fma()` still requests a fused
   operation in either mode.
 - **Order of operations.** Where a contracted chain such as

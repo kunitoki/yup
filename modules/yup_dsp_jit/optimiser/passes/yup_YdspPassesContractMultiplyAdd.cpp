@@ -96,6 +96,13 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
 {
     const YdspValueUseCounts counts (fn);
 
+    // A one-bit rounding change at a phase boundary can move floor by a whole cycle.
+    std::vector<char> feedsFloor (fn.valueTypes.size(), 0);
+    for (const auto& block : fn.blocks)
+        for (const auto& inst : block.insts)
+            if (inst.op == YdspIrOp::floorF && inst.a >= 0)
+                feedsFloor[static_cast<size_t> (inst.a)] = 1;
+
     const auto isFusableFloat32 = [this, &fn] (int value)
     {
         return value >= 0
@@ -139,7 +146,7 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
         for (size_t i = 0; i < insts.size(); ++i)
         {
             if ((insts[i].op != YdspIrOp::addF && insts[i].op != YdspIrOp::subF) || ! isFusableFloat32 (insts[i].result)
-                || insts[i].keepsSeparateRounding)
+                || insts[i].keepsSeparateRounding || feedsFloor[static_cast<size_t> (insts[i].result)])
                 continue;
 
             const auto findMultiply = [&] (int operand) -> std::optional<size_t>

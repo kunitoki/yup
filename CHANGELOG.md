@@ -217,7 +217,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### DSP
 
-- YDSP: corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the eighth power. Regenerate older bundles (codegen revision 15).
+- YDSP: corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power. Regenerate older bundles (codegen revision 15).
 - Fixed `RbjFilter` and `ZoelzerFilter` aborting with a pure virtual call when constructed with a mode other than `lowpass`.
 - Fixed `ZoelzerFilter` and `FilterDesigner::designZoelzer`: a negative gain now cuts instead of boosting in the peaking and shelf modes, and the high shelf changes the high end instead of the low end.
 - YDSP patches can be compiled into the application: `yup_add_ydsp_patch` generates one as C when building (`yup_dsp_compiler generate`) and `YdspPatch::fromGenerated` runs it as a `YdspAudioGraph`, with nothing parsed or compiled. The generated files include nothing of YUP and map to the patch for debuggers. `YdspProcessor` runs a program as an `AudioProcessor` when `yup_audio_processors` is linked, and `YUP_DSP_JIT_ENABLE_COMPILER=0` leaves the compiler out of `yup_dsp_jit`, which now builds for iOS that way. `yup_add_ydsp_bundle` compiles its bundle when building instead of when configuring. See `examples/ydsp`.

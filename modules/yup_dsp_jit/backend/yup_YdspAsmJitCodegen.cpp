@@ -798,7 +798,8 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                 const auto value = literal->second;
                 const bool fusedCompare = isIntComparison (inst.op)
                     && counts.definedOnce (inst.result) && elidedCompares.count (position) != 0;
-                bool encodable = false;
+                bool encodable = ! Traits::isX64 && (inst.op == YdspIrOp::shlI || inst.op == YdspIrOp::shrI)
+                              && isVectorValue (inst.result) && ! isVectorValue (inst.b) && value >= 1 && value <= 31;
                 if (! isVectorValue (inst.result)
                     && (fusedCompare || (! inst.saturatingIntegerArithmetic && (inst.op == YdspIrOp::addI || inst.op == YdspIrOp::subI)) || inst.op == YdspIrOp::andI))
                 {
@@ -2713,7 +2714,11 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
         }
         else
         {
-            if (inst.op == YdspIrOp::addI)
+            if (inst.op == YdspIrOp::shlI)
+                cc->shl (fp (inst.result).s4(), fp (inst.a).s4(), asmjit::Imm (immediate->second));
+            else if (inst.op == YdspIrOp::shrI)
+                cc->sshr (fp (inst.result).s4(), fp (inst.a).s4(), asmjit::Imm (immediate->second));
+            else if (inst.op == YdspIrOp::addI)
                 cc->add (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));
             else if (inst.op == YdspIrOp::subI)
                 cc->sub (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));

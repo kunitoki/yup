@@ -288,6 +288,26 @@ TEST_F (YdspFastMathTests, LeavesFloat64Untouched)
     }
 }
 
+TEST_F (YdspFastMathTests, SharesSinCosReductionOnlyUntilInputIsOverwritten)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    for (const int lanes : { 1, 4, 8 })
+    {
+        auto fn = makeUnaryFunction (YdspIrOp::cosF, YdspValueType::float32Type, lanes, true);
+        fn.valueTypes.resize (4, YdspValueType::float32Type);
+        fn.valueLanes.resize (4, lanes);
+        auto& insts = fn.blocks.front().insts;
+        insts.push_back ({ YdspIrOp::sinF, 2, 0 });
+        insts.push_back ({ YdspIrOp::loadStateF, 0, 1 });
+        insts.push_back ({ YdspIrOp::cosF, 3, 0 });
+        ASSERT_TRUE (optimizer.lowerFastMathTranscendentals (fn));
+        EXPECT_EQ (2, countInst (fn, YdspIrOp::rintF));
+        if (lanes > 1)
+            verifyVectorLanesWellFormed (fn, lanes);
+    }
+}
+
 TEST_F (YdspFastMathTests, LowersScalarFloat32Transcendentals)
 {
     YdspDiagnostics diagnostics;
@@ -415,6 +435,20 @@ TEST_F (YdspFastMathTests, OptimizerPipelineLowersTranscendentalsOnlyUnderFastMa
 //==============================================================================
 // End-to-end accuracy and parity tests
 
+TEST_F (YdspFastMathTests, PhaseWrapDoesNotJumpACycleAtARoundedProduct)
+{
+    // (1 + 2^-23) * (1 - 2^-23) rounds to one. Fusing the subtraction
+    // leaves a negative residual, which floor turns into a whole cycle.
+    const std::vector<float> input (17, 1.0f + std::numeric_limits<float>::epsilon());
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        const auto out = runUnary ("floor (in * 0.99999988079071044921875 - 1.0)", input, options);
+        ASSERT_EQ (input.size(), out.size());
+        for (const auto sample : out)
+            EXPECT_EQ (0.0f, sample);
+    }
+}
+
 TEST_F (YdspFastMathTests, SinAndCosMatchLibm)
 {
     std::vector<float> input;
@@ -432,13 +466,16 @@ TEST_F (YdspFastMathTests, SinAndCosMatchLibm)
     {
         const auto sinOut = runUnary ("sin (in)", input, options);
         const auto cosOut = runUnary ("cos (in)", input, options);
+        const auto paired = runUnary ("cos (in) - sin (in)", input, options);
         ASSERT_EQ (input.size(), sinOut.size());
         ASSERT_EQ (input.size(), cosOut.size());
+        ASSERT_EQ (input.size(), paired.size());
 
         for (size_t i = 0; i < input.size(); ++i)
         {
             EXPECT_NEAR (std::sin (input[i]), sinOut[i], 1.0e-5f) << "x=" << input[i];
             EXPECT_NEAR (std::cos (input[i]), cosOut[i], 1.0e-5f) << "x=" << input[i];
+            EXPECT_NEAR (std::cos (input[i]) - std::sin (input[i]), paired[i], 2.0e-5f) << "x=" << input[i];
         }
     }
 }
@@ -454,6 +491,9 @@ TEST_F (YdspFastMathTests, TanhMatchesLibmAcrossFullRange)
     input.push_back (-1.0e-4f);
     input.push_back (100.0f);
     input.push_back (-100.0f);
+    input.push_back (std::numeric_limits<float>::infinity());
+    input.push_back (-std::numeric_limits<float>::infinity());
+    input.push_back (-0.0f);
 
     for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
     {
@@ -461,7 +501,8 @@ TEST_F (YdspFastMathTests, TanhMatchesLibmAcrossFullRange)
         ASSERT_EQ (input.size(), out.size());
 
         for (size_t i = 0; i < input.size(); ++i)
-            EXPECT_NEAR (std::tanh (input[i]), out[i], 1.0e-5f) << "x=" << input[i];
+            EXPECT_NEAR (std::tanh (input[i]), out[i], 1.2e-7f) << "x=" << input[i];
+        EXPECT_TRUE (std::signbit (out.back()));
     }
 }
 
@@ -632,7 +673,7 @@ TEST_F (YdspFastMathTests, PowDistinguishesOddEvenAndFractionalExponentsOnNegati
 TEST_F (YdspFastMathTests, SmallConstantPowersPreserveNegativeInputsAndScalarTails)
 {
     const std::vector<float> input { -2, -1, -0.25f, 0, 0.125f, 0.5f, 1, 2, -0.5f };
-    for (int exponent = 2; exponent <= 8; ++exponent)
+    for (int exponent = 2; exponent <= 10; ++exponent)
     {
         SCOPED_TRACE (exponent);
         const auto out = runUnary ("pow (in, " + String (exponent) + ".0)", input, hostFastMathOptions());

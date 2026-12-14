@@ -104,8 +104,9 @@ loader. Target strings must match the actual native artifacts, and
 reconstruction or emitted-code contracts require a revision bump.
 
 Codegen revision 15 corrects fast `pow` for negative bases with integral
-exponents and changes float32 `exp` and `log` range reduction. Regenerate
-older bundles to use the new lowering.
+exponents and changes float32 `exp` and `log` range reduction. It also
+preserves separate rounding for implicit multiply-adds feeding `floor`.
+Regenerate older bundles to use the new lowering.
 
 Codegen revision 14 keeps the source value of a float literal that adapts to a
 `float64` context, instead of rounding the constant through `float32` on the way.

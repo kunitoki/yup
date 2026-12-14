@@ -3988,8 +3988,8 @@ TEST (YdspOptimizerTests, SharedConstantDivisorsKeepTheirOtherUses)
 
 TEST (YdspOptimizerTests, SmallPowersShareIntermediateProducts)
 {
-    const int multiplies[] { 1, 2, 2, 3, 3, 4, 3 };
-    for (int power = 2; power <= 8; ++power)
+    const int multiplies[] { 1, 2, 2, 3, 3, 4, 3, 4, 4 };
+    for (int power = 2; power <= 10; ++power)
     {
         SCOPED_TRACE (power);
         YdspDiagnostics diagnostics;
