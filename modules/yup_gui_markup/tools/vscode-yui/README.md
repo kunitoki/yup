@@ -76,10 +76,11 @@ platform.
   classes inside `style`, the roles and the colors of the palettes after
   `palette.`, the tokens after `tokens.` and the properties of a model after
   its name
-- **Outline** of the declarations, the style rules and the components of a
-  document, and **go to definition** on a drawing, a shader, a component, a
-  palette, a color of a palette, a token or an import, in the files it imports
-  too
+- **Go to Definition**, **Peek Definition**, **Find All References**, **Rename
+  Symbol**, **Outline** and **Go to Symbol in Workspace** across open documents
+  and their imports. See [Working across files](#working-across-files)
+- **Signature help** while typing calls, and suggestions for values, scoped
+  names, expressions and relative import paths
 - **Hovers** telling the type, the description and the values of a property or
   a signal, and **color swatches** with the color picker on `#rgb`, `#rgba`,
   `#rrggbb` and `#rrggbbaa`
@@ -96,6 +97,24 @@ platform.
 
 Formatting is deliberately not provided: the `.yui` writer does not preserve
 comments, so a formatter would drop them.
+
+## Working across files
+
+Open the entry point of the UI. Press F12 on an import to open the file, or
+on `cutoff` in `cutoff.value` to jump to `id: cutoff`. Typing `cutoff.`
+offers the members of the component. F12 on a custom property or alias opens
+its declaration; built-in properties have hover information rather than a
+source file. Shift+F12 lists uses of a symbol.
+
+The extension follows imports from **open `.yui` files**, including nested
+imports and unsaved changes. It does not scan the workspace. A shared file can
+see names from its open importing documents. If a name resolves differently
+in two of them, Go to Definition shows the alternatives.
+
+**Open all entry points that use a symbol before pressing F2.** Rename only
+edits known YUI declarations and uses. It cannot update an unopened importer
+outside this set, application code, model keys or paths. Ambiguous names,
+incomplete input and conflicting names can prevent a rename.
 
 ## Settings
 

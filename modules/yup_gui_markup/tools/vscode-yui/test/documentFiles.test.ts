@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, afterEach, before, test } from "node:test";
-import { collectDocumentFiles, DocumentFiles, EditedDocument, isNamedBy, leftOutProblem, noteMissingFiles, runUntilFilesAreGiven, setReadableAnywhere, setReadableFolders, setUnsavedTexts } from "../src/documentFiles";
+import { collectDocumentFiles, DocumentFiles, EditedDocument, importPaths, isNamedBy, leftOutProblem, noteMissingFiles, runUntilFilesAreGiven, setReadableAnywhere, setReadableFolders, setUnsavedTexts } from "../src/documentFiles";
 
 let root: string;
 
@@ -82,6 +82,16 @@ class StandInTool {
         return ran?.collected;
     }
 }
+
+test ("import completion lists only usable leaves in the allowed directory", async () => {
+    const folder = write ("paths", { "main.yui": "", "parts/panel.yui": "", "parts/p.png": "", "parts/pages/page.yui": "", "other.yui": "" });
+    const file = path.join (folder, "main.yui");
+    setReadableFolders (() => []);
+    assert.deepEqual ((await importPaths (file, "")).sort (), ["other.yui", "parts/"]);
+    assert.deepEqual ((await importPaths (file, "parts/p")).sort (), ["pages/", "panel.yui"]);
+    assert.deepEqual (await importPaths (file, "../"), []);
+    assert.deepEqual (await importPaths (file, "missing/"), []);
+});
 
 test ("a document is given with the files it names, byte for byte, where they are next to it", async () => {
     const bytes = Uint8Array.from ({ length: 256 }, (_, index) => index);

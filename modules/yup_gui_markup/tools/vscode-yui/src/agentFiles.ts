@@ -40,14 +40,14 @@ function realPath (file: string): string | undefined {
     Tells whether a file is inside one of the folders given where it really is: a link leading
     out of them is not. The file may not exist yet, which is the case of one about to be written.
 */
-export function isInsideFolders (file: string, folders: string[]): boolean {
+export function isInsideFolders (file: string, folders: string[], includeFolder = false): boolean {
     const found = realPath (file);
 
     return found !== undefined && folders.some (folder => {
         const relative = path.relative (realPath (folder) ?? folder, found);
 
         // Only `..` itself leads out: a name may start with two dots
-        return relative.length > 0 && relative !== ".." && ! relative.startsWith (".." + path.sep) && ! path.isAbsolute (relative);
+        return (includeFolder || relative.length > 0) && relative !== ".." && ! relative.startsWith (".." + path.sep) && ! path.isAbsolute (relative);
     });
 }
 

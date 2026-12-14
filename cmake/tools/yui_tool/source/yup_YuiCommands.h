@@ -61,6 +61,12 @@ int runYuiInspectCommand (int argc, char** argv);
 /** Writes what a document is made of as JSON, for an editor: its symbols, its imports, its colors and what it can show. */
 int runYuiOutlineCommand (int argc, char** argv);
 
+/** Writes declarations and their references across a document and its imports. */
+int runYuiSymbolsCommand (int argc, char** argv);
+
+/** Writes signatures and the active argument of the call at a place in a document. */
+int runYuiSignatureCommand (int argc, char** argv);
+
 /** Writes what can be written at a place of a document as JSON, as an editor lists it while typing. */
 int runYuiCompleteCommand (int argc, char** argv);
 
