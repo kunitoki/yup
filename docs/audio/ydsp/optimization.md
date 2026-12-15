@@ -202,7 +202,7 @@ A few consequences are worth knowing when you write a patch:
 - **A `process block` keeps scalar state in registers too.** It is read once
   and written back once, so a recurrence written inside a
   `for n in 0..blockSize` loop does not go through memory on every sample.
-  In fast mode, adjacent filter stages can also share a private history
+  In either mode, adjacent filter stages can also share a private history
   when both cells start at zero and always receive the same sample.
 - **Long allpass cascades.** In both modes, a mono chain of independent delay
   lines can run in batches that keep the write heads in registers. The batches
@@ -225,7 +225,8 @@ A few consequences are worth knowing when you write a patch:
   bit within each group. Changing a gain restores the separate mixes.
 - **Symmetric output mixes.** In fast mode, vectorized outputs with constant
   gains can share their common terms and add or subtract the terms whose
-  gains have opposite signs.
+  gains have opposite signs. Strict mode can reuse a product by subtracting
+  it instead of adding its opposite, without reordering the sum.
 - **Settled controls.** In either mode a sample loop can check whether a
   group of input-independent smoothers would leave every state bit unchanged.
   If so, their coefficients and fixed delay taps are computed once for that
@@ -254,7 +255,8 @@ A few consequences are worth knowing when you write a patch:
   512 extra bytes per voice per eligible kernel. In fast mode, native and
   C11 kernels with four-lane FMA can also reverse groups of read-only
   coefficients once per block and sum four adjacent taps at a time.
-  Strict C11 can use the mirror without reordering the sum.
+  Strict JIT and C11 can multiply four taps at a time but add the rounded
+  products in the original tap order, starting from the original accumulator.
 
 - **Bounds checks disappear when they can be proven redundant.** Integer
   `min` and `max` disappear when the operand ranges prove which argument

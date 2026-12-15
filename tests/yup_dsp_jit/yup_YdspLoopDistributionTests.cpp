@@ -322,26 +322,43 @@ TEST (YdspLoopDistributionTests, PackedFirKeepsTapOrderAcrossWrapsAndReset)
         const auto ir = loopDistBuildIr (patch, diagnostics, true, true, true, true);
         ASSERT_NE (nullptr, ir) << diagnostics.toString();
         EXPECT_EQ (initialized ? 0 : 8, loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::loadStateArrayF));
+        const auto strict = loopDistBuildIr (patch, diagnostics, true, false, true);
+        ASSERT_NE (nullptr, strict) << diagnostics.toString();
+        EXPECT_EQ (initialized ? 0 : 8, loopDistCountWidenedOp (*strict->kernels.front(), YdspIrOp::mulF));
+        EXPECT_EQ (0, loopDistCountWidenedOp (*strict->kernels.front(), YdspIrOp::addF));
     }
 
     YdspCompiler compiler;
     auto graph = loopDistCompileGraph (source, compiler);
     ASSERT_NE (nullptr, graph);
     ASSERT_TRUE (graph->prepare (48000.0, 65).wasOk());
+    YdspCompileOptions options;
+    options.fastMath = false;
+    auto strict = loopDistCompileGraph (source, compiler, options);
+    ASSERT_NE (nullptr, strict);
+    ASSERT_TRUE (strict->prepare (48000.0, 65).wasOk());
     const auto input = loopDistMakeSignal (128);
-    float output[65] {};
+    float output[65] {}, ordered[65] {};
     for (int pass = 0; pass < 2; ++pass)
     {
         graph->reset();
+        strict->reset();
         int time = 0;
         for (int frames : { 1, 30, 2, 65, 13 })
         {
             loopDistRunBlock (*graph, input.data() + time, output, frames);
+            loopDistRunBlock (*strict, input.data() + time, ordered, frames);
             for (int i = 0; i < frames; ++i, ++time)
             {
                 double expected = 0.0;
+                float serial = 0.0f;
                 for (int k = 0; k < 32 && k <= time; ++k)
+                {
                     expected += (k - 13) / 32.0 * input[time - k];
+                    const volatile float product = (k - 13) / 32.0f * input[time - k];
+                    serial += product;
+                }
+                EXPECT_EQ (std::bit_cast<uint32> (serial), std::bit_cast<uint32> (ordered[i])) << time;
                 EXPECT_NEAR (expected, output[i], 2.0e-6) << time;
             }
         }
@@ -490,6 +507,43 @@ TEST (YdspLoopDistributionTests, DelayedMixHandlesChangingDelaysWrapsAndShortFee
     }
 }
 
+TEST (YdspLoopDistributionTests, OnlyBinaryIntegerGatesReplaceMultiplication)
+{
+    for (int enabled : { 1, 2 })
+    {
+        const auto patch = loopDistPatch (String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                process {
+                    let gate = select (in < 0.0, ENABLED, 0);
+                    out = float (int (in) * gate);
+                }
+            }
+        )YDSP").replace ("ENABLED", String (enabled)));
+        YdspDiagnostics diagnostics;
+        auto ir = loopDistBuildIr (patch, diagnostics, true, false);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        int products = 0;
+        for (const auto& block : ir->kernels.front()->blocks)
+            for (const auto& op : block.insts)
+                products += op.op == YdspIrOp::mulI;
+        EXPECT_EQ (enabled == 1, products == 0);
+
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = false;
+        auto graph = loopDistCompileGraph (patch, compiler, options);
+        ASSERT_NE (nullptr, graph);
+        ASSERT_TRUE (graph->prepare (48000.0, 16).wasOk());
+        const float input[] { -9, 7, 0, -1, -2147483648.0f };
+        float output[std::size (input)] {};
+        loopDistRunBlock (*graph, input, output, static_cast<int> (std::size (input)));
+        for (size_t i = 0; i < std::size (input); ++i)
+            EXPECT_EQ (std::max (-2147483648.0f, std::min (input[i], 0.0f) * enabled), output[i]);
+    }
+}
+
 TEST (YdspLoopDistributionTests, HeldCounterSelectsFloorEvenAtIntegerMinimum)
 {
     const auto patch = loopDistPatch (R"YDSP(
@@ -536,14 +590,17 @@ TEST (YdspLoopDistributionTests, CascadeSharesOnlyIdenticalClearedHistories)
         }
     )YDSP");
     YdspDiagnostics diagnostics;
-    const auto ir = loopDistBuildIr (patch, diagnostics);
-    ASSERT_NE (nullptr, ir) << diagnostics.toString();
-    int stores = 0;
-    for (const auto& block : ir->kernels.front()->blocks)
-        for (const auto& op : block.insts)
-            if (op.op == YdspIrOp::storeStateArrayF)
-                stores += ir->kernels.front()->laneCountOf (op.b);
-    EXPECT_EQ (5, stores);
+    for (const bool fastMath : { false, true })
+    {
+        const auto ir = loopDistBuildIr (patch, diagnostics, true, fastMath);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        int stores = 0;
+        for (const auto& block : ir->kernels.front()->blocks)
+            for (const auto& op : block.insts)
+                if (op.op == YdspIrOp::storeStateArrayF)
+                    stores += ir->kernels.front()->laneCountOf (op.b);
+        EXPECT_EQ (5, stores);
+    }
 
     YdspCompiler compiler;
     auto graph = loopDistCompileGraph (patch, compiler);

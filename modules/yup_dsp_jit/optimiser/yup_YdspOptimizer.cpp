@@ -504,6 +504,7 @@ bool packFirTaps (YdspIrFunction& fn)
         // Mirroring makes every group contiguous, oldest sample first.
         std::vector<YdspIrInst> hot { ops[0], ops[1], ops[1] };
         hot.back().memIndex += n;
+        int ordered = ops[2].a;
         int sums[4] { -1, -1, -1, -1 };
         for (int i = 0; i < n; i += 4)
         {
@@ -519,18 +520,36 @@ bool packFirTaps (YdspIrFunction& fn)
             }
             const int samples = vector(), next = vector();
             hot.push_back ({ Op::loadStateArrayF, samples, cursor, -1, -1, ring.base + n - i - 3 });
+            if (! fn.fastMath)
+            {
+                // Only the products are independent. Replay the original sum from tap zero.
+                hot.push_back ({ Op::mulF, next, weights, samples });
+                for (int lane = 3; lane >= 0; --lane)
+                {
+                    const auto* t = &ops[3 + 8 * (i + 3 - lane)];
+                    hot.push_back ({ Op::vextractF, t[5].result, next, -1, -1, lane });
+                    hot.push_back ({ Op::addF, t[6].result, ordered, t[5].result });
+                    ordered = t[6].result;
+                }
+                continue;
+            }
             auto& sum = sums[(i / 4) % 4];
             hot.push_back ({ sum < 0 ? Op::mulF : Op::fmaF, next, samples, weights, sum });
             sum = next;
         }
-        for (int stride : { 2, 1 })
-            for (int i = 0; i < stride; ++i)
-            {
-                const int next = vector();
-                hot.push_back ({ Op::addF, next, sums[i], sums[i + stride] });
-                sums[i] = next;
-            }
-        hot.push_back ({ Op::vreduceAddF, acc, sums[0] });
+        if (fn.fastMath)
+        {
+            for (int stride : { 2, 1 })
+                for (int i = 0; i < stride; ++i)
+                {
+                    const int next = vector();
+                    hot.push_back ({ Op::addF, next, sums[i], sums[i + stride] });
+                    sums[i] = next;
+                }
+            hot.push_back ({ Op::vreduceAddF, acc, sums[0] });
+        }
+        else
+            hot.push_back ({ Op::movF, acc, ordered });
         hot.insert (hot.end(), ops.begin() + 3 + 8 * n, ops.end());
         ops = std::move (hot);
         fn.float32ArrayElements += n;
@@ -686,7 +705,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     }
 
     // Coalesce duplicate histories before choosing which arrays fit in registers.
-    if (fastMath && ! fn.isSampleMode && unrollingEnabled)
+    if (! fn.isSampleMode && unrollingEnabled)
         mergePrivateHistories (fn);
 
     // Promote small constant-indexed state arrays exposed by loop unrolling
@@ -710,7 +729,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     if (vectorizationEnabled && ! fn.isEventHandler && slpVectorize (fn))
         deadCodeElimination (fn);
 
-    const bool packedFir = fastMath && contractionEnabled && reductionSplittingEnabled && vectorizationEnabled
+    const bool packedFir = (! fastMath || (contractionEnabled && reductionSplittingEnabled)) && vectorizationEnabled
                         && vectorWidth == 4 && targetHasPackedFusedMultiplyAdd && packFirTaps (fn);
 
     // Lower float32 fast-math transcendentals inline for both scalar and

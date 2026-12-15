@@ -146,7 +146,7 @@ bool YdspOptimizer::factorHadamardSums (YdspIrFunction& fn)
 bool YdspOptimizer::factorOppositeMixRows (YdspIrFunction& fn)
 {
     using Op = YdspIrOp;
-    if (! fastMath || ! fn.vectorized || fn.numOutputs < 2 || fn.blocks.empty())
+    if (! fn.vectorized || fn.numOutputs < 2 || fn.blocks.empty())
         return false;
 
     const YdspValueUseCounts counts (fn);
@@ -169,6 +169,35 @@ bool YdspOptimizer::factorOppositeMixRows (YdspIrFunction& fn)
         auto& ops = block.insts;
         if (std::count_if (ops.begin(), ops.end(), [] (const auto& op) { return op.op == Op::storeOutput; }) < 2)
             continue;
+
+        if (! fastMath)
+        {
+            // Share x*k with x*(-k) without moving any addition in the dot product.
+            std::map<std::pair<int, double>, int> products;
+            std::map<int, int> opposite;
+            for (auto& op : ops)
+            {
+                if (op.keepsSeparateRounding || fn.laneCountOf (op.result) < 2 || fn.valueTypes[op.result] != YdspValueType::float32Type)
+                    continue;
+                if (op.op == Op::mulF && gains.contains (op.a) && counts.definedOnce (op.b) && counts.definedOnce (op.result))
+                {
+                    const auto gain = static_cast<float> (gains.at (op.a));
+                    if (! std::isfinite (gain) || gain == 0.0f || fn.laneCountOf (op.b) != fn.laneCountOf (op.result))
+                        continue;
+                    if (const auto it = products.find ({ op.b, -gain }); it != products.end())
+                        opposite.emplace (op.result, it->second);
+                    else
+                        products.emplace (std::make_pair (op.b, gain), op.result);
+                }
+                else if (op.op == Op::addF && opposite.contains (op.b))
+                {
+                    op.op = Op::subF;
+                    op.b = opposite.at (op.b);
+                    changed = true;
+                }
+            }
+            continue;
+        }
 
         std::map<int, const YdspIrInst*> defs;
         std::map<size_t, std::vector<int>> rows;

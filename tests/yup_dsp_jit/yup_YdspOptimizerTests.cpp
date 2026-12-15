@@ -6312,6 +6312,9 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
         auto packed = buildIr (hoaDecoderSource, diagnostics, true, true);
         ASSERT_NE (nullptr, packed) << diagnostics.toString();
         EXPECT_GT (countInst (processKernelOf (*packed), YdspIrOp::subF), 0);
+        auto strict = buildIr (hoaDecoderSource, diagnostics, false, true);
+        ASSERT_NE (nullptr, strict) << diagnostics.toString();
+        EXPECT_GT (countInst (processKernelOf (*strict), YdspIrOp::subF), 0);
     }
 
     YdspCompileOptions baselineOptions;
@@ -6370,7 +6373,9 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
     }
 
     // End-to-end HoaDecoder execution equivalence
+    for (const bool fastMath : { false, true })
     {
+        fastOptions.fastMath = fastMath;
         YdspCompiler compiler;
         auto refResult = compiler.compile (hoaDecoderSource, baselineOptions);
         ASSERT_TRUE (refResult.wasOk()) << compiler.getDiagnostics().toString();
@@ -6408,6 +6413,10 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
 
         ASSERT_EQ (YdspProcessResult::ok, refGraph.process ({ inputBuffers, refOutputs, numSamples }));
         ASSERT_EQ (YdspProcessResult::ok, optGraph.process ({ inputBuffers, optOutputs, numSamples }));
+
+        if (! fastMath)
+            for (int ch = 0; ch < 14; ++ch)
+                EXPECT_EQ (0, std::memcmp (refOut[ch].data(), optOut[ch].data(), numSamples * sizeof (float))) << ch;
 
         for (int ch = 0; ch < 14; ++ch)
             for (int n = 0; n < numSamples; ++n)

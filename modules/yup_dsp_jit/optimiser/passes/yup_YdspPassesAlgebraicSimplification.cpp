@@ -443,6 +443,22 @@ private:
 
     void simplifyMulI (YdspIrBlock& block, YdspIrInst& inst)
     {
+        if (const auto* gate = definitions[inst.b]; gate != nullptr && gate->op == YdspIrOp::selectB
+            && definitionBlocks[inst.b] == &block && gate < &inst && counts.definedOnce (gate->a) && counts.useCount (inst.b) == 1
+            && (definitionBlocks[gate->a] != &block || definitions[gate->a] < gate)
+            && fn.valueTypes[inst.a] == fn.valueTypes[inst.result] && fn.laneCountOf (inst.result) == 1)
+        {
+            const auto* on = definitions[gate->b];
+            const auto* off = definitions[gate->c];
+            if (on != nullptr && off != nullptr && on->op == YdspIrOp::constI && on->ivalue == 1
+                && off->op == YdspIrOp::constI && off->ivalue == 0 && fn.valueTypes[gate->c] == fn.valueTypes[inst.result])
+            {
+                inst = { YdspIrOp::selectB, inst.result, gate->a, inst.a, gate->c };
+                changed = true;
+                return;
+            }
+        }
+
         if (const auto* lit = literalOf (block, inst.b); lit != nullptr && lit->ivalue == 1)
         {
             changed = true;
