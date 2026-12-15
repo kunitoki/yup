@@ -932,6 +932,38 @@ TEST (YdspAsmJitCodegenTests, IntegerImmediateSelectionKeepsDynamicAndUnencodabl
     dumpAsmOnFailureCodegen (kernel);
 }
 
+TEST (YdspAsmJitCodegenTests, SharesStrictVectorSinCosOnlyForTheSameInputVersion)
+{
+    using Op = YdspIrOp;
+    YdspIrFunction fn;
+    fn.vectorMathEnabled = fn.vectorized = true;
+    fn.vectorWidth = 4;
+    fn.float32ArrayElements = 12;
+    fn.valueTypes = { YdspValueType::int32Type, YdspValueType::float32Type,
+                      YdspValueType::float32Type, YdspValueType::float32Type };
+    fn.valueLanes = { 1, 4, 4, 4 };
+    fn.blocks.resize (1);
+    auto& block = fn.blocks.front();
+    block.insts = {
+        { Op::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+        { Op::loadStateArrayF, 1, 0, -1, -1, 0 },
+        { Op::cosF, 2, 1 },
+        { Op::sinF, 3, 1 },
+        { Op::storeStateArrayF, -1, 0, 2, -1, 4 },
+        { Op::storeStateArrayF, -1, 0, 3, -1, 8 }
+    };
+    for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
+    {
+        YdspDiagnostics diagnostics;
+        const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
+        ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+        ASSERT_EQ (1u, artifact.getReference().symbols.size());
+        EXPECT_EQ (String ("sincos.v4.u10"), artifact.getReference().symbols.front().name);
+    }
+    block.insts[2].result = 1;
+    EXPECT_FALSE (fn.isStrictSinCosPair (block, 2));
+}
+
 TEST (YdspAsmJitCodegenTests, VectorMathTargetsAreLoadedOnceBeforeCalls)
 {
     for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
@@ -1307,6 +1339,31 @@ TEST (YdspAsmJitCodegenTests, FusedIntegerComparisonsUseWidthCorrectImmediatesOn
     }
 }
 
+TEST (YdspAsmJitCodegenTests, ArmScalarShiftsUseWidthCorrectImmediates)
+{
+    for (const bool wide : { false, true })
+        for (const auto op : { YdspIrOp::shlI, YdspIrOp::shrI })
+            for (const int amount : { 6, 31, 32, 63, 64 })
+            {
+                YdspIrFunction fn;
+                const auto type = wide ? YdspValueType::int64Type : YdspValueType::int32Type;
+                fn.valueTypes = { type, type, type };
+                fn.blocks.emplace_back().insts = {
+                    { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, -7 },
+                    { YdspIrOp::constI, 1, -1, -1, -1, -1, 0.0, amount },
+                    { op, 2, 0, 1 },
+                    { YdspIrOp::storeStateI, -1, 2, -1, -1, 0 }
+                };
+                YdspDiagnostics diagnostics;
+                const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
+                ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+                bool immediate = false;
+                for (const auto& line : StringArray::fromLines (diagnostics.toString()))
+                    immediate |= line.trimStart().startsWith (op == YdspIrOp::shlI ? "lsl " : "asr ") && line.contains (String (", ") + String (amount));
+                EXPECT_EQ (amount < (wide ? 64 : 32), immediate) << diagnostics.toString();
+            }
+}
+
 TEST (YdspAsmJitCodegenTests, IntegerSaturationOnlyEmitsOverflowHandlingWhenRequired)
 {
     for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
@@ -1338,6 +1395,8 @@ TEST (YdspAsmJitCodegenTests, IntegerSaturationOnlyEmitsOverflowHandlingWhenRequ
                     const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, architecture }, fn, diagnostics, true);
                     ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
                     const auto listing = diagnostics.toString();
+                    if (architecture == YdspTargetArchitecture::arm64 && saturating)
+                        EXPECT_TRUE (listing.contains (wide ? ", asr 63" : ", asr 31")) << listing;
                     if (architecture == YdspTargetArchitecture::x64)
                         EXPECT_EQ (saturating, listing.contains ("cmovo")) << listing;
                     else if (op == YdspIrOp::mulI)

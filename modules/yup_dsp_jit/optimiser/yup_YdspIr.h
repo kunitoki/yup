@@ -554,6 +554,20 @@ struct YdspIrFunction
     // of sources that are not files.
     std::vector<String> sourceIds;
 
+    /** True when consecutive strict four-lane calls can share their range reduction. */
+    bool isStrictSinCosPair (const YdspIrBlock& block, size_t i) const noexcept
+    {
+        if (fastMath || ! vectorMathEnabled || vectorWidth != 4 || i >= block.insts.size() || i + 1 >= block.insts.size())
+            return false;
+        const auto& a = block.insts[i];
+        const auto& b = block.insts[i + 1];
+        return ((a.op == YdspIrOp::sinF && b.op == YdspIrOp::cosF)
+                || (a.op == YdspIrOp::cosF && b.op == YdspIrOp::sinF))
+            && a.a == b.a && a.result != a.a && a.result != b.result && laneCountOf (a.a) == 4
+            && laneCountOf (a.result) == 4 && laneCountOf (b.result) == 4
+            && valueTypes[a.result] == YdspValueType::float32Type && valueTypes[b.result] == YdspValueType::float32Type;
+    }
+
     /** Returns the lane count of a value id (1 unless the vectorizer widened it). */
     int laneCountOf (int value) const noexcept
     {

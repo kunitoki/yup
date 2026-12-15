@@ -150,7 +150,9 @@ void YdspOptimizer::rematerializePostCallLeaves (YdspIrFunction& fn)
                         }
                     }
 
-                    if ((! isLeafDef (def.op) && ! rematerializeDifference)
+                    const bool broadcast = def.op == YdspIrOp::vsplat && def.a >= 0 && static_cast<size_t> (def.a) < defs.size() && ! multiDef[def.a]
+                                        && defs[def.a].first >= 0 && defs[def.a].first < loop.headerBlock;
+                    if ((! isLeafDef (def.op) && ! rematerializeDifference && ! broadcast)
                         || (def.op == YdspIrOp::loadParam && region + 1 < calls.size()))
                         return;
 

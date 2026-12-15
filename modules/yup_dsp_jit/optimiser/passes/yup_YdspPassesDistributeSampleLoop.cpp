@@ -46,23 +46,41 @@ public:
         if (origLoop.unrolled
             || origLoop.bound.kind != YdspLoopBoundKind::blockSize
             || origLoop.headerBlock != 1
-            || origLoop.exitBlock != 3
+            || origLoop.exitBlock < 3 || origLoop.exitBlock >= static_cast<int> (fn.blocks.size())
             || origLoop.induction < 0)
             return false;
 
         const auto& preheader = fn.blocks[0];
         const auto& header = fn.blocks[1];
-        const auto& body = fn.blocks[2];
+        bodyIndex = origLoop.exitBlock - 1;
+        const auto& body = fn.blocks[bodyIndex];
 
         const bool validPreheaderTerm = preheader.term == YdspIrTerm::fallthrough
                                      || (preheader.term == YdspIrTerm::branch && preheader.termTarget == 1);
 
         if (! validPreheaderTerm
-            || header.term != YdspIrTerm::branchIf || header.termTarget != 2 || header.termTarget2 != 3
+            || header.term != YdspIrTerm::branchIf || header.termTarget != 2 || header.termTarget2 != origLoop.exitBlock
             || body.term != YdspIrTerm::branch || body.termTarget != 1)
             return false;
 
-        for (size_t b = 3; b < fn.blocks.size(); ++b)
+        // A forward-only conditional prefix stays intact on both paths. Only
+        // the unconditional suffix can contribute to the fixed-point proof.
+        if (bodyIndex != 2 && (fn.fastMath || bodyIndex > 5 || fn.getInstructionCount() > 256))
+            return false;
+        for (int b = 2; b < bodyIndex; ++b)
+        {
+            const auto& prefix = fn.blocks[b];
+            const auto forward = [&] (int target) { return target > b && target <= bodyIndex; };
+            if (prefix.term != YdspIrTerm::fallthrough
+                && ! (prefix.term == YdspIrTerm::branch && forward (prefix.termTarget))
+                && ! (prefix.term == YdspIrTerm::branchIf && forward (prefix.termTarget) && forward (prefix.termTarget2)))
+                return false;
+            for (const auto& op : prefix.insts)
+                if (op.result < 0 || op.op == YdspIrOp::phi || op.result == origLoop.induction)
+                    return false;
+        }
+
+        for (size_t b = origLoop.exitBlock; b < fn.blocks.size(); ++b)
         {
             const auto& block = fn.blocks[b];
 
@@ -138,7 +156,7 @@ public:
         if (specializeSettledControls (origLoop))
             return true;
 
-        if (readsAfterOutput || ! partitionStages())
+        if (bodyIndex != 2 || readsAfterOutput || ! partitionStages())
             return false;
 
         rewrite (origLoop, blockSizeVal);
@@ -146,8 +164,9 @@ public:
     }
 
 private:
+    int bodyIndex = 2;
     bool readsAfterOutput = false;
-    static constexpr int chunkSize = 64;
+    int chunkSize = 64;
     static constexpr int minVectorizableFloatOps = 4;
     static constexpr size_t maxBoundaryScalarsPerStage = 2;
     static constexpr size_t maxHeavyTranscendentalBoundary = 4;
@@ -395,7 +414,7 @@ private:
 
     bool analyseBody (int induction, int incResult, const std::vector<size_t>& payloadIndices)
     {
-        const auto& bodyInsts = fn.blocks[2].insts;
+        const auto& bodyInsts = fn.blocks[bodyIndex].insts;
         const size_t payloadCount = payloadIndices.size();
 
         std::vector<int> defsOutside (static_cast<size_t> (numValues), 0);
@@ -406,7 +425,7 @@ private:
         {
             const auto& block = fn.blocks[b];
 
-            if (b == 2)
+            if (b == static_cast<size_t> (bodyIndex))
             {
                 for (const size_t idx : payloadIndices)
                 {
@@ -543,7 +562,7 @@ private:
             }
         }
 
-        if (fn.blocks[2].termCond == induction || fn.blocks[2].termCond == incResult)
+        if (fn.blocks[bodyIndex].termCond == induction || fn.blocks[bodyIndex].termCond == incResult)
             return false;
 
         // Build per-iteration versioned DAG nodes.
@@ -1094,6 +1113,10 @@ private:
         if (midTranscendentals < 1 && midFloatOps < minVectorizableFloatOps)
             return false;
 
+        // Keep the scalar producer short enough to unroll around a call-heavy SIMD stage.
+        if (! fn.fastMath && midTranscendentals >= 2)
+            chunkSize = 32;
+
         inStage0 = std::move (inPre);
         inStage2 = std::move (inPost);
         stage0Exports = std::move (preExports);
@@ -1105,7 +1128,7 @@ private:
 
     bool specializeSettledControls (const YdspIrLoop& loop)
     {
-        if (fn.blocks.size() != 4 || nodes.size() > 2048 || fn.blocks[3].termTarget >= 0 || fn.blocks[3].termTarget2 >= 0)
+        if (static_cast<int> (fn.blocks.size()) != loop.exitBlock + 1 || nodes.size() > 2048 || fn.blocks.back().termTarget >= 0 || fn.blocks.back().termTarget2 >= 0)
             return false;
 
         // Find input-independent control recurrences, including dependencies
@@ -1115,6 +1138,9 @@ private:
         for (const auto& inst : fn.blocks.front().insts)
             if (inst.result >= 0)
                 fixed[static_cast<size_t> (inst.result)] = true;
+        for (int b = 2; b < bodyIndex; ++b)
+            for (const auto& op : fn.blocks[b].insts)
+                fixed[op.result] = false;
 
         int updates = 0;
         for (const auto& node : nodes)
@@ -1133,7 +1159,7 @@ private:
             if (node.writesCarried && inst.op == YdspIrOp::movF && node.opNode[0] < 0)
                 ++updates;
         }
-        if (updates < 2)
+        if (updates < (bodyIndex == 2 ? 2 : 1))
             return false;
 
         // Coupled recurrences such as a quadrature oscillator need not
@@ -1179,6 +1205,9 @@ private:
         } while (changed);
 
         const auto settled = [&] (const Node& node) { return node.inst.result >= 0 && fixed[node.inst.result]; };
+        if (bodyIndex != 2
+            && std::none_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return settled (n) && n.isVectorizableTranscendental; }))
+            return false;
         if (std::count_if (nodes.begin(), nodes.end(), settled) < 8
             || std::none_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return n.writesCarried && settled (n); }))
             return false;
@@ -1248,27 +1277,37 @@ private:
         const int one = emitConstI (setup.insts, 1);
         hot.insts.push_back ({ YdspIrOp::addI, other.induction, other.induction, one });
         hot.term = YdspIrTerm::branch;
-        hot.termTarget = 5;
+        const int offset = loop.exitBlock + 1;
+        other.headerBlock = loop.headerBlock + offset;
+        other.exitBlock = loop.exitBlock + offset;
+        hot.termTarget = other.headerBlock;
         entry.term = YdspIrTerm::branchIf;
         entry.termCond = condition;
-        entry.termTarget = 4;
+        entry.termTarget = offset;
         entry.termTarget2 = 1;
-        auto exit = std::move (fn.blocks[3]);
-        fn.blocks[3] = {};
-        fn.blocks[3].term = YdspIrTerm::branch;
-        fn.blocks[3].termTarget = 7;
+        auto exit = std::move (fn.blocks.back());
+        fn.blocks.back() = {};
+        fn.blocks.back().term = YdspIrTerm::branch;
+        fn.blocks.back().termTarget = other.exitBlock;
         fn.blocks.push_back (std::move (setup));
         auto header = fn.blocks[1];
         header.termCond = newValue (YdspValueType::boolType);
         header.insts.front().result = header.termCond;
         header.insts.front().a = other.induction;
-        header.termTarget = 6;
-        header.termTarget2 = 7;
+        header.termTarget += offset;
+        header.termTarget2 += offset;
         fn.blocks.push_back (std::move (header));
+        for (int b = 2; b < bodyIndex; ++b)
+        {
+            auto prefix = fn.blocks[b];
+            if (prefix.termTarget >= 0)
+                prefix.termTarget += offset;
+            if (prefix.termTarget2 >= 0)
+                prefix.termTarget2 += offset;
+            fn.blocks.push_back (std::move (prefix));
+        }
         fn.blocks.push_back (std::move (hot));
         fn.blocks.push_back (std::move (exit));
-        other.headerBlock = 5;
-        other.exitBlock = 7;
         other.id = 1;
         other.settledFallback = fn.blocks.front().termTarget2;
         fn.loops.push_back (other);
@@ -1307,7 +1346,7 @@ private:
     {
         const size_t n = nodes.size();
 
-        // Allocate scratch buffers (64 float32 elements each, 16-element aligned base).
+        // Align the first scratch buffer to 16 elements.
         if (fn.float32ArrayElements % 16 != 0)
             fn.float32ArrayElements += 16 - (fn.float32ArrayElements % 16);
 
@@ -1334,10 +1373,10 @@ private:
         const int zeroI = emitConstI (preInsts, 0);
         const int oneI = emitConstI (preInsts, 1);
         const int chunkConst = emitConstI (preInsts, chunkSize);
-        const int mask63 = emitConstI (preInsts, chunkSize - 1);
+        const int chunkMask = emitConstI (preInsts, chunkSize - 1);
 
         const int rem = newValue (YdspValueType::int32Type);
-        preInsts.push_back ({ YdspIrOp::andI, rem, blockSizeVal, mask63 });
+        preInsts.push_back ({ YdspIrOp::andI, rem, blockSizeVal, chunkMask });
 
         const int aligned = newValue (YdspValueType::int32Type);
         preInsts.push_back ({ YdspIrOp::subI, aligned, blockSizeVal, rem });
@@ -1396,7 +1435,7 @@ private:
                 return val;
             };
 
-            constexpr int64_t chunkBytes = static_cast<int64_t> (chunkSize) * 4;
+            const int64 chunkBytes = static_cast<int64> (chunkSize) * 4;
             const int zero64 = emitConstI (preInsts, 0, YdspValueType::int64Type);
             const int bias64 = emitConstI (preInsts, chunkBytes - 1, YdspValueType::int64Type);
             const int window64 = emitConstI (preInsts, 2 * chunkBytes - 1, YdspValueType::int64Type);

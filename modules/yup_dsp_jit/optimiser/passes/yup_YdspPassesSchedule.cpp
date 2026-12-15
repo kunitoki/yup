@@ -1146,6 +1146,109 @@ bool YdspOptimizer::scheduleInstructions (YdspIrFunction& fn)
             if (totalUses[v] > localUses[v])
                 usedInOtherBlock[v] = 1;
 
+        auto& ops = fn.blocks[blockIndex].insts;
+
+        // Cluster independent paired calls before the serial work that uses their results.
+        size_t previousEnd = 0;
+        for (size_t i = schedStart; induction >= 0 && i + 1 < schedEnd; ++i)
+        {
+            if (! fn.isStrictSinCosPair (block, i))
+                continue;
+            const auto start = previousEnd;
+            previousEnd = i + 2;
+            if (start == 0 || i <= start + 16 || i - start > 256)
+                continue;
+            std::vector<int> needed { ops[i].a };
+            std::vector<size_t> slice { i + 1, i };
+            const auto readsMovedResult = [&] (int value)
+            {
+                return value >= 0 && std::any_of (slice.begin(), slice.end(), [&] (size_t index) { return ops[index].result == value; });
+            };
+            bool safe = true;
+            for (size_t j = i; safe && j-- > start;)
+            {
+                const auto& op = ops[j];
+                if (readsMovedResult (op.a) || readsMovedResult (op.b) || readsMovedResult (op.c))
+                {
+                    safe = false;
+                    break;
+                }
+                if (op.result < 0)
+                {
+                    safe = op.op == YdspIrOp::storeOutput;
+                    continue;
+                }
+                if (std::find (needed.begin(), needed.end(), op.result) == needed.end())
+                    continue;
+                using Op = YdspIrOp;
+                if (slice.size() >= 16 || (op.op != Op::sinF && op.op != Op::cosF && op.op != Op::vsplat
+                                           && op.op != Op::mulF && op.op != Op::addF && op.op != Op::subF
+                                           && op.op != Op::minF && op.op != Op::maxF))
+                {
+                    safe = false;
+                    break;
+                }
+                slice.push_back (j);
+                needed.push_back (op.a);
+                if (op.b >= 0)
+                    needed.push_back (op.b);
+            }
+            if (! safe || std::any_of (slice.begin(), slice.end(), [&] (size_t j)
+                { return defCount[ops[j].result] != 1 || usedInOtherBlock[ops[j].result]; }))
+                continue;
+            size_t dest = start;
+            for (auto it = slice.rbegin(); it != slice.rend(); ++it, ++dest)
+                std::rotate (ops.begin() + dest, ops.begin() + *it, ops.begin() + *it + 1);
+            previousEnd = dest;
+            changed = true;
+        }
+
+        // Sink independent work across calls without extending arithmetic operand lifetimes.
+        for (size_t i = schedEnd; induction >= 0 && i-- > schedStart;)
+        {
+            const auto& leaf = ops[i];
+            const bool arithmetic = leaf.op == YdspIrOp::addF || leaf.op == YdspIrOp::subF || leaf.op == YdspIrOp::mulF;
+            if ((! arithmetic && leaf.op != YdspIrOp::loadInput && leaf.op != YdspIrOp::vsplat)
+                || leaf.result < 0 || static_cast<size_t> (leaf.result) >= numValues
+                || defCount[leaf.result] != 1 || usedInOtherBlock[leaf.result])
+                continue;
+
+            size_t lastCall = i;
+            for (size_t j = i + 1; j < schedEnd && j <= i + 32; ++j)
+            {
+                const auto& next = ops[j];
+                if (next.result < 0 || next.result == leaf.a || next.result == leaf.b || next.op == YdspIrOp::phi
+                    || (isValueIdOperand (next.op, 0) && next.a == leaf.result) || next.b == leaf.result || next.c == leaf.result)
+                    break;
+                if (isLibraryCall (next.op))
+                    lastCall = j;
+            }
+            if (lastCall > i && arithmetic)
+            {
+                const auto liveAfter = [&] (int value)
+                {
+                    for (size_t k = lastCall + 1; k < schedEnd && k <= lastCall + 32; ++k)
+                    {
+                        const auto& use = ops[k];
+                        if ((isValueIdOperand (use.op, 0) && use.a == value)
+                            || (isValueIdOperand (use.op, 1) && use.b == value)
+                            || (isValueIdOperand (use.op, 2) && use.c == value))
+                            return true;
+                        if (use.result == value)
+                            break;
+                    }
+                    return false;
+                };
+                if (! liveAfter (leaf.a) || ! liveAfter (leaf.b))
+                    continue;
+            }
+            if (lastCall > i)
+            {
+                std::rotate (ops.begin() + i, ops.begin() + i + 1, ops.begin() + lastCall + 1);
+                changed = true;
+            }
+        }
+
         // Partition [schedStart, schedEnd) at call/event/trace boundaries so
         // values do not get hoisted across clobbering calls or past remat leaves.
         size_t regionStart = schedStart;

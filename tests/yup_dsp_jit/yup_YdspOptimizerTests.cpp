@@ -460,6 +460,31 @@ TEST (YdspOptimizerTests, HoistsALoopInvariantTernaryOutOfTheSampleLoop)
     EXPECT_EQ (1, countBefore (YdspIrOp::sqrtF));
 }
 
+TEST (YdspOptimizerTests, RematerializesOnlySingleRegionBroadcasts)
+{
+    using Op = YdspIrOp;
+    YdspIrFunction fn;
+    fn.valueTypes.resize (6, YdspValueType::float32Type);
+    fn.valueLanes = { 1, 4, 4, 4, 4, 4 };
+    fn.blocks.resize (4);
+    fn.loops.resize (1);
+    fn.loops.front().headerBlock = 1;
+    fn.loops.front().exitBlock = 3;
+    fn.blocks[0].insts = { { Op::loadParam, 0, 0 }, { Op::vsplat, 1, 0 }, { Op::vsplat, 2, 0 } };
+    auto& body = fn.blocks[2];
+    body.term = YdspIrTerm::branch;
+    body.termTarget = 1;
+    body.insts = { { Op::sinF, 3, 1 }, { Op::mulF, 4, 3, 2 }, { Op::addF, 5, 4, 1 } };
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.rematerializePostCallLeaves (fn);
+    ASSERT_EQ (4u, body.insts.size());
+    EXPECT_EQ (Op::vsplat, body.insts[1].op);
+    EXPECT_EQ (4, fn.laneCountOf (body.insts[1].result));
+    EXPECT_EQ (body.insts[1].result, body.insts[2].b);
+    EXPECT_EQ (1, body.insts.back().b);
+}
+
 TEST (YdspOptimizerTests, RematerializesConstantsBetweenCallsAndAfterTheLastCall)
 {
     YdspDiagnostics diagnostics;

@@ -122,6 +122,42 @@ protected:
 
 //==============================================================================
 
+TEST_F (YdspSlpVectorizerTests, PacksClampedDivisionsBeforeSerialFeedback)
+{
+    using Op = YdspIrOp;
+    constexpr auto type = YdspValueType::float32Type;
+    YdspIrFunction fn;
+    fn.vectorized = true;
+    fn.vectorWidth = 4;
+    fn.blocks.resize (1);
+    fn.float32ArrayElements = 4;
+    fn.float32Scalars = 1;
+    const int index = newValue (fn, YdspValueType::int32Type);
+    fn.valueLanes = { 1 };
+    emitInst (fn, 0, Op::constI, index);
+    const int values = emitInst (fn, 0, Op::loadStateArrayF, newValue (fn, type, 4), index, -1, -1, 0);
+    const int one = emitInst (fn, 0, Op::constF, newValue (fn, type), -1, -1, -1, -1, 1.0);
+    int state = emitInst (fn, 0, Op::loadStateF, newValue (fn, type), 0);
+    for (int lane = 0; lane < 4; ++lane)
+    {
+        const int x = emitInst (fn, 0, Op::vextractF, newValue (fn, type), values, -1, -1, lane);
+        const int inv = emitInst (fn, 0, Op::divF, newValue (fn, type), one, x);
+        const int gain = emitInst (fn, 0, Op::minF, newValue (fn, type), one, inv);
+        const int scaled = emitInst (fn, 0, Op::mulF, newValue (fn, type), gain, x);
+        state = emitInst (fn, 0, Op::subF, newValue (fn, type), state, scaled);
+    }
+    emitInst (fn, 0, Op::storeStateF, -1, state, -1, -1, 0);
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setVectorWidth (4);
+    ASSERT_TRUE (optimizer.slpVectorize (fn));
+    EXPECT_EQ (1, countWidenedOp (fn, Op::divF, 4));
+    EXPECT_EQ (1, countWidenedOp (fn, Op::minF, 4));
+    EXPECT_EQ (1, countWidenedOp (fn, Op::mulF, 4));
+    EXPECT_EQ (4, countOp (fn, Op::subF));
+    EXPECT_EQ (0, countWidenedOp (fn, Op::subF, 4));
+}
+
 TEST_F (YdspSlpVectorizerTests, VectorizesContiguousStateArrayOperations)
 {
     YdspIrFunction fn;

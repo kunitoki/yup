@@ -888,6 +888,8 @@ extern "C"
 #define YDSP_KERNEL_SLEEF_1(name) ydsp_f32x4 name (ydsp_f32x4 a);
 #define YDSP_KERNEL_SLEEF_2(name) ydsp_f32x4 name (ydsp_f32x4 a, ydsp_f32x4 b);
 
+ydsp_f32x4 Sleef_sincosf4_u10 (ydsp_f32x4 x, ydsp_f32x4* cosine);
+
 YDSP_KERNEL_SLEEF_1 (Sleef_sinf4_u10)
 YDSP_KERNEL_SLEEF_1 (Sleef_sinf4_u35)
 YDSP_KERNEL_SLEEF_1 (Sleef_cosf4_u10)
@@ -959,11 +961,6 @@ YDSP_KERNEL_MATH_1 (ydsp_f32x4_acosh_u10, Sleef_acoshf4_u10, acoshf)
 YDSP_KERNEL_MATH_1 (ydsp_f32x4_atanh_u10, Sleef_atanhf4_u10, atanhf)
 YDSP_KERNEL_MATH_1 (ydsp_f32x4_exp_u10, Sleef_expf4_u10, expf)
 YDSP_KERNEL_MATH_1 (ydsp_f32x4_exp2_u10, Sleef_exp2f4_u10, exp2f)
-#if YDSP_KERNEL_HAS_SLEEF
-YDSP_KERNEL_MATH_1 (ydsp_f32x4_exp10_u10, Sleef_exp10f4_u10, exp10f)
-#else
-YDSP_KERNEL_F32_LANES_1 (ydsp_f32x4_exp10_u10, powf (10.0f, x[k]))
-#endif
 YDSP_KERNEL_MATH_1 (ydsp_f32x4_log_u10, Sleef_logf4_u10, logf)
 YDSP_KERNEL_MATH_1 (ydsp_f32x4_log_u35, Sleef_logf4_u35, logf)
 YDSP_KERNEL_MATH_1 (ydsp_f32x4_log10_u10, Sleef_log10f4_u10, log10f)
@@ -971,6 +968,22 @@ YDSP_KERNEL_MATH_2 (ydsp_f32x4_pow_u10, Sleef_powf4_u10, powf)
 YDSP_KERNEL_MATH_2 (ydsp_f32x4_atan2_u10, Sleef_atan2f4_u10, atan2f)
 YDSP_KERNEL_MATH_2 (ydsp_f32x4_atan2_u35, Sleef_atan2f4_u35, atan2f)
 YDSP_KERNEL_MATH_2 (ydsp_f32x4_fmod_u10, Sleef_fmodf4, fmodf)
+
+static inline ydsp_f32x4 ydsp_f32x4_sincos_u10 (ydsp_f32x4 x, ydsp_f32x4* cosine)
+{
+#if YDSP_KERNEL_HAS_SLEEF
+    return Sleef_sincosf4_u10 (x, cosine);
+#else
+    *cosine = ydsp_f32x4_cos_u10 (x);
+    return ydsp_f32x4_sin_u10 (x);
+#endif
+}
+
+#if YDSP_KERNEL_HAS_SLEEF
+YDSP_KERNEL_MATH_1 (ydsp_f32x4_exp10_u10, Sleef_exp10f4_u10, exp10f)
+#else
+YDSP_KERNEL_F32_LANES_1 (ydsp_f32x4_exp10_u10, powf (10.0f, x[k]))
+#endif
 
 #undef YDSP_KERNEL_MATH_1
 #undef YDSP_KERNEL_MATH_2

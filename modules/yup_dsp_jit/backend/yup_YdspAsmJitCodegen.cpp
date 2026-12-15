@@ -630,7 +630,37 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         {
             const auto& inst = fn.blocks[i].insts[j];
 
-            emitInstruction (fn, inst, static_cast<int> (i), static_cast<int> (j));
+            if (fn.isStrictSinCosPair (fn.blocks[i], j))
+            {
+                const auto& second = fn.blocks[i].insts[++j];
+                const auto& sine = inst.op == YdspIrOp::sinF ? inst : second;
+                const auto& cosine = inst.op == YdspIrOp::cosF ? inst : second;
+                if (! sleefScratchReady)
+                {
+                    sleefScratch = cc.new_stack (16, 16, "sincos");
+                    sleefScratchReady = true;
+                }
+                const auto address = cc.new_gp64 ("cosine");
+                if constexpr (Traits::isX64)
+                    cc.lea (address, sleefScratch);
+                else
+                    cc.load_address_of (address, sleefScratch);
+                asmjit::InvokeNode* call = nullptr;
+                const asmjit::FuncSignature signature (asmjit::CallConvId::kCDecl, asmjit::FuncSignature::kNoVarArgs,
+                                                       asmjit::TypeId::kFloat32x4, asmjit::TypeId::kFloat32x4, asmjit::TypeId::kUIntPtr);
+                if (cc.invoke (asmjit::Out (call), vectorMathTargetRegs.at ("sincos.v4.u10"), signature) != asmjit::kErrorOk || call == nullptr)
+                {
+                    diagnostics.addError ({}, "AsmJit failed to emit the vector sincos call");
+                    return makeResultValueFail ("Native kernel emission failed");
+                }
+                call->set_arg (0, fp (inst.a));
+                call->set_arg (1, address);
+                call->set_ret (0, fp (sine.result));
+                loadVectorFromMem (fp (cosine.result), sleefScratch);
+                onValueRedefined (second.result);
+            }
+            else
+                emitInstruction (fn, inst, static_cast<int> (i), static_cast<int> (j));
 
             // The IR is not SSA, so a value id can be written more than once
             // inside a single block - a fully unrolled loop rewrites its
@@ -870,7 +900,8 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                 const bool fusedCompare = isIntComparison (inst.op)
                     && counts.definedOnce (inst.result) && elidedCompares.count (position) != 0;
                 bool encodable = ! Traits::isX64 && (inst.op == YdspIrOp::shlI || inst.op == YdspIrOp::shrI)
-                              && isVectorValue (inst.result) && ! isVectorValue (inst.b) && value >= 1 && value <= 31;
+                              && ! isVectorValue (inst.b) && value >= 1
+                              && value <= (valueTypes[inst.result] == YdspValueType::int64Type && ! isVectorValue (inst.result) ? 63 : 31);
                 if (! isVectorValue (inst.result)
                     && (fusedCompare || (! inst.saturatingIntegerArithmetic && (inst.op == YdspIrOp::addI || inst.op == YdspIrOp::subI)) || inst.op == YdspIrOp::andI))
                 {
@@ -2669,18 +2700,24 @@ template <typename Traits>
 typename YdspAsmJitCodegenImpl<Traits>::YdspGp YdspAsmJitCodegenImpl<Traits>::integerSaturationLimit (const YdspGp& a, const YdspGp& b, bool multiply)
 {
     const bool wide = a.is_gp64();
-    const auto sign = wide ? cc->new_gp64 ("overflowSign") : cc->new_gp32 ("overflowSign");
-    const auto shift = wide ? cc->new_gp64 ("overflowShift") : cc->new_gp32 ("overflowShift");
+    const auto sign = ! Traits::isX64 && ! multiply ? a : (wide ? cc->new_gp64 ("overflowSign") : cc->new_gp32 ("overflowSign"));
     const auto maximum = wide ? cc->new_gp64 ("overflowMax") : cc->new_gp32 ("overflowMax");
     const auto limit = wide ? cc->new_gp64 ("overflowLimit") : cc->new_gp32 ("overflowLimit");
     if (multiply)
         intBinary (YdspIrOp::xorI, sign, a, b);
-    else
-        moveGp (sign, a);
-    cc->mov (shift, asmjit::Imm (wide ? 63 : 31));
-    intBinary (YdspIrOp::shrI, sign, sign, shift);
+    if constexpr (Traits::isX64)
+    {
+        const auto shift = wide ? cc->new_gp64 ("overflowShift") : cc->new_gp32 ("overflowShift");
+        if (! multiply)
+            moveGp (sign, a);
+        cc->mov (shift, asmjit::Imm (wide ? 63 : 31));
+        intBinary (YdspIrOp::shrI, sign, sign, shift);
+    }
     cc->mov (maximum, asmjit::Imm (wide ? std::numeric_limits<int64_t>::max() : std::numeric_limits<int32_t>::max()));
-    intBinary (YdspIrOp::xorI, limit, sign, maximum);
+    if constexpr (Traits::isX64)
+        intBinary (YdspIrOp::xorI, limit, sign, maximum);
+    else
+        cc->eor (limit, maximum, sign, asmjit::arm::Shift (asmjit::arm::ShiftOp::kASR, wide ? 63 : 31));
     return limit;
 }
 
@@ -2835,7 +2872,11 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
         }
         else
         {
-            if (inst.op == YdspIrOp::shlI)
+            if (inst.op == YdspIrOp::shlI && ! isVectorValue (inst.result))
+                cc->lsl (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));
+            else if (inst.op == YdspIrOp::shrI && ! isVectorValue (inst.result))
+                cc->asr (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));
+            else if (inst.op == YdspIrOp::shlI)
                 cc->shl (fp (inst.result).s4(), fp (inst.a).s4(), asmjit::Imm (immediate->second));
             else if (inst.op == YdspIrOp::shrI)
                 cc->sshr (fp (inst.result).s4(), fp (inst.a).s4(), asmjit::Imm (immediate->second));
@@ -4073,6 +4114,7 @@ void visitNativeSymbols (Visitor&& visitor)
 #if ! YUP_WASM
     visitor ("exp2.v4.u10", reinterpret_cast<const void*> (&Sleef_exp2f4_u10));
     visitor ("exp10.v4.u10", reinterpret_cast<const void*> (&Sleef_exp10f4_u10));
+    visitor ("sincos.v4.u10", reinterpret_cast<const void*> (&Sleef_sincosf4_u10));
 #endif
     visitor ("round.f32", reinterpret_cast<const void*> (&::roundf));
     visitor ("round.f64", reinterpret_cast<const void*> (static_cast<double (*) (double)> (&::round)));
@@ -4137,8 +4179,15 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
 
     for (const auto& block : fn.blocks)
     {
-        for (const auto& inst : block.insts)
+        for (size_t i = 0; i < block.insts.size(); ++i)
         {
+            if (fn.isStrictSinCosPair (block, i))
+            {
+                vectorMathTargetRegs.try_emplace ("sincos.v4.u10");
+                ++i;
+                continue;
+            }
+            const auto& inst = block.insts[i];
             if (inst.result < 0)
                 continue;
 

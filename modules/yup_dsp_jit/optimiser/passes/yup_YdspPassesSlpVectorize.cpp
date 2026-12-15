@@ -1056,6 +1056,16 @@ public:
         return finalizeAndCheckProfitability();
     }
 
+    bool buildForResults (const std::vector<int>& roots)
+    {
+        std::vector<int> scalars;
+        for (const int root : roots)
+            scalars.push_back (ctx.fn.blocks[ctx.blockIndex].insts[root].result);
+        tree.rootNode = buildNode (scalars, roots, YdspValueType::float32Type, 0);
+        return tree.rootNode >= 0 && tree.nodes[tree.rootNode].kind == SlpNodeKind::vectorOp
+            && finalizeAndCheckProfitability();
+    }
+
     bool buildForScatterMoves (const std::vector<int>& movInsts)
     {
         const auto& blockInsts = ctx.fn.blocks[static_cast<size_t> (ctx.blockIndex)].insts;
@@ -2860,6 +2870,56 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                     if (stepChanged)
                         break;
+                }
+            }
+        }
+
+        // A serial consumer can hide independent coefficient chains from store seeds.
+        if (! stepChanged && fn.vectorized)
+        {
+            for (const auto& group : ctx.existingGathers)
+            {
+                if (block.insts[group.instIndex].op != YdspIrOp::vextractF || fnInfo.globalDefCount[group.vectorValue] != 1)
+                    continue;
+
+                std::vector<int> roots;
+                for (int extract : group.reachingDefs)
+                    for (const auto& [index, operand] : ctx.resultUsesInBlock[extract])
+                        if (operand == 1 && block.insts[index].op == YdspIrOp::divF)
+                        {
+                            roots.push_back (index);
+                            break;
+                        }
+                if (static_cast<int> (roots.size()) != lanes)
+                    continue;
+                for (int depth = 0; depth < 2; ++depth)
+                {
+                    std::vector<int> next;
+                    for (int root : roots)
+                    {
+                        const auto& uses = ctx.resultUsesInBlock[root];
+                        if (uses.size() != 1)
+                            break;
+                        const int index = uses.front().first;
+                        const auto op = block.insts[index].op;
+                        if ((op != YdspIrOp::minF && op != YdspIrOp::maxF && op != YdspIrOp::mulF)
+                            || (! next.empty() && block.insts[next.front()].op != op))
+                            break;
+                        next.push_back (index);
+                    }
+                    if (next.size() != roots.size())
+                        break;
+                    roots = std::move (next);
+                }
+                SlpTreeBuilder builder (ctx, consumed);
+                if (! ctx.areMutuallyIndependent (roots) || ! builder.buildForResults (roots))
+                    continue;
+                if (dryRunFirstOnly)
+                    return true;
+                if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
+                {
+                    stepChanged = true;
+                    break;
                 }
             }
         }

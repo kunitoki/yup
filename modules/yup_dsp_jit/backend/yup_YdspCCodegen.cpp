@@ -469,15 +469,24 @@ private:
 
         bool isFirst = true;
 
-        for (const auto& inst : block.insts)
+        for (size_t i = 0; i < block.insts.size(); ++i)
         {
+            const auto& inst = block.insts[i];
             if (isMoveOpcode (inst.op) && inst.result == inst.a)
                 continue;
 
             setLocation (inst, isFirst);
             isFirst = false;
 
-            emitInstruction (inst);
+            if (fn.isStrictSinCosPair (block, i))
+            {
+                const auto& second = block.insts[++i];
+                const auto& sine = inst.op == YdspIrOp::sinF ? inst : second;
+                const auto& cosine = inst.op == YdspIrOp::cosF ? inst : second;
+                assign (sine, call ("ydsp_f32x4_sincos_u10", v (inst.a), "&" + v (cosine.result)));
+            }
+            else
+                emitInstruction (inst);
         }
 
         switch (block.term)

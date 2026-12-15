@@ -832,6 +832,7 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
                     case YdspIrOp::vsplat:
                         powerBase[inst.result] = powerBase[inst.a];
                         [[fallthrough]];
+                    case YdspIrOp::vextractF:
                     case YdspIrOp::movF:
                     case YdspIrOp::negF:
                     case YdspIrOp::absF:
@@ -967,6 +968,30 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
             continue;
 
         const int preheader = findConstPreheader (static_cast<int> (blockIndex));
+        // Delay independent shapers so their shared polynomial constants need not survive a call.
+        auto& ops = block.insts;
+        for (size_t i = ops.size(); preheader < 0 && i-- > 0;)
+        {
+            const auto& shaper = ops[i];
+            if (shaper.op != YdspIrOp::tanhF || ! isEligible (shaper))
+                continue;
+
+            size_t lastCall = i;
+            for (size_t j = i + 1; j < ops.size() && j <= i + 32; ++j)
+            {
+                const auto& next = ops[j];
+                if (next.result < 0 || next.op == YdspIrOp::phi || next.result == shaper.a || next.result == shaper.result
+                    || (isValueIdOperand (next.op, 0) && next.a == shaper.result) || next.b == shaper.result || next.c == shaper.result)
+                    break;
+
+                if (isLibraryCall (next.op) && ! isEligible (next))
+                    lastCall = j;
+            }
+
+            if (lastCall > i)
+                std::rotate (ops.begin() + i, ops.begin() + i + 1, ops.begin() + lastCall + 1);
+        }
+
         std::vector<YdspIrInst> lowered;
         std::vector<YdspIrInst> hoistedConsts;
         lowered.reserve (block.insts.size() * 8);

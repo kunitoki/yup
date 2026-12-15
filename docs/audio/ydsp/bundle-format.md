@@ -91,7 +91,7 @@ source-only bundles must be regenerated.
 | Language version | int32 | 4 |
 | Graph/runtime ABI | int32 | 2 |
 | Native ABI | int32 | 2 |
-| Codegen revision | int32 | 16 |
+| Codegen revision | int32 | 17 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
 | Has WebAssembly | byte | 0 or 1 |
@@ -102,6 +102,9 @@ source-only bundles must be regenerated.
 loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
+
+Codegen revision 17 changes scratch storage for strict three-stage loops and
+adds the paired vector sine/cosine symbol. Regenerate older bundles.
 
 Codegen revision 16 allows strict four-lane FIR kernels to use mirrored
 private history. Regenerate older bundles so the state layout matches the code.

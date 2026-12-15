@@ -396,6 +396,82 @@ TEST_F (YdspSchedulerTests, PreservesAliasingAndAllowsDisjointStateArrayReorderi
 
 //==============================================================================
 
+TEST_F (YdspSchedulerTests, ClustersPairedCallsWithoutMovingMemoryReads)
+{
+    using Op = YdspIrOp;
+    for (const bool readsStream : { false, true })
+    {
+        YdspIrFunction fn;
+        fn.vectorized = fn.vectorMathEnabled = true;
+        fn.vectorWidth = 4;
+        fn.blocks.resize (4);
+        fn.loops.resize (1);
+        auto& loop = fn.loops.front();
+        loop.headerBlock = 1;
+        loop.exitBlock = 3;
+        loop.induction = addValue (fn, YdspValueType::int32Type);
+        const auto vec = [&] { return addValue (fn, YdspValueType::float32Type, 4); };
+        const int input = vec(), sine = vec(), cosine = vec();
+        auto& body = fn.blocks[2];
+        body.insts = { { Op::loadInput, input, loop.induction, -1, -1, 0 }, { Op::sinF, sine, input }, { Op::cosF, cosine, input } };
+        int state = sine;
+        for (int i = 0; i < 18; ++i)
+        {
+            const int next = vec();
+            body.insts.push_back ({ Op::subF, next, state, cosine });
+            state = next;
+        }
+        body.insts.push_back ({ Op::storeOutput, -1, loop.induction, state, -1, 0 });
+        const int angle = vec(), other = vec();
+        if (readsStream)
+            body.insts.push_back ({ Op::loadInput, angle, loop.induction, -1, -1, 1 });
+        else
+            body.insts.push_back ({ Op::mulF, angle, input, input });
+        body.insts.push_back ({ Op::cosF, other, angle });
+        body.insts.push_back ({ Op::sinF, vec(), angle });
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        optimizer.scheduleInstructions (fn);
+        const int call = findInstIndex (body, Op::cosF, other);
+        ASSERT_GT (call, findInstIndex (body, readsStream ? Op::loadInput : Op::mulF, angle));
+        EXPECT_EQ (readsStream, call > findInstIndex (body, Op::storeOutput));
+        EXPECT_EQ (readsStream, call > findInstIndex (body, Op::subF));
+    }
+}
+
+TEST_F (YdspSchedulerTests, DelaysOnlyIndependentLoadsAcrossCalls)
+{
+    using Op = YdspIrOp;
+    YdspIrFunction fn;
+    fn.valueTypes = { YdspValueType::int32Type, YdspValueType::float32Type, YdspValueType::float32Type,
+                      YdspValueType::float32Type, YdspValueType::float32Type, YdspValueType::float32Type };
+    fn.blocks.resize (4);
+    fn.loops.resize (1);
+    auto& loop = fn.loops.front();
+    loop.headerBlock = 1;
+    loop.exitBlock = 3;
+    loop.induction = 0;
+    auto& body = fn.blocks[2];
+    body.term = YdspIrTerm::branch;
+    body.termTarget = 1;
+    body.insts = {
+        { Op::loadInput, 1, 0, -1, -1, 0 },
+        { Op::storeOutput, -1, 0, 1, -1, 0 },
+        { Op::loadInput, 2, 0, -1, -1, 1 },
+        { Op::loadInput, 3, 0, -1, -1, 2 },
+        { Op::sinF, 4, 2 },
+        { Op::addF, 5, 4, 3 },
+        { Op::storeOutput, -1, 0, 5, -1, 1 }
+    };
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.scheduleInstructions (fn);
+    const int call = findInstIndex (body, Op::sinF);
+    EXPECT_LT (findInstIndex (body, Op::loadInput, 1), findInstIndex (body, Op::storeOutput, -1, 0));
+    EXPECT_LT (findInstIndex (body, Op::loadInput, 2), call);
+    EXPECT_GT (findInstIndex (body, Op::loadInput, 3), call);
+}
+
 TEST_F (YdspSchedulerTests, PreservesMemorySlotsCallsAndLoopInductionTail)
 {
     YdspIrFunction fn;

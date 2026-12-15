@@ -89,6 +89,9 @@ options.fastMath = false; // disable fast approximations and implicit contractio
 In strict SIMD code, `pow(2.0, x)` and `pow(10.0, x)` can use SLEEF's
 dedicated `exp2` and `exp10` functions with the same 1 ULP accuracy target
 as vector `pow`. The last bit can differ. Scalar calls keep the original `pow`.
+Extracting a lane from a vector of wrapped phases preserves its known range.
+This lets strict SIMD `sin` and `cos` use the bounded 1 ULP implementation
+even when the oscillator and its output run in separate loops.
 
 ```{admonition} Determinism
 :class: tip
@@ -232,6 +235,14 @@ A few consequences are worth knowing when you write a patch:
   If so, their coefficients and fixed delay taps are computed once for that
   span. Delay heads and buffer accesses still run in sample order. A parameter
   change or a still-moving smoother keeps the per-sample updates.
+  In strict mode an oscillator's conditional phase wrap can keep running
+  every sample while independent, settled filter coefficients are reused.
+- **Vector math calls.** Strict four-lane sine and cosine of the same angle
+  can share range reduction even for large angles. The scheduler delays
+  independent input reads and broadcasts to reduce spills across math calls.
+  Independent channels can compute their angles together before processing
+  feedback. Coefficients can stay in SIMD lanes through division and clamping
+  even when the filter stages themselves must run in order.
 - **Coefficients computed in the process body run once per block.** Anything
   that depends only on parameters, the sample rate and constants - a `tan`, an
   `exp`, a `?:` that picks between two such values - is moved ahead of the
@@ -271,7 +282,9 @@ A few consequences are worth knowing when you write a patch:
   arithmetic, so it pays to let the compiler see the range of a position: write
   it as `i = i + 1; if (i >= n) { i = 0; }` or as `i = (i + 1) & mask`, and
   `i - k` and `(i - k) & mask` are then plain instructions. A `for` variable
-  with constant bounds has a known range too.
+  with constant bounds has a known range too. On ARM64, constant shifts in
+  fixed-point phase counters can use immediate instructions. When saturation
+  is still needed, the JIT folds the sign shift into the overflow limit calculation.
 - **A kernel calling vectorized transcendentals may be capped to four lanes**,
   because the SLEEF routines come in four-lane form. A patch full of `sin` and
   `exp` will not reach AVX-512 width; one made of multiplies and adds will.

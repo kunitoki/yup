@@ -810,6 +810,50 @@ TEST_F (YdspFastMathTests, VectorizedBankLoopMatchesStrictLibm)
         EXPECT_NEAR (strictOut[i], fastOut[i], 2.0e-5f) << "sample=" << i;
 }
 
+TEST_F (YdspFastMathTests, StrictPairedAnglesKeepOneUlpAcrossRangeReductions)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor P {
+            input stream x;
+            output stream s, c;
+            process { s = sin (x); c = cos (x); }
+        }
+        graph G {
+            input stream x;
+            output stream s, c;
+            node p = P;
+            connection { x -> p.x; p.s -> s; p.c -> c; }
+        }
+    )YDSP", hostStrictOptions());
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    const auto inf = std::numeric_limits<float>::infinity();
+    std::vector<float> input { -0.0f, 0.0f, -inf, inf, std::numeric_limits<float>::quiet_NaN(),
+                               -128.0f, 128.0f, std::numeric_limits<float>::max() };
+    for (int i = -1024; i <= 1024; ++i)
+        input.push_back (i * piValue * 0.5f);
+    const int frames = static_cast<int> (input.size());
+    ASSERT_TRUE (graph->prepare (48000.0, frames).wasOk());
+    std::vector<float> sine (frames), cosine (frames);
+    YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (sine), Span<float> (cosine) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, frames }));
+    EXPECT_TRUE (std::signbit (sine.front()));
+    for (int i = 0; i < frames; ++i)
+    {
+        const double x = input[i];
+        for (const auto [actual, expected] : { std::pair { sine[i], static_cast<float> (std::sin (x)) },
+                                               { cosine[i], static_cast<float> (std::cos (x)) } })
+        {
+            if (std::isnan (expected))
+                EXPECT_TRUE (std::isnan (actual));
+            else
+                EXPECT_EQ (actual, std::nextafter (expected, actual)) << x;
+        }
+    }
+}
+
 TEST_F (YdspFastMathTests, StrictVectorPowersKeepOneUlpAcrossRangeBoundaries)
 {
     const auto source = R"YDSP(
@@ -854,6 +898,53 @@ TEST_F (YdspFastMathTests, StrictVectorPowersKeepOneUlpAcrossRangeBoundaries)
                 EXPECT_LE (std::abs (static_cast<int64> (std::bit_cast<uint32> (actual)) - std::bit_cast<uint32> (expected)), 1)
                     << base << " ^ " << input[i];
         }
+}
+
+TEST_F (YdspFastMathTests, StrictShaperMovesPastOnlyIndependentCalls)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    for (const bool dependent : { false, true })
+    {
+        auto fn = makeUnaryFunction (Op::tanhF, YdspValueType::float32Type, 4, false);
+        fn.vectorMathEnabled = true;
+        fn.valueTypes.push_back (YdspValueType::float32Type);
+        fn.valueLanes.push_back (4);
+        auto& ops = fn.blocks.front().insts;
+        ops.insert (ops.begin() + 2, YdspIrInst { Op::atanF, 2, dependent ? 1 : 0 });
+        ASSERT_TRUE (optimizer.lowerStrictVectorTranscendentals (fn));
+        const auto call = std::find_if (ops.begin(), ops.end(), [] (const auto& op) { return op.op == Op::atanF; });
+        const auto result = std::find_if (ops.begin(), ops.end(), [] (const auto& op) { return op.result == 1; });
+        ASSERT_NE (ops.end(), call);
+        ASSERT_NE (ops.end(), result);
+        EXPECT_EQ (dependent, result < call);
+    }
+}
+
+TEST_F (YdspFastMathTests, StrictSineUsesOnlyProvenExtractedLaneBounds)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    for (const bool bounded : { false, true })
+    {
+        YdspIrFunction fn;
+        fn.fastMath = false;
+        fn.vectorMathEnabled = true;
+        fn.valueTypes.assign (6, YdspValueType::float32Type);
+        fn.valueLanes = { 4, 4, 4, 1, 4, 4 };
+        fn.blocks.emplace_back().insts = {
+            { Op::loadStateF, 0, 0 },
+            { Op::floorF, 1, 0 },
+            { Op::subF, 2, 0, 1 },
+            { Op::vextractF, 3, bounded ? 2 : 0, -1, -1, 2 },
+            { Op::vsplat, 4, 3 },
+            { Op::sinF, 5, 4 }
+        };
+        EXPECT_EQ (bounded, optimizer.lowerStrictVectorTranscendentals (fn));
+        EXPECT_EQ (bounded ? 0 : 1, countInst (fn, Op::sinF));
+    }
 }
 
 TEST_F (YdspFastMathTests, LowerStrictVectorTranscendentalsPreservesOneUlpOnTanhAndBoundedSin)

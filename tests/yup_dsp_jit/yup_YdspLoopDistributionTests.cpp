@@ -178,6 +178,58 @@ constexpr auto loopDistCompressorSource = R"YDSP(
 
 //==============================================================================
 
+TEST (YdspLoopDistributionTests, SettledCoefficientKeepsConditionalPhaseWrapRunning)
+{
+    const auto source = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float gain = 0.0;
+            state float previous, error;
+            state int phase;
+            process {
+                let next = phase + 3;
+                phase = next & 15;
+                let angle = float (phase) * 0.0625;
+                let wave = next > 15 ? angle * 0.5 + 1.0 : angle;
+                error = 0.5 * ((previous - gain) + error);
+                previous = gain;
+                let level = gain + error;
+                let coefficient = tan (0.001 * pow (10.0, 1.0 + 2.0 * level));
+                out = wave * coefficient + in;
+            }
+        }
+    )YDSP");
+    YdspDiagnostics diagnostics;
+    const auto ir = loopDistBuildIr (source, diagnostics, true, false);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    ASSERT_EQ (2u, fn.loops.size());
+    for (const auto& loop : fn.loops)
+        EXPECT_EQ (YdspIrTerm::branchIf, fn.blocks[loop.headerBlock + 1].term);
+
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    options.fastMath = false;
+    auto optimized = loopDistCompileGraph (source, compiler, options);
+    options.optimizationTier = YdspOptimizationTier::baseline;
+    auto baseline = loopDistCompileGraph (source, compiler, options);
+    ASSERT_NE (nullptr, optimized);
+    ASSERT_NE (nullptr, baseline);
+    ASSERT_TRUE (optimized->prepare (48000.0, 257).wasOk());
+    ASSERT_TRUE (baseline->prepare (48000.0, 257).wasOk());
+    const auto input = loopDistMakeSignal (257);
+    std::vector<float> actual (257), reference (257);
+    for (const auto [gain, frames] : { std::pair { 0.0f, 17 }, { 0.5f, 1 }, { 0.5f, 257 }, { 0.5f, 31 }, { -0.0f, 9 } })
+    {
+        optimized->setParameter ("p.gain", gain);
+        baseline->setParameter ("p.gain", gain);
+        loopDistRunBlock (*optimized, input.data(), actual.data(), frames);
+        loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+        EXPECT_EQ (0, std::memcmp (reference.data(), actual.data(), frames * sizeof (float)));
+    }
+}
+
 TEST (YdspLoopDistributionTests, SettledControlsResumeSmoothingOnParameterChanges)
 {
     const auto source = loopDistPatch (R"YDSP(
@@ -1460,14 +1512,20 @@ TEST (YdspLoopDistributionTests, DistributesThreeStageModulatedFilterAndMatchesR
 
         const auto& fn = *ir->kernels[0];
         EXPECT_TRUE (fn.vectorized);
-        EXPECT_GE (fn.float32ArrayElements, 128);
         if (fastMath)
+        {
+            EXPECT_GE (fn.float32ArrayElements, 128);
             EXPECT_GT (loopDistCountWidenedOp (fn, YdspIrOp::divF), 0);
+        }
         else
+        {
+            EXPECT_EQ (96, fn.float32ArrayElements);
             EXPECT_GT (loopDistCountWidenedOp (fn, YdspIrOp::tanF), 0);
+        }
     }
 
-    for (const int blockSize : { 1, 7, 63, 64, 65, 129, 512 })
+    for (const auto [blockSize, fastMath] : { std::pair { 1, true }, { 7, true }, { 31, false }, { 32, false }, { 33, false },
+                                              { 63, true }, { 64, true }, { 65, true }, { 129, true }, { 512, true }, { 129, false } })
     {
         SCOPED_TRACE (blockSize);
         YdspCompileOptions baselineOptions;
@@ -1478,7 +1536,9 @@ TEST (YdspLoopDistributionTests, DistributesThreeStageModulatedFilterAndMatchesR
         auto refGraphOwner = loopDistCompileGraph (source, compiler, baselineOptions);
         ASSERT_TRUE (refGraphOwner != nullptr);
         auto& refGraph = *refGraphOwner;
-        auto optGraphOwner = loopDistCompileGraph (source, compiler);
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        auto optGraphOwner = loopDistCompileGraph (source, compiler, options);
         ASSERT_TRUE (optGraphOwner != nullptr);
         auto& optGraph = *optGraphOwner;
         ASSERT_TRUE (refGraph.prepare (48000.0, blockSize).wasOk());
