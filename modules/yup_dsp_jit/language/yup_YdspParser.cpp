@@ -1172,20 +1172,27 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
 {
     expect (YdspTokenType::lBrace, "'{' after 'connection'");
 
-    const auto parsePath = [&] (StringRef what, int& nodeIndex)
+    const auto parseIndex = [&]()
+    {
+        if (! match (YdspTokenType::lBracket))
+            return -1;
+
+        const auto& token = expect (YdspTokenType::intLiteral, "a constant connection index");
+        const auto index = static_cast<int> (parseIntegerToken (token, std::numeric_limits<int32>::max()));
+        expect (YdspTokenType::rBracket, "']' after the connection index");
+        return index;
+    };
+
+    const auto parsePath = [&] (StringRef what, int& nodeIndex, int& channel)
     {
         auto path = expectIdentifier (what).text;
-        if (match (YdspTokenType::lBracket))
-        {
-            const auto& token = expect (YdspTokenType::intLiteral, "a constant node array index");
-            nodeIndex = static_cast<int> (parseIntegerToken (token, std::numeric_limits<int32>::max()));
-            expect (YdspTokenType::rBracket, "']' after the node array index");
-        }
-
+        channel = parseIndex();
         if (match (YdspTokenType::dot))
+        {
+            nodeIndex = channel;
             path += "." + expectIdentifier ("an endpoint name after '.'").text;
-        else if (nodeIndex >= 0)
-            errorCurrent ("Expected an endpoint after the node array index");
+            channel = parseIndex();
+        }
 
         return path;
     };
@@ -1195,7 +1202,7 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
         YdspConnection connection;
 
         connection.location = current().range;
-        connection.sourcePath = parsePath ("a connection source", connection.sourceIndex);
+        connection.sourcePath = parsePath ("a connection source", connection.sourceIndex, connection.sourceChannel);
 
         expect (YdspTokenType::arrow, "'->' in connection");
 
@@ -1209,7 +1216,7 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
             expect (YdspTokenType::arrow, "'->' after inline delay");
         }
 
-        connection.destPath = parsePath ("a connection destination", connection.destIndex);
+        connection.destPath = parsePath ("a connection destination", connection.destIndex, connection.destChannel);
 
         expect (YdspTokenType::semi, "';' after connection");
 
@@ -2326,6 +2333,14 @@ YdspExprPtr YdspParser::parseAlgebraPrimary()
 
             const auto& partToken = expectIdentifier ("a processor name after '.'");
             expr->text += "." + partToken.text;
+        }
+
+        if (match (YdspTokenType::lBracket))
+        {
+            const auto& index = expect (YdspTokenType::intLiteral, "a constant graph index");
+            expr->text += "[" + String (static_cast<int> (parseIntegerToken (index, std::numeric_limits<int32>::max()))) + "]";
+            expect (YdspTokenType::rBracket, "']' after the graph index");
+            return expr;
         }
 
         if (at (YdspTokenType::lParen))

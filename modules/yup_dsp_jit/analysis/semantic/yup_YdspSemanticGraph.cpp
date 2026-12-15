@@ -403,16 +403,12 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
             continue;
         }
 
-        if (decl.bodyKind != YdspGraphBodyKind::connections)
-        {
-            error (nodeDecl.location, "Node arrays require a connection block");
-            return graph;
-        }
-
         // Indexed paths resolve relative to the first element's node index.
         for (int i = 0; i < nodeDecl.arraySize; ++i)
         {
             node.instanceName = nodeDecl.instanceName + "[" + String (i) + "]";
+            if (decl.bodyKind == YdspGraphBodyKind::algebra)
+                nodeIndexByName.emplace (node.instanceName, static_cast<int> (graph->nodes.size()));
             graph->nodes.push_back (node);
         }
     }

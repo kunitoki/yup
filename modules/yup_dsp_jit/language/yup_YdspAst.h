@@ -428,6 +428,8 @@ struct YdspConnection
     int delaySamples = 0; // inline delay between source and destination
     int sourceIndex = -1;
     int destIndex = -1;
+    int sourceChannel = -1;
+    int destChannel = -1;
 };
 
 /** The two mutually exclusive graph body forms. */
@@ -455,6 +457,7 @@ struct YdspGraphDecl
 
     std::vector<YdspEndpointDecl> endpoints;
     std::vector<YdspNodeDecl> nodes;
+    std::unordered_map<String, int> streamWidths; // Original buses after expansion to mono endpoints.
 
     // [[ main ]] entry-point annotation.
     std::vector<std::pair<String, String>> annotations;

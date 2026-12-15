@@ -219,7 +219,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - YDSP: overload functions, return multiple typed results with `let` destructuring, and specialize processors by primitive type and compile-time integers. Regenerate older bundles for language version 5.
 - YDSP: pass scalar-field structs by value and fixed state arrays or slices as read-only views. Build causal feedback with `~` or explicitly delayed stream connections.
-- YDSP: replicate nodes with indexed connections and route custom typed events between processors. Regenerate bundles and rebuild generated graphs for runtime ABI 3.
+- YDSP: use multichannel buses and node arrays in connections and graph algebra, and route custom typed events between processors. Regenerate bundles and rebuild generated graphs for runtime ABI 3.
 - YDSP: corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power. Regenerate older bundles (codegen revision 15).
 - Fixed `RbjFilter` and `ZoelzerFilter` aborting with a pure virtual call when constructed with a mode other than `lowpass`.
 - Fixed `ZoelzerFilter` and `FilterDesigner::designZoelzer`: a negative gain now cuts instead of boosting in the peaking and shelf modes, and the high shelf changes the high end instead of the low end.

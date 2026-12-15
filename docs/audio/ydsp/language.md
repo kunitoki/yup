@@ -1633,6 +1633,31 @@ graph MyPatch {
   site), and a graph mixing both is a hybrid - all three are the same `graph`
   construct.
 
+#### Multichannel stream buses
+
+In a graph or subgraph, put a literal channel
+count on a stream to group 2 to 256 channels. A stereo effect can run two
+independent instances of a mono processor:
+
+```ydsp
+graph Stereo {
+    input stream dry[2];
+    output stream wet[2];
+    node fx[2] = Saturator;
+    connection { dry -> fx.in; fx.out -> wet; }
+}
+```
+
+Whole buses connect channel by channel to equally sized buses or node
+arrays. A mono source broadcasts to a bus; a bus feeding a mono destination
+uses the normal fan-in rules. Select a channel with a zero-based literal,
+as in `dry[1] -> fx[0].in;` or `pair.wet[0] -> wet[1];`. For an array of
+subgraphs, select a node or a channel before connecting the other dimension.
+
+The host sees consecutive mono buffers in declaration order, then channel
+order: `output stream mix, wet[2];` exposes `mix`, `wet[0]`, `wet[1]`.
+An omitted count or `[1]` keeps the original mono name.
+
 #### Node arrays
 
 Put a size on the **instance name** to replicate a processor or subgraph at
@@ -1655,8 +1680,8 @@ graph Parallel {
 }
 ```
 
-Sizes (1 to 256) and zero-based indices are integer literals. Use arrays in
-`connection` blocks, not `process =` algebra. Two whole arrays must have the
+Sizes (1 to 256) and zero-based indices are integer literals. In a
+`connection` block, two whole arrays must have the
 same size. A single endpoint on either side fans out or receives all elements
 in index order, subject to the usual endpoint and summing rules. An inline
 delay applies separately to each expanded wire. Host parameter paths use the
@@ -1713,8 +1738,22 @@ Every graph expression has an arity `(inArity, outArity)`:
 | `a :> b` | merge | `b.inArity` **divides** `a.outArity` → `(a.in, b.out)` |
 | `a ~ b` | feedback | `a` has at least one input and output; `b` is `(1, 1)` → `(a.in - 1, a.out)` |
 | `_` | identity | `(n, n)` for any `n` |
-| graph input/output idents | leaf | `(1, 1)`, with a port on one side only |
+| graph input/output idents | leaf | `(n, n)` for `n` channels, with ports on one side only |
 | node name / instance | leaf | the node's arity |
+| node array | parallel | concatenate each instance's ports in index order |
+
+Use a whole bus or array by name, or select a single channel or instance
+with a zero-based integer literal. For `dry[2]`, `fx[2]` and `wet[2]` in
+the stereo example, replace the connection block with one of:
+
+```ydsp
+process = dry : fx : wet;                    // same stereo routing
+process = (dry[1], dry[0]) : fx : wet;       // swap inputs
+process = dry : (fx[1], fx[0]) : wet;        // swap processor assignments
+```
+
+Unlike a `connection` block, `:` requires equal widths. Use `<:` for
+broadcast and `:>` for summing.
 
 `<:` **widens** and `:>` **narrows**: a split assigns `b`'s input *j* to `a`'s
 output *j % a.outArity*, so each source channel is reused cyclically; a merge
@@ -1734,7 +1773,7 @@ governs (left of `<:`, right of `:>`, i.e. the maximum fan) and the known side's
 arity otherwise.
 
 Nothing can be sequenced *past* a graph output identifier or *into* a graph
-input one: those leaves have arity `(1, 1)` but only one real side, so
+input one: those leaves have only one real side, so
 `dry : wet : Gain` and `Gain : dry` are compile errors.
 
 The `process = expr;` form must match the graph's declared inputs/outputs:
@@ -1857,7 +1896,7 @@ target_name      = identifier { "." identifier } ;   (* a processor or a graph *
 
 connection_block = "connection" "{" { connection } "}" ;
 
-connection_path = identifier [ [ "[" integer "]" ] "." identifier ] ;
+connection_path = identifier [ "[" integer "]" ] [ "." identifier [ "[" integer "]" ] ] ;
 connection      = connection_path
     "->" [ "[" integer "]" "->" ]                  (* optional inline delay *)
     connection_path ";" ;
@@ -1866,7 +1905,7 @@ process_definition = "process" "=" algebra_expression ";" ;
 
 algebra_expression = algebra_term { ( ":" | "," | "<:" | ":>" | "~" ) algebra_term } ;
 algebra_term      = algebra_primary { ( ":" | "," | "<:" | ":>" | "~" ) algebra_primary } ;
-algebra_primary   = "_" | identifier [ "(" assignment_list ")" ] | "(" algebra_expression ")" ;
+algebra_primary   = "_" | identifier [ "[" integer "]" | "(" assignment_list ")" ] | "(" algebra_expression ")" ;
 ```
 
 The optional `[N]` after the processor name declares a **voice bank** (see
@@ -2315,9 +2354,8 @@ actual block sizes, voices, events and host overhead.
   for imports of imports.
 - A compile keeps its first 256 errors. Source lines longer than 1024 bytes
   are left out of the excerpts below a diagnostic.
-- Mono streams only (the ABI already passes `float*` arrays; multichannel is a
-  natural extension). `stream[N]` with `N != 1` is a compile error rather than
-  a silently-truncated channel count. An event-driven processor with at least
+- Processor streams are mono. Graph stream buses expand to mono connections
+  at compile time. An event-driven processor with at least
   one audio stream must declare at least one output stream, and its output
   streams must be float32 (the runtime's per-voice summing path); a processor
   with no streams at all (MIDI-only) is exempt.

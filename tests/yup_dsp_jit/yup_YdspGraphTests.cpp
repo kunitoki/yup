@@ -179,6 +179,38 @@ TEST (YdspJitGraphTests, NodeArrayFeedbackUsesSeparateDelayLines)
     EXPECT_FLOAT_EQ (b[2], 2.0f);
 }
 
+TEST (YdspJitGraphTests, StreamBusesZipAcrossSubgraphsAndKeepHostChannelOrder)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P { input stream in; output stream out; process { out = in * 2.0; } }
+        graph Pair {
+            input stream x[2]; output stream y[2];
+            node p[2] = P;
+            connection { x -> p.in; p.out -> y; }
+        }
+        graph Main [[ main ]] {
+            input stream x[2]; output stream mix, y[2];
+            node pair = Pair;
+            connection {
+                x -> pair.x;
+                pair.y[1] -> y[0]; pair.y[0] -> y[1];
+                pair.y -> mix;
+            }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 1).wasOk());
+    const float left = 3, right = -1;
+    const float* inputs[] { &left, &right };
+    float mix {}, a {}, b {};
+    float* outputs[] { &mix, &a, &b };
+    runProcess32 (*graph, inputs, outputs, 1);
+    EXPECT_FLOAT_EQ (mix, 4);
+    EXPECT_FLOAT_EQ (a, -2);
+    EXPECT_FLOAT_EQ (b, 6);
+}
+
 TEST (YdspJitGraphTests, RejectsInvalidNodeArraySizesAndConnections)
 {
     const auto rejects = [] (String body, String diagnostic)
@@ -197,6 +229,10 @@ TEST (YdspJitGraphTests, RejectsInvalidNodeArraySizesAndConnections)
     rejects ("node a = P; connection { x -> a[0].in; a.out -> y; }", "not an array");
     rejects ("node a[2] = P; connection { x -> a.in; a[2].out -> y; }", "out of range");
     rejects ("node a[2] = P; node b[3] = P; connection { x -> a.in; a.out -> b.in; b.out -> y; }", "same size");
+    rejects ("input stream bus[3]; node a[2] = P; connection { bus -> a.in; a.out -> y; }", "same size");
+    rejects ("input stream bus[2]; node a = P; connection { bus[2] -> a.in; a.out -> y; }", "out of range");
+    rejects ("input stream bus[257]; node a = P; connection { bus -> a.in; a.out -> y; }", "channel count");
+    rejects ("input stream x[2]; node a = P; connection { x -> a.in; a.out -> y; }", "Duplicate stream bus");
     rejects ("node a[256] = P; connection { " + String::repeatedString ("x -> a.in; ", 256) + "a.out -> y; }", "expanded connection limit");
 }
 
@@ -8679,6 +8715,60 @@ TEST (YdspJitGraphTests, AccumulatesMultipleFloat32AndFloat64SourcesCorrectly)
         for (int i = 0; i < blockSize; ++i)
             EXPECT_NEAR (input[static_cast<size_t> (i)] * 6.25, output[static_cast<size_t> (i)], 1e-12) << "f64 sample " << i;
     }
+}
+
+TEST (YdspJitGraphTests, AlgebraRoutesWholeBusesAndIndexedArrayElementsInOrder)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Gain {
+            input stream x; output stream y;
+            input parameter float g = 1.0;
+            process { y = x * g; }
+        }
+        graph G {
+            input stream x[2]; output stream y[2], mix;
+            node gain[2] = Gain;
+            node sum[2] = Gain;
+            process = (x[1], x[0]) : gain : y, x : (sum[1], sum[0]) :> mix;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 2).wasOk());
+    graph->setParameter ("gain[0].g", 2.0f);
+    graph->setParameter ("sum[1].g", 3.0f);
+    const auto out = fanRun (*graph, { { 1, 2 }, { -3, 4 } }, 3);
+    EXPECT_EQ ((std::vector<float> { -6, 8 }), out[0]);
+    EXPECT_EQ ((std::vector<float> { 1, 2 }), out[1]);
+    EXPECT_EQ ((std::vector<float> { 0, 10 }), out[2]);
+}
+
+TEST (YdspJitGraphTests, AlgebraRejectsMismatchedBusesAndInvalidIndices)
+{
+    for (const auto* expr : { "x : p[0] : y", "x : (p[0], p[2]) : y", "(x[0], x[2]) : p : y" })
+    {
+        YdspCompiler compiler;
+        auto result = compiler.compile (String (R"YDSP(
+            processor P { input stream in; output stream out; process { out = in; } }
+            graph G { input stream x[2]; output stream y[2]; node p[2] = P; process =
+        )YDSP") + expr + "; }");
+        EXPECT_FALSE (result.wasOk()) << expr;
+    }
+}
+
+TEST (YdspJitGraphTests, AlgebraLimitsExpandedBusConnections)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor P { input stream in; output stream out; process { out = in; } }
+        graph G {
+            input stream x[256]; output stream y[256];
+            node p[256] = P;
+            process = (x :> _) : (_ <: p) : y;
+        }
+    )YDSP");
+    EXPECT_FALSE (result.wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("expanded connection limit")) << compiler.getDiagnostics().toString();
 }
 
 TEST (YdspJitGraphTests, SplitMergeAlgebraMatchesTheHandWrittenConnectionBlock)

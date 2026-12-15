@@ -27,6 +27,15 @@ namespace yup
 namespace
 {
 
+std::unordered_map<String, int> nodeArraySizes (const YdspGraphDecl& decl)
+{
+    std::unordered_map<String, int> sizes;
+    for (const auto& node : decl.nodes)
+        if (node.arraySize > 0)
+            sizes.emplace (node.instanceName, node.arraySize);
+    return sizes;
+}
+
 const YdspEndpointDecl* findEndpoint (const YdspAnalyzedNode& node, const String& name)
 {
     for (const auto& endpoint : node.endpoints())
@@ -40,33 +49,53 @@ const YdspEndpointDecl* findEndpoint (const YdspAnalyzedNode& node, const String
 
 void YdspSemanticAnalyzer::analyzeConnectionsForm (const YdspGraphDecl& decl, YdspAnalyzedGraph& graph, const std::unordered_map<String, int>& nodeIndexByName)
 {
-    std::unordered_map<String, int> arraySizes;
-    for (const auto& node : decl.nodes)
-        if (node.arraySize > 0)
-            arraySizes.emplace (node.instanceName, node.arraySize);
+    const auto arraySizes = nodeArraySizes (decl);
 
     std::vector<YdspConnection> expanded;
     for (const auto& connection : decl.connections)
     {
-        const auto width = [&] (const String& path, int index)
+        const auto width = [&] (const String& path, int index, int channel, bool& expandBus)
         {
             const auto dot = path.indexOfChar ('.');
-            if (dot < 0)
-                return 0;
+            const auto* owner = &decl;
+            int nodes = 0;
+            if (dot >= 0)
+            {
+                const auto name = path.substring (0, dot);
+                const auto it = arraySizes.find (name);
+                const int size = it == arraySizes.end() ? 0 : it->second;
+                if (index >= size)
+                    error (connection.location, size == 0 ? "Node '" + name + "' is not an array"
+                                                         : "Node array index out of range for '" + name + "'");
+                if (index < 0)
+                    nodes = size;
 
-            const auto name = path.substring (0, dot);
-            const auto it = arraySizes.find (name);
-            const int size = it == arraySizes.end() ? 0 : it->second;
-            if (index >= size)
-                error (connection.location, size == 0 ? "Node '" + name + "' is not an array"
-                                                     : "Node array index out of range for '" + name + "'");
-            return index < 0 ? size : 0;
+                const auto node = nodeIndexByName.find (name);
+                owner = node == nodeIndexByName.end() ? nullptr : graph.nodes[static_cast<size_t> (node->second)].subgraph;
+            }
+
+            int channels = 0;
+            if (owner != nullptr)
+            {
+                const auto bus = owner->streamWidths.find (path.substring (dot + 1));
+                if (bus != owner->streamWidths.end())
+                    channels = bus->second;
+            }
+            if (channel >= channels)
+                error (connection.location, "Stream channel index out of range for '" + path + "'");
+
+            expandBus = channel < 0 && channels > 0;
+            if (expandBus && nodes > 0)
+                error (connection.location, "Select a node or channel when connecting an array of stream buses");
+
+            return expandBus ? channels : nodes;
         };
 
-        const int sources = width (connection.sourcePath, connection.sourceIndex);
-        const int destinations = width (connection.destPath, connection.destIndex);
+        bool sourceBus = false, destBus = false;
+        const int sources = width (connection.sourcePath, connection.sourceIndex, connection.sourceChannel, sourceBus);
+        const int destinations = width (connection.destPath, connection.destIndex, connection.destChannel, destBus);
         if (sources && destinations && sources != destinations)
-            error (connection.location, "Connected node arrays must have the same size");
+            error (connection.location, "Connected node arrays and stream buses must have the same size");
 
         const int count = std::max ({ 1, sources, destinations });
         if (expanded.size() + static_cast<size_t> (count) > YdspInputLimits::maxGraphConnections)
@@ -78,10 +107,14 @@ void YdspSemanticAnalyzer::analyzeConnectionsForm (const YdspGraphDecl& decl, Yd
         for (int i = 0; i < count; ++i)
         {
             auto& edge = expanded.emplace_back (connection);
-            if (sources)
+            if (sources && ! sourceBus)
                 edge.sourceIndex = i;
-            if (destinations)
+            if (destinations && ! destBus)
                 edge.destIndex = i;
+            if (sourceBus || connection.sourceChannel >= 0)
+                edge.sourcePath += "[" + String (sourceBus ? i : connection.sourceChannel) + "]";
+            if (destBus || connection.destChannel >= 0)
+                edge.destPath += "[" + String (destBus ? i : connection.destChannel) + "]";
         }
     }
 
@@ -600,6 +633,7 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
 
     std::unordered_map<String, int> graphInputByName;
     std::unordered_map<String, int> graphOutputByName;
+    const auto arraySizes = nodeArraySizes (decl);
 
     for (size_t i = 0; i < graph.inputStreams.size(); ++i)
         graphInputByName[graph.inputStreams[i]->name] = static_cast<int> (i);
@@ -619,25 +653,29 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             return value;
         }
 
-        // 1. declared node instance
-        if (const auto it = nodeIndexByName.find (expr.text); it != nodeIndexByName.end())
+        const auto appendNode = [&] (int index)
         {
-            const auto& node = graph.nodes[static_cast<size_t> (it->second)];
-
             int inCount = 0;
             int outCount = 0;
-
-            for (const auto& endpoint : node.endpoints())
+            for (const auto& endpoint : graph.nodes[static_cast<size_t> (index)].endpoints())
             {
                 if (endpoint.kind == YdspEndpointKind::inputStream)
-                    value.inPorts.push_back ({ makeNodeInputTerminal (it->second, inCount++) });
+                    value.inPorts.push_back ({ makeNodeInputTerminal (index, inCount++) });
 
                 if (endpoint.kind == YdspEndpointKind::outputStream)
-                    value.outPorts.push_back ({ makeNodeOutputTerminal (it->second, outCount++) });
+                    value.outPorts.push_back ({ makeNodeOutputTerminal (index, outCount++) });
             }
+            value.inArity = static_cast<int> (value.inPorts.size());
+            value.outArity = static_cast<int> (value.outPorts.size());
+        };
 
-            value.inArity = inCount;
-            value.outArity = outCount;
+        // 1. declared node instance or parallel array
+        if (const auto it = nodeIndexByName.find (expr.text); it != nodeIndexByName.end())
+        {
+            const auto array = arraySizes.find (expr.text);
+            const int count = array == arraySizes.end() ? 1 : array->second;
+            for (int i = 0; i < count; ++i)
+                appendNode (it->second + i);
             return value;
         }
 
@@ -691,41 +729,37 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
                 node.paramDefaults.push_back (constEvalDefault (defaultExpr, paramEndpoint->type));
             }
 
-            const int nodeIndex = static_cast<int> (graph.nodes.size());
-            graph.nodes.push_back (std::move (node));
-
-            int inCount = 0;
-            int outCount = 0;
-
-            for (const auto& endpoint : processor.decl->endpoints)
+            if (graph.nodes.size() >= YdspInputLimits::maxGraphNodes)
             {
-                if (endpoint.kind == YdspEndpointKind::inputStream)
-                    value.inPorts.push_back ({ makeNodeInputTerminal (nodeIndex, inCount++) });
-
-                if (endpoint.kind == YdspEndpointKind::outputStream)
-                    value.outPorts.push_back ({ makeNodeOutputTerminal (nodeIndex, outCount++) });
+                error (expr.location, "Graph exceeds the expanded node limit");
+                return value;
             }
 
-            value.inArity = inCount;
-            value.outArity = outCount;
+            const int nodeIndex = static_cast<int> (graph.nodes.size());
+            graph.nodes.push_back (std::move (node));
+            appendNode (nodeIndex);
             return value;
         }
 
+        const auto bus = decl.streamWidths.find (expr.text);
+        const int channels = bus == decl.streamWidths.end() ? 1 : bus->second;
+        const auto first = channels == 1 ? expr.text : expr.text + "[0]";
+
         // 3. graph input stream
-        if (const auto it = graphInputByName.find (expr.text); it != graphInputByName.end())
+        if (const auto it = graphInputByName.find (first); it != graphInputByName.end())
         {
-            value.outPorts.push_back ({ makeGraphInputTerminal (it->second) });
-            value.inArity = 1;
-            value.outArity = 1;
+            for (int i = 0; i < channels; ++i)
+                value.outPorts.push_back ({ makeGraphInputTerminal (it->second + i) });
+            value.inArity = value.outArity = channels;
             return value;
         }
 
         // 4. graph output stream
-        if (const auto it = graphOutputByName.find (expr.text); it != graphOutputByName.end())
+        if (const auto it = graphOutputByName.find (first); it != graphOutputByName.end())
         {
-            value.inPorts.push_back ({ makeGraphOutputTerminal (it->second) });
-            value.inArity = 1;
-            value.outArity = 1;
+            for (int i = 0; i < channels; ++i)
+                value.inPorts.push_back ({ makeGraphOutputTerminal (it->second + i) });
+            value.inArity = value.outArity = channels;
             return value;
         }
 
@@ -742,6 +776,23 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             return ":>";
 
         return ":";
+    };
+
+    size_t wireCount = 0;
+    const auto connect = [&] (AlgebraValue& value, const AlgebraBundle& sources, const AlgebraBundle& destinations, int delay)
+    {
+        const auto count = static_cast<uint64> (sources.size()) * destinations.size();
+        if (count > YdspInputLimits::maxGraphConnections - wireCount)
+        {
+            error (decl.location, "Graph exceeds the expanded connection limit");
+            return false;
+        }
+
+        wireCount += static_cast<size_t> (count);
+        for (const auto& source : sources)
+            for (const auto& dest : destinations)
+                value.wires.push_back ({ source, dest, delay });
+        return true;
     };
 
     auto composeFanned = [&] (AlgebraValue& a, AlgebraValue& b, YdspOperator op) -> AlgebraValue
@@ -885,18 +936,8 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             return b;
 
         for (const auto& [outIdx, inIdx] : pairs)
-        {
-            for (const auto& source : a.outPorts[static_cast<size_t> (outIdx)])
-            {
-                for (const auto& dest : b.inPorts[static_cast<size_t> (inIdx)])
-                {
-                    AlgebraWire wire;
-                    wire.source = source;
-                    wire.dest = dest;
-                    result.wires.push_back (wire);
-                }
-            }
-        }
+            if (! connect (result, a.outPorts[static_cast<size_t> (outIdx)], b.inPorts[static_cast<size_t> (inIdx)], 0))
+                return {};
 
         result.inPorts = std::move (a.inPorts);
         result.outPorts = std::move (b.outPorts);
@@ -919,6 +960,8 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
 
         auto a = resolve (*expr.children[0]);
         auto b = resolve (*expr.children[1]);
+        if (diagnostics.hasErrors())
+            return {};
 
         a.location = expr.children[0]->location;
         b.location = expr.children[1]->location;
@@ -984,15 +1027,12 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
                 for (auto& wire : b.wires)
                     a.wires.push_back (std::move (wire));
 
-                if (! b.isIdentity)
-                    for (const auto& source : a.outPorts.front())
-                        for (const auto& dest : b.inPorts.front())
-                            a.wires.push_back ({ source, dest });
+                if (! b.isIdentity && ! connect (a, a.outPorts.front(), b.inPorts.front(), 0))
+                    return {};
 
                 const auto& feedback = b.isIdentity ? a.outPorts.front() : b.outPorts.front();
-                for (const auto& source : feedback)
-                    for (const auto& dest : a.inPorts.back())
-                        a.wires.push_back ({ source, dest, 1 });
+                if (! connect (a, feedback, a.inPorts.back(), 1))
+                    return {};
 
                 a.inPorts.pop_back();
                 --a.inArity;
@@ -1006,6 +1046,8 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
     };
 
     auto root = resolve (*decl.algebraRoot);
+    if (diagnostics.hasErrors())
+        return;
 
     if (root.isIdentity)
     {

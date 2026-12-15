@@ -104,7 +104,57 @@ void validateStreamChannelCount (const YdspEndpointDecl& endpoint, YdspDiagnosti
 
     diagnostics.addError (endpoint.location,
                           "Stream '" + endpoint.name + "' declares " + String (endpoint.channelCount)
-                              + " channels, but YDSP streams are mono-only (see spec section 8)");
+                              + " channels, but processor streams are mono-only");
+}
+
+void expandStreamBuses (YdspGraphDecl& graph, YdspDiagnostics& diagnostics)
+{
+    size_t extra = 0;
+    for (const auto& ep : graph.endpoints)
+    {
+        if (ep.channelCount == 1 || (ep.kind != YdspEndpointKind::inputStream && ep.kind != YdspEndpointKind::outputStream))
+            continue;
+
+        if (ep.channelCount < 2 || ep.channelCount > 256)
+            return diagnostics.addError (ep.location, "Stream channel count must be between 1 and 256");
+
+        extra += static_cast<size_t> (ep.channelCount - 1);
+        if (extra + graph.endpoints.size() > YdspInputLimits::maxGraphConnections)
+            return diagnostics.addError (ep.location, "Graph exceeds the expanded endpoint limit");
+
+        if (! graph.streamWidths.emplace (ep.name, ep.channelCount).second)
+            return diagnostics.addError (ep.location, "Duplicate stream bus '" + ep.name + "'");
+    }
+
+    if (extra == 0)
+        return;
+
+    for (const auto& ep : graph.endpoints)
+        if (graph.streamWidths.count (ep.name) != 0
+            && (ep.channelCount == 1 || (ep.kind != YdspEndpointKind::inputStream && ep.kind != YdspEndpointKind::outputStream)))
+            return diagnostics.addError (ep.location, "Duplicate stream bus '" + ep.name + "'");
+
+    std::vector<YdspEndpointDecl> expanded;
+    expanded.reserve (graph.endpoints.size() + extra);
+    for (auto& ep : graph.endpoints)
+    {
+        if (graph.streamWidths.count (ep.name) == 0)
+        {
+            expanded.push_back (std::move (ep));
+            continue;
+        }
+
+        for (int i = 0; i < ep.channelCount; ++i)
+        {
+            auto& channel = expanded.emplace_back();
+            channel.kind = ep.kind;
+            channel.type = ep.type;
+            channel.location = ep.location;
+            channel.name = ep.name + "[" + String (i) + "]";
+            channel.annotations = ep.annotations;
+        }
+    }
+    graph.endpoints = std::move (expanded);
 }
 
 void validateEndpointAnnotationKeys (const YdspEndpointDecl& endpoint, YdspDiagnostics& diagnostics)
@@ -260,9 +310,9 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
                 error (endpoint.location, "[[ smoothing ]] is not available on a graph endpoint (annotate the processor's parameter instead)");
 
             validateDiscreteValuesAnnotation (endpoint, diagnostics);
-            validateStreamChannelCount (endpoint, diagnostics);
             validateEndpointAnnotationKeys (endpoint, diagnostics);
         }
+        expandStreamBuses (graph, diagnostics);
     }
 
     if (diagnostics.hasErrors())

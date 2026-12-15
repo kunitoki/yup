@@ -125,7 +125,7 @@ Widening an actual `float32` value is unchanged. Regenerate older bundles.
 
 Language version 5 adds function overloads, typed multiple results, processor
 specialization by primitive type and integer constants, scalar-field value
-structs, read-only array views and slices, node arrays, causal stream
+structs, read-only array views and slices, node arrays, stream buses, causal stream
 feedback and custom event shapes.
 Regenerate bundles made with earlier language versions.
 

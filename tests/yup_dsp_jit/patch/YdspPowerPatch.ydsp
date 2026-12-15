@@ -96,29 +96,34 @@ processor Hold {
     process { out = held; }
 }
 
-graph YdspPowerPatch {
-    input stream x, n;
-    output stream y, z, expOut, logOut, echoOut, filtered, response, held;
-    node powers = Powers;
+graph FilterPair {
+    input stream in[2];
+    output stream out[2];
     node filter[2] = Filter (Taps = 16, Sample = float32);
+    process = in : filter : out;
+}
+
+graph YdspPowerPatch [[ main ]] {
+    input stream signals[2];
+    output stream y, z, expOut, logOut, echoOut, filtered[2], held;
+    node powers = Powers;
+    node filter = FilterPair;
     node echo = Echo;
     node trigger = Trigger;
     node hold = Hold;
     connection {
-        x -> powers.base;
-        n -> powers.exponent;
+        signals[0] -> powers.base;
+        signals[1] -> powers.exponent;
         powers.dynamicPower -> y;
         powers.feedback -> z;
         powers.exponential -> expOut;
         powers.logarithm -> logOut;
-        x -> echo.dry;
+        signals[0] -> echo.dry;
         echo.wet -> [3] -> echo.previous;
         echo.wet -> echoOut;
-        x -> filter[0].in;
-        filter[0].out -> filtered;
-        n -> filter[1].in;
-        filter[1].out -> response;
-        n -> trigger.in;
+        signals -> filter.in;
+        filter.out -> filtered;
+        signals[1] -> trigger.in;
         trigger.changes -> hold.changes;
         hold.out -> held;
     }
