@@ -88,8 +88,9 @@ process (buffer);                     // implicitly viewed as a Span
 
 - **`var`** - a dynamically-typed value (string, number, bool, array, object).
   See [Data interchange](data-interchange.md).
-- **`NamedValueSet`** - an ordered set of `Identifier` → `var` pairs, the backing
-  store for object properties.
+- **`NamedValueSet`** - a set of `Identifier` → `var` pairs kept in the order they
+  were added and found by name in constant time, the backing store for object
+  properties.
 - **`PropertySet`** - a string-keyed property store with type conversions and an
   optional fallback set.
 - **`DynamicObject`** - a `var`-based object with named properties and methods.

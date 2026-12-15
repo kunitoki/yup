@@ -65,6 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added `SHA256`, the SHA-256 hash of a block of data, a stream or a file, next to `SHA1`.
 - Fixed Linux plugins using `URL` / `WebInputStream` (or the Vulkan backend) crashing their host on exit or unload: libcurl and the Vulkan loader were closed from a static destructor, which could unload the plugin while that destructor was running. They now stay loaded for the lifetime of the process, through the new `DynamicLibrary::release()`.
 - Fixed `YAML` refusing a line whose trailing comment has a colon and a space, as in `name: yup # the name: in lowercase`, or reading a sequence item with such a comment as a mapping.
+- `NamedValueSet` finds values by name in constant time: its values and a compact hash index share one heap block, so lookups no longer scan them (in a set of 256 values finding one went from 34 ns to 9 ns, and missing one from 109 ns to 14 ns), while sets of up to 8 values are scanned as before. Sets of up to 4 values take half the memory, copies allocate exactly what they hold, comparing sets holding the same values in a different order is no longer quadratic, and assigning a set to itself no longer empties it.
 
 ### Graphics
 
