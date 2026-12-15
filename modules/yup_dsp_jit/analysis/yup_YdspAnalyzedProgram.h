@@ -49,6 +49,7 @@ struct YdspSymbolInfo
     bool isArray = false; // state arrays, views and block-mode stream arrays
     bool isLet = false;   // locals only
     const YdspStructDecl* structType = nullptr;
+    int vectorWidth = 0;
 };
 
 //==============================================================================

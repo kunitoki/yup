@@ -137,6 +137,9 @@ public:
         getEventInputName() order; missing entries or null buffers carry no MIDI.
         Each input is routed only to explicitly connected nodes. Optional
         midiOut collects latency-compensated graph output events.
+        All nodes and event handlers use the same request.transport snapshot
+        across splits, defaulting to 120 BPM, stopped, 4/4 and zero positions.
+        When playing, positions advance from that snapshot in host time.
 
         Validation completes before consuming parameter updates or changing
         state, event queues, counters or output buffers. Invalid requests return

@@ -217,6 +217,14 @@ class YdspRingBoundsProof
         return r.integer && r.iLower == value && r.iUpper == value;
     }
 
+    static int64_t indexLength (const YdspExpr* expr)
+    {
+        if (expr != nullptr && expr->kind == YdspExprKind::call && expr->children.size() == 2
+            && (expr->text == "wrapIndex" || expr->text == "clampIndex") && expr->children[1]->kind == YdspExprKind::intLiteral)
+            return expr->children[1]->integer;
+        return 0;
+    }
+
     /** The mask of `value & mask` (either way round), or -1. */
     static int64_t maskOf (const YdspExpr* expr)
     {
@@ -249,8 +257,8 @@ class YdspRingBoundsProof
     /** Walks every write to a state and widens `bound` so that [0, bound) holds
         them all. Returns false for a write no rule covers.
 
-        Three writes keep a state inside a range whatever it held before: a
-        literal, a masked value (`s = expr & mask`), and an increment that the
+        Recognized writes are a literal, a masked value (`s = expr & mask`),
+        a wrapIndex or clampIndex result, and an increment that the
         very next statement wraps (`s = s + 1; if (s >= n) { s = 0; }`). Between
         those two statements the state is one past the range, which is why they
         have to be neighbors: nothing else can then observe it.
@@ -292,6 +300,8 @@ class YdspRingBoundsProof
                 bound = std::max (bound, value.iUpper + 1);
             else if (mask >= 0 && mask < std::numeric_limits<int64_t>::max())
                 bound = std::max (bound, mask + 1);
+            else if (const auto length = indexLength (stmt.value.get()); length > 0)
+                bound = std::max (bound, length);
             else if (increments && limit > 0)
                 bound = std::max (bound, limit);
             else
@@ -508,6 +518,15 @@ class YdspRingBoundsProof
 
                 return anyFloat (isWide);
             }
+        }
+        if (const auto length = indexLength (&expr); length > 0)
+        {
+            if (args[0].integer && args[0].iLower >= 0 && args[0].iUpper < length)
+            {
+                selectedArgument[&expr] = 0;
+                return intRange (args[0].iLower, args[0].iUpper);
+            }
+            return intRange (0, length - 1);
         }
         if (expr.kind == YdspExprKind::call && args.size() == 2 && (expr.text == "min" || expr.text == "max"))
         {
@@ -1031,6 +1050,15 @@ public:
         stateRanges["e"] = floatRange (2.7182817459106445, 2.7182819843292236, false);
         stateRanges["sampleRate"] = anyFloat (false);
         stateRanges["samplePeriod"] = anyFloat (false);
+        for (const auto& field : transportBuiltins)
+        {
+            if (isFloatValueType (field.type))
+                stateRanges[field.name] = anyFloat (field.type == YdspValueType::float64Type);
+            else if (field.type == YdspValueType::boolType)
+                stateRanges[field.name] = intRange (0, 1, false);
+            else
+                stateRanges[field.name] = field.type == YdspValueType::int64Type ? anyInt64() : anyInt32();
+        }
 
         for (const auto& endpoint : decl.endpoints)
         {

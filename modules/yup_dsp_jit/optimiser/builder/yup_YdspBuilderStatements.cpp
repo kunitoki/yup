@@ -62,8 +62,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                     if (state != nullptr && (state->arraySize > 0 || ! state->structName.isEmpty()))
                         diagnostics.addError (value->location, "trace placeholders require scalar variables");
                     else if (state == nullptr && endpoint == nullptr
-                             && value->text != "sampleRate" && value->text != "samplePeriod" && value->text != "blockSize"
-                             && value->text != "pi" && value->text != "e" && value->text != "true" && value->text != "false")
+                             && std::none_of (builtinConstants.begin(), builtinConstants.end(), [&] (const auto& item) { return value->text == item.first; }))
                         diagnostics.addError (value->location, "Unknown symbol '" + value->text + "'");
                 }
                 break;
@@ -86,6 +85,18 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
 
         case YdspStmtKind::localDecl:
         {
+            const auto width = stmt.value != nullptr ? stmt.value->vectorWidth : stmt.vectorWidth;
+            if (width != 0)
+            {
+                VectorLanes lanes {};
+                if (stmt.value != nullptr)
+                    lanes = lowerVector (*stmt.value);
+                else
+                    lanes.fill (emitConstF (0.0));
+                for (int i = 0; i < width; ++i)
+                    locals[stmt.name + "." + String (i)] = emitInst ({ YdspIrOp::movF, newValue (YdspValueType::float32Type), lanes[static_cast<size_t> (i)] });
+                break;
+            }
             const auto& structure = stmt.structName.isEmpty() && stmt.value != nullptr ? stmt.value->structName : stmt.structName;
             if (structure.isNotEmpty())
             {
@@ -489,6 +500,54 @@ bool YdspIrBuilder::resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound
 
 //==============================================================================
 
+int YdspIrBuilder::vectorLaneSlot (const YdspExpr& expr)
+{
+    const auto& base = *expr.children[0];
+    if (base.kind == YdspExprKind::identifier)
+        return lowerIdentifier (base.text + "." + String (static_cast<int> (expr.integer)), expr.location);
+    return lowerVector (base)[static_cast<size_t> (expr.integer)];
+}
+
+YdspIrBuilder::VectorLanes YdspIrBuilder::lowerVector (const YdspExpr& expr)
+{
+    constexpr auto type = YdspValueType::float32Type;
+    const auto width = static_cast<size_t> (expr.vectorWidth);
+    VectorLanes lanes {};
+    if (expr.kind == YdspExprKind::identifier)
+    {
+        for (size_t i = 0; i < width; ++i)
+            lanes[i] = lowerIdentifier (expr.text + "." + String (static_cast<int> (i)), expr.location);
+    }
+    else if (expr.kind == YdspExprKind::call)
+    {
+        // Snapshot arguments before later calls or a whole-vector assignment can change them.
+        for (size_t i = 0; i < expr.children.size(); ++i)
+        {
+            const auto value = coerceTo (lowerExpr (*expr.children[i]), type);
+            lanes[i] = emitInst ({ YdspIrOp::movF, newValue (type), value });
+        }
+        if (expr.children.size() == 1)
+            lanes.fill (lanes[0]);
+    }
+    else if (expr.kind == YdspExprKind::unary)
+    {
+        lanes = lowerVector (*expr.children[0]);
+        for (size_t i = 0; i < width; ++i)
+            lanes[i] = emitInst ({ YdspIrOp::negF, newValue (type), lanes[i] });
+    }
+    else
+    {
+        lanes = lowerVector (*expr.children[0]);
+        const auto rhs = lowerVector (*expr.children[1]);
+        const auto op = expr.op == YdspOperator::add ? YdspIrOp::addF
+                      : expr.op == YdspOperator::sub ? YdspIrOp::subF
+                      : expr.op == YdspOperator::mul ? YdspIrOp::mulF : YdspIrOp::divF;
+        for (size_t i = 0; i < width; ++i)
+            lanes[i] = emitBinary (op, type, lanes[i], rhs[i]);
+    }
+    return lanes;
+}
+
 void YdspIrBuilder::lowerStructValue (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value)
 {
     const bool indexed = value != nullptr && value->kind == YdspExprKind::index;
@@ -536,6 +595,13 @@ void YdspIrBuilder::assignLocal (int slot, int value)
 void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
 {
     const auto& target = *stmt.target;
+    if (stmt.value->vectorWidth != 0)
+    {
+        const auto lanes = lowerVector (*stmt.value);
+        for (int i = 0; i < stmt.value->vectorWidth; ++i)
+            assignLocal (lowerIdentifier (target.text + "." + String (i), target.location), lanes[static_cast<size_t> (i)]);
+        return;
+    }
     if (stmt.value->structName.isNotEmpty())
     {
         // Snapshot all fields before updating any of them, e.g. p = Pair (p.y, p.x).
@@ -551,6 +617,12 @@ void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
         return;
     }
     const auto value = lowerExpr (*stmt.value);
+
+    if (target.kind == YdspExprKind::index && target.children[0]->vectorWidth != 0)
+    {
+        assignLocal (vectorLaneSlot (target), value);
+        return;
+    }
 
     if (const auto it = locals.find (dottedPathOf (target)); it != locals.end())
     {

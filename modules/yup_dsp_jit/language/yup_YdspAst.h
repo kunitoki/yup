@@ -114,8 +114,10 @@ struct YdspExpr
     bool programFunction = false;
     bool viewSize = false; // size(view) folds when the call is inlined
     String structName; // by-value argument or initializer
+    static constexpr int maxVectorWidth = 16;
+    int vectorWidth = 0; // constructor or resolved vector expression; zero for scalars
 
-    int64_t integer = 0; // intLiteral value
+    int64_t integer = 0; // intLiteral value or resolved vector lane index
     double number = 0; // floatLiteral value
     bool flag = false; // boolLiteral value
 
@@ -200,6 +202,7 @@ struct YdspStmt
     bool isLet = false;
     bool hasDeclType = false;
     YdspPrimitiveType declType = YdspPrimitiveType::float32Type;
+    int vectorWidth = 0;
     String structName;
     std::vector<String> tupleNames;
 

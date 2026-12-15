@@ -589,6 +589,7 @@ void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int 
     // carry their triggering event's block-relative offset.
     auto& entries = node.outputEventQueue.entries;
     const auto first = entries.size();
+    const ScopedValueSetter splitOffset (ctx.transport.sampleOffset, ctx.transport.sampleOffset + offset);
     node.kernel (&ctx);
 
     if (offset != 0)
@@ -654,6 +655,8 @@ void YdspAudioGraph::invokeEventHandler (Node& node, const Node::PendingHandlerC
     eventCtx.stateArrays = eventCtx.state + node.stateScalarSize / sizeof (float);
     eventCtx.params = static_cast<float*> (ctx.params);
     eventCtx.sampleRate = ctx.sampleRate;
+    eventCtx.transport = ctx.transport;
+    eventCtx.transport.sampleOffset += call.sampleOffset;
     eventCtx.pitch = call.payload.pitch;
     eventCtx.velocity = call.payload.velocity;
     eventCtx.pressure = call.payload.pressure;

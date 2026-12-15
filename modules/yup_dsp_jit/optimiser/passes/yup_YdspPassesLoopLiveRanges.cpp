@@ -42,7 +42,8 @@ void YdspOptimizer::splitLiveRangesAtLoops (YdspIrFunction& fn)
 
     const auto isRecomputable = [] (const YdspIrInst& inst)
     {
-        return isConstantOp (inst.op) || inst.op == YdspIrOp::loadSampleRate || inst.op == YdspIrOp::loadBlockSize;
+        return isConstantOp (inst.op) || inst.op == YdspIrOp::loadSampleRate || inst.op == YdspIrOp::loadBlockSize
+            || inst.op == YdspIrOp::loadTransport;
     };
 
     for (size_t loopIndex = 0; loopIndex < fn.loops.size(); ++loopIndex)

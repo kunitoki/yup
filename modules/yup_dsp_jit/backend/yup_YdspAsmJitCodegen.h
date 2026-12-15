@@ -545,7 +545,7 @@ protected:
     YdspMem sleefScratch;
     bool sleefScratchReady = false;
 
-    YdspGp eventCtxReg;
+    YdspGp ctxReg;
 
     std::vector<int> paramOffsets;
     std::vector<int> paramOutOffsets;

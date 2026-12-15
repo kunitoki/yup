@@ -59,6 +59,34 @@ TEST (YdspSemanticAnalyzerTests, MandatoryFeedbackLoweringRespectsDisabledChainF
     EXPECT_EQ (3u, program->graph.nodes.size());
 }
 
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidFixedVectors)
+{
+    const auto reject = [] (const String& body, const String& message)
+    {
+        YdspDiagnostics diagnostics;
+        analyze ("processor P { output stream out; process { " + body
+                     + " } } graph G { output stream y; process = P : y; }",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << body;
+        EXPECT_TRUE (diagnostics.toString().contains (message)) << body << ": " << diagnostics.toString();
+    };
+    reject ("float<1> v; out = 0;", "Vector width");
+    reject ("let v = float<17>(0); out = 0;", "Vector width");
+    reject ("let v = int<2>(1); out = 0;", "Only float32 vectors");
+    reject ("let v = float<3>(1, 2); out = 0;", "one argument per lane");
+    reject ("let v = float<2>(true, 2); out = 0;", "float32 lane");
+    reject ("float<3> v = float<2>(0); out = 0;", "vector width");
+    reject ("float<2> v; v = float<3>(0); out = 0;", "vector width");
+    reject ("let v = float<2>(0) + float<3>(0); out = 0;", "equal widths");
+    reject ("let v = float<2>(0) * 2; out = 0;", "equal widths");
+    reject ("let v = float<2>(0); let same = v == v; out = 0;", "Vector arithmetic");
+    reject ("float<2> v; out = v;", "scalar expression");
+    reject ("float<2> v; out = v[2];", "out of bounds");
+    reject ("float<2> v; v[-1] = 1; out = 0;", "out of bounds");
+    reject ("float<2> v; int i = 1; out = v[i];", "integer literal");
+    reject ("let v = float<2>(0); v[0] = 1; out = 0;", "immutable local");
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsConstantOutOfBoundsIndices)
 {
     for (const auto* expression : { "table[-1]", "table[2]", "voices[2].level", "voices[0].taps[2]" })

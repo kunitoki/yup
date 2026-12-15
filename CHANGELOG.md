@@ -219,9 +219,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### DSP
 
-- YDSP: use scoped integer enums in `match`, overload functions, return multiple typed results with `let` destructuring, and specialize processors by primitive type and compile-time integers. Regenerate older bundles for language version 5.
+- YDSP: use scoped integer enums in `match`, fixed float vectors, `wrapIndex` and `clampIndex`, function overloads, multiple typed results and processor specialization by primitive type and compile-time integers. Regenerate older bundles for language version 5.
 - YDSP: pass scalar-field structs by value and fixed state arrays or slices as read-only views. Build causal feedback across subgraphs, per voice or after mixing, with `~` or delayed stream connections.
-- YDSP: expose node ports directly, use multichannel buses, node arrays and parallel `_` pass-throughs in graph algebra. Nest compatible voice banks and route custom typed events between processors. Regenerate bundles and rebuild generated graphs for runtime ABI 3.
+- YDSP: expose node ports directly, use multichannel buses, node arrays and parallel `_` pass-throughs in graph algebra. Nest compatible voice banks and route custom typed events between processors. Read host tempo, playing state, time signature and sample-accurate timeline and bar positions. Regenerate bundles and C patches for runtime ABI 4, native ABI 3 and kernel ABI 2.
 - YDSP: corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power. Regenerate older bundles (codegen revision 15).
 - Fixed `RbjFilter` and `ZoelzerFilter` aborting with a pure virtual call when constructed with a mode other than `lowpass`.
 - Fixed `ZoelzerFilter` and `FilterDesigner::designZoelzer`: a negative gain now cuts instead of boosting in the peaking and shelf modes, and the high shelf changes the high end instead of the low end.

@@ -614,6 +614,33 @@ conversions are not allowed - only the *contextual literal adaptation* rule
 type) and explicit casts (`int32(x)`, `int64(x)`, `float32(x)`, `float64(x)`;
 `int(x)`/`float(x)` are aliases of the 32-bit casts).
 
+#### Fixed float vectors
+
+Use `float<N>` (or `float32<N>`) for a local group of 2 to 16 float32
+values. The width is an integer literal, independent of the machine's SIMD
+width. The compiler lowers each lane to scalar operations with no runtime
+allocation.
+
+```ydsp
+process {
+    let stereo = float<2>(left, right);
+    float<2> mix = stereo * float<2>(0.5);
+    mix[1] = -mix[1];
+    side = mix[0] + mix[1];
+}
+```
+
+Supply one scalar per lane or a single scalar, evaluated once and repeated.
+`float<2> v;` initializes both lanes to zero. Unary `-` and the binary
+operators `+`, `-`, `*`, `/` act lane by lane. Both operands must have the
+same width; use the single-argument constructor to scale by a scalar.
+
+Index a vector expression with a zero-based integer literal or a substituted
+integer constant. Out-of-range and runtime indices are errors. Assignment
+copies all lanes before overwriting any of them. A `let` binding freezes
+every lane. Vectors are local only: use individual lanes for state, endpoints,
+function arguments and results.
+
 ### 2.5 Statements
 
 ```ebnf
@@ -808,7 +835,9 @@ additive   = multiplicative { ("+" | "-") multiplicative } ;
 multiplicative = unary { ("*" | "/" | "%") unary } ;
 unary      = [ "-" | "!" | "~" ] postfix ;
 postfix    = primary { "'" | "[" expression "]" } ;
-primary    = literal | identifier | call | "(" expression ")" ;
+primary    = literal | identifier | call | vector_constructor | "(" expression ")" ;
+vector_type = ( "float" | "float32" ) "<" integer ">" ;
+vector_constructor = vector_type "(" expression { "," expression } ")" ;
 ```
 
 - Arithmetic: `+ - * / %` (float and int), unary `-`, logical `&& || !`
@@ -843,6 +872,14 @@ Built-in constants:
 |------|------|-------|
 | `sampleRate` | `float32` | sample rate in Hz |
 | `samplePeriod` | `float32` | `1 / sampleRate` - seconds per sample |
+| `hostTempo` | `float32` | host tempo in beats per minute, default `120.0` |
+| `hostPlaying` | `bool` | host transport running, default `false` |
+| `hostPpq` | `float64` | play position in quarter notes, default `0.0` |
+| `hostBarStart` | `float64` | start of the current bar in quarter notes, default `0.0` |
+| `hostNumerator`, `hostDenominator` | `int32` | time signature, default `4/4` |
+| `hostTimeInSamples` | `int64` | timeline position in host samples, default `0` |
+| `hostHasPosition` | `bool` | a host position snapshot was supplied |
+| `hostHasTempo`, `hostHasPpq`, `hostHasBarStart`, `hostHasTimeSignature`, `hostHasTimeInSamples` | `bool` | the corresponding field was supplied and valid, not a default |
 | `blockSize` | `int32` | samples per block (the `numSamples` argument) |
 | `pi`, `e` | `float32` | mathematical constants |
 | `true`, `false` | `bool` | booleans |
@@ -853,11 +890,54 @@ an event handler (there is no sample loop to measure); every other builtin is
 available everywhere. Program constants declared with `let` join this table for
 the whole program (see [1.0](#10-program-constants)).
 
+For example, `let beatSamples = 60.0 * sampleRate / hostTempo;` gives the
+length of a quarter note at the current node's sample rate. `hostPlaying` does not
+mute or reset a patch: use it to decide whether to advance a sequencer.
+
+#### Host transport
+
+Each host block starts from a fresh snapshot, including after seeks or loops.
+Tempo, playing state and meter stay fixed until the next snapshot. There is no
+tempo map or mid-block loop detection. Preparation and reset use the defaults.
+Invalid tempo, non-finite PPQ or bar start, and non-positive time signature
+components count as missing. Missing positions stay zero even during playback.
+
+While playing, sample-mode code reads positions at the current sample, handlers
+at the triggering event, and `process block` at the start of its current
+sub-block (not at a user loop's index). Stopping freezes all positions at the
+snapshot. No position carries over to the next callback. `hostTimeInSamples`
+saturates at the `int64` limits and stays in host samples at other rates:
+oversampled ticks within one host sample share its integer position.
+`hostPpq` advances continuously at the node's rate using the host tempo,
+or 120 BPM when tempo is missing.
+
+When both PPQ and bar start are supplied, `hostBarStart` advances at bar
+boundaries using `4 * numerator / denominator` quarter notes per bar
+(3.5 in 7/8). Without PPQ it holds the supplied start. To find the sample
+offset within the bar and within a notated beat at the current tempo:
+
+```ydsp
+if (hostHasPpq && hostHasBarStart && hostHasTempo && hostHasTimeSignature) {
+    let quarters = hostPpq - hostBarStart;
+    let perBeat = 4.0 / float64 (hostDenominator);
+    let perQuarter = 60.0 * float64 (sampleRate) / float64 (hostTempo);
+    let inBar = round (quarters * perQuarter);
+    let inBeat = round ((quarters - floor (quarters / perBeat) * perBeat) * perQuarter);
+    barSamples = float (inBar);
+    beatSamples = float (inBeat);
+}
+```
+
+In 6/8 this counts eighth notes, not dotted quarters. These offsets are
+estimates if tempo changed earlier in the bar. For the absolute host timeline
+use `hostTimeInSamples` when `hostHasTimeInSamples` is true.
+
 ### 2.8 Intrinsics
 
 `abs sqrt min max fmod floor ceil rint` · `sin cos tan asin acos atan atan2`
 · `sinh cosh tanh asinh acosh atanh` · `exp log log10 pow round copysign(x,y)`
 · `clamp(x,lo,hi) sign(x) lerp(a,b,t) fma(a,b,c) select(cond,a,b)` ·
+`wrapIndex(i,n) clampIndex(i,n)` ·
 `smooth(x,tau)` (stateful, see [2.9](#29-delay-and-smoothing-primitives)) ·
 conversions `int(x)`/`int32(x)`, `int64(x)`, `float(x)`/`float32(x)`,
 `float64(x)`.
@@ -866,6 +946,14 @@ conversions `int(x)`/`int32(x)`, `int64(x)`, `float(x)`/`float32(x)`,
 element count of the array it names - a `state` array, a view, a struct array field, or
 the runtime length of a block-mode stream - and substituted for that before
 code generation (see [2.2](#22-state-history)).
+
+`wrapIndex (i, n)` and `clampIndex (i, n)` take an `int32` or `int64` index
+and return an `int32` in `[0, n)`. The length must be a positive compile-time
+integer that fits in `int32`, including `size (array)` or `size (view)` but
+not `blockSize`. Wrapping uses non-negative modulo, so `wrapIndex (-1, 5)`
+returns `4`. Clamping picks the nearest valid index, so `clampIndex (-1, 5)`
+returns `0`. Both normalize before narrowing, even for the most negative
+`int64`. Use `data[wrapIndex (i, size (data))]` for a circular read.
 
 Float intrinsics require float operands of a single width and preserve that
 width (f32 lowers to `sinf`/`powf`/..., f64 to `sin`/`pow`/...).
@@ -2281,6 +2369,9 @@ struct YdspKernelContext {
     void*        stateArrays;// array segment: every array (delay lines, rings)
     float        sampleRate; // host sample rate
     int32_t      numSamples; // samples in this block
+    void*        outputEvents;
+    void*        traceQueue;
+    YdspKernelTransport transport;
 };
 void kernel (YdspKernelContext* ctx);   // the generated function
 ```
@@ -2300,7 +2391,7 @@ multi-second delay lines) without displacing them. `YdspAsmJitCodegen::stateSize
 reports the total and `stateScalarSize` the scalar segment; the runtime
 allocates and zeroes the whole buffer.
 
-Event handlers use a separate, smaller ABI:
+Event handlers use a separate ABI:
 
 ```c
 struct YdspEventContext {
@@ -2321,6 +2412,7 @@ struct YdspEventContext {
     int32_t sampleOffset;
     void*   outputEvents;
     void*   traceQueue;
+    YdspKernelTransport transport;
 };
 void eventHandler (YdspEventContext* ctx);   // the generated function
 ```
@@ -2392,7 +2484,14 @@ if (result.wasOk())
 - `YdspAudioGraph::process(const YdspProcessRequest&)` is the only processing
   entry point. The request contains typed input/output spans, a sample count,
   a span of MIDI-buffer pointers in event-input declaration order, an automation
-  span and optional MIDI output. A shorter event-input span or a null entry
+  span, optional MIDI output and an optional `AudioPlayHead::PositionInfo`
+  snapshot. Set `request.transport = &position;` and keep it alive through
+  `process()`. If splitting a callback yourself, reuse its position and set
+  `request.transportSampleOffset` to each chunk's non-negative host sample
+  offset, or supply a fresh position for each chunk and leave the offset zero.
+  Missing transport defaults to 120 BPM and stopped, not the previous block.
+  A tempo that is not finite and positive as a `float32` falls back to 120 BPM
+  without changing the playing flag. A shorter event-input span or a null entry
   carries no events for that input. Each input is routed only to its explicitly
   connected nodes. Stream type/count mismatches return a `YdspProcessResult`
   error without processing. Output spans may be the input spans (in-place

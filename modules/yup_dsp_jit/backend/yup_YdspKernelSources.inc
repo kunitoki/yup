@@ -1036,7 +1036,7 @@ R"ydsp(/*
 /** Bumped whenever the contexts below, or what a generated kernel expects of
     yup_YdspKernelSupport.h, change: a kernel generated for another revision
     then fails to compile instead of misbehaving. */
-#define YDSP_KERNEL_ABI_REVISION 1
+#define YDSP_KERNEL_ABI_REVISION 2
 
 #if defined(__cplusplus)
 #define YDSP_ABI_DEFAULT(value) = value
@@ -1046,6 +1046,32 @@ namespace yup
 #else
 #define YDSP_ABI_DEFAULT(value)
 #endif
+
+//==============================================================================
+/** Pointer-free layout shared by native, wasm32 and generated C transport loads.
+    Positions are anchored at the host callback, not the current kernel invocation. */
+typedef struct YdspKernelTransport
+{
+    double hostPpq YDSP_ABI_DEFAULT (0.0);
+    double hostBarStart YDSP_ABI_DEFAULT (0.0);
+    int64_t hostTimeInSamples YDSP_ABI_DEFAULT (0);
+    double sampleOffset YDSP_ABI_DEFAULT (0.0);
+    double sampleStride YDSP_ABI_DEFAULT (1.0);
+    double ppqPerSample YDSP_ABI_DEFAULT (0.0);
+    double barLength YDSP_ABI_DEFAULT (4.0);
+    float hostTempo YDSP_ABI_DEFAULT (120.0f);
+    int32_t hostPlaying YDSP_ABI_DEFAULT (0);
+    int32_t hostNumerator YDSP_ABI_DEFAULT (4);
+    int32_t hostDenominator YDSP_ABI_DEFAULT (4);
+    int32_t hostHasPosition YDSP_ABI_DEFAULT (0);
+    int32_t hostHasTempo YDSP_ABI_DEFAULT (0);
+    int32_t hostHasPpq YDSP_ABI_DEFAULT (0);
+    int32_t hostHasBarStart YDSP_ABI_DEFAULT (0);
+    int32_t hostHasTimeSignature YDSP_ABI_DEFAULT (0);
+    int32_t hostHasTimeInSamples YDSP_ABI_DEFAULT (0);
+    int32_t advanceBar YDSP_ABI_DEFAULT (0);
+    int32_t advanceSamples YDSP_ABI_DEFAULT (0);
+} YdspKernelTransport;
 
 //==============================================================================
 /** The fixed ABI shared by every generated kernel.
@@ -1073,6 +1099,7 @@ typedef struct YdspKernelContext
     int32_t numSamples YDSP_ABI_DEFAULT (0);         // samples in this block
     void* outputEvents YDSP_ABI_DEFAULT (nullptr);   // this invocation's output-event staging queue
     void* traceQueue YDSP_ABI_DEFAULT (nullptr);
+    YdspKernelTransport transport;
 } YdspKernelContext;
 
 //==============================================================================
@@ -1103,6 +1130,7 @@ typedef struct YdspEventContext
     int32_t sampleOffset YDSP_ABI_DEFAULT (0);     // block-relative sample offset of the dispatching event
     void* outputEvents YDSP_ABI_DEFAULT (nullptr); // this invocation's output-event staging queue
     void* traceQueue YDSP_ABI_DEFAULT (nullptr);
+    YdspKernelTransport transport;
 } YdspEventContext;
 
 #if defined(__cplusplus)

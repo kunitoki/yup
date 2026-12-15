@@ -62,6 +62,7 @@ inline YdspExprPtr ydspCloneExpr (const YdspExpr& source, const YdspRenameMap* r
     copy->integer = source.integer;
     copy->flag = source.flag;
     copy->op = source.op;
+    copy->vectorWidth = source.vectorWidth;
 
     copy->text = renames != nullptr && source.kind != YdspExprKind::member
                    ? ydspRenamedTo (*renames, source.text)
@@ -86,6 +87,7 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
     copy->isLet = source.isLet;
     copy->hasDeclType = source.hasDeclType;
     copy->declType = source.declType;
+    copy->vectorWidth = source.vectorWidth;
     copy->structName = renames != nullptr ? ydspRenamedTo (*renames, source.structName) : source.structName;
     copy->isMatchSelector = source.isMatchSelector;
     for (const auto& name : source.tupleNames)

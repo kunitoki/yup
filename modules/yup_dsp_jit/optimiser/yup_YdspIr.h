@@ -39,8 +39,9 @@ enum class YdspIrOp
     constB,
 
     // Runtime values
-    loadBlockSize,  // i32
-    loadSampleRate, // float
+    loadBlockSize,   // i32
+    loadSampleRate,  // float
+    loadTransport,   // typed YdspKernelTransport field at byte offset memIndex
     // Payload fields of the dispatching event, addressed by their byte offset
     // in `memIndex` (valid only inside an event handler).
     loadEventFieldF, // float

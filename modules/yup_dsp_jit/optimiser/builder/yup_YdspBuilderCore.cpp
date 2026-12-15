@@ -678,6 +678,7 @@ void YdspIrBuilder::buildSampleLoop()
 {
     collectSharedInputDelays();
     sampleIndex = emitConstI (0);
+    intConstPayloads.erase (sampleIndex); // The induction register is mutable, not a literal zero.
     const auto one = emitConstI (1);
 
     loadScalarStateRegisters();

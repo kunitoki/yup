@@ -1468,9 +1468,129 @@ TEST (YdspOptimizerTests, RingProofRetainsChecksForIncompleteTapBounds)
     }
 }
 
+TEST (YdspOptimizerTests, IndexHelpersNormalizeSignedExtremesBeforeNarrowing)
+{
+    const auto source = R"YDSP(
+        let length = 2147483647;
+        processor P {
+            input stream int64 in;
+            output stream int32 wrapped, clipped, narrow;
+            process {
+                wrapped = wrapIndex (in, length);
+                clipped = clampIndex (in, length);
+                narrow = wrapIndex (int32 (in), length);
+            }
+        }
+        graph G {
+            input stream int64 x;
+            output stream int32 a, b, c;
+            node p = P;
+            connection { x -> p.in; p.wrapped -> a; p.clipped -> b; p.narrow -> c; }
+        }
+    )YDSP";
+    YdspCompiler compiler;
+    auto result = compiler.compile (source);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    const int64_t input[] { std::numeric_limits<int64_t>::min(), -2147483648LL, -1, 0, 2147483646, 2147483647, std::numeric_limits<int64_t>::max() };
+    constexpr int count = static_cast<int> (std::size (input));
+    ASSERT_TRUE (graph->prepare (48000.0, count).wasOk());
+    int32_t wrapped[count] {}, clipped[count] {}, narrow[count] {};
+    const YdspInputBuffer inputs[] { Span<const int64_t> (input) };
+    YdspOutputBuffer outputs[] { Span<int32_t> (wrapped), Span<int32_t> (clipped), Span<int32_t> (narrow) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, count }));
+    for (int i = 0; i < count; ++i)
+    {
+        constexpr int64_t length = 2147483647;
+        EXPECT_EQ ((input[i] % length + length) % length, wrapped[i]);
+        EXPECT_EQ (std::clamp<int64_t> (input[i], 0, length - 1), clipped[i]);
+        EXPECT_EQ ((static_cast<int32_t> (input[i]) % length + length) % length, narrow[i]);
+    }
+}
+
+TEST (YdspOptimizerTests, IndexHelpersRespectInlinedViewLengths)
+{
+    const auto source = R"YDSP(
+        func read (a: float[], i: int): float {
+            return a[wrapIndex (i, size (a))] + a[clampIndex (i, size (a))];
+        }
+        processor P {
+            input stream in; output stream out;
+            state float data[4] = { 1.0, 2.0, 4.0, 8.0 };
+            process {
+                let i = int (in);
+                out = read (data, i) + read (slice (data, 1, 3), i) + read (slice (data, 1, 1), i);
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::ltUI));
+    EXPECT_EQ (1, countInst (fn, YdspIrOp::andI));
+    EXPECT_EQ (1, countInst (fn, YdspIrOp::modI));
+
+    YdspCompiler compiler;
+    auto result = compiler.compile (source);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    const float input[] { -1, 0, 3, 4 };
+    float output[4] {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 4 }));
+    const float expected[] { 23, 10, 30, 25 };
+    for (size_t i = 0; i < std::size (expected); ++i)
+        EXPECT_FLOAT_EQ (expected[i], output[i]);
+}
+
+TEST (YdspOptimizerTests, IndexHelpersReuseProvenRingBounds)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor P {
+            input stream in; output stream out;
+            state int cursor;
+            state float data[7];
+            process {
+                out = data[wrapIndex (cursor, 7)];
+                data[clampIndex (cursor, 7)] = in;
+                cursor = wrapIndex (int (in), 7);
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::ltUI));
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::clampI));
+    EXPECT_EQ (1, countInst (fn, YdspIrOp::modI));
+}
+
+TEST (YdspOptimizerTests, IndexHelpersRejectInvalidOperands)
+{
+    for (const auto* expression : { "wrapIndex (in, 8)", "clampIndex (true, 8)", "wrapIndex (0, 0)", "clampIndex (0, -1)",
+                                   "wrapIndex (0, 1.0)", "clampIndex (0, blockSize)", "wrapIndex (0, 2147483648)" })
+    {
+        YdspDiagnostics diagnostics;
+        buildIr (String (R"YDSP(
+            processor P {
+                input stream in; output stream out;
+                process { out = float (EXPRESSION); }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("EXPRESSION", expression), diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << expression;
+    }
+}
+
 TEST (YdspOptimizerTests, RemovesBoundsChecksForProvenIntegerRanges)
 {
     for (const auto* expression : { "raw & 7", "clamp (raw, 0, 7)", "min (max (raw, 0), 7)",
+                                   "wrapIndex (raw, size (data) - 1)", "clampIndex (raw, size (data))",
                                    "(raw & 3) + 4", "(raw & 3) - 0", "select (raw < 0, int32 (0), int32 (7))" })
     {
         YdspDiagnostics diagnostics;
@@ -1495,7 +1615,8 @@ TEST (YdspOptimizerTests, RemovesBoundsChecksForProvenIntegerRanges)
 
 TEST (YdspOptimizerTests, RetainsBoundsChecksForNegativeAndOversizedRanges)
 {
-    for (const auto* expression : { "raw & 15", "clamp (raw, -1, 7)", "(raw & 7) - 1", "raw + 1" })
+    for (const auto* expression : { "raw & 15", "clamp (raw, -1, 7)", "(raw & 7) - 1", "raw + 1",
+                                   "wrapIndex (raw, 9)", "clampIndex (raw, 9)" })
     {
         YdspDiagnostics diagnostics;
         auto ir = buildIr (String (R"YDSP(

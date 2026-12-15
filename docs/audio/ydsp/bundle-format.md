@@ -89,8 +89,8 @@ source-only bundles must be regenerated.
 | Field | Encoding | Current value |
 |---|---|---|
 | Language version | int32 | 5 |
-| Graph/runtime ABI | int32 | 3 |
-| Native ABI | int32 | 2 |
+| Graph/runtime ABI | int32 | 4 |
+| Native ABI | int32 | 3 |
 | Codegen revision | int32 | 17 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
@@ -102,6 +102,10 @@ source-only bundles must be regenerated.
 loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
+
+Graph/runtime ABI 4 and native ABI 3 append the host transport snapshot to
+kernel and event contexts. Regenerate older bundles and generated C patches
+(kernel ABI revision 2). The container format is unchanged.
 
 Graph/runtime ABI 3 expands each event input's handler table from seven
 to eleven slots for program-defined shapes. Regenerate older bundles and

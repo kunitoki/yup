@@ -26,7 +26,7 @@ sample-accurate events and statically bounded loops.
   - All primitive types (`float`, `float32`, `float64`, `int`, `int32`,
     `int64`, `bool`)
   - Builtin constants (`pi`, `e`, `sampleRate`,
-    `samplePeriod`, `blockSize`, `true`, `false`)
+    `samplePeriod`, `blockSize`, host transport values and availability flags, `true`, `false`)
   - Intrinsics (`sin`, `tanh`, `pow`, `smooth`, `clamp`, `fma`, `select`,
     `mem`, …) and the seven event shapes
   - Graph operators (`->`, `<:`, `:>`, `~`, `@`, `'`, `..`) and endpoint

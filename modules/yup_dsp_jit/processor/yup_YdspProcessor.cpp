@@ -147,7 +147,7 @@ private:
     static Samples makeSamples (YdspElementType type, int numSamples);
 
     void sendParameters();
-    void render (AudioProcessContext<float>& context, int position, int numFrames, const MidiBuffer& midiInput);
+    void render (AudioProcessContext<float>& context, int position, int numFrames, const MidiBuffer& midiInput, const AudioPlayHead::PositionInfo* transport);
     void readMeters();
 
     std::vector<Input> inputs;
@@ -289,6 +289,8 @@ void YdspProcessor::Engine::process (AudioProcessContext<float>& context)
     sendParameters();
     midiOutput.clear();
 
+    const auto transport = context.playHead != nullptr ? context.playHead->getPosition() : std::nullopt;
+
     // A block longer than the one prepared for is rendered in chunks, each with its own events
     for (int position = 0; position < numSamples; position += maxBlockSize)
     {
@@ -301,7 +303,7 @@ void YdspProcessor::Engine::process (AudioProcessContext<float>& context)
             chunkMidiInput.addEvents (context.midi, position, numFrames, -position);
         }
 
-        render (context, position, numFrames, isWholeBlock ? context.midi : chunkMidiInput);
+        render (context, position, numFrames, isWholeBlock ? context.midi : chunkMidiInput, transport ? &*transport : nullptr);
         midiOutput.addEvents (chunkMidiOutput, 0, numFrames, position);
     }
 
@@ -345,7 +347,7 @@ void YdspProcessor::Engine::sendParameters()
     }
 }
 
-void YdspProcessor::Engine::render (AudioProcessContext<float>& context, int position, int numFrames, const MidiBuffer& midiInput)
+void YdspProcessor::Engine::render (AudioProcessContext<float>& context, int position, int numFrames, const MidiBuffer& midiInput, const AudioPlayHead::PositionInfo* transport)
 {
     const auto frames = static_cast<size_t> (numFrames);
 
@@ -414,6 +416,8 @@ void YdspProcessor::Engine::render (AudioProcessContext<float>& context, int pos
     YdspProcessRequest request;
     request.numSamples = numFrames;
     request.midiOut = &chunkMidiOutput;
+    request.transport = transport;
+    request.transportSampleOffset = position;
 
     if (! inputViews.empty())
         request.inputs = Span<const YdspInputBuffer> (inputViews.data(), inputViews.size());

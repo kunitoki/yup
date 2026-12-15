@@ -82,7 +82,7 @@ struct IntrinsicInfo
     int maxArgs;
 };
 
-constexpr std::array<std::pair<const char*, IntrinsicInfo>, 40> intrinsicTable = { {
+constexpr std::array<std::pair<const char*, IntrinsicInfo>, 42> intrinsicTable = { {
     { "abs", { 1, 1 } },
     { "sqrt", { 1, 1 } },
     { "floor", { 1, 1 } },
@@ -107,6 +107,8 @@ constexpr std::array<std::pair<const char*, IntrinsicInfo>, 40> intrinsicTable =
     { "fmod", { 2, 2 } },
     { "atan2", { 2, 2 } },
     { "clamp", { 3, 3 } },
+    { "wrapIndex", { 2, 2 } },
+    { "clampIndex", { 2, 2 } },
     { "lerp", { 3, 3 } },
     { "fma", { 3, 3 } },
     { "select", { 3, 3 } },
@@ -125,15 +127,45 @@ constexpr std::array<std::pair<const char*, IntrinsicInfo>, 40> intrinsicTable =
     { "smooth", { 2, 2 } },
 } };
 
-constexpr std::array<std::pair<const char*, YdspValueType>, 7> builtinConstants = { {
-    { "sampleRate", YdspValueType::float32Type },
-    { "samplePeriod", YdspValueType::float32Type },
-    { "pi", YdspValueType::float32Type },
-    { "e", YdspValueType::float32Type },
-    { "blockSize", YdspValueType::int32Type },
-    { "true", YdspValueType::boolType },
-    { "false", YdspValueType::boolType },
-} };
+struct TransportBuiltin
+{
+    const char* name;
+    YdspValueType type;
+    int offset;
+};
+
+constexpr TransportBuiltin transportBuiltins[] = {
+    { "hostTempo", YdspValueType::float32Type, offsetof (YdspKernelTransport, hostTempo) },
+    { "hostPlaying", YdspValueType::boolType, offsetof (YdspKernelTransport, hostPlaying) },
+    { "hostPpq", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostPpq) },
+    { "hostBarStart", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostBarStart) },
+    { "hostTimeInSamples", YdspValueType::int64Type, offsetof (YdspKernelTransport, hostTimeInSamples) },
+    { "hostNumerator", YdspValueType::int32Type, offsetof (YdspKernelTransport, hostNumerator) },
+    { "hostDenominator", YdspValueType::int32Type, offsetof (YdspKernelTransport, hostDenominator) },
+    { "hostHasPosition", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasPosition) },
+    { "hostHasTempo", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTempo) },
+    { "hostHasPpq", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasPpq) },
+    { "hostHasBarStart", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasBarStart) },
+    { "hostHasTimeSignature", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTimeSignature) },
+    { "hostHasTimeInSamples", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTimeInSamples) }
+};
+
+constexpr auto builtinConstants = []
+{
+    std::array<std::pair<const char*, YdspValueType>, 7 + std::size (transportBuiltins)> result = { {
+        { "sampleRate", YdspValueType::float32Type },
+        { "samplePeriod", YdspValueType::float32Type },
+        { "pi", YdspValueType::float32Type },
+        { "e", YdspValueType::float32Type },
+        { "blockSize", YdspValueType::int32Type },
+        { "true", YdspValueType::boolType },
+        { "false", YdspValueType::boolType },
+    } };
+    size_t i = 7;
+    for (const auto& field : transportBuiltins)
+        result[i++] = { field.name, field.type };
+    return result;
+}();
 
 const IntrinsicInfo* findIntrinsic (StringRef name) noexcept
 {

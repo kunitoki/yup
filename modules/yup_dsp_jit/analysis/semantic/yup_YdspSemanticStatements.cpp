@@ -148,9 +148,11 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
 
             if (stmt.value != nullptr)
             {
-                const auto valueType = analyzeExpr (*stmt.value, proc);
+                const auto valueType = analyzeValue (*stmt.value, proc);
 
-                if (stmt.hasDeclType)
+                if (stmt.hasDeclType && stmt.vectorWidth != stmt.value->vectorWidth)
+                    error (stmt.location, "Initializer does not match the declared vector width");
+                else if (stmt.hasDeclType)
                 {
                     type = toValueType (stmt.declType);
 
@@ -178,6 +180,7 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
             info.kind = YdspSymbolKind::local;
             info.type = type;
             info.isLet = stmt.isLet;
+            info.vectorWidth = stmt.value != nullptr ? stmt.value->vectorWidth : stmt.vectorWidth;
 
             addSymbol (stmt.name, info, stmt.location);
 
@@ -188,11 +191,17 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
         {
             YdspSymbolInfo info;
             if (stmt.target->kind == YdspExprKind::identifier && findSymbol (stmt.target->text, info)
-                && info.kind == YdspSymbolKind::local && info.structType != nullptr)
+                && info.kind == YdspSymbolKind::local && (info.structType != nullptr || info.vectorWidth != 0))
             {
                 if (info.isLet)
                     error (stmt.location, "Cannot assign to the immutable local '" + stmt.target->text + "'");
-                if (stmt.value == nullptr || analyzeStructValue (*stmt.value, proc) != info.structType)
+                if (info.vectorWidth != 0)
+                {
+                    analyzeValue (*stmt.value, proc);
+                    if (stmt.value->vectorWidth != info.vectorWidth)
+                        error (stmt.location, "Assignment does not match the target vector width");
+                }
+                else if (stmt.value == nullptr || analyzeStructValue (*stmt.value, proc) != info.structType)
                     error (stmt.location, "Expected a value of struct type '" + info.structType->name + "'");
                 break;
             }
@@ -373,7 +382,24 @@ void YdspSemanticAnalyzer::analyzeArrayIndex (YdspExpr& expr, YdspAnalyzedProces
         error (expr.location, "Array indices must be int32 (use int32(...) to convert)");
 }
 
+void YdspSemanticAnalyzer::analyzeVectorLane (YdspExpr& expr)
+{
+    const auto& index = *expr.children[1];
+    if (! tryIntegerLiteral (index, expr.integer))
+        error (index.location, "A vector lane requires an integer literal");
+    else if (expr.integer < 0 || expr.integer >= expr.children[0]->vectorWidth)
+        error (index.location, "Vector lane is out of bounds");
+}
+
 YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple)
+{
+    const auto type = analyzeValue (expr, proc, tuple);
+    if (expr.vectorWidth != 0)
+        error (expr.location, "A vector must be indexed in a scalar expression");
+    return type;
+}
+
+YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple)
 {
     YdspRecursionGuard guard (recursionDepth);
 
@@ -419,6 +445,8 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
 
             if (info.isArray)
                 error (expr.location, "Array '" + expr.text + "' must be indexed");
+
+            expr.vectorWidth = info.vectorWidth;
 
             if (info.kind == YdspSymbolKind::eventParam && currentEventShape != nullptr)
             {
@@ -470,7 +498,9 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
 
         case YdspExprKind::unary:
         {
-            const auto operandType = analyzeExpr (*expr.children[0], proc);
+            const auto operandType = analyzeValue (*expr.children[0], proc);
+            if (expr.op == YdspOperator::neg)
+                expr.vectorWidth = expr.children[0]->vectorWidth;
 
             if (expr.op == YdspOperator::notL)
             {
@@ -493,8 +523,19 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
 
         case YdspExprKind::binary:
         {
-            const auto lhsType = analyzeExpr (*expr.children[0], proc);
-            const auto rhsType = analyzeExpr (*expr.children[1], proc);
+            const auto lhsType = analyzeValue (*expr.children[0], proc);
+            const auto rhsType = analyzeValue (*expr.children[1], proc);
+            const auto lhsWidth = expr.children[0]->vectorWidth;
+            const auto rhsWidth = expr.children[1]->vectorWidth;
+            if (lhsWidth != 0 || rhsWidth != 0)
+            {
+                if (lhsWidth != rhsWidth)
+                    error (expr.location, "Vector operands must have equal widths");
+                if (expr.op != YdspOperator::add && expr.op != YdspOperator::sub && expr.op != YdspOperator::mul && expr.op != YdspOperator::div)
+                    error (expr.location, "Vector arithmetic supports only +, -, * and /");
+                expr.vectorWidth = lhsWidth;
+                return YdspValueType::float32Type;
+            }
 
             switch (expr.op)
             {
@@ -578,6 +619,16 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
 
         case YdspExprKind::call:
         {
+            if (expr.vectorWidth != 0)
+            {
+                if (expr.children.size() != 1 && expr.children.size() != static_cast<size_t> (expr.vectorWidth))
+                    error (expr.location, "Vector construction requires a single value or one argument per lane");
+                for (const auto& lane : expr.children)
+                    if (! isImplicitlyConvertibleTo (analyzeExpr (*lane, proc), YdspValueType::float32Type))
+                        error (lane->location, "Expected a float32 lane value (use an explicit cast)");
+                return YdspValueType::float32Type;
+            }
+
             if (expr.text == "size" && expr.children.size() == 1)
             {
                 if (const auto* array = arrayViewArgument (*expr.children[0]))
@@ -627,6 +678,32 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
                 const auto noun = intrinsic->minArgs == 1 && intrinsic->maxArgs == 1 ? " argument" : " arguments";
                 error (expr.location, "Function '" + expr.text + "' expects " + expected + noun + ", got " + String (numArgs));
                 return YdspValueType::float32Type;
+            }
+
+            if (expr.text == "wrapIndex" || expr.text == "clampIndex")
+            {
+                auto& index = *expr.children[0];
+                auto& length = *expr.children[1];
+                if (! isIntValueType (analyzeExpr (index, proc)))
+                    error (index.location, expr.text + "() requires an int32 or int64 index");
+
+                const auto lengthType = analyzeExpr (length, proc);
+                if (length.viewSize)
+                    return YdspValueType::int32Type;
+
+                double value = 0;
+                if (! isIntValueType (lengthType) || ! tryConstantFold (length, value)
+                    || value != std::floor (value) || value < 1 || value > std::numeric_limits<int32_t>::max())
+                    error (length.location, expr.text + "() requires a positive constant int32 length");
+                else
+                {
+                    length.kind = YdspExprKind::intLiteral;
+                    length.integer = static_cast<int64_t> (value);
+                    length.op = YdspOperator::none;
+                    length.children.clear();
+                    length.text.clear();
+                }
+                return YdspValueType::int32Type;
             }
 
             if (expr.text == "mem")
@@ -836,6 +913,12 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
 
                 if (findSymbol (expr.children[0]->text, info))
                 {
+                    if (info.vectorWidth != 0)
+                    {
+                        expr.children[0]->vectorWidth = info.vectorWidth;
+                        analyzeVectorLane (expr);
+                        return info.type;
+                    }
                     if (! info.isArray)
                         error (expr.location, "Cannot index non-array '" + expr.children[0]->text + "'");
 
@@ -868,6 +951,16 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
                     validateConstantIndex (*expr.children[1], field->arraySize);
 
                     return toValueType (field->type);
+                }
+            }
+            else
+            {
+                auto& base = *expr.children[0];
+                analyzeValue (base, proc);
+                if (base.vectorWidth != 0)
+                {
+                    analyzeVectorLane (expr);
+                    return YdspValueType::float32Type;
                 }
             }
 
@@ -932,7 +1025,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
     }
 }
 
-std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (const YdspExpr& expr, YdspAnalyzedProcessor& proc)
+std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (YdspExpr& expr, YdspAnalyzedProcessor& proc)
 {
     if (expr.kind == YdspExprKind::identifier)
     {
@@ -1020,6 +1113,14 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (const YdspExpr
 
             if (findSymbol (expr.children[0]->text, info))
             {
+                if (info.vectorWidth != 0)
+                {
+                    if (info.isLet)
+                        error (expr.location, "Cannot assign to the immutable local '" + expr.children[0]->text + "'");
+                    expr.children[0]->vectorWidth = info.vectorWidth;
+                    analyzeVectorLane (expr);
+                    return info.type;
+                }
                 switch (info.kind)
                 {
                     case YdspSymbolKind::arrayView:

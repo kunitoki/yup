@@ -237,6 +237,9 @@ private:
     int emitLoopBound (const YdspStmt& stmt, YdspLoopBound& outBound);
     bool resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound& out) const;
     void lowerAssignment (const YdspStmt& stmt);
+    using VectorLanes = std::array<int, YdspExpr::maxVectorWidth>;
+    VectorLanes lowerVector (const YdspExpr& expr);
+    int vectorLaneSlot (const YdspExpr& expr);
     void lowerStructValue (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value);
     void assignLocal (int slot, int value);
 
@@ -249,6 +252,7 @@ private:
 
     int lowerExpr (const YdspExpr& expr);
     int lowerIdentifier (const String& name, const YdspLocation& location);
+    int lowerTransport (int offset, YdspValueType type);
     int lowerEventField (const YdspExpr& expr);
     int lowerBinary (const YdspExpr& expr);
     int lowerConditional (const YdspExpr& condition, const YdspExpr* thenExpr, const YdspExpr* elseExpr);

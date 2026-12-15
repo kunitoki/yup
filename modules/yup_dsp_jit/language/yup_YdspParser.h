@@ -127,6 +127,7 @@ private:
     YdspStmtPtr parseTraceStatement();
     YdspStmtPtr parseForStatement();
     YdspStmtPtr parseLocalDeclaration();
+    int parseVectorWidth (const YdspToken& type);
     YdspStmtPtr parseEmitStatement();
     YdspStmtPtr parseAssignment();
     YdspStmtPtr parseReturnStatement();

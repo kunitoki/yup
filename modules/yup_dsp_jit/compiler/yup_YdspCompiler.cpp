@@ -718,6 +718,7 @@ bool isScalarOnlyProducer (YdspIrOp op) noexcept
         case YdspIrOp::constB:
         case YdspIrOp::loadParam:
         case YdspIrOp::loadSampleRate:
+        case YdspIrOp::loadTransport:
         case YdspIrOp::loadBlockSize:
         case YdspIrOp::loadInput:
             return true;

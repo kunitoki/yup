@@ -208,6 +208,7 @@ bool isGvnPureOp (YdspIrOp op, const std::unordered_set<int>& storedParamSlots, 
 
         case YdspIrOp::loadBlockSize:
         case YdspIrOp::loadSampleRate:
+        case YdspIrOp::loadTransport:
         case YdspIrOp::loadEventFieldF:
         case YdspIrOp::loadEventFieldI:
         case YdspIrOp::loadInput:

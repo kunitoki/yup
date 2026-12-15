@@ -28,6 +28,7 @@
 // Generated from patch/YdspTestPatch.ydsp when building, by tests/CMakeLists.txt
 #if YUP_MODULE_AVAILABLE_yup_audio_processors && __has_include("YdspTestPatch.h")
 #include "YdspTestPatch.h"
+#include "YdspTransportPatch.h"
 
 using namespace yup;
 
@@ -71,6 +72,56 @@ protected:
 };
 
 //==============================================================================
+TEST_F (YdspProcessorTests, SamplesPlayHeadOnceAcrossGeneratedKernelChunksAndEvents)
+{
+    struct PlayHead final : AudioPlayHead
+    {
+        std::optional<PositionInfo> getPosition() const override
+        {
+            ++reads;
+            return position;
+        }
+
+        mutable int reads = 0;
+        std::optional<PositionInfo> position;
+    } playHead;
+
+    YdspProcessor patch (YdspPatch::fromGenerated<YdspTransportPatch>(), "Transport");
+    patch.prepareToPlay (AudioSpec (1024.0f, 64, 4));
+    AudioBuffer<float> block (4, 149);
+    AudioProcessContext<float> context { block, midi, params, &playHead };
+    playHead.position.emplace();
+    playHead.position->setBpm (120.0);
+    playHead.position->setIsPlaying (true);
+    playHead.position->setPpqPosition (1.375);
+    playHead.position->setPpqPositionOfLastBarStart (0.0);
+    playHead.position->setTimeSignature (AudioPlayHead::TimeSignature { 3, 8 });
+    playHead.position->setTimeInSamples (1000);
+    midi.addEvent (MidiMessage::noteOn (1, 60, static_cast<uint8> (100)), 71);
+    patch.processBlock (context);
+    EXPECT_EQ (1, playHead.reads);
+    for (int i = 0; i < block.getNumSamples(); ++i)
+    {
+        EXPECT_FLOAT_EQ (i < 71 ? 120.0f : 240.0f, block.getSample (0, i));
+        EXPECT_FLOAT_EQ (1.375f + static_cast<float> (i) / 512.0f, block.getSample (1, i));
+        EXPECT_FLOAT_EQ (i < 64 ? 0.0f : 1.5f, block.getSample (2, i));
+        EXPECT_FLOAT_EQ (static_cast<float> (i < 71 ? 1000 + i : i - 71), block.getSample (3, i));
+    }
+
+    playHead.position->setBpm (std::nullopt);
+    playHead.position->setIsPlaying (false);
+    playHead.position->setPpqPosition (0.25);
+    playHead.position->setTimeInSamples (50);
+    patch.processBlock (context);
+    EXPECT_FLOAT_EQ (0.25f, block.getSample (1, 148));
+    EXPECT_FLOAT_EQ (-1021.0f, block.getSample (3, 148));
+    playHead.position.reset();
+    patch.processBlock (context);
+    EXPECT_FLOAT_EQ (0.0f, block.getSample (0, 0));
+    EXPECT_FLOAT_EQ (0.0f, block.getSample (1, 148));
+    EXPECT_EQ (3, playHead.reads);
+}
+
 TEST_F (YdspProcessorTests, DeclaresABusForStreamsAndMidi)
 {
     const auto& layout = processor->getBusLayout();

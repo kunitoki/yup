@@ -77,8 +77,10 @@ private:
 
     void analyzeStatement (const YdspStmt& stmt, YdspAnalyzedProcessor& proc);
     YdspValueType analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple = nullptr);
+    YdspValueType analyzeValue (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple = nullptr);
+    void analyzeVectorLane (YdspExpr& expr);
     void analyzeArrayIndex (YdspExpr& expr, YdspAnalyzedProcessor& proc);
-    std::optional<YdspValueType> analyzeLvalue (const YdspExpr& expr, YdspAnalyzedProcessor& proc);
+    std::optional<YdspValueType> analyzeLvalue (YdspExpr& expr, YdspAnalyzedProcessor& proc);
     void analyzeEventHandler (const YdspEventHandlerDecl& decl, YdspAnalyzedProcessor& proc);
 
     void resolveActivityState (const YdspProcessorDecl& decl, YdspAnalyzedProcessor& proc);

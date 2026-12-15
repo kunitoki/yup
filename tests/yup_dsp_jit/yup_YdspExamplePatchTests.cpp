@@ -240,9 +240,101 @@ protected:
 
         return energy[0];
     }
+
+    template <typename Sample>
+    void checkComplexLibrary (const char* type)
+    {
+        const auto source = String (R"YDSP(
+            import math.Complex as cx;
+            processor Probe {
+                input stream Sample a;
+                input stream Sample b;
+                input stream Sample c;
+                input stream Sample d;
+                output stream Sample productR;
+                output stream Sample productI;
+                output stream Sample conjugateR;
+                output stream Sample conjugateI;
+                output stream Sample power;
+                output stream Sample quotientR;
+                output stream Sample quotientI;
+                process {
+                    let (pr, imaginary) = cx.multiply (a, b, c, d);
+                    let (cr, ci) = cx.conjugate (a, b);
+                    let (qr, qi) = cx.divide (a, b, c, d);
+                    productR = pr;
+                    productI = imaginary;
+                    conjugateR = cr;
+                    conjugateI = ci;
+                    power = cx.magnitudeSquared (a, b);
+                    quotientR = qr;
+                    quotientI = qi;
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.a;
+                input p.b;
+                input p.c;
+                input p.d;
+                output p.productR;
+                output p.productI;
+                output p.conjugateR;
+                output p.conjugateI;
+                output p.power;
+                output p.quotientR;
+                output p.quotientI;
+            }
+        )YDSP").replace ("Sample", type);
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+
+        constexpr auto large = std::numeric_limits<Sample>::max();
+        constexpr auto small = std::numeric_limits<Sample>::min();
+        constexpr int frames = 5;
+        const Sample a[] { 3, 3, 3, large, small };
+        const Sample b[] { 4, 4, 4, large, -small };
+        const Sample c[] { 1, 0, 0, large, small };
+        const Sample d[] { -2, 2, 0, large, small };
+        const YdspInputBuffer inputs[] { Span<const Sample> (a, frames), Span<const Sample> (b, frames),
+                                         Span<const Sample> (c, frames), Span<const Sample> (d, frames) };
+        Sample rendered[7][frames] {};
+        std::vector<YdspOutputBuffer> outputs;
+        for (auto& channel : rendered)
+            outputs.emplace_back (Span<Sample> (channel, frames));
+
+        ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+        ASSERT_EQ (YdspProcessResult::ok, graph.process (YdspProcessRequest { inputs, outputs, frames }));
+
+        const Sample expected[] { 11, -2, 3, -4, 25 };
+        for (int i = 0; i < 5; ++i)
+            EXPECT_EQ (expected[i], rendered[i][0]);
+
+        const Sample real[] { -1, 2, 0, 1, 0 };
+        const Sample imaginary[] { 2, -1.5, 0, 0, -1 };
+        for (int i = 0; i < frames; ++i)
+        {
+            SCOPED_TRACE (i);
+            EXPECT_NEAR (real[i], rendered[5][i], 4 * std::numeric_limits<Sample>::epsilon());
+            EXPECT_NEAR (imaginary[i], rendered[6][i], 4 * std::numeric_limits<Sample>::epsilon());
+        }
+    }
 };
 
 //==============================================================================
+
+TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat32)
+{
+    checkComplexLibrary<float> ("float32");
+}
+
+TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat64)
+{
+    checkComplexLibrary<double> ("float64");
+}
 
 TEST_F (YdspExamplePatchTests, ZitaReverbProducesStereoTailAcrossBlockBoundaries)
 {

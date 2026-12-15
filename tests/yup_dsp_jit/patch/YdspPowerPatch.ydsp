@@ -51,10 +51,10 @@ processor Filter (Taps: int = 8, Sample: type = float64) {
     state Sample weights[Taps], history[Taps];
     state int cursor;
 
-    struct Window { int start; int mask; }
+    struct Window { int start; }
     func convolve (w: Window, coeff: Sample[], samples: Sample[]): Sample {
         Sample sum = 0.0;
-        for i in 0..size (coeff) { sum += coeff[i] * samples[(w.start - i) & w.mask]; }
+        for i in 0..size (coeff) { sum += coeff[i] * samples[wrapIndex (w.start - i, size (samples))]; }
         return sum;
     }
 
@@ -64,18 +64,21 @@ processor Filter (Taps: int = 8, Sample: type = float64) {
 
     process {
         history[cursor] = in;
-        let head = Window (cursor, Taps - 1);
-        let tail = Window (cursor - 4, Taps - 1);
+        let head = Window (cursor);
+        let tail = Window (cursor - 4);
         out = convolve (head, slice (weights, 0, 4), history)
             + convolve (tail, slice (weights, 4, Taps - 4), history);
-        cursor = (cursor + 1) & (Taps - 1);
+        cursor = wrapIndex (cursor + 1, Taps);
     }
 }
 
 processor Echo {
     input stream dry, previous;
     output stream wet;
-    process { wet = dry + 0.5 * previous; }
+    process {
+        let taps = float<2>(dry, previous) * float<2>(1.0, 0.5);
+        wet = taps[0] + taps[1];
+    }
 }
 
 enum Factor { inverted = -3, normal = 1 }

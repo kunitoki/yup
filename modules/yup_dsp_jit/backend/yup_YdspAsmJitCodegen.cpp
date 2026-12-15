@@ -43,6 +43,8 @@ namespace
 #if ! YUP_WASM
 static_assert (offsetof (YdspKernelContext, outputEvents) == 56);
 static_assert (offsetof (YdspEventContext, outputEvents) == 72);
+static_assert (offsetof (YdspKernelContext, transport) == 72);
+static_assert (offsetof (YdspEventContext, transport) == 88);
 #endif
 
 constexpr int nativeEventPayloadOffset (int hostOffset) noexcept
@@ -287,7 +289,7 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     activeVectorWidth = fn.vectorWidth == 8 || fn.vectorWidth == 16 ? fn.vectorWidth : YdspVectorizer::vectorWidth;
     configureTarget (environment, fn);
 
-    YdspGp ctxReg = cc.new_gp64 ("ctx");
+    ctxReg = cc.new_gp64 ("ctx");
     funcNode->set_arg (0, ctxReg);
 
     inputsReg = cc.new_gp64 ("inputs");
@@ -314,8 +316,6 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         // block-size context. The payload is read on demand through
         // loadEventField*, which carries its byte offset, so the context
         // pointer stays live for the whole body.
-        eventCtxReg = ctxReg;
-
         loadGpFromMem (stateReg, memPtr (ctxReg, 0));
         loadGpFromMem (stateArraysReg, memPtr (ctxReg, 8));
         loadGpFromMem (paramsReg, memPtr (ctxReg, 16));
@@ -1519,6 +1519,7 @@ void YdspAsmJitCodegenImpl<Traits>::planFlagReuse (const YdspIrFunction& fn)
             case YdspIrOp::movB:
             case YdspIrOp::loadBlockSize:
             case YdspIrOp::loadSampleRate:
+            case YdspIrOp::loadTransport:
             case YdspIrOp::loadParam:
             case YdspIrOp::storeParam:
             case YdspIrOp::loadParamOut:
@@ -3400,12 +3401,22 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
             moveFloat (fp (inst.result), sampleRateReg);
             return true;
 
+        case YdspIrOp::loadTransport:
+        {
+            const auto field = memPtr (ctxReg, (isEventHandler ? 88 : 72) + inst.memIndex);
+            if (isFloatValueType (valueTypes[static_cast<size_t> (inst.result)]))
+                loadFloatFromMem (fp (inst.result), field);
+            else
+                loadGpFromMem (gp (inst.result), field);
+            return true;
+        }
+
         case YdspIrOp::loadEventFieldF:
-            loadFloatFromMem (fp (inst.result), memPtr (eventCtxReg, nativeEventPayloadOffset (inst.memIndex)));
+            loadFloatFromMem (fp (inst.result), memPtr (ctxReg, nativeEventPayloadOffset (inst.memIndex)));
             return true;
 
         case YdspIrOp::loadEventFieldI:
-            loadGpFromMem (gp (inst.result), memPtr (eventCtxReg, nativeEventPayloadOffset (inst.memIndex)));
+            loadGpFromMem (gp (inst.result), memPtr (ctxReg, nativeEventPayloadOffset (inst.memIndex)));
             return true;
 
         case YdspIrOp::storeEventFieldF:

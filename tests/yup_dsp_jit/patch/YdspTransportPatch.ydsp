@@ -1,0 +1,51 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+processor Transport {
+    input event notes;
+    output stream out;
+    output stream beat;
+    output stream bar;
+    output stream elapsed;
+    state float captured = 0.0;
+    state int64 trigger = 0;
+
+    event notes (e: noteOn) {
+        captured = hostPlaying ? hostTempo : -hostTempo;
+        trigger = hostTimeInSamples;
+    }
+
+    process {
+        out = (hostPlaying ? hostTempo : -hostTempo) + captured;
+        beat = float (hostPpq);
+        bar = float (hostBarStart);
+        elapsed = float (hostTimeInSamples - trigger);
+    }
+}
+
+graph YdspTransportPatch {
+    node transport = Transport;
+    input transport.notes;
+    output transport.out;
+    output transport.beat;
+    output transport.bar;
+    output transport.elapsed;
+}

@@ -25,6 +25,44 @@ maintain as C++ templates.
 Both live side by side: a `YdspAudioGraph` is just another processor inside an
 audio graph, next to filters, dynamics and oscillators written in C++.
 
+## Complex arithmetic
+
+Copy `examples/graphics/data/synths/math/Complex.ydsp` to `math/Complex.ydsp`
+beside your patch. If using a project manifest, list it in `sources` too.
+This is ordinary YDSP source, not a built-in type. Pass each complex number
+as two scalars, real first, and destructure each pair of results immediately.
+
+```ydsp
+import math.Complex as cx;
+
+processor Rotate {
+    input stream re;
+    input stream im;
+    output stream rotatedRe;
+    output stream rotatedIm;
+    output stream power;
+    process {
+        let (x, y) = cx.multiply (re, im, 0.0, 1.0);
+        rotatedRe = x;
+        rotatedIm = y;
+        power = cx.magnitudeSquared (x, y);
+    }
+}
+```
+
+Multiplication by `i` rotates `(re, im)` to `(-im, re)`. For the conjugate
+use `let (x, y) = cx.conjugate (re, im);`. For `(a + bi) / (c + di)` use
+`let (x, y) = cx.divide (a, b, c, d);`.
+
+All four functions accept either `float32` or `float64` components of the
+same width and return that width. Multiplication and squared magnitude use
+direct products, which can overflow or underflow. Division returns `(0, 0)`
+for an exactly zero divisor, with no epsilon cutoff. It uses `float64`
+intermediates and scales the divisor before squaring, so even very large or
+small normal divisors need not overflow or underflow their squared norm.
+Use finite inputs; out-of-range results, subnormals and precision lost to
+cancellation are not protected.
+
 ## In this area
 
 - [Language reference](language.md) - program structure, `processor` and

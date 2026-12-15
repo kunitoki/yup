@@ -55,7 +55,7 @@ enum class YdspProcessResult
     bufferTooShort,     // a buffer holds fewer than numSamples elements
     blockTooLarge,      // numSamples exceeds the block size prepared for
     notPrepared,        // prepare() has not succeeded
-    invalidArgument,    // negative size/count, null storage or invalid MIDI timestamp
+    invalidArgument,    // negative size/count/transport offset, null storage or invalid MIDI timestamp
     invalidAutomation, // invalid slot, type or offset
     unsupportedAutomation // target includes a rate-converted node
 };
@@ -122,6 +122,8 @@ struct YdspProcessRequest
     yup::Span<const yup::MidiBuffer*> eventInputs; /**< Optional per-input MIDI. */
     yup::Span<const YdspAutomationEvent> automation; /**< Float32 automation. */
     yup::MidiBuffer* midiOut = nullptr; /**< Optional output-event destination. */
+    const AudioPlayHead::PositionInfo* transport = nullptr; /**< Optional snapshot at the start of the host block. */
+    int transportSampleOffset = 0; /**< Non-negative start of this chunk relative to that snapshot, in host samples. */
 };
 
 } // namespace yup

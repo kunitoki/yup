@@ -1334,7 +1334,7 @@ YdspStmtPtr YdspParser::parseStatement()
 
     if (at (YdspTokenType::identifier))
     {
-        if (peekNext().type == YdspTokenType::identifier)
+        if (peekNext().type == YdspTokenType::identifier || (peekNext().type == YdspTokenType::less && parsePrimitiveType (current()).has_value()))
             return parseLocalDeclaration();
 
         return parseAssignment();
@@ -1576,6 +1576,23 @@ YdspStmtPtr YdspParser::parseForStatement()
     return stmt;
 }
 
+int YdspParser::parseVectorWidth (const YdspToken& type)
+{
+    if (parsePrimitiveType (type) != YdspPrimitiveType::float32Type)
+        error (type, "Only float32 vectors are supported");
+
+    expect (YdspTokenType::less, "'<' before the vector width");
+    const auto& token = expect (YdspTokenType::intLiteral, "an integer literal vector width");
+    const auto width = parseIntegerToken (token, std::numeric_limits<int64_t>::max());
+    expect (YdspTokenType::greater, "'>' after the vector width");
+    if (width < 2 || width > YdspExpr::maxVectorWidth)
+    {
+        error (token, "Vector width must be between 2 and " + String (YdspExpr::maxVectorWidth));
+        return 0;
+    }
+    return static_cast<int> (width);
+}
+
 YdspStmtPtr YdspParser::parseLocalDeclaration()
 {
     auto stmt = std::make_unique<YdspStmt>();
@@ -1614,6 +1631,9 @@ YdspStmtPtr YdspParser::parseLocalDeclaration()
             stmt->structName = typeToken.text;
 
         stmt->hasDeclType = true;
+
+        if (at (YdspTokenType::less))
+            stmt->vectorWidth = parseVectorWidth (typeToken);
 
         const auto& nameToken = expectIdentifier ("a variable name");
         stmt->name = nameToken.text;
@@ -2208,6 +2228,11 @@ YdspExprPtr YdspParser::parsePrimary()
         if (token.text == "inf" || token.text == "nan")
             error (token, "Nonfinite source constants are not allowed");
 
+        int vectorWidth = 0;
+        if (at (YdspTokenType::less) && parsePrimitiveType (token).has_value()
+            && index + 3 < tokens.size() && tokens[index + 2].type == YdspTokenType::greater && tokens[index + 3].type == YdspTokenType::lParen)
+            vectorWidth = parseVectorWidth (token);
+
         if (at (YdspTokenType::lParen))
         {
             advance();
@@ -2227,7 +2252,11 @@ YdspExprPtr YdspParser::parsePrimary()
 
             expect (YdspTokenType::rParen, "')' to close the call");
 
-            return YdspExprFactory::makeCall (token.range, token.text, std::move (args));
+            auto call = YdspExprFactory::makeCall (token.range, token.text, std::move (args));
+            if (vectorWidth != 0)
+                call->text += "<" + String (vectorWidth) + ">";
+            call->vectorWidth = vectorWidth;
+            return call;
         }
 
         return YdspExprFactory::makeIdentifier (token.range, token.text);

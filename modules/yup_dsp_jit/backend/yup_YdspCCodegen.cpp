@@ -608,6 +608,13 @@ private:
                 assign (inst, resultType == YdspValueType::float64Type ? "(double) sampleRate" : "sampleRate");
                 return true;
 
+            case YdspIrOp::loadTransport:
+                if (inst.memIndex < 0 || static_cast<size_t> (inst.memIndex) + elementSizeBytes (resultType) > sizeof (YdspKernelTransport))
+                    fail ("transport field outside the host snapshot");
+                else
+                    assign (inst, call ("ydsp_load_" + String (suffix (resultType)), "(const uint8_t*) &ctx->transport + " + String (inst.memIndex)));
+                return true;
+
             case YdspIrOp::loadEventFieldF:
             case YdspIrOp::loadEventFieldI:
             {

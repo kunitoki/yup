@@ -129,6 +129,51 @@ static std::optional<int> totalBoundedIterations (const std::vector<YdspKernelRe
     return total;
 }
 
+static YdspKernelTransport captureTransport (const YdspProcessRequest& request, double sampleRate) noexcept
+{
+    YdspKernelTransport t;
+    const auto* position = request.transport;
+    if (position == nullptr)
+        return t;
+
+    t.hostHasPosition = 1;
+    t.hostPlaying = position->getIsPlaying();
+    t.sampleOffset = request.transportSampleOffset;
+    const auto bpm = position->getBpm().value_or (0.0);
+    if (bpm > 0.0 && bpm <= std::numeric_limits<float>::max() && static_cast<float> (bpm) > 0.0f)
+    {
+        t.hostTempo = static_cast<float> (bpm);
+        t.hostHasTempo = 1;
+    }
+    if (const auto ppq = position->getPpqPosition(); ppq && std::isfinite (*ppq))
+    {
+        t.hostPpq = *ppq;
+        t.hostHasPpq = 1;
+        if (t.hostPlaying)
+            t.ppqPerSample = (t.hostHasTempo ? bpm : t.hostTempo) / (60.0 * sampleRate);
+    }
+    if (const auto bar = position->getPpqPositionOfLastBarStart(); bar && std::isfinite (*bar))
+    {
+        t.hostBarStart = *bar;
+        t.hostHasBarStart = 1;
+        t.advanceBar = t.hostPlaying && t.hostHasPpq;
+    }
+    if (const auto meter = position->getTimeSignature(); meter && meter->numerator > 0 && meter->denominator > 0)
+    {
+        t.hostNumerator = meter->numerator;
+        t.hostDenominator = meter->denominator;
+        t.barLength = 4.0 * meter->numerator / meter->denominator;
+        t.hostHasTimeSignature = 1;
+    }
+    if (const auto samples = position->getTimeInSamples())
+    {
+        t.hostTimeInSamples = *samples;
+        t.hostHasTimeInSamples = 1;
+        t.advanceSamples = t.hostPlaying;
+    }
+    return t;
+}
+
 } // namespace detail
 
 //==============================================================================
@@ -631,6 +676,7 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
     ctx.traceQueue = &traceQueue;
     ctx.sampleRate = static_cast<float> (sampleRate);
     ctx.numSamples = blockSize;
+    ctx.transport = detail::captureTransport (request, sampleRate);
 
     size_t topoIndex = 0;
 
@@ -680,7 +726,7 @@ YdspProcessResult YdspAudioGraph::checkRequest (const YdspProcessRequest& reques
     if (maxBlockSize == 0)
         return YdspProcessResult::notPrepared;
 
-    if (numSamples < 0
+    if (numSamples < 0 || request.transportSampleOffset < 0
         || (! inputs.empty() && inputs.data() == nullptr)
         || (! outputs.empty() && outputs.data() == nullptr)
         || (! eventInputs.empty() && eventInputs.data() == nullptr)

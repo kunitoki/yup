@@ -145,6 +145,7 @@ void YdspRateConverter::runKernel (const YdspCompiledKernel& kernel, YdspKernelC
     ctx.inputs = inputs;
     ctx.outputs = outputs;
     ctx.numSamples = numSamples;
+    const ScopedValueSetter stride (ctx.transport.sampleStride, static_cast<double> (savedSampleRate) / sampleRate);
     ctx.sampleRate = sampleRate;
 
     kernel (&ctx);
@@ -221,6 +222,7 @@ void YdspRateConverter::undersample (Resampler<Factor>& decimator, Resampler<Fac
         if (numInputs > 0)
             decimator.downsample (inputPointers.data(), numInputs, kernelBlockSize);
 
+        const ScopedValueSetter carryOffset (ctx.transport.sampleOffset, ctx.transport.sampleOffset - numPendingInputs);
         runKernel (kernel,
                    ctx,
                    reinterpret_cast<void* const*> (inputPointers.data()),

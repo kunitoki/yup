@@ -39,6 +39,7 @@ constexpr int kernelSampleRateOff = 24;
 constexpr int kernelNumSamplesOff = 28;
 constexpr int kernelOutputEventsOff = 32;
 constexpr int kernelTraceQueueOff = 36;
+constexpr int kernelTransportOff = 40;
 
 constexpr int eventStateOff = 0;
 constexpr int eventStateArraysOff = 4;
@@ -48,6 +49,7 @@ constexpr int eventChannelOff = 48;
 constexpr int eventSampleOffsetOff = 52;
 constexpr int eventOutputEventsOff = 56;
 constexpr int eventTraceQueueOff = 60;
+constexpr int eventTransportOff = 64;
 
 constexpr int wasmEventPayloadOffset (int hostOffset) noexcept
 {
@@ -65,6 +67,8 @@ static_assert (offsetof (YdspKernelContext, sampleRate) == kernelSampleRateOff);
 static_assert (offsetof (YdspKernelContext, numSamples) == kernelNumSamplesOff);
 static_assert (offsetof (YdspKernelContext, outputEvents) == kernelOutputEventsOff);
 static_assert (offsetof (YdspKernelContext, traceQueue) == kernelTraceQueueOff);
+static_assert (offsetof (YdspKernelContext, transport) == kernelTransportOff);
+static_assert (offsetof (YdspEventContext, transport) == eventTransportOff);
 static_assert (offsetof (YdspEventContext, traceQueue) == eventTraceQueueOff);
 
 static_assert (offsetof (YdspEventContext, state) == eventStateOff);
@@ -3637,6 +3641,10 @@ private:
                     emitter.localGet (static_cast<uint32_t> (sampleRateLocal));
                 else
                     pushCtxLoad (sampleRateOff, YdspValueType::float32Type);
+                return true;
+
+            case YdspIrOp::loadTransport:
+                pushCtxLoad ((fn->isEventHandler ? eventTransportOff : kernelTransportOff) + inst.memIndex, valueType (inst.result));
                 return true;
 
             case YdspIrOp::loadEventFieldF:
