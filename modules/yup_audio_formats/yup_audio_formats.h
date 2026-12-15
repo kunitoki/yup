@@ -26,7 +26,7 @@
 
     ID:                   yup_audio_formats
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP Audio Formats
     description:          Audio formats for the YUP library
     website:              https://github.com/kunitoki/yup

@@ -26,7 +26,7 @@
 
     ID:                   yup_gui_widgets
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP GUI Widgets
     description:          The YUP widgets, buttons, text editing, lists, trees, tabs and scrolling.
     website:              https://github.com/kunitoki/yup

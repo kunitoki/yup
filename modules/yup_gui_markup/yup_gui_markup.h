@@ -26,7 +26,7 @@
 
     ID:                   yup_gui_markup
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP GUI Markup
     description:          YUI, the declarative language of .yui files building component trees with their styles, drawings and bindings.
     website:              https://github.com/kunitoki/yup

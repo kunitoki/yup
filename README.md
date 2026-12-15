@@ -29,7 +29,8 @@ Start with browsing the [documentation](https://yup.readthedocs.io/).
 
 ## Try It
 
-- Create an app/plugin from the template: [https://github.com/kunitoki/yup-template](https://github.com/kunitoki/yup-template)
+- Create an app/plugin with the [`yup` CLI](https://github.com/kunitoki/yup-cli): `yup new MySynth --template plugin`
+- Find community modules in the [marketplace](https://kunitoki.github.io/yup-marketplace/), and add one with `yup add <name>`.
 - Explore the example apps: [graphics](./examples/graphics), [audio graph](./examples/audiograph), [plugin](./examples/plugin), [console](./examples/console).
 - See a full plugin built with YUP: [Retrace](https://github.com/kunitoki/retrace), a spectral FM synthesiser.
 - Read the build guides: [standalone applications](./docs/build-system/building-standalone.md), [audio plugins](./docs/build-system/building-plugins.md), [module format](./docs/build-system/module-format.md).

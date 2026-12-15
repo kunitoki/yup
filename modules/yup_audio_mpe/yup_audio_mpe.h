@@ -26,7 +26,7 @@
 
     ID:                   yup_audio_mpe
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP Audio MPE
     description:          MIDI Polyphonic Expression zones, instruments and synthesisers.
     website:              https://github.com/kunitoki/yup

@@ -26,7 +26,7 @@
 
     ID:                   yup_yaml
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP YAML
     description:          YAML parsing and formatting of YUP variants.
     website:              https://github.com/kunitoki/yup

@@ -3,7 +3,7 @@
     <head>
         <!-- @head -->
         <title>Get started - YUP!</title>
-        <meta name="description" content="Install the prerequisites, build the YUP examples and add YUP to your own CMake project." />
+        <meta name="description" content="Install the prerequisites, create a project with the yup CLI, build the YUP examples and add YUP to your own CMake project." />
     </head>
     <body>
         <!-- @chrome -->
@@ -11,7 +11,7 @@
 
         <main class="sheet">
             <h1 class="title">start</h1>
-            <p class="lead">From clone to running app. A C++20 compiler and CMake 3.31 or later are all you need to build the examples; when you are ready, pull YUP into your own project with <code>FetchContent</code>.</p>
+            <p class="lead">From nothing to a running app. A C++20 compiler and CMake 3.31 or later are all you need: create a project with the <code>yup</code> CLI, build the examples, or pull YUP into your own project with <code>FetchContent</code>.</p>
 
             <section class="part">
                 <h2 class="label"><span>01</span>Install the prerequisites</h2>
@@ -38,7 +38,20 @@
             </section>
 
             <section class="part">
-                <h2 class="label"><span>02</span>Clone and build the examples</h2>
+                <h2 class="label"><span>02</span>Create a project</h2>
+                <p>The <a href="https://github.com/kunitoki/yup-cli" target="_blank" rel="noopener"><code>yup</code> CLI</a> creates an application, a plugin or both from the YUP template, with the framework pinned, tests, packaging and CI. <code>yup add</code> then takes modules of the framework, or community modules from the <a href="https://kunitoki.github.io/yup-marketplace/" target="_blank" rel="noopener">marketplace</a>.</p>
+                <div class="code-block" data-copy-scope>
+                    <div class="code-bar">
+                        <span>macos and linux</span>
+                        <button type="button" data-copy>copy</button>
+                    </div>
+                    <!-- @code snippets/new-project.sh -->
+                </div>
+                <p class="note">On Windows, install it in PowerShell with <code>irm https://raw.githubusercontent.com/kunitoki/yup-cli/main/install.ps1 | iex</code>.</p>
+            </section>
+
+            <section class="part">
+                <h2 class="label"><span>03</span>Clone and build the examples</h2>
                 <p>A standard desktop build with tests and examples enabled.</p>
                 <div class="code-block" data-tabs>
                     <div class="code-bar">
@@ -57,8 +70,8 @@
             </section>
 
             <section class="part">
-                <h2 class="label"><span>03</span>Add YUP to your project</h2>
-                <p>Fetch the framework and declare an app or plugin target with the modules you need. <code>yup_gui</code> is the kernel of the toolkit and <code>yup_gui_theme</code> its stock look: add <code>yup_gui_widgets</code> for buttons, sliders and lists.</p>
+                <h2 class="label"><span>04</span>Add YUP to your project</h2>
+                <p>Without the CLI: fetch the framework and declare an app or plugin target with the modules you need. <code>yup_gui</code> is the kernel of the toolkit and <code>yup_gui_theme</code> its stock look: add <code>yup_gui_widgets</code> for buttons, sliders and lists.</p>
                 <div class="code-block" data-tabs>
                     <div class="code-bar">
                         <div class="tabs" role="tablist" aria-label="Target type">
@@ -73,7 +86,7 @@
             </section>
 
             <section class="part">
-                <h2 class="label"><span>04</span>Write the app</h2>
+                <h2 class="label"><span>05</span>Write the app</h2>
                 <p>A complete application: it starts, logs, and quits a second later. Build it with the target above.</p>
                 <div class="code-block" data-copy-scope>
                     <div class="code-bar">
@@ -85,8 +98,10 @@
             </section>
 
             <section class="part">
-                <h2 class="label"><span>05</span>Keep going</h2>
+                <h2 class="label"><span>06</span>Keep going</h2>
                 <ul class="links">
+                    <li><a href="https://yup.readthedocs.io/en/latest/build-system/cli.html" target="_blank" rel="noopener">Projects and packages<span>The <code>yup</code> CLI: the manifest, the lock, dependencies and publishing a module.</span></a></li>
+                    <li><a href="https://kunitoki.github.io/yup-marketplace/" target="_blank" rel="noopener">Marketplace<span>Community modules to add with <code>yup add</code>.</span></a></li>
                     <li><a href="https://yup.readthedocs.io/en/latest/build-system/building-standalone.html" target="_blank" rel="noopener">Building standalone apps<span>Every <code>yup_standalone_app</code> option, resources and platform packaging.</span></a></li>
                     <li><a href="https://yup.readthedocs.io/en/latest/build-system/building-plugins.html" target="_blank" rel="noopener">Building audio plugins<span>Formats, install locations and the processor and editor classes.</span></a></li>
                     <li><a href="https://yup.readthedocs.io/en/latest/build-system/cmake-api.html" target="_blank" rel="noopener">CMake API reference<span>Targets, module resolution and build options.</span></a></li>
