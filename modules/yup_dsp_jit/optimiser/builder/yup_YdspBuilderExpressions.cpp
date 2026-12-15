@@ -110,13 +110,14 @@ int YdspIrBuilder::lowerExpr (const YdspExpr& expr)
 
             if (base.kind == YdspExprKind::identifier)
             {
-                if (const auto* state = findState (base.text))
+                const auto view = resolveArrayView (base);
+                if (const auto* state = view.state)
                 {
                     const auto stateType = toStorageType (state->type);
 
                     return emitCheckedMemory (stateIsInt (state) ? YdspIrOp::loadStateArrayI : YdspIrOp::loadStateArrayF,
-                                              stateType, stateArrayBase (state), index, emitConstI (state->arraySize), -1, -1, 0, 0,
-                                              provenArrayAccesses != nullptr && provenArrayAccesses->count (&expr) != 0);
+                                              stateType, stateArrayBase (state), index, emitConstI (view.length), -1, -1, 0, 0,
+                                              provenArrayAccesses != nullptr && provenArrayAccesses->count (&expr) != 0, view.offset);
                 }
 
                 if (const auto* endpoint = findEndpoint (base.text);
@@ -234,7 +235,7 @@ int YdspIrBuilder::lowerExpr (const YdspExpr& expr)
 
 int YdspIrBuilder::lowerEventField (const YdspExpr& expr)
 {
-    const auto* shape = findEventShape (eventHandler->shape);
+    const auto* shape = findEventShape (eventHandler->shape, processor.customEventShapes);
     const auto* field = shape != nullptr ? findEventField (*shape, expr.text) : nullptr;
 
     if (field == nullptr)
@@ -443,8 +444,18 @@ int YdspIrBuilder::captureValue (const YdspExpr& expr)
 
 //==============================================================================
 
-int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base, int index, int length, int value, int instanceIndex, int instanceCount, int stride, bool proven)
+int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base, int index, int length, int value, int instanceIndex, int instanceCount, int stride, bool proven, int offset)
 {
+    // Keep the original base for alias analysis. Offset only a checked index.
+    const auto elementIndex = [&] (int checked)
+    {
+        if (instanceIndex >= 0)
+        {
+            const auto scaled = emitBinary (YdspIrOp::mulI, YdspValueType::int32Type, instanceIndex, emitConstI (stride));
+            return emitBinary (YdspIrOp::addI, YdspValueType::int32Type, scaled, checked);
+        }
+        return offset == 0 ? checked : emitBinary (YdspIrOp::addI, YdspValueType::int32Type, checked, emitConstI (offset));
+    };
     const auto provenInRange = [&] (int candidate, int bound)
     {
         const auto candidateConstant = intConstPayloads.find (candidate);
@@ -464,12 +475,7 @@ int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base,
     if ((proven || provenInRange (index, length))
         && (instanceIndex < 0 || provenInRange (instanceIndex, emitConstI (instanceCount))))
     {
-        auto element = index;
-        if (instanceIndex >= 0)
-        {
-            const auto scaled = emitBinary (YdspIrOp::mulI, YdspValueType::int32Type, instanceIndex, emitConstI (stride));
-            element = emitBinary (YdspIrOp::addI, YdspValueType::int32Type, scaled, index);
-        }
+        const auto element = elementIndex (index);
         return emitInst ({ op, value < 0 ? newValue (type) : -1, element, value, -1, base });
     }
 
@@ -487,7 +493,7 @@ int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base,
         // The fallback access must itself be in bounds; selecting only the
         // loaded result would still allow an invalid address to be read.
         const auto safeIndex = emitInst ({ YdspIrOp::selectB, newValue (YdspValueType::int32Type), valid, index, emitConstI (0) });
-        const auto loaded = emitInst ({ op, newValue (type), safeIndex, -1, -1, base });
+        const auto loaded = emitInst ({ op, newValue (type), elementIndex (safeIndex), -1, -1, base });
         const auto zero = isFloatValueType (type) ? emitConstFFor (0.0, type) : emitConstIFor (0, type);
         return emitInst ({ YdspIrOp::selectB, newValue (type), valid, loaded, zero });
     }
@@ -504,12 +510,7 @@ int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base,
     fn.blocks[static_cast<size_t> (conditionBlock)].preservesConditionalEvaluation = true;
     const auto accessBlock = newBlock();
     currentBlock = accessBlock;
-    auto element = index;
-    if (instanceIndex >= 0)
-    {
-        const auto scaled = emitBinary (YdspIrOp::mulI, YdspValueType::int32Type, instanceIndex, emitConstI (stride));
-        element = emitBinary (YdspIrOp::addI, YdspValueType::int32Type, scaled, index);
-    }
+    const auto element = elementIndex (index);
     if (result >= 0)
     {
         const auto loaded = emitInst ({ op, newValue (type), element, -1, -1, base });
@@ -652,7 +653,7 @@ int YdspIrBuilder::lowerCall (const YdspExpr& expr)
     const auto& callee = expr.text;
 
     if (expr.viewSize)
-        return emitConstI (findState (expr.children[0]->text)->arraySize);
+        return emitConstI (resolveArrayView (*expr.children[0]).length);
 
     if (callee == "mem")
         return deferPrevious (*expr.children[0]);

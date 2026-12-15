@@ -38,6 +38,10 @@ struct YdspInputLimits
     /** The largest bundle, in bytes. */
     static constexpr int64 maxBundleBytes = 256 * 1024 * 1024;
 
+    /** Bounds on graph expansion, including subgraph inlining. */
+    static constexpr size_t maxGraphNodes = 4096;
+    static constexpr size_t maxGraphConnections = 65536;
+
     /** The errors a YdspDiagnostics keeps. One more says that the rest is left out. */
     static constexpr int maxErrors = 256;
 };

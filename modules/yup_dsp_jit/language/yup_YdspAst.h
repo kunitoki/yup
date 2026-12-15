@@ -404,6 +404,7 @@ struct YdspNodeDecl
     String processorName;
     YdspLocation location;
 
+    int arraySize = 0;      // node name[N] = ... (static replication)
     int voiceCount = 1;     // >1 = a voice bank (pure runtime replication)
     int rateMultiplier = 1; // >1 = oversampling, 1 = normal
     int rateDivider = 1;    // >1 = undersampling, 1 = normal
@@ -425,6 +426,8 @@ struct YdspConnection
     String sourcePath;    // "sat.in", "dry", "master"
     String destPath;      // "dly.in", "wet", "sat.drive"
     int delaySamples = 0; // inline delay between source and destination
+    int sourceIndex = -1;
+    int destIndex = -1;
 };
 
 /** The two mutually exclusive graph body forms. */
@@ -515,6 +518,7 @@ struct YdspProgram
 
     std::vector<YdspDeclare> declares;
     std::vector<YdspImportDecl> imports;
+    std::vector<YdspStructDecl> eventShapes;
     std::vector<YdspLetDecl> constants;
     std::vector<YdspFuncDecl> functions;
     std::vector<YdspProcessorDecl> processors;

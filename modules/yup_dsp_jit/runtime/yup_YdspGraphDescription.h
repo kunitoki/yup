@@ -61,7 +61,12 @@ struct YdspGraphDescription
         String inputName;
 
         /** Kernel table index by eventShapeIndex(), or -1 without a handler. */
-        std::array<int, numProcessorEventShapes> handlers { -1, -1, -1, -1, -1, -1, -1 };
+        std::array<int, numProcessorEventShapes> handlers = []
+        {
+            std::array<int, numProcessorEventShapes> slots;
+            slots.fill (-1);
+            return slots;
+        }();
     };
 
     /** A compiled kernel: the process or the init function of a processor. */

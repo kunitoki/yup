@@ -4307,6 +4307,47 @@ TEST (YdspSemanticAnalyzerTests, SequentialCompositionStillRequiresEqualArities)
 //==============================================================================
 // output event endpoints and the emit statement
 
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidCustomEventLayouts)
+{
+    for (const auto* declaration : { "event Pulse {}",
+                                     "event Pulse { int n; bool n; }",
+                                     "event Pulse { int n[2]; }",
+                                     "event Pulse { float64 n; }",
+                                     "event Pulse { int a; int b; int c; int d; }",
+                                     "event noteOn { int n; }",
+                                     "event A { int n; } event A { int n; }",
+                                     "event A { int n; } event B { int n; } event C { int n; } event D { int n; } event E { int n; }" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String (declaration) + " graph G { input stream x; output stream y; connection { x -> y; } }", diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << declaration;
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, ChecksCustomEventFieldsAtBothEnds)
+{
+    YdspDiagnostics diagnostics;
+    analyze (R"YDSP(
+        event Pulse { int step; bool gate; }
+        processor P {
+            input event bus;
+            output event next;
+            state int count;
+            event bus (e: Pulse) { count = e.pitch; }
+            process {
+                emit Pulse (step: 3, step: 4) -> next;
+                emit Pulse (step: true, gate: false, other: 0) -> next;
+            }
+        }
+        graph G { input stream x; output stream y; connection { x -> y; } }
+    )YDSP", diagnostics);
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "requires field 'gate' exactly once"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "requires field 'step' exactly once"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "for emit field 'step'"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "has no field 'other'"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "has no field 'pitch'"));
+}
+
 TEST (YdspSemanticAnalyzerTests, AcceptsOutputEventDeclarationMatchingShapeName)
 {
     YdspDiagnostics diagnostics;

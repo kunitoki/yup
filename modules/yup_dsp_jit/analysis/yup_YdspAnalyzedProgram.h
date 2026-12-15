@@ -108,7 +108,7 @@ struct YdspEventShapeDesc
     std::array<YdspEventFieldDesc, 5> fields {};
 };
 
-/** Every processor-scope event shape with its legal payload fields.
+/** Every built-in processor-scope event shape with its legal payload fields.
 
     This is the single source of truth shared by the parser-facing whitelist,
     the semantic analyzer (which resolves `e.<field>`), the IR builder (which
@@ -119,7 +119,7 @@ struct YdspEventShapeDesc
     `.bendSemitones` (signed semitones). `.isLegato` reads bit 0 of the flags
     word, so it is declared as a bool over the `flags` offset.
 */
-inline constexpr std::array<YdspEventShapeDesc, numProcessorEventShapes> ydspEventShapes { {
+inline constexpr std::array<YdspEventShapeDesc, numBuiltinEventShapes> ydspEventShapes { {
     { YdspEventShape::noteOn,
       "noteOn",
       { { { "pitch", static_cast<int> (offsetof (YdspEventContext, pitch)), YdspValueType::float32Type },
@@ -162,21 +162,29 @@ inline constexpr std::array<YdspEventShapeDesc, numProcessorEventShapes> ydspEve
 } };
 
 /** Returns the descriptor of the named processor-scope shape, or nullptr. */
-inline const YdspEventShapeDesc* findEventShape (StringRef name) noexcept
+inline const YdspEventShapeDesc* findEventShape (StringRef name, Span<const YdspEventShapeDesc> custom = {}) noexcept
 {
     for (const auto& shape : ydspEventShapes)
+        if (name == StringRef (shape.name))
+            return &shape;
+
+    for (const auto& shape : custom)
         if (name == StringRef (shape.name))
             return &shape;
 
     return nullptr;
 }
 
-/** Returns the descriptor of a processor-scope shape, or nullptr for `midi`. */
-inline const YdspEventShapeDesc* findEventShape (YdspEventShape shape) noexcept
+/** Returns a payload descriptor, or nullptr for `midi` or an unknown tag. */
+inline const YdspEventShapeDesc* findEventShape (YdspEventShape shape, Span<const YdspEventShapeDesc> custom = {}) noexcept
 {
     const auto index = eventShapeIndex (shape);
 
-    return index < 0 ? nullptr : &ydspEventShapes[static_cast<size_t> (index)];
+    if (index < numBuiltinEventShapes)
+        return index < 0 ? nullptr : &ydspEventShapes[static_cast<size_t> (index)];
+
+    const auto slot = static_cast<size_t> (index - numBuiltinEventShapes);
+    return slot < custom.size() ? &custom[slot] : nullptr;
 }
 
 /** Returns the named payload field of a shape, or nullptr when it has none. */
@@ -202,11 +210,14 @@ inline String eventShapeFieldList (const YdspEventShapeDesc& shape)
 }
 
 /** Returns "'noteOn', 'noteOff', ..." - every processor-scope shape, for diagnostics. */
-inline String eventShapeNameList()
+inline String eventShapeNameList (Span<const YdspEventShapeDesc> custom = {})
 {
     StringArray names;
 
     for (const auto& shape : ydspEventShapes)
+        names.add (String (shape.name).quoted ('\''));
+
+    for (const auto& shape : custom)
         names.add (String (shape.name).quoted ('\''));
 
     return names.joinIntoString (", ");
@@ -241,6 +252,7 @@ struct YdspAnalyzedProcessor
 
     // Analyzed event handlers (one per `event` declaration, in order).
     std::vector<YdspAnalyzedEventHandler> eventHandlers;
+    Span<const YdspEventShapeDesc> customEventShapes;
 
     // The processor's `[[ latency: N ]]` declaration, in its own sample domain
     // (0 when it declares none). A node instance divides this by its rate
@@ -460,6 +472,9 @@ struct YdspAnalyzedGraph
 /** The full result of semantic analysis of a YDSP program. */
 struct YdspAnalyzedProgram
 {
+    /** Program-local payload layouts in tag order. Names refer to the owned AST. */
+    std::vector<YdspEventShapeDesc> customEventShapes;
+
     /** The analyzed processors in the program, in declaration order. */
     std::vector<YdspAnalyzedProcessor> processors;
 

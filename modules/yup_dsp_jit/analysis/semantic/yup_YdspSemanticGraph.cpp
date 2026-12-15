@@ -391,8 +391,34 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
         }
 
         nodeIndexByName[nodeDecl.instanceName] = static_cast<int> (graph->nodes.size());
-        graph->nodes.push_back (std::move (node));
+        if (graph->nodes.size() + static_cast<size_t> (std::max (1, nodeDecl.arraySize)) > YdspInputLimits::maxGraphNodes)
+        {
+            error (nodeDecl.location, "Graph exceeds the expanded node limit");
+            return graph;
+        }
+
+        if (nodeDecl.arraySize == 0)
+        {
+            graph->nodes.push_back (std::move (node));
+            continue;
+        }
+
+        if (decl.bodyKind != YdspGraphBodyKind::connections)
+        {
+            error (nodeDecl.location, "Node arrays require a connection block");
+            return graph;
+        }
+
+        // Indexed paths resolve relative to the first element's node index.
+        for (int i = 0; i < nodeDecl.arraySize; ++i)
+        {
+            node.instanceName = nodeDecl.instanceName + "[" + String (i) + "]";
+            graph->nodes.push_back (node);
+        }
     }
+
+    if (diagnostics.hasErrors())
+        return graph;
 
     switch (decl.bodyKind)
     {

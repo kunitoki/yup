@@ -24,10 +24,60 @@ namespace yup
 
 //==============================================================================
 
-std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (const YdspProcessorDecl& decl)
+void YdspSemanticAnalyzer::analyzeEventShapes (YdspAnalyzedProgram& program)
+{
+    // Reuse the existing ABI's float and integer slots by field position.
+    constexpr int floatOffsets[] { offsetof (YdspEventContext, pitch), offsetof (YdspEventContext, velocity), offsetof (YdspEventContext, pressure) };
+    constexpr int intOffsets[] { offsetof (YdspEventContext, index), offsetof (YdspEventContext, flags), offsetof (YdspEventContext, channel) };
+    auto& shapes = program.customEventShapes;
+
+    for (const auto& decl : program.ast->eventShapes)
+    {
+        if (shapes.size() >= maxCustomEventShapes)
+        {
+            error (decl.location, "A program may declare at most " + String (maxCustomEventShapes) + " custom event shapes");
+            return;
+        }
+
+        if (decl.name == "midi" || findEventShape (decl.name, shapes) != nullptr)
+        {
+            error (decl.location, "Duplicate or reserved event shape '" + decl.name + "'");
+            continue;
+        }
+
+        if (decl.fields.empty() || decl.fields.size() > std::size (floatOffsets))
+        {
+            error (decl.location, "An event shape must have one to three fields");
+            continue;
+        }
+
+        YdspEventShapeDesc shape;
+        shape.name = decl.name.toRawUTF8();
+        shape.shape = static_cast<YdspEventShape> (numBuiltinEventShapes + 1 + shapes.size());
+
+        for (size_t i = 0; i < decl.fields.size(); ++i)
+        {
+            const auto& field = decl.fields[i];
+            const auto type = toValueType (field.type);
+
+            if (field.arraySize != 0 || (type != YdspValueType::float32Type && type != YdspValueType::int32Type && type != YdspValueType::boolType))
+                error (field.location, "Event fields must be scalar float, int or bool");
+
+            if (findEventField (shape, field.name) != nullptr)
+                error (field.location, "Duplicate event field '" + field.name + "'");
+
+            shape.fields[i] = { field.name.toRawUTF8(), isFloatValueType (type) ? floatOffsets[i] : intOffsets[i], type };
+        }
+
+        shapes.push_back (shape);
+    }
+}
+
+std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (const YdspProcessorDecl& decl, Span<const YdspEventShapeDesc> shapes)
 {
     auto processor = std::make_unique<YdspAnalyzedProcessor>();
     processor->decl = &decl;
+    processor->customEventShapes = shapes;
 
     for (const auto& [key, value] : decl.annotations)
     {
@@ -313,11 +363,11 @@ void YdspSemanticAnalyzer::analyzeEventHandler (const YdspEventHandlerDecl& decl
         return;
     }
 
-    const auto* shapeDesc = findEventShape (decl.shapeName);
+    const auto* shapeDesc = findEventShape (decl.shapeName, proc.customEventShapes);
 
     if (shapeDesc == nullptr)
     {
-        error (decl.location, "Unknown event shape '" + decl.shapeName + "' (expected one of " + eventShapeNameList() + ")");
+        error (decl.location, "Unknown event shape '" + decl.shapeName + "' (expected one of " + eventShapeNameList (proc.customEventShapes) + ")");
         return;
     }
 

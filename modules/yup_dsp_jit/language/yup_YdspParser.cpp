@@ -383,6 +383,12 @@ std::unique_ptr<YdspProgram> YdspParser::parseProgramBody()
             continue;
         }
 
+        if (match (YdspTokenType::kwEvent))
+        {
+            program->eventShapes.push_back (parseStruct());
+            continue;
+        }
+
         if (match (YdspTokenType::kwProcessor))
         {
             program->processors.push_back (std::move (*parseProcessor()));
@@ -395,7 +401,7 @@ std::unique_ptr<YdspProgram> YdspParser::parseProgramBody()
             continue;
         }
 
-        errorCurrent ("Expected 'declare', 'import', 'let', 'func', 'processor' or 'graph'");
+        errorCurrent ("Expected 'declare', 'import', 'let', 'func', 'event', 'processor' or 'graph'");
         synchronize();
     }
 
@@ -1094,6 +1100,15 @@ YdspNodeDecl YdspParser::parseNode()
     node.instanceName = instanceToken.text;
     node.location = instanceToken.range;
 
+    if (match (YdspTokenType::lBracket))
+    {
+        const auto& size = expect (YdspTokenType::intLiteral, "a node array size");
+        node.arraySize = static_cast<int> (parseIntegerToken (size, std::numeric_limits<int32>::max()));
+        if (node.arraySize < 1 || node.arraySize > 256)
+            error (size, "The node array size must be between 1 and 256");
+        expect (YdspTokenType::rBracket, "']' after the node array size");
+    }
+
     expect (YdspTokenType::assign, "'=' after the node instance name");
 
     const auto& processorToken = expectIdentifier ("a processor name");
@@ -1157,19 +1172,30 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
 {
     expect (YdspTokenType::lBrace, "'{' after 'connection'");
 
+    const auto parsePath = [&] (StringRef what, int& nodeIndex)
+    {
+        auto path = expectIdentifier (what).text;
+        if (match (YdspTokenType::lBracket))
+        {
+            const auto& token = expect (YdspTokenType::intLiteral, "a constant node array index");
+            nodeIndex = static_cast<int> (parseIntegerToken (token, std::numeric_limits<int32>::max()));
+            expect (YdspTokenType::rBracket, "']' after the node array index");
+        }
+
+        if (match (YdspTokenType::dot))
+            path += "." + expectIdentifier ("an endpoint name after '.'").text;
+        else if (nodeIndex >= 0)
+            errorCurrent ("Expected an endpoint after the node array index");
+
+        return path;
+    };
+
     while (! at (YdspTokenType::rBrace) && ! at (YdspTokenType::endOfFile))
     {
         YdspConnection connection;
 
-        const auto& sourceToken = expectIdentifier ("a connection source");
-        connection.sourcePath = sourceToken.text;
-        connection.location = sourceToken.range;
-
-        if (match (YdspTokenType::dot))
-        {
-            const auto& memberToken = expectIdentifier ("an endpoint name after '.'");
-            connection.sourcePath += "." + memberToken.text;
-        }
+        connection.location = current().range;
+        connection.sourcePath = parsePath ("a connection source", connection.sourceIndex);
 
         expect (YdspTokenType::arrow, "'->' in connection");
 
@@ -1183,14 +1209,7 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
             expect (YdspTokenType::arrow, "'->' after inline delay");
         }
 
-        const auto& destToken = expectIdentifier ("a connection destination");
-        connection.destPath = destToken.text;
-
-        if (match (YdspTokenType::dot))
-        {
-            const auto& memberToken = expectIdentifier ("an endpoint name after '.'");
-            connection.destPath += "." + memberToken.text;
-        }
+        connection.destPath = parsePath ("a connection destination", connection.destIndex);
 
         expect (YdspTokenType::semi, "';' after connection");
 

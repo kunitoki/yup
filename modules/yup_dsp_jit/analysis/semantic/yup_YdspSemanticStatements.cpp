@@ -280,12 +280,29 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
                 break;
             }
 
-            const auto* shapeDesc = findEventShape (stmt.shapeName);
+            const auto* shapeDesc = findEventShape (stmt.shapeName, proc.customEventShapes);
 
             if (shapeDesc == nullptr)
             {
-                error (stmt.location, "Unknown event shape '" + stmt.shapeName + "' (expected one of " + eventShapeNameList() + ")");
+                error (stmt.location, "Unknown event shape '" + stmt.shapeName + "' (expected one of " + eventShapeNameList (proc.customEventShapes) + ")");
                 break;
+            }
+
+            if (static_cast<int> (shapeDesc->shape) > numBuiltinEventShapes)
+            {
+                for (const auto& field : shapeDesc->fields)
+                {
+                    if (field.name == nullptr)
+                        break;
+
+                    const auto count = std::count_if (stmt.emitFields.begin(), stmt.emitFields.end(), [&] (const auto& entry)
+                    {
+                        return entry.first == StringRef (field.name);
+                    });
+
+                    if (count != 1)
+                        error (stmt.location, "Emit '" + stmt.shapeName + "' requires field '" + String (field.name) + "' exactly once");
+                }
             }
 
             for (const auto& [fieldName, valueExpr] : stmt.emitFields)
@@ -538,10 +555,14 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
 
         case YdspExprKind::call:
         {
-            if (expr.text == "size" && expr.children.size() == 1 && arrayViewArgument (*expr.children[0]) != nullptr)
+            if (expr.text == "size" && expr.children.size() == 1)
             {
-                expr.viewSize = true;
-                return YdspValueType::int32Type;
+                if (const auto* array = arrayViewArgument (*expr.children[0]))
+                {
+                    validateSlice (*expr.children[0], *array, proc);
+                    expr.viewSize = true;
+                    return YdspValueType::int32Type;
+                }
             }
 
             const auto* intrinsic = findIntrinsic (expr.text);
@@ -556,7 +577,10 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
                 for (const auto& arg : expr.children)
                 {
                     if (const auto* array = arrayViewArgument (*arg))
+                    {
+                        validateSlice (*arg, *array, proc);
                         argTypes.push_back (array->type);
+                    }
                     else if (analyzeStructValue (*arg, proc) != nullptr)
                         argTypes.push_back (YdspValueType::float32Type); // ranked by name
                     else

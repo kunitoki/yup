@@ -40,7 +40,52 @@ const YdspEndpointDecl* findEndpoint (const YdspAnalyzedNode& node, const String
 
 void YdspSemanticAnalyzer::analyzeConnectionsForm (const YdspGraphDecl& decl, YdspAnalyzedGraph& graph, const std::unordered_map<String, int>& nodeIndexByName)
 {
+    std::unordered_map<String, int> arraySizes;
+    for (const auto& node : decl.nodes)
+        if (node.arraySize > 0)
+            arraySizes.emplace (node.instanceName, node.arraySize);
+
+    std::vector<YdspConnection> expanded;
     for (const auto& connection : decl.connections)
+    {
+        const auto width = [&] (const String& path, int index)
+        {
+            const auto dot = path.indexOfChar ('.');
+            if (dot < 0)
+                return 0;
+
+            const auto name = path.substring (0, dot);
+            const auto it = arraySizes.find (name);
+            const int size = it == arraySizes.end() ? 0 : it->second;
+            if (index >= size)
+                error (connection.location, size == 0 ? "Node '" + name + "' is not an array"
+                                                     : "Node array index out of range for '" + name + "'");
+            return index < 0 ? size : 0;
+        };
+
+        const int sources = width (connection.sourcePath, connection.sourceIndex);
+        const int destinations = width (connection.destPath, connection.destIndex);
+        if (sources && destinations && sources != destinations)
+            error (connection.location, "Connected node arrays must have the same size");
+
+        const int count = std::max ({ 1, sources, destinations });
+        if (expanded.size() + static_cast<size_t> (count) > YdspInputLimits::maxGraphConnections)
+            error (connection.location, "Graph exceeds the expanded connection limit");
+
+        if (diagnostics.hasErrors())
+            return;
+
+        for (int i = 0; i < count; ++i)
+        {
+            auto& edge = expanded.emplace_back (connection);
+            if (sources)
+                edge.sourceIndex = i;
+            if (destinations)
+                edge.destIndex = i;
+        }
+    }
+
+    for (const auto& connection : expanded)
     {
         const auto& sourcePath = connection.sourcePath;
         const auto& destPath = connection.destPath;
@@ -62,7 +107,7 @@ void YdspSemanticAnalyzer::analyzeConnectionsForm (const YdspGraphDecl& decl, Yd
                 continue;
             }
 
-            sourceNode = it->second;
+            sourceNode = it->second + std::max (0, connection.sourceIndex);
             sourceEndpoint = findEndpoint (graph.nodes[static_cast<size_t> (sourceNode)], endpointName);
 
             if (sourceEndpoint == nullptr)
@@ -130,7 +175,7 @@ void YdspSemanticAnalyzer::analyzeConnectionsForm (const YdspGraphDecl& decl, Yd
                 continue;
             }
 
-            destNode = it->second;
+            destNode = it->second + std::max (0, connection.destIndex);
             destEndpoint = findEndpoint (graph.nodes[static_cast<size_t> (destNode)], endpointName);
 
             if (destEndpoint == nullptr)

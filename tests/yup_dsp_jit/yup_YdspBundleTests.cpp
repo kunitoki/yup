@@ -188,6 +188,21 @@ TEST (YdspBundleTests, RejectsOldLanguageVersionWithParameterMigrationDiagnostic
     EXPECT_TRUE (loaded.getErrorMessage().contains ("'input value' has been replaced by 'input parameter'"));
 }
 
+TEST (YdspBundleTests, RejectsRuntimeWithOnlyBuiltinEventSlots)
+{
+    YdspCompiler compiler;
+    auto compiled = compiler.compileBundle (simplePatch, {});
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    MemoryBlock bytes;
+    ASSERT_TRUE (compiled.getReference().saveToMemoryBlock (bytes).wasOk());
+    ASSERT_GE (bytes.getSize(), 40u);
+    auto* data = static_cast<uint8*> (bytes.getData());
+    data[36] = 2; // META runtime ABI immediately follows the language version.
+    const auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
+    ASSERT_TRUE (loaded.failed());
+    EXPECT_TRUE (loaded.getErrorMessage().contains ("runtime ABI"));
+}
+
 TEST (YdspBundleTests, StoresImportedSourceClosure)
 {
     const auto directory = File::getSpecialLocation (File::tempDirectory).getChildFile ("yup_ydsp_bundle_import_test");

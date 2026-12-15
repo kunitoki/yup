@@ -416,7 +416,7 @@ TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries
     Rendering patch (std::move (instance).getValue());
     ASSERT_TRUE (patch.graph.prepare (48000.0, blockSize).wasOk());
     ASSERT_EQ (2u, patch.inputs.size());
-    ASSERT_EQ (6u, patch.outputs.size());
+    ASSERT_EQ (8u, patch.outputs.size());
 
     const std::vector<float> bases { -1, -0.5f, 0.25f, 0.5f, -0.25f, 1, -0.5f, -1, 0 };
     const std::vector<float> exponents { 5, 2, -2, 3, 3, 0, -1, 4, 2 };
@@ -443,14 +443,43 @@ TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries
     }
 }
 
-TEST_F (YdspGeneratedProgramTests, TapHistoryWrapsAcrossBlocksAndClearsOnReset)
+TEST_F (YdspGeneratedProgramTests, CustomEventFieldsArriveAtTheEmittingSample)
+{
+    auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 4).wasOk());
+    ASSERT_EQ (8u, patch.outputs.size());
+    const auto& held = std::get<std::vector<float>> (patch.outputs.back());
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        patch.graph.reset();
+        patch.inputs[1] = std::vector<float> { 0.0f, 2.5f, 0.0f, 1.0f };
+        ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, 4));
+        EXPECT_EQ (0.0f, held[0]);
+        EXPECT_EQ (-7.5f, held[1]);
+        EXPECT_EQ (-7.5f, held[2]);
+        EXPECT_EQ (-3.0f, held[3]);
+        patch.inputs[1] = std::vector<float> { 0.0f, -1.0f, 4.0f };
+        ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, 3));
+        EXPECT_EQ (-3.0f, held[0]);
+        EXPECT_EQ (0.0f, held[1]);
+        EXPECT_EQ (-12.0f, held[2]);
+    }
+}
+
+TEST_F (YdspGeneratedProgramTests, FilterArrayKeepsIndependentHistoriesAcrossBlocksAndReset)
 {
     auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
     Rendering patch (std::move (instance).getValue());
     ASSERT_TRUE (patch.graph.prepare (48000.0, 33).wasOk());
-    auto& input = std::get<std::vector<float>> (patch.inputs.front());
-    const auto& output = std::get<std::vector<float>> (patch.outputs.back());
+    ASSERT_EQ (2u, patch.inputs.size());
+    ASSERT_EQ (8u, patch.outputs.size());
+    auto& input = std::get<std::vector<float>> (patch.inputs[0]);
+    auto& impulse = std::get<std::vector<float>> (patch.inputs[1]);
+    const auto& output = std::get<std::vector<float>> (patch.outputs[5]);
+    const auto& response = std::get<std::vector<float>> (patch.outputs[6]);
     for (int pass = 0; pass < 2; ++pass)
     {
         patch.graph.reset();
@@ -459,7 +488,10 @@ TEST_F (YdspGeneratedProgramTests, TapHistoryWrapsAcrossBlocksAndClearsOnReset)
         for (const int frames : { 3, 14, 33, 1 })
         {
             for (int i = 0; i < frames; ++i)
+            {
                 input[static_cast<size_t> (i)] = static_cast<float> (time + i + 1);
+                impulse[static_cast<size_t> (i)] = time + i == 2 ? -1.0f : 0.0f;
+            }
             ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, frames));
             for (int i = 0; i < frames; ++i, ++time)
             {
@@ -469,6 +501,8 @@ TEST_F (YdspGeneratedProgramTests, TapHistoryWrapsAcrossBlocksAndClearsOnReset)
                 for (int tap = 0; tap < 16 && tap <= time; ++tap)
                     expected += (tap + 1) * (time - tap + 1);
                 EXPECT_EQ (static_cast<float> (expected), output[static_cast<size_t> (i)]);
+                const auto tap = time - 2;
+                EXPECT_EQ (tap >= 0 && tap < 16 ? -static_cast<float> (tap + 1) : 0.0f, response[static_cast<size_t> (i)]);
             }
         }
     }

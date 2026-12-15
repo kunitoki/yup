@@ -580,6 +580,19 @@ void YdspEventRouter::deliverResolvedEvent (int dstNode, int dstEventInputIndex,
     payload.flags = fields.flags;
     payload.channel = fields.channel;
 
+    // Custom shapes broadcast like controller changes but never cross the MIDI boundary.
+    if (static_cast<int> (shape) > numBuiltinEventShapes)
+    {
+        if (dstNode >= 0)
+        {
+            auto& node = nodes[static_cast<size_t> (dstNode)];
+            for (int v = 0; v < node.voiceCount; ++v)
+                pushPendingCall (node, v, offset, shape, payload, dstEventInputIndex);
+        }
+
+        return;
+    }
+
     if (dstNode >= 0)
     {
         auto& node = nodes[static_cast<size_t> (dstNode)];
@@ -620,7 +633,10 @@ void YdspEventRouter::deliverResolvedEvent (int dstNode, int dstEventInputIndex,
         return;
 
     const auto channel = std::clamp (payload.channel, 0, 15) + 1;
-    const auto noteNumber = std::clamp (static_cast<int> (std::round (payload.pitch)), 0, 127);
+    // Other shapes may leave an unrelated custom float in the pitch slot.
+    const auto noteNumber = shape == YdspEventShape::noteOn || shape == YdspEventShape::noteOff
+                                ? std::clamp (static_cast<int> (std::round (payload.pitch)), 0, 127)
+                                : 0;
     const auto velocity = std::clamp (payload.velocity, 0.0f, 1.0f);
 
     switch (shape)

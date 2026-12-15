@@ -252,7 +252,7 @@ private:
     int lowerEventField (const YdspExpr& expr);
     int lowerBinary (const YdspExpr& expr);
     int lowerConditional (const YdspExpr& condition, const YdspExpr* thenExpr, const YdspExpr* elseExpr);
-    int emitCheckedMemory (YdspIrOp op, YdspValueType type, int base, int index, int length, int value = -1, int instanceIndex = -1, int instanceCount = 0, int stride = 0, bool proven = false);
+    int emitCheckedMemory (YdspIrOp op, YdspValueType type, int base, int index, int length, int value = -1, int instanceIndex = -1, int instanceCount = 0, int stride = 0, bool proven = false, int offset = 0);
     int lowerCall (const YdspExpr& expr);
 
     // Returns true when the expression is a source literal (or a negated
@@ -349,14 +349,39 @@ private:
 
     const YdspStateDecl* findState (const String& name) const
     {
-        if (const auto it = arrayViews.find (name); it != arrayViews.end())
-            return it->second;
-
         for (const auto* state : processor.states)
             if (state->name == name)
                 return state;
 
         return nullptr;
+    }
+
+    struct ArrayView
+    {
+        const YdspStateDecl* state;
+        int offset, length;
+    };
+
+    ArrayView resolveArrayView (const YdspExpr& expr) const
+    {
+        if (expr.kind == YdspExprKind::call)
+        {
+            const auto source = resolveArrayView (*expr.children[0]);
+            const auto offset = static_cast<int> (expr.children[1]->integer);
+            const auto length = static_cast<int> (expr.children[2]->integer);
+            if (offset > source.length - length)
+            {
+                diagnostics.addError (expr.location, "Slice range is out of bounds for view of length " + String (source.length));
+                return source;
+            }
+            return { source.state, source.offset + offset, length };
+        }
+
+        if (const auto it = arrayViews.find (expr.text); it != arrayViews.end())
+            return it->second;
+
+        const auto* state = findState (expr.text);
+        return { state, 0, state != nullptr ? state->arraySize : 0 };
     }
 
     bool resolveStructFieldLayout (const YdspExpr& memberExpr, int& outBase, int& outStride, int& outInstanceIndex, YdspValueType& outType, int& outFieldLength, int& outInstanceCount);
@@ -445,7 +470,7 @@ private:
 
     std::vector<YdspValueType> valueTypes;
     std::unordered_map<String, int> locals;
-    std::unordered_map<String, const YdspStateDecl*> arrayViews;
+    std::unordered_map<String, ArrayView> arrayViews;
     std::unordered_map<int, int> indexUpperBounds;
     std::unordered_map<const YdspStateDecl*, int> stateRegs;
     std::unordered_map<size_t, int> lastOutputValue;

@@ -39,7 +39,9 @@ A YDSP program is a list of statements:
 
 ```ebnf
 program        = { import_statement | declare_statement | constant_declaration
-                 | function_declaration | processor_definition | graph_definition } ;
+                 | function_declaration | event_declaration | processor_definition | graph_definition } ;
+event_declaration = "event" identifier "{" event_field [ event_field [ event_field ] ] "}" ;
+event_field = ( "float" | "float32" | "int" | "int32" | "bool" ) identifier ";" ;
 import_statement = "import" identifier { "." identifier } [ "as" identifier ] ";" ;
 constant_declaration = "let" identifier "=" expression ";" ;
 function_declaration = "func" identifier "(" [ param_list ] ")" [ ":" result_type ]
@@ -98,9 +100,16 @@ processor Tables {
 Each call binds the array and its length at compile time, both in the JIT
 and in generated C11. `size (samples)` is a constant for that call.
 An out-of-range runtime index reads as zero. A view can be forwarded to
-another helper but cannot be written, stored or returned. Pass a whole
-primitive `state` array or another view with the exact element type, not a
-stream, struct field or slice. `float` and `float[]` are distinct overloads.
+another helper but cannot be written, stored or returned. Pass a primitive
+`state` array or another view with the exact element type, not a stream or
+struct field. `float` and `float[]` are distinct overloads.
+
+Use `slice (array, offset, length)` to pass just part of an array or view
+without copying it. For example, `sum (slice (b, 1, 2))` reads `b[1]` and
+`b[2]`. Inside `sum`, `samples[0]` is `b[1]` and `size (samples)` is `2`.
+You can also use `size (slice (b, 1, 2))` directly. The zero-based offset
+and positive length must be compile-time integers. The slice must fit
+entirely within its source, even when that source is itself a slice.
 
 #### Multiple function results
 
@@ -322,7 +331,7 @@ first configuration of each processor.
 | Sidechain | an extra `input stream` | Just another input stream. |
 | Parameter (read) | `input parameter float name = default;` | Host-automatable value, **sampled once per block**. Element type from the type keyword (`float32` default; `float64`/`int32`/`int64` supported). |
 | Meter (write) | `output parameter float name;` | Written by the kernel, read by the host. |
-| Event input | `input event <name>;` | A named event input channel (processor and graph scope). A processor may declare several, each carrying all seven shapes; a handler selects the shape it processes (see [2.11](#211-events)). A graph's own `input event` reaches a node only through an explicit `connection { }` entry, exactly like a stream. |
+| Event input | `input event <name>;` | A named event input channel (processor and graph scope). A processor may declare several, each carrying built-in or custom shapes; a handler selects the shape it processes (see [2.11](#211-events)). A graph's own `input event` reaches a node only through an explicit `connection { }` entry, exactly like a stream. |
 
 Endpoint annotations `[[ key: value, ... ]]` carry UI metadata (`name`,
 `min`, `max`, `step`, `unit`, `style`, `mid`, `bipolar`) and are exposed
@@ -1081,7 +1090,7 @@ init_declaration = "init" "{" { statement } "}" ;
 
 ### 2.11 Events
 
-YDSP is a complete MIDI and MPE instrument host: seven fixed event shapes, a
+YDSP supports MIDI and MPE instruments and custom events. It provides a
 named `input event <name>;` per processor (several are allowed, like streams)
 with one `event` handler per shape, a voice-bank suffix on node
 instantiations, and voice behavior declared as node annotations. MIDI byte
@@ -1123,7 +1132,7 @@ processor Voice {
 
 #### Shapes and payload fields
 
-The seven shapes a handler may select are fixed:
+The seven built-in shapes are:
 
 | Shape | Fields | Source |
 |-------|--------|--------|
@@ -1138,8 +1147,7 @@ The seven shapes a handler may select are fixed:
 All floats are normalized to `[0, 1]` except `.pitch` (MIDI note scale) and
 `.bendSemitones` (signed semitones). `.isLegato` is a `bool`, true only for a
 mono-mode legato continuation. Reading a field that does not belong to the
-handler's shape is a compile error naming the legal fields. There are no
-user-defined event types; structs cannot be used as event payloads.
+handler's shape is a compile error naming the legal fields.
 
 A `noteOn` handler can read `.bendSemitones` to start a freshly triggered
 voice at the bend already in effect: for a host note it is the note's total
@@ -1152,6 +1160,51 @@ node carries `.bendSemitones == 0` unless the emitter wrote one.
 Polyphonic aftertouch is *not* a separate shape: it folds into the affected
 note's `pressure`, so a patch handles per-note and channel aftertouch with
 one handler.
+
+#### Custom shapes
+
+Declare a shape at file scope, then use it on an ordinary event connection:
+
+```ydsp
+event Pulse { float level; int step; bool gate; }
+
+processor Trigger {
+    input stream x;
+    output event bus;
+    process {
+        if (x != 0.0) { emit Pulse (level: x, step: 7, gate: x > 0.0) -> bus; }
+    }
+}
+
+processor Hold {
+    input event bus;
+    output stream out;
+    state float held;
+    event bus (e: Pulse) {
+        held = 0.0;
+        if (e.gate) { held = e.level * float (e.step); }
+    }
+    process { out = held; }
+}
+
+graph G {
+    input stream x;
+    output stream y;
+    node t = Trigger;
+    node h = Hold;
+    connection { x -> t.x; t.bus -> h.bus; h.out -> y; }
+}
+```
+
+A program, including imports, can declare up to four uniquely named shapes.
+Names are shared across files; `midi` and the built-in shape names are reserved.
+Each payload has one to three distinct scalar fields of type `float`, `int`
+(both 32-bit) or `bool`. Supply each field exactly once, in any order. Values
+are not MIDI-normalized. Arrays, structs and 64-bit fields are not supported.
+
+Custom events use the same bounded queues and sample timing as MIDI events.
+They reach each voice with a matching handler without allocating a note.
+They stay inside the graph: the host's MIDI output ignores them.
 
 #### Handlers
 
@@ -1183,8 +1236,8 @@ processor Arp {
 }
 ```
 
-`<name>` is a channel identifier, not a shape: it need not equal any of the
-seven shape names, and a single `output event` channel may carry several
+`<name>` is a channel identifier, not a shape: it need not equal a shape
+name, and a single `output event` channel may carry several
 different shapes over its lifetime (one `emit <shape> (...) -> <name>;` per
 shape it emits). Every declared `output event` endpoint must be connected at
 least once. In a `connection { }` block, a node's `output event` wires to
@@ -1580,6 +1633,36 @@ graph MyPatch {
   site), and a graph mixing both is a hybrid - all three are the same `graph`
   construct.
 
+#### Node arrays
+
+Put a size on the **instance name** to replicate a processor or subgraph at
+compile time. Each element has its own state and parameters, initialized with
+the same overrides. This is distinct from `node v = Voice[8];`, which puts
+the size on the **target** and creates a runtime voice bank.
+
+```ydsp
+graph Parallel {
+    input stream x;
+    output stream first, mix;
+    node taps[4] = Delay (time = 0.25);
+    node gains[4] = Gain;
+    connection {
+        x -> taps.in;               // feed every tap
+        taps.out -> gains.in;       // pair matching indices
+        gains[0].out -> first;      // select one element
+        gains.out -> mix;           // sum all four outputs
+    }
+}
+```
+
+Sizes (1 to 256) and zero-based indices are integer literals. Use arrays in
+`connection` blocks, not `process =` algebra. Two whole arrays must have the
+same size. A single endpoint on either side fans out or receives all elements
+in index order, subject to the usual endpoint and summing rules. An inline
+delay applies separately to each expanded wire. Host parameter paths use the
+same indices, for example `gains[2].gain`. Expansion, including subgraph
+inlining, is limited to 4096 nodes and 65536 connections per graph.
+
 #### Feedback
 
 Every cycle needs at least one positive `float32` stream delay. For example,
@@ -1766,7 +1849,7 @@ endpoint_declaration = ("input" | "output") "stream"
     | "output" "parameter" type identifier [ annotations ] ";"
     | "input" "event" "midi" ";" ;
 
-node_declaration = "node" identifier "=" target_name
+node_declaration = "node" identifier [ "[" integer "]" ] "=" target_name
     [ "[" integer "]" ] [ "(" assignment_list ")" ]
     [ ("*" | "/") integer ] [ annotations ] ";" ;
 
@@ -1774,9 +1857,10 @@ target_name      = identifier { "." identifier } ;   (* a processor or a graph *
 
 connection_block = "connection" "{" { connection } "}" ;
 
-connection      = identifier ("." identifier)?
+connection_path = identifier [ [ "[" integer "]" ] "." identifier ] ;
+connection      = connection_path
     "->" [ "[" integer "]" "->" ]                  (* optional inline delay *)
-    identifier ("." identifier)? ";" ;
+    connection_path ";" ;
 
 process_definition = "process" "=" algebra_expression ";" ;
 
@@ -2063,14 +2147,18 @@ struct YdspEventContext {
     float   value;       // control value, 0..1
     int32_t index;       // control: CC number; programChange: program number
     int32_t flags;       // bit 0 = this noteOn continues a mono legato phrase
+    int32_t channel;     // zero-based MIDI channel
+    int32_t sampleOffset;
+    void*   outputEvents;
+    void*   traceQueue;
 };
 void eventHandler (YdspEventContext* ctx);   // the generated function
 ```
 
-Every shape shares this one payload block; the fields a shape does not carry
-are zero (see the shape table in [2.11](#211-events), which is the single
-source of truth). The IR addresses the payload by byte offset, so a shape may
-grow a field without a new opcode. A handler has full read/write access to its
+Every shape shares this one payload block. Custom shapes reuse the existing
+float and integer slots; only the fields of the selected shape are meaningful
+(see [2.11](#211-events)). The IR addresses the payload by byte offset.
+A handler has full read/write access to its
 voice's scalar *and* array state, and read access to the node's parameters.
 
 Because loops are statically bounded, recursion is absent, and every buffer is
@@ -2248,7 +2336,7 @@ actual block sizes, voices, events and host overhead.
   members) also have no defined meaning - every voice writes the same slot and
   the last voice wins.
 - An event endpoint's declared name is a channel identifier, not a shape: it
-  need not equal any of the seven shape names, and one channel may carry any
+  need not equal a shape name, and one channel may carry any
   number of different shapes over its lifetime (see [2.11](#211-events)).
   MIDI clock and transport, SysEx and MIDI 2.0 UMP are not decoded.
 - Under MPE, the number of concurrently sounding notes is capped by the

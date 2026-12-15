@@ -585,7 +585,15 @@ void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int 
 
     ctx.outputs = node.subBlockOutputs.data();
 
+    // Process kernels count from zero on every split. Handler emits already
+    // carry their triggering event's block-relative offset.
+    auto& entries = node.outputEventQueue.entries;
+    const auto first = entries.size();
     node.kernel (&ctx);
+
+    if (offset != 0)
+        for (size_t i = first; i < entries.size(); ++i)
+            entries[i].sampleOffset += offset;
 }
 
 //==============================================================================

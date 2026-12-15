@@ -290,7 +290,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
 
         case YdspStmtKind::emitStmt:
         {
-            const auto* shape = findEventShape (stmt.shapeName);
+            const auto* shape = findEventShape (stmt.shapeName, processor.customEventShapes);
 
             if (shape == nullptr)
             {
@@ -430,7 +430,7 @@ bool YdspIrBuilder::resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound
 
     if (stmt.endExpr->viewSize)
     {
-        out = { YdspLoopBoundKind::constant, findState (stmt.endExpr->children[0]->text)->arraySize };
+        out = { YdspLoopBoundKind::constant, resolveArrayView (*stmt.endExpr->children[0]).length };
         return true;
     }
 

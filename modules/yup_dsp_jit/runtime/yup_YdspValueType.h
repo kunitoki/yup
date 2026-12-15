@@ -99,8 +99,10 @@ enum class YdspEventShape
     programChange  // .program
 };
 
-/** The number of processor-scope event shapes (every shape but `midi`). */
-inline constexpr int numProcessorEventShapes = 7;
+/** Program-local shape tags follow the stable built-in MIDI tags. */
+inline constexpr int numBuiltinEventShapes = static_cast<int> (YdspEventShape::programChange);
+inline constexpr int maxCustomEventShapes = 4;
+inline constexpr int numProcessorEventShapes = numBuiltinEventShapes + maxCustomEventShapes;
 
 /** The dense 0-based index of a processor-scope shape, or -1 for `midi`.
 
@@ -108,7 +110,8 @@ inline constexpr int numProcessorEventShapes = 7;
 */
 inline constexpr int eventShapeIndex (YdspEventShape shape) noexcept
 {
-    return static_cast<int> (shape) - 1;
+    const auto tag = static_cast<int> (shape);
+    return tag > 0 && tag <= numProcessorEventShapes ? tag - 1 : -1;
 }
 
 //==============================================================================

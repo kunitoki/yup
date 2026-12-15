@@ -217,6 +217,7 @@ YdspNodeDecl cloneNode (const YdspNodeDecl& node)
     copy.instanceName = node.instanceName;
     copy.processorName = node.processorName;
     copy.location = node.location;
+    copy.arraySize = node.arraySize;
     copy.voiceCount = node.voiceCount;
     copy.rateMultiplier = node.rateMultiplier;
     copy.rateDivider = node.rateDivider;
@@ -263,6 +264,7 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
     auto copy = std::make_unique<YdspProgram>();
     copy->declares = program.declares;
     copy->imports = program.imports;
+    copy->eventShapes = program.eventShapes;
 
     for (const auto& constant : program.constants)
         copy->constants.push_back (cloneLet (constant));
@@ -288,6 +290,10 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
     `nsPrefix.scale (x)` once the declarations are prefixed. */
 void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const String& nsPrefix)
 {
+    // Shapes are shared by producers and consumers across the entire program.
+    for (auto& shape : importedProg.eventShapes)
+        prog.eventShapes.push_back (std::move (shape));
+
     // Imported program constants come first: the importing file's own
     // declarations may refer to them (e.g. `state float buf[fx.maxDelay];`).
     for (auto& importedConstant : importedProg.constants)

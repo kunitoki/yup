@@ -111,6 +111,115 @@ void dumpAsmOnFailure (const YdspAudioGraph& graph)
 
 //==============================================================================
 
+TEST (YdspJitGraphTests, NodeArraysZipAndSumIndependentInstances)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Sum {
+            input stream in;
+            output stream out;
+            input parameter float gain = 1.0;
+            state float total;
+            process { total = total + in * gain; out = total; }
+        }
+        graph G {
+            input stream x;
+            output stream first, mix;
+            node a[2] = Sum (gain = 2.0);
+            node b[2] = Sum;
+            connection {
+                x -> a.in;
+                a.out -> b.in;
+                b[0].out -> first;
+                b.out -> mix;
+            }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 3).wasOk());
+    graph->setParameter ("a[1].gain", 3.0f);
+
+    const float input[] { 1, 0, 1 };
+    const float* inputs[] { input };
+    float first[3] {}, mix[3] {};
+    float* outputs[] { first, mix };
+    runProcess32 (*graph, inputs, outputs, 3);
+    EXPECT_FLOAT_EQ (first[2], 8.0f);
+    EXPECT_FLOAT_EQ (mix[2], 20.0f);
+}
+
+TEST (YdspJitGraphTests, NodeArrayFeedbackUsesSeparateDelayLines)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Echo {
+            input stream in, previous;
+            output stream out;
+            process { out = in + previous; }
+        }
+        graph G {
+            input stream x, y;
+            output stream a, b;
+            node e[2] = Echo;
+            connection {
+                x -> e[0].in; y -> e[1].in;
+                e.out -> [1] -> e.previous;
+                e[0].out -> a; e[1].out -> b;
+            }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 3).wasOk());
+    const float x[] { 1, 0, 0 }, y[] { 0, 2, 0 };
+    const float* inputs[] { x, y };
+    float a[3] {}, b[3] {};
+    float* outputs[] { a, b };
+    runProcess32 (*graph, inputs, outputs, 3);
+    EXPECT_FLOAT_EQ (a[2], 1.0f);
+    EXPECT_FLOAT_EQ (b[2], 2.0f);
+}
+
+TEST (YdspJitGraphTests, RejectsInvalidNodeArraySizesAndConnections)
+{
+    const auto rejects = [] (String body, String diagnostic)
+    {
+        YdspCompiler compiler;
+        const auto result = compiler.compile (String (R"YDSP(
+            processor P { input stream in; output stream out; process { out = in; } }
+            graph G { input stream x; output stream y;
+        )YDSP") + body + " }");
+        EXPECT_FALSE (result.wasOk()) << body;
+        EXPECT_TRUE (compiler.getDiagnostics().toString().contains (diagnostic)) << compiler.getDiagnostics().toString();
+    };
+
+    rejects ("node a[0] = P; connection { x -> a.in; a.out -> y; }", "node array size");
+    rejects ("node a[257] = P; connection { x -> a.in; a.out -> y; }", "node array size");
+    rejects ("node a = P; connection { x -> a[0].in; a.out -> y; }", "not an array");
+    rejects ("node a[2] = P; connection { x -> a.in; a[2].out -> y; }", "out of range");
+    rejects ("node a[2] = P; node b[3] = P; connection { x -> a.in; a.out -> b.in; b.out -> y; }", "same size");
+    rejects ("node a[256] = P; connection { " + String::repeatedString ("x -> a.in; ", 256) + "a.out -> y; }", "expanded connection limit");
+}
+
+TEST (YdspJitGraphTests, NodeArrayLimitIncludesInlinedSubgraphs)
+{
+    YdspCompiler compiler;
+    const auto result = compiler.compile (R"YDSP(
+        processor Tone { output stream out; process { out = 1.0; } }
+        graph Layer {
+            output stream out;
+            node tones[17] = Tone;
+            connection { tones.out -> out; }
+        }
+        graph G [[ main ]] {
+            output stream out;
+            node layers[256] = Layer;
+            connection { layers.out -> out; }
+        }
+    )YDSP");
+    EXPECT_FALSE (result.wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("expanded node limit")) << compiler.getDiagnostics().toString();
+}
+
 TEST (YdspJitGraphTests, ArrayReadBackAfterWriteMatchesMemory)
 {
     YdspCompiler compiler;
@@ -8642,6 +8751,58 @@ TEST (YdspJitGraphTests, SplitMergeCarriesTheIdentityFanThroughToRealEdges)
 
 //==============================================================================
 // Node-to-node event routing: mid-loop drain, carry queue, midiOut delivery
+
+TEST (YdspJitGraphTests, RoutesTypedEventsAtTheTriggerSampleAcrossHandlerAndProcessEmits)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        event Pulse { float level; int step; bool gate; }
+        event Change { int delta; }
+        processor Source {
+            input stream trig;
+            output event bus;
+            process {
+                if (trig != 0.0) { emit Pulse (gate: trig > 0.0, step: 7, level: trig) -> bus; }
+            }
+        }
+        processor Relay {
+            input event bus;
+            output event next;
+            state bool pending;
+            event bus (e: Pulse) {
+                emit Pulse (level: e.level, step: e.step, gate: e.gate) -> next;
+                pending = true;
+            }
+            process {
+                if (pending) { emit Change (delta: -2) -> next; pending = false; }
+            }
+        }
+        processor Receiver {
+            input event bus;
+            output stream out;
+            state float held;
+            event bus (e: Pulse) {
+                held = e.level;
+                if (e.gate) { held = held + float (e.step); }
+            }
+            event bus (e: Change) { held = held + float (e.delta); }
+            process { out = held; }
+        }
+        graph G {
+            input stream trig;
+            output stream y;
+            node src = Source;
+            node relay = Relay;
+            node dst = Receiver;
+            connection { trig -> src.trig; src.bus -> relay.bus; relay.next -> dst.bus; dst.out -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    graph->prepare (44100.0, 8);
+
+    const auto out = fanRun (*graph, { { 0, 0, 0.5f, 0, 0, -3, 0, 0 } }, 1);
+    EXPECT_EQ ((std::vector<float> { 0, 0, 5.5f, 5.5f, 5.5f, -5, -5, -5 }), out[0]);
+}
 
 TEST (YdspJitGraphTests, RoutedNoteOnSoundsTheDestinationVoiceAtTheRoutedPitch)
 {

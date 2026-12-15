@@ -161,6 +161,9 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
 
 const YdspSymbolInfo* YdspSemanticAnalyzer::arrayViewArgument (const YdspExpr& expr) const
 {
+    if (expr.kind == YdspExprKind::call && expr.text == "slice" && expr.children.size() == 3)
+        return arrayViewArgument (*expr.children[0]);
+
     if (expr.kind != YdspExprKind::identifier)
         return nullptr;
 
@@ -174,6 +177,37 @@ const YdspSymbolInfo* YdspSemanticAnalyzer::arrayViewArgument (const YdspExpr& e
         return &info;
 
     return nullptr;
+}
+
+int YdspSemanticAnalyzer::validateSlice (YdspExpr& expr, const YdspSymbolInfo& source, YdspAnalyzedProcessor& proc)
+{
+    // A view parameter's actual length is known only at the call site.
+    if (expr.kind != YdspExprKind::call)
+        return source.kind == YdspSymbolKind::stateArray ? procStates[static_cast<size_t> (source.index)]->arraySize
+                                                        : std::numeric_limits<int32>::max();
+
+    const auto length = validateSlice (*expr.children[0], source, proc);
+    for (size_t i = 1; i <= 2; ++i)
+    {
+        auto& bound = *expr.children[i];
+        double value = 0;
+        if (! isIntValueType (analyzeExpr (bound, proc)) || ! tryConstantFold (bound, value)
+            || value != std::floor (value) || value < (i == 1 ? 0 : 1) || value > std::numeric_limits<int32>::max())
+        {
+            error (bound.location, i == 1 ? "Slice offset must be a non-negative constant integer"
+                                          : "Slice length must be a positive constant integer");
+            return 0;
+        }
+        bound.kind = YdspExprKind::intLiteral;
+        bound.integer = static_cast<int64> (value);
+        bound.children.clear();
+        bound.text.clear();
+    }
+
+    if (length > 0 && expr.children[1]->integer + expr.children[2]->integer > length)
+        error (expr.location, "Slice range is out of bounds");
+
+    return static_cast<int> (expr.children[2]->integer);
 }
 
 bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType, const YdspFuncDecl** tuple)

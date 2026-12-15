@@ -106,7 +106,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     {
         if (decl.viewParams.contains (i))
         {
-            views.emplace (decl.params[i].first, findState (expr.children[i]->text));
+            views.emplace (decl.params[i].first, resolveArrayView (*expr.children[i]));
             continue;
         }
 

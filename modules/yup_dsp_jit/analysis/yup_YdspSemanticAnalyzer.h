@@ -72,7 +72,8 @@ private:
     void applySmoothingAnnotations (YdspProcessorDecl& processor);
 
     //==============================================================================
-    std::unique_ptr<YdspAnalyzedProcessor> analyzeProcessor (const YdspProcessorDecl& decl);
+    void analyzeEventShapes (YdspAnalyzedProgram& program);
+    std::unique_ptr<YdspAnalyzedProcessor> analyzeProcessor (const YdspProcessorDecl& decl, Span<const YdspEventShapeDesc> shapes = {});
 
     void analyzeStatement (const YdspStmt& stmt, YdspAnalyzedProcessor& proc);
     YdspValueType analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple = nullptr);
@@ -135,6 +136,7 @@ private:
     void analyzeProgramFunctions (YdspProgram& program, std::vector<YdspAnalyzedFunc>& out);
     void validateFunctionBodies (const std::vector<YdspAnalyzedFunc>& functions, YdspAnalyzedProcessor& proc);
     [[nodiscard]] const YdspSymbolInfo* arrayViewArgument (const YdspExpr& expr) const;
+    int validateSlice (YdspExpr& expr, const YdspSymbolInfo& source, YdspAnalyzedProcessor& proc);
     [[nodiscard]] bool resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType, const YdspFuncDecl** tuple);
 
     void registerFunctions (const std::vector<YdspFuncDecl>& declarations, std::vector<YdspAnalyzedFunc>& functions);

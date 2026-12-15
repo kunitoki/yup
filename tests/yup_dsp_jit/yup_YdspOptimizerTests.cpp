@@ -1038,7 +1038,7 @@ TEST (YdspOptimizerTests, AcceptsViewSizeAsAStaticLoopBound)
         processor P {
             input stream in; output stream out;
             state int table[8];
-            process { out = in + float (sum (table)); }
+            process { out = in + float (sum (table) + sum (slice (table, 2, 4))); }
         }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP",
@@ -1047,6 +1047,68 @@ TEST (YdspOptimizerTests, AcceptsViewSizeAsAStaticLoopBound)
     const auto& fn = *ir->kernels.front();
     EXPECT_GT (countInst (fn, YdspIrOp::loadStateArrayI), 0);
     EXPECT_EQ (0, countInst (fn, YdspIrOp::ltUI));
+}
+
+TEST (YdspOptimizerTests, ChecksForwardedSlicesRelativeToTheirOwnBounds)
+{
+    const auto source = R"YDSP(
+        func get (a: float[], i: int): float { return a[i] + float (size (a)); }
+        func read (a: float[], i: int): float { return get (a, i); }
+        func middle (a: float[], i: int): float { return read (slice (a, 1, 2), i); }
+        processor P {
+            input stream in; output stream out;
+            state float table[] = { 1.0, 2.0, 3.0, 4.0, 5.0 };
+            process {
+                table[2] = in;
+                out = middle (slice (table, 1, 4), int (in)) + float (size (slice (table, 0, 1)));
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (1u, fn.stateArrays.size());
+    YdspCCodegen::Options options;
+    options.functionName = "readSlice";
+    EXPECT_TRUE (YdspCCodegen::compile (fn, options, diagnostics).isNotEmpty()) << diagnostics.toString();
+
+    YdspCompiler compiler;
+    auto result = compiler.compile (source);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    graph->prepare (48000.0, 4);
+    const float input[] { -1, 0.5f, 1, 2 };
+    float output[4] {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 4 }));
+    const float expected[] { 3, 3.5f, 7, 3 };
+    for (size_t i = 0; i < std::size (expected); ++i)
+        EXPECT_FLOAT_EQ (expected[i], output[i]) << "index " << input[i];
+}
+
+TEST (YdspOptimizerTests, RejectsInvalidSliceRanges)
+{
+    for (const auto* range : { "-1, 1", "0, 0", "1, 2", "2147483647, 2", "i, 1", "0, 1.0" })
+    {
+        YdspDiagnostics diagnostics;
+        buildIr (String (R"YDSP(
+            func first (a: float[]): float { return a[0]; }
+            func read (a: float[], i: int): float { return first (slice (a, )YDSP") + range + R"YDSP()); }
+            processor P {
+                input stream in; output stream out;
+                state float table[8];
+                process { out = read (slice (table, 1, 2), int (in)); }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << range;
+        EXPECT_TRUE (diagnostics.toString().containsIgnoreCase ("slice")) << diagnostics.toString();
+    }
 }
 
 TEST (YdspOptimizerTests, RejectsViewWritesAndMismatchedArguments)

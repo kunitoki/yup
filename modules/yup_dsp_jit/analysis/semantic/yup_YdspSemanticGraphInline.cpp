@@ -186,6 +186,16 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
     // analyzed in dependency order), so no placeholder can appear among the
     // nodes this loop appends and a single forward sweep is enough.
     std::vector<bool> dead (graph.nodes.size(), false);
+    size_t liveNodes = graph.nodes.size();
+
+    const auto exceedsConnectionLimit = [&] (uint64 count)
+    {
+        if (count <= YdspInputLimits::maxGraphConnections)
+            return false;
+
+        error (decl.location, "Graph exceeds the expanded connection limit");
+        return true;
+    };
 
     // One distinct group id per banked placeholder spliced into this graph, so
     // members of different banks never share an id (ids are graph-local).
@@ -200,6 +210,13 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
 
         const auto& sub = analyzedGraphs[static_cast<size_t> (subgraphIndex)];
         const auto placeholder = static_cast<int> (k);
+
+        liveNodes = liveNodes - 1 + sub.nodes.size();
+        if (liveNodes > YdspInputLimits::maxGraphNodes)
+        {
+            error (decl.location, "Graph exceeds the expanded node limit");
+            return;
+        }
 
         const int base = static_cast<int> (graph.nodes.size());
         const String prefix = graph.nodes[k].instanceName + ".";
@@ -319,6 +336,9 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
             // vanishes, as it did before. The parent's connectivity check has
             // already rejected that, so this only unwinds an already-reported
             // error.
+            if (exceedsConnectionLimit (splicedEdges.size() + static_cast<uint64> (sources.size()) * dests.size()))
+                return;
+
             for (const auto& source : sources)
             {
                 for (const auto& dest : dests)
@@ -495,6 +515,9 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
                 eventDests.push_back ({ edge.dstNode + base, edge.dstEndpoint, -1 });
             }
 
+            if (exceedsConnectionLimit (splicedEventEdges.size() + static_cast<uint64> (eventSources.size()) * eventDests.size()))
+                return;
+
             for (const auto& source : eventSources)
             {
                 for (const auto& dest : eventDests)
@@ -520,6 +543,9 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
 
         eventEdges.insert (eventEdges.end(), splicedEventEdges.begin(), splicedEventEdges.end());
         graph.eventEdges = std::move (eventEdges);
+
+        if (exceedsConnectionLimit (graph.edges.size() + graph.valueEdges.size() + graph.meterEdges.size() + graph.eventEdges.size()))
+            return;
 
         dead[k] = true;
         inlinedAny = true;

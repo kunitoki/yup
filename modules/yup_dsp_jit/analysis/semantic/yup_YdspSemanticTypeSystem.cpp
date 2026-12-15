@@ -590,6 +590,7 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
     }
 
     preprocessProgram (*analyzed->ast);
+    analyzeEventShapes (*analyzed);
 
     if (diagnostics.hasErrors())
         return nullptr;
@@ -601,7 +602,7 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
 
     for (const auto& processorDecl : analyzed->ast->processors)
     {
-        auto proc = analyzeProcessor (processorDecl);
+        auto proc = analyzeProcessor (processorDecl, analyzed->customEventShapes);
         analyzed->processors.push_back (std::move (*proc));
     }
 

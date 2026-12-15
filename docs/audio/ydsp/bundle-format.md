@@ -89,7 +89,7 @@ source-only bundles must be regenerated.
 | Field | Encoding | Current value |
 |---|---|---|
 | Language version | int32 | 5 |
-| Graph/runtime ABI | int32 | 2 |
+| Graph/runtime ABI | int32 | 3 |
 | Native ABI | int32 | 2 |
 | Codegen revision | int32 | 17 |
 | Fast math | byte | 0 or 1 |
@@ -102,6 +102,11 @@ source-only bundles must be regenerated.
 loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
+
+Graph/runtime ABI 3 expands each event input's handler table from seven
+to eleven slots for program-defined shapes. Regenerate older bundles and
+rebuild applications that use generated graph metadata. The C kernel ABI
+and native calling convention are unchanged.
 
 Codegen revision 17 changes scratch storage for strict three-stage loops and
 adds the paired vector sine/cosine symbol. Regenerate older bundles.
@@ -120,7 +125,8 @@ Widening an actual `float32` value is unchanged. Regenerate older bundles.
 
 Language version 5 adds function overloads, typed multiple results, processor
 specialization by primitive type and integer constants, scalar-field value
-structs, read-only array views and causal stream feedback.
+structs, read-only array views and slices, node arrays, causal stream
+feedback and custom event shapes.
 Regenerate bundles made with earlier language versions.
 
 Language version 4 adds integer/boolean match statements. Codegen revision 13

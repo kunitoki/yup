@@ -64,8 +64,10 @@ processor Filter (Taps: int = 8, Sample: type = float64) {
 
     process {
         history[cursor] = in;
-        let window = Window (cursor, Taps - 1);
-        out = convolve (window, weights, history);
+        let head = Window (cursor, Taps - 1);
+        let tail = Window (cursor - 4, Taps - 1);
+        out = convolve (head, slice (weights, 0, 4), history)
+            + convolve (tail, slice (weights, 4, Taps - 4), history);
         cursor = (cursor + 1) & (Taps - 1);
     }
 }
@@ -76,12 +78,32 @@ processor Echo {
     process { wet = dry + 0.5 * previous; }
 }
 
+event Level { float value; int factor; bool enabled; }
+
+processor Trigger {
+    input stream in;
+    output event changes;
+    process {
+        if (in != 0.0) { emit Level (enabled: in > 0.0, factor: -3, value: in) -> changes; }
+    }
+}
+
+processor Hold {
+    input event changes;
+    output stream out;
+    state float held;
+    event changes (e: Level) { held = e.enabled ? e.value * float (e.factor) : 0.0; }
+    process { out = held; }
+}
+
 graph YdspPowerPatch {
     input stream x, n;
-    output stream y, z, expOut, logOut, echoOut, filtered;
+    output stream y, z, expOut, logOut, echoOut, filtered, response, held;
     node powers = Powers;
-    node filter = Filter (Taps = 16, Sample = float32);
+    node filter[2] = Filter (Taps = 16, Sample = float32);
     node echo = Echo;
+    node trigger = Trigger;
+    node hold = Hold;
     connection {
         x -> powers.base;
         n -> powers.exponent;
@@ -92,7 +114,12 @@ graph YdspPowerPatch {
         x -> echo.dry;
         echo.wet -> [3] -> echo.previous;
         echo.wet -> echoOut;
-        x -> filter.in;
-        filter.out -> filtered;
+        x -> filter[0].in;
+        filter[0].out -> filtered;
+        n -> filter[1].in;
+        filter[1].out -> response;
+        n -> trigger.in;
+        trigger.changes -> hold.changes;
+        hold.out -> held;
     }
 }
