@@ -26,7 +26,7 @@
 
     ID:                   yup_expression
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP Expression
     description:          A statically typed expression language, compiled once and evaluated per row or in batches.
     website:              https://github.com/kunitoki/yup

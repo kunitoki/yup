@@ -26,7 +26,7 @@
 
     ID:                   yup_javascript
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP Javascript
     description:          A Javascript interpreter to run scripts on YUP variants and objects.
     website:              https://github.com/kunitoki/yup

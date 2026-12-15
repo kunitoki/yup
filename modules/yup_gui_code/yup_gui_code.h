@@ -26,7 +26,7 @@
 
     ID:                   yup_gui_code
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP GUI Code Editor
     description:          The YUP code editor, with its document, tokenisers, syntax definitions and find bar.
     website:              https://github.com/kunitoki/yup

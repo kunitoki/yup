@@ -2,36 +2,48 @@
 
 New to YUP? Start here.
 
-## Start from the template
+## Create a project
 
-The quickest way to start a project is the
-[YUP template](https://github.com/kunitoki/yup-template): a working repository
-where one source tree builds a standalone application and an audio plugin (CLAP,
-VST3, AU, AUv3, LV2, AAX and standalone), with tests, benchmarks, installer
-packaging and CI for every platform already set up. Keep both targets, or turn
-one off with `-DBUILD_APP=OFF` / `-DBUILD_PLUGIN=OFF`.
+The quickest way to start is the [`yup` CLI](../build-system/cli.md), which
+creates a project from the
+[YUP template](https://github.com/kunitoki/yup-template): one source tree that
+builds a standalone application and an audio plugin (CLAP, VST3, AU, AUv3, LV2,
+AAX and standalone), with tests, benchmarks, installer packaging and CI for
+every platform already set up.
 
-1. Click [Use this template](https://github.com/kunitoki/yup-template/generate)
-   on GitHub to create your own repository from it, rather than forking it.
-2. Clone your repository with its submodules, since YUP comes along as a git
-   submodule:
+1. Install the tool, on macOS and Linux:
 
    ```sh
-   git clone --recursive https://github.com/<you>/<your-project>.git
+   curl -fsSL https://raw.githubusercontent.com/kunitoki/yup-cli/main/install.sh | sh
    ```
 
-3. Set the project, product and company names at the top of `CMakeLists.txt`.
-4. Build it with the [`just`](https://github.com/casey/just) recipes (`just mac`,
-   `just win` or `just linux` to generate the project, then `just build`), or
-   with CMake directly:
+   or on Windows, in PowerShell:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/kunitoki/yup-cli/main/install.ps1 | iex
+   ```
+
+2. Create the project, with your names in it. `--template` takes `plugin`,
+   `app`, or `app-plugin` for both:
 
    ```sh
-   cmake -G "Ninja Multi-Config" -B build/ninja
-   cmake --build build/ninja --config Release --target <PROJECT_NAME>_all
+   yup new MySynth --template plugin
+   cd MySynth
    ```
 
-The template [README](https://github.com/kunitoki/yup-template#readme) covers
-testing, packaging and every configuration option.
+3. Build and run it, with the tool or with CMake alone:
+
+   ```sh
+   yup run
+   ```
+
+The names and the version of the project are in `yup.yaml`, with the modules it
+depends on: `yup add yup_dsp` adds one, and `yup add <name>` takes a community
+module from the [marketplace](https://kunitoki.github.io/yup-marketplace/).
+YUP itself is pinned in `yup.lock`, and `yup update yup` moves it.
+[Projects and packages](../build-system/cli.md) has the rest, and the template
+[README](https://github.com/kunitoki/yup-template#readme) covers testing,
+packaging and every configuration option.
 
 ## Try the examples
 
@@ -51,6 +63,7 @@ The repository ships with working example apps you can build immediately:
 
 ## Build something
 
+- [Projects and packages with the `yup` CLI](../build-system/cli.md)
 - [Building standalone applications](../build-system/building-standalone.md)
 - [Building audio plugins](../build-system/building-plugins.md)
 - [CMake API reference](../build-system/cmake-api.md)

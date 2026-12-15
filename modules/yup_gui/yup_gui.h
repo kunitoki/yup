@@ -26,7 +26,7 @@
 
     ID:                   yup_gui
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP Graphical User Interface
     description:          The essential set of basic YUP user interface.
     website:              https://github.com/kunitoki/yup
