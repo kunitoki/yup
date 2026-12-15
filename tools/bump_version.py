@@ -29,6 +29,7 @@ Updates:
   4. tests/CMakeLists.txt                           (target_version variable)
   5. cmake/tools/*/CMakeLists.txt                   (target_version variable)
   6. examples/*/CMakeLists.txt                      (target_version variable)
+  7. website/src/demos/CMakeLists.txt               (target_version variable)
 
 Usage:
   bump_version.py 1.1.0                     # Set exact version
@@ -50,13 +51,14 @@ ROOT = Path(__file__).resolve().parent.parent
 STANDARD_HEADER = ROOT / "modules/yup_core/system/yup_StandardHeader.h"
 MODULE_HEADERS = sorted(ROOT.glob("modules/yup_*/yup_*.h"))
 PACKAGE_JSON = sorted(
-    list(ROOT.glob("modules/tools/*/package.json"))
-    + list(ROOT.glob("modules/tools/*/package-lock.json"))
+    list(ROOT.glob("modules/*/tools/*/package.json"))
+    + list(ROOT.glob("modules/*/tools/*/package-lock.json"))
 )
 CMAKE_FILES = sorted(
     list(ROOT.glob("tests/CMakeLists.txt"))
     + list(ROOT.glob("cmake/tools/*/CMakeLists.txt"))
     + list(ROOT.glob("examples/*/CMakeLists.txt"))
+    + list(ROOT.glob("website/src/demos/CMakeLists.txt"))
 )
 
 

@@ -3,7 +3,7 @@
     <head>
         <!-- @head -->
         <title>Modules - YUP!</title>
-        <meta name="description" content="The YUP module catalog: core, audio, graphics, UI and tooling." />
+        <meta name="description" content="The YUP module catalog: core, audio, graphics, UI, 3D and tooling." />
     </head>
     <body>
         <!-- @chrome -->
@@ -33,6 +33,11 @@
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_simd" target="_blank" rel="noopener">yup_simd</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_simd" target="_blank" rel="noopener">source</a></h3>
                         <p data-filter-text>Vectorized math across SSE, AVX, FMA, NEON and Accelerate, wrapping xsimd behind a YUP-friendly API.</p>
                         <p class="muted">needs yup_core, xsimd</p>
+                    </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_expression" target="_blank" rel="noopener">yup_expression</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_expression" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>A statically typed expression language, compiled once and evaluated per row or in batches without allocating, for formulas and data-driven drawing.</p>
+                        <p class="muted">needs yup_core</p>
                     </li>
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_data_model" target="_blank" rel="noopener">yup_data_model</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_data_model" target="_blank" rel="noopener">source</a></h3>
@@ -107,8 +112,8 @@
                     </li>
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_audio_plugin_host" target="_blank" rel="noopener">yup_audio_plugin_host</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_audio_plugin_host" target="_blank" rel="noopener">source</a></h3>
-                        <p data-filter-text>In-process hosting of third-party VST3, CLAP, LV2 and AU plugins.</p>
-                        <p class="muted">needs yup_audio_processors</p>
+                        <p data-filter-text>Hosting of third-party VST3, CLAP, LV2 and AU plugins, in-process or sandboxed in a process of their own, with cached scans that survive crashing plugins.</p>
+                        <p class="muted">needs yup_audio_processors, sqlite3_library</p>
                     </li>
                 </ul>
             </section>
@@ -129,7 +134,7 @@
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_graphics" target="_blank" rel="noopener">yup_graphics</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_graphics" target="_blank" rel="noopener">source</a></h3>
                         <p data-filter-text>2D drawing and windowed rendering on the RHI and Rive: paths, fonts, SVG, imaging and offscreen GPU canvases.</p>
-                        <p class="muted">needs yup_core, yup_simd, yup_rhi, yup_shading, rive, libclipper2</p>
+                        <p class="muted">needs yup_core, yup_expression, yup_simd, yup_rhi, yup_shading, rive, libclipper2</p>
                     </li>
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_animation" target="_blank" rel="noopener">yup_animation</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_animation" target="_blank" rel="noopener">source</a></h3>
@@ -154,7 +159,7 @@
                     </li>
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_gui_widgets" target="_blank" rel="noopener">yup_gui_widgets</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_gui_widgets" target="_blank" rel="noopener">source</a></h3>
-                        <p data-filter-text>Buttons, labels, text editors, sliders, combo boxes, lists, trees, tabs and scrolling.</p>
+                        <p data-filter-text>Buttons, labels, text editors, sliders, joysticks, combo boxes, lists, trees, tabs, dividers and scrolling.</p>
                         <p class="muted">needs yup_gui</p>
                     </li>
                     <li data-module>
@@ -168,6 +173,16 @@
                         <p class="muted">needs yup_gui_widgets</p>
                     </li>
                     <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_gui_markup" target="_blank" rel="noopener">yup_gui_markup</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_gui_markup" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>YUI, the declarative language of .yui files: documents building component trees with their styles, drawings and reactive bindings, with hot reload and an SVG importer.</p>
+                        <p class="muted">needs yup_gui</p>
+                    </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_artboard" target="_blank" rel="noopener">yup_artboard</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_artboard" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>Rive artboards as components, with state machines, node access and ViewModel data binding.</p>
+                        <p class="muted">needs yup_gui, rive</p>
+                    </li>
+                    <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_audio_gui" target="_blank" rel="noopener">yup_audio_gui</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_audio_gui" target="_blank" rel="noopener">source</a></h3>
                         <p data-filter-text>Keyboards, meters, spectrum analyzers, and waveforms and audio-graph editor views when their modules are linked, bridging the UI and audio stacks.</p>
                         <p class="muted">needs yup_audio_basics, yup_audio_processors, yup_dsp, yup_gui_widgets</p>
@@ -176,7 +191,23 @@
             </section>
 
             <section class="part wide" data-group>
-                <h2 class="label"><span>05</span>Tooling<span class="blurb">Drive YUP from Python, and talk to language models.</span></h2>
+                <h2 class="label"><span>05</span>3D<span class="blurb">Scenes, models and a physically based renderer on the RHI.</span></h2>
+                <ul class="modules">
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_3d" target="_blank" rel="noopener">yup_3d</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_3d" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>3D scenes as a small entity-component system: meshes, materials, cameras and lights, with animation and glTF 2.0 loading.</p>
+                        <p class="muted">needs yup_rhi, yup_graphics, tinygltf</p>
+                    </li>
+                    <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_renderer" target="_blank" rel="noopener">yup_renderer</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_renderer" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>The PBR renderer of yup_3d scenes, on a raster and a full (deferred, temporal) tier, with post effects, custom material shaders and the components showing a scene in an interface or a .yui document.</p>
+                        <p class="muted">needs yup_3d, yup_gui</p>
+                    </li>
+                </ul>
+            </section>
+
+            <section class="part wide" data-group>
+                <h2 class="label"><span>06</span>Tooling<span class="blurb">Drive YUP from Python, and talk to language models.</span></h2>
                 <ul class="modules">
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_python" target="_blank" rel="noopener">yup_python</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_python" target="_blank" rel="noopener">source</a></h3>
