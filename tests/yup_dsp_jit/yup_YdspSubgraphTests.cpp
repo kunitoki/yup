@@ -541,7 +541,7 @@ TEST (YdspSubgraphTests, RejectsMonoModeOnAVoiceBankOfAGraph)
     EXPECT_TRUE (message.contains ("'mode: mono'"));
 }
 
-TEST (YdspSubgraphTests, RejectsNestedVoiceBanks)
+TEST (YdspSubgraphTests, RejectsNestedVoiceBanksWithMixedVoiceDomains)
 {
     const auto message = subgraphCompileError (R"YDSP(
         processor PitchVoice {
@@ -587,12 +587,12 @@ TEST (YdspSubgraphTests, RejectsOversamplingAGraph)
     EXPECT_TRUE (message.contains ("oversampling"));
 }
 
-TEST (YdspSubgraphTests, RejectsAGraphWithAnEventInputUsedAsANode)
+TEST (YdspSubgraphTests, RejectsUnbankedEventDestinationsInAPlainSubgraph)
 {
     const auto message = subgraphCompileError (R"YDSP(
         processor Tap { input event midi; process { } }
         graph Sub { input event midi; input stream in; output stream out; node a = Gain; node t = Tap; connection { in -> a.in; a.out -> out; midi -> t.midi; } }
-        graph Main [[ main ]] { input stream x; output stream y; node s = Sub; connection { x -> s.in; s.out -> y; } }
+        graph Main [[ main ]] { input event midi; input stream x; output stream y; node s = Sub; connection { midi -> s.midi; x -> s.in; s.out -> y; } }
     )YDSP");
 
     EXPECT_TRUE (message.contains ("event input"));
@@ -1055,6 +1055,67 @@ void runInputMidiMonoBlock (YdspAudioGraph& graph,
 }
 
 } // namespace
+
+TEST (YdspSubgraphTests, NestedVoiceBanksMultiplyCapacityAndKeepSiblingGroupsIndependent)
+{
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
+        processor Voice {
+            input event midi; output stream out; state float level;
+            event midi (e: noteOn) { level = 1.0; }
+            process { out = level; }
+        }
+        graph Chain {
+            input event midi; output stream out;
+            node v = Voice; node gain = Gain;
+            connection { midi -> v.midi; v.out -> gain.in; gain.out -> out; }
+        }
+        graph Layer {
+            input event midi; output stream out; node bank = Chain[2];
+            connection { midi -> bank.midi; bank.out -> out; }
+        }
+        graph Main [[ main ]] {
+            input event midi; output stream out;
+            node a = Layer[2]; node b = Layer;
+            connection { midi -> a.midi; midi -> b.midi; a.out -> out; b.out -> out; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 5).wasOk());
+    graph->setParameter ("b.bank.gain.g", 3.0f);
+    MidiBuffer midi;
+    for (int i = 0; i < 5; ++i)
+        midi.addEvent (MidiMessage::noteOn (1, 60 + i, 0.8f), i);
+    std::vector<float> out;
+    runMidiMonoBlock (*graph, &midi, out, 5);
+    EXPECT_EQ ((std::vector<float> { 5, 10, 12, 14, 14 }), out);
+    EXPECT_EQ (4, graph->getActiveVoiceCount ("a.bank.v"));
+    EXPECT_EQ (2, graph->getActiveVoiceCount ("b.bank.v"));
+    graph->reset();
+    runMidiMonoBlock (*graph, nullptr, out, 5);
+    EXPECT_EQ (std::vector<float> (5), out);
+}
+
+TEST (YdspSubgraphTests, RejectsExcessiveNestedVoiceProductsAndConflictingPolicies)
+{
+    const String source = R"YDSP(
+        processor V {
+            input event midi; output stream out; state float s;
+            event midi (e: noteOn) { s = e.pitch; }
+            process { out = s; }
+        }
+        graph Layer {
+            input event midi; output stream out; node v = V[16];
+            connection { midi -> v.midi; v.out -> out; }
+        }
+        graph Main [[ main ]] {
+            input event midi; output stream out; node layer = Layer[17];
+            connection { midi -> layer.midi; layer.out -> out; }
+        }
+    )YDSP";
+    EXPECT_TRUE (subgraphCompileError (source).contains ("must not exceed 256"));
+    EXPECT_TRUE (subgraphCompileError (source.replace ("Layer[17]", "Layer[2] [[ stealing: newest ]]")).contains ("same stealing policy"));
+}
 
 TEST (YdspSubgraphTests, CrossVoiceSimdPolySynthMatchesScalarBaselineAcrossVoiceCountsAndEvents)
 {

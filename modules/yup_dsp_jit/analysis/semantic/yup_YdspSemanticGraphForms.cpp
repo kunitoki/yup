@@ -580,7 +580,8 @@ struct AlgebraTerminal
         graphInput,
         graphOutput,
         nodeInput,
-        nodeOutput
+        nodeOutput,
+        passThrough
     };
 
     Kind kind = Kind::graphInput;
@@ -779,6 +780,7 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
     };
 
     size_t wireCount = 0;
+    std::vector<std::vector<AlgebraWire>> passInputs;
     const auto connect = [&] (AlgebraValue& value, const AlgebraBundle& sources, const AlgebraBundle& destinations, int delay)
     {
         const auto count = static_cast<uint64> (sources.size()) * destinations.size();
@@ -977,15 +979,17 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
 
                 if (a.isIdentity != b.isIdentity)
                 {
-                    error (expr.location,
-                           "'_' cannot be combined with another operand inside ',' in this version: the identity contributes no ports of its own, "
-                           "so the result would claim an arity nothing backs. Route the pass-through with an explicit 'connection' block instead");
-
-                    AlgebraValue result;
-                    result.isIdentity = true;
-                    result.inArity = a.inArity + b.inArity;
-                    result.outArity = a.outArity + b.outArity;
-                    return result;
+                    // Keep the identity's position until both sides of the parallel path are wired.
+                    auto& pass = a.isIdentity ? a : b;
+                    pass.inPorts.resize (static_cast<size_t> (pass.inArity));
+                    pass.outPorts.resize (static_cast<size_t> (pass.outArity));
+                    for (int i = 0; i < std::max (pass.inArity, pass.outArity); ++i)
+                    {
+                        const AlgebraTerminal terminal { AlgebraTerminal::Kind::passThrough, -1, static_cast<int> (passInputs.size()) };
+                        passInputs.emplace_back();
+                        pass.inPorts[static_cast<size_t> (i % pass.inArity)].push_back (terminal);
+                        pass.outPorts[static_cast<size_t> (i % pass.outArity)].push_back (terminal);
+                    }
                 }
 
                 AlgebraValue result;
@@ -1048,6 +1052,53 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
     auto root = resolve (*decl.algebraRoot);
     if (diagnostics.hasErrors())
         return;
+
+    if (! passInputs.empty())
+    {
+        std::vector<bool> consumed (passInputs.size());
+        for (const auto& wire : root.wires)
+            if (wire.dest.kind == AlgebraTerminal::Kind::passThrough)
+                passInputs[static_cast<size_t> (wire.dest.streamIndex)].push_back (wire);
+
+        // Trace each real destination back to its producers in authored summation order.
+        std::vector<AlgebraWire> resolved, pending;
+        size_t expanded = 0;
+        for (const auto& wire : root.wires)
+        {
+            if (wire.dest.kind == AlgebraTerminal::Kind::passThrough)
+                continue;
+
+            pending.push_back (wire);
+            while (! pending.empty())
+            {
+                const auto next = pending.back();
+                pending.pop_back();
+                if (next.source.kind != AlgebraTerminal::Kind::passThrough)
+                {
+                    resolved.push_back (next);
+                    continue;
+                }
+
+                const auto index = static_cast<size_t> (next.source.streamIndex);
+                consumed[index] = true;
+                const auto& inputs = passInputs[index];
+                expanded += inputs.size();
+                if (expanded > YdspInputLimits::maxGraphConnections)
+                    return error (decl.location, "Identity routing is cyclic or exceeds the expanded connection limit");
+
+                for (auto it = inputs.rbegin(); it != inputs.rend(); ++it)
+                    pending.push_back ({ it->source, next.dest, next.delaySamples + it->delaySamples });
+            }
+        }
+        for (size_t i = 0; i < passInputs.size(); ++i)
+            if (passInputs[i].empty() || ! consumed[i])
+                return error (decl.location, "Unconnected identity in parallel graph expression");
+
+        if (resolved.size() > YdspInputLimits::maxGraphConnections)
+            return error (decl.location, "Graph exceeds the expanded connection limit");
+
+        root.wires = std::move (resolved);
+    }
 
     if (root.isIdentity)
     {

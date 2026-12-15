@@ -214,11 +214,6 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
                 if (! nodeDecl.annotations.empty())
                     error (nodeDecl.location,
                            "Node '" + nodeDecl.instanceName + "': voice annotations are only supported on graphs instantiated as a voice bank ([N]) in this version");
-
-                for (const auto& endpoint : subgraph->endpoints)
-                    if (endpoint.kind == YdspEndpointKind::inputEvent)
-                        error (nodeDecl.location,
-                               "Graph '" + nodeDecl.processorName + "' declares an event input, so it can only be a main graph and not a node");
             }
             else
             {
@@ -251,28 +246,6 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
 
                 if (! outputsAreFloat32)
                     error (nodeDecl.location, "Node '" + nodeDecl.instanceName + "': a graph used as a voice bank ([N]) must declare float32 output streams in this version");
-
-                bool hasEventHandlerMember = false;
-
-                for (const auto& memberDecl : subgraph->nodes)
-                {
-                    for (const auto& candidate : program.processors)
-                    {
-                        if (candidate.decl != nullptr
-                            && candidate.decl->name == memberDecl.processorName
-                            && ! candidate.eventHandlers.empty())
-                        {
-                            hasEventHandlerMember = true;
-                            break;
-                        }
-                    }
-
-                    if (hasEventHandlerMember)
-                        break;
-                }
-
-                if (! hasEventHandlerMember)
-                    error (nodeDecl.location, "Node '" + nodeDecl.instanceName + "': a graph used as a voice bank ([N]) must contain at least one node that declares an event handler");
             }
         }
         else

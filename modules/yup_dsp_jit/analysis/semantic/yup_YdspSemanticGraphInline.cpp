@@ -222,8 +222,37 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
         const String prefix = graph.nodes[k].instanceName + ".";
         const auto placeholderParams = graph.nodes[k].paramDefaults;
 
-        const bool banked = graph.nodes[k].voiceCount > 1;
+        const auto& instance = graph.nodes[k];
+        const bool banked = instance.voiceCount > 1;
         const int bankGroupIndex = banked ? nextGroupIndex++ : -1;
+        std::unordered_map<int, int> groupRemap;
+
+        // Only the flattened members reveal whether a wrapper owns a single voice pool.
+        if (banked)
+        {
+            if (std::none_of (sub.nodes.begin(), sub.nodes.end(), [] (const auto& n) { return n.isEventDriven; }))
+                return error (decl.location, "Node '" + instance.instanceName + "': a graph used as a voice bank ([N]) must contain at least one node that declares an event handler");
+
+            const auto& first = sub.nodes.front();
+            for (const auto& member : sub.nodes)
+            {
+                if (member.voiceCount != first.voiceCount || member.voiceGroupIndex != first.voiceGroupIndex
+                    || (member.voiceCount > 1 && member.voiceGroupIndex < 0 && sub.nodes.size() > 1))
+                    return error (decl.location, "Node '" + instance.instanceName + "': nested voice banks must share a single inner voice group");
+
+                if (member.voiceCount > 256 / instance.voiceCount)
+                    return error (decl.location, "Node '" + instance.instanceName + "': the nested voice count must not exceed 256");
+
+                if (member.voiceCount > 1 && member.stealing != instance.stealing)
+                    return error (decl.location, "Node '" + instance.instanceName + "': nested voice banks must use the same stealing policy");
+            }
+        }
+        else if (! sub.inputEvents.empty())
+        {
+            for (const auto& edge : sub.eventEdges)
+                if (edge.srcNode < 0 && (edge.dstNode < 0 || sub.nodes[static_cast<size_t> (edge.dstNode)].voiceCount == 1))
+                    return error (decl.location, "Graph '" + instance.targetName() + "' must route each event input to a voice bank or be used as the main graph");
+        }
 
         // ---- Nodes ----
         for (const auto& node : sub.nodes)
@@ -231,16 +260,8 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
             auto copy = node;
             copy.instanceName = prefix + node.instanceName;
 
-            const bool nested = copy.voiceGroupIndex >= 0;
-
-            if (nested)
-                error (decl.location, "Node '" + graph.nodes[k].instanceName + "': nested voice banks are not supported in this version (graph '" + graph.nodes[k].targetName() + "' already contains a banked graph)");
-
-            if (banked && ! nested)
+            if (banked)
             {
-                if (copy.voiceCount != 1)
-                    error (decl.location, "Node '" + copy.instanceName + "': a node inside a graph used as a voice bank ([N]) cannot itself declare a voice bank ([N])");
-
                 if (copy.rateMultiplier != 1 || copy.rateDivider != 1)
                     error (decl.location, "Node '" + copy.instanceName + "': oversampling/undersampling (*//N) on a node inside a graph used as a voice bank ([N]) is not supported in this version");
 
@@ -258,10 +279,17 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
                 }
 
                 copy.voiceGroupIndex = bankGroupIndex;
-                copy.voiceCount = graph.nodes[k].voiceCount;
+                copy.voiceCount *= graph.nodes[k].voiceCount;
                 copy.voiceMode = graph.nodes[k].voiceMode;
                 copy.stealing = graph.nodes[k].stealing;
                 copy.monoPriority = graph.nodes[k].monoPriority;
+            }
+            else if (copy.voiceGroupIndex >= 0)
+            {
+                const auto [it, inserted] = groupRemap.emplace (copy.voiceGroupIndex, nextGroupIndex);
+                if (inserted)
+                    ++nextGroupIndex;
+                copy.voiceGroupIndex = it->second;
             }
 
             graph.nodes.push_back (std::move (copy));

@@ -100,7 +100,7 @@ graph FilterPair {
     input stream in[2];
     output stream out[2];
     node filter[2] = Filter (Taps = 16, Sample = float32);
-    process = in : filter : out;
+    process = in : (filter[0], _) : (_, filter[1]) : out;
 }
 
 graph YdspPowerPatch [[ main ]] {

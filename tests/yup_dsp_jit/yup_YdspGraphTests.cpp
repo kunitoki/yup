@@ -8814,6 +8814,22 @@ TEST (YdspJitGraphTests, SplitMergeAlgebraMatchesTheHandWrittenConnectionBlock)
     }
 }
 
+TEST (YdspJitGraphTests, MixedIdentityPreservesDryAndWetPathsAcrossSplitAndMerge)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Double { input stream x; output stream y; process { y = x * 2.0; } }
+        graph G {
+            input stream x; output stream y;
+            process = x <: (_, Double, _) : (Double, _, _) :> y;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 3).wasOk());
+    const auto out = fanRun (*graph, { { -2, 0, 3 } }, 1);
+    EXPECT_EQ ((std::vector<float> { -10, 0, 15 }), out[0]);
+}
+
 TEST (YdspJitGraphTests, SplitMergeCarriesTheIdentityFanThroughToRealEdges)
 {
     YdspCompiler compiler;

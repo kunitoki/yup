@@ -3782,11 +3782,11 @@ TEST (YdspSemanticAnalyzerTests, RejectsSequencingIntoAGraphInputStream)
     EXPECT_TRUE (anyDiagnosticContains (diagnostics, "right side of ':' has no input to connect to"));
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsIdentityMixedWithAProcessorInsideParallel)
+TEST (YdspSemanticAnalyzerTests, ParallelIdentityBecomesADirectWire)
 {
     YdspDiagnostics diagnostics;
 
-    analyze (R"YDSP(
+    auto analyzed = analyze (R"YDSP(
         processor Gain { input stream in; output stream out; process { out = in * 2; } }
         graph G {
             input stream a;
@@ -3796,13 +3796,14 @@ TEST (YdspSemanticAnalyzerTests, RejectsIdentityMixedWithAProcessorInsideParalle
             process = (a , b) : (_ , Gain) : (c , d);
         }
     )YDSP",
-             diagnostics);
+                             diagnostics);
 
-    EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "'_' cannot be combined with another operand inside ','"));
+    ASSERT_NE (nullptr, analyzed) << diagnostics.toString();
+    EXPECT_EQ (1u, analyzed->graph.nodes.size());
+    EXPECT_EQ (3u, analyzed->graph.edges.size());
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsIdentityOnEitherSideOfParallel)
+TEST (YdspSemanticAnalyzerTests, RejectsDanglingParallelIdentity)
 {
     YdspDiagnostics diagnostics;
 
@@ -3810,16 +3811,14 @@ TEST (YdspSemanticAnalyzerTests, RejectsIdentityOnEitherSideOfParallel)
         processor Gain { input stream in; output stream out; process { out = in * 2; } }
         graph G {
             input stream a;
-            input stream b;
             output stream c;
-            output stream d;
-            process = (a , b) : (Gain , _) : (c , d);
+            process = (a : Gain : c) , _;
         }
     )YDSP",
              diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "'_' cannot be combined with another operand inside ','"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "Unconnected identity"));
 }
 
 TEST (YdspSemanticAnalyzerTests, StillAcceptsIdentityOnBothSidesOfParallel)

@@ -1309,12 +1309,31 @@ runtime keeps one kernel per member and N state slices; only the *unit* the
 voice loop wraps around changes (voice-major over the group's members, with
 intra-group delay rings strided per voice). A banked graph must declare at
 least one `input event` and at least one output stream, all of them float32,
-and contain at least one member that declares an event handler. Members must be ordinary
-single-voice float32 processors: nested voice banks, per-member
-over/undersampling and midi-only members are all rejected. Annotations are
+and contain at least one member that declares an event handler. Members must
+use float32 streams. Per-member over/undersampling and MIDI-only members
+are rejected. Annotations are
 accepted on the banked instantiation only (`mode: mono` is still rejected on
 `[N > 1]`, and a `[1]` or bare instantiation behaves exactly like a plain
 subgraph - bit-identical output to writing the chain inline).
+
+A plain subgraph can wrap several independent banks. Its event inputs must
+route to banks, and each instance keeps its own note allocation and state.
+If a wrapper contains just one voice pool, banking the wrapper multiplies
+its capacity. For example:
+
+```ydsp
+graph Layer {
+    input event midi;
+    output stream out;
+    node voices = VoiceChain[4];
+    connection { midi -> voices.midi; voices.out -> out; }
+}
+```
+
+`node pad = Layer[2];` creates **one eight-voice pool**, not two copies of
+each note. Both levels must use the same stealing policy and the product
+must not exceed 256. Keep shared effects outside the banked wrapper so that
+the compiler can distinguish per-voice processing from processing the mix.
 
 Because one note event is allocated once per group and then fanned out to
 *every* member that subscribes to the event, two subscribing members of one
@@ -1765,7 +1784,12 @@ the two arities are equal, so all three share one rule.
 process = dry <: (Distort , Chorus) :> wet;   // parallel dry/wet, summed
 ```
 
-Neither operator inserts a relay node. `_` carries no ports of its own, so
+In parallel, `_` passes one channel through unchanged. For a dry path
+alongside an effect, `process = dry <: (_, Chorus) :> wet;` sums the input
+with the effect output. `process = stereo : (Gain, _) : out;` processes
+only the first channel. Both sides of a pass-through must be connected.
+
+Neither operator inserts a relay node. A standalone `_` carries no ports of its own, so
 `_ <: (a , b)` and `(a , b) :> _` emit no wires at all - they regroup which
 channel goes where, and the fan becomes real edges when the value meets an
 actual leaf. An unconstrained `_` takes arity **1** on the side the operator
@@ -1867,10 +1891,10 @@ an explicit diagnostic:
 | `node v = Chain[8];` where `Chain` declares no output stream, or one that is not float32 | the group's per-voice summing path sums float32 outputs |
 | `node v = Chain[8];` where no member declares an event handler | nothing in the chain would ever respond to a note |
 | `node v = Chain[8];` with `[[ mode: mono ]]` | mono needs exactly one voice; use a single-voice processor instead |
-| `node v = Outer[8];` where `Outer` itself contains a banked graph | nested voice banks are not supported (a bank inside a bank would need two-level voice state) |
-| a member of a banked graph that is itself banked, rate-changed, midi-only, or declares a non-float32 stream | the group runs one kernel per member under one shared slot table; all of these need machinery the group does not have |
+| `node v = Outer[8];` where `Outer` mixes separate banks or a bank and shared processors | nested banks must flatten to a single voice pool |
+| a member of a banked graph that is rate-changed, MIDI-only, or declares a non-float32 stream | the group runs one kernel per member under one shared slot table |
 | `node g = Sub * 4;` | over/undersampling is a per-processor rate change |
-| `node g = Sub;` where `Sub` declares `input event midi` | a plain (single-voice) instantiation of an event-input graph is still rejected; only a banked instantiation may receive events |
+| `node g = Sub;` where `Sub` routes a graph input event to an unbanked processor | event inputs of a plain subgraph must target banks |
 
 A subgraph parameter that drives no node inside it produces a warning: setting
 it from outside would silently do nothing.
@@ -2359,15 +2383,11 @@ actual block sizes, voices, events and host overhead.
   one audio stream must declare at least one output stream, and its output
   streams must be float32 (the runtime's per-voice summing path); a processor
   with no streams at all (MIDI-only) is exempt.
-- A subgraph that declares any `input event` can be instantiated as a node
-  only when the instantiation is a voice bank (`Sub[4]`); a plain
-  single-voice instantiation is rejected, because graph-scope event handling
-  is what the bank's group-level routing is built on. The bank itself must
+- A plain subgraph must route its event inputs to voice banks. A bank must
   expose the event input, float32 output streams (at least one) and at least
   one event-handler member.
-- Nested voice banks (a banked graph inside another banked graph) are not
-  supported in v1; a banked graph's members must be ordinary single-voice
-  float32 processors with no per-member rate change.
+- Nested voice banks must share one pool and stealing policy, with at most
+  256 voices after multiplying capacities. Members cannot change rate.
 - `output event` edges out of a group member are not supported yet: the
   per-node output event queue carries no voice identity, which is a Phase 2
   concern. Per-voice meters (`output parameter` read inside a banked chain's
@@ -2425,10 +2445,6 @@ actual block sizes, voices, events and host overhead.
 - The reported latency is a compile-time constant. A graph is a fixed DAG with no
   conditional routing, so it cannot change while a patch runs; a plugin offering
   an oversampling *selector* recompiles the patch and reports again.
-- `_` cannot be combined with another operand inside `,` - `(_ , Gain)` and
-  `(Gain , _)` alike: the identity contributes no ports of its own, so the
-  result would claim an arity nothing backs. Write the pass-through with an
-  explicit `connection` block. `(_ , _)` is fine (it stays an identity).
 - A graph input or output identifier used as an algebra leaf carries a port on
   one side only, so nothing can be sequenced *past* a graph output
   (`dry : wet : Gain`) or *into* a graph input (`Gain : dry`); both are compile
