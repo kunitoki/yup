@@ -26,7 +26,7 @@
 
     ID:                   yup_gui_theme
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP GUI Theme
     description:          The stock YUP theme and its embedded fonts.
     website:              https://github.com/kunitoki/yup

@@ -26,7 +26,7 @@
 
     ID:                 yup_audio_graph
     vendor:             yup
-    version:            2.0.1
+    version:            3.0.0
     name:               YUP Audio Graph
     description:        AudioProcessor-based audio and MIDI processing graph.
     website:            https://github.com/kunitoki/yup
