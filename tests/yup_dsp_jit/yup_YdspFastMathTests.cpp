@@ -449,6 +449,20 @@ TEST_F (YdspFastMathTests, PhaseWrapDoesNotJumpACycleAtARoundedProduct)
     }
 }
 
+TEST_F (YdspFastMathTests, FractionalTapOffsetPreservesTheRoundedProduct)
+{
+    // The product is halfway between floats. Fusing the first subtraction
+    // leaves the tap just below zero instead of exactly on the boundary.
+    const std::vector<float> input (17, 1.0f + std::numeric_limits<float>::epsilon());
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        const auto out = runUnary ("floor ((in * 1.5 - 1.2500002384185791015625) - 0.25)", input, options);
+        ASSERT_EQ (input.size(), out.size());
+        for (const auto sample : out)
+            EXPECT_EQ (0.0f, sample);
+    }
+}
+
 TEST_F (YdspFastMathTests, SinAndCosMatchLibm)
 {
     std::vector<float> input;

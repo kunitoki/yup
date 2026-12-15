@@ -80,9 +80,11 @@ private:
     void parseDeclare (YdspProgram& program);
     void parseImport (YdspProgram& program);
     void parseProgramConstant (YdspProgram& program);
+    String parseConstantName();
     YdspEnumDecl parseEnum();
     std::unique_ptr<YdspProcessorDecl> parseProcessor();
-    void parseParameters (std::vector<std::pair<String, int>>& constants, YdspProcessorDecl* processor);
+    template <typename Declaration>
+    void parseParameters (Declaration& declaration);
     std::unique_ptr<YdspGraphDecl> parseGraph();
 
     //==============================================================================
@@ -153,7 +155,7 @@ private:
 
     //==============================================================================
 
-    String processorTypeName;
+    String declarationTypeName;
     String functionTypeName;
     bool parsingTupleFunction = false;
     std::vector<YdspToken> tokens;

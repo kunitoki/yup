@@ -69,6 +69,9 @@ static_assert (offsetof (YdspKernelContext, outputEvents) == kernelOutputEventsO
 static_assert (offsetof (YdspKernelContext, traceQueue) == kernelTraceQueueOff);
 static_assert (offsetof (YdspKernelContext, transport) == kernelTransportOff);
 static_assert (offsetof (YdspEventContext, transport) == eventTransportOff);
+static_assert (offsetof (YdspKernelContext, samples) == kernelTransportOff + YdspContextField::samples);
+static_assert (offsetof (YdspEventContext, samples) == eventTransportOff + YdspContextField::samples);
+static_assert (sizeof (YdspKernelSample) == 16 && offsetof (YdspKernelSample, data) == 12);
 static_assert (offsetof (YdspEventContext, traceQueue) == eventTraceQueueOff);
 
 static_assert (offsetof (YdspEventContext, state) == eventStateOff);
@@ -2327,6 +2330,7 @@ private:
         {
             case YdspIrOp::loadStateArrayF:
             case YdspIrOp::loadStateArrayI:
+            case YdspIrOp::loadSampleField:
             case YdspIrOp::loadInput:
             case YdspIrOp::loadOutput:
             case YdspIrOp::storeOutput:
@@ -2353,6 +2357,9 @@ private:
             case YdspIrOp::vextractF:
             case YdspIrOp::advanceWrapI:
                 return { inst.a, -1, false, false, false };
+
+            case YdspIrOp::loadSample:
+                return { inst.b, -1, false, false, false };
 
             case YdspIrOp::vinsertF:
                 if (inst.a >= 0)
@@ -3643,7 +3650,30 @@ private:
                     pushCtxLoad (sampleRateOff, YdspValueType::float32Type);
                 return true;
 
-            case YdspIrOp::loadTransport:
+            case YdspIrOp::loadSampleField:
+            case YdspIrOp::loadSample:
+            {
+                const bool audio = inst.op == YdspIrOp::loadSample;
+                pushValue (audio ? inst.b : inst.a);
+                emitter.i32Const (4);
+                emitter.op (YdspWasmEmitter::opI32Shl);
+                pushCtxLoad ((fn->isEventHandler ? eventTransportOff : kernelTransportOff) + YdspContextField::samples, YdspValueType::int32Type);
+                emitter.op (YdspWasmEmitter::opI32Add);
+                if (audio)
+                {
+                    emitter.load (YdspWasmEmitter::opI32Load, 2, 12);
+                    pushValue (inst.a);
+                    emitter.i32Const (2);
+                    emitter.op (YdspWasmEmitter::opI32Shl);
+                    emitter.op (YdspWasmEmitter::opI32Add);
+                    emitter.load (YdspWasmEmitter::opF32Load, 2, 0);
+                }
+                else
+                    emitter.load (loadOpcode (valueType (inst.result)), 2, static_cast<uint32> (inst.memIndex));
+                return true;
+            }
+
+            case YdspIrOp::loadContext:
                 pushCtxLoad ((fn->isEventHandler ? eventTransportOff : kernelTransportOff) + inst.memIndex, valueType (inst.result));
                 return true;
 

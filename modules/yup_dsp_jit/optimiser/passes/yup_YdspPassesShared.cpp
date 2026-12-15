@@ -36,7 +36,9 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::constB:
         case YdspIrOp::loadBlockSize:
         case YdspIrOp::loadSampleRate:
-        case YdspIrOp::loadTransport:
+        case YdspIrOp::loadSample:
+        case YdspIrOp::loadSampleField:
+        case YdspIrOp::loadContext:
         case YdspIrOp::loadParam:
         case YdspIrOp::loadParamOut:
         case YdspIrOp::loadStateF:

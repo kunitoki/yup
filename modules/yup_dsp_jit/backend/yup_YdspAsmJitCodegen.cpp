@@ -45,6 +45,9 @@ static_assert (offsetof (YdspKernelContext, outputEvents) == 56);
 static_assert (offsetof (YdspEventContext, outputEvents) == 72);
 static_assert (offsetof (YdspKernelContext, transport) == 72);
 static_assert (offsetof (YdspEventContext, transport) == 88);
+static_assert (offsetof (YdspKernelContext, samples) == 72 + YdspContextField::samples);
+static_assert (offsetof (YdspEventContext, samples) == 88 + YdspContextField::samples);
+static_assert (sizeof (YdspKernelSample) == 24 && offsetof (YdspKernelSample, data) == 16);
 #endif
 
 constexpr int nativeEventPayloadOffset (int hostOffset) noexcept
@@ -1519,7 +1522,7 @@ void YdspAsmJitCodegenImpl<Traits>::planFlagReuse (const YdspIrFunction& fn)
             case YdspIrOp::movB:
             case YdspIrOp::loadBlockSize:
             case YdspIrOp::loadSampleRate:
-            case YdspIrOp::loadTransport:
+            case YdspIrOp::loadContext:
             case YdspIrOp::loadParam:
             case YdspIrOp::storeParam:
             case YdspIrOp::loadParamOut:
@@ -3401,7 +3404,38 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
             moveFloat (fp (inst.result), sampleRateReg);
             return true;
 
-        case YdspIrOp::loadTransport:
+        case YdspIrOp::loadSampleField:
+        case YdspIrOp::loadSample:
+        {
+            const bool audio = inst.op == YdspIrOp::loadSample;
+            const auto base = cc->new_gp64 ("samples");
+            loadGpFromMem (base, memPtr (ctxReg, (isEventHandler ? 88 : 72) + YdspContextField::samples));
+            const auto slot = cc->new_gp64 ("sampleSlot");
+            emitExtendInt (slot, gp (audio ? inst.b : inst.a));
+            // Native descriptors occupy three eight-byte words.
+            if constexpr (Traits::isX64)
+            {
+                cc->lea (slot, memPtrIndexed (slot, slot, 1, 0));
+                cc->lea (base, memPtrIndexed (base, slot, 3, 0));
+            }
+            else
+            {
+                cc->add (slot, slot, slot, asmjit::arm::Shift (asmjit::arm::ShiftOp::kLSL, 1));
+                cc->add (base, base, slot, asmjit::arm::Shift (asmjit::arm::ShiftOp::kLSL, 3));
+            }
+            if (audio)
+            {
+                loadGpFromMem (base, memPtr (base, 16));
+                loadFloatFromMem (fp (inst.result), memPtrIndexed (base, gp (inst.a), 2, 0));
+            }
+            else if (inst.memIndex == offsetof (YdspKernelSample, sourceRate))
+                loadFloatFromMem (fp (inst.result), memPtr (base, inst.memIndex));
+            else
+                loadGpFromMem (gp (inst.result), memPtr (base, inst.memIndex));
+            return true;
+        }
+
+        case YdspIrOp::loadContext:
         {
             const auto field = memPtr (ctxReg, (isEventHandler ? 88 : 72) + inst.memIndex);
             if (isFloatValueType (valueTypes[static_cast<size_t> (inst.result)]))
@@ -3788,26 +3822,23 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
             return true;
 
         case YdspIrOp::fmodF:
-            if constexpr (! Traits::isX64)
+            if (! isVectorValue (inst.result) && valueTypes[inst.result] == YdspValueType::float32Type)
             {
-                if (! isVectorValue (inst.result) && valueTypes[inst.result] == YdspValueType::float32Type)
-                {
-                    // A phasor often wraps exactly once. For y <= x < 2*y, x-y is exact.
-                    const auto slow = cc->new_label();
-                    const auto done = cc->new_label();
-                    const auto remainder = cc->new_vec_s();
-                    cc->fcmp (fp (inst.a), fp (inst.b));
-                    cc->b (asmjit::arm::CondCode::kLT, slow);
-                    cc->fsub (remainder, fp (inst.a), fp (inst.b));
-                    cc->fcmp (remainder, fp (inst.b));
-                    cc->b (asmjit::arm::CondCode::kPL, slow);
-                    moveFloat (fp (inst.result), remainder);
-                    cc->b (done);
-                    cc->bind (slow);
-                    emitTranscendentalCall (fn, inst, true);
-                    cc->bind (done);
-                    return true;
-                }
+                // For y <= x < 2*y, x-y is exact. Both comparisons must reject unordered inputs.
+                const auto slow = cc->new_label();
+                const auto done = cc->new_label();
+                const auto remainder = newFp ("remainder");
+                emitFloatCompareToFlags (fp (inst.a), fp (inst.b));
+                branchOnFlags (Traits::isX64 ? YdspCond::kUnsignedGE : YdspCond::kSignedGE, false, slow);
+                floatBinary (YdspIrOp::subF, remainder, fp (inst.a), fp (inst.b));
+                emitFloatCompareToFlags (fp (inst.b), remainder);
+                branchOnFlags (Traits::isX64 ? YdspCond::kUnsignedGT : YdspCond::kSignedGT, false, slow);
+                moveFloat (fp (inst.result), remainder);
+                jump (done);
+                cc->bind (slow);
+                emitTranscendentalCall (fn, inst, true);
+                cc->bind (done);
+                return true;
             }
             [[fallthrough]];
         case YdspIrOp::powF:

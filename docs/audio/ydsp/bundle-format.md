@@ -89,8 +89,8 @@ source-only bundles must be regenerated.
 | Field | Encoding | Current value |
 |---|---|---|
 | Language version | int32 | 5 |
-| Graph/runtime ABI | int32 | 5 |
-| Native ABI | int32 | 4 |
+| Graph/runtime ABI | int32 | 7 |
+| Native ABI | int32 | 6 |
 | Codegen revision | int32 | 17 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
@@ -103,11 +103,19 @@ loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
 
-Graph/runtime ABI 5 and native ABI 4 extend `YdspKernelTransport` in both
+Graph/runtime ABI 7 and native ABI 6 add a bank-local `voiceIndex` and a
+read-only bank of `YdspKernelSample` descriptors to kernel and event contexts,
+separate from host transport. Bind recordings on each graph instance; audio
+is not stored in the bundle. Regenerate older bundles and generated C patches (kernel ABI
+revision 5). The container format is unchanged.
+
+Graph/runtime ABI 6 and native ABI 5 extended `YdspKernelTransport` in both
+kernel and event contexts with an `int32` availability flag and an `int64`
+bar count (kernel ABI revision 4).
+
+Graph/runtime ABI 5 and native ABI 4 extended `YdspKernelTransport` in both
 kernel and event contexts with two `float64` loop points and three `int32`
-flags for recording, looping and loop point availability. Regenerate older
-bundles and generated C patches (kernel ABI revision 3). The container
-format is unchanged.
+flags for recording, looping and loop point availability (kernel ABI revision 3).
 
 Graph/runtime ABI 4 and native ABI 3 appended the host transport snapshot to
 kernel and event contexts (kernel ABI revision 2).
@@ -134,10 +142,10 @@ Widening an actual `float32` value is unchanged. Regenerate older bundles.
 
 Language version 5 adds scoped integer enums, function overloads, generic
 floating-point helpers, tuple and struct results, `static if`, `static for`,
-integer graph parameters, processor specialization by primitive type and
-integer constants, scalar-field value
-structs, fixed float vectors in locals, state and function signatures, read-only
-array views and slices, node arrays, stream buses, exposed
+graph and processor specialization by primitive type and
+integer constants, scalar-field value structs, fixed float vectors with
+`dot`, read-only array views and slices, parameterized node arrays and
+stream buses, exposed
 node ports, causal stream feedback and custom event shapes.
 Regenerate bundles made with earlier language versions.
 

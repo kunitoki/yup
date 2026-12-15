@@ -87,8 +87,8 @@ TEST_F (YdspProcessorTests, SamplesPlayHeadOnceAcrossGeneratedKernelChunksAndEve
     } playHead;
 
     YdspProcessor patch (YdspPatch::fromGenerated<YdspTransportPatch>(), "Transport");
-    patch.prepareToPlay (AudioSpec (1024.0f, 64, 5));
-    AudioBuffer<float> block (5, 149);
+    patch.prepareToPlay (AudioSpec (1024.0f, 64, 6));
+    AudioBuffer<float> block (6, 149);
     AudioProcessContext<float> context { block, midi, params, &playHead };
     playHead.position.emplace();
     playHead.position->setBpm (120.0);
@@ -98,6 +98,7 @@ TEST_F (YdspProcessorTests, SamplesPlayHeadOnceAcrossGeneratedKernelChunksAndEve
     playHead.position->setLoopPoints (AudioPlayHead::LoopPoints { 0.25, 1.5 });
     playHead.position->setPpqPosition (1.375);
     playHead.position->setPpqPositionOfLastBarStart (0.0);
+    playHead.position->setBarCount (12);
     playHead.position->setTimeSignature (AudioPlayHead::TimeSignature { 3, 8 });
     playHead.position->setTimeInSamples (1000);
     midi.addEvent (MidiMessage::noteOn (1, 60, static_cast<uint8> (100)), 71);
@@ -110,22 +111,26 @@ TEST_F (YdspProcessorTests, SamplesPlayHeadOnceAcrossGeneratedKernelChunksAndEve
         EXPECT_FLOAT_EQ (i < 64 ? 0.0f : 1.5f, block.getSample (2, i));
         EXPECT_FLOAT_EQ (static_cast<float> (i < 71 ? 1000 + i : i - 71), block.getSample (3, i));
         EXPECT_FLOAT_EQ (1.25f, block.getSample (4, i));
+        EXPECT_FLOAT_EQ (i < 64 ? 12.0f : 13.0f, block.getSample (5, i));
     }
 
     playHead.position->setBpm (std::nullopt);
     playHead.position->setIsPlaying (false);
     playHead.position->setIsRecording (false);
     playHead.position->setPpqPosition (0.25);
+    playHead.position->setBarCount (3);
     playHead.position->setTimeInSamples (50);
     patch.processBlock (context);
     EXPECT_FLOAT_EQ (0.25f, block.getSample (1, 148));
     EXPECT_FLOAT_EQ (-1021.0f, block.getSample (3, 148));
     EXPECT_FLOAT_EQ (-1.25f, block.getSample (4, 148));
+    EXPECT_FLOAT_EQ (3.0f, block.getSample (5, 148));
     playHead.position.reset();
     patch.processBlock (context);
     EXPECT_FLOAT_EQ (0.0f, block.getSample (0, 0));
     EXPECT_FLOAT_EQ (0.0f, block.getSample (1, 148));
     EXPECT_FLOAT_EQ (0.0f, block.getSample (4, 148));
+    EXPECT_FLOAT_EQ (-1.0f, block.getSample (5, 148));
     EXPECT_EQ (3, playHead.reads);
 }
 

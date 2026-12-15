@@ -104,7 +104,7 @@ int YdspIrBuilder::lowerExpr (const YdspExpr& expr)
                 if (resolveStructFieldLayout (base, structBase, stride, instanceIndex, structType, fieldLength, instanceCount))
                 {
                     return emitCheckedMemory (isFloatValueType (structType) ? YdspIrOp::loadStateArrayF : YdspIrOp::loadStateArrayI,
-                                              structType, structBase, index, emitConstI (fieldLength), -1, instanceIndex, instanceCount, stride);
+                                              structType, structBase, index, emitConstI (fieldLength), -1, instanceIndex, emitConstI (instanceCount), emitConstI (stride));
                 }
 
                 diagnostics.addError (expr.location, "Invalid struct field index expression");
@@ -268,17 +268,18 @@ int YdspIrBuilder::lowerEventField (const YdspExpr& expr)
 
 //==============================================================================
 
-int YdspIrBuilder::lowerTransport (int offset, YdspValueType type)
+int YdspIrBuilder::lowerContext (int offset, YdspValueType type)
 {
     using T = YdspKernelTransport;
     constexpr auto f64 = YdspValueType::float64Type;
     constexpr auto i64 = YdspValueType::int64Type;
     const auto load = [&] (int field, YdspValueType fieldType)
     {
-        return emitInst ({ YdspIrOp::loadTransport, newValue (fieldType), -1, -1, -1, field });
+        return emitInst ({ YdspIrOp::loadContext, newValue (fieldType), -1, -1, -1, field });
     };
     const auto anchor = load (offset, type);
-    if (offset != offsetof (T, hostPpq) && offset != offsetof (T, hostBarStart) && offset != offsetof (T, hostTimeInSamples))
+    const auto isBarCount = offset == offsetof (T, hostBarCount);
+    if (offset != offsetof (T, hostPpq) && offset != offsetof (T, hostBarStart) && offset != offsetof (T, hostTimeInSamples) && ! isBarCount)
         return anchor;
 
     // The runtime includes the chunk and split (or event) offset. Only sample
@@ -291,14 +292,15 @@ int YdspIrBuilder::lowerTransport (int offset, YdspValueType type)
         elapsed = emitBinary (YdspIrOp::addF, f64, elapsed, local);
     }
 
-    if (offset == offsetof (T, hostTimeInSamples))
+    const auto advanceInteger = [&] (int advance, int amount)
     {
-        const auto advance = load (offsetof (T, advanceSamples), YdspValueType::boolType);
-        const auto delta = emitInst ({ YdspIrOp::selectB, newValue (i64), advance, coerceTo (elapsed, i64), emitConstI64 (0) });
+        const auto delta = emitInst ({ YdspIrOp::selectB, newValue (i64), advance, coerceTo (amount, i64), emitConstI64 (0) });
         YdspIrInst sum { YdspIrOp::addI, newValue (i64), anchor, delta };
         sum.saturatingIntegerArithmetic = true;
         return emitInst (sum);
-    }
+    };
+    if (offset == offsetof (T, hostTimeInSamples))
+        return advanceInteger (load (offsetof (T, advanceSamples), YdspValueType::boolType), elapsed);
 
     const auto ppq = offset == offsetof (T, hostPpq) ? anchor : load (offsetof (T, hostPpq), f64);
     const auto step = load (offsetof (T, ppqPerSample), f64);
@@ -307,14 +309,29 @@ int YdspIrBuilder::lowerTransport (int offset, YdspValueType type)
         return position;
 
     const auto length = load (offsetof (T, barLength), f64);
-    const auto bars = emitBinary (YdspIrOp::divF, f64, emitBinary (YdspIrOp::subF, f64, position, anchor), length);
+    const auto barStart = isBarCount ? load (offsetof (T, hostBarStart), f64) : anchor;
+    const auto bars = emitBinary (YdspIrOp::divF, f64, emitBinary (YdspIrOp::subF, f64, position, barStart), length);
     const auto wholeBars = emitInst ({ YdspIrOp::floorF, newValue (f64), bars });
-    const auto start = emitBinary (YdspIrOp::addF, f64, anchor, emitBinary (YdspIrOp::mulF, f64, wholeBars, length));
     const auto advance = load (offsetof (T, advanceBar), YdspValueType::boolType);
+    if (isBarCount)
+    {
+        const auto supplied = load (offsetof (T, hostHasBarCount), YdspValueType::boolType);
+        return advanceInteger (emitBinary (YdspIrOp::andB, YdspValueType::boolType, advance, supplied), wholeBars);
+    }
+
+    const auto start = emitBinary (YdspIrOp::addF, f64, anchor, emitBinary (YdspIrOp::mulF, f64, wholeBars, length));
     return emitInst ({ YdspIrOp::selectB, newValue (f64), advance, start, anchor });
 }
 
 //==============================================================================
+
+int YdspIrBuilder::lowerSampleField (const String& name, int slot)
+{
+    const bool rate = name == "sampleSourceRate";
+    const int offset = rate ? offsetof (YdspKernelSample, sourceRate)
+                            : name == "sampleFrames" ? offsetof (YdspKernelSample, frames) : offsetof (YdspKernelSample, channels);
+    return emitInst ({ YdspIrOp::loadSampleField, newValue (rate ? YdspValueType::float32Type : YdspValueType::int32Type), slot, -1, -1, offset });
+}
 
 int YdspIrBuilder::lowerIdentifier (const String& name, const YdspLocation& location)
 {
@@ -332,10 +349,13 @@ int YdspIrBuilder::lowerIdentifier (const String& name, const YdspLocation& loca
     if (name == "sampleRate")
         return emitInst ({ YdspIrOp::loadSampleRate, newValue (YdspValueType::float32Type) });
 
-    if (name.startsWith ("host"))
-        for (const auto& field : transportBuiltins)
+    if (name == "sampleFrames" || name == "sampleChannels" || name == "sampleSourceRate")
+        return lowerSampleField (name, emitConstI (0));
+
+    if (name == "voiceIndex" || name.startsWith ("host") || name == "sampleCount")
+        for (const auto& field : contextBuiltins)
             if (name == field.name)
-                return lowerTransport (field.offset, field.type);
+                return lowerContext (field.offset, field.type);
 
     if (name == "samplePeriod")
     {
@@ -513,7 +533,7 @@ int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base,
     {
         if (instanceIndex >= 0)
         {
-            const auto scaled = emitBinary (YdspIrOp::mulI, YdspValueType::int32Type, instanceIndex, emitConstI (stride));
+            const auto scaled = emitBinary (YdspIrOp::mulI, YdspValueType::int32Type, instanceIndex, stride);
             return emitBinary (YdspIrOp::addI, YdspValueType::int32Type, scaled, checked);
         }
         return offset == 0 ? checked : emitBinary (YdspIrOp::addI, YdspValueType::int32Type, checked, emitConstI (offset));
@@ -534,11 +554,17 @@ int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base,
         return upperConstant != intConstPayloads.end() && boundConstant != intConstPayloads.end()
             && upperConstant->second <= boundConstant->second;
     };
+    const auto load = [&] (int element)
+    {
+        if (op == YdspIrOp::loadSample)
+            return emitInst ({ op, newValue (type), element, base });
+        return emitInst ({ op, newValue (type), element, -1, -1, base });
+    };
     if ((proven || provenInRange (index, length))
-        && (instanceIndex < 0 || provenInRange (instanceIndex, emitConstI (instanceCount))))
+        && (instanceIndex < 0 || provenInRange (instanceIndex, instanceCount)))
     {
         const auto element = elementIndex (index);
-        return emitInst ({ op, value < 0 ? newValue (type) : -1, element, value, -1, base });
+        return value < 0 ? load (element) : emitInst ({ op, -1, element, value, -1, base });
     }
 
     fn.hasGuardedControlFlow = true;
@@ -560,7 +586,7 @@ int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base,
         return emitInst ({ YdspIrOp::selectB, newValue (type), valid, loaded, zero });
     }
     if (instanceIndex >= 0)
-        valid = emitBinary (YdspIrOp::andB, YdspValueType::boolType, valid, inRange (instanceIndex, emitConstI (instanceCount)));
+        valid = emitBinary (YdspIrOp::andB, YdspValueType::boolType, valid, inRange (instanceIndex, instanceCount));
 
     const auto result = value < 0 ? newValue (type) : -1;
     if (result >= 0)
@@ -575,7 +601,7 @@ int YdspIrBuilder::emitCheckedMemory (YdspIrOp op, YdspValueType type, int base,
     const auto element = elementIndex (index);
     if (result >= 0)
     {
-        const auto loaded = emitInst ({ op, newValue (type), element, -1, -1, base });
+        const auto loaded = load (element);
         emitInst ({ moveOpcodeFor (type), result, loaded });
     }
     else
@@ -716,6 +742,27 @@ int YdspIrBuilder::lowerCall (const YdspExpr& expr)
 
     if (expr.viewSize)
         return emitConstI (resolveArrayView (*expr.children[0]).length);
+
+    if (callee == "readSample" || callee == "sampleFrames" || callee == "sampleChannels" || callee == "sampleSourceRate")
+    {
+        const auto indexed = expr.children.size() != 2;
+        int slot = indexed ? lowerExpr (*expr.children[0]) : emitConstI (0);
+        if (indexed)
+        {
+            // The descriptor at sampleCount is empty, including for an unbound bank.
+            const auto count = lowerContext (YdspContextField::sampleCount, YdspValueType::int32Type);
+            const auto valid = emitBinary (YdspIrOp::ltUI, YdspValueType::boolType, slot, count);
+            slot = emitInst ({ YdspIrOp::selectB, newValue (YdspValueType::int32Type), valid, slot, count });
+        }
+        if (callee != "readSample")
+            return lowerSampleField (callee, slot);
+
+        const auto channel = lowerExpr (*expr.children[indexed ? 1 : 0]);
+        const auto frame = lowerExpr (*expr.children.back());
+        const auto channels = lowerSampleField ("sampleChannels", slot);
+        const auto frames = lowerSampleField ("sampleFrames", slot);
+        return emitCheckedMemory (YdspIrOp::loadSample, YdspValueType::float32Type, slot, frame, frames, -1, channel, channels, frames);
+    }
 
     if (callee == "wrapIndex" || callee == "clampIndex")
     {
@@ -901,6 +948,17 @@ int YdspIrBuilder::lowerCall (const YdspExpr& expr)
         const auto argB = lowerExpr (*expr.children[1]);
         const auto argType = floatWidthOf (argA, argB);
         return emitInst ({ *op, newValue (argType), coerceTo (argA, argType), coerceTo (argB, argType) });
+    }
+
+    if (callee == "dot")
+    {
+        constexpr auto type = YdspValueType::float32Type;
+        const auto a = lowerVector (*expr.children[0]);
+        const auto b = lowerVector (*expr.children[1]);
+        auto sum = emitBinary (YdspIrOp::mulF, type, a[0], b[0]);
+        for (size_t i = 1; i < static_cast<size_t> (expr.children[0]->vectorWidth); ++i)
+            sum = emitBinary (YdspIrOp::addF, type, sum, emitBinary (YdspIrOp::mulF, type, a[i], b[i]));
+        return sum;
     }
 
     if (callee == "lerp")

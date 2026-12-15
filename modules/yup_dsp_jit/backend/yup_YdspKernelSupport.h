@@ -228,7 +228,12 @@ static inline int64_t ydsp_advance_wrap_i64 (int64_t a, int64_t bound) { return 
 
 static inline int32_t ydsp_f32_to_i32 (float x)
 {
+#if YDSP_KERNEL_SIMD_NEON
+    // FCVTZS already saturates and maps NaN to zero, unlike a C cast.
+    return vcvts_s32_f32 (x);
+#else
     return x != x ? 0 : (x >= 2147483648.0f ? INT32_MAX : (x < -2147483648.0f ? INT32_MIN : (int32_t) x));
+#endif
 }
 
 static inline int32_t ydsp_f64_to_i32 (double x)
@@ -324,6 +329,15 @@ static inline double ydsp_max_f64 (double a, double b)
     return a != a ? a : (b != b ? b : (a > b ? a : (b > a ? b : ydsp_f64_from_bits (ydsp_f64_bits (a) & ydsp_f64_bits (b)))));
 }
 #endif
+
+static inline float ydsp_fmod_f32 (float x, float y, int fastMath)
+{
+    // A phasor often wraps exactly once. For y <= x < 2*y, x-y is exact.
+    if (x >= y && x - y < y)
+        return x - y;
+
+    return fastMath ? fmodf (x, y) : (float) fmod ((double) x, (double) y);
+}
 
 static inline float ydsp_mod_f32 (float a, float b) { return a - truncf (a / b) * b; }
 static inline double ydsp_mod_f64 (double a, double b) { return a - trunc (a / b) * b; }

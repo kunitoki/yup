@@ -125,6 +125,7 @@ YdspEndpointDecl cloneEndpoint (const YdspEndpointDecl& endpoint)
     copy.type = endpoint.type;
     copy.name = endpoint.name;
     copy.channelCount = endpoint.channelCount;
+    copy.channelCountName = endpoint.channelCountName;
     copy.location = endpoint.location;
     copy.defaultValue = endpoint.defaultValue != nullptr ? YdspExprFactory::clone (*endpoint.defaultValue) : nullptr;
     copy.annotations = endpoint.annotations;
@@ -221,6 +222,7 @@ YdspNodeDecl cloneNode (const YdspNodeDecl& node)
     copy.processorName = node.processorName;
     copy.location = node.location;
     copy.arraySize = node.arraySize;
+    copy.arraySizeName = node.arraySizeName;
     copy.voiceCount = node.voiceCount;
     copy.rateMultiplier = node.rateMultiplier;
     copy.rateDivider = node.rateDivider;
@@ -240,6 +242,8 @@ YdspGraphDecl YdspGraphDecl::clone() const
     copy.name = name;
     copy.location = location;
     copy.constants = constants;
+    copy.typeParameter = typeParameter;
+    copy.typeArgument = typeArgument;
     copy.streamWidths = streamWidths;
 
     for (const auto& endpoint : endpoints)
@@ -315,8 +319,10 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
 
     // Imported program constants come first: the importing file's own
     // declarations may refer to them (e.g. `state float buf[fx.maxDelay];`).
+    std::unordered_set<String> constantNames;
     for (auto& importedConstant : importedProg.constants)
     {
+        constantNames.insert (importedConstant.name);
         importedConstant.name = nsPrefix + "." + importedConstant.name;
         if (importedConstant.value != nullptr)
             qualifyLibraryNames (*importedConstant.value, names, nsPrefix);
@@ -384,19 +390,28 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     // those references move with them. The recursion that ran before this has
     // already prefixed anything the imported file itself imported, which is
     // what makes a two-level import resolve to "outer.inner.Name".
+    const auto qualifyWidth = [&] (String& name)
+    {
+        if (name.isNotEmpty() && (constantNames.contains (name) || names.enums.contains (name.upToLastOccurrenceOf (".", false, false))))
+            name = nsPrefix + "." + name;
+    };
     for (auto& importedGraph : importedProg.graphs)
     {
         importedGraph.name = nsPrefix + "." + importedGraph.name;
 
         for (auto& endpoint : importedGraph.endpoints)
+        {
+            qualifyWidth (endpoint.channelCountName);
             if (endpoint.defaultValue != nullptr)
                 qualifyLibraryNames (*endpoint.defaultValue, names, nsPrefix);
+        }
         if (importedGraph.algebraRoot != nullptr)
             qualifyLibraryNames (*importedGraph.algebraRoot, names, nsPrefix);
 
         for (auto& node : importedGraph.nodes)
         {
             node.processorName = nsPrefix + "." + node.processorName;
+            qualifyWidth (node.arraySizeName);
 
             for (auto& [paramName, valueExpr] : node.overrides)
                 if (valueExpr != nullptr)
@@ -711,7 +726,7 @@ bool isScalarOnlyProducer (YdspIrOp op) noexcept
         case YdspIrOp::constB:
         case YdspIrOp::loadParam:
         case YdspIrOp::loadSampleRate:
-        case YdspIrOp::loadTransport:
+        case YdspIrOp::loadContext:
         case YdspIrOp::loadBlockSize:
         case YdspIrOp::loadInput:
             return true;
@@ -948,8 +963,13 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
 
     for (size_t b = 0; b < fn->blocks.size(); ++b)
     {
-        for (const auto& inst : fn->blocks[b].insts)
+        for (auto& inst : fn->blocks[b].insts)
         {
+            // The last packed integer row holds the actual slot of each active
+            // lane. Unlike host transport, it cannot be broadcast across voices.
+            if (inst.op == YdspIrOp::loadContext && inst.memIndex == YdspContextField::voiceIndex)
+                inst = { YdspIrOp::loadStateI, inst.result, fn->int32Scalars };
+
             if (inst.result >= 0)
             {
                 ++defCount[static_cast<size_t> (inst.result)];
@@ -1046,7 +1066,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     batchFn->float64Scalars = 0;
     batchFn->int64Scalars = 0;
     batchFn->float32ArrayElements = (fn->float32Scalars + 1) * batchVectorWidth;
-    batchFn->int32ArrayElements = fn->int32Scalars * batchVectorWidth;
+    batchFn->int32ArrayElements = (fn->int32Scalars + 1) * batchVectorWidth;
     batchFn->float64ArrayElements = 0;
     batchFn->int64ArrayElements = 0;
 

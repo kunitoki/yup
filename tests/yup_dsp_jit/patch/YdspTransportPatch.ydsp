@@ -26,6 +26,7 @@ processor Transport {
     output stream bar;
     output stream elapsed;
     output stream loopLength;
+    output stream barCount;
     state float captured = 0.0;
     state int64 trigger = 0;
 
@@ -41,6 +42,7 @@ processor Transport {
         elapsed = float (hostTimeInSamples - trigger);
         let length = hostLooping && hostHasLoopPoints ? float (hostLoopEnd - hostLoopStart) : 0.0;
         loopLength = hostRecording ? length : -length;
+        barCount = hostHasBarCount ? float (hostBarCount) : -1.0;
     }
 }
 
@@ -52,4 +54,5 @@ graph YdspTransportPatch {
     output transport.bar;
     output transport.elapsed;
     output transport.loopLength;
+    output transport.barCount;
 }

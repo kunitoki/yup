@@ -287,6 +287,40 @@ TEST_F (YdspProjectTests, DestructuresImportedResultsAcrossRepeatedProcessors)
     expectOutput (*compiled.getReference(), 4.0f);
 }
 
+TEST_F (YdspProjectTests, ImportedGraphWidthsFollowConstantsAndSpecializations)
+{
+    project ("Main", "[Main.ydsp, lib/Banks.ydsp, lib/Sizes.ydsp]");
+    write ("lib/Sizes.ydsp", "let Pair = 2;");
+    write ("lib/Banks.ydsp", R"YDSP(
+        import Sizes as sizes;
+        processor Pass { input stream x; output stream y; process { y = x; } }
+        graph Bank (N: int = 1) {
+            input stream x[N]; output stream y[N];
+            node p[N] = Pass;
+            connection { x -> p.x; p.y -> y; }
+        }
+        graph PairBank {
+            input stream x[sizes.Pair]; output stream y[sizes.Pair];
+            node p[sizes.Pair] = Pass;
+            connection { x -> p.x; p.y -> y; }
+        }
+    )YDSP");
+    write ("Main.ydsp", R"YDSP(
+        import lib.Banks as lib;
+        graph Main {
+            input stream x; output stream y;
+            node mono = lib.Bank;
+            node wide = lib.Bank (N = lib.sizes.Pair);
+            node pair = lib.PairBank;
+            connection { x -> mono.x; mono.y -> wide.x; wide.y -> pair.x; pair.y -> y; }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), 0.5f);
+}
+
 TEST_F (YdspProjectTests, NestedLibraryFunctionsGainOuterPrefixWithoutCapturingLocalFunctions)
 {
     project ("Main", "[Main.ydsp, lib/Outer.ydsp, lib/Inner.ydsp]");

@@ -486,6 +486,29 @@ TEST (YdspFusedMultiplyAddTests, ContractionFusesTheRightProductOfADifference)
     }
 }
 
+TEST (YdspFusedMultiplyAddTests, ContractionRequiresBothFactorsToSurviveUntilTheAdd)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    for (const int destination : { 0, 1, 4 })
+    {
+        YdspIrFunction fn;
+        fn.valueTypes.resize (6, YdspValueType::float32Type);
+        auto& ops = fn.blocks.emplace_back().insts;
+        ops = {
+            { Op::loadStateF, 0, 0 },
+            { Op::loadStateF, 1, 1 },
+            { Op::loadStateF, 2, 2 },
+            { Op::mulF, 3, 0, 1 },
+            { Op::movF, destination, 2 },
+            { Op::addF, 5, 2, 3 }
+        };
+        optimizer.contractMultiplyAdd (fn);
+        EXPECT_EQ (destination == 4 ? Op::fmaF : Op::addF, ops.back().op);
+    }
+}
+
 TEST (YdspFusedMultiplyAddTests, ContractionLeavesAMultiplyWithASecondReader)
 {
     YdspDiagnostics diagnostics;

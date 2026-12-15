@@ -30,6 +30,7 @@
 #if __has_include("YdspGeneratedPatches.h")
 #include "YdspGeneratedPatches.h"
 #include "YdspPowerPatch.h"
+#include "YdspSamplerPatch.h"
 #include "YdspTestPatch.h"
 
 using namespace yup;
@@ -588,6 +589,11 @@ TEST_F (YdspGeneratedProgramTests, VoiceFeedbackContinuesAcrossStaggeredNotes)
     auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
     Rendering patch (std::move (instance).getValue());
+    AudioBuffer<float> gains (1, 1);
+    gains.setSample (0, 0, 1.0f);
+    ASSERT_TRUE (patch.graph.bindSample (gains, 48000.0).wasOk());
+    gains.setSample (0, 0, 1.5f);
+    ASSERT_TRUE (patch.graph.bindSample (1, gains, 48000.0).wasOk());
     ASSERT_TRUE (patch.graph.prepare (48000.0, 4).wasOk());
     ASSERT_EQ (9u, patch.outputs.size());
     MidiBuffer notes;
@@ -597,8 +603,44 @@ TEST_F (YdspGeneratedProgramTests, VoiceFeedbackContinuesAcrossStaggeredNotes)
     const auto& wet = std::get<std::vector<float>> (patch.outputs.back());
     EXPECT_EQ (1.0f, wet[0]);
     EXPECT_EQ (1.5f, wet[1]);
-    EXPECT_EQ (3.75f, wet[2]);
-    EXPECT_EQ (4.875f, wet[3]);
+    EXPECT_EQ (7.75f, wet[2]);
+    EXPECT_EQ (10.875f, wet[3]);
+}
+
+TEST_F (YdspGeneratedProgramTests, PlaysBoundStereoSampleAtSourceRateAcrossBlocks)
+{
+    auto instance = YdspPatch::fromGenerated<YdspSamplerPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 4).wasOk());
+    ASSERT_EQ (2u, patch.outputs.size());
+    ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, 1));
+    for (const auto& channel : patch.outputs)
+        EXPECT_EQ (0.0f, std::get<std::vector<float>> (channel)[0]);
+
+    AudioBuffer<float> source (2, 3);
+    for (int i = 0; i < 3; ++i)
+    {
+        source.setSample (0, i, static_cast<float> (2 + i * 2));
+        source.setSample (1, i, static_cast<float> (-1 - i));
+    }
+    ASSERT_TRUE (patch.graph.bindSample (source, 24000.0).wasOk());
+    source.clear();
+    constexpr float expected[] { 2, 3, 4, 5, 6, 3, 0 };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        patch.graph.reset();
+        int frame = 0;
+        for (int frames : { 3, 4 })
+        {
+            ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, frames));
+            for (size_t i = 0; i < static_cast<size_t> (frames); ++i, ++frame)
+            {
+                EXPECT_EQ (expected[frame], std::get<std::vector<float>> (patch.outputs[0])[i]);
+                EXPECT_EQ (-0.5f * expected[frame], std::get<std::vector<float>> (patch.outputs[1])[i]);
+            }
+        }
+    }
 }
 
 TEST_F (YdspGeneratedProgramTests, CustomEventFieldsArriveAtTheEmittingSample)

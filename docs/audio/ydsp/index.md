@@ -78,6 +78,38 @@ Use finite `float32` or `float64` arguments of the same width. Results have
 that width too. For `float64` offsets, pass `float64 (sampleRate)`. The
 functions do not check domains or guard against overflow or underflow.
 
+## Fractional delays
+
+Copy `examples/graphics/data/synths/math/Interpolation.ydsp` to
+`math/Interpolation.ydsp` beside your patch and include it in `sources` if
+using a project manifest.
+
+```ydsp
+import math.Interpolation as interp;
+
+processor FractionalDelay {
+    input stream a;
+    input stream b;
+    input stream c;
+    input stream d;
+    input stream t;
+    output stream out;
+    process {
+        out = interp.hermite (a, b, c, d, t);
+    }
+}
+```
+
+For a delay of `n + t` samples, supply four consecutive taps `a, b, c, d`
+at delays `n - 1, n, n + 1, n + 2` (newest to oldest, `n >= 1`). Supply
+`t` in `[0, 1]`: 0 selects `b` and 1 selects `c`. The caller manages the
+delay line. Use finite arguments of the same type (`float32` or `float64`)
+with representable intermediates. Neither function clamps `t` or the result.
+
+`hermite` uses Catmull-Rom slopes for a continuous first derivative across
+adjacent intervals. Use `interp.lagrange (a, b, c, d, t)` instead to fit a
+cubic through all four samples.
+
 ## Complex arithmetic
 
 Copy `examples/graphics/data/synths/math/Complex.ydsp` to `math/Complex.ydsp`
@@ -115,6 +147,51 @@ intermediates and scales the divisor before squaring, so even very large or
 small normal divisors need not overflow or underflow their squared norm.
 Use finite inputs; out-of-range results, subnormals and precision lost to
 cancellation are not protected.
+
+## Oscillators and envelopes
+
+Play `Blend.ydsp` in the graphics demo's YDSP synth panel and move **Pulse
+Mix** to crossfade from saw to square. To reuse the helpers, copy
+`synth/Oscillators.ydsp` and `synth/Envelopes.ydsp` from
+`examples/graphics/data/synths/` beside your patch, keeping the `synth/`
+directory. Include the files you import in the project manifest's `sources`.
+
+```ydsp
+import synth.Oscillators as osc;
+import synth.Envelopes as env;
+
+processor Tone {
+    input stream trigger;
+    output stream out;
+    state float phase, level;
+    state bool decaying;
+    process {
+        let dt = 440.0 * samplePeriod;
+        let (gain, afterPeak) = env.adsr (level, decaying, trigger > 0.0,
+                                         0.01 * sampleRate, 0.1 * sampleRate,
+                                         0.6, 0.25 * sampleRate);
+        level = gain;
+        decaying = afterPeak;
+        out = gain * osc.saw (phase, dt);
+        phase = osc.advance (phase, dt);
+    }
+}
+```
+
+Keep phase in cycles `[0, 1)` and advance it once per sample, even when
+sharing it between waveforms. Use `osc.sine (phase)` or
+`osc.pulse (phase, dt, width)` for a sine or pulse. Width is the fraction
+of the cycle spent high (`0.5` for a square). Use `dt` from zero to `0.5`
+cycles per sample. Saw and pulse use polynomial edge corrections (PolyBLEP)
+to reduce, not eliminate, aliasing.
+
+For attack and release only, use `level = env.ar (level, gate, attack, release);`.
+Times are in samples, with a one-sample minimum. Attack and release specify
+linear full-scale travel times, so retriggering partway through release starts
+from the current level and takes less time. ADSR decays from the peak to the
+sustain level (clamped to `[0, 1]`) while the gate stays high. Keep both ADSR
+results between calls. Both libraries accept `float32` or `float64`; use the
+same precision for all floating-point arguments.
 
 ## In this area
 

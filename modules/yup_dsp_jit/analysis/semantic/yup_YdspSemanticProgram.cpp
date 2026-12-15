@@ -98,6 +98,9 @@ void validateDiscreteValuesAnnotation (const YdspEndpointDecl& endpoint, YdspDia
 
 void validateStreamChannelCount (const YdspEndpointDecl& endpoint, YdspDiagnostics& diagnostics)
 {
+    if (endpoint.channelCountName.isNotEmpty())
+        return diagnostics.addError (endpoint.location, "Named channel counts are only available on graph streams; processor streams are mono-only");
+
     if ((endpoint.kind != YdspEndpointKind::inputStream && endpoint.kind != YdspEndpointKind::outputStream)
         || endpoint.channelCount == 1)
         return;
@@ -115,7 +118,7 @@ void expandStreamBuses (YdspGraphDecl& graph, YdspDiagnostics& diagnostics)
         if (ep.channelCount == 1 || (ep.kind != YdspEndpointKind::inputStream && ep.kind != YdspEndpointKind::outputStream))
             continue;
 
-        if (ep.channelCount < 2 || ep.channelCount > 256)
+        if (ep.channelCount < 2 || ep.channelCount > YdspInputLimits::maxGraphWidth)
             return diagnostics.addError (ep.location, "Stream channel count must be between 1 and 256");
 
         extra += static_cast<size_t> (ep.channelCount - 1);
@@ -318,15 +321,12 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
             templates.emplace (program.processors[i].name, i);
     std::unordered_map<String, size_t> graphTemplates;
     for (size_t i = 0; i < program.graphs.size(); ++i)
-        if (! program.graphs[i].constants.empty() && findGraphIndex (program, program.graphs[i].name) == static_cast<int> (i))
+        if (program.graphs[i].isParameterized() && findGraphIndex (program, program.graphs[i].name) == static_cast<int> (i))
             graphTemplates.emplace (program.graphs[i].name, i);
-    if (templates.empty() && programConstants.empty()
-        && std::none_of (program.graphs.begin(), program.graphs.end(), [] (const auto& graph) { return ! graph.constants.empty(); }))
-        return;
 
     Variants variants, graphVariants;
     size_t extra = 0, extraGraphs = 0;
-    const auto bind = [&] (String& target, auto& overrides, const YdspLocation& location, bool allowGraph)
+    const auto bind = [&] (const YdspGraphDecl& parent, String& target, auto& overrides, const YdspLocation& location, bool allowGraph)
     {
         const auto found = templates.find (target);
         const auto graph = allowGraph ? graphTemplates.find (target) : graphTemplates.end();
@@ -336,7 +336,8 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         const auto index = isGraph ? graph->second : found->second;
         const auto* processor = isGraph ? nullptr : &program.processors[index];
         const auto& defaults = isGraph ? program.graphs[index].constants : processor->constants;
-        const auto defaultType = isGraph ? YdspPrimitiveType::float32Type : processor->typeArgument;
+        const auto defaultType = isGraph ? program.graphs[index].typeArgument : processor->typeArgument;
+        const auto& typeParameter = isGraph ? program.graphs[index].typeParameter : processor->typeParameter;
         Arguments args { defaultType, defaults };
         auto& [type, constants] = args;
         std::unordered_set<String> assigned;
@@ -344,18 +345,20 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         {
             const auto& [name, expr] = item;
             const auto param = std::find_if (constants.begin(), constants.end(), [&] (const auto& arg) { return arg.first == name; });
-            const bool isType = processor != nullptr && name == processor->typeParameter;
+            const bool isType = name == typeParameter;
             if (param == constants.end() && ! isType)
                 return false;
             if (! assigned.insert (name).second)
                 error (location, String (isGraph ? "Duplicate override for graph parameter '" : "Duplicate override for processor parameter '") + name + "'");
             else if (isType)
             {
-                const auto chosen = expr != nullptr && expr->kind == YdspExprKind::identifier ? primitiveTypeNamed (expr->text) : std::nullopt;
-                if (chosen)
+                std::optional<YdspPrimitiveType> chosen;
+                if (expr != nullptr && expr->kind == YdspExprKind::identifier)
+                    chosen = expr->text == parent.typeParameter ? parent.typeArgument : primitiveTypeNamed (expr->text);
+                if (chosen.has_value())
                     type = *chosen;
                 else
-                    error (location, "Processor type parameter '" + name + "' requires a primitive type");
+                    error (location, String (isGraph ? "Graph" : "Processor") + " type parameter '" + name + "' requires a primitive type");
             }
             else
             {
@@ -388,6 +391,22 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         instances.emplace (std::move (args), target);
     };
 
+    const auto resolveWidth = [&] (const String& name, int& width, const YdspLocation& location, const char* what)
+    {
+        if (name.isEmpty())
+            return;
+
+        const auto it = programConstants.find (name);
+        if (it == programConstants.end())
+            error (location, "Unknown program constant or graph parameter '" + name + "' used for " + String (what).toLowerCase());
+        else if (! isIntValueType (it->second.type))
+            error (location, String (what) + " '" + name + "' requires an integer program constant or graph parameter");
+        else if (it->second.asInt < 1 || it->second.asInt > YdspInputLimits::maxGraphWidth)
+            error (location, String (what) + " '" + name + "' must be between 1 and 256");
+        else
+            width = static_cast<int> (it->second.asInt);
+    };
+
     const auto bindChildren = [&] (YdspGraphDecl& graph)
     {
         for (const auto& [name, value] : graph.constants)
@@ -402,16 +421,28 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
             it->second.asInt = value;
         }
 
+        for (auto& endpoint : graph.endpoints)
+        {
+            if (endpoint.type == YdspPrimitiveType::processorType)
+                endpoint.type = graph.typeArgument;
+            resolveWidth (endpoint.channelCountName, endpoint.channelCount, endpoint.location, "Stream channel count");
+        }
+        for (auto& node : graph.nodes)
+            resolveWidth (node.arraySizeName, node.arraySize, node.location, "The node array size");
+
+        if (templates.empty() && graphTemplates.empty() && programConstants.empty())
+            return;
+
         std::unordered_set<String> nodes;
         for (auto& node : graph.nodes)
         {
             nodes.insert (node.instanceName);
-            bind (node.processorName, node.overrides, node.location, true);
+            bind (graph, node.processorName, node.overrides, node.location, true);
         }
         const auto visit = [&] (auto&& self, YdspExpr& expr) -> void
         {
             if (expr.kind == YdspExprKind::graphLeaf && ! nodes.contains (expr.text))
-                bind (expr.text, expr.overrides, expr.location, false);
+                bind (graph, expr.text, expr.overrides, expr.location, false);
             for (auto& child : expr.children)
                 if (child != nullptr)
                     self (self, *child);
@@ -462,12 +493,12 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
                 {
                     auto copy = program.graphs[index].clone();
                     copy.name = variant->second;
-                    copy.constants = variant->first.second;
+                    std::tie (copy.typeArgument, copy.constants) = variant->first;
                     bindChildren (copy);
                     program.graphs.push_back (std::move (copy));
                 }
                 program.graphs[index].name = instances.begin()->second;
-                program.graphs[index].constants = instances.begin()->first.second;
+                std::tie (program.graphs[index].typeArgument, program.graphs[index].constants) = instances.begin()->first;
             }
             bindChildren (program.graphs[index]);
         }
@@ -765,6 +796,8 @@ void YdspSemanticAnalyzer::resolveStaticStatementsAndCheckShadowing (YdspProgram
     parameterKind = "graph";
     for (const auto& graph : program.graphs)
     {
+        if (graph.typeParameter.isNotEmpty())
+            registerParameter (graph.typeParameter, graph.location);
         for (const auto& [name, value] : graph.constants)
             registerParameter (name, graph.location);
 

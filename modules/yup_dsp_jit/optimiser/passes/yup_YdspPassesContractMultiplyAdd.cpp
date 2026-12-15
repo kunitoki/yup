@@ -96,15 +96,30 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
 {
     const YdspValueUseCounts counts (fn);
 
-    // A one-bit rounding change at a phase boundary can move floor by a whole cycle.
-    std::vector<char> feedsFloor (fn.valueTypes.size(), 0);
+    // A one-bit rounding change can move a phase or delay tap by a whole sample.
+    std::vector<bool> feedsFloor (fn.valueTypes.size());
+    std::vector<bool> constant (fn.valueTypes.size());
+    std::vector<std::pair<int, int>> offsets;
     std::vector<bool> binary (fn.valueTypes.size());
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
         {
             if (inst.op == YdspIrOp::floorF && inst.a >= 0)
-                feedsFloor[static_cast<size_t> (inst.a)] = 1;
-            if (! fastMath || ! counts.definedOnce (inst.result))
+                feedsFloor[inst.a] = true;
+            if (! counts.definedOnce (inst.result))
+                continue;
+
+            if (inst.op == YdspIrOp::constF || (inst.op == YdspIrOp::vsplat && constant[inst.a]))
+                constant[inst.result] = true;
+            if (inst.op == YdspIrOp::addF || inst.op == YdspIrOp::subF)
+            {
+                if (constant[inst.a])
+                    offsets.emplace_back (inst.result, inst.b);
+                else if (constant[inst.b])
+                    offsets.emplace_back (inst.result, inst.a);
+            }
+
+            if (! fastMath)
                 continue;
             switch (inst.op)
             {
@@ -118,6 +133,12 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             }
         }
 
+    // Also protect the update in floor (smoothedTap + constantOffset), even
+    // when the settled-control guard computes the update in another block.
+    for (const auto& [result, base] : offsets)
+        if (feedsFloor[result])
+            feedsFloor[base] = true;
+
     const auto isFusableFloat32 = [this, &fn] (int value)
     {
         return value >= 0
@@ -129,6 +150,10 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
     for (auto& block : fn.blocks)
     {
         auto& insts = block.insts;
+        if (std::none_of (insts.begin(), insts.end(), [] (const auto& inst)
+            { return inst.op == YdspIrOp::addF || inst.op == YdspIrOp::subF; }))
+            continue;
+
         std::vector<std::pair<size_t, YdspIrInst>> negatedAddends;
         std::optional<size_t> lastContractedAdd;
 
@@ -159,8 +184,13 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             recurrenceDepth[i] = resultDepth;
         }
 
+        // Track the product and both factors without rescanning the block for each add.
+        std::vector<int> lastWrite (fn.valueTypes.size(), -1);
         for (size_t i = 0; i < insts.size(); ++i)
         {
+            if (i > 0 && insts[i - 1].result >= 0)
+                lastWrite[insts[i - 1].result] = static_cast<int> (i - 1);
+
             if ((insts[i].op != YdspIrOp::addF && insts[i].op != YdspIrOp::subF) || ! isFusableFloat32 (insts[i].result)
                 || insts[i].keepsSeparateRounding || feedsFloor[static_cast<size_t> (insts[i].result)])
                 continue;
@@ -170,22 +200,14 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
                 if (! isFusableFloat32 (operand) || ! counts.definedOnce (operand) || counts.useCount (operand) != 1)
                     return std::nullopt;
 
-                for (size_t j = i; j-- > 0;)
-                {
-                    if (insts[j].result != operand)
-                        continue;
+                const auto j = lastWrite[operand];
+                if (j < 0 || insts[j].op != YdspIrOp::mulF || ! isFusableFloat32 (insts[j].a) || ! isFusableFloat32 (insts[j].b))
+                    return std::nullopt;
 
-                    if (insts[j].op != YdspIrOp::mulF || ! isFusableFloat32 (insts[j].a) || ! isFusableFloat32 (insts[j].b))
-                        return std::nullopt;
+                if (lastWrite[insts[j].a] > j || lastWrite[insts[j].b] > j)
+                    return std::nullopt;
 
-                    for (size_t k = j + 1; k < i; ++k)
-                        if (insts[k].result == insts[j].a || insts[k].result == insts[j].b)
-                            return std::nullopt;
-
-                    return j;
-                }
-
-                return std::nullopt;
+                return static_cast<size_t> (j);
             };
 
             const auto fromA = findMultiply (insts[i].a);

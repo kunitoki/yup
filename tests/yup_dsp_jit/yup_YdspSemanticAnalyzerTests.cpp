@@ -117,6 +117,10 @@ TEST (YdspSemanticAnalyzerTests, RejectsInvalidFixedVectors)
     reject ("let v = float<2>(0) + float<3>(0); out = 0;", "equal widths");
     reject ("let v = float<2>(0) * 2; out = 0;", "equal widths");
     reject ("let v = float<2>(0); let same = v == v; out = 0;", "Vector arithmetic");
+    reject ("out = dot (float<2>(1));", "expects 2 arguments");
+    reject ("out = dot (1.0, 2.0);", "two float vectors");
+    reject ("out = dot (float<2>(1), 2.0);", "two float vectors");
+    reject ("out = dot (float<2>(1), float<3>(2));", "equal widths");
     reject ("float<2> v; out = v;", "scalar expression");
     reject ("float<2> v; out = v[2];", "out of bounds");
     reject ("float<2> v; v[-1] = 1; out = 0;", "out of bounds");
@@ -1045,6 +1049,29 @@ TEST (YdspSemanticAnalyzerTests, ForwardsGraphConstantsAndSharesEquivalentVarian
     EXPECT_EQ (nodes[1].processor, nodes[2].processor);
 }
 
+TEST (YdspSemanticAnalyzerTests, ForwardsGraphTypesToInlineProcessorsAndSharesEquivalentVariants)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Source (T: type = float) { output stream T y; process { y = T (1); } }
+        graph Stage (Sample: type = float64) {
+            output stream Sample y;
+            process = Source (T = Sample) : y;
+        }
+        graph Main [[ main ]] {
+            node a = Stage;
+            node b = Stage (Sample = float);
+            node c = Stage (Sample = float32);
+            output a.y as wide; output b.y as left; output c.y as right;
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    EXPECT_EQ (3u, program->ast->graphs.size());
+    ASSERT_EQ (3u, program->graph.outputStreams.size());
+    EXPECT_EQ (YdspPrimitiveType::float64Type, program->graph.outputStreams[0]->type);
+    EXPECT_EQ (YdspPrimitiveType::float32Type, program->graph.outputStreams[1]->type);
+}
+
 TEST (YdspSemanticAnalyzerTests, KeepsGraphDefaultsSeparateFromRuntimeOverrides)
 {
     YdspDiagnostics diagnostics;
@@ -1074,9 +1101,49 @@ TEST (YdspSemanticAnalyzerTests, KeepsGraphDefaultsSeparateFromRuntimeOverrides)
     EXPECT_EQ (0.5, nodes[1].paramDefaults[0].asDouble);
 }
 
+TEST (YdspSemanticAnalyzerTests, SpecializesStreamAndNodeWidthsBeforeExpansion)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let Width = 1 + 1;
+        processor Pass { input stream x; output stream y; process { y = x; } }
+        graph Bank (N: int = 0) {
+            input stream x[N]; output stream y[N];
+            node p[N] = Pass;
+            connection { x -> p.x; p.y -> y; }
+        }
+        graph Main [[ main ]] {
+            input stream x[Width]; output stream y[Width], z[3];
+            node a = Bank (N = Width);
+            node b = Bank (N = 3);
+            connection { x -> a.x; a.y -> y; a.y[0] -> b.x; b.y -> z; }
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    EXPECT_EQ (5u, program->graph.nodes.size());
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphWidthsAfterSpecialization)
+{
+    const auto reject = [] (String source, String diagnostic)
+    {
+        YdspDiagnostics diagnostics;
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.toString().contains (diagnostic)) << diagnostics.toString();
+    };
+    reject ("graph G { input stream x[Missing]; }", "Unknown program constant or graph parameter 'Missing'");
+    reject ("let K = 2.0; graph G { node p[K] = P; }", "integer program constant");
+    reject ("let K = 4294967298; graph G { input stream x[K]; }", "channel count");
+    reject ("let K = 2; processor P { input stream x[K]; output stream y; process { y = x; } } graph G { node p = P; input p.x; output p.y; }", "mono-only");
+    reject ("graph Bank (N: int = 2) { node p[N] = P; } graph G [[ main ]] { node b = Bank (N = 0); }", "node array size");
+    reject ("graph Bank (N: int = 2) { output stream y[N]; } graph G [[ main ]] { node b = Bank (N = 257); }", "channel count");
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphConstants)
 {
-    for (const auto* declaration : { "N: float = 1", "N: type = float", "N: int", "N: int = -1",
+    for (const auto* declaration : { "N: float = 1", "N: type = Unknown", "N: int", "N: int = -1",
+                                     "T: type = float, U: type = float", "T: type = float, T: int = 1",
+                                     "float: type = int", "K: type = float", "T: type",
                                      "N: int = 1, N: int = 2", "blockSize: int = 1", "y: int = 1", "K: int = 1" })
     {
         SCOPED_TRACE (declaration);
@@ -1087,16 +1154,35 @@ TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphConstants)
         EXPECT_TRUE (diagnostics.hasErrors());
     }
 
-    for (const auto* argument : { "N = 2.5", "N = -1", "N = blockSize", "N = 2147483648", "N = 2, N = 3", "M = 1" })
+    for (const auto* argument : { "N = 2.5", "N = -1", "N = blockSize", "N = 2147483648", "N = 2, N = 3", "M = 1",
+                                  "T = 2", "T = Unknown", "T = float, T = float64", "T = N", "N = T" })
     {
         SCOPED_TRACE (argument);
         YdspDiagnostics diagnostics;
-        const auto source = String ("graph Pass (N: int = 4) { input stream x; output stream y; connection { x -> y; } } "
-                                    "graph G [[ main ]] { node p = Pass (")
+        const auto source = String ("graph Pass (N: int = 4, T: type = float) { input stream x; output stream y; connection { x -> y; } } "
+                                    "graph G (N: int = 1, T: type = float) [[ main ]] { node p = Pass (")
                           + argument + "); input p.x; output p.y; }";
         EXPECT_EQ (nullptr, analyze (source, diagnostics));
         EXPECT_TRUE (diagnostics.hasErrors());
     }
+}
+
+TEST (YdspSemanticAnalyzerTests, ChecksGraphStreamTypesAfterSpecialization)
+{
+    YdspDiagnostics diagnostics;
+    EXPECT_EQ (nullptr, analyze (R"YDSP(
+        graph Pass (T: type = float) {
+            input stream T x; output stream T y;
+            connection { x -> y; }
+        }
+        graph Main [[ main ]] {
+            input stream x;
+            node p = Pass (T = float64);
+            output p.y;
+            connection { x -> p.x; }
+        }
+    )YDSP", diagnostics));
+    EXPECT_TRUE (diagnostics.toString().contains ("types must match")) << diagnostics.toString();
 }
 
 TEST (YdspSemanticAnalyzerTests, ChecksGraphCyclesBeforeSpecializing)

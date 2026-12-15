@@ -82,7 +82,11 @@ struct IntrinsicInfo
     int maxArgs;
 };
 
-constexpr std::array<std::pair<const char*, IntrinsicInfo>, 42> intrinsicTable = { {
+constexpr std::array<std::pair<const char*, IntrinsicInfo>, 47> intrinsicTable = { {
+    { "readSample", { 2, 3 } },
+    { "sampleFrames", { 1, 1 } },
+    { "sampleChannels", { 1, 1 } },
+    { "sampleSourceRate", { 1, 1 } },
     { "abs", { 1, 1 } },
     { "sqrt", { 1, 1 } },
     { "floor", { 1, 1 } },
@@ -106,6 +110,7 @@ constexpr std::array<std::pair<const char*, IntrinsicInfo>, 42> intrinsicTable =
     { "max", { 2, 2 } },
     { "fmod", { 2, 2 } },
     { "atan2", { 2, 2 } },
+    { "dot", { 2, 2 } },
     { "clamp", { 3, 3 } },
     { "wrapIndex", { 2, 2 } },
     { "clampIndex", { 2, 2 } },
@@ -127,14 +132,16 @@ constexpr std::array<std::pair<const char*, IntrinsicInfo>, 42> intrinsicTable =
     { "smooth", { 2, 2 } },
 } };
 
-struct TransportBuiltin
+struct ContextBuiltin
 {
     const char* name;
     YdspValueType type;
     int offset;
 };
 
-constexpr TransportBuiltin transportBuiltins[] = {
+constexpr ContextBuiltin contextBuiltins[] = {
+    { "voiceIndex", YdspValueType::int32Type, YdspContextField::voiceIndex },
+    { "sampleCount", YdspValueType::int32Type, YdspContextField::sampleCount },
     { "hostTempo", YdspValueType::float32Type, offsetof (YdspKernelTransport, hostTempo) },
     { "hostPlaying", YdspValueType::boolType, offsetof (YdspKernelTransport, hostPlaying) },
     { "hostRecording", YdspValueType::boolType, offsetof (YdspKernelTransport, hostRecording) },
@@ -143,6 +150,7 @@ constexpr TransportBuiltin transportBuiltins[] = {
     { "hostLoopEnd", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostLoopEnd) },
     { "hostPpq", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostPpq) },
     { "hostBarStart", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostBarStart) },
+    { "hostBarCount", YdspValueType::int64Type, offsetof (YdspKernelTransport, hostBarCount) },
     { "hostTimeInSamples", YdspValueType::int64Type, offsetof (YdspKernelTransport, hostTimeInSamples) },
     { "hostNumerator", YdspValueType::int32Type, offsetof (YdspKernelTransport, hostNumerator) },
     { "hostDenominator", YdspValueType::int32Type, offsetof (YdspKernelTransport, hostDenominator) },
@@ -151,13 +159,17 @@ constexpr TransportBuiltin transportBuiltins[] = {
     { "hostHasTempo", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTempo) },
     { "hostHasPpq", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasPpq) },
     { "hostHasBarStart", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasBarStart) },
+    { "hostHasBarCount", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasBarCount) },
     { "hostHasTimeSignature", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTimeSignature) },
     { "hostHasTimeInSamples", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTimeInSamples) }
 };
 
 constexpr auto builtinConstants = []
 {
-    std::array<std::pair<const char*, YdspValueType>, 7 + std::size (transportBuiltins)> result = { {
+    std::array<std::pair<const char*, YdspValueType>, 10 + std::size (contextBuiltins)> result = { {
+        { "sampleFrames", YdspValueType::int32Type },
+        { "sampleChannels", YdspValueType::int32Type },
+        { "sampleSourceRate", YdspValueType::float32Type },
         { "sampleRate", YdspValueType::float32Type },
         { "samplePeriod", YdspValueType::float32Type },
         { "pi", YdspValueType::float32Type },
@@ -166,8 +178,8 @@ constexpr auto builtinConstants = []
         { "true", YdspValueType::boolType },
         { "false", YdspValueType::boolType },
     } };
-    size_t i = 7;
-    for (const auto& field : transportBuiltins)
+    size_t i = 10;
+    for (const auto& field : contextBuiltins)
         result[i++] = { field.name, field.type };
     return result;
 }();

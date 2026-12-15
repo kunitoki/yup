@@ -94,6 +94,22 @@ public:
     */
     void prewarmKernels();
 
+    /** Binds slot zero. See the indexed bindSample() overload. */
+    Result bindSample (const AudioBuffer<float>& source, double sourceRate) { return bindSample (0, source, sourceRate); }
+
+    /** Copies a nonempty buffer for readSample() in every node and voice.
+
+        Slots are zero-based. Append at the next free slot or replace an
+        existing slot without affecting other samples. Gaps are rejected.
+
+        Call on the control thread with processing stopped. The binding survives
+        prepare() and reset(); bind before either to make it available to init.
+        The source rate in Hz must be finite and positive as a float, and the
+        total sample count must fit int32. Invalid arguments leave the previous
+        binding unchanged. No source storage is retained.
+    */
+    Result bindSample (int slot, const AudioBuffer<float>& source, double sourceRate);
+
     /** Preallocates all state, buffer and parameter memory.
 
         Must be called before process() (once per sample rate / block size).
@@ -516,6 +532,10 @@ private:
     //==============================================================================
     // What the kernels of the nodes live in. Null for a generated program.
     std::unique_ptr<detail::YdspKernelOwner> kernelOwner;
+
+    std::vector<std::vector<float>> sampleData;
+    std::vector<YdspKernelSample> sampleDescriptors;
+    void setSampleBank (YdspKernelContext& ctx) const noexcept;
 
     double sampleRate = 44100.0;
     int maxBlockSize = 0;

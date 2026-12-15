@@ -164,11 +164,10 @@ cannot be stored in state, passed as a single argument or used as a scalar.
 ### 1.0 Program constants
 
 A program-scope `let` declares a **compile-time constant**. It is const-folded
-before name resolution, so it is usable in three places: as a `state` array
-size, as a `for` bound, and inside any expression. The purely structural
-integers of the graph - a node's voice count `Processor[N]`, an oversampling
-factor `* N`, a connection's inline delay `[N]` - still require an integer
-literal.
+before name resolution. Use it in expressions, `for` bounds and `state` array
+sizes. Integer constants can also size graph stream buses and node arrays.
+A node's voice count `Processor[N]`, an oversampling factor `* N` and a
+connection's inline delay `[N]` still require an integer literal.
 
 ```ydsp
 let harmonics = 32;
@@ -659,6 +658,11 @@ Supply one scalar per lane or a single scalar, evaluated once and repeated.
 operators `+`, `-`, `*`, `/` act lane by lane. Both operands must have the
 same width; use the single-argument constructor to scale by a scalar.
 
+`dot (a, b)` returns a scalar `float32` for two vectors of the same width.
+For example, `dot (stereo, float<2>(0.5, -0.5))` computes the side signal.
+Both operands are evaluated once, left to right. In strict math, the sum
+starts with `a[0] * b[0]` and adds each remaining product in lane order.
+
 Index a vector expression with a zero-based integer literal or a substituted
 integer constant. Out-of-range and runtime indices are errors. Assignment
 copies all lanes before overwriting any of them. A `let` binding freezes
@@ -965,6 +969,10 @@ Built-in constants:
 |------|------|-------|
 | `sampleRate` | `float32` | sample rate in Hz |
 | `samplePeriod` | `float32` | `1 / sampleRate` - seconds per sample |
+| `sampleCount` | `int32` | number of slots in the [prepared sample bank](#prepared-samples) |
+| `sampleFrames`, `sampleChannels` | `int32` | frames per channel and channel count of slot 0, or `0` |
+| `sampleSourceRate` | `float32` | original sample rate of slot 0 in Hz, or `0.0` |
+| `voiceIndex` | `int32` | zero-based slot in the current [voice bank](#voice-banks-and-voice-modes), `0` outside a bank |
 | `hostTempo` | `float32` | host tempo in beats per minute, default `120.0` |
 | `hostPlaying` | `bool` | host transport running, default `false` |
 | `hostRecording`, `hostLooping` | `bool` | host recording and loop flags, default `false` |
@@ -972,6 +980,8 @@ Built-in constants:
 | `hostHasLoopPoints` | `bool` | the host supplied a finite loop range with start strictly before end |
 | `hostPpq` | `float64` | play position in quarter notes, default `0.0` |
 | `hostBarStart` | `float64` | start of the current bar in quarter notes, default `0.0` |
+| `hostBarCount` | `int64` | host count of bars since the timeline began, default `0` |
+| `hostHasBarCount` | `bool` | the host supplied a bar count, including zero |
 | `hostNumerator`, `hostDenominator` | `int32` | time signature, default `4/4` |
 | `hostTimeInSamples` | `int64` | timeline position in host samples, default `0` |
 | `hostHasPosition` | `bool` | a host position snapshot was supplied |
@@ -990,6 +1000,46 @@ For example, `let beatSamples = 60.0 * sampleRate / hostTempo;` gives the
 length of a quarter note at the current node's sample rate. `hostPlaying` does not
 mute or reset a patch: use it to decide whether to advance a sequencer.
 
+#### Prepared samples
+
+On the control thread with processing stopped, append samples in order starting
+at slot 0. Bind an existing slot again to replace only that recording.
+
+```cpp
+if (auto result = graph->bindSample (0, kick, 44100.0); result.failed())
+    return result;
+if (auto result = graph->bindSample (1, snare, 48000.0); result.failed())
+    return result;
+```
+
+Each slot owns a copy of a nonempty `yup::AudioBuffer<float>` shared by all
+nodes and voices. Its rate must be finite and positive as a `float`, and its
+total number of values must fit `int32`. Gaps and invalid arguments fail
+without replacing a binding. Bind before `prepare()` or `reset()` if `init`
+needs the samples. Both operations keep the bank.
+
+`readSample (slot, channel, frame)` takes zero-based `int32` indices and
+returns a `float32`. Use `sampleFrames (slot)`, `sampleChannels (slot)` and
+`sampleSourceRate (slot)` for that recording. Invalid slots return zero for
+both metadata and audio. Invalid channels and frames also read as zero.
+`bindSample (buffer, sourceRate)`, `readSample (channel, frame)` and the
+unqualified metadata constants use slot 0.
+
+Reads never allocate, interpolate or change playback position. This player
+uses the first channel of the selected recording at its original speed:
+
+```ydsp
+processor Sampler {
+    input parameter int slot = 0;
+    output stream out;
+    state float64 position = 0.0;
+    process {
+        out = readSample (slot, 0, int (position));
+        position = position + float64 (sampleSourceRate (slot)) / float64 (sampleRate);
+    }
+}
+```
+
 #### Host transport
 
 Each host block starts from a fresh snapshot, including after seeks or loops.
@@ -1001,7 +1051,7 @@ components count as missing. Missing positions stay zero even during playback.
 Check `hostLooping && hostHasLoopPoints` for an enabled loop with known bounds.
 The host can supply a range while looping is off, or enable looping without a
 valid range. Negative starts are valid. Crossing `hostLoopEnd` does not wrap
-PPQ, bar start or sample time mid-block. A jump takes effect when the host
+PPQ, bar start, bar count or sample time mid-block. A jump takes effect when the host
 supplies a new snapshot.
 
 While playing, sample-mode code reads positions at the current sample, handlers
@@ -1015,8 +1065,12 @@ or 120 BPM when tempo is missing.
 
 When both PPQ and bar start are supplied, `hostBarStart` advances at bar
 boundaries using `4 * numerator / denominator` quarter notes per bar
-(3.5 in 7/8). Without PPQ it holds the supplied start. To find the sample
-offset within the bar and within a notated beat at the current tempo:
+(3.5 in 7/8). Without PPQ it holds the supplied start. `hostBarCount` adds
+one per crossed boundary to the host's count, saturating at the `int64`
+limits. It holds the supplied count if either PPQ or bar start is missing.
+Without a host count it stays zero, even when bar boundaries are known.
+
+To find the sample offset within the bar and within a notated beat at the current tempo:
 
 ```ydsp
 if (hostHasPpq && hostHasBarStart && hostHasTempo && hostHasTimeSignature) {
@@ -1039,7 +1093,7 @@ use `hostTimeInSamples` when `hostHasTimeInSamples` is true.
 `abs sqrt min max fmod floor ceil rint` · `sin cos tan asin acos atan atan2`
 · `sinh cosh tanh asinh acosh atanh` · `exp log log10 pow round copysign(x,y)`
 · `clamp(x,lo,hi) sign(x) lerp(a,b,t) fma(a,b,c) select(cond,a,b)` ·
-`wrapIndex(i,n) clampIndex(i,n)` ·
+[`dot(a,b)`](#fixed-float-vectors) · `wrapIndex(i,n) clampIndex(i,n)` ·
 `smooth(x,tau)` (stateful, see [2.9](#29-delay-and-smoothing-primitives)) ·
 conversions `int(x)`/`int32(x)`, `int64(x)`, `float(x)`/`float32(x)`,
 `float64(x)`.
@@ -1132,9 +1186,11 @@ or AVX2 with FMA). A target without it retains the packed multiply and add,
 because the scalar exact fallback cannot preserve the vector loop shape.
 
 In v1 the arithmetic intrinsics (`sqrt`, `abs`, `min`, `max`, `floor`,
-`ceil`) lower to native instructions; `fmod` and the transcendentals (`sin`,
-`tanh`, `pow`, ...) lower to calls of their `libm` equivalents. Polynomial
-approximations are planned future work.
+`ceil`) lower to native instructions. For scalar `float32` phasors, the JIT
+and generated C11 evaluate `fmod (x, y)` as an exact subtraction when
+`0 < y <= x < 2*y`. Other scalar cases use `libm`. This shortcut works in
+both strict and fast math. Transcendentals (`sin`, `tanh`, `pow`, ...) use
+`libm` unless a fast math optimization applies.
 
 ### 2.9 Delay and smoothing primitives
 
@@ -1502,6 +1558,18 @@ on its own.
 `Voice[1]` (or a bare `Voice`) is a degenerate one-voice bank and still
 receives MIDI. A voice bank is only legal on processors that declare event
 handlers, and event-driven nodes cannot use oversampling.
+
+Use the read-only `voiceIndex` in `init`, event handlers or `process` to give
+each slot a distinct starting phase, for example `init { phase = float (voiceIndex) / 8.0; }`
+in an eight-voice bank. All processors in the same banked graph see the same
+index for a given voice. A single voice always sees `0`.
+
+The index belongs to the **slot**, not the MIDI note or a SIMD lane. It stays
+with that slot through retriggers, release tails and stealing. A stolen note's
+`noteOff` and the replacement `noteOn` see the same index. A later press of
+the same key may land in a different slot. `reset()` forgets the notes, clears
+state and runs `init` again with the original indices. To restart a phase on
+each note instead, set it in `noteOn`.
 
 A bank may also sit on a **graph** instantiation, which replicates the whole
 chain rather than one node:
@@ -1911,15 +1979,16 @@ be used in the same graph.
 
 #### Multichannel stream buses
 
-In a graph or subgraph, put a literal channel
-count on a stream to group 2 to 256 channels. A stereo effect can run two
-independent instances of a mono processor:
+In a graph or subgraph, put a channel count on a stream to group 2 to 256
+channels. Use an integer literal, an integer program constant (including an
+imported name like `fx.Channels`) or a compile-time graph parameter. For
+example, this effect runs one mono processor per channel, defaulting to stereo:
 
 ```ydsp
-graph Stereo {
-    input stream dry[2];
-    output stream wet[2];
-    node fx[2] = Saturator;
+graph Effect (Channels: int = 2) {
+    input stream dry[Channels];
+    output stream wet[Channels];
+    node fx[Channels] = Saturator;
     connection { dry -> fx.in; fx.out -> wet; }
 }
 ```
@@ -1956,8 +2025,9 @@ graph Parallel {
 }
 ```
 
-Sizes (1 to 256) and zero-based indices are integer literals. In a
-`connection` block, two whole arrays must have the
+Sizes accept the same literals and names as stream channel counts. Both
+must be 1 to 256 after graph specialization. Zero-based indices still
+require integer literals. In a `connection` block, two whole arrays must have the
 same size. A single endpoint on either side fans out or receives all elements
 in index order, subject to the usual endpoint and summing rules. An inline
 delay applies separately to each expanded wire. Host parameter paths use the
@@ -2204,13 +2274,54 @@ the processor setting and the right `N` comes from `Tap`. You can also
 forward a setting to another graph or an inline processor. An entry graph
 uses its defaults.
 
-Graph parameters take `int` or `int32`, not `type`. Each needs a non-negative
-int32 literal default. Override it on a `node` with a literal, an integer
-program constant or an enclosing graph parameter. Node array sizes, voice
-counts and channel counts still require literals. Equal settings reuse a
-graph definition, not state. The program may add up to 64 graph variants
-beyond the first configuration of each graph, separate from the processor
-limit. Changing arguments cannot make recursive instantiation legal.
+Each `int` or `int32` setting needs a non-negative int32 literal default.
+Override it on a `node` with a literal, an integer
+program constant or an enclosing graph parameter. Use the setting directly
+in `node p[N]` or `input stream x[N]`; voice counts still require literals.
+
+A graph can also declare one `type` parameter with a primitive default
+(`float32`, `float64`, `int32`, `int64` or `bool`; `float` and `int` are
+32-bit aliases). Use it as a stream type or pass it to another graph or
+processor. For example, this two-sample moving average has independent
+history for each channel:
+
+```ydsp
+processor Filter (Sample: type = float) {
+    input stream Sample x;
+    output stream Sample y;
+    state Sample previous;
+    process { y = (x + previous) * Sample (0.5); previous = x; }
+}
+graph Bank (T: type = float, N: int = 1) {
+    input stream T x[N];
+    output stream T y[N];
+    node f[N] = Filter (Sample = T);
+    connection { x -> f.x; f.y -> y; }
+}
+graph Effect (Scalar: type = float, Channels: int = 1) {
+    node bank = Bank (T = Scalar, N = Channels);
+    input bank.x;
+    output bank.y;
+}
+graph Main [[ main ]] {
+    node mono = Effect;
+    node stereo = Effect (Channels = 2, Scalar = float64);
+    input mono.x as dry;
+    output mono.y as wet;
+    input stereo.x as dry64;
+    output stereo.y as wet64;
+}
+```
+
+`dry` and `wet` are mono `float32` streams. `dry64` and `wet64` are stereo
+`float64` buses. Width and precision are independent. Type overrides must
+name a primitive or the enclosing graph's type parameter, not a value.
+Stream types must still match after specialization.
+
+Equal settings reuse a graph definition, not state. The program may add up
+to 64 graph variants beyond the first configuration of each graph, separate
+from the processor limit. Changing arguments cannot make recursive
+instantiation legal.
 
 #### Subgraph restrictions
 
@@ -2235,20 +2346,24 @@ it from outside would silently do nothing.
 ### 3.4 Graph grammar
 
 ```ebnf
-graph_definition = "graph" identifier [ annotations ] "{"
+graph_definition = "graph" identifier
+    [ "(" graph_parameter { "," graph_parameter } ")" ] [ annotations ] "{"
     { endpoint_declaration | node_declaration | exposed_port | connection_block }
     [ process_definition ] "}" ;
+
+graph_parameter = processor_parameter ;
+graph_width = integer | identifier { "." identifier } ;
 
 exposed_port = ("input" | "output") identifier [ "[" integer "]" ] "."
     identifier [ "[" integer "]" ] [ "as" identifier ] ";" ;
 
 endpoint_declaration = ("input" | "output") "stream"
-    type identifier [ "[" integer "]" ] [ annotations ] ";"
+    type identifier [ "[" graph_width "]" ] [ annotations ] ";"
     | "input" "parameter" type identifier [ "=" expression ] [ annotations ] ";"
     | "output" "parameter" type identifier [ annotations ] ";"
     | "input" "event" "midi" ";" ;
 
-node_declaration = "node" identifier [ "[" integer "]" ] "=" target_name
+node_declaration = "node" identifier [ "[" graph_width "]" ] "=" target_name
     [ "[" integer "]" ] [ "(" assignment_list ")" ]
     [ ("*" | "/") integer ] [ annotations ] ";" ;
 

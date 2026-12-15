@@ -740,7 +740,7 @@ void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
             if (resolveStructFieldLayout (base, structBase, stride, instanceIndex, structType, fieldLength, instanceCount))
             {
                 emitCheckedMemory (isFloatValueType (structType) ? YdspIrOp::storeStateArrayF : YdspIrOp::storeStateArrayI,
-                                   structType, structBase, index, emitConstI (fieldLength), coerceTo (value, structType), instanceIndex, instanceCount, stride);
+                                   structType, structBase, index, emitConstI (fieldLength), coerceTo (value, structType), instanceIndex, emitConstI (instanceCount), emitConstI (stride));
                 return;
             }
 

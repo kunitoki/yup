@@ -166,6 +166,11 @@ static YdspKernelTransport captureTransport (const YdspProcessRequest& request, 
         t.hostHasBarStart = 1;
         t.advanceBar = t.hostPlaying && t.hostHasPpq;
     }
+    if (const auto count = position->getBarCount())
+    {
+        t.hostBarCount = *count;
+        t.hostHasBarCount = 1;
+    }
     if (const auto meter = position->getTimeSignature(); meter && meter->numerator > 0 && meter->denominator > 0)
     {
         t.hostNumerator = meter->numerator;
@@ -336,6 +341,44 @@ void YdspAudioGraph::printTraceMessages()
         std::fputs (message.toRawUTF8(), stdout);
         std::fputc ('\n', stdout);
     }
+}
+
+Result YdspAudioGraph::bindSample (int slot, const AudioBuffer<float>& source, double sourceRate)
+{
+    if (slot < 0 || static_cast<size_t> (slot) > sampleData.size() || slot == std::numeric_limits<int32>::max())
+        return Result::fail ("Expected an existing sample slot or the next free slot");
+
+    const auto frames = source.getNumSamples();
+    const auto channels = source.getNumChannels();
+    const auto count = static_cast<int64> (frames) * channels;
+    if (frames <= 0 || channels <= 0 || count > std::numeric_limits<int32>::max()
+        || static_cast<size_t> (count) > std::vector<float>().max_size())
+        return Result::fail ("Invalid sample dimensions");
+
+    if (! std::isfinite (sourceRate) || sourceRate <= 0.0
+        || sourceRate > std::numeric_limits<float>::max() || static_cast<float> (sourceRate) <= 0.0f)
+        return Result::fail ("Invalid sample source rate");
+
+    const auto index = static_cast<size_t> (slot);
+    if (index == sampleData.size())
+    {
+        sampleDescriptors.resize (index + 2); // keep a trailing empty slot for invalid reads
+        sampleData.emplace_back();
+    }
+    auto& data = sampleData[index];
+    data.resize (static_cast<size_t> (count));
+    for (int ch = 0; ch < channels; ++ch)
+        std::copy_n (source.getReadPointer (ch), frames, data.data() + ch * frames);
+
+    sampleDescriptors[index] = { frames, channels, static_cast<float> (sourceRate), data.data() };
+    return Result::ok();
+}
+
+void YdspAudioGraph::setSampleBank (YdspKernelContext& ctx) const noexcept
+{
+    static constexpr YdspKernelSample empty {};
+    ctx.samples = sampleDescriptors.empty() ? &empty : sampleDescriptors.data();
+    ctx.sampleCount = static_cast<int> (sampleData.size());
 }
 
 Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock)
@@ -685,6 +728,7 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
     ctx.sampleRate = static_cast<float> (sampleRate);
     ctx.numSamples = blockSize;
     ctx.transport = detail::captureTransport (request, sampleRate);
+    setSampleBank (ctx);
 
     size_t topoIndex = 0;
 
@@ -919,6 +963,7 @@ void YdspAudioGraph::processNode (Node& node, int nodeIndex, YdspKernelContext& 
 
     if (! hasSplits && node.voiceCount == 1 && ! node.isEventDriven)
     {
+        ctx.voiceIndex = 0;
         if (node.rateConverter != nullptr)
             node.rateConverter->process (node.kernel, ctx, node.runtimeOutputs.data(), blockSize);
         else

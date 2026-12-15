@@ -141,6 +141,8 @@ TEST_F (YdspKernelSupportTests, FloatsOutOfRangeSaturateAndNanIsZero)
     EXPECT_EQ (maxInt32, ydsp_f32_to_i32 (infinity));
     EXPECT_EQ (minInt32, ydsp_f32_to_i32 (-infinity));
     EXPECT_EQ (maxInt32, ydsp_f32_to_i32 (2147483648.0f));
+    EXPECT_EQ (2147483520, ydsp_f32_to_i32 (std::nextafter (2147483648.0f, 0.0f)));
+    EXPECT_EQ (minInt32, ydsp_f32_to_i32 (std::nextafter (-2147483648.0f, -infinity)));
     EXPECT_EQ (minInt32, ydsp_f32_to_i32 (-2147483648.0f));
     EXPECT_EQ (-2, ydsp_f32_to_i32 (-2.75f));
 
@@ -181,6 +183,22 @@ TEST_F (YdspKernelSupportTests, FusedMultiplyAddRoundsOnce)
     EXPECT_EQ (-5.0f, subtracted[1]);
     EXPECT_EQ (4.0f, subtracted[2]);
     EXPECT_EQ (0.0f, subtracted[3]);
+}
+
+TEST_F (YdspKernelSupportTests, FmodPreservesWrapBoundariesAndFallbacks)
+{
+    const auto inf = std::numeric_limits<float>::infinity();
+    for (const auto x : { -6.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, 5.0f, std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, inf, std::numeric_limits<float>::quiet_NaN() })
+        for (const auto y : { 3.25f, -3.25f, 0.0f, inf })
+            for (const auto fast : { 0, 1 })
+            {
+                const auto expected = std::fmod (x, y);
+                const auto actual = ydsp_fmod_f32 (x, y, fast);
+                if (std::isnan (expected))
+                    EXPECT_TRUE (std::isnan (actual));
+                else
+                    EXPECT_EQ (std::bit_cast<uint32> (expected), std::bit_cast<uint32> (actual));
+            }
 }
 
 TEST_F (YdspKernelSupportTests, FloatHelpersFollowTheLanguage)

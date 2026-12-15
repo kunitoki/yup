@@ -119,7 +119,7 @@ std::optional<YdspPrimitiveType> YdspParser::parsePrimitiveType (const YdspToken
 {
     if (token.type != YdspTokenType::identifier)
         return std::nullopt;
-    if (processorTypeName.isNotEmpty() && token.text == processorTypeName)
+    if (declarationTypeName.isNotEmpty() && token.text == declarationTypeName)
         return YdspPrimitiveType::processorType;
     if (functionTypeName.isNotEmpty() && token.text == functionTypeName)
         return YdspPrimitiveType::functionType;
@@ -527,38 +527,41 @@ YdspEnumDecl YdspParser::parseEnum()
 
 //==============================================================================
 
-void YdspParser::parseParameters (std::vector<std::pair<String, int>>& constants, YdspProcessorDecl* processor)
+template <typename Declaration>
+void YdspParser::parseParameters (Declaration& declaration)
 {
+    constexpr bool isGraph = std::is_same_v<Declaration, YdspGraphDecl>;
     if (match (YdspTokenType::lParen))
     {
         do
         {
             const auto& parameter = expectIdentifier ("a compile-time parameter name");
             expect (YdspTokenType::colon, "':' after the parameter name");
-            const auto& type = expectIdentifier (processor != nullptr ? "'int' or 'type'" : "'int'");
-            if (processor != nullptr && type.text == "type")
+            const auto& type = expectIdentifier ("'int' or 'type'");
+            if (type.text == "type")
             {
-                if (processor->typeParameter.isNotEmpty())
-                    error (parameter, "A processor can declare only one type parameter");
+                if (declaration.typeParameter.isNotEmpty())
+                    error (parameter, isGraph ? "A graph can declare only one type parameter" : "A processor can declare only one type parameter");
                 if (primitiveTypeNamed (parameter.text) || isIntrinsicName (parameter.text))
                     error (parameter, "A type parameter cannot shadow a primitive or intrinsic");
-                processor->typeParameter = parameter.text;
+                declaration.typeParameter = parameter.text;
                 expect (YdspTokenType::assign, "'=' before the default type");
                 const auto& value = expectIdentifier ("a primitive default type");
                 if (const auto defaultType = primitiveTypeNamed (value.text))
-                    processor->typeArgument = *defaultType;
+                    declaration.typeArgument = *defaultType;
                 else
                     error (value, "Expected a primitive default type");
                 continue;
             }
             if (parsePrimitiveType (type) != YdspPrimitiveType::int32Type)
-                error (type, processor != nullptr ? "Processor constants require type 'int' or 'int32'" : "Graph constants require type 'int' or 'int32'");
+                error (type, isGraph ? "Graph constants require type 'int' or 'int32'" : "Processor constants require type 'int' or 'int32'");
             expect (YdspTokenType::assign, "'=' before the constant default");
             const auto& value = expect (YdspTokenType::intLiteral, "a non-negative integer default");
-            constants.emplace_back (parameter.text, static_cast<int> (parseIntegerToken (value, std::numeric_limits<int32>::max())));
+            declaration.constants.emplace_back (parameter.text, static_cast<int> (parseIntegerToken (value, std::numeric_limits<int32>::max())));
         } while (match (YdspTokenType::comma));
         expect (YdspTokenType::rParen, "')' after compile-time parameters");
     }
+    declarationTypeName = declaration.typeParameter;
 }
 
 std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
@@ -569,8 +572,7 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
     processor->name = nameToken.text;
     processor->location = nameToken.range;
 
-    parseParameters (processor->constants, processor.get());
-    processorTypeName = processor->typeParameter;
+    parseParameters (*processor);
 
     // Optional latency declaration: [[ latency: N ]]
     processor->annotations = parseAnnotations();
@@ -653,7 +655,7 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
     }
 
     expect (YdspTokenType::rBrace, "'}' to close the processor");
-    processorTypeName.clear();
+    declarationTypeName.clear();
 
     return processor;
 }
@@ -764,8 +766,13 @@ YdspEndpointDecl YdspParser::parseEndpoint (YdspEndpointKind kind, const YdspLoc
 
     if (match (YdspTokenType::lBracket))
     {
-        const auto& countToken = expect (YdspTokenType::intLiteral, "a channel count");
-        endpoint.channelCount = static_cast<int> (parseIntegerToken (countToken, std::numeric_limits<int32_t>::max()));
+        if ((kind == YdspEndpointKind::inputStream || kind == YdspEndpointKind::outputStream) && at (YdspTokenType::identifier))
+            endpoint.channelCountName = parseConstantName();
+        else
+        {
+            const auto& countToken = expect (YdspTokenType::intLiteral, "a channel count");
+            endpoint.channelCount = static_cast<int> (parseIntegerToken (countToken, std::numeric_limits<int32>::max()));
+        }
 
         expect (YdspTokenType::rBracket, "']' after channel count");
     }
@@ -776,6 +783,15 @@ YdspEndpointDecl YdspParser::parseEndpoint (YdspEndpointKind kind, const YdspLoc
     endpoint.annotations = parseAnnotations();
 
     return endpoint;
+}
+
+String YdspParser::parseConstantName()
+{
+    auto name = current().text;
+    advance();
+    while (match (YdspTokenType::dot))
+        name += "." + expectIdentifier ("a constant name after '.'").text;
+    return name;
 }
 
 std::vector<YdspStateDecl> YdspParser::parseStateList()
@@ -824,11 +840,7 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
             }
             else if (at (YdspTokenType::identifier))
             {
-                state.arraySizeName = current().text;
-                advance();
-
-                while (match (YdspTokenType::dot))
-                    state.arraySizeName += "." + expectIdentifier ("a constant name after '.'").text;
+                state.arraySizeName = parseConstantName();
             }
             else
             {
@@ -1099,7 +1111,7 @@ std::unique_ptr<YdspGraphDecl> YdspParser::parseGraph()
     graph->name = nameToken.text;
     graph->location = nameToken.range;
 
-    parseParameters (graph->constants, nullptr);
+    parseParameters (*graph);
     graph->annotations = parseAnnotations();
 
     expect (YdspTokenType::lBrace, "'{' after graph name");
@@ -1164,6 +1176,7 @@ std::unique_ptr<YdspGraphDecl> YdspParser::parseGraph()
     }
 
     expect (YdspTokenType::rBrace, "'}' to close the graph");
+    declarationTypeName.clear();
 
     return graph;
 }
@@ -1178,10 +1191,15 @@ YdspNodeDecl YdspParser::parseNode()
 
     if (match (YdspTokenType::lBracket))
     {
-        const auto& size = expect (YdspTokenType::intLiteral, "a node array size");
-        node.arraySize = static_cast<int> (parseIntegerToken (size, std::numeric_limits<int32>::max()));
-        if (node.arraySize < 1 || node.arraySize > 256)
-            error (size, "The node array size must be between 1 and 256");
+        if (at (YdspTokenType::identifier))
+            node.arraySizeName = parseConstantName();
+        else
+        {
+            const auto& size = expect (YdspTokenType::intLiteral, "a node array size");
+            node.arraySize = static_cast<int> (parseIntegerToken (size, std::numeric_limits<int32>::max()));
+            if (node.arraySize < 1 || node.arraySize > YdspInputLimits::maxGraphWidth)
+                error (size, "The node array size must be between 1 and 256");
+        }
         expect (YdspTokenType::rBracket, "']' after the node array size");
     }
 

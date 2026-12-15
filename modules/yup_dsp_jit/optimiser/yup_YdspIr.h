@@ -25,6 +25,14 @@ namespace yup
 {
 
 //==============================================================================
+/** Scalar fields in the shared, pointer-independent kernel and event context tail. */
+namespace YdspContextField
+{
+constexpr int voiceIndex = sizeof (YdspKernelTransport);
+constexpr int sampleCount = voiceIndex + sizeof (int32);
+constexpr int samples = sampleCount + sizeof (int32);
+}
+
 /** The instruction set of the YDSP typed IR.
 
     The IR is a non-SSA, block-structured intermediate representation with
@@ -41,7 +49,7 @@ enum class YdspIrOp
     // Runtime values
     loadBlockSize,   // i32
     loadSampleRate,  // float
-    loadTransport,   // typed YdspKernelTransport field at byte offset memIndex
+    loadContext,     // typed field at memIndex relative to the shared context tail
     // Payload fields of the dispatching event, addressed by their byte offset
     // in `memIndex` (valid only inside an event handler).
     loadEventFieldF, // float
@@ -222,6 +230,8 @@ enum class YdspIrOp
     bitcastFtoI, // bitwise float32 -> int32 reinterpretation (scalar or packed)
     bitcastItoF, // bitwise int32 -> float32 reinterpretation (scalar or packed)
     ltUI,       // unsigned integer comparison; bounds checks reject negative indices
+    loadSample,      // float32 at checked planar index a of sample b
+    loadSampleField, // metadata of checked slot a, field offset memIndex
 };
 
 //==============================================================================
@@ -237,6 +247,7 @@ inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
     {
         case YdspIrOp::constF:
         case YdspIrOp::loadSampleRate:
+        case YdspIrOp::loadSample:
         case YdspIrOp::loadEventFieldF:
         case YdspIrOp::loadParam:
         case YdspIrOp::loadParamOut:

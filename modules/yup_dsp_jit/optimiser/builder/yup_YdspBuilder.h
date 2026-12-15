@@ -254,7 +254,8 @@ private:
 
     int lowerExpr (const YdspExpr& expr);
     int lowerIdentifier (const String& name, const YdspLocation& location);
-    int lowerTransport (int offset, YdspValueType type);
+    int lowerContext (int offset, YdspValueType type);
+    int lowerSampleField (const String& name, int slot);
     int lowerEventField (const YdspExpr& expr);
     int lowerBinary (const YdspExpr& expr);
     int lowerConditional (const YdspExpr& condition, const YdspExpr* thenExpr, const YdspExpr* elseExpr);

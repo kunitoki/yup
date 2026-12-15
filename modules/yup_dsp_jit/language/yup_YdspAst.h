@@ -37,7 +37,7 @@ enum class YdspPrimitiveType
     int32Type,
     int64Type,
     boolType,
-    processorType, // Resolved before type checking.
+    processorType, // Processor or graph type parameter, resolved before type checking.
     functionType   // Resolved before leaving the parser.
 };
 
@@ -237,6 +237,7 @@ struct YdspEndpointDecl
     YdspPrimitiveType type = YdspPrimitiveType::float32Type;
     String name;
     int channelCount = 1; // >1 for multi-channel endpoints
+    String channelCountName;
     YdspLocation location;
 
     bool isInput() const noexcept
@@ -424,6 +425,7 @@ struct YdspNodeDecl
     YdspLocation location;
 
     int arraySize = 0;      // node name[N] = ... (static replication)
+    String arraySizeName;
     int voiceCount = 1;     // >1 = a voice bank (pure runtime replication)
     int rateMultiplier = 1; // >1 = oversampling, 1 = normal
     int rateDivider = 1;    // >1 = undersampling, 1 = normal
@@ -487,6 +489,12 @@ struct YdspGraphDecl
     YdspLocation location;
 
     std::vector<std::pair<String, int>> constants;
+    String typeParameter;
+    YdspPrimitiveType typeArgument = YdspPrimitiveType::float32Type;
+
+    /** Whether nodes can specialize this graph before inlining. */
+    bool isParameterized() const noexcept { return ! constants.empty() || typeParameter.isNotEmpty(); }
+
     std::vector<YdspEndpointDecl> endpoints;
     std::vector<YdspNodeDecl> nodes;
     std::unordered_map<String, int> streamWidths; // Original buses after expansion to mono endpoints.

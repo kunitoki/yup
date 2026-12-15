@@ -1052,7 +1052,7 @@ public:
         stateRanges["e"] = floatRange (2.7182817459106445, 2.7182819843292236, false);
         stateRanges["sampleRate"] = anyFloat (false);
         stateRanges["samplePeriod"] = anyFloat (false);
-        for (const auto& field : transportBuiltins)
+        for (const auto& field : contextBuiltins)
         {
             if (isFloatValueType (field.type))
                 stateRanges[field.name] = anyFloat (field.type == YdspValueType::float64Type);

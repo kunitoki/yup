@@ -370,6 +370,7 @@ TEST_F (YdspCCodegenTests, StrictFloat32MathIsEvaluatedInFloat64)
         { inst (YdspIrOp::roundF, 1, 0), { f32, f32 }, "v1 = (float) round ((double) v0);" },
         { inst (YdspIrOp::expF, 1, 0), { f32, f32 }, "v1 = (float) exp ((double) v0);" },
         { inst (YdspIrOp::powF, 2, 0, 1), { f32, f32, f32 }, "v2 = (float) pow ((double) v0, (double) v1);" },
+        { inst (YdspIrOp::fmodF, 2, 0, 1), { f32, f32, f32 }, "v2 = ydsp_fmod_f32 (v0, v1, 0);" },
     });
 }
 
@@ -380,6 +381,7 @@ TEST_F (YdspCCodegenTests, FastFloat32MathCallsTheFloat32Functions)
                      { inst (YdspIrOp::expF, 1, 0), { f32, f32 }, "v1 = ydsp_exp_fast_f32 (v0);" },
                      { inst (YdspIrOp::expF, 1, 0), { f64, f64 }, "v1 = exp (v0);" },
                      { inst (YdspIrOp::atan2F, 2, 0, 1), { f32, f32, f32 }, "v2 = atan2f (v0, v1);" },
+                     { inst (YdspIrOp::fmodF, 2, 0, 1), { f32, f32, f32 }, "v2 = ydsp_fmod_f32 (v0, v1, 1);" },
                      { inst (YdspIrOp::copysignF, 2, 0, 1), { f32, f32, f32 }, "v2 = copysignf (v0, v1);" },
                  },
                  true);

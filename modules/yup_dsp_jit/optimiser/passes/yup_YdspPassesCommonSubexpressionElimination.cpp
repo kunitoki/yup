@@ -34,7 +34,7 @@ bool isCseEligible (YdspIrOp op) noexcept
     // Other mutable loads remain excluded.
     if (! hasValueResult (op) || isConstantOp (op) || op == YdspIrOp::phi
         || op == YdspIrOp::loadBlockSize || op == YdspIrOp::loadSampleRate
-        || op == YdspIrOp::loadTransport
+        || op == YdspIrOp::loadContext
         || op == YdspIrOp::loadParam || op == YdspIrOp::loadParamOut
         || op == YdspIrOp::loadStateF || op == YdspIrOp::loadStateI
         || op == YdspIrOp::loadOutput

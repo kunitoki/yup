@@ -256,7 +256,12 @@ static inline int64_t ydsp_advance_wrap_i64 (int64_t a, int64_t bound) { return 
 
 static inline int32_t ydsp_f32_to_i32 (float x)
 {
+#if YDSP_KERNEL_SIMD_NEON
+    // FCVTZS already saturates and maps NaN to zero, unlike a C cast.
+    return vcvts_s32_f32 (x);
+#else
     return x != x ? 0 : (x >= 2147483648.0f ? INT32_MAX : (x < -2147483648.0f ? INT32_MIN : (int32_t) x));
+#endif
 }
 
 static inline int32_t ydsp_f64_to_i32 (double x)
@@ -326,9 +331,9 @@ static inline double ydsp_min_f64 (double a, double b) { return a < b ? a : b; }
 static inline double ydsp_max_f64 (double a, double b) { return a > b ? a : b; }
 #elif YDSP_KERNEL_SIMD_NEON
 // As fmin / fmax: a NaN when either is one, and -0 below +0.
-static inline float ydsp_min_f32 (float a, float b) { return vget_lane_f32 (vmin_f32 (vdup_n_f32 (a), vdup_n_f32 (b)), 0); }
 )ydsp",
-R"ydsp(static inline float ydsp_max_f32 (float a, float b) { return vget_lane_f32 (vmax_f32 (vdup_n_f32 (a), vdup_n_f32 (b)), 0); }
+R"ydsp(static inline float ydsp_min_f32 (float a, float b) { return vget_lane_f32 (vmin_f32 (vdup_n_f32 (a), vdup_n_f32 (b)), 0); }
+static inline float ydsp_max_f32 (float a, float b) { return vget_lane_f32 (vmax_f32 (vdup_n_f32 (a), vdup_n_f32 (b)), 0); }
 static inline double ydsp_min_f64 (double a, double b) { return vget_lane_f64 (vmin_f64 (vdup_n_f64 (a), vdup_n_f64 (b)), 0); }
 static inline double ydsp_max_f64 (double a, double b) { return vget_lane_f64 (vmax_f64 (vdup_n_f64 (a), vdup_n_f64 (b)), 0); }
 #else
@@ -353,6 +358,15 @@ static inline double ydsp_max_f64 (double a, double b)
     return a != a ? a : (b != b ? b : (a > b ? a : (b > a ? b : ydsp_f64_from_bits (ydsp_f64_bits (a) & ydsp_f64_bits (b)))));
 }
 #endif
+
+static inline float ydsp_fmod_f32 (float x, float y, int fastMath)
+{
+    // A phasor often wraps exactly once. For y <= x < 2*y, x-y is exact.
+    if (x >= y && x - y < y)
+        return x - y;
+
+    return fastMath ? fmodf (x, y) : (float) fmod ((double) x, (double) y);
+}
 
 static inline float ydsp_mod_f32 (float a, float b) { return a - truncf (a / b) * b; }
 static inline double ydsp_mod_f64 (double a, double b) { return a - trunc (a / b) * b; }
@@ -584,7 +598,8 @@ typedef v128_t ydsp_i32x4;
 #define ydsp_f32x4_zero() wasm_f32x4_splat (0.0f)
 
 #define ydsp_f32x4_add(a, b) wasm_f32x4_add ((a), (b))
-#define ydsp_f32x4_sub(a, b) wasm_f32x4_sub ((a), (b))
+)ydsp",
+R"ydsp(#define ydsp_f32x4_sub(a, b) wasm_f32x4_sub ((a), (b))
 #define ydsp_f32x4_mul(a, b) wasm_f32x4_mul ((a), (b))
 #define ydsp_f32x4_div(a, b) wasm_f32x4_div ((a), (b))
 #define ydsp_f32x4_min(a, b) wasm_f32x4_min ((a), (b))
@@ -592,8 +607,7 @@ typedef v128_t ydsp_i32x4;
 #define ydsp_f32x4_sqrt(a) wasm_f32x4_sqrt (a)
 #define ydsp_f32x4_neg(a) wasm_f32x4_neg (a)
 #define ydsp_f32x4_abs(a) wasm_f32x4_abs (a)
-)ydsp",
-R"ydsp(#define ydsp_f32x4_floor(a) wasm_f32x4_floor (a)
+#define ydsp_f32x4_floor(a) wasm_f32x4_floor (a)
 #define ydsp_f32x4_ceil(a) wasm_f32x4_ceil (a)
 #define ydsp_f32x4_rint(a) wasm_f32x4_nearest (a)
 #define YDSP_KERNEL_LANEWISE_FMA 1
@@ -793,7 +807,8 @@ YDSP_KERNEL_GENERIC_1 (ydsp_f32x4, ydsp_f32x4_cast_i32x4, ydsp_i32x4, ydsp_f32_f
         int32_t x[4];                                     \
         int k;                                            \
         ydsp_i32x4_store (x, a);                          \
-        for (k = 0; k < 4; ++k)                           \
+)ydsp",
+R"ydsp(        for (k = 0; k < 4; ++k)                           \
         {                                                 \
             x[k] = (expression);                          \
         }                                                 \
@@ -802,8 +817,7 @@ YDSP_KERNEL_GENERIC_1 (ydsp_f32x4, ydsp_f32x4_cast_i32x4, ydsp_i32x4, ydsp_f32_f
 
 #define YDSP_KERNEL_I32_LANES_2(name, expression)                \
     static inline ydsp_i32x4 name (ydsp_i32x4 a, ydsp_i32x4 b)    \
-)ydsp",
-R"ydsp(    {                                                             \
+    {                                                             \
         int32_t x[4], y[4];                                       \
         int k;                                                    \
         ydsp_i32x4_store (x, a);                                  \
@@ -1036,7 +1050,7 @@ R"ydsp(/*
 /** Bumped whenever the contexts below, or what a generated kernel expects of
     yup_YdspKernelSupport.h, change: a kernel generated for another revision
     then fails to compile instead of misbehaving. */
-#define YDSP_KERNEL_ABI_REVISION 3
+#define YDSP_KERNEL_ABI_REVISION 5
 
 #if defined(__cplusplus)
 #define YDSP_ABI_DEFAULT(value) = value
@@ -1048,7 +1062,7 @@ namespace yup
 #endif
 
 //==============================================================================
-/** Pointer-free layout shared by native, wasm32 and generated C transport loads.
+/** Pointer-free layout shared by native, wasm32 and generated C context loads.
     Positions are anchored at the host callback, not the current kernel invocation. */
 typedef struct YdspKernelTransport
 {
@@ -1076,7 +1090,18 @@ typedef struct YdspKernelTransport
     int32_t hostRecording YDSP_ABI_DEFAULT (0);
     int32_t hostLooping YDSP_ABI_DEFAULT (0);
     int32_t hostHasLoopPoints YDSP_ABI_DEFAULT (0);
+    int32_t hostHasBarCount YDSP_ABI_DEFAULT (0);
+    int64_t hostBarCount YDSP_ABI_DEFAULT (0);
 } YdspKernelTransport;
+
+/** Read-only planar audio owned by the graph. Channel c starts at c * frames. */
+typedef struct YdspKernelSample
+{
+    int32_t frames YDSP_ABI_DEFAULT (0);
+    int32_t channels YDSP_ABI_DEFAULT (0);
+    float sourceRate YDSP_ABI_DEFAULT (0.0f);
+    const float* data YDSP_ABI_DEFAULT (nullptr);
+} YdspKernelSample;
 
 //==============================================================================
 /** The fixed ABI shared by every generated kernel.
@@ -1105,6 +1130,9 @@ typedef struct YdspKernelContext
     void* outputEvents YDSP_ABI_DEFAULT (nullptr);   // this invocation's output-event staging queue
     void* traceQueue YDSP_ABI_DEFAULT (nullptr);
     YdspKernelTransport transport;
+    int32_t voiceIndex YDSP_ABI_DEFAULT (0); // bank-local slot, independent of the current note
+    int32_t sampleCount YDSP_ABI_DEFAULT (0);
+    const YdspKernelSample* samples YDSP_ABI_DEFAULT (nullptr); // runtime supplies an empty descriptor at sampleCount
 } YdspKernelContext;
 
 //==============================================================================
@@ -1136,6 +1164,9 @@ typedef struct YdspEventContext
     void* outputEvents YDSP_ABI_DEFAULT (nullptr); // this invocation's output-event staging queue
     void* traceQueue YDSP_ABI_DEFAULT (nullptr);
     YdspKernelTransport transport;
+    int32_t voiceIndex YDSP_ABI_DEFAULT (0);
+    int32_t sampleCount YDSP_ABI_DEFAULT (0);
+    const YdspKernelSample* samples YDSP_ABI_DEFAULT (nullptr);
 } YdspEventContext;
 
 #if defined(__cplusplus)

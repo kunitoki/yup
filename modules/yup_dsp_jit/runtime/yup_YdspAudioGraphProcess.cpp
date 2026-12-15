@@ -406,7 +406,7 @@ void YdspAudioGraph::prepareBatchKernels (int maxBlockSize)
         const auto width = static_cast<size_t> (node.batchVoiceWidth);
         const auto float32Bytes = static_cast<size_t> (node.batchFloat32Scalars + 1) * width * sizeof (float);
         const auto int32Offset = ydspAlignStateBytes (float32Bytes);
-        const auto int32Bytes = static_cast<size_t> (node.batchInt32Scalars) * width * sizeof (int32_t);
+        const auto int32Bytes = (static_cast<size_t> (node.batchInt32Scalars) + 1) * width * sizeof (int32);
         const auto totalBytes = ydspAlignStateBytes (int32Offset + int32Bytes);
 
         node.batchInt32ArrayOffset = static_cast<int> (int32Offset);
@@ -528,6 +528,7 @@ void YdspAudioGraph::copyGraphParameters (const Node& node) noexcept
 void YdspAudioGraph::runInitKernels()
 {
     YdspKernelContext ctx;
+    setSampleBank (ctx);
     ctx.traceQueue = &traceQueue;
     ctx.sampleRate = static_cast<float> (sampleRate);
     ctx.numSamples = 0;
@@ -547,6 +548,7 @@ void YdspAudioGraph::runInitKernels()
 
         for (int v = 0; v < node.voiceCount; ++v)
         {
+            ctx.voiceIndex = v;
             ctx.state = state.data() + node.stateOffset + static_cast<size_t> (v) * node.stateSize;
             ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
             node.initKernel (&ctx);
@@ -656,6 +658,9 @@ void YdspAudioGraph::invokeEventHandler (Node& node, const Node::PendingHandlerC
     eventCtx.params = static_cast<float*> (ctx.params);
     eventCtx.sampleRate = ctx.sampleRate;
     eventCtx.transport = ctx.transport;
+    eventCtx.samples = ctx.samples;
+    eventCtx.sampleCount = ctx.sampleCount;
+    eventCtx.voiceIndex = ctx.voiceIndex;
     eventCtx.transport.sampleOffset += call.sampleOffset;
     eventCtx.pitch = call.payload.pitch;
     eventCtx.velocity = call.payload.velocity;
@@ -693,10 +698,13 @@ void YdspAudioGraph::runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, con
 
     const int width = node.batchVoiceWidth;
     const uint8_t* voicePtrs[8] {};
+    auto* dstI32 = reinterpret_cast<int32*> (node.batchState.data() + node.batchInt32ArrayOffset);
+    auto* voiceIndices = dstI32 + static_cast<size_t> (node.batchInt32Scalars) * static_cast<size_t> (width);
 
     for (int lane = 0; lane < width; ++lane)
     {
         const int voiceIndex = lane < static_cast<int> (count) ? voices[lane] : voices[0];
+        voiceIndices[lane] = voiceIndex;
         voicePtrs[lane] = state.data() + node.stateOffset + static_cast<size_t> (voiceIndex) * node.stateSize;
     }
 
@@ -715,7 +723,6 @@ void YdspAudioGraph::runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, con
     for (int lane = 0; lane < width; ++lane)
         dstF32[maskBase + static_cast<size_t> (lane)] = lane < static_cast<int> (count) ? 1.0f : 0.0f;
 
-    auto* dstI32 = reinterpret_cast<int32_t*> (node.batchState.data() + node.batchInt32ArrayOffset);
     const size_t i32ByteOffset = static_cast<size_t> (node.batchFloat32Scalars) * sizeof (float);
 
     for (int slot = 0; slot < node.batchInt32Scalars; ++slot)
@@ -867,6 +874,7 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
     auto& callOrder = node.pendingCallOrder;
     detail::orderBySampleOffset (calls, callOrder);
 
+    ctx.voiceIndex = voice;
     ctx.state = state.data() + node.stateOffset + static_cast<size_t> (voice) * node.stateSize;
     ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
 

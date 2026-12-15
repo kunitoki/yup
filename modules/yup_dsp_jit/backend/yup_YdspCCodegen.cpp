@@ -608,9 +608,23 @@ private:
                 assign (inst, resultType == YdspValueType::float64Type ? "(double) sampleRate" : "sampleRate");
                 return true;
 
-            case YdspIrOp::loadTransport:
-                if (inst.memIndex < 0 || static_cast<size_t> (inst.memIndex) + elementSizeBytes (resultType) > sizeof (YdspKernelTransport))
-                    fail ("transport field outside the host snapshot");
+            case YdspIrOp::loadSample:
+                assign (inst, "ctx->samples[" + index (inst.b) + "].data[" + index (inst.a) + "]");
+                return true;
+
+            case YdspIrOp::loadSampleField:
+                assign (inst, "ctx->samples[" + index (inst.a) + "]."
+                                  + (inst.memIndex == offsetof (YdspKernelSample, frames) ? "frames"
+                                     : inst.memIndex == offsetof (YdspKernelSample, channels) ? "channels" : "sourceRate"));
+                return true;
+
+            case YdspIrOp::loadContext:
+                if (inst.memIndex == YdspContextField::voiceIndex)
+                    assign (inst, "ctx->voiceIndex");
+                else if (inst.memIndex == YdspContextField::sampleCount)
+                    assign (inst, "ctx->sampleCount");
+                else if (inst.memIndex < 0 || static_cast<size_t> (inst.memIndex) + elementSizeBytes (resultType) > sizeof (YdspKernelTransport))
+                    fail ("unknown context field");
                 else
                     assign (inst, call ("ydsp_load_" + String (suffix (resultType)), "(const uint8_t*) &ctx->transport + " + String (inst.memIndex)));
                 return true;
@@ -1133,6 +1147,11 @@ private:
                     }
 
                     name = "ydsp_f32x4_" + String (function.name) + (fn.fastMath && function.hasFastLanes ? "_u35" : "_u10");
+                }
+                else if (inst.op == YdspIrOp::fmodF && typeOf (inst.a) == YdspValueType::float32Type)
+                {
+                    assign (inst, call ("ydsp_fmod_f32", a, as (inst.b, typeOf (inst.a)), fn.fastMath ? "1" : "0"));
+                    return true;
                 }
                 else if (inst.op == YdspIrOp::expF && fn.fastMath && typeOf (inst.a) == YdspValueType::float32Type)
                 {

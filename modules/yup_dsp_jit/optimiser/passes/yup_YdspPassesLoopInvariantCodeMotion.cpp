@@ -429,6 +429,7 @@ void YdspOptimizer::loopInvariantCodeMotion (YdspIrFunction& fn)
                         continue;
 
                     if (inst.op == YdspIrOp::phi
+                        || inst.op == YdspIrOp::loadSample
                         || inst.op == YdspIrOp::loadInput
                         || inst.op == YdspIrOp::loadOutput
                         || inst.op == YdspIrOp::loadParamOut

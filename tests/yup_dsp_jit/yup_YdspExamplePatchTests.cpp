@@ -265,6 +265,52 @@ protected:
     }
 
     template <typename Sample>
+    void checkInterpolationLibrary (const char* type)
+    {
+        const auto source = String (R"YDSP(
+            import math.Interpolation as interp;
+            processor Probe {
+                input stream Scalar t;
+                output stream Scalar hermiteOut;
+                output stream Scalar lagrangeOut;
+                process {
+                    hermiteOut = interp.hermite (Scalar (3), Scalar (4), Scalar (9), Scalar (24), t);
+                    lagrangeOut = interp.lagrange (Scalar (3), Scalar (4), Scalar (9), Scalar (24), t);
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.t;
+                output p.hermiteOut;
+                output p.lagrangeOut;
+            }
+        )YDSP").replace ("Scalar", type);
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+
+        constexpr int frames = 5;
+        const Sample offsets[] { 0, Sample (0.3), 0.5, 0.75, 1 };
+        const YdspInputBuffer inputs[] { Span<const Sample> (offsets) };
+        Sample hermite[frames] {}, lagrange[frames] {};
+        YdspOutputBuffer outputs[] { Span<Sample> (hermite), Span<Sample> (lagrange) };
+        ASSERT_TRUE (graph.prepare (44100.0, frames).wasOk());
+        ASSERT_EQ (YdspProcessResult::ok, graph.process (YdspProcessRequest { inputs, outputs, frames }));
+
+        // For x^3 + 2x^2 + 2x + 4, both centered slopes exceed the exact derivative by one.
+        for (int i = 0; i < frames; ++i)
+        {
+            const double t = offsets[i];
+            const auto cubic = t * t * t + 2 * t * t + 2 * t + 4;
+            const auto tolerance = 16 * std::numeric_limits<Sample>::epsilon();
+            EXPECT_NEAR (cubic + t * (1 - t) * (1 - 2 * t), hermite[i], tolerance) << t;
+            EXPECT_NEAR (cubic, lagrange[i], tolerance) << t;
+        }
+    }
+
+    template <typename Sample>
     void checkComplexLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
@@ -359,6 +405,16 @@ TEST_F (YdspExamplePatchTests, ImportsAndRendersUnitsFloat64)
     checkUnitsLibrary<double> ("float64");
 }
 
+TEST_F (YdspExamplePatchTests, ImportsAndRendersInterpolationFloat32)
+{
+    checkInterpolationLibrary<float> ("float32");
+}
+
+TEST_F (YdspExamplePatchTests, ImportsAndRendersInterpolationFloat64)
+{
+    checkInterpolationLibrary<double> ("float64");
+}
+
 TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat32)
 {
     checkComplexLibrary<float> ("float32");
@@ -367,6 +423,123 @@ TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat32)
 TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat64)
 {
     checkComplexLibrary<double> ("float64");
+}
+
+TEST_F (YdspExamplePatchTests, BlendCompilesAndRenders)
+{
+    testPatch ("Blend.ydsp");
+}
+
+TEST_F (YdspExamplePatchTests, OscillatorsStayInTuneAndSuppressFoldedThirdHarmonic)
+{
+    const auto source = R"YDSP(
+        import synth.Oscillators as osc;
+        processor Probe {
+            output stream tone, saw, pulse;
+            state float phase;
+            process {
+                let increment = 9000.0 / sampleRate;
+                tone = osc.sine (phase);
+                saw = osc.saw (phase, increment);
+                pulse = osc.pulse (phase, increment, 0.5);
+                phase = osc.advance (phase, increment);
+            }
+        }
+        graph Main {
+            node p = Probe;
+            output p.tone;
+            output p.saw;
+            output p.pulse;
+        }
+    )YDSP";
+
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    options.fastMath = false;
+    auto compiled = compiler.compile (source, options, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+
+    constexpr int frames = 256;
+    float tone[frames] {}, saw[frames] {}, pulse[frames] {};
+    YdspOutputBuffer outputs[] { Span<float> (tone), Span<float> (saw), Span<float> (pulse) };
+    ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, frames }));
+
+    for (int i = 0; i < frames; ++i)
+        ASSERT_NEAR (tone[i], std::sin (MathConstants<double>::twoPi * 9000.0 * i / 48000.0), 1.0e-5) << i;
+
+    // Coherent capture: 27 kHz folds to 21 kHz. A raw saw or square
+    // has roughly one third of its fundamental amplitude in that bin.
+    const auto amplitude = [] (const float* samples, double hz)
+    {
+        double re = 0.0, im = 0.0;
+        for (int i = 0; i < frames; ++i)
+        {
+            const auto angle = MathConstants<double>::twoPi * hz * i / 48000.0;
+            re += samples[i] * std::cos (angle);
+            im += samples[i] * std::sin (angle);
+        }
+        return 2.0 * std::hypot (re, im) / frames;
+    };
+
+    for (const auto* samples : { saw, pulse })
+    {
+        const auto fundamental = amplitude (samples, 9000.0);
+        EXPECT_GT (fundamental, 0.5);
+        EXPECT_LT (amplitude (samples, 21000.0), 0.18 * fundamental);
+    }
+}
+
+TEST_F (YdspExamplePatchTests, EnvelopesReleaseAndRetriggerContinuouslyAcrossBlocks)
+{
+    const auto source = R"YDSP(
+        import synth.Envelopes as env;
+        processor Probe {
+            input stream trigger;
+            output stream arOut, adsrOut;
+            state float amp, level;
+            state bool decaying;
+            process {
+                let gate = trigger > 0.0;
+                amp = env.ar (amp, gate, 4.0, 4.0);
+                let (gain, afterPeak) = env.adsr (level, decaying, gate, 4.0, 2.0, 0.5, 4.0);
+                level = gain;
+                decaying = afterPeak;
+                arOut = amp;
+                adsrOut = gain;
+            }
+        }
+        graph Main {
+            node p = Probe;
+            input p.trigger;
+            output p.arOut;
+            output p.adsrOut;
+        }
+    )YDSP";
+
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+
+    constexpr int frames = 8;
+    const float gate[] { 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0 };
+    const float expectedAr[] { 0.25f, 0.5f, 0.75f, 1, 1, 1, 1, 0.75f, 1, 1, 0.75f, 0.5f, 0.25f, 0, 0, 0 };
+    const float expectedAdsr[] { 0.25f, 0.5f, 0.75f, 1, 0.75f, 0.5f, 0.5f, 0.25f, 0.5f, 0.75f, 0.5f, 0.25f, 0, 0, 0, 0 };
+    ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+    for (int offset : { 0, frames })
+    {
+        float ar[frames] {}, adsr[frames] {};
+        const YdspInputBuffer inputs[] { Span<const float> (gate + offset, frames) };
+        YdspOutputBuffer outputs[] { Span<float> (ar), Span<float> (adsr) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+        for (int i = 0; i < frames; ++i)
+        {
+            EXPECT_FLOAT_EQ (expectedAr[offset + i], ar[i]) << offset + i;
+            EXPECT_FLOAT_EQ (expectedAdsr[offset + i], adsr[i]) << offset + i;
+        }
+    }
 }
 
 TEST_F (YdspExamplePatchTests, ZitaReverbProducesStereoTailAcrossBlockBoundaries)

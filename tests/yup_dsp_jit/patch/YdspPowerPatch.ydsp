@@ -82,7 +82,7 @@ processor Echo {
     func weight (v: float<2>): float<2> { return v * float<2>(1.0, 0.5); }
     process {
         let taps = weight (float<2>(dry, previous));
-        wet = taps[0] + taps[1];
+        wet = dot (taps, float<2>(1.0));
     }
 }
 
@@ -110,10 +110,10 @@ processor Hold {
     process { out = held; }
 }
 
-graph FilterPair (Length: int = 8) {
-    input stream in[2];
-    output stream out[2];
-    node filter[2] = Filter (Taps = Length, Sample = float32);
+graph FilterPair (Length: int = 8, Channels: int = 2, Scalar: type = float64) {
+    input stream Scalar in[Channels];
+    output stream Scalar out[Channels];
+    node filter[Channels] = Filter (Taps = Length, Sample = Scalar);
     process = in : (filter[0], _) : (_, filter[1]) : out;
 }
 
@@ -129,8 +129,8 @@ processor NoteLevel {
     input event midi;
     output stream out;
     state float level;
-    event midi (e: noteOn) { level = e.pitch - 59.0; }
-    process { out = level; }
+    event midi (e: noteOn) { level = (e.pitch - 59.0) * readSample (voiceIndex, 0, 0); }
+    process { out = level * float (voiceIndex + 1); }
 }
 
 graph EchoVoice {
@@ -141,11 +141,11 @@ graph EchoVoice {
     connection { note.out -> echo.dry; echo.wet -> [1] -> echo.previous; }
 }
 
-graph YdspPowerPatch [[ main ]] {
-    input stream signals[2];
-    output stream y, z, expOut, logOut, echoOut, filtered[2], held;
+graph YdspPowerPatch (Width: int = 2) [[ main ]] {
+    input stream signals[Width];
+    output stream y, z, expOut, logOut, echoOut, filtered[Width], held;
     node powers = Powers;
-    node filter = FilterPair (Length = 16);
+    node filter = FilterPair (Length = 16, Channels = Width, Scalar = float32);
     node echo = EchoStage;
     node trigger = Trigger;
     node hold = Hold;

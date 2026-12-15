@@ -59,10 +59,10 @@ which it was.
   the sign for odd powers and return a positive magnitude for even powers.
   Fractional powers of negative bases return NaN.
 - **Contraction.** A multiply followed by an add may be fused into a single
-  rounded operation. A multiply-add feeding `floor` directly stays separate
-  to avoid moving a phase wrap across an integer boundary. With `fastMath`
-  off, nothing is contracted and every
-  operation rounds separately. An explicit `fma()` still requests a fused
+  rounded operation. A multiply-add feeding `floor` stays separate even
+  with a constant offset, as in `floor (tap * decay + bias - 0.25)`.
+  This avoids shifting a phase wrap or delay tap across an integer boundary.
+  With `fastMath` off, every operation rounds separately. An explicit `fma()` still requests a fused
   operation in either mode.
 - **Order of operations.** Where a contracted chain such as
   `a * b + c - d * e` computes state the next sample waits for, its additions

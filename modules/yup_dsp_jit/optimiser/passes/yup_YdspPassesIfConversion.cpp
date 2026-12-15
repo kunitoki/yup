@@ -109,7 +109,7 @@ bool isPureBlockConstant (YdspIrOp op) noexcept
     switch (op)
     {
         case YdspIrOp::loadSampleRate:
-        case YdspIrOp::loadTransport:
+        case YdspIrOp::loadContext:
         case YdspIrOp::loadBlockSize:
         case YdspIrOp::sinF:
         case YdspIrOp::cosF:

@@ -720,6 +720,25 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
                 return YdspValueType::float32Type;
             }
 
+            if (expr.text == "readSample" || expr.text == "sampleFrames" || expr.text == "sampleChannels" || expr.text == "sampleSourceRate")
+            {
+                for (const auto& arg : expr.children)
+                    if (analyzeExpr (*arg, proc) != YdspValueType::int32Type)
+                        error (arg->location, expr.text + "() requires int32 indices");
+                return expr.text == "readSample" || expr.text == "sampleSourceRate" ? YdspValueType::float32Type : YdspValueType::int32Type;
+            }
+
+            if (expr.text == "dot")
+            {
+                auto& a = *expr.children[0];
+                auto& b = *expr.children[1];
+                analyzeValue (a, proc);
+                analyzeValue (b, proc);
+                if (a.vectorWidth == 0 || a.vectorWidth != b.vectorWidth)
+                    error (expr.location, "dot() requires two float vectors of equal widths");
+                return YdspValueType::float32Type;
+            }
+
             if (expr.text == "wrapIndex" || expr.text == "clampIndex")
             {
                 auto& index = *expr.children[0];

@@ -1,0 +1,40 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Linear full-scale attack and release times in samples. Never reset the
+// level at a gate edge: a retrigger starts from the current release level.
+func ar<T> (level: T, gate: bool, attack: T, release: T): T {
+    if (gate) {
+        return min (T (1), level + T (1) / max (T (1), attack));
+    }
+    return max (T (0), level - T (1) / max (T (1), release));
+}
+
+// Keep both results as state. Decay runs from the peak to sustain.
+func adsr<T> (level: T, decaying: bool, gate: bool, attack: T, decay: T, sustain: T, release: T): (T, bool) {
+    if (gate && decaying) {
+        let target = clamp (sustain, T (0), T (1));
+        let step = (T (1) - target) / max (T (1), decay);
+        return (max (target, level - step), true);
+    }
+    let next = ar (level, gate, attack, release);
+    return (next, gate && next >= T (1));
+}
