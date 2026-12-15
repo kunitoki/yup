@@ -114,7 +114,7 @@ AudioParameter::Ptr makeYdspMeter (const String& name, std::unordered_set<uint32
 class YdspProcessor::Engine
 {
 public:
-    Engine (const YdspPatch& patch, const String& nameToUse);
+    Engine (std::unique_ptr<YdspAudioGraph> graphToUse, const String& nameToUse);
 
     void prepare (double sampleRate, int maxBlockSizeToUse);
     void process (AudioProcessContext<float>& context);
@@ -151,6 +151,7 @@ private:
     void readMeters();
 
     std::vector<Input> inputs;
+    size_t nextInput = 0;
     std::vector<Meter> meters;
 
     // What a stream reads or writes when it is no float32 channel of the host: zeros, or its own type
@@ -166,13 +167,10 @@ private:
 
 //==============================================================================
 
-YdspProcessor::Engine::Engine (const YdspPatch& patch, const String& nameToUse)
+YdspProcessor::Engine::Engine (std::unique_ptr<YdspAudioGraph> graphToUse, const String& nameToUse)
     : name (nameToUse)
+    , graph (std::move (graphToUse))
 {
-    // A patch that doesn't match its kernels has no graph: the processor renders silence
-    if (auto instantiated = patch.instantiate())
-        graph = std::move (instantiated).getValue();
-
     std::vector<AudioBus> inputBuses, outputBuses;
     std::unordered_set<uint32> hostParameterIDs;
 
@@ -191,8 +189,7 @@ YdspProcessor::Engine::Engine (const YdspPatch& patch, const String& nameToUse)
     if (numEventInputs > 0)
         inputBuses.emplace_back ("MIDI In", AudioBus::Type::Midi, AudioBus::Direction::Input, 0);
 
-    const auto& eventEdges = patch.description.eventEdges;
-    if (std::any_of (eventEdges.begin(), eventEdges.end(), [] (const auto& edge) { return edge.dstNode < 0; }))
+    if (graph != nullptr && graph->hasEventOutput())
         outputBuses.emplace_back ("MIDI Out", AudioBus::Type::Midi, AudioBus::Direction::Output, 0);
 
     busLayout = AudioBusLayout (std::move (inputBuses), std::move (outputBuses));
@@ -271,6 +268,7 @@ void YdspProcessor::Engine::prepare (double sampleRate, int maxBlockSizeToUse)
     midiOutput.ensureSize (midiSize);
 
     // The values the graph had are sent again, whatever preparing it did with them
+    nextInput = 0;
     for (auto& input : inputs)
         input.sentValue = std::numeric_limits<float>::quiet_NaN();
 }
@@ -317,14 +315,15 @@ void YdspProcessor::Engine::sendParameters()
 {
     int numSent = 0;
 
-    for (auto& input : inputs)
+    for (size_t remaining = inputs.size(); remaining != 0; --remaining)
     {
+        auto& input = inputs[nextInput];
+        if (++nextInput == inputs.size())
+            nextInput = 0;
+
         const auto value = input.parameter->getValue();
         if (value == input.sentValue)
             continue;
-
-        if (++numSent > maxParameterUpdatesPerBlock)
-            break;
 
         switch (input.type)
         {
@@ -344,6 +343,8 @@ void YdspProcessor::Engine::sendParameters()
         }
 
         input.sentValue = value;
+        if (++numSent == maxParameterUpdatesPerBlock)
+            break;
     }
 }
 
@@ -473,7 +474,12 @@ void YdspProcessor::Engine::readMeters()
 //==============================================================================
 
 YdspProcessor::YdspProcessor (const YdspPatch& patch, const String& name)
-    : YdspProcessor (std::make_unique<Engine> (patch, name))
+    : YdspProcessor (patch.instantiate().valueOr (nullptr), name)
+{
+}
+
+YdspProcessor::YdspProcessor (std::unique_ptr<YdspAudioGraph> graph, const String& name)
+    : YdspProcessor (std::make_unique<Engine> (std::move (graph), name))
 {
 }
 
@@ -492,6 +498,14 @@ YdspProcessor::~YdspProcessor() = default;
 const YdspAudioGraph* YdspProcessor::getGraph() const noexcept
 {
     return engine->graph.get();
+}
+
+Result YdspProcessor::bindSample (int slot, const AudioBuffer<float>& source, double sourceRate)
+{
+    if (engine->graph == nullptr)
+        return Result::fail ("Cannot bind a sample without a YDSP graph");
+
+    return engine->graph->bindSample (slot, source, sourceRate);
 }
 
 //==============================================================================

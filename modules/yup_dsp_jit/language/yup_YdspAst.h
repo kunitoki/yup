@@ -133,6 +133,7 @@ struct YdspExpr
     // prev:       children[0]
     // delay:      children[0] = signal, children[1] = delay amount
     // graphOp:    children[0], children[1]
+    // graphLeaf:  optional named index before specialization
     std::vector<std::unique_ptr<YdspExpr>> children;
 
     // graphLeaf node instances: parameter overrides (name = value)
@@ -460,6 +461,13 @@ struct YdspConnection
     int sourceChannel = -1;
     int destChannel = -1;
     int exposedEndpoint = -1;
+
+    /** Optional constant names for indices resolved during graph specialization. */
+    struct IndexNames
+    {
+        String node, channel;
+    };
+    IndexNames sourceNames, destNames;
 };
 
 /** The two mutually exclusive graph body forms. */

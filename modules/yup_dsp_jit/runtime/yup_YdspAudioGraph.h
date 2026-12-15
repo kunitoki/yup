@@ -139,6 +139,7 @@ public:
 
     /** Re-runs the patch's init/reset sequence.
 
+        Does nothing until prepare() has succeeded at least once.
         Zeroes every node's state memory and re-executes the processors' one-shot
         init kernels (in topological order), restoring the patch to its freshly
         prepared state. Parameter values are left untouched. Safe to call between
@@ -225,6 +226,9 @@ public:
 
     /** Returns the number of event inputs declared by the graph. */
     int getEventInputCount() const noexcept;
+
+    /** Returns whether the graph routes events to the host. */
+    bool hasEventOutput() const noexcept { return routesEventsToHost; }
 
     /** Returns the name of the event input at the given index (declaration
         order), or an empty string when the index is out of range. */
@@ -540,6 +544,7 @@ private:
     double sampleRate = 44100.0;
     int maxBlockSize = 0;
     int latencySamples = 0;
+    bool routesEventsToHost = false;
 
     YdspExecutionReport report;
     YdspDiagnostics diagnostics;

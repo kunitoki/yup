@@ -129,7 +129,10 @@ TEST_F (YdspKernelSupportTests, RingPositionsWrapToZero)
     EXPECT_EQ (7, ydsp_wrap_i32 (7, 8));
     EXPECT_EQ (0, ydsp_advance_wrap_i32 (7, 8));
     EXPECT_EQ (4, ydsp_advance_wrap_i32 (3, 8));
+    EXPECT_EQ (0, ydsp_advance_wrap_i32 (0, 1));
+    EXPECT_EQ (0, ydsp_advance_wrap_i32 (maxInt32 - 1, maxInt32));
     EXPECT_EQ (int64_t (0), ydsp_advance_wrap_i64 (7, 8));
+    EXPECT_EQ (maxInt64 - 1, ydsp_advance_wrap_i64 (maxInt64 - 2, maxInt64));
 }
 
 TEST_F (YdspKernelSupportTests, FloatsOutOfRangeSaturateAndNanIsZero)
@@ -138,6 +141,9 @@ TEST_F (YdspKernelSupportTests, FloatsOutOfRangeSaturateAndNanIsZero)
     const auto infinity = std::numeric_limits<float>::infinity();
 
     EXPECT_EQ (0, ydsp_f32_to_i32 (nan));
+    EXPECT_EQ (0, ydsp_nonnegative_f32_to_i32 (nan));
+    EXPECT_EQ (0, ydsp_nonnegative_f32_to_i32 (-2.75f));
+    EXPECT_EQ (2, ydsp_nonnegative_f32_to_i32 (2.75f));
     EXPECT_EQ (maxInt32, ydsp_f32_to_i32 (infinity));
     EXPECT_EQ (minInt32, ydsp_f32_to_i32 (-infinity));
     EXPECT_EQ (maxInt32, ydsp_f32_to_i32 (2147483648.0f));
@@ -183,6 +189,22 @@ TEST_F (YdspKernelSupportTests, FusedMultiplyAddRoundsOnce)
     EXPECT_EQ (-5.0f, subtracted[1]);
     EXPECT_EQ (4.0f, subtracted[2]);
     EXPECT_EQ (0.0f, subtracted[3]);
+}
+
+TEST_F (YdspKernelSupportTests, FusedMultiplyAddPreservesMidpointResidual)
+{
+    const float a = 1.5f;
+    const float b = 0x1.000002p0f;
+    const float tiny = 1.0e-30f;
+    const float below = 0x1.800002p0f;
+    const float above = 0x1.800004p0f;
+    EXPECT_EQ (below, ydsp_fma_f32 (a, b, -tiny));
+    EXPECT_EQ (-below, ydsp_fmsub_f32 (a, b, tiny));
+    const auto lanes = floatLanesOf (ydsp_f32x4_fma (floats (a, a, -a, -a), floats (b, b, b, b), floats (-tiny, tiny, tiny, -tiny)));
+    EXPECT_EQ (below, lanes[0]);
+    EXPECT_EQ (above, lanes[1]);
+    EXPECT_EQ (-below, lanes[2]);
+    EXPECT_EQ (-above, lanes[3]);
 }
 
 TEST_F (YdspKernelSupportTests, FmodPreservesWrapBoundariesAndFallbacks)
@@ -259,6 +281,7 @@ TEST_F (YdspKernelSupportTests, FloatLanesComputeEachValue)
     EXPECT_EQ ((std::array<float, 4> { 10.0f, 11.0f, 12.0f, 13.0f }), floatLanesOf (ydsp_f32x4_ramp (10.0f)));
     EXPECT_EQ ((std::array<float, 4> { 0.0f, 0.0f, 0.0f, 0.0f }), floatLanesOf (ydsp_f32x4_zero()));
     EXPECT_EQ (3.5f, ydsp_f32x4_extract (a, 2));
+    EXPECT_EQ ((std::array<float, 4> { 3.5f, 3.5f, 3.5f, 3.5f }), floatLanesOf (ydsp_f32x4_splat_lane (a, 2)));
     EXPECT_EQ ((std::array<float, 4> { 1.0f, 9.0f, 3.5f, -0.0f }), floatLanesOf (ydsp_f32x4_insert (a, 1, 9.0f)));
     EXPECT_EQ (10.0f, ydsp_f32x4_reduce_add (floats (1.0f, 2.0f, 3.0f, 4.0f)));
 }

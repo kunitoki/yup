@@ -220,11 +220,21 @@ static inline int64_t ydsp_sign_i64 (int64_t a) { return (a > 0) - (a < 0); }
 // Ring positions: `a` is already within [0, bound] here.
 static inline int32_t ydsp_wrap_i32 (int32_t a, int32_t bound) { return a >= bound ? 0 : a; }
 static inline int64_t ydsp_wrap_i64 (int64_t a, int64_t bound) { return a >= bound ? 0 : a; }
-static inline int32_t ydsp_advance_wrap_i32 (int32_t a, int32_t bound) { return ydsp_wrap_i32 (ydsp_add_i32 (a, 1), bound); }
-static inline int64_t ydsp_advance_wrap_i64 (int64_t a, int64_t bound) { return ydsp_wrap_i64 (ydsp_add_i64 (a, 1), bound); }
+static inline int32_t ydsp_advance_wrap_i32 (int32_t a, int32_t bound) { return a >= bound - 1 ? 0 : a + 1; }
+static inline int64_t ydsp_advance_wrap_i64 (int64_t a, int64_t bound) { return a >= bound - 1 ? 0 : a + 1; }
 
 //==============================================================================
 // Conversions. A float out of the range of the integer saturates, a NaN is zero.
+
+// Only for a guarded cast whose positive values fit in int32.
+static inline int32_t ydsp_nonnegative_f32_to_i32 (float x)
+{
+#if YDSP_KERNEL_SIMD_NEON
+    return (int32_t) vcvts_u32_f32 (x);
+#else
+    return x >= 0.0f ? (int32_t) x : 0;
+#endif
+}
 
 static inline int32_t ydsp_f32_to_i32 (float x)
 {
@@ -344,21 +354,26 @@ static inline double ydsp_mod_f64 (double a, double b) { return a - trunc (a / b
 static inline float ydsp_sign_f32 (float x) { return (float) ((x > 0.0f) - (x < 0.0f)); }
 static inline double ydsp_sign_f64 (double x) { return (double) ((x > 0.0) - (x < 0.0)); }
 
-// a * b + c and c - a * b, rounded once. Without the instruction, float64
-// holds the exact product and sum of float32 operands, so rounding its result
-// gives the same value.
+// A float64 sum can round to a float32 midpoint. Only optional contractions
+// may use that shortcut when the target lacks a fused instruction.
 static inline float ydsp_fma_f32 (float a, float b, float c)
 {
 #if YDSP_KERNEL_HAS_FMA && (defined(__GNUC__) || defined(__clang__))
     return __builtin_fmaf (a, b, c);
-#elif YDSP_KERNEL_HAS_FMA
-    return fmaf (a, b, c);
 #else
-    return (float) ((double) a * (double) b + (double) c);
+    return fmaf (a, b, c);
 #endif
 }
 
 static inline float ydsp_fmsub_f32 (float a, float b, float c) { return ydsp_fma_f32 (-a, b, c); }
+
+#if YDSP_KERNEL_HAS_FMA
+#define ydsp_contract_fma_f32 ydsp_fma_f32
+#define ydsp_contract_fmsub_f32 ydsp_fmsub_f32
+#else
+static inline float ydsp_contract_fma_f32 (float a, float b, float c) { return (float) ((double) a * (double) b + (double) c); }
+static inline float ydsp_contract_fmsub_f32 (float a, float b, float c) { return ydsp_contract_fma_f32 (-a, b, c); }
+#endif
 
 // exp() of a fast math kernel. The AArch64 JIT inlines this polynomial on
 // [-1, 1], every other target calls expf.
@@ -807,6 +822,11 @@ YDSP_KERNEL_F32_LANES_1 (ydsp_f32x4_rint, rintf (x[k]))
 #if defined(YDSP_KERNEL_LANEWISE_FMA)
 YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_fma, ydsp_fma_f32 (x[k], y[k], z[k]))
 YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_fmsub, ydsp_fmsub_f32 (x[k], y[k], z[k]))
+YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_contract_fma, ydsp_contract_fma_f32 (x[k], y[k], z[k]))
+YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_contract_fmsub, ydsp_contract_fmsub_f32 (x[k], y[k], z[k]))
+#else
+#define ydsp_f32x4_contract_fma ydsp_f32x4_fma
+#define ydsp_f32x4_contract_fmsub ydsp_f32x4_fmsub
 #endif
 
 #define ydsp_i32x4_ne(a, b) ydsp_i32x4_not (ydsp_i32x4_eq ((a), (b)))
@@ -821,6 +841,20 @@ YDSP_KERNEL_I32_LANES_2 (ydsp_i32x4_shr_lanes, ydsp_shr_i32 (x[k], y[k]))
 YDSP_KERNEL_I32_LANES_1 (ydsp_i32x4_neg, ydsp_neg_i32 (x[k]))
 YDSP_KERNEL_I32_LANES_1 (ydsp_i32x4_abs, ydsp_abs_i32 (x[k]))
 
+#if YDSP_KERNEL_SIMD_NEON
+#define ydsp_f32x4_extract(a, lane) vgetq_lane_f32 ((a), (lane))
+#define ydsp_f32x4_insert(a, lane, value) vsetq_lane_f32 ((value), (a), (lane))
+#define ydsp_f32x4_splat_lane(a, lane) vdupq_laneq_f32 ((a), (lane))
+#elif YDSP_KERNEL_SIMD_SSE41
+#define ydsp_f32x4_extract(a, lane) ydsp_f32_from_bits (_mm_extract_ps ((a), (lane)))
+#define ydsp_f32x4_insert(a, lane, value) _mm_insert_ps ((a), _mm_set_ss (value), (lane) << 4)
+#define ydsp_f32x4_splat_lane(a, lane) _mm_shuffle_ps ((a), (a), _MM_SHUFFLE (lane, lane, lane, lane))
+#elif YDSP_KERNEL_SIMD_WASM
+#define ydsp_f32x4_extract(a, lane) wasm_f32x4_extract_lane ((a), (lane))
+#define ydsp_f32x4_insert(a, lane, value) wasm_f32x4_replace_lane ((a), (lane), (value))
+#define ydsp_f32x4_splat_lane(a, lane) wasm_f32x4_splat (ydsp_f32x4_extract (a, lane))
+#else
+#define ydsp_f32x4_splat_lane(a, lane) ydsp_f32x4_splat (ydsp_f32x4_extract (a, lane))
 static inline float ydsp_f32x4_extract (ydsp_f32x4 a, int lane)
 {
     float x[4];
@@ -835,6 +869,7 @@ static inline ydsp_f32x4 ydsp_f32x4_insert (ydsp_f32x4 a, int lane, float value)
     x[lane] = value;
     return ydsp_f32x4_load (x);
 }
+#endif
 
 // Lane k is base + k.
 static inline ydsp_f32x4 ydsp_f32x4_ramp (float base)

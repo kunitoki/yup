@@ -184,6 +184,9 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
             continue;
 
         const auto tripCount = span / *step;
+        if (tripCount < 1 || tripCount > maxTripCount)
+            continue;
+
         const auto bodySize = static_cast<int> (bodyBlock.insts.size());
 
         // Calls whose arguments depend solely on the induction variable,
@@ -370,7 +373,7 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
         const auto instructionBudget = hasWidenedValue ? maxUnrolledInstructions
                                      : (onlyAccumulates ? maxAccumulationUnrolledInstructions : scalarBudget);
 
-        if (tripCount < 1 || tripCount > maxTripCount || tripCount * effectiveBodySize > instructionBudget)
+        if (tripCount * effectiveBodySize > instructionBudget)
             continue;
 
         preheaderBlock.insts.insert (preheaderBlock.insts.end(),

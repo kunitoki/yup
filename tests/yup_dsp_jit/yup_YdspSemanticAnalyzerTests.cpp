@@ -990,6 +990,33 @@ TEST (YdspSemanticAnalyzerTests, StaticForSubstitutesScopedIndicesBeforeNestedEx
     EXPECT_EQ (YdspStmtKind::block, body[2]->children.front()->kind);
 }
 
+TEST (YdspSemanticAnalyzerTests, RendersNestedStaticForWithDependentBounds)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor P {
+            output stream out;
+            process {
+                int sum = 0;
+                static for i in 0..3 {
+                    static for j in 0..i + 1 {
+                        sum = sum + i * 10 + j;
+                    }
+                }
+                out = float (sum);
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP");
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 1).wasOk());
+    float sample = 0.0f;
+    YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 1 }));
+    EXPECT_FLOAT_EQ (84.0f, sample);
+}
+
 TEST (YdspSemanticAnalyzerTests, StaticForRejectsInvalidBoundsAndExcessiveExpansion)
 {
     for (const auto* loop : { "1..3 {}", "0..-1 {}", "0..2.5 {}", "0..blockSize {}", "0..257 {}", "0..256 { static for j in 0..256 {} }" })
@@ -1137,6 +1164,25 @@ TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphWidthsAfterSpecialization)
     reject ("let K = 2; processor P { input stream x[K]; output stream y; process { y = x; } } graph G { node p = P; input p.x; output p.y; }", "mono-only");
     reject ("graph Bank (N: int = 2) { node p[N] = P; } graph G [[ main ]] { node b = Bank (N = 0); }", "node array size");
     reject ("graph Bank (N: int = 2) { output stream y[N]; } graph G [[ main ]] { node b = Bank (N = 257); }", "channel count");
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphRoutingIndices)
+{
+    const auto reject = [] (String source, String diagnostic)
+    {
+        YdspDiagnostics diagnostics;
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.toString().contains (diagnostic)) << diagnostics.toString();
+    };
+    reject ("graph G { input stream x[2]; output stream y; process = x[Missing] : y; }", "Unknown program constant or graph parameter 'Missing'");
+    reject ("let K = 1.0; graph G { output p[K].y; }", "integer program constant");
+    reject ("let K = -1; graph G { connection { x[K] -> y; } }", "between 0 and 255");
+    reject ("let K = 4294967296; graph G { connection { x -> p[K].y; } }", "between 0 and 255");
+    reject ("graph G (I: int = 2) { input stream x; output stream y[2]; connection { x -> y[I]; } }", "Stream channel index out of range");
+    reject ("let K = 2; graph G { input stream x[2]; output stream y; process = x[K] : y; }", "Stream channel index out of range");
+    reject ("processor P { output stream y; process { y = 1.0; } } "
+            "graph Bank (I: int = 0) { node p[2] = P; output p[I].y; output p[1].y as z; } "
+            "graph Main [[ main ]] { node a = Bank; node b = Bank (I = 2); }", "Node array index out of range");
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphConstants)
@@ -1881,6 +1927,79 @@ TEST (YdspSemanticAnalyzerTests, RejectsStreamAccessInInit)
             found = true;
 
     EXPECT_TRUE (found);
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsIndexedStreamAccessInBlockInit)
+{
+    for (const auto* access : { "gain = in[0];", "gain = out[0];", "out[0] = gain;" })
+    {
+        YdspDiagnostics diagnostics;
+        const auto source = String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state float gain;
+                init { ACCESS }
+                process block { out[0] = in[0]; }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("ACCESS", access);
+        analyze (source, diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("during init")) << access << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsTransitiveStreamAccessDuringInit)
+{
+    for (const auto* access : { "gain = in;", "out = gain;" })
+    {
+        YdspDiagnostics diagnostics;
+        const auto source = String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state float gain;
+                func outer (): float { return inner(); }
+                func inner (): float { ACCESS return gain; }
+                init { gain = outer(); }
+                process { out = in; }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("ACCESS", access);
+        analyze (source, diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("during init")) << access << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, AllowsStreamHelpersOutsideInitAndShadowedParametersInInit)
+{
+    YdspDiagnostics diagnostics;
+    auto analyzed = analyze (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float gain;
+            func f (in: float): float { return in; }
+            func f (i: int): float { return in; }
+            init { gain = f (1.0); }
+            process { out = f (0) * gain; }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, analyzed) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, SampleIntrinsicsRequireInt32Indices)
+{
+    for (const auto* call : { "readSample (0.5, 0)", "readSample (0, 0.5)", "readSample (0, 0, 0.5)",
+                              "sampleFrames (true)", "sampleChannels (true)", "sampleSourceRate (2147483648)" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String ("processor P { output stream out; process { let x = ") + call
+                     + "; out = 0; } } graph G { node p = P; output p.out; }",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("requires int32 indices")) << call << diagnostics.toString();
+    }
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsDelayPrimitiveInInit)

@@ -391,20 +391,21 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         instances.emplace (std::move (args), target);
     };
 
-    const auto resolveWidth = [&] (const String& name, int& width, const YdspLocation& location, const char* what)
+    const auto resolveGraphInteger = [&] (const String& name, int& value, const YdspLocation& location, const char* what, int minimum)
     {
         if (name.isEmpty())
             return;
 
+        const int maximum = YdspInputLimits::maxGraphWidth - 1 + minimum;
         const auto it = programConstants.find (name);
         if (it == programConstants.end())
             error (location, "Unknown program constant or graph parameter '" + name + "' used for " + String (what).toLowerCase());
         else if (! isIntValueType (it->second.type))
             error (location, String (what) + " '" + name + "' requires an integer program constant or graph parameter");
-        else if (it->second.asInt < 1 || it->second.asInt > YdspInputLimits::maxGraphWidth)
-            error (location, String (what) + " '" + name + "' must be between 1 and 256");
+        else if (it->second.asInt < minimum || it->second.asInt > maximum)
+            error (location, String (what) + " '" + name + "' must be between " + String (minimum) + " and " + String (maximum));
         else
-            width = static_cast<int> (it->second.asInt);
+            value = static_cast<int> (it->second.asInt);
     };
 
     const auto bindChildren = [&] (YdspGraphDecl& graph)
@@ -425,12 +426,19 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         {
             if (endpoint.type == YdspPrimitiveType::processorType)
                 endpoint.type = graph.typeArgument;
-            resolveWidth (endpoint.channelCountName, endpoint.channelCount, endpoint.location, "Stream channel count");
+            resolveGraphInteger (endpoint.channelCountName, endpoint.channelCount, endpoint.location, "Stream channel count", 1);
         }
         for (auto& node : graph.nodes)
-            resolveWidth (node.arraySizeName, node.arraySize, node.location, "The node array size");
+            resolveGraphInteger (node.arraySizeName, node.arraySize, node.location, "The node array size", 1);
+        for (auto& edge : graph.connections)
+        {
+            resolveGraphInteger (edge.sourceNames.node, edge.sourceIndex, edge.location, "Graph index", 0);
+            resolveGraphInteger (edge.sourceNames.channel, edge.sourceChannel, edge.location, "Graph index", 0);
+            resolveGraphInteger (edge.destNames.node, edge.destIndex, edge.location, "Graph index", 0);
+            resolveGraphInteger (edge.destNames.channel, edge.destChannel, edge.location, "Graph index", 0);
+        }
 
-        if (templates.empty() && graphTemplates.empty() && programConstants.empty())
+        if (graph.algebraRoot == nullptr && templates.empty() && graphTemplates.empty() && programConstants.empty())
             return;
 
         std::unordered_set<String> nodes;
@@ -441,6 +449,15 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         }
         const auto visit = [&] (auto&& self, YdspExpr& expr) -> void
         {
+            if (expr.kind == YdspExprKind::graphLeaf && ! expr.children.empty())
+            {
+                const auto& name = *expr.children.front();
+                int index = -1;
+                resolveGraphInteger (name.text, index, name.location, "Graph index", 0);
+                expr.text += "[" + String (index) + "]";
+                expr.children.clear();
+                return;
+            }
             if (expr.kind == YdspExprKind::graphLeaf && ! nodes.contains (expr.text))
                 bind (graph, expr.text, expr.overrides, expr.location, false);
             for (auto& child : expr.children)

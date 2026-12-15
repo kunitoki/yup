@@ -511,6 +511,70 @@ TEST (YdspJitGraphTests, SelectsIndependentSamplesPerFrameAndReplacesOneSlot)
     EXPECT_EQ ((std::array<float, 4> { 2, 6, 5, 2 }), output);
 }
 
+TEST (YdspJitGraphTests, SamplePlaybackInterpolatesAcrossLoopSeamsAndStopsOneShots)
+{
+    const auto synths = File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory().getChildFile ("examples/graphics/data/synths");
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (R"YDSP(
+        import math.SamplePlayback as player;
+        processor Probe {
+            output stream line, curve, loopLine, loopCurve;
+            state float64 once, repeated;
+            process {
+                line = player.linear (1, 1, once, false);
+                curve = player.cubic (1, 1, once, false);
+                loopLine = player.linear (1, 1, repeated, true);
+                loopCurve = player.cubic (1, 1, repeated, true);
+                once = player.advance (1, once, 1.0, false);
+                repeated = player.advance (1, repeated, 17.0, true);
+            }
+        }
+        graph G {
+            node p = Probe;
+            output p.line;
+            output p.curve;
+            output p.loopLine;
+            output p.loopCurve;
+        }
+    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 10).wasOk());
+    std::array<float, 10> line {}, curve {}, loopLine {}, loopCurve {};
+    YdspOutputBuffer outputs[] { Span<float> (line), Span<float> (curve), Span<float> (loopLine), Span<float> (loopCurve) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 10 }));
+    EXPECT_EQ ((std::array<float, 10> {}), loopCurve);
+
+    AudioBuffer<float> source (2, 4);
+    source.clear();
+    for (int i = 0; i < 4; ++i)
+        source.setSample (1, i, static_cast<float> (i * i));
+
+    ASSERT_TRUE (graph.bindSample (source, 48000.0).wasOk());
+    ASSERT_TRUE (graph.bindSample (1, source, 24000.0).wasOk());
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 10 }));
+
+    // At half frames the Hermite weights are (-1, 9, 9, -1) / 16.
+    // At 17x, each step skips two whole loops plus half a frame.
+    EXPECT_EQ ((std::array<float, 10> { 0, 0.5f, 1, 2.5f, 4, 6.5f, 9, 4.5f, 0, 0 }), line);
+    EXPECT_EQ ((std::array<float, 10> { 0, 0.3125f, 1, 2.25f, 4, 7.25f, 9, 4.8125f, 0, 0 }), curve);
+    EXPECT_EQ ((std::array<float, 10> { 0, 0.5f, 1, 2.5f, 4, 6.5f, 9, 4.5f, 0, 0.5f }), loopLine);
+    EXPECT_EQ ((std::array<float, 10> { 0, -0.25f, 1, 2.25f, 4, 7.25f, 9, 4.75f, 0, -0.25f }), loopCurve);
+
+    AudioBuffer<float> single (2, 1);
+    single.clear();
+    single.setSample (1, 0, 4.0f);
+    ASSERT_TRUE (graph.bindSample (1, single, 24000.0).wasOk());
+    graph.reset();
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 10 }));
+    EXPECT_EQ ((std::array<float, 10> { 4, 2.25f }), curve);
+    for (auto sample : loopCurve)
+        EXPECT_EQ (4.0f, sample);
+}
+
 TEST (YdspJitGraphTests, TransportSnapshotSurvivesAutomationAndEventSplits)
 {
     YdspCompiler compiler;
@@ -11318,6 +11382,48 @@ TEST (YdspJitGraphTests, ConstantIndexedStateArrayPersistsAcrossBlocksAndResets)
     graph.reset();
     render();
     expectMatchesReference();
+}
+
+TEST (YdspJitGraphTests, ResetInitializesEveryInstanceOnlyAfterSuccessfulPreparation)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Counter {
+            output stream out;
+            state float value;
+            init { value = sampleRate; }
+            process { out = value; value += 1.0; }
+        }
+        graph G {
+            node counters[2] = Counter;
+            output stream out[2];
+            connection { counters.out -> out; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+
+    graph->reset();
+    EXPECT_EQ (YdspProcessResult::notPrepared, graph->process ({}));
+    ASSERT_TRUE (graph->prepare (0.0, 2).failed());
+    graph->reset();
+    EXPECT_EQ (YdspProcessResult::notPrepared, graph->process ({}));
+
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+    const auto checkCounters = [&]
+    {
+        float left[2] {}, right[2] {};
+        float* outputs[] { left, right };
+        runProcess32 (*graph, nullptr, outputs, 2);
+        for (auto* output : outputs)
+        {
+            EXPECT_FLOAT_EQ (48000.0f, output[0]);
+            EXPECT_FLOAT_EQ (48001.0f, output[1]);
+        }
+    };
+    checkCounters();
+    ASSERT_TRUE (graph->prepare (0.0, 2).failed());
+    graph->reset();
+    checkCounters();
 }
 
 } // namespace yup::test

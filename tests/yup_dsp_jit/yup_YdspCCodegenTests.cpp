@@ -290,6 +290,38 @@ TEST_F (YdspCCodegenTests, AMoveOfAValueToItselfIsLeftOut)
     EXPECT_EQ ("", body (function ({ f32 }, { inst (YdspIrOp::movF, 0, 0) })));
 }
 
+TEST_F (YdspCCodegenTests, FusesOnlySingleUseNonnegativeGuardsOnBoundedCasts)
+{
+    auto fn = function ({ f32, f32, flag, f32, i32, f32 },
+                        { inst (YdspIrOp::constF, 1),
+                          inst (YdspIrOp::geF, 2, 0, 1),
+                          inst (YdspIrOp::selectB, 3, 2, 0, 1),
+                          bounded (inst (YdspIrOp::ftoi, 4, 3)) });
+    EXPECT_TRUE (hasStatement (compile (fn), "v4 = ydsp_nonnegative_f32_to_i32 (v0)"));
+    auto& ops = fn.blocks.front().insts;
+    ops.back().boundedFloatToInt = false;
+    EXPECT_TRUE (hasStatement (compile (fn), "v4 = ydsp_f32_to_i32 (v3)"));
+    ops.back().boundedFloatToInt = true;
+    ops.push_back (inst (YdspIrOp::movF, 5, 3));
+    EXPECT_TRUE (hasStatement (compile (fn), "v4 = (int32_t) v3"));
+}
+
+TEST_F (YdspCCodegenTests, PacksFourSingleUseGainsWithoutChangingSharedBroadcasts)
+{
+    auto fn = function (std::vector<YdspValueType> (9, f32), {}, { 1, 1, 1, 1, 4, 4, 4, 4, 4 });
+    auto& ops = fn.blocks.front().insts;
+    for (int i = 0; i < 4; ++i)
+        ops.push_back (inst (YdspIrOp::vsplat, i + 4, i));
+    for (int i = 0; i < 4; ++i)
+        ops.push_back (inst (YdspIrOp::mulF, 8, 8, i + 4));
+
+    const auto code = compile (fn);
+    EXPECT_TRUE (hasStatement (code, "v4 = ydsp_f32x4_insert (v4, 3, v3)"));
+    EXPECT_TRUE (hasStatement (code, "v8 = ydsp_f32x4_mul (v8, ydsp_f32x4_splat_lane (v4, 3))"));
+    ops.push_back (inst (YdspIrOp::addF, 8, 8, 7));
+    EXPECT_TRUE (hasStatement (compile (fn), "v7 = ydsp_f32x4_splat (v3)"));
+}
+
 TEST_F (YdspCCodegenTests, WidenedValuesAreFourLanesOfTheSupport)
 {
     const std::vector<int> two { 4, 4 };

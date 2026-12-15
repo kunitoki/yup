@@ -67,9 +67,19 @@ public:
     bool run()
     {
         for (auto& block : fn.blocks)
+        {
+            const YdspIrInst* sine = nullptr;
+            const YdspIrInst* cosine = nullptr;
             for (auto& inst : block.insts)
-                if (inst.result >= 0)
+            {
+                if (inst.result < 0)
+                    continue;
+                if (fn.fastMath && (inst.op == YdspIrOp::sinF || inst.op == YdspIrOp::cosF))
+                    simplifyRotation (block, inst, inst.op == YdspIrOp::sinF ? sine : cosine);
+                else
                     simplify (block, inst);
+            }
+        }
 
         for (auto it = insertedOperands.rbegin(); it != insertedOperands.rend(); ++it)
             it->block->insts.insert (it->block->insts.begin() + static_cast<std::ptrdiff_t> (it->index), it->instructions.begin(), it->instructions.end());
@@ -197,6 +207,41 @@ private:
 
         auto* definition = definitions[static_cast<size_t> (id)];
         return isConstantOp (definition->op) ? definition : nullptr;
+    }
+
+    void simplifyRotation (const YdspIrBlock& block, YdspIrInst& inst, const YdspIrInst*& previous)
+    {
+        const auto* prior = previous;
+        previous = &inst;
+        if (prior == nullptr || ! counts.definedOnce (prior->result)
+            || fn.valueTypes[inst.result] != YdspValueType::float32Type || fn.laneCountOf (inst.result) != 1
+            || fn.valueTypes[prior->result] != fn.valueTypes[inst.result] || fn.laneCountOf (prior->result) != 1
+            || prior->keepsSeparateRounding != inst.keepsSeparateRounding)
+            return;
+
+        const auto* x = definitions[prior->a];
+        const auto* y = definitions[inst.a];
+        if (x == nullptr || y == nullptr || x->op != YdspIrOp::mulF || y->op != YdspIrOp::mulF
+            || definitionBlocks[prior->a] != &block || definitionBlocks[inst.a] != &block || x >= prior || y >= &inst)
+            return;
+
+        const bool left = x->b == y->b;
+        const int input = left ? x->b : x->a;
+        if (input != (left ? y->b : y->a) || ! counts.definedOnce (input)
+            || definitionBlocks[input] != &block || definitions[input] >= std::min (x, y))
+            return;
+
+        const auto* a = literalOf (block, left ? x->a : x->b);
+        const auto* b = literalOf (block, left ? y->a : y->b);
+        if (a == nullptr || b == nullptr || a >= x || b >= y || a->op != YdspIrOp::constF || b->op != YdspIrOp::constF
+            || a->fvalue != -b->fvalue || ! std::isnormal (static_cast<float> (a->fvalue)))
+            return;
+
+        // Opposite rotations share cosine and have opposite sines.
+        inst.op = inst.op == YdspIrOp::sinF ? YdspIrOp::negF : YdspIrOp::movF;
+        inst.a = prior->result;
+        previous = prior;
+        changed = true;
     }
 
     static bool isPowerOfTwo (int64_t value) noexcept

@@ -110,6 +110,40 @@ with representable intermediates. Neither function clamps `t` or the result.
 adjacent intervals. Use `interp.lagrange (a, b, c, d, t)` instead to fit a
 cubic through all four samples.
 
+## Fractional sample playback
+
+Copy `math/SamplePlayback.ydsp` and `math/Interpolation.ydsp` from
+`examples/graphics/data/synths/` beside your patch, keeping the `math/`
+folder. Include both in the project manifest's `sources` if using one.
+Bind a [prepared sample](language.md#prepared-samples) to slot 0:
+
+```ydsp
+import math.SamplePlayback as player;
+
+processor Loop {
+    output stream out;
+    state float64 position;
+    process {
+        out = player.cubic (0, 0, position, true);
+        position = player.advance (0, position, 1.0, true);
+    }
+}
+graph Main { node p = Loop; output p.out; }
+```
+
+`linear` and `cubic` (Catmull-Rom) read a zero-based slot and channel at
+a fractional source frame. Share one `float64` position across channels
+and advance it once per output frame. At speed `1.0` the cursor advances
+by `sampleSourceRate (slot) / sampleRate`; `2.0` plays twice as fast.
+Use finite values. Nonpositive speeds pause playback.
+
+Pass `true` to both calls to wrap the cursor and all neighboring taps
+across the whole recording, even for steps longer than a loop. With
+`false`, missing taps read as zero and the cursor stops at `sampleFrames (slot)`.
+Both modes return silence for invalid slots, channels or positions outside
+`[0, sampleFrames (slot))`. Reset the position to zero to retrigger.
+Interpolation does not filter out aliasing at high speeds.
+
 ## Complex arithmetic
 
 Copy `examples/graphics/data/synths/math/Complex.ydsp` to `math/Complex.ydsp`
@@ -147,6 +181,43 @@ intermediates and scales the divisor before squaring, so even very large or
 small normal divisors need not overflow or underflow their squared norm.
 Use finite inputs; out-of-range results, subnormals and precision lost to
 cancellation are not protected.
+
+## One-pole and biquad filters
+
+Copy `examples/graphics/data/synths/synth/Filters.ydsp` to `synth/Filters.ydsp`
+beside your patch and list it in the project manifest's `sources` if you use
+one. Design coefficients from a cutoff in Hz at the processor's sample rate.
+The last argument selects low-pass (`false`) or high-pass (`true`).
+
+```ydsp
+import synth.Filters as filters;
+
+processor Band {
+    input stream x;
+    output stream y;
+    state float z, z1, z2;
+    process {
+        let (b0, b1, a1) = filters.onePoleCoefficients (80.0, true);
+        let (c0, c1, c2, d1, d2) = filters.biquadCoefficients (4000.0, 0.707107, false);
+        let (v, next) = filters.onePole (x, z, b0, b1, a1);
+        let (outSample, next1, next2) = filters.biquad (v, z1, z2, c0, c1, c2, d1, d2);
+        y = outSample;
+        z = next;
+        z1 = next1;
+        z2 = next2;
+    }
+}
+```
+
+The first stage removes bass below 80 Hz, the second rolls off treble above
+4 kHz. At cutoff the one-pole gain is `1 / sqrt(2)` and the biquad gain is
+its Q (use `1 / sqrt(2)` for Butterworth). For finite inputs, design clamps
+cutoff to `[0.0001, 0.4999]` times the sample rate and Q to `[0.05, 100]`.
+Design uses double precision and returns coefficients in the input precision.
+Use matching `float32` or `float64` samples, state and coefficients. Prefer
+`float64` close to DC or Nyquist. Share coefficients between channels, but
+keep separate zero-initialized state for each channel and stage. Save every
+delay result for the next sample.
 
 ## Oscillators and envelopes
 

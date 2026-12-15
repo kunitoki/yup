@@ -702,7 +702,7 @@ private:
                 result = { true, true, false, a.f + (b.f - a.f) * c.f };
                 break;
             case YdspIrOp::fmaF:
-                result = { true, true, false, a.f * b.f + c.f };
+                result = { true, true, false, std::fma (static_cast<float> (a.f), static_cast<float> (b.f), static_cast<float> (c.f)) };
                 break;
             case YdspIrOp::selectB:
                 result = a.b ? b : c;

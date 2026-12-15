@@ -535,6 +535,39 @@ private:
     std::unordered_map<uint64_t, int> vectorIntConsts;
 };
 
+int findConstPreheader (const YdspIrFunction& fn, int blockIndex, const auto& isEligible)
+{
+    int best = -1;
+
+    for (const auto& loop : fn.loops)
+    {
+        if (loop.unrolled || loop.headerBlock < 1 || blockIndex < loop.headerBlock || blockIndex >= loop.exitBlock)
+            continue;
+
+        const int preheader = loop.headerBlock - 1;
+        const auto& pre = fn.blocks[static_cast<size_t> (preheader)];
+        if (pre.term != YdspIrTerm::fallthrough && ! (pre.term == YdspIrTerm::branch && pre.termTarget == loop.headerBlock))
+            continue;
+
+        bool hasRemainingCall = false;
+        for (int b = loop.headerBlock; b < loop.exitBlock && b < static_cast<int> (fn.blocks.size()); ++b)
+        {
+            const auto& insts = fn.blocks[static_cast<size_t> (b)].insts;
+            hasRemainingCall = std::any_of (insts.begin(), insts.end(), [&] (const auto& inst)
+            {
+                return isLibraryCall (inst.op) && ! isEligible (inst);
+            });
+            if (hasRemainingCall)
+                break;
+        }
+
+        if (! hasRemainingCall && (best < 0 || preheader < best))
+            best = preheader;
+    }
+
+    return best;
+}
+
 } // namespace
 
 //==============================================================================
@@ -602,47 +635,6 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
             }
     }
 
-    const auto findConstPreheader = [&fn, &isEligible] (int blockIndex) -> int
-    {
-        int bestPreheader = -1;
-
-        for (const auto& loop : fn.loops)
-        {
-            if (loop.unrolled || loop.headerBlock < 1 || loop.exitBlock <= loop.headerBlock)
-                continue;
-
-            if (blockIndex < loop.headerBlock || blockIndex >= loop.exitBlock)
-                continue;
-
-            const int preheader = loop.headerBlock - 1;
-            const auto& preBlock = fn.blocks[static_cast<size_t> (preheader)];
-            const bool validPreheader = preBlock.term == YdspIrTerm::fallthrough
-                                     || (preBlock.term == YdspIrTerm::branch && preBlock.termTarget == loop.headerBlock);
-            if (! validPreheader)
-                continue;
-
-            bool hasRemainingCall = false;
-            for (int b = loop.headerBlock; b < loop.exitBlock && b < static_cast<int> (fn.blocks.size()); ++b)
-            {
-                for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
-                {
-                    if ((isCallBoundary (inst.op) || inst.op == YdspIrOp::expF) && ! isEligible (inst))
-                    {
-                        hasRemainingCall = true;
-                        break;
-                    }
-                }
-                if (hasRemainingCall)
-                    break;
-            }
-
-            if (! hasRemainingCall && (bestPreheader < 0 || preheader < bestPreheader))
-                bestPreheader = preheader;
-        }
-
-        return bestPreheader;
-    };
-
     bool changed = false;
 
     for (size_t blockIndex = 0; blockIndex < fn.blocks.size(); ++blockIndex)
@@ -652,7 +644,7 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
         if (std::none_of (block.insts.begin(), block.insts.end(), isEligible))
             continue;
 
-        const int preheader = findConstPreheader (static_cast<int> (blockIndex));
+        const int preheader = findConstPreheader (fn, static_cast<int> (blockIndex), isEligible);
         std::vector<YdspIrInst> lowered;
         std::vector<YdspIrInst> hoistedConsts;
         lowered.reserve (block.insts.size() * 8);
@@ -919,47 +911,6 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
         return false;
     };
 
-    const auto findConstPreheader = [&fn, &isEligible] (int blockIndex) -> int
-    {
-        int bestPreheader = -1;
-
-        for (const auto& loop : fn.loops)
-        {
-            if (loop.unrolled || loop.headerBlock < 1 || loop.exitBlock <= loop.headerBlock)
-                continue;
-
-            if (blockIndex < loop.headerBlock || blockIndex >= loop.exitBlock)
-                continue;
-
-            const int preheader = loop.headerBlock - 1;
-            const auto& preBlock = fn.blocks[static_cast<size_t> (preheader)];
-            const bool validPreheader = preBlock.term == YdspIrTerm::fallthrough
-                                     || (preBlock.term == YdspIrTerm::branch && preBlock.termTarget == loop.headerBlock);
-            if (! validPreheader)
-                continue;
-
-            bool hasRemainingCall = false;
-            for (int b = loop.headerBlock; b < loop.exitBlock && b < static_cast<int> (fn.blocks.size()); ++b)
-            {
-                for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
-                {
-                    if ((isCallBoundary (inst.op) || inst.op == YdspIrOp::expF) && ! isEligible (inst))
-                    {
-                        hasRemainingCall = true;
-                        break;
-                    }
-                }
-                if (hasRemainingCall)
-                    break;
-            }
-
-            if (! hasRemainingCall && (bestPreheader < 0 || preheader < bestPreheader))
-                bestPreheader = preheader;
-        }
-
-        return bestPreheader;
-    };
-
     for (size_t blockIndex = 0; blockIndex < fn.blocks.size(); ++blockIndex)
     {
         auto& block = fn.blocks[blockIndex];
@@ -967,7 +918,7 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
         if (std::none_of (block.insts.begin(), block.insts.end(), isEligible))
             continue;
 
-        const int preheader = findConstPreheader (static_cast<int> (blockIndex));
+        const int preheader = findConstPreheader (fn, static_cast<int> (blockIndex), isEligible);
         // Delay independent shapers so their shared polynomial constants need not survive a call.
         auto& ops = block.insts;
         for (size_t i = ops.size(); preheader < 0 && i-- > 0;)

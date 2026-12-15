@@ -111,7 +111,8 @@ private:
     //==============================================================================
     // Graph body forms
 
-    String parseConnectionPath (StringRef what, int& nodeIndex, int& channel);
+    int parseGraphIndex (String& name);
+    String parseConnectionPath (StringRef what, int& nodeIndex, int& channel, YdspConnection::IndexNames& names);
     void parseConnectionBlock (YdspGraphDecl& graph);
     void parseAlgebraDefinition (YdspGraphDecl& graph);
 

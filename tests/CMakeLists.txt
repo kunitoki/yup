@@ -294,7 +294,7 @@ inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
     yup_add_ydsp_patch (ydsp_power_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspPowerPatch.ydsp")
     list (APPEND target_modules ydsp_power_patch)
 
-    yup_add_ydsp_patch (ydsp_sampler_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspSamplerPatch.ydsp")
+    yup_add_ydsp_patch (ydsp_sampler_patch PATCH "${ydsp_patches_dir}/math/StereoSampler.ydsp" CLASS_NAME YdspSamplerPatch)
     list (APPEND target_modules ydsp_sampler_patch)
 
     yup_add_ydsp_patch (ydsp_transport_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTransportPatch.ydsp")
@@ -375,6 +375,11 @@ foreach (module ${target_test_modules})
         endif()
     endforeach()
 
+    set (module_resources ${target_bundle_resources})
+    if (YUP_PLATFORM_EMSCRIPTEN AND module STREQUAL "yup_dsp_jit")
+        list (APPEND module_resources "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch@data/ydsp")
+    endif()
+
     yup_standalone_app (
         TARGET_NAME ${module_target_name}
         TARGET_VERSION ${target_version}
@@ -385,7 +390,7 @@ foreach (module ${target_test_modules})
         STACK_SIZE 1048576         # 1MB:  per-thread stack for concurrent stress tests
         EMSCRIPTEN_DEBUG_INFO ${YUP_TEST_WASM_DEBUG_INFO}
         BUNDLE_RESOURCES
-            ${target_bundle_resources}
+            ${module_resources}
         MODULES
             ${runtime_target_name})
 

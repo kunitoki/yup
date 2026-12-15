@@ -1298,68 +1298,12 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
         return;
 
     for (const auto& valueEdge : graph.valueEdges)
-        jassert (! dead[static_cast<size_t> (valueEdge.dstNode)]);
+        jassert (valueEdge.dstNode >= 0);
 
     for (const auto& meterEdge : graph.meterEdges)
-        jassert (! dead[static_cast<size_t> (meterEdge.srcNode)]);
+        jassert (meterEdge.srcNode >= 0);
 
-    for (const auto& eventEdge : graph.eventEdges)
-    {
-        if (eventEdge.srcNode >= 0)
-            jassert (! dead[static_cast<size_t> (eventEdge.srcNode)]);
-
-        if (eventEdge.dstNode >= 0)
-            jassert (! dead[static_cast<size_t> (eventEdge.dstNode)]);
-    }
-
-    // ---- Compaction ----
-    std::vector<int> remap (graph.nodes.size(), -1);
-    int liveCount = 0;
-
-    for (size_t i = 0; i < graph.nodes.size(); ++i)
-    {
-        if (dead[i])
-            continue;
-
-        remap[i] = liveCount;
-
-        if (static_cast<int> (i) != liveCount)
-            graph.nodes[static_cast<size_t> (liveCount)] = std::move (graph.nodes[i]);
-
-        ++liveCount;
-    }
-
-    graph.nodes.resize (static_cast<size_t> (liveCount));
-
-    const auto liveIndex = [&remap] (int node)
-    {
-        jassert (node >= 0 && remap[static_cast<size_t> (node)] >= 0);
-        return remap[static_cast<size_t> (node)];
-    };
-
-    for (auto& edge : graph.edges)
-    {
-        if (edge.srcNode >= 0)
-            edge.srcNode = liveIndex (edge.srcNode);
-
-        if (edge.dstNode >= 0)
-            edge.dstNode = liveIndex (edge.dstNode);
-    }
-
-    for (auto& valueEdge : graph.valueEdges)
-        valueEdge.dstNode = liveIndex (valueEdge.dstNode);
-
-    for (auto& meterEdge : graph.meterEdges)
-        meterEdge.srcNode = liveIndex (meterEdge.srcNode);
-
-    for (auto& eventEdge : graph.eventEdges)
-    {
-        if (eventEdge.srcNode >= 0)
-            eventEdge.srcNode = liveIndex (eventEdge.srcNode);
-
-        if (eventEdge.dstNode >= 0)
-            eventEdge.dstNode = liveIndex (eventEdge.dstNode);
-    }
+    compactNodes (graph, dead);
 
     // ---- Drop the members' kernels ----
     const auto stillInstantiated = [&graph] (const YdspProcessorDecl* decl)

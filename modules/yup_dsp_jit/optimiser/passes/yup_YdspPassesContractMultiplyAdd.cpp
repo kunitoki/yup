@@ -263,6 +263,7 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
                     inner.b = inner.c;
                     inner.c = addend;
                     insts[i].op = YdspIrOp::fmaF;
+                    insts[i].isContraction = true;
                     insts[i].a = insts[chosen].result;
                     insts[i].b = feedback;
                     insts[i].c = inner.result;
@@ -289,6 +290,7 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
                     insts[i].a = addend;
                     insts[i].b = next.b;
                     next.op = YdspIrOp::fmaF;
+                    next.isContraction = true;
                     next.a = factorA;
                     next.b = factorB;
                     next.c = insts[i].result;
@@ -300,6 +302,7 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             if (insts[i].op == YdspIrOp::addF)
                 lastContractedAdd = i;
             insts[i].op = insts[i].op == YdspIrOp::addF || subtractAddend ? YdspIrOp::fmaF : YdspIrOp::fmsubF;
+            insts[i].isContraction = true;
             insts[i].a = factorA;
             insts[i].b = factorB;
             insts[i].c = addend;
@@ -591,6 +594,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
                         insts[pos] = { Op::addF, mix.result, mix.c, outer.b };
                         depth[mix.result] = jmax (depth[mix.c], depth[outer.b]) + latencyOf (Op::addF);
                         outer = { Op::fmaF, outer.result, mix.a, mix.b, mix.result };
+                        outer.isContraction = mix.isContraction;
                         sinkBeforeOuter (pos);
                         changed = true;
                     }
@@ -644,6 +648,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
                     const auto innerB = inner.b;
 
                     inner.op = outer.op;
+                    std::swap (inner.isContraction, outer.isContraction);
                     inner.a = outer.a;
                     inner.b = outer.b;
 
@@ -682,6 +687,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
                     continue;
                 const auto history = add.a;
                 add = { YdspIrOp::fmaF, add.result, mix.a, mix.b, history };
+                add.isContraction = mix.isContraction;
                 mix = { YdspIrOp::addF, mix.result, add.result, input.result };
             }
 
@@ -751,6 +757,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
         preheader.termTarget2 = loop.settledFallback;
         x.b = prev;
         v = { Op::fmaF, v.result, coeff, y.b, x.result };
+        v.isContraction = true;
         y = { Op::addF, prev, prev, y.b };
         w.a = prev;
     }

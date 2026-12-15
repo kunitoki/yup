@@ -717,6 +717,18 @@ TEST (YdspLoopDistributionTests, PackedSectionsAndControlArraysResumeAcrossBlock
     EXPECT_GT (strict->kernels.front()->blocks.size(), 7u);
 
     YdspCompiler compiler;
+    for (const bool fastMath : { false, true })
+    {
+        YdspGenerateOptions options;
+        options.className = "FilterBank";
+        options.fastMath = fastMath;
+        const auto generated = compiler.generateSource (patch, options);
+        ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+        const auto& kernel = generated.getReference().kernelSource;
+        EXPECT_TRUE (kernel.contains (" = ydsp_f32x4_insert ("));
+        EXPECT_TRUE (kernel.contains (" = ydsp_f32_bits ("));
+    }
+
     auto graph = loopDistCompileGraph (patch, compiler);
     ASSERT_NE (nullptr, graph);
     ASSERT_TRUE (graph->prepare (48000.0, 127).wasOk());

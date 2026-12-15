@@ -502,6 +502,8 @@ the processor has no explicit `init { }` block) and therefore run once per voice
 slice before audio, and again on `reset()`. They are prepended, so an explicit
 `init { }` body observes the initialized values. Supplying more values than the
 array holds is an error, and struct-typed state cannot be initialized this way.
+Audio streams are unavailable during `init`, including indexed reads and writes
+in block-mode processors and calls to helpers that access streams.
 
 #### Struct state
 
@@ -1149,34 +1151,18 @@ integer limits on overflow (including infinities), and return zero for NaN.
 These rules apply to both float widths and both integer widths, including
 implicit conversions and constant folding, independently of `fastMath`.
 
-`fma(a,b,c)` is `a * b + c` with a **single** rounding rather than two. The
-fast-math contraction pass also recognizes `c - a * b` and uses the equivalent
-fused subtract-multiply operation.
+`fma(a,b,c)` computes `a * b + c` with a **single** rounding to float32,
+whether `fastMath` is on or off. On targets without a fused instruction
+(including WebAssembly), the fallback accounts for bits lost when the float64
+sum lands exactly halfway between two float32 values. This costs more than a
+plain multiply and add. `fma` rejects float64 operands.
 
-You rarely need to write it. When `YdspCompileOptions::fastMath` is enabled,
-the compiler contracts `a * b + c` and `c - a * b` into the same operation where the multiply
-feeds nothing but the add and can be moved down to it unchanged. Strict mode
-keeps the two operations separate. Spelling `fma` out is for the cases the pass
-declines: a multiply with a second reader, or one defined in a different block.
-
-Contraction is normally a *precision* liberty: it changes rounding, and YDSP does not take those,
-because a patch has to produce identical samples on every backend it can be
-compiled for. This one is exempt because it is not per-target: the fused
-operation has **one defined value**, and a target without the instruction
-(WebAssembly, or x86-64 without FMA3) reaches that same value by computing in
-float64 and rounding once on the way back down. Native and wasm agree. What a
-contracted patch differs from is the *unfused* arithmetic - one rounding where
-the source reads like two.
-
-Two consequences worth knowing:
-
-- It is **float32 only**. The portable fallback needs a format one step wider
-  than the operands, which exists for float32 and does not for float64, so `fma`
-  on float64 operands is a compile error rather than a silent per-target
-  difference. `a * b + c` on float64 operands is simply not contracted.
-- On a target with no fused instruction, each contracted site costs six
-  operations instead of two (three widenings, a multiply, an add, a narrowing).
-  That is the price of the guarantee above, and it is paid on WebAssembly.
+With `YdspCompileOptions::fastMath` enabled, the compiler may also contract
+`a * b + c` and `c - a * b` when the float32 multiply feeds only the addition
+or subtraction. Without a fused instruction these optional contractions use
+the faster float64 calculation, which can differ by one float32 step at a
+midpoint. Write `fma` when that rounding matters. Strict mode keeps separate
+operations separate, and float64 arithmetic is never contracted.
 
 Where it pays is a per-sample recurrence, in which the multiply and the add are
 consecutive links of the loop-carried chain and fusing them removes one - a
@@ -1995,7 +1981,7 @@ graph Effect (Channels: int = 2) {
 
 Whole buses connect channel by channel to equally sized buses or node
 arrays. A mono source broadcasts to a bus; a bus feeding a mono destination
-uses the normal fan-in rules. Select a channel with a zero-based literal,
+uses the normal fan-in rules. Select a channel with a zero-based index,
 as in `dry[1] -> fx[0].in;` or `pair.wet[0] -> wet[1];`. For an array of
 subgraphs, select a node or a channel before connecting the other dimension.
 
@@ -2026,13 +2012,28 @@ graph Parallel {
 ```
 
 Sizes accept the same literals and names as stream channel counts. Both
-must be 1 to 256 after graph specialization. Zero-based indices still
-require integer literals. In a `connection` block, two whole arrays must have the
+must be 1 to 256 after graph specialization. In a `connection` block, two whole arrays must have the
 same size. A single endpoint on either side fans out or receives all elements
 in index order, subject to the usual endpoint and summing rules. An inline
 delay applies separately to each expanded wire. Host parameter paths use the
 same indices, for example `gains[2].gain`. Expansion, including subgraph
 inlining, is limited to 4096 nodes and 65536 connections per graph.
+
+Node and channel indices in connections, exposed ports and graph algebra
+accept an integer literal, an integer program constant (including a qualified
+name such as `fx.Right`) or a compile-time graph parameter. Each index must
+be zero or greater and less than the corresponding size after specialization.
+Runtime parameters and expressions such as `I + 1` are not indices.
+
+```ydsp
+graph Stereo (First: int = 0, Second: int = 1) {
+    node gains[2] = Gain;
+    input gains[First].in as left;
+    input gains[Second].in as right;
+    output stream wet[2];
+    connection { gains[First].out -> wet[First]; gains[Second].out -> wet[Second]; }
+}
+```
 
 #### Feedback
 
@@ -2129,7 +2130,8 @@ Every graph expression has an arity `(inArity, outArity)`:
 | node array | parallel | concatenate each instance's ports in index order |
 
 Use a whole bus or array by name, or select a single channel or instance
-with a zero-based integer literal. For `dry[2]`, `fx[2]` and `wet[2]` in
+with a [zero-based index](#node-arrays), for example `dry[Right]` or
+`fx[First]`. For `dry[2]`, `fx[2]` and `wet[2]` in
 the stereo example, replace the connection block with one of:
 
 ```ydsp
@@ -2353,9 +2355,10 @@ graph_definition = "graph" identifier
 
 graph_parameter = processor_parameter ;
 graph_width = integer | identifier { "." identifier } ;
+graph_index = integer | identifier { "." identifier } ;
 
-exposed_port = ("input" | "output") identifier [ "[" integer "]" ] "."
-    identifier [ "[" integer "]" ] [ "as" identifier ] ";" ;
+exposed_port = ("input" | "output") identifier [ "[" graph_index "]" ] "."
+    identifier [ "[" graph_index "]" ] [ "as" identifier ] ";" ;
 
 endpoint_declaration = ("input" | "output") "stream"
     type identifier [ "[" graph_width "]" ] [ annotations ] ";"
@@ -2371,7 +2374,7 @@ target_name      = identifier { "." identifier } ;   (* a processor or a graph *
 
 connection_block = "connection" "{" { connection } "}" ;
 
-connection_path = identifier [ "[" integer "]" ] [ "." identifier [ "[" integer "]" ] ] ;
+connection_path = identifier [ "[" graph_index "]" ] [ "." identifier [ "[" graph_index "]" ] ] ;
 connection      = connection_path
     "->" [ "[" integer "]" "->" ]                  (* optional inline delay *)
     connection_path ";" ;
@@ -2380,7 +2383,7 @@ process_definition = "process" "=" algebra_expression ";" ;
 
 algebra_expression = algebra_term { ( ":" | "," | "<:" | ":>" | "~" ) algebra_term } ;
 algebra_term      = algebra_primary { ( ":" | "," | "<:" | ":>" | "~" ) algebra_primary } ;
-algebra_primary   = "_" | identifier [ "[" integer "]" | "(" assignment_list ")" ] | "(" algebra_expression ")" ;
+algebra_primary   = "_" | identifier [ "[" graph_index "]" | "(" assignment_list ")" ] | "(" algebra_expression ")" ;
 ```
 
 The optional `[N]` after the processor name declares a **voice bank** (see

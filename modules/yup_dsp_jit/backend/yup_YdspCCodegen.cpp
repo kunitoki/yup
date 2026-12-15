@@ -293,6 +293,9 @@ private:
 
     void analyze()
     {
+        const YdspValueUseCounts counts (fn);
+        std::set<int> floatZeros, gainOperands;
+
         const auto useValue = [this] (int value)
         {
             if (value >= 0)
@@ -329,6 +332,18 @@ private:
 
                 switch (inst.op)
                 {
+                    case YdspIrOp::constF:
+                        if (inst.fvalue == 0.0 && counts.definedOnce (inst.result))
+                            floatZeros.insert (inst.result);
+                        break;
+
+                    case YdspIrOp::mulF:
+                    case YdspIrOp::fmaF:
+                    case YdspIrOp::fmsubF:
+                        if (isVector (inst.result) && counts.definedOnce (inst.b) && counts.useCount (inst.b) == 1)
+                            gainOperands.insert (inst.b);
+                        break;
+
                     case YdspIrOp::loadInput:
                         useStream (true, inst.memIndex, typeOf (inst.result));
                         break;
@@ -369,6 +384,55 @@ private:
                     branchTargets.insert (block.termTarget2);
             }
         }
+
+        if (! floatZeros.empty())
+            for (const auto& block : fn.blocks)
+                for (size_t i = 2; i < block.insts.size(); ++i)
+                {
+                    const auto& cast = block.insts[i];
+                    if (cast.op != YdspIrOp::ftoi || ! cast.boundedFloatToInt || isVector (cast.result)
+                        || typeOf (cast.result) != YdspValueType::int32Type)
+                        continue;
+
+                    const auto& cmp = block.insts[i - 2];
+                    const auto& select = block.insts[i - 1];
+                    if (cmp.op == YdspIrOp::geF && floatZeros.contains (cmp.b) && typeOf (cmp.a) == YdspValueType::float32Type
+                        && select.op == YdspIrOp::selectB && select.a == cmp.result && select.b == cmp.a && select.c == cmp.b
+                        && cast.a == select.result && counts.definedOnce (cmp.result) && counts.useCount (cmp.result) == 1
+                        && counts.definedOnce (select.result) && counts.useCount (select.result) == 1)
+                    {
+                        guardedCasts.insert (cmp.result);
+                        usedValues.erase (cmp.result);
+                        usedValues.erase (select.result);
+                    }
+                }
+
+        // Four adjacent broadcasts can share one register across the sample loop.
+        if (gainOperands.size() >= 4)
+            for (const auto& block : fn.blocks)
+            {
+                size_t run = 0;
+                for (const auto& inst : block.insts)
+                {
+                    if (inst.op != YdspIrOp::vsplat || ! gainOperands.contains (inst.result)
+                        || typeOf (inst.result) != YdspValueType::float32Type || fn.laneCountOf (inst.result) != 4)
+                    {
+                        run = 0;
+                        continue;
+                    }
+                    if (++run == 4)
+                    {
+                        const auto* first = &inst - 3;
+                        for (int lane = 0; lane < 4; ++lane)
+                        {
+                            gainLanes.emplace (first[lane].result, std::make_pair (first->result, lane));
+                            if (lane != 0)
+                                usedValues.erase (first[lane].result);
+                        }
+                        run = 0;
+                    }
+                }
+            }
 
         for (const int value : usedValues)
             if (isVector (value) && is64BitValueType (typeOf (value)))
@@ -478,7 +542,12 @@ private:
             setLocation (inst, isFirst);
             isFirst = false;
 
-            if (fn.isStrictSinCosPair (block, i))
+            if (inst.op == YdspIrOp::geF && guardedCasts.contains (inst.result))
+            {
+                i += 2;
+                assign (block.insts[i], call ("ydsp_nonnegative_f32_to_i32", v (inst.a)));
+            }
+            else if (fn.isStrictSinCosPair (block, i))
             {
                 const auto& second = block.insts[++i];
                 const auto& sine = inst.op == YdspIrOp::sinF ? inst : second;
@@ -565,7 +634,9 @@ private:
 
     void emitInstruction (const YdspIrInst& inst)
     {
-        const Operands operands { typeOf (inst.result), isVector (inst.result), v (inst.a), v (inst.b), v (inst.c) };
+        Operands operands { typeOf (inst.result), isVector (inst.result), v (inst.a), v (inst.b), v (inst.c) };
+        if (const auto gain = gainLanes.find (inst.b); gain != gainLanes.end())
+            operands.b = call ("ydsp_f32x4_splat_lane", v (gain->second.first), String (gain->second.second));
 
         const bool emitted = emitValue (inst, operands)
             || emitMemoryAccess (inst, operands)
@@ -857,7 +928,7 @@ private:
             case YdspIrOp::fmaF:
             case YdspIrOp::fmsubF:
             {
-                const String name = inst.op == YdspIrOp::fmaF ? "fma" : "fmsub";
+                const String name = String (inst.isContraction ? "contract_" : "") + (inst.op == YdspIrOp::fmaF ? "fma" : "fmsub");
 
                 if (! lanes && resultType != YdspValueType::float32Type)
                 {
@@ -1188,6 +1259,13 @@ private:
         {
             // ---- lane movement ----
             case YdspIrOp::vsplat:
+                if (const auto gain = gainLanes.find (inst.result); gain != gainLanes.end())
+                {
+                    const auto& [group, lane] = gain->second;
+                    statement (v (group) + " = " + call ("ydsp_f32x4_insert", lane == 0 ? String ("ydsp_f32x4_zero()") : v (group),
+                                                         String (lane), as (inst.a, YdspValueType::float32Type)));
+                    return true;
+                }
                 assign (inst, isFloat (inst.result) ? call ("ydsp_f32x4_splat", as (inst.a, YdspValueType::float32Type))
                                                     : call ("ydsp_i32x4_splat", as (inst.a, YdspValueType::int32Type)));
                 return true;
@@ -1230,6 +1308,8 @@ private:
     const std::vector<int> paramOutOffsets;
 
     std::set<int> usedValues;
+    std::set<int> guardedCasts;
+    std::map<int, std::pair<int, int>> gainLanes;
     std::set<int> branchTargets;
     std::map<int, YdspValueType> inputStreams;
     std::map<int, YdspValueType> outputStreams;

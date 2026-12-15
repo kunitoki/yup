@@ -33,13 +33,29 @@ bool exceedsSourceLimit (const String& text) noexcept
 struct LibraryNames
 {
     std::unordered_set<String> functions;
+    std::unordered_set<String> processors;
     std::unordered_set<String> enums;
+    std::unordered_set<String> constants;
+
+    void qualifyGraphInteger (String& name, const String& nsPrefix) const
+    {
+        if (name.isNotEmpty() && (constants.contains (name) || enums.contains (name.upToLastOccurrenceOf (".", false, false))))
+            name = nsPrefix + "." + name;
+    }
 };
 
 void qualifyLibraryNames (YdspExpr& expr, const LibraryNames& names, const String& nsPrefix)
 {
     if (expr.kind == YdspExprKind::call && names.functions.contains (expr.text))
         expr.text = nsPrefix + "." + expr.text;
+
+    if (expr.kind == YdspExprKind::graphLeaf)
+    {
+        if (! expr.children.empty())
+            names.qualifyGraphInteger (expr.children.front()->text, nsPrefix);
+        else if (names.processors.contains (expr.text))
+            expr.text = nsPrefix + "." + expr.text;
+    }
 
     if (expr.kind == YdspExprKind::member && ! names.enums.empty())
     {
@@ -319,10 +335,9 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
 
     // Imported program constants come first: the importing file's own
     // declarations may refer to them (e.g. `state float buf[fx.maxDelay];`).
-    std::unordered_set<String> constantNames;
     for (auto& importedConstant : importedProg.constants)
     {
-        constantNames.insert (importedConstant.name);
+        names.constants.insert (importedConstant.name);
         importedConstant.name = nsPrefix + "." + importedConstant.name;
         if (importedConstant.value != nullptr)
             qualifyLibraryNames (*importedConstant.value, names, nsPrefix);
@@ -382,6 +397,7 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     // Imported processors.
     for (auto& importedProcessor : importedProg.processors)
     {
+        names.processors.insert (importedProcessor.name);
         importedProcessor.name = nsPrefix + "." + importedProcessor.name;
         prog.processors.push_back (std::move (importedProcessor));
     }
@@ -390,28 +406,36 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     // those references move with them. The recursion that ran before this has
     // already prefixed anything the imported file itself imported, which is
     // what makes a two-level import resolve to "outer.inner.Name".
-    const auto qualifyWidth = [&] (String& name)
-    {
-        if (name.isNotEmpty() && (constantNames.contains (name) || names.enums.contains (name.upToLastOccurrenceOf (".", false, false))))
-            name = nsPrefix + "." + name;
-    };
     for (auto& importedGraph : importedProg.graphs)
     {
         importedGraph.name = nsPrefix + "." + importedGraph.name;
 
         for (auto& endpoint : importedGraph.endpoints)
         {
-            qualifyWidth (endpoint.channelCountName);
+            names.qualifyGraphInteger (endpoint.channelCountName, nsPrefix);
             if (endpoint.defaultValue != nullptr)
                 qualifyLibraryNames (*endpoint.defaultValue, names, nsPrefix);
         }
+        for (auto& edge : importedGraph.connections)
+            for (auto* indices : { &edge.sourceNames, &edge.destNames })
+            {
+                names.qualifyGraphInteger (indices->node, nsPrefix);
+                names.qualifyGraphInteger (indices->channel, nsPrefix);
+            }
         if (importedGraph.algebraRoot != nullptr)
-            qualifyLibraryNames (*importedGraph.algebraRoot, names, nsPrefix);
+        {
+            auto localNames = names;
+            for (const auto& node : importedGraph.nodes)
+                localNames.processors.erase (node.instanceName);
+            for (const auto& endpoint : importedGraph.endpoints)
+                localNames.processors.erase (endpoint.name);
+            qualifyLibraryNames (*importedGraph.algebraRoot, localNames, nsPrefix);
+        }
 
         for (auto& node : importedGraph.nodes)
         {
             node.processorName = nsPrefix + "." + node.processorName;
-            qualifyWidth (node.arraySizeName);
+            names.qualifyGraphInteger (node.arraySizeName, nsPrefix);
 
             for (auto& [paramName, valueExpr] : node.overrides)
                 if (valueExpr != nullptr)
@@ -2755,10 +2779,10 @@ private:
         optimizer.setVectorWidth (target.vectorWidth);
         optimizer.setUnrollingEnabled (enableUnrolling);
         optimizer.setTapMirroringEnabled (generatedOutput != nullptr);
-        optimizer.setLargeStateLocalityEnabled (generatedOutput == nullptr
-                                                && (target.target == YdspNativeTarget::asimd
-                                                    || target.target == YdspNativeTarget::sse2
-                                                    || target.target == YdspNativeTarget::avx2));
+        optimizer.setLargeStateLocalityEnabled ((generatedOutput != nullptr && enableVectorization)
+                                                || target.target == YdspNativeTarget::asimd
+                                                || target.target == YdspNativeTarget::sse2
+                                                || target.target == YdspNativeTarget::avx2);
         optimizer.setReductionSplittingEnabled (enableReductionSplitting);
 
         if (options.emitOptimizationReport)

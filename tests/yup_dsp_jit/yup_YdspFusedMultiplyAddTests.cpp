@@ -38,12 +38,8 @@ namespace
 // The fused multiply-add: `fma (a, b, c)` in a patch, and the contraction pass
 // that produces the same operation from `a * b + c`.
 //
-// The property under test throughout is that `fmaF` means *one* value, not "one
-// value per target". A backend with the instruction emits it; a backend without
-// one computes the same value in float64 and rounds once. So the tests below
-// check the arithmetic against std::fma rather than against whichever lowering
-// this build happens to use, and the expansion is checked to produce the same
-// answer as the instruction rather than merely to be well-formed.
+// Explicit fma() must match std::fma even where a fast contraction's
+// intermediate float64 rounding would land exactly on a float32 midpoint.
 
 /** Builds IR the way the native compile path does, with the passes a test asks
     for. Deliberately drives YdspOptimizer to exercise individual lowering
@@ -107,11 +103,13 @@ const YdspIrFunction* fmaKernel (const YdspIrProgram& ir)
     when given, receives the listing of the kernel that actually ran, taken from
     the same graph the output came from - a second compile of the same source is
     not guaranteed to take the same path. */
-std::vector<float> fmaRun (StringRef source, const std::vector<float>& input, String* listing = nullptr, bool fastMath = true)
+std::vector<float> fmaRun (StringRef source, const std::vector<float>& input, String* listing = nullptr, bool fastMath = true,
+                           YdspTargetPolicy target = YdspTargetPolicy::host)
 {
     YdspCompiler compiler;
 
     YdspCompileOptions options;
+    options.targetPolicy = target;
     options.fastMath = fastMath;
     options.emitAssemblyListing = listing != nullptr;
 
@@ -351,6 +349,17 @@ TEST (YdspFusedMultiplyAddTests, ContractionFusesAMultiplyFeedingAnAdd)
     // only pays for itself if the dead-code pass behind it collects the
     // orphan.
     EXPECT_EQ (0, fmaCountInst (*kernel, YdspIrOp::mulF));
+}
+
+TEST (YdspFusedMultiplyAddTests, OptionalContractionsSkipTheMidpointCorrection)
+{
+    YdspDiagnostics diagnostics;
+    const auto ir = fmaBuildIr (fmaPatch (fmsubContractedSource), diagnostics, true, false);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto* kernel = fmaKernel (*ir);
+    ASSERT_NE (nullptr, kernel);
+    EXPECT_EQ (1, fmaCountInst (*kernel, YdspIrOp::truncF));
+    EXPECT_EQ (0, fmaCountInst (*kernel, YdspIrOp::selectB));
 }
 
 TEST (YdspFusedMultiplyAddTests, ContractionFusesTheMultiplyOnTheRecurrence)
@@ -601,6 +610,48 @@ TEST (YdspFusedMultiplyAddTests, TheIntrinsicRoundsOnce)
         EXPECT_EQ (expected, sample);
 }
 
+TEST (YdspFusedMultiplyAddTests, MidpointKeepsTheDirectionOfTheTinyAddend)
+{
+    // 1.5 * (1 + 2^-23) lies halfway between the first two floats above 1.5.
+    const auto runtime = fmaPatch (R"(
+        processor P {
+            input stream in;
+            output stream out;
+            process { out = fma (1.5, 1.00000011920928955078125, in); }
+        }
+    )");
+    const auto folded = fmaPatch (R"(
+        processor P {
+            input stream in;
+            output stream out;
+            process { out = fma (1.5, 1.00000011920928955078125, -1.0e-30); }
+        }
+    )");
+    const std::vector<float> input { -1.0e-30f, 0.0f, 1.0e-30f };
+    const float below = 0x1.800002p0f;
+    const float above = 0x1.800004p0f;
+    for (const bool fast : { false, true })
+    {
+        EXPECT_EQ (std::vector<float> (input.size(), below), fmaRun (folded, input, nullptr, fast));
+        for (const auto target : { YdspTargetPolicy::host, YdspTargetPolicy::baseline })
+            EXPECT_EQ ((std::vector<float> { below, above, above }), fmaRun (runtime, input, nullptr, fast, target));
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, MidpointKeepsTheResidualOfASmallProduct)
+{
+    // The product is just below half an ulp: 2^-24 * (1 - 2^-46).
+    const auto source = fmaPatch (R"(
+        processor P {
+            input stream in;
+            output stream out;
+            process { out = fma (in, 5.960463766996327e-8, 1.00000011920928955078125); }
+        }
+    )");
+    const std::vector<float> input { 0x1.000002p0f };
+    EXPECT_EQ (input, fmaRun (source, input, nullptr, false, YdspTargetPolicy::baseline));
+}
+
 TEST (YdspFusedMultiplyAddTests, TheExpansionMatchesTheInstruction)
 {
     // Both lowerings of one source. The portability property the whole design
@@ -637,7 +688,7 @@ TEST (YdspFusedMultiplyAddTests, TheExpansionMatchesTheInstruction)
 // exactly why its rounding needs pinning: on AArch64 the operation has a
 // hardware instruction (`fmsub d, n, m, a` = a - n * m, one rounding), while a
 // target without one reaches it through lowerFusedMultiplyAdd()'s float64
-// expansion, also one rounding. The requirement is that those agree.
+// expansion. These inputs have no intermediate midpoint ambiguity.
 
 TEST (YdspFusedMultiplyAddTests, TheFmsubOperandsMakeFusingObservable)
 {

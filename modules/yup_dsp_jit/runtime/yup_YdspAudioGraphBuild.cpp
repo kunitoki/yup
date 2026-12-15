@@ -308,13 +308,8 @@ void YdspAudioGraph::buildNodes (const YdspGraphDescription& description, const 
             continue;
 
         for (auto& node : nodes)
-        {
             if (node.processorName == info.processorName)
-            {
                 node.initKernel = kernels[static_cast<size_t> (info.function)];
-                break;
-            }
-        }
     }
 }
 
@@ -414,6 +409,10 @@ void YdspAudioGraph::buildEventRoutes (const YdspGraphDescription& description)
         {
             routed.dstNode = edge.dstNode;
             routed.dstEventInputIndex = edge.dstEndpoint;
+        }
+        else
+        {
+            routesEventsToHost = true;
         }
 
         if (edge.srcNode >= 0)

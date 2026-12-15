@@ -28,6 +28,7 @@
 // Generated from patch/YdspTestPatch.ydsp when building, by tests/CMakeLists.txt
 #if YUP_MODULE_AVAILABLE_yup_audio_processors && __has_include("YdspTestPatch.h")
 #include "YdspTestPatch.h"
+#include "YdspSamplerPatch.h"
 #include "YdspTransportPatch.h"
 
 using namespace yup;
@@ -72,6 +73,44 @@ protected:
 };
 
 //==============================================================================
+TEST_F (YdspProcessorTests, GeneratedSamplerUsesBoundAudioAcrossChunksAndRateChanges)
+{
+    YdspProcessor patch (YdspPatch::fromGenerated<YdspSamplerPatch>(), "Sampler");
+    AudioBuffer<float> source (2, 3);
+    for (int i = 0; i < 3; ++i)
+    {
+        source.setSample (0, i, static_cast<float> (i + 1));
+        source.setSample (1, i, -static_cast<float> (i + 1));
+    }
+    ASSERT_TRUE (patch.bindSample (0, source, 24000.0).wasOk());
+    source.clear();
+
+    AudioBuffer<float> block (2, 7);
+    AudioProcessContext<float> context { block, midi, params, nullptr };
+    for (const auto rate : { 48000.0f, 24000.0f })
+    {
+        patch.prepareToPlay (AudioSpec (rate, 2, 2));
+        patch.processBlock (context);
+        constexpr float expected[] { 1, 1.5f, 2, 2.5f, 3, 1.5f, 0 };
+        for (int i = 0; i < block.getNumSamples(); ++i)
+        {
+            const int frame = rate == 48000.0f ? i : i * 2;
+            const auto value = frame < 6 ? expected[frame] : 0.0f;
+            EXPECT_FLOAT_EQ (value, block.getSample (0, i));
+            EXPECT_FLOAT_EQ (-value, block.getSample (1, i));
+        }
+        patch.releaseResources();
+    }
+
+    AudioBuffer<float> mono (1, 1);
+    mono.setSample (0, 0, 0.75f);
+    ASSERT_TRUE (patch.bindSample (mono, 48000.0).wasOk());
+    patch.prepareToPlay (AudioSpec (48000.0f, 2, 2));
+    patch.processBlock (context);
+    EXPECT_FLOAT_EQ (0.75f, block.getSample (0, 0));
+    EXPECT_FLOAT_EQ (0.75f, block.getSample (1, 0));
+}
+
 TEST_F (YdspProcessorTests, SamplesPlayHeadOnceAcrossGeneratedKernelChunksAndEvents)
 {
     struct PlayHead final : AudioPlayHead
@@ -285,6 +324,81 @@ TEST_F (YdspProcessorTests, FlushStartsThePatchAgainWithItsParameters)
     EXPECT_FLOAT_EQ (0.5f, audio.getSample (0, 0));
 }
 
+#if YUP_DSP_JIT_ENABLE_COMPILER
+TEST_F (YdspProcessorTests, ContinuousAutomationDoesNotStarveLaterParameters)
+{
+    String source = "processor P { output stream out;";
+    for (int i = 0; i < 65; ++i)
+        source << "input parameter float p" << i << " = 0.0;";
+    source << "process { out = p64; } } graph G { node n = P; output n.out; }";
+
+    YdspCompiler compiler;
+    auto graph = compiler.compile (source);
+    ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
+    processor = std::make_unique<YdspProcessor> (std::move (graph).getValue());
+    processor->prepareToPlay (AudioSpec (48000.0f, blockSize, numChannels));
+
+    const auto& parameters = processor->getParameters();
+    ASSERT_EQ (65u, parameters.size());
+    for (const auto& parameter : parameters)
+        parameter->setValue (1.0f);
+    process();
+    EXPECT_EQ (0.0f, audio.getSample (0, 0));
+
+    for (int i = 0; i < 64; ++i)
+        parameters[static_cast<size_t> (i)]->setValue (0.5f);
+    process();
+    EXPECT_EQ (1.0f, audio.getSample (0, 0));
+}
+
+TEST_F (YdspProcessorTests, LivePatchKeepsSampleBankAcrossFlushAndReprepare)
+{
+    YdspCompiler compiler;
+    auto graph = compiler.compile (R"YDSP(
+        processor Player {
+            output stream left, right;
+            state float step;
+            init { step = sampleSourceRate (1) / sampleRate; }
+            process {
+                left = readSample (0, 0);
+                right = readSample (1, 0, 0) * step;
+            }
+        }
+        graph G { node p = Player; output p.left; output p.right; }
+    )YDSP");
+    ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
+    processor = std::make_unique<YdspProcessor> (std::move (graph).getValue());
+    EXPECT_FALSE (processor->producesMidi());
+
+    AudioBuffer<float> source (1, 1);
+    source.setSample (0, 0, 0.25f);
+    EXPECT_TRUE (processor->bindSample (1, source, 24000.0).failed());
+    ASSERT_TRUE (processor->bindSample (source, 48000.0).wasOk());
+    source.setSample (0, 0, 1.0f);
+    ASSERT_TRUE (processor->bindSample (1, source, 24000.0).wasOk());
+    source.clear();
+
+    processor->prepareToPlay (AudioSpec (48000.0f, blockSize, numChannels));
+    process();
+    EXPECT_FLOAT_EQ (0.25f, audio.getSample (0, 0));
+    EXPECT_FLOAT_EQ (0.5f, audio.getSample (1, 0));
+
+    source.setSample (0, 0, -0.5f);
+    ASSERT_TRUE (processor->bindSample (1, source, 48000.0).wasOk());
+    EXPECT_TRUE (processor->bindSample (1, source, 0.0).failed());
+    processor->flush();
+    process();
+    EXPECT_FLOAT_EQ (0.25f, audio.getSample (0, 0));
+    EXPECT_FLOAT_EQ (-0.5f, audio.getSample (1, 0));
+
+    processor->releaseResources();
+    processor->prepareToPlay (AudioSpec (96000.0f, 64, numChannels));
+    process();
+    EXPECT_FLOAT_EQ (0.25f, audio.getSample (0, blockSize - 1));
+    EXPECT_FLOAT_EQ (-0.25f, audio.getSample (1, blockSize - 1));
+}
+#endif
+
 //==============================================================================
 TEST_F (YdspProcessorTests, KeepsMidiSampleAccurate)
 {
@@ -348,6 +462,7 @@ TEST_F (YdspProcessorTests, RendersSilenceForAPatchWithoutItsKernels)
     YdspProcessor broken (patch);
     EXPECT_TRUE (broken.getGraph() == nullptr);
     EXPECT_TRUE (broken.getParameters().empty());
+    EXPECT_TRUE (broken.bindSample (0, audio, 48000.0).failed());
 
     broken.prepareToPlay (AudioSpec (48000.0f, blockSize, numChannels));
 
@@ -357,6 +472,43 @@ TEST_F (YdspProcessorTests, RendersSilenceForAPatchWithoutItsKernels)
 
     EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
     EXPECT_FLOAT_EQ (0.0f, audio.getSample (1, blockSize - 1));
+}
+
+TEST_F (YdspProcessorTests, FlushBeforeSuccessfulPreparationLeavesThePatchReadyToPrepare)
+{
+    const auto checkFlush = [&]
+    {
+        processor->flush();
+        processor->prepareToPlay (AudioSpec (0.0f, blockSize, numChannels));
+        processor->flush();
+        fillInput (1.0f, 1.0f);
+        process();
+        EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
+
+        processor->prepareToPlay (AudioSpec (48000.0f, blockSize, numChannels));
+        fillInput (1.0f, 1.0f);
+        process();
+        EXPECT_FLOAT_EQ (0.5f, audio.getSample (0, 0));
+    };
+
+    processor = std::make_unique<YdspProcessor> (YdspPatch::fromGenerated<YdspTestPatch>());
+    checkFlush();
+
+#if YUP_DSP_JIT_ENABLE_COMPILER
+    YdspCompiler compiler;
+    auto graph = compiler.compile (R"YDSP(
+        processor P {
+            output stream out;
+            state float value;
+            init { value = 24000.0 / sampleRate; }
+            process { out = value; }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP");
+    ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
+    processor = std::make_unique<YdspProcessor> (std::move (graph).getValue());
+    checkFlush();
+#endif
 }
 
 #endif

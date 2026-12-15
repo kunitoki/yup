@@ -91,7 +91,7 @@ source-only bundles must be regenerated.
 | Language version | int32 | 5 |
 | Graph/runtime ABI | int32 | 7 |
 | Native ABI | int32 | 6 |
-| Codegen revision | int32 | 17 |
+| Codegen revision | int32 | 18 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
 | Has WebAssembly | byte | 0 or 1 |
@@ -124,6 +124,9 @@ Graph/runtime ABI 3 expands each event input's handler table from seven
 to eleven slots for program-defined shapes. Regenerate older bundles and
 rebuild applications that use generated graph metadata. The C kernel ABI
 and native calling convention are unchanged.
+
+Codegen revision 18 corrects explicit `fma()` rounding and processor selection
+in imported graph algebra. Regenerate older bundles.
 
 Codegen revision 17 changes scratch storage for strict three-stage loops and
 adds the paired vector sine/cosine symbol. Regenerate older bundles.

@@ -451,10 +451,11 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
                 return YdspValueType::float32Type;
             }
 
-            if (isInitMode && (info.kind == YdspSymbolKind::inputStream || info.kind == YdspSymbolKind::outputStream))
+            if (info.kind == YdspSymbolKind::inputStream || info.kind == YdspSymbolKind::outputStream)
             {
-                error (expr.location, "Streams are not accessible during init");
-                return YdspValueType::float32Type;
+                functionAccessesStreams = true;
+                if (isInitMode)
+                    error (expr.location, "Streams are not accessible during init");
             }
 
             if (info.structType != nullptr && ! info.isArray)
@@ -972,6 +973,9 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
                 if (findSymbol (expr.children[0]->text, info))
                 {
+                    if (isInitMode && (info.kind == YdspSymbolKind::inputStream || info.kind == YdspSymbolKind::outputStream))
+                        error (expr.location, "Streams are not accessible during init");
+
                     if (info.vectorWidth != 0)
                     {
                         expr.children[0]->vectorWidth = info.vectorWidth;
@@ -1123,6 +1127,7 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (YdspExpr& expr
                 return std::nullopt;
 
             case YdspSymbolKind::outputStream:
+                functionAccessesStreams = true;
                 if (isInitMode)
                     error (expr.location, "Cannot write to an output stream during init");
 
@@ -1195,6 +1200,8 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (YdspExpr& expr
                         return info.type;
 
                     case YdspSymbolKind::outputStream:
+                        if (isInitMode)
+                            error (expr.location, "Cannot write to an output stream during init");
                         validateConstantIndex (*expr.children[1], -1);
                         if (! isBlockMode)
                             error (expr.location, "Output stream '" + expr.children[0]->text + "' can only be indexed in block mode");

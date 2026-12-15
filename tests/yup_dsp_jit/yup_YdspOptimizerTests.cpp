@@ -6962,6 +6962,37 @@ TEST (YdspOptimizerTests, RemainderByAPowerOfTwoIsMaskedOnlyForAProvenNonNegativ
     }
 }
 
+TEST (YdspOptimizerTests, OppositeRotationsShareOnlyStableFastMathAngles)
+{
+    for (const bool fast : { false, true })
+        for (const bool overwrite : { false, true })
+        {
+            YdspDiagnostics diagnostics;
+            YdspOptimizer optimizer (diagnostics);
+            YdspIrFunction fn;
+            fn.fastMath = fast;
+            fn.valueTypes.assign (9, YdspValueType::float32Type);
+            fn.blocks.resize (1);
+            auto& insts = fn.blocks[0].insts;
+            using Op = YdspIrOp;
+            insts = {
+                { Op::loadParam, 0 }, { Op::constF, 1, -1, -1, -1, -1, 0.5 },
+                { Op::constF, 2, -1, -1, -1, -1, -0.5 },
+                { Op::mulF, 3, 1, 0 }, { Op::cosF, 4, 3 }, { Op::sinF, 5, 3 },
+                { Op::mulF, 6, 2, 0 }, { Op::cosF, 7, 6 }, { Op::sinF, 8, 6 }
+            };
+            if (overwrite)
+                insts.insert (insts.begin() + 6, YdspIrInst { Op::loadParam, 0 });
+
+            const bool shared = fast && ! overwrite;
+            EXPECT_EQ (shared, optimizer.algebraicSimplification (fn));
+            EXPECT_EQ (shared ? Op::movF : Op::cosF, insts[insts.size() - 2].op);
+            EXPECT_EQ (shared ? 4 : 6, insts[insts.size() - 2].a);
+            EXPECT_EQ (shared ? Op::negF : Op::sinF, insts.back().op);
+            EXPECT_EQ (shared ? 5 : 6, insts.back().a);
+        }
+}
+
 TEST (YdspOptimizerTests, ConstantProductsAreNotCombinedAcrossTypesOrOutOfRange)
 {
     for (const bool mixedTypes : { false, true })

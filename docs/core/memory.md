@@ -144,6 +144,8 @@ notifications from the observer infrastructure are suppressed.
 
 For the test target, enable the CMake option `YUP_TEST_ALLOCATION_HOOKS`.
 Allocation-specific YDSP tests skip explicitly when instrumentation is disabled.
+For example, run `just test Release '*' yup_dsp_jit -DYUP_TEST_ALLOCATION_HOOKS=ON`.
+The option stays in the CMake cache until you pass `-DYUP_TEST_ALLOCATION_HOOKS=OFF`.
 
 ## See also
 

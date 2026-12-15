@@ -1129,13 +1129,16 @@ std::unique_ptr<YdspGraphDecl> YdspParser::parseGraph()
                 const bool input = at (YdspTokenType::kwInput);
                 advance();
                 int index = -1, channel = -1;
-                const auto path = parseConnectionPath ("a node name", index, channel);
+                YdspConnection::IndexNames names;
+                const auto path = parseConnectionPath ("a node name", index, channel, names);
                 if (! path.containsChar ('.'))
                     errorCurrent ("Expected a node.endpoint path after 'input' or 'output'");
                 const auto alias = matchIdentifier ("as") ? expectIdentifier ("an exposed port name").text
                                                          : path.fromFirstOccurrenceOf (".", false, false);
                 expect (YdspTokenType::semi, "';' after the exposed port");
                 graph->expose (input, path, alias, location, index, channel);
+                auto& edge = graph->connections.back();
+                (input ? edge.destNames : edge.sourceNames) = std::move (names);
             }
             else
             {
@@ -1262,26 +1265,33 @@ YdspNodeDecl YdspParser::parseNode()
     return node;
 }
 
-String YdspParser::parseConnectionPath (StringRef what, int& nodeIndex, int& channel)
+int YdspParser::parseGraphIndex (String& name)
 {
-    const auto parseIndex = [&]()
+    if (! match (YdspTokenType::lBracket))
+        return -1;
+
+    int index = -1;
+    if (at (YdspTokenType::identifier))
+        name = parseConstantName();
+    else
     {
-        if (! match (YdspTokenType::lBracket))
-            return -1;
+        const auto& token = expect (YdspTokenType::intLiteral, "a constant graph index");
+        index = static_cast<int> (parseIntegerToken (token, std::numeric_limits<int32>::max()));
+    }
+    expect (YdspTokenType::rBracket, "']' after the graph index");
+    return index;
+}
 
-        const auto& token = expect (YdspTokenType::intLiteral, "a constant connection index");
-        const auto index = static_cast<int> (parseIntegerToken (token, std::numeric_limits<int32>::max()));
-        expect (YdspTokenType::rBracket, "']' after the connection index");
-        return index;
-    };
-
+String YdspParser::parseConnectionPath (StringRef what, int& nodeIndex, int& channel, YdspConnection::IndexNames& names)
+{
     auto path = expectIdentifier (what).text;
-    channel = parseIndex();
+    channel = parseGraphIndex (names.channel);
     if (match (YdspTokenType::dot))
     {
         nodeIndex = channel;
+        names.node.swapWith (names.channel);
         path += "." + expectIdentifier ("an endpoint name after '.'").text;
-        channel = parseIndex();
+        channel = parseGraphIndex (names.channel);
     }
 
     return path;
@@ -1296,7 +1306,7 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
         YdspConnection connection;
 
         connection.location = current().range;
-        connection.sourcePath = parseConnectionPath ("a connection source", connection.sourceIndex, connection.sourceChannel);
+        connection.sourcePath = parseConnectionPath ("a connection source", connection.sourceIndex, connection.sourceChannel, connection.sourceNames);
 
         expect (YdspTokenType::arrow, "'->' in connection");
 
@@ -1310,7 +1320,7 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
             expect (YdspTokenType::arrow, "'->' after inline delay");
         }
 
-        connection.destPath = parseConnectionPath ("a connection destination", connection.destIndex, connection.destChannel);
+        connection.destPath = parseConnectionPath ("a connection destination", connection.destIndex, connection.destChannel, connection.destNames);
 
         expect (YdspTokenType::semi, "';' after connection");
 
@@ -2522,11 +2532,15 @@ YdspExprPtr YdspParser::parseAlgebraPrimary()
             expr->text += "." + partToken.text;
         }
 
-        if (match (YdspTokenType::lBracket))
+        if (at (YdspTokenType::lBracket))
         {
-            const auto& index = expect (YdspTokenType::intLiteral, "a constant graph index");
-            expr->text += "[" + String (static_cast<int> (parseIntegerToken (index, std::numeric_limits<int32>::max()))) + "]";
-            expect (YdspTokenType::rBracket, "']' after the graph index");
+            const auto location = current().range;
+            String name;
+            const int index = parseGraphIndex (name);
+            if (name.isNotEmpty())
+                expr->children.push_back (YdspExprFactory::makeIdentifier (location, std::move (name)));
+            else
+                expr->text += "[" + String (index) + "]";
             return expr;
         }
 

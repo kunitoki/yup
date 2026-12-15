@@ -321,6 +321,72 @@ TEST_F (YdspProjectTests, ImportedGraphWidthsFollowConstantsAndSpecializations)
     expectOutput (*compiled.getReference(), 0.5f);
 }
 
+TEST_F (YdspProjectTests, ImportedRoutingIndicesBindPerGraphSpecialization)
+{
+    project ("Main", "[Main.ydsp, lib/Routes.ydsp, lib/Channels.ydsp]");
+    write ("lib/Channels.ydsp", "let Right = 1;");
+    write ("lib/Routes.ydsp", R"YDSP(
+        import Channels as ch;
+        let Left = 0;
+        processor Pass { input stream x; output stream y; process { y = x; } }
+        graph Swap (I: int = 0, J: int = 1) {
+            input stream x[2]; output stream y[2];
+            node p[2] = Pass;
+            process = (x[ch.Right], x[Left]) : (p[I], p[J]) : y;
+        }
+        graph Route (I: int = 0, J: int = 1) {
+            node s[2] = Swap (I = I, J = J);
+            input s[I].x[Left] as x;
+            output s[J].y[ch.Right] as y;
+            connection {
+                x -> s[I].x[ch.Right];
+                s[I].y -> s[J].x;
+                s[J].y[Left] -> y;
+            }
+        }
+    )YDSP");
+    write ("Main.ydsp", R"YDSP(
+        import lib.Routes as fx;
+        graph Main {
+            input stream x; output stream y;
+            node a = fx.Route;
+            node b = fx.Route (I = fx.ch.Right, J = fx.Left);
+            connection { x -> a.x; x -> b.x; a.y -> y; b.y -> y; }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), 1.0f);
+}
+
+TEST_F (YdspProjectTests, ImportedAlgebraQualifiesInlineProcessorsButNotLocalNodesOrStreams)
+{
+    project ("Main", "[Main.ydsp, lib/Outer.ydsp, lib/Inner.ydsp]");
+    write ("lib/Inner.ydsp", R"YDSP(
+        processor Gain (N: int = 2) { input stream x; output stream y; process { y = x * float (N); } }
+        graph Double { input stream x; output stream y; process = x : Gain : y; }
+    )YDSP");
+    write ("lib/Outer.ydsp", R"YDSP(
+        import Inner as inner;
+        processor Gain { input stream x; output stream y; process { y = x * 5.0; } }
+        processor Pass { input stream x; output stream y; process { y = x; } }
+        graph Chain {
+            input stream Pass; output stream y;
+            node Gain = inner.Double;
+            process = Pass : Gain : inner.Gain (N = 3) : y;
+        }
+    )YDSP");
+    write ("Main.ydsp", R"YDSP(
+        import lib.Outer as fx;
+        graph Main { input stream x; output stream y; node p = fx.Chain; connection { x -> p.Pass; p.y -> y; } }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), 1.5f);
+}
+
 TEST_F (YdspProjectTests, NestedLibraryFunctionsGainOuterPrefixWithoutCapturingLocalFunctions)
 {
     project ("Main", "[Main.ydsp, lib/Outer.ydsp, lib/Inner.ydsp]");

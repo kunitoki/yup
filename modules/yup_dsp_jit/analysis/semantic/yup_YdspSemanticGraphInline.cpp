@@ -646,6 +646,11 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
     // ---- Compaction ----
     // Placeholders are dropped in one pass at the end: erasing them as they are
     // spliced would shift every index above them mid-flight.
+    compactNodes (graph, dead);
+}
+
+void YdspSemanticAnalyzer::compactNodes (YdspAnalyzedGraph& graph, const std::vector<bool>& dead)
+{
     std::vector<int> remap (graph.nodes.size(), -1);
     int liveCount = 0;
 
@@ -664,39 +669,31 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
 
     graph.nodes.resize (static_cast<size_t> (liveCount));
 
-    // Every surviving reference must name a live node: an edge onto a
-    // placeholder was either rewritten or removed when that placeholder was
-    // spliced.
-    const auto liveIndex = [&remap] (int node)
+    const auto remapNode = [&remap] (int& node)
     {
-        jassert (node >= 0 && remap[static_cast<size_t> (node)] >= 0);
-        return remap[static_cast<size_t> (node)];
+        if (node < 0)
+            return;
+
+        jassert (remap[static_cast<size_t> (node)] >= 0);
+        node = remap[static_cast<size_t> (node)];
     };
 
     for (auto& edge : graph.edges)
     {
-        if (edge.srcNode >= 0)
-            edge.srcNode = liveIndex (edge.srcNode);
-
-        if (edge.dstNode >= 0)
-            edge.dstNode = liveIndex (edge.dstNode);
+        remapNode (edge.srcNode);
+        remapNode (edge.dstNode);
     }
 
     for (auto& valueEdge : graph.valueEdges)
-        if (valueEdge.dstNode >= 0)
-            valueEdge.dstNode = liveIndex (valueEdge.dstNode);
+        remapNode (valueEdge.dstNode);
 
     for (auto& meterEdge : graph.meterEdges)
-        if (meterEdge.srcNode >= 0)
-            meterEdge.srcNode = liveIndex (meterEdge.srcNode);
+        remapNode (meterEdge.srcNode);
 
     for (auto& eventEdge : graph.eventEdges)
     {
-        if (eventEdge.srcNode >= 0)
-            eventEdge.srcNode = liveIndex (eventEdge.srcNode);
-
-        if (eventEdge.dstNode >= 0)
-            eventEdge.dstNode = liveIndex (eventEdge.dstNode);
+        remapNode (eventEdge.srcNode);
+        remapNode (eventEdge.dstNode);
     }
 }
 

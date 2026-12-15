@@ -96,6 +96,7 @@ private:
     [[nodiscard]] int selectMainGraph (const YdspProgram& program);
     [[nodiscard]] bool orderGraphsByDependency (const YdspProgram& program, int mainIndex, std::vector<int>& order);
     void inlineSubgraphs (YdspAnalyzedGraph& graph, const YdspGraphDecl& decl, const std::vector<YdspAnalyzedGraph>& analyzedGraphs);
+    static void compactNodes (YdspAnalyzedGraph& graph, const std::vector<bool>& dead);
     void fuseNodeChains (YdspAnalyzedProgram& program, bool fuseFeedForward);
     void computeLatencyAndCompensate (YdspAnalyzedGraph& graph, const YdspLocation& location);
 
@@ -137,7 +138,7 @@ private:
 
     void analyzeFunctionBodies (YdspAnalyzedProcessor& proc);
     void analyzeProgramFunctions (YdspProgram& program, std::vector<YdspAnalyzedFunc>& out);
-    void validateFunctionBodies (const std::vector<YdspAnalyzedFunc>& functions, YdspAnalyzedProcessor& proc);
+    void validateFunctionBodies (std::vector<YdspAnalyzedFunc>& functions, YdspAnalyzedProcessor& proc);
     [[nodiscard]] const YdspSymbolInfo* arrayViewArgument (const YdspExpr& expr) const;
     int validateSlice (YdspExpr& expr, const YdspSymbolInfo& source, YdspAnalyzedProcessor& proc);
     [[nodiscard]] bool resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType, const YdspFuncDecl** tuple);
@@ -166,6 +167,7 @@ private:
     bool isEventHandlerMode = false;
     std::vector<int>* currentCallees = nullptr;
     const YdspFuncDecl* currentFunction = nullptr;
+    bool functionAccessesStreams = false;
 
     const YdspEventShapeDesc* currentEventShape = nullptr;
 

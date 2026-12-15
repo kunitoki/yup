@@ -79,6 +79,7 @@ struct YdspAnalyzedFunc
     const YdspFuncDecl* decl = nullptr;
     YdspPrimitiveType returnType = YdspPrimitiveType::float32Type;
     bool hasReturnType = false;
+    bool accessesStreams = false;
 };
 
 /** Returns true when `name` is a built-in YDSP intrinsic (abs, sin, ...).

@@ -110,11 +110,11 @@ processor Hold {
     process { out = held; }
 }
 
-graph FilterPair (Length: int = 8, Channels: int = 2, Scalar: type = float64) {
+graph FilterPair (Length: int = 8, Channels: int = 2, Scalar: type = float64, Right: int = 1) {
     input stream Scalar in[Channels];
     output stream Scalar out[Channels];
     node filter[Channels] = Filter (Taps = Length, Sample = Scalar);
-    process = in : (filter[0], _) : (_, filter[1]) : out;
+    process = in : (filter[0], _) : (_, filter[Right]) : out;
 }
 
 graph EchoStage {
@@ -141,11 +141,11 @@ graph EchoVoice {
     connection { note.out -> echo.dry; echo.wet -> [1] -> echo.previous; }
 }
 
-graph YdspPowerPatch (Width: int = 2) [[ main ]] {
+graph YdspPowerPatch (Width: int = 2, RightChannel: int = 1) [[ main ]] {
     input stream signals[Width];
     output stream y, z, expOut, logOut, echoOut, filtered[Width], held;
     node powers = Powers;
-    node filter = FilterPair (Length = 16, Channels = Width, Scalar = float32);
+    node filter = FilterPair (Length = 16, Channels = Width, Scalar = float32, Right = RightChannel);
     node echo = EchoStage;
     node trigger = Trigger;
     node hold = Hold;
@@ -154,7 +154,7 @@ graph YdspPowerPatch (Width: int = 2) [[ main ]] {
     output voices.wet;
     connection {
         signals[0] -> powers.base;
-        signals[1] -> powers.exponent;
+        signals[RightChannel] -> powers.exponent;
         powers.dynamicPower -> y;
         powers.feedback -> z;
         powers.exponential -> expOut;
@@ -164,7 +164,7 @@ graph YdspPowerPatch (Width: int = 2) [[ main ]] {
         echo.wet -> echoOut;
         signals -> filter.in;
         filter.out -> filtered;
-        signals[1] -> trigger.in;
+        signals[RightChannel] -> trigger.in;
         trigger.changes -> hold.changes;
         hold.out -> held;
     }

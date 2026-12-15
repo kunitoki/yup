@@ -36,8 +36,8 @@ ninja PROFILING="OFF" VULKAN="OFF":
 [doc("execute unit tests using cmake and ctest (MODULE selects a single module, e.g. yup_core)")]
 [macos]
 [linux]
-test CONFIG="Debug" GTEST_FILTER="*" MODULE="":
-  cmake -G "{{host_generator}}" -B build/{{host_platform}}
+test CONFIG="Debug" GTEST_FILTER="*" MODULE="" *CMAKE_ARGS:
+  cmake -G "{{host_generator}}" -B build/{{host_platform}} {{CMAKE_ARGS}}
   cmake --build build/{{host_platform}} --target yup_tests --config {{CONFIG}}
   GTEST_FILTER="{{GTEST_FILTER}}" ctest --test-dir build/{{host_platform}}/tests -C {{CONFIG}} --output-on-failure -R "^{{MODULE}}"
 

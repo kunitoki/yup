@@ -111,13 +111,9 @@ public:
     /** Enables rewriting `a * b + c` into a single fused multiply-add (off by
         default).
 
-        This is the one switch here that changes the samples a patch produces:
-        it removes a rounding. It changes them *identically on every backend* -
-        `fmaF` has one defined value and a target without the instruction
-        reaches it by computing one width up (see lowerFusedMultiplyAdd) - so
-        turning it on does not make the native and wasm outputs disagree. It
-        makes both disagree with the unfused build, which is why it is opt-in
-        rather than the default.
+        Contraction changes rounding. Without a fused instruction the fast
+        expansion rounds through float64, which can differ by one float32
+        step from the fused result near a midpoint.
 
         Runs after the vectorizer and the unroller. It forms a widened FMA only
         when setTargetHasPackedFusedMultiplyAdd() permits it; otherwise it
@@ -158,19 +154,10 @@ public:
     /** Tells the optimizer whether the target lowers `fmaF` natively (true by
         default).
 
-        When false, every `fmaF` - whether written as `fma()` in the patch or
-        produced by contraction - is expanded into float64 arithmetic that
-        rounds once, which is the same value the instruction would have
-        produced. Set it from the actual target: AArch64 always has `fmadd`,
-        x86-64 only with FMA3, and wasm has no fused form at all.
-
-        One caveat, and it is pre-existing rather than introduced here: the
-        expansion is exact for normal results, but where the result is subnormal
-        the second rounding is not provably innocuous. yup_dsp_jit sets no
-        flush-to-zero mode of its own, so a native kernel inherits the host's
-        (AudioGraphProcessor's process callbacks run under ScopedNoDenormals)
-        while wasm mandates full IEEE with no flush at all - so those two
-        targets already disagree in the subnormal range regardless of this.
+        When false, scalar fused operations expand into float64 arithmetic.
+        Explicit `fma()` corrects midpoint rounding; optional contractions
+        skip the correction. Native kernels inherit the host's subnormal
+        handling while wasm never flushes to zero.
 
         @see lowerFusedMultiplyAdd
     */
@@ -634,18 +621,14 @@ public:
         adjacent links when that shortens the chain.
 
         Reordering additions changes the rounding, so this only runs under
-        fastMath. Like contraction it is an IR rewrite, so every backend
-        produces the same samples.
+        fastMath.
 
         @see setFastMath, contractMultiplyAdd
     */
     void rebalanceMultiplyAddChains (YdspIrFunction& fn);
 
-    /** Expands every `fmaF` into float64 arithmetic that rounds once.
-
-        For targets with no fused multiply-add instruction. The result is the
-        value the instruction would have produced, not an approximation of it,
-        which is what lets `fma()` mean the same thing on every backend.
+    /** Expands scalar fused operations for targets without FMA, preserving
+        single rounding for explicit `fma()` calls.
 
         @see setTargetHasFusedMultiplyAdd
     */

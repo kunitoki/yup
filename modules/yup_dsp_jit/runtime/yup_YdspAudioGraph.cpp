@@ -644,6 +644,9 @@ void YdspAudioGraph::planScratch()
 
 void YdspAudioGraph::reset()
 {
+    if (maxBlockSize == 0)
+        return;
+
     eventRouter.releaseAllNotes();
 
     state.fillWithZeros();

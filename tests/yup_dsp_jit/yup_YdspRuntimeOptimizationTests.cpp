@@ -1520,9 +1520,11 @@ TEST_F (YdspRuntimeOptimizationTests, AllocationInstrumentationDetectsCppAndHeap
 #else
     yup::test::YdspAllocationCounter allocations;
     std::vector<int> values;
+    // An opaque call keeps Release builds from eliding allocation or its hook side effects.
+    void (*volatile grow) (std::vector<int>&) = [] (std::vector<int>& v) { v.resize (256); };
 
     allocations.start();
-    values.resize (256);
+    grow (values);
     const auto cppCount = allocations.stop();
 
     EXPECT_GT (cppCount, 0u);

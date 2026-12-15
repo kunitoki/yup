@@ -1,0 +1,59 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+import Interpolation as interp;
+
+// Keep a float64 cursor in source frames. One-shots stop one past the end.
+func advance (slot: int, position: float64, speed: float, looping: bool): float64 {
+    let length = float64 (sampleFrames (slot));
+    if (length == 0.0) { return float64 (0); }
+    let step = float64 (max (speed, 0.0)) * float64 (sampleSourceRate (slot)) / float64 (sampleRate);
+    let next = max (position, float64 (0)) + step;
+    if (next < length) { return next; }
+    if (looping) { return fmod (next, length); }
+    return length;
+}
+
+// Wrap each neighbor separately, including on one- and two-frame loops.
+func nextFrame (frame: int, count: int, looping: bool): int {
+    return looping && frame == count - 1 ? 0 : frame + 1;
+}
+
+func linear (slot: int, channel: int, position: float64, looping: bool): float {
+    let count = sampleFrames (slot);
+    if (!(position >= 0.0 && position < float64 (count))) { return 0.0; }
+    let i = int (position);
+    let j = nextFrame (i, count, looping);
+    return lerp (readSample (slot, channel, i), readSample (slot, channel, j),
+                 float (position - float64 (i)));
+}
+
+func cubic (slot: int, channel: int, position: float64, looping: bool): float {
+    let count = sampleFrames (slot);
+    if (!(position >= 0.0 && position < float64 (count))) { return 0.0; }
+    let i = int (position);
+    let previous = looping && i == 0 ? count - 1 : i - 1;
+    let j = nextFrame (i, count, looping);
+    let k = nextFrame (j, count, looping);
+    return interp.hermite (readSample (slot, channel, previous), readSample (slot, channel, i),
+                           readSample (slot, channel, j), readSample (slot, channel, k),
+                           float (position - float64 (i)));
+}

@@ -187,17 +187,8 @@ enum class YdspIrOp
     lerpF,
     selectB, // a = cond (bool), b, c
 
-    // a * b + c with a *single* rounding - the one operation in this IR whose
-    // result a backend cannot reach by composing the others.
-    //
-    // float32 only, and that restriction is what makes it portable rather than
-    // a target-specific fast path: AArch64 and FMA3 x86-64 have it in hardware,
-    // and every other target reaches the identical value by computing the whole
-    // expression in float64 and rounding once at the end (2p + 2 = 50 bits fit
-    // in float64's 53, so the double rounding is provably innocuous for normal
-    // results). No such fallback exists for float64 - it would need float128 -
-    // so `fma()` on float64 operands is rejected in the analyzer rather than
-    // silently producing a different answer on different backends.
+    // Float32 only. Explicit fma() rounds once; optional contractions may
+    // round the sum to float64 before narrowing on targets without FMA.
     //
     // @see YdspOptimizer::lowerFusedMultiplyAdd, YdspOptimizer::contractMultiplyAdd
     fmaF, // a * b + c
@@ -394,6 +385,7 @@ struct YdspIrInst
     bool saturatingIntegerArithmetic = false; // source add/sub/mul; internal address arithmetic wraps
     bool overflowFreeIntegerArithmetic = false; // source add/sub/mul proven to stay in range, so left to wrap
     bool keepsSeparateRounding = false; // add/sub never fused with its multiply: the scalar twin of a lane that rounds twice
+    bool isContraction = false; // compiler-formed FMA, not an explicit fma()
     uint8 vectorPowerBase = 0; // powF with a proven splat of 2 or 10
     int distributedStage = -1; // stage of a distributed sample loop: on the stage's own loop and on its copy in the scalar remainder
 

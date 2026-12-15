@@ -764,7 +764,13 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             return value;
         }
 
-        error (expr.location, "Unknown identifier in graph expression: '" + expr.text + "'");
+        const auto name = expr.text.upToFirstOccurrenceOf ("[", false, false);
+        if (arraySizes.contains (name))
+            error (expr.location, "Node array index out of range for '" + name + "'");
+        else if (decl.streamWidths.contains (name))
+            error (expr.location, "Stream channel index out of range for '" + name + "'");
+        else
+            error (expr.location, "Unknown identifier in graph expression: '" + expr.text + "'");
         return value;
     };
 

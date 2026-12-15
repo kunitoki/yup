@@ -26,7 +26,7 @@ namespace yup
 
 //==============================================================================
 /**
-    An AudioProcessor running a YDSP patch compiled into the application.
+    An AudioProcessor running a generated or live-compiled YDSP patch.
 
     The endpoints of the graph of the patch become what a host sees:
 
@@ -70,6 +70,10 @@ public:
     /** Creates the processor of a patch, with the name hosts show for it. */
     explicit YdspProcessor (const YdspPatch& patch, const String& name = "YDSP");
 
+    /** Takes ownership of a graph, for example one compiled by YdspCompiler.
+        Any samples already bound to the graph are kept. A null graph renders silence. */
+    explicit YdspProcessor (std::unique_ptr<YdspAudioGraph> graph, const String& name = "YDSP");
+
     /** Destructor. */
     ~YdspProcessor() override;
 
@@ -77,6 +81,22 @@ public:
     /** Returns the graph the processor runs, to query, or nullptr for a patch that failed
         to instantiate, which renders silence. Processing it belongs to the processor. */
     const YdspAudioGraph* getGraph() const noexcept;
+
+    /** Binds slot zero. See the indexed bindSample() overload. */
+    Result bindSample (const AudioBuffer<float>& source, double sourceRate) { return bindSample (0, source, sourceRate); }
+
+    /** Copies a sample into the graph at an existing slot or the next free slot, starting at zero.
+
+        Call on the control thread with processing stopped. Bind before prepareToPlay() or
+        flush() for the patch's init code to see the new sample. Neither call clears the bank.
+        Samples are not included in saved processor state.
+
+        Returns failure without changing the bank if the graph is missing or the slot,
+        sample dimensions or source rate are invalid.
+
+        @see YdspAudioGraph::bindSample
+    */
+    Result bindSample (int slot, const AudioBuffer<float>& source, double sourceRate);
 
     //==============================================================================
     /** @internal */

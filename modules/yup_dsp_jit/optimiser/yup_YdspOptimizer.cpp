@@ -535,6 +535,7 @@ bool packFirTaps (YdspIrFunction& fn)
             }
             auto& sum = sums[(i / 4) % 4];
             hot.push_back ({ sum < 0 ? Op::mulF : Op::fmaF, next, samples, weights, sum });
+            hot.back().isContraction = sum >= 0;
             sum = next;
         }
         if (fn.fastMath)

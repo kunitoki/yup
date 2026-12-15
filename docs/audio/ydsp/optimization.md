@@ -52,7 +52,9 @@ which it was.
 - **Transcendentals.** Common float32 operations such as `sin`, `tanh`, `exp`
   and `log` can use inline polynomials in scalar and vector code. Paired
   `sin` and `cos` calls on the same angle can share the range reduction
-  and both polynomials within a basic block. Other paths
+  and both polynomials within a basic block. For opposite rotations such
+  as `0.5 * angle` and `-0.5 * angle`, scalar float32 code can also reuse
+  the cosine and negate the sine. Other paths
   use the platform math library or [SLEEF](https://sleef.org/) where available.
   `pow(x, n)` for constant integer exponents 2 through 10 becomes a short
   chain of multiplies. For finite negative bases, integral exponents keep
@@ -62,8 +64,9 @@ which it was.
   rounded operation. A multiply-add feeding `floor` stays separate even
   with a constant offset, as in `floor (tap * decay + bias - 0.25)`.
   This avoids shifting a phase wrap or delay tap across an integer boundary.
-  With `fastMath` off, every operation rounds separately. An explicit `fma()` still requests a fused
-  operation in either mode.
+  Without hardware FMA a contraction may round through float64, changing
+  the last bit near a float32 midpoint. With `fastMath` off, separate
+  operations round separately. An explicit `fma()` rounds once in either mode.
 - **Order of operations.** Where a contracted chain such as
   `a * b + c - d * e` computes state the next sample waits for, its additions
   may be reordered so the product that arrives last - a value fed back from the
@@ -97,7 +100,7 @@ even when the oscillator and its output run in separate loops.
 :class: tip
 Do not assume bit-identical output across targets. SIMD width, math library
 and available instructions can change rounding. The double-precision fallback
-for float32 multiply-add can also round differently near a float32 midpoint.
+for optional multiply-add contractions can also round differently near a float32 midpoint.
 Compare representative renders on the targets you ship.
 ```
 
@@ -195,9 +198,10 @@ and contracts and reorders multiplies and adds where `fastMath` allows it.
 
 A few consequences are worth knowing when you write a patch:
 
-- **Large filter banks on ARM64 and x64.** For sample processors with at least
-  128 scalar `float` states, the JIT accesses those states directly on ASIMD,
-  SSE2 and AVX2 and keeps each section's instructions together to reduce stack spills.
+- **Large filter banks.** For sample processors with at least 128 scalar
+  `float` states, generated C11 and the ASIMD, SSE2 and AVX2 JIT backends
+  access those states directly and keep each section's instructions together
+  to reduce stack spills.
   In either math mode, four independent two-state sections can share a SIMD register
   for each state, even when their coefficients differ. For a bank of smoothed
   gains, the first sample can also establish that the control arrays have
@@ -285,6 +289,10 @@ A few consequences are worth knowing when you write a patch:
   with constant bounds has a known range too. On ARM64, constant shifts in
   fixed-point phase counters can use immediate instructions. When saturation
   is still needed, the JIT folds the sign shift into the overflow limit calculation.
+- **Generated C11.** Four consecutive single-use gain broadcasts can share
+  a vector. On ARM64, a bounded conversion such as `int (clamp (x, 0.0, 127.0))`
+  can fold the NaN guard into the conversion. Ring counters can test the last
+  position before incrementing, without changing the wrap point.
 - **A kernel calling vectorized transcendentals may be capped to four lanes**,
   because the SLEEF routines come in four-lane form. A patch full of `sin` and
   `exp` will not reach AVX-512 width; one made of multiplies and adds will.

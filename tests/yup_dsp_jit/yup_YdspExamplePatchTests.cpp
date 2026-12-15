@@ -311,6 +311,113 @@ protected:
     }
 
     template <typename Sample>
+    void checkFilterLibrary (const char* type)
+    {
+        const auto source = String (R"YDSP(
+            import synth.Filters as filters;
+            processor Probe {
+                input stream Sample x;
+                input parameter float hz = 12000.0;
+                input parameter float high = 0.0;
+                input parameter float q = 1.0;
+                output stream Sample first, second;
+                state Sample z, z1, z2;
+                process {
+                    let (b0, b1, a1) = filters.onePoleCoefficients (Sample (hz), high > 0.0);
+                    let (c0, c1, c2, d1, d2) = filters.biquadCoefficients (Sample (hz), Sample (q), high > 0.0);
+                    let (y, next) = filters.onePole (x, z, b0, b1, a1);
+                    let (v, next1, next2) = filters.biquad (x, z1, z2, c0, c1, c2, d1, d2);
+                    first = y;
+                    second = v;
+                    z = next;
+                    z1 = next1;
+                    z2 = next2;
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.x;
+                output p.first;
+                output p.second;
+            }
+        )YDSP").replace ("Sample", type);
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+
+        constexpr int32 frames = 256;
+        Sample x[frames] {}, first[frames] {}, second[frames] {};
+        const YdspInputBuffer inputs[] { Span<const Sample> (x, frames) };
+        YdspOutputBuffer outputs[] { Span<Sample> (first, frames), Span<Sample> (second, frames) };
+        ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+
+        constexpr auto tolerance = 64 * std::numeric_limits<Sample>::epsilon();
+        for (const bool high : { false, true })
+        {
+            SCOPED_TRACE (high);
+            for (const float hz : { 12000.0f, 6000.0f, 0.0f, 24000.0f })
+            {
+                SCOPED_TRACE (hz);
+                graph.reset();
+                graph.setParameter ("p.hz", hz);
+                graph.setParameter ("p.high", high ? 1.0f : 0.0f);
+                graph.setParameter ("p.q", hz == 6000.0f ? 2.0f : 1.0f);
+                x[0] = 1;
+                ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+
+                if (hz == 12000.0f)
+                {
+                    // At a quarter of the rate, k = 1 and the biquad denominator is 1 + z^-2 / 3.
+                    const auto sign = high ? -1.0 : 1.0;
+                    EXPECT_NEAR (first[0], 0.5, tolerance);
+                    EXPECT_NEAR (first[1], sign * 0.5, tolerance);
+                    EXPECT_NEAR (first[2], 0.0, tolerance);
+                    EXPECT_NEAR (second[0], 1.0 / 3.0, tolerance);
+                    EXPECT_NEAR (second[1], sign * 2.0 / 3.0, tolerance);
+                    EXPECT_NEAR (second[2], 2.0 / 9.0, tolerance);
+                    EXPECT_NEAR (second[3], -sign * 2.0 / 9.0, tolerance);
+                }
+                else if (hz == 6000.0f)
+                {
+                    const auto gain = [] (const Sample* impulse, double cycles)
+                    {
+                        double re = 0, im = 0;
+                        for (int32 i = 0; i < frames; ++i)
+                        {
+                            const auto angle = MathConstants<double>::twoPi * cycles * i;
+                            re += impulse[i] * std::cos (angle);
+                            im -= impulse[i] * std::sin (angle);
+                        }
+                        return std::hypot (re, im);
+                    };
+                    for (const auto* impulse : { first, second })
+                    {
+                        EXPECT_NEAR (gain (impulse, 0.0), high ? 0.0 : 1.0, tolerance);
+                        EXPECT_NEAR (gain (impulse, 0.5), high ? 1.0 : 0.0, tolerance);
+                    }
+                    EXPECT_NEAR (gain (first, 0.125), std::sqrt (0.5), tolerance);
+                    EXPECT_NEAR (gain (second, 0.125), 2.0, tolerance);
+                }
+                else
+                {
+                    // At both cutoff limits the impulse must decay across blocks.
+                    EXPECT_GT (std::abs (first[1]), 1.0e-5);
+                    EXPECT_GT (std::abs (second[1]), 1.0e-8);
+                    x[0] = 0;
+                    for (int32 block = 0; block < 256; ++block)
+                        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+
+                    for (const auto* tail : { first, second })
+                        for (int32 i = 0; i < frames; ++i)
+                            ASSERT_LT (std::abs (tail[i]), 1.0e-8);
+                }
+            }
+        }
+    }
+
+    template <typename Sample>
     void checkComplexLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
@@ -423,6 +530,16 @@ TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat32)
 TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat64)
 {
     checkComplexLibrary<double> ("float64");
+}
+
+TEST_F (YdspExamplePatchTests, FilterImpulseResponseAndStabilityFloat32)
+{
+    checkFilterLibrary<float> ("float32");
+}
+
+TEST_F (YdspExamplePatchTests, FilterImpulseResponseAndStabilityFloat64)
+{
+    checkFilterLibrary<double> ("float64");
 }
 
 TEST_F (YdspExamplePatchTests, BlendCompilesAndRenders)

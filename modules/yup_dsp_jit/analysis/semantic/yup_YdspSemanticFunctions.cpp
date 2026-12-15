@@ -74,7 +74,7 @@ void YdspSemanticAnalyzer::analyzeProgramFunctions (YdspProgram& program, std::v
 
 //==============================================================================
 
-void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyzedFunc>& functions, YdspAnalyzedProcessor& proc)
+void YdspSemanticAnalyzer::validateFunctionBodies (std::vector<YdspAnalyzedFunc>& functions, YdspAnalyzedProcessor& proc)
 {
     std::vector<std::vector<int>> callees (functions.size());
     for (size_t i = 0; i < functions.size(); ++i)
@@ -98,6 +98,7 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
             addSymbol (name, info, function.decl->location);
         }
         currentCallees = &callees[i];
+        functionAccessesStreams = false;
         currentFunction = function.decl;
         if (currentFunction->returnStruct.isNotEmpty())
             valueStruct (currentFunction->returnStruct, currentFunction->location);
@@ -117,6 +118,7 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
             if (! std::any_of (body.begin(), body.end(), [&] (const auto& stmt) { return returns (returns, *stmt); }))
                 error (currentFunction->location, "Function '" + currentFunction->name + "' must return all results on every path");
         }
+        functions[i].accessesStreams = functionAccessesStreams;
         currentFunction = nullptr;
         currentCallees = nullptr;
         popLocalScope();
@@ -148,10 +150,14 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
                 continue;
             }
             const auto target = static_cast<size_t> (callees[caller].back());
-            callees[caller].pop_back();
             if (state[target] == State::unseen)
+            {
                 stack.push_back (target);
-            else if (state[target] == State::active)
+                continue;
+            }
+            callees[caller].pop_back();
+            functions[caller].accessesStreams |= functions[target].accessesStreams;
+            if (state[target] == State::active)
             {
                 const auto& decl = *functions[target].decl;
                 error (decl.location, String (target == caller ? "Recursive call" : "Mutual recursion")
@@ -334,6 +340,8 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
     if (currentCallees != nullptr && (! call.programFunction || currentProcessorFunctions == nullptr))
         currentCallees->push_back (call.functionIndex);
     const auto& func = (*scope)[selected];
+    if (isInitMode && func.accessesStreams)
+        error (call.location, "Streams are not accessible during init");
     call.vectorWidth = func.decl->returnWidth;
     call.structName = func.decl->returnStruct;
     if (tuple != nullptr)

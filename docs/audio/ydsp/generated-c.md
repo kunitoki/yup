@@ -130,9 +130,28 @@ its skew from `mid`, its unit from `unit`, and becomes an enumerated one with
 `values`. The parameters of a node are grouped under its name. Each gets a host
 ID hashed from its ID, so automation survives parameters being added or
 reordered; renaming one makes it another parameter.
+The processor sends up to 64 changed parameters per host callback. If it hits
+the limit, the next callback resumes at the next parameter so continuous
+automation cannot indefinitely delay later controls.
 
 Parameter values are sent to the patch at the start of each block, and are the
 state saved in a session. The latency of the patch is reported to the host.
+
+For a live patch, pass the graph returned by `YdspCompiler::compile` to
+`YdspProcessor` with `std::move`. The processor takes ownership of the graph,
+including any samples already bound to it.
+
+For either kind of patch, call `processor.bindSample (slot, buffer, sourceRate)`
+on the control thread with processing stopped. Start at slot zero and append
+without gaps, or replace an existing slot. The graph copies the audio, so you
+can release the buffer. Bind before `prepareToPlay()` or `flush()` if `init`
+reads the sample or its metadata. Both calls keep the bank. Saved processor
+state does not include samples, so bind them again for a new instance.
+
+For a complete example, build `examples/graphics/data/synths/math/StereoSampler.ydsp`
+with `yup_add_ydsp_patch`. Bind a mono or stereo recording in slot zero before
+preparation. The patch duplicates mono input to both outputs, plays at the
+recording's original speed and stops at the end. See [prepared samples](language.md#prepared-samples).
 
 Without an editor of its own, a `YdspProcessor` opens the
 [generic editor](../audio-gui.md#generic-editor) when `yup_audio_gui` is part of

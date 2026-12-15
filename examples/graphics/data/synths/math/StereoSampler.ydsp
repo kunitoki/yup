@@ -19,28 +19,23 @@
   ==============================================================================
 */
 
+import SamplePlayback as playback;
+
 processor Sampler {
     output stream left, right;
-    state float position, step;
+    state float64 position;
+    state int rightChannel;
 
-    init { step = sampleSourceRate / sampleRate; }
-
-    func interpolate (channel: int, frame: int, fraction: float): float {
-        let a = readSample (channel, frame);
-        let b = readSample (channel, frame + 1);
-        return a + fraction * (b - a);
-    }
+    init { rightChannel = sampleChannels > 1 ? 1 : 0; }
 
     process {
-        let frame = int (position);
-        let fraction = position - float (frame);
-        left = interpolate (0, frame, fraction);
-        right = interpolate (1, frame, fraction);
-        position += step;
+        left = playback.linear (0, 0, position, false);
+        right = playback.linear (0, rightChannel, position, false);
+        position = playback.advance (0, position, 1.0, false);
     }
 }
 
-graph YdspSamplerPatch {
+graph StereoSampler {
     node player = Sampler;
     output player.left;
     output player.right;
