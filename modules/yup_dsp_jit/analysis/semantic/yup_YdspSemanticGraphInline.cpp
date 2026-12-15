@@ -176,7 +176,7 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
     {
         int node = -1;
         int stream = 0;
-        int delay = 0;
+        int64 delay = 0;
     };
 
     std::vector<Endpoint> sources;
@@ -303,6 +303,7 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
         // side is a *list* of parent edges, not one.
         std::vector<std::vector<int>> feeders (sub.inputStreams.size());
         std::vector<std::vector<int>> consumers (sub.outputStreams.size());
+        std::vector<std::vector<const YdspAnalyzedEdge*>> returnedOutputs;
 
         for (size_t e = 0; e < graph.edges.size(); ++e)
         {
@@ -311,11 +312,25 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
             if (edge.dstNode == placeholder && static_cast<size_t> (edge.dstStream) < feeders.size())
                 feeders[static_cast<size_t> (edge.dstStream)].push_back (static_cast<int> (e));
 
-            if (edge.srcNode == placeholder && static_cast<size_t> (edge.srcStream) < consumers.size())
+            if (edge.srcNode == placeholder && edge.dstNode == placeholder)
+            {
+                // A self-return is consumed at the input only. Resolve its source
+                // inside the child rather than wiring back to the removed node.
+                if (returnedOutputs.empty())
+                {
+                    returnedOutputs.resize (sub.outputStreams.size());
+                    for (const auto& inner : sub.edges)
+                        if (inner.dstNode < 0)
+                            returnedOutputs[static_cast<size_t> (inner.dstStream)].push_back (&inner);
+                }
+            }
+            else if (edge.srcNode == placeholder && static_cast<size_t> (edge.srcStream) < consumers.size())
                 consumers[static_cast<size_t> (edge.srcStream)].push_back (static_cast<int> (e));
         }
 
         std::vector<YdspAnalyzedEdge> splicedEdges;
+        std::vector<Endpoint> pending;
+        size_t returnSteps = 0;
 
         // One internal edge can stand for several real wires: the cross product
         // of the sources reaching its producer's boundary and the destinations
@@ -334,7 +349,11 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
             sources.clear();
             dests.clear();
 
-            if (edge.srcNode < 0)
+            if (edge.srcNode >= 0)
+            {
+                sources.push_back ({ edge.srcNode + base, edge.srcStream, 0 });
+            }
+            else if (returnedOutputs.empty())
             {
                 for (const int e : feeders[static_cast<size_t> (edge.srcStream)])
                 {
@@ -344,7 +363,43 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
             }
             else
             {
-                sources.push_back ({ edge.srcNode + base, edge.srcStream, 0 });
+                const auto addFeeders = [&] (int stream, int64 delay)
+                {
+                    const auto& list = feeders[static_cast<size_t> (stream)];
+                    for (auto it = list.rbegin(); it != list.rend(); ++it)
+                    {
+                        const auto& parent = graph.edges[static_cast<size_t> (*it)];
+                        pending.push_back ({ parent.srcNode, parent.srcStream, delay + parent.delaySamples });
+                    }
+                };
+
+                addFeeders (edge.srcStream, 0);
+                while (! pending.empty())
+                {
+                    const auto source = pending.back();
+                    pending.pop_back();
+                    if (source.node != placeholder)
+                    {
+                        sources.push_back (source);
+                        continue;
+                    }
+
+                    const auto& producers = returnedOutputs[static_cast<size_t> (source.stream)];
+                    for (auto it = producers.rbegin(); it != producers.rend(); ++it)
+                    {
+                        if (++returnSteps > YdspInputLimits::maxGraphConnections)
+                            return error (decl.location, "Subgraph feedback contains a wire-only cycle or exceeds the expanded connection limit");
+
+                        const auto& inner = **it;
+                        const auto delay = source.delay + inner.delaySamples;
+                        if (inner.srcNode < 0)
+                            addFeeders (inner.srcStream, delay);
+                        else
+                            pending.push_back ({ inner.srcNode + base, inner.srcStream, delay });
+                        if (exceedsConnectionLimit (pending.size()))
+                            return;
+                    }
+                }
             }
 
             if (edge.dstNode < 0)
@@ -376,7 +431,10 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
                     spliced.srcStream = source.stream;
                     spliced.dstNode = dest.node;
                     spliced.dstStream = dest.stream;
-                    spliced.delaySamples = edge.delaySamples + source.delay + dest.delay;
+                    const auto delay = edge.delaySamples + source.delay + dest.delay;
+                    if (delay > std::numeric_limits<int>::max())
+                        return error (decl.location, "Combined stream delay exceeds the supported range");
+                    spliced.delaySamples = static_cast<int> (delay);
                     splicedEdges.push_back (spliced);
                 }
             }
@@ -500,6 +558,9 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
         for (size_t e = 0; e < graph.eventEdges.size(); ++e)
         {
             const auto& edge = graph.eventEdges[e];
+
+            if (edge.srcNode == placeholder && edge.dstNode == placeholder)
+                return error (decl.location, "A feedback cycle through an event connection is not supported");
 
             if (edge.dstNode == placeholder && static_cast<size_t> (edge.dstEndpoint) < eventFeeders.size())
                 eventFeeders[static_cast<size_t> (edge.dstEndpoint)].push_back (static_cast<int> (e));
@@ -637,15 +698,6 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
         if (eventEdge.dstNode >= 0)
             eventEdge.dstNode = liveIndex (eventEdge.dstNode);
     }
-
-    // validateConnectivity is deliberately *not* re-run here. Splicing cannot
-    // create a zero-use port: every port it touches had at least one edge on
-    // each side before, and the cross product of two non-empty lists is
-    // non-empty. Nor can it smuggle a non-float stream onto a summing
-    // destination: the strict type match on every edge means the parent edge,
-    // the boundary port and the internal edge form an equality chain, so a
-    // spliced edge's type is the type the destination was already checked with.
-    rebuildTopoOrder (graph, decl.location);
 }
 
 } // namespace yup

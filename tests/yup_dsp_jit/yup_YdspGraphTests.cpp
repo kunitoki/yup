@@ -8717,6 +8717,35 @@ TEST (YdspJitGraphTests, AccumulatesMultipleFloat32AndFloat64SourcesCorrectly)
     }
 }
 
+TEST (YdspJitGraphTests, ExposedNodeArrayStreamsKeepChannelOrderAcrossSubgraphs)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Gain {
+            input stream x; output stream y;
+            input parameter float g = 1.0;
+            process { y = x * g; }
+        }
+        graph Pair {
+            node channels[2] = Gain;
+            input channels.x;
+            input channels[1].g as right;
+            output channels.y;
+        }
+        graph Main [[ main ]] {
+            node pair = Pair (right = 3.0);
+            input pair.x as stereo;
+            output pair.y[1] as first;
+            output pair.y[0] as second;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 2).wasOk());
+    const auto out = fanRun (*graph, { { 1, 2 }, { -3, 4 } }, 2);
+    EXPECT_EQ ((std::vector<float> { -9, 12 }), out[0]);
+    EXPECT_EQ ((std::vector<float> { 1, 2 }), out[1]);
+}
+
 TEST (YdspJitGraphTests, AlgebraRoutesWholeBusesAndIndexedArrayElementsInOrder)
 {
     YdspCompiler compiler;

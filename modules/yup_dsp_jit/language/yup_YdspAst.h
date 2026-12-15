@@ -233,6 +233,11 @@ struct YdspEndpointDecl
     int channelCount = 1; // >1 for multi-channel endpoints
     YdspLocation location;
 
+    bool isInput() const noexcept
+    {
+        return kind == YdspEndpointKind::inputStream || kind == YdspEndpointKind::inputParameter || kind == YdspEndpointKind::inputEvent;
+    }
+
     // inputParameter only: the default expression (usually a literal)
     YdspExprPtr defaultValue;
 
@@ -412,6 +417,14 @@ struct YdspNodeDecl
     // parameter overrides: (paramName, valueExpr)
     std::vector<std::pair<String, YdspExprPtr>> overrides;
 
+    const YdspExpr* defaultFor (const YdspEndpointDecl& endpoint) const noexcept
+    {
+        for (const auto& [name, value] : overrides)
+            if (name == endpoint.name && value != nullptr)
+                return value.get();
+        return endpoint.defaultValue.get();
+    }
+
     // [[ mode: ..., stealing: ..., priority: ... ]] voice-behavior annotations
     std::vector<std::pair<String, String>> annotations;
 
@@ -430,6 +443,7 @@ struct YdspConnection
     int destIndex = -1;
     int sourceChannel = -1;
     int destChannel = -1;
+    int exposedEndpoint = -1;
 };
 
 /** The two mutually exclusive graph body forms. */
@@ -469,6 +483,23 @@ struct YdspGraphDecl
     YdspGraphBodyKind bodyKind = YdspGraphBodyKind::none;
     std::vector<YdspConnection> connections; // connections form
     YdspExprPtr algebraRoot;                 // algebra form (process = expr;)
+
+    /** Reserve the public endpoint in declaration order. Its type is resolved after specialization. */
+    void expose (bool input, const String& path, const String& alias, const YdspLocation& loc, int index = -1, int channel = -1)
+    {
+        bodyKind = YdspGraphBodyKind::connections;
+        auto& edge = connections.emplace_back();
+        edge.location = loc;
+        edge.exposedEndpoint = static_cast<int> (endpoints.size());
+        edge.sourcePath = input ? alias : path;
+        edge.destPath = input ? path : alias;
+        (input ? edge.destIndex : edge.sourceIndex) = index;
+        (input ? edge.destChannel : edge.sourceChannel) = channel;
+
+        auto& endpoint = endpoints.emplace_back();
+        endpoint.name = alias;
+        endpoint.location = loc;
+    }
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspGraphDecl)
 };

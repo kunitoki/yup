@@ -103,14 +103,41 @@ graph FilterPair {
     process = in : (filter[0], _) : (_, filter[1]) : out;
 }
 
+graph EchoStage {
+    node echo = Echo;
+    input echo.dry;
+    input stream previous;
+    output echo.wet;
+    connection { previous -> [2] -> echo.previous; }
+}
+
+processor NoteLevel {
+    input event midi;
+    output stream out;
+    state float level;
+    event midi (e: noteOn) { level = e.pitch - 59.0; }
+    process { out = level; }
+}
+
+graph EchoVoice {
+    node note = NoteLevel;
+    node echo = Echo;
+    input note.midi;
+    output echo.wet;
+    connection { note.out -> echo.dry; echo.wet -> [1] -> echo.previous; }
+}
+
 graph YdspPowerPatch [[ main ]] {
     input stream signals[2];
     output stream y, z, expOut, logOut, echoOut, filtered[2], held;
     node powers = Powers;
     node filter = FilterPair;
-    node echo = Echo;
+    node echo = EchoStage;
     node trigger = Trigger;
     node hold = Hold;
+    node voices = EchoVoice[4];
+    input voices.midi;
+    output voices.wet;
     connection {
         signals[0] -> powers.base;
         signals[1] -> powers.exponent;
@@ -119,7 +146,7 @@ graph YdspPowerPatch [[ main ]] {
         powers.exponential -> expOut;
         powers.logarithm -> logOut;
         signals[0] -> echo.dry;
-        echo.wet -> [3] -> echo.previous;
+        echo.wet -> [1] -> echo.previous;
         echo.wet -> echoOut;
         signals -> filter.in;
         filter.out -> filtered;

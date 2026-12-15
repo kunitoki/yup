@@ -2668,19 +2668,7 @@ private:
                     node.location = processor->location;
                     graph.nodes.push_back (std::move (node));
                     for (const auto& endpoint : processor->endpoints)
-                    {
-                        auto exposed = cloneEndpoint (endpoint);
-                        std::erase_if (exposed.annotations, [] (const auto& item) { return item.first == "smoothing"; });
-                        graph.endpoints.push_back (std::move (exposed));
-                        const bool input = endpoint.kind == YdspEndpointKind::inputStream
-                                        || endpoint.kind == YdspEndpointKind::inputParameter
-                                        || endpoint.kind == YdspEndpointKind::inputEvent;
-                        YdspConnection connection;
-                        connection.location = endpoint.location;
-                        connection.sourcePath = input ? endpoint.name : "main." + endpoint.name;
-                        connection.destPath = input ? "main." + endpoint.name : endpoint.name;
-                        graph.connections.push_back (std::move (connection));
-                    }
+                        graph.expose (endpoint.isInput(), "main." + endpoint.name, endpoint.name, endpoint.location);
                     program->graphs.push_back (std::move (graph));
                     selected = &program->graphs.back();
                 }

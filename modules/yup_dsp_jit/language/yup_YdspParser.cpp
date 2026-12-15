@@ -1052,8 +1052,28 @@ std::unique_ptr<YdspGraphDecl> YdspParser::parseGraph()
     {
         if (at (YdspTokenType::kwInput) || at (YdspTokenType::kwOutput))
         {
-            for (auto& ep : parseEndpointWithKind())
-                graph->endpoints.push_back (std::move (ep));
+            if (peekNext().type == YdspTokenType::identifier && peekNext().text != "value")
+            {
+                if (graph->bodyKind == YdspGraphBodyKind::algebra)
+                    errorCurrent ("A graph cannot have both exposed ports and a 'process =' definition");
+
+                const auto location = current().range;
+                const bool input = at (YdspTokenType::kwInput);
+                advance();
+                int index = -1, channel = -1;
+                const auto path = parseConnectionPath ("a node name", index, channel);
+                if (! path.containsChar ('.'))
+                    errorCurrent ("Expected a node.endpoint path after 'input' or 'output'");
+                const auto alias = matchIdentifier ("as") ? expectIdentifier ("an exposed port name").text
+                                                         : path.fromFirstOccurrenceOf (".", false, false);
+                expect (YdspTokenType::semi, "';' after the exposed port");
+                graph->expose (input, path, alias, location, index, channel);
+            }
+            else
+            {
+                for (auto& ep : parseEndpointWithKind())
+                    graph->endpoints.push_back (std::move (ep));
+            }
             continue;
         }
 
@@ -1168,10 +1188,8 @@ YdspNodeDecl YdspParser::parseNode()
     return node;
 }
 
-void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
+String YdspParser::parseConnectionPath (StringRef what, int& nodeIndex, int& channel)
 {
-    expect (YdspTokenType::lBrace, "'{' after 'connection'");
-
     const auto parseIndex = [&]()
     {
         if (! match (YdspTokenType::lBracket))
@@ -1183,26 +1201,28 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
         return index;
     };
 
-    const auto parsePath = [&] (StringRef what, int& nodeIndex, int& channel)
+    auto path = expectIdentifier (what).text;
+    channel = parseIndex();
+    if (match (YdspTokenType::dot))
     {
-        auto path = expectIdentifier (what).text;
+        nodeIndex = channel;
+        path += "." + expectIdentifier ("an endpoint name after '.'").text;
         channel = parseIndex();
-        if (match (YdspTokenType::dot))
-        {
-            nodeIndex = channel;
-            path += "." + expectIdentifier ("an endpoint name after '.'").text;
-            channel = parseIndex();
-        }
+    }
 
-        return path;
-    };
+    return path;
+}
+
+void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
+{
+    expect (YdspTokenType::lBrace, "'{' after 'connection'");
 
     while (! at (YdspTokenType::rBrace) && ! at (YdspTokenType::endOfFile))
     {
         YdspConnection connection;
 
         connection.location = current().range;
-        connection.sourcePath = parsePath ("a connection source", connection.sourceIndex, connection.sourceChannel);
+        connection.sourcePath = parseConnectionPath ("a connection source", connection.sourceIndex, connection.sourceChannel);
 
         expect (YdspTokenType::arrow, "'->' in connection");
 
@@ -1216,7 +1236,7 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
             expect (YdspTokenType::arrow, "'->' after inline delay");
         }
 
-        connection.destPath = parsePath ("a connection destination", connection.destIndex, connection.destChannel);
+        connection.destPath = parseConnectionPath ("a connection destination", connection.destIndex, connection.destChannel);
 
         expect (YdspTokenType::semi, "';' after connection");
 

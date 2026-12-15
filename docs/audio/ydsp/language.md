@@ -1652,6 +1652,36 @@ graph MyPatch {
   site), and a graph mixing both is a hybrid - all three are the same `graph`
   construct.
 
+#### Exposing node ports
+
+Use `input node.port;` or `output node.port;` to declare a graph endpoint
+and connect it to a processor or subgraph in one statement. The public name
+defaults to the port name. Use `as` to choose a different name.
+
+```ydsp
+graph Drive {
+    node fx = Saturator (drive = 1.5);
+    input fx.in as dry;
+    input fx.drive as amount;
+    output fx.out as wet;
+}
+```
+
+`amount` inherits the parameter's type, host annotations and initial value
+of `1.5`. Smoothing stays inside `Saturator`. An exposed parameter can also
+drive other nodes via `connection { amount -> other.drive; }`.
+
+Streams, parameters, meters and event ports keep their original direction.
+Exposing `input channels.in;` on an array of mono processors creates a bus
+in instance order. Select one instance with `input channels[1].gain as right;`
+or one subgraph channel with `output pair.out[0] as left;`. The usual
+connection rules apply: a parameter can drive an entire array, but a meter
+must have exactly one source.
+
+Declarations may precede the nodes they reference. Exposed ports count as
+connections, so the `connection` block is optional and `process =` cannot
+be used in the same graph.
+
 #### Multichannel stream buses
 
 In a graph or subgraph, put a literal channel
@@ -1731,10 +1761,50 @@ the cycle, processors run once per sample, reading delayed wires from history
 before publishing the new sample. A `[0]` wire, a processor's internal state,
 or its declared latency cannot break a zero-delay cycle.
 
-Feedback supports delays of 1 to 65536 samples and single-voice sample
+Feedback supports delays of 1 to 65536 samples and per-sample
 processors at graph rate, without events, activity flags or declared latency.
-Cycles crossing subgraph boundaries and graphs with inlined voice groups are
-not supported for feedback. Ordinary feed-forward edges still run in blocks.
+Feedback may cross subgraph boundaries. The compiler checks cycles after
+inlining, so a delay inside a child counts even when the parent wire has
+no delay. For example, move two samples of the three-sample return above
+inside a reusable stage:
+
+```ydsp
+graph Stage {
+    node echo = Echo;
+    input echo.dry;
+    output echo.wet;
+    input stream previous;
+    connection { previous -> [2] -> echo.previous; }
+}
+graph Main [[ main ]] {
+    node stage = Stage;
+    input stage.dry as x;
+    output stage.wet as y;
+    connection { stage.wet -> [1] -> stage.previous; }
+}
+```
+
+The return still takes three samples. A loop must pass through a processor;
+wire-only loops are not supported. Ordinary feed-forward edges still run in
+blocks.
+
+Inside a voice bank, each voice keeps its own feedback history. For example,
+given a `Note` processor that turns MIDI into a stream and the `Echo` above:
+
+```ydsp
+graph Voice {
+    node note = Note;
+    node echo = Echo;
+    input note.midi;
+    output echo.wet;
+    connection { note.out -> echo.dry; echo.wet -> [1] -> echo.previous; }
+}
+```
+
+With `node voices = Voice[4];`, each of the four echoes processes only its
+own note. To share one echo, put it after the bank's summed output instead.
+Both arrangements can coexist, but a loop cannot feed the mix back into
+the bank or cross between banks. Keep event handlers outside the loop.
 
 ### 3.2 The Faust-style algebra
 
@@ -1903,8 +1973,11 @@ it from outside would silently do nothing.
 
 ```ebnf
 graph_definition = "graph" identifier [ annotations ] "{"
-    { endpoint_declaration | node_declaration }
-    ( connection_block | process_definition ) "}" ;
+    { endpoint_declaration | node_declaration | exposed_port | connection_block }
+    [ process_definition ] "}" ;
+
+exposed_port = ("input" | "output") identifier [ "[" integer "]" ] "."
+    identifier [ "[" integer "]" ] [ "as" identifier ] ";" ;
 
 endpoint_declaration = ("input" | "output") "stream"
     type identifier [ "[" integer "]" ] [ annotations ] ";"

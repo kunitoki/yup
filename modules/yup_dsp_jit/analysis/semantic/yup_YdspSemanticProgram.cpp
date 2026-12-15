@@ -236,22 +236,12 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
                 if (type == YdspPrimitiveType::processorType)
                     type = processor.typeArgument;
             };
-            const auto resolveEndpoints = [&] (auto& endpoints)
+            for (auto& endpoint : processor.endpoints)
             {
-                for (auto& endpoint : endpoints)
-                {
-                    resolve (endpoint.type);
-                    if (endpoint.defaultValue != nullptr)
-                        substituteConstants (*endpoint.defaultValue);
-                }
-            };
-            resolveEndpoints (processor.endpoints);
-
-            // The project entry graph exposes a copy of the processor's defaults.
-            if (processor.isParameterized())
-                for (auto& graph : program.graphs)
-                    if (graph.name == "$projectMain" && graph.nodes.front().processorName == processor.name)
-                        resolveEndpoints (graph.endpoints);
+                resolve (endpoint.type);
+                if (endpoint.defaultValue != nullptr)
+                    substituteConstants (*endpoint.defaultValue);
+            }
 
             for (auto& structure : processor.structs)
                 for (auto& field : structure.fields)
@@ -312,7 +302,9 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
             validateDiscreteValuesAnnotation (endpoint, diagnostics);
             validateEndpointAnnotationKeys (endpoint, diagnostics);
         }
-        expandStreamBuses (graph, diagnostics);
+
+        if (std::none_of (graph.connections.begin(), graph.connections.end(), [] (const auto& edge) { return edge.exposedEndpoint >= 0; }))
+            expandStreamBuses (graph, diagnostics);
     }
 
     if (diagnostics.hasErrors())

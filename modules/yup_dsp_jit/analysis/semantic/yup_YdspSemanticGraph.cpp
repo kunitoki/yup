@@ -68,34 +68,103 @@ void YdspSemanticAnalyzer::analyzeNodeAnnotations (const YdspNodeDecl& decl, Yds
 
 //==============================================================================
 
-std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const YdspGraphDecl& decl, const YdspAnalyzedProgram& program)
+void YdspSemanticAnalyzer::analyzeGraphEndpoints (YdspGraphDecl& decl, YdspAnalyzedGraph& graph, const std::unordered_map<String, int>& nodeIndexByName)
 {
-    auto graph = std::make_unique<YdspAnalyzedGraph>();
+    std::unordered_map<String, const YdspNodeDecl*> instances;
+    std::unordered_map<String, int> nameCounts;
+    for (const auto& edge : decl.connections)
+    {
+        if (edge.exposedEndpoint < 0)
+            continue;
+
+        if (nameCounts.empty())
+        {
+            for (const auto& node : decl.nodes)
+                instances.emplace (node.instanceName, &node);
+            for (const auto& ep : decl.endpoints)
+                ++nameCounts[ep.name];
+        }
+
+        auto& endpoint = decl.endpoints[static_cast<size_t> (edge.exposedEndpoint)];
+        if (nameCounts[endpoint.name] != 1)
+            return error (edge.location, "Duplicate exposed endpoint '" + endpoint.name + "'");
+
+        const bool input = edge.sourcePath == endpoint.name;
+        const auto& path = input ? edge.destPath : edge.sourcePath;
+        const auto name = path.upToFirstOccurrenceOf (".", false, false);
+        const auto it = nodeIndexByName.find (name);
+        const auto instanceIt = instances.find (name);
+        if (it == nodeIndexByName.end() || instanceIt == instances.end())
+            return error (edge.location, "Unknown node '" + name + "' in exposed port");
+
+        const auto& node = graph.nodes[static_cast<size_t> (it->second)];
+        const auto& instance = *instanceIt->second;
+        const int index = input ? edge.destIndex : edge.sourceIndex;
+        const int channel = input ? edge.destChannel : edge.sourceChannel;
+        auto port = path.fromFirstOccurrenceOf (".", false, false);
+        if (node.subgraph != nullptr)
+        {
+            const auto bus = node.subgraph->streamWidths.find (port);
+            if (bus != node.subgraph->streamWidths.end())
+            {
+                if (channel < 0)
+                    endpoint.channelCount = bus->second;
+                port += "[0]";
+            }
+        }
+
+        const auto& ports = node.endpoints();
+        const auto target = std::find_if (ports.begin(), ports.end(), [&] (const auto& ep) { return ep.name == port; });
+        if (target == ports.end())
+            return error (edge.location, "Unknown exposed port '" + path + "'");
+        if (target->isInput() != input)
+            return error (edge.location, "Wrong direction for exposed port '" + path + "'");
+
+        endpoint.kind = target->kind;
+        endpoint.type = target->type;
+        endpoint.annotations = target->annotations;
+        std::erase_if (endpoint.annotations, [] (const auto& item) { return item.first == "smoothing"; });
+        if (endpoint.kind == YdspEndpointKind::inputParameter)
+        {
+            if (const auto* value = instance.defaultFor (*target))
+                endpoint.defaultValue = ydspCloneExpr (*value);
+        }
+        else if (index < 0 && instance.arraySize > 1
+                 && (endpoint.kind == YdspEndpointKind::inputStream || endpoint.kind == YdspEndpointKind::outputStream))
+        {
+            endpoint.channelCount = instance.arraySize;
+        }
+    }
+
+    if (! nameCounts.empty())
+        expandStreamBuses (decl, diagnostics);
+    if (diagnostics.hasErrors())
+        return;
 
     for (const auto& endpoint : decl.endpoints)
     {
         switch (endpoint.kind)
         {
             case YdspEndpointKind::inputStream:
-                graph->inputStreams.push_back (&endpoint);
+                graph.inputStreams.push_back (&endpoint);
                 break;
             case YdspEndpointKind::outputStream:
-                graph->outputStreams.push_back (&endpoint);
+                graph.outputStreams.push_back (&endpoint);
                 break;
             case YdspEndpointKind::inputParameter:
-                graph->inputValues.push_back (&endpoint);
-                graph->inputValueDefaults.push_back (constEvalDefault (endpoint.defaultValue.get(), endpoint.type));
+                graph.inputValues.push_back (&endpoint);
+                graph.inputValueDefaults.push_back (constEvalDefault (endpoint.defaultValue.get(), endpoint.type));
                 break;
 
             case YdspEndpointKind::outputParameter:
-                graph->outputValues.push_back (&endpoint);
+                graph.outputValues.push_back (&endpoint);
                 break;
 
             case YdspEndpointKind::inputEvent:
             {
                 bool duplicate = false;
 
-                for (const auto* existing : graph->inputEvents)
+                for (const auto* existing : graph.inputEvents)
                     if (existing->name == endpoint.name)
                     {
                         duplicate = true;
@@ -105,7 +174,7 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
                 if (duplicate)
                     error (endpoint.location, "Duplicate event input '" + endpoint.name + "'");
                 else
-                    graph->inputEvents.push_back (&endpoint);
+                    graph.inputEvents.push_back (&endpoint);
 
                 break;
             }
@@ -114,7 +183,7 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
             {
                 bool duplicate = false;
 
-                for (const auto* existing : graph->outputEvents)
+                for (const auto* existing : graph.outputEvents)
                     if (existing->name == endpoint.name)
                     {
                         duplicate = true;
@@ -124,13 +193,17 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
                 if (duplicate)
                     error (endpoint.location, "Duplicate event output '" + endpoint.name + "'");
                 else
-                    graph->outputEvents.push_back (&endpoint);
+                    graph.outputEvents.push_back (&endpoint);
 
                 break;
             }
         }
     }
+}
 
+std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (YdspGraphDecl& decl, const YdspAnalyzedProgram& program)
+{
+    auto graph = std::make_unique<YdspAnalyzedGraph>();
     std::unordered_map<String, int> nodeIndexByName;
 
     for (const auto& nodeDecl : decl.nodes)
@@ -346,21 +419,7 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
             if (paramEndpoint.kind != YdspEndpointKind::inputParameter)
                 continue;
 
-            const YdspExpr* defaultExpr = nullptr;
-
-            for (const auto& [paramName, valueExpr] : nodeDecl.overrides)
-            {
-                if (paramName == paramEndpoint.name)
-                {
-                    defaultExpr = valueExpr.get();
-                    break;
-                }
-            }
-
-            if (defaultExpr == nullptr)
-                defaultExpr = paramEndpoint.defaultValue.get();
-
-            node.paramDefaults.push_back (constEvalDefault (defaultExpr, paramEndpoint.type));
+            node.paramDefaults.push_back (constEvalDefault (nodeDecl.defaultFor (paramEndpoint), paramEndpoint.type));
         }
 
         nodeIndexByName[nodeDecl.instanceName] = static_cast<int> (graph->nodes.size());
@@ -386,6 +445,9 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
         }
     }
 
+    if (! diagnostics.hasErrors())
+        analyzeGraphEndpoints (decl, *graph, nodeIndexByName);
+
     if (diagnostics.hasErrors())
         return graph;
 
@@ -403,8 +465,6 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
             error (decl.location, "The graph must contain a 'connection' block or a 'process =' definition");
             break;
     }
-
-    rebuildTopoOrder (*graph, decl.location);
 
     return graph;
 }
@@ -498,25 +558,36 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         }
     }
 
-    for (int pass = 0; ! hasGroups && pass < 2; ++pass)
+    const auto isHistoryRead = [&graph] (const YdspAnalyzedEdge& edge)
     {
-        // No node carries a voice group - only inlining a banked subgraph
-        // stamps voiceGroupIndex - so this is exactly the plain Kahn BFS below
-        // and every existing graph keeps its byte-identical execution order.
+        if (edge.delaySamples <= 0 || graph.feedbackGroup.empty() || edge.srcNode < 0 || edge.dstNode < 0)
+            return false;
+
+        const auto group = graph.feedbackGroup[static_cast<size_t> (edge.srcNode)];
+        return group >= 0 && group == graph.feedbackGroup[static_cast<size_t> (edge.dstNode)];
+    };
+
+    // Ordinary banks need only the grouped sort below. A self-loop would
+    // otherwise disappear when a singleton is contracted into its own class.
+    const bool checkCycles = ! hasGroups
+                          || std::any_of (graph.edges.begin(), graph.edges.end(), [] (const auto& edge)
+                             {
+                                 return edge.srcNode >= 0 && edge.dstNode >= 0 && (edge.delaySamples > 0 || edge.srcNode == edge.dstNode);
+                             })
+                          || std::any_of (graph.eventEdges.begin(), graph.eventEdges.end(), [] (const auto& edge)
+                             {
+                                 return edge.srcNode >= 0 && edge.srcNode == edge.dstNode;
+                             });
+
+    for (int pass = 0; checkCycles && pass < 2; ++pass)
+    {
         std::vector<int> indegree (static_cast<size_t> (numNodes), 0);
         std::vector<std::vector<int>> outEdges (static_cast<size_t> (numNodes));
 
         for (const auto& edge : graph.edges)
         {
-            if (edge.srcNode >= 0 && edge.dstNode >= 0)
+            if (edge.srcNode >= 0 && edge.dstNode >= 0 && ! isHistoryRead (edge))
             {
-                if (edge.delaySamples > 0 && ! graph.feedbackGroup.empty())
-                {
-                    const auto group = graph.feedbackGroup[static_cast<size_t> (edge.srcNode)];
-                    if (group >= 0 && group == graph.feedbackGroup[static_cast<size_t> (edge.dstNode)])
-                        continue;
-                }
-
                 outEdges[static_cast<size_t> (edge.srcNode)].push_back (edge.dstNode);
                 ++indegree[static_cast<size_t> (edge.dstNode)];
             }
@@ -556,6 +627,16 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
 
             // Retry only cyclic graphs, cutting history reads inside each sample kernel.
             graph.feedbackGroup = findFeedbackGroups (outEdges);
+            if (hasGroups)
+            {
+                for (size_t i = 0; i < graph.nodes.size(); ++i)
+                {
+                    const int group = graph.feedbackGroup[i];
+                    if (group >= 0 && graph.nodes[i].voiceGroupIndex != graph.nodes[static_cast<size_t> (group)].voiceGroupIndex)
+                        return error (location, "Feedback cannot cross a voice bank boundary: '" + graph.nodes[i].instanceName + "'");
+                }
+            }
+
             for (const auto& edge : graph.eventEdges)
                 if (edge.srcNode >= 0 && edge.dstNode >= 0
                     && graph.feedbackGroup[static_cast<size_t> (edge.srcNode)] >= 0
@@ -565,15 +646,11 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
                     return;
                 }
 
-            for (size_t i = 0; i < graph.nodes.size(); ++i)
-                if (graph.feedbackGroup[i] >= 0 && graph.nodes[i].subgraphIndex >= 0)
-                {
-                    error (location, "A feedback cycle across a subgraph boundary is not supported");
-                    return;
-                }
-
             continue;
         }
+
+        if (hasGroups)
+            break;
 
         graph.topoOrder = std::move (ready);
         return;
@@ -583,10 +660,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
     // nodes that must stay contiguous in the execution order: the runtime
     // walks the voice loop around the whole group, not per node. Contract each
     // group into one supernode, Kahn the quotient, then expand each supernode
-    // back into its members in the group's own internal topological order. The
-    // group is convex (a cycle through it would have been a cycle through its
-    // placeholder and is already rejected upstream), so a supernode order
-    // always exists; the leftover check below is insurance on that argument.
+    // back into its members in the group's own internal topological order.
     const auto groupIdOf = [&graph] (int nodeIndex)
     {
         return graph.nodes[static_cast<size_t> (nodeIndex)].voiceGroupIndex;
@@ -655,7 +729,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
     };
 
     for (const auto& edge : graph.edges)
-        if (edge.srcNode >= 0 && edge.dstNode >= 0)
+        if (edge.srcNode >= 0 && edge.dstNode >= 0 && ! isHistoryRead (edge))
             contractEdge (edge.srcNode, edge.dstNode);
 
     for (const auto& edge : graph.eventEdges)
@@ -684,10 +758,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         for (const int c : ready)
             emitted[static_cast<size_t> (c)] = true;
 
-        // Any leftover group class is a bank the cycle runs through. Such a
-        // cycle should be unreachable (it would have been a cycle through the
-        // placeholder upstream), but if the pass ordering ever changes, name
-        // the offending wire instead of tripping an assert.
+        // Name the bank and wire when the cycle crosses a group boundary.
         int leftoverGroup = -1;
 
         for (int c = 0; c < classCount; ++c)
@@ -759,14 +830,12 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         }
         else
         {
-            error (location, "Graph feedback cycles are not supported with voice groups");
+            error (location, "The graph contains a cycle after grouping voice banks");
         }
     }
 
     // Expand each class back into node indices. A singleton class is its own
-    // node; a supernode yields its members in the group's internal topological
-    // order, which always exists because the subgraph was cycle-checked on its
-    // own before inlining.
+    // node; a supernode yields its members in instantaneous dependency order.
     std::vector<int> expanded;
     expanded.reserve (static_cast<size_t> (numNodes));
 
@@ -805,7 +874,8 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         };
 
         for (const auto& edge : graph.edges)
-            addInternalEdge (edge.srcNode, edge.dstNode);
+            if (! isHistoryRead (edge))
+                addInternalEdge (edge.srcNode, edge.dstNode);
 
         for (const auto& edge : graph.eventEdges)
             addInternalEdge (edge.srcNode, edge.dstNode);

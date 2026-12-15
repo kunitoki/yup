@@ -84,7 +84,8 @@ private:
     void resolveActivityState (const YdspProcessorDecl& decl, YdspAnalyzedProcessor& proc);
 
     //==============================================================================
-    std::unique_ptr<YdspAnalyzedGraph> analyzeGraph (const YdspGraphDecl& decl, const YdspAnalyzedProgram& program);
+    std::unique_ptr<YdspAnalyzedGraph> analyzeGraph (YdspGraphDecl& decl, const YdspAnalyzedProgram& program);
+    void analyzeGraphEndpoints (YdspGraphDecl& decl, YdspAnalyzedGraph& graph, const std::unordered_map<String, int>& nodeIndexByName);
 
     void analyzeNodeAnnotations (const YdspNodeDecl& decl, YdspAnalyzedNode& node);
     void rebuildTopoOrder (YdspAnalyzedGraph& graph, const YdspLocation& location);

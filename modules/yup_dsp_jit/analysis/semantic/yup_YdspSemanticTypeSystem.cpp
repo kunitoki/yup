@@ -627,7 +627,7 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
 
     for (const int g : graphOrder)
     {
-        const auto& graphDecl = analyzed->ast->graphs[static_cast<size_t> (g)];
+        auto& graphDecl = analyzed->ast->graphs[static_cast<size_t> (g)];
 
         auto gr = analyzeGraph (graphDecl, *analyzed);
 
@@ -635,6 +635,10 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
             return nullptr;
 
         inlineSubgraphs (*gr, graphDecl, analyzedGraphs);
+
+        // Only the flat graph exposes the actual channel dependencies and authored delays.
+        if (! diagnostics.hasErrors())
+            rebuildTopoOrder (*gr, graphDecl.location);
 
         if (diagnostics.hasErrors())
             return nullptr;

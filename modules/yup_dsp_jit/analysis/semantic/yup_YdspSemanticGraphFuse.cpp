@@ -304,7 +304,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
         const auto& node = graph.nodes[static_cast<size_t> (i)];
         if (inFeedback (i) && ! isNodeFusable (i))
         {
-            error (program.ast->graphs.front().location, "Graph feedback requires single-voice sample processors at graph rate without events, activity or declared latency: '" + node.instanceName + "'");
+            error (program.ast->graphs.front().location, "Graph feedback requires sample processors at graph rate without events, activity or declared latency: '" + node.instanceName + "'");
             return;
         }
 

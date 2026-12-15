@@ -77,6 +77,41 @@ const std::vector<float> subgraphInput { 1.0f, 2.0f, -0.5f, 0.25f, 4.0f, 0.0f, -
 
 //==============================================================================
 
+TEST (YdspSubgraphTests, ExposedPortsInheritOverridesAndForwardThroughSubgraphs)
+{
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
+        graph Stage {
+            input amp.in; output amp.out;
+            input amp.g as drive;
+            node amp = Gain (g = 3.0);
+        }
+        graph Main [[ main ]] {
+            node stage = Stage (drive = 4.0);
+            input stage.in as x; output stage.out as y;
+            input stage.drive as master;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 2).wasOk());
+    EXPECT_FLOAT_EQ (4.0f, graph->getParameter ("master"));
+    EXPECT_EQ (graph->getParameterSlot ("master"), graph->getParameterSlot ("stage.amp.g"));
+    EXPECT_EQ ((std::vector<float> { 4, -8 }), subgraphRun (*graph, { 1, -2 }));
+    graph->setParameter ("master", 0.5f);
+    EXPECT_EQ ((std::vector<float> { 1, -2 }), subgraphRun (*graph, { 2, -4 }));
+}
+
+TEST (YdspSubgraphTests, RejectsInvalidPortExposure)
+{
+    for (const auto* exposure : { "input a.out;", "output a.in;", "input a.missing;", "input unknown.in;",
+                                  "input a.g as x;", "input a[1].g;", "input a.g; process = x : a : y;" })
+    {
+        const auto message = subgraphCompileError (String ("graph G { input stream x; output stream y; node a = Gain; ")
+                                                   + exposure + " connection { x -> a.in; a.out -> y; } }");
+        EXPECT_TRUE (message.isNotEmpty()) << exposure;
+    }
+}
+
 TEST (YdspSubgraphTests, InlinesASubgraphUnderTheParentNodeNamePrefix)
 {
     YdspCompiler compiler;
@@ -1055,6 +1090,72 @@ void runInputMidiMonoBlock (YdspAudioGraph& graph,
 }
 
 } // namespace
+
+TEST (YdspSubgraphTests, PerVoiceFeedbackAndSharedFeedbackKeepSeparateHistories)
+{
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
+        processor Note {
+            input event midi; output stream out; state float level;
+            event midi (e: noteOn) { level = e.pitch - 59.0; }
+            process { out = level; }
+        }
+        processor Sum {
+            input stream x, z; output stream y;
+            process { y = x + z; }
+        }
+        processor Limit {
+            input stream x; output stream y;
+            process { y = min (x, 2.0); }
+        }
+        graph Voice {
+            node note = Note; node s = Sum; node limit = Limit;
+            input note.midi; output s.y;
+            connection { note.out -> s.x; s.y -> limit.x; limit.y -> [1] -> s.z; }
+        }
+        graph Main [[ main ]] {
+            node v = Voice[4]; node mix = Sum;
+            input v.midi; output mix.y;
+            connection { v.y -> mix.x; mix.y -> [1] -> mix.z; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    MidiBuffer events;
+    events.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 0);
+    events.addEvent (MidiMessage::noteOn (1, 61, 0.8f), 2);
+    std::vector<float> out;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        graph->reset();
+        runMidiMonoBlock (*graph, &events, out, 4);
+        EXPECT_EQ ((std::vector<float> { 1, 3, 8, 15 }), out);
+        runMidiMonoBlock (*graph, nullptr, out, 2);
+        EXPECT_EQ ((std::vector<float> { 22, 29 }), out);
+    }
+}
+
+TEST (YdspSubgraphTests, RejectsFeedbackFromTheVoiceMixBackIntoIndividualVoices)
+{
+    const auto message = subgraphCompileError (R"YDSP(
+        processor Note {
+            input event midi; output stream out; state float level;
+            event midi (e: noteOn) { level = e.pitch; }
+            process { out = level; }
+        }
+        graph Voice {
+            node note = Note; node gain = Gain;
+            input note.midi; input gain.in; output gain.out;
+            connection { note.out -> gain.in; }
+        }
+        graph Main [[ main ]] {
+            node v = Voice[4]; node mix = Gain;
+            input v.midi; output mix.out;
+            connection { v.out -> mix.in; mix.out -> [1] -> v.in; }
+        }
+    )YDSP");
+    EXPECT_TRUE (message.contains ("voice bank boundary")) << message;
+}
 
 TEST (YdspSubgraphTests, NestedVoiceBanksMultiplyCapacityAndKeepSiblingGroupsIndependent)
 {

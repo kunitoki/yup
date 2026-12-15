@@ -32,7 +32,23 @@ protected:
         return String (R"YDSP(
             processor Sum { input stream x, z; output stream y; process { y = x + z; } }
             processor Half { input stream x; output stream y; process { y = x * 0.5; } }
-            graph G { input stream x; output stream y;
+            graph Stage {
+                node s = Sum;
+                input s.x;
+                input stream z;
+                output s.y;
+                connection { z -> [2] -> s.z; }
+            }
+            graph Wrapper { node stage = Stage; input stage.x; input stage.z; output stage.y; }
+            graph Scale { node h = Half; input h.x; output h.y; }
+            graph Routed {
+                node s = Sum;
+                input s.x; input s.z;
+                output s.y;
+                input stream send; output stream back;
+                connection { send -> [2] -> back; }
+            }
+            graph G [[ main ]] { input stream x; output stream y;
         )YDSP") + body + " }";
     }
 
@@ -80,6 +96,31 @@ TEST_F (YdspGraphFeedbackTests, DelayedEdgesReadHistoryBeforeWritingTheCurrentSa
     checkEcho ("node h = Half; node s = Sum; connection { x -> s.x; s.y -> h.x; h.y -> [3] -> s.z; s.y -> y; }", 3, 0.5f);
     checkEcho ("node s = Sum; connection { x -> s.x; s.y -> [5] -> s.z; s.y -> y; }", 5, 1.0f);
     checkEcho ("node h = Half; node s = Sum; connection { x -> s.x; s.y -> [2] -> h.x; h.y -> [3] -> s.z; s.y -> y; }", 5, 0.5f);
+}
+
+TEST_F (YdspGraphFeedbackTests, ResolvesFeedbackAfterInliningNestedPorts)
+{
+    checkEcho ("node s = Wrapper; connection { x -> s.x; s.y -> s.z; s.y -> y; }", 2, 1.0f);
+    checkEcho ("node s = Wrapper; connection { x -> s.x; s.y -> [3] -> s.z; s.y -> y; }", 5, 1.0f);
+    checkEcho ("node s = Wrapper; node h = Scale; connection { x -> s.x; s.y -> h.x; h.y -> s.z; s.y -> y; }", 2, 0.5f);
+    checkEcho ("node s = Wrapper; node h = Scale; process = x : s ~ h : y;", 3, 0.5f);
+    checkEcho ("node s = Routed; connection { x -> s.x; s.y -> s.send; s.back -> [1] -> s.z; s.y -> y; }", 3, 1.0f);
+}
+
+TEST_F (YdspGraphFeedbackTests, RejectsWireOnlyLoopsAndOverflowingSplicedDelays)
+{
+    YdspCompiler compiler;
+    EXPECT_FALSE (compiler.compile (patch ("node s = Routed; connection { x -> s.x; x -> s.z; s.back -> s.send; s.y -> y; }")).wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("wire-only")) << compiler.getDiagnostics().toString();
+    EXPECT_FALSE (compiler.compile (patch ("node s = Wrapper; connection { x -> s.x; s.y -> [2147483647] -> s.z; s.y -> y; }")).wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("Combined stream delay")) << compiler.getDiagnostics().toString();
+}
+
+TEST_F (YdspGraphFeedbackTests, RejectsInstantaneousCycleAcrossSubgraphPorts)
+{
+    YdspCompiler compiler;
+    EXPECT_FALSE (compiler.compile (patch ("node s = Sum; node h = Scale; connection { x -> s.x; s.y -> h.x; h.y -> s.z; s.y -> y; }")).wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("zero-delay")) << compiler.getDiagnostics().toString();
 }
 
 TEST_F (YdspGraphFeedbackTests, RejectsRateConversionInsideTheCycle)

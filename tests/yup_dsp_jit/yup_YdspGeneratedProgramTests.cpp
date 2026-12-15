@@ -416,7 +416,7 @@ TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries
     Rendering patch (std::move (instance).getValue());
     ASSERT_TRUE (patch.graph.prepare (48000.0, blockSize).wasOk());
     ASSERT_EQ (2u, patch.inputs.size());
-    ASSERT_EQ (8u, patch.outputs.size());
+    ASSERT_EQ (9u, patch.outputs.size());
 
     const std::vector<float> bases { -1, -0.5f, 0.25f, 0.5f, -0.25f, 1, -0.5f, -1, 0 };
     const std::vector<float> exponents { 5, 2, -2, 3, 3, 0, -1, 4, 2 };
@@ -443,14 +443,32 @@ TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries
     }
 }
 
+TEST_F (YdspGeneratedProgramTests, VoiceFeedbackContinuesAcrossStaggeredNotes)
+{
+    auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 4).wasOk());
+    ASSERT_EQ (9u, patch.outputs.size());
+    MidiBuffer notes;
+    notes.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 0);
+    notes.addEvent (MidiMessage::noteOn (1, 61, 0.8f), 2);
+    ASSERT_EQ (YdspProcessResult::ok, patch.render (notes, 4));
+    const auto& wet = std::get<std::vector<float>> (patch.outputs.back());
+    EXPECT_EQ (1.0f, wet[0]);
+    EXPECT_EQ (1.5f, wet[1]);
+    EXPECT_EQ (3.75f, wet[2]);
+    EXPECT_EQ (4.875f, wet[3]);
+}
+
 TEST_F (YdspGeneratedProgramTests, CustomEventFieldsArriveAtTheEmittingSample)
 {
     auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
     Rendering patch (std::move (instance).getValue());
     ASSERT_TRUE (patch.graph.prepare (48000.0, 4).wasOk());
-    ASSERT_EQ (8u, patch.outputs.size());
-    const auto& held = std::get<std::vector<float>> (patch.outputs.back());
+    ASSERT_EQ (9u, patch.outputs.size());
+    const auto& held = std::get<std::vector<float>> (patch.outputs[7]);
     for (int pass = 0; pass < 2; ++pass)
     {
         patch.graph.reset();
@@ -475,7 +493,7 @@ TEST_F (YdspGeneratedProgramTests, FilterArrayKeepsIndependentHistoriesAcrossBlo
     Rendering patch (std::move (instance).getValue());
     ASSERT_TRUE (patch.graph.prepare (48000.0, 33).wasOk());
     ASSERT_EQ (2u, patch.inputs.size());
-    ASSERT_EQ (8u, patch.outputs.size());
+    ASSERT_EQ (9u, patch.outputs.size());
     auto& input = std::get<std::vector<float>> (patch.inputs[0]);
     auto& impulse = std::get<std::vector<float>> (patch.inputs[1]);
     const auto& output = std::get<std::vector<float>> (patch.outputs[5]);
