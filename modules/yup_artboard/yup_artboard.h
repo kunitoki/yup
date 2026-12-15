@@ -26,7 +26,7 @@
 
     ID:                   yup_artboard
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP Artboard
     description:          Rive artboards as components, with state machines, node access and ViewModel data binding.
     website:              https://github.com/kunitoki/yup

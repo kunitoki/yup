@@ -44,7 +44,7 @@
 
     ID:                 yup_audio_basics
     vendor:             yup
-    version:            2.0.1
+    version:            3.0.0
     name:               YUP audio and MIDI data classes
     description:        Classes for audio buffer manipulation, midi message handling, synthesis, etc.
     website:            https://github.com/kunitoki/yup

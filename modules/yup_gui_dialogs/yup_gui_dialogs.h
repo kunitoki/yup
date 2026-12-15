@@ -26,7 +26,7 @@
 
     ID:                   yup_gui_dialogs
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP GUI Dialogs
     description:          The YUP dialog window, native file chooser and native message box.
     website:              https://github.com/kunitoki/yup

@@ -26,7 +26,7 @@
 
     ID:                   yup_cmajor
     vendor:               yup
-    version:              2.0.1
+    version:              3.0.0
     name:                 YUP Cmajor
     description:          Runs the C++ generated from Cmajor patches as YUP audio processors.
     website:              https://github.com/kunitoki/yup

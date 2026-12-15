@@ -49,7 +49,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 STANDARD_HEADER = ROOT / "modules/yup_core/system/yup_StandardHeader.h"
 MODULE_HEADERS = sorted(ROOT.glob("modules/yup_*/yup_*.h"))
-PACKAGE_JSON = sorted(ROOT.glob("modules/**/package.json"))
+PACKAGE_JSON = sorted(
+    list(ROOT.glob("modules/tools/*/package.json"))
+    + list(ROOT.glob("modules/tools/*/package-lock.json"))
+)
 CMAKE_FILES = sorted(
     list(ROOT.glob("tests/CMakeLists.txt"))
     + list(ROOT.glob("cmake/tools/*/CMakeLists.txt"))
