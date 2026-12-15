@@ -47,6 +47,11 @@ layouts (e.g. PFFFT's `[DC, Nyquist, re1, im1, ...]`, Ooura's real-DFT packing)
 internally, presenting the same interleaved format to the caller for every
 backend.
 
+Buffers may have any alignment. The PFFFT backend transforms directly those
+aligned to a SIMD vector of four values (16 bytes for `float`, 32 for `double`),
+such as the channels of an `AudioBuffer`, and copies the others through aligned
+buffers of its own.
+
 ### Scaling
 
 `FFTScaling` selects how transforms are normalized:

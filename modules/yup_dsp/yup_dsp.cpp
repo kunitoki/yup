@@ -63,7 +63,6 @@
 
 #if ! YUP_FFT_FOUND_BACKEND && YUP_ENABLE_PFFFT && YUP_MODULE_AVAILABLE_pffft_library
 #include <pffft_library/pffft_library.h>
-#include <pffft_library/pffft_double.h>
 #define YUP_FFT_USING_PFFFT 1
 #define YUP_FFT_FOUND_BACKEND 1
 #endif
