@@ -190,6 +190,7 @@ struct YdspStmt
     std::unique_ptr<YdspStmt> elseStmt;
 
     // forStmt
+    bool isStaticFor = false;
     String name;
     std::unique_ptr<YdspExpr> startExpr;
     std::unique_ptr<YdspExpr> endExpr;
@@ -479,9 +480,13 @@ struct YdspGraphDecl
     YdspGraphDecl (YdspGraphDecl&&) = default;
     YdspGraphDecl& operator= (YdspGraphDecl&&) = default;
 
+    /** Copies the parsed graph before binding its child nodes. */
+    YdspGraphDecl clone() const;
+
     String name;
     YdspLocation location;
 
+    std::vector<std::pair<String, int>> constants;
     std::vector<YdspEndpointDecl> endpoints;
     std::vector<YdspNodeDecl> nodes;
     std::unordered_map<String, int> streamWidths; // Original buses after expansion to mono endpoints.

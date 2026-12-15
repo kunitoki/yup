@@ -232,26 +232,33 @@ YdspNodeDecl cloneNode (const YdspNodeDecl& node)
     return copy;
 }
 
-YdspGraphDecl cloneGraph (const YdspGraphDecl& graph)
+} // namespace
+
+YdspGraphDecl YdspGraphDecl::clone() const
 {
     YdspGraphDecl copy;
-    copy.name = graph.name;
-    copy.location = graph.location;
+    copy.name = name;
+    copy.location = location;
+    copy.constants = constants;
+    copy.streamWidths = streamWidths;
 
-    for (const auto& endpoint : graph.endpoints)
+    for (const auto& endpoint : endpoints)
         copy.endpoints.push_back (cloneEndpoint (endpoint));
 
-    for (const auto& node : graph.nodes)
+    for (const auto& node : nodes)
         copy.nodes.push_back (cloneNode (node));
 
-    copy.annotations = graph.annotations;
-    copy.isImported = graph.isImported;
-    copy.bodyKind = graph.bodyKind;
-    copy.connections = graph.connections;
-    copy.algebraRoot = graph.algebraRoot != nullptr ? YdspExprFactory::clone (*graph.algebraRoot) : nullptr;
+    copy.annotations = annotations;
+    copy.isImported = isImported;
+    copy.bodyKind = bodyKind;
+    copy.connections = connections;
+    copy.algebraRoot = algebraRoot != nullptr ? YdspExprFactory::clone (*algebraRoot) : nullptr;
 
     return copy;
 }
+
+namespace
+{
 
 YdspLetDecl cloneLet (const YdspLetDecl& decl)
 {
@@ -280,7 +287,7 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
         copy->processors.push_back (std::move (*processor.clone()));
 
     for (const auto& graph : program.graphs)
-        copy->graphs.push_back (cloneGraph (graph));
+        copy->graphs.push_back (graph.clone());
 
     for (const auto& processor : program.synthesizedProcessors)
         copy->synthesizedProcessors.push_back (processor->clone());

@@ -139,7 +139,8 @@ public:
         midiOut collects latency-compensated graph output events.
         All nodes and event handlers use the same request.transport snapshot
         across splits, defaulting to 120 BPM, stopped, 4/4 and zero positions.
-        When playing, positions advance from that snapshot in host time.
+        When playing, timeline positions advance from that snapshot in host time
+        without wrapping at the reported loop end.
 
         Validation completes before consuming parameter updates or changing
         state, event queues, counters or output buffers. Invalid requests return

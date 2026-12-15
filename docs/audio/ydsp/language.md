@@ -697,7 +697,7 @@ Arrays of vectors are not supported. For runtime indexing, use a scalar array.
 ### 2.5 Statements
 
 ```ebnf
-statement = assignment | ["static"] if_statement | match_statement | for_statement
+statement = assignment | ["static"] if_statement | match_statement | ["static"] for_statement
           | local_declaration | block ;
 ```
 
@@ -708,6 +708,7 @@ statement = assignment | ["static"] if_statement | match_statement | for_stateme
 - `static if (constant) statement [else statement]` selects a branch at compile time.
 - `match (expression) { pattern => { statements }, _ => { statements } }`.
 - `for ident in start .. end statement` - see [2.6](#26-loops).
+- `static for ident in 0 .. N statement` expands the body at compile time.
 - Local declarations: `let ident = expr;` or `type ident [= expr];`.
   The type may also be a [scalar-field struct](#struct-values).
 - `{ statement* }` blocks introduce a scope.
@@ -782,6 +783,30 @@ optimizer (see [7](#7-realtime-safety-and-the-execution-report)).
 
 The loop variable is scoped to the body: it is not visible after the loop, and
 sibling loops may reuse the same name.
+
+#### Compile-time loops
+
+Use `static for` for small, fixed repetitions. For example, to sum all but
+the first element of a fixed state array:
+
+```ydsp
+float sum = 0.0;
+static for i in 0..size (buf) {
+    static if (i > 0) { sum += buf[i]; }
+}
+```
+
+The lower bound must fold to zero and the exclusive upper bound to a
+non-negative integer, using the [program constant](#10-program-constants)
+rules. Processor constants and outer static indices work; `blockSize` does
+not. Each copy has its own scope, with the index replaced by an integer
+literal before nested `static if` and `static for` statements are resolved.
+No runtime loop remains. A zero-trip body must parse but is not checked.
+
+Each loop permits at most 256 iterations. Across the program, including
+specializations and nested expansions, the compiler copies at most 16,384
+statement and expression nodes, counting even branches later discarded by
+`static if`. Use ordinary `for` for larger loops.
 
 #### Automatic vectorization
 
@@ -942,6 +967,9 @@ Built-in constants:
 | `samplePeriod` | `float32` | `1 / sampleRate` - seconds per sample |
 | `hostTempo` | `float32` | host tempo in beats per minute, default `120.0` |
 | `hostPlaying` | `bool` | host transport running, default `false` |
+| `hostRecording`, `hostLooping` | `bool` | host recording and loop flags, default `false` |
+| `hostLoopStart`, `hostLoopEnd` | `float64` | loop boundaries in quarter notes, both default to `0.0` |
+| `hostHasLoopPoints` | `bool` | the host supplied a finite loop range with start strictly before end |
 | `hostPpq` | `float64` | play position in quarter notes, default `0.0` |
 | `hostBarStart` | `float64` | start of the current bar in quarter notes, default `0.0` |
 | `hostNumerator`, `hostDenominator` | `int32` | time signature, default `4/4` |
@@ -965,10 +993,16 @@ mute or reset a patch: use it to decide whether to advance a sequencer.
 #### Host transport
 
 Each host block starts from a fresh snapshot, including after seeks or loops.
-Tempo, playing state and meter stay fixed until the next snapshot. There is no
-tempo map or mid-block loop detection. Preparation and reset use the defaults.
+Tempo, transport flags, loop points and meter stay fixed until the next snapshot.
+There is no tempo map. Preparation and reset use the defaults.
 Invalid tempo, non-finite PPQ or bar start, and non-positive time signature
 components count as missing. Missing positions stay zero even during playback.
+
+Check `hostLooping && hostHasLoopPoints` for an enabled loop with known bounds.
+The host can supply a range while looping is off, or enable looping without a
+valid range. Negative starts are valid. Crossing `hostLoopEnd` does not wrap
+PPQ, bar start or sample time mid-block. A jump takes effect when the host
+supplies a new snapshot.
 
 While playing, sample-mode code reads positions at the current sample, handlers
 at the triggering event, and `process block` at the start of its current
@@ -2143,6 +2177,42 @@ consequences:
   resulting wire carries its own sum of the delays on the path it stands for.
 - A subgraph may instantiate further subgraphs. A graph that reaches itself,
   directly or transitively, is a compile error naming the loop.
+
+#### Compile-time graph parameters
+
+Give a graph an integer setting to configure its children without adding a
+host parameter. For example, using `Echo` from section 2:
+
+```ydsp
+graph Tap (N: int = 4) {
+    node echo = Echo (N = N);
+    input echo.in as x;
+    output echo.out as y;
+}
+graph Pair [[ main ]] {
+    node early = Tap;
+    node late = Tap (N = 64);
+    input stream x;
+    output early.y as first;
+    output late.y as second;
+    connection { x -> early.x; x -> late.x; }
+}
+```
+
+`early` uses the four-sample default. In `Echo (N = N)`, the left `N` names
+the processor setting and the right `N` comes from `Tap`. You can also
+forward a setting to another graph or an inline processor. An entry graph
+uses its defaults.
+
+Graph parameters take `int` or `int32`, not `type`. Each needs a non-negative
+int32 literal default. Override it on a `node` with a literal, an integer
+program constant or an enclosing graph parameter. Node array sizes, voice
+counts and channel counts still require literals. Equal settings reuse a
+graph definition, not state. The program may add up to 64 graph variants
+beyond the first configuration of each graph, separate from the processor
+limit. Changing arguments cannot make recursive instantiation legal.
+
+#### Subgraph restrictions
 
 Because the mechanism is inlining rather than runtime nesting, the runtime
 mechanisms that remain unsupported on a subgraph node are rejected, each with

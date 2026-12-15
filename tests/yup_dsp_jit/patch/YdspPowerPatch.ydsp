@@ -60,7 +60,7 @@ processor Filter (Taps: int = 8, Sample: type = float64) {
     }
 
     init {
-        for i in 0..size (weights) { weights[i] = Sample (i + 1); }
+        static for i in 0..Taps { weights[i] = Sample (i + 1); }
     }
 
     process {
@@ -110,10 +110,10 @@ processor Hold {
     process { out = held; }
 }
 
-graph FilterPair {
+graph FilterPair (Length: int = 8) {
     input stream in[2];
     output stream out[2];
-    node filter[2] = Filter (Taps = 16, Sample = float32);
+    node filter[2] = Filter (Taps = Length, Sample = float32);
     process = in : (filter[0], _) : (_, filter[1]) : out;
 }
 
@@ -145,7 +145,7 @@ graph YdspPowerPatch [[ main ]] {
     input stream signals[2];
     output stream y, z, expOut, logOut, echoOut, filtered[2], held;
     node powers = Powers;
-    node filter = FilterPair;
+    node filter = FilterPair (Length = 16);
     node echo = EchoStage;
     node trigger = Trigger;
     node hold = Hold;

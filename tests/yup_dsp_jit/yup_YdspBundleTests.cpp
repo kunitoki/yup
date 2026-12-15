@@ -188,7 +188,7 @@ TEST (YdspBundleTests, RejectsOldLanguageVersionWithParameterMigrationDiagnostic
     EXPECT_TRUE (loaded.getErrorMessage().contains ("'input value' has been replaced by 'input parameter'"));
 }
 
-TEST (YdspBundleTests, RejectsPreTransportRuntimeAndNativeContexts)
+TEST (YdspBundleTests, RejectsRuntimeAndNativeContextsWithoutLoopPoints)
 {
     YdspCompiler compiler;
     auto compiled = compiler.compileBundle (simplePatch, {});
@@ -201,7 +201,7 @@ TEST (YdspBundleTests, RejectsPreTransportRuntimeAndNativeContexts)
     for (const auto offset : { 36, 40 })
     {
         const auto current = data[offset];
-        data[offset] = offset == 36 ? 3 : 2;
+        data[offset] = offset == 36 ? 4 : 3;
         const auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
         ASSERT_TRUE (loaded.failed());
         EXPECT_TRUE (loaded.getErrorMessage().contains ("runtime ABI"));

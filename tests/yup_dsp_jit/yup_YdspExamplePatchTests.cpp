@@ -186,6 +186,85 @@ protected:
     }
 
     template <typename Sample>
+    void checkUnitsLibrary (const char* type)
+    {
+        const auto source = String (R"YDSP(
+            import math.Units as units;
+            processor Probe {
+                input stream Scalar pitch;
+                input stream Scalar frequency;
+                input stream Scalar level;
+                input stream Scalar amplitude;
+                input stream Scalar seconds;
+                input stream Scalar samples;
+                output stream Scalar hzOut;
+                output stream Scalar midiOut;
+                output stream Scalar amplitudeOut;
+                output stream Scalar dbOut;
+                output stream Scalar samplesOut;
+                output stream Scalar secondsOut;
+                process {
+                    hzOut = units.midiToHz (pitch);
+                    midiOut = units.hzToMidi (frequency);
+                    amplitudeOut = units.dbToAmplitude (level);
+                    dbOut = units.amplitudeToDb (amplitude);
+                    samplesOut = units.secondsToSamples (seconds, Scalar (sampleRate));
+                    secondsOut = units.samplesToSeconds (samples, Scalar (sampleRate));
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.pitch;
+                input p.frequency;
+                input p.level;
+                input p.amplitude;
+                input p.seconds;
+                input p.samples;
+                output p.hzOut;
+                output p.midiOut;
+                output p.amplitudeOut;
+                output p.dbOut;
+                output p.samplesOut;
+                output p.secondsOut;
+            }
+        )YDSP").replace ("Scalar", type);
+
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = false;
+        auto compiled = compiler.compile (source, options, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+
+        constexpr int frames = 4;
+        const Sample pitch[] { 57, 69, 81, 69.5 };
+        const Sample frequency[] { 220, 440, 880, Sample (440 * std::exp2 (1.0 / 24)) };
+        const Sample level[] { -20, 0, 20, -40 };
+        const Sample amplitude[] { Sample (0.1), 1, 10, Sample (0.01) };
+        const Sample seconds[] { -0.125, 0, 0.125, 1 };
+        const Sample samples[] { -5512.5, 0, 5512.5, 44100 };
+        const YdspInputBuffer inputs[] { Span<const Sample> (pitch), Span<const Sample> (frequency),
+                                         Span<const Sample> (level), Span<const Sample> (amplitude),
+                                         Span<const Sample> (seconds), Span<const Sample> (samples) };
+        Sample rendered[6][frames] {};
+        std::vector<YdspOutputBuffer> outputs;
+        for (auto& channel : rendered)
+            outputs.emplace_back (Span<Sample> (channel, frames));
+
+        ASSERT_TRUE (graph.prepare (44100.0, frames).wasOk());
+        ASSERT_EQ (YdspProcessResult::ok, graph.process (YdspProcessRequest { inputs, outputs, frames }));
+
+        const Sample* expected[] { frequency, pitch, amplitude, level, samples, seconds };
+        for (int channel = 0; channel < 6; ++channel)
+            for (int i = 0; i < frames; ++i)
+            {
+                SCOPED_TRACE (::testing::Message() << "channel=" << channel << ", frame=" << i);
+                const auto value = expected[channel][i];
+                EXPECT_NEAR (value, rendered[channel][i], 8 * std::numeric_limits<Sample>::epsilon() * std::abs (value));
+            }
+    }
+
+    template <typename Sample>
     void checkComplexLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
@@ -269,6 +348,16 @@ protected:
 };
 
 //==============================================================================
+
+TEST_F (YdspExamplePatchTests, ImportsAndRendersUnitsFloat32)
+{
+    checkUnitsLibrary<float> ("float32");
+}
+
+TEST_F (YdspExamplePatchTests, ImportsAndRendersUnitsFloat64)
+{
+    checkUnitsLibrary<double> ("float64");
+}
 
 TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat32)
 {

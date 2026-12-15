@@ -109,7 +109,7 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.ydsp", "match": "\\b(?:static(?=\\s+if\\b)|if|else|for|return|match)\\b" },
+        { "name": "keyword.control.ydsp", "match": "\\b(?:static(?=\\s+(?:if|for)\\b)|if|else|for|return|match)\\b" },
         {
           "name": "keyword.declaration.ydsp",
           "match": "\\b(?:processor|graph|node|input|output|connection|process|event|func|init|struct|state|import|declare|as|let)\\b"
@@ -121,7 +121,7 @@
         { "name": "constant.language.ydsp", "match": "\\b(?:true|false)\\b" },
         {
           "name": "constant.language.ydsp",
-          "match": "\\b(?:blockSize|e|host(?:BarStart|Denominator|Numerator|Playing|Ppq|Tempo|TimeInSamples|Has(?:BarStart|Position|Ppq|Tempo|TimeInSamples|TimeSignature))|pi|samplePeriod|sampleRate)\\b"
+          "match": "\\b(?:blockSize|e|host(?:BarStart|Denominator|LoopEnd|Looping|LoopStart|Numerator|Playing|Ppq|Recording|Tempo|TimeInSamples|Has(?:BarStart|LoopPoints|Position|Ppq|Tempo|TimeInSamples|TimeSignature))|pi|samplePeriod|sampleRate)\\b"
         }
       ]
     },

@@ -82,6 +82,7 @@ private:
     void parseProgramConstant (YdspProgram& program);
     YdspEnumDecl parseEnum();
     std::unique_ptr<YdspProcessorDecl> parseProcessor();
+    void parseParameters (std::vector<std::pair<String, int>>& constants, YdspProcessorDecl* processor);
     std::unique_ptr<YdspGraphDecl> parseGraph();
 
     //==============================================================================

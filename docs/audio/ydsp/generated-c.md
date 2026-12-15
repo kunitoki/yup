@@ -123,7 +123,7 @@ events, MPE and latency behave as for a JIT-compiled patch.
 | `output event` endpoints of the graph | The MIDI output, sample accurate. |
 | `input parameter` endpoints | Parameters, with their qualified name as ID: `cutoff` for one of the graph, `filter.cutoff` for one of a node. |
 | `output parameter` endpoints | Read-only meter parameters, from 0 to 1. |
-| [Host transport](language.md#host-transport) | Tempo, playing state, meter, PPQ, bar start and timeline samples from `AudioProcessContext::playHead`, read once even across chunks. Check the `hostHas…` flags for missing data. |
+| [Host transport](language.md#host-transport) | Tempo, play/record/loop flags, loop points, meter, PPQ, bar start and timeline samples from `AudioProcessContext::playHead`, read once even across chunks. Check the `hostHas…` flags for missing data. |
 
 A parameter takes its name from `name`, its range from `min`, `max` and `step`,
 its skew from `mid`, its unit from `unit`, and becomes an enumerated one with

@@ -27,7 +27,7 @@
 /** Bumped whenever the contexts below, or what a generated kernel expects of
     yup_YdspKernelSupport.h, change: a kernel generated for another revision
     then fails to compile instead of misbehaving. */
-#define YDSP_KERNEL_ABI_REVISION 2
+#define YDSP_KERNEL_ABI_REVISION 3
 
 #if defined(__cplusplus)
 #define YDSP_ABI_DEFAULT(value) = value
@@ -62,6 +62,11 @@ typedef struct YdspKernelTransport
     int32_t hostHasTimeInSamples YDSP_ABI_DEFAULT (0);
     int32_t advanceBar YDSP_ABI_DEFAULT (0);
     int32_t advanceSamples YDSP_ABI_DEFAULT (0);
+    double hostLoopStart YDSP_ABI_DEFAULT (0.0);
+    double hostLoopEnd YDSP_ABI_DEFAULT (0.0);
+    int32_t hostRecording YDSP_ABI_DEFAULT (0);
+    int32_t hostLooping YDSP_ABI_DEFAULT (0);
+    int32_t hostHasLoopPoints YDSP_ABI_DEFAULT (0);
 } YdspKernelTransport;
 
 //==============================================================================

@@ -89,8 +89,8 @@ source-only bundles must be regenerated.
 | Field | Encoding | Current value |
 |---|---|---|
 | Language version | int32 | 5 |
-| Graph/runtime ABI | int32 | 4 |
-| Native ABI | int32 | 3 |
+| Graph/runtime ABI | int32 | 5 |
+| Native ABI | int32 | 4 |
 | Codegen revision | int32 | 17 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
@@ -103,9 +103,14 @@ loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
 
-Graph/runtime ABI 4 and native ABI 3 append the host transport snapshot to
-kernel and event contexts. Regenerate older bundles and generated C patches
-(kernel ABI revision 2). The container format is unchanged.
+Graph/runtime ABI 5 and native ABI 4 extend `YdspKernelTransport` in both
+kernel and event contexts with two `float64` loop points and three `int32`
+flags for recording, looping and loop point availability. Regenerate older
+bundles and generated C patches (kernel ABI revision 3). The container
+format is unchanged.
+
+Graph/runtime ABI 4 and native ABI 3 appended the host transport snapshot to
+kernel and event contexts (kernel ABI revision 2).
 
 Graph/runtime ABI 3 expands each event input's handler table from seven
 to eleven slots for program-defined shapes. Regenerate older bundles and
@@ -128,8 +133,9 @@ Codegen revision 14 keeps the source value of a float literal that adapts to a
 Widening an actual `float32` value is unchanged. Regenerate older bundles.
 
 Language version 5 adds scoped integer enums, function overloads, generic
-floating-point helpers, tuple and struct results, `static if`, processor
-specialization by primitive type and integer constants, scalar-field value
+floating-point helpers, tuple and struct results, `static if`, `static for`,
+integer graph parameters, processor specialization by primitive type and
+integer constants, scalar-field value
 structs, fixed float vectors in locals, state and function signatures, read-only
 array views and slices, node arrays, stream buses, exposed
 node ports, causal stream feedback and custom event shapes.

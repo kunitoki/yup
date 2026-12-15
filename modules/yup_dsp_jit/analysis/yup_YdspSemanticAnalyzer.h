@@ -60,8 +60,8 @@ private:
     //==============================================================================
     void preprocessProgram (YdspProgram& program);
     void resolveProgramConstants (YdspProgram& program);
-    void specializeProcessors (YdspProgram& program);
-    void resolveStaticIfsAndCheckShadowing (YdspProgram& program);
+    void specializeDeclarations (YdspProgram& program);
+    void resolveStaticStatementsAndCheckShadowing (YdspProgram& program);
     void substituteConstants (YdspExpr& expr) const;
     void substituteConstants (YdspStmt& stmt) const;
     void substituteConstants (const std::vector<YdspStmtPtr>& body) const;

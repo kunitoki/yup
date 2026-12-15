@@ -107,6 +107,7 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
     copy->cond = expr (source.cond);
     copy->thenStmt = stmt (source.thenStmt);
     copy->elseStmt = stmt (source.elseStmt);
+    copy->isStaticFor = source.isStaticFor;
     copy->startExpr = expr (source.startExpr);
     copy->endExpr = expr (source.endExpr);
     copy->body = stmt (source.body);

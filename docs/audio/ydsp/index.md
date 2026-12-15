@@ -40,6 +40,44 @@ maintain as C++ templates.
 Both live side by side: a `YdspAudioGraph` is just another processor inside an
 audio graph, next to filters, dynamics and oscillators written in C++.
 
+## Pitch, level and time
+
+Copy `examples/graphics/data/synths/math/Units.ydsp` to `math/Units.ydsp`
+beside your patch. For a project manifest, include it in `sources`. These
+are ordinary YDSP functions, with no extra runtime dependency.
+
+```ydsp
+import math.Units as units;
+
+processor Convert {
+    input stream pitch;
+    input stream levelDb;
+    input stream seconds;
+    output stream frequency;
+    output stream gain;
+    output stream delaySamples;
+    process {
+        frequency = units.midiToHz (pitch);
+        gain = units.dbToAmplitude (levelDb);
+        delaySamples = units.secondsToSamples (seconds, sampleRate);
+    }
+}
+```
+
+- `midiToHz(pitch)` and `hzToMidi(hz)` use 12 equal semitones per octave,
+  with MIDI 69 at 440 Hz. Pitch can be fractional and is not clamped to
+  0-127. Supply strictly positive Hz.
+- `dbToAmplitude(db)` and `amplitudeToDb(amplitude)` use amplitude ratios,
+  not power: 0 dB gives 1, -20 dB gives 0.1. Supply a strictly positive
+  amplitude. For silence, choose a floor before taking the logarithm.
+- `secondsToSamples(seconds, rate)` and `samplesToSeconds(samples, rate)`
+  take a strictly positive rate in Hz. Offsets can be negative and sample
+  counts are not rounded.
+
+Use finite `float32` or `float64` arguments of the same width. Results have
+that width too. For `float64` offsets, pass `float64 (sampleRate)`. The
+functions do not check domains or guard against overflow or underflow.
+
 ## Complex arithmetic
 
 Copy `examples/graphics/data/synths/math/Complex.ydsp` to `math/Complex.ydsp`

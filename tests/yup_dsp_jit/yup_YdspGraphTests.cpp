@@ -436,7 +436,10 @@ TEST (YdspJitGraphTests, TransportSnapshotSurvivesAutomationAndEventSplits)
             input parameter float offset = 0.0;
             output stream out;
             state float captured = 0.0;
-            event notes (e: noteOn) { captured = hostPlaying ? float (hostPpq) : -hostTempo; }
+            event notes (e: noteOn) {
+                let active = hostPlaying && hostRecording && hostLooping && hostHasLoopPoints;
+                captured = active && hostLoopStart < hostLoopEnd ? float (hostPpq) : -hostTempo;
+            }
             process { out = (hostPlaying ? hostTempo : -hostTempo) + captured + offset; }
         }
         processor Position {
@@ -495,6 +498,9 @@ TEST (YdspJitGraphTests, TransportSnapshotSurvivesAutomationAndEventSplits)
     position.setPpqPositionOfLastBarStart (0.0);
     position.setBpm (60.0);
     position.setIsPlaying (true);
+    position.setIsRecording (true);
+    position.setIsLooping (true);
+    position.setLoopPoints (AudioPlayHead::LoopPoints { 0.0, 3.5 });
     request.transport = &position;
     request.transportSampleOffset = 56;
 #if YUP_ENABLE_ALLOCATION_HOOKS
@@ -518,7 +524,20 @@ TEST (YdspJitGraphTests, TransportSnapshotSurvivesAutomationAndEventSplits)
 
     request.automation = {};
     request.eventInputs = {};
+    position.setPpqPosition (0.0);
+    position.setTimeInSamples (0);
+    request.transportSampleOffset = 0;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_DOUBLE_EQ (0.0, beats.front());
+    EXPECT_DOUBLE_EQ (16.0 / 512.0, beats.back());
+    EXPECT_DOUBLE_EQ (0.0, bars.front());
+    EXPECT_EQ (0, timeline.front());
+
+    position.setPpqPosition (3.375);
+    position.setTimeInSamples (origin);
+    request.transportSampleOffset = 56;
     position.setIsPlaying (false);
+    position.setIsRecording (false);
     graph->setParameterBySlot (step.parameterSlot, 0.0f);
     for (double bpm : { 0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::max() })
     {
@@ -547,6 +566,65 @@ TEST (YdspJitGraphTests, TransportSnapshotSurvivesAutomationAndEventSplits)
 
     request.transportSampleOffset = -1;
     EXPECT_EQ (YdspProcessResult::invalidArgument, graph->process (request));
+}
+
+TEST (YdspJitGraphTests, LoopPointsAndTransportFlagsAreIndependent)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Transport {
+            output stream int flags;
+            output stream float64 first;
+            output stream float64 last;
+            process {
+                flags = (hostRecording ? 1 : 0) + (hostLooping ? 2 : 0) + (hostHasLoopPoints ? 4 : 0);
+                first = hostLoopStart;
+                last = hostLoopEnd;
+            }
+        }
+        graph G {
+            node t = Transport;
+            output t.flags;
+            output t.first;
+            output t.last;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 8).wasOk());
+
+    std::array<int32, 8> flags {};
+    std::array<double, 8> first {}, last {};
+    YdspOutputBuffer outputs[] { Span<int32> (flags), Span<double> (first), Span<double> (last) };
+    YdspProcessRequest request { {}, outputs, 8 };
+    const auto check = [&] (int expectedFlags, double start, double end)
+    {
+        ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+        EXPECT_EQ (expectedFlags, flags.back());
+        EXPECT_DOUBLE_EQ (start, first.back());
+        EXPECT_DOUBLE_EQ (end, last.back());
+    };
+
+    check (0, 0.0, 0.0);
+    AudioPlayHead::PositionInfo position;
+    request.transport = &position;
+    using Points = AudioPlayHead::LoopPoints;
+    position.setLoopPoints (Points { -0.25, 123456789.125 });
+    check (4, -0.25, 123456789.125);
+    position.setIsPlaying (true);
+    position.setIsRecording (true);
+    check (5, -0.25, 123456789.125);
+    position.setIsRecording (false);
+    position.setIsLooping (true);
+    position.setLoopPoints (std::nullopt);
+    check (2, 0.0, 0.0);
+    for (const auto points : { Points { 1.0, 1.0 }, Points { 2.0, 1.0 },
+                               Points { -std::numeric_limits<double>::infinity(), 1.0 },
+                               Points { 1.0, std::numeric_limits<double>::infinity() },
+                               Points { 1.0, std::numeric_limits<double>::quiet_NaN() } })
+    {
+        position.setLoopPoints (points);
+        check (2, 0.0, 0.0);
+    }
 }
 
 TEST (YdspJitGraphTests, RunsGainKernel)

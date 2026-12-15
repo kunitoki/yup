@@ -35,8 +35,8 @@ namespace yup
       fed zeros;
     - event inputs all receive the MIDI of the host, and the events the graph outputs are its
       MIDI output, sample accurate;
-    - the host play-head supplies tempo, playing state, meter and timeline positions once
-      per block. Unavailable data defaults to 120 BPM, stopped, 4/4 and zero positions;
+    - the host play-head supplies tempo, play/record/loop flags, loop points, meter and timeline
+      positions once per block. Missing data defaults to 120 BPM, false flags, 4/4 and zero positions;
     - parameters are AudioParameter objects with their qualified name as ID (`cutoff`, or
       `filter.cutoff` for the one of a node), built from their annotations: `name`, `min`,
       `max`, `step`, `mid`, `unit` and `values`. Those of a node are grouped under its name;

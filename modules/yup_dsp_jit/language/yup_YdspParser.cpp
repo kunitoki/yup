@@ -527,22 +527,16 @@ YdspEnumDecl YdspParser::parseEnum()
 
 //==============================================================================
 
-std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
+void YdspParser::parseParameters (std::vector<std::pair<String, int>>& constants, YdspProcessorDecl* processor)
 {
-    auto processor = std::make_unique<YdspProcessorDecl>();
-
-    const auto& nameToken = expectIdentifier ("a processor name");
-    processor->name = nameToken.text;
-    processor->location = nameToken.range;
-
     if (match (YdspTokenType::lParen))
     {
         do
         {
-            const auto& parameter = expectIdentifier ("a processor parameter name");
-            expect (YdspTokenType::colon, "':' after the processor parameter name");
-            const auto& type = expectIdentifier ("'int' or 'type'");
-            if (type.text == "type")
+            const auto& parameter = expectIdentifier ("a compile-time parameter name");
+            expect (YdspTokenType::colon, "':' after the parameter name");
+            const auto& type = expectIdentifier (processor != nullptr ? "'int' or 'type'" : "'int'");
+            if (processor != nullptr && type.text == "type")
             {
                 if (processor->typeParameter.isNotEmpty())
                     error (parameter, "A processor can declare only one type parameter");
@@ -558,14 +552,24 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
                 continue;
             }
             if (parsePrimitiveType (type) != YdspPrimitiveType::int32Type)
-                error (type, "Processor constants require type 'int' or 'int32'");
-            expect (YdspTokenType::assign, "'=' before the processor constant default");
+                error (type, processor != nullptr ? "Processor constants require type 'int' or 'int32'" : "Graph constants require type 'int' or 'int32'");
+            expect (YdspTokenType::assign, "'=' before the constant default");
             const auto& value = expect (YdspTokenType::intLiteral, "a non-negative integer default");
-            processor->constants.emplace_back (parameter.text, static_cast<int> (parseIntegerToken (value, std::numeric_limits<int32>::max())));
+            constants.emplace_back (parameter.text, static_cast<int> (parseIntegerToken (value, std::numeric_limits<int32>::max())));
         } while (match (YdspTokenType::comma));
-        expect (YdspTokenType::rParen, "')' after processor parameters");
+        expect (YdspTokenType::rParen, "')' after compile-time parameters");
     }
+}
 
+std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
+{
+    auto processor = std::make_unique<YdspProcessorDecl>();
+
+    const auto& nameToken = expectIdentifier ("a processor name");
+    processor->name = nameToken.text;
+    processor->location = nameToken.range;
+
+    parseParameters (processor->constants, processor.get());
     processorTypeName = processor->typeParameter;
 
     // Optional latency declaration: [[ latency: N ]]
@@ -1095,6 +1099,7 @@ std::unique_ptr<YdspGraphDecl> YdspParser::parseGraph()
     graph->name = nameToken.text;
     graph->location = nameToken.range;
 
+    parseParameters (graph->constants, nullptr);
     graph->annotations = parseAnnotations();
 
     expect (YdspTokenType::lBrace, "'{' after graph name");
@@ -1328,10 +1333,11 @@ YdspStmtPtr YdspParser::parseStatement()
     if (at (YdspTokenType::kwMatch))
         return parseMatchStatement();
 
-    if (at (YdspTokenType::kwIf) || (at (YdspTokenType::identifier) && current().text == "static" && peekNext().type == YdspTokenType::kwIf))
+    const auto isStatic = at (YdspTokenType::identifier) && current().text == "static";
+    if (at (YdspTokenType::kwIf) || (isStatic && peekNext().type == YdspTokenType::kwIf))
         return parseIfStatement();
 
-    if (at (YdspTokenType::kwFor))
+    if (at (YdspTokenType::kwFor) || (isStatic && peekNext().type == YdspTokenType::kwFor))
         return parseForStatement();
 
     if (at (YdspTokenType::kwReturn))
@@ -1568,6 +1574,7 @@ YdspStmtPtr YdspParser::parseForStatement()
     auto stmt = std::make_unique<YdspStmt>();
     stmt->kind = YdspStmtKind::forStmt;
     stmt->location = current().range;
+    stmt->isStaticFor = match (YdspTokenType::identifier);
 
     advance(); // 'for'
 

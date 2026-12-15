@@ -138,7 +138,15 @@ static YdspKernelTransport captureTransport (const YdspProcessRequest& request, 
 
     t.hostHasPosition = 1;
     t.hostPlaying = position->getIsPlaying();
+    t.hostRecording = position->getIsRecording();
+    t.hostLooping = position->getIsLooping();
     t.sampleOffset = request.transportSampleOffset;
+    if (const auto loop = position->getLoopPoints(); loop && std::isfinite (loop->ppqStart) && std::isfinite (loop->ppqEnd) && loop->ppqStart < loop->ppqEnd)
+    {
+        t.hostLoopStart = loop->ppqStart;
+        t.hostLoopEnd = loop->ppqEnd;
+        t.hostHasLoopPoints = 1;
+    }
     const auto bpm = position->getBpm().value_or (0.0);
     if (bpm > 0.0 && bpm <= std::numeric_limits<float>::max() && static_cast<float> (bpm) > 0.0f)
     {

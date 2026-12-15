@@ -191,6 +191,7 @@ def setup(app):
                 (words (("bool", "float", "float32", "float64", "int", "int32", "int64"), suffix=r"\b"), Keyword.Type),
                 (words (("true", "false", "pi", "e", "inf", "nan", "sampleRate", "samplePeriod", "blockSize",
                          "hostTempo", "hostPlaying", "hostPpq", "hostBarStart", "hostNumerator", "hostDenominator",
+                         "hostRecording", "hostLooping", "hostLoopStart", "hostLoopEnd", "hostHasLoopPoints",
                          "hostTimeInSamples", "hostHasPosition", "hostHasTempo", "hostHasPpq", "hostHasBarStart",
                          "hostHasTimeSignature", "hostHasTimeInSamples"),
                         suffix=r"\b"), Keyword.Constant),
