@@ -931,6 +931,7 @@ class YdspRingBoundsProof
                             }
                             break;
 
+                        case YdspPrimitiveType::functionType:
                         case YdspPrimitiveType::processorType:
                         case YdspPrimitiveType::boolType:
                             value = {};
@@ -1032,6 +1033,7 @@ class YdspRingBoundsProof
             case YdspPrimitiveType::int64Type: return anyInt64();
             case YdspPrimitiveType::float32Type: return anyFloat (false);
             case YdspPrimitiveType::float64Type: return anyFloat (true);
+            case YdspPrimitiveType::functionType:
             case YdspPrimitiveType::processorType:
             case YdspPrimitiveType::boolType: return {};
         }

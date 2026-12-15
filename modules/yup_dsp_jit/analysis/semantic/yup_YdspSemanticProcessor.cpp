@@ -227,6 +227,7 @@ std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (c
         YdspSymbolInfo info;
         info.kind = state.arraySize > 0 ? YdspSymbolKind::stateArray : YdspSymbolKind::stateScalar;
         info.type = toValueType (state.type);
+        info.vectorWidth = state.vectorWidth;
         info.index = static_cast<int> (processor->states.size());
         info.isArray = state.arraySize > 0;
         info.structType = findStruct (state.structName);
@@ -391,6 +392,7 @@ void YdspSemanticAnalyzer::analyzeEventHandler (const YdspEventHandlerDecl& decl
         YdspSymbolInfo info;
         info.kind = state->arraySize > 0 ? YdspSymbolKind::stateArray : YdspSymbolKind::stateScalar;
         info.type = toValueType (state->type);
+        info.vectorWidth = state->vectorWidth;
         info.index = static_cast<int> (procStates.size());
         info.isArray = state->arraySize > 0;
 

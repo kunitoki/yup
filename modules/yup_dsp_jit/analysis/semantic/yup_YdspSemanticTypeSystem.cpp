@@ -190,6 +190,7 @@ YdspValueType toValueType (YdspPrimitiveType type)
             return YdspValueType::int64Type;
         case YdspPrimitiveType::boolType:
             return YdspValueType::boolType;
+        case YdspPrimitiveType::functionType:
         case YdspPrimitiveType::processorType:
             jassertfalse;
             break;
@@ -476,6 +477,15 @@ bool YdspSemanticAnalyzer::tryConstantFold (const YdspExpr& expr, double& out) c
             if (! tryConstantFold (*expr.children[0], lhs) || ! tryConstantFold (*expr.children[1], rhs))
                 return false;
 
+            // Substituted int64 constants can differ below the precision of double.
+            const auto compare = [&] (auto predicate)
+            {
+                decltype (integer) left = 0, right = 0;
+                if (tryIntegerLiteral (*expr.children[0], left) && tryIntegerLiteral (*expr.children[1], right))
+                    return predicate (left, right);
+                return predicate (lhs, rhs);
+            };
+
             switch (expr.op)
             {
                 case YdspOperator::add:
@@ -496,6 +506,30 @@ bool YdspSemanticAnalyzer::tryConstantFold (const YdspExpr& expr, double& out) c
                     if (rhs == 0.0)
                         return false;
                     out = std::fmod (lhs, rhs);
+                    return true;
+                case YdspOperator::lt:
+                    out = compare (std::less<> {});
+                    return true;
+                case YdspOperator::le:
+                    out = compare (std::less_equal<> {});
+                    return true;
+                case YdspOperator::gt:
+                    out = compare (std::greater<> {});
+                    return true;
+                case YdspOperator::ge:
+                    out = compare (std::greater_equal<> {});
+                    return true;
+                case YdspOperator::eq:
+                    out = compare (std::equal_to<> {});
+                    return true;
+                case YdspOperator::ne:
+                    out = compare (std::not_equal_to<> {});
+                    return true;
+                case YdspOperator::andL:
+                    out = lhs != 0.0 && rhs != 0.0;
+                    return true;
+                case YdspOperator::orL:
+                    out = lhs != 0.0 || rhs != 0.0;
                     return true;
                 case YdspOperator::bitAnd:
                     out = static_cast<double> (static_cast<int64_t> (lhs) & static_cast<int64_t> (rhs));

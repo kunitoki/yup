@@ -79,7 +79,7 @@
         },
         {
           "name": "meta.definition.function.ydsp",
-          "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[<(])",
           "captures": {
             "1": { "name": "keyword.declaration.ydsp" },
             "2": { "name": "entity.name.function.ydsp" }
@@ -109,7 +109,7 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.ydsp", "match": "\\b(?:if|else|for|return|match)\\b" },
+        { "name": "keyword.control.ydsp", "match": "\\b(?:static(?=\\s+if\\b)|if|else|for|return|match)\\b" },
         {
           "name": "keyword.declaration.ydsp",
           "match": "\\b(?:processor|graph|node|input|output|connection|process|event|func|init|struct|state|import|declare|as|let)\\b"

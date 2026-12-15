@@ -117,8 +117,19 @@ static String documentSymbols (const String& uri, const String& source)
         for (const auto& member : decl.members)
             add (member.name, member.location, 22, decl.name);
     }
-    for (const auto& function : program->functions)
-        add (function.name, function.location, 12);
+    const auto addFunctions = [&] (const auto& functions, int kind, const String& container)
+    {
+        // Specializations of one declaration share its source range.
+        const YdspLocation* previous = nullptr;
+        for (const auto& function : functions)
+        {
+            const auto& location = function.location;
+            if (previous == nullptr || previous->startLine != location.startLine || previous->startColumn != location.startColumn)
+                add (function.name, location, kind, container);
+            previous = &location;
+        }
+    };
+    addFunctions (program->functions, 12, {});
     for (const auto& processor : program->processors)
     {
         add (processor.name, processor.location, 5);
@@ -126,8 +137,7 @@ static String documentSymbols (const String& uri, const String& source)
             add (type.name, type.location, 23, processor.name);
         for (const auto& state : processor.states)
             add (state.name, state.location, 8, processor.name);
-        for (const auto& function : processor.functions)
-            add (function.name, function.location, 6, processor.name);
+        addFunctions (processor.functions, 6, processor.name);
     }
     for (const auto& graph : program->graphs)
     {

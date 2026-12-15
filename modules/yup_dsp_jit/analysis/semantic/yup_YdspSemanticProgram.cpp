@@ -185,13 +185,8 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
 {
     resolveProgramConstants (program);
 
-    if (! programConstants.empty() || std::any_of (program.processors.begin(), program.processors.end(), [] (const auto& p) { return p.isParameterized(); }))
-    {
-        rejectConstantShadowing (program);
-
-        if (diagnostics.hasErrors())
-            return;
-    }
+    if (diagnostics.hasErrors())
+        return;
 
     // Bind type names before substituting value identifiers in graph expressions.
     specializeProcessors (program);
@@ -223,7 +218,13 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
     {
         for (const auto& [name, value] : processor.constants)
         {
-            auto& constant = programConstants[name];
+            const auto [it, inserted] = programConstants.try_emplace (name);
+            if (! inserted)
+            {
+                error (processor.location, "Processor parameter '" + name + "' redeclares the program constant '" + name + "'");
+                return;
+            }
+            auto& constant = it->second;
             constant.type = YdspValueType::int32Type;
             constant.asInt = value;
         }
@@ -279,6 +280,14 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
         for (const auto& constant : processor.constants)
             programConstants.erase (constant.first);
         substituteArraySizeCalls (processor);
+    }
+
+    resolveStaticIfsAndCheckShadowing (program);
+    if (diagnostics.hasErrors())
+        return;
+
+    for (auto& processor : program.processors)
+    {
         applyInitAnnotationDefaults (processor.endpoints);
         applySmoothingAnnotations (processor);
 
@@ -499,7 +508,7 @@ void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
 
 //==============================================================================
 
-void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
+void YdspSemanticAnalyzer::resolveStaticIfsAndCheckShadowing (YdspProgram& program)
 {
     std::unordered_set<String> enumNames;
     for (const auto& decl : program.enums)
@@ -516,9 +525,32 @@ void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
             error (location, String (what) + " '" + name + "' redeclares a processor constant");
     };
 
-    std::function<void (const YdspStmt&)> checkStatement;
-    checkStatement = [&] (const YdspStmt& stmt)
+    std::function<void (YdspStmt&)> checkStatement;
+    checkStatement = [&] (YdspStmt& stmt)
     {
+        while (stmt.isStaticIf)
+        {
+            double condition = 0.0;
+            if (stmt.cond == nullptr || ! tryConstantFold (*stmt.cond, condition))
+            {
+                error (stmt.location, "The static if condition must be a compile-time constant");
+                return;
+            }
+
+            auto selected = std::move (condition != 0.0 ? stmt.thenStmt : stmt.elseStmt);
+            // Keep the branch scope even for an unbraced local declaration.
+            if (selected != nullptr && selected->kind != YdspStmtKind::localDecl)
+                stmt = std::move (*selected);
+            else
+            {
+                YdspStmt block;
+                block.location = stmt.location;
+                if (selected != nullptr)
+                    block.children.push_back (std::move (selected));
+                stmt = std::move (block);
+            }
+        }
+
         if (stmt.kind == YdspStmtKind::localDecl)
         {
             if (stmt.tupleNames.empty())
@@ -529,13 +561,7 @@ void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
         else if (stmt.kind == YdspStmtKind::forStmt)
             check (stmt.name, stmt.location, "Loop variable");
 
-        for (const auto& child : stmt.children)
-            if (child != nullptr)
-                checkStatement (*child);
-
-        for (auto* nested : { stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get() })
-            if (nested != nullptr)
-                checkStatement (*nested);
+        ydspForEachSubStmt (stmt, checkStatement);
     };
 
     const auto checkBody = [&] (const std::vector<YdspStmtPtr>& body)

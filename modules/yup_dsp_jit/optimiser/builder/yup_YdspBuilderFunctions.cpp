@@ -104,6 +104,11 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     arguments.reserve (expr.children.size());
     for (size_t i = 0; i < decl.params.size(); ++i)
     {
+        if (const auto width = decl.paramWidth (i); width != 0)
+        {
+            bindVector (arguments, decl.params[i].first, width, expr.children[i].get());
+            continue;
+        }
         if (decl.viewParams.contains (i))
         {
             views.emplace (decl.params[i].first, resolveArrayView (*expr.children[i]));
@@ -112,7 +117,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
 
         if (const auto it = decl.paramStructs.find (i); it != decl.paramStructs.end())
         {
-            lowerStructValue (arguments, decl.params[i].first, *findStructDecl (it->second), expr.children[i].get());
+            bindStruct (arguments, decl.params[i].first, *findStructDecl (it->second), expr.children[i].get());
             continue;
         }
         const auto paramType = toStorageType (decl.params[i].second);
@@ -129,7 +134,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     const auto savedLocals = locals;
     const auto savedLowerFunctionReturns = lowerFunctionReturns;
     const auto savedReturnSlot = returnSlot;
-    const ScopedValueSetter resultScope (tupleSlots, results);
+    const ScopedValueSetter resultScope (resultSlots, results);
     const ScopedValueSetter viewScope (arrayViews, views);
     const auto savedReturnBlocks = returnBlocks;
 
@@ -146,9 +151,14 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     returnSlot = -1;
     if (results != nullptr)
     {
-        results->reserve (decl.tupleTypes.size());
+        results->reserve (decl.tupleTypes.size() + static_cast<size_t> (decl.returnWidth));
+        for (int i = 0; i < decl.returnWidth; ++i)
+            results->push_back (newValue (YdspValueType::float32Type));
         for (const auto type : decl.tupleTypes)
             results->push_back (newValue (type == YdspPrimitiveType::boolType ? YdspValueType::boolType : toStorageType (type)));
+        if (decl.returnStruct.isNotEmpty())
+            for (const auto& field : findStructDecl (decl.returnStruct)->fields)
+                results->push_back (newValue (toStorageType (field.type)));
     }
     returnBlocks.clear();
 
@@ -234,7 +244,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     }
 
     lowerFunctionReturns = true;
-    returnSlot = func.hasReturnType ? newValue (toStorageType (func.returnType)) : -1;
+    returnSlot = func.hasReturnType && results == nullptr ? newValue (toStorageType (func.returnType)) : -1;
     returnValue = -1;
     returnBlocks.clear();
 

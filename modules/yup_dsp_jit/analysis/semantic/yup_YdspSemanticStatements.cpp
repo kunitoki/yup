@@ -38,6 +38,22 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
     {
         case YdspStmtKind::returnStmt:
         {
+            if (currentFunction != nullptr && currentFunction->returnStruct.isNotEmpty())
+            {
+                if (stmt.returnExpr != nullptr)
+                    analyzeValue (*stmt.returnExpr, proc, nullptr, true);
+                if (stmt.returnExpr == nullptr || stmt.returnExpr->structName != currentFunction->returnStruct)
+                    error (stmt.location, "Expected a return value of struct type '" + currentFunction->returnStruct + "'");
+                break;
+            }
+            if (currentFunction != nullptr && currentFunction->returnWidth != 0)
+            {
+                if (stmt.returnExpr != nullptr)
+                    analyzeValue (*stmt.returnExpr, proc);
+                if (stmt.returnExpr == nullptr || stmt.returnExpr->vectorWidth != currentFunction->returnWidth)
+                    error (stmt.location, "Expected a return value of type float<" + String (currentFunction->returnWidth) + ">");
+                break;
+            }
             if (currentFunction != nullptr && ! currentFunction->tupleTypes.empty())
             {
                 const auto& types = currentFunction->tupleTypes;
@@ -130,26 +146,22 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
                 }
                 break;
             }
-            if (stmt.structName.isNotEmpty() || (stmt.isLet && ! stmt.isMatchSelector))
+            const bool allowStruct = stmt.structName.isNotEmpty() || (stmt.isLet && ! stmt.isMatchSelector);
+            const auto valueType = stmt.value != nullptr ? analyzeValue (*stmt.value, proc, nullptr, allowStruct) : YdspValueType::float32Type;
+            if (stmt.structName.isNotEmpty() || (allowStruct && stmt.value != nullptr && stmt.value->structName.isNotEmpty()))
             {
-                const auto* initial = stmt.value != nullptr ? analyzeStructValue (*stmt.value, proc) : nullptr;
-                if (stmt.structName.isNotEmpty() || initial != nullptr)
-                {
-                    YdspSymbolInfo info;
-                    info.structType = stmt.isLet ? initial : valueStruct (stmt.structName, stmt.location);
-                    info.isLet = stmt.isLet;
-                    if (stmt.value != nullptr && initial != info.structType)
-                        error (stmt.location, "Expected an initializer of struct type '" + stmt.structName + "'");
-                    addSymbol (stmt.name, info, stmt.location);
-                    break;
-                }
+                YdspSymbolInfo info;
+                info.structType = stmt.structName.isNotEmpty() ? valueStruct (stmt.structName, stmt.location) : findStruct (stmt.value->structName);
+                info.isLet = stmt.isLet;
+                if (! stmt.isLet && stmt.value != nullptr && stmt.value->structName != stmt.structName)
+                    error (stmt.location, "Expected an initializer of struct type '" + stmt.structName + "'");
+                addSymbol (stmt.name, info, stmt.location);
+                break;
             }
             YdspValueType type = YdspValueType::float32Type;
 
             if (stmt.value != nullptr)
             {
-                const auto valueType = analyzeValue (*stmt.value, proc);
-
                 if (stmt.hasDeclType && stmt.vectorWidth != stmt.value->vectorWidth)
                     error (stmt.location, "Initializer does not match the declared vector width");
                 else if (stmt.hasDeclType)
@@ -191,7 +203,7 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
         {
             YdspSymbolInfo info;
             if (stmt.target->kind == YdspExprKind::identifier && findSymbol (stmt.target->text, info)
-                && info.kind == YdspSymbolKind::local && (info.structType != nullptr || info.vectorWidth != 0))
+                && (info.vectorWidth != 0 || (info.kind == YdspSymbolKind::local && info.structType != nullptr)))
             {
                 if (info.isLet)
                     error (stmt.location, "Cannot assign to the immutable local '" + stmt.target->text + "'");
@@ -201,8 +213,13 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
                     if (stmt.value->vectorWidth != info.vectorWidth)
                         error (stmt.location, "Assignment does not match the target vector width");
                 }
-                else if (stmt.value == nullptr || analyzeStructValue (*stmt.value, proc) != info.structType)
-                    error (stmt.location, "Expected a value of struct type '" + info.structType->name + "'");
+                else
+                {
+                    if (stmt.value != nullptr)
+                        analyzeValue (*stmt.value, proc, nullptr, true);
+                    if (stmt.value == nullptr || stmt.value->structName != info.structType->name)
+                        error (stmt.location, "Expected a value of struct type '" + info.structType->name + "'");
+                }
                 break;
             }
             const auto targetType = analyzeLvalue (*stmt.target, proc);
@@ -399,7 +416,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
     return type;
 }
 
-YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple)
+YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple, bool allowStruct)
 {
     YdspRecursionGuard guard (recursionDepth);
 
@@ -408,6 +425,9 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
         error (expr.location, "Expression nested too deeply");
         return YdspValueType::float32Type;
     }
+
+    if (allowStruct && analyzeStructValue (expr, proc) != nullptr)
+        return YdspValueType::float32Type; // ranked by name
 
     switch (expr.kind)
     {
@@ -459,6 +479,24 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
         case YdspExprKind::member:
         {
+            if (! expr.children.empty() && expr.children[0]->kind == YdspExprKind::call)
+            {
+                auto& call = *expr.children[0];
+                analyzeValue (call, proc, nullptr, true);
+                if (const auto* structure = findStruct (call.structName))
+                {
+                    for (size_t i = 0; i < structure->fields.size(); ++i)
+                        if (structure->fields[i].name == expr.text)
+                        {
+                            expr.integer = static_cast<int64> (i);
+                            return toValueType (structure->fields[i].type);
+                        }
+                    error (expr.location, "Struct '" + structure->name + "' has no field '" + expr.text + "'");
+                }
+                else
+                    error (expr.location, "Member access requires a struct result");
+                return YdspValueType::float32Type;
+            }
             if (! expr.children.empty() && expr.children[0]->kind == YdspExprKind::index
                 && ! expr.children[0]->children.empty())
                 analyzeArrayIndex (*expr.children[0]->children[1], proc);
@@ -619,7 +657,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
         case YdspExprKind::call:
         {
-            if (expr.vectorWidth != 0)
+            if (expr.vectorWidth != 0 && expr.functionIndex < 0)
             {
                 if (expr.children.size() != 1 && expr.children.size() != static_cast<size_t> (expr.vectorWidth))
                     error (expr.location, "Vector construction requires a single value or one argument per lane");
@@ -655,15 +693,17 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
                         validateSlice (*arg, *array, proc);
                         argTypes.push_back (array->type);
                     }
-                    else if (analyzeStructValue (*arg, proc) != nullptr)
-                        argTypes.push_back (YdspValueType::float32Type); // ranked by name
                     else
-                        argTypes.push_back (analyzeExpr (*arg, proc));
+                        argTypes.push_back (analyzeValue (*arg, proc, nullptr, true));
                 }
 
                 YdspValueType returnType;
                 if (resolveFunctionCall (expr, argTypes, returnType, tuple))
+                {
+                    if (! allowStruct && expr.structName.isNotEmpty())
+                        error (expr.location, "Struct result of '" + expr.text + "' cannot be used in a scalar expression");
                     return returnType;
+                }
 
                 error (expr.location, "Unknown function '" + expr.text + "'");
                 return YdspValueType::float32Type;

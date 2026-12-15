@@ -46,9 +46,9 @@ import_statement = "import" identifier { "." identifier } [ "as" identifier ] ";
 constant_declaration = "let" identifier "=" expression ";" ;
 enum_declaration = "enum" identifier "{" enum_member { "," enum_member } [ "," ] "}" ;
 enum_member = identifier [ "=" [ "-" ] integer ] ;
-function_declaration = "func" identifier "(" [ param_list ] ")" [ ":" result_type ]
+function_declaration = "func" identifier [ "<" identifier ">" ] "(" [ param_list ] ")" [ ":" result_type ]
     "{" { statement } "}" ;
-result_type = type | "(" type "," type { "," type } ")" ;
+result_type = type | vector_type | "(" type "," type { "," type } ")" ;
 ```
 
 A valid program contains exactly one `graph` definition (the entry point) and
@@ -79,6 +79,25 @@ at least as good for every argument and better for at least one than each
 alternative. If the choice is ambiguous, cast the argument explicitly.
 A local function name hides the entire top-level set of that name. One
 overload can call another, but direct and indirect recursion are errors.
+
+#### Generic floating-point helpers
+
+Declare one type parameter after the function name to share a helper
+between `float32` and `float64`. Use it for arguments, local variables,
+casts and results, including tuple components:
+
+```ydsp
+func splitPair<T> (left: T, right: T): (T, T) {
+    T half = T (0.5);
+    return ((left + right) * half, (left - right) * half);
+}
+```
+
+Call `splitPair (left, right)` without a type argument. At least one parameter
+must use `T`, and all arguments for `T` must have the same floating-point
+type. Cast integers or mixed precisions explicitly. The compiler checks
+both concrete overloads even if only one is called. An ordinary function
+with either signature is a duplicate. There is no runtime dispatch.
 
 #### Read-only array views
 
@@ -163,7 +182,7 @@ processor P {
 
 The initializer must fold at compile time: literals, the numeric builtin
 constants (`pi`, `e`), unary `- ~ !`, the arithmetic operators
-`+ - * / %`, and the bitwise/shift operators, over previously declared
+`+ - * / %`, comparisons, logical `&& ||` and bitwise/shift operators, over previously declared
 constants. `sampleRate` and `blockSize` are runtime values and are rejected.
 
 An integer-valued constant stays an integer (so it can size an array); anything
@@ -432,7 +451,8 @@ connected to (`<name> -> node.event;` in a `connection { }` block - see
 
 ### 2.2 State (history)
 
-`state` variables persist across blocks. They may be scalars (`float`, `int`)
+`state` variables persist across blocks. They may be scalars (`float`, `int`),
+[fixed float vectors](#fixed-float-vectors) (`float<2>`)
 or arrays of compile-time constant size (`float buf[256]`, or `float buf[N]`
 for a program or processor constant `N`). State memory is
 allocated once in `YdspAudioGraph::prepare()` and lives for the lifetime of the
@@ -524,20 +544,21 @@ one field of every instance with unit stride.
 
 #### Struct values
 
-A processor-local struct with one or more scalar fields can also be a local
-variable or a by-value argument to a function in that processor:
+A processor-local struct with one or more scalar fields can be a local
+variable, a by-value argument or the result of a function in that processor:
 
 ```ydsp
 processor Mix {
     input stream in;
     output stream out;
     struct Pair { float x; float y; }
+    func make (x: float): Pair { return Pair (x, 0.5); }
     func sum (p: Pair): float {
         p.x = p.x + p.y;
         return p.x;
     }
     process {
-        Pair p = Pair (in, 0.5);
+        Pair p = make (in);
         let original = p;
         p.y = 1.0;
         out = sum (p) - original.x; // sum changes only its copy
@@ -550,8 +571,11 @@ declaration order. Assignment copies all fields before replacing any of them.
 `let` makes every field immutable. A state instance or an indexed element
 such as `voices[i]` can also be copied into a local or passed by value.
 Struct types match by name, not by layout, including in overload resolution.
-The compiler lowers copies to scalar values in both JIT and C11 output.
-Array fields remain state-only. Structs cannot be returned or used as endpoints.
+Every path must return the declared struct type. You can pass the result
+directly to another function (`sum (make (in))`) or read a field (`make (in).x`).
+The compiler lowers copies and returns to scalar values in both JIT and C11
+output. Array fields remain state-only. Structs cannot be endpoints or tuple
+components.
 
 ### 2.3 Process bodies
 
@@ -616,7 +640,7 @@ type) and explicit casts (`int32(x)`, `int64(x)`, `float32(x)`, `float64(x)`;
 
 #### Fixed float vectors
 
-Use `float<N>` (or `float32<N>`) for a local group of 2 to 16 float32
+Use `float<N>` (or `float32<N>`) for a group of 2 to 16 float32
 values. The width is an integer literal, independent of the machine's SIMD
 width. The compiler lowers each lane to scalar operations with no runtime
 allocation.
@@ -638,13 +662,42 @@ same width; use the single-argument constructor to scale by a scalar.
 Index a vector expression with a zero-based integer literal or a substituted
 integer constant. Out-of-range and runtime indices are errors. Assignment
 copies all lanes before overwriting any of them. A `let` binding freezes
-every lane. Vectors are local only: use individual lanes for state, endpoints,
-function arguments and results.
+every lane.
+
+Functions can take and return vectors by value. Widths must match exactly
+and distinguish overloads, so `float<2>` and `float<3>` can have separate
+implementations. Changing a parameter never changes the caller's lanes.
+
+```ydsp
+func midSide (v: float<2>): float<2> {
+    return float<2>(v[0] + v[1], v[0] - v[1]) * float<2>(0.5);
+}
+```
+
+Use `let pair = midSide (stereo);` to keep both lanes, or index the result
+directly with `midSide (stereo)[1]`. Use individual lanes for endpoints
+and tuple components.
+
+Vector state persists across blocks, with one scalar state slot per lane.
+`prepare()` and `reset()` zero every lane and then apply any initializer.
+Use a matching vector expression for an initializer, not an array list.
+
+```ydsp
+state float<2> history;
+state float<2> decay = float<2>(0.9, 0.8);
+process {
+    history = history * decay + midSide (float<2>(left, right));
+    history[1] *= 0.5;
+    side = history[1];
+}
+```
+
+Arrays of vectors are not supported. For runtime indexing, use a scalar array.
 
 ### 2.5 Statements
 
 ```ebnf
-statement = assignment | if_statement | match_statement | for_statement
+statement = assignment | ["static"] if_statement | match_statement | for_statement
           | local_declaration | block ;
 ```
 
@@ -652,6 +705,7 @@ statement = assignment | if_statement | match_statement | for_statement
   (`z = ...`, `buf[i] = ...`), a stream output (`out = ...`, `out[i] = ...`)
   or an endpoint value (see below).
 - `if (condition) statement [else statement]`.
+- `static if (constant) statement [else statement]` selects a branch at compile time.
 - `match (expression) { pattern => { statements }, _ => { statements } }`.
 - `for ident in start .. end statement` - see [2.6](#26-loops).
 - Local declarations: `let ident = expr;` or `type ident [= expr];`.
@@ -662,6 +716,20 @@ statement = assignment | if_statement | match_statement | for_statement
 mode. An `input parameter` endpoint (parameter) may be *read* in both modes but
 only *written* in block mode (per-block automation, e.g. an envelope driving a
 filter cutoff). Sample-mode writes to parameters are rejected.
+
+Use `static if` to specialize a processor without a runtime branch. For example,
+with a processor parameter `N` and `state float buf[N];`:
+
+```ydsp
+static if (N > 1) { out = buf[1]; }
+else { out = buf[0]; }
+```
+
+Both branches must parse, but only the selected one is checked and emitted.
+For `N = 1`, `buf[1]` is never checked. Conditions use the same folding rules as
+[program constants](#10-program-constants) (zero is false), including processor
+constants and `size` of fixed state arrays. Locals, function arguments, streams,
+`sampleRate` and `blockSize` are runtime values. Use ordinary `if` for those.
 
 Match statements evaluate an integer (`int32` or `int64`) or boolean selector
 once and execute the matching arm, without fallthrough:
@@ -1187,19 +1255,20 @@ struct_declaration = "struct" identifier "{"
 
 state_declaration = "state" ( type | struct_name ) identifier
     [ "[" [ ( integer | constant_name ) ] "]" ] [ "=" initializer ]
-    [ annotations ] ";" ;
+    [ annotations ] ";"
+    | "state" vector_type identifier [ "=" expression ] ";" ;
 
 initializer = expression | "{" [ expression { "," expression } [ "," ] ] "}" ;
 
-function_declaration = "func" identifier "(" [ param_list ] ")" [ ":" result_type ]
+function_declaration = "func" identifier [ "<" identifier ">" ] "(" [ param_list ] ")" [ ":" result_type ]
     "{" { statement } "}" ;
 
-result_type = type | "(" type "," type { "," type } ")" ;
+result_type = type | vector_type | struct_name | "(" type "," type { "," type } ")" ;
 tuple_return = "return" "(" expression "," expression { "," expression } ")" ";" ;
 destructuring = "let" "(" identifier "," identifier { "," identifier } ")" "=" call ";" ;
 
 param_list = parameter { "," parameter } ;
-parameter = identifier ":" ( type [ "[" "]" ] | struct_name ) ;
+parameter = identifier ":" ( type [ "[" "]" ] | struct_name | vector_type ) ;
 
 event_handler = "event" identifier "(" identifier ":" identifier ")"
     "{" { statement } "}" ;

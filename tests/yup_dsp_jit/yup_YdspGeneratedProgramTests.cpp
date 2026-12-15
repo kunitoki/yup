@@ -22,6 +22,9 @@
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <chrono>
+#include <iostream>
 
 // The example patches as generated programs: tests/CMakeLists.txt generates them when building
 #if __has_include("YdspGeneratedPatches.h")
@@ -300,6 +303,28 @@ protected:
         return true;
     }
 
+    struct CallbackStats
+    {
+        double median;
+        double interquartileRange;
+        double p99;
+        double maximum;
+        size_t misses;
+    };
+
+    static CallbackStats callbackStats (std::vector<double>& times, double deadline)
+    {
+        std::sort (times.begin(), times.end());
+        const auto percentile = [&] (size_t percent)
+        {
+            return times[(times.size() * percent - 1) / 100];
+        };
+
+        const auto firstMiss = std::upper_bound (times.begin(), times.end(), deadline);
+        return { percentile (50), percentile (75) - percentile (25), percentile (99), times.back(),
+                 static_cast<size_t> (times.end() - firstMiss) };
+    }
+
     // Renders a program beside the JIT compilation of the patch it was generated from.
     static void expectSameAsJit (const YdspPatch& program, const char* patchName, bool fastMath)
     {
@@ -360,6 +385,121 @@ protected:
         }
     }
 };
+
+TEST_F (YdspGeneratedProgramTests, CallbackStatsUseNearestRankAndCountOnlyLateBlocks)
+{
+    std::vector<double> times;
+    for (int i = 100; i > 0; --i)
+        times.push_back (i);
+
+    const auto stats = callbackStats (times, 98.0);
+    EXPECT_EQ (50.0, stats.median);
+    EXPECT_EQ (50.0, stats.interquartileRange);
+    EXPECT_EQ (99.0, stats.p99);
+    EXPECT_EQ (100.0, stats.maximum);
+    EXPECT_EQ (2u, stats.misses);
+}
+
+TEST_F (YdspGeneratedProgramTests, DISABLED_StereoDelayCallbackLatency)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int callbacks = 1000;
+#if YUP_WASM
+    constexpr auto runtime = "wasm";
+#else
+    constexpr auto runtime = "jit";
+#endif
+    const auto file = synthsFolder().getChildFile ("StereoDelay.ydsp");
+    ASSERT_TRUE (file.existsAsFile());
+
+    for (const bool fastMath : { false, true })
+    {
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (file.loadFileAsString(), referenceOptions (fastMath), file.getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        const auto patch = fastMath ? YdspPatch::fromGenerated<YdspGeneratedStereoDelay>()
+                                    : YdspPatch::fromGenerated<YdspGeneratedStereoDelayStrict>();
+        auto generated = patch.instantiate();
+        ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+        auto& jit = *compiled.getReference();
+        auto& c11 = *generated.getReference();
+        ASSERT_TRUE (expectSameInterface (c11, jit));
+        const auto slot = jit.getParameterSlot ("fx.damping");
+        ASSERT_GE (slot, 0);
+
+        for (const int frames : { 32, 128, 512 })
+        {
+            std::vector<float> left (frames), right (frames);
+            Noise noise;
+            for (int i = 0; i < frames; ++i)
+            {
+                left[i] = noise.next();
+                right[i] = noise.next();
+            }
+
+            const YdspInputBuffer inputs[] { Span<const float> (left), Span<const float> (right) };
+            const YdspAutomationEvent changes[] { { slot, 0, 3200.0f }, { slot, frames / 2, 6800.0f } };
+            for (const bool automated : { false, true })
+            {
+                Samples output[2][2];
+                YdspOutputBuffer outputs[2][2];
+                std::vector<double> times[2];
+                YdspAudioGraph* graphs[] { &jit, &c11 };
+                for (int i = 0; i < 2; ++i)
+                {
+                    for (int channel = 0; channel < 2; ++channel)
+                    {
+                        auto& samples = std::get<std::vector<float>> (output[i][channel]);
+                        samples.resize (frames);
+                        outputs[i][channel] = Span<float> (samples);
+                    }
+                    times[i].resize (callbacks);
+                    ASSERT_TRUE (graphs[i]->prepare (sampleRate, frames).wasOk());
+                    graphs[i]->reset();
+                    graphs[i]->prewarmKernels();
+                }
+
+                // Fill the default 375 ms delay before measuring either backend.
+                for (int block = -24000 / frames; block < callbacks; ++block)
+                {
+                    for (int turn = 0; turn < 2; ++turn)
+                    {
+                        const int i = (block & 1) ^ turn;
+                        YdspProcessRequest request { inputs, outputs[i], frames };
+                        if (automated)
+                            request.automation = changes;
+
+                        const auto start = std::chrono::steady_clock::now();
+                        const auto result = graphs[i]->process (request);
+                        const auto end = std::chrono::steady_clock::now();
+                        ASSERT_EQ (YdspProcessResult::ok, result);
+                        if (block >= 0)
+                            times[i][block] = std::chrono::duration<double> (end - start).count();
+                    }
+
+                    for (int channel = 0; channel < 2; ++channel)
+                    {
+                        if (! fastMath || fastMathMatchesTheJit())
+                            ASSERT_EQ (output[0][channel], output[1][channel]);
+                        else
+                            expectFastSamples (output[0][channel], output[1][channel]);
+                    }
+                }
+
+                for (int i = 0; i < 2; ++i)
+                {
+                    ASSERT_EQ (0u, graphs[i]->getDroppedEventCount());
+                    const auto stats = callbackStats (times[i], frames / sampleRate);
+                    std::cout << "StereoDelay " << (i == 0 ? runtime : "c11")
+                              << (fastMath ? " fast" : " strict") << (automated ? " automated" : " steady")
+                              << ", " << frames << " frames: median " << stats.median * 1.0e6
+                              << " us, IQR " << stats.interquartileRange * 1.0e6 << " us, p99 " << stats.p99 * 1.0e6
+                              << " us, max " << stats.maximum * 1.0e6 << " us, misses " << stats.misses << "/" << callbacks << '\n';
+                }
+            }
+        }
+    }
+}
 
 TEST_F (YdspGeneratedProgramTests, KeepsGainEventsAndMetersAlignedAcrossIrregularBlocksAndReset)
 {

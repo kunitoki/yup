@@ -136,6 +136,7 @@ YdspStateDecl cloneState (const YdspStateDecl& state)
     YdspStateDecl copy;
     copy.type = state.type;
     copy.name = state.name;
+    copy.vectorWidth = state.vectorWidth;
     copy.arraySize = state.arraySize;
     copy.arraySizeName = state.arraySizeName;
     copy.structName = state.structName;
@@ -177,21 +178,6 @@ YdspEventHandlerDecl cloneEventHandler (const YdspEventHandlerDecl& handler)
     return copy;
 }
 
-YdspFuncDecl cloneFunc (const YdspFuncDecl& func)
-{
-    YdspFuncDecl copy;
-    copy.name = func.name;
-    copy.location = func.location;
-    copy.params = func.params;
-    copy.paramStructs = func.paramStructs;
-    copy.viewParams = func.viewParams;
-    copy.returnType = func.returnType;
-    copy.tupleTypes = func.tupleTypes;
-    copy.hasReturnType = func.hasReturnType;
-    cloneBody (func.body, copy.body);
-    return copy;
-}
-
 } // namespace
 
 std::unique_ptr<YdspProcessorDecl> YdspProcessorDecl::clone() const
@@ -213,7 +199,7 @@ std::unique_ptr<YdspProcessorDecl> YdspProcessorDecl::clone() const
         copy->states.push_back (cloneState (state));
 
     for (const auto& func : functions)
-        copy->functions.push_back (cloneFunc (func));
+        copy->functions.push_back (ydspCloneFunction (func));
 
     for (const auto& handler : eventHandlers)
         copy->eventHandlers.push_back (cloneEventHandler (handler));
@@ -288,7 +274,7 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
         copy->constants.push_back (cloneLet (constant));
 
     for (const auto& func : program.functions)
-        copy->functions.push_back (cloneFunc (func));
+        copy->functions.push_back (ydspCloneFunction (func));
 
     for (const auto& processor : program.processors)
         copy->processors.push_back (std::move (*processor.clone()));

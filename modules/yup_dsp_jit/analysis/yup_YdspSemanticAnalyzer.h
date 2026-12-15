@@ -61,7 +61,7 @@ private:
     void preprocessProgram (YdspProgram& program);
     void resolveProgramConstants (YdspProgram& program);
     void specializeProcessors (YdspProgram& program);
-    void rejectConstantShadowing (const YdspProgram& program);
+    void resolveStaticIfsAndCheckShadowing (YdspProgram& program);
     void substituteConstants (YdspExpr& expr) const;
     void substituteConstants (YdspStmt& stmt) const;
     void substituteConstants (const std::vector<YdspStmtPtr>& body) const;
@@ -77,7 +77,7 @@ private:
 
     void analyzeStatement (const YdspStmt& stmt, YdspAnalyzedProcessor& proc);
     YdspValueType analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple = nullptr);
-    YdspValueType analyzeValue (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple = nullptr);
+    YdspValueType analyzeValue (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple = nullptr, bool allowStruct = false);
     void analyzeVectorLane (YdspExpr& expr);
     void analyzeArrayIndex (YdspExpr& expr, YdspAnalyzedProcessor& proc);
     std::optional<YdspValueType> analyzeLvalue (YdspExpr& expr, YdspAnalyzedProcessor& proc);

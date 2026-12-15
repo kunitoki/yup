@@ -37,7 +37,8 @@ enum class YdspPrimitiveType
     int32Type,
     int64Type,
     boolType,
-    processorType // Resolved before type checking.
+    processorType, // Resolved before type checking.
+    functionType   // Resolved before leaving the parser.
 };
 
 /** Returns the type keyword ("float32", "float64", "int32", "int64", "bool"). */
@@ -113,11 +114,11 @@ struct YdspExpr
     int functionIndex = -1;
     bool programFunction = false;
     bool viewSize = false; // size(view) folds when the call is inlined
-    String structName; // by-value argument or initializer
+    String structName; // nominal type of a by-value struct expression
     static constexpr int maxVectorWidth = 16;
     int vectorWidth = 0; // constructor or resolved vector expression; zero for scalars
 
-    int64_t integer = 0; // intLiteral value or resolved vector lane index
+    int64_t integer = 0; // intLiteral value or resolved vector lane / struct field index
     double number = 0; // floatLiteral value
     bool flag = false; // boolLiteral value
 
@@ -183,6 +184,7 @@ struct YdspStmt
     std::vector<std::unique_ptr<YdspStmt>> children;
 
     // ifStmt
+    bool isStaticIf = false;
     std::unique_ptr<YdspExpr> cond;
     std::unique_ptr<YdspStmt> thenStmt;
     std::unique_ptr<YdspStmt> elseStmt;
@@ -259,6 +261,7 @@ struct YdspStateDecl
 
     YdspPrimitiveType type = YdspPrimitiveType::float32Type;
     String name;
+    int vectorWidth = 0;
     int arraySize = 0;    // 0 = scalar, otherwise compile-time constant size; -1 while parsing means the size must be inferred from the `{ ... }` initializer list
     String arraySizeName; // non-empty when the size was written as a program constant
     String structName;    // non-empty when the state is a struct instance/array
@@ -352,8 +355,15 @@ struct YdspFuncDecl
     std::vector<std::pair<String, YdspPrimitiveType>> params;
     std::unordered_map<size_t, String> paramStructs;
     std::unordered_set<size_t> viewParams; // element types are stored in params
+    std::unordered_set<size_t> inferredParams; // require an exact type match
+    std::vector<int> paramWidths;
+
+    /** Returns the lane count of a vector parameter, or zero otherwise. */
+    int paramWidth (size_t index) const noexcept { return index < paramWidths.size() ? paramWidths[index] : 0; }
 
     YdspPrimitiveType returnType = YdspPrimitiveType::float32Type;
+    String returnStruct;
+    int returnWidth = 0;
     bool hasReturnType = false;
     std::vector<YdspPrimitiveType> tupleTypes;
 

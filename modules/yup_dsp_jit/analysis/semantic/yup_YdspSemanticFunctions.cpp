@@ -35,6 +35,7 @@ void YdspSemanticAnalyzer::registerFunctions (const std::vector<YdspFuncDecl>& d
             return func.name == other.decl->name
                 && func.paramStructs == other.decl->paramStructs
                 && func.viewParams == other.decl->viewParams
+                && func.paramWidths == other.decl->paramWidths
                 && std::equal (params.begin(), params.end(), func.params.begin(), func.params.end(),
                                [] (const auto& a, const auto& b) { return a.second == b.second; });
         });
@@ -91,15 +92,18 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
             info.isArray = function.decl->viewParams.contains (param);
             info.kind = info.isArray ? YdspSymbolKind::arrayView : YdspSymbolKind::local;
             info.type = toValueType (type);
+            info.vectorWidth = function.decl->paramWidth (param);
             if (const auto it = function.decl->paramStructs.find (param); it != function.decl->paramStructs.end())
                 info.structType = valueStruct (it->second, function.decl->location);
             addSymbol (name, info, function.decl->location);
         }
         currentCallees = &callees[i];
         currentFunction = function.decl;
+        if (currentFunction->returnStruct.isNotEmpty())
+            valueStruct (currentFunction->returnStruct, currentFunction->location);
         for (const auto& statement : function.decl->body)
             analyzeStatement (*statement, proc);
-        if (! currentFunction->tupleTypes.empty())
+        if (! currentFunction->tupleTypes.empty() || currentFunction->returnWidth != 0 || currentFunction->returnStruct.isNotEmpty())
         {
             const auto returns = [] (auto&& self, const YdspStmt& stmt) -> bool
             {
@@ -221,6 +225,8 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
 
     const auto rank = [&] (size_t i, const YdspFuncDecl& decl)
     {
+        if (call.children[i]->vectorWidth != decl.paramWidth (i))
+            return -1;
         const bool view = arrayViewArgument (*call.children[i]) != nullptr;
         if (view || decl.viewParams.contains (i))
             return view && decl.viewParams.contains (i) && argTypes[i] == toValueType (decl.params[i].second) ? 0 : -1;
@@ -233,6 +239,8 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
         const auto type = toValueType (decl.params[i].second);
         if (argTypes[i] == type)
             return 0;
+        if (decl.inferredParams.contains (i))
+            return -1;
         if (isImplicitlyConvertibleTo (argTypes[i], type))
             return isIntValueType (argTypes[i]) && isFloatValueType (type) ? 2 : 1;
         return isAdaptableTo (*call.children[i], type) ? 3 : -1;
@@ -274,6 +282,11 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
                 const auto expected = toValueType (type);
                 if (rank (i, *single) < 0)
                 {
+                    if (single->paramWidth (i) != call.children[i]->vectorWidth)
+                    {
+                        error (call.children[i]->location, "Function '" + name + "' parameter '" + param + "' has an incompatible vector width");
+                        continue;
+                    }
                     if (single->viewParams.contains (i) || arrayViewArgument (*call.children[i]) != nullptr)
                     {
                         error (call.children[i]->location, "Function '" + name + "' parameter '" + param + "' "
@@ -321,6 +334,8 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
     if (currentCallees != nullptr && (! call.programFunction || currentProcessorFunctions == nullptr))
         currentCallees->push_back (call.functionIndex);
     const auto& func = (*scope)[selected];
+    call.vectorWidth = func.decl->returnWidth;
+    call.structName = func.decl->returnStruct;
     if (tuple != nullptr)
         *tuple = func.decl;
     else if (! func.decl->tupleTypes.empty())

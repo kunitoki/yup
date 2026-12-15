@@ -62,7 +62,7 @@ inline YdspExprPtr ydspCloneExpr (const YdspExpr& source, const YdspRenameMap* r
     copy->integer = source.integer;
     copy->flag = source.flag;
     copy->op = source.op;
-    copy->vectorWidth = source.vectorWidth;
+    copy->vectorWidth = source.functionIndex < 0 ? source.vectorWidth : 0;
 
     copy->text = renames != nullptr && source.kind != YdspExprKind::member
                    ? ydspRenamedTo (*renames, source.text)
@@ -103,6 +103,7 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
         return s != nullptr ? ydspCloneStmt (*s, renames) : YdspStmtPtr {};
     };
 
+    copy->isStaticIf = source.isStaticIf;
     copy->cond = expr (source.cond);
     copy->thenStmt = stmt (source.thenStmt);
     copy->elseStmt = stmt (source.elseStmt);
@@ -128,6 +129,38 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
     for (const auto& [fieldName, valueExpr] : source.emitFields)
         copy->emitFields.emplace_back (fieldName, expr (valueExpr));
 
+    return copy;
+}
+
+/** Clones a helper for imports, specialization or fusion, keeping parameter names local. */
+inline YdspFuncDecl ydspCloneFunction (const YdspFuncDecl& func, const YdspRenameMap* renames = nullptr)
+{
+    YdspFuncDecl copy;
+    copy.name = func.name;
+    copy.location = func.location;
+    copy.params = func.params;
+    copy.paramStructs = func.paramStructs;
+    copy.viewParams = func.viewParams;
+    copy.inferredParams = func.inferredParams;
+    copy.paramWidths = func.paramWidths;
+    copy.returnType = func.returnType;
+    copy.returnStruct = renames != nullptr ? ydspRenamedTo (*renames, func.returnStruct) : func.returnStruct;
+    copy.returnWidth = func.returnWidth;
+    copy.tupleTypes = func.tupleTypes;
+    copy.hasReturnType = func.hasReturnType;
+
+    YdspRenameMap bodyRenames;
+    if (renames != nullptr)
+    {
+        copy.name = ydspRenamedTo (*renames, func.name);
+        for (auto& [index, name] : copy.paramStructs)
+            name = ydspRenamedTo (*renames, name);
+        bodyRenames = *renames;
+        for (const auto& param : func.params)
+            bodyRenames.erase (param.first);
+    }
+    for (const auto& statement : func.body)
+        copy.body.push_back (statement != nullptr ? ydspCloneStmt (*statement, renames != nullptr ? &bodyRenames : nullptr) : nullptr);
     return copy;
 }
 

@@ -1024,6 +1024,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
                 YdspStateDecl copy;
                 copy.type = state->type;
                 copy.name = ydspRenamedTo (member.renames, state->name);
+                copy.vectorWidth = state->vectorWidth;
                 copy.arraySize = state->arraySize;
                 copy.arraySizeName = state->arraySizeName; // a program constant, not ours
                 copy.structName = ydspRenamedTo (member.renames, state->structName);
@@ -1038,28 +1039,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
             }
 
             for (const auto& function : member.decl->functions)
-            {
-                auto bodyRenames = member.renames;
-
-                for (const auto& param : function.params)
-                    bodyRenames.erase (param.first);
-
-                YdspFuncDecl copy;
-                copy.name = ydspRenamedTo (member.renames, function.name);
-                copy.location = function.location;
-                copy.params = function.params;
-                for (const auto& [index, name] : function.paramStructs)
-                    copy.paramStructs.emplace (index, ydspRenamedTo (member.renames, name));
-                copy.viewParams = function.viewParams;
-                copy.returnType = function.returnType;
-                copy.tupleTypes = function.tupleTypes;
-                copy.hasReturnType = function.hasReturnType;
-
-                for (const auto& statement : function.body)
-                    copy.body.push_back (ydspCloneStmt (*statement, &bodyRenames));
-
-                fused->functions.push_back (std::move (copy));
-            }
+                fused->functions.push_back (ydspCloneFunction (function, &member.renames));
         }
 
         fused->process = std::make_unique<YdspProcessDecl>();

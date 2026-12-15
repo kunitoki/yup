@@ -149,7 +149,7 @@ class CompilerCliTests(unittest.TestCase):
         uri = (self.root / "Functions.ydsp").as_uri()
         document = {"uri": uri}
         prefix = "/* \U0001f3b5 */ func "
-        source = prefix + "twice (x: float) : float { return x * 2.0; }"
+        source = prefix + "twice<T> (x: T) : T { return x + x; }"
         responses = self.lsp([
             {"method": "initialize", "id": 1, "params": {}},
             {"method": "textDocument/didOpen", "params": {"textDocument": {**document, "version": 1, "text": source}}},

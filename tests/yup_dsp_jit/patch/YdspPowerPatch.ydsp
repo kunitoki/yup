@@ -19,7 +19,7 @@
   ==============================================================================
 */
 
-func powerOf (x: float, n: float): float { return pow (x, n); }
+func powerOf<T> (x: T, n: T): T { return pow (x, n); }
 func powerOf (x: float): float { return powerOf (x, 7.0); }
 func powers (x: float, n: float): (float, float) {
     return (powerOf (x, n), powerOf (x));
@@ -32,13 +32,13 @@ processor Powers {
     output stream feedback;
     output stream exponential;
     output stream logarithm;
-    state float previous;
+    state float<2> previous;
 
     process {
         let (dynamicValue, seventh) = powers (base, exponent);
-        dynamicPower = dynamicValue;
-        previous = seventh + 0.5 * previous;
-        feedback = previous;
+        previous = float<2>(dynamicValue, seventh + 0.5 * previous[1]);
+        dynamicPower = previous[0];
+        feedback = previous[1];
         exponential = exp (base);
         logarithm = log (base);
     }
@@ -52,6 +52,7 @@ processor Filter (Taps: int = 8, Sample: type = float64) {
     state int cursor;
 
     struct Window { int start; }
+    func windowAt (offset: int): Window { return Window (cursor - offset); }
     func convolve (w: Window, coeff: Sample[], samples: Sample[]): Sample {
         Sample sum = 0.0;
         for i in 0..size (coeff) { sum += coeff[i] * samples[wrapIndex (w.start - i, size (samples))]; }
@@ -64,10 +65,13 @@ processor Filter (Taps: int = 8, Sample: type = float64) {
 
     process {
         history[cursor] = in;
-        let head = Window (cursor);
-        let tail = Window (cursor - 4);
-        out = convolve (head, slice (weights, 0, 4), history)
-            + convolve (tail, slice (weights, 4, Taps - 4), history);
+        let head = windowAt (0);
+        static if (Taps > 4) {
+            out = convolve (head, slice (weights, 0, 4), history)
+                + convolve (windowAt (4), slice (weights, 4, Taps - 4), history);
+        } else {
+            out = convolve (head, weights, history);
+        }
         cursor = wrapIndex (cursor + 1, Taps);
     }
 }
@@ -75,8 +79,9 @@ processor Filter (Taps: int = 8, Sample: type = float64) {
 processor Echo {
     input stream dry, previous;
     output stream wet;
+    func weight (v: float<2>): float<2> { return v * float<2>(1.0, 0.5); }
     process {
-        let taps = float<2>(dry, previous) * float<2>(1.0, 0.5);
+        let taps = weight (float<2>(dry, previous));
         wet = taps[0] + taps[1];
     }
 }

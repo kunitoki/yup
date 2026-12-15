@@ -1411,13 +1411,14 @@ TEST (YdspJitGraphTests, CallsImportedLibraryFunctions)
         enum Mode { normal, boost }
         func scale (v: int) : int { return v * 3; }
         func scale (v: float) : float { return v * 2.0; }
+        func pair (v: float<2>): float<2> { return v * float<2>(2, 1); }
         func wrap (v: float, mode: int) : float { return mode == Mode.boost ? scale (v) + 1.0 : v; }
     )YDSP");
 
     const auto patch = R"YDSP(
         import lib.Util as u;
         enum Mode { boost = 8 }
-        processor P { input stream in; output stream out; process { out = u.wrap (in, u.Mode.boost); } }
+        processor P { input stream in; output stream out; process { out = u.wrap (u.pair (float<2>(0, in))[1], u.Mode.boost); } }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP";
 
@@ -4100,6 +4101,76 @@ TEST (YdspJitGraphTests, DeferredViewReadsKeepTheCallingStructAndArray)
     EXPECT_EQ (10.0f, output[2]);
 }
 
+TEST (YdspJitGraphTests, VectorHelpersOverloadByWidthAndReturnByValue)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        func pick (x: float): float { return x; }
+        func pick (x: float<2>): float { return x[1]; }
+        func pick (x: float32<3>): float { return x[2]; }
+        processor P {
+            output stream out;
+            state int calls;
+            func flip (v: float<2>): float32<2> {
+                calls += 1;
+                v[0] += 1.0;
+                if (calls == 1) { return float<2>(v[1], v[0]); }
+                return -v;
+            }
+            process {
+                let pair = float<2>(2, 5);
+                let a = pick (flip (pair));
+                let b = flip (flip (pair))[0];
+                out = a + b + pick (float<3>(0, 0, 10)) + pick (pair[0]);
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+    float output[2] {};
+    float* outputs[] { output };
+    runProcess32 (*graph, nullptr, outputs, 2);
+    EXPECT_EQ (17.0f, output[0]);
+    EXPECT_EQ (9.0f, output[1]);
+}
+
+TEST (YdspJitGraphTests, VectorStatePersistsAcrossBlocksAndResets)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            output stream out;
+            state float32<2> history, step = float<2>(1, 2);
+            state float scale = 10.0;
+            func advance (step: float<2>): float<2> {
+                step[0] += 1.0;
+                history += step;
+                return history;
+            }
+            process {
+                let next = advance (step);
+                history = float<2>(next[1], next[0]);
+                history[0] += 1.0;
+                out = history[0] * scale + history[1];
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+    float output[2] {};
+    float* outputs[] { output };
+    runProcess32 (*graph, nullptr, outputs, 2);
+    EXPECT_EQ (32.0f, output[0]);
+    EXPECT_EQ (55.0f, output[1]);
+    runProcess32 (*graph, nullptr, outputs, 1);
+    EXPECT_EQ (87.0f, output[0]);
+    graph->reset();
+    runProcess32 (*graph, nullptr, outputs, 1);
+    EXPECT_EQ (32.0f, output[0]);
+}
+
 TEST (YdspJitGraphTests, EvaluatesVectorSplatOnceAndStoresIndependentLanes)
 {
     YdspCompiler compiler;
@@ -4197,9 +4268,44 @@ TEST (YdspJitGraphTests, CopiesScalarStructsIntoLocalsAndOverloadedFunctions)
         EXPECT_FLOAT_EQ (6.0f + 3.0f * input[i], output[i]);
 }
 
+TEST (YdspJitGraphTests, ReturnsScalarStructsThroughNestedCallsAndEarlyReturns)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            struct Pair { float x; int n; }
+            func make (x: float): Pair { return Pair (x, 2); }
+            func adjust (p: Pair): Pair {
+                if (p.x < 0.0) { return make (-p.x); }
+                p.n = p.n + 1;
+                return p;
+            }
+            func read (p: Pair): float { return p.x + float (p.n); }
+            process {
+                let original = make (in);
+                Pair p = adjust (original);
+                p = make (p.x + float (p.n));
+                out = read (adjust (p)) + float (original.n) + make (in).x;
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 32).wasOk());
+    auto input = makeRamp (32, -0.15f);
+    std::vector<float> output (32);
+    const float* inputs[] { input.data() };
+    float* outputs[] { output.data() };
+    runProcess32 (*graph, inputs, outputs, 32);
+    for (size_t i = 0; i < input.size(); ++i)
+        EXPECT_FLOAT_EQ (input[i] < 0.0f ? 7.0f : 8.0f + 2.0f * input[i], output[i]);
+}
+
 TEST (YdspJitGraphTests, RejectsInvalidStructValues)
 {
-    const auto reject = [] (const String& body, const String& message)
+    const auto reject = [] (const String& body, const String& message, const String& helper = {})
     {
         YdspCompiler compiler;
         const auto result = compiler.compile (String (R"YDSP(
@@ -4209,7 +4315,8 @@ TEST (YdspJitGraphTests, RejectsInvalidStructValues)
                 struct B { float x; }
                 struct Buffer { float data[4]; }
                 func read (p: A): float { return p.x; }
-                process { )YDSP") + body + R"YDSP( }
+                func make (): A { return A (1.0); }
+            )YDSP") + helper + " process { " + body + R"YDSP( }
             }
             graph G { output stream y; node p = P; connection { p.out -> y; } }
         )YDSP");
@@ -4221,6 +4328,12 @@ TEST (YdspJitGraphTests, RejectsInvalidStructValues)
     reject ("Buffer p; out = 0.0;", "scalar fields only");
     reject ("A p = A (1.0, 2.0); out = p.x;", "one argument per field");
     reject ("A p; out = p;", "must be accessed via a member");
+    reject ("B p = make (); out = p.x;", "initializer of struct type 'B'");
+    reject ("out = make () + 1.0;", "scalar expression");
+    reject ("out = make ().y;", "has no field 'y'");
+    reject ("out = 0.0;", "return value of struct type 'B'", "func bad (): B { return make (); }");
+    reject ("out = 0.0;", "every path", "func bad (x: bool): A { if (x) { return make (); } }");
+    reject ("out = 0.0;", "scalar fields only", "func bad (): Buffer { return; }");
 }
 
 TEST (YdspJitGraphTests, RunsStructState)

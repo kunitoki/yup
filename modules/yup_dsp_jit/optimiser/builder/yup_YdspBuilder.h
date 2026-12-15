@@ -239,8 +239,10 @@ private:
     void lowerAssignment (const YdspStmt& stmt);
     using VectorLanes = std::array<int, YdspExpr::maxVectorWidth>;
     VectorLanes lowerVector (const YdspExpr& expr);
-    int vectorLaneSlot (const YdspExpr& expr);
-    void lowerStructValue (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value);
+    void bindVector (std::unordered_map<String, int>& destination, const String& name, int width, const YdspExpr* value);
+    int lowerVectorLane (const YdspExpr& base, int lane, int value = -1);
+    std::vector<int> lowerStruct (const YdspStructDecl& structure, const YdspExpr* value);
+    void bindStruct (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value);
     void assignLocal (int slot, int value);
 
     //==============================================================================
@@ -440,7 +442,7 @@ private:
 
     bool lowerFunctionReturns = false;
     int returnSlot = -1;
-    std::vector<int>* tupleSlots = nullptr;
+    std::vector<int>* resultSlots = nullptr;
     std::vector<int> returnBlocks;
 
     YdspIrFunction& fn;

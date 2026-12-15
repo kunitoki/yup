@@ -20,27 +20,15 @@
 */
 
 // Complex values are pairs (real, imaginary). Division by (0, 0) returns (0, 0).
-func multiply (a: float32, b: float32, c: float32, d: float32): (float32, float32) {
+func multiply<T> (a: T, b: T, c: T, d: T): (T, T) {
     return (a * c - b * d, a * d + b * c);
 }
 
-func multiply (a: float64, b: float64, c: float64, d: float64): (float64, float64) {
-    return (a * c - b * d, a * d + b * c);
-}
-
-func conjugate (a: float32, b: float32): (float32, float32) {
+func conjugate<T> (a: T, b: T): (T, T) {
     return (a, -b);
 }
 
-func conjugate (a: float64, b: float64): (float64, float64) {
-    return (a, -b);
-}
-
-func magnitudeSquared (a: float32, b: float32): float32 {
-    return a * a + b * b;
-}
-
-func magnitudeSquared (a: float64, b: float64): float64 {
+func magnitudeSquared<T> (a: T, b: T): T {
     return a * a + b * b;
 }
 

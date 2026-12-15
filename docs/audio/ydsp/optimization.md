@@ -304,6 +304,24 @@ A few consequences are worth knowing when you write a patch:
    block.
 6. Leave `fastMath` on unless you have a reason not to.
 
+## Measuring callback latency
+
+The opt-in `StereoDelay` benchmark compares the native JIT or Wasm runtime
+with generated C11 at 48 kHz. It times `process()` after warm-up, with and
+without damping automation, at 32, 128 and 512 frames. It checks both output
+channels outside the timed region.
+
+```sh
+GTEST_ALSO_RUN_DISABLED_TESTS=1 just test Release 'YdspGeneratedProgramTests.*Callback*' yup_dsp_jit
+GTEST_ALSO_RUN_DISABLED_TESTS=1 just emscripten_test_release 'YdspGeneratedProgramTests.*Callback*' yup_dsp_jit
+```
+
+Read the `StereoDelay` rows in the CTest log. Compare the median and
+interquartile range across repeated runs on the same machine. The 99th
+percentile, maximum and deadline misses describe 1,000 calls per case,
+not an audio driver's scheduling guarantees. A miss means `process()` took
+longer than the block duration. Keep strict and fast-math results separate.
+
 ## Related pages
 
 - [Language reference](language.md) - the realtime contract and the execution

@@ -38,6 +38,7 @@ StringRef toString (YdspPrimitiveType type) noexcept
             return "int64";
         case YdspPrimitiveType::boolType:
             return "bool";
+        case YdspPrimitiveType::functionType:
         case YdspPrimitiveType::processorType:
             return "type";
     }
@@ -120,6 +121,8 @@ std::optional<YdspPrimitiveType> YdspParser::parsePrimitiveType (const YdspToken
         return std::nullopt;
     if (processorTypeName.isNotEmpty() && token.text == processorTypeName)
         return YdspPrimitiveType::processorType;
+    if (functionTypeName.isNotEmpty() && token.text == functionTypeName)
+        return YdspPrimitiveType::functionType;
     return primitiveTypeNamed (token.text);
 }
 
@@ -385,7 +388,7 @@ std::unique_ptr<YdspProgram> YdspParser::parseProgramBody()
 
         if (match (YdspTokenType::kwFunc))
         {
-            program->functions.push_back (parseFunction());
+            parseFunction (program->functions);
             continue;
         }
 
@@ -610,7 +613,7 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
 
         if (match (YdspTokenType::kwFunc))
         {
-            processor->functions.push_back (parseFunction());
+            parseFunction (processor->functions);
             continue;
         }
 
@@ -777,10 +780,12 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
 
     const auto& typeToken = expectIdentifier ("a type (float, int, float64, int64, bool) or a struct name");
     const auto sharedType = parsePrimitiveType (typeToken);
+    const auto vectorWidth = at (YdspTokenType::less) ? parseVectorWidth (typeToken) : 0;
 
     for (;;)
     {
         YdspStateDecl state;
+        state.vectorWidth = vectorWidth;
 
         if (sharedType.has_value())
             state.type = *sharedType;
@@ -804,6 +809,9 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
 
         if (match (YdspTokenType::lBracket))
         {
+            if (vectorWidth != 0)
+                error (nameToken, "Arrays of vectors are not supported");
+
             if (at (YdspTokenType::rBracket))
             {
                 // `[]` without a size: the element count comes from the
@@ -831,6 +839,9 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
         {
             if (match (YdspTokenType::lBrace))
             {
+                if (vectorWidth != 0)
+                    error (nameToken, "Use a vector expression to initialize vector state");
+
                 if (! at (YdspTokenType::rBrace))
                 {
                     for (;;)
@@ -1317,7 +1328,7 @@ YdspStmtPtr YdspParser::parseStatement()
     if (at (YdspTokenType::kwMatch))
         return parseMatchStatement();
 
-    if (at (YdspTokenType::kwIf))
+    if (at (YdspTokenType::kwIf) || (at (YdspTokenType::identifier) && current().text == "static" && peekNext().type == YdspTokenType::kwIf))
         return parseIfStatement();
 
     if (at (YdspTokenType::kwFor))
@@ -1534,6 +1545,7 @@ YdspStmtPtr YdspParser::parseIfStatement()
     auto stmt = std::make_unique<YdspStmt>();
     stmt->kind = YdspStmtKind::ifStmt;
     stmt->location = current().range;
+    stmt->isStaticIf = match (YdspTokenType::identifier);
 
     advance(); // 'if'
 
@@ -1802,13 +1814,51 @@ YdspStmtPtr YdspParser::parseReturnStatement()
     return stmt;
 }
 
-YdspFuncDecl YdspParser::parseFunction()
+static void specializeFunction (YdspFuncDecl& func, const String& typeName, YdspPrimitiveType type)
+{
+    const auto resolve = [type] (YdspPrimitiveType& t)
+    {
+        if (t == YdspPrimitiveType::functionType)
+            t = type;
+    };
+    for (auto index : func.inferredParams)
+        func.params[index].second = type;
+    resolve (func.returnType);
+    for (auto& result : func.tupleTypes)
+        resolve (result);
+
+    const auto visitExpr = [&] (auto&& self, YdspExpr& expr) -> void
+    {
+        if (expr.kind == YdspExprKind::call && expr.text == typeName)
+            expr.text = toString (type);
+        ydspForEachSubExpr (expr, [&] (YdspExpr& child) { self (self, child); });
+    };
+    const auto visitStmt = [&] (auto&& self, YdspStmt& stmt) -> void
+    {
+        resolve (stmt.declType);
+        ydspForEachSubExpr (stmt, [&] (YdspExpr& expr) { visitExpr (visitExpr, expr); });
+        ydspForEachSubStmt (stmt, [&] (YdspStmt& child) { self (self, child); });
+    };
+    for (auto& stmt : func.body)
+        visitStmt (visitStmt, *stmt);
+}
+
+void YdspParser::parseFunction (std::vector<YdspFuncDecl>& functions)
 {
     YdspFuncDecl func;
 
     const auto& nameToken = expectIdentifier ("a function name");
     func.name = nameToken.text;
     func.location = nameToken.range;
+
+    if (match (YdspTokenType::less))
+    {
+        const auto& parameter = expectIdentifier ("a function type parameter");
+        if (parsePrimitiveType (parameter) || isIntrinsicName (parameter.text) || parameter.text == func.name)
+            error (parameter, "A function type parameter cannot shadow a type, intrinsic or its function");
+        functionTypeName = parameter.text;
+        expect (YdspTokenType::greater, "'>' after the single function type parameter");
+    }
 
     expect (YdspTokenType::lParen, "'(' after function name");
 
@@ -1830,7 +1880,12 @@ YdspFuncDecl YdspParser::parseFunction()
             else
                 func.paramStructs.emplace (func.params.size(), typeToken.text);
 
-            if (match (YdspTokenType::lBracket))
+            if (at (YdspTokenType::less))
+            {
+                func.paramWidths.resize (func.params.size() + 1);
+                func.paramWidths.back() = parseVectorWidth (typeToken);
+            }
+            else if (match (YdspTokenType::lBracket))
             {
                 if (! type.has_value())
                     error (typeToken, "Array views require a primitive element type");
@@ -1838,6 +1893,10 @@ YdspFuncDecl YdspParser::parseFunction()
                 func.viewParams.insert (func.params.size());
             }
 
+            if (paramType == YdspPrimitiveType::functionType)
+                func.inferredParams.insert (func.params.size());
+            if (functionTypeName.isNotEmpty() && nameToken.text == functionTypeName)
+                error (nameToken, "A parameter cannot shadow the function type parameter");
             func.params.emplace_back (nameToken.text, paramType);
 
             if (! match (YdspTokenType::comma))
@@ -1849,11 +1908,13 @@ YdspFuncDecl YdspParser::parseFunction()
 
     if (match (YdspTokenType::colon))
     {
-        const auto resultType = [&]
+        const auto resultType = [&] (bool tuple)
         {
-            const auto& token = expectIdentifier ("a return type (float, int, float64, int64 or bool)");
+            const auto& token = expectIdentifier ("a return type");
             const auto type = parsePrimitiveType (token);
-            if (! type)
+            if (! type && ! tuple)
+                func.returnStruct = token.text;
+            else if (! type)
                 error (token, "Unknown type '" + token.text + "' (expected float, int, float64, int64 or bool)");
             return type.value_or (YdspPrimitiveType::float32Type);
         };
@@ -1861,7 +1922,7 @@ YdspFuncDecl YdspParser::parseFunction()
         {
             do
             {
-                func.tupleTypes.push_back (resultType());
+                func.tupleTypes.push_back (resultType (true));
             } while (match (YdspTokenType::comma));
             expect (YdspTokenType::rParen, "')' after return types");
             if (func.tupleTypes.size() < 2)
@@ -1870,7 +1931,10 @@ YdspFuncDecl YdspParser::parseFunction()
         else
         {
             func.hasReturnType = true;
-            func.returnType = resultType();
+            const auto& token = current();
+            func.returnType = resultType (false);
+            if (at (YdspTokenType::less))
+                func.returnWidth = parseVectorWidth (token);
         }
     }
 
@@ -1888,7 +1952,19 @@ YdspFuncDecl YdspParser::parseFunction()
     expect (YdspTokenType::rBrace, "'}' to close the function body");
     parsingTupleFunction = false;
 
-    return func;
+    if (functionTypeName.isNotEmpty())
+    {
+        if (func.inferredParams.empty())
+            error (nameToken, "Cannot infer '" + functionTypeName + "' without a parameter of that type");
+
+        // Exactly two concrete overloads per declaration, independent of call count.
+        auto single = ydspCloneFunction (func);
+        specializeFunction (single, functionTypeName, YdspPrimitiveType::float32Type);
+        specializeFunction (func, functionTypeName, YdspPrimitiveType::float64Type);
+        functionTypeName.clear();
+        functions.push_back (std::move (single));
+    }
+    functions.push_back (std::move (func));
 }
 
 //==============================================================================
@@ -2171,7 +2247,8 @@ YdspExprPtr YdspParser::parsePostfix()
 
                     expect (YdspTokenType::rParen, "')' to close the call");
 
-                    return YdspExprFactory::makeCall (expr->location, dottedName, std::move (args));
+                    expr = YdspExprFactory::makeCall (expr->location, dottedName, std::move (args));
+                    continue;
                 }
             }
 

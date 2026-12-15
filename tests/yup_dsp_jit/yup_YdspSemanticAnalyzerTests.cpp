@@ -59,6 +59,43 @@ TEST (YdspSemanticAnalyzerTests, MandatoryFeedbackLoweringRespectsDisabledChainF
     EXPECT_EQ (3u, program->graph.nodes.size());
 }
 
+TEST (YdspSemanticAnalyzerTests, RejectsMismatchedVectorSignatures)
+{
+    YdspDiagnostics scalarDiagnostics;
+    analyze ("func pair (): float<2> { return float<2>(0); } processor P { output stream out; process { out = pair(); } }"
+             " graph G { node p = P; output p.out; }", scalarDiagnostics);
+    EXPECT_TRUE (scalarDiagnostics.toString().contains ("scalar expression"));
+
+    for (const auto* helper : { "func f (x: float<3>): float<2> { return float<2>(0); }",
+                                "func f (x: float): float<2> { return float<2>(x); }",
+                                "func f (x: float<2>): float<2> { return x[0]; }",
+                                "func f (x: float<2>): float<3> { return x; }",
+                                "func f (x: float<2>): float<2> { if (x[0] > 0) { return x; } }" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String (helper) + " processor P { output stream out; process { out = f (float<2>(1))[0]; } }"
+                                   " graph G { node p = P; output p.out; }", diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << helper;
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidVectorState)
+{
+    for (const auto* declaration : { "state float<2> v[2];",
+                                     "state int<2> v;",
+                                     "state float<2> v = {};",
+                                     "state float<2> v = float<3>(0);",
+                                     "state float<2> v; init { v = 0; }",
+                                     "state float<2> v; init { v[2] = 1; }" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String ("processor P { output stream out; ") + declaration
+                     + " process { out = 0; } } graph G { node p = P; output p.out; }",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << declaration;
+    }
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsInvalidFixedVectors)
 {
     const auto reject = [] (const String& body, const String& message)
@@ -851,6 +888,63 @@ TEST (YdspSemanticAnalyzerTests, AnalyzesProcessorWithMultiParamFunction)
     ASSERT_NE (nullptr, analyzed);
 }
 
+TEST (YdspSemanticAnalyzerTests, StaticIfSelectsOnlyTheLiveBlockPerSpecialization)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let Limit = 1;
+        processor P (N: int = 1) {
+            input stream in; output stream out;
+            state float buf[N];
+            process {
+                static if (N > Limit && size (buf) >= 2) { out = buf[1]; }
+                else { out = in; }
+            }
+        }
+        graph G { input stream x; output stream y; process = x : P : P (N = 2) : y; }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    ASSERT_EQ (2u, program->processors.size());
+    for (const auto& processor : program->processors)
+    {
+        const auto& body = processor.decl->process->body;
+        ASSERT_EQ (1u, body.size());
+        ASSERT_EQ (YdspStmtKind::block, body[0]->kind);
+        ASSERT_EQ (1u, body[0]->children.size());
+        const auto& assignment = *body[0]->children[0];
+        ASSERT_EQ (YdspStmtKind::assign, assignment.kind);
+        EXPECT_EQ (processor.states[0]->arraySize == 1 ? YdspExprKind::identifier : YdspExprKind::index, assignment.value->kind);
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, StaticIfSkipsDeadNamesAndNestedConditions)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let K = 2;
+        func next (x: float): float {
+            static if (9007199254740993 == 9007199254740992) { return missing; }
+            static if (false) { let K = missing; static if (x > 0) { return unknown; } }
+            static if (K == 2) { return x; } else { return missing; }
+        }
+        processor P { output stream out; process { out = next (1.0); } }
+        graph G { node p = P; output p.out; }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, StaticIfRejectsRuntimeConditionsAndChecksLiveStatements)
+{
+    for (const auto* condition : { "sampleRate > 0", "in > 0", "true" })
+    {
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P { input stream in; output stream out; process { static if (") + condition
+                          + ") { out = missing; } else { out = in; } } } graph G { input stream x; output stream y; process = x : P : y; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.toString().contains (String (condition) == "true" ? "missing" : "compile-time constant")) << diagnostics.toString();
+    }
+}
+
 TEST (YdspSemanticAnalyzerTests, SharesProcessorSpecializationsByValue)
 {
     YdspDiagnostics diagnostics;
@@ -985,6 +1079,27 @@ TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorConstantDeclarations)
     EXPECT_TRUE (diagnostics.toString().contains ("65536")) << diagnostics.toString();
 }
 
+TEST (YdspSemanticAnalyzerTests, InfersGenericHelpersAtBothPrecisions)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        func twice<T> (x: T): T { T scale = T (2); return x * scale; }
+        func twice (x: int): int { return x + x; }
+        processor P {
+            input stream x;
+            output stream y;
+            func pair<Sample> (a: Sample, b: Sample): (Sample, Sample) { return (twice (a), a + b); }
+            process {
+                let (a, b) = pair (x, x);
+                let (c, d) = pair (float64 (x), float64 (a));
+                y = a + b + float (c + d) + float (twice (1));
+            }
+        }
+        graph G { input stream x; output stream y; process = x : P : y; }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsInvalidOverloadsAndCyclesBySignature)
 {
     const auto check = [] (String functions, String call, String expected)
@@ -997,6 +1112,11 @@ TEST (YdspSemanticAnalyzerTests, RejectsInvalidOverloadsAndCyclesBySignature)
         EXPECT_TRUE (diagnostics.toString().contains (expected)) << diagnostics.toString();
     };
     check ("func f (x: float): float { return x; } func f (y: float): int { return 1; }", "f (1.0)", "Duplicate function");
+    check ("func f<T> (x: T): T { return x; } func f (x: float): float { return x; }", "f (1.0)", "Duplicate function");
+    check ("func f<T> (x: float): T { return T (x); }", "f (1.0)", "Cannot infer");
+    check ("func f<float> (x: float): float { return x; }", "f (1.0)", "cannot shadow");
+    check ("func f<T> (x: T, y: T): T { return x + y; }", "f (float (1), float64 (2))", "No matching overload");
+    check ("func f<T> (x: T): T { return x; }", "f (1)", "No matching overload");
     check ("func f (x: int, y: float): float { return y; } func f (x: float, y: int): float { return x; }",
            "f (1, 2)", "Ambiguous");
     check ("func f (x: int): float { return 1.0; } func f (x: float): float { return x; }", "f (true)", "No matching overload");

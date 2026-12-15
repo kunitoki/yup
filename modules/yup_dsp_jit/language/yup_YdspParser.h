@@ -115,7 +115,7 @@ private:
     //==============================================================================
     // Functions
 
-    YdspFuncDecl parseFunction();
+    void parseFunction (std::vector<YdspFuncDecl>& functions);
 
     //==============================================================================
     // Statements
@@ -153,6 +153,7 @@ private:
     //==============================================================================
 
     String processorTypeName;
+    String functionTypeName;
     bool parsingTupleFunction = false;
     std::vector<YdspToken> tokens;
     YdspDiagnostics& diagnostics;

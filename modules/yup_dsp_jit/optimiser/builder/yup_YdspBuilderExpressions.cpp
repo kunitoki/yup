@@ -92,7 +92,7 @@ int YdspIrBuilder::lowerExpr (const YdspExpr& expr)
         {
             const auto& base = *expr.children[0];
             if (base.vectorWidth != 0)
-                return vectorLaneSlot (expr);
+                return lowerVectorLane (base, static_cast<int> (expr.integer));
 
             const auto index = lowerExpr (*expr.children[1]);
 
@@ -139,6 +139,12 @@ int YdspIrBuilder::lowerExpr (const YdspExpr& expr)
 
         case YdspExprKind::member:
         {
+            if (! expr.children.empty() && expr.children[0]->structName.isNotEmpty())
+            {
+                const auto& call = *expr.children[0];
+                const auto fields = lowerStruct (*findStructDecl (call.structName), &call);
+                return fields.empty() ? emitConstF (0.0) : fields[static_cast<size_t> (expr.integer)];
+            }
             if (const auto it = locals.find (dottedPathOf (expr)); it != locals.end())
                 return it->second;
 

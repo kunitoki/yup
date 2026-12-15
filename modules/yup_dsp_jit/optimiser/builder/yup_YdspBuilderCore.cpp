@@ -135,7 +135,7 @@ YdspStateLayout computeStateLayout (const YdspAnalyzedProcessor& processor, Ydsp
     for (const auto* state : processor.states)
     {
         const auto instances = static_cast<uint64_t> (jmax (1, state->arraySize));
-        uint64_t fields = 1;
+        uint64_t fields = static_cast<uint64_t> (jmax (1, state->vectorWidth));
         if (const auto it = structDecls.find (state->structName); it != structDecls.end())
         {
             fields = 0;
@@ -201,7 +201,8 @@ YdspStateLayout computeStateLayout (const YdspAnalyzedProcessor& processor, Ydsp
             switch (type)
             {
                 case YdspValueType::float32Type:
-                    layout.float32ScalarSlots[state] = layout.float32ScalarCount++;
+                    layout.float32ScalarSlots[state] = layout.float32ScalarCount;
+                    layout.float32ScalarCount += jmax (1, state->vectorWidth);
                     break;
                 case YdspValueType::float64Type:
                     layout.float64ScalarSlots[state] = layout.float64ScalarCount++;
@@ -643,7 +644,7 @@ void YdspIrBuilder::loadScalarStateRegisters()
 {
     for (const auto* state : processor.states)
     {
-        if (state->arraySize > 0 || ! state->structName.isEmpty())
+        if (state->arraySize > 0 || state->vectorWidth != 0 || ! state->structName.isEmpty())
             continue;
 
         if (fn.directFloatState && toStorageType (state->type) == YdspValueType::float32Type)
