@@ -674,10 +674,16 @@ void YdspSemanticAnalyzer::substituteArraySizeCalls (YdspProcessorDecl& processo
 {
     const bool isBlockProcess = processor.process != nullptr && processor.process->mode == YdspProcessMode::block;
 
-    const auto elementCountOf = [&processor, isBlockProcess] (const YdspExpr& arg) -> int
+    const YdspFuncDecl* enclosingFunction = nullptr;
+    const auto elementCountOf = [&processor, isBlockProcess, &enclosingFunction] (const YdspExpr& arg) -> int
     {
         if (arg.kind == YdspExprKind::identifier)
         {
+            if (enclosingFunction != nullptr)
+                for (const auto& param : enclosingFunction->params)
+                    if (param.first == arg.text)
+                        return 0;
+
             for (const auto& state : processor.states)
                 if (state.name == arg.text)
                     return state.arraySize > 0 ? state.arraySize : 0; // scalar-element array, or array of struct instances
@@ -790,7 +796,11 @@ void YdspSemanticAnalyzer::substituteArraySizeCalls (YdspProcessorDecl& processo
                 substituteExpr (substituteExpr, *initializer);
 
     for (auto& function : processor.functions)
+    {
+        enclosingFunction = &function;
         substituteBody (function.body);
+    }
+    enclosingFunction = nullptr;
 
     if (processor.process != nullptr)
         substituteBody (processor.process->body);

@@ -416,7 +416,7 @@ TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries
     Rendering patch (std::move (instance).getValue());
     ASSERT_TRUE (patch.graph.prepare (48000.0, blockSize).wasOk());
     ASSERT_EQ (2u, patch.inputs.size());
-    ASSERT_EQ (5u, patch.outputs.size());
+    ASSERT_EQ (6u, patch.outputs.size());
 
     const std::vector<float> bases { -1, -0.5f, 0.25f, 0.5f, -0.25f, 1, -0.5f, -1, 0 };
     const std::vector<float> exponents { 5, 2, -2, 3, 3, 0, -1, 4, 2 };
@@ -455,6 +455,7 @@ TEST_F (YdspGeneratedProgramTests, TapHistoryWrapsAcrossBlocksAndClearsOnReset)
     {
         patch.graph.reset();
         int time = 0;
+        float echo[3] {};
         for (const int frames : { 3, 14, 33, 1 })
         {
             for (int i = 0; i < frames; ++i)
@@ -462,6 +463,8 @@ TEST_F (YdspGeneratedProgramTests, TapHistoryWrapsAcrossBlocksAndClearsOnReset)
             ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, frames));
             for (int i = 0; i < frames; ++i, ++time)
             {
+                echo[time % 3] = static_cast<float> (time + 1) + 0.5f * echo[time % 3];
+                EXPECT_EQ (echo[time % 3], std::get<std::vector<float>> (patch.outputs[4])[static_cast<size_t> (i)]);
                 int expected = 0;
                 for (int tap = 0; tap < 16 && tap <= time; ++tap)
                     expected += (tap + 1) * (time - tap + 1);

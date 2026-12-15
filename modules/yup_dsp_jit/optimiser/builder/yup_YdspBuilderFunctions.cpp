@@ -99,13 +99,25 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     }
 
     // All arguments belong to the caller, including nested calls to this overload.
-    std::vector<int> arguments;
+    std::unordered_map<String, int> arguments;
+    decltype (arrayViews) views;
     arguments.reserve (expr.children.size());
     for (size_t i = 0; i < decl.params.size(); ++i)
     {
+        if (decl.viewParams.contains (i))
+        {
+            views.emplace (decl.params[i].first, findState (expr.children[i]->text));
+            continue;
+        }
+
+        if (const auto it = decl.paramStructs.find (i); it != decl.paramStructs.end())
+        {
+            lowerStructValue (arguments, decl.params[i].first, *findStructDecl (it->second), expr.children[i].get());
+            continue;
+        }
         const auto paramType = toStorageType (decl.params[i].second);
         const auto coerced = coerceTo (lowerExpr (*expr.children[i]), paramType);
-        arguments.push_back (emitInst ({ moveOpcodeFor (paramType), newValue (paramType), coerced }));
+        arguments[decl.params[i].first] = emitInst ({ moveOpcodeFor (paramType), newValue (paramType), coerced });
     }
 
     if (! functionsBeingInlined.insert (&decl).second)
@@ -118,10 +130,10 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     const auto savedLowerFunctionReturns = lowerFunctionReturns;
     const auto savedReturnSlot = returnSlot;
     const ScopedValueSetter resultScope (tupleSlots, results);
+    const ScopedValueSetter viewScope (arrayViews, views);
     const auto savedReturnBlocks = returnBlocks;
 
-    for (size_t i = 0; i < decl.params.size(); ++i)
-        locals[decl.params[i].first] = arguments[i];
+    locals = std::move (arguments);
 
     // A single top-level `return` does not need terminator lowering: keeping
     // the original straight-line layout preserves intra-block copy propagation

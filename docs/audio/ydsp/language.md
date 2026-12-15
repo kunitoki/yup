@@ -76,6 +76,32 @@ alternative. If the choice is ambiguous, cast the argument explicitly.
 A local function name hides the entire top-level set of that name. One
 overload can call another, but direct and indirect recursion are errors.
 
+#### Read-only array views
+
+Use `[]` after a primitive parameter type to read a fixed `state` array
+without copying its elements. The same helper accepts different lengths:
+
+```ydsp
+func sum (samples: float[]): float {
+    float total = 0.0;
+    for i in 0..size (samples) { total += samples[i]; }
+    return total;
+}
+
+processor Tables {
+    output stream out;
+    state float a[] = { 1.0, 2.0 }, b[4];
+    process { out = sum (a) + sum (b); }
+}
+```
+
+Each call binds the array and its length at compile time, both in the JIT
+and in generated C11. `size (samples)` is a constant for that call.
+An out-of-range runtime index reads as zero. A view can be forwarded to
+another helper but cannot be written, stored or returned. Pass a whole
+primitive `state` array or another view with the exact element type, not a
+stream, struct field or slice. `float` and `float[]` are distinct overloads.
+
 #### Multiple function results
 
 Return a tuple when several outputs share a calculation or a state update.
@@ -442,19 +468,48 @@ processor CombBank {
 }
 ```
 
-Structs are declaration-only sugar over the existing state layout: the IR
+For persistent struct state, the IR
 builder flattens each field into the scalar or array segment (a scalar field of
 a scalar instance becomes a scalar slot; every other combination becomes an
 array region of `fields * instances` elements). Access forms are
 `instance.field`, `instances[i].field`, `instance.arrayField[j]` and
-`instances[i].arrayField[j]`. Structs are not a value type: they cannot be
-declared as locals, passed to functions, returned, or used as an endpoint type,
-and struct-typed state cannot carry an initializer list.
+`instances[i].arrayField[j]`. Struct-typed state cannot carry an initializer list.
 
 Because each field is laid out separately, an array field is *not* interleaved
 per instance - `instances[i].buf[j]` addresses `base + i * fieldSize + j`. Four
 parallel `state float` arrays remain the better choice when a loop needs to walk
 one field of every instance with unit stride.
+
+#### Struct values
+
+A processor-local struct with one or more scalar fields can also be a local
+variable or a by-value argument to a function in that processor:
+
+```ydsp
+processor Mix {
+    input stream in;
+    output stream out;
+    struct Pair { float x; float y; }
+    func sum (p: Pair): float {
+        p.x = p.x + p.y;
+        return p.x;
+    }
+    process {
+        Pair p = Pair (in, 0.5);
+        let original = p;
+        p.y = 1.0;
+        out = sum (p) - original.x; // sum changes only its copy
+    }
+}
+```
+
+`Pair p;` zeros every field. `Pair (x, y)` takes one argument per field in
+declaration order. Assignment copies all fields before replacing any of them.
+`let` makes every field immutable. A state instance or an indexed element
+such as `voices[i]` can also be copied into a local or passed by value.
+Struct types match by name, not by layout, including in overload resolution.
+The compiler lowers copies to scalar values in both JIT and C11 output.
+Array fields remain state-only. Structs cannot be returned or used as endpoints.
 
 ### 2.3 Process bodies
 
@@ -531,6 +586,7 @@ statement = assignment | if_statement | match_statement | for_statement
 - `match (expression) { literal => { statements }, _ => { statements } }`.
 - `for ident in start .. end statement` - see [2.6](#26-loops).
 - Local declarations: `let ident = expr;` or `type ident [= expr];`.
+  The type may also be a [scalar-field struct](#struct-values).
 - `{ statement* }` blocks introduce a scope.
 
 **Parameter writing**: an `output parameter` endpoint may be assigned in either
@@ -578,7 +634,7 @@ for j in 0..16     { sum += buf[j]; }               // constant bound
 `0..N` iterates `i = 0, 1, ..., N-1` (upper bound exclusive). `N` must be a
 non-negative integer literal, a program constant (which folds to one - see
 [1.0](#10-program-constants)), `size (...)` for an array (substituted for its
-element count: a compile-time constant for a `state` array or struct array
+element count: a compile-time constant for a `state` array, view or struct array
 field, or `blockSize` for a stream in a block-mode processor - see
 [2.2](#22-state-history)), or `blockSize`
 (or `blockSize` plus/minus an integer literal, e.g. `blockSize - 1`). Inside an
@@ -732,9 +788,9 @@ primary    = literal | identifier | call | "(" expression ")" ;
 - Calls: [user functions](#function-overloads), intrinsics (see [2.8](#28-intrinsics)) and the delay
   primitives. `size (...)` is a compile-time pseudo function, not a runtime
   call: it is replaced before code generation by the element count of the array
-  it names - a `state` array, a struct array field, or, in block mode, the
+  it names - a `state` array, a view, a struct array field, or, in block mode, the
   runtime length of a stream (see [2.2](#22-state-history)).
-- Indexing: `state` arrays (`buf[i]`) and, in block mode, stream arrays
+- Indexing: `state` arrays and views (`buf[i]`) and, in block mode, stream arrays
   (`in[i]`). Indices are `int`.
 - The postfix `'` (one-sample delay) - see [2.9](#29-delay-and-smoothing-primitives).
 
@@ -764,7 +820,7 @@ conversions `int(x)`/`int32(x)`, `int64(x)`, `float(x)`/`float32(x)`,
 `float64(x)`.
 
 `size (...)` is not a runtime intrinsic: it is resolved at compile time to the
-element count of the array it names - a `state` array, a struct array field, or
+element count of the array it names - a `state` array, a view, a struct array field, or
 the runtime length of a block-mode stream - and substituted for that before
 code generation (see [2.2](#22-state-history)).
 
@@ -1011,7 +1067,8 @@ result_type = type | "(" type "," type { "," type } ")" ;
 tuple_return = "return" "(" expression "," expression { "," expression } ")" ";" ;
 destructuring = "let" "(" identifier "," identifier { "," identifier } ")" "=" call ";" ;
 
-param_list = identifier ":" type { "," identifier ":" type } ;
+param_list = parameter { "," parameter } ;
+parameter = identifier ":" ( type [ "[" "]" ] | struct_name ) ;
 
 event_handler = "event" identifier "(" identifier ":" identifier ")"
     "{" { statement } "}" ;
@@ -1082,7 +1139,7 @@ All floats are normalized to `[0, 1]` except `.pitch` (MIDI note scale) and
 `.bendSemitones` (signed semitones). `.isLegato` is a `bool`, true only for a
 mono-mode legato continuation. Reading a field that does not belong to the
 handler's shape is a compile error naming the legal fields. There are no
-user-defined event types or structs.
+user-defined event types; structs cannot be used as event payloads.
 
 A `noteOn` handler can read `.bendSemitones` to start a freshly triggered
 voice at the bend already in effect: for a host note it is the note's total
@@ -1152,8 +1209,8 @@ graph G {
 }
 ```
 
-A cycle through an event edge is rejected with the same error as an audio
-feedback cycle. An inline delay (`[N]`) is not supported on an event
+A cycle through an event edge is always rejected, even if another edge
+delays audio. An inline delay (`[N]`) is not supported on an event
 connection; latency compensation instead aligns an emitted event with the
 already-compensated audio its source node produces in the same block.
 
@@ -1523,6 +1580,35 @@ graph MyPatch {
   site), and a graph mixing both is a hybrid - all three are the same `graph`
   construct.
 
+#### Feedback
+
+Every cycle needs at least one positive `float32` stream delay. For example,
+this graph produces `y[n] = x[n] + 0.5 * y[n-3]`:
+
+```ydsp
+processor Echo {
+    input stream dry, previous;
+    output stream wet;
+    process { wet = dry + 0.5 * previous; }
+}
+graph G {
+    input stream x;
+    output stream y;
+    node e = Echo;
+    connection { x -> e.dry; e.wet -> [3] -> e.previous; e.wet -> y; }
+}
+```
+
+History starts at zero, persists across blocks, and clears on reset. Within
+the cycle, processors run once per sample, reading delayed wires from history
+before publishing the new sample. A `[0]` wire, a processor's internal state,
+or its declared latency cannot break a zero-delay cycle.
+
+Feedback supports delays of 1 to 65536 samples and single-voice sample
+processors at graph rate, without events, activity flags or declared latency.
+Cycles crossing subgraph boundaries and graphs with inlined voice groups are
+not supported for feedback. Ordinary feed-forward edges still run in blocks.
+
 ### 3.2 The Faust-style algebra
 
 ```ydsp
@@ -1542,7 +1628,7 @@ Every graph expression has an arity `(inArity, outArity)`:
 | `a , b` | parallel | → `(a.in + b.in, a.out + b.out)` |
 | `a <: b` | split | `a.outArity` **divides** `b.inArity` → `(a.in, b.out)` |
 | `a :> b` | merge | `b.inArity` **divides** `a.outArity` → `(a.in, b.out)` |
-| `a ~ b` | recursion | `b.inArity == b.outArity + 1` → feedback |
+| `a ~ b` | feedback | `a` has at least one input and output; `b` is `(1, 1)` → `(a.in - 1, a.out)` |
 | `_` | identity | `(n, n)` for any `n` |
 | graph input/output idents | leaf | `(1, 1)`, with a port on one side only |
 | node name / instance | leaf | the node's arity |
@@ -1574,10 +1660,11 @@ The `process = expr;` form must match the graph's declared inputs/outputs:
 exactly equivalent to the `connection` version in [3.1](#31-graph-declarations)
 (without the sidechain), and produces identical generated code.
 
-The recursion operator `~` is parsed and arity-validated
-(`b.inArity == b.outArity + 1`) but is **not supported in v1**: it requires
-per-sample feedback across nodes, which needs fused code generation. Using it
-produces a clear compile error.
+`a ~ b` sends the first output of `a` through `b`, then delays the result
+by **one sample** before returning it to the last input of `a`. All outputs
+of `a` remain available. Use `_` for a direct return: `process = x : Echo ~ _ : y;`
+is the [feedback example](#feedback) with `[1]` instead of `[3]`, and no
+explicit `node` declaration. Use a `connection` block for other routings.
 
 This `~` is unrelated to the unary `~` (bitwise not) inside an expression
 (see [2.7](#27-expressions)): the two are parsed by separate grammars - this
@@ -2200,15 +2287,12 @@ actual block sizes, voices, events and host overhead.
   realm (the main thread and the audio-worklet thread each get their own
   copy); `YdspAudioGraph::prewarmKernels()` pre-registers them in the
   calling realm to avoid a one-time cost on the first audio block.
-- The recursion operator `~` is parsed and arity-checked but rejected (needs
-  cross-node fusion, planned).
 - A rate change (`*N` or `/N`) is `float32`-only, on every stream of the node,
   and supports a factor of 2, 4 or 8 only.
 - `/N` is lossy by construction: it band-limits to the node's own Nyquist, so it
   suits control-rate work rather than anything that must stay full-bandwidth.
-- Every feedback cycle is rejected, including one whose edges carry an inline
-  delay: `[N]` does not break a cycle in this version - so a feedback delay
-  network has to be written inside a single processor with `@`, not as a graph.
+- [Graph feedback](#feedback) requires a positive stream delay on every
+  cycle; `~` supplies one sample on a single return path.
 - Latency compensation reuses the `float32` inline-delay ring, so a compensated
   non-`float32` stream is a compile error (only reachable by declaring
   `[[ latency ]]` on a `float64` processor).

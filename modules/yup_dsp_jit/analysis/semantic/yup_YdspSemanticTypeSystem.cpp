@@ -643,9 +643,9 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
 
     analyzed->graph = std::move (analyzedGraphs[static_cast<size_t> (mainIndex)]);
 
-    if (fuseGraph)
+    if (fuseGraph || ! analyzed->graph.feedbackGroup.empty())
     {
-        fuseNodeChains (*analyzed);
+        fuseNodeChains (*analyzed, fuseGraph);
 
         if (diagnostics.hasErrors())
             return nullptr;

@@ -979,6 +979,98 @@ TEST (YdspOptimizerTests, ReusesIdenticalPureExpressions)
     EXPECT_EQ (1, countInst (fn, YdspIrOp::addF));
 }
 
+TEST (YdspOptimizerTests, InlinesReadOnlyArrayViewsWithTheCallersBounds)
+{
+    const auto source = R"YDSP(
+        func get (a: float[], i: int): float { return a[i]; }
+        func get (a: float, i: int): float { return a; }
+        processor P {
+            input stream in;
+            output stream out;
+            state float a[2] = { 1.0, 2.0 }, b[3] = { 4.0, 5.0, 6.0 };
+            func read (a: float[], i: int): float {
+                return get (a, i) + float (size (a));
+            }
+            process {
+                let i = int (in);
+                out = read (a, i) + read (b, i);
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (source, diagnostics);
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (2u, fn.stateArrays.size());
+    EXPECT_EQ (2, countInst (fn, YdspIrOp::loadStateArrayF));
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::storeStateArrayF));
+    YdspCCodegen::Options options;
+    options.functionName = "readViews";
+    EXPECT_TRUE (YdspCCodegen::compile (fn, options, diagnostics).isNotEmpty()) << diagnostics.toString();
+
+    YdspCompiler compiler;
+    auto result = compiler.compile (source);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    graph->prepare (48000.0, 5);
+    const float input[] { -1, 0, 1, 2, 3 };
+    float output[5] {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 5 }));
+    const float expected[] { 5, 10, 12, 11, 5 };
+    for (size_t i = 0; i < std::size (expected); ++i)
+        EXPECT_FLOAT_EQ (expected[i], output[i]) << "index " << input[i];
+}
+
+TEST (YdspOptimizerTests, AcceptsViewSizeAsAStaticLoopBound)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        func sum (a: int[]): int {
+            int total = 0;
+            for i in 0..size (a) { total += a[i]; }
+            return total;
+        }
+        processor P {
+            input stream in; output stream out;
+            state int table[8];
+            process { out = in + float (sum (table)); }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_GT (countInst (fn, YdspIrOp::loadStateArrayI), 0);
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::ltUI));
+}
+
+TEST (YdspOptimizerTests, RejectsViewWritesAndMismatchedArguments)
+{
+    for (const auto* body : { "a[0] = 1.0; return a[0];", "return a;", "return take (a[0]);", "return take (ints);", "return scalar (a);" })
+    {
+        YdspDiagnostics diagnostics;
+        buildIr (String (R"YDSP(
+            processor P {
+                input stream in; output stream out;
+                state int ints[2];
+                state float table[2];
+                func take (x: float[]): float { return x[0]; }
+                func scalar (x: float): float { return x; }
+                func bad (a: float[]): float { )YDSP") + body + R"YDSP( }
+                process { out = in + bad (table); }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << body;
+    }
+}
+
 TEST (YdspOptimizerTests, CopyPropagatesFunctionParameterCopies)
 {
     YdspDiagnostics diagnostics;

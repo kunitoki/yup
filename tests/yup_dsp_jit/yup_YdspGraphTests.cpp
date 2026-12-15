@@ -3807,6 +3807,96 @@ TEST (YdspJitGraphTests, RunsMaskedRingBuffer)
 
 //==============================================================================
 
+TEST (YdspJitGraphTests, DeferredViewReadsKeepTheCallingStructAndArray)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            struct Tap { int index; }
+            state float a[2] = { 1.0, 2.0 }, b[3] = { 3.0, 4.0, 5.0 };
+            output stream out;
+            func read (table: float[], t: Tap): float { return mem (table[t.index]); }
+            func older (t: Tap): float { return mem (mem (float (t.index))); }
+            process { out = read (a, Tap (1)) + read (b, Tap (2)) + older (Tap (3)); }
+        }
+        graph G { output stream y; process = P : y; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 3).wasOk());
+    float output[3] {};
+    float* outputs[] { output };
+    runProcess32 (*graph, nullptr, outputs, 3);
+    EXPECT_EQ (0.0f, output[0]);
+    EXPECT_EQ (7.0f, output[1]);
+    EXPECT_EQ (10.0f, output[2]);
+}
+
+TEST (YdspJitGraphTests, CopiesScalarStructsIntoLocalsAndOverloadedFunctions)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            struct Pair { float x; float y; }
+            struct Offset { float x; float y; }
+            Pair history[2];
+            func read (p: Pair, scale: int): float {
+                p.x = p.x * float (scale);
+                return p.x + p.y;
+            }
+            func read (p: Offset, scale: int): float { return p.x - p.y; }
+            process {
+                Pair p;
+                p.x = in;
+                let copy = p;
+                p = Pair (p.y + 1.0, p.x);
+                history[1].x = p.x;
+                history[1].y = p.y;
+                let a = read (p, 2);
+                let b = read (history[1], 3);
+                out = a + b + read (Offset (copy.x, 1.0), 1) + p.x + history[1].x;
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 32).wasOk());
+    auto input = makeRamp (32);
+    std::vector<float> output (32);
+    const float* inputs[] { input.data() };
+    float* outputs[] { output.data() };
+    runProcess32 (*graph, inputs, outputs, 32);
+    for (size_t i = 0; i < input.size(); ++i)
+        EXPECT_FLOAT_EQ (6.0f + 3.0f * input[i], output[i]);
+}
+
+TEST (YdspJitGraphTests, RejectsInvalidStructValues)
+{
+    const auto reject = [] (const String& body, const String& message)
+    {
+        YdspCompiler compiler;
+        const auto result = compiler.compile (String (R"YDSP(
+            processor P {
+                output stream out;
+                struct A { float x; }
+                struct B { float x; }
+                struct Buffer { float data[4]; }
+                func read (p: A): float { return p.x; }
+                process { )YDSP") + body + R"YDSP( }
+            }
+            graph G { output stream y; node p = P; connection { p.out -> y; } }
+        )YDSP");
+        EXPECT_FALSE (result.wasOk());
+        EXPECT_TRUE (compiler.getDiagnostics().toString().contains (message)) << compiler.getDiagnostics().toString();
+    };
+    reject ("B p; out = read (p);", "expected 'A', got 'B'");
+    reject ("let p = A (1.0); p.x = 2.0; out = p.x;", "immutable local");
+    reject ("Buffer p; out = 0.0;", "scalar fields only");
+    reject ("A p = A (1.0, 2.0); out = p.x;", "one argument per field");
+    reject ("A p; out = p;", "must be accessed via a member");
+}
+
 TEST (YdspJitGraphTests, RunsStructState)
 {
     YdspCompiler compiler;

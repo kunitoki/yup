@@ -514,6 +514,7 @@ struct AlgebraWire
 {
     AlgebraTerminal source;
     AlgebraTerminal dest;
+    int delaySamples = 0;
 };
 
 using AlgebraBundle = std::vector<AlgebraTerminal>;
@@ -928,18 +929,28 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
 
             case YdspOperator::recurse:
             {
-                if (b.inArity == -1)
-                    b.inArity = b.outArity + 1;
-                if (b.outArity == -1)
-                    b.outArity = b.inArity - 1;
-
-                if (b.inArity != b.outArity + 1)
+                if (a.inPorts.empty() || a.outPorts.empty()
+                    || (b.isIdentity ? b.inArity > 1 : (b.inPorts.size() != 1 || b.outPorts.size() != 1)))
                 {
-                    error (expr.location, "Arity mismatch in '~' : the right side must have exactly one more input than output");
+                    error (expr.location, "Arity mismatch in '~': the left side needs an input and an output, and the right side must be a one-input, one-output feedback path");
                     return a;
                 }
 
-                error (expr.location, "The recursion operator '~' is parsed and validated but not yet supported (requires fused code generation, planned)");
+                for (auto& wire : b.wires)
+                    a.wires.push_back (std::move (wire));
+
+                if (! b.isIdentity)
+                    for (const auto& source : a.outPorts.front())
+                        for (const auto& dest : b.inPorts.front())
+                            a.wires.push_back ({ source, dest });
+
+                const auto& feedback = b.isIdentity ? a.outPorts.front() : b.outPorts.front();
+                for (const auto& source : feedback)
+                    for (const auto& dest : a.inPorts.back())
+                        a.wires.push_back ({ source, dest, 1 });
+
+                a.inPorts.pop_back();
+                --a.inArity;
                 return a;
             }
 
@@ -1013,6 +1024,7 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
     for (const auto& wire : root.wires)
     {
         YdspAnalyzedEdge edge;
+        edge.delaySamples = wire.delaySamples;
 
         if (wire.source.kind == AlgebraTerminal::Kind::graphInput)
         {
@@ -1048,6 +1060,12 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
 
         const auto* srcEndpoint = streamType (edge.srcNode, edge.srcStream, true);
         const auto* dstEndpoint = streamType (edge.dstNode, edge.dstStream, false);
+
+        if (edge.delaySamples > 0 && (srcEndpoint == nullptr || srcEndpoint->type != YdspPrimitiveType::float32Type))
+        {
+            error (decl.location, "The '~' feedback delay requires a float32 stream");
+            continue;
+        }
 
         if (srcEndpoint != nullptr && dstEndpoint != nullptr && srcEndpoint->type != dstEndpoint->type)
         {

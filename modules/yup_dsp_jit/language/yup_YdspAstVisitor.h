@@ -86,6 +86,7 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
     copy->isLet = source.isLet;
     copy->hasDeclType = source.hasDeclType;
     copy->declType = source.declType;
+    copy->structName = renames != nullptr ? ydspRenamedTo (*renames, source.structName) : source.structName;
     copy->isMatchSelector = source.isMatchSelector;
     for (const auto& name : source.tupleNames)
         copy->tupleNames.push_back (renames != nullptr ? ydspRenamedTo (*renames, name) : name);

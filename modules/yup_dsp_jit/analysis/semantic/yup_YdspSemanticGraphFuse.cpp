@@ -204,16 +204,21 @@ YdspPrimitiveType findStreamType (const YdspAnalyzedGraph& graph,
 
 //==============================================================================
 
-void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
+void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fuseFeedForward)
 {
     auto& graph = program.graph;
 
     const auto initialNodeCount = static_cast<int> (graph.nodes.size());
 
-    if (initialNodeCount < 2 || graph.topoOrder.size() != static_cast<size_t> (initialNodeCount))
+    if ((initialNodeCount < 2 && graph.feedbackGroup.empty()) || graph.topoOrder.size() != static_cast<size_t> (initialNodeCount))
         return;
 
-    const auto isNodeFusable = [&program, &graph] (int index)
+    const auto inFeedback = [&graph] (int index)
+    {
+        return ! graph.feedbackGroup.empty() && graph.feedbackGroup[static_cast<size_t> (index)] >= 0;
+    };
+
+    const auto isNodeFusable = [&program, &graph, &inFeedback] (int index)
     {
         const auto& node = graph.nodes[static_cast<size_t> (index)];
 
@@ -231,6 +236,9 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         if (analyzed == nullptr || analyzed->mode != YdspProcessMode::sample)
             return false;
 
+        if (inFeedback (index) && analyzed->declaredLatencySamples != 0)
+            return false;
+
         if (! analyzed->inputEvents.empty() || ! analyzed->outputEvents.empty())
             return false;
 
@@ -240,9 +248,9 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         return true;
     };
 
-    const auto canFusePair = [&graph, &isNodeFusable] (int a, int b)
+    const auto canFusePair = [&graph, &isNodeFusable, &inFeedback] (int a, int b)
     {
-        if (! isNodeFusable (a) || ! isNodeFusable (b))
+        if (inFeedback (a) || inFeedback (b) || ! isNodeFusable (a) || ! isNodeFusable (b))
             return false;
 
         const auto& nodeA = graph.nodes[static_cast<size_t> (a)];
@@ -293,8 +301,16 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
 
     for (int i = 0; i < initialNodeCount; ++i)
     {
-        compOf[static_cast<size_t> (i)] = i;
-        compMembers[static_cast<size_t> (i)].push_back (i);
+        const auto& node = graph.nodes[static_cast<size_t> (i)];
+        if (inFeedback (i) && ! isNodeFusable (i))
+        {
+            error (program.ast->graphs.front().location, "Graph feedback requires single-voice sample processors at graph rate without events, activity or declared latency: '" + node.instanceName + "'");
+            return;
+        }
+
+        const auto group = inFeedback (i) ? graph.feedbackGroup[static_cast<size_t> (i)] : i;
+        compOf[static_cast<size_t> (i)] = group;
+        compMembers[static_cast<size_t> (group)].push_back (i);
     }
 
     const auto hasPathViaOther = [&] (int fromComp, int toComp)
@@ -478,7 +494,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         }
     }
 
-    bool merged = true;
+    bool merged = fuseFeedForward;
 
     while (merged)
     {
@@ -508,7 +524,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
 
     for (int c = 0; c < initialNodeCount; ++c)
     {
-        if (compMembers[static_cast<size_t> (c)].size() < 2)
+        if (compMembers[static_cast<size_t> (c)].empty() || (compMembers[static_cast<size_t> (c)].size() < 2 && ! inFeedback (c)))
             continue;
 
         auto membersList = compMembers[static_cast<size_t> (c)];
@@ -579,6 +595,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
             int externalInputIndex = -1;
             int srcMember = -1;
             int srcStream = 0;
+            int delaySamples = 0;
         };
 
         struct SummedSink
@@ -676,6 +693,12 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                 term.isExternal = false;
                 term.srcMember = sm;
                 term.srcStream = edge.srcStream;
+                term.delaySamples = edge.delaySamples;
+                if (term.delaySamples > YdspAnalyzedProcessor::maxDelay)
+                {
+                    error (members[static_cast<size_t> (sm)].decl->location, "Graph feedback delay exceeds the maximum of " + String (YdspAnalyzedProcessor::maxDelay) + " samples");
+                    return;
+                }
                 inputTerms[static_cast<size_t> (dm)][static_cast<size_t> (edge.dstStream)].push_back (term);
                 outputUsedInternally[static_cast<size_t> (sm)][static_cast<size_t> (edge.srcStream)] = true;
             }
@@ -768,6 +791,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         {
             String name;
             YdspPrimitiveType type;
+            YdspExprPtr initializer;
         };
 
         struct PendingInputSum
@@ -783,7 +807,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         const auto allocFuseLocal = [&] (YdspPrimitiveType type) -> String
         {
             const auto name = String ("_fuse_") + String (nextFuseLocal++);
-            fuseLocals.push_back ({ name, type });
+            fuseLocals.push_back ({ name, type, {} });
             return name;
         };
 
@@ -827,7 +851,29 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                     if (term.isExternal)
                         return externalInputs[static_cast<size_t> (term.externalInputIndex)].name;
 
-                    return outputLocalName[static_cast<size_t> (term.srcMember)][static_cast<size_t> (term.srcStream)];
+                    const auto& source = outputLocalName[static_cast<size_t> (term.srcMember)][static_cast<size_t> (term.srcStream)];
+                    if (term.delaySamples == 0)
+                        return source;
+
+                    // ' captures the wire after the whole sample; @ delays that snapshot further.
+                    const auto location = members[m].decl->location;
+                    auto history = std::make_unique<YdspExpr>();
+                    history->kind = YdspExprKind::prev;
+                    history->location = location;
+                    history->children.push_back (YdspExprFactory::makeIdentifier (location, source));
+                    if (term.delaySamples > 1)
+                    {
+                        auto delay = std::make_unique<YdspExpr>();
+                        delay->kind = YdspExprKind::delay;
+                        delay->location = location;
+                        delay->children.push_back (std::move (history));
+                        delay->children.push_back (YdspExprFactory::makeInt (location, term.delaySamples - 1));
+                        history = std::move (delay);
+                    }
+
+                    const auto name = allocFuseLocal (YdspPrimitiveType::float32Type);
+                    fuseLocals.back().initializer = std::move (history);
+                    return name;
                 };
 
                 if (terms.size() == 1)
@@ -866,7 +912,14 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         }
 
         if (! inputsValid || ! renamesOk)
+        {
+            if (inFeedback (component.front()))
+            {
+                error (members.front().decl->location, "Cannot fuse the inputs or local names in this feedback cycle");
+                return;
+            }
             continue;
+        }
 
         // ---- Synthesize the fused processor ----
         auto fused = std::make_unique<YdspProcessorDecl>();
@@ -995,6 +1048,9 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                 copy.name = ydspRenamedTo (member.renames, function.name);
                 copy.location = function.location;
                 copy.params = function.params;
+                for (const auto& [index, name] : function.paramStructs)
+                    copy.paramStructs.emplace (index, ydspRenamedTo (member.renames, name));
+                copy.viewParams = function.viewParams;
                 copy.returnType = function.returnType;
                 copy.tupleTypes = function.tupleTypes;
                 copy.hasReturnType = function.hasReturnType;
@@ -1010,7 +1066,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         fused->process->mode = YdspProcessMode::sample;
         fused->process->location = fused->location;
 
-        for (const auto& localSpec : fuseLocals)
+        for (auto& localSpec : fuseLocals)
         {
             auto declaration = std::make_unique<YdspStmt>();
             declaration->kind = YdspStmtKind::localDecl;
@@ -1019,7 +1075,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
             declaration->isLet = false;
             declaration->hasDeclType = true;
             declaration->declType = localSpec.type;
-            declaration->value = makeZero (fused->location, localSpec.type);
+            declaration->value = localSpec.initializer != nullptr ? std::move (localSpec.initializer) : makeZero (fused->location, localSpec.type);
 
             fused->process->body.push_back (std::move (declaration));
         }
@@ -1107,6 +1163,12 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
 
         if (analyzedFused == nullptr || diagnostics.hasErrors())
         {
+            if (inFeedback (component.front()))
+            {
+                error (members.front().decl->location, "Cannot synthesize a sample kernel for this feedback cycle");
+                return;
+            }
+
             jassertfalse;
             diagnostics.rollbackTo (marker);
             continue;

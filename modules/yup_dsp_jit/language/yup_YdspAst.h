@@ -112,6 +112,8 @@ struct YdspExpr
     // Bound by semantic analysis before any kernel is lowered.
     int functionIndex = -1;
     bool programFunction = false;
+    bool viewSize = false; // size(view) folds when the call is inlined
+    String structName; // by-value argument or initializer
 
     int64_t integer = 0; // intLiteral value
     double number = 0; // floatLiteral value
@@ -198,6 +200,7 @@ struct YdspStmt
     bool isLet = false;
     bool hasDeclType = false;
     YdspPrimitiveType declType = YdspPrimitiveType::float32Type;
+    String structName;
     std::vector<String> tupleNames;
 
     // returnStmt
@@ -339,6 +342,8 @@ struct YdspFuncDecl
 
     // Parameter: (name, type)
     std::vector<std::pair<String, YdspPrimitiveType>> params;
+    std::unordered_map<size_t, String> paramStructs;
+    std::unordered_set<size_t> viewParams; // element types are stored in params
 
     YdspPrimitiveType returnType = YdspPrimitiveType::float32Type;
     bool hasReturnType = false;

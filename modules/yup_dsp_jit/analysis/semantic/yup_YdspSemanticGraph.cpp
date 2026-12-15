@@ -416,9 +416,81 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (const Yds
 
 //==============================================================================
 
+namespace
+{
+
+// Iterative Kosaraju: a deep graph must not consume the compiler's call stack.
+std::vector<int> findFeedbackGroups (const std::vector<std::vector<int>>& outgoing)
+{
+    std::vector<std::vector<int>> incoming (outgoing.size());
+    std::vector<bool> visited (outgoing.size());
+    std::vector<size_t> next (outgoing.size());
+    std::vector<size_t> stack, order;
+    for (size_t root = 0; root < outgoing.size(); ++root)
+    {
+        if (visited[root])
+            continue;
+
+        visited[root] = true;
+        stack.push_back (root);
+        while (! stack.empty())
+        {
+            const auto u = stack.back();
+            if (next[u] == outgoing[u].size())
+            {
+                order.push_back (u);
+                stack.pop_back();
+                continue;
+            }
+
+            const auto v = static_cast<size_t> (outgoing[u][next[u]++]);
+            incoming[v].push_back (static_cast<int> (u));
+            if (! visited[v])
+            {
+                visited[v] = true;
+                stack.push_back (v);
+            }
+        }
+    }
+
+    std::vector<int> groups (outgoing.size(), -1);
+    while (! order.empty())
+    {
+        const auto root = order.back();
+        order.pop_back();
+        if (! visited[root])
+            continue;
+
+        visited[root] = false;
+        stack.push_back (root);
+        for (size_t i = 0; i < stack.size(); ++i)
+        {
+            for (const auto predecessor : incoming[stack[i]])
+            {
+                const auto v = static_cast<size_t> (predecessor);
+                if (visited[v])
+                {
+                    visited[v] = false;
+                    stack.push_back (v);
+                }
+            }
+        }
+
+        if (stack.size() > 1 || std::find (outgoing[root].begin(), outgoing[root].end(), static_cast<int> (root)) != outgoing[root].end())
+            for (const auto node : stack)
+                groups[node] = static_cast<int> (root);
+
+        stack.clear();
+    }
+    return groups;
+}
+
+} // namespace
+
 void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const YdspLocation& location)
 {
     const int numNodes = static_cast<int> (graph.nodes.size());
+    graph.feedbackGroup.clear();
 
     bool hasGroups = false;
 
@@ -431,7 +503,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         }
     }
 
-    if (! hasGroups)
+    for (int pass = 0; ! hasGroups && pass < 2; ++pass)
     {
         // No node carries a voice group - only inlining a banked subgraph
         // stamps voiceGroupIndex - so this is exactly the plain Kahn BFS below
@@ -443,6 +515,13 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         {
             if (edge.srcNode >= 0 && edge.dstNode >= 0)
             {
+                if (edge.delaySamples > 0 && ! graph.feedbackGroup.empty())
+                {
+                    const auto group = graph.feedbackGroup[static_cast<size_t> (edge.srcNode)];
+                    if (group >= 0 && group == graph.feedbackGroup[static_cast<size_t> (edge.dstNode)])
+                        continue;
+                }
+
                 outEdges[static_cast<size_t> (edge.srcNode)].push_back (edge.dstNode);
                 ++indegree[static_cast<size_t> (edge.dstNode)];
             }
@@ -473,7 +552,33 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         }
 
         if (ready.size() != static_cast<size_t> (numNodes))
-            error (location, "The graph contains a feedback cycle, which is not supported in this version (an inline delay on an edge does not break it)");
+        {
+            if (pass != 0)
+            {
+                error (location, "The graph contains a zero-delay feedback cycle: each cycle needs a positive stream delay");
+                return;
+            }
+
+            // Retry only cyclic graphs, cutting history reads inside each sample kernel.
+            graph.feedbackGroup = findFeedbackGroups (outEdges);
+            for (const auto& edge : graph.eventEdges)
+                if (edge.srcNode >= 0 && edge.dstNode >= 0
+                    && graph.feedbackGroup[static_cast<size_t> (edge.srcNode)] >= 0
+                    && graph.feedbackGroup[static_cast<size_t> (edge.srcNode)] == graph.feedbackGroup[static_cast<size_t> (edge.dstNode)])
+                {
+                    error (location, "A feedback cycle through an event connection is not supported");
+                    return;
+                }
+
+            for (size_t i = 0; i < graph.nodes.size(); ++i)
+                if (graph.feedbackGroup[i] >= 0 && graph.nodes[i].subgraphIndex >= 0)
+                {
+                    error (location, "A feedback cycle across a subgraph boundary is not supported");
+                    return;
+                }
+
+            continue;
+        }
 
         graph.topoOrder = std::move (ready);
         return;
@@ -659,7 +764,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         }
         else
         {
-            error (location, "The graph contains a feedback cycle, which is not supported in this version (an inline delay on an edge does not break it)");
+            error (location, "Graph feedback cycles are not supported with voice groups");
         }
     }
 

@@ -33,6 +33,8 @@ void YdspSemanticAnalyzer::registerFunctions (const std::vector<YdspFuncDecl>& d
         {
             const auto& params = other.decl->params;
             return func.name == other.decl->name
+                && func.paramStructs == other.decl->paramStructs
+                && func.viewParams == other.decl->viewParams
                 && std::equal (params.begin(), params.end(), func.params.begin(), func.params.end(),
                                [] (const auto& a, const auto& b) { return a.second == b.second; });
         });
@@ -55,6 +57,7 @@ void YdspSemanticAnalyzer::analyzeFunctionBodies (YdspAnalyzedProcessor& proc)
 void YdspSemanticAnalyzer::analyzeProgramFunctions (YdspProgram& program, std::vector<YdspAnalyzedFunc>& out)
 {
     currentProgramFunctions = &out;
+    structDecls.clear();
     registerFunctions (program.functions, out);
     YdspAnalyzedProcessor context;
     for (const auto& [name, type] : builtinConstants)
@@ -78,14 +81,18 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
         const auto& function = functions[i];
         const auto savedSymbols = symbols;
         pushLocalScope();
-        for (const auto& [name, type] : function.decl->params)
+        for (size_t param = 0; param < function.decl->params.size(); ++param)
         {
+            const auto& [name, type] = function.decl->params[param];
             // Function arguments shadow the caller's processor symbols.
             if (std::find (localScopes.back().begin(), localScopes.back().end(), name) == localScopes.back().end())
                 symbols.erase (name);
             YdspSymbolInfo info;
-            info.kind = YdspSymbolKind::local;
+            info.isArray = function.decl->viewParams.contains (param);
+            info.kind = info.isArray ? YdspSymbolKind::arrayView : YdspSymbolKind::local;
             info.type = toValueType (type);
+            if (const auto it = function.decl->paramStructs.find (param); it != function.decl->paramStructs.end())
+                info.structType = valueStruct (it->second, function.decl->location);
             addSymbol (name, info, function.decl->location);
         }
         currentCallees = &callees[i];
@@ -152,6 +159,23 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
 
 //==============================================================================
 
+const YdspSymbolInfo* YdspSemanticAnalyzer::arrayViewArgument (const YdspExpr& expr) const
+{
+    if (expr.kind != YdspExprKind::identifier)
+        return nullptr;
+
+    const auto it = symbols.find (expr.text);
+    if (it == symbols.end())
+        return nullptr;
+
+    const auto& info = it->second;
+    if (info.kind == YdspSymbolKind::arrayView
+        || (info.kind == YdspSymbolKind::stateArray && procStates[static_cast<size_t> (info.index)]->structName.isEmpty()))
+        return &info;
+
+    return nullptr;
+}
+
 bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType, const YdspFuncDecl** tuple)
 {
     const auto& name = call.text;
@@ -161,8 +185,18 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
     if (scope == nullptr)
         return false;
 
-    const auto rank = [&] (size_t i, YdspValueType type)
+    const auto rank = [&] (size_t i, const YdspFuncDecl& decl)
     {
+        const bool view = arrayViewArgument (*call.children[i]) != nullptr;
+        if (view || decl.viewParams.contains (i))
+            return view && decl.viewParams.contains (i) && argTypes[i] == toValueType (decl.params[i].second) ? 0 : -1;
+
+        const auto& structure = call.children[i]->structName;
+        if (const auto it = decl.paramStructs.find (i); it != decl.paramStructs.end())
+            return structure == it->second ? 0 : -1;
+        if (structure.isNotEmpty())
+            return -1;
+        const auto type = toValueType (decl.params[i].second);
         if (argTypes[i] == type)
             return 0;
         if (isImplicitlyConvertibleTo (argTypes[i], type))
@@ -183,7 +217,7 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
         if (decl.params.size() != argTypes.size())
             continue;
         size_t i = 0;
-        while (i < argTypes.size() && rank (i, toValueType (decl.params[i].second)) >= 0)
+        while (i < argTypes.size() && rank (i, decl) >= 0)
             ++i;
         if (i == argTypes.size())
             candidates.push_back (index);
@@ -204,10 +238,21 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
             {
                 const auto& [param, type] = single->params[i];
                 const auto expected = toValueType (type);
-                if (rank (i, expected) < 0)
+                if (rank (i, *single) < 0)
+                {
+                    if (single->viewParams.contains (i) || arrayViewArgument (*call.children[i]) != nullptr)
+                    {
+                        error (call.children[i]->location, "Function '" + name + "' parameter '" + param + "' "
+                                   + (single->viewParams.contains (i) ? "requires a read-only array view of type '" + String (typeName (expected)) + "[]'"
+                                                                     : "does not accept an array view"));
+                        continue;
+                    }
+                    const auto& actual = call.children[i]->structName;
+                    const auto it = single->paramStructs.find (i);
                     error (call.children[i]->location, "Function '" + name + "' parameter " + String (static_cast<int> (i + 1))
-                               + " ('" + param + "') has an incompatible type: expected '" + typeName (expected)
-                               + "', got '" + typeName (argTypes[i]) + "' (use an explicit cast)");
+                               + " ('" + param + "') has an incompatible type: expected '" + (it == single->paramStructs.end() ? String (typeName (expected)) : it->second)
+                               + "', got '" + (actual.isEmpty() ? String (typeName (argTypes[i])) : actual) + "' (use an explicit cast)");
+                }
             }
         return true;
     }
@@ -218,8 +263,8 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
         bool improved = false;
         for (size_t i = 0; i < argTypes.size(); ++i)
         {
-            const int lhs = rank (i, toValueType ((*scope)[a].decl->params[i].second));
-            const int rhs = rank (i, toValueType ((*scope)[b].decl->params[i].second));
+            const int lhs = rank (i, *(*scope)[a].decl);
+            const int rhs = rank (i, *(*scope)[b].decl);
             if (lhs > rhs)
                 return false;
             improved |= lhs < rhs;

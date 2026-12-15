@@ -92,7 +92,7 @@ private:
     [[nodiscard]] int selectMainGraph (const YdspProgram& program);
     [[nodiscard]] bool orderGraphsByDependency (const YdspProgram& program, int mainIndex, std::vector<int>& order);
     void inlineSubgraphs (YdspAnalyzedGraph& graph, const YdspGraphDecl& decl, const std::vector<YdspAnalyzedGraph>& analyzedGraphs);
-    void fuseNodeChains (YdspAnalyzedProgram& program);
+    void fuseNodeChains (YdspAnalyzedProgram& program, bool fuseFeedForward);
     void computeLatencyAndCompensate (YdspAnalyzedGraph& graph, const YdspLocation& location);
 
     void analyzeConnectionsForm (const YdspGraphDecl& decl,
@@ -121,6 +121,8 @@ private:
     void popLocalScope();
 
     [[nodiscard]] const YdspStructDecl* findStruct (const String& name) const;
+    const YdspStructDecl* valueStruct (const String& name, const YdspLocation& location);
+    const YdspStructDecl* analyzeStructValue (YdspExpr& expr, YdspAnalyzedProcessor& proc);
 
     [[nodiscard]] bool resolveStructField (const YdspExpr& base, const String& fieldName, const YdspStateDecl*& outState, const YdspStructField*& outField);
     [[nodiscard]] bool resolveLoopBound (const YdspExpr& expr, YdspLoopBound& out) const;
@@ -132,6 +134,7 @@ private:
     void analyzeFunctionBodies (YdspAnalyzedProcessor& proc);
     void analyzeProgramFunctions (YdspProgram& program, std::vector<YdspAnalyzedFunc>& out);
     void validateFunctionBodies (const std::vector<YdspAnalyzedFunc>& functions, YdspAnalyzedProcessor& proc);
+    [[nodiscard]] const YdspSymbolInfo* arrayViewArgument (const YdspExpr& expr) const;
     [[nodiscard]] bool resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType, const YdspFuncDecl** tuple);
 
     void registerFunctions (const std::vector<YdspFuncDecl>& declarations, std::vector<YdspAnalyzedFunc>& functions);

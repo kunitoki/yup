@@ -237,11 +237,15 @@ private:
     int emitLoopBound (const YdspStmt& stmt, YdspLoopBound& outBound);
     bool resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound& out) const;
     void lowerAssignment (const YdspStmt& stmt);
+    void lowerStructValue (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value);
+    void assignLocal (int slot, int value);
 
     //==============================================================================
     // Expressions
 
     int captureValue (const YdspExpr& expr);
+    int deferPrevious (const YdspExpr& operand);
+    void flushPreviousStores();
 
     int lowerExpr (const YdspExpr& expr);
     int lowerIdentifier (const String& name, const YdspLocation& location);
@@ -345,6 +349,9 @@ private:
 
     const YdspStateDecl* findState (const String& name) const
     {
+        if (const auto it = arrayViews.find (name); it != arrayViews.end())
+            return it->second;
+
         for (const auto* state : processor.states)
             if (state->name == name)
                 return state;
@@ -438,6 +445,7 @@ private:
 
     std::vector<YdspValueType> valueTypes;
     std::unordered_map<String, int> locals;
+    std::unordered_map<String, const YdspStateDecl*> arrayViews;
     std::unordered_map<int, int> indexUpperBounds;
     std::unordered_map<const YdspStateDecl*, int> stateRegs;
     std::unordered_map<size_t, int> lastOutputValue;
@@ -453,7 +461,15 @@ private:
 
     std::vector<int> paramValues;
 
-    std::vector<std::tuple<int, int, const YdspExpr*>> pendingPrevStores;
+    struct PreviousStore
+    {
+        int slot, reg;
+        const YdspExpr* operand;
+        decltype (arrayViews) views;
+        std::optional<decltype (locals)> helperLocals;
+    };
+    std::vector<PreviousStore> pendingPrevStores;
+    bool capturingHelper = false;
 
     std::vector<PromotedSlot> promotedHiddenSlots;
 

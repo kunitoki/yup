@@ -47,6 +47,18 @@ std::unique_ptr<YdspAnalyzedProgram> analyze (StringRef source, YdspDiagnostics&
 
 //==============================================================================
 
+TEST (YdspSemanticAnalyzerTests, MandatoryFeedbackLoweringRespectsDisabledChainFusion)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Sum { input stream dry, previous; output stream wet; process { wet = dry + previous; } }
+        processor Pass { input stream in; output stream out; process { out = in; } }
+        graph G { input stream x; output stream y; process = x : Pass : Pass : (Sum ~ _) : y; }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    EXPECT_EQ (3u, program->graph.nodes.size());
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsConstantOutOfBoundsIndices)
 {
     for (const auto* expression : { "table[-1]", "table[2]", "voices[2].level", "voices[0].taps[2]" })
@@ -731,7 +743,7 @@ TEST (YdspSemanticAnalyzerTests, DoesNotWarnOnKnownEndpointAnnotationKeys)
             << diagnostics.getItem (i).message;
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsRecursionOperator)
+TEST (YdspSemanticAnalyzerTests, RejectsRecursionWithTwoReturnPathInputs)
 {
     YdspDiagnostics diagnostics;
 
@@ -3718,7 +3730,7 @@ TEST (YdspSemanticAnalyzerTests, AcceptsOversamplingOnFloat32Streams)
 //==============================================================================
 // Feedback cycles
 
-TEST (YdspSemanticAnalyzerTests, RejectsAFeedbackCycleWithoutOfferingADelayAsTheFix)
+TEST (YdspSemanticAnalyzerTests, RejectsZeroDelayFeedback)
 {
     YdspDiagnostics diagnostics;
 
@@ -3736,8 +3748,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsAFeedbackCycleWithoutOfferingADelayAsThe
              diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle, which is not supported in this version"));
-    EXPECT_FALSE (anyDiagnosticContains (diagnostics, "cycle without a delay"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "zero-delay feedback cycle"));
 }
 
 //==============================================================================
@@ -4722,7 +4733,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsAPureEventFeedbackCycle)
              diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle, which is not supported in this version"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle through an event connection"));
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsAMixedAudioAndEventFeedbackCycle)
@@ -4742,7 +4753,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsAMixedAudioAndEventFeedbackCycle)
              diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle, which is not supported in this version"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle through an event connection"));
 }
 
 TEST (YdspSemanticAnalyzerTests, TopoSortsAnAcyclicEventOnlyGraphWithNoAudio)

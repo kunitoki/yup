@@ -135,6 +135,9 @@ int YdspIrBuilder::lowerExpr (const YdspExpr& expr)
 
         case YdspExprKind::member:
         {
+            if (const auto it = locals.find (dottedPathOf (expr)); it != locals.end())
+                return it->second;
+
             // `e.<field>` - a payload field of the dispatching event.
             if (isEventHandler && eventHandler != nullptr
                 && ! expr.children.empty() && expr.children[0]->kind == YdspExprKind::identifier
@@ -166,12 +169,7 @@ int YdspIrBuilder::lowerExpr (const YdspExpr& expr)
 
         case YdspExprKind::prev:
         {
-            const auto slot = newHiddenFloatScalar();
-            const auto previous = promoteHiddenSlot (slot, YdspValueType::float32Type);
-
-            pendingPrevStores.emplace_back (slot, previous, expr.children[0].get());
-
-            return previous;
+            return deferPrevious (*expr.children[0]);
         }
 
         case YdspExprKind::delay:
@@ -371,6 +369,35 @@ int YdspIrBuilder::lowerIdentifier (const String& name, const YdspLocation& loca
 }
 
 //==============================================================================
+
+int YdspIrBuilder::deferPrevious (const YdspExpr& operand)
+{
+    const auto slot = newHiddenFloatScalar();
+    const auto reg = promoteHiddenSlot (slot, YdspValueType::float32Type);
+    pendingPrevStores.push_back ({ slot, reg, &operand, arrayViews, std::nullopt });
+    if (! functionsBeingInlined.empty() || capturingHelper)
+        pendingPrevStores.back().helperLocals = locals;
+    return reg;
+}
+
+void YdspIrBuilder::flushPreviousStores()
+{
+    // A nested mem() can append another capture while we lower its operand.
+    for (size_t i = 0; i < pendingPrevStores.size(); ++i)
+    {
+        auto store = std::move (pendingPrevStores[i]);
+        const ScopedValueSetter helperScope (capturingHelper, store.helperLocals.has_value());
+        arrayViews.swap (store.views);
+        if (store.helperLocals)
+            locals.swap (*store.helperLocals);
+        const auto resolved = coerceTo (captureValue (*store.operand), YdspValueType::float32Type);
+        writeHiddenSlot (store.slot, store.reg, resolved, YdspValueType::float32Type);
+        if (store.helperLocals)
+            locals.swap (*store.helperLocals);
+        arrayViews.swap (store.views);
+    }
+    pendingPrevStores.clear();
+}
 
 int YdspIrBuilder::captureValue (const YdspExpr& expr)
 {
@@ -624,14 +651,11 @@ int YdspIrBuilder::lowerCall (const YdspExpr& expr)
 {
     const auto& callee = expr.text;
 
-    if (callee == "mem")
-    {
-        const auto slot = newHiddenFloatScalar();
-        const auto previous = promoteHiddenSlot (slot, YdspValueType::float32Type);
+    if (expr.viewSize)
+        return emitConstI (findState (expr.children[0]->text)->arraySize);
 
-        pendingPrevStores.emplace_back (slot, previous, expr.children[0].get());
-        return previous;
-    }
+    if (callee == "mem")
+        return deferPrevious (*expr.children[0]);
 
     if (callee == "smooth")
     {

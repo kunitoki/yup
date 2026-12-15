@@ -86,6 +86,12 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
 
         case YdspStmtKind::localDecl:
         {
+            const auto& structure = stmt.structName.isEmpty() && stmt.value != nullptr ? stmt.value->structName : stmt.structName;
+            if (structure.isNotEmpty())
+            {
+                lowerStructValue (locals, stmt.name, *findStructDecl (structure), stmt.value.get());
+                break;
+            }
             if (! stmt.tupleNames.empty())
             {
                 std::vector<int> results;
@@ -422,6 +428,12 @@ bool YdspIrBuilder::resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound
     if (stmt.endExpr == nullptr)
         return false;
 
+    if (stmt.endExpr->viewSize)
+    {
+        out = { YdspLoopBoundKind::constant, findState (stmt.endExpr->children[0]->text)->arraySize };
+        return true;
+    }
+
     if (stmt.endExpr->kind == YdspExprKind::intLiteral)
     {
         const auto value = static_cast<long long> (stmt.endExpr->integer);
@@ -477,26 +489,77 @@ bool YdspIrBuilder::resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound
 
 //==============================================================================
 
+void YdspIrBuilder::lowerStructValue (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value)
+{
+    const bool indexed = value != nullptr && value->kind == YdspExprKind::index;
+    const auto index = indexed ? lowerExpr (*value->children[1]) : -1;
+    const auto* source = indexed ? value->children[0].get() : value;
+
+    for (size_t i = 0; i < structure.fields.size(); ++i)
+    {
+        const auto& field = structure.fields[i];
+        const auto type = toStorageType (field.type);
+        int initial;
+        if (source == nullptr)
+            initial = isFloatValueType (type) ? emitConstFFor (0.0, type) : emitConstIFor (0, type);
+        else if (source->kind == YdspExprKind::call)
+            initial = coerceTo (lowerExpr (*source->children[i]), type);
+        else if (const auto it = locals.find (source->text + "." + field.name); it != locals.end())
+            initial = it->second;
+        else
+        {
+            const auto* state = findState (source->text);
+            const auto entry = layout.structFieldBases.find ({ state, static_cast<int> (i) });
+            if (entry == layout.structFieldBases.end())
+            {
+                diagnostics.addError (source->location, "Cannot resolve struct field '" + field.name + "'");
+                return;
+            }
+            const auto base = entry->second;
+            initial = indexed ? emitCheckedMemory (isFloatValueType (type) ? YdspIrOp::loadStateArrayF : YdspIrOp::loadStateArrayI,
+                                                   type, base, index, emitConstI (state->arraySize))
+                              : emitInst ({ isFloatValueType (type) ? YdspIrOp::loadStateF : YdspIrOp::loadStateI, newValue (type), base });
+        }
+        destination[name + "." + field.name] = emitInst ({ moveOpcodeFor (type), newValue (type), initial });
+    }
+}
+
+void YdspIrBuilder::assignLocal (int slot, int value)
+{
+    const auto type = valueTypes[static_cast<size_t> (slot)];
+    emitInst ({ moveOpcodeFor (type), slot, coerceTo (value, type) });
+    intConstPayloads.erase (slot);
+    floatConstPayloads.erase (slot);
+    indexUpperBounds.erase (slot);
+}
+
 void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
 {
     const auto& target = *stmt.target;
+    if (stmt.value->structName.isNotEmpty())
+    {
+        // Snapshot all fields before updating any of them, e.g. p = Pair (p.y, p.x).
+        std::unordered_map<String, int> fields;
+        lowerStructValue (fields, target.text, *findStructDecl (stmt.value->structName), stmt.value.get());
+        for (const auto& [name, value] : fields)
+        {
+            if (const auto it = locals.find (name); it != locals.end())
+                assignLocal (it->second, value);
+            else
+                diagnostics.addError (target.location, "Unknown local field '" + name + "'");
+        }
+        return;
+    }
     const auto value = lowerExpr (*stmt.value);
+
+    if (const auto it = locals.find (dottedPathOf (target)); it != locals.end())
+    {
+        assignLocal (it->second, value);
+        return;
+    }
 
     if (target.kind == YdspExprKind::identifier)
     {
-        const auto it = locals.find (target.text);
-
-        if (it != locals.end())
-        {
-            const auto localType = valueTypes[static_cast<size_t> (it->second)];
-            const auto coerced = coerceTo (value, localType);
-            emitInst ({ moveOpcodeFor (localType), it->second, coerced });
-            intConstPayloads.erase (it->second);
-            floatConstPayloads.erase (it->second);
-            indexUpperBounds.erase (it->second);
-            return;
-        }
-
         if (const auto* endpoint = findEndpoint (target.text))
         {
             const auto endpointType = toStorageType (endpoint->type);

@@ -55,7 +55,15 @@ std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (c
     isBlockMode = false;
 
     for (const auto& structDecl : decl.structs)
-        structDecls[structDecl.name] = &structDecl;
+    {
+        if (! structDecls.emplace (structDecl.name, &structDecl).second)
+            error (structDecl.location, "Duplicate struct '" + structDecl.name + "'");
+
+        std::unordered_set<String> names;
+        for (const auto& field : structDecl.fields)
+            if (! names.insert (field.name).second)
+                error (field.location, "Duplicate field '" + field.name + "' in struct '" + structDecl.name + "'");
+    }
 
     for (const auto& endpoint : decl.endpoints)
     {
@@ -171,6 +179,7 @@ std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (c
         info.type = toValueType (state.type);
         info.index = static_cast<int> (processor->states.size());
         info.isArray = state.arraySize > 0;
+        info.structType = findStruct (state.structName);
 
         if (! addSymbol (state.name, info, state.location))
             continue;
@@ -402,6 +411,54 @@ const YdspStructDecl* YdspSemanticAnalyzer::findStruct (const String& name) cons
     return it == structDecls.end() ? nullptr : it->second;
 }
 
+const YdspStructDecl* YdspSemanticAnalyzer::valueStruct (const String& name, const YdspLocation& location)
+{
+    const auto* structure = findStruct (name);
+    if (structure == nullptr)
+        error (location, "Unknown struct type '" + name + "'");
+    else if (structure->fields.empty() || std::any_of (structure->fields.begin(), structure->fields.end(), [] (const auto& field) { return field.arraySize != 0; }))
+        error (location, "Value struct '" + name + "' requires nonempty scalar fields only");
+    return structure;
+}
+
+const YdspStructDecl* YdspSemanticAnalyzer::analyzeStructValue (YdspExpr& expr, YdspAnalyzedProcessor& proc)
+{
+    if (expr.kind == YdspExprKind::call && findStruct (expr.text) != nullptr)
+    {
+        const auto* structure = valueStruct (expr.text, expr.location);
+        expr.structName = structure->name;
+        if (expr.children.size() != structure->fields.size())
+        {
+            error (expr.location, "Struct '" + expr.text + "' requires one argument per field");
+            return structure;
+        }
+        for (size_t i = 0; i < structure->fields.size(); ++i)
+        {
+            auto& value = *expr.children[i];
+            const auto& field = structure->fields[i];
+            const auto actual = analyzeExpr (value, proc);
+            const auto expected = toValueType (field.type);
+            if (! canCoerce (actual, expected) && ! isAdaptableTo (value, expected) && ! isImplicitlyConvertibleTo (actual, expected))
+                error (value.location, "Cannot initialize field '" + field.name + "' of type '" + typeName (expected) + "'");
+        }
+        return structure;
+    }
+
+    const bool indexed = expr.kind == YdspExprKind::index;
+    const auto& base = indexed ? *expr.children[0] : expr;
+    YdspSymbolInfo info;
+    if (base.kind != YdspExprKind::identifier || ! findSymbol (base.text, info) || info.structType == nullptr || info.isArray != indexed)
+        return nullptr;
+
+    if (indexed)
+    {
+        analyzeArrayIndex (*expr.children[1], proc);
+        validateConstantIndex (*expr.children[1], procStates[static_cast<size_t> (info.index)]->arraySize);
+    }
+    expr.structName = info.structType->name;
+    return valueStruct (expr.structName, expr.location);
+}
+
 bool YdspSemanticAnalyzer::resolveStructField (const YdspExpr& base, const String& fieldName, const YdspStateDecl*& outState, const YdspStructField*& outField)
 {
     outState = nullptr;
@@ -425,51 +482,41 @@ bool YdspSemanticAnalyzer::resolveStructField (const YdspExpr& base, const Strin
     if (! findSymbol (nameExpr->text, info))
         return false;
 
-    if (info.kind != YdspSymbolKind::stateScalar && info.kind != YdspSymbolKind::stateArray)
-        return false;
-
-    if (info.index < 0 || info.index >= static_cast<int> (procStates.size()))
-        return false;
-
-    const auto* state = procStates[static_cast<size_t> (info.index)];
-
-    if (state->structName.isEmpty())
+    const auto* structDecl = info.structType;
+    if (structDecl == nullptr)
     {
-        error (base.location, "'" + nameExpr->text + "' is not a struct-typed state");
+        error (base.location, "'" + nameExpr->text + "' is not a struct-typed state or local");
         return false;
     }
+
+    if (info.kind != YdspSymbolKind::local)
+        outState = procStates[static_cast<size_t> (info.index)];
 
     if (base.kind == YdspExprKind::index)
     {
-        if (state->arraySize <= 0)
+        if (! info.isArray)
         {
-            error (base.location, "Cannot index a scalar struct state");
+            error (base.location, "Cannot index a scalar struct");
             return false;
         }
-        validateConstantIndex (*base.children[1], state->arraySize);
+        validateConstantIndex (*base.children[1], outState->arraySize);
     }
-    else if (state->arraySize > 0)
+    else if (info.isArray)
     {
         error (base.location, "Struct array state must be indexed before accessing a field");
         return false;
     }
 
-    const auto* structDecl = findStruct (state->structName);
-
-    if (structDecl == nullptr)
-        return false;
-
     for (const auto& field : structDecl->fields)
     {
         if (field.name == fieldName)
         {
-            outState = state;
             outField = &field;
             return true;
         }
     }
 
-    error (base.location, "Struct '" + state->structName + "' has no field '" + fieldName + "'");
+    error (base.location, "Struct '" + structDecl->name + "' has no field '" + fieldName + "'");
     return false;
 }
 

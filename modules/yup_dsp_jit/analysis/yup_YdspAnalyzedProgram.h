@@ -35,6 +35,7 @@ enum class YdspSymbolKind
     outputParameter,  // meter (kernel-written, host-read)
     stateScalar,      // a single-value state variable
     stateArray,       // an array-valued state variable
+    arrayView,        // read-only function parameter bound to a state array
     builtinConstant,  // a built-in constant value
     eventParam        // the handler-bound event value (e.pitch / e.velocity)
 };
@@ -45,8 +46,9 @@ struct YdspSymbolInfo
     YdspSymbolKind kind = YdspSymbolKind::local;
     YdspValueType type = YdspValueType::float32Type;
     int index = -1;       // index into the owning endpoint/state list
-    bool isArray = false; // true for state arrays and block-mode stream arrays
+    bool isArray = false; // state arrays, views and block-mode stream arrays
     bool isLet = false;   // locals only
+    const YdspStructDecl* structType = nullptr;
 };
 
 //==============================================================================
@@ -444,6 +446,9 @@ struct YdspAnalyzedGraph
 
     // Node indices in topological execution order, for the graph's process body.
     std::vector<int> topoOrder;
+
+    // Temporary SCC representative per node (-1 outside cycles), cleared by mandatory fusion.
+    std::vector<int> feedbackGroup;
 
     // Artifact latency of the whole graph, in samples: the figure a plugin
     // wrapper reports to its host. One scalar, because that is all any plugin

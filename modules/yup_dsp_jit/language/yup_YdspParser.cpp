@@ -857,6 +857,8 @@ YdspStructDecl YdspParser::parseStruct()
         {
             const auto& sizeToken = expect (YdspTokenType::intLiteral, "a constant field array size");
             field.arraySize = static_cast<int> (parseIntegerToken (sizeToken, std::numeric_limits<int32_t>::max()));
+            if (field.arraySize == 0)
+                error (sizeToken, "Field array size must be positive");
 
             expect (YdspTokenType::rBracket, "']' after the field array size");
         }
@@ -1527,7 +1529,7 @@ YdspStmtPtr YdspParser::parseLocalDeclaration()
         if (type.has_value())
             stmt->declType = *type;
         else
-            error (typeToken, "Unknown type '" + typeToken.text + "' (expected float, int, float64, int64 or bool)");
+            stmt->structName = typeToken.text;
 
         stmt->hasDeclType = true;
 
@@ -1724,7 +1726,15 @@ YdspFuncDecl YdspParser::parseFunction()
             if (type.has_value())
                 paramType = *type;
             else
-                error (typeToken, "Unknown type '" + typeToken.text + "' (expected float, int, float64, int64 or bool)");
+                func.paramStructs.emplace (func.params.size(), typeToken.text);
+
+            if (match (YdspTokenType::lBracket))
+            {
+                if (! type.has_value())
+                    error (typeToken, "Array views require a primitive element type");
+                expect (YdspTokenType::rBracket, "']' after '[' in an array view parameter");
+                func.viewParams.insert (func.params.size());
+            }
 
             func.params.emplace_back (nameToken.text, paramType);
 

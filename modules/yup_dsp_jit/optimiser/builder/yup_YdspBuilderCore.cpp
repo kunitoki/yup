@@ -534,11 +534,7 @@ void YdspIrBuilder::build()
         loadScalarStateRegisters();
         lowerStatements (processor.decl->process->body);
 
-        for (const auto& [slot, reg, captureExpr] : pendingPrevStores)
-        {
-            const auto resolved = coerceTo (captureValue (*captureExpr), YdspValueType::float32Type);
-            writeHiddenSlot (slot, reg, resolved, YdspValueType::float32Type);
-        }
+        flushPreviousStores();
 
         storeScalarStateRegisters();
     }
@@ -698,11 +694,7 @@ void YdspIrBuilder::buildSampleLoop()
 
     lowerStatements (processor.decl->process->body);
 
-    for (const auto& [slot, reg, captureExpr] : pendingPrevStores)
-    {
-        const auto resolved = coerceTo (captureValue (*captureExpr), YdspValueType::float32Type);
-        writeHiddenSlot (slot, reg, resolved, YdspValueType::float32Type);
-    }
+    flushPreviousStores();
 
     for (const auto& history : sharedInputDelays)
     {

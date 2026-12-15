@@ -107,6 +107,20 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
                 }
                 break;
             }
+            if (stmt.structName.isNotEmpty() || (stmt.isLet && ! stmt.isMatchSelector))
+            {
+                const auto* initial = stmt.value != nullptr ? analyzeStructValue (*stmt.value, proc) : nullptr;
+                if (stmt.structName.isNotEmpty() || initial != nullptr)
+                {
+                    YdspSymbolInfo info;
+                    info.structType = stmt.isLet ? initial : valueStruct (stmt.structName, stmt.location);
+                    info.isLet = stmt.isLet;
+                    if (stmt.value != nullptr && initial != info.structType)
+                        error (stmt.location, "Expected an initializer of struct type '" + stmt.structName + "'");
+                    addSymbol (stmt.name, info, stmt.location);
+                    break;
+                }
+            }
             YdspValueType type = YdspValueType::float32Type;
 
             if (stmt.value != nullptr)
@@ -149,6 +163,16 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
 
         case YdspStmtKind::assign:
         {
+            YdspSymbolInfo info;
+            if (stmt.target->kind == YdspExprKind::identifier && findSymbol (stmt.target->text, info)
+                && info.kind == YdspSymbolKind::local && info.structType != nullptr)
+            {
+                if (info.isLet)
+                    error (stmt.location, "Cannot assign to the immutable local '" + stmt.target->text + "'");
+                if (stmt.value == nullptr || analyzeStructValue (*stmt.value, proc) != info.structType)
+                    error (stmt.location, "Expected a value of struct type '" + info.structType->name + "'");
+                break;
+            }
             const auto targetType = analyzeLvalue (*stmt.target, proc);
 
             if (stmt.value != nullptr)
@@ -222,7 +246,7 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
 
                 YdspLoopBound bound;
 
-                if (! resolveLoopBound (*stmt.endExpr, bound))
+                if (! stmt.endExpr->viewSize && ! resolveLoopBound (*stmt.endExpr, bound))
                 {
                     error (stmt.endExpr->location,
                            "Loop bound must be statically provable: an integer literal, blockSize, or blockSize +/- an integer literal");
@@ -347,11 +371,9 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
                 return YdspValueType::float32Type;
             }
 
-            if (info.kind == YdspSymbolKind::stateScalar
-                && info.index >= 0 && info.index < static_cast<int> (procStates.size())
-                && ! procStates[static_cast<size_t> (info.index)]->structName.isEmpty())
+            if (info.structType != nullptr && ! info.isArray)
             {
-                error (expr.location, "Struct state '" + expr.text + "' must be accessed via a member ('.')");
+                error (expr.location, "Struct '" + expr.text + "' must be accessed via a member ('.') in a scalar expression");
                 return YdspValueType::float32Type;
             }
 
@@ -516,6 +538,12 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
 
         case YdspExprKind::call:
         {
+            if (expr.text == "size" && expr.children.size() == 1 && arrayViewArgument (*expr.children[0]) != nullptr)
+            {
+                expr.viewSize = true;
+                return YdspValueType::int32Type;
+            }
+
             const auto* intrinsic = findIntrinsic (expr.text);
 
             if (intrinsic == nullptr)
@@ -526,7 +554,14 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
                 argTypes.reserve (expr.children.size());
 
                 for (const auto& arg : expr.children)
-                    argTypes.push_back (analyzeExpr (*arg, proc));
+                {
+                    if (const auto* array = arrayViewArgument (*arg))
+                        argTypes.push_back (array->type);
+                    else if (analyzeStructValue (*arg, proc) != nullptr)
+                        argTypes.push_back (YdspValueType::float32Type); // ranked by name
+                    else
+                        argTypes.push_back (analyzeExpr (*arg, proc));
+                }
 
                 YdspValueType returnType;
                 if (resolveFunctionCall (expr, argTypes, returnType, tuple))
@@ -884,6 +919,10 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (const YdspExpr
                 error (expr.location, "State array '" + expr.text + "' must be indexed when assigned");
                 return std::nullopt;
 
+            case YdspSymbolKind::arrayView:
+                error (expr.location, "Array view '" + expr.text + "' is read-only");
+                return std::nullopt;
+
             case YdspSymbolKind::outputStream:
                 if (isInitMode)
                     error (expr.location, "Cannot write to an output stream during init");
@@ -936,6 +975,10 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (const YdspExpr
             {
                 switch (info.kind)
                 {
+                    case YdspSymbolKind::arrayView:
+                        error (expr.location, "Array view '" + expr.children[0]->text + "' is read-only");
+                        return std::nullopt;
+
                     case YdspSymbolKind::stateArray:
                         validateConstantIndex (*expr.children[1], procStates[static_cast<size_t> (info.index)]->arraySize);
                         if (info.index >= 0 && info.index < static_cast<int> (procStates.size())
@@ -1013,6 +1056,10 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (const YdspExpr
 
         if (resolveStructField (*expr.children[0], expr.text, state, field))
         {
+            YdspSymbolInfo info;
+            if (state == nullptr && findSymbol (expr.children[0]->text, info) && info.isLet)
+                error (expr.location, "Cannot assign to the immutable local '" + expr.children[0]->text + "'");
+
             if (field->arraySize > 0)
             {
                 error (expr.location, "Array field '" + expr.text + "' must be indexed when assigned");

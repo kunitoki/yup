@@ -166,6 +166,8 @@ YdspFuncDecl cloneFunc (const YdspFuncDecl& func)
     copy.name = func.name;
     copy.location = func.location;
     copy.params = func.params;
+    copy.paramStructs = func.paramStructs;
+    copy.viewParams = func.viewParams;
     copy.returnType = func.returnType;
     copy.tupleTypes = func.tupleTypes;
     copy.hasReturnType = func.hasReturnType;
