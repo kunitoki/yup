@@ -47,12 +47,14 @@ struct Asked
     File file;
     YuiToolPlace place;
     YuiToolModels models;
+    std::vector<YuiToolSource> sources;
 };
 
 // Reads the arguments of a command of an editor, failing with what is wrong with them
 Result readAsked (int argc, char** argv, bool needsPlace, Asked& asked)
 {
     bool hasModels = false;
+    File active;
 
     for (int i = 2; i < argc; ++i)
     {
@@ -64,6 +66,10 @@ Result readAsked (int argc, char** argv, bool needsPlace, Asked& asked)
                 return loaded;
 
             hasModels = true;
+        }
+        else if (const auto* source = needsPlace ? readYuiToolOption (argc, argv, i, "--source") : nullptr)
+        {
+            active = File::getCurrentWorkingDirectory().getChildFile (source);
         }
         else if (const auto* given = needsPlace ? readYuiToolOption (argc, argv, i, "--at") : nullptr)
         {
@@ -97,6 +103,18 @@ Result readAsked (int argc, char** argv, bool needsPlace, Asked& asked)
 
     if (! asked.file.existsAsFile())
         return Result::fail ("can't read '" + asked.file.getFullPathName() + "'");
+
+    asked.sources = readYuiToolSources (asked.file);
+
+    if (active != File())
+    {
+        const auto found = std::find_if (asked.sources.begin(), asked.sources.end(), [&] (const auto& source) { return source.file == active; });
+
+        if (found == asked.sources.end())
+            return Result::fail ("source is not part of this document: " + active.getFullPathName());
+
+        std::rotate (asked.sources.begin(), found, found + 1);
+    }
 
     // Without models named, those next to the file are used
     if (const auto beside = findYuiToolModelsFile (asked.file); ! hasModels && beside.existsAsFile())
@@ -211,16 +229,6 @@ String describeSignature (const var& signal)
 }
 
 //==============================================================================
-// The id a component is given, empty when it has none
-String findId (const YuiToolBlock& block)
-{
-    for (const auto& statement : block.statements)
-        if (statement.text.upToFirstOccurrenceOf (":", false, false).trim() == "id")
-            return statement.text.fromFirstOccurrenceOf (":", false, false).trim();
-
-    return {};
-}
-
 // The statement naming the file a shader is made from, as it is written: `fragment: "fx/crt.frag"`, or `material` in
 // place of `fragment`. Empty for a shader that names none yet
 String findShaderFile (const YuiToolIndex& index, const YuiToolDeclaration& shader)
@@ -296,6 +304,7 @@ var describeSymbol (const YuiToolIndex& index, const YuiToolBlock& block, bool i
     });
 
     auto name = block.header;
+    auto selection = describeRange (index, block.start, block.start + block.header.length());
     String kind;
     Array<var> children;
 
@@ -303,6 +312,9 @@ var describeSymbol (const YuiToolIndex& index, const YuiToolBlock& block, bool i
     {
         name = declaration->name;
         kind = declaration->kind;
+
+        if (kind == "component" || kind == "palette")
+            selection = describeRange (index, declaration->offset, declaration->offset + name.length());
     }
     else if (block.header == "style")
     {
@@ -312,8 +324,21 @@ var describeSymbol (const YuiToolIndex& index, const YuiToolBlock& block, bool i
     {
         kind = "element";
 
-        if (const auto id = findId (block); id.isNotEmpty())
-            name << " #" << id;
+        for (const auto& symbol : index.getSymbols())
+        {
+            if (symbol.owner != &block || symbol.kind != "id")
+                continue;
+
+            name << " #" << symbol.name;
+            selection = describeRange (index, symbol.offset, symbol.offset + symbol.name.length());
+            break;
+        }
+    }
+    else if (isRule && block.header.startsWith ("@keyframes"))
+    {
+        kind = "keyframes";
+        name = block.header.substring (10).trim();
+        selection = describeRange (index, block.start + block.header.lastIndexOf (name), block.start + block.header.length());
     }
     else if (isRule && block.header.isNotEmpty())
     {
@@ -324,26 +349,37 @@ var describeSymbol (const YuiToolIndex& index, const YuiToolBlock& block, bool i
         return {};
     }
 
-    // A drawing, a shader, a palette and the tokens hold what they declare, the rest what is written in them
-    if (declaration != declarations.end() && declaration->kind != "component")
-    {
-        for (const auto& member : declaration->members)
-        {
-            const auto range = describeRange (index, member.offset, member.offset + member.name.length());
-            children.add (makeSymbol (member.name, "property", member.detail, range, range, {}));
-        }
-    }
-    else
-    {
-        addSymbols (index, block, kind == "style", children);
-    }
+    addSymbols (index, block, kind == "style", children);
 
-    return makeSymbol (name, kind, {}, describeRange (index, block.start, block.end), describeRange (index, block.start, block.start + block.header.length()), children);
+    return makeSymbol (name, kind, {}, describeRange (index, block.start, block.end), selection, children);
 }
 
 // The symbols of what a block holds: what repeats components is passed through, as it only holds them
 void addSymbols (const YuiToolIndex& index, const YuiToolBlock& parent, bool areRules, Array<var>& symbols)
 {
+    for (const auto& symbol : index.getSymbols())
+    {
+        if (symbol.owner != &parent || symbol.kind == "id" || symbol.kind == "parameter" || symbol.offset < parent.open)
+            continue;
+
+        Array<var> children;
+
+        if (symbol.kind == "function")
+        {
+            for (const auto& parameter : index.getSymbols())
+            {
+                if (parameter.kind != "parameter" || parameter.start != symbol.start)
+                    continue;
+
+                const auto range = describeRange (index, parameter.offset, parameter.offset + parameter.name.length());
+                children.add (makeSymbol (parameter.name, parameter.kind, {}, range, range, {}));
+            }
+        }
+
+        symbols.add (makeSymbol (symbol.name, symbol.kind, symbol.detail, describeRange (index, symbol.start, symbol.end),
+                                 describeRange (index, symbol.offset, symbol.offset + symbol.name.length()), children));
+    }
+
     for (const auto& block : parent.blocks)
     {
         if (! areRules && isPassedThrough (*block))
@@ -495,6 +531,15 @@ public:
         return var::object ({ { "items", var (items) } });
     }
 
+    String detailOf (const String& label) const
+    {
+        for (const auto& item : items)
+            if (item["label"].toString() == label)
+                return item["detail"].toString();
+
+        return {};
+    }
+
 private:
     Array<var> items;
     std::set<String> labels;
@@ -570,27 +615,132 @@ void addTypeMembers (Completions& found, const std::vector<YuiToolSource>& sourc
         found.add (signal["name"].toString(), "signal", describeSignature (signal), signal["description"].toString());
 }
 
-// The members of what a name stands for: the colors of the palette, the tokens, or the properties of a model
-void addMembersOf (Completions& found, const std::vector<YuiToolSource>& sources, const String& owner, const YuiToolModels& models)
+const var& expressions()
 {
-    if (owner == "palette")
+    static const auto schema = describeYuiToolSchemaTopic ("expressions");
+    return schema;
+}
+
+String elementType (const YuiToolBlock& element)
+{
+    return element.getKeyword() == "component" ? element.header.fromFirstOccurrenceOf ("component", false, false).upToFirstOccurrenceOf (":", false, false).trim()
+                                               : findTypeName (element);
+}
+
+String receiverType (const YuiToolIndex& index, const String& owner, int offset)
+{
+    if (owner == "root" || owner == "parent" || owner == "self")
+    {
+        const auto chain = index.findBlocksAt (offset);
+
+        if (owner == "root" && ! chain.empty() && (chain.front()->getKeyword() == "component" || chain.front()->isElement()))
+            return elementType (*chain.front());
+
+        auto skip = owner == "parent";
+
+        for (auto block = chain.rbegin(); block != chain.rend(); ++block)
+        {
+            if (! (*block)->isElement() && (*block)->getKeyword() != "component")
+                continue;
+
+            if (! skip)
+                return elementType (**block);
+
+            skip = false;
+        }
+    }
+
+    if (const auto* element = index.findIdAt (owner, offset))
+        return elementType (*element);
+
+    return {};
+}
+
+String propertyType (const std::vector<YuiToolSource>& sources, const String& type, const String& name)
+{
+    std::vector<const YuiToolDeclaration*> components;
+    const auto* info = resolveType (sources, type, &components);
+
+    for (const auto* component : components)
+        for (const auto& member : component->members)
+            if (member.name == name)
+                return member.detail;
+
+    if (info != nullptr && name.isNotEmpty())
+        if (const auto* property = info->findProperty (Identifier (name)))
+            return ComponentProperty::getTypeName (property->type);
+
+    return {};
+}
+
+// The expression schema uses the expression type's spelling, e.g. rect rather than rectangle.
+const Array<var>* expressionMembers (const std::vector<YuiToolSource>& sources, const String& owner, int start)
+{
+    const auto& index = *sources.front().index;
+    int receiver = 0;
+    const auto prefix = index.getCodeAt (start - 1) == '.' ? index.findNameAt (start - 1, receiver) : String();
+    String type;
+
+    if (prefix == "palette" || prefix == "colors")
+        type = owner == "dark" && prefix == "palette" ? "boolean" : "color";
+    else if (prefix.isNotEmpty())
+        type = propertyType (sources, receiverType (index, prefix, receiver), owner);
+    else if (owner == "bounds")
+        type = "rectangle";
+    else if (const auto* current = index.findComponentAt (start))
+        type = propertyType (sources, elementType (*current), owner);
+
+    if (type.isEmpty() || type.containsAnyOf (".[] "))
+        return nullptr;
+
+    return expressions()["members"][Identifier (type == "rectangle" ? "rect" : type)].getArray();
+}
+
+String callName (const String& label)
+{
+    return label.upToFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("(", false, false);
+}
+
+void addMembersOf (Completions& found, const std::vector<YuiToolSource>& sources, const String& owner, int start, const YuiToolModels& models)
+{
+    const auto& index = *sources.front().index;
+    const auto qualified = index.getCodeAt (start - 1) == '.';
+
+    if (! qualified)
+        for (const auto& symbol : index.getSymbols())
+            if ((symbol.kind == "local" || symbol.kind == "parameter") && symbol.name == owner && start >= symbol.scopeStart && start < symbol.scopeEnd)
+                return;
+
+    if (! qualified && owner == "palette")
     {
         for (const auto& role : ThemePalette::getRoleNames())
-            found.add (role, "value");
+            found.add (role, "value", "color");
 
-        found.add ("dark", "value");
+        found.add ("dark", "value", "boolean");
         addDeclaredMembers (found, sources, "palette", "color");
     }
-    else if (owner == "colors")
+    else if (! qualified && owner == "colors")
     {
         for (const auto& named : Colors::getNamedColors())
-            found.add (String (named.name), "color");
+            found.add (String (named.name), "color", "color");
     }
-    else if (owner == "tokens")
+    else if (! qualified && owner == "tokens")
     {
         addDeclaredMembers (found, sources, "tokens", "constant");
     }
-    else
+    else if (const auto type = receiverType (index, owner, start); ! qualified && type.isNotEmpty())
+    {
+        addTypeMembers (found, sources, type);
+    }
+    else if (const auto* members = expressionMembers (sources, owner, start))
+    {
+        for (const auto& member : *members)
+        {
+            const auto label = member.toString();
+            found.add (callName (label), label.containsChar ('(') ? "function" : "field", label);
+        }
+    }
+    else if (! qualified)
     {
         const auto values = models.toJson();
 
@@ -623,7 +773,13 @@ bool addEventFields (Completions& found, const std::vector<YuiToolSource>& sourc
     // The handler is the one of the last arrow before the place, whose names follow the signal and its colon
     const auto code = index.getCode (element->open + 1, offset);
     const auto arrow = code.lastIndexOf ("=>");
-    const auto names = arrow >= 0 ? code.substring (0, arrow).trimEnd() : String();
+    const auto body = code.substring (arrow + 2).trimStart();
+
+    if (arrow < 0 || (body.startsWithChar ('{') ? std::none_of (chain.begin(), chain.end(), [] (const auto* block) { return isValueBlock (*block); })
+                                                : body.containsChar (';')))
+        return false;
+
+    const auto names = code.substring (0, arrow).trimEnd();
     const auto opening = names.lastIndexOfChar ('(');
     const auto head = opening >= 0 ? names.substring (0, opening).trimEnd() : String();
 
@@ -653,16 +809,102 @@ bool addEventFields (Completions& found, const std::vector<YuiToolSource>& sourc
     return true;
 }
 
-// The values a property takes: the drawings, the palettes and the shaders declared, or those of an enumeration
-void addValuesOf (Completions& found, const std::vector<YuiToolSource>& sources, const String& property, const YuiToolBlock* inner, bool inString)
+String callableLabel (const YuiToolIndex& index, const YuiToolSymbol& symbol)
 {
-    // The shader of a material is named bare, as a drawing is. It still loads named in a string, so one being typed
-    // is completed with it, and with nothing else that is told here
-    if (property == "shader")
-        addShaders (found, sources, "material");
+    return index.getCode (symbol.offset, symbol.end).upToFirstOccurrenceOf (")", true, false).trim();
+}
 
-    if (inString)
+void addExpressions (Completions& found, const std::vector<YuiToolSource>& sources, const YuiToolModels& models, int offset,
+                     const std::vector<const YuiToolBlock*>& chain, const String& expected, bool twoWay)
+{
+    const auto& index = *sources.front().index;
+    const auto drawing = std::any_of (chain.begin(), chain.end(), [] (const auto* block) { return block->getKeyword() == "drawing"; });
+    const auto values = models.toJson();
+
+    if (const auto* object = values.getDynamicObject())
+        for (const auto& model : object->getProperties())
+            found.add (model.name.toString(), "variable", "model");
+
+    for (const auto& symbol : index.getSymbols())
+    {
+        if (offset < symbol.scopeStart || offset > symbol.scopeEnd)
+            continue;
+
+        if (symbol.kind == "id" || (! twoWay && (symbol.kind == "local" || symbol.kind == "parameter")))
+            found.add (symbol.name, "variable", symbol.detail);
+        else if (! twoWay && drawing && symbol.kind == "property" && symbol.owner != nullptr && symbol.owner->getKeyword() == "drawing")
+            found.add (symbol.name, "property", symbol.detail);
+    }
+
+    if (! chain.empty() && chain.front()->getKeyword() == "component")
+        found.add ("root", "variable", elementType (*chain.front()));
+
+    if (twoWay)
         return;
+
+    const auto compatible = [&] (const String& type)
+    {
+        return expected.isEmpty() || expected == "any" || type == expected
+            || ((expected == "integer" || expected == "number") && (type == "integer" || type == "number"));
+    };
+
+    if (compatible ("boolean"))
+    {
+        found.add ("true", "value", "boolean");
+        found.add ("false", "value", "boolean");
+    }
+
+    if (expected == "string")
+        found.add ("\"\"", "value", "string");
+    else if (expected == "color")
+        found.add ("#ffffff", "color", "color");
+    else if (expected == "number" || expected == "integer")
+        found.add ("0", "value", expected);
+
+    if (drawing)
+    {
+        found.add ("bounds", "variable", "rectangle");
+        found.add ("defaultFont", "variable", "font");
+    }
+
+    if (const auto* current = index.findComponentAt (offset))
+    {
+        found.add ("self", "variable", elementType (*current));
+
+        if (const auto* info = resolveType (sources, elementType (*current)))
+            for (const auto* property : info->getAllProperties())
+                if (const auto type = ComponentProperty::getTypeName (property->type); compatible (type))
+                    found.add (property->name.toString(), "property", type, property->description);
+
+        if (current->parent != &index.getDocument())
+            found.add ("parent", "variable");
+    }
+
+    for (const auto* name : { "palette", "colors", "tokens" })
+        found.add (name, "variable");
+
+    for (const auto& source : sources)
+        for (const auto& symbol : source.index->getSymbols())
+            if (symbol.kind == "function")
+                found.add (symbol.name, "function", callableLabel (*source.index, symbol));
+            else if (symbol.kind == "token" && compatible (symbol.detail))
+                found.add (symbol.name, "constant", symbol.detail);
+
+    for (const auto& constant : expressions()["constants"])
+        found.add (constant.toString(), "constant");
+
+    for (const auto& function : expressions()["functions"])
+        found.add (callName (function.toString()), "function", function.toString());
+}
+
+void addValuesOf (Completions& found, const std::vector<YuiToolSource>& sources, const String& property, const YuiToolBlock* inner,
+                  const std::vector<const YuiToolBlock*>& chain, const YuiToolModels& models, int offset, bool twoWay)
+{
+    if (property == "shader")
+    {
+        addShaders (found, sources, "material");
+        return;
+    }
 
     if (property == "drawing" || property == "placeholder" || property == "palette")
     {
@@ -678,22 +920,90 @@ void addValuesOf (Completions& found, const std::vector<YuiToolSource>& sources,
         return;
     }
 
-    const auto* info = inner != nullptr ? resolveType (sources, findTypeName (*inner)) : nullptr;
+    if (property == "mode" && inner != nullptr && inner->getKeyword() == "palette")
+    {
+        found.add ("dark", "value");
+        found.add ("light", "value");
+        return;
+    }
 
-    if (info == nullptr)
+    if (property == "animation" || property == "transition")
+    {
+        for (const auto* name : { "none", "linear", "easeIn", "easeOut", "easeInOut", "cubicBezier" })
+            found.add (name, "value");
+
+        if (property == "animation")
+        {
+            for (const auto& source : sources)
+                for (const auto& symbol : source.index->getSymbols())
+                    if (symbol.kind == "keyframes")
+                        found.add (symbol.name, "value", "@keyframes");
+
+            for (const auto* name : { "infinite", "normal", "reverse", "alternate", "alternateReverse", "forwards", "backwards", "both" })
+                found.add (name, "value");
+        }
+        else
+        {
+            for (const auto& name : StyleSheet::getDeclarationNames())
+                found.add (name, "property");
+        }
+
+        return;
+    }
+
+    if (property == "class")
+    {
+        for (const auto& source : sources)
+            for (const auto& symbol : source.index->getSymbols())
+                if (symbol.kind == "class")
+                    found.add (symbol.name, "value", "style class");
+
+        return;
+    }
+
+    if (property == "id" || property == "fragment" || property == "material")
         return;
 
-    const auto described = describeYuiToolComponentType (*info, true);
+    if (property == "fill" || property == "stroke")
+        found.add ("none", "value");
 
-    for (const auto& candidate : *described["properties"].getArray())
+    if (property == "fillPattern" || property == "strokePattern" || property == "markerStart" || property == "markerMid" || property == "markerEnd")
     {
-        if (candidate["name"].toString() != property)
-            continue;
+        const auto kind = property.startsWith ("marker") ? "marker" : "pattern";
 
-        if (const auto* values = candidate["values"].getArray())
-            for (const auto& value : *values)
-                found.add (value.toString(), "value");
+        for (const auto& symbol : sources.front().index->getSymbols())
+            if (symbol.kind == kind && offset >= symbol.scopeStart && offset <= symbol.scopeEnd)
+                found.add (symbol.name, "value", kind);
+
+        return;
     }
+
+    if (property.isEmpty() || property.containsAnyOf (" \t\n("))
+    {
+        addExpressions (found, sources, models, offset, chain, {}, twoWay);
+        return;
+    }
+
+    const auto type = inner != nullptr ? elementType (*inner) : String();
+    const auto expected = propertyType (sources, type, property);
+
+    if (const auto* info = resolveType (sources, type))
+    {
+        if (const auto* candidate = info->findProperty (Identifier (property)))
+            for (const auto& value : candidate->enumValues)
+                found.add (value, "value", property);
+
+        if (info->findSignal (Identifier (property)) != nullptr)
+            for (const auto* call : { "action", "set", "edit", "take", "pass", "drag", "startDrag", "if" })
+                found.add (call, "keyword");
+    }
+    else
+    {
+        for (const auto& value : expressions()["enumerations"][Identifier (property)])
+            found.add (value.toString(), "value", property);
+    }
+
+    addExpressions (found, sources, models, offset, chain, expected, twoWay);
 }
 
 // What an element of a drawing holds, with the properties it takes
@@ -815,7 +1125,7 @@ void addStatements (Completions& found, const std::vector<YuiToolSource>& source
 
     if (top.header == "style" && &inner == &top)
     {
-        for (const auto* keyword : { "drawing", "palette", "property" })
+        for (const auto* keyword : { "drawing", "palette", "property", "@keyframes" })
             found.add (keyword, "keyword");
 
         addTypes (found, sources);
@@ -872,6 +1182,41 @@ var complete (const std::vector<YuiToolSource>& sources, int offset, const YuiTo
     const auto lineStart = index.getLineStart (offset);
     Completions found;
 
+    if (index.isInComment (offset))
+        return found.toJson();
+
+    // Quotes survive the index's masking, including an unmatched one in a partial import.
+    int quote = -1;
+
+    for (auto position = lineStart; position < offset; ++position)
+        if (const auto c = index.getCodeAt (position); c == '"' || c == '\'')
+            quote = quote < 0 ? position : -1;
+
+    auto boundary = offset;
+
+    while (boundary > 0)
+    {
+        const auto c = index.getCodeAt (boundary - 1);
+
+        if (c == ';' || c == '{' || c == '}')
+            break;
+
+        --boundary;
+    }
+
+    if (quote >= 0)
+    {
+        const auto head = index.getCode (boundary, quote).trim();
+
+        if (chain.empty() && head == "import")
+            return var::object ({ { "items", var (Array<var>()) }, { "importPrefix", index.getText (quote + 1, offset) } });
+
+        if (head.endsWithChar (':') && head.dropLastCharacters (1).trimEnd() == "shader")
+            addShaders (found, sources, "material");
+
+        return found.toJson();
+    }
+
     // The name being typed, and what is written before it
     auto typed = offset;
 
@@ -881,14 +1226,26 @@ var complete (const std::vector<YuiToolSource>& sources, int offset, const YuiTo
     const auto before = index.getCode (lineStart, typed);
     const auto written = before.trimEnd();
 
+    if (inner != nullptr && inner->header == "style" && (before.endsWithChar ('#') || before.endsWithChar ('.')))
+    {
+        const auto kind = before.endsWithChar ('#') ? "id" : "class";
+
+        for (const auto& source : sources)
+            for (const auto& symbol : source.index->getSymbols())
+                if (symbol.kind == kind)
+                    found.add (symbol.name, "value", symbol.detail);
+
+        return found.toJson();
+    }
+
     // What follows a dot is a member of what is before it
-    if (before.endsWithChar ('.'))
+    if (before.endsWithChar ('.') && ! CharacterFunctions::isDigit (index.getCodeAt (typed)))
     {
         int start = 0;
         const auto owner = index.findNameAt (typed - 1, start);
 
-        if (owner.isNotEmpty() && index.getCodeAt (start - 1) != '.' && ! addEventFields (found, sources, chain, owner, start))
-            addMembersOf (found, sources, owner, models);
+        if (owner.isNotEmpty() && ! addEventFields (found, sources, chain, owner, start))
+            addMembersOf (found, sources, owner, start, models);
 
         return found.toJson();
     }
@@ -912,8 +1269,10 @@ var complete (const std::vector<YuiToolSource>& sources, int offset, const YuiTo
         return found.toJson();
     }
 
+    const auto statement = index.getCode (boundary, typed).trim();
+
     // The drawing or the shader an element uses, the drawings a drawing declares for itself first
-    if (written.trimStart() == "use" && written != before)
+    if (statement == "use" && written != before)
     {
         if (! chain.empty())
             for (const auto& block : chain.front()->blocks)
@@ -925,27 +1284,37 @@ var complete (const std::vector<YuiToolSource>& sources, int offset, const YuiTo
         return found.toJson();
     }
 
-    // The value of a property, which a statement starts with, also right after the quote opening a string
-    const auto inString = written.endsWithChar ('"');
-    const auto opening = inString ? written.dropLastCharacters (1).trimEnd() : written;
+    const auto colon = statement.indexOfChar (':');
+    const auto binding = statement.indexOf ("<=>");
+    const auto separator = binding >= 0 ? binding : colon;
 
-    if (opening.endsWithChar (':'))
+    if (separator >= 0)
     {
-        auto end = lineStart + opening.length() - 1;
+        const auto property = statement.substring (0, separator).trimEnd();
+        const auto value = statement.substring (separator + (binding >= 0 ? 3 : 1)).trimStart();
 
-        while (end > lineStart && CharacterFunctions::isWhitespace (index.getCodeAt (end - 1)))
-            --end;
+        if (CharacterFunctions::isDigit (index.getCodeAt (typed)) && typed < offset)
+        {
+            for (const auto* unit : { "ms", "s" })
+                found.add (unit, "unit", "time");
 
-        int start = 0;
-        const auto property = index.findNameAt (end, start);
-
-        while (start > lineStart && CharacterFunctions::isWhitespace (index.getCodeAt (start - 1)))
-            --start;
-
-        const auto opener = index.getCodeAt (start - 1);
-
-        if (property.isNotEmpty() && (start == lineStart || opener == '{' || opener == ';'))
-            addValuesOf (found, sources, property, inner, inString);
+            if (property != "animation" && property != "transition")
+                for (const auto* unit : { "deg", "rad", "px", "%" })
+                    found.add (unit, "unit");
+        }
+        else if (property.startsWith ("property ") && ! property.startsWith ("property alias ") && value.isEmpty() && binding < 0)
+        {
+            for (const auto& type : ComponentProperty::getDeclaredTypeNames())
+                found.add (type, "type");
+        }
+        else if (value.isEmpty() || property == "transition" || property == "animation")
+        {
+            addValuesOf (found, sources, property, inner, chain, models, offset, binding >= 0);
+        }
+        else
+        {
+            addExpressions (found, sources, models, offset, chain, {}, false);
+        }
 
         return found.toJson();
     }
@@ -974,6 +1343,9 @@ var complete (const std::vector<YuiToolSource>& sources, int offset, const YuiTo
         for (const auto* call : { "action", "set", "edit", "take", "pass", "drag", "startDrag", "if", "else" })
             found.add (call, "keyword");
 
+    if (! startsStatement && (statement.containsChar ('(') || statement.containsChar ('=')))
+        addExpressions (found, sources, models, offset, chain, {}, false);
+
     return found.toJson();
 }
 
@@ -997,64 +1369,33 @@ var findDefinition (const std::vector<YuiToolSource>& sources, int offset)
         if (offset < imported.start || offset > imported.end)
             continue;
 
-        const auto file = main.file.getParentDirectory().getChildFile (imported.path);
-
-        for (const auto& source : sources)
-            if (source.file == file)
-                return tellPlace (source, 0);
-
-        return makeNothing();
-    }
-
-    int start = 0;
-    const auto name = index.findNameAt (offset, start);
-
-    if (name.isEmpty())
-    {
-        // The shader of a material still loads named in a string, which nothing else is named in
-        const YuiToolSource* owning = nullptr;
-        const auto* shader = findDeclared (sources, "shader", findShaderNamedAt (index, offset, start), &owning);
-
-        return shader != nullptr ? tellPlace (*owning, shader->offset) : makeNothing();
-    }
-
-    // A color of a palette and a token are declared where they are given their value
-    int ownerStart = 0;
-    const auto owner = index.getCodeAt (start - 1) == '.' ? index.findNameAt (start - 1, ownerStart) : String();
-
-    if ((owner == "palette" || owner == "tokens") && index.getCodeAt (ownerStart - 1) != '.')
-    {
-        for (const auto& source : sources)
-            for (const auto& declaration : source.index->getDeclarations())
-                if (declaration.kind == owner)
-                    for (const auto& member : declaration.members)
-                        if (member.name == name)
-                            return tellPlace (source, member.offset);
+        for (const auto& base : sources)
+            if (&base == &main || base.isRoot)
+                for (const auto& source : sources)
+                    if (source.file == base.file.getParentDirectory().getChildFile (imported.path))
+                        return tellPlace (source, 0);
 
         return makeNothing();
     }
 
-    // What a drawing declares for itself comes before a drawing of the document of the same name
-    if (const auto chain = index.findBlocksAt (offset, true); ! chain.empty())
+    const auto bindings = resolveYuiToolSymbols (sources);
+    const YuiToolBinding* target = nullptr;
+
+    for (const auto& binding : bindings)
     {
-        for (const auto& block : chain.front()->blocks)
+        for (const auto& use : binding.references)
         {
-            const auto keyword = block->getKeyword();
+            if (use.source != &main || offset < use.offset || offset > use.offset + binding.symbol->name.length())
+                continue;
 
-            if ((keyword == "drawing" || keyword == "pattern" || keyword == "marker") && block->header.fromFirstOccurrenceOf (keyword, false, false).trim() == name)
-                return tellPlace (main, block->start + block->header.indexOf (keyword.length(), name));
+            if (target != nullptr && target != &binding)
+                return makeNothing();
+
+            target = &binding;
         }
     }
 
-    for (const auto* kind : { "drawing", "shader", "component", "palette" })
-    {
-        const YuiToolSource* owning = nullptr;
-
-        if (const auto* declaration = findDeclared (sources, kind, name, &owning))
-            return tellPlace (*owning, declaration->offset);
-    }
-
-    return makeNothing();
+    return target != nullptr ? tellPlace (*target->source, target->symbol->offset) : makeNothing();
 }
 
 // A shader as it is declared, the defaults of its properties left out: the file it is made from and what it takes
@@ -1072,9 +1413,109 @@ String describeShader (const YuiToolIndex& index, const YuiToolDeclaration& shad
     return code + "\n}";
 }
 
-// What the property or the signal a statement starts with is, the type a component starts with, or the shader named
-// elsewhere, nothing for anything else
-var describeHover (const std::vector<YuiToolSource>& sources, int offset)
+StringArray callLabels (const std::vector<YuiToolSource>& sources, const String& name, int start, String* documentation = nullptr)
+{
+    const auto& index = *sources.front().index;
+    const auto qualified = index.getCodeAt (start - 1) == '.';
+    int receiver = 0;
+    const auto owner = qualified ? index.findNameAt (start - 1, receiver) : String();
+    const auto type = qualified ? receiverType (index, owner, receiver) : String();
+    StringArray labels;
+
+    for (const auto& source : sources)
+        for (const auto& symbol : source.index->getSymbols())
+            if (symbol.name == name && ((! qualified && symbol.kind == "function")
+                                        || (qualified && symbol.kind == "signal" && symbol.owner != nullptr && elementType (*symbol.owner) == type)))
+            {
+                labels.addIfNotAlreadyThere (callableLabel (*source.index, symbol));
+
+                if (documentation != nullptr)
+                    *documentation = source.index->getText (symbol.start, symbol.end);
+            }
+
+    // A document function shadows the expression library's overloads.
+    if (! labels.isEmpty())
+        return labels;
+
+    const auto* candidates = qualified ? expressionMembers (sources, owner, receiver) : expressions()["functions"].getArray();
+
+    if (candidates != nullptr)
+        for (const auto& candidate : *candidates)
+            if (const auto label = candidate.toString(); callName (label) == name)
+                labels.addIfNotAlreadyThere (label);
+
+    if (! qualified || type.isNotEmpty())
+        for (const String label : { "action (name, arguments...)", "set (property, value)", "edit (property)", "edit (property, shown, parsed)",
+                                    "drag (property, value)", "startDrag (type, data)", "take ()", "pass ()", "cubicBezier (x1, y1, x2, y2)" })
+            if ((! qualified || name == "edit") && callName (label) == name)
+                labels.add (label);
+
+    return labels;
+}
+
+var signature (const std::vector<YuiToolSource>& sources, int offset)
+{
+    const auto& index = *sources.front().index;
+    Array<var> signatures;
+    int active = 0;
+    int depth = 0;
+
+    // The index has already masked strings and comments. Count only commas belonging to this call.
+    for (auto position = offset - 1; position >= 0; --position)
+    {
+        const auto c = index.getCodeAt (position);
+
+        if (c == ';' || c == '{' || c == '}')
+            break;
+
+        if (c == ')' || c == ']')
+            ++depth;
+        else if (c == ',' && depth == 0)
+            ++active;
+        else if (c == '(' || c == '[')
+        {
+            if (depth > 0)
+            {
+                --depth;
+                continue;
+            }
+
+            auto end = position;
+
+            while (end > 0 && CharacterFunctions::isWhitespace (index.getCodeAt (end - 1)))
+                --end;
+
+            int start = 0;
+            const auto name = index.findNameAt (end, start);
+
+            if (c == '[' || name.isEmpty())
+            {
+                active = 0;
+                continue;
+            }
+
+            String documentation;
+
+            for (const auto& label : callLabels (sources, name, start, &documentation))
+            {
+                if (! label.containsChar ('('))
+                    continue;
+
+                const auto arguments = label.fromFirstOccurrenceOf ("(", false, false).upToFirstOccurrenceOf (")", false, false);
+                auto parameters = StringArray::fromTokens (arguments, ",", "");
+                parameters.trim();
+                parameters.removeEmptyStrings();
+                signatures.add (var::object ({ { "label", label }, { "parameters", var (parameters) }, { "documentation", documentation } }));
+            }
+
+            break;
+        }
+    }
+
+    return var::object ({ { "signatures", var (signatures) }, { "activeParameter", signatures.isEmpty() ? 0 : active } });
+}
+
+var describeHover (const std::vector<YuiToolSource>& sources, int offset, const YuiToolModels& models)
 {
     const auto& index = *sources.front().index;
     int start = 0;
@@ -1087,23 +1528,71 @@ var describeHover (const std::vector<YuiToolSource>& sources, int offset)
     if (name.isEmpty())
         return makeNothing();
 
-    // Only what a statement starts with is a property or a signal of what it is written in
+    const auto range = describeRange (index, start, start + name.length());
+    const auto describe = [&] (const String& code) { return var::object ({ { "code", code }, { "range", range } }); };
+
+    const auto bindings = resolveYuiToolSymbols (sources);
+    const YuiToolBinding* target = nullptr;
+
+    for (const auto& binding : bindings)
+    {
+        const auto& symbol = *binding.symbol;
+
+        if (symbol.name != name || symbol.kind == "shader")
+            continue;
+
+        const auto declaration = binding.source == &sources.front() && symbol.offset == start;
+
+        if (! declaration && ! std::any_of (binding.references.begin(), binding.references.end(), [&] (const auto& use)
+        {
+            return use.source == &sources.front() && use.offset == start;
+        }))
+            continue;
+
+        if (target != nullptr || (declaration && symbol.kind == "id"))
+            return makeNothing();
+
+        target = &binding;
+    }
+
+    if (target != nullptr)
+    {
+        const auto& symbol = *target->symbol;
+
+        if (symbol.kind == "id")
+            return describe (name + ": " + symbol.detail);
+
+        if (symbol.kind == "parameter")
+            return describe ("parameter " + name);
+
+        const auto end = symbol.owner != nullptr && symbol.owner->open >= 0 && symbol.start == symbol.owner->start ? symbol.owner->open : symbol.end;
+        return describe (target->source->index->getText (symbol.start, end).trim());
+    }
+
+    const auto qualified = index.getCodeAt (start - 1) == '.';
+    auto next = start + name.length();
+
+    while (CharacterFunctions::isWhitespace (index.getCodeAt (next)))
+        ++next;
+
+    if (qualified || index.getCodeAt (next) == '(')
+        if (const auto labels = callLabels (sources, name, start); ! labels.isEmpty())
+            return describe (labels.joinIntoString ("\n"));
+
     const auto lineStart = index.getLineStart (start);
     auto lead = start;
 
     while (lead > lineStart && CharacterFunctions::isWhitespace (index.getCodeAt (lead - 1)))
         --lead;
 
-    if (const auto opener = index.getCodeAt (lead - 1); lead > lineStart && opener != '{' && opener != ';')
+    if (const auto opener = index.getCodeAt (lead - 1); ! qualified && lead > lineStart && opener != '{' && opener != ';')
     {
         // A shader is told where it is named: where it is declared, and where an effect, a `use` or a material takes it
         const YuiToolSource* owner = nullptr;
         const auto* shader = findDeclared (sources, "shader", name, &owner);
 
-        if (shader == nullptr)
-            return makeNothing();
-
-        return var::object ({ { "code", describeShader (*owner->index, *shader) }, { "range", describeRange (index, start, start + name.length()) } });
+        if (shader != nullptr)
+            return describe (describeShader (*owner->index, *shader));
     }
 
     // A type that describes itself is told where a component of it starts
@@ -1118,13 +1607,26 @@ var describeHover (const std::vector<YuiToolSource>& sources, int offset)
         if (! isPassedThrough (**block) && ! isValueBlock (**block))
             element = *block;
 
-    const auto* info = element != nullptr ? resolveType (sources, findTypeName (*element)) : nullptr;
+    int receiver = 0;
+    const auto owner = qualified ? index.findNameAt (start - 1, receiver) : String();
+    const auto type = qualified ? receiverType (index, owner, receiver) : (element != nullptr ? elementType (*element) : String());
+    const auto* info = resolveType (sources, type);
+
+    if (qualified && info == nullptr && owner.isNotEmpty())
+    {
+        Completions fields;
+
+        if (! addEventFields (fields, sources, chain, owner, receiver))
+            addMembersOf (fields, sources, owner, receiver, models);
+
+        if (const auto detail = fields.detailOf (name); detail.isNotEmpty())
+            return describe (name + ": " + detail);
+    }
 
     if (info == nullptr)
         return makeNothing();
 
     const auto described = describeYuiToolComponentType (*info, true);
-    const auto range = describeRange (index, start, start + name.length());
 
     const auto tell = [&range] (const String& code, const var& member)
     {
@@ -1166,7 +1668,74 @@ int runYuiOutlineCommand (int argc, char** argv)
 
     registerYuiComponentTypes();
 
-    return answer (describeOutline (readYuiToolSources (asked.file)));
+    return answer (describeOutline (asked.sources));
+}
+
+int runYuiSymbolsCommand (int argc, char** argv)
+{
+    Asked asked;
+
+    if (const auto read = readAsked (argc, argv, false, asked); read.failed())
+        return refuseYuiToolCommand (read);
+
+    registerYuiComponentTypes();
+
+    Array<var> symbols;
+    StringArray files;
+    std::set<String> reserved;
+    bool complete = true;
+
+    for (const auto* type : ComponentTypeRegistry::getInstance().getRegisteredTypes())
+        reserved.insert (type->getTypeName().toString());
+
+    for (const auto& source : asked.sources)
+    {
+        files.add (source.file.getFullPathName());
+        complete = complete && source.importsComplete && source.index->isComplete();
+
+        const auto& index = *source.index;
+
+        for (int position = 0; position < index.getLength(); ++position)
+        {
+            if (! YuiToolIndex::isPartOfName (index.getCodeAt (position)))
+                continue;
+
+            const auto start = position;
+
+            while (YuiToolIndex::isPartOfName (index.getCodeAt (position)))
+                ++position;
+
+            if (! CharacterFunctions::isDigit (index.getCodeAt (start)))
+                reserved.insert (index.getCode (start, position));
+        }
+    }
+
+    for (const auto& binding : resolveYuiToolSymbols (asked.sources))
+    {
+        const auto& index = *binding.source->index;
+        const auto& symbol = *binding.symbol;
+        const auto length = symbol.name.length();
+        Array<var> references;
+
+        for (const auto& use : binding.references)
+            references.add (var::object ({ { "file", use.source->file.getFullPathName() },
+                                           { "range", describeRange (*use.source->index, use.offset, use.offset + length) } }));
+
+        symbols.add (var::object ({ { "file", binding.source->file.getFullPathName() },
+                                    { "name", symbol.name },
+                                    { "kind", symbol.kind },
+                                    { "range", describeRange (index, symbol.start, symbol.end) },
+                                    { "selection", describeRange (index, symbol.offset, symbol.offset + length) },
+                                    { "references", var (references) },
+                                    { "renamable", complete && binding.renamable } }));
+    }
+
+    StringArray reservedNames;
+
+    for (const auto& name : reserved)
+        reservedNames.add (name);
+
+    return answer (var::object ({ { "files", var (files) }, { "symbols", var (symbols) }, { "complete", complete }, { "reservedNames", var (reservedNames) } }));
 }
 
 int runYuiCompleteCommand (int argc, char** argv)
@@ -1178,9 +1747,7 @@ int runYuiCompleteCommand (int argc, char** argv)
 
     registerYuiComponentTypes();
 
-    const auto sources = readYuiToolSources (asked.file);
-
-    return answer (complete (sources, sources.front().index->getOffset (asked.place), asked.models));
+    return answer (complete (asked.sources, asked.sources.front().index->getOffset (asked.place), asked.models));
 }
 
 int runYuiDefinitionCommand (int argc, char** argv)
@@ -1190,9 +1757,9 @@ int runYuiDefinitionCommand (int argc, char** argv)
     if (const auto read = readAsked (argc, argv, true, asked); read.failed())
         return refuseYuiToolCommand (read);
 
-    const auto sources = readYuiToolSources (asked.file);
+    registerYuiComponentTypes();
 
-    return answer (findDefinition (sources, sources.front().index->getOffset (asked.place)));
+    return answer (findDefinition (asked.sources, asked.sources.front().index->getOffset (asked.place)));
 }
 
 int runYuiHoverCommand (int argc, char** argv)
@@ -1204,7 +1771,17 @@ int runYuiHoverCommand (int argc, char** argv)
 
     registerYuiComponentTypes();
 
-    const auto sources = readYuiToolSources (asked.file);
+    return answer (describeHover (asked.sources, asked.sources.front().index->getOffset (asked.place), asked.models));
+}
 
-    return answer (describeHover (sources, sources.front().index->getOffset (asked.place)));
+int runYuiSignatureCommand (int argc, char** argv)
+{
+    Asked asked;
+
+    if (const auto read = readAsked (argc, argv, true, asked); read.failed())
+        return refuseYuiToolCommand (read);
+
+    registerYuiComponentTypes();
+
+    return answer (signature (asked.sources, asked.sources.front().index->getOffset (asked.place)));
 }

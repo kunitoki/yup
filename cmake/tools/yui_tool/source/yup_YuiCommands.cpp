@@ -40,7 +40,7 @@ std::optional<int> checkYuiToolCommand (int argc, char** argv)
     };
 
     auto isCommand = mode == "verify" || mode == "lint" || mode == "schema" || mode == "import-svg" || mode == "render" || mode == "inspect"
-                  || mode == "outline" || mode == "complete" || mode == "definition" || mode == "hover";
+                  || mode == "outline" || mode == "symbols" || mode == "complete" || mode == "definition" || mode == "hover" || mode == "signature";
 
 #if ! YUP_WASM
     isCommand = isCommand || mode == "mcp";
@@ -72,9 +72,11 @@ std::optional<int> checkYuiToolCommand (int argc, char** argv)
           << "yup_yui_tool inspect <file.yui> [--size <width>x<height>] [--default-size <width>x<height>]\n"
           << "  [--theme dark|light] [--models <models.json>] [--drawing <Name>] [--as <Type>] [--palette <Name>] [--element <id|path>]\n"
           << "yup_yui_tool outline <file.yui>\n"
-          << "yup_yui_tool complete <file.yui> --at <line>:<column> [--models <models.json>]\n"
-          << "yup_yui_tool definition <file.yui> --at <line>:<column>\n"
-          << "yup_yui_tool hover <file.yui> --at <line>:<column>\n"
+          << "yup_yui_tool symbols <file.yui>\n"
+          << "yup_yui_tool complete <file.yui> [--source <path>] --at <line>:<column> [--models <models.json>]\n"
+          << "yup_yui_tool definition <file.yui> [--source <path>] --at <line>:<column>\n"
+          << "yup_yui_tool hover <file.yui> [--source <path>] --at <line>:<column>\n"
+          << "yup_yui_tool signature <file.yui> [--source <path>] --at <line>:<column>\n"
 #if ! YUP_WASM
           << "yup_yui_tool mcp\n"
 #endif
@@ -105,6 +107,12 @@ int runYuiToolCommand (int argc, char** argv)
 
     if (mode == "outline")
         return runYuiOutlineCommand (argc, argv);
+
+    if (mode == "symbols")
+        return runYuiSymbolsCommand (argc, argv);
+
+    if (mode == "signature")
+        return runYuiSignatureCommand (argc, argv);
 
     if (mode == "complete")
         return runYuiCompleteCommand (argc, argv);

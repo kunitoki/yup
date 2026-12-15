@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import { realPathOf } from "./documentFiles";
+import { completionColumns, referencesOf, renameAt, symbolsAt } from "./navigation";
 import { characterOf, toolColumnOf } from "./positions";
+import type { Project } from "./project";
 
 /** Who asks the tool what the editor features show of a document, as it is in its editor. */
 export interface LanguageHost {
@@ -14,6 +16,12 @@ export interface LanguageHost {
 
     /** What a document is made of: its symbols, its imports and its colors. */
     outline (document: vscode.TextDocument): Promise<Record<string, unknown> | undefined>;
+
+    /** Open YUI roots and their imports, optionally limited to those connected to a file. Refresh before applying edits. */
+    project (token: vscode.CancellationToken, refresh?: boolean, file?: string): Promise<Project>;
+
+    /** Permitted file and folder names in the directory of a partial relative import. */
+    importPaths (document: vscode.TextDocument, prefix: string): Promise<string[]>;
 }
 
 // What the tool calls the kind of what can be written, and of a symbol, as the editor shows them
@@ -27,6 +35,10 @@ const completionKinds: Record<string, vscode.CompletionItemKind> = {
     color: vscode.CompletionItemKind.Color,
     constant: vscode.CompletionItemKind.Constant,
     field: vscode.CompletionItemKind.Field,
+    function: vscode.CompletionItemKind.Function,
+    id: vscode.CompletionItemKind.Reference,
+    variable: vscode.CompletionItemKind.Variable,
+    unit: vscode.CompletionItemKind.Unit,
     drawing: vscode.CompletionItemKind.Function,
     shader: vscode.CompletionItemKind.Interface,
     palette: vscode.CompletionItemKind.Enum
@@ -41,6 +53,17 @@ const symbolKinds: Record<string, vscode.SymbolKind> = {
     style: vscode.SymbolKind.Namespace,
     rule: vscode.SymbolKind.Struct,
     element: vscode.SymbolKind.Object,
+    id: vscode.SymbolKind.Object,
+    alias: vscode.SymbolKind.Property,
+    signal: vscode.SymbolKind.Event,
+    function: vscode.SymbolKind.Function,
+    parameter: vscode.SymbolKind.Variable,
+    local: vscode.SymbolKind.Variable,
+    token: vscode.SymbolKind.Constant,
+    color: vscode.SymbolKind.Constant,
+    keyframes: vscode.SymbolKind.Array,
+    pattern: vscode.SymbolKind.Struct,
+    marker: vscode.SymbolKind.Struct,
     property: vscode.SymbolKind.Property
 };
 
@@ -92,20 +115,39 @@ function symbolsOf (document: vscode.TextDocument, symbols: unknown): vscode.Doc
     return records (symbols).map (symbol => symbolOf (document, symbol)).filter ((symbol): symbol is vscode.DocumentSymbol => symbol !== undefined);
 }
 
-/**
-    Registers what an editor shows of a `.yui` document beyond its problems: completions, outline, definitions,
-    hovers and colors. All of it is what the tool answers, so it is the same for any editor asking it.
-*/
+/** Registers YUI navigation, assisted editing and color providers backed by the tool. */
 export function registerLanguageFeatures (host: LanguageHost): vscode.Disposable[] {
-    const selector: vscode.DocumentSelector = { language: "yui" };
+    const selector: vscode.DocumentSelector = { language: "yui", scheme: "file" };
 
     const completions: vscode.CompletionItemProvider = {
         async provideCompletionItems (document, position, token) {
             const found = await host.ask (document, "complete", placeOf (document, position), token);
+            if (found === undefined || token.isCancellationRequested)
+                return undefined;
 
-            return records (found?.["items"]).map (item => {
+            const prefix = found["importPrefix"];
+            const [start, end] = completionColumns (document.lineAt (position.line).text, position.character, typeof prefix === "string" ? prefix : undefined);
+            const range = new vscode.Range (position.line, start, position.line, end);
+
+            if (typeof prefix === "string") {
+                const entries = await host.importPaths (document, prefix);
+                if (token.isCancellationRequested)
+                    return undefined;
+
+                return entries.map (name => {
+                    const folder = name.endsWith ("/");
+                    const completion = new vscode.CompletionItem (name, folder ? vscode.CompletionItemKind.Folder : vscode.CompletionItemKind.File);
+                    completion.range = range;
+                    if (folder)
+                        completion.command = { command: "editor.action.triggerSuggest", title: "Suggest imports" };
+                    return completion;
+                });
+            }
+
+            return records (found["items"]).map (item => {
                 const completion = new vscode.CompletionItem (text (item["label"]), completionKinds[text (item["kind"])] ?? vscode.CompletionItemKind.Text);
 
+                completion.range = range;
                 completion.detail = text (item["detail"]) || undefined;
                 completion.documentation = text (item["documentation"]) || undefined;
                 return completion;
@@ -128,18 +170,111 @@ export function registerLanguageFeatures (host: LanguageHost): vscode.Disposable
 
     const definitions: vscode.DefinitionProvider = {
         async provideDefinition (document, position, token) {
-            const found = await host.ask (document, "definition", placeOf (document, position), token);
-            const file = realPathOf (text (found?.["file"]));
-            const line = found?.["line"];
-            const column = found?.["column"];
-
-            if (file === undefined || typeof line !== "number" || typeof column !== "number")
+            const project = await host.project (token);
+            if (token.isCancellationRequested || ! project.current ())
                 return undefined;
 
-            // What is defined in another file is placed by its text when an editor holds it
-            const defining = vscode.workspace.textDocuments.find (open => open.uri.scheme === "file" && open.uri.fsPath === file);
+            const matches = symbolsAt (project, document.uri.fsPath, position);
+            if (matches.length > 0)
+                return matches.map (({ symbol, range }) => ({
+                    originSelectionRange: range,
+                    targetUri: vscode.Uri.file (symbol.file),
+                    targetRange: symbol.range,
+                    targetSelectionRange: symbol.selection
+                }));
 
-            return new vscode.Location (vscode.Uri.file (file), new vscode.Position (line - 1, characterIn (defining, line, column)));
+            // Imports point at the start of a file rather than a named declaration.
+            const found = await host.ask (document, "definition", placeOf (document, position), token);
+            const file = realPathOf (text (found?.["file"]));
+            if (file === undefined || found?.["line"] !== 1 || found["column"] !== 1 || token.isCancellationRequested || ! project.current ())
+                return undefined;
+
+            return [{ targetUri: vscode.Uri.file (file), targetRange: new vscode.Range (0, 0, 0, 0) }];
+        }
+    };
+
+    const references: vscode.ReferenceProvider = {
+        async provideReferences (document, position, context, token) {
+            const project = await host.project (token);
+            if (token.isCancellationRequested || ! project.current ())
+                return undefined;
+
+            const matches = symbolsAt (project, document.uri.fsPath, position);
+            return referencesOf (matches.map (match => match.symbol), context.includeDeclaration)
+                .map (place => new vscode.Location (vscode.Uri.file (place.file), place.range));
+        }
+    };
+
+    const workspaceSymbols: vscode.WorkspaceSymbolProvider = {
+        async provideWorkspaceSymbols (query, token) {
+            const project = await host.project (token);
+            if (token.isCancellationRequested || ! project.current ())
+                return undefined;
+
+            const sought = query.toLowerCase ();
+            return project.symbols.filter (symbol => symbol.name.toLowerCase ().includes (sought))
+                .map (symbol => new vscode.SymbolInformation (symbol.name, symbolKinds[symbol.kind] ?? vscode.SymbolKind.Object, "",
+                                                              new vscode.Location (vscode.Uri.file (symbol.file), symbol.selection)));
+        }
+    };
+
+    let prepared: { file: string; position: vscode.Position; identity: string } | undefined;
+    const rename: vscode.RenameProvider = {
+        async prepareRename (document, position, token) {
+            prepared = undefined;
+            const project = await host.project (token, false, document.uri.fsPath);
+            if (token.isCancellationRequested)
+                throw new vscode.CancellationError ();
+
+            const { range, identity } = renameAt (project, document.uri.fsPath, position);
+            prepared = { file: document.uri.fsPath, position, identity };
+            return range;
+        },
+
+        async provideRenameEdits (document, position, newName, token) {
+            const expected = prepared;
+            prepared = undefined;
+            const project = await host.project (token, true, document.uri.fsPath);
+            if (token.isCancellationRequested)
+                throw new vscode.CancellationError ();
+
+            const { edits, identity } = renameAt (project, document.uri.fsPath, position, newName);
+            if (expected?.file === document.uri.fsPath && expected.position.isEqual (position) && expected.identity !== identity)
+                throw new Error ("The YUI declaration changed while preparing the rename. Try again.");
+
+            const metadata = edits.some (place => place.file !== document.uri.fsPath)
+                ? { needsConfirmation: true, label: "Rename in open YUI files and their imports only", description: "Open all importing roots before renaming." }
+                : undefined;
+            const changes = new vscode.WorkspaceEdit ();
+            for (const place of edits)
+                changes.replace (vscode.Uri.file (place.file), place.range, newName, metadata);
+
+            return changes;
+        }
+    };
+
+    const signatures: vscode.SignatureHelpProvider = {
+        async provideSignatureHelp (document, position, token, context) {
+            const found = await host.ask (document, "signature", placeOf (document, position), token);
+            const items = records (found?.["signatures"]);
+            if (items.length === 0 || token.isCancellationRequested)
+                return undefined;
+
+            const help = new vscode.SignatureHelp ();
+            help.signatures = items.map (item => {
+                const signature = new vscode.SignatureInformation (text (item["label"]), text (item["documentation"]));
+                const parameters = item["parameters"];
+                if (Array.isArray (parameters))
+                    signature.parameters = parameters.map (parameter => new vscode.ParameterInformation (text (parameter)));
+                return signature;
+            });
+            help.activeParameter = typeof found?.["activeParameter"] === "number" ? found["activeParameter"] : 0;
+            const previous = context.activeSignatureHelp;
+            const selected = previous?.signatures[previous.activeSignature]?.label;
+            const accepts = (signature: vscode.SignatureInformation) => signature.parameters.length > help.activeParameter;
+            const same = help.signatures.findIndex (signature => signature.label === selected && accepts (signature));
+            help.activeSignature = same >= 0 ? same : Math.max (0, help.signatures.findIndex (accepts));
+            return help;
         }
     };
 
@@ -187,9 +322,13 @@ export function registerLanguageFeatures (host: LanguageHost): vscode.Disposable
     };
 
     return [
-        vscode.languages.registerCompletionItemProvider (selector, completions, ".", ":"),
+        vscode.languages.registerCompletionItemProvider (selector, completions, ".", ":", "\"", "'", "/", "(", ",", "="),
         vscode.languages.registerDocumentSymbolProvider (selector, symbols),
         vscode.languages.registerDefinitionProvider (selector, definitions),
+        vscode.languages.registerReferenceProvider (selector, references),
+        vscode.languages.registerWorkspaceSymbolProvider (workspaceSymbols),
+        vscode.languages.registerRenameProvider (selector, rename),
+        vscode.languages.registerSignatureHelpProvider (selector, signatures, { triggerCharacters: ["(", ","], retriggerCharacters: [")"] }),
         vscode.languages.registerHoverProvider (selector, hovers),
         vscode.languages.registerColorProvider (selector, colors)
     ];

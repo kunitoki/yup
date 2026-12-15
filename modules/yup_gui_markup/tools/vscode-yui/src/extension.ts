@@ -4,9 +4,10 @@ import * as vscode from "vscode";
 import { YuiAgentBackend } from "./agentBackend";
 import { YuiAgentTools } from "./agentSetup";
 import { SharedDiagnostics } from "./diagnostics";
-import { collectDocumentFiles, isNamedBy, realPathOf, runUntilFilesAreGiven, setReadableAnywhere, setReadableFolders, setUnsavedTexts, toolPathOf } from "./documentFiles";
+import { collectDocumentFiles, DocumentFiles, importPaths, isNamedBy, realPathOf, runUntilFilesAreGiven, setReadableAnywhere, setReadableFolders, setUnsavedTexts, toolPathOf } from "./documentFiles";
 import { characterIn, registerLanguageFeatures } from "./language";
 import { YuiPreview } from "./preview";
+import { connectedRoots, mergeRoots, Project, readIndex, RootIndex, rootsOf } from "./project";
 import { errorMessage, findToolScript, YuiTool, YuiToolAsking, YuiToolFile, YuiToolResult } from "./tool";
 
 const lintDebounceMs = 300;
@@ -43,6 +44,8 @@ class YuiSession {
     private readonly timers = new Map<string, NodeJS.Timeout> ();
     private readonly sequences = new Map<string, number> ();
     private readonly reportedModels = new Set<string> ();
+    private readonly indices = new Map<string, RootIndex> ();
+    private revision = 0;
 
     // A file imported by two open documents has its problems told by the check of each, and shows them all once
     private readonly problems = new SharedDiagnostics<vscode.Diagnostic> (item =>
@@ -95,27 +98,120 @@ class YuiSession {
         return this.tool?.run (args, files, asking);
     }
 
-    /**
-        Asks the tool about a document as it is in its editor, with the files it names.
+    importPaths (document: vscode.TextDocument, prefix: string): Promise<string[]> {
+        return isYuiDocument (document) ? importPaths (document.uri.fsPath, prefix) : Promise.resolve ([]);
+    }
 
-        @param command      A command of the tool answering in JSON: outline, complete, definition or hover.
-        @param args         Its arguments after the document.
-        @param cancellation Tells when the editor stopped waiting for the answer. What is asked with one is asked by
-                            the editor for itself: asked again, what of it still waits to run is not run.
-        @returns What it answered, or nothing when there is no tool, it could not answer or the answer is not waited for.
-    */
+    invalidate (file?: string): void {
+        ++this.revision;
+        for (const [main, index] of this.indices) {
+            if (file === undefined || main === file || index.files.has (file) || isNamedBy (main, file))
+                this.indices.delete (main);
+        }
+
+        this.outlines.clear ();
+    }
+
+    private async roots (token: vscode.CancellationToken, refresh = false): Promise<RootIndex[]> {
+        const revision = this.revision;
+        const indices: RootIndex[] = [];
+        for (const document of vscode.workspace.textDocuments.filter (isYuiDocument)) {
+            if (token.isCancellationRequested || revision !== this.revision)
+                break;
+
+            const main = document.uri.fsPath;
+            const cached = this.indices.get (main);
+            if (! refresh && cached !== undefined) {
+                indices.push (cached);
+                continue;
+            }
+
+            const collected = await collectDocumentFiles (document, undefined);
+            const answer = await this.query (collected, "symbols", [], { cancellation: token });
+            if (answer !== undefined && revision === this.revision) {
+                try {
+                    const index = readIndex (main, collected, answer, (first, start, last, end) => new vscode.Range (first, start, last, end));
+                    this.indices.set (main, index);
+                    indices.push (index);
+                    continue;
+                }
+                catch (error) {
+                    this.log (`symbols: ${errorMessage (error)}`);
+                }
+            }
+
+            indices.push ({ main, files: new Set ([main]), symbols: [], reservedNames: [], complete: false, unavailable: true });
+        }
+
+        return rootsOf (indices);
+    }
+
+    async project (token: vscode.CancellationToken, refresh = false, file?: string): Promise<Project> {
+        const revision = this.revision;
+        const current = () => revision === this.revision && ! token.isCancellationRequested;
+        const roots = this.hasTool () ? await this.roots (token, refresh) : [];
+        if (! current () || roots.length === 0)
+            return { symbols: [], complete: false, current };
+
+        return mergeRoots (file === undefined ? roots : connectedRoots (roots, file), current);
+    }
+
+    /** Query each importing context separately. Outline always describes the file itself. */
     async ask (document: vscode.TextDocument, command: string, args: string[] = [], cancellation?: vscode.CancellationToken): Promise<Record<string, unknown> | undefined> {
         if (! isYuiDocument (document) || ! this.hasTool ())
             return undefined;
 
-        const collected = await collectDocumentFiles (document, this.modelsPath (document));
+        const revision = this.revision;
+        const file = document.uri.fsPath;
+        const roots = cancellation === undefined || command === "outline" || vscode.workspace.textDocuments.filter (isYuiDocument).length < 2
+            ? [] : (await this.roots (cancellation)).filter (root => root.files.has (file));
+        const items = new Map<string, unknown> ();
+        const signatures = new Map<string, unknown> ();
+        let found: Record<string, unknown> | undefined;
 
-        // Reading the files took a while, in which the editor may have asked for something else
-        if (cancellation?.isCancellationRequested === true)
-            return undefined;
+        for (const main of roots.length === 0 ? [file] : roots.map (root => root.main)) {
+            const root = main === file ? document : vscode.workspace.textDocuments.find (open => open.uri.fsPath === main && isYuiDocument (open));
+            if (root === undefined || revision !== this.revision || cancellation?.isCancellationRequested)
+                return undefined;
 
-        const models = command === "complete" && collected.models.length > 0 ? ["--models", collected.models] : [];
-        const asking: YuiToolAsking = cancellation === undefined ? {} : { supersedes: `${command} ${document.uri.toString ()}`, cancellation };
+            const collected = await collectDocumentFiles (root, this.modelsPath (root));
+            const source = collected.files.find (entry => ! entry.removed && realPathOf (entry.path) === file);
+            if (source === undefined)
+                continue;
+
+            const asking = cancellation === undefined ? {} : { supersedes: `${command} ${document.uri.toString ()}`, cancellation };
+            const answer = await this.query (collected, command, main === file ? args : [...args, "--source", source.path], asking);
+            if (revision !== this.revision)
+                return undefined;
+
+            if (answer === undefined || Object.keys (answer).length === 0)
+                continue;
+
+            found ??= answer;
+            if (command === "complete") {
+                if (typeof answer.importPrefix === "string")
+                    return answer;
+
+                for (const item of asArray (answer.items))
+                    items.set (String (asRecord (item).label), item);
+            }
+            else if (command === "signature") {
+                for (const signature of asArray (answer.signatures))
+                    signatures.set (String (asRecord (signature).label), signature);
+            }
+            else if (JSON.stringify (answer) !== JSON.stringify (found))
+                return undefined;
+        }
+
+        if (command === "complete")
+            return { items: [...items.values ()] };
+        if (command === "signature")
+            return { ...found, signatures: [...signatures.values ()] };
+        return found;
+    }
+
+    private async query (collected: DocumentFiles, command: string, args: string[], asking: YuiToolAsking): Promise<Record<string, unknown> | undefined> {
+        const models = (command === "complete" || command === "hover") && collected.models.length > 0 ? ["--models", collected.models] : [];
         const result = await this.run ([command, collected.main, ...args, ...models], collected.files, asking);
 
         if (result === undefined)
@@ -153,8 +249,10 @@ class YuiSession {
         if (event.affectsConfiguration ("yui.lint.models"))
             this.reportedModels.clear ();
 
-        if (event.affectsConfiguration ("yui.lint.enabled") || event.affectsConfiguration ("yui.lint.models") || event.affectsConfiguration ("yui.files"))
+        if (event.affectsConfiguration ("yui.lint.enabled") || event.affectsConfiguration ("yui.lint.models") || event.affectsConfiguration ("yui.files")) {
+            this.invalidate ();
             this.lintOpenDocuments ();
+        }
     }
 
     lintOpenDocuments (): void {
@@ -166,6 +264,9 @@ class YuiSession {
 
     /** Lints again the open documents whose models file, or a file they name, was created, changed or deleted. */
     fileChanged (file: string): void {
+        if (file.toLowerCase ().endsWith (".yui"))
+            this.invalidate (file);
+
         for (const document of vscode.workspace.textDocuments) {
             if (isYuiDocument (document) && (isNamedBy (document.uri.fsPath, file) || this.wantedModelsPath (document).file === file)) {
                 // What the tool told the document is made of counted the file as it was
@@ -271,6 +372,9 @@ class YuiSession {
     }
 
     forget (document: vscode.TextDocument): void {
+        if (isYuiDocument (document))
+            this.invalidate (document.uri.fsPath);
+
         const key = document.uri.toString ();
         const pending = this.timers.get (key);
 
@@ -476,14 +580,26 @@ export function activate (context: vscode.ExtensionContext): void {
         filesWatcher.onDidCreate (fileChanged),
         filesWatcher.onDidChange (fileChanged),
         filesWatcher.onDidDelete (fileChanged),
-        vscode.workspace.onDidOpenTextDocument (document => void session.lint (document)),
-        vscode.workspace.onDidSaveTextDocument (document => void session.lint (document)),
+        vscode.workspace.onDidOpenTextDocument (document => {
+            if (isYuiDocument (document))
+                session.invalidate (document.uri.fsPath);
+            void session.lint (document);
+        }),
+        vscode.workspace.onDidSaveTextDocument (document => {
+            if (isYuiDocument (document))
+                session.invalidate (document.uri.fsPath);
+            void session.lint (document);
+        }),
+        vscode.workspace.onDidChangeWorkspaceFolders (() => session.invalidate ()),
+        vscode.workspace.onDidRenameFiles (() => session.invalidate ()),
         vscode.workspace.onDidChangeTextDocument (event => {
             if (event.contentChanges.length === 0)
                 return;
 
-            if (isYuiDocument (event.document))
+            if (isYuiDocument (event.document)) {
+                session.fileChanged (event.document.uri.fsPath);
                 session.lintSoon (event.document);
+            }
             else if (event.document.uri.scheme === "file")
                 session.fileChanged (event.document.uri.fsPath);
         }),
@@ -496,6 +612,7 @@ export function activate (context: vscode.ExtensionContext): void {
         }),
         vscode.workspace.onDidGrantWorkspaceTrust (() => {
             // The settings a workspace may not set until it is trusted count from now on
+            session.invalidate ();
             session.lintOpenDocuments ();
             void agentTools.apply ();
         }),

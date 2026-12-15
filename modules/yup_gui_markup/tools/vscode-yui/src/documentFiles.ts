@@ -175,6 +175,36 @@ function readableBy (main: string): (file: string) => boolean {
     return file => readsAnywhere () || isInsideFolders (file, readable);
 }
 
+/** Lists the next segment of a relative import without following links out of the permitted folders. */
+export async function importPaths (main: string, prefix: string): Promise<string[]> {
+    if (path.isAbsolute (prefix))
+        return [];
+
+    const directory = path.resolve (path.dirname (main), prefix.slice (0, prefix.lastIndexOf ("/") + 1));
+    if (! readsAnywhere () && ! isInsideFolders (directory, [...readableFolders (), path.dirname (main)], true))
+        return [];
+
+    try {
+        const entries = await fs.promises.readdir (directory, { withFileTypes: true });
+        return entries.flatMap (entry => {
+            const file = path.join (directory, entry.name);
+            if (file === main || entry.name.startsWith (".") || entry.isSymbolicLink ())
+                return [];
+
+            if (entry.isDirectory ())
+                return [entry.name + "/"];
+
+            return entry.isFile () && entry.name.endsWith (".yui") ? [entry.name] : [];
+        });
+    }
+    catch (error) {
+        if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR"))
+            return [];
+
+        throw error;
+    }
+}
+
 function commonFolder (files: string[]): string {
     let folder = path.dirname (files[0]);
 

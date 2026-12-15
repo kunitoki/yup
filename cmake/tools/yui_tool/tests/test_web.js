@@ -270,6 +270,13 @@ test ("an editor is told what a file is made of and what can be written in it, w
 
     assert.ok (labels.includes ("width") && labels.includes ("Dial"));
     assert.deepEqual (JSON.parse (run ("definition", "typed/main.yui", "--at", "1:10").stdout), { file: "/yui/typed/parts.yui", line: 1, column: 1 });
+
+    write ("typed/panel.yui", "Column { Dial { id: cutoff; } Label { text: cutoff.caption; } }");
+    write ("typed/root.yui", 'import "panel.yui";\ncomponent Dial : Slider { property caption: string = ""; }');
+    const project = JSON.parse (run ("symbols", "typed/root.yui").stdout);
+    assert.equal (project.complete, true);
+    assert.equal (project.symbols.find (symbol => symbol.name === "caption").references[0].file, "/yui/typed/panel.yui");
+    assert.equal (JSON.parse (run ("definition", "typed/root.yui", "--source", "typed/panel.yui", "--at", "1:54").stdout).file, "/yui/typed/root.yui");
 });
 
 test ("an agent is told why a tool can't answer", () => {

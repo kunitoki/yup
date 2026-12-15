@@ -709,6 +709,10 @@ struct YAMLParser
 
         while (i < len)
         {
+            // A comment ends the line: a colon inside it separates nothing
+            if (text[i] == '#' && (i == 0 || text[i - 1] == ' '))
+                return -1;
+
             if (text[i] == ':' && (i + 1 >= len || text[i + 1] == ' '))
                 return i;
 
@@ -1522,10 +1526,12 @@ struct YAMLParser
             return value;
         }
 
-        if (rest.contains (": "))
+        const auto plain = stripInlineComment (rest).trimEnd();
+
+        if (plain.contains (": "))
             throwError ("Plain scalars cannot contain ': '", lineNumber);
 
-        return resolveScalar (stripInlineComment (rest).trimEnd());
+        return resolveScalar (plain);
     }
 
     //==============================================================================
@@ -2221,10 +2227,12 @@ struct YAMLParser
             return value;
         }
 
-        if (valueText.contains (": "))
+        const auto plain = stripInlineComment (valueText).trimEnd();
+
+        if (plain.contains (": "))
             throwError ("Plain scalars cannot contain ': '", lineNumber);
 
-        return resolveScalar (stripInlineComment (valueText).trimEnd());
+        return resolveScalar (plain);
     }
 };
 

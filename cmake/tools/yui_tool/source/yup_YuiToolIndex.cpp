@@ -23,6 +23,7 @@
 #include "yup_YuiToolIndex.h"
 
 #include <algorithm>
+#include <map>
 
 using namespace yup;
 
@@ -84,6 +85,56 @@ void markHeaders (const YuiToolBlock& block, std::vector<char>& isHeader)
         markHeaders (*held, isHeader);
 }
 
+struct Word
+{
+    String name;
+    int offset;
+    yup_wchar before, after;
+};
+
+std::vector<Word> wordsIn (const YuiToolIndex& index, int start, int end)
+{
+    std::vector<Word> words;
+
+    for (auto position = start; position < end;)
+    {
+        if (! isNameCharacter (index.getCodeAt (position)))
+        {
+            ++position;
+            continue;
+        }
+
+        const auto from = position;
+
+        while (position < end && isNameCharacter (index.getCodeAt (position)))
+            ++position;
+
+        if (! isNameStart (index.getCodeAt (from)))
+            continue;
+
+        auto before = from - 1;
+        auto after = position;
+
+        while (before >= start && isSpace (index.getCodeAt (before)))
+            --before;
+
+        while (after < end && isSpace (index.getCodeAt (after)))
+            ++after;
+
+        words.push_back ({ index.getCode (from, position), from, index.getCodeAt (before), index.getCodeAt (after) });
+    }
+
+    return words;
+}
+
+const YuiToolBlock* idScope (const YuiToolBlock* block)
+{
+    while (block->parent != nullptr && block->getKeyword() != "component" && block->getKeyword() != "repeat" && block->getKeyword() != "drawing")
+        block = block->parent;
+
+    return block;
+}
+
 } // namespace
 
 //==============================================================================
@@ -135,6 +186,12 @@ YuiToolIndex::YuiToolIndex (const String& textToRead)
     blankCommentsAndStrings();
     readBlocks();
     readDeclarations();
+    readSymbols (document);
+}
+
+bool YuiToolIndex::isInComment (int offset) const noexcept
+{
+    return std::any_of (comments.begin(), comments.end(), [offset] (auto range) { return range.contains (offset); });
 }
 
 void YuiToolIndex::blankCommentsAndStrings()
@@ -166,6 +223,7 @@ void YuiToolIndex::blankCommentsAndStrings()
             while (stop < size && at (stop) != '\n')
                 ++stop;
 
+            comments.emplace_back (position, stop + 1);
             blank (position, stop);
             position = stop;
         }
@@ -176,6 +234,8 @@ void YuiToolIndex::blankCommentsAndStrings()
             while (stop < size && ! (at (stop) == '*' && at (stop + 1) == '/'))
                 ++stop;
 
+            complete = complete && stop < size;
+            comments.emplace_back (position, stop < size ? stop + 2 : size + 1);
             stop = jmin (size, stop + 2);
             blank (position, stop);
             position = stop;
@@ -189,6 +249,7 @@ void YuiToolIndex::blankCommentsAndStrings()
                 stop += at (stop) == '\\' ? 2 : 1;
 
             stop = jmin (size, stop);
+            complete = complete && at (stop) == character;
             blank (position + 1, stop);
             position = at (stop) == character ? stop + 1 : stop;
         }
@@ -208,11 +269,17 @@ void YuiToolIndex::readBlocks()
     document.end = size;
     document.isClosed = true;
 
-    for (int position = 0; position < size; ++position)
+    int parentheses = 0, brackets = 0;
+
+    for (int position = 0; position <= size; ++position)
     {
         const auto character = getCodeAt (position);
 
-        if (character != '{' && character != '}' && character != ';')
+        parentheses += (character == '(') - (character == ')');
+        brackets += (character == '[') - (character == ']');
+        complete = complete && parentheses >= 0 && brackets >= 0;
+
+        if (position < size && character != '{' && character != '}' && character != ';')
             continue;
 
         // What is written since the last brace or semicolon, without the space around it
@@ -238,23 +305,33 @@ void YuiToolIndex::readBlocks()
             open.back()->blocks.push_back (std::move (block));
             open.push_back (opened);
         }
-        else if (character == '}')
+        else
         {
-            // A brace closing nothing is one too many, which the document is not ended by
-            if (open.size() > 1)
+            if (from < to)
             {
-                open.back()->end = position + 1;
-                open.back()->isClosed = true;
-                open.pop_back();
+                complete = complete && character == ';';
+                open.back()->statements.push_back ({ from, to, getCode (from, to) });
             }
-        }
-        else if (from < to)
-        {
-            open.back()->statements.push_back ({ from, to, getCode (from, to) });
+
+            if (character == '}')
+            {
+                if (open.size() > 1)
+                {
+                    open.back()->end = position + 1;
+                    open.back()->isClosed = true;
+                    open.pop_back();
+                }
+                else
+                {
+                    complete = false;
+                }
+            }
         }
 
         boundary = position + 1;
     }
+
+    complete = complete && open.size() == 1 && parentheses == 0 && brackets == 0;
 }
 
 void YuiToolIndex::readDeclarations()
@@ -389,7 +466,7 @@ void YuiToolIndex::addMembers (YuiToolDeclaration& declaration) const
             member.offset = readName (position, statement.end, member.name);
             member.detail = "signal";
         }
-        else if (declaresProperties)
+        else if (declaresProperties || (declaration.kind == "tokens" && first == "property"))
         {
             // `property name: type = default`, or `property alias name: target`
             if (first != "property")
@@ -406,6 +483,12 @@ void YuiToolIndex::addMembers (YuiToolDeclaration& declaration) const
                     member.name = aliased;
                     member.offset = offset;
                     position = after;
+                    if (readCharacter (position, statement.end, '<') && readCharacter (position, statement.end, '=') && readCharacter (position, statement.end, '>'))
+                    {
+                        member.detail = getCode (position, statement.end).trim();
+                        declaration.members.push_back (member);
+                        continue;
+                    }
                 }
             }
 
@@ -432,6 +515,128 @@ void YuiToolIndex::addMembers (YuiToolDeclaration& declaration) const
         if (member.offset >= 0)
             declaration.members.push_back (member);
     }
+}
+
+void YuiToolIndex::readSymbols (const YuiToolBlock& block)
+{
+    const auto header = wordsIn (*this, block.start, block.open);
+    const auto keyword = block.getKeyword();
+
+    if (block.parent != nullptr && block.parent->header == "style" && header.size() == 1 && header[0].before == '.')
+        symbols.push_back ({ header[0].name, "class", {}, block.start, block.end, header[0].offset, &block, 0, getLength() });
+
+    if (header.size() >= 2)
+    {
+        const auto& word = header[1];
+
+        if (keyword == "repeat")
+        {
+            for (size_t i = 1; i < header.size() && header[i].name != "in"; ++i)
+                symbols.push_back ({ header[i].name, "local", {}, block.start, block.end, header[i].offset, &block, block.open + 1, block.end });
+        }
+        else if (keyword == "component" || keyword == "palette" || keyword == "drawing" || keyword == "shader"
+                 || keyword == "pattern" || keyword == "marker" || block.header.startsWith ("@keyframes"))
+        {
+            const auto kind = header[0].name;
+            const auto detail = kind == "component" && header.size() >= 3 ? header[2].name : String();
+            symbols.push_back ({ word.name, kind, detail, block.start, block.end, word.offset, &block, block.parent->open + 1, block.parent->end });
+        }
+    }
+
+    const auto addParameters = [&] (const std::vector<Word>& words, int start, int end, int body)
+    {
+        for (const auto& word : words)
+        {
+            if (word.offset >= body)
+                break;
+
+            if (word.before == '(' || word.before == ',')
+                symbols.push_back ({ word.name, "parameter", {}, start, end, word.offset, &block, body, end });
+        }
+    };
+
+    if (const auto arrow = block.header.indexOf ("=>"); arrow >= 0)
+        addParameters (header, block.start, block.end, block.start + arrow + 2);
+
+    for (const auto& statement : block.statements)
+    {
+        const auto words = wordsIn (*this, statement.start, statement.end);
+
+        if (words.empty())
+            continue;
+
+        const auto& first = words.front().name;
+        const auto add = [&] (size_t i, const String& kind, const String& detail, int scopeStart, int scopeEnd)
+        {
+            if (i < words.size())
+                symbols.push_back ({ words[i].name, kind, detail, statement.start, statement.end, words[i].offset, &block, scopeStart, scopeEnd });
+        };
+
+        if (first == "function" && block.parent == nullptr)
+        {
+            add (1, "function", statement.text.upToFirstOccurrenceOf (":", false, false), 0, getLength());
+            addParameters (words, statement.start, statement.end, statement.start + statement.text.indexOfChar (':') + 1);
+        }
+        else if (first == "id" && words.size() == 2 && words[0].after == ':' && keyword != "tokens" && keyword != "palette")
+        {
+            const auto* scope = idScope (&block);
+            add (1, "id", keyword, scope->open + 1, scope->end);
+        }
+        else if (first == "let")
+        {
+            add (1, "local", {}, statement.end, block.end);
+        }
+        else if (first == "signal" && keyword == "component")
+        {
+            add (1, "signal", statement.text, block.open + 1, block.end);
+        }
+        else if (first == "property" && words.size() >= 2)
+        {
+            const auto alias = words[1].name == "alias" && words[1].after != ':';
+            const auto detail = alias ? statement.text.fromFirstOccurrenceOf ("<=>", false, false).trim()
+                                      : statement.text.fromFirstOccurrenceOf (":", false, false).upToFirstOccurrenceOf ("=", false, false).trim();
+            add (alias ? 2 : 1, keyword == "tokens" ? "token" : alias ? "alias" : "property", detail, block.open + 1, block.end);
+        }
+        else if (words[0].after == ':' && (keyword == "tokens" || (keyword == "palette" && first != "mode" && first != "colors")))
+        {
+            add (0, keyword == "tokens" ? "token" : "color", getText (statement.start, statement.end).fromFirstOccurrenceOf (":", false, false).trim(), block.open + 1, block.end);
+        }
+        else if (const auto arrow = statement.text.indexOf ("=>"); arrow >= 0 && ! statement.text.contains ("<=>"))
+        {
+            addParameters (words, statement.start, statement.end, statement.start + arrow + 2);
+        }
+    }
+
+    for (const auto& child : block.blocks)
+        readSymbols (*child);
+}
+
+const YuiToolBlock* YuiToolIndex::findIdAt (const String& name, int offset) const
+{
+    const auto chain = findBlocksAt (offset);
+
+    for (auto* scope = idScope (chain.empty() ? &document : chain.back()); scope != nullptr;)
+    {
+        const YuiToolBlock* found = nullptr;
+
+        for (const auto& symbol : symbols)
+        {
+            if (symbol.kind != "id" || symbol.name != name || idScope (symbol.owner) != scope)
+                continue;
+
+            if (found != nullptr)
+                return nullptr;
+
+            found = symbol.owner;
+        }
+
+        if (found != nullptr || scope->getKeyword() != "repeat" || scope->parent == nullptr)
+            return found;
+
+        scope = idScope (scope->parent);
+    }
+
+    return nullptr;
 }
 
 const YuiToolDeclaration* YuiToolIndex::findDeclaration (const String& kind, const String& name) const
@@ -592,10 +797,10 @@ std::vector<YuiToolSource> readYuiToolSources (const File& file)
 {
     std::vector<YuiToolSource> sources;
 
-    sources.push_back ({ file, std::make_unique<YuiToolIndex> (file.loadFileAsString()) });
+    sources.push_back ({ file, std::make_unique<YuiToolIndex> (file.loadFileAsString()), true });
 
     // The files found are read in turn for what they import, which is added after them
-    for (size_t next = 0; next < sources.size() && sources.size() < maximumSources; ++next)
+    for (size_t next = 0; next < sources.size(); ++next)
     {
         const auto folder = sources[next].file.getParentDirectory();
         StringArray paths;
@@ -605,6 +810,8 @@ std::vector<YuiToolSource> readYuiToolSources (const File& file)
 
         for (const auto& path : paths)
         {
+            bool found = false;
+
             for (const auto& candidate : { folder.getChildFile (path), file.getParentDirectory().getChildFile (path) })
             {
                 const auto isKnown = std::any_of (sources.begin(), sources.end(), [&candidate] (const YuiToolSource& source)
@@ -615,13 +822,496 @@ std::vector<YuiToolSource> readYuiToolSources (const File& file)
                 if (! isKnown && ! candidate.existsAsFile())
                     continue;
 
+                if (! isKnown && sources.size() >= maximumSources)
+                    break;
+
                 if (! isKnown)
                     sources.push_back ({ candidate, std::make_unique<YuiToolIndex> (candidate.loadFileAsString()) });
 
+                found = true;
                 break;
             }
+
+            if (! found)
+                sources[next].importsComplete = false;
         }
     }
 
     return sources;
+}
+
+namespace
+{
+
+// Keep candidates separate until the full receiver and scope are known. In particular,
+// a shared use may legitimately belong to more than one declaration.
+class SymbolResolver
+{
+    using Matches = std::vector<YuiToolBinding*>;
+
+public:
+    std::vector<YuiToolBinding> resolve (const std::vector<YuiToolSource>& sources)
+    {
+        std::vector<YuiToolBinding> bindings;
+
+        for (const auto& source : sources)
+            for (const auto& symbol : source.index->getSymbols())
+            {
+                // Uniforms, drawing inputs and palette roles can also be set outside their lexical owner.
+                const auto external = symbol.kind == "color" || symbol.kind == "class"
+                                   || (symbol.kind == "property" && symbol.owner->getKeyword() != "component")
+                                   || (symbol.kind == "id" && idScope (symbol.owner)->getKeyword() == "drawing");
+                bindings.push_back ({ &source, &symbol, {}, ! external });
+            }
+
+        for (auto& binding : bindings)
+        {
+            const auto& symbol = *binding.symbol;
+            auto& group = names[symbol.name];
+
+            for (auto* other : group)
+            {
+                const auto& candidate = *other->symbol;
+
+                if (candidate.kind != symbol.kind)
+                    continue;
+
+                if (namespaceOf (symbol) == namespaceOf (candidate))
+                    binding.renamable = other->renamable = false;
+            }
+
+            group.push_back (&binding);
+        }
+
+        for (const auto& source : sources)
+            visit (source, source.index->getDocument());
+
+        return bindings;
+    }
+
+private:
+    std::map<String, Matches> names;
+
+    static std::pair<const YuiToolBlock*, int> namespaceOf (const YuiToolSymbol& symbol)
+    {
+        if (symbol.kind == "parameter")
+            return { symbol.owner, symbol.start };
+
+        if (symbol.kind == "local" || symbol.kind == "property" || symbol.kind == "alias" || symbol.kind == "signal")
+            return { symbol.owner, 0 };
+
+        if (symbol.kind == "id")
+        {
+            const auto* scope = idScope (symbol.owner);
+            return { scope->parent != nullptr ? scope : nullptr, 0 };
+        }
+
+        if (symbol.kind == "drawing" && symbol.owner->parent->getKeyword() == "drawing")
+            return { symbol.owner->parent, 0 };
+
+        return {};
+    }
+
+    template <typename Predicate>
+    Matches select (const String& name, Predicate accepts) const
+    {
+        Matches result;
+
+        if (const auto found = names.find (name); found != names.end())
+            for (auto* binding : found->second)
+                if (accepts (*binding->symbol))
+                    result.push_back (binding);
+
+        return result;
+    }
+
+    Matches named (const String& name, const String& kind) const
+    {
+        return select (name, [&] (const auto& symbol) { return symbol.kind == kind; });
+    }
+
+    static void record (const YuiToolSource& source, const Word& word, const Matches& matches)
+    {
+        for (auto* binding : matches)
+        {
+            if (! binding->references.empty() && binding->references.back().source == &source && binding->references.back().offset == word.offset)
+                continue;
+
+            binding->renamable = binding->renamable && matches.size() == 1;
+            binding->references.push_back ({ &source, word.offset });
+        }
+    }
+
+    static const YuiToolBlock* element (const YuiToolBlock* block)
+    {
+        while (block != nullptr && ! block->isElement() && block->getKeyword() != "component")
+            block = block->parent;
+
+        return block;
+    }
+
+    Matches ids (const YuiToolBlock& block, const String& name, bool selector = false) const
+    {
+        for (auto* scope = idScope (&block); scope != nullptr;)
+        {
+            auto matches = select (name, [&] (const auto& symbol)
+            {
+                if (symbol.kind != "id")
+                    return false;
+
+                const auto* owner = idScope (symbol.owner);
+
+                if (selector)
+                    return owner->getKeyword() != "drawing";
+
+                return owner == scope || (owner->parent == nullptr && scope->parent == nullptr);
+            });
+
+            if (! matches.empty() || scope->getKeyword() != "repeat")
+                return matches;
+
+            scope = idScope (scope->parent);
+        }
+
+        return {};
+    }
+
+    Matches graphics (const YuiToolBlock& block, const String& name, const String& kind) const
+    {
+        for (auto* scope = &block; scope != nullptr; scope = scope->parent)
+        {
+            auto local = select (name, [&] (const auto& symbol)
+            {
+                return symbol.owner->parent == scope && symbol.kind == (kind == "use" ? "drawing" : kind) && scope->getKeyword() == "drawing";
+            });
+
+            if (! local.empty())
+                return local;
+        }
+
+        return select (name, [&] (const auto& symbol)
+        {
+            return (symbol.kind == kind || (kind == "use" && (symbol.kind == "drawing" || symbol.kind == "shader")))
+                && symbol.owner->parent != nullptr && symbol.owner->parent->getKeyword() != "drawing";
+        });
+    }
+
+    Matches members (const YuiToolBlock& owner, const String& name) const
+    {
+        return select (name, [&] (const auto& symbol)
+        {
+            return symbol.owner == &owner && (symbol.kind == "property" || symbol.kind == "alias" || symbol.kind == "signal");
+        });
+    }
+
+    Matches typeMembers (const String& type, const String& name, const ComponentTypeInfo*& builtin, int depth = 0) const
+    {
+        if (type.isEmpty() || depth >= 16)
+            return {};
+
+        if (const auto* info = ComponentTypeRegistry::getInstance().findType (Identifier (type)))
+        {
+            builtin = info;
+            return {};
+        }
+
+        Matches result;
+
+        for (auto* declaration : named (type, "component"))
+        {
+            auto matches = members (*declaration->symbol->owner, name);
+
+            if (matches.empty())
+                matches = typeMembers (declaration->symbol->detail, name, builtin, depth + 1);
+
+            result.insert (result.end(), matches.begin(), matches.end());
+        }
+
+        return result;
+    }
+
+    Matches onElement (const YuiToolBlock* owner, const String& name, bool& builtIn) const
+    {
+        if (owner == nullptr)
+            return {};
+
+        const ComponentTypeInfo* info = nullptr;
+        auto type = owner->getKeyword();
+
+        if (type == "component")
+        {
+            if (auto local = members (*owner, name); ! local.empty())
+                return local;
+
+            type = owner->header.fromFirstOccurrenceOf (":", false, false).trim();
+        }
+
+        auto result = typeMembers (type, name, info);
+        builtIn = info != nullptr && (info->hasProperty (Identifier (name)) || info->hasSignal (Identifier (name)));
+        return result;
+    }
+
+    Matches localNames (const YuiToolSource& source, const Word& word) const
+    {
+        Matches result;
+
+        if (const auto found = names.find (word.name); found != names.end())
+        {
+            for (auto* binding : found->second)
+            {
+                const auto& symbol = *binding->symbol;
+
+                if (binding->source != &source || (symbol.kind != "local" && symbol.kind != "parameter")
+                    || word.offset < symbol.scopeStart || word.offset >= symbol.scopeEnd)
+                    continue;
+
+                if (! result.empty() && symbol.scopeStart > result.front()->symbol->scopeStart)
+                    result.clear();
+
+                if (result.empty() || symbol.scopeStart == result.front()->symbol->scopeStart)
+                    result.push_back (binding);
+            }
+        }
+
+        return result;
+    }
+
+    Matches qualified (const YuiToolSource& source, const YuiToolBlock& block, const Word& receiver, const String& name) const
+    {
+        if (receiver.before == '.' || ! localNames (source, receiver).empty())
+            return {};
+
+        if (receiver.name == "palette" || receiver.name == "tokens")
+            return named (name, receiver.name == "palette" ? "color" : "token");
+
+        bool builtin = false;
+        const auto* current = element (&block);
+
+        if (receiver.name == "root")
+        {
+            while (current != nullptr && element (current->parent) != nullptr)
+                current = element (current->parent);
+
+            return onElement (current, name, builtin);
+        }
+
+        if (receiver.name == "self" || receiver.name == "parent")
+            return onElement (receiver.name == "self" || current == nullptr ? current : element (current->parent), name, builtin);
+
+        Matches result;
+
+        for (auto* id : ids (block, receiver.name))
+        {
+            const auto matches = onElement (id->symbol->owner, name, builtin);
+            result.insert (result.end(), matches.begin(), matches.end());
+        }
+
+        return result;
+    }
+
+    Matches property (const YuiToolSource& source, const YuiToolBlock& block, const String& name) const
+    {
+        bool builtin = false;
+        auto matches = onElement (element (&block), name, builtin);
+
+        if (! matches.empty() || builtin)
+            return matches;
+
+        if (block.getKeyword() == "use" || (block.parent != nullptr && block.parent->header == "style"))
+        {
+            const auto add = [&] (const Matches& owners)
+            {
+                for (auto* owner : owners)
+                {
+                    const auto found = members (*owner->symbol->owner, name);
+                    matches.insert (matches.end(), found.begin(), found.end());
+                }
+            };
+
+            if (block.getKeyword() == "use")
+                add (graphics (block, block.header.fromFirstOccurrenceOf ("use", false, false).trim(), "use"));
+            else
+                for (const auto& statement : block.statements)
+                {
+                    const auto key = statement.text.upToFirstOccurrenceOf (":", false, false).trim();
+
+                    if (key == "drawing" || key == "effect")
+                        add (graphics (block, source.index->getCode (statement.start, statement.end).fromFirstOccurrenceOf (":", false, false).trim(), key == "drawing" ? "drawing" : "shader"));
+                }
+        }
+
+        return matches;
+    }
+
+    Matches expression (const YuiToolSource& source, const YuiToolBlock& block, const Word& word) const
+    {
+        if (auto locals = localNames (source, word); ! locals.empty())
+            return locals;
+
+        if (word.after == '(')
+            return named (word.name, "function");
+
+        if (word.after == '.' && word.name != "root" && word.name != "parent" && word.name != "self"
+            && word.name != "palette" && word.name != "tokens" && word.name != "theme")
+            if (auto found = ids (block, word.name); ! found.empty())
+                return found;
+
+        for (auto* owner = &block; owner != nullptr; owner = owner->parent)
+            if (owner->getKeyword() == "drawing")
+                if (auto found = members (*owner, word.name); ! found.empty())
+                    return found;
+
+        bool builtin = false;
+        auto found = onElement (element (&block), word.name, builtin);
+        return builtin || ! found.empty() ? found : named (word.name, "token");
+    }
+
+    void scan (const YuiToolSource& source, const YuiToolBlock& block, int start, int end, bool header) const
+    {
+        const auto& index = *source.index;
+        const auto words = wordsIn (index, start, end);
+
+        if (words.empty())
+            return;
+
+        const auto& key = words.front().name;
+        const auto selector = header && block.parent != nullptr && block.parent->header == "style"
+                           && key != "drawing" && key != "palette" && key != "keyframes";
+
+        if (! header && (key == "signal" || key == "id" || key == "import"))
+            return;
+
+        if (! header && key == "shader")
+        {
+            auto quote = start;
+
+            while (quote < end && ! isQuote (index.getCodeAt (quote)))
+                ++quote;
+
+            if (quote < end && index.getCodeAt (end - 1) == index.getCodeAt (quote))
+            {
+                const auto name = index.getText (quote + 1, end - 1);
+                record (source, { name, quote + 1, 0, 0 }, named (name, "shader"));
+                return;
+            }
+        }
+
+        int body = start;
+
+        if (! header && (key == "function" || key == "property" || key == "let"))
+        {
+            const auto delimiter = key == "property" ? '=' : ':';
+
+            while (body < end && index.getCodeAt (body) != delimiter)
+                ++body;
+        }
+
+        for (size_t i = 0; i < words.size(); ++i)
+        {
+            const auto& word = words[i];
+            const auto& name = word.name;
+
+            const auto found = names.find (name);
+
+            if (word.offset < body || found == names.end())
+                continue;
+
+            if (std::any_of (found->second.begin(), found->second.end(), [&] (const auto* binding)
+            {
+                return binding->source == &source && binding->symbol->offset == word.offset;
+            }))
+                continue;
+
+            const auto use = [&] (const Matches& matches) { record (source, word, matches); };
+
+            if (selector)
+            {
+                if (word.before == '#')
+                    use (ids (block, name, true));
+                else if (word.before == '.')
+                    use (named (name, "class"));
+                else if (CharacterFunctions::isUpperCase (name[0]))
+                    use (named (name, "component"));
+            }
+            else if (word.before == '#')
+            {
+                continue;
+            }
+            else if (header && (block.isElement() || key == "component"))
+            {
+                if (block.isElement() || i == 2)
+                    use (named (name, "component"));
+            }
+            else if (header && key == "use")
+            {
+                if (i == 1)
+                    use (graphics (block, name, "use"));
+            }
+            else if (header && key == "repeat" && (i == 0 || name == "in" || word.before == ',' || i == 1))
+            {
+                continue;
+            }
+            else if (header && key != "if" && key != "else" && key != "repeat" && words[0].after != ':')
+            {
+                continue;
+            }
+            else if (i == 0 && (word.after == ':' || word.after == '<'))
+            {
+                if (block.getKeyword() != "tokens" && block.getKeyword() != "palette")
+                    use (property (source, header ? *block.parent : block, name));
+            }
+            else if (i == 1 && key == "changed")
+            {
+                use (property (source, header ? *block.parent : block, name));
+            }
+            else if (i > 0 && word.before == '.')
+            {
+                use (qualified (source, block, words[i - 1], name));
+            }
+            else if (i > 0 && key == "class")
+            {
+                use (named (name, "class"));
+            }
+            else if (i > 0 && key == "animation")
+            {
+                if (i == 1 || word.before == ',')
+                    use (named (name, "keyframes"));
+            }
+            else if (i == 1 && (key == "drawing" || key == "placeholder" || key == "effect" || key == "shader" || key == "palette"
+                                || key == "fillPattern" || key == "strokePattern" || key == "markerStart" || key == "markerMid" || key == "markerEnd"))
+            {
+                if (key == "palette")
+                    use (named (name, "palette"));
+                else if (key == "drawing" || key == "placeholder")
+                    use (graphics (block, name, "drawing"));
+                else if (key == "effect" || key == "shader")
+                    use (named (name, "shader"));
+                else
+                    use (graphics (block, name, key.startsWith ("marker") ? "marker" : "pattern"));
+            }
+            else if (name != "true" && name != "false" && name != "none")
+            {
+                use (expression (source, block, word));
+            }
+        }
+    }
+
+    void visit (const YuiToolSource& source, const YuiToolBlock& block) const
+    {
+        if (block.parent != nullptr)
+            scan (source, block, block.start, block.open, true);
+
+        for (const auto& statement : block.statements)
+            scan (source, block, statement.start, statement.end, false);
+
+        for (const auto& child : block.blocks)
+            visit (source, *child);
+    }
+};
+
+} // namespace
+
+std::vector<YuiToolBinding> resolveYuiToolSymbols (const std::vector<YuiToolSource>& sources)
+{
+    return SymbolResolver().resolve (sources);
 }
