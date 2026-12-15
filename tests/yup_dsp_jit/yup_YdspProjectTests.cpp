@@ -233,7 +233,7 @@ TEST_F (YdspProjectTests, ImportedSemanticErrorsRetainFileAndRange)
 TEST_F (YdspProjectTests, ProcessorEntryExposesParameterDefaults)
 {
     project ("Main", "[Main.ydsp]");
-    write ("Main.ydsp", "processor Main (Scale: int = 2) { input stream in; output stream out; input parameter float gain = Scale; process { out = in * gain; } }");
+    write ("Main.ydsp", "processor Main (Scale: int = 2, T: type = float) { input stream T in; output stream T out; input parameter T gain = Scale; process { out = in * gain; } }");
     YdspCompiler compiler;
     auto compiled = compiler.compileProject (manifest);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
@@ -257,6 +257,36 @@ TEST_F (YdspProjectTests, ProcessorEntryExposesMetersAndEventInputs)
 }
 
 
+TEST_F (YdspProjectTests, DestructuresImportedResultsAcrossRepeatedProcessors)
+{
+    project ("Main", "[Main.ydsp, Math.ydsp]");
+    write ("Math.ydsp", R"YDSP(
+        func twice (x: float): float { return x * 2.0; }
+        func split (x: float): (float, float) { return (twice (x), x); }
+        func split (x: int): (int, int) { return (x, x); }
+    )YDSP");
+    write ("Main.ydsp", R"YDSP(
+        import Math as math;
+        processor Stage {
+            input stream in;
+            output stream out;
+            func combine (x: float): (float, float) {
+                let (a, b) = math.split (x);
+                return (a + b, a - b);
+            }
+            process {
+                let (sum, difference) = combine (in);
+                out = sum + difference;
+            }
+        }
+        graph Main { input stream x; output stream y; process = x : Stage : Stage : y; }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), 4.0f);
+}
+
 TEST_F (YdspProjectTests, NestedLibraryFunctionsGainOuterPrefixWithoutCapturingLocalFunctions)
 {
     project ("Main", "[Main.ydsp, lib/Outer.ydsp, lib/Inner.ydsp]");
@@ -264,13 +294,13 @@ TEST_F (YdspProjectTests, NestedLibraryFunctionsGainOuterPrefixWithoutCapturingL
                            "func wrap (x: float) : float { return twice (x); }");
     write ("lib/Outer.ydsp", "import Inner as inner; "
                            "func wrap (x: float) : float { return inner.wrap (x); } "
-                           "processor Gain (Scale: int = 1) { input stream in; output stream out; "
-                           "func wrap (x: float) : float { return x * float (Scale); } "
+                           "processor Gain (Scale: int = 1, T: type = float64) { input stream T in; output stream T out; "
+                           "func wrap (x: T) : T { return x * T (Scale); } "
                            "process { out = inner.wrap (in) + wrap (in); } }");
     const auto source = String ("import lib.Outer as outer; "
                                 "processor Main { input stream in; output stream out; "
                                 "process { out = outer.wrap (in); } } "
-                                "graph Alternative { input stream in; output stream out; node p = outer.Gain (Scale = 3); "
+                                "graph Alternative { input stream in; output stream out; node p = outer.Gain (Scale = 3, T = float); "
                                 "connection { in -> p.in; p.out -> out; } }");
     write ("Main.ydsp", source);
     YdspCompiler compiler;

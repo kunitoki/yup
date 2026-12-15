@@ -79,8 +79,15 @@ bool containsNestedOrMultipleReturns (const std::vector<std::unique_ptr<YdspStmt
 
 //==============================================================================
 
-int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspExpr& expr)
+int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* results)
 {
+    const auto* functions = expr.programFunction ? programFunctions : &processor.functions;
+    if (functions == nullptr || expr.functionIndex < 0 || static_cast<size_t> (expr.functionIndex) >= functions->size())
+    {
+        diagnostics.addError (expr.location, "Unknown function '" + expr.text + "'");
+        return emitConstF (0.0);
+    }
+    const auto& func = (*functions)[static_cast<size_t> (expr.functionIndex)];
     const auto& decl = *func.decl;
 
     YdspRecursionGuard guard (recursionDepth);
@@ -110,6 +117,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
     const auto savedLocals = locals;
     const auto savedLowerFunctionReturns = lowerFunctionReturns;
     const auto savedReturnSlot = returnSlot;
+    const ScopedValueSetter resultScope (tupleSlots, results);
     const auto savedReturnBlocks = returnBlocks;
 
     for (size_t i = 0; i < decl.params.size(); ++i)
@@ -124,10 +132,16 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
 
     lowerFunctionReturns = false;
     returnSlot = -1;
+    if (results != nullptr)
+    {
+        results->reserve (decl.tupleTypes.size());
+        for (const auto type : decl.tupleTypes)
+            results->push_back (newValue (type == YdspPrimitiveType::boolType ? YdspValueType::boolType : toStorageType (type)));
+    }
     returnBlocks.clear();
 
     // Select chains evaluate both return expressions, including any traced calls.
-    if (hasTerminatingReturns && traceSites == nullptr)
+    if (hasTerminatingReturns && results == nullptr && traceSites == nullptr)
     {
         // A body that is only a chain of `if (c) { return A; } ... return Z;`
         // statements is lowered into nested selects: straight-line IR with no
@@ -195,7 +209,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
         returnValue = -1;
         lowerFunctionBody (decl.body);
 
-        const int result = returnValue >= 0 ? returnValue : emitConstF (0.0);
+        const int result = results != nullptr ? results->front() : returnValue >= 0 ? returnValue : emitConstF (0.0);
 
         locals = savedLocals;
         lowerFunctionReturns = savedLowerFunctionReturns;
@@ -253,7 +267,8 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
 
     currentBlock = functionJoin;
 
-    const int result = returnSlot >= 0 ? returnSlot
+    const int result = results != nullptr ? results->front()
+                     : returnSlot >= 0 ? returnSlot
                      : returnValue >= 0 ? returnValue
                                         : emitConstF (0.0);
 
@@ -278,9 +293,7 @@ void YdspIrBuilder::lowerFunctionBody (const std::vector<std::unique_ptr<YdspStm
 
         if (stmt->kind == YdspStmtKind::returnStmt && ! lowerFunctionReturns)
         {
-            if (stmt->returnExpr != nullptr)
-                returnValue = lowerExpr (*stmt->returnExpr);
-
+            lowerStatement (*stmt);
             return;
         }
 

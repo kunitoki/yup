@@ -273,6 +273,8 @@ class YdspRingBoundsProof
 
     static bool boundWrites (const YdspStmt& stmt, const YdspStmt* next, const String& name, int64_t& bound, bool& wrappedByNext)
     {
+        if (std::find (stmt.tupleNames.begin(), stmt.tupleNames.end(), name) != stmt.tupleNames.end())
+            return false;
         if ((stmt.kind == YdspStmtKind::localDecl || stmt.kind == YdspStmtKind::forStmt) && stmt.name == name)
             return false;
 
@@ -868,6 +870,12 @@ class YdspRingBoundsProof
                 evaluate (*stmt.target, env);
             if (stmt.kind == YdspStmtKind::localDecl)
             {
+                if (! stmt.tupleNames.empty())
+                {
+                    for (const auto& name : stmt.tupleNames)
+                        env[name] = {};
+                    return;
+                }
                 if (stmt.hasDeclType)
                 {
                     switch (stmt.declType)
@@ -904,6 +912,7 @@ class YdspRingBoundsProof
                             }
                             break;
 
+                        case YdspPrimitiveType::processorType:
                         case YdspPrimitiveType::boolType:
                             value = {};
                             break;
@@ -1004,6 +1013,7 @@ class YdspRingBoundsProof
             case YdspPrimitiveType::int64Type: return anyInt64();
             case YdspPrimitiveType::float32Type: return anyFloat (false);
             case YdspPrimitiveType::float64Type: return anyFloat (true);
+            case YdspPrimitiveType::processorType:
             case YdspPrimitiveType::boolType: return {};
         }
         return {};

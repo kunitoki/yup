@@ -38,6 +38,8 @@ StringRef toString (YdspPrimitiveType type) noexcept
             return "int64";
         case YdspPrimitiveType::boolType:
             return "bool";
+        case YdspPrimitiveType::processorType:
+            return "type";
     }
 
     return "?";
@@ -92,27 +94,33 @@ double parseFloatLiteralText (StringRef textRef)
 
 //==============================================================================
 
+static std::optional<YdspPrimitiveType> primitiveTypeNamed (const String& name) noexcept
+{
+    if (name == "float" || name == "float32")
+        return YdspPrimitiveType::float32Type;
+
+    if (name == "float64")
+        return YdspPrimitiveType::float64Type;
+
+    if (name == "int" || name == "int32")
+        return YdspPrimitiveType::int32Type;
+
+    if (name == "int64")
+        return YdspPrimitiveType::int64Type;
+
+    if (name == "bool")
+        return YdspPrimitiveType::boolType;
+
+    return std::nullopt;
+}
+
 std::optional<YdspPrimitiveType> YdspParser::parsePrimitiveType (const YdspToken& token) const noexcept
 {
     if (token.type != YdspTokenType::identifier)
         return std::nullopt;
-
-    if (token.text == "float" || token.text == "float32")
-        return YdspPrimitiveType::float32Type;
-
-    if (token.text == "float64")
-        return YdspPrimitiveType::float64Type;
-
-    if (token.text == "int" || token.text == "int32")
-        return YdspPrimitiveType::int32Type;
-
-    if (token.text == "int64")
-        return YdspPrimitiveType::int64Type;
-
-    if (token.text == "bool")
-        return YdspPrimitiveType::boolType;
-
-    return std::nullopt;
+    if (processorTypeName.isNotEmpty() && token.text == processorTypeName)
+        return YdspPrimitiveType::processorType;
+    return primitiveTypeNamed (token.text);
 }
 
 //==============================================================================
@@ -482,17 +490,34 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
     {
         do
         {
-            const auto& parameter = expectIdentifier ("a processor constant name");
-            expect (YdspTokenType::colon, "':' after the processor constant name");
-            const auto& type = expectIdentifier ("the processor constant type 'int'");
+            const auto& parameter = expectIdentifier ("a processor parameter name");
+            expect (YdspTokenType::colon, "':' after the processor parameter name");
+            const auto& type = expectIdentifier ("'int' or 'type'");
+            if (type.text == "type")
+            {
+                if (processor->typeParameter.isNotEmpty())
+                    error (parameter, "A processor can declare only one type parameter");
+                if (primitiveTypeNamed (parameter.text) || isIntrinsicName (parameter.text))
+                    error (parameter, "A type parameter cannot shadow a primitive or intrinsic");
+                processor->typeParameter = parameter.text;
+                expect (YdspTokenType::assign, "'=' before the default type");
+                const auto& value = expectIdentifier ("a primitive default type");
+                if (const auto defaultType = primitiveTypeNamed (value.text))
+                    processor->typeArgument = *defaultType;
+                else
+                    error (value, "Expected a primitive default type");
+                continue;
+            }
             if (parsePrimitiveType (type) != YdspPrimitiveType::int32Type)
                 error (type, "Processor constants require type 'int' or 'int32'");
             expect (YdspTokenType::assign, "'=' before the processor constant default");
             const auto& value = expect (YdspTokenType::intLiteral, "a non-negative integer default");
             processor->constants.emplace_back (parameter.text, static_cast<int> (parseIntegerToken (value, std::numeric_limits<int32>::max())));
         } while (match (YdspTokenType::comma));
-        expect (YdspTokenType::rParen, "')' after processor constants");
+        expect (YdspTokenType::rParen, "')' after processor parameters");
     }
+
+    processorTypeName = processor->typeParameter;
 
     // Optional latency declaration: [[ latency: N ]]
     processor->annotations = parseAnnotations();
@@ -575,6 +600,7 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
     }
 
     expect (YdspTokenType::rBrace, "'}' to close the processor");
+    processorTypeName.clear();
 
     return processor;
 }
@@ -1476,8 +1502,18 @@ YdspStmtPtr YdspParser::parseLocalDeclaration()
     {
         stmt->isLet = true;
 
-        const auto& nameToken = expectIdentifier ("a variable name after 'let'");
-        stmt->name = nameToken.text;
+        if (match (YdspTokenType::lParen))
+        {
+            do
+            {
+                stmt->tupleNames.push_back (expectIdentifier ("a result name").text);
+            } while (match (YdspTokenType::comma));
+            expect (YdspTokenType::rParen, "')' after result names");
+            if (stmt->tupleNames.size() < 2)
+                errorCurrent ("Destructuring requires at least two result names");
+        }
+        else
+            stmt->name = expectIdentifier ("a variable name after 'let'").text;
 
         expect (YdspTokenType::assign, "'=' after the variable name");
 
@@ -1646,7 +1682,15 @@ YdspStmtPtr YdspParser::parseReturnStatement()
 
     advance(); // 'return'
 
-    if (! at (YdspTokenType::semi))
+    if (parsingTupleFunction && match (YdspTokenType::lParen))
+    {
+        do
+        {
+            stmt->tupleValues.push_back (parseExpression());
+        } while (match (YdspTokenType::comma));
+        expect (YdspTokenType::rParen, "')' after return values");
+    }
+    else if (! at (YdspTokenType::semi))
         stmt->returnExpr = parseExpression();
 
     expect (YdspTokenType::semi, "';' after the return statement");
@@ -1693,18 +1737,33 @@ YdspFuncDecl YdspParser::parseFunction()
 
     if (match (YdspTokenType::colon))
     {
-        const auto& retTypeToken = expectIdentifier ("a return type (float, int, float64, int64 or bool)");
-        const auto retType = parsePrimitiveType (retTypeToken);
-
-        func.hasReturnType = true;
-
-        if (retType.has_value())
-            func.returnType = *retType;
+        const auto resultType = [&]
+        {
+            const auto& token = expectIdentifier ("a return type (float, int, float64, int64 or bool)");
+            const auto type = parsePrimitiveType (token);
+            if (! type)
+                error (token, "Unknown type '" + token.text + "' (expected float, int, float64, int64 or bool)");
+            return type.value_or (YdspPrimitiveType::float32Type);
+        };
+        if (match (YdspTokenType::lParen))
+        {
+            do
+            {
+                func.tupleTypes.push_back (resultType());
+            } while (match (YdspTokenType::comma));
+            expect (YdspTokenType::rParen, "')' after return types");
+            if (func.tupleTypes.size() < 2)
+                errorCurrent ("A tuple requires at least two return types");
+        }
         else
-            error (retTypeToken, "Unknown type '" + retTypeToken.text + "' (expected float, int, float64, int64 or bool)");
+        {
+            func.hasReturnType = true;
+            func.returnType = resultType();
+        }
     }
 
     expect (YdspTokenType::lBrace, "'{' to start the function body");
+    parsingTupleFunction = ! func.tupleTypes.empty();
 
     while (! at (YdspTokenType::rBrace) && ! at (YdspTokenType::endOfFile))
     {
@@ -1715,6 +1774,7 @@ YdspFuncDecl YdspParser::parseFunction()
     }
 
     expect (YdspTokenType::rBrace, "'}' to close the function body");
+    parsingTupleFunction = false;
 
     return func;
 }

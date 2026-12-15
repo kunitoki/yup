@@ -38,6 +38,24 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
     {
         case YdspStmtKind::returnStmt:
         {
+            if (currentFunction != nullptr && ! currentFunction->tupleTypes.empty())
+            {
+                const auto& types = currentFunction->tupleTypes;
+                if (types.size() != stmt.tupleValues.size())
+                {
+                    error (stmt.location, "Expected " + String (static_cast<int> (types.size())) + " parenthesized return values");
+                    break;
+                }
+                for (size_t i = 0; i < types.size(); ++i)
+                {
+                    auto& value = *stmt.tupleValues[i];
+                    const auto actual = analyzeExpr (value, proc);
+                    const auto expected = toValueType (types[i]);
+                    if (! canCoerce (actual, expected) && ! isAdaptableTo (value, expected) && ! isImplicitlyConvertibleTo (actual, expected))
+                        error (value.location, "Result " + String (static_cast<int> (i + 1)) + " must have type '" + typeName (expected) + "'");
+                }
+                break;
+            }
             if (stmt.returnExpr != nullptr)
                 analyzeExpr (*stmt.returnExpr, proc);
             break;
@@ -69,6 +87,26 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
 
         case YdspStmtKind::localDecl:
         {
+            if (! stmt.tupleNames.empty())
+            {
+                const YdspFuncDecl* tuple = nullptr;
+                if (stmt.value != nullptr && stmt.value->kind == YdspExprKind::call)
+                    analyzeExpr (*stmt.value, proc, &tuple);
+                if (tuple == nullptr || tuple->tupleTypes.size() != stmt.tupleNames.size())
+                {
+                    error (stmt.location, "Destructuring requires a function call with one result per name");
+                    break;
+                }
+                for (size_t i = 0; i < stmt.tupleNames.size(); ++i)
+                {
+                    YdspSymbolInfo info;
+                    info.kind = YdspSymbolKind::local;
+                    info.type = toValueType (tuple->tupleTypes[i]);
+                    info.isLet = true;
+                    addSymbol (stmt.tupleNames[i], info, stmt.location);
+                }
+                break;
+            }
             YdspValueType type = YdspValueType::float32Type;
 
             if (stmt.value != nullptr)
@@ -271,7 +309,7 @@ void YdspSemanticAnalyzer::analyzeArrayIndex (YdspExpr& expr, YdspAnalyzedProces
         error (expr.location, "Array indices must be int32 (use int32(...) to convert)");
 }
 
-YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc)
+YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple)
 {
     YdspRecursionGuard guard (recursionDepth);
 
@@ -491,7 +529,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedPro
                     argTypes.push_back (analyzeExpr (*arg, proc));
 
                 YdspValueType returnType;
-                if (resolveFunctionCall (expr, argTypes, returnType))
+                if (resolveFunctionCall (expr, argTypes, returnType, tuple))
                     return returnType;
 
                 error (expr.location, "Unknown function '" + expr.text + "'");

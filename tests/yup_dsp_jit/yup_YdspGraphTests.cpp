@@ -3295,6 +3295,108 @@ TEST (YdspJitGraphTests, RejectsRecursionTheAnalyzerMissesInsteadOfCrashing)
     EXPECT_TRUE (compiler.getDiagnostics().hasErrors());
 }
 
+TEST (YdspJitGraphTests, SpecializesSamplePrecisionAndHistoryTogether)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor History (Sample: type = float, N: int = 1) {
+            input stream Sample in;
+            output stream Sample out;
+            state Sample buf[N];
+            state int cursor;
+            func scale (v: Sample): Sample { return v * Sample (2); }
+            process {
+                Sample delayed = buf[cursor];
+                buf[cursor] = in;
+                cursor = (cursor + 1) % N;
+                out = scale (delayed);
+            }
+        }
+        graph G {
+            input stream x;
+            input stream float64 wide;
+            output stream y;
+            output stream float64 precise;
+            node a = History;
+            node b = History (N = 2, Sample = float64);
+            connection { x -> a.in; a.out -> y; wide -> b.in; b.out -> precise; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    const float x[] { 1, 2, 3, 4 };
+    const double wide[] { 1.0000000001, -0.9999999999, 0, 0 };
+    float y[4] {};
+    double precise[4] {};
+    std::vector<YdspInputBuffer> inputs { Span<const float> (x, 4), Span<const double> (wide, 4) };
+    std::vector<YdspOutputBuffer> outputs { Span<float> (y, 4), Span<double> (precise, 4) };
+    graph->process (YdspProcessRequest { inputs, outputs, 4 });
+    for (int i = 0; i < 4; ++i)
+    {
+        EXPECT_EQ (i < 1 ? 0.0f : 2 * x[i - 1], y[i]);
+        EXPECT_EQ (i < 2 ? 0.0 : 2 * wide[i - 2], precise[i]);
+    }
+}
+
+TEST (YdspJitGraphTests, DestructuresStatefulResultsOnceInSourceOrder)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P (T: type = float) {
+            input stream in;
+            output stream out;
+            state int counter;
+            func advance (): int { counter += 1; return counter; }
+            func parts (x: T): (int, T, bool) {
+                if (x < 0.0) { return (counter, -x, false); }
+                return (counter, x + T (advance ()), true);
+            }
+            process {
+                let (before, value, positive) = parts (in);
+                out = T (before) * 10.0 + (positive ? value : -value);
+            }
+        }
+        graph G { input stream x; output stream y; process = x : P : y; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    const float input[] { 1, -2, 3, 4 };
+    float output[4] {};
+    const float* inputs[] { input };
+    float* outputs[] { output };
+    runProcess32 (*graph, inputs, outputs, 4);
+    EXPECT_EQ (2.0f, output[0]);
+    EXPECT_EQ (8.0f, output[1]);
+    EXPECT_EQ (15.0f, output[2]);
+    EXPECT_EQ (27.0f, output[3]);
+}
+
+TEST (YdspJitGraphTests, SelectsOverloadsAfterTypeSpecialization)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        func pick (v: int): float { return 1.0; }
+        func pick (v: float): float { return 2.0; }
+        processor Source (T: type = int) {
+            output stream out;
+            process { out = pick (T (0)); }
+        }
+        graph G {
+            output stream a, b;
+            node i = Source;
+            node f = Source (T = float);
+            connection { i.out -> a; f.out -> b; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 1).wasOk());
+    float a = 0.0f, b = 0.0f;
+    float* outputs[] { &a, &b };
+    runProcess32 (*graph, nullptr, outputs, 1);
+    EXPECT_EQ (1.0f, a);
+    EXPECT_EQ (2.0f, b);
+}
+
 TEST (YdspJitGraphTests, RunsFloat64StreamGraph)
 {
     YdspCompiler compiler;

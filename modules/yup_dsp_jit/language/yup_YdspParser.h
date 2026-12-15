@@ -149,6 +149,8 @@ private:
 
     //==============================================================================
 
+    String processorTypeName;
+    bool parsingTupleFunction = false;
     std::vector<YdspToken> tokens;
     YdspDiagnostics& diagnostics;
     size_t index = 0;

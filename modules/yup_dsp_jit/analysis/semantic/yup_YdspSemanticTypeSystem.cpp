@@ -158,6 +158,9 @@ YdspValueType toValueType (YdspPrimitiveType type)
             return YdspValueType::int64Type;
         case YdspPrimitiveType::boolType:
             return YdspValueType::boolType;
+        case YdspPrimitiveType::processorType:
+            jassertfalse;
+            break;
     }
 
     return YdspValueType::float32Type;

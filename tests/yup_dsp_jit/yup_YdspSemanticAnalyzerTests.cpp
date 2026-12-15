@@ -833,6 +833,72 @@ TEST (YdspSemanticAnalyzerTests, SharesProcessorSpecializationsByValue)
     EXPECT_NE (program->graph.nodes[0].processor, program->graph.nodes[2].processor);
 }
 
+TEST (YdspSemanticAnalyzerTests, SharesEquivalentTypeArgumentsAndResolvesStructFields)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Hold (T: type = float) {
+            struct Cell { T value; }
+            state Cell cell;
+            input stream T in;
+            output stream T out;
+            process { out = cell.value; cell.value = in; }
+        }
+        graph G {
+            input stream x; output stream y;
+            process = x : Hold : Hold (T = float32) : Hold (T = float) : y;
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    ASSERT_EQ (1u, program->processors.size());
+    EXPECT_EQ (3u, program->graph.nodes.size());
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidTypeParameters)
+{
+    for (const auto* declaration : { "T: type = unknown", "T: type = float, U: type = float", "T: type = float, T: int = 1",
+                                     "float: type = float", "sin: type = float", "out: type = float" })
+    {
+        SCOPED_TRACE (declaration);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P (") + declaration
+                          + ") { output stream out; process { out = 1.0; } } graph G { output stream y; process = P : y; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+
+    for (const auto* argument : { "T = 1", "T = unknown", "T = float, T = float64", "T = float64" })
+    {
+        SCOPED_TRACE (argument);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P (T: type = float) { output stream T out; process { out = 1.0; } } "
+                                    "graph G { output stream y; node p = P (")
+                          + argument + "); connection { p.out -> y; } }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidMultipleReturnsAndBindings)
+{
+    const auto check = [] (String body, String call)
+    {
+        SCOPED_TRACE ((body + call).toStdString());
+        YdspDiagnostics diagnostics;
+        const auto source = "func pair (x: float): (float, int) { " + body
+                          + " } processor P { output stream out; process { " + call
+                          + " } } graph G { output stream y; process = P : y; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    };
+    for (const auto* body : { "return (x, 1, 2);", "return (x, x);", "if (x > 0.0) { return (x, 1); }", "return x;" })
+        check (body, "let (a, b) = pair (1.0); out = a;");
+    for (const auto* call : { "out = pair (1.0);", "let (a, b) = sin (1.0); out = a;",
+                              "let (a, b, c) = pair (1.0); out = a;", "let (a, a) = pair (1.0); out = a;",
+                              "let (a, b) = pair (1.0); b = 1; out = a;" })
+        check ("return (x, 1);", call);
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorSizes)
 {
     for (const auto* argument : { "N = 2.5", "N = true", "N = blockSize", "N = 0", "N = -1", "N = 2, N = 3", "N = 1000001", "N = 2147483648", "K = 4" })

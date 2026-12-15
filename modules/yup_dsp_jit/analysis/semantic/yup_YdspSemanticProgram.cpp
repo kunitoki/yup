@@ -62,9 +62,7 @@ void renameIdentifier (YdspExpr& expr, const String& from, const String& to)
 
 void renameIdentifier (YdspStmt& stmt, const String& from, const String& to)
 {
-    for (auto* expr : { stmt.cond.get(), stmt.startExpr.get(), stmt.endExpr.get(), stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
-        if (expr != nullptr)
-            renameIdentifier (*expr, from, to);
+    ydspForEachSubExpr (stmt, [&] (YdspExpr& expr) { renameIdentifier (expr, from, to); });
 
     for (auto* child : { stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get() })
         if (child != nullptr)
@@ -137,13 +135,18 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
 {
     resolveProgramConstants (program);
 
-    if (! programConstants.empty() || std::any_of (program.processors.begin(), program.processors.end(), [] (const auto& p) { return ! p.constants.empty(); }))
+    if (! programConstants.empty() || std::any_of (program.processors.begin(), program.processors.end(), [] (const auto& p) { return p.isParameterized(); }))
     {
         rejectConstantShadowing (program);
 
         if (diagnostics.hasErrors())
             return;
     }
+
+    // Bind type names before substituting value identifiers in graph expressions.
+    specializeProcessors (program);
+    if (diagnostics.hasErrors())
+        return;
 
     if (! programConstants.empty())
     {
@@ -166,10 +169,6 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
         }
     }
 
-    specializeProcessors (program);
-    if (diagnostics.hasErrors())
-        return;
-
     for (auto& processor : program.processors)
     {
         for (const auto& [name, value] : processor.constants)
@@ -179,26 +178,51 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
             constant.asInt = value;
         }
 
-        if (! programConstants.empty())
+        typeScope = processor.typeParameter.isNotEmpty() ? &processor : nullptr;
+        if (! programConstants.empty() || typeScope != nullptr)
         {
-            for (auto& endpoint : processor.endpoints)
-                if (endpoint.defaultValue != nullptr)
-                    substituteConstants (*endpoint.defaultValue);
+            const auto resolve = [&] (YdspPrimitiveType& type)
+            {
+                if (type == YdspPrimitiveType::processorType)
+                    type = processor.typeArgument;
+            };
+            const auto resolveEndpoints = [&] (auto& endpoints)
+            {
+                for (auto& endpoint : endpoints)
+                {
+                    resolve (endpoint.type);
+                    if (endpoint.defaultValue != nullptr)
+                        substituteConstants (*endpoint.defaultValue);
+                }
+            };
+            resolveEndpoints (processor.endpoints);
 
             // The project entry graph exposes a copy of the processor's defaults.
-            if (! processor.constants.empty())
+            if (processor.isParameterized())
                 for (auto& graph : program.graphs)
                     if (graph.name == "$projectMain" && graph.nodes.front().processorName == processor.name)
-                        for (auto& endpoint : graph.endpoints)
-                            if (endpoint.defaultValue != nullptr)
-                                substituteConstants (*endpoint.defaultValue);
+                        resolveEndpoints (graph.endpoints);
+
+            for (auto& structure : processor.structs)
+                for (auto& field : structure.fields)
+                    resolve (field.type);
 
             for (auto& state : processor.states)
+            {
+                resolve (state.type);
                 for (auto& initializer : state.initializers)
                     substituteConstants (*initializer);
+            }
 
             for (auto& function : processor.functions)
+            {
+                for (auto& param : function.params)
+                    resolve (param.second);
+                resolve (function.returnType);
+                for (auto& type : function.tupleTypes)
+                    resolve (type);
                 substituteConstants (function.body);
+            }
 
             if (processor.process != nullptr)
                 substituteConstants (processor.process->body);
@@ -209,6 +233,7 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
             for (auto& handler : processor.eventHandlers)
                 substituteConstants (handler.body);
         }
+        typeScope = nullptr;
 
         resolveStateArraySizes (processor);
         for (const auto& constant : processor.constants)
@@ -251,10 +276,10 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
 
 void YdspSemanticAnalyzer::specializeProcessors (YdspProgram& program)
 {
-    using Arguments = std::vector<std::pair<String, int>>;
+    using Arguments = std::pair<YdspPrimitiveType, std::vector<std::pair<String, int>>>;
     std::unordered_map<String, size_t> templates;
     for (size_t i = 0; i < program.processors.size(); ++i)
-        if (! program.processors[i].constants.empty())
+        if (program.processors[i].isParameterized())
             templates.emplace (program.processors[i].name, i);
     if (templates.empty())
         return;
@@ -267,20 +292,34 @@ void YdspSemanticAnalyzer::specializeProcessors (YdspProgram& program)
         if (found == templates.end())
             return;
         const auto& decl = program.processors[found->second];
-        auto args = decl.constants;
+        Arguments args { decl.typeArgument, decl.constants };
+        auto& [type, constants] = args;
         std::unordered_set<String> assigned;
         std::erase_if (overrides, [&] (const auto& item)
         {
             const auto& [name, expr] = item;
-            const auto param = std::find_if (args.begin(), args.end(), [&] (const auto& arg) { return arg.first == name; });
-            if (param == args.end())
+            const auto param = std::find_if (constants.begin(), constants.end(), [&] (const auto& arg) { return arg.first == name; });
+            if (param == constants.end() && name != decl.typeParameter)
                 return false;
             if (! assigned.insert (name).second)
-                error (location, "Duplicate override for processor constant '" + name + "'");
-            else if (expr == nullptr || expr->kind != YdspExprKind::intLiteral || expr->integer < 0 || expr->integer > std::numeric_limits<int32>::max())
-                error (location, "Processor constant '" + name + "' requires a non-negative int32 literal or integer program constant");
+                error (location, "Duplicate override for processor parameter '" + name + "'");
+            else if (name == decl.typeParameter)
+            {
+                const auto chosen = expr != nullptr && expr->kind == YdspExprKind::identifier ? primitiveTypeNamed (expr->text) : std::nullopt;
+                if (chosen)
+                    type = *chosen;
+                else
+                    error (location, "Processor type parameter '" + name + "' requires a primitive type");
+            }
             else
-                param->second = static_cast<int> (expr->integer);
+            {
+                if (expr != nullptr && ! programConstants.empty())
+                    substituteConstants (*expr);
+                if (expr == nullptr || expr->kind != YdspExprKind::intLiteral || expr->integer < 0 || expr->integer > std::numeric_limits<int32>::max())
+                    error (location, "Processor constant '" + name + "' requires a non-negative int32 literal or integer program constant");
+                else
+                    param->second = static_cast<int> (expr->integer);
+            }
             return true;
         });
 
@@ -297,7 +336,7 @@ void YdspSemanticAnalyzer::specializeProcessors (YdspProgram& program)
         }
         if (! instances.empty())
             ++extra;
-        if (args != decl.constants)
+        if (type != decl.typeArgument || constants != decl.constants)
             target += "$" + String (static_cast<int> (instances.size()));
         instances.emplace (std::move (args), target);
     };
@@ -333,11 +372,11 @@ void YdspSemanticAnalyzer::specializeProcessors (YdspProgram& program)
         {
             auto copy = original.clone();
             copy->name = it->second;
-            copy->constants = it->first;
+            std::tie (copy->typeArgument, copy->constants) = it->first;
             program.processors.push_back (std::move (*copy));
         }
         original.name = instances.begin()->second;
-        original.constants = instances.begin()->first;
+        std::tie (original.typeArgument, original.constants) = instances.begin()->first;
     }
 }
 
@@ -413,7 +452,12 @@ void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
     checkStatement = [&] (const YdspStmt& stmt)
     {
         if (stmt.kind == YdspStmtKind::localDecl)
-            check (stmt.name, stmt.location, "Local");
+        {
+            if (stmt.tupleNames.empty())
+                check (stmt.name, stmt.location, "Local");
+            for (const auto& name : stmt.tupleNames)
+                check (name, stmt.location, "Local");
+        }
         else if (stmt.kind == YdspStmtKind::forStmt)
             check (stmt.name, stmt.location, "Loop variable");
 
@@ -435,13 +479,22 @@ void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
 
     for (const auto& processor : program.processors)
     {
-        for (const auto& [name, value] : processor.constants)
+        const auto registerParameter = [&] (const String& name)
         {
-            check (name, processor.location, "Processor constant");
+            check (name, processor.location, "Processor parameter");
             if (std::any_of (builtinConstants.begin(), builtinConstants.end(), [&] (const auto& item) { return name == item.first; }))
-                error (processor.location, "Processor constant '" + name + "' conflicts with a built-in constant");
+                error (processor.location, "Processor parameter '" + name + "' conflicts with a built-in constant");
             localConstants.insert (name);
+        };
+        if (processor.typeParameter.isNotEmpty())
+        {
+            registerParameter (processor.typeParameter);
+            for (const auto& structure : processor.structs)
+                if (structure.name == processor.typeParameter)
+                    error (structure.location, "Struct '" + structure.name + "' redeclares a type parameter");
         }
+        for (const auto& [name, value] : processor.constants)
+            registerParameter (name);
 
         for (const auto& endpoint : processor.endpoints)
             check (endpoint.name, endpoint.location, "Endpoint");
@@ -487,6 +540,9 @@ void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
 
 void YdspSemanticAnalyzer::substituteConstants (YdspExpr& expr) const
 {
+    if (typeScope != nullptr && expr.kind == YdspExprKind::call && expr.text == typeScope->typeParameter)
+        expr.text = toString (typeScope->typeArgument);
+
     if (expr.kind == YdspExprKind::identifier || expr.kind == YdspExprKind::member)
     {
         const auto name = dottedPathOf (expr);
@@ -519,6 +575,9 @@ void YdspSemanticAnalyzer::substituteConstants (YdspExpr& expr) const
 
 void YdspSemanticAnalyzer::substituteConstants (YdspStmt& stmt) const
 {
+    if (typeScope != nullptr && stmt.declType == YdspPrimitiveType::processorType)
+        stmt.declType = typeScope->typeArgument;
+
     ydspForEachSubExpr (stmt, [this] (YdspExpr& expr)
     {
         substituteConstants (expr);

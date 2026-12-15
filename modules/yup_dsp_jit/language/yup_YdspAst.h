@@ -36,7 +36,8 @@ enum class YdspPrimitiveType
     float64Type,
     int32Type,
     int64Type,
-    boolType
+    boolType,
+    processorType // Resolved before type checking.
 };
 
 /** Returns the type keyword ("float32", "float64", "int32", "int64", "bool"). */
@@ -197,9 +198,11 @@ struct YdspStmt
     bool isLet = false;
     bool hasDeclType = false;
     YdspPrimitiveType declType = YdspPrimitiveType::float32Type;
+    std::vector<String> tupleNames;
 
     // returnStmt
     std::unique_ptr<YdspExpr> returnExpr;
+    std::vector<YdspExprPtr> tupleValues;
 
     // traceStmt: literal segments interleaved with scalar expressions
     std::vector<String> traceParts;
@@ -339,6 +342,7 @@ struct YdspFuncDecl
 
     YdspPrimitiveType returnType = YdspPrimitiveType::float32Type;
     bool hasReturnType = false;
+    std::vector<YdspPrimitiveType> tupleTypes;
 
     std::vector<std::unique_ptr<YdspStmt>> body;
 
@@ -359,6 +363,12 @@ struct YdspProcessorDecl
     YdspLocation location;
 
     std::vector<std::pair<String, int>> constants;
+    String typeParameter;
+    YdspPrimitiveType typeArgument = YdspPrimitiveType::float32Type;
+
+    /** Whether nodes can specialize this processor before type checking. */
+    bool isParameterized() const noexcept { return ! constants.empty() || typeParameter.isNotEmpty(); }
+
     std::vector<YdspEndpointDecl> endpoints;
     std::vector<YdspStructDecl> structs;
     std::vector<YdspStateDecl> states;

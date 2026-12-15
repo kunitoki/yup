@@ -823,12 +823,7 @@ int YdspIrBuilder::lowerCall (const YdspExpr& expr)
                            elseU });
     }
 
-    const auto* functions = expr.programFunction ? programFunctions : &processor.functions;
-    if (functions != nullptr && expr.functionIndex >= 0 && static_cast<size_t> (expr.functionIndex) < functions->size())
-        return lowerFunctionCall ((*functions)[expr.functionIndex], expr);
-
-    diagnostics.addError (expr.location, "Unknown function '" + callee + "'");
-    return emitConstF (0.0);
+    return lowerFunctionCall (expr);
 }
 
 //==============================================================================

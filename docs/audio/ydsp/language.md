@@ -42,8 +42,9 @@ program        = { import_statement | declare_statement | constant_declaration
                  | function_declaration | processor_definition | graph_definition } ;
 import_statement = "import" identifier { "." identifier } [ "as" identifier ] ";" ;
 constant_declaration = "let" identifier "=" expression ";" ;
-function_declaration = "func" identifier "(" param_list ")" [ ":" type ]
+function_declaration = "func" identifier "(" [ param_list ] ")" [ ":" result_type ]
     "{" { statement } "}" ;
+result_type = type | "(" type "," type { "," type } ")" ;
 ```
 
 A valid program contains exactly one `graph` definition (the entry point) and
@@ -74,6 +75,35 @@ at least as good for every argument and better for at least one than each
 alternative. If the choice is ambiguous, cast the argument explicitly.
 A local function name hides the entire top-level set of that name. One
 overload can call another, but direct and indirect recursion are errors.
+
+#### Multiple function results
+
+Return a tuple when several outputs share a calculation or a state update.
+Declare each result type and bind all the results with one `let`:
+
+```ydsp
+func midSide (left: float, right: float): (float, float) {
+    return ((left + right) * 0.5, (left - right) * 0.5);
+}
+
+processor Encode {
+    input stream left, right;
+    output stream mid, side;
+    process {
+        let (m, s) = midSide (left, right);
+        mid = m;
+        side = s;
+    }
+}
+```
+
+The call runs once. Return expressions run left to right, and each result
+is captured before the next expression runs. Every path must return the
+declared number of values. Results may have different scalar types, including
+a processor's type parameter. The bindings are immutable.
+
+Tuples are limited to function results and immediate destructuring. They
+cannot be stored in state, passed as a single argument or used as a scalar.
 
 ### 1.0 Program constants
 
@@ -227,6 +257,31 @@ Named overrides on nodes and inline processors accept a non-negative int32
 literal or an integer program constant. For arithmetic, define a `let` first.
 Names must not conflict with program constants, built-ins or local declarations.
 Array and delay limits still apply.
+
+Add one `type` parameter to reuse the same processor at different precisions:
+
+```ydsp
+processor Gain (Sample: type = float32) {
+    input stream Sample in;
+    output stream Sample out;
+    input parameter Sample gain = 0.5;
+    process { out = in * gain; }
+}
+graph Wide {
+    input stream float64 x;
+    output stream float64 y;
+    node g = Gain (Sample = float64);
+    connection { x -> g.in; g.out -> y; }
+}
+```
+
+The default and override must name a primitive type (`float32`, `float64`,
+`int32`, `int64` or `bool`). `float` and `int` mean their 32-bit forms.
+You can mix a type with integer parameters, for example
+`Filter (Sample: type = float, Taps: int = 16)`. Use `Sample` for endpoints,
+state, struct fields, locals and helper signatures, or `Sample (x)` for a
+numeric cast. The compiler resolves the type before selecting overloads.
+The usual rules for the chosen type still apply, including stream matching.
 
 Equal settings reuse one processor definition, not its state. The compiler
 allows up to 64 additional specializations across the program beyond the
@@ -926,12 +981,13 @@ Points to watch:
 
 ```ebnf
 processor_definition = "processor" identifier
-    [ "(" processor_constant { "," processor_constant } ")" ] [ annotations ] "{"
+    [ "(" processor_parameter { "," processor_parameter } ")" ] [ annotations ] "{"
     { endpoint_declaration | struct_declaration | state_declaration
     | function_declaration | event_handler | process_declaration
     | init_declaration } "}" ;
 
-processor_constant = identifier ":" ("int" | "int32") "=" integer ;
+processor_parameter = identifier ":" ( ("int" | "int32") "=" integer
+                                      | "type" "=" type ) ;
 
 endpoint_declaration = ("input" | "output") "stream"
     type identifier [ "[" integer "]" ] [ annotations ] ";"
@@ -948,8 +1004,12 @@ state_declaration = "state" ( type | struct_name ) identifier
 
 initializer = expression | "{" [ expression { "," expression } [ "," ] ] "}" ;
 
-function_declaration = "func" identifier "(" param_list ")" [ ":" type ]
+function_declaration = "func" identifier "(" [ param_list ] ")" [ ":" result_type ]
     "{" { statement } "}" ;
+
+result_type = type | "(" type "," type { "," type } ")" ;
+tuple_return = "return" "(" expression "," expression { "," expression } ")" ";" ;
+destructuring = "let" "(" identifier "," identifier { "," identifier } ")" "=" call ";" ;
 
 param_list = identifier ":" type { "," identifier ":" type } ;
 

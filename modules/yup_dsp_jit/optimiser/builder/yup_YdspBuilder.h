@@ -395,7 +395,7 @@ private:
     //==============================================================================
     // Function inlining
 
-    int lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspExpr& expr);
+    int lowerFunctionCall (const YdspExpr& expr, std::vector<int>* results = nullptr);
     void lowerFunctionBody (const std::vector<std::unique_ptr<YdspStmt>>& body);
 
     //==============================================================================
@@ -404,6 +404,7 @@ private:
 
     bool lowerFunctionReturns = false;
     int returnSlot = -1;
+    std::vector<int>* tupleSlots = nullptr;
     std::vector<int> returnBlocks;
 
     YdspIrFunction& fn;

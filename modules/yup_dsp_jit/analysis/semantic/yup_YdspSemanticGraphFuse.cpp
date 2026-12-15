@@ -29,6 +29,7 @@ namespace
 
 void collectDeclaredNames (const YdspStmt& stmt, std::vector<String>& out)
 {
+    out.insert (out.end(), stmt.tupleNames.begin(), stmt.tupleNames.end());
     if (stmt.kind == YdspStmtKind::localDecl || stmt.kind == YdspStmtKind::forStmt)
         if (stmt.name.isNotEmpty())
             out.push_back (stmt.name);
@@ -995,6 +996,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                 copy.location = function.location;
                 copy.params = function.params;
                 copy.returnType = function.returnType;
+                copy.tupleTypes = function.tupleTypes;
                 copy.hasReturnType = function.hasReturnType;
 
                 for (const auto& statement : function.body)

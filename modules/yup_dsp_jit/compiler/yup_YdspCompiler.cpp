@@ -167,6 +167,7 @@ YdspFuncDecl cloneFunc (const YdspFuncDecl& func)
     copy.location = func.location;
     copy.params = func.params;
     copy.returnType = func.returnType;
+    copy.tupleTypes = func.tupleTypes;
     copy.hasReturnType = func.hasReturnType;
     cloneBody (func.body, copy.body);
     return copy;
@@ -180,6 +181,8 @@ std::unique_ptr<YdspProcessorDecl> YdspProcessorDecl::clone() const
     copy->name = name;
     copy->location = location;
     copy->constants = constants;
+    copy->typeParameter = typeParameter;
+    copy->typeArgument = typeArgument;
 
     for (const auto& endpoint : endpoints)
         copy->endpoints.push_back (cloneEndpoint (endpoint));
@@ -312,6 +315,7 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     for (auto& importedProcessor : importedProg.processors)
     {
         auto localNames = libraryFunctionNames;
+        localNames.erase (importedProcessor.typeParameter);
 
         for (const auto& localFunc : importedProcessor.functions)
             localNames.erase (localFunc.name);

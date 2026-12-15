@@ -87,6 +87,8 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
     copy->hasDeclType = source.hasDeclType;
     copy->declType = source.declType;
     copy->isMatchSelector = source.isMatchSelector;
+    for (const auto& name : source.tupleNames)
+        copy->tupleNames.push_back (renames != nullptr ? ydspRenamedTo (*renames, name) : name);
 
     const auto expr = [renames] (const YdspExprPtr& e)
     {
@@ -107,6 +109,8 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
     copy->target = expr (source.target);
     copy->value = expr (source.value);
     copy->returnExpr = expr (source.returnExpr);
+    for (const auto& value : source.tupleValues)
+        copy->tupleValues.push_back (expr (value));
 
     copy->traceParts = source.traceParts;
     for (const auto& value : source.traceValues)
@@ -148,6 +152,10 @@ inline void ydspForEachSubExpr (const YdspStmt& stmt, F&& visit)
                                  stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
         if (subExpr != nullptr)
             visit (*subExpr);
+
+    for (const auto& value : stmt.tupleValues)
+        if (value != nullptr)
+            visit (*value);
 
     for (const auto& value : stmt.traceValues)
         if (value != nullptr)
@@ -191,6 +199,10 @@ inline void ydspForEachSubExpr (YdspStmt& stmt, F&& visit)
                            stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
         if (subExpr != nullptr)
             visit (*subExpr);
+
+    for (auto& value : stmt.tupleValues)
+        if (value != nullptr)
+            visit (*value);
 
     for (auto& value : stmt.traceValues)
         if (value != nullptr)

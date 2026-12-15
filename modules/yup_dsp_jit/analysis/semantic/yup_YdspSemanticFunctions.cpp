@@ -89,8 +89,24 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
             addSymbol (name, info, function.decl->location);
         }
         currentCallees = &callees[i];
+        currentFunction = function.decl;
         for (const auto& statement : function.decl->body)
             analyzeStatement (*statement, proc);
+        if (! currentFunction->tupleTypes.empty())
+        {
+            const auto returns = [] (auto&& self, const YdspStmt& stmt) -> bool
+            {
+                if (stmt.kind == YdspStmtKind::ifStmt)
+                    return stmt.thenStmt && stmt.elseStmt && self (self, *stmt.thenStmt) && self (self, *stmt.elseStmt);
+                if (stmt.kind == YdspStmtKind::block)
+                    return std::any_of (stmt.children.begin(), stmt.children.end(), [&] (const auto& child) { return self (self, *child); });
+                return stmt.kind == YdspStmtKind::returnStmt;
+            };
+            const auto& body = currentFunction->body;
+            if (! std::any_of (body.begin(), body.end(), [&] (const auto& stmt) { return returns (returns, *stmt); }))
+                error (currentFunction->location, "Function '" + currentFunction->name + "' must return all results on every path");
+        }
+        currentFunction = nullptr;
         currentCallees = nullptr;
         popLocalScope();
         symbols = savedSymbols;
@@ -136,7 +152,7 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
 
 //==============================================================================
 
-bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType)
+bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType, const YdspFuncDecl** tuple)
 {
     const auto& name = call.text;
     const auto* scope = currentProcessorFunctions;
@@ -226,6 +242,10 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
     if (currentCallees != nullptr && (! call.programFunction || currentProcessorFunctions == nullptr))
         currentCallees->push_back (call.functionIndex);
     const auto& func = (*scope)[selected];
+    if (tuple != nullptr)
+        *tuple = func.decl;
+    else if (! func.decl->tupleTypes.empty())
+        error (call.location, "Multiple results from '" + call.text + "' require a destructuring let");
     if (func.hasReturnType)
         returnType = toValueType (func.returnType);
     return true;

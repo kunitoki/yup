@@ -75,7 +75,7 @@ private:
     std::unique_ptr<YdspAnalyzedProcessor> analyzeProcessor (const YdspProcessorDecl& decl);
 
     void analyzeStatement (const YdspStmt& stmt, YdspAnalyzedProcessor& proc);
-    YdspValueType analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc);
+    YdspValueType analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc, const YdspFuncDecl** tuple = nullptr);
     void analyzeArrayIndex (YdspExpr& expr, YdspAnalyzedProcessor& proc);
     std::optional<YdspValueType> analyzeLvalue (const YdspExpr& expr, YdspAnalyzedProcessor& proc);
     void analyzeEventHandler (const YdspEventHandlerDecl& decl, YdspAnalyzedProcessor& proc);
@@ -132,7 +132,7 @@ private:
     void analyzeFunctionBodies (YdspAnalyzedProcessor& proc);
     void analyzeProgramFunctions (YdspProgram& program, std::vector<YdspAnalyzedFunc>& out);
     void validateFunctionBodies (const std::vector<YdspAnalyzedFunc>& functions, YdspAnalyzedProcessor& proc);
-    [[nodiscard]] bool resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType);
+    [[nodiscard]] bool resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType, const YdspFuncDecl** tuple);
 
     void registerFunctions (const std::vector<YdspFuncDecl>& declarations, std::vector<YdspAnalyzedFunc>& functions);
 
@@ -143,6 +143,7 @@ private:
     YdspDiagnostics& diagnostics;
 
     std::unordered_map<String, YdspConstValue> programConstants;
+    const YdspProcessorDecl* typeScope = nullptr;
     std::unordered_map<String, YdspSymbolInfo> symbols;
     std::vector<std::vector<String>> localScopes;
 
@@ -156,6 +157,7 @@ private:
     bool isInitMode = false;
     bool isEventHandlerMode = false;
     std::vector<int>* currentCallees = nullptr;
+    const YdspFuncDecl* currentFunction = nullptr;
 
     const YdspEventShapeDesc* currentEventShape = nullptr;
 

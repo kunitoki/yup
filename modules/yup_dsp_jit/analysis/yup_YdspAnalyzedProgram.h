@@ -268,6 +268,9 @@ inline YdspValueType toStorageType (YdspPrimitiveType type) noexcept
             return YdspValueType::int64Type;
         case YdspPrimitiveType::boolType:
             return YdspValueType::int32Type;
+        case YdspPrimitiveType::processorType:
+            jassertfalse;
+            break;
     }
 
     return YdspValueType::float32Type;

@@ -86,6 +86,19 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
 
         case YdspStmtKind::localDecl:
         {
+            if (! stmt.tupleNames.empty())
+            {
+                std::vector<int> results;
+                lowerFunctionCall (*stmt.value, &results);
+                if (results.size() != stmt.tupleNames.size())
+                {
+                    diagnostics.addError (stmt.location, "Failed to bind all function results");
+                    break;
+                }
+                for (size_t i = 0; i < results.size(); ++i)
+                    locals[stmt.tupleNames[i]] = results[i];
+                break;
+            }
             if (stmt.value != nullptr)
             {
                 const auto value = lowerExpr (*stmt.value);
@@ -119,6 +132,14 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             break;
 
         case YdspStmtKind::returnStmt:
+            // Snapshot each result before the next expression can change its source.
+            for (size_t i = 0; i < stmt.tupleValues.size(); ++i)
+            {
+                const auto slot = (*tupleSlots)[i];
+                const auto type = valueTypes[static_cast<size_t> (slot)];
+                const auto value = coerceTo (lowerExpr (*stmt.tupleValues[i]), type);
+                emitInst ({ moveOpcodeFor (type), slot, value });
+            }
             if (lowerFunctionReturns)
             {
                 if (stmt.returnExpr != nullptr)
