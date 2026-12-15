@@ -253,3 +253,40 @@ Here's an example block:
      linuxLibs:        asound
 
     END_YUP_MODULE_DECLARATION
+
+## Modules of the marketplace
+
+A module anyone can add with `yup add <name>` is a module as described above,
+published in the [marketplace](https://kunitoki.github.io/yup-marketplace/) with
+the [`yup` CLI](cli.md). It follows a few more rules, which `yup module check`
+verifies:
+
+- Its name is the id of its vendor, alone or with an underscore and the rest,
+  in lowercase: `acme` or `acme_knobs`. The `vendor` of its declaration is that
+  id, so that the module is linked as `acme::acme_knobs`. `yup_` and the names
+  of the modules of the framework are reserved.
+- Its `version` is `MAJOR.MINOR.PATCH`, and its `license` an
+  [SPDX](https://spdx.org/licenses/) expression, with a license file in the
+  folder.
+- Next to its master header it has a manifest, `yup.yaml`, with what the
+  declaration can't tell: how the module is presented, the platforms and the
+  releases of YUP it supports, and the versions of the modules it depends on.
+
+```yaml
+manifest: 1
+
+module:
+  summary: Rotary knobs and faders with skeuomorphic and flat looks
+  categories: [widgets]
+  platforms: [mac, windows, linux, ios, android, wasm]
+
+yup:
+  version: ">=2.0, <4"
+
+dependencies:
+  yup_gui:                   # a module of the framework, as in the declaration
+  acme_core: ^1.0            # a module of the marketplace, with the versions accepted
+```
+
+`yup module new acme_knobs` writes a folder that follows them, and
+`yup publish` opens the pull request that publishes a version.
