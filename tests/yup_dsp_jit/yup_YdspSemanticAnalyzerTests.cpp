@@ -811,6 +811,25 @@ TEST (YdspSemanticAnalyzerTests, AnalyzesProcessorWithMultiParamFunction)
     ASSERT_NE (nullptr, analyzed);
 }
 
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidOverloadsAndCyclesBySignature)
+{
+    const auto check = [] (String functions, String call, String expected)
+    {
+        YdspDiagnostics diagnostics;
+        auto program = analyze (functions + " processor P { output stream out; process { out = " + call
+                                    + "; } } graph G { output stream y; node p = P; connection { p.out -> y; } }",
+                                diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors());
+        EXPECT_TRUE (diagnostics.toString().contains (expected)) << diagnostics.toString();
+    };
+    check ("func f (x: float): float { return x; } func f (y: float): int { return 1; }", "f (1.0)", "Duplicate function");
+    check ("func f (x: int, y: float): float { return y; } func f (x: float, y: int): float { return x; }",
+           "f (1, 2)", "Ambiguous");
+    check ("func f (x: int): float { return 1.0; } func f (x: float): float { return x; }", "f (true)", "No matching overload");
+    check ("func f (x: int): float { return f (float (x)); } func f (x: float): float { return f (int (x)); }",
+           "f (1)", "Mutual recursion");
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsMutuallyRecursiveTopLevelFunctions)
 {
     YdspDiagnostics diagnostics;

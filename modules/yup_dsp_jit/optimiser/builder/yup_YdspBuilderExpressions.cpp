@@ -823,8 +823,9 @@ int YdspIrBuilder::lowerCall (const YdspExpr& expr)
                            elseU });
     }
 
-    if (const auto* func = findFunctionInScope (callee, &processor.functions, programFunctions))
-        return lowerFunctionCall (*func, expr);
+    const auto* functions = expr.programFunction ? programFunctions : &processor.functions;
+    if (functions != nullptr && expr.functionIndex >= 0 && static_cast<size_t> (expr.functionIndex) < functions->size())
+        return lowerFunctionCall ((*functions)[expr.functionIndex], expr);
 
     diagnostics.addError (expr.location, "Unknown function '" + callee + "'");
     return emitConstF (0.0);

@@ -51,6 +51,30 @@ any number of `processor` definitions it references. Metadata is optional. A
 file that declares only top-level `func`s is a **library**: it has no graph of
 its own and is pulled into other programs with `import` (see [1.3](#13-imports)).
 
+#### Function overloads
+
+Top-level, imported and processor-local functions can share a name when
+their parameter types or argument counts differ. For example, a library can
+offer a default gain and an explicit gain:
+
+```ydsp
+func amplify (x: float, gain: float): float { return x * gain; }
+func amplify (x: float): float { return amplify (x, 2.0); }
+func amplify (x: int): int { return x * 2; }
+```
+
+`amplify (3)` selects the integer version, `amplify (3.0)` selects the
+single-argument float version, and `amplify (x, 0.25)` supplies a gain.
+YDSP resolves the call at compile time and inlines the selected body.
+Parameter names and return types do not distinguish overloads.
+
+Exact matches take priority, followed by widening within a numeric kind,
+integer-to-float conversion, then literal adaptation. A candidate must be
+at least as good for every argument and better for at least one than each
+alternative. If the choice is ambiguous, cast the argument explicitly.
+A local function name hides the entire top-level set of that name. One
+overload can call another, but direct and indirect recursion are errors.
+
 ### 1.0 Program constants
 
 A program-scope `let` declares a **compile-time constant**. It is const-folded
@@ -617,7 +641,7 @@ primary    = literal | identifier | call | "(" expression ")" ;
   Unary `~` (bitwise not) is unrelated to the graph algebra's binary `~`
   (recursion composition, [3.2](#32-the-faust-style-algebra)): different
   grammars, different arities, no ambiguity between them.
-- Calls: intrinsic functions (see [2.8](#28-intrinsics)) and the delay
+- Calls: [user functions](#function-overloads), intrinsics (see [2.8](#28-intrinsics)) and the delay
   primitives. `size (...)` is a compile-time pseudo function, not a runtime
   call: it is replaced before code generation by the element count of the array
   it names - a `state` array, a struct array field, or, in block mode, the

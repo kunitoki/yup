@@ -88,7 +88,7 @@ source-only bundles must be regenerated.
 
 | Field | Encoding | Current value |
 |---|---|---|
-| Language version | int32 | 4 |
+| Language version | int32 | 5 |
 | Graph/runtime ABI | int32 | 2 |
 | Native ABI | int32 | 2 |
 | Codegen revision | int32 | 17 |
@@ -117,6 +117,9 @@ Regenerate older bundles to use the new lowering.
 Codegen revision 14 keeps the source value of a float literal that adapts to a
 `float64` context, instead of rounding the constant through `float32` on the way.
 Widening an actual `float32` value is unchanged. Regenerate older bundles.
+
+Language version 5 resolves user function overloads by parameter types and
+argument count. Regenerate bundles made with earlier language versions.
 
 Language version 4 adds integer/boolean match statements. Codegen revision 13
 preserves match arm scopes and folded boolean comparisons. Regenerate older bundles.

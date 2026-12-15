@@ -849,6 +849,37 @@ TEST (YdspJitGraphTests, ResolvesImportsRelativeToBasePath)
     tempDir.deleteRecursively();
 }
 
+TEST (YdspJitGraphTests, ResolvesNestedOverloadsBeforeBindingParameters)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        func bias (x: float) : float { return x + 0.5; }
+        func bias (x: int) : int { return x + 3; }
+        func wide (x: float) : float { return 0.0; }
+        func wide (x: int64) : float { return 4.0; }
+        processor P {
+            input stream in;
+            output stream out;
+            func scale (x: float, y: float) : float { return x * y; }
+            func scale (x: float) : float { return scale (x, 2.0); }
+            process {
+                let x = wide (1);
+                out = scale (bias (bias (in)), x) + scale (float (bias (1)));
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 32).wasOk());
+    auto input = makeRamp (32);
+    std::vector<float> output (32);
+    const float* inputs[] { input.data() };
+    float* outputs[] { output.data() };
+    runProcess32 (*graph, inputs, outputs, 32);
+    for (size_t i = 0; i < input.size(); ++i)
+        EXPECT_FLOAT_EQ ((input[i] + 1.0f) * 4.0f + 8.0f, output[i]);
+}
+
 TEST (YdspJitGraphTests, CallsTopLevelFunctionFromProcessorBody)
 {
     YdspCompiler compiler;
@@ -1063,6 +1094,7 @@ TEST (YdspJitGraphTests, CallsImportedLibraryFunctions)
     tempDir.getChildFile ("lib").createDirectory();
 
     tempDir.getChildFile ("lib/Util.ydsp").replaceWithText (R"YDSP(
+        func scale (v: int) : int { return v * 3; }
         func scale (v: float) : float { return v * 2.0; }
         func wrap (v: float) : float { return scale (v) + 1.0; }
     )YDSP");

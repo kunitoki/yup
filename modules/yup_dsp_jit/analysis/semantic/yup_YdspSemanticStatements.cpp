@@ -38,7 +38,7 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
     {
         case YdspStmtKind::returnStmt:
         {
-            if (validationOnly && stmt.returnExpr != nullptr)
+            if (stmt.returnExpr != nullptr)
                 analyzeExpr (*stmt.returnExpr, proc);
             break;
         }
@@ -264,14 +264,14 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
 
 //==============================================================================
 
-void YdspSemanticAnalyzer::analyzeArrayIndex (const YdspExpr& expr, YdspAnalyzedProcessor& proc)
+void YdspSemanticAnalyzer::analyzeArrayIndex (YdspExpr& expr, YdspAnalyzedProcessor& proc)
 {
     const auto type = analyzeExpr (expr, proc);
     if (! canCoerce (type, YdspValueType::int32Type) && ! isAdaptableTo (expr, YdspValueType::int32Type))
         error (expr.location, "Array indices must be int32 (use int32(...) to convert)");
 }
 
-YdspValueType YdspSemanticAnalyzer::analyzeExpr (const YdspExpr& expr, YdspAnalyzedProcessor& proc)
+YdspValueType YdspSemanticAnalyzer::analyzeExpr (YdspExpr& expr, YdspAnalyzedProcessor& proc)
 {
     YdspRecursionGuard guard (recursionDepth);
 
@@ -491,7 +491,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeExpr (const YdspExpr& expr, YdspAnaly
                     argTypes.push_back (analyzeExpr (*arg, proc));
 
                 YdspValueType returnType;
-                if (resolveFunctionCall (expr.text, expr.children, argTypes, expr.location, returnType))
+                if (resolveFunctionCall (expr, argTypes, returnType))
                     return returnType;
 
                 error (expr.location, "Unknown function '" + expr.text + "'");

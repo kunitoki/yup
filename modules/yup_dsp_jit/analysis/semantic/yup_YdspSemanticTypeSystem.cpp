@@ -560,7 +560,7 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
 {
     jassert (program != nullptr);
 
-    validationOnly = ! requireGraph;
+    currentProcessorFunctions = nullptr;
 
     auto analyzed = std::make_unique<YdspAnalyzedProgram>();
     analyzed->ast = std::move (program);

@@ -87,28 +87,6 @@ struct YdspAnalyzedFunc
 */
 bool isIntrinsicName (StringRef name) noexcept;
 
-/** The language's function shadowing rule, shared by semantic analysis and IR
-    lowering so the two can never disagree: a processor-local function shadows
-    a program-level (library) function of the same name. Returns nullptr when
-    neither scope defines a function named `name`. A null scope is simply
-    empty, so callers with no processor context can pass nullptr. */
-inline const YdspAnalyzedFunc* findFunctionInScope (StringRef name,
-                                                    const std::vector<YdspAnalyzedFunc>* processorFunctions,
-                                                    const std::vector<YdspAnalyzedFunc>* programFunctions) noexcept
-{
-    if (processorFunctions != nullptr)
-        for (const auto& func : *processorFunctions)
-            if (func.decl->name == name)
-                return &func;
-
-    if (programFunctions != nullptr)
-        for (const auto& func : *programFunctions)
-            if (func.decl->name == name)
-                return &func;
-
-    return nullptr;
-}
-
 //==============================================================================
 /** One payload field of an event shape: the name a handler reads after `e.`,
     its byte offset inside YdspEventContext, and its value type. */

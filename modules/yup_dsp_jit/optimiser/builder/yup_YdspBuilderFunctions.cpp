@@ -91,7 +91,17 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
         return emitConstF (0.0);
     }
 
-    if (! functionsBeingInlined.insert (decl.name).second)
+    // All arguments belong to the caller, including nested calls to this overload.
+    std::vector<int> arguments;
+    arguments.reserve (expr.children.size());
+    for (size_t i = 0; i < decl.params.size(); ++i)
+    {
+        const auto paramType = toStorageType (decl.params[i].second);
+        const auto coerced = coerceTo (lowerExpr (*expr.children[i]), paramType);
+        arguments.push_back (emitInst ({ moveOpcodeFor (paramType), newValue (paramType), coerced }));
+    }
+
+    if (! functionsBeingInlined.insert (&decl).second)
     {
         diagnostics.addError (expr.location, "Recursive call to '" + decl.name + "' cannot be inlined");
         return emitConstF (0.0);
@@ -102,17 +112,8 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
     const auto savedReturnSlot = returnSlot;
     const auto savedReturnBlocks = returnBlocks;
 
-    for (size_t i = 0; i < decl.params.size() && i < expr.children.size(); ++i)
-    {
-        const auto argValue = lowerExpr (*expr.children[static_cast<size_t> (i)]);
-        const auto& paramName = decl.params[i].first;
-        const auto paramType = toStorageType (decl.params[i].second);
-
-        const auto coerced = coerceTo (argValue, paramType);
-        const auto paramValue = newValue (paramType);
-        emitInst ({ moveOpcodeFor (paramType), paramValue, coerced });
-        locals[paramName] = paramValue;
-    }
+    for (size_t i = 0; i < decl.params.size(); ++i)
+        locals[decl.params[i].first] = arguments[i];
 
     // A single top-level `return` does not need terminator lowering: keeping
     // the original straight-line layout preserves intra-block copy propagation
@@ -183,7 +184,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
             returnSlot = savedReturnSlot;
             returnBlocks = std::move (savedReturnBlocks);
 
-            functionsBeingInlined.erase (decl.name);
+            functionsBeingInlined.erase (&decl);
 
             return chainedResult;
         }
@@ -201,7 +202,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
         returnSlot = savedReturnSlot;
         returnBlocks = std::move (savedReturnBlocks);
 
-        functionsBeingInlined.erase (decl.name);
+        functionsBeingInlined.erase (&decl);
 
         return result;
     }
@@ -261,7 +262,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspEx
     returnSlot = savedReturnSlot;
     returnBlocks = std::move (savedReturnBlocks);
 
-    functionsBeingInlined.erase (decl.name);
+    functionsBeingInlined.erase (&decl);
 
     return result;
 }

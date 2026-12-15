@@ -22,163 +22,60 @@
 namespace yup
 {
 
-namespace
+//==============================================================================
+
+void YdspSemanticAnalyzer::registerFunctions (const std::vector<YdspFuncDecl>& declarations, std::vector<YdspAnalyzedFunc>& functions)
 {
-
-bool exprCallsFunction (const YdspExpr& expr, const String& funcName)
-{
-    if (expr.kind == YdspExprKind::call && expr.text == funcName)
-        return true;
-
-    bool found = false;
-
-    ydspForEachSubExpr (expr, [&] (const YdspExpr& child)
+    functions.reserve (declarations.size());
+    for (const auto& func : declarations)
     {
-        found = found || exprCallsFunction (child, funcName);
-    });
-
-    return found;
-}
-
-bool stmtCallsFunction (const YdspStmt& stmt, const String& funcName)
-{
-    bool found = false;
-
-    ydspForEachSubExpr (stmt, [&] (const YdspExpr& expr)
-    {
-        found = found || exprCallsFunction (expr, funcName);
-    });
-
-    ydspForEachSubStmt (stmt, [&] (const YdspStmt& child)
-    {
-        found = found || stmtCallsFunction (child, funcName);
-    });
-
-    return found;
-}
-
-bool funcBodyCallsFunction (const std::vector<std::unique_ptr<YdspStmt>>& body, const String& funcName)
-{
-    for (const auto& stmt : body)
-        if (stmt != nullptr && stmtCallsFunction (*stmt, funcName))
-            return true;
-
-    return false;
-}
-
-// True when `from` (transitively, through at least one intermediate call)
-// reaches the function named `start` within `pool` - i.e. f calls g calls f.
-bool callsIndirectlyBackTo (const String& start, const YdspAnalyzedFunc& from, const std::vector<YdspAnalyzedFunc>& pool,
-                            std::vector<String>& visited, int hops)
-{
-    for (const auto& func : pool)
-    {
-        if (func.decl->name == start)
+        const auto duplicate = std::any_of (functions.begin(), functions.end(), [&] (const YdspAnalyzedFunc& other)
         {
-            if (hops > 0 && funcBodyCallsFunction (from.decl->body, start))
-                return true;
-
+            const auto& params = other.decl->params;
+            return func.name == other.decl->name
+                && std::equal (params.begin(), params.end(), func.params.begin(), func.params.end(),
+                               [] (const auto& a, const auto& b) { return a.second == b.second; });
+        });
+        if (duplicate)
+        {
+            error (func.location, "Duplicate function '" + func.name + "' with the same parameter types");
             continue;
         }
-
-        if (! funcBodyCallsFunction (from.decl->body, func.decl->name))
-            continue;
-
-        if (std::find (visited.begin(), visited.end(), func.decl->name) != visited.end())
-            continue;
-
-        visited.push_back (func.decl->name);
-
-        if (callsIndirectlyBackTo (start, func, pool, visited, hops + 1))
-            return true;
-
-        visited.pop_back();
+        functions.push_back ({ &func, func.returnType, func.hasReturnType });
     }
-
-    return false;
 }
-
-} // namespace
-
-//==============================================================================
 
 void YdspSemanticAnalyzer::analyzeFunctionBodies (YdspAnalyzedProcessor& proc)
 {
-    const auto* decl = proc.decl;
-
-    proc.functions.reserve (decl->functions.size());
-
     currentProcessorFunctions = &proc.functions;
-
-    for (const auto& func : decl->functions)
-    {
-        if (findFunctionInScope (func.name, &proc.functions, nullptr) != nullptr)
-        {
-            error (func.location, "Duplicate function '" + func.name + "'");
-            continue;
-        }
-
-        YdspAnalyzedFunc analyzedFunc;
-        analyzedFunc.decl = &func;
-        analyzedFunc.returnType = func.returnType;
-        analyzedFunc.hasReturnType = func.hasReturnType;
-
-        proc.functions.push_back (std::move (analyzedFunc));
-    }
-
-    detectRecursiveFunctions (proc.functions);
-
-    if (validationOnly)
-        validateFunctionBodies (proc.functions, proc);
+    registerFunctions (proc.decl->functions, proc.functions);
+    validateFunctionBodies (proc.functions, proc);
 }
-
-//==============================================================================
 
 void YdspSemanticAnalyzer::analyzeProgramFunctions (YdspProgram& program, std::vector<YdspAnalyzedFunc>& out)
 {
-    out.reserve (program.functions.size());
-
     currentProgramFunctions = &out;
-
-    for (const auto& func : program.functions)
+    registerFunctions (program.functions, out);
+    YdspAnalyzedProcessor context;
+    for (const auto& [name, type] : builtinConstants)
     {
-        if (findFunctionInScope (func.name, &out, nullptr) != nullptr)
-        {
-            error (func.location, "Duplicate function '" + func.name + "'");
-            continue;
-        }
-
-        YdspAnalyzedFunc analyzedFunc;
-        analyzedFunc.decl = &func;
-        analyzedFunc.returnType = func.returnType;
-        analyzedFunc.hasReturnType = func.hasReturnType;
-
-        out.push_back (std::move (analyzedFunc));
+        YdspSymbolInfo info;
+        info.kind = YdspSymbolKind::builtinConstant;
+        info.type = type;
+        symbols[name] = info;
     }
-
-    detectRecursiveFunctions (out);
-
-    if (validationOnly)
-    {
-        YdspAnalyzedProcessor context;
-        for (const auto& [name, type] : builtinConstants)
-        {
-            YdspSymbolInfo info;
-            info.kind = YdspSymbolKind::builtinConstant;
-            info.type = type;
-            symbols[name] = info;
-        }
-        validateFunctionBodies (out, context);
-        symbols.clear();
-    }
+    validateFunctionBodies (out, context);
+    symbols.clear();
 }
 
 //==============================================================================
 
 void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyzedFunc>& functions, YdspAnalyzedProcessor& proc)
 {
-    for (const auto& function : functions)
+    std::vector<std::vector<int>> callees (functions.size());
+    for (size_t i = 0; i < functions.size(); ++i)
     {
+        const auto& function = functions[i];
         const auto savedSymbols = symbols;
         pushLocalScope();
         for (const auto& [name, type] : function.decl->params)
@@ -191,72 +88,147 @@ void YdspSemanticAnalyzer::validateFunctionBodies (const std::vector<YdspAnalyze
             info.type = toValueType (type);
             addSymbol (name, info, function.decl->location);
         }
+        currentCallees = &callees[i];
         for (const auto& statement : function.decl->body)
             analyzeStatement (*statement, proc);
+        currentCallees = nullptr;
         popLocalScope();
         symbols = savedSymbols;
     }
+
+    // Walk resolved declarations, not names: an overload may delegate to another.
+    enum class State
+    {
+        unseen,
+        active,
+        done
+    };
+    std::vector<State> state (functions.size(), State::unseen);
+    std::vector<size_t> stack;
+    for (size_t i = 0; i < functions.size(); ++i)
+    {
+        if (state[i] != State::unseen)
+            continue;
+        stack.push_back (i);
+        while (! stack.empty())
+        {
+            const auto caller = stack.back();
+            state[caller] = State::active;
+            if (callees[caller].empty())
+            {
+                state[caller] = State::done;
+                stack.pop_back();
+                continue;
+            }
+            const auto target = static_cast<size_t> (callees[caller].back());
+            callees[caller].pop_back();
+            if (state[target] == State::unseen)
+                stack.push_back (target);
+            else if (state[target] == State::active)
+            {
+                const auto& decl = *functions[target].decl;
+                error (decl.location, String (target == caller ? "Recursive call" : "Mutual recursion")
+                                          + " detected in function '" + decl.name + "'. Functions cannot recurse.");
+            }
+        }
+    }
 }
 
 //==============================================================================
 
-bool YdspSemanticAnalyzer::resolveFunctionCall (const String& name, const std::vector<YdspExprPtr>& args, const std::vector<YdspValueType>& argTypes, const YdspLocation& location, YdspValueType& returnType)
+bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vector<YdspValueType>& argTypes, YdspValueType& returnType)
 {
-    const auto* func = findFunctionInScope (name, currentProcessorFunctions, currentProgramFunctions);
-
-    if (func == nullptr)
+    const auto& name = call.text;
+    const auto* scope = currentProcessorFunctions;
+    if (scope == nullptr || std::none_of (scope->begin(), scope->end(), [&] (const auto& f) { return f.decl->name == name; }))
+        scope = currentProgramFunctions;
+    if (scope == nullptr)
         return false;
 
-    const auto& params = func->decl->params;
-    const int numArgs = static_cast<int> (args.size());
-    const int numParams = static_cast<int> (params.size());
-
-    if (numArgs != numParams)
+    const auto rank = [&] (size_t i, YdspValueType type)
     {
-        error (location, "Function '" + name + "' expects " + String (numParams) + " arguments, got " + String (numArgs));
-        returnType = YdspValueType::float32Type;
+        if (argTypes[i] == type)
+            return 0;
+        if (isImplicitlyConvertibleTo (argTypes[i], type))
+            return isIntValueType (argTypes[i]) && isFloatValueType (type) ? 2 : 1;
+        return isAdaptableTo (*call.children[i], type) ? 3 : -1;
+    };
+
+    std::vector<size_t> candidates;
+    const YdspFuncDecl* single = nullptr;
+    int named = 0;
+    for (size_t index = 0; index < scope->size(); ++index)
+    {
+        const auto& decl = *(*scope)[index].decl;
+        if (decl.name != name)
+            continue;
+        single = &decl;
+        ++named;
+        if (decl.params.size() != argTypes.size())
+            continue;
+        size_t i = 0;
+        while (i < argTypes.size() && rank (i, toValueType (decl.params[i].second)) >= 0)
+            ++i;
+        if (i == argTypes.size())
+            candidates.push_back (index);
+    }
+    if (single == nullptr)
+        return false;
+
+    returnType = YdspValueType::float32Type;
+    if (candidates.empty())
+    {
+        if (named > 1)
+            error (call.location, "No matching overload for '" + name + "' (check argument count and types)");
+        else if (single->params.size() != argTypes.size())
+            error (call.location, "Function '" + name + "' expects " + String (static_cast<int> (single->params.size()))
+                                      + " arguments, got " + String (static_cast<int> (argTypes.size())));
+        else
+            for (size_t i = 0; i < argTypes.size(); ++i)
+            {
+                const auto& [param, type] = single->params[i];
+                const auto expected = toValueType (type);
+                if (rank (i, expected) < 0)
+                    error (call.children[i]->location, "Function '" + name + "' parameter " + String (static_cast<int> (i + 1))
+                               + " ('" + param + "') has an incompatible type: expected '" + typeName (expected)
+                               + "', got '" + typeName (argTypes[i]) + "' (use an explicit cast)");
+            }
         return true;
     }
 
-    // The arguments were already type-checked as expressions; verify each one
-    // is usable where its parameter sits (widening within a kind, or a literal
-    // the analyzer can adapt - an int/float mix is a compile error elsewhere).
-    for (int i = 0; i < numParams; ++i)
+    // A winner must beat every alternative without a worse conversion anywhere.
+    const auto better = [&] (size_t a, size_t b)
     {
-        const auto paramType = toValueType (params[static_cast<size_t> (i)].second);
+        bool improved = false;
+        for (size_t i = 0; i < argTypes.size(); ++i)
+        {
+            const int lhs = rank (i, toValueType ((*scope)[a].decl->params[i].second));
+            const int rhs = rank (i, toValueType ((*scope)[b].decl->params[i].second));
+            if (lhs > rhs)
+                return false;
+            improved |= lhs < rhs;
+        }
+        return improved;
+    };
+    auto selected = candidates.front();
+    for (auto index : candidates)
+        if (index != selected && better (index, selected))
+            selected = index;
+    for (auto index : candidates)
+        if (index != selected && ! better (selected, index))
+        {
+            error (call.location, "Ambiguous call to '" + name + "' (use an explicit cast)");
+            return true;
+        }
 
-        if (argTypes[static_cast<size_t> (i)] == paramType
-            || isImplicitlyConvertibleTo (argTypes[static_cast<size_t> (i)], paramType)
-            || isAdaptableTo (*args[static_cast<size_t> (i)], paramType))
-            continue;
-
-        error (args[static_cast<size_t> (i)]->location,
-               "Function '" + name + "' parameter " + String (i + 1) + " ('" + params[static_cast<size_t> (i)].first
-                   + "') has an incompatible type: expected '" + typeName (paramType) + "', got '"
-                   + typeName (argTypes[static_cast<size_t> (i)]) + "' (use an explicit cast)");
-    }
-
-    returnType = func->hasReturnType ? static_cast<YdspValueType> (func->returnType) : YdspValueType::float32Type;
-
+    call.functionIndex = static_cast<int> (selected);
+    call.programFunction = scope == currentProgramFunctions;
+    if (currentCallees != nullptr && (! call.programFunction || currentProcessorFunctions == nullptr))
+        currentCallees->push_back (call.functionIndex);
+    const auto& func = (*scope)[selected];
+    if (func.hasReturnType)
+        returnType = toValueType (func.returnType);
     return true;
-}
-
-//==============================================================================
-
-void YdspSemanticAnalyzer::detectRecursiveFunctions (const std::vector<YdspAnalyzedFunc>& functions)
-{
-    for (const auto& func : functions)
-        if (funcBodyCallsFunction (func.decl->body, func.decl->name))
-            error (func.decl->location, "Recursive call detected in function '" + func.decl->name + "'. Functions cannot call themselves.");
-
-    // Mutual recursion through another function: f -> g -> f.
-    for (const auto& func : functions)
-    {
-        std::vector<String> visited;
-
-        if (callsIndirectlyBackTo (func.decl->name, func, functions, visited, 0))
-            error (func.decl->location, "Mutual recursion detected in function '" + func.decl->name + "'. Functions cannot call each other.");
-    }
 }
 
 } // namespace yup

@@ -284,24 +284,17 @@ bool writesArray (const std::vector<YdspStmtPtr>& body, const String& array)
 bool bodyWritesArrayThroughCalls (const std::vector<YdspStmtPtr>& body,
                                   const String& array,
                                   const std::vector<YdspFuncDecl>& functions,
-                                  std::unordered_set<String>& visited);
+                                  std::unordered_set<int>& visited);
 
 bool exprCallsWritingFunction (const YdspExpr& expr,
                                  const String& array,
                                  const std::vector<YdspFuncDecl>& functions,
-                                 std::unordered_set<String>& visited)
+                                 std::unordered_set<int>& visited)
 {
-    if (expr.kind == YdspExprKind::call)
-    {
-        for (const auto& fnDecl : functions)
-        {
-            if (fnDecl.name == expr.text && visited.insert (fnDecl.name).second)
-            {
-                if (bodyWritesArrayThroughCalls (fnDecl.body, array, functions, visited))
-                    return true;
-            }
-        }
-    }
+    if (expr.kind == YdspExprKind::call && ! expr.programFunction && expr.functionIndex >= 0
+        && static_cast<size_t> (expr.functionIndex) < functions.size() && visited.insert (expr.functionIndex).second
+        && bodyWritesArrayThroughCalls (functions[expr.functionIndex].body, array, functions, visited))
+        return true;
 
     bool found = false;
 
@@ -317,7 +310,7 @@ bool exprCallsWritingFunction (const YdspExpr& expr,
 bool stmtWritesArrayThroughCalls (const YdspStmt& stmt,
                                   const String& array,
                                   const std::vector<YdspFuncDecl>& functions,
-                                  std::unordered_set<String>& visited)
+                                  std::unordered_set<int>& visited)
 {
     if (assignsElementOf (stmt, array))
         return true;
@@ -345,7 +338,7 @@ bool stmtWritesArrayThroughCalls (const YdspStmt& stmt,
 bool bodyWritesArrayThroughCalls (const std::vector<YdspStmtPtr>& body,
                                   const String& array,
                                   const std::vector<YdspFuncDecl>& functions,
-                                  std::unordered_set<String>& visited)
+                                  std::unordered_set<int>& visited)
 {
     return std::any_of (body.begin(), body.end(), [&] (const YdspStmtPtr& stmt)
     {
@@ -601,7 +594,7 @@ void YdspIrBuilder::build()
 
         if (readOnlyInProcess)
         {
-            std::unordered_set<String> visitedFuncs;
+            std::unordered_set<int> visitedFuncs;
 
             for (const auto& handler : processor.eventHandlers)
             {
@@ -622,7 +615,7 @@ void YdspIrBuilder::build()
         entry.privateToProcess = ! isInit && ! isEventHandler && processor.eventHandlers.empty();
         if (entry.privateToProcess && ! readOnlyInProcess && type == YdspValueType::float32Type)
         {
-            std::unordered_set<String> visited;
+            std::unordered_set<int> visited;
             entry.startsCleared = processor.decl->init == nullptr
                                || ! detail::bodyWritesArrayThroughCalls (processor.decl->init->body, state->name, processor.decl->functions, visited);
         }

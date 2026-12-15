@@ -108,6 +108,10 @@ struct YdspExpr
 
     String text; // identifier name / callee name / graph leaf name
 
+    // Bound by semantic analysis before any kernel is lowered.
+    int functionIndex = -1;
+    bool programFunction = false;
+
     int64_t integer = 0; // intLiteral value
     double number = 0; // floatLiteral value
     bool flag = false; // boolLiteral value

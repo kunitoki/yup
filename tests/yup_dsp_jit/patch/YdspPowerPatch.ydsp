@@ -19,6 +19,9 @@
   ==============================================================================
 */
 
+func powerOf (x: float, n: float): float { return pow (x, n); }
+func powerOf (x: float): float { return powerOf (x, 7.0); }
+
 processor Powers {
     input stream base;
     input stream exponent;
@@ -29,8 +32,8 @@ processor Powers {
     state float previous;
 
     process {
-        dynamicPower = pow (base, exponent);
-        previous = pow (base, 7.0) + 0.5 * previous;
+        dynamicPower = powerOf (base, exponent);
+        previous = powerOf (base) + 0.5 * previous;
         feedback = previous;
         exponential = exp (base);
         logarithm = log (base);

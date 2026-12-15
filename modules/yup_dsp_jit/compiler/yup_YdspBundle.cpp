@@ -29,7 +29,7 @@ namespace
 
 constexpr int ydspBundleFormatVersion = 2;
 constexpr int ydspProjectBundleFormatVersion = 3;
-constexpr int ydspBundleLanguageVersion = 4;
+constexpr int ydspBundleLanguageVersion = 5;
 constexpr int ydspBundleRuntimeAbiVersion = 2;
 constexpr int ydspBundleNativeAbiVersion = 2;
 constexpr int ydspBundleCodegenRevision = 17;

@@ -5924,6 +5924,7 @@ TEST (YdspOptimizerTests, ConstantFoldingFoldsLiteralStateArraysAndRespectsWrite
                 state float eventWritten[4] = { 1.0, 2.0, 3.0, 4.0 };
                 state float eventHelperWritten[4] = { 1.0, 2.0, 3.0, 4.0 };
 
+                func writeHelper (idx: int) : int { return idx; }
                 func writeHelper (idx: int, v: float) : float {
                     eventHelperWritten[idx] = v;
                     return v;

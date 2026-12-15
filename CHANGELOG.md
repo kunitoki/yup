@@ -217,6 +217,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### DSP
 
+- YDSP: library and processor functions can overload by parameter type and argument count. Regenerate older bundles for language version 5.
 - YDSP: corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power. Regenerate older bundles (codegen revision 15).
 - Fixed `RbjFilter` and `ZoelzerFilter` aborting with a pure virtual call when constructed with a mode other than `lowpass`.
 - Fixed `ZoelzerFilter` and `FilterDesigner::designZoelzer`: a negative gain now cuts instead of boosting in the peaking and shelf modes, and the high shelf changes the high end instead of the low end.

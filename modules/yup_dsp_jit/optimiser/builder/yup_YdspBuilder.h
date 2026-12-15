@@ -442,7 +442,7 @@ private:
     std::unordered_map<size_t, int> lastOutputValue;
 
     // Functions currently being inlined, direct or indirect caller to callee.
-    std::unordered_set<String> functionsBeingInlined;
+    std::unordered_set<const YdspFuncDecl*> functionsBeingInlined;
 
     // Struct-typed state declarations (used by resolveStructFieldLayout).
     std::unordered_map<String, const YdspStructDecl*> structDecls;
