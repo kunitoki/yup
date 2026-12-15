@@ -377,6 +377,12 @@ std::unique_ptr<YdspProgram> YdspParser::parseProgramBody()
             continue;
         }
 
+        if (matchIdentifier ("enum"))
+        {
+            program->enums.push_back (parseEnum());
+            continue;
+        }
+
         if (match (YdspTokenType::kwFunc))
         {
             program->functions.push_back (parseFunction());
@@ -401,7 +407,7 @@ std::unique_ptr<YdspProgram> YdspParser::parseProgramBody()
             continue;
         }
 
-        errorCurrent ("Expected 'declare', 'import', 'let', 'func', 'event', 'processor' or 'graph'");
+        errorCurrent ("Expected 'declare', 'import', 'let', 'enum', 'func', 'event', 'processor' or 'graph'");
         synchronize();
     }
 
@@ -480,6 +486,40 @@ void YdspParser::parseProgramConstant (YdspProgram& program)
     expect (YdspTokenType::semi, "';' after the constant declaration");
 
     program.constants.push_back (std::move (constant));
+}
+
+YdspEnumDecl YdspParser::parseEnum()
+{
+    const auto& name = expectIdentifier ("an enum name");
+    YdspEnumDecl decl { name.text, name.range, {} };
+    expect (YdspTokenType::lBrace, "'{' after enum name");
+
+    int64 next = 0;
+    constexpr int64 maximum = std::numeric_limits<int32>::max();
+    while (at (YdspTokenType::identifier))
+    {
+        const auto& member = expectIdentifier ("an enum member");
+        if (match (YdspTokenType::assign))
+        {
+            const bool negative = match (YdspTokenType::minus);
+            const auto& literal = expect (YdspTokenType::intLiteral, "an integer enum value");
+            const auto magnitude = parseIntegerToken (literal, maximum + (negative ? 1 : 0));
+            next = negative ? -magnitude : magnitude;
+        }
+
+        if (next > maximum)
+            error (member, "Enum value exceeds the int32 range");
+        else
+            decl.members.push_back ({ member.text, member.range, static_cast<int32> (next++) });
+
+        if (! match (YdspTokenType::comma))
+            break;
+    }
+
+    if (decl.members.empty())
+        error (name, "An enum requires at least one member");
+    expect (YdspTokenType::rBrace, "'}' after enum members");
+    return decl;
 }
 
 //==============================================================================
@@ -1412,7 +1452,7 @@ YdspStmtPtr YdspParser::parseMatchStatement()
 
     YdspStmtPtr chain;
     auto* next = &chain;
-    std::vector<int64_t> patterns;
+    int patternCount = 0;
     bool fallback = false;
     while (! at (YdspTokenType::rBrace) && ! at (YdspTokenType::endOfFile))
     {
@@ -1423,18 +1463,18 @@ YdspStmtPtr YdspParser::parseMatchStatement()
             break;
         }
         fallback = match (YdspTokenType::underscore);
-        if (! fallback && patterns.size() >= 128)
+        if (! fallback && ++patternCount > 128)
         {
-            errorCurrent ("A match block supports at most 128 literal arms");
+            errorCurrent ("A match block supports at most 128 pattern arms");
             break;
         }
         YdspExprPtr pattern;
         if (! fallback)
         {
             if (! at (YdspTokenType::intLiteral) && ! at (YdspTokenType::minus)
-                && ! at (YdspTokenType::kwTrue) && ! at (YdspTokenType::kwFalse))
+                && ! at (YdspTokenType::kwTrue) && ! at (YdspTokenType::kwFalse) && ! at (YdspTokenType::identifier))
             {
-                errorCurrent ("Expected an integer or boolean literal, or '_' in a match arm");
+                errorCurrent ("Expected an integer or boolean literal, integer constant or '_' in a match arm");
                 break;
             }
             if (at (YdspTokenType::minus) && peekNext().type != YdspTokenType::intLiteral)
@@ -1446,15 +1486,11 @@ YdspStmtPtr YdspParser::parseMatchStatement()
             if (pattern->kind == YdspExprKind::unary && pattern->op == YdspOperator::neg
                 && pattern->children[0]->kind == YdspExprKind::intLiteral)
                 pattern = YdspExprFactory::makeInt (location, -pattern->children[0]->integer);
-            if (pattern->kind != YdspExprKind::intLiteral && pattern->kind != YdspExprKind::boolLiteral)
+            if (pattern->kind != YdspExprKind::intLiteral && pattern->kind != YdspExprKind::boolLiteral && dottedPathOf (*pattern).isEmpty())
             {
-                errorCurrent ("Match patterns must be integer or boolean literals");
+                errorCurrent ("Match patterns must be integer or boolean literals or integer constants");
                 break;
             }
-            const auto key = pattern->kind == YdspExprKind::boolLiteral ? static_cast<int64_t> (pattern->flag) : pattern->integer;
-            if (std::find (patterns.begin(), patterns.end(), key) != patterns.end())
-                diagnostics.addError (location, "Duplicate match pattern");
-            patterns.push_back (key);
         }
         expect (YdspTokenType::matchArrow, "'=>' after a match pattern");
         if (! at (YdspTokenType::lBrace))

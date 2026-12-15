@@ -71,7 +71,7 @@
       "patterns": [
         {
           "name": "meta.definition.type.ydsp",
-          "match": "\\b(processor|graph|struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(processor|graph|struct|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.declaration.ydsp" },
             "2": { "name": "entity.name.type.ydsp" }
@@ -109,7 +109,7 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.ydsp", "match": "\\b(?:if|else|for|return)\\b" },
+        { "name": "keyword.control.ydsp", "match": "\\b(?:if|else|for|return|match)\\b" },
         {
           "name": "keyword.declaration.ydsp",
           "match": "\\b(?:processor|graph|node|input|output|connection|process|event|func|init|struct|state|import|declare|as|let)\\b"

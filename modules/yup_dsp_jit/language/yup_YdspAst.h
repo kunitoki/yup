@@ -543,6 +543,21 @@ struct YdspImportDecl
     YdspLocation location;
 };
 
+/** A namespace of compile-time int32 values. */
+struct YdspEnumDecl
+{
+    struct Member
+    {
+        String name;
+        YdspLocation location;
+        int32 value;
+    };
+
+    String name;
+    YdspLocation location;
+    std::vector<Member> members;
+};
+
 /** A whole YDSP program: metadata + processors + one or more graphs. */
 struct YdspProgram
 {
@@ -553,6 +568,7 @@ struct YdspProgram
     std::vector<YdspDeclare> declares;
     std::vector<YdspImportDecl> imports;
     std::vector<YdspStructDecl> eventShapes;
+    std::vector<YdspEnumDecl> enums;
     std::vector<YdspLetDecl> constants;
     std::vector<YdspFuncDecl> functions;
     std::vector<YdspProcessorDecl> processors;

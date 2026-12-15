@@ -1286,14 +1286,16 @@ TEST (YdspJitGraphTests, CallsImportedLibraryFunctions)
     tempDir.getChildFile ("lib").createDirectory();
 
     tempDir.getChildFile ("lib/Util.ydsp").replaceWithText (R"YDSP(
+        enum Mode { normal, boost }
         func scale (v: int) : int { return v * 3; }
         func scale (v: float) : float { return v * 2.0; }
-        func wrap (v: float) : float { return scale (v) + 1.0; }
+        func wrap (v: float, mode: int) : float { return mode == Mode.boost ? scale (v) + 1.0 : v; }
     )YDSP");
 
     const auto patch = R"YDSP(
         import lib.Util as u;
-        processor P { input stream in; output stream out; process { out = u.wrap (in); } }
+        enum Mode { boost = 8 }
+        processor P { input stream in; output stream out; process { out = u.wrap (in, u.Mode.boost); } }
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP";
 

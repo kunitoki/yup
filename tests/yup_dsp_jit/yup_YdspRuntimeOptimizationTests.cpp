@@ -1882,6 +1882,59 @@ TEST_F (YdspRuntimeOptimizationTests, MatchPreservesWidePatternsAndFunctionRetur
     EXPECT_EQ (3.0f, samples[2]);
 }
 
+TEST_F (YdspRuntimeOptimizationTests, ScopedEnumValuesDriveDefaultsComparisonsAndMatchArms)
+{
+    auto graph = yup::test::patches::compilePatch (R"YDSP(
+        enum Mode { mute, invert = -2, bypass, boost = 7 }
+        enum Other { bypass }
+        let start = Mode.invert;
+        processor P {
+            output stream out;
+            state int mode = start;
+            process {
+                match (mode) {
+                    Mode.invert => { out = -1.0; },
+                    Mode.bypass => { out = 1.0; },
+                    Mode.mute => { out = float (Other.bypass); },
+                    _ => { out = float (Mode.boost); }
+                }
+                mode = mode + 1;
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    float samples[4] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples, 4) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 4 }));
+    EXPECT_EQ (-1.0f, samples[0]);
+    EXPECT_EQ (1.0f, samples[1]);
+    EXPECT_EQ (0.0f, samples[2]);
+    EXPECT_EQ (7.0f, samples[3]);
+}
+
+TEST_F (YdspRuntimeOptimizationTests, RejectsInvalidEnumsAndDuplicateResolvedPatterns)
+{
+    for (const auto* declaration : { "enum Mode {}", "enum Mode { a, a }", "enum Mode { a, b = 0 }",
+                                     "enum Mode { a } enum Mode { b }", "enum Mode { a = 2147483647, b }",
+                                     "enum Mode { a = -2147483649 }", "enum Mode { a } let Mode = 1;" })
+    {
+        SCOPED_TRACE (declaration);
+        EXPECT_FALSE (compiler.compile (String (declaration) + " graph G { input stream x; output stream y; process = x : y; }").wasOk());
+    }
+    const auto result = compiler.compile (R"YDSP(
+        enum Mode { a, b }
+        processor P {
+            output stream out;
+            process { out = 0.0; match (1) { Mode.b => {}, 1 => {} } }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP");
+    EXPECT_FALSE (result.wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("Duplicate match pattern"));
+}
+
 TEST_F (YdspRuntimeOptimizationTests, MatchRejectsInvalidPatternsSelectorsAndArmSyntax)
 {
     const struct { const char* statement; const char* diagnostic; } cases[] {

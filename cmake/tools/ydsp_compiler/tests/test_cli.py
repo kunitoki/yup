@@ -155,7 +155,7 @@ class CompilerCliTests(unittest.TestCase):
             {"method": "textDocument/didOpen", "params": {"textDocument": {**document, "version": 1, "text": source}}},
             {"method": "textDocument/documentSymbol", "id": 2, "params": {"textDocument": document}},
             {"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 2},
-                                                            "contentChanges": [{"text": self.gain}]}},
+                                                            "contentChanges": [{"text": "enum Mode { mute, bypass }\n" + self.gain}]}},
             {"method": "textDocument/documentSymbol", "id": 3, "params": {"textDocument": document}},
             {"method": "exit"},
         ])
@@ -167,6 +167,9 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(symbol["location"], {"uri": uri, "range": {
             "start": {"line": 0, "character": start}, "end": {"line": 0, "character": start + 5}}})
         self.assertIn("Gain", [item["name"] for item in results[3]])
+        symbols = [(item["name"], item["kind"], item["containerName"]) for item in results[3]]
+        self.assertIn(("Mode", 10, ""), symbols)
+        self.assertIn(("bypass", 22, "Mode"), symbols)
         self.assertNotIn("twice", [item["name"] for item in results[3]])
 
     def test_lsp_accepts_standalone_processors_and_functions(self):

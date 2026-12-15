@@ -123,7 +123,7 @@ Codegen revision 14 keeps the source value of a float literal that adapts to a
 `float64` context, instead of rounding the constant through `float32` on the way.
 Widening an actual `float32` value is unchanged. Regenerate older bundles.
 
-Language version 5 adds function overloads, typed multiple results, processor
+Language version 5 adds scoped integer enums, function overloads, typed multiple results, processor
 specialization by primitive type and integer constants, scalar-field value
 structs, read-only array views and slices, node arrays, stream buses, exposed
 node ports, causal stream feedback and custom event shapes.

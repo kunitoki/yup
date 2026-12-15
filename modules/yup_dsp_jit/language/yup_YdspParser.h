@@ -80,6 +80,7 @@ private:
     void parseDeclare (YdspProgram& program);
     void parseImport (YdspProgram& program);
     void parseProgramConstant (YdspProgram& program);
+    YdspEnumDecl parseEnum();
     std::unique_ptr<YdspProcessorDecl> parseProcessor();
     std::unique_ptr<YdspGraphDecl> parseGraph();
 

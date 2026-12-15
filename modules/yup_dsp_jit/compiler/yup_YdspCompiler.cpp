@@ -30,35 +30,52 @@ bool exceedsSourceLimit (const String& text) noexcept
     return text.getNumBytesAsUTF8() > static_cast<size_t> (YdspInputLimits::maxSourceBytes);
 }
 
-void renameLibraryCalls (YdspExpr& expr, const std::unordered_set<String>& names, const String& nsPrefix)
+struct LibraryNames
 {
-    if (expr.kind == YdspExprKind::call && names.find (expr.text) != names.end())
+    std::unordered_set<String> functions;
+    std::unordered_set<String> enums;
+};
+
+void qualifyLibraryNames (YdspExpr& expr, const LibraryNames& names, const String& nsPrefix)
+{
+    if (expr.kind == YdspExprKind::call && names.functions.contains (expr.text))
         expr.text = nsPrefix + "." + expr.text;
+
+    if (expr.kind == YdspExprKind::member && ! names.enums.empty())
+    {
+        auto& base = expr.children.front();
+        const auto path = dottedPathOf (*base);
+        if (names.enums.contains (path))
+        {
+            base = YdspExprFactory::makeIdentifier (base->location, nsPrefix + "." + path);
+            return;
+        }
+    }
 
     ydspForEachSubExpr (expr, [&] (YdspExpr& child)
                         {
-        renameLibraryCalls (child, names, nsPrefix);
+        qualifyLibraryNames (child, names, nsPrefix);
     });
 }
 
-void renameLibraryCalls (YdspStmt& stmt, const std::unordered_set<String>& names, const String& nsPrefix)
+void qualifyLibraryNames (YdspStmt& stmt, const LibraryNames& names, const String& nsPrefix)
 {
     ydspForEachSubExpr (stmt, [&] (YdspExpr& expr)
                         {
-        renameLibraryCalls (expr, names, nsPrefix);
+        qualifyLibraryNames (expr, names, nsPrefix);
     });
 
     ydspForEachSubStmt (stmt, [&] (YdspStmt& child)
                         {
-        renameLibraryCalls (child, names, nsPrefix);
+        qualifyLibraryNames (child, names, nsPrefix);
     });
 }
 
-void renameLibraryCalls (const std::vector<std::unique_ptr<YdspStmt>>& body, const std::unordered_set<String>& names, const String& nsPrefix)
+void qualifyLibraryNames (const std::vector<std::unique_ptr<YdspStmt>>& body, const LibraryNames& names, const String& nsPrefix)
 {
     for (const auto& stmt : body)
         if (stmt != nullptr)
-            renameLibraryCalls (*stmt, names, nsPrefix);
+            qualifyLibraryNames (*stmt, names, nsPrefix);
 }
 
 /** Maps a dotted import path and the importing file's resolved path to the
@@ -265,6 +282,7 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
     copy->declares = program.declares;
     copy->imports = program.imports;
     copy->eventShapes = program.eventShapes;
+    copy->enums = program.enums;
 
     for (const auto& constant : program.constants)
         copy->constants.push_back (cloneLet (constant));
@@ -294,25 +312,33 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     for (auto& shape : importedProg.eventShapes)
         prog.eventShapes.push_back (std::move (shape));
 
+    LibraryNames names;
+    for (auto& decl : importedProg.enums)
+    {
+        names.enums.insert (decl.name);
+        decl.name = nsPrefix + "." + decl.name;
+        prog.enums.push_back (std::move (decl));
+    }
+
     // Imported program constants come first: the importing file's own
     // declarations may refer to them (e.g. `state float buf[fx.maxDelay];`).
     for (auto& importedConstant : importedProg.constants)
     {
         importedConstant.name = nsPrefix + "." + importedConstant.name;
+        if (importedConstant.value != nullptr)
+            qualifyLibraryNames (*importedConstant.value, names, nsPrefix);
         prog.constants.push_back (std::move (importedConstant));
     }
 
     // Include functions from nested imports: their qualified calls gain the
     // same outer prefix as their declarations. Intrinsics remain unchanged.
-    std::unordered_set<String> libraryFunctionNames;
-
     for (const auto& importedFunction : importedProg.functions)
         if (! isIntrinsicName (importedFunction.name))
-            libraryFunctionNames.insert (importedFunction.name);
+            names.functions.insert (importedFunction.name);
 
     for (auto& importedFunction : importedProg.functions)
     {
-        renameLibraryCalls (importedFunction.body, libraryFunctionNames, nsPrefix);
+        qualifyLibraryNames (importedFunction.body, names, nsPrefix);
         importedFunction.name = nsPrefix + "." + importedFunction.name;
         prog.functions.push_back (std::move (importedFunction));
     }
@@ -322,32 +348,36 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     // (those keep resolving locally and must stay plain).
     for (auto& importedProcessor : importedProg.processors)
     {
-        auto localNames = libraryFunctionNames;
-        localNames.erase (importedProcessor.typeParameter);
+        auto localNames = names;
+        localNames.functions.erase (importedProcessor.typeParameter);
 
         for (const auto& localFunc : importedProcessor.functions)
-            localNames.erase (localFunc.name);
+            localNames.functions.erase (localFunc.name);
 
         for (auto& localFunc : importedProcessor.functions)
-            renameLibraryCalls (localFunc.body, localNames, nsPrefix);
+            qualifyLibraryNames (localFunc.body, localNames, nsPrefix);
 
         for (auto& endpoint : importedProcessor.endpoints)
             if (endpoint.defaultValue != nullptr)
-                renameLibraryCalls (*endpoint.defaultValue, localNames, nsPrefix);
+                qualifyLibraryNames (*endpoint.defaultValue, localNames, nsPrefix);
 
         for (auto& state : importedProcessor.states)
+        {
+            if (names.enums.contains (state.arraySizeName.upToLastOccurrenceOf (".", false, false)))
+                state.arraySizeName = nsPrefix + "." + state.arraySizeName;
             for (auto& initializer : state.initializers)
                 if (initializer != nullptr)
-                    renameLibraryCalls (*initializer, localNames, nsPrefix);
+                    qualifyLibraryNames (*initializer, localNames, nsPrefix);
+        }
 
         if (importedProcessor.process != nullptr)
-            renameLibraryCalls (importedProcessor.process->body, localNames, nsPrefix);
+            qualifyLibraryNames (importedProcessor.process->body, localNames, nsPrefix);
 
         if (importedProcessor.init != nullptr)
-            renameLibraryCalls (importedProcessor.init->body, localNames, nsPrefix);
+            qualifyLibraryNames (importedProcessor.init->body, localNames, nsPrefix);
 
         for (auto& handler : importedProcessor.eventHandlers)
-            renameLibraryCalls (handler.body, localNames, nsPrefix);
+            qualifyLibraryNames (handler.body, localNames, nsPrefix);
     }
 
     // Imported processors.
@@ -365,13 +395,19 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     {
         importedGraph.name = nsPrefix + "." + importedGraph.name;
 
+        for (auto& endpoint : importedGraph.endpoints)
+            if (endpoint.defaultValue != nullptr)
+                qualifyLibraryNames (*endpoint.defaultValue, names, nsPrefix);
+        if (importedGraph.algebraRoot != nullptr)
+            qualifyLibraryNames (*importedGraph.algebraRoot, names, nsPrefix);
+
         for (auto& node : importedGraph.nodes)
         {
             node.processorName = nsPrefix + "." + node.processorName;
 
             for (auto& [paramName, valueExpr] : node.overrides)
                 if (valueExpr != nullptr)
-                    renameLibraryCalls (*valueExpr, libraryFunctionNames, nsPrefix);
+                    qualifyLibraryNames (*valueExpr, names, nsPrefix);
         }
 
         // An imported graph is a library component: it may well be its own

@@ -424,9 +424,29 @@ void YdspSemanticAnalyzer::specializeProcessors (YdspProgram& program)
 
 void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
 {
+    std::unordered_set<String> enumNames;
+    for (const auto& decl : program.enums)
+    {
+        if (! enumNames.insert (decl.name).second)
+            error (decl.location, "Duplicate enum '" + decl.name + "'");
+
+        std::unordered_set<int32> values;
+        for (const auto& member : decl.members)
+        {
+            const auto name = decl.name + "." + member.name;
+            YdspConstValue value;
+            value.type = YdspValueType::int32Type;
+            value.asInt = member.value;
+            if (! programConstants.emplace (name, value).second)
+                error (member.location, "Duplicate enum member '" + name + "'");
+            if (! values.insert (member.value).second)
+                error (member.location, "Duplicate value in enum '" + decl.name + "'");
+        }
+    }
+
     for (auto& constant : program.constants)
     {
-        if (programConstants.find (constant.name) != programConstants.end())
+        if (enumNames.contains (constant.name) || programConstants.find (constant.name) != programConstants.end())
         {
             error (constant.location, "Duplicate program constant '" + constant.name + "'");
             continue;
@@ -481,11 +501,17 @@ void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
 
 void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
 {
+    std::unordered_set<String> enumNames;
+    for (const auto& decl : program.enums)
+        enumNames.insert (decl.name);
+
     std::unordered_set<String> localConstants;
     const auto check = [&] (const String& name, const YdspLocation& location, StringRef what)
     {
         if (programConstants.find (name) != programConstants.end())
             error (location, String (what) + " '" + name + "' redeclares the program constant '" + name + "'");
+        if (enumNames.contains (name))
+            error (location, String (what) + " '" + name + "' redeclares an enum");
         if (localConstants.contains (name))
             error (location, String (what) + " '" + name + "' redeclares a processor constant");
     };
@@ -518,6 +544,14 @@ void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
             if (stmt != nullptr)
                 checkStatement (*stmt);
     };
+
+    for (const auto& function : program.functions)
+    {
+        check (function.name, function.location, "Function");
+        for (const auto& param : function.params)
+            check (param.first, function.location, "Function parameter");
+        checkBody (function.body);
+    }
 
     for (const auto& processor : program.processors)
     {

@@ -38,12 +38,14 @@ after migrating their source.
 A YDSP program is a list of statements:
 
 ```ebnf
-program        = { import_statement | declare_statement | constant_declaration
+program        = { import_statement | declare_statement | constant_declaration | enum_declaration
                  | function_declaration | event_declaration | processor_definition | graph_definition } ;
 event_declaration = "event" identifier "{" event_field [ event_field [ event_field ] ] "}" ;
 event_field = ( "float" | "float32" | "int" | "int32" | "bool" ) identifier ";" ;
 import_statement = "import" identifier { "." identifier } [ "as" identifier ] ";" ;
 constant_declaration = "let" identifier "=" expression ";" ;
+enum_declaration = "enum" identifier "{" enum_member { "," enum_member } [ "," ] "}" ;
+enum_member = identifier [ "=" [ "-" ] integer ] ;
 function_declaration = "func" identifier "(" [ param_list ] ")" [ ":" result_type ]
     "{" { statement } "}" ;
 result_type = type | "(" type "," type { "," type } ")" ;
@@ -171,6 +173,37 @@ variable, function, node or event parameter is an error.
 
 Imported constants are namespaced like imported processors - `import x as fx;`
 exposes `fx.someConstant`.
+
+#### Scoped integer enums
+
+Use an `enum` to name the integer values of a mode or selector:
+
+```ydsp
+enum Mode { mute, bypass, invert, boost = 8 }
+
+processor Switch {
+    input stream x;
+    output stream y;
+    input parameter int mode = Mode.bypass;
+    process {
+        match (mode) {
+            Mode.bypass => { y = x; },
+            Mode.invert => { y = -x; },
+            Mode.boost  => { y = x * 2.0; },
+            _           => { y = 0.0; }
+        }
+    }
+}
+```
+
+Members start at zero and increment from the preceding value. Explicit
+values must be signed `int32` literals. Names and values must be unique
+within each enum. Use `Mode.invert` locally or `fx.Mode.invert` after
+`import Effects as fx;`.
+
+Members are compile-time integer constants, not a new storage type.
+Use `int` for parameters and state. Other integer values are still legal,
+so include a fallback when an unknown mode needs defined behavior.
 
 ### 1.1 Metadata
 
@@ -592,7 +625,7 @@ statement = assignment | if_statement | match_statement | for_statement
   (`z = ...`, `buf[i] = ...`), a stream output (`out = ...`, `out[i] = ...`)
   or an endpoint value (see below).
 - `if (condition) statement [else statement]`.
-- `match (expression) { literal => { statements }, _ => { statements } }`.
+- `match (expression) { pattern => { statements }, _ => { statements } }`.
 - `for ident in start .. end statement` - see [2.6](#26-loops).
 - Local declarations: `let ident = expr;` or `type ident [= expr];`.
   The type may also be a [scalar-field struct](#struct-values).
@@ -614,7 +647,8 @@ match (mode) {
 }
 ```
 
-Patterns are integer literals (including negative values) or `true`/`false`,
+Patterns are integer literals (including negative values), integer constants
+such as `Mode.bypass`, or `true`/`false`,
 compatible with the selector type. Arms require braces and commas between them;
 a trailing comma is allowed. Each arm introduces its own local scope, using the
 same rules as `if`/`else`: sibling arms may reuse a local name, but an outer
@@ -626,9 +660,9 @@ selector eliminates the other arms, leaving only the selected block. Boolean
 patterns use the predicate directly (`true`) or its negation (`false`), so they
 follow the same optimizer and vectorizer paths as equivalent `if` conditions.
 Vectorization still depends on the operations and control flow in the arms. A block requires at least one arm and supports
-up to 128 literal arms. Matches can nest and can appear in process, init, event,
+up to 128 non-fallback arms. Matches can nest and can appear in process, init, event,
 and function bodies. They are statements, not expressions; ranges, guards,
-floating-point patterns, named constants, and destructuring are not supported.
+floating-point patterns and destructuring are not supported.
 
 ### 2.6 Loops
 

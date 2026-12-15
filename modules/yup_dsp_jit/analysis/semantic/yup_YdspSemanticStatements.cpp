@@ -63,6 +63,29 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
 
         case YdspStmtKind::block:
         {
+            // Match arms are an if-chain. Check their keys after constant substitution.
+            if (stmt.children.size() == 2 && stmt.children.front()->isMatchSelector)
+            {
+                std::unordered_set<int64> patterns;
+                for (auto* arm = stmt.children.back().get(); arm != nullptr && arm->kind == YdspStmtKind::ifStmt; arm = arm->elseStmt.get())
+                {
+                    const auto& condition = *arm->cond;
+                    int64 key = condition.kind == YdspExprKind::identifier ? 1 : 0;
+                    if (condition.kind == YdspExprKind::binary)
+                    {
+                        const auto& pattern = *condition.children[1];
+                        if (pattern.kind != YdspExprKind::intLiteral)
+                        {
+                            error (pattern.location, "Expected an integer or boolean literal or an integer constant in a match arm");
+                            continue;
+                        }
+                        key = pattern.integer;
+                    }
+                    if (! patterns.insert (key).second)
+                        error (arm->location, "Duplicate match pattern");
+                }
+            }
+
             pushLocalScope();
 
             for (const auto& child : stmt.children)

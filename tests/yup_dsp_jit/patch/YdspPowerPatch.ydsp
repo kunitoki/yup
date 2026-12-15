@@ -78,13 +78,14 @@ processor Echo {
     process { wet = dry + 0.5 * previous; }
 }
 
+enum Factor { inverted = -3, normal = 1 }
 event Level { float value; int factor; bool enabled; }
 
 processor Trigger {
     input stream in;
     output event changes;
     process {
-        if (in != 0.0) { emit Level (enabled: in > 0.0, factor: -3, value: in) -> changes; }
+        if (in != 0.0) { emit Level (enabled: in > 0.0, factor: Factor.inverted, value: in) -> changes; }
     }
 }
 
@@ -92,7 +93,12 @@ processor Hold {
     input event changes;
     output stream out;
     state float held;
-    event changes (e: Level) { held = e.enabled ? e.value * float (e.factor) : 0.0; }
+    event changes (e: Level) {
+        match (e.factor) {
+            Factor.inverted => { held = e.enabled ? e.value * float (e.factor) : 0.0; },
+            _ => { held = e.value; }
+        }
+    }
     process { out = held; }
 }
 

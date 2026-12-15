@@ -111,6 +111,12 @@ static String documentSymbols (const String& uri, const String& source)
 
     for (const auto& constant : program->constants)
         add (constant.name, constant.location, 14);
+    for (const auto& decl : program->enums)
+    {
+        add (decl.name, decl.location, 10);
+        for (const auto& member : decl.members)
+            add (member.name, member.location, 22, decl.name);
+    }
     for (const auto& function : program->functions)
         add (function.name, function.location, 12);
     for (const auto& processor : program->processors)
