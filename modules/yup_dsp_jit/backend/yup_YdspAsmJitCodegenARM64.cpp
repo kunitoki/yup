@@ -334,7 +334,7 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
     // A base address made in the prologue is live for the whole kernel, so a
     // call anywhere - a block-rate `exp()`, say - leaves it in memory, to be
     // read back at every element access of a sample loop that calls nothing.
-    // Each outermost loop gets its own instead, made in its preheader.
+    // Each loop scope gets its own instead, made in its preheader.
     //
     // Cap hoisted bases per scope based on estimated GP register pressure so
     // high-array-count kernels (e.g. 20-32 delay lines) avoid spilling ring

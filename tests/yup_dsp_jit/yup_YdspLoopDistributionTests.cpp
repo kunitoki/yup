@@ -691,19 +691,34 @@ TEST (YdspLoopDistributionTests, AllpassBatchesKeepIndependentHeadsAcrossUnevenB
     }
     const auto patch = loopDistPatch (source + body + "out = x; } }");
     YdspDiagnostics diagnostics;
-    const auto ir = loopDistBuildIr (patch, diagnostics);
-    ASSERT_NE (nullptr, ir) << diagnostics.toString();
-    EXPECT_GT (ir->kernels.front()->loops.size(), 1u);
+    for (const bool fastMath : { false, true })
+    {
+        const auto ir = loopDistBuildIr (patch, diagnostics, true, fastMath);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        EXPECT_GT (ir->kernels.front()->loops.size(), 1u);
+    }
 
     YdspCompiler compiler;
     auto graph = loopDistCompileGraph (patch, compiler);
     ASSERT_NE (nullptr, graph);
     ASSERT_TRUE (graph->prepare (48000.0, 257).wasOk());
+    YdspCompileOptions options;
+    options.fastMath = false;
+    auto strict = loopDistCompileGraph (patch, compiler, options);
+    options.optimizationTier = YdspOptimizationTier::baseline;
+    auto baseline = loopDistCompileGraph (patch, compiler, options);
+    ASSERT_NE (nullptr, strict);
+    ASSERT_NE (nullptr, baseline);
+    ASSERT_TRUE (strict->prepare (48000.0, 257).wasOk());
+    ASSERT_TRUE (baseline->prepare (48000.0, 257).wasOk());
     const auto input = loopDistMakeSignal (257);
-    std::vector<float> output (257);
+    std::vector<float> output (257), actual (257), reference (257);
     size_t frame = 0;
     for (int frames : { 1, 17, 257, 63, 129 })
     {
+        loopDistRunBlock (*strict, input.data(), actual.data(), frames);
+        loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+        EXPECT_EQ (0, std::memcmp (actual.data(), reference.data(), frames * sizeof (float)));
         loopDistRunBlock (*graph, input.data(), output.data(), frames);
         for (int i = 0; i < frames; ++i, ++frame)
         {
@@ -718,6 +733,12 @@ TEST (YdspLoopDistributionTests, AllpassBatchesKeepIndependentHeadsAcrossUnevenB
             EXPECT_NEAR (x, output[i], 0.00001f) << frame;
         }
     }
+
+    auto shifted = input;
+    auto expected = input;
+    loopDistRunBlock (*baseline, expected.data(), expected.data() + 1, 256);
+    loopDistRunBlock (*strict, shifted.data(), shifted.data() + 1, 256);
+    EXPECT_EQ (expected, shifted);
 }
 
 TEST (YdspLoopDistributionTests, SettledControlsLeaveCoupledOscillatorRunning)

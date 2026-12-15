@@ -301,54 +301,68 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
 }
 //==============================================================================
 
-void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
+void YdspOptimizer::parallelizeEnvelope (YdspIrFunction& fn)
 {
-    // Evaluate attack and release in parallel, then select the rounded result.
+    using Op = YdspIrOp;
     for (auto& block : fn.blocks)
     {
         auto& ops = block.insts;
-        for (size_t i = 4; i < ops.size(); ++i)
+        for (size_t i = 0; i + 4 < ops.size(); ++i)
         {
-            const auto& compare = ops[i - 4];
-            const auto& pole = ops[i - 3];
-            const auto& complement = ops[i - 2];
-            const auto& feedback = ops[i - 1];
-            const auto& update = ops[i];
-            const bool fusedFeedback = update.a == compare.b && update.b == pole.result
-                                    && feedback.a == compare.a && feedback.b == complement.result;
-            const bool fusedInput = update.a == compare.a && update.b == complement.result
-                                 && feedback.a == compare.b && feedback.b == pole.result;
-            if (update.op != YdspIrOp::fmaF || feedback.op != YdspIrOp::mulF || complement.op != YdspIrOp::subF
-                || pole.op != YdspIrOp::selectB || compare.op != YdspIrOp::gtF || compare.result != pole.a
-                || complement.b != pole.result || (! fusedFeedback && ! fusedInput) || update.c != feedback.result
+            const auto& compare = ops[i];
+            const auto& pole = ops[i + 1];
+            const auto& complement = ops[i + 2];
+            const auto& first = ops[i + 3];
+            const auto& second = ops[i + 4];
+            const bool fused = second.op == Op::fmaF;
+            if (compare.op != Op::gtF || pole.op != Op::selectB || compare.result != pole.a
+                || complement.op != Op::subF || complement.b != pole.result || first.op != Op::mulF
+                || (! fused && (second.op != Op::mulF || i + 5 >= ops.size())))
+                continue;
+
+            const auto& update = ops[i + (fused ? 4 : 5)];
+            const bool inputFirst = first.a == compare.a && first.b == complement.result
+                                 && second.a == compare.b && second.b == pole.result;
+            const bool feedbackFirst = first.a == compare.b && first.b == pole.result
+                                    && second.a == compare.a && second.b == complement.result;
+            if ((! inputFirst && ! feedbackFirst)
+                || (fused ? update.c != first.result : update.op != Op::addF || update.a != first.result || update.b != second.result)
                 || fn.laneCountOf (update.result) != 1 || fn.valueTypes[update.result] != YdspValueType::float32Type)
                 continue;
 
             const YdspValueUseCounts uses (fn);
             if (! uses.definedOnce (pole.result) || uses.useCount (pole.result) != 2
                 || ! uses.definedOnce (complement.result) || uses.useCount (complement.result) != 1
-                || ! uses.definedOnce (feedback.result) || uses.useCount (feedback.result) != 1)
+                || ! uses.definedOnce (first.result) || uses.useCount (first.result) != 1
+                || (! fused && (! uses.definedOnce (second.result) || uses.useCount (second.result) != 1)))
                 continue;
 
             const int temp = static_cast<int> (fn.valueTypes.size());
-            fn.valueTypes.resize (temp + 3, YdspValueType::float32Type);
+            const int length = fused ? 3 : 4;
+            fn.valueTypes.resize (temp + length, YdspValueType::float32Type);
             if (! fn.valueLanes.empty())
-                fn.valueLanes.resize (temp + 3, 1);
-            const YdspIrInst parallel[] {
-                { YdspIrOp::subF, complement.result, complement.a, pole.b },
-                { YdspIrOp::mulF, feedback.result, feedback.a, fusedFeedback ? complement.result : pole.b },
-                { YdspIrOp::fmaF, pole.result, update.a, fusedFeedback ? pole.b : complement.result, feedback.result },
-                { YdspIrOp::subF, temp, complement.a, pole.c },
-                { YdspIrOp::mulF, temp + 1, feedback.a, fusedFeedback ? temp : pole.c },
-                { YdspIrOp::fmaF, temp + 2, update.a, fusedFeedback ? pole.c : temp, temp + 1 },
-                { YdspIrOp::selectB, update.result, pole.a, pole.result, temp + 2 }
+                fn.valueLanes.resize (temp + length, 1);
+            YdspIrInst parallel[9];
+            const auto emit = [&] (int offset, int coefficient, int sub, int mul, int product, int result)
+            {
+                parallel[offset] = { Op::subF, sub, complement.a, coefficient };
+                parallel[offset + 1] = { Op::mulF, mul, first.a, inputFirst ? sub : coefficient };
+                parallel[offset + 2] = { second.op, fused ? result : product, second.a, inputFirst ? coefficient : sub, fused ? mul : -1 };
+                if (! fused)
+                    parallel[offset + 3] = { Op::addF, result, mul, product };
             };
-            std::copy_n (parallel, 4, ops.begin() + i - 3);
-            ops.insert (ops.begin() + i + 1, parallel + 4, std::end (parallel));
-            i += 3;
+            emit (0, pole.b, complement.result, first.result, second.result, pole.result);
+            emit (length, pole.c, temp, temp + 1, temp + 2, temp + length - 1);
+            parallel[2 * length] = { Op::selectB, update.result, pole.a, pole.result, temp + length - 1 };
+            std::copy_n (parallel, length + 1, ops.begin() + i + 1);
+            ops.insert (ops.begin() + i + length + 2, parallel + length + 1, parallel + 2 * length + 1);
+            i += 2 * length + 1;
         }
     }
+}
 
+void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
+{
     // Rough latencies, in cycles. Only their order matters.
     const auto latencyOf = [] (YdspIrOp op) noexcept
     {

@@ -1415,12 +1415,15 @@ void YdspAsmJitCodegenImpl<Traits>::computeLoopScopes (const YdspIrFunction& fn)
         if (! entersThroughPreheader)
             continue;
 
-        // The outermost loop wins: an inner loop's blocks are already claimed.
+        // Keep a ring bank's bases local to its stage, not live across sibling banks.
+        const bool ringBank = ! Traits::isX64 && exit == header + 2
+                           && std::count_if (fn.blocks[header + 1].insts.begin(), fn.blocks[header + 1].insts.end(),
+                                             [] (const auto& inst) { return inst.op == YdspIrOp::advanceWrapI; }) > 1;
         for (int b = header; b < exit; ++b)
         {
             auto& scope = blockLoopScope[static_cast<size_t> (b)];
 
-            if (scope < 0 || fn.loops[static_cast<size_t> (scope)].headerBlock > header)
+            if (ringBank || scope < 0 || fn.loops[static_cast<size_t> (scope)].headerBlock > header)
                 scope = static_cast<int> (l);
         }
     }

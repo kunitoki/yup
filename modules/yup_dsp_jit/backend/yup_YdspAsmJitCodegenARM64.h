@@ -131,8 +131,7 @@ protected:
 private:
     int estimateLiveGpRegs (const YdspIrFunction& fn, int scope) const;
 
-    // Keyed by scope and region base: the scope is the outermost loop the
-    // accessing block sits in (an index into the function's loops), or -1.
+    // Keyed by region base and loop scope (outermost loop or local ring bank, -1 outside).
     std::map<std::pair<int, int>, YdspGp> stateArrayBaseRegs;
     std::map<int, std::vector<std::pair<int, YdspGp>>> loopArrayBases; // by preheader block
     std::unordered_map<int, YdspGp> vectorIndexRegs;

@@ -4011,6 +4011,33 @@ TEST (YdspOptimizerTests, SharedConstantDivisorsKeepTheirOtherUses)
         }
 }
 
+TEST (YdspOptimizerTests, RemovesOnlyStrictlyWeakerOuterFloatLimits)
+{
+    for (const auto op : { YdspIrOp::minF, YdspIrOp::maxF })
+        for (const double limit : { -1.0, -0.0, 1.0 })
+        {
+            YdspDiagnostics diagnostics;
+            YdspOptimizer optimizer (diagnostics);
+            YdspIrFunction fn;
+            fn.valueTypes.assign (5, YdspValueType::float32Type);
+            fn.blocks.resize (1);
+            auto& ops = fn.blocks.front().insts;
+            ops = {
+                ydspInst (YdspIrOp::loadParam, 0, 0),
+                ydspInst (YdspIrOp::constF, 1),
+                ydspInst (op, 2, 1, 0),
+                ydspInst (YdspIrOp::constF, 3),
+                ydspInst (op, 4, 3, 2)
+            };
+            ops[3].fvalue = limit;
+            const bool redundant = op == YdspIrOp::maxF ? limit < 0.0 : limit > 0.0;
+            EXPECT_EQ (redundant, optimizer.algebraicSimplification (fn));
+            EXPECT_EQ (redundant ? YdspIrOp::movF : op, ops.back().op);
+            if (redundant)
+                EXPECT_EQ (2, ops.back().a);
+        }
+}
+
 TEST (YdspOptimizerTests, SmallPowersShareIntermediateProducts)
 {
     const int multiplies[] { 1, 2, 2, 3, 3, 4, 3, 4, 4 };

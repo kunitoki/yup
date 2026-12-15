@@ -110,6 +110,30 @@ private:
                 simplifyMaxI (block, inst);
                 break;
 
+            case YdspIrOp::minF:
+            case YdspIrOp::maxF:
+            {
+                // Keep the variable on the right for unordered inputs, and exclude signed-zero ties.
+                const auto* inner = definitions[inst.b];
+                const auto* outerLimit = definitions[inst.a];
+                if (inner == nullptr || inner->op != inst.op || outerLimit == nullptr || outerLimit->op != YdspIrOp::constF)
+                    break;
+                const auto* innerLimit = definitions[inner->a];
+                if (innerLimit == nullptr || innerLimit->op != YdspIrOp::constF)
+                    break;
+                const bool narrow = fn.valueTypes[inst.result] == YdspValueType::float32Type;
+                const auto a = narrow ? static_cast<float> (outerLimit->fvalue) : outerLimit->fvalue;
+                const auto b = narrow ? static_cast<float> (innerLimit->fvalue) : innerLimit->fvalue;
+                if (inst.op == YdspIrOp::maxF ? a < b : a > b)
+                {
+                    inst.op = YdspIrOp::movF;
+                    inst.a = inst.b;
+                    inst.b = -1;
+                    changed = true;
+                }
+                break;
+            }
+
             case YdspIrOp::mulF:
                 simplifyMulF (block, inst);
                 break;

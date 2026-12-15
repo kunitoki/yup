@@ -737,10 +737,11 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     {
         contractMultiplyAdd (fn);
         deadCodeElimination (fn);
-
-        if (fastMath)
-            rebalanceMultiplyAddChains (fn);
     }
+
+    parallelizeEnvelope (fn);
+    if (contractionEnabled && fastMath)
+        rebalanceMultiplyAddChains (fn);
 
     // Last of all, and outside the switch above: a patch that spells `fma()`
     // out has an `fmaF` to lower whether or not anything was contracted, and
@@ -771,7 +772,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
                     load.a = store.a;
                 }
             }
-    if (fastMath && targetHasFusedMultiplyAdd)
+    if (! fastMath || targetHasFusedMultiplyAdd)
         splitAllpassCascade (fn);
 
     // Split constants used in one interval between calls, and parameter loads

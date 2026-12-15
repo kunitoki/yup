@@ -184,43 +184,67 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
     const auto& header = fn.blocks[1];
     const auto& body = fn.blocks[2].insts;
     const auto& exit = fn.blocks[3].insts;
+    const size_t stride = fn.fastMath ? 5 : 7;
     if (loop.unrolled || loop.headerBlock != 1 || loop.exitBlock != 3 || loop.bound.kind != YdspLoopBoundKind::blockSize
         || fn.blocks[0].term != YdspIrTerm::fallthrough || fn.blocks[3].term != YdspIrTerm::fallthrough
         || header.insts.size() != 1 || header.insts.front().op != YdspIrOp::ltI || header.insts.front().a != loop.induction
         || header.term != YdspIrTerm::branchIf || header.termTarget != 2 || header.termTarget2 != 3
         || fn.blocks[2].term != YdspIrTerm::branch || fn.blocks[2].termTarget != 1
         || entry.size() <= count || entry.back().op != YdspIrOp::movI || entry.back().result != loop.induction
-        || exit.size() != count || body.size() != 5 * count + 3 || body.front().op != YdspIrOp::loadInput
+        || exit.size() != count || body.size() != stride * count + 3 || body.front().op != YdspIrOp::loadInput
         || body.front().a != loop.induction || fn.valueTypes[body.front().result] != YdspValueType::float32Type
         || body.back().op != YdspIrOp::addI || body.back().a != loop.induction || body.back().result != loop.induction)
         return;
 
     const auto firstLoad = entry.size() - count - 1;
     const YdspValueUseCounts uses (fn);
+    std::unordered_set<int> invariants;
+    for (size_t i = 0; i < firstLoad; ++i)
+        if (uses.definedOnce (entry[i].result))
+            invariants.insert (entry[i].result);
     int signal = body.front().result;
     for (size_t i = 0; i < count; ++i)
     {
         const auto& array = fn.stateArrays[i];
         const auto& load = entry[firstLoad + i];
-        const auto& read = body[5 * i + 1];
-        const auto& update = body[5 * i + 2];
-        const auto& write = body[5 * i + 3];
-        const auto& advance = body[5 * i + 4];
-        const auto& mix = body[5 * i + 5];
+        const auto start = stride * i;
+        const auto& read = body[start + 1];
+        const auto& update = body[start + (fn.fastMath ? 2 : 3)];
+        const auto& write = body[start + (fn.fastMath ? 3 : 4)];
+        const auto& advance = body[start + (fn.fastMath ? 4 : 5)];
+        const auto& mix = body[start + stride];
         const int index = load.result;
 
         // Only the signal may cross a boundary. Each private cursor is read
         // by its own load, store, advance and final write-back.
-        if (array.type != YdspValueType::float32Type || load.op != YdspIrOp::loadStateI || load.a != static_cast<int> (i)
+        if (! invariants.contains (body[start + 2].a)
+            || array.type != YdspValueType::float32Type || load.op != YdspIrOp::loadStateI || load.a != static_cast<int> (i)
             || exit[i].op != YdspIrOp::storeStateI || exit[i].a != index || exit[i].memIndex != load.a || uses.useCount (index) != 4
             || read.op != YdspIrOp::loadStateArrayF || read.a != index || read.memIndex != array.base
-            || update.op != YdspIrOp::fmsubF || update.b != read.result || update.c != signal
             || write.op != YdspIrOp::storeStateArrayF || write.a != index || write.memIndex != array.base || write.b != update.result
             || advance.op != YdspIrOp::advanceWrapI || advance.a != index || advance.result != index || advance.ivalue != array.length
-            || mix.op != YdspIrOp::fmaF || mix.a != update.a || mix.b != update.result || mix.c != read.result
             || ! uses.definedOnce (read.result) || ! uses.definedOnce (update.result) || ! uses.definedOnce (mix.result)
             || uses.useCount (read.result) != 2 || uses.useCount (update.result) != 2 || uses.useCount (signal) != 1)
             return;
+
+        if (fn.fastMath)
+        {
+            if (update.op != YdspIrOp::fmsubF || update.b != read.result || update.c != signal
+                || mix.op != YdspIrOp::fmaF || mix.a != update.a || mix.b != update.result || mix.c != read.result)
+                return;
+        }
+        else
+        {
+            const auto& feedback = body[start + 2];
+            const auto& feedforward = body[start + 6];
+            if (feedback.op != YdspIrOp::mulF || feedback.b != read.result
+                || update.op != YdspIrOp::subF || update.a != signal || update.b != feedback.result
+                || feedforward.op != YdspIrOp::mulF || feedforward.a != feedback.a || feedforward.b != update.result
+                || mix.op != YdspIrOp::addF || mix.a != read.result || mix.b != feedforward.result
+                || ! uses.definedOnce (feedback.result) || uses.useCount (feedback.result) != 1
+                || ! uses.definedOnce (feedforward.result) || uses.useCount (feedforward.result) != 1)
+                return;
+        }
 
         signal = mix.result;
     }
@@ -240,7 +264,34 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
 
     std::vector<YdspIrBlock> blocks (1);
     blocks.front().insts.assign (entry.begin(), entry.begin() + firstLoad);
-    fn.loops.clear();
+    // A forward-shifted output feeds later input samples. Run all stages for
+    // one frame at a time in that case, without cloning the cascade.
+    using Op = YdspIrOp;
+    using Type = YdspValueType;
+    const auto frames = header.insts.front().b;
+    const auto emit = [&] (Op op, Type type, int a = -1, int b = -1, int slot = -1, int literal = 0)
+    {
+        const int result = newId (type);
+        blocks.front().insts.push_back ({ op, result, a, b, -1, slot, 0.0, literal });
+        return result;
+    };
+    const auto inputAddress = emit (Op::loadInputAddress, Type::int64Type, -1, -1, 0);
+    const auto outputAddress = emit (Op::loadOutputAddress, Type::int64Type, -1, -1, 0);
+    const auto distance = emit (Op::subI, Type::int64Type, outputAddress, inputAddress);
+    const auto wideFrames = emit (Op::extI, Type::int64Type, frames);
+    const auto four = emit (Op::constI, Type::int64Type, -1, -1, -1, 4);
+    const auto bytes = emit (Op::mulI, Type::int64Type, wideFrames, four);
+    const auto within = emit (Op::ltUI, Type::boolType, distance, bytes);
+    const auto shifted = emit (Op::neI, Type::boolType, inputAddress, outputAddress);
+    const auto overlap = emit (Op::andB, Type::boolType, within, shifted);
+    const auto pos = emit (Op::movI, Type::int32Type, entry.back().a);
+    const auto next = newId (Type::int32Type);
+    const auto limit = newId (Type::int32Type);
+    fn.loops.front().induction = pos;
+    blocks.emplace_back (header).insts.front().a = pos;
+    auto& span = blocks.emplace_back();
+    span.insts.push_back ({ Op::addI, next, pos, body.back().b });
+    span.insts.push_back ({ Op::selectB, limit, overlap, next, frames });
     for (size_t start = 0; start < count; start += ringsPerLoop)
     {
         const auto end = std::min (count, start + ringsPerLoop);
@@ -253,7 +304,7 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
 
         auto& pre = blocks.back();
         pre.insts.insert (pre.insts.end(), entry.begin() + firstLoad + start, entry.begin() + firstLoad + end);
-        pre.insts.push_back ({ YdspIrOp::movI, stage.induction, entry.back().a });
+        pre.insts.push_back ({ YdspIrOp::movI, stage.induction, pos });
         pre.term = YdspIrTerm::branch;
         pre.termTarget = stage.headerBlock;
 
@@ -263,18 +314,28 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
         head.termCond = newId (YdspValueType::boolType);
         head.insts.front().result = head.termCond;
         head.insts.front().a = stage.induction;
+        head.insts.front().b = limit;
 
         auto& hot = blocks.emplace_back();
         hot.term = YdspIrTerm::branch;
         hot.termTarget = stage.headerBlock;
         hot.insts.push_back ({ start == 0 ? YdspIrOp::loadInput : YdspIrOp::loadOutput, newId (YdspValueType::float32Type), stage.induction, -1, -1, 0 });
-        hot.insts.insert (hot.insts.end(), body.begin() + 5 * start + 1, body.begin() + 5 * end + 1);
-        hot.insts[2].c = hot.insts.front().result;
+        hot.insts.insert (hot.insts.end(), body.begin() + stride * start + 1, body.begin() + stride * end + 1);
+        if (fn.fastMath)
+            hot.insts[2].c = hot.insts.front().result;
+        else
+            hot.insts[3].a = hot.insts.front().result;
         hot.insts.push_back ({ YdspIrOp::storeOutput, -1, stage.induction, hot.insts.back().result, -1, 0 });
         hot.insts.push_back ({ YdspIrOp::addI, stage.induction, stage.induction, body.back().b });
         blocks.emplace_back().insts.assign (exit.begin() + start, exit.begin() + end);
     }
 
+    blocks.back().insts.push_back ({ Op::movI, pos, limit });
+    blocks.back().term = YdspIrTerm::branch;
+    blocks.back().termTarget = loop.headerBlock;
+    fn.loops.front().exitBlock = static_cast<int> (blocks.size());
+    blocks[loop.headerBlock].termTarget2 = fn.loops.front().exitBlock;
+    blocks.emplace_back();
     fn.blocks = std::move (blocks);
 }
 

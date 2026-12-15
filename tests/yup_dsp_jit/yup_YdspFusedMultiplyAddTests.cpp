@@ -107,11 +107,12 @@ const YdspIrFunction* fmaKernel (const YdspIrProgram& ir)
     when given, receives the listing of the kernel that actually ran, taken from
     the same graph the output came from - a second compile of the same source is
     not guaranteed to take the same path. */
-std::vector<float> fmaRun (StringRef source, const std::vector<float>& input, String* listing = nullptr)
+std::vector<float> fmaRun (StringRef source, const std::vector<float>& input, String* listing = nullptr, bool fastMath = true)
 {
     YdspCompiler compiler;
 
     YdspCompileOptions options;
+    options.fastMath = fastMath;
     options.emitAssemblyListing = listing != nullptr;
 
     auto result = compiler.compile (source, options);
@@ -873,13 +874,21 @@ TEST (YdspFusedMultiplyAddTests, AttackReleasePreservesSelectedUpdateAcrossTrans
     )YDSP");
     const std::vector<float> input { 0.0f, 1.0f, 0.75f, 0.0f, 0.125f, 1.0f, -0.5f, 0.5f, 0.0f };
     const auto output = fmaRun (source, input);
+    const auto strict = fmaRun (source, input, nullptr, false);
     ASSERT_EQ (input.size(), output.size());
+    ASSERT_EQ (input.size(), strict.size());
     float level = 0.0f;
+    float strictLevel = 0.0f;
     for (size_t i = 0; i < input.size(); ++i)
     {
         const float pole = input[i] > level ? 0.27f : 0.873f;
         level = std::fma (input[i], 1.0f - pole, level * pole);
         EXPECT_EQ (level, output[i]);
+        const float strictPole = input[i] > strictLevel ? 0.27f : 0.873f;
+        const volatile float signal = input[i] * (1.0f - strictPole);
+        const volatile float feedback = strictLevel * strictPole;
+        strictLevel = signal + feedback;
+        EXPECT_EQ (strictLevel, strict[i]);
     }
 }
 

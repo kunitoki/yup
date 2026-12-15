@@ -204,9 +204,14 @@ A few consequences are worth knowing when you write a patch:
   `for n in 0..blockSize` loop does not go through memory on every sample.
   In fast mode, adjacent filter stages can also share a private history
   when both cells start at zero and always receive the same sample.
-- **Long allpass cascades.** In fast mode, a mono chain of independent delay
+- **Long allpass cascades.** In both modes, a mono chain of independent delay
   lines can run in batches that keep the write heads in registers. The batches
-  reuse the output buffer, so they need no extra scratch space.
+  reuse the output buffer, so they need no extra scratch space. Strict mode
+  keeps the separate rounding of each multiply and add. When a write would
+  replace a later input sample, all stages finish that frame before advancing.
+- **Attack and release.** A one-pole envelope can evaluate both updates in
+  parallel and select the result with the original comparison. Strict mode
+  preserves the order and rounding of the selected calculation.
 - **Hadamard mixing.** Fast mode can share sums and differences across a
   complete 4-, 8- or 16-channel Walsh-Hadamard mix. An eight-channel mix
   takes 24 additions and subtractions instead of 56 independent operations.
@@ -254,6 +259,8 @@ A few consequences are worth knowing when you write a patch:
 - **Bounds checks disappear when they can be proven redundant.** Integer
   `min` and `max` disappear when the operand ranges prove which argument
   wins. An integer `clamp` disappears when the value is already in range.
+  Nested floating-point limits such as `max (-1.0, max (0.0, x))` keep
+  only the stricter limit. Equal limits are retained to preserve signed zero.
   For example, a tap in `[0, 15]` needs no clamp, but its
   interpolating neighbor `tap + 1` still needs the upper limit. Indexing a
   delay line with an expression the compiler can bound - a wrapped counter, a

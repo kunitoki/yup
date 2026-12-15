@@ -339,6 +339,10 @@ public:
     */
     void splitAllpassCascade (YdspIrFunction& fn);
 
+    /** Evaluates both attack/release candidates before selecting the result,
+        preserving the original arithmetic and rounding of each candidate. */
+    void parallelizeEnvelope (YdspIrFunction& fn);
+
     /** Widens independent samples when a delay matrix's read and write
         windows are contiguous and disjoint for the entire parameter span. */
     bool widenDelayedMix (YdspIrFunction& fn);
