@@ -41,21 +41,21 @@ processor Powers {
 
 }
 
-processor Filter {
+processor Filter (Taps: int = 8) {
     input stream in;
     output stream out;
-    state float weights[16], history[16];
+    state float weights[Taps], history[Taps];
     state int cursor;
 
     init {
-        for i in 0..16 { weights[i] = float (i + 1); }
+        for i in 0..size (weights) { weights[i] = float (i + 1); }
     }
 
     process {
         history[cursor] = in;
         float sum = 0.0;
-        for i in 0..16 { sum += weights[i] * history[(cursor - i) & 15]; }
-        cursor = (cursor + 1) & 15;
+        for i in 0..Taps { sum += weights[i] * history[(cursor - i) & (Taps - 1)]; }
+        cursor = (cursor + 1) & (Taps - 1);
         out = sum;
     }
 }
@@ -64,7 +64,7 @@ graph YdspPowerPatch {
     input stream x, n;
     output stream y, z, expOut, logOut, filtered;
     node powers = Powers;
-    node filter = Filter;
+    node filter = Filter (Taps = 16);
     connection {
         x -> powers.base;
         n -> powers.exponent;

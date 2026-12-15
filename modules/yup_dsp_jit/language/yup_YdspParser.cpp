@@ -478,6 +478,22 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
     processor->name = nameToken.text;
     processor->location = nameToken.range;
 
+    if (match (YdspTokenType::lParen))
+    {
+        do
+        {
+            const auto& parameter = expectIdentifier ("a processor constant name");
+            expect (YdspTokenType::colon, "':' after the processor constant name");
+            const auto& type = expectIdentifier ("the processor constant type 'int'");
+            if (parsePrimitiveType (type) != YdspPrimitiveType::int32Type)
+                error (type, "Processor constants require type 'int' or 'int32'");
+            expect (YdspTokenType::assign, "'=' before the processor constant default");
+            const auto& value = expect (YdspTokenType::intLiteral, "a non-negative integer default");
+            processor->constants.emplace_back (parameter.text, static_cast<int> (parseIntegerToken (value, std::numeric_limits<int32>::max())));
+        } while (match (YdspTokenType::comma));
+        expect (YdspTokenType::rParen, "')' after processor constants");
+    }
+
     // Optional latency declaration: [[ latency: N ]]
     processor->annotations = parseAnnotations();
 

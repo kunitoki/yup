@@ -352,9 +352,13 @@ struct YdspProcessorDecl
     YdspProcessorDecl (YdspProcessorDecl&&) = default;
     YdspProcessorDecl& operator= (YdspProcessorDecl&&) = default;
 
+    /** Copies the parsed declaration before substituting instance constants. */
+    std::unique_ptr<YdspProcessorDecl> clone() const;
+
     String name;
     YdspLocation location;
 
+    std::vector<std::pair<String, int>> constants;
     std::vector<YdspEndpointDecl> endpoints;
     std::vector<YdspStructDecl> structs;
     std::vector<YdspStateDecl> states;

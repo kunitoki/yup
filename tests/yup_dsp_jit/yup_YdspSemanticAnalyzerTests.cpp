@@ -811,6 +811,61 @@ TEST (YdspSemanticAnalyzerTests, AnalyzesProcessorWithMultiParamFunction)
     ASSERT_NE (nullptr, analyzed);
 }
 
+TEST (YdspSemanticAnalyzerTests, SharesProcessorSpecializationsByValue)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let Taps = 4;
+        processor Delay (N: int = 1, M: int = 2) {
+            input stream in; output stream out;
+            process { out = (in @ N) + (in @ M); }
+        }
+        graph G {
+            input stream x; output stream y;
+            process = x <: (Delay (N = Taps), Delay (M = 2, N = 4), Delay (N = 3)) :> y;
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    ASSERT_EQ (2u, program->processors.size());
+    ASSERT_EQ (3u, program->graph.nodes.size());
+    EXPECT_EQ (program->graph.nodes[0].processor, program->graph.nodes[1].processor);
+    EXPECT_NE (program->graph.nodes[0].processor, program->graph.nodes[2].processor);
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorSizes)
+{
+    for (const auto* argument : { "N = 2.5", "N = true", "N = blockSize", "N = 0", "N = -1", "N = 2, N = 3", "N = 1000001", "N = 2147483648", "K = 4" })
+    {
+        SCOPED_TRACE (argument);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P (N: int = 1) { state float a[N]; output stream out; process { out = a[0]; } } "
+                                    "graph G { output stream y; node p = P (")
+                          + argument + "); connection { p.out -> y; } }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorConstantDeclarations)
+{
+    for (const auto* declaration : { "N: float = 1", "N: int", "N: int = 1, N: int = 2", "blockSize: int = 1",
+                                     "out: int = 1", "level: int = 1", "K: int = 1" })
+    {
+        SCOPED_TRACE (declaration);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("let K = 4; processor P (") + declaration
+                          + ") { output stream out; process { float level = 1.0; out = level; } } "
+                            "graph G { output stream y; node p = P; connection { p.out -> y; } }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+
+    YdspDiagnostics diagnostics;
+    EXPECT_EQ (nullptr, analyze ("processor P (N: int = 1) { input stream x; output stream y; process { y = x @ N; } } "
+                                 "graph G { input stream x; output stream y; process = x : P (N = 65537) : y; }", diagnostics));
+    EXPECT_TRUE (diagnostics.toString().contains ("65536")) << diagnostics.toString();
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsInvalidOverloadsAndCyclesBySignature)
 {
     const auto check = [] (String functions, String call, String expected)

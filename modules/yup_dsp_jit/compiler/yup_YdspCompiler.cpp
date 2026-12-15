@@ -172,33 +172,39 @@ YdspFuncDecl cloneFunc (const YdspFuncDecl& func)
     return copy;
 }
 
-std::unique_ptr<YdspProcessorDecl> cloneProcessor (const YdspProcessorDecl& processor)
+} // namespace
+
+std::unique_ptr<YdspProcessorDecl> YdspProcessorDecl::clone() const
 {
     auto copy = std::make_unique<YdspProcessorDecl>();
-    copy->name = processor.name;
-    copy->location = processor.location;
+    copy->name = name;
+    copy->location = location;
+    copy->constants = constants;
 
-    for (const auto& endpoint : processor.endpoints)
+    for (const auto& endpoint : endpoints)
         copy->endpoints.push_back (cloneEndpoint (endpoint));
 
-    for (const auto& decl : processor.structs)
+    for (const auto& decl : structs)
         copy->structs.push_back (cloneStruct (decl));
 
-    for (const auto& state : processor.states)
+    for (const auto& state : states)
         copy->states.push_back (cloneState (state));
 
-    for (const auto& func : processor.functions)
+    for (const auto& func : functions)
         copy->functions.push_back (cloneFunc (func));
 
-    for (const auto& handler : processor.eventHandlers)
+    for (const auto& handler : eventHandlers)
         copy->eventHandlers.push_back (cloneEventHandler (handler));
 
-    copy->process = processor.process != nullptr ? std::make_unique<YdspProcessDecl> (cloneProcess (*processor.process)) : nullptr;
-    copy->init = processor.init != nullptr ? std::make_unique<YdspProcessDecl> (cloneProcess (*processor.init)) : nullptr;
-    copy->annotations = processor.annotations;
+    copy->process = process != nullptr ? std::make_unique<YdspProcessDecl> (cloneProcess (*process)) : nullptr;
+    copy->init = init != nullptr ? std::make_unique<YdspProcessDecl> (cloneProcess (*init)) : nullptr;
+    copy->annotations = annotations;
 
     return copy;
 }
+
+namespace
+{
 
 YdspNodeDecl cloneNode (const YdspNodeDecl& node)
 {
@@ -260,13 +266,13 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
         copy->functions.push_back (cloneFunc (func));
 
     for (const auto& processor : program.processors)
-        copy->processors.push_back (std::move (*cloneProcessor (processor)));
+        copy->processors.push_back (std::move (*processor.clone()));
 
     for (const auto& graph : program.graphs)
         copy->graphs.push_back (cloneGraph (graph));
 
     for (const auto& processor : program.synthesizedProcessors)
-        copy->synthesizedProcessors.push_back (cloneProcessor (*processor));
+        copy->synthesizedProcessors.push_back (processor->clone());
 
     return copy;
 }

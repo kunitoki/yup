@@ -137,14 +137,49 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
 {
     resolveProgramConstants (program);
 
-    if (! programConstants.empty())
+    if (! programConstants.empty() || std::any_of (program.processors.begin(), program.processors.end(), [] (const auto& p) { return ! p.constants.empty(); }))
     {
         rejectConstantShadowing (program);
 
         if (diagnostics.hasErrors())
             return;
+    }
 
-        for (auto& processor : program.processors)
+    if (! programConstants.empty())
+    {
+        for (auto& function : program.functions)
+            substituteConstants (function.body);
+
+        for (auto& graph : program.graphs)
+        {
+            for (auto& endpoint : graph.endpoints)
+                if (endpoint.defaultValue != nullptr)
+                    substituteConstants (*endpoint.defaultValue);
+
+            for (auto& node : graph.nodes)
+                for (auto& [name, valueExpr] : node.overrides)
+                    if (valueExpr != nullptr)
+                        substituteConstants (*valueExpr);
+
+            if (graph.algebraRoot != nullptr)
+                substituteConstants (*graph.algebraRoot);
+        }
+    }
+
+    specializeProcessors (program);
+    if (diagnostics.hasErrors())
+        return;
+
+    for (auto& processor : program.processors)
+    {
+        for (const auto& [name, value] : processor.constants)
+        {
+            auto& constant = programConstants[name];
+            constant.type = YdspValueType::int32Type;
+            constant.asInt = value;
+        }
+
+        if (! programConstants.empty())
         {
             for (auto& endpoint : processor.endpoints)
                 if (endpoint.defaultValue != nullptr)
@@ -167,28 +202,9 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
                 substituteConstants (handler.body);
         }
 
-        for (auto& function : program.functions)
-            substituteConstants (function.body);
-
-        for (auto& graph : program.graphs)
-        {
-            for (auto& endpoint : graph.endpoints)
-                if (endpoint.defaultValue != nullptr)
-                    substituteConstants (*endpoint.defaultValue);
-
-            for (auto& node : graph.nodes)
-                for (auto& [name, valueExpr] : node.overrides)
-                    if (valueExpr != nullptr)
-                        substituteConstants (*valueExpr);
-
-            if (graph.algebraRoot != nullptr)
-                substituteConstants (*graph.algebraRoot);
-        }
-    }
-
-    for (auto& processor : program.processors)
-    {
         resolveStateArraySizes (processor);
+        for (const auto& constant : processor.constants)
+            programConstants.erase (constant.first);
         substituteArraySizeCalls (processor);
         applyInitAnnotationDefaults (processor.endpoints);
         applySmoothingAnnotations (processor);
@@ -224,6 +240,96 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
 }
 
 //==============================================================================
+
+void YdspSemanticAnalyzer::specializeProcessors (YdspProgram& program)
+{
+    using Arguments = std::vector<std::pair<String, int>>;
+    std::unordered_map<String, size_t> templates;
+    for (size_t i = 0; i < program.processors.size(); ++i)
+        if (! program.processors[i].constants.empty())
+            templates.emplace (program.processors[i].name, i);
+    if (templates.empty())
+        return;
+
+    std::map<size_t, std::map<Arguments, String>> variants;
+    size_t extra = 0;
+    const auto bind = [&] (String& target, auto& overrides, const YdspLocation& location)
+    {
+        const auto found = templates.find (target);
+        if (found == templates.end())
+            return;
+        const auto& decl = program.processors[found->second];
+        auto args = decl.constants;
+        std::unordered_set<String> assigned;
+        std::erase_if (overrides, [&] (const auto& item)
+        {
+            const auto& [name, expr] = item;
+            const auto param = std::find_if (args.begin(), args.end(), [&] (const auto& arg) { return arg.first == name; });
+            if (param == args.end())
+                return false;
+            if (! assigned.insert (name).second)
+                error (location, "Duplicate override for processor constant '" + name + "'");
+            else if (expr == nullptr || expr->kind != YdspExprKind::intLiteral || expr->integer < 0 || expr->integer > std::numeric_limits<int32>::max())
+                error (location, "Processor constant '" + name + "' requires a non-negative int32 literal or integer program constant");
+            else
+                param->second = static_cast<int> (expr->integer);
+            return true;
+        });
+
+        auto& instances = variants[found->second];
+        if (const auto existing = instances.find (args); existing != instances.end())
+        {
+            target = existing->second;
+            return;
+        }
+        if (! instances.empty() && ++extra > 64)
+        {
+            error (location, "Program exceeds the limit of 64 additional processor specializations");
+            return;
+        }
+        if (args != decl.constants)
+            target += "$" + String (static_cast<int> (instances.size()));
+        instances.emplace (std::move (args), target);
+    };
+
+    for (auto& graph : program.graphs)
+    {
+        std::unordered_set<String> nodes;
+        for (auto& node : graph.nodes)
+        {
+            nodes.insert (node.instanceName);
+            bind (node.processorName, node.overrides, node.location);
+        }
+        const auto visit = [&] (auto&& self, YdspExpr& expr) -> void
+        {
+            if (expr.kind == YdspExprKind::graphLeaf && ! nodes.contains (expr.text))
+                bind (expr.text, expr.overrides, expr.location);
+            for (auto& child : expr.children)
+                if (child != nullptr)
+                    self (self, *child);
+        };
+        if (graph.algebraRoot != nullptr)
+            visit (visit, *graph.algebraRoot);
+    }
+    if (diagnostics.hasErrors())
+        return;
+
+    // Reuse the original declaration for one variant; never emit an unused default.
+    program.processors.reserve (program.processors.size() + extra);
+    for (const auto& [index, instances] : variants)
+    {
+        auto& original = program.processors[index];
+        for (auto it = std::next (instances.begin()); it != instances.end(); ++it)
+        {
+            auto copy = original.clone();
+            copy->name = it->second;
+            copy->constants = it->first;
+            program.processors.push_back (std::move (*copy));
+        }
+        original.name = instances.begin()->second;
+        original.constants = instances.begin()->first;
+    }
+}
 
 void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
 {
@@ -284,10 +390,13 @@ void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
 
 void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
 {
-    const auto check = [this] (const String& name, const YdspLocation& location, StringRef what)
+    std::unordered_set<String> localConstants;
+    const auto check = [&] (const String& name, const YdspLocation& location, StringRef what)
     {
         if (programConstants.find (name) != programConstants.end())
             error (location, String (what) + " '" + name + "' redeclares the program constant '" + name + "'");
+        if (localConstants.contains (name))
+            error (location, String (what) + " '" + name + "' redeclares a processor constant");
     };
 
     std::function<void (const YdspStmt&)> checkStatement;
@@ -316,6 +425,14 @@ void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
 
     for (const auto& processor : program.processors)
     {
+        for (const auto& [name, value] : processor.constants)
+        {
+            check (name, processor.location, "Processor constant");
+            if (std::any_of (builtinConstants.begin(), builtinConstants.end(), [&] (const auto& item) { return name == item.first; }))
+                error (processor.location, "Processor constant '" + name + "' conflicts with a built-in constant");
+            localConstants.insert (name);
+        }
+
         for (const auto& endpoint : processor.endpoints)
             check (endpoint.name, endpoint.location, "Endpoint");
 
@@ -343,6 +460,7 @@ void YdspSemanticAnalyzer::rejectConstantShadowing (const YdspProgram& program)
             check (handler.paramName, handler.location, "Event parameter");
             checkBody (handler.body);
         }
+        localConstants.clear();
     }
 
     for (const auto& graph : program.graphs)

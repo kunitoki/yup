@@ -60,6 +60,7 @@ private:
     //==============================================================================
     void preprocessProgram (YdspProgram& program);
     void resolveProgramConstants (YdspProgram& program);
+    void specializeProcessors (YdspProgram& program);
     void rejectConstantShadowing (const YdspProgram& program);
     void substituteConstants (YdspExpr& expr) const;
     void substituteConstants (YdspStmt& stmt) const;

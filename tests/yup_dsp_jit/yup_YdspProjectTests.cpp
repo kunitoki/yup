@@ -264,13 +264,13 @@ TEST_F (YdspProjectTests, NestedLibraryFunctionsGainOuterPrefixWithoutCapturingL
                            "func wrap (x: float) : float { return twice (x); }");
     write ("lib/Outer.ydsp", "import Inner as inner; "
                            "func wrap (x: float) : float { return inner.wrap (x); } "
-                           "processor Gain { input stream in; output stream out; "
-                           "func wrap (x: float) : float { return x * 3.0; } "
+                           "processor Gain (Scale: int = 1) { input stream in; output stream out; "
+                           "func wrap (x: float) : float { return x * float (Scale); } "
                            "process { out = inner.wrap (in) + wrap (in); } }");
     const auto source = String ("import lib.Outer as outer; "
                                 "processor Main { input stream in; output stream out; "
                                 "process { out = outer.wrap (in); } } "
-                                "graph Alternative { input stream in; output stream out; node p = outer.Gain; "
+                                "graph Alternative { input stream in; output stream out; node p = outer.Gain (Scale = 3); "
                                 "connection { in -> p.in; p.out -> out; } }");
     write ("Main.ydsp", source);
     YdspCompiler compiler;

@@ -849,6 +849,53 @@ TEST (YdspJitGraphTests, ResolvesImportsRelativeToBasePath)
     tempDir.deleteRecursively();
 }
 
+TEST (YdspJitGraphTests, SpecializesProcessorSizesWithoutExposingRuntimeControls)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        let Long = 5;
+        processor Echo (N: int = 2) {
+            input stream in;
+            output stream out;
+            input parameter float gain = 1.0;
+            state float history[N];
+            state int cursor;
+            process {
+                out = gain * (history[cursor] + (in @ N));
+                history[cursor] = in;
+                cursor = (cursor + 1) % N;
+            }
+        }
+        graph G {
+            input stream x;
+            output stream shortOut, longOut;
+            node a = Echo;
+            node b = Echo (N = Long, gain = 0.5);
+            connection { x -> a.in; x -> b.in; a.out -> shortOut; b.out -> longOut; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    EXPECT_EQ (2, graph->getParameterCount());
+    ASSERT_TRUE (graph->prepare (48000.0, 9).wasOk());
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        graph->reset();
+        const float input[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+        float a[9] {}, b[9] {};
+        for (const int start : { 0, 3 })
+        {
+            const float* inputs[] { input + start };
+            float* outputs[] { a + start, b + start };
+            runProcess32 (*graph, inputs, outputs, start == 0 ? 3 : 6);
+        }
+        for (int i = 0; i < 9; ++i)
+        {
+            EXPECT_EQ (i < 2 ? 0.0f : 2.0f * input[i - 2], a[i]);
+            EXPECT_EQ (i < 5 ? 0.0f : input[i - 5], b[i]);
+        }
+    }
+}
+
 TEST (YdspJitGraphTests, ResolvesNestedOverloadsBeforeBindingParameters)
 {
     YdspCompiler compiler;
