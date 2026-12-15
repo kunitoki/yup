@@ -150,6 +150,7 @@ Possible values:
 
 - searchpaths
   - (Optional) A space-separated list of internal include paths, relative to the module's parent folder or the upstream checkout folder, which need to be added to a project's header search path.
+  - A module with upstream sources that lists no path gets the root of the upstream checkout on the search path. One that lists paths gets only those: add `.` to keep the root as well. Leaving the root out matters when it has a file named like a standard header, such as `VERSION`, which shadows `<version>` on file systems that ignore case.
 
 - [android|apple|ios|linux|mobile|msft|osx|wasm|win32|windows]CppStandard
   - (Optional) A number indicating the minimum C++ language standard that is required for this module and this platform exclusively. This must be just the standard number with no prefix e.g. 20 for C++20.

@@ -1057,7 +1057,12 @@ function (yup_add_module module_path modules_definitions module_group)
         _yup_module_get_upstream_path ("${module_name}" "${module_path}" module_upstream_path)
         if (module_upstream_path)
             get_filename_component (module_upstream_include_path ${module_upstream_path} DIRECTORY)
-            list (APPEND module_include_paths "${module_upstream_path}" "${module_upstream_include_path}")
+
+            if (NOT module_searchpaths)
+                list (APPEND module_include_paths "${module_upstream_path}")
+            endif()
+
+            list (APPEND module_include_paths "${module_upstream_include_path}")
         else()
             list (APPEND module_include_paths "${CMAKE_BINARY_DIR}/externals")
         endif()
