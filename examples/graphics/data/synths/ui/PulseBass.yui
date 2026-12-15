@@ -1,0 +1,102 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #1d1913, #ffcf60, #a8b3bf, #f1f5fa, #483e2d;
+    background: #1d1913;
+    surface: #30291e;
+    surfaceRaised: #483e2d;
+    outline: #495364;
+    accent: #ffcf60;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+component Pulse : Component {
+    property duty: number = 0.5;
+    property subLevel: number = 0;
+}
+
+drawing Oscillators {
+    let span: bounds.width / 4;
+    let top: bounds.y + 3;
+    let bottom: bounds.bottom - 3;
+    repeat i in 0 .. 4 {
+        let x: bounds.x + i * span;
+        let edge: x + duty * span;
+        path { data: path().moveTo (x, bottom).lineTo (x, top).lineTo (edge, top).lineTo (edge, bottom).lineTo (x + span, bottom);
+               stroke: palette.accent; strokeWidth: 2; fill: none; }
+    }
+    repeat i in 0 .. 2 {
+        let x: bounds.x + i * span * 2;
+        let y: bounds.center.y;
+        let h: bounds.height * 0.36 * subLevel;
+        path { data: path().moveTo (x, y + h).lineTo (x, y - h).lineTo (x + span, y - h).lineTo (x + span, y + h).lineTo (x + 2 * span, y + h);
+               stroke: palette.textMuted; strokeWidth: 1.5; fill: none; }
+    }
+}
+
+style {
+    Panel { palette: Studio; }
+    Pulse { drawing: Oscillators; }
+}
+
+Panel {
+    product: "PULSE  /  SUB";
+    engine: "MONO     +     FOUR POLE LADDER";
+    TabComponent {
+        flexGrow: 1;
+        Column {
+            id: bass;
+            title: "Bass";
+            gap: 8;
+            Pulse { duty: params.voices_width; subLevel: params.voices_sub; preferredHeight: 42; }
+            Rack {
+                Bank {
+                    heading: "OSCILLATOR";
+                    Dial { id: voices_width; caption: "Width"; value <=> params.voices_width; reading: display.voices_width; }
+                    Dial { id: voices_sub; caption: "Sub"; value <=> params.voices_sub; reading: display.voices_sub; }
+                }
+                Bank {
+                    heading: "CONTOUR";
+                    flexGrow: 1.5;
+                    Dial { id: voices_attack; caption: "Attack"; value <=> params.voices_attack; reading: display.voices_attack; }
+                    Dial { id: voices_release; caption: "Release"; value <=> params.voices_release; reading: display.voices_release; }
+                    Dial { id: voices_glide; caption: "Glide"; value <=> params.voices_glide; reading: display.voices_glide; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "LADDER";
+                    Dial { id: voices_cutoff; caption: "Cutoff"; value <=> params.voices_cutoff; reading: display.voices_cutoff; }
+                    Dial { id: voices_resonance; caption: "Resonance"; value <=> params.voices_resonance; reading: display.voices_resonance; }
+                    Dial { id: voices_filterAmount; caption: "Depth"; value <=> params.voices_filterAmount; reading: display.voices_filterAmount; }
+                    Dial { id: voices_filterDecay; caption: "Decay"; value <=> params.voices_filterDecay; reading: display.voices_filterDecay; }
+                }
+            }
+        }
+        Column {
+            id: output;
+            title: "Drive and dynamics";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "OVERDRIVE";
+                    Dial { id: drive_drive; caption: "Drive"; value <=> params.drive_drive; reading: display.drive_drive; }
+                    Dial { id: drive_tone; caption: "Tone"; value <=> params.drive_tone; reading: display.drive_tone; }
+                    Dial { id: drive_mix; caption: "Mix"; value <=> params.drive_mix; reading: display.drive_mix; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "COMPRESSOR";
+                    Dial { id: compressor_threshold; caption: "Threshold"; value <=> params.compressor_threshold; reading: display.compressor_threshold; }
+                    Dial { id: compressor_ratio; caption: "Ratio"; value <=> params.compressor_ratio; reading: display.compressor_ratio; }
+                    Dial { id: compressor_attack; caption: "Attack"; value <=> params.compressor_attack; reading: display.compressor_attack; }
+                    Dial { id: compressor_release; caption: "Release"; value <=> params.compressor_release; reading: display.compressor_release; }
+                    Dial { id: compressor_makeup; caption: "Makeup"; value <=> params.compressor_makeup; reading: display.compressor_makeup; }
+                }
+            }
+        }
+    }
+}

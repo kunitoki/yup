@@ -56,7 +56,7 @@ processor TXVoice {
     input parameter float osc4Level = 79.0 [[ name: "Osc 4 Level", min: 0.0, max: 99.0, step: 1.0 ]];
     input parameter float osc4Fixed = 0.0 [[ name: "Osc 4 Fixed Freq", min: 0.0, max: 1000.0 ]];
     input parameter float osc4FreqMult = 1.0 [[ name: "Osc 4 Freq Mult", min: 0.0, max: 16.0 ]];
-    input parameter float osc4Feedback = 7.0 [[ name: "Osc 4 Feedback", min: 0.0, max: 7.0, step: 1.0 ]];
+    input parameter float osc4Feedback = 3.0 [[ name: "Osc 4 Feedback", min: 0.0, max: 7.0, step: 1.0 ]];
     input parameter float osc4Attack = 31.0 [[ name: "Osc 4 Attack", min: 0.0, max: 31.0, step: 1.0 ]];
     input parameter float osc4Decay1 = 16.0 [[ name: "Osc 4 Decay 1", min: 0.0, max: 31.0, step: 1.0 ]];
     input parameter float osc4DecayLevel = 3.0 [[ name: "Osc 4 Decay Level", min: 0.0, max: 15.0, step: 1.0 ]];
@@ -70,18 +70,19 @@ processor TXVoice {
 
     state float notePitch;
     state float bend;
-    state int voiceActive;
+    state float velocity;
     state int active [[ role: voiceActivity ]];
 
     event midi (e: noteOn) {
         notePitch = e.pitch + pitchOffset;
         bend = e.bendSemitones;
-        voiceActive = 1;
+        velocity = e.velocity;
         active = 1;
 
         for op in 0..4 {
             envStage[op] = 1;
             envValue[op] = 0.0;
+            oscPrev[op] = 0.0;
             if (op == 0) { oscPhase[0] = 0.0; }
             if (op == 1) { oscPhase[1] = 0.0; }
             if (op == 2) { oscPhase[2] = 0.0; }
@@ -102,6 +103,7 @@ processor TXVoice {
     process {
         float algorithm = algorithmParam;
         float outSum = 0.0;
+        active = 0;
 
         float freq = noteToFreq (notePitch + bend);
 
@@ -147,18 +149,17 @@ processor TXVoice {
 
                 float raw = envValue[op] * waveshapeValue (int (waveshape), oscPhase[op] + 4.0 * modulation + feedbackTerm);
 
-                oscPrev[op] = raw;
-
-                if (carrierFor (op, algorithm) == 1) { outSum = outSum + levelGain (level) * raw; }
+                oscPrev[op] = levelGain (level) * raw;
+                if (carrierFor (op, algorithm) == 1) {
+                    outSum = outSum + oscPrev[op];
+                    active = 1;
+                }
             } else {
                 oscPrev[op] = 0.0;
             }
         }
 
-        voiceActive = select (abs (outSum) < 0.000001, 0, voiceActive);
-        active = voiceActive;
-
-        out = outSum * volumeGain (volume);
+        out = outSum * velocity * volumeGain (volume);
     }
 
     func noteToFreq (pitch: float) : float {

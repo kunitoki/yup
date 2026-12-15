@@ -1,19 +1,29 @@
 /*
-  The corpus's minimal reference patch: one sine per voice, no filter, and an
-  attack/release envelope that actually *sustains* - a held key holds its level
-  instead of decaying away.
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
 */
-
-import fx.Delay as fx;
-
-declare name "Poly Sine";
-declare description "8-voice sine with a sustaining AR envelope and an aftertouch swell.";
 
 processor SineVoice {
     output stream out;
 
-    input parameter float attack = 0.02 [[ name: "Attack", min: 0.001, max: 2.0, unit: "s" ]];
-    input parameter float release = 0.45 [[ name: "Release", min: 0.02, max: 4.0, unit: "s" ]];
+    input parameter float attack = 0.006 [[ name: "Attack", min: 0.001, max: 2.0, unit: "s" ]];
+    input parameter float release = 0.12 [[ name: "Release", min: 0.02, max: 4.0, unit: "s" ]];
     input parameter float swell = 1.0 [[ name: "Pressure Swell", min: 0.0, max: 3.0 ]];
 
     input event midi;
@@ -88,20 +98,5 @@ processor SineVoice {
         active = select (gain < 0.000001, 0, 1);
 
         out = sin (phase * 2.0 * pi) * gain * 0.4;
-    }
-}
-
-graph PolySine {
-    input event midi;
-    output stream out;
-
-    node voices = SineVoice[8];
-    node delay = fx.Delay (time = 0.35, feedback = 0.4, damping = 0.5, mix = 0.28);
-
-    connection {
-        midi -> voices.midi;
-
-        voices.out -> delay.in;
-        delay.out -> out;
     }
 }

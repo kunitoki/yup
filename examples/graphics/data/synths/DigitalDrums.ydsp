@@ -170,7 +170,7 @@ processor CleanPath {
     input stream in;
     output stream out;
 
-    input parameter float level = 0.5 [[ name: "Clean Level", min: 0.0, max: 2.0, smoothing: 0.02 ]];
+    input parameter float level = 0.65 [[ name: "Clean Level", min: 0.0, max: 2.0, smoothing: 0.02 ]];
 
     process { out = in * level; }
 }
@@ -179,8 +179,8 @@ processor HardClip {
     input stream in;
     output stream out;
 
-    input parameter float drive = 4.0 [[ name: "Drive", min: 1.0, max: 20.0, smoothing: 0.02 ]];
-    input parameter float level = 0.5 [[ name: "Drive Level", min: 0.0, max: 2.0, smoothing: 0.02 ]];
+    input parameter float drive = 2.5 [[ name: "Drive", min: 1.0, max: 20.0, smoothing: 0.02 ]];
+    input parameter float level = 0.25 [[ name: "Drive Level", min: 0.0, max: 2.0, smoothing: 0.02 ]];
 
     process { out = clamp (in * drive, -1.0, 1.0) * level; }
 }

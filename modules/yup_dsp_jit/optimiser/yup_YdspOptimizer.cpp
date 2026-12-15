@@ -564,7 +564,7 @@ bool packFirTaps (YdspIrFunction& fn)
 
 //==============================================================================
 
-void YdspOptimizer::runPasses (YdspIrFunction& fn)
+void YdspOptimizer::runScalarPasses (YdspIrFunction& fn)
 {
     // Mirror the compile-mode flags onto the function so the codegen - which
     // receives only the IR - can pick the math lowering (SLEEF u35 vs u10 vs
@@ -637,6 +637,11 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // After the hoist, which is what puts a constant factor in the entry block.
     if (fastMath && combineInvariantFactors (fn))
         deadCodeElimination (fn);
+}
+
+void YdspOptimizer::runPasses (YdspIrFunction& fn)
+{
+    runScalarPasses (fn);
 
     // Fuse adjacent same-bound loops before the vectorizer so the merged loop
     // is widened and unrolled as one (the per-loop overhead it removes only

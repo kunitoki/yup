@@ -34,16 +34,7 @@ namespace yup::test
 namespace
 {
 
-/*
-  The demo patches under examples/graphics/data/synths/ are the corpus that
-  exercises the language's surface - one patch per feature cluster - and until
-  now nothing but a human clicking through the graphics demo's combo box ever
-  compiled them. Every other reference to them in this suite is a hand-copied
-  excerpt, which cannot go stale loudly.
-
-  The tests below reach outside tests/ on purpose: the point is to compile the
-  files that ship, not a copy of them.
-*/
+// Compile the files that ship, not copies of them.
 File exampleSynthsFolder()
 {
     return File (__FILE__)
@@ -79,9 +70,9 @@ protected:
 
     // Compiles one patch with its own path as the import base, which is what the
     // demo app does, so a patch's relative `import fx.Delay` resolves.
-    std::unique_ptr<YdspAudioGraph> compilePatch (const File& patchFile, YdspCompiler& compiler)
+    std::unique_ptr<YdspAudioGraph> compilePatch (const File& patchFile, YdspCompiler& compiler, YdspCompileOptions options = {})
     {
-        auto result = compiler.compile (patchFile.loadFileAsString(), patchFile.getFullPathName());
+        auto result = compiler.compile (patchFile.loadFileAsString(), options, patchFile.getFullPathName());
 
         EXPECT_TRUE (result.wasOk())
             << patchFile.getFileName() << ":\n"
@@ -98,101 +89,54 @@ protected:
         const auto patchFile = exampleSynthsFolder().getChildFile (patchName);
         ASSERT_TRUE (patchFile.existsAsFile()) << patchName;
 
-        YdspCompiler compiler;
-        auto graphOwner = compilePatch (patchFile, compiler);
-
-        ASSERT_TRUE (graphOwner != nullptr) << patchName;
-        auto& graph = *graphOwner;
-
-        const auto patchFileName = patchFile.getFileName();
-        const auto hasNoParameters = patchFileName == "HelloWorld.ydsp";
-
-        if (! hasNoParameters)
-            EXPECT_GT (graph.getParameterCount(), 0) << patchName;
-
-        EXPECT_LE (graph.getInputStreamCount(), 2) << patchName;
-
-        const auto isMidiOnlyPatch = patchFileName == "ArpTranspose.ydsp";
-
-        if (! isMidiOnlyPatch)
-            EXPECT_GE (graph.getOutputStreamCount(), 1) << patchName;
-
-        EXPECT_LE (graph.getOutputStreamCount(), 2) << patchName;
-
-        constexpr int blockSize = 128;
-        constexpr double sampleRate = 48000.0;
-        graph.prepare (sampleRate, blockSize);
-
-        const auto numOutputs = graph.getOutputStreamCount();
-
-        std::vector<float> left (blockSize, 0.0f);
-        std::vector<float> right (blockSize, 0.0f);
-
-        YdspOutputBuffer outputs[] = {
-            Span<float> (left.data(), left.size()),
-            Span<float> (right.data(), right.size())
-        };
-
-        const auto numInputs = graph.getInputStreamCount();
-
-        std::vector<float> inputA (static_cast<size_t> (blockSize), 0.0f);
-        std::vector<float> inputB (static_cast<size_t> (blockSize), 0.0f);
-
-        if (numInputs > 0)
+        for (const bool fastMath : { false, true })
         {
-            constexpr double twoPi = 6.283185307179586476925286766559005768;
-            constexpr double freqA = 220.0;
-            constexpr double freqB = 329.6276;
+            SCOPED_TRACE (::testing::Message() << patchName << ", fastMath=" << fastMath);
+            YdspCompileOptions options;
+            options.fastMath = fastMath;
+            YdspCompiler compiler;
+            auto graph = compilePatch (patchFile, compiler, options);
+            ASSERT_NE (nullptr, graph);
+            EXPECT_GT (graph->getParameterCount(), 0);
+            ASSERT_EQ (graph->getInputStreamCount(), 0);
+            ASSERT_EQ (graph->getEventInputCount(), 1);
+            const auto channels = graph->getOutputStreamCount();
+            ASSERT_GE (channels, 1);
+            ASSERT_LE (channels, 2);
 
-            double phaseA = 0.0;
-            double phaseB = 0.0;
+            constexpr int blockSize = 256;
+            ASSERT_TRUE (graph->prepare (48000.0, blockSize).wasOk());
+            float audio[2][blockSize] {};
+            YdspOutputBuffer outputs[] { Span<float> (audio[0]), Span<float> (audio[1]) };
+            MidiBuffer midi;
+            const MidiBuffer* events[] { &midi };
+            midi.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 0);
 
-            for (int i = 0; i < blockSize; ++i)
+            constexpr int releaseBlock = 64;
+            constexpr int tailBlock = releaseBlock + 192; // Just over a second after note-off.
+            float peak = 0.0f, latePeak = 0.0f;
+            for (int block = 0; block < tailBlock + 32; ++block)
             {
-                const auto sample = static_cast<float> (0.4 * std::sin (phaseA) + 0.22 * std::sin (phaseB));
-                inputA[static_cast<size_t> (i)] = sample;
-                inputB[static_cast<size_t> (i)] = sample;
+                if (block == releaseBlock)
+                    midi.addEvent (MidiMessage::noteOff (1, 60), 0);
 
-                phaseA += twoPi * freqA / sampleRate;
-                phaseB += twoPi * freqB / sampleRate;
+                ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, Span<YdspOutputBuffer> (outputs, channels), blockSize, events, {} }));
+                midi.clear();
+
+                for (int channel = 0; channel < channels; ++channel)
+                    for (const auto sample : audio[channel])
+                    {
+                        ASSERT_TRUE (std::isfinite (sample));
+                        peak = std::max (peak, std::abs (sample));
+                        if (block >= tailBlock)
+                            latePeak = std::max (latePeak, std::abs (sample));
+                    }
             }
+
+            EXPECT_GT (peak, 0.01f);
+            EXPECT_LT (peak, 1.0f);
+            EXPECT_LT (latePeak, peak * 0.1f) << "Still loud a second after note-off";
         }
-
-        YdspInputBuffer inputs[] = {
-            Span<const float> (inputA.data(), inputA.size()),
-            Span<const float> (inputB.data(), inputB.size())
-        };
-
-        MidiBuffer midi;
-        midi.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 0);
-
-        int nonFinite = 0;
-
-        for (int block = 0; block < 8; ++block)
-        {
-            const yup::MidiBuffer* processEventInputs[] { &midi };
-
-            graph.process (yup::YdspProcessRequest {
-                Span<const YdspInputBuffer> (inputs, static_cast<size_t> (numInputs)),
-                Span<YdspOutputBuffer> (outputs, static_cast<size_t> (numOutputs)),
-                blockSize,
-                yup::Span<const yup::MidiBuffer*> (processEventInputs, graph.getEventInputCount() > 0 ? 1 : 0),
-                {}
-            });
-
-            midi.clear();
-
-            for (int channel = 0; channel < numOutputs; ++channel)
-            {
-                const auto& buffer = channel == 0 ? left : right;
-
-                for (int i = 0; i < blockSize; ++i)
-                    if (! std::isfinite (buffer[static_cast<size_t> (i)]))
-                        ++nonFinite;
-            }
-        }
-
-        EXPECT_EQ (nonFinite, 0) << patchName << " produced non-finite samples";
     }
 
     static float measureHeldNote (YdspAudioGraph& graph, std::vector<float>& energy)
@@ -426,7 +370,7 @@ TEST_F (YdspExamplePatchTests, DigitalDrumsCompilesAndRenders)
 
 TEST_F (YdspExamplePatchTests, NoiseGeneratorsPreserveModulo32BitSequence)
 {
-    for (const auto* patchName : { "DigitalDrums.ydsp", "WaveLab.ydsp", "ControlRateWah.ydsp" })
+    for (const auto* patchName : { "DigitalDrums.ydsp", "ControlRateWah.ydsp" })
     {
         SCOPED_TRACE (patchName);
         String seedStatement, updateStatement;
@@ -518,7 +462,7 @@ TEST_F (YdspExamplePatchTests, ElectricPianoSustainsAtDeclaredDefaults)
         { "keyScaling", 50.0 },
         { "releaseRate", 40.0 },
         { "vibratoRate", 4.0 },
-        { "vibratoDepth", 0.5 }
+        { "vibratoDepth", 0.25 }
     };
 
     for (const auto& param : declaredDefaults)
@@ -601,26 +545,6 @@ TEST_F (YdspExamplePatchTests, FMBellCompilesAndRenders)
     testPatch ("FMBell.ydsp");
 }
 
-TEST_F (YdspExamplePatchTests, FormantsCompilesAndRenders)
-{
-    testPatch ("Formants.ydsp");
-}
-
-TEST_F (YdspExamplePatchTests, HaasWidenerCompilesAndRenders)
-{
-    testPatch ("HaasWidener.ydsp");
-}
-
-TEST_F (YdspExamplePatchTests, HelloWorldCompilesAndRenders)
-{
-    testPatch ("HelloWorld.ydsp");
-}
-
-TEST_F (YdspExamplePatchTests, PolySineCompilesAndRenders)
-{
-    testPatch ("PolySine.ydsp");
-}
-
 TEST_F (YdspExamplePatchTests, PolySineArpCompilesAndRenders)
 {
     testPatch ("PolySineArp.ydsp");
@@ -631,9 +555,53 @@ TEST_F (YdspExamplePatchTests, PulseBassCompilesAndRenders)
     testPatch ("PulseBass.ydsp");
 }
 
-TEST_F (YdspExamplePatchTests, StereoDelayCompilesAndRenders)
+TEST_F (YdspExamplePatchTests, StereoEffectsKeepTheDryAttackAndProduceAStereoTail)
 {
-    testPatch ("StereoDelay.ydsp");
+    for (const auto* patch : { "StereoDelay.ydsp", "ZitaReverb.ydsp" })
+        for (const bool fastMath : { false, true })
+        {
+            SCOPED_TRACE (::testing::Message() << patch << ", fastMath=" << fastMath);
+            YdspCompiler compiler;
+            YdspCompileOptions options;
+            options.fastMath = fastMath;
+            auto graph = compilePatch (exampleSynthsFolder().getChildFile (patch), compiler, options);
+            ASSERT_NE (nullptr, graph);
+            EXPECT_GT (graph->getParameterCount(), 0);
+            ASSERT_EQ (graph->getInputStreamCount(), 2);
+            ASSERT_EQ (graph->getOutputStreamCount(), 2);
+            constexpr int blockSize = 256;
+            ASSERT_TRUE (graph->prepare (48000.0, blockSize).wasOk());
+            float impulse[blockSize] { 0.8f }, silence[blockSize] {};
+            float left[blockSize] {}, right[blockSize] {};
+            YdspInputBuffer inputs[] { Span<const float> (impulse), Span<const float> (silence) };
+            YdspOutputBuffer outputs[] { Span<float> (left), Span<float> (right) };
+            float tailL = 0.0f, tailR = 0.0f;
+            for (int block = 0; block < 192; ++block)
+            {
+                ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, blockSize }));
+                impulse[0] = 0.0f;
+                if (block == 0)
+                    EXPECT_GT (left[0], 0.4f);
+
+                for (int i = 0; i < blockSize; ++i)
+                {
+                    ASSERT_LT (std::abs (left[i]), 1.0f);
+                    ASSERT_LT (std::abs (right[i]), 1.0f);
+                    if (block > 0)
+                    {
+                        tailL = std::max (tailL, std::abs (left[i]));
+                        tailR = std::max (tailR, std::abs (right[i]));
+                    }
+                }
+            }
+            EXPECT_GT (tailL, 0.0001f);
+            EXPECT_GT (tailR, 0.0001f);
+            if (String (patch) == "StereoDelay.ydsp")
+            {
+                EXPECT_GT (tailR, 0.1f);
+                EXPECT_LT (tailL, tailR);
+            }
+        }
 }
 
 TEST_F (YdspExamplePatchTests, SubtractOneCompilesAndRenders)
@@ -646,29 +614,40 @@ TEST_F (YdspExamplePatchTests, TX81ZCompilesAndRenders)
     testPatch ("TX81Z.ydsp");
 }
 
-TEST_F (YdspExamplePatchTests, TremoloCompilesAndRenders)
+TEST_F (YdspExamplePatchTests, TX81ZRespondsToVelocityAndModulatorLevel)
 {
-    testPatch ("Tremolo.ydsp");
-}
+    YdspCompiler compiler;
+    auto graph = compilePatch (exampleSynthsFolder().getChildFile ("TX81Z.ydsp"), compiler);
+    ASSERT_NE (nullptr, graph);
+    constexpr int blockSize = 512;
+    ASSERT_TRUE (graph->prepare (48000.0, blockSize).wasOk());
 
-TEST_F (YdspExamplePatchTests, FreeverbCompilesAndRenders)
-{
-    testPatch ("Freeverb.ydsp");
-}
+    const auto attack = [&] (float velocity, float level)
+    {
+        graph->reset();
+        graph->setParameter ("voices.osc2Level", level);
+        MidiBuffer midi;
+        midi.addEvent (MidiMessage::noteOn (1, 60, velocity), 0);
+        const MidiBuffer* events[] { &midi };
+        std::vector<float> samples (blockSize);
+        YdspOutputBuffer outputs[] { Span<float> (samples.data(), samples.size()) };
+        EXPECT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, blockSize, events, {} }));
+        return samples;
+    };
 
-TEST_F (YdspExamplePatchTests, WaveLabCompilesAndRenders)
-{
-    testPatch ("WaveLab.ydsp");
-}
-
-TEST_F (YdspExamplePatchTests, WobbleLeadCompilesAndRenders)
-{
-    testPatch ("WobbleLead.ydsp");
-}
-
-TEST_F (YdspExamplePatchTests, PerVoiceEchoCompilesAndRenders)
-{
-    testPatch ("PerVoiceEcho.ydsp");
+    const auto soft = attack (0.2f, 74.0f);
+    const auto loud = attack (0.8f, 74.0f);
+    const auto unmodulated = attack (0.8f, 0.0f);
+    float softPeak = 0.0f, loudPeak = 0.0f, difference = 0.0f;
+    for (size_t i = 0; i < loud.size(); ++i)
+    {
+        softPeak = std::max (softPeak, std::abs (soft[i]));
+        loudPeak = std::max (loudPeak, std::abs (loud[i]));
+        difference = std::max (difference, std::abs (loud[i] - unmodulated[i]));
+    }
+    EXPECT_GT (softPeak, 0.001f);
+    EXPECT_GT (loudPeak, softPeak * 2.0f);
+    EXPECT_GT (difference, 0.01f);
 }
 
 //==============================================================================

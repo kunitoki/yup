@@ -1,0 +1,80 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #21182b, #efb7eb, #a8b3bf, #f1f5fa, #4c3759;
+    background: #21182b;
+    surface: #32243e;
+    surfaceRaised: #4c3759;
+    outline: #495364;
+    accent: #efb7eb;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+component Equalizer : Component {
+    property lowFrequency: number = 400;
+    property highFrequency: number = 4000;
+    property lowGain: number = 0;
+    property highGain: number = 0;
+}
+
+drawing Bands {
+    let w: bounds.width;
+    let y: bounds.center.y;
+    let x1: log (lowFrequency / 20) / log (1000);
+    let x2: log (highFrequency / 20) / log (1000);
+    let scale: bounds.height / 34;
+    line { from: point (bounds.x, y); to: point (bounds.right, y); stroke: palette.outline; strokeWidth: 1; }
+    repeat i in 0 .. 101 {
+        let p: i / 100.0;
+        let a: (p - x1) * 12;
+        let b: (p - x2) * 12;
+        let gain: lowGain * exp (-a * a) + highGain * exp (-b * b);
+        let x: bounds.x + w * p;
+        vertex { id: curve; at: point (x, y - scale * clamp (gain, -15, 15)); base: point (x, y);
+                 fill: palette.accent.withAlpha (0.2); stroke: palette.accent; strokeWidth: 2; }
+    }
+    circle { center: point (bounds.x + x1 * w, y - scale * lowGain); radius: 4; fill: palette.text; }
+    circle { center: point (bounds.x + x2 * w, y - scale * highGain); radius: 4; fill: palette.accent; }
+}
+
+style {
+    Panel { palette: Studio; }
+    Equalizer { drawing: Bands; }
+}
+
+Panel {
+    product: "ZITA  /  SPACE";
+    engine: "STEREO REVERB     +     DUAL EQ";
+    Rack {
+        Bank {
+            heading: "DECAY";
+            Dial { id: fx_rtLow; caption: "Low RT60"; value <=> params.fx_rtLow; reading: display.fx_rtLow; }
+            Dial { id: fx_crossover; caption: "Split"; value <=> params.fx_crossover; reading: display.fx_crossover; }
+            Dial { id: fx_rtMid; caption: "Mid RT60"; value <=> params.fx_rtMid; reading: display.fx_rtMid; }
+        }
+    }
+    Rack {
+        Bank {
+            heading: "REFLECTIONS";
+            Dial { id: fx_predelay; caption: "Pre delay"; value <=> params.fx_predelay; reading: display.fx_predelay; }
+            Dial { id: fx_damping; caption: "Damping"; value <=> params.fx_damping; reading: display.fx_damping; }
+            Dial { id: fx_mix; caption: "Mix"; value <=> params.fx_mix; reading: display.fx_mix; }
+        }
+    }
+    Equalizer { lowFrequency: params.fx_eq1Freq; lowGain: params.fx_eq1Gain;
+                highFrequency: params.fx_eq2Freq; highGain: params.fx_eq2Gain; preferredHeight: 66; }
+    Rack {
+        Bank {
+            heading: "EQ  /  I";
+            Dial { id: fx_eq1Freq; caption: "Frequency"; value <=> params.fx_eq1Freq; reading: display.fx_eq1Freq; }
+            Dial { id: fx_eq1Gain; caption: "Gain"; value <=> params.fx_eq1Gain; reading: display.fx_eq1Gain; }
+        }
+        Bank {
+            heading: "EQ  /  II";
+            Dial { id: fx_eq2Freq; caption: "Frequency"; value <=> params.fx_eq2Freq; reading: display.fx_eq2Freq; }
+            Dial { id: fx_eq2Gain; caption: "Gain"; value <=> params.fx_eq2Gain; reading: display.fx_eq2Gain; }
+        }
+    }
+}

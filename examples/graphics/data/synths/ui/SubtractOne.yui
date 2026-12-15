@@ -1,0 +1,103 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #201a1a, #ffa58b, #a8b3bf, #f1f5fa, #493b3e;
+    background: #201a1a;
+    surface: #302729;
+    surfaceRaised: #493b3e;
+    outline: #495364;
+    accent: #ffa58b;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "SUBTRACT  /  ONE";
+    engine: "THREE OSCILLATORS     +     DUAL ADSR";
+    TabComponent {
+        flexGrow: 1;
+        Column {
+            id: osc;
+            title: "Oscillators";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "OSC 1";
+                    Dial { id: voice_vco1Shape; caption: "Shape"; value <=> params.voice_vco1Shape; reading: display.voice_vco1Shape; }
+                    Dial { id: voice_vco1Semitones; caption: "Semitones"; value <=> params.voice_vco1Semitones; reading: display.voice_vco1Semitones; }
+                    Dial { id: voice_vco1Detune; caption: "Fine"; value <=> params.voice_vco1Detune; reading: display.voice_vco1Detune; }
+                    Dial { id: voice_vco1Level; caption: "Level"; value <=> params.voice_vco1Level; reading: display.voice_vco1Level; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "OSC 2";
+                    Dial { id: voice_vco2Shape; caption: "Shape"; value <=> params.voice_vco2Shape; reading: display.voice_vco2Shape; }
+                    Dial { id: voice_vco2Semitones; caption: "Semitones"; value <=> params.voice_vco2Semitones; reading: display.voice_vco2Semitones; }
+                    Dial { id: voice_vco2Detune; caption: "Fine"; value <=> params.voice_vco2Detune; reading: display.voice_vco2Detune; }
+                    Dial { id: voice_vco2Level; caption: "Level"; value <=> params.voice_vco2Level; reading: display.voice_vco2Level; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "OSC 3";
+                    Dial { id: voice_vco3Shape; caption: "Shape"; value <=> params.voice_vco3Shape; reading: display.voice_vco3Shape; }
+                    Dial { id: voice_vco3Semitones; caption: "Semitones"; value <=> params.voice_vco3Semitones; reading: display.voice_vco3Semitones; }
+                    Dial { id: voice_vco3Detune; caption: "Fine"; value <=> params.voice_vco3Detune; reading: display.voice_vco3Detune; }
+                    Dial { id: voice_vco3Level; caption: "Level"; value <=> params.voice_vco3Level; reading: display.voice_vco3Level; }
+                }
+            }
+        }
+        Column {
+            id: env;
+            title: "Envelopes";
+            gap: 8;
+            Contour { rise: voice_ampAttack.normalized; fall: voice_ampDecay.normalized; hold: voice_ampSustain.normalized; tail: voice_ampRelease.normalized; }
+            Rack {
+                Bank {
+                    heading: "AMPLITUDE";
+                    Dial { id: voice_ampAttack; caption: "Attack"; value <=> params.voice_ampAttack; reading: display.voice_ampAttack; }
+                    Dial { id: voice_ampDecay; caption: "Decay"; value <=> params.voice_ampDecay; reading: display.voice_ampDecay; }
+                    Dial { id: voice_ampSustain; caption: "Sustain"; value <=> params.voice_ampSustain; reading: display.voice_ampSustain; }
+                    Dial { id: voice_ampRelease; caption: "Release"; value <=> params.voice_ampRelease; reading: display.voice_ampRelease; }
+                }
+            }
+            Contour { rise: voice_filterAttack.normalized; fall: voice_filterDecay.normalized; hold: voice_filterSustain.normalized; tail: voice_filterRelease.normalized; }
+            Rack {
+                Bank {
+                    heading: "FILTER";
+                    Dial { id: voice_filterAttack; caption: "Attack"; value <=> params.voice_filterAttack; reading: display.voice_filterAttack; }
+                    Dial { id: voice_filterDecay; caption: "Decay"; value <=> params.voice_filterDecay; reading: display.voice_filterDecay; }
+                    Dial { id: voice_filterSustain; caption: "Sustain"; value <=> params.voice_filterSustain; reading: display.voice_filterSustain; }
+                    Dial { id: voice_filterRelease; caption: "Release"; value <=> params.voice_filterRelease; reading: display.voice_filterRelease; }
+                }
+            }
+        }
+        Column {
+            id: tone;
+            title: "Tone and glide";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "LADDER";
+                    Dial { id: voice_filterCutoff; caption: "Cutoff"; value <=> params.voice_filterCutoff; reading: display.voice_filterCutoff; }
+                    Dial { id: voice_filterResonance; caption: "Resonance"; value <=> params.voice_filterResonance; reading: display.voice_filterResonance; }
+                    Dial { id: voice_filterEgInt; caption: "Envelope"; value <=> params.voice_filterEgInt; reading: display.voice_filterEgInt; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "MASTER";
+                    Dial { id: voice_masterGain; caption: "Gain"; value <=> params.voice_masterGain; reading: display.voice_masterGain; }
+                    Dial { id: voice_masterOctave; caption: "Octave"; value <=> params.voice_masterOctave; reading: display.voice_masterOctave; }
+                    Dial { id: voice_masterGlide; caption: "Glide"; value <=> params.voice_masterGlide; reading: display.voice_masterGlide; }
+                }
+            }
+        }
+    }
+}

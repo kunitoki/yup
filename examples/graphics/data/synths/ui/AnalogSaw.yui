@@ -1,0 +1,99 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #18161a, #ffb766, #a8b3bf, #f1f5fa, #443b39;
+    background: #18161a;
+    surface: #282428;
+    surfaceRaised: #443b39;
+    outline: #495364;
+    accent: #ffb766;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "ANALOG  /  07";
+    engine: "UNISON     +     STATE VARIABLE FILTER";
+    TabComponent {
+        flexGrow: 1;
+        Column {
+            id: source;
+            title: "Voice";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "SEVEN SAWS";
+                    flexGrow: 2;
+                    Dial { id: voices_detune; caption: "Spread"; value <=> params.voices_detune; reading: display.voices_detune; }
+                    Dial { id: voices_unisonMix; caption: "Blend"; value <=> params.voices_unisonMix; reading: display.voices_unisonMix; }
+                }
+                Bank {
+                    heading: "LOW PASS";
+                    flexGrow: 3;
+                    Dial { id: voices_cutoff; caption: "Cutoff"; value <=> params.voices_cutoff; reading: display.voices_cutoff; }
+                    Dial { id: voices_resonance; caption: "Resonance"; value <=> params.voices_resonance; reading: display.voices_resonance; }
+                    Dial { id: voices_keyTrack; caption: "Tracking"; value <=> params.voices_keyTrack; reading: display.voices_keyTrack; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "FILTER ENV";
+                    flexGrow: 3;
+                    Dial { id: voices_filterAmount; caption: "Depth"; value <=> params.voices_filterAmount; reading: display.voices_filterAmount; }
+                    Dial { id: voices_filterDecay; caption: "Decay"; value <=> params.voices_filterDecay; reading: display.voices_filterDecay; }
+                    Dial { id: voices_filterSustain; caption: "Sustain"; value <=> params.voices_filterSustain; reading: display.voices_filterSustain; }
+                }
+                Bank {
+                    heading: "AMPLITUDE";
+                    flexGrow: 4;
+                    Dial { id: voices_attack; caption: "Attack"; value <=> params.voices_attack; reading: display.voices_attack; }
+                    Dial { id: voices_decay; caption: "Decay"; value <=> params.voices_decay; reading: display.voices_decay; }
+                    Dial { id: voices_sustain; caption: "Sustain"; value <=> params.voices_sustain; reading: display.voices_sustain; }
+                    Dial { id: voices_release; caption: "Release"; value <=> params.voices_release; reading: display.voices_release; }
+                }
+            }
+            Contour { rise: voices_attack.normalized; fall: voices_decay.normalized; hold: voices_sustain.normalized; tail: voices_release.normalized; }
+        }
+        Column {
+            id: bus;
+            title: "Master bus";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "SATURATION";
+                    Dial { id: distortion_drive; caption: "Drive"; value <=> params.distortion_drive; reading: display.distortion_drive; }
+                    Dial { id: distortion_tone; caption: "Tone"; value <=> params.distortion_tone; reading: display.distortion_tone; }
+                    Dial { id: distortion_mix; caption: "Mix"; value <=> params.distortion_mix; reading: display.distortion_mix; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "COMPRESSOR";
+                    Dial { id: master_compressor_threshold; caption: "Threshold"; value <=> params.master_compressor_threshold; reading: display.master_compressor_threshold; }
+                    Dial { id: master_compressor_ratio; caption: "Ratio"; value <=> params.master_compressor_ratio; reading: display.master_compressor_ratio; }
+                    Dial { id: master_compressor_attack; caption: "Attack"; value <=> params.master_compressor_attack; reading: display.master_compressor_attack; }
+                    Dial { id: master_compressor_release; caption: "Release"; value <=> params.master_compressor_release; reading: display.master_compressor_release; }
+                    Dial { id: master_compressor_makeup; caption: "Makeup"; value <=> params.master_compressor_makeup; reading: display.master_compressor_makeup; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "REVERB";
+                    Dial { id: master_reverb_roomSize; caption: "Size"; value <=> params.master_reverb_roomSize; reading: display.master_reverb_roomSize; }
+                    Dial { id: master_reverb_damping; caption: "Damping"; value <=> params.master_reverb_damping; reading: display.master_reverb_damping; }
+                    Dial { id: master_reverb_mix; caption: "Wet"; value <=> params.master_reverb_mix; reading: display.master_reverb_mix; }
+                }
+                Bank {
+                    heading: "RETURN";
+                    flexGrow: 0.4;
+                    Dial { id: master_dryWet_mix; caption: "Blend"; value <=> params.master_dryWet_mix; reading: display.master_dryWet_mix; }
+                }
+            }
+        }
+    }
+}

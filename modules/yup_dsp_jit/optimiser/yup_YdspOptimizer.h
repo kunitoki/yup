@@ -196,6 +196,10 @@ public:
     void setTargetHasVectorRamp (bool isSupported) noexcept { targetHasVectorRamp = isSupported; }
 
     //==============================================================================
+    /** Applies target flags, scalar simplification and SSA optimization, returning
+        to non-SSA form before sample-loop or cross-voice transforms diverge. */
+    void runScalarPasses (YdspIrFunction& fn);
+
     /** Converts the function into pruned SSA form using Cytron-style iterated
         dominance frontiers and `YdspIrOp::phi` join nodes.
 

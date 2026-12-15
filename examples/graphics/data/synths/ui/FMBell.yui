@@ -1,0 +1,49 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #101c30, #8fcfff, #a8b3bf, #f1f5fa, #2c4262;
+    background: #101c30;
+    surface: #1a2a44;
+    surfaceRaised: #2c4262;
+    outline: #495364;
+    accent: #8fcfff;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "GLASS  /  FM";
+    engine: "FOUR OPERATORS     +     SPACE";
+    Label { class: heading; preferredHeight: 22; justification: center; text: params.voices_algorithm == 0 ? "4 > 3 > 2 > 1" : (params.voices_algorithm == 1 ? "4 > 3     +     2 > 1" : (params.voices_algorithm == 2 ? "4 > ( 1   2   3 )" : "1   +   2   +   3   +   4")); }
+    Rack {
+        Bank {
+            heading: "ROUTING";
+            Dial { id: voices_algorithm; caption: "Topology"; value <=> params.voices_algorithm; reading: display.voices_algorithm; }
+            Dial { id: voices_index; caption: "Index"; value <=> params.voices_index; reading: display.voices_index; }
+            Dial { id: voices_feedback; caption: "Feedback"; value <=> params.voices_feedback; reading: display.voices_feedback; }
+        }
+        Bank {
+            heading: "RATIOS";
+            Dial { id: voices_ratio2; caption: "OP 2"; value <=> params.voices_ratio2; reading: display.voices_ratio2; }
+            Dial { id: voices_ratio3; caption: "OP 3"; value <=> params.voices_ratio3; reading: display.voices_ratio3; }
+            Dial { id: voices_ratio4; caption: "OP 4"; value <=> params.voices_ratio4; reading: display.voices_ratio4; }
+        }
+    }
+    Rack {
+        Bank {
+            heading: "ENVELOPES";
+            Dial { id: voices_decay; caption: "Strike"; value <=> params.voices_decay; reading: display.voices_decay; }
+            Dial { id: voices_tail; caption: "Ring"; value <=> params.voices_tail; reading: display.voices_tail; }
+        }
+        Bank {
+            heading: "ROOM";
+            Dial { id: space; caption: "Space"; value <=> params.space; reading: display.space; }
+            Dial { id: reverb_damping; caption: "Damping"; value <=> params.reverb_damping; reading: display.reverb_damping; }
+        }
+    }
+}

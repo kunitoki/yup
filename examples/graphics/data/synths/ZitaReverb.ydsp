@@ -17,14 +17,14 @@ processor ZitaReverbEffect {
     output stream outR;
     input parameter float predelay = 40.0 [[ name: "Pre Delay", min: 20.0, max: 100.0, unit: "ms" ]];
     input parameter float crossover = 200.0 [[ name: "Crossover", min: 50.0, max: 1000.0, unit: "Hz" ]];
-    input parameter float rtLow = 3.0 [[ name: "Low RT60", min: 1.0, max: 8.0, unit: "s" ]];
+    input parameter float rtLow = 2.4 [[ name: "Low RT60", min: 1.0, max: 8.0, unit: "s" ]];
     input parameter float rtMid = 2.0 [[ name: "Mid RT60", min: 1.0, max: 8.0, unit: "s" ]];
     input parameter float damping = 6.0 [[ name: "HF Damping", min: 1.5, max: 24.0, unit: "kHz" ]];
     input parameter float eq1Freq = 400.0 [[ name: "EQ1 Freq", min: 40.0, max: 2500.0, unit: "Hz" ]];
     input parameter float eq1Gain = 0.0 [[ name: "EQ1 Gain", min: -15.0, max: 15.0, unit: "dB" ]];
     input parameter float eq2Freq = 4000.0 [[ name: "EQ2 Freq", min: 160.0, max: 10000.0, unit: "Hz" ]];
     input parameter float eq2Gain = 0.0 [[ name: "EQ2 Gain", min: -15.0, max: 15.0, unit: "dB" ]];
-    input parameter float mix = 50.0 [[ name: "Mix", min: 0.0, max: 100.0, unit: "%" ]];
+    input parameter float mix = 32.0 [[ name: "Mix", min: 0.0, max: 100.0, unit: "%" ]];
     state float predelayL[19200];
     state float predelayR[19200];
     state int predelayPos;

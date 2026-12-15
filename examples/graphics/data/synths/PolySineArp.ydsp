@@ -1,22 +1,16 @@
 /*
-  Wires the corpus's flagship MIDI-only processor into an existing voice bank:
-  `midi.Arp` collects every held note - single notes or chords - and steps
-  through them up, down or up-down at its `rate`, routed straight onto
-  `PolySine`'s own `SineVoice` bank through its `midi` event input, then
-  through the same delay `PolySine` itself uses.
-
-  The graph's one host-facing event input, `midiIn`, is wired explicitly to
-  `arp` alone: `voices` hears no host notes directly, only arp's re-emitted,
-  arpeggiated ones.
+  Only the arpeggiator receives host MIDI. It walks the held notes up, down
+  or both ways and sends its own note events to the eight sine voices.
+  The voices share one distortion and delay after the bank sums them.
 */
 
 import fx.Delay as fx;
 import fx.Distortion as dist;
 import midi.Arp as arpLib;
-import PolySine as poly;
+import voices.SineVoice as poly;
 
-declare name "Arp Poly Sine";
-declare description "PolySine's SineVoice bank driven by the round-robin midi.Arp processor.";
+declare name "Poly Sine Arp";
+declare description "Eight sine voices driven by a MIDI arpeggiator, with soft saturation and echo.";
 
 graph ArpPolySine {
     input event midiIn;
@@ -25,7 +19,7 @@ graph ArpPolySine {
     node arp = arpLib.Arp;
     node voices = poly.SineVoice[8];
     node dist = dist.Distortion (drive = 1.0, tone = 0.5, mix = 0.2);
-    node delay = fx.Delay (time = 0.35, feedback = 0.4, damping = 0.5, mix = 0.28);
+    node delay = fx.Delay (time = 0.3125, feedback = 0.28, damping = 0.55, mix = 0.18);
 
     connection {
         midiIn -> arp.midiIn;

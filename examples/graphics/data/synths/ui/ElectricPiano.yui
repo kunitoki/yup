@@ -1,0 +1,45 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #101e22, #71e5cd, #a8b3bf, #f1f5fa, #2a4449;
+    background: #101e22;
+    surface: #182e32;
+    surfaceRaised: #2a4449;
+    outline: #495364;
+    accent: #71e5cd;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "TINE  /  32";
+    engine: "ADDITIVE ELECTRIC PIANO";
+    Rack {
+        Bank {
+            heading: "TOUCH";
+            Dial { id: brightness; caption: "Brightness"; value <=> params.brightness; reading: display.brightness; }
+            Dial { id: velocitySensitivity; caption: "Velocity"; value <=> params.velocitySensitivity; reading: display.velocitySensitivity; }
+            Dial { id: keyScaling; caption: "Key scale"; value <=> params.keyScaling; reading: display.keyScaling; }
+        }
+    }
+    Rack {
+        Bank {
+            heading: "RESONATORS";
+            flexGrow: 3;
+            Strip { id: decayRate; caption: "Decay"; value <=> params.decayRate; reading: display.decayRate; }
+            Strip { id: harmonicDecayRate; caption: "Harmonics"; value <=> params.harmonicDecayRate; reading: display.harmonicDecayRate; }
+            Strip { id: releaseRate; caption: "Release"; value <=> params.releaseRate; reading: display.releaseRate; }
+        }
+        Bank {
+            heading: "VIBRATO";
+            flexGrow: 2;
+            Dial { id: vibratoRate; caption: "Rate"; value <=> params.vibratoRate; reading: display.vibratoRate; }
+            Dial { id: vibratoDepth; caption: "Depth"; value <=> params.vibratoDepth; reading: display.vibratoDepth; }
+        }
+    }
+}

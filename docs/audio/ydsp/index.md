@@ -13,6 +13,21 @@ the audio thread calls.
 **Modules covered:** `yup_dsp_jit`, with the `asmjit_library` and
 `sleef_library` third-party modules and the `yup_dsp_compiler` host tool.
 
+## Play and edit a patch
+
+Open **YDSP Synths** in the graphics example. Choose an instrument and play
+the keyboard or a MIDI input. For Stereo Delay and Zita Reverb, select an
+audio source instead. Each panel controls the running graph.
+
+In **Editor**, change the source and press **Compile**. Fast Math starts on.
+Switch it off for stricter arithmetic on the next compile or patch load.
+The setting and successful edits last for this session. A compile error
+leaves the previous sound playing.
+
+The panels live in `examples/graphics/data/synths/ui/` beside the patch
+collection. If you add, remove or rename a parameter, the demo can use
+generated controls instead, so you can try changes without editing YUI.
+
 ## Why a language
 
 The [`yup_dsp`](../dsp/index.md) classes are C++ building blocks you assemble by

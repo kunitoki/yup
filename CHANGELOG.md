@@ -69,6 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Graphics
 
+- The YDSP demo pairs 11 retuned instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
 - Added `EdgeSpacing<ValueType>`, a value type holding per-edge `left`, `top`, `right` and `bottom` amounts for margins, paddings, insets and borders. It applies to a rectangle through `subtractedFrom` / `addedTo`, and `Rectangle::reduced` / `enlarged` gained overloads taking it.
 - Animated paints: `Graphics::setFillSource` / `setStrokeSource` fill and stroke with a `PaintSource`, content drawn live into an offscreen canvas sized from its on-screen size and redrawn only after `markDirty()`, and `setFillTexture` / `setStrokeTexture` paint with a `GpuTexture` without a CPU copy. Bound in Python. The Paths demo gains an animated paint kind.
 - Added `FilterGraph`, the primitives of an SVG `<filter>` (blur, offset, flood, color matrix, composite, blend, morphology, merge, lighting, displacement map, drop shadow) run on the GPU: `PaintSource::setFilter` filters the content of a source and `Graphics::drawSource` draws it. `Drawable` now paints filtered elements through it, in the region of their filter and with the CSS filter functions, instead of approximating a blur with a feather and ignoring the other primitives. A filter ending with an `feBlend` of `BackgroundImage` sets the blend mode the element is painted with. A `shader` primitive runs a `GpuImageShader` on its inputs.

@@ -782,10 +782,6 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
 #endif
 
     fn->name = processor.decl->name + ".batch";
-    fn->fastMath = fastMath;
-    fn->vectorMathEnabled = allowVectorMath;
-    fn->packedFmaAvailable = allowFma;
-    fn->vectorRampAvailable = false;
 
     YdspOptimizer batchOpt (localDiagnostics);
     batchOpt.setFastMath (fastMath);
@@ -799,61 +795,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     batchOpt.setReductionSplittingEnabled (false);
     batchOpt.setContractionEnabled (false);
 
-    const auto simplify = [&]
-    {
-        for (int i = 0; i < 4; ++i)
-        {
-            bool changed = batchOpt.constantFolding (*fn);
-            changed |= batchOpt.algebraicSimplification (*fn);
-            changed |= batchOpt.ifConversion (*fn);
-            changed |= batchOpt.storeToLoadForwarding (*fn);
-            changed |= batchOpt.copyPropagation (*fn);
-            changed |= batchOpt.eliminateProvenBoundsChecks (*fn);
-            changed |= batchOpt.commonSubexpressionElimination (*fn);
-            changed |= batchOpt.deadCodeElimination (*fn);
-
-            if (! changed)
-                break;
-        }
-    };
-
-    simplify();
-
-    if (batchOpt.promoteStateArrays (*fn))
-        simplify();
-
-    batchOpt.constructSsa (*fn);
-
-    for (int i = 0; i < 4; ++i)
-    {
-        bool changed = batchOpt.constantFolding (*fn);
-        changed |= batchOpt.globalValueNumbering (*fn);
-        changed |= batchOpt.storeToLoadForwarding (*fn);
-        changed |= batchOpt.copyPropagation (*fn);
-
-        while (batchOpt.deadCodeElimination (*fn))
-            changed = true;
-
-        if (! changed)
-            break;
-    }
-
-    batchOpt.loopInvariantCodeMotion (*fn);
-    batchOpt.globalValueNumbering (*fn);
-
-    while (batchOpt.deadCodeElimination (*fn)) {}
-
-    batchOpt.destructSsa (*fn);
-
-    if (batchOpt.ifConversion (*fn, true))
-    {
-        batchOpt.loopInvariantCodeMotion (*fn);
-        batchOpt.commonSubexpressionElimination (*fn);
-        batchOpt.deadCodeElimination (*fn);
-    }
-
-    if (fastMath && batchOpt.combineInvariantFactors (*fn))
-        batchOpt.deadCodeElimination (*fn);
+    batchOpt.runScalarPasses (*fn);
 
     if (enableUnrolling)
     {
@@ -1709,6 +1651,25 @@ private:
     int depth = 2;
 };
 
+void registerEventHandler (YdspGraphDescription& description, const YdspIrFunction& handler, int shapeIndex, int function)
+{
+    for (auto& kernel : description.kernels)
+    {
+        if (kernel.processorName != handler.ownerProcessorName)
+            continue;
+
+        auto& tables = kernel.eventHandlerTables;
+        const auto table = std::find_if (tables.begin(), tables.end(), [&] (const auto& candidate)
+        {
+            return candidate.inputName == handler.eventInputName;
+        });
+
+        auto& input = table != tables.end() ? *table : tables.emplace_back (YdspGraphDescription::EventHandlerTable { handler.eventInputName });
+        input.handlers[static_cast<size_t> (shapeIndex)] = function;
+        return;
+    }
+}
+
 //==============================================================================
 // Writes the kernels of a program as C, and the class describing it as C++.
 
@@ -1819,25 +1780,7 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
         if (function < 0)
             return Result::fail ("Failed to generate an event handler of '" + handler->ownerProcessorName + "'");
 
-        for (auto& info : description.kernels)
-        {
-            if (info.processorName != handler->ownerProcessorName)
-                continue;
-
-            auto table = std::find_if (info.eventHandlerTables.begin(), info.eventHandlerTables.end(), [&] (const YdspGraphDescription::EventHandlerTable& candidate)
-            {
-                return candidate.inputName == handler->eventInputName;
-            });
-
-            if (table == info.eventHandlerTables.end())
-            {
-                info.eventHandlerTables.push_back ({ handler->eventInputName });
-                table = info.eventHandlerTables.end() - 1;
-            }
-
-            table->handlers[static_cast<size_t> (shapeIndex)] = function;
-            break;
-        }
+        registerEventHandler (description, *handler, shapeIndex, function);
     }
 
     // The class names nothing but its own kernels, so it is included without a header of YUP
@@ -3113,27 +3056,7 @@ private:
             const auto handlerIndex = static_cast<int> (kernelTable.size());
             kernelTable.push_back (handlerFn);
 
-            for (auto& info : description.kernels)
-            {
-                if (info.processorName == handler->ownerProcessorName)
-                {
-                    auto table = std::find_if (info.eventHandlerTables.begin(),
-                                               info.eventHandlerTables.end(),
-                                               [&] (const YdspGraphDescription::EventHandlerTable& candidate)
-                                               {
-                        return candidate.inputName == handler->eventInputName;
-                    });
-
-                    if (table == info.eventHandlerTables.end())
-                    {
-                        info.eventHandlerTables.push_back ({ handler->eventInputName });
-                        table = info.eventHandlerTables.end() - 1;
-                    }
-
-                    table->handlers[static_cast<size_t> (shapeIndex)] = handlerIndex;
-                    break;
-                }
-            }
+            registerEventHandler (description, *handler, shapeIndex, handlerIndex);
         }
 
         return Result::ok();

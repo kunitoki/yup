@@ -1,0 +1,51 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #17191d, #ff826c, #a8b3bf, #f1f5fa, #343f4b;
+    background: #17191d;
+    surface: #222831;
+    surfaceRaised: #343f4b;
+    outline: #495364;
+    accent: #ff826c;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "DRUM  /  BUS";
+    engine: "PARALLEL DRIVE     +     LOOKAHEAD";
+    Rack {
+        Bank {
+            heading: "KIT";
+            Dial { id: kit; caption: "Select"; value <=> params.kit; reading: display.kit; }
+        }
+        Bank {
+            heading: "VOICE";
+            flexGrow: 3;
+            Dial { id: voices_tune; caption: "Tune"; value <=> params.voices_tune; reading: display.voices_tune; }
+            Dial { id: voices_decayScale; caption: "Decay"; value <=> params.voices_decayScale; reading: display.voices_decayScale; }
+            Dial { id: voices_tone; caption: "Noise"; value <=> params.voices_tone; reading: display.voices_tone; }
+        }
+    }
+    Rack {
+        Bank {
+            heading: "CLEAN";
+            Strip { id: clean_level; caption: "Level"; value <=> params.clean_level; reading: display.clean_level; }
+        }
+        Bank {
+            heading: "4X DRIVE";
+            flexGrow: 2;
+            Dial { id: drive_drive; caption: "Drive"; value <=> params.drive_drive; reading: display.drive_drive; }
+            Strip { id: drive_level; caption: "Level"; value <=> params.drive_level; reading: display.drive_level; }
+        }
+        Bank {
+            heading: "LIMIT";
+            Strip { id: limiter_ceiling; caption: "Ceiling"; value <=> params.limiter_ceiling; reading: display.limiter_ceiling; }
+        }
+    }
+}

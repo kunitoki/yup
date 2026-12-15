@@ -1,0 +1,55 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #1d172b, #d2a1ff, #a8b3bf, #f1f5fa, #48355c;
+    background: #1d172b;
+    surface: #2c233e;
+    surfaceRaised: #48355c;
+    outline: #495364;
+    accent: #d2a1ff;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "ROUND  /  TRIP";
+    engine: "MIDI ARPEGGIATOR     +     ECHO";
+    Label { class: heading; preferredHeight: 22; justification: center; text: params.arp_mode == 0 ? "1     2     3     4     1     2     3     4" : (params.arp_mode == 1 ? "4     3     2     1     4     3     2     1" : "1     2     3     4     3     2     1     2"); }
+    Rack {
+        Bank {
+            heading: "SEQUENCE";
+            flexGrow: 2;
+            Dial { id: arp_mode; caption: "Direction"; value <=> params.arp_mode; reading: display.arp_mode; }
+            Dial { id: arp_rate; caption: "Rate"; value <=> params.arp_rate; reading: display.arp_rate; }
+        }
+        Bank {
+            heading: "SINE BANK";
+            flexGrow: 3;
+            Dial { id: voices_attack; caption: "Attack"; value <=> params.voices_attack; reading: display.voices_attack; }
+            Dial { id: voices_release; caption: "Release"; value <=> params.voices_release; reading: display.voices_release; }
+            Dial { id: voices_swell; caption: "Pressure"; value <=> params.voices_swell; reading: display.voices_swell; }
+        }
+    }
+    Rack {
+        Bank {
+            heading: "COLOR";
+            flexGrow: 3;
+            Dial { id: dist_drive; caption: "Drive"; value <=> params.dist_drive; reading: display.dist_drive; }
+            Dial { id: dist_tone; caption: "Tone"; value <=> params.dist_tone; reading: display.dist_tone; }
+            Dial { id: dist_mix; caption: "Blend"; value <=> params.dist_mix; reading: display.dist_mix; }
+        }
+        Bank {
+            heading: "ECHO";
+            flexGrow: 4;
+            Dial { id: delay_time; caption: "Time"; value <=> params.delay_time; reading: display.delay_time; }
+            Dial { id: delay_feedback; caption: "Feedback"; value <=> params.delay_feedback; reading: display.delay_feedback; }
+            Dial { id: delay_damping; caption: "Damping"; value <=> params.delay_damping; reading: display.delay_damping; }
+            Dial { id: delay_mix; caption: "Mix"; value <=> params.delay_mix; reading: display.delay_mix; }
+        }
+    }
+}

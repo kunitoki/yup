@@ -1468,8 +1468,10 @@ still runs once per voice under the group's slot table, so per-voice state and
 parameter behavior are unchanged while the intra-group junction stops being a
 per-voice scratch round-trip. Fusion never crosses a group boundary.
 
-`examples/graphics/data/synths/PerVoiceEcho.ydsp` is the worked example: eight
-sine voices, each with its own feedback delay.
+Put a feedback delay **inside** `VoiceChain` to give each voice its own
+delay buffer. Each note then feeds only its own repeats, and the delay runs
+only while that voice is active. Put the delay **after** `voices.out` to
+share one buffer across the mix and let repeats continue after voices stop.
 
 Voice behavior is declared with node annotations:
 

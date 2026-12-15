@@ -21,14 +21,14 @@ processor PulseVoice {
     output stream out;
 
     input parameter float width = 0.3 [[ name: "Pulse Width", min: 0.02, max: 0.98, smoothing: 0.02 ]];
-    input parameter float sub = 0.6 [[ name: "Sub Level", min: 0.0, max: 1.0, smoothing: 0.02 ]];
+    input parameter float sub = 0.7 [[ name: "Sub Level", min: 0.0, max: 1.0, smoothing: 0.02 ]];
     input parameter float cutoff = 220.0 [[ name: "Cutoff", min: 30.0, max: 4000.0 ]];
-    input parameter float resonance = 0.6 [[ name: "Resonance", min: 0.0, max: 0.95, smoothing: 0.02 ]];
+    input parameter float resonance = 0.38 [[ name: "Resonance", min: 0.0, max: 0.95, smoothing: 0.02 ]];
     input parameter float filterAmount = 9.0 [[ name: "Filter Amount", min: 0.0, max: 30.0 ]];
     input parameter float filterDecay = 0.18 [[ name: "Filter Decay", min: 0.005, max: 2.0, unit: "s" ]];
     input parameter float attack = 0.01 [[ name: "Attack", min: 0.001, max: 1.0, unit: "s" ]];
-    input parameter float release = 0.3 [[ name: "Release", min: 0.02, max: 4.0, unit: "s" ]];
-    input parameter float glide = 0.06 [[ name: "Glide", min: 0.001, max: 0.5, unit: "s" ]];
+    input parameter float release = 0.1 [[ name: "Release", min: 0.02, max: 4.0, unit: "s" ]];
+    input parameter float glide = 0.028 [[ name: "Glide", min: 0.001, max: 0.5, unit: "s" ]];
 
     input event midi;
 
@@ -153,7 +153,7 @@ processor PulseVoice {
 
         active = select (abs (env) < 0.000001, 0, 1);
 
-        out = z4 * env * 1.6;
+        out = z4 * env;
     }
 }
 
@@ -162,7 +162,7 @@ graph PulseBass {
     output stream out;
 
     node voices = PulseVoice [[ mode: mono, priority: last ]];
-    node drive = dist.Distortion (drive = 0.0, tone = 0.35, mix = 0.4);
+    node drive = dist.Distortion (drive = 1.5, tone = 0.35, mix = 0.25);
     node compressor = comp.Compressor (threshold = -20.0, ratio = 3.0, attack = 0.005, release = 0.15, makeup = 1.5);
 
     connection {

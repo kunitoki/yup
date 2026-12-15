@@ -1,0 +1,46 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #171e19, #c4e37d, #a8b3bf, #f1f5fa, #354b3c;
+    background: #171e19;
+    surface: #232f27;
+    surfaceRaised: #354b3c;
+    outline: #495364;
+    accent: #c4e37d;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "PLUCK  /  CV";
+    engine: "STRING     +     ENVELOPE FOLLOWER";
+    Rack {
+        Bank {
+            heading: "PLUCKED STRING";
+            flexGrow: 3;
+            Dial { id: voices_damping; caption: "Damping"; value <=> params.voices_damping; reading: display.voices_damping; }
+            Dial { id: voices_decay; caption: "Decay"; value <=> params.voices_decay; reading: display.voices_decay; }
+            Dial { id: voices_mute; caption: "Mute"; value <=> params.voices_mute; reading: display.voices_mute; }
+        }
+        Bank {
+            heading: "FOLLOWER";
+            flexGrow: 2;
+            Dial { id: follower_attack; caption: "Attack"; value <=> params.follower_attack; reading: display.follower_attack; }
+            Dial { id: follower_release; caption: "Release"; value <=> params.follower_release; reading: display.follower_release; }
+        }
+    }
+    Label { class: heading; preferredHeight: 22; justification: center; text: format ("SWEEP     %.0f Hz   -   %.0f Hz", params.wah_baseCutoff, params.wah_baseCutoff + params.wah_sweep); }
+    Rack {
+        Bank {
+            heading: "RESONANT FILTER";
+            Dial { id: wah_baseCutoff; caption: "Base"; value <=> params.wah_baseCutoff; reading: display.wah_baseCutoff; }
+            Dial { id: wah_sweep; caption: "Sweep"; value <=> params.wah_sweep; reading: display.wah_sweep; }
+            Dial { id: wah_resonance; caption: "Resonance"; value <=> params.wah_resonance; reading: display.wah_resonance; }
+        }
+    }
+}
