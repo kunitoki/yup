@@ -74,6 +74,8 @@
 #include "yup_MetaProgramming.cpp"
 #include "yup_MimeTypes.cpp"
 #include "yup_NamedPipe.cpp"
+#include "yup_NamedValueSet.cpp"
+#include "yup_NamedValueSetBenchmark.cpp"
 #include "yup_NormalisableRange.cpp"
 #include "yup_OwnedArray.cpp"
 #include "yup_PerformanceCounter.cpp"
