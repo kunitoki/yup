@@ -199,6 +199,39 @@ processor Saturator {
 }
 ```
 
+#### Compile-time processor parameters
+
+Use a processor constant for a fixed delay, state array size or loop bound.
+Use an `input parameter` for a value the host can change while audio runs.
+
+```ydsp
+let Long = 64;
+processor Echo (N: int = 4) {
+    input stream in;
+    output stream out;
+    input parameter float gain = 1.0;
+    process { out = (in @ N) * gain; }
+}
+graph Pair {
+    input stream x;
+    output stream early, late;
+    node a = Echo;
+    node b = Echo (N = Long, gain = 0.5);
+    connection { x -> a.in; x -> b.in; a.out -> early; b.out -> late; }
+}
+```
+
+`a` delays by four samples and `b` by 64. Only `gain` is automatable.
+Each `int` or `int32` constant requires a non-negative integer literal default.
+Named overrides on nodes and inline processors accept a non-negative int32
+literal or an integer program constant. For arithmetic, define a `let` first.
+Names must not conflict with program constants, built-ins or local declarations.
+Array and delay limits still apply.
+
+Equal settings reuse one processor definition, not its state. The compiler
+allows up to 64 additional specializations across the program beyond the
+first configuration of each processor.
+
 ### 2.1 Endpoints
 
 | Kind | Syntax | Semantics |
@@ -278,7 +311,7 @@ connected to (`<name> -> node.event;` in a `connection { }` block - see
 
 `state` variables persist across blocks. They may be scalars (`float`, `int`)
 or arrays of compile-time constant size (`float buf[256]`, or `float buf[N]`
-for a program constant `N` - see [1.0](#10-program-constants)). State memory is
+for a program or processor constant `N`). State memory is
 allocated once in `YdspAudioGraph::prepare()` and lives for the lifetime of the
 graph, and is zeroed by `prepare()` and `reset()`.
 
@@ -892,10 +925,13 @@ Points to watch:
 ### 2.10 Processor grammar
 
 ```ebnf
-processor_definition = "processor" identifier "{"
+processor_definition = "processor" identifier
+    [ "(" processor_constant { "," processor_constant } ")" ] [ annotations ] "{"
     { endpoint_declaration | struct_declaration | state_declaration
     | function_declaration | event_handler | process_declaration
     | init_declaration } "}" ;
+
+processor_constant = identifier ":" ("int" | "int32") "=" integer ;
 
 endpoint_declaration = ("input" | "output") "stream"
     type identifier [ "[" integer "]" ] [ annotations ] ";"

@@ -119,7 +119,8 @@ Codegen revision 14 keeps the source value of a float literal that adapts to a
 Widening an actual `float32` value is unchanged. Regenerate older bundles.
 
 Language version 5 resolves user function overloads by parameter types and
-argument count. Regenerate bundles made with earlier language versions.
+argument count and specializes processors by integer constants. Regenerate
+bundles made with earlier language versions.
 
 Language version 4 adds integer/boolean match statements. Codegen revision 13
 preserves match arm scopes and folded boolean comparisons. Regenerate older bundles.

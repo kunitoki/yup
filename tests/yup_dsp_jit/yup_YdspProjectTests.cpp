@@ -233,7 +233,7 @@ TEST_F (YdspProjectTests, ImportedSemanticErrorsRetainFileAndRange)
 TEST_F (YdspProjectTests, ProcessorEntryExposesParameterDefaults)
 {
     project ("Main", "[Main.ydsp]");
-    write ("Main.ydsp", "processor Main { input stream in; output stream out; input parameter float gain = 2.0; process { out = in * gain; } }");
+    write ("Main.ydsp", "processor Main (Scale: int = 2) { input stream in; output stream out; input parameter float gain = Scale; process { out = in * gain; } }");
     YdspCompiler compiler;
     auto compiled = compiler.compileProject (manifest);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();

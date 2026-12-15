@@ -621,7 +621,7 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             }
 
             YdspAnalyzedNode node;
-            node.instanceName = expr.text + "#" + String (static_cast<int> (graph.nodes.size()));
+            node.instanceName = expr.text.upToFirstOccurrenceOf ("$", false, false) + "#" + String (static_cast<int> (graph.nodes.size()));
             node.processor = processor.decl;
             node.rateMultiplier = 1;
             node.rateDivider = 1;

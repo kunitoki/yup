@@ -828,6 +828,7 @@ TEST (YdspSemanticAnalyzerTests, SharesProcessorSpecializationsByValue)
     ASSERT_NE (nullptr, program) << diagnostics.toString();
     ASSERT_EQ (2u, program->processors.size());
     ASSERT_EQ (3u, program->graph.nodes.size());
+    EXPECT_EQ ("Delay#0", program->graph.nodes[0].instanceName);
     EXPECT_EQ (program->graph.nodes[0].processor, program->graph.nodes[1].processor);
     EXPECT_NE (program->graph.nodes[0].processor, program->graph.nodes[2].processor);
 }
@@ -844,6 +845,18 @@ TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorSizes)
         EXPECT_EQ (nullptr, analyze (source, diagnostics));
         EXPECT_TRUE (diagnostics.hasErrors());
     }
+
+}
+
+TEST (YdspSemanticAnalyzerTests, BoundsDistinctProcessorSpecializations)
+{
+    String source = "processor P (N: int = 1) { output stream y; process { y = float (N); } } graph G { output stream y; ";
+    for (int i = 0; i < 66; ++i)
+        source += "node p" + String (i) + " = P (N = " + String (i) + "); ";
+    source += "connection { p0.y -> y; } }";
+    YdspDiagnostics diagnostics;
+    EXPECT_EQ (nullptr, analyze (source, diagnostics));
+    EXPECT_TRUE (diagnostics.toString().contains ("64 additional processor specializations")) << diagnostics.toString();
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorConstantDeclarations)

@@ -185,6 +185,14 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
                 if (endpoint.defaultValue != nullptr)
                     substituteConstants (*endpoint.defaultValue);
 
+            // The project entry graph exposes a copy of the processor's defaults.
+            if (! processor.constants.empty())
+                for (auto& graph : program.graphs)
+                    if (graph.name == "$projectMain" && graph.nodes.front().processorName == processor.name)
+                        for (auto& endpoint : graph.endpoints)
+                            if (endpoint.defaultValue != nullptr)
+                                substituteConstants (*endpoint.defaultValue);
+
             for (auto& state : processor.states)
                 for (auto& initializer : state.initializers)
                     substituteConstants (*initializer);
@@ -282,11 +290,13 @@ void YdspSemanticAnalyzer::specializeProcessors (YdspProgram& program)
             target = existing->second;
             return;
         }
-        if (! instances.empty() && ++extra > 64)
+        if (! instances.empty() && extra >= 64)
         {
             error (location, "Program exceeds the limit of 64 additional processor specializations");
             return;
         }
+        if (! instances.empty())
+            ++extra;
         if (args != decl.constants)
             target += "$" + String (static_cast<int> (instances.size()));
         instances.emplace (std::move (args), target);
