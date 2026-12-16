@@ -232,6 +232,11 @@ public:
     //==============================================================================
     static std::atomic_flag isInitialised;
 
+    static ScopedValueSetter<int> enterEventDispatch()
+    {
+        return { eventDispatchDepth, eventDispatchDepth + 1 };
+    }
+
 private:
     template <class F>
     void processEvent (F&& function)
