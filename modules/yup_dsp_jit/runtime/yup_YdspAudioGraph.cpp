@@ -345,15 +345,21 @@ void YdspAudioGraph::printTraceMessages()
 
 Result YdspAudioGraph::bindSample (int slot, const AudioBuffer<float>& source, double sourceRate)
 {
+    return bindSample (slot, { source.getArrayOfReadPointers(), static_cast<size_t> (source.getNumChannels()) },
+                       source.getNumSamples(), sourceRate);
+}
+
+Result YdspAudioGraph::bindSample (int slot, std::span<const float* const> channels, int frames, double sourceRate)
+{
     if (slot < 0 || static_cast<size_t> (slot) > sampleData.size() || slot == std::numeric_limits<int32>::max())
         return Result::fail ("Expected an existing sample slot or the next free slot");
 
-    const auto frames = source.getNumSamples();
-    const auto channels = source.getNumChannels();
-    const auto count = static_cast<int64> (frames) * channels;
-    if (frames <= 0 || channels <= 0 || count > std::numeric_limits<int32>::max()
-        || static_cast<size_t> (count) > std::vector<float>().max_size())
+    if (frames <= 0 || channels.empty() || channels.size() > static_cast<size_t> (std::numeric_limits<int32>::max() / frames)
+        || channels.size() * frames > std::vector<float>().max_size())
         return Result::fail ("Invalid sample dimensions");
+
+    if (std::find (channels.begin(), channels.end(), nullptr) != channels.end())
+        return Result::fail ("Missing sample channel");
 
     if (! std::isfinite (sourceRate) || sourceRate <= 0.0
         || sourceRate > std::numeric_limits<float>::max() || static_cast<float> (sourceRate) <= 0.0f)
@@ -366,11 +372,11 @@ Result YdspAudioGraph::bindSample (int slot, const AudioBuffer<float>& source, d
         sampleData.emplace_back();
     }
     auto& data = sampleData[index];
-    data.resize (static_cast<size_t> (count));
-    for (int ch = 0; ch < channels; ++ch)
-        std::copy_n (source.getReadPointer (ch), frames, data.data() + ch * frames);
+    data.resize (channels.size() * frames);
+    for (size_t ch = 0; ch < channels.size(); ++ch)
+        std::copy_n (channels[ch], frames, data.data() + ch * frames);
 
-    sampleDescriptors[index] = { frames, channels, static_cast<float> (sourceRate), data.data() };
+    sampleDescriptors[index] = { frames, static_cast<int32> (channels.size()), static_cast<float> (sourceRate), data.data() };
     return Result::ok();
 }
 

@@ -22,6 +22,7 @@
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
 #include <gtest/gtest.h>
+#include "yup_YdspTestPatches.h"
 #include <algorithm>
 #include <chrono>
 #include <iostream>
@@ -42,22 +43,6 @@ protected:
     static constexpr int numBlocks = 24;
 
     using Samples = std::variant<std::vector<float>, std::vector<double>, std::vector<int32_t>, std::vector<int64_t>>;
-
-    static File synthsFolder()
-    {
-#if YUP_EMSCRIPTEN
-        return File ("/data/synths");
-#else
-        return File (__FILE__)
-            .getParentDirectory()
-            .getParentDirectory()
-            .getParentDirectory()
-            .getChildFile ("examples")
-            .getChildFile ("graphics")
-            .getChildFile ("data")
-            .getChildFile ("synths");
-#endif
-    }
 
     // What a generated program is optimized for: four lanes, on every target.
     static YdspCompileOptions referenceOptions (bool fastMath)
@@ -329,7 +314,7 @@ protected:
     // Renders a program beside the JIT compilation of the patch it was generated from.
     static void expectSameAsJit (const YdspPatch& program, const char* patchName, bool fastMath)
     {
-        const auto patchFile = synthsFolder().getChildFile (patchName);
+        const auto patchFile = yup::test::patches::exampleSynthsFolder().getChildFile (patchName);
         ASSERT_TRUE (patchFile.existsAsFile());
 
         YdspCompiler compiler;
@@ -410,7 +395,7 @@ TEST_F (YdspGeneratedProgramTests, DISABLED_StereoDelayCallbackLatency)
 #else
     constexpr auto runtime = "jit";
 #endif
-    const auto file = synthsFolder().getChildFile ("StereoDelay.ydsp");
+    const auto file = yup::test::patches::exampleSynthsFolder().getChildFile ("StereoDelay.ydsp");
     ASSERT_TRUE (file.existsAsFile());
 
     for (const bool fastMath : { false, true })
@@ -655,6 +640,32 @@ TEST_F (YdspGeneratedProgramTests, PlaysBoundStereoSampleAtSourceRateAcrossBlock
                 EXPECT_EQ (-0.5f * expected[frame], std::get<std::vector<float>> (patch.outputs[1])[i]);
             }
         }
+    }
+}
+
+TEST_F (YdspGeneratedProgramTests, SamplerChangesPitchAndWrapsOnlyTheSelectedRegion)
+{
+    auto instance = YdspPatch::fromGenerated<YdspSamplerPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    const float mono[] { -100, 4, 6, 100 };
+    const float* channels[] { mono };
+    ASSERT_TRUE (patch.graph.bindSample (0, channels, 4, 24000.0).wasOk());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 4).wasOk());
+    patch.graph.setIntParameter ("loopStart", 1);
+    patch.graph.setIntParameter ("loopEnd", 3);
+    patch.graph.setParameter ("speed", 3.0f);
+
+    // Play the prefix once, then wrap at frame 3 in steps of 1.5 source frames.
+    constexpr float expected[] { -100, 5, 4, 5, 6, 5, 4 };
+    int frame = 0;
+    for (int frames : { 3, 4 })
+    {
+        ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, frames));
+        for (const auto& channel : patch.outputs)
+            for (int i = 0; i < frames; ++i)
+                EXPECT_EQ (expected[frame + i], std::get<std::vector<float>> (channel)[static_cast<size_t> (i)]);
+        frame += frames;
     }
 }
 

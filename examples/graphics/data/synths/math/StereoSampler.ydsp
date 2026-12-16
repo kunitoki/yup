@@ -23,20 +23,26 @@ import SamplePlayback as playback;
 
 processor Sampler {
     output stream left, right;
+    input parameter float speed = 1.0 [[ name: "Playback Speed", min: 0.0, max: 4.0 ]];
+    input parameter int loopStart = 0 [[ name: "Loop Start", min: 0, max: 16777216 ]];
+    input parameter int loopEnd = 0 [[ name: "Loop End", min: 0, max: 16777216 ]];
     state float64 position;
     state int rightChannel;
 
     init { rightChannel = sampleChannels > 1 ? 1 : 0; }
 
     process {
-        left = playback.linear (0, 0, position, false);
-        right = playback.linear (0, rightChannel, position, false);
-        position = playback.advance (0, position, 1.0, false);
+        left = playback.linearLoop (0, 0, position, loopStart, loopEnd);
+        right = playback.linearLoop (0, rightChannel, position, loopStart, loopEnd);
+        position = playback.advanceLoop (0, position, speed, loopStart, loopEnd);
     }
 }
 
 graph StereoSampler {
     node player = Sampler;
+    input player.speed;
+    input player.loopStart;
+    input player.loopEnd;
     output player.left;
     output player.right;
 }

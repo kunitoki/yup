@@ -32,7 +32,7 @@ constexpr int ydspProjectBundleFormatVersion = 3;
 constexpr int ydspBundleLanguageVersion = 5;
 constexpr int ydspBundleRuntimeAbiVersion = 7;
 constexpr int ydspBundleNativeAbiVersion = 6;
-constexpr int ydspBundleCodegenRevision = 18;
+constexpr int ydspBundleCodegenRevision = 19;
 constexpr int ydspBundleLegacyLanguageVersion = 2;
 
 constexpr uint32_t fourCC (char a, char b, char c, char d)

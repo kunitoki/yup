@@ -250,25 +250,44 @@ public:
             vectorPair.input = -1;
     }
 
+    int trigMultiplyAdd (int a, int b, int c, int lanes)
+    {
+        if (! fn.fastMath && fn.packedFmaAvailable)
+            return emitTernary (YdspIrOp::fmaF, YdspValueType::float32Type, a, b, c, lanes);
+        return addF (c, mulF (a, b, lanes), lanes);
+    }
+
     std::pair<int, int> reduceAngle (int x, int lanes, float scale)
     {
-        // Three-part Cody-Waite reduction by pi/2 or pi. Scaling by two is exact.
+        // Cody-Waite reduction by pi/2 or pi. Scaling by two is exact.
         const auto k = rintF (mulF (x, constF (0.63661977236758134308f / scale, lanes), lanes), lanes);
-        auto r = subF (x, mulF (k, constF (1.5703125f * scale, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (4.837512969970703e-4f * scale, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (7.549789948768648e-8f * scale, lanes), lanes), lanes);
-        return { k, r };
+        const bool fused = ! fn.fastMath && fn.packedFmaAvailable;
+        const auto subtract = [&] (int v, float part)
+        {
+            const auto c = constF (part * scale, lanes);
+            if (fused)
+                return emitTernary (YdspIrOp::fmsubF, YdspValueType::float32Type, k, c, v, lanes);
+            return subF (v, mulF (k, c, lanes), lanes);
+        };
+
+        const auto r = fused ? subtract (x, 1.5707962512969970703125f)
+                             : subtract (subtract (x, 1.5703125f), 4.837512969970703e-4f);
+        constexpr double tail = 7.549789954891882e-8;
+        if (fn.fastMath)
+            return { k, subtract (r, static_cast<float> (tail)) };
+
+        // Keep the residual near zeros of sin/cos. Without FMA, k * middle must be exact for |k| <= 81.
+        const auto middle = fused ? static_cast<float> (tail) : 0x1.4442p-24f;
+        return { k, subtract (subtract (r, middle), static_cast<float> (tail - middle)) };
     }
 
     int emitSinPoly11 (int r, int r2, int r3, int lanes)
     {
-        auto tail = addF (constF (2.755731922398589e-6f, lanes),
-                          mulF (r2, constF (-2.505210838544172e-8f, lanes), lanes),
-                          lanes);
-        tail = addF (constF (-1.984126984126984e-4f, lanes), mulF (r2, tail, lanes), lanes);
-        tail = addF (constF (0.008333333333333333f, lanes), mulF (r2, tail, lanes), lanes);
-        tail = addF (constF (-0.16666666666666666f, lanes), mulF (r2, tail, lanes), lanes);
-        return addF (r, mulF (r3, tail, lanes), lanes);
+        auto tail = trigMultiplyAdd (r2, constF (-2.505210838544172e-8f, lanes), constF (2.755731922398589e-6f, lanes), lanes);
+        tail = trigMultiplyAdd (r2, tail, constF (-1.984126984126984e-4f, lanes), lanes);
+        tail = trigMultiplyAdd (r2, tail, constF (0.008333333333333333f, lanes), lanes);
+        tail = trigMultiplyAdd (r2, tail, constF (-0.16666666666666666f, lanes), lanes);
+        return trigMultiplyAdd (r3, tail, r, lanes);
     }
 
     void lowerBoundedSine (int x, int lanes, int dst)
@@ -281,31 +300,29 @@ public:
         emitBitcastItoF (xorI (emitBitcastFtoI (sine, lanes), sign, lanes), lanes, dst);
     }
 
-    SinCosPair reduceSinCos (int x, int lanes, bool highPrecision)
+    SinCosPair reduceSinCos (int x, int lanes)
     {
         const auto [k, r] = reduceAngle (x, lanes, 1.0f);
         const auto r2 = mulF (r, r, lanes);
         const auto r3 = mulF (r, r2, lanes);
-        const auto r4 = mulF (r2, r2, lanes);
 
         int sinPoly = -1;
         int cosPoly = -1;
 
-        if (highPrecision)
+        if (! fn.fastMath)
         {
             // Degree-11 sin / degree-10 cos gives <= 1 ULP across |x| <= 128.
             sinPoly = emitSinPoly11 (r, r2, r3, lanes);
 
-            auto cosTail = addF (constF (2.48015873015873e-5f, lanes),
-                                 mulF (r2, constF (-2.755731922398589e-7f, lanes), lanes),
-                                 lanes);
-            cosTail = addF (constF (-0.001388888888888889f, lanes), mulF (r2, cosTail, lanes), lanes);
-            cosTail = addF (constF (0.041666666666666664f, lanes), mulF (r2, cosTail, lanes), lanes);
-            const auto cosBase = subF (constF (1.0f, lanes), mulF (constF (0.5f, lanes), r2, lanes), lanes);
-            cosPoly = addF (cosBase, mulF (r4, cosTail, lanes), lanes);
+            auto cosTail = trigMultiplyAdd (r2, constF (-2.755731922398589e-7f, lanes), constF (2.48015873015873e-5f, lanes), lanes);
+            cosTail = trigMultiplyAdd (r2, cosTail, constF (-0.001388888888888889f, lanes), lanes);
+            cosTail = trigMultiplyAdd (r2, cosTail, constF (0.041666666666666664f, lanes), lanes);
+            cosTail = trigMultiplyAdd (r2, cosTail, constF (-0.5f, lanes), lanes);
+            cosPoly = trigMultiplyAdd (r2, cosTail, constF (1.0f, lanes), lanes);
         }
         else
         {
+            const auto r4 = mulF (r2, r2, lanes);
             auto sinTail = addF (constF (0.008331988006830215f, lanes),
                                  mulF (r2, constF (-0.0001949660509126261f, lanes), lanes),
                                  lanes);
@@ -326,11 +343,11 @@ public:
         return { x, quadrant, odd, sinPoly, cosPoly, keepsSeparateRounding };
     }
 
-    void lowerSinCos (int x, bool isCos, int lanes, int dst, bool highPrecision = false)
+    void lowerSinCos (int x, bool isCos, int lanes, int dst)
     {
         auto& lastPair = lanes == 1 ? scalarPair : vectorPair;
         if (lastPair.input != x || lastPair.separateRounding != keepsSeparateRounding)
-            lastPair = reduceSinCos (x, lanes, highPrecision);
+            lastPair = reduceSinCos (x, lanes);
 
         const auto q = isCos ? addI (lastPair.quadrant, constI (1, lanes), lanes) : lastPair.quadrant;
 
@@ -1017,10 +1034,8 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
 
             if (inst.op == YdspIrOp::tanhF)
                 builder.lowerTanh (a, lanes, inst.result);
-            else if (inst.op == YdspIrOp::sinF)
-                builder.lowerSinCos (a, false, lanes, inst.result, true);
-            else if (inst.op == YdspIrOp::cosF)
-                builder.lowerSinCos (a, true, lanes, inst.result, true);
+            else
+                builder.lowerSinCos (a, inst.op == YdspIrOp::cosF, lanes, inst.result);
         }
 
         block.insts = std::move (lowered);

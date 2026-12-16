@@ -98,26 +98,28 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
 
     // A one-bit rounding change can move a phase or delay tap by a whole sample.
     std::vector<bool> feedsFloor (fn.valueTypes.size());
-    std::vector<bool> constant (fn.valueTypes.size());
-    std::vector<std::pair<int, int>> offsets;
+    std::vector<const YdspIrInst*> arithmetic (fn.valueTypes.size());
+    std::vector<int> pending;
+    const auto protect = [&] (int value)
+    {
+        if (! feedsFloor[value])
+        {
+            feedsFloor[value] = true;
+            pending.push_back (value);
+        }
+    };
+
     std::vector<bool> binary (fn.valueTypes.size());
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
         {
             if (inst.op == YdspIrOp::floorF && inst.a >= 0)
-                feedsFloor[inst.a] = true;
+                protect (inst.a);
             if (! counts.definedOnce (inst.result))
                 continue;
 
-            if (inst.op == YdspIrOp::constF || (inst.op == YdspIrOp::vsplat && constant[inst.a]))
-                constant[inst.result] = true;
-            if (inst.op == YdspIrOp::addF || inst.op == YdspIrOp::subF)
-            {
-                if (constant[inst.a])
-                    offsets.emplace_back (inst.result, inst.b);
-                else if (constant[inst.b])
-                    offsets.emplace_back (inst.result, inst.a);
-            }
+            if (inst.op == YdspIrOp::addF || inst.op == YdspIrOp::subF || inst.op == YdspIrOp::mulF || inst.op == YdspIrOp::divF)
+                arithmetic[inst.result] = &inst;
 
             if (! fastMath)
                 continue;
@@ -133,11 +135,17 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             }
         }
 
-    // Also protect the update in floor (smoothedTap + constantOffset), even
-    // when the settled-control guard computes the update in another block.
-    for (const auto& [result, base] : offsets)
-        if (feedsFloor[result])
-            feedsFloor[base] = true;
+    // Follow scaled and offset taps across blocks, stopping at carried state and math intrinsics.
+    while (! pending.empty())
+    {
+        const auto* inst = arithmetic[pending.back()];
+        pending.pop_back();
+        if (inst != nullptr)
+        {
+            protect (inst->a);
+            protect (inst->b);
+        }
+    }
 
     const auto isFusableFloat32 = [this, &fn] (int value)
     {

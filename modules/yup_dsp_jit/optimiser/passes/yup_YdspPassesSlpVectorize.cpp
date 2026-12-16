@@ -3154,7 +3154,7 @@ void YdspOptimizer::packStateSections (YdspIrFunction& fn)
             if (n == 4)
                 break;
         }
-        if (n != 4)
+        if (n < 2)
             continue;
 
         out.insert (out.end(), ops.begin() + cursor, ops.begin() + first.start);
@@ -3170,21 +3170,32 @@ void YdspOptimizer::packStateSections (YdspIrFunction& fn)
                 const int v = op.*field;
                 if (def[v] >= first.start)
                     return values[def[v] - first.start];
-                std::array<int, 4> key;
-                for (int lane = 0; lane < 4; ++lane)
+                std::array<int, 4> key { -1, -1, -1, -1 };
+                for (int lane = 0; lane < n; ++lane)
                     key[lane] = ops[group[lane]->start + k].*field;
-                if (auto it = packs.find (key); it != packs.end())
-                    return it->second;
-                if (std::all_of (key.begin(), key.end(), [v] (int x) { return x == v; }))
+
+                // Missing lanes sort before any value, so a shorter cascade can
+                // reuse a wider result with the same active lanes.
+                const auto matchingPack = [&] (int lanes)
+                {
+                    auto prefix = key;
+                    std::fill (prefix.begin() + lanes, prefix.end(), -1);
+                    const auto it = packs.lower_bound (prefix);
+                    return it != packs.end() && std::equal (key.begin(), key.begin() + lanes, it->first.begin()) ? it->second : -1;
+                };
+                if (const int r = matchingPack (n); r >= 0)
+                    return r;
+
+                if (std::all_of (key.begin(), key.begin() + n, [v] (int x) { return x == v; }))
                 {
                     const int r = id (4);
                     out.push_back ({ Op::vsplat, r, v });
                     return packs[key] = r;
                 }
-                const bool invariant = std::all_of (key.begin(), key.end(), [&] (int x) { return def[x] < 0; });
+                const bool invariant = std::all_of (key.begin(), key.begin() + n, [&] (int x) { return def[x] < 0; });
                 auto& target = invariant ? entry : out;
-                int r = -1;
-                for (int lane = 0; lane < 4; ++lane)
+                int r = n == 4 && ! invariant ? matchingPack (3) : -1;
+                for (int lane = r >= 0 ? 3 : 0; lane < n; ++lane)
                 {
                     const int next = id (4);
                     target.push_back ({ Op::vinsertF, next, r, key[lane], -1, lane });
@@ -3196,7 +3207,7 @@ void YdspOptimizer::packStateSections (YdspIrFunction& fn)
             {
                 int r = -1;
                 state[loads++] = k;
-                for (int lane = 0; lane < 4; ++lane)
+                for (int lane = 0; lane < n; ++lane)
                 {
                     const int scalar = id (1), next = id (4);
                     entry.push_back ({ Op::loadStateF, scalar, ops[group[lane]->start + k].a });
@@ -3211,7 +3222,7 @@ void YdspOptimizer::packStateSections (YdspIrFunction& fn)
                 const int r = values[index];
                 const int next = operand (&YdspIrInst::a);
                 updates.push_back ({ Op::movF, r, next });
-                for (int lane = 0; lane < 4; ++lane)
+                for (int lane = 0; lane < n; ++lane)
                 {
                     const int scalar = id (1);
                     writeback.push_back ({ Op::vextractF, scalar, r, -1, -1, lane });
@@ -3228,8 +3239,8 @@ void YdspOptimizer::packStateSections (YdspIrFunction& fn)
             }
             if (op.result >= 0)
             {
-                std::array<int, 4> key;
-                for (int lane = 0; lane < 4; ++lane)
+                std::array<int, 4> key { -1, -1, -1, -1 };
+                for (int lane = 0; lane < n; ++lane)
                 {
                     key[lane] = ops[group[lane]->start + k].result;
                     out.push_back ({ Op::vextractF, ops[group[lane]->start + k].result, values[k], -1, -1, lane });
@@ -3239,8 +3250,9 @@ void YdspOptimizer::packStateSections (YdspIrFunction& fn)
             }
         }
         out.insert (out.end(), updates.begin(), updates.end());
-        for (auto* s : group)
+        for (int lane = 0; lane < n; ++lane)
         {
+            auto* s = group[lane];
             s->packed = true;
             for (int j = s->start; j <= s->end; ++j)
                 if (ops[j].result >= 0)

@@ -438,12 +438,8 @@ private:
         if ((inst.op == YdspIrOp::loadStateArrayF) != isFloat)
             return;
 
-        const auto table = std::find_if (fn.stateArrays.begin(), fn.stateArrays.end(), [&] (const YdspIrFunction::StateArray& array)
-        {
-            return array.compileTimeConstant && array.base == inst.memIndex && array.type == type;
-        });
-
-        if (table == fn.stateArrays.end() || ! a.isConst || a.isFloat || a.isBool || a.i < 0 || a.i >= table->length
+        const auto* table = findConstantStateArray (fn, inst.memIndex, type);
+        if (table == nullptr || ! a.isConst || a.isFloat || a.isBool || a.i < 0 || a.i >= table->length
             || definitionCount[static_cast<size_t> (inst.result)] != 1 || fn.laneCountOf (inst.result) != 1)
             return;
 

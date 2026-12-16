@@ -499,6 +499,11 @@ TEST (YdspJitGraphTests, SelectsIndependentSamplesPerFrameAndReplacesOneSlot)
     ASSERT_TRUE (graph->bindSample (a, 24000.0).wasOk());
     ASSERT_TRUE (graph->bindSample (1, b, 48000.0).wasOk());
     b.clear();
+    const float* channels[] { b.getReadPointer (0), b.getReadPointer (1) };
+    EXPECT_TRUE (graph->bindSample (1, channels, std::numeric_limits<int>::max(), 48000.0).failed());
+    channels[1] = nullptr;
+    EXPECT_TRUE (graph->bindSample (1, channels, 3, 48000.0).failed());
+    EXPECT_TRUE (graph->bindSample (1, {}, 3, 48000.0).failed());
     ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
     std::array<float, 4> output {};
     YdspOutputBuffer outputs[] { Span<float> (output) };
@@ -511,9 +516,69 @@ TEST (YdspJitGraphTests, SelectsIndependentSamplesPerFrameAndReplacesOneSlot)
     EXPECT_EQ ((std::array<float, 4> { 2, 6, 5, 2 }), output);
 }
 
+TEST (YdspJitGraphTests, RangesMapLinearlyAndClampNormalizedValues)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    const auto check = [&]<typename Sample> (const char* type)
+    {
+        SCOPED_TRACE (type);
+        const auto source = String (R"YDSP(
+            import math.Ranges as ranges;
+            processor Probe {
+                input stream Scalar x;
+                input stream Scalar a;
+                input stream Scalar b;
+                input stream Scalar t;
+                output stream Scalar mapped;
+                output stream Scalar normalized;
+                output stream Scalar restored;
+                process {
+                    mapped = ranges.mapLinear (x, a, b, Scalar (6), Scalar (2));
+                    normalized = ranges.toNormalized (x, a, b);
+                    restored = ranges.fromNormalized (t, a, b);
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.x;
+                input p.a;
+                input p.b;
+                input p.t;
+                output p.mapped;
+                output p.normalized;
+                output p.restored;
+            }
+        )YDSP").replace ("Scalar", type);
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, synths.getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+        constexpr int frames = 7;
+        ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+        const Sample x[] { 2, 10, 4, 4, 0, 12, 8 };
+        const Sample a[] { 2, 2, 2, 10, 2, 2, 5 };
+        const Sample b[] { 10, 10, 10, 2, 10, 10, 5 };
+        const Sample t[] { 0, 1, 0.25, 0.25, -1, 2, 0.5 };
+        const YdspInputBuffer inputs[] { Span<const Sample> (x), Span<const Sample> (a), Span<const Sample> (b), Span<const Sample> (t) };
+        std::array<Sample, frames> mapped {}, normalized {}, restored {};
+        YdspOutputBuffer outputs[] { Span<Sample> (mapped), Span<Sample> (normalized), Span<Sample> (restored) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+        EXPECT_EQ ((std::array<Sample, frames> { 6, 2, 5, 3, 7, 1, 6 }), mapped);
+        EXPECT_EQ ((std::array<Sample, frames> { 0, 1, 0.25, 0.75, 0, 1, 0 }), normalized);
+        EXPECT_EQ ((std::array<Sample, frames> { 2, 10, 4, 8, 2, 10, 5 }), restored);
+    };
+
+    check.operator()<float> ("float32");
+    check.operator()<double> ("float64");
+}
+
 TEST (YdspJitGraphTests, SamplePlaybackInterpolatesAcrossLoopSeamsAndStopsOneShots)
 {
-    const auto synths = File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory().getChildFile ("examples/graphics/data/synths");
+    const auto synths = yup::test::patches::exampleSynthsFolder();
     if (! synths.isDirectory())
         GTEST_SKIP() << "example synth folder not available on this platform";
 
@@ -10781,6 +10846,36 @@ TEST_F (YdspRuntimeSchedulingTests, NamedParameterCallsAcceptYupStringsWithoutAm
     EXPECT_FLOAT_EQ (4.0f, graph.getParameter (gain));
     EXPECT_DOUBLE_EQ (5.0, graph.getDoubleParameter (precise));
     EXPECT_EQ (6, graph.getIntParameter (counter));
+}
+
+TEST_F (YdspRuntimeSchedulingTests, IntegerControlsPublishSignedAndBooleanSnapshots)
+{
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            input parameter int offset = -2;
+            input parameter bool enabled = true;
+            output stream out;
+            process { out = enabled ? float (offset) : 0.0; }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 64).wasOk());
+    EXPECT_EQ (YdspElementType::boolean, graph->getParameterType ("p.enabled"));
+    EXPECT_EQ (1.0, graph->getParameterInfo (1).defaultValue);
+    EXPECT_EQ (1, graph->getIntParameter ("p.enabled"));
+    graph->setIntParameter ("p.offset", -7);
+    graph->setIntParameter ("p.enabled", -1);
+    EXPECT_EQ (-2, graph->getIntParameter ("p.offset"));
+    ASSERT_EQ (YdspProcessResult::ok, process (*graph));
+    EXPECT_EQ (-7.0f, output[0]);
+    EXPECT_EQ (-7, graph->getIntParameter ("p.offset"));
+    EXPECT_EQ (1, graph->getIntParameter ("p.enabled"));
+    graph->setIntParameter ("p.offset", std::numeric_limits<int64>::max());
+    graph->setIntParameter ("p.enabled", 0);
+    ASSERT_EQ (YdspProcessResult::ok, process (*graph));
+    EXPECT_EQ (0.0f, output[0]);
+    EXPECT_EQ (std::numeric_limits<int32>::max(), graph->getIntParameter ("p.offset"));
 }
 
 TEST_F (YdspRuntimeSchedulingTests, PreparationRejectsInvalidSettingsWithoutReplacingThePreviousConfiguration)

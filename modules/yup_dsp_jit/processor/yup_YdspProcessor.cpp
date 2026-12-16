@@ -502,10 +502,16 @@ const YdspAudioGraph* YdspProcessor::getGraph() const noexcept
 
 Result YdspProcessor::bindSample (int slot, const AudioBuffer<float>& source, double sourceRate)
 {
+    return bindSample (slot, { source.getArrayOfReadPointers(), static_cast<size_t> (source.getNumChannels()) },
+                       source.getNumSamples(), sourceRate);
+}
+
+Result YdspProcessor::bindSample (int slot, std::span<const float* const> channels, int frames, double sourceRate)
+{
     if (engine->graph == nullptr)
         return Result::fail ("Cannot bind a sample without a YDSP graph");
 
-    return engine->graph->bindSample (slot, source, sourceRate);
+    return engine->graph->bindSample (slot, channels, frames, sourceRate);
 }
 
 //==============================================================================

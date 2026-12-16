@@ -76,14 +76,12 @@ protected:
 TEST_F (YdspProcessorTests, GeneratedSamplerUsesBoundAudioAcrossChunksAndRateChanges)
 {
     YdspProcessor patch (YdspPatch::fromGenerated<YdspSamplerPatch>(), "Sampler");
-    AudioBuffer<float> source (2, 3);
-    for (int i = 0; i < 3; ++i)
     {
-        source.setSample (0, i, static_cast<float> (i + 1));
-        source.setSample (1, i, -static_cast<float> (i + 1));
+        const float left[] { 1, 2, 3 };
+        const float right[] { -1, -2, -3 };
+        const float* channels[] { left, right };
+        ASSERT_TRUE (patch.bindSample (0, channels, 3, 24000.0).wasOk());
     }
-    ASSERT_TRUE (patch.bindSample (0, source, 24000.0).wasOk());
-    source.clear();
 
     AudioBuffer<float> block (2, 7);
     AudioProcessContext<float> context { block, midi, params, nullptr };

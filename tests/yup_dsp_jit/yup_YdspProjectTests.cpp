@@ -21,6 +21,7 @@
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
 #include <gtest/gtest.h>
+#include "yup_YdspTestPatches.h"
 
 using namespace yup;
 
@@ -149,6 +150,52 @@ TEST_F (YdspProjectTests, CompilesProcessorEntryWithExplicitFunctionImport)
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         expectOutput (*compiled.getReference(), 0.5f);
     }
+}
+
+TEST_F (YdspProjectTests, WavetableInterpolatesPeriodicPhaseAcrossTheSeam)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    project ("Main", "[Main.ydsp, math/Wavetable.ydsp, math/SamplePlayback.ydsp, math/Interpolation.ydsp]");
+    for (const auto* path : { "math/Wavetable.ydsp", "math/SamplePlayback.ydsp", "math/Interpolation.ydsp" })
+        write (path, synths.getChildFile (path).loadFileAsString());
+
+    write ("Main.ydsp", R"YDSP(
+        import math.Wavetable as wave;
+        processor Main {
+            input stream phase;
+            output stream line, curve;
+            process {
+                line = wave.linear (1, 1, phase);
+                curve = wave.cubic (1, 1, float64 (phase));
+            }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 8).wasOk());
+
+    const std::array<float, 8> phases { -0.125f, -1.0e-20f, 0.125f, 0.25f, 0.375f, 0.875f, 1, 2.125f };
+    std::array<float, 8> line {}, curve {};
+    const YdspInputBuffer inputs[] { Span<const float> (phases) };
+    YdspOutputBuffer outputs[] { Span<float> (line), Span<float> (curve) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 8 }));
+    EXPECT_EQ ((std::array<float, 8> {}), line);
+    EXPECT_EQ ((std::array<float, 8> {}), curve);
+
+    AudioBuffer<float> table (2, 4);
+    table.clear();
+    ASSERT_TRUE (graph.bindSample (0, table, 48000.0).wasOk());
+    table.setSample (1, 0, 1.0f);
+    ASSERT_TRUE (graph.bindSample (1, table, 24000.0).wasOk());
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 8 }));
+    EXPECT_EQ ((std::array<float, 8> { 0.5f, 1, 0.5f, 0, 0, 0.5f, 1, 0.5f }), line);
+    // A unit impulse reveals the Hermite half-frame weights directly.
+    EXPECT_EQ ((std::array<float, 8> { 0.5625f, 1, 0.5625f, 0, -0.0625f, 0.5625f, 1, 0.5625f }), curve);
 }
 
 TEST_F (YdspProjectTests, ListedFilesDoNotShareDefinitionsWithoutImports)

@@ -932,6 +932,80 @@ TEST (YdspAsmJitCodegenTests, IntegerImmediateSelectionKeepsDynamicAndUnencodabl
     dumpAsmOnFailureCodegen (kernel);
 }
 
+TEST (YdspAsmJitCodegenTests, SharesStrictScalarSinCosAcrossVectorCallsWithoutWritingTheSecondResultEarly)
+{
+    using Op = YdspIrOp;
+    YdspIrFunction fn;
+    fn.vectorMathEnabled = fn.vectorized = true;
+    fn.vectorWidth = 4;
+    fn.float32ArrayElements = 12;
+    fn.valueTypes.assign (7, YdspValueType::float32Type);
+    fn.valueTypes[0] = YdspValueType::int32Type;
+    fn.valueLanes = { 1, 1, 1, 1, 4, 4, 4 };
+    fn.blocks.resize (1);
+    auto& insts = fn.blocks.front().insts;
+    insts = {
+        { Op::constI, 0 },
+        { Op::loadStateArrayF, 1, 0, -1, -1, 0 },
+        { Op::loadStateArrayF, 3, 0, -1, -1, 1 },
+        { Op::sinF, 2, 1 },
+        { Op::vsplat, 4, 2 },
+        { Op::sinF, 5, 4 },
+        { Op::cosF, 6, 4 },
+        { Op::storeStateArrayF, -1, 0, 3, -1, 2 },
+        { Op::cosF, 3, 1 },
+        { Op::storeStateArrayF, -1, 0, 2, -1, 3 },
+        { Op::storeStateArrayF, -1, 0, 3, -1, 4 },
+        { Op::storeStateArrayF, -1, 0, 5, -1, 8 }
+    };
+
+    const auto target = YdspAsmJitCodegen::getNativeHostTarget();
+    for (const bool sineFirst : { true, false })
+    {
+        insts[3].op = sineFirst ? Op::sinF : Op::cosF;
+        insts[8].op = sineFirst ? Op::cosF : Op::sinF;
+        YdspDiagnostics diagnostics;
+        const auto artifact = YdspAsmJitCodegen::emit (target, fn, diagnostics, false);
+        ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+        const auto& symbols = artifact.getReference().symbols;
+        ASSERT_EQ (2u, symbols.size());
+        EXPECT_EQ (String ("sincos.f32.strict"), symbols[0].name);
+        EXPECT_EQ (String ("sincos.v4.u10"), symbols[1].name);
+
+        asmjit::JitRuntime runtime;
+        const auto kernel = YdspAsmJitCodegen::load (runtime, target, artifact.getReference(), diagnostics);
+        ASSERT_NE (nullptr, kernel) << diagnostics.toString();
+        for (const float angle : { -0.0f, 0.375f, -3.25f, 1.0e20f })
+        {
+            alignas (16) float state[12] { angle, 42.0f };
+            YdspKernelContext ctx;
+            ctx.state = ctx.stateArrays = state;
+            ctx.numSamples = 1;
+            kernel (&ctx);
+            EXPECT_EQ (42.0f, state[2]);
+            EXPECT_EQ (static_cast<float> (std::sin (static_cast<double> (angle))), state[sineFirst ? 3 : 4]);
+            EXPECT_EQ (static_cast<float> (std::cos (static_cast<double> (angle))), state[sineFirst ? 4 : 3]);
+            if (angle == 0.0f)
+                EXPECT_TRUE (std::signbit (state[sineFirst ? 3 : 4]));
+        }
+    }
+
+    YdspDiagnostics diagnostics;
+    fn.fastMath = true;
+    const auto fast = YdspAsmJitCodegen::emit (target, fn, diagnostics, false);
+    ASSERT_TRUE (fast.wasOk()) << diagnostics.toString();
+    for (const auto& symbol : fast.getReference().symbols)
+        EXPECT_NE (String ("sincos.f32.strict"), symbol.name);
+
+    fn.fastMath = false;
+    insts.insert (insts.begin() + 8, YdspIrInst { Op::loadStateArrayF, 1, 0, -1, -1, 1 });
+    const auto redefined = YdspAsmJitCodegen::emit (target, fn, diagnostics, false);
+    ASSERT_TRUE (redefined.wasOk()) << diagnostics.toString();
+    ASSERT_EQ (3u, redefined.getReference().symbols.size());
+    EXPECT_EQ (String ("cos.f64"), redefined.getReference().symbols[0].name);
+    EXPECT_EQ (String ("sin.f64"), redefined.getReference().symbols[1].name);
+}
+
 TEST (YdspAsmJitCodegenTests, SharesStrictVectorSinCosOnlyForTheSameInputVersion)
 {
     using Op = YdspIrOp;
@@ -3904,7 +3978,7 @@ TEST (YdspAsmJitCodegenTests, ZeroFloatConstAndVectorZeroSplatUseFmovAndMoviOnAr
     }
 }
 
-TEST (YdspAsmJitCodegenTests, VrampFConstantIsHoistedOutOfLoopsOnArm64)
+TEST (YdspAsmJitCodegenTests, VrampFConstantIsHoistedOnlyOutOfCallFreeLoopsOnArm64)
 {
     YdspIrFunction fn;
     fn.name = "HoistedVrampLoop";
@@ -4008,6 +4082,20 @@ TEST (YdspAsmJitCodegenTests, VrampFConstantIsHoistedOutOfLoopsOnArm64)
     const auto* arrays = static_cast<const float*> (ctx.stateArrays);
     for (int i = 0; i < 16; ++i)
         EXPECT_FLOAT_EQ (static_cast<float> (i), arrays[i]) << i;
+
+    // A ramp based on sin(i) must load its offsets after the call, not in the preheader.
+    auto& body = fn.blocks[2].insts;
+    fn.valueLanes[8] = 1;
+    body[1].a = 8;
+    body.insert (body.begin() + 1, YdspIrInst { YdspIrOp::sinF, 8, 5 });
+
+    YdspDiagnostics callDiagnostics;
+    const auto withCall = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, callDiagnostics, true);
+    ASSERT_TRUE (withCall.wasOk()) << callDiagnostics.toString();
+    const auto callListing = callDiagnostics.toString();
+    const auto callLine = callListing.indexOf ("blr ");
+    ASSERT_GE (callLine, 0) << callListing;
+    EXPECT_GT (callListing.indexOf ("ldr q"), callLine) << callListing;
 }
 
 TEST (YdspAsmJitCodegenTests, VectorFmaCoalescesCarriedAccumulatorsAndPreservesAliasedOperandsOnArm64)

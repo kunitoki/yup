@@ -21,39 +21,61 @@
 
 import Interpolation as interp;
 
-// Keep a float64 cursor in source frames. One-shots stop one past the end.
-func advance (slot: int, position: float64, speed: float, looping: bool): float64 {
-    let length = float64 (sampleFrames (slot));
-    if (length == 0.0) { return float64 (0); }
+// Play the prefix once, then repeat [loopStart, loopEnd). Invalid regions play once.
+func validLoop (loopStart: int, loopEnd: int, count: int): bool {
+    return loopStart >= 0 && loopStart < loopEnd && loopEnd <= count;
+}
+
+func advanceLoop (slot: int, position: float64, speed: float, loopStart: int, loopEnd: int): float64 {
+    let count = sampleFrames (slot);
+    if (count == 0) { return float64 (0); }
     let step = float64 (max (speed, 0.0)) * float64 (sampleSourceRate (slot)) / float64 (sampleRate);
     let next = max (position, float64 (0)) + step;
-    if (next < length) { return next; }
-    if (looping) { return fmod (next, length); }
-    return length;
+    if (!validLoop (loopStart, loopEnd, count)) { return min (next, float64 (count)); }
+    if (next < float64 (loopEnd)) { return next; }
+    return float64 (loopStart) + fmod (next - float64 (loopStart), float64 (loopEnd - loopStart));
+}
+
+func advance (slot: int, position: float64, speed: float, looping: bool): float64 {
+    return advanceLoop (slot, position, speed, 0, looping ? sampleFrames (slot) : 0);
 }
 
 // Wrap each neighbor separately, including on one- and two-frame loops.
-func nextFrame (frame: int, count: int, looping: bool): int {
-    return looping && frame == count - 1 ? 0 : frame + 1;
+func nextLoopFrame (frame: int, loopStart: int, loopEnd: int, looping: bool): int {
+    return looping && frame == loopEnd - 1 ? loopStart : frame + 1;
 }
 
-func linear (slot: int, channel: int, position: float64, looping: bool): float {
+func nextFrame (frame: int, count: int, looping: bool): int {
+    return nextLoopFrame (frame, 0, count, looping);
+}
+
+func linearLoop (slot: int, channel: int, position: float64, loopStart: int, loopEnd: int): float {
     let count = sampleFrames (slot);
-    if (!(position >= 0.0 && position < float64 (count))) { return 0.0; }
+    let looping = validLoop (loopStart, loopEnd, count);
+    if (!(position >= 0.0 && position < float64 (looping ? loopEnd : count))) { return 0.0; }
     let i = int (position);
-    let j = nextFrame (i, count, looping);
+    let j = nextLoopFrame (i, loopStart, loopEnd, looping);
     return lerp (readSample (slot, channel, i), readSample (slot, channel, j),
                  float (position - float64 (i)));
 }
 
-func cubic (slot: int, channel: int, position: float64, looping: bool): float {
+func linear (slot: int, channel: int, position: float64, looping: bool): float {
+    return linearLoop (slot, channel, position, 0, looping ? sampleFrames (slot) : 0);
+}
+
+func cubicLoop (slot: int, channel: int, position: float64, loopStart: int, loopEnd: int): float {
     let count = sampleFrames (slot);
-    if (!(position >= 0.0 && position < float64 (count))) { return 0.0; }
+    let looping = validLoop (loopStart, loopEnd, count);
+    if (!(position >= 0.0 && position < float64 (looping ? loopEnd : count))) { return 0.0; }
     let i = int (position);
-    let previous = looping && i == 0 ? count - 1 : i - 1;
-    let j = nextFrame (i, count, looping);
-    let k = nextFrame (j, count, looping);
+    let previous = looping && i == loopStart ? loopEnd - 1 : i - 1;
+    let j = nextLoopFrame (i, loopStart, loopEnd, looping);
+    let k = nextLoopFrame (j, loopStart, loopEnd, looping);
     return interp.hermite (readSample (slot, channel, previous), readSample (slot, channel, i),
                            readSample (slot, channel, j), readSample (slot, channel, k),
                            float (position - float64 (i)));
+}
+
+func cubic (slot: int, channel: int, position: float64, looping: bool): float {
+    return cubicLoop (slot, channel, position, 0, looping ? sampleFrames (slot) : 0);
 }

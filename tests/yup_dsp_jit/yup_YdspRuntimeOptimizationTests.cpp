@@ -60,6 +60,55 @@ protected:
     }
 };
 
+TEST_F (YdspRuntimeOptimizationTests, SampleLoopPlaysPrefixAndWrapsInterpolationTapsInsideRegion)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    auto compiled = compiler.compile (R"YDSP(
+        import math.SamplePlayback as player;
+        processor Probe {
+            output stream line, curve, single, invalid;
+            state float64 position, once;
+            process {
+                line = player.linearLoop (0, 0, position, 1, 4);
+                curve = player.cubicLoop (0, 0, position, 1, 4);
+                single = player.cubicLoop (0, 0, float64 (2.5), 2, 3);
+                invalid = player.linearLoop (0, 0, once, 2, 2);
+                position = player.advanceLoop (0, position, position < 1.0 ? 1.0 : 13.0, 1, 4);
+                once = player.advanceLoop (0, once, 2.0, 1, 6);
+            }
+        }
+        graph G {
+            node p = Probe;
+            output p.line;
+            output p.curve;
+            output p.single;
+            output p.invalid;
+        }
+    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 10).wasOk());
+    AudioBuffer<float> source (1, 5);
+    for (int i = 0; i < 5; ++i)
+        source.setSample (0, i, static_cast<float> (i * i));
+
+    ASSERT_TRUE (graph.bindSample (source, 24000.0).wasOk());
+    std::array<float, 10> line {}, curve {}, single {}, invalid {};
+    YdspOutputBuffer outputs[] { Span<float> (line), Span<float> (curve), Span<float> (single), Span<float> (invalid) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 10 }));
+
+    // After the prefix, each step skips two loops plus half a frame.
+    // Half-frame Hermite weights are (-1, 9, 9, -1) / 16.
+    EXPECT_EQ ((std::array<float, 10> { 0, 0.5f, 1, 2.5f, 4, 6.5f, 9, 5, 1, 2.5f }), line);
+    EXPECT_EQ ((std::array<float, 10> { 0, 0.3125f, 1, 1.6875f, 4, 7.1875f, 9, 5.125f, 1, 1.6875f }), curve);
+    for (const auto sample : single)
+        EXPECT_EQ (4.0f, sample);
+    EXPECT_EQ ((std::array<float, 10> { 0, 1, 4, 9, 16 }), invalid);
+}
+
 TEST_F (YdspRuntimeOptimizationTests, LargeScalarBankPreservesUpdatesAcrossSamplesAndReset)
 {
     String source = "processor Bank { output stream out; state int count = 0; ";
@@ -3129,7 +3178,7 @@ TEST_F (YdspRuntimeOptimizationTests, FoldsUnrolledConstantTableTranscendentalsO
         processor P {
             input stream in0, in1, in2, in3;
             output stream outL, outR;
-            state float gain[4] = { -6.0, -3.0, -9.0, 0.0 };
+            state int gain[4] = { -6, -3, -9, 0 };
             state float pan[4] = { 0.0, 0.25, 0.75, 1.0 };
             state float xs[4];
             process {
@@ -3137,7 +3186,7 @@ TEST_F (YdspRuntimeOptimizationTests, FoldsUnrolledConstantTableTranscendentalsO
                 float l = 0.0;
                 float r = 0.0;
                 for i in 0..4 {
-                    let x = xs[i] * pow (10.0, gain[i] / 20.0);
+                    let x = xs[i] * pow (10.0, float (gain[i]) / 20.0);
                     l = l + x * cos (pan[i] * pi * 0.5);
                     r = r + x * sin (pan[i] * pi * 0.5);
                 }
@@ -3178,6 +3227,7 @@ TEST_F (YdspRuntimeOptimizationTests, FoldsUnrolledConstantTableTranscendentalsO
         for (const auto& block : fn.blocks)
             for (const auto& inst : block.insts)
             {
+                EXPECT_NE (YdspIrOp::loadStateArrayI, inst.op);
                 EXPECT_NE (YdspIrOp::powF, inst.op) << "unrolled=" << (int) fn.loops[0].unrolled << " ctc0=" << (int) fn.stateArrays[0].compileTimeConstant << " ctc1=" << (int) fn.stateArrays[1].compileTimeConstant;
                 EXPECT_NE (YdspIrOp::cosF, inst.op);
                 EXPECT_NE (YdspIrOp::sinF, inst.op);

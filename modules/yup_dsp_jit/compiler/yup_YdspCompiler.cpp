@@ -1369,7 +1369,9 @@ YdspGraphDescription describeGraph (const YdspAnalyzedGraph& graph)
     {
         YdspGraphDescription::Endpoint described;
         described.kind = endpoint.kind;
-        described.type = toStorageType (endpoint.type);
+        described.type = endpoint.kind == YdspEndpointKind::inputParameter && endpoint.type == YdspPrimitiveType::boolType
+                           ? YdspValueType::boolType
+                           : toStorageType (endpoint.type);
         described.name = endpoint.name;
         described.annotations = endpoint.annotations;
         return described;

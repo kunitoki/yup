@@ -60,6 +60,49 @@ String nativeSymbolName (const void* address);
 const void* nativeSymbolAddress (const String& name);
 #endif
 
+float strictSinCosF32 (float angle, float* cosine)
+{
+    const double x = angle;
+    double s, c;
+#if YUP_MAC || YUP_IOS
+    __sincos (x, &s, &c);
+#elif defined(__GLIBC__) && defined(__USE_GNU)
+    ::sincos (x, &s, &c);
+#else
+    s = std::sin (x);
+    c = std::cos (x);
+#endif
+    *cosine = static_cast<float> (c);
+    return static_cast<float> (s);
+}
+
+const YdspIrInst* strictScalarSinCosPartner (const YdspIrFunction& fn, const YdspIrBlock& block, size_t i) noexcept
+{
+    const auto& first = block.insts[i];
+    if (fn.fastMath || (first.op != YdspIrOp::sinF && first.op != YdspIrOp::cosF) || first.result == first.a)
+        return nullptr;
+
+    const auto scalarFloat = [&] (int value)
+    {
+        const auto index = static_cast<size_t> (value);
+        return index < fn.valueTypes.size() && fn.valueTypes[index] == YdspValueType::float32Type
+            && fn.laneCountOf (value) == 1;
+    };
+    if (! scalarFloat (first.a) || ! scalarFloat (first.result))
+        return nullptr;
+
+    // Stop at the next scalar trig call so the pairs cannot overlap. A vector pair is independent.
+    for (size_t j = i + 1; j < block.insts.size(); ++j)
+    {
+        const auto& next = block.insts[j];
+        if ((next.op == YdspIrOp::sinF || next.op == YdspIrOp::cosF) && scalarFloat (next.result))
+            return next.op != first.op && next.a == first.a ? &next : nullptr;
+        if (next.result == first.a)
+            break;
+    }
+    return nullptr;
+}
+
 uint32_t floatBits (double value)
 {
     float f = static_cast<float> (value);
@@ -628,19 +671,33 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         cc.bind (blockLabels[i]);
         currentBlock = static_cast<int> (i);
         beginBlock (static_cast<int> (i));
+        const YdspIrInst* deferred = nullptr;
+        YdspFp deferredResult;
 
         for (size_t j = 0; j < fn.blocks[i].insts.size(); ++j)
         {
             const auto& inst = fn.blocks[i].insts[j];
 
-            if (fn.isStrictSinCosPair (fn.blocks[i], j))
+            if (&inst == deferred)
             {
-                const auto& second = fn.blocks[i].insts[++j];
-                const auto& sine = inst.op == YdspIrOp::sinF ? inst : second;
-                const auto& cosine = inst.op == YdspIrOp::cosF ? inst : second;
+                moveFloat (fp (inst.result), deferredResult);
+                deferred = nullptr;
+            }
+            else if (const auto* partner = strictScalarSinCosPartner (fn, fn.blocks[i], j); partner != nullptr || fn.isStrictSinCosPair (fn.blocks[i], j))
+            {
+                const bool scalar = partner != nullptr;
+                if (scalar)
+                {
+                    // The second destination may still hold a live value until its own instruction.
+                    deferred = partner;
+                    deferredResult = newFp ("sincosSecond");
+                }
+                const auto second = scalar ? deferredResult : fp (fn.blocks[i].insts[j + 1].result);
+                const auto sine = inst.op == YdspIrOp::sinF ? fp (inst.result) : second;
+                const auto cosine = inst.op == YdspIrOp::cosF ? fp (inst.result) : second;
                 if (! sleefScratchReady)
                 {
-                    sleefScratch = cc.new_stack (16, 16, "sincos");
+                    sleefScratch = cc.new_stack (activeVectorWidth == 8 ? 64 : 16, 16, "sincos");
                     sleefScratchReady = true;
                 }
                 const auto address = cc.new_gp64 ("cosine");
@@ -649,18 +706,26 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
                 else
                     cc.load_address_of (address, sleefScratch);
                 asmjit::InvokeNode* call = nullptr;
+                const auto type = scalar ? asmjit::TypeId::kFloat32 : asmjit::TypeId::kFloat32x4;
+                const auto target = scalar ? libmTargetRegs.at (reinterpret_cast<const void*> (&strictSinCosF32))
+                                           : vectorMathTargetRegs.at ("sincos.v4.u10");
                 const asmjit::FuncSignature signature (asmjit::CallConvId::kCDecl, asmjit::FuncSignature::kNoVarArgs,
-                                                       asmjit::TypeId::kFloat32x4, asmjit::TypeId::kFloat32x4, asmjit::TypeId::kUIntPtr);
-                if (cc.invoke (asmjit::Out (call), vectorMathTargetRegs.at ("sincos.v4.u10"), signature) != asmjit::kErrorOk || call == nullptr)
+                                                       type, type, asmjit::TypeId::kUIntPtr);
+                if (cc.invoke (asmjit::Out (call), target, signature) != asmjit::kErrorOk || call == nullptr)
                 {
-                    diagnostics.addError ({}, "AsmJit failed to emit the vector sincos call");
+                    diagnostics.addError ({}, "AsmJit failed to emit the sincos call");
                     return makeResultValueFail ("Native kernel emission failed");
                 }
                 call->set_arg (0, fp (inst.a));
                 call->set_arg (1, address);
-                call->set_ret (0, fp (sine.result));
-                loadVectorFromMem (fp (cosine.result), sleefScratch);
-                onValueRedefined (second.result);
+                call->set_ret (0, sine);
+                if (scalar)
+                    loadFloatFromMem (cosine, sleefScratch);
+                else
+                {
+                    loadVectorFromMem (cosine, sleefScratch);
+                    onValueRedefined (fn.blocks[i].insts[++j].result);
+                }
             }
             else
                 emitInstruction (fn, inst, static_cast<int> (i), static_cast<int> (j));
@@ -4131,6 +4196,7 @@ void visitNativeSymbols (Visitor&& visitor)
     visitor ("exp10.v4.u10", reinterpret_cast<const void*> (&Sleef_exp10f4_u10));
     visitor ("sincos.v4.u10", reinterpret_cast<const void*> (&Sleef_sincosf4_u10));
 #endif
+    visitor ("sincos.f32.strict", reinterpret_cast<const void*> (&strictSinCosF32));
     visitor ("round.f32", reinterpret_cast<const void*> (&::roundf));
     visitor ("round.f64", reinterpret_cast<const void*> (static_cast<double (*) (double)> (&::round)));
     visitor ("copysign.f32", reinterpret_cast<const void*> (&::copysignf));
@@ -4194,15 +4260,24 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
 
     for (const auto& block : fn.blocks)
     {
+        const YdspIrInst* deferred = nullptr;
         for (size_t i = 0; i < block.insts.size(); ++i)
         {
+            const auto& inst = block.insts[i];
+            if (&inst == deferred)
+                continue;
+            if (const auto* partner = strictScalarSinCosPartner (fn, block, i))
+            {
+                targets.insert (reinterpret_cast<void*> (&strictSinCosF32));
+                deferred = partner;
+                continue;
+            }
             if (fn.isStrictSinCosPair (block, i))
             {
                 vectorMathTargetRegs.try_emplace ("sincos.v4.u10");
                 ++i;
                 continue;
             }
-            const auto& inst = block.insts[i];
             if (inst.result < 0)
                 continue;
 

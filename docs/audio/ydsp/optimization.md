@@ -65,9 +65,10 @@ which it was.
   the sign for odd powers and return a positive magnitude for even powers.
   Fractional powers of negative bases return NaN.
 - **Contraction.** A multiply followed by an add may be fused into a single
-  rounded operation. A multiply-add feeding `floor` stays separate even
-  with a constant offset, as in `floor (tap * decay + bias - 0.25)`.
-  This avoids shifting a phase wrap or delay tap across an integer boundary.
+  rounded operation. For phase wraps and delay taps, the compiler keeps
+  multiply-adds separate along chains of `+`, `-`, `*` and `/` feeding
+  `floor`, as in `floor (scale * (tap * decay + bias) - 0.25)`.
+  This reduces the risk of crossing an integer boundary a sample early.
   Without hardware FMA a contraction may round through float64, changing
   the last bit near a float32 midpoint. With `fastMath` off, separate
   operations round separately. An explicit `fma()` rounds once in either mode.
@@ -98,7 +99,9 @@ dedicated `exp2` and `exp10` functions with the same 1 ULP accuracy target
 as vector `pow`. The last bit can differ. Scalar calls keep the original `pow`.
 Extracting a lane from a vector of wrapped phases preserves its known range.
 This lets strict SIMD `sin` and `cos` use the bounded 1 ULP implementation
-even when the oscillator and its output run in separate loops.
+even when the oscillator and its output run in separate loops. On targets
+with packed FMA, this implementation uses fused operations internally.
+That does not fuse separate operations in your patch.
 
 ```{admonition} Determinism
 :class: tip
@@ -206,8 +209,9 @@ A few consequences are worth knowing when you write a patch:
   `float` states, generated C11 and the ASIMD, SSE2 and AVX2 JIT backends
   access those states directly and keep each section's instructions together
   to reduce stack spills.
-  In either math mode, four independent two-state sections can share a SIMD register
-  for each state, even when their coefficients differ. For a bank of smoothed
+  In either math mode, two to four independent two-state sections can share a
+  SIMD register for each state, even when their coefficients differ. This keeps
+  shorter groups vectorized as individual filter cascades end. For a bank of smoothed
   gains, the first sample can also establish that the control arrays have
   settled. A new block always runs the first update again.
 - **A `process block` keeps scalar state in registers too.** It is read once
@@ -245,8 +249,10 @@ A few consequences are worth knowing when you write a patch:
   change or a still-moving smoother keeps the per-sample updates.
   In strict mode an oscillator's conditional phase wrap can keep running
   every sample while independent, settled filter coefficients are reused.
-- **Vector math calls.** Strict four-lane sine and cosine of the same angle
-  can share range reduction even for large angles. The scheduler delays
+- **Math calls.** Strict four-lane sine and cosine of the same angle
+  can share range reduction even for large angles. The native JIT can also
+  pair scalar float32 `sin` and `cos` across intervening vector calls
+  when their input is unchanged. The scheduler delays
   independent input reads and broadcasts to reduce spills across math calls.
   Independent channels can compute their angles together before processing
   feedback. Coefficients can stay in SIMD lanes through division and clamping

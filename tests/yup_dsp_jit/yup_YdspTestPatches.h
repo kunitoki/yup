@@ -39,6 +39,15 @@
 namespace yup::test::patches
 {
 
+inline File exampleSynthsFolder()
+{
+#if YUP_EMSCRIPTEN
+    return File ("/data/synths");
+#else
+    return File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory().getChildFile ("examples/graphics/data/synths");
+#endif
+}
+
 /** Compiles `source` with a fresh compiler, failing the current test via
     EXPECT_TRUE if it does not compile. Shared by the graph, wasm and
     benchmark test suites, which were each carrying a byte-for-byte identical

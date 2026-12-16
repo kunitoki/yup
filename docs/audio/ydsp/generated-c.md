@@ -147,11 +147,20 @@ without gaps, or replace an existing slot. The graph copies the audio, so you
 can release the buffer. Bind before `prepareToPlay()` or `flush()` if `init`
 reads the sample or its metadata. Both calls keep the bank. Saved processor
 state does not include samples, so bind them again for a new instance.
+For host-decoded audio, `processor.bindSample (slot, channels, frames, sourceRate)`
+accepts a span of channel pointers without requiring a file format library.
 
 For a complete example, build `examples/graphics/data/synths/math/StereoSampler.ydsp`
 with `yup_add_ydsp_patch`. Bind a mono or stereo recording in slot zero before
-preparation. The patch duplicates mono input to both outputs, plays at the
-recording's original speed and stops at the end. See [prepared samples](language.md#prepared-samples).
+preparation. The patch duplicates mono input to both outputs. By default it
+plays once at the recording's original speed. Set `speed` to `2` to play an
+octave higher or `0` to hold the current frame. Set `loopStart` and `loopEnd`
+in integer source frames with `setIntParameter`. The prefix plays once, then
+the region repeats up to but excluding the end frame. Invalid regions play
+the recording once. For example,
+`[12000, 36000)` repeats half a second of a 48 kHz recording at normal speed.
+The example limits these controls to `2^24` frames so each integer is exactly
+representable by a float host parameter. See [prepared samples](language.md#prepared-samples).
 
 Without an editor of its own, a `YdspProcessor` opens the
 [generic editor](../audio-gui.md#generic-editor) when `yup_audio_gui` is part of

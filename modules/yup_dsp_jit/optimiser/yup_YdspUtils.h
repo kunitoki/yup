@@ -96,6 +96,16 @@ inline bool isLibraryCall (YdspIrOp op) noexcept
     return isTranscendental (op) || op == YdspIrOp::roundF || op == YdspIrOp::copysignF;
 }
 
+/** Integer and floating-point state arrays can share the same base offset. */
+inline const YdspIrFunction::StateArray* findConstantStateArray (const YdspIrFunction& fn, int base, YdspValueType type) noexcept
+{
+    for (const auto& array : fn.stateArrays)
+        if (array.compileTimeConstant && array.base == base && array.type == type)
+            return &array;
+
+    return nullptr;
+}
+
 /** Operations expected to fold after unrolling if all operands become constant. */
 inline bool isFoldableAfterUnrolling (const YdspIrFunction& fn, const YdspIrInst& inst) noexcept
 {
@@ -106,13 +116,7 @@ inline bool isFoldableAfterUnrolling (const YdspIrFunction& fn, const YdspIrInst
     {
         case YdspIrOp::loadStateArrayF:
         case YdspIrOp::loadStateArrayI:
-        {
-            const auto type = fn.valueTypes[static_cast<size_t> (inst.result)];
-            return std::any_of (fn.stateArrays.begin(), fn.stateArrays.end(), [&] (const YdspIrFunction::StateArray& array)
-            {
-                return array.compileTimeConstant && array.base == inst.memIndex && array.type == type;
-            });
-        }
+            return findConstantStateArray (fn, inst.memIndex, fn.valueTypes[static_cast<size_t> (inst.result)]) != nullptr;
 
         case YdspIrOp::addF:
         case YdspIrOp::subF:

@@ -520,6 +520,19 @@ TEST_F (YdspFastMathTests, FractionalTapOffsetPreservesTheRoundedProduct)
     }
 }
 
+TEST_F (YdspFastMathTests, ScaledDelayKeepsRoundingUpstreamOfFloor)
+{
+    const std::vector<float> input (129, 1.0f + std::numeric_limits<float>::epsilon());
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        // The rounded difference is zero, but fusing it moves the scaled tap to -1.
+        const auto taps = runUnary ("floor ((in * 0.99999988079071044921875 - 1.0) * 3.0 / (in + 1.0))", input, options);
+        ASSERT_EQ (input.size(), taps.size());
+        for (const auto tap : taps)
+            ASSERT_EQ (0.0f, tap);
+    }
+}
+
 TEST_F (YdspFastMathTests, SinAndCosMatchLibm)
 {
     std::vector<float> input;
@@ -1033,6 +1046,59 @@ TEST_F (YdspFastMathTests, StrictSineUsesOnlyProvenExtractedLaneBounds)
         };
         EXPECT_EQ (bounded, optimizer.lowerStrictVectorTranscendentals (fn));
         EXPECT_EQ (bounded ? 0 : 1, countInst (fn, Op::sinF));
+    }
+}
+
+TEST_F (YdspFastMathTests, StrictBoundedTrigUsesPackedFmaOnlyWhenAvailable)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    for (const bool packedFma : { false, true })
+    {
+        YdspIrFunction fn;
+        fn.fastMath = false;
+        fn.vectorMathEnabled = true;
+        fn.packedFmaAvailable = packedFma;
+        fn.valueTypes.assign (5, YdspValueType::float32Type);
+        fn.valueLanes.assign (5, 4);
+        fn.blocks.emplace_back().insts = {
+            { Op::loadStateF, 0, 0 },
+            { Op::floorF, 1, 0 },
+            { Op::subF, 2, 0, 1 },
+            { Op::sinF, 3, 2 },
+            { Op::cosF, 4, 2 }
+        };
+        ASSERT_TRUE (optimizer.lowerStrictVectorTranscendentals (fn));
+        EXPECT_EQ (1, countInst (fn, Op::rintF));
+        EXPECT_EQ (packedFma, countInst (fn, Op::fmaF) > 0);
+        EXPECT_EQ (packedFma, countInst (fn, Op::fmsubF) > 0);
+        verifyVectorLanesWellFormed (fn, 4);
+    }
+}
+
+TEST_F (YdspFastMathTests, StrictWrappedTrigKeepsOneUlpAcrossQuadrants)
+{
+    std::vector<float> input;
+    for (int i = 0; i < 65536; ++i)
+        input.push_back (static_cast<float> (i) / 65536.0f);
+    for (int i = 1; i <= 81; ++i)
+    {
+        const auto phase = static_cast<float> (i * MathConstants<double>::pi / 256.0);
+        input.push_back (std::nextafter (phase, 0.0f));
+        input.push_back (phase);
+        input.push_back (std::nextafter (phase, 1.0f));
+    }
+
+    const auto sine = runUnary ("sin (128.0 * (in - floor (in)))", input, hostStrictOptions());
+    const auto cosine = runUnary ("cos (128.0 * (in - floor (in)))", input, hostStrictOptions());
+    ASSERT_EQ (input.size(), sine.size());
+    ASSERT_EQ (input.size(), cosine.size());
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        const double angle = input[i] * 128.0;
+        ASSERT_EQ (sine[i], std::nextafter (static_cast<float> (std::sin (angle)), sine[i])) << angle;
+        ASSERT_EQ (cosine[i], std::nextafter (static_cast<float> (std::cos (angle)), cosine[i])) << angle;
     }
 }
 

@@ -1,0 +1,38 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+import SamplePlayback as player;
+
+// One cycle spans the entire channel, without a duplicated endpoint.
+func position (slot: int, phase: float64): float64 {
+    let cycle = phase - floor (phase);
+    // A tiny negative phase can round up to exactly one cycle.
+    if (cycle == 1.0) { return float64 (0); }
+    return cycle * float64 (sampleFrames (slot));
+}
+
+func linear<T> (slot: int, channel: int, phase: T): float {
+    return player.linear (slot, channel, position (slot, float64 (phase)), true);
+}
+
+func cubic<T> (slot: int, channel: int, phase: T): float {
+    return player.cubic (slot, channel, position (slot, float64 (phase)), true);
+}

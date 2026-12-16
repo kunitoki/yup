@@ -110,6 +110,12 @@ public:
     */
     Result bindSample (int slot, const AudioBuffer<float>& source, double sourceRate);
 
+    /** Copies planar audio from the host into an existing or next free slot.
+        Each channel must point to at least `frames` consecutive floats. No pointer
+        is retained. The same rate, size and threading rules apply as for AudioBuffer.
+    */
+    Result bindSample (int slot, std::span<const float* const> channels, int frames, double sourceRate);
+
     /** Preallocates all state, buffer and parameter memory.
 
         Must be called before process() (once per sample rate / block size).
@@ -313,7 +319,7 @@ public:
         Invalid slots are ignored. This overload performs no name lookup or allocation. */
     void setDoubleParameterBySlot (int slot, double value);
 
-    /** Returns the last published int64 parameter snapshot, or 0 when missing.
+    /** Returns the last published integer or boolean snapshot, or 0 when missing.
         Threading and publication semantics are the same as getParameter(). */
     int64_t getIntParameter (StringRef qualifiedName) const noexcept;
 
@@ -321,7 +327,8 @@ public:
         Invalid slots return zero. This overload performs no name lookup or allocation. */
     int64_t getIntParameterBySlot (int slot) const noexcept;
 
-    /** Sets an int64 parameter value (no-op for non-int64 parameters).
+    /** Sets an integer or boolean parameter (no-op for floating-point parameters).
+        Values saturate to the int32 range for int32 controls. Nonzero means true.
         Queued and applied at the start of the next process() call, like
         setParameter(); safe to call concurrently with process(). */
     void setIntParameter (StringRef qualifiedName, int64_t value);

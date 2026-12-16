@@ -86,6 +86,9 @@ bool annotationBool (const YdspGraphDescription::Endpoint& endpoint, StringRef k
 
 double constDefaultAsDouble (const YdspConstValue& value)
 {
+    if (value.type == YdspValueType::boolType)
+        return value.asBool ? 1.0 : 0.0;
+
     return isFloatValueType (value.type) ? value.asDouble : static_cast<double> (value.asInt);
 }
 

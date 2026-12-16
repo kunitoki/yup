@@ -98,6 +98,12 @@ public:
     */
     Result bindSample (int slot, const AudioBuffer<float>& source, double sourceRate);
 
+    /** Copies planar audio from the host with processing stopped. Each channel
+        must point to at least `frames` consecutive floats.
+        @see YdspAudioGraph::bindSample
+    */
+    Result bindSample (int slot, std::span<const float* const> channels, int frames, double sourceRate);
+
     //==============================================================================
     /** @internal */
     void prepareToPlay (const AudioSpec& spec) override;

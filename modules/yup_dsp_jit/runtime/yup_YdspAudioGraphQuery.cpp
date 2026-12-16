@@ -143,6 +143,10 @@ int64_t YdspAudioGraph::getIntParameter (StringRef qualifiedName) const noexcept
 
 int64_t YdspAudioGraph::getIntParameterBySlot (int slot) const noexcept
 {
+    if (parameterBank.isParameter (slot, YdspValueType::int32Type))
+        return parameterBank.readParameter<int32> (slot, YdspValueType::int32Type);
+    if (parameterBank.isParameter (slot, YdspValueType::boolType))
+        return parameterBank.readParameter<int32> (slot, YdspValueType::boolType) != 0;
     return parameterBank.readParameter<int64_t> (slot, YdspValueType::int64Type);
 }
 
@@ -153,7 +157,12 @@ void YdspAudioGraph::setIntParameter (StringRef qualifiedName, int64_t value)
 
 void YdspAudioGraph::setIntParameterBySlot (int slot, int64_t value)
 {
-    queueParameter (slot, YdspValueType::int64Type, value);
+    if (parameterBank.isParameter (slot, YdspValueType::int32Type))
+        queueParameter (slot, YdspValueType::int32Type, static_cast<int32> (jlimit<int64> (std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max(), value)));
+    else if (parameterBank.isParameter (slot, YdspValueType::boolType))
+        queueParameter (slot, YdspValueType::boolType, static_cast<int32> (value != 0));
+    else
+        queueParameter (slot, YdspValueType::int64Type, value);
 }
 
 int YdspAudioGraph::getParameterSlot (StringRef qualifiedName) const noexcept

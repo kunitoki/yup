@@ -110,6 +110,22 @@ with representable intermediates. Neither function clamps `t` or the result.
 adjacent intervals. Use `interp.lagrange (a, b, c, d, t)` instead to fit a
 cubic through all four samples.
 
+## Mapping control ranges
+
+Copy `math/Ranges.ydsp` from `examples/graphics/data/synths/` and use
+`import math.Ranges as ranges;`. All arguments must share one precision
+(`float32` or `float64`). For a bipolar control `x`:
+
+```ydsp
+let mix = ranges.toNormalized (x, -1.0, 1.0);
+let levelDb = ranges.fromNormalized (mix, -60.0, 0.0);
+```
+
+Both helpers clamp the normalized value to `[0, 1]`. To extrapolate instead,
+use `ranges.mapLinear (x, -1.0, 1.0, -60.0, 0.0)`. Either range can run
+backwards. A zero-width input maps to the first output value, or zero for
+`toNormalized`.
+
 ## Fractional sample playback
 
 Copy `math/SamplePlayback.ydsp` and `math/Interpolation.ydsp` from
@@ -143,6 +159,43 @@ across the whole recording, even for steps longer than a loop. With
 Both modes return silence for invalid slots, channels or positions outside
 `[0, sampleFrames (slot))`. Reset the position to zero to retrigger.
 Interpolation does not filter out aliasing at high speeds.
+
+To play an attack once and sustain a section, replace the two calls with:
+
+```ydsp
+out = player.cubicLoop (0, 0, position, 12000, 36000);
+position = player.advanceLoop (0, position, 1.0, 12000, 36000);
+```
+
+The region includes frame 12000 but excludes 36000. `linearLoop` and
+`cubicLoop` wrap interpolation taps at the seam. Bounds must satisfy
+`0 <= start < end <= sampleFrames (slot)`; otherwise playback is a one-shot.
+See [StereoSampler](generated-c.md) for host-controlled speed and loop points.
+
+## Wavetable playback
+
+Place `math/Wavetable.ydsp` alongside `math/SamplePlayback.ydsp` and
+`math/Interpolation.ydsp`. Bind one cycle per channel, **without** a duplicate
+endpoint. Phase rather than the recording's sample rate sets the pitch.
+
+```ydsp
+import math.Wavetable as wave;
+import synth.Oscillators as osc;
+
+processor Tone {
+    state float phase;
+    output stream out;
+    process {
+        out = wave.cubic (0, 0, phase);
+        phase = osc.advance (phase, 440.0 * samplePeriod);
+    }
+}
+```
+
+`wave.linear` and `wave.cubic` take a slot, channel and phase in cycles
+(`float32` or `float64`). They wrap negative and positive phases and return
+`float32` audio, or silence for an unavailable slot or channel. Interpolation
+does not band-limit the table.
 
 ## Complex arithmetic
 
@@ -218,6 +271,33 @@ Use matching `float32` or `float64` samples, state and coefficients. Prefer
 `float64` close to DC or Nyquist. Share coefficients between channels, but
 keep separate zero-initialized state for each channel and stage. Save every
 delay result for the next sample.
+
+## Peak following and compression
+
+Use `synth/Dynamics.ydsp` with `math/Units.ydsp` to apply a 4:1 compressor
+above -12 dB with a 6 dB soft knee:
+
+```ydsp
+import synth.Dynamics as dyn;
+import math.Units as units;
+
+processor Compressor {
+    input stream x;
+    output stream y;
+    state float level;
+    process {
+        level = dyn.envelopeFollower (level, x, 0.005 * sampleRate, 0.1 * sampleRate);
+        let db = units.amplitudeToDb (max (level, 1.0e-10));
+        y = x * units.dbToAmplitude (dyn.compressorGainDb (db, -12.0, 4.0, 6.0));
+    }
+}
+```
+
+Save the returned peak level between samples. Attack and release are
+exponential time constants in samples; nonpositive values respond immediately.
+`compressorGainDb` returns a gain adjustment, not the output level. Ratios
+at or below one give unity gain. A nonpositive knee width selects a hard
+knee. Both helpers support matching `float32` or `float64` arguments.
 
 ## Oscillators and envelopes
 

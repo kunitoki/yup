@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
+#include "yup_YdspTestPatches.h"
 
 #include <cmath>
 #include <iostream>
@@ -31,21 +32,10 @@
 namespace yup::test
 {
 
+using patches::exampleSynthsFolder;
+
 namespace
 {
-
-// Compile the files that ship, not copies of them.
-File exampleSynthsFolder()
-{
-    return File (__FILE__)
-        .getParentDirectory() // tests/yup_dsp_jit
-        .getParentDirectory() // tests
-        .getParentDirectory() // repository root
-        .getChildFile ("examples")
-        .getChildFile ("graphics")
-        .getChildFile ("data")
-        .getChildFile ("synths");
-}
 
 struct ElectricPianoDefaultParam
 {
@@ -62,8 +52,6 @@ class YdspExamplePatchTests : public ::testing::Test
 protected:
     void SetUp() override
     {
-        // On wasm the tests run against a preloaded virtual filesystem that
-        // carries tests/data only, so the example folder is not reachable.
         if (! exampleSynthsFolder().isDirectory())
             GTEST_SKIP() << "example synth folder not available on this platform";
     }
@@ -262,6 +250,68 @@ protected:
                 const auto value = expected[channel][i];
                 EXPECT_NEAR (value, rendered[channel][i], 8 * std::numeric_limits<Sample>::epsilon() * std::abs (value));
             }
+    }
+
+    template <typename Sample>
+    void checkDynamicsLibrary (const char* type)
+    {
+        const auto source = String (R"YDSP(
+            import synth.Dynamics as dyn;
+            import math.Units as units;
+            processor Probe {
+                input stream Scalar x, db;
+                output stream Scalar peak, instant, soft, hard, bypass;
+                state Scalar level;
+                process {
+                    level = dyn.envelopeFollower (level, x, Scalar (2), Scalar (4));
+                    peak = level;
+                    instant = dyn.envelopeFollower (level, x, Scalar (0), Scalar (-1));
+                    soft = units.dbToAmplitude (dyn.compressorGainDb (db, Scalar (-12), Scalar (4), Scalar (8)));
+                    hard = dyn.compressorGainDb (db, Scalar (-12), Scalar (4), Scalar (0));
+                    bypass = dyn.compressorGainDb (db, Scalar (-12), Scalar (1), Scalar (8));
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.x;
+                input p.db;
+                output p.peak;
+                output p.instant;
+                output p.soft;
+                output p.hard;
+                output p.bypass;
+            }
+        )YDSP").replace ("Scalar", type);
+
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = false;
+        auto compiled = compiler.compile (source, options, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+
+        constexpr int frames = 8;
+        const Sample x[] { -1, 1, -1, 1, 0, 0, 0, 0 };
+        const Sample db[] { -20, -16, -14, -12, -10, -8, -4, 0 };
+        const YdspInputBuffer inputs[] { Span<const Sample> (x), Span<const Sample> (db) };
+        Sample peak[frames] {}, instant[frames] {}, soft[frames] {}, hard[frames] {}, bypass[frames] {};
+        YdspOutputBuffer outputs[] { Span<Sample> (peak), Span<Sample> (instant), Span<Sample> (soft), Span<Sample> (hard), Span<Sample> (bypass) };
+        ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+        ASSERT_EQ (YdspProcessResult::ok, graph.process (YdspProcessRequest { inputs, outputs, frames }));
+
+        const double softDb[] { 0, 0, -0.1875, -0.75, -1.6875, -3, -6, -9 };
+        const double hardDb[] { 0, 0, 0, 0, -1.5, -3, -6, -9 };
+        const auto tolerance = 16 * std::numeric_limits<Sample>::epsilon();
+        for (int i = 0; i < frames; ++i)
+        {
+            SCOPED_TRACE (i);
+            const auto expected = i < 4 ? 1 - std::exp (-(i + 1) / 2.0) : (1 - std::exp (-2.0)) * std::exp (-(i - 3) / 4.0);
+            EXPECT_NEAR (expected, peak[i], tolerance);
+            EXPECT_EQ (std::abs (x[i]), instant[i]);
+            EXPECT_NEAR (std::pow (10.0, softDb[i] / 20), soft[i], tolerance);
+            EXPECT_NEAR (hardDb[i], hard[i], tolerance);
+            EXPECT_EQ (0, bypass[i]);
+        }
     }
 
     template <typename Sample>
@@ -510,6 +560,16 @@ TEST_F (YdspExamplePatchTests, ImportsAndRendersUnitsFloat32)
 TEST_F (YdspExamplePatchTests, ImportsAndRendersUnitsFloat64)
 {
     checkUnitsLibrary<double> ("float64");
+}
+
+TEST_F (YdspExamplePatchTests, DynamicsEnvelopeAndGainFloat32)
+{
+    checkDynamicsLibrary<float> ("float32");
+}
+
+TEST_F (YdspExamplePatchTests, DynamicsEnvelopeAndGainFloat64)
+{
+    checkDynamicsLibrary<double> ("float64");
 }
 
 TEST_F (YdspExamplePatchTests, ImportsAndRendersInterpolationFloat32)

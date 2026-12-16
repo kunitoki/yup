@@ -1020,6 +1020,18 @@ total number of values must fit `int32`. Gaps and invalid arguments fail
 without replacing a binding. Bind before `prepare()` or `reset()` if `init`
 needs the samples. Both operations keep the bank.
 
+File decoding belongs to the host. Instead of constructing an `AudioBuffer`,
+pass one pointer per channel to `YdspAudioGraph` or `YdspProcessor`:
+
+```cpp
+const float* channels[] { left, right };
+return graph->bindSample (0, channels, frames, sourceRate);
+```
+
+Each pointer must address at least `frames` contiguous floats. Binding copies
+the channels in order without resampling. The host can release its buffers
+when the call returns.
+
 `readSample (slot, channel, frame)` takes zero-based `int32` indices and
 returns a `float32`. Use `sampleFrames (slot)`, `sampleChannels (slot)` and
 `sampleSourceRate (slot)` for that recording. Invalid slots return zero for
@@ -2812,7 +2824,10 @@ counters or outputs. In particular:
 Slot access uses explicit names such as `setParameterBySlot(slot, value)`,
 `getDoubleParameterBySlot(slot)` and `getOutputValueBySlot(slot)`. Named
 parameter methods continue accepting string literals, `String` and `StringRef`
-without integer-overload ambiguity.
+without integer-overload ambiguity. `setIntParameter` and `getIntParameter`
+handle `int`, `int64` and `bool`, as do their slot-based equivalents. Writes
+to `int` saturate at the signed 32-bit limits. For `bool`, any nonzero value
+sets true and snapshots return `0` or `1`.
 
 ## 7. Realtime safety and the execution report
 

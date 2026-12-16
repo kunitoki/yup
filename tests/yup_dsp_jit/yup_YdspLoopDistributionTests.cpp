@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <vector>
 
@@ -119,6 +120,22 @@ std::vector<float> loopDistMakeSignal (int numSamples)
                                        + 0.3f * std::cos (0.37f * static_cast<float> (i));
 
     return data;
+}
+
+String loopDistFilterSections (std::initializer_list<const char*> inputs)
+{
+    String body;
+    int i = 0;
+    for (const auto* input : inputs)
+    {
+        body << "let u" << i << " = (" << input << " - a" << i << " - 0.375 * (0.25 * a" << i << " + b" << i << ")) * 0.5;\n"
+             << "let v" << i << " = 0.25 * u" << i << " + a" << i << ";\n"
+             << "let z" << i << " = 0.25 * v" << i << " + b" << i << ";\n"
+             << "let y" << i << " = u" << i << " - v" << i << " + 0.375 * z" << i << ";\n"
+             << "a" << i << " = 2.0 * v" << i << " - a" << i << "; b" << i << " = 2.0 * z" << i << " - b" << i << ";\n";
+        ++i;
+    }
+    return body;
 }
 
 constexpr auto loopDistDistortionSource = R"YDSP(
@@ -682,20 +699,11 @@ TEST (YdspLoopDistributionTests, CascadeSharesOnlyIdenticalClearedHistories)
 TEST (YdspLoopDistributionTests, PackedSectionsAndControlArraysResumeAcrossBlocks)
 {
     String source = "processor P { input stream in; output stream out; input parameter float gain = 0.0;\n";
-    String body = "process { let x = in;\n";
     for (int i = 0; i < 64; ++i)
-    {
-        const String s (i);
-        source << "state float a" << s << ", b" << s << ";\n";
-        if (i < 4)
-            body << "let u" << s << " = (x - a" << s << " - 0.375 * (0.25 * a" << s << " + b" << s << ")) * 0.5;\n"
-                 << "let v" << s << " = 0.25 * u" << s << " + a" << s << ";\n"
-                 << "let z" << s << " = 0.25 * v" << s << " + b" << s << ";\n"
-                 << "let y" << s << " = u" << s << " - v" << s << " + 0.375 * z" << s << ";\n"
-                 << "a" << s << " = 2.0 * v" << s << " - a" << s << "; b" << s << " = 2.0 * z" << s << " - b" << s << ";\n";
-    }
+        source << "state float a" << i << ", b" << i << ";\n";
     source << "state float level[6], target[6], scale[6];\n";
-    body << R"YDSP(
+    source << "process { let x = in;\n" << loopDistFilterSections ({ "x", "x", "x", "x" });
+    source << R"YDSP(
         target[0] = gain; target[1] = gain; target[2] = gain;
         target[3] = gain; target[4] = gain; target[5] = gain;
         for i in 0..6 {
@@ -704,7 +712,7 @@ TEST (YdspLoopDistributionTests, PackedSectionsAndControlArraysResumeAcrossBlock
         }
         out = (y0 + y1 + y2 + y3) * scale[5];
     } })YDSP";
-    const auto patch = loopDistPatch (source + body);
+    const auto patch = loopDistPatch (source);
     YdspDiagnostics diagnostics;
     const auto ir = loopDistBuildIr (patch, diagnostics, true, true, true);
     ASSERT_NE (nullptr, ir) << diagnostics.toString();
@@ -749,6 +757,42 @@ TEST (YdspLoopDistributionTests, PackedSectionsAndControlArraysResumeAcrossBlock
             level = 0.5f * (level + gain);
             EXPECT_NEAR (4 * (u - v + 0.375f * z) * std::exp (level), output[i], 2e-5f) << i;
         }
+    }
+}
+
+TEST (YdspLoopDistributionTests, UnevenFilterCascadesKeepTheirActiveLanesAcrossBlocks)
+{
+    String source = "processor P { input stream in; output stream out;\n";
+    for (int i = 0; i < 64; ++i)
+        source << "state float a" << i << " = " << i << ".0; state float b" << i << ";\n";
+
+    source << "process { let x = in; let other = -x;\n";
+    source << loopDistFilterSections ({ "x", "x", "x", "x", "y0", "y1", "y2", "other", "y4", "y5", "y6", "y8", "y9" });
+    const auto patch = loopDistPatch (source + "out = y3 + y7 + y10 + y11 + y12; } }");
+    YdspDiagnostics diagnostics;
+    const auto ir = loopDistBuildIr (patch, diagnostics, true, false, true);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& body = ir->kernels.front()->blocks[2].insts;
+    EXPECT_EQ (1, std::count_if (body.begin(), body.end(), [] (const auto& op) { return op.op == YdspIrOp::vinsertF; }));
+    EXPECT_TRUE (std::none_of (body.begin(), body.end(), [] (const auto& op) { return op.op == YdspIrOp::storeStateF; }));
+
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    options.fastMath = false;
+    auto optimized = loopDistCompileGraph (patch, compiler, options);
+    options.optimizationTier = YdspOptimizationTier::baseline;
+    auto baseline = loopDistCompileGraph (patch, compiler, options);
+    ASSERT_NE (nullptr, optimized);
+    ASSERT_NE (nullptr, baseline);
+    ASSERT_TRUE (optimized->prepare (48000.0, 127).wasOk());
+    ASSERT_TRUE (baseline->prepare (48000.0, 127).wasOk());
+    const auto input = loopDistMakeSignal (127);
+    std::vector<float> actual (127), reference (127);
+    for (int frames : { 17, 1, 127, 3 })
+    {
+        loopDistRunBlock (*optimized, input.data(), actual.data(), frames);
+        loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+        EXPECT_EQ (0, std::memcmp (reference.data(), actual.data(), frames * sizeof (float)));
     }
 }
 
@@ -1379,8 +1423,8 @@ TEST (YdspLoopDistributionTests, DistributesBothPreAndPostStatefulStages)
 
             process {
                 let pre = tanh (in * 2.0);
-                z1 = z1 * 0.8 + pre * 0.2;
-                out = tanh (z1 * 1.5);
+                z1 = z1 * 0.8 + pre * 0.2 + in;
+                out = tanh (z1 * 1.5) + in;
             }
         }
     )YDSP");
@@ -1417,9 +1461,10 @@ TEST (YdspLoopDistributionTests, DistributesBothPreAndPostStatefulStages)
 
         for (int i = 0; i < blockSize; ++i)
         {
-            const float pre = std::tanh (input[static_cast<size_t> (i)] * 2.0f);
-            z1 = z1 * 0.8f + pre * 0.2f;
-            expected[static_cast<size_t> (i)] = std::tanh (z1 * 1.5f);
+            const float sample = input[static_cast<size_t> (i)];
+            const float pre = std::tanh (sample * 2.0f);
+            z1 = z1 * 0.8f + pre * 0.2f + sample;
+            expected[static_cast<size_t> (i)] = std::tanh (z1 * 1.5f) + sample;
         }
 
         loopDistRunBlock (graph, input.data(), actual.data(), blockSize);
