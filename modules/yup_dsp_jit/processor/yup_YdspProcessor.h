@@ -82,6 +82,12 @@ public:
         to instantiate, which renders silence. Processing it belongs to the processor. */
     const YdspAudioGraph* getGraph() const noexcept;
 
+    /** Transfers explicitly persistent DSP state between prepared processors
+        at a block boundary. Neither processor may be rendering. Parameters
+        and saved sessions are unchanged. Returns false on incompatibility.
+        @see YdspAudioGraph::transferPersistentStateFrom */
+    bool transferPersistentStateFrom (const YdspProcessor& source) noexcept;
+
     /** Binds slot zero. See the indexed bindSample() overload. */
     Result bindSample (const AudioBuffer<float>& source, double sourceRate) { return bindSample (0, source, sourceRate); }
 

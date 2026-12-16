@@ -88,6 +88,8 @@ struct YdspGraphDescription
         size_t stateScalarSize = 0;
         int activityByteOffset = -1;
         std::vector<EventHandlerTable> eventHandlerTables;
+        std::vector<YdspPersistentState> persistentState;
+        bool batchAutomation = false; /**< Permit grouped voice reductions across stepped controls. */
     };
 
     /** A node of the graph: an instance of a processor. */
@@ -162,9 +164,11 @@ struct YdspGraphDescription
     /** Checks that the indices, the counts and the sizes of the description agree,
         so a graph is built and run from it without reading out of bounds.
 
+        @param persistentSlots If supplied, receives the validated reload layout
+            in qualified name order, with byte offsets relative to graph state.
         @return Success, or the first inconsistency found.
     */
-    Result validate() const;
+    Result validate (std::vector<YdspPersistentState>* persistentSlots = nullptr) const;
 
     std::vector<Processor> processors;
     std::vector<Kernel> kernels;

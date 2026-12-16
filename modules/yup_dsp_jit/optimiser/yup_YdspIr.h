@@ -496,6 +496,7 @@ struct YdspIrFunction
 
     // The plain (non-struct) state arrays the processor declares.
     std::vector<StateArray> stateArrays;
+    std::vector<YdspPersistentState> persistentState;
 
     // Byte offset within a voice's scalar segment of the processor's
     // `[[ role: voiceActivity ]]` flag, or -1 when it declares none. The

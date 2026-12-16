@@ -1332,6 +1332,7 @@ YdspGraphDescription::Kernel describeKernel (const YdspIrFunction& kernel)
     info.stateSize = kernel.stateSize();
     info.stateScalarSize = kernel.stateScalarSize();
     info.activityByteOffset = kernel.activityByteOffset;
+    info.persistentState = kernel.persistentState;
 
     if (kernel.isSampleMode && kernel.loops.size() == 1
         && kernel.loops.front().bound.kind == YdspLoopBoundKind::blockSize)
@@ -1513,6 +1514,8 @@ public:
             put ("kernel.function = " + String (kernel.function) + ";");
             put ("kernel.batchFunction = " + String (kernel.batchFunction) + ";");
             put ("kernel.batchVoiceWidth = " + String (kernel.batchVoiceWidth) + ";");
+            if (kernel.batchAutomation)
+                put ("kernel.batchAutomation = true;");
             put ("kernel.batchFloat32Scalars = " + String (kernel.batchFloat32Scalars) + ";");
             put ("kernel.batchInt32Scalars = " + String (kernel.batchInt32Scalars) + ";");
             put ("kernel.isInit = " + boolean (kernel.isInit) + ";");
@@ -1524,6 +1527,10 @@ public:
             put ("kernel.stateSize = " + String (static_cast<int64> (kernel.stateSize)) + ";");
             put ("kernel.stateScalarSize = " + String (static_cast<int64> (kernel.stateScalarSize)) + ";");
             put ("kernel.activityByteOffset = " + String (kernel.activityByteOffset) + ";");
+
+            for (const auto& slot : kernel.persistentState)
+                put ("kernel.persistentState.push_back ({ " + text (slot.name) + ", " + enumeration ("ValueType", static_cast<int> (slot.type))
+                     + ", " + String (slot.arraySize) + ", " + String (static_cast<int64> (slot.byteOffset)) + " });");
 
             for (const auto& table : kernel.eventHandlerTables)
             {
@@ -1796,6 +1803,7 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
                     if (info.batchFunction >= 0)
                     {
                         info.batchVoiceWidth = batchIr->vectorWidth;
+                        info.batchAutomation = fastMath;
                         info.batchFloat32Scalars = kernel->float32Scalars;
                         info.batchInt32Scalars = kernel->int32Scalars;
                     }
@@ -1820,6 +1828,9 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
 
         registerEventHandler (description, *handler, shapeIndex, function);
     }
+
+    if (const auto validated = description.validate(); validated.failed())
+        return validated;
 
     // The class names nothing but its own kernels, so it is included without a header of YUP
     String header;
@@ -3034,6 +3045,7 @@ private:
                             info.batchFunction = static_cast<int> (kernelTable.size());
                             kernelTable.push_back (batchKernel);
                             info.batchVoiceWidth = batchIr->vectorWidth;
+                            info.batchAutomation = fastMath;
                             info.batchFloat32Scalars = kernel->float32Scalars;
                             info.batchInt32Scalars = kernel->int32Scalars;
                         }

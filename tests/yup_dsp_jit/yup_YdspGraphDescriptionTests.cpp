@@ -52,6 +52,8 @@ TEST_F (YdspGraphDescriptionTests, AcceptsAGeneratedPatch)
 TEST_F (YdspGraphDescriptionTests, RejectsInconsistentDescriptions)
 {
     const Corruption corruptions[] = {
+        { "persistent state layout", [] (YdspGraphDescription& d) { d.kernels.front().persistentState.push_back ({ "history", YdspValueType::float32Type, 0, d.kernels.front().stateSize }); } },
+        { "64 KiB", [] (YdspGraphDescription& d) { d.kernels.front().persistentState.push_back ({ "history", YdspValueType::float64Type, 8193, 0 }); } },
         { "node that does not exist", [] (YdspGraphDescription& d) { d.edges.front().dstNode = 99; } },
         { "stream that does not exist", [] (YdspGraphDescription& d) { d.edges.front().dstStream = 7; } },
         { "different types", [] (YdspGraphDescription& d) { d.inputStreamTypes.front() = YdspValueType::float64Type; } },

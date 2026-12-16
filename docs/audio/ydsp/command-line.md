@@ -269,8 +269,10 @@ triggers another attempt. A failed reload retains the last valid watch list.
 Changes made while compilation is underway cause that result to be
 discarded and the latest files to be compiled.
 
-A successful reload resets processor state, including voices and delay tails.
-There is no crossfade or state migration. Changes to audio channel counts require
+A successful reload starts from a freshly prepared graph. At the block
+boundary the player transfers compatible [persistent state](language.md#22-state-history)
+marked `[[ role: persistent ]]`. An incompatible layout keeps the fresh state.
+Voices and unmarked delay tails reset. There is no crossfade. Changes to audio channel counts require
 stopping and starting the player. Device selections belong to the host and are
 not stored in the portable project manifest.
 

@@ -323,6 +323,34 @@ TEST_F (YdspProcessorTests, FlushStartsThePatchAgainWithItsParameters)
 }
 
 #if YUP_DSP_JIT_ENABLE_COMPILER
+TEST_F (YdspProcessorTests, ReloadCarriesMarkedStateAcrossDifferentChunkSizes)
+{
+    YdspCompiler compiler;
+    const String source = R"YDSP(
+        processor Counter {
+            output stream out;
+            state int count [[ role: persistent ]];
+            process { out = float (count); count += 1; }
+        }
+        graph G { node c = Counter; output c.out; }
+    )YDSP";
+    auto first = compiler.compile (source);
+    auto second = compiler.compile (source.replace ("count += 1", "count += 2"));
+    ASSERT_TRUE (first.wasOk());
+    ASSERT_TRUE (second.wasOk());
+    YdspProcessor previous (std::move (first).getValue());
+    YdspProcessor replacement (std::move (second).getValue());
+    previous.prepareToPlay (AudioSpec (48000.0f, 64, numChannels));
+    AudioProcessContext<float> context { audio, midi, params, nullptr };
+    previous.processBlock (context);
+    EXPECT_FALSE (replacement.transferPersistentStateFrom (previous));
+    replacement.prepareToPlay (AudioSpec (48000.0f, 31, numChannels));
+    ASSERT_TRUE (replacement.transferPersistentStateFrom (previous));
+    replacement.processBlock (context);
+    for (int i = 0; i < blockSize; ++i)
+        EXPECT_EQ (blockSize + 2 * i, audio.getSample (0, i));
+}
+
 TEST_F (YdspProcessorTests, MeterHostIDWrapsWhenItCollidesWithAnInput)
 {
     // Both names hash to maximumHostParameterID.

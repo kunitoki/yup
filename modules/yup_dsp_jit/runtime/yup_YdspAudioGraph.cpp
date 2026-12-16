@@ -659,6 +659,31 @@ void YdspAudioGraph::planScratch()
 
 //==============================================================================
 
+bool YdspAudioGraph::transferPersistentStateFrom (const YdspAudioGraph& source) noexcept
+{
+    if (this == &source || maxBlockSize == 0 || source.maxBlockSize == 0
+        || sampleRate != source.sampleRate || latencySamples != source.latencySamples
+        || persistentSlots.empty() || persistentSlots.size() != source.persistentSlots.size())
+        return false;
+
+    for (size_t i = 0; i < persistentSlots.size(); ++i)
+    {
+        const auto& to = persistentSlots[i];
+        const auto& from = source.persistentSlots[i];
+        if (to.type != from.type || to.arraySize != from.arraySize || to.name != from.name)
+            return false;
+    }
+
+    for (size_t i = 0; i < persistentSlots.size(); ++i)
+    {
+        const auto& to = persistentSlots[i];
+        const auto& from = source.persistentSlots[i];
+        const auto bytes = static_cast<size_t> (jmax (1, to.arraySize) * elementSizeBytes (to.type));
+        std::memcpy (state.data() + to.byteOffset, source.state.data() + from.byteOffset, bytes);
+    }
+    return true;
+}
+
 void YdspAudioGraph::reset()
 {
     if (maxBlockSize == 0)

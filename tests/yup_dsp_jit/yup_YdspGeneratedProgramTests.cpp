@@ -34,6 +34,7 @@
 #include "YdspPowerPatch.h"
 #include "YdspSamplerPatch.h"
 #include "YdspTestPatch.h"
+#include "YdspVoiceSteps.h"
 
 using namespace yup;
 
@@ -611,6 +612,62 @@ TEST_F (YdspGeneratedProgramTests, VoiceFeedbackContinuesAcrossStaggeredNotes)
     check (compiler.compile (file.loadFileAsString()));
 }
 
+TEST_F (YdspGeneratedProgramTests, PackedVoiceStepsRespectSharedInputReleaseAndContinuation)
+{
+    const auto check = [] (auto instance)
+    {
+        ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+        auto& graph = *instance.getReference();
+        ASSERT_TRUE (graph.prepare (48000.0, 31).wasOk());
+        const int gain = graph.getParameterSlot ("v.gain");
+        ASSERT_GE (gain, 0);
+        float input[31] {}, signal[31] {}, history[31] {};
+        const YdspInputBuffer in[] { Span<const float> (input) };
+        YdspOutputBuffer out[] { Span<float> (signal), Span<float> (history) };
+        MidiBuffer notes;
+        const MidiBuffer* ports[] { &notes };
+        const YdspAutomationEvent steps[] { { gain, 30, -1 }, { gain, 7, 3 }, { gain, 0, 2 }, { gain, 7, 4 } };
+        for (const int count : { 3, 4, 5, 7, 8, 9 })
+        {
+            SCOPED_TRACE (count);
+            graph.reset();
+            notes.clear();
+            input[0] = 0;
+            for (int v = 0; v < count; ++v)
+                notes.addEvent (MidiMessage::noteOn (1, 60 + v, 1.0f), 0);
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ in, out, 1, ports }));
+            notes.clear();
+            notes.addEvent (MidiMessage::noteOff (1, 61), 12);
+            for (int i = 0; i < 31; ++i)
+                input[i] = static_cast<float> (i + 1);
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ in, out, 31, ports, steps }));
+            const int total = count * (count + 1) / 2;
+            float sum = 0;
+            for (int i = 0; i < 31; ++i)
+            {
+                const auto value = input[i] * (i < 7 ? 2 : i < 30 ? 4 : -1);
+                sum += value;
+                const auto weight = i < 12 ? total : total - 2;
+                EXPECT_EQ (value * weight, signal[i]) << i;
+                EXPECT_EQ (sum * weight, history[i]) << i;
+            }
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ in, out, 1 }));
+            EXPECT_EQ ((sum - 1) * (total - 2), history[0]);
+        }
+    };
+    const auto patch = YdspPatch::fromGenerated<YdspVoiceSteps>();
+    ASSERT_TRUE (patch.description.kernels.front().batchAutomation);
+    check (patch.instantiate());
+#if YUP_EMSCRIPTEN
+    const File file ("/data/ydsp/YdspVoiceSteps.ydsp");
+#else
+    const auto file = File (__FILE__).getSiblingFile ("patch").getChildFile ("YdspVoiceSteps.ydsp");
+#endif
+    ASSERT_TRUE (file.existsAsFile());
+    YdspCompiler compiler;
+    check (compiler.compile (file.loadFileAsString()));
+}
+
 TEST_F (YdspGeneratedProgramTests, StereoConvolutionTruncatesTheImpulseAndWrapsHistoryAcrossBlocks)
 {
     auto instance = YdspPatch::fromGenerated<YdspConvolutionPatch>().instantiate();
@@ -798,6 +855,30 @@ TEST_F (YdspGeneratedProgramTests, CustomEventFieldsArriveAtTheEmittingSample)
         EXPECT_EQ (-3.0f, held[0]);
         EXPECT_EQ (0.0f, held[1]);
         EXPECT_EQ (-12.0f, held[2]);
+    }
+}
+
+TEST_F (YdspGeneratedProgramTests, ReloadPreservesIndependentGeneratedFilterHistories)
+{
+    const auto patch = YdspPatch::fromGenerated<YdspPowerPatch>();
+    auto first = patch.instantiate();
+    auto second = patch.instantiate();
+    ASSERT_TRUE (first.wasOk()) << first.getErrorMessage();
+    ASSERT_TRUE (second.wasOk()) << second.getErrorMessage();
+    Rendering before (std::move (first).getValue());
+    Rendering after (std::move (second).getValue());
+    ASSERT_TRUE (before.graph.prepare (48000.0, 16).wasOk());
+    ASSERT_TRUE (after.graph.prepare (48000.0, 16).wasOk());
+    before.inputs[0] = std::vector<float> { 1, 0, 0 };
+    before.inputs[1] = std::vector<float> { 0, -2, 0 };
+    ASSERT_EQ (YdspProcessResult::ok, before.render ({}, 3));
+    ASSERT_TRUE (after.graph.transferPersistentStateFrom (before.graph));
+    after.inputs[0] = after.inputs[1] = std::vector<float> (16);
+    ASSERT_EQ (YdspProcessResult::ok, after.render ({}, 16));
+    for (int i = 0; i < 16; ++i)
+    {
+        EXPECT_EQ (i < 13 ? i + 4 : 0, std::get<std::vector<float>> (after.outputs[5])[i]);
+        EXPECT_EQ (i < 14 ? -2 * (i + 3) : 0, std::get<std::vector<float>> (after.outputs[6])[i]);
     }
 }
 

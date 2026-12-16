@@ -178,6 +178,7 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
     {
         runtimeNode.batchKernel = kernels[static_cast<size_t> (kernelInfo->batchFunction)];
         runtimeNode.batchVoiceWidth = kernelInfo->batchVoiceWidth;
+        runtimeNode.batchAutomation = kernelInfo->batchAutomation;
         runtimeNode.batchFloat32Scalars = kernelInfo->batchFloat32Scalars;
         runtimeNode.batchInt32Scalars = kernelInfo->batchInt32Scalars;
     }
@@ -268,7 +269,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspAudioGraph::create (const YdspG
 
 Result YdspAudioGraph::build (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels)
 {
-    if (const auto validated = description.validate(); validated.failed())
+    if (const auto validated = description.validate (&persistentSlots); validated.failed())
         return validated;
 
     if (const auto checked = detail::checkKernels (description, kernels); checked.failed())

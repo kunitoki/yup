@@ -275,9 +275,12 @@ struct YdspStateDecl
     // processor's `init` kernel by the semantic analyzer.
     std::vector<YdspExprPtr> initializers;
 
-    // [[ key: value, ... ]] annotations. The only recognized key is
-    // `role: voiceActivity`, which marks the per-voice activity flag the
-    // runtime reads to skip an idle released voice.
+    /** Whether this slot participates in explicit hot-reload migration. */
+    bool isPersistent() const noexcept
+    {
+        return annotations.size() == 1 && annotations.front().first == "role" && annotations.front().second == "persistent";
+    }
+
     std::vector<std::pair<String, String>> annotations;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspStateDecl)

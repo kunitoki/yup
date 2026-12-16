@@ -157,6 +157,14 @@ public:
     */
     void reset();
 
+    /** Copies explicitly persistent state from a compatible prepared graph.
+        Call between blocks with exclusive access to both graphs. The sample
+        rate, latency and complete set of qualified slot names, types and sizes
+        must match. Returns false without writing if incompatible, unprepared
+        or there are no persistent slots. Does not transfer controls or voices.
+        Allocation-free, bounded by 256 slots and 64 KiB of data. */
+    bool transferPersistentStateFrom (const YdspAudioGraph& source) noexcept;
+
     /** Processes one block described by non-owning request spans.
 
         Stream buffers follow declaration order and must match each endpoint's
@@ -544,7 +552,7 @@ private:
     void processNodeWithSplits (Node& node, YdspKernelContext& ctx, int blockSize);
     void runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, const int* voices, size_t count, int blockSize);
     void runNodeVoice (Node& node, YdspKernelContext& ctx, int voice, int blockSize, bool clearIdlePolyScratch = false);
-    void runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic);
+    void runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic, void* const* batchOutputs = nullptr);
     bool voiceIsIdle (const Node& node, int voice) const noexcept;
     void clearVoiceSpan (Node& node, int offset, int length, bool polyphonic);
     void silenceVoice (Node& node, YdspKernelContext& ctx);
@@ -583,6 +591,7 @@ private:
     bool directStreamOrder = false;
 
     detail::YdspAlignedBytes state;
+    std::vector<YdspPersistentState> persistentSlots;
     detail::YdspAlignedBytes scratch;
 
     // Stand-ins for the host output buffers, used for a block whose outputs

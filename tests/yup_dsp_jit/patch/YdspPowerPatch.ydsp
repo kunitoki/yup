@@ -48,8 +48,8 @@ processor Powers {
 processor Filter (Taps: int = 8, Sample: type = float64) {
     input stream Sample in;
     output stream Sample out;
-    state Sample weights[Taps], history[Taps];
-    state int cursor;
+    state Sample weights[Taps], history[Taps] [[ role: persistent ]];
+    state int cursor [[ role: persistent ]];
 
     struct Window { int start; }
     func windowAt (offset: int): Window { return Window (cursor - offset); }

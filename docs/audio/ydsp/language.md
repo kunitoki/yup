@@ -465,6 +465,28 @@ statement per declarator. An annotation block applies to the declarator it
 trails: `state int active [[ role: voiceActivity ]], released;` marks only
 `active`.
 
+To retain an effect's history across compatible edits, mark the data and its
+cursor together:
+
+```ydsp
+state float delayLine[4096] [[ role: persistent ]];
+state int writeIndex [[ role: persistent ]];
+```
+
+Prepare the replacement off the audio thread, then call
+`replacement.transferPersistentStateFrom(previous)` between blocks on
+`YdspAudioGraph` or `YdspProcessor`. Both graphs must be quiescent. The call
+checks the sample rate, latency and complete set of qualified node/field names,
+types and array lengths before copying. Reordering is fine. A mismatch or
+empty set returns `false` and leaves the replacement untouched. Rename a
+field when its meaning changes. Normal `reset()` still clears the history.
+
+Use primitive scalars and fixed arrays in single-voice, base-rate nodes.
+The graph limit is 256 fields, 256 UTF-8 bytes per qualified name and
+64 KiB total. The transfer allocates nothing and copies neither hidden delay
+storage nor voice allocation, parameter values, samples or pending events.
+Generated C11 patches use the same contract. Session saves remain parameter-only.
+
 A `state` declaration may carry an initializer:
 
 ```ydsp

@@ -315,9 +315,16 @@ void YdspSemanticAnalyzer::resolveActivityState (const YdspProcessorDecl& decl, 
                 continue;
             }
 
+            if (value == "persistent")
+            {
+                if (! state.isPersistent() || state.structName.isNotEmpty() || state.vectorWidth != 0)
+                    error (state.location, "A 'persistent' state must be a primitive scalar or array with no other role");
+                continue;
+            }
+
             if (value != "voiceActivity")
             {
-                error (state.location, "Unknown state role '" + value + "' (expected 'voiceActivity')");
+                error (state.location, "Unknown state role '" + value + "' (expected 'voiceActivity' or 'persistent')");
                 continue;
             }
 

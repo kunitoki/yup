@@ -123,6 +123,7 @@ public:
     AudioBusLayout busLayout;
     std::vector<AudioParameter::Ptr> parameters;
     std::unique_ptr<YdspAudioGraph> graph; // null for a patch that failed to instantiate
+    bool isPrepared = false;
 
 private:
     // The queue of the graph takes a bounded number of values a block: the others wait for the next one
@@ -162,7 +163,6 @@ private:
 
     MidiBuffer chunkMidiInput, chunkMidiOutput, midiOutput;
     int maxBlockSize = 0;
-    bool isPrepared = false;
 };
 
 //==============================================================================
@@ -498,6 +498,12 @@ YdspProcessor::~YdspProcessor() = default;
 const YdspAudioGraph* YdspProcessor::getGraph() const noexcept
 {
     return engine->graph.get();
+}
+
+bool YdspProcessor::transferPersistentStateFrom (const YdspProcessor& source) noexcept
+{
+    return engine->isPrepared && source.engine->isPrepared
+        && engine->graph->transferPersistentStateFrom (*source.engine->graph);
 }
 
 Result YdspProcessor::bindSample (int slot, const AudioBuffer<float>& source, double sourceRate)

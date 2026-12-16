@@ -77,6 +77,7 @@ struct YdspGraphNode
 
     bool isMidiOnly = false;
     int batchVoiceWidth = 0;
+    bool batchAutomation = false;
     int batchFloat32Scalars = 0;
     int batchInt32Scalars = 0;
     int batchInt32ArrayOffset = 0;

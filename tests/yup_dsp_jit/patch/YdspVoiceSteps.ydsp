@@ -1,0 +1,46 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+processor Voice {
+    input event notes;
+    input stream in;
+    input parameter float gain = 1.0;
+    output stream signal, history;
+    state int active [[ role: voiceActivity ]];
+    state float sum;
+
+    event notes (e: noteOn) { active = 1; }
+    event notes (e: noteOff) { active = 0; sum = 0.0; }
+    process {
+        let value = float (active) * float (voiceIndex + 1) * in * gain;
+        sum += value;
+        signal = value;
+        history = sum;
+    }
+}
+
+graph YdspVoiceSteps {
+    node v = Voice[9];
+    input event notes;
+    input stream x;
+    output stream signal, history;
+    connection { notes -> v.notes; x -> v.in; v.signal -> signal; v.history -> history; }
+}

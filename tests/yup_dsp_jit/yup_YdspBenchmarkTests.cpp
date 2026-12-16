@@ -4020,6 +4020,19 @@ TEST_F (YdspBenchmarkTests, DenseAutomationAcrossAnIdleBank)
     EXPECT_EQ (steps.back().value, graph->getParameterBySlot (slot));
     EXPECT_TRUE (std::all_of (std::begin (samples), std::end (samples), [] (float s) { return s == 0.0f; }));
     benchmarkReportVariants ("idle 64-voice bank", "no steps", plain, "64 steps", automated);
+
+    MidiBuffer chord;
+    for (int note = 36; note < 100; ++note)
+        chord.addEvent (MidiMessage::noteOn (1, note, 1.0f), 0);
+    const MidiBuffer* ports[] { &chord };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, benchmarkBlockSize, ports }));
+    ASSERT_EQ (64, graph->getActiveVoiceCount ("v"));
+    const auto held = benchmarkTimeRepeats (render);
+    for (int i = 0; i < benchmarkBlockSize; ++i)
+        ASSERT_EQ (static_cast<float> (i / 8), samples[i]);
+    request.automation = {};
+    const auto steady = benchmarkTimeRepeats (render);
+    benchmarkReportVariants ("held 64-voice bank", "no steps", steady, "64 steps", held);
 }
 
 TEST_F (YdspBenchmarkTests, GraphLevelDryWetAgainstAnInlinedDryWet)

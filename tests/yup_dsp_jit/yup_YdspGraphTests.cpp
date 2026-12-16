@@ -11094,6 +11094,61 @@ TEST_F (YdspRuntimeSchedulingTests, InvalidRequestsDoNotConsumeParametersOrChang
     EXPECT_FLOAT_EQ (2.0f, graph.getParameterBySlot (slot));
 }
 
+TEST_F (YdspRuntimeSchedulingTests, ReloadTransfersNamedHistoryWithoutCopyingUnmarkedState)
+{
+    const String source = R"YDSP(
+        processor Echo {
+            input stream in;
+            output stream out;
+            state float tail[3] [[ role: persistent ]];
+            state int cursor [[ role: persistent ]];
+            state int scratch;
+            process {
+                out = tail[cursor] + float (scratch);
+                tail[cursor] = in;
+                cursor = wrapIndex (cursor + 1, 3);
+                scratch += 1;
+            }
+        }
+        graph G { node echo = Echo; input echo.in; output echo.out; }
+    )YDSP";
+    auto original = compilePatch (source, compiler);
+    auto edited = compilePatch (source.replace ("state int scratch;", "").replace ("state int cursor", "state int scratch; state int cursor"), compiler);
+    auto incompatible = compilePatch (source.replace ("tail[3]", "tail[4]"), compiler);
+    ASSERT_NE (original, nullptr);
+    ASSERT_NE (edited, nullptr);
+    ASSERT_NE (incompatible, nullptr);
+    ASSERT_TRUE (original->prepare (48000.0, 64).wasOk());
+    ASSERT_TRUE (incompatible->prepare (48000.0, 64).wasOk());
+    input = { 2, 3, 5, 7 };
+    const YdspInputBuffer in[] { Span<const float> (input.data(), input.size()) };
+    YdspOutputBuffer out[] { Span<float> (output.data(), output.size()) };
+    ASSERT_EQ (YdspProcessResult::ok, original->process ({ in, out, 4 }));
+    EXPECT_FALSE (edited->transferPersistentStateFrom (*original));
+    ASSERT_TRUE (edited->prepare (44100.0, 64).wasOk());
+    EXPECT_FALSE (edited->transferPersistentStateFrom (*original));
+    ASSERT_TRUE (edited->prepare (48000.0, 64).wasOk());
+    EXPECT_FALSE (incompatible->transferPersistentStateFrom (*original));
+    ASSERT_EQ (YdspProcessResult::ok, incompatible->process ({ in, out, 1 }));
+    EXPECT_EQ (0.0f, output[0]);
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    yup::test::YdspAllocationCounter allocations;
+    allocations.start();
+#endif
+    const bool transferred = edited->transferPersistentStateFrom (*original);
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    EXPECT_EQ (0u, allocations.stop());
+#endif
+    ASSERT_TRUE (transferred);
+    ASSERT_EQ (YdspProcessResult::ok, edited->process ({ in, out, 3 }));
+    EXPECT_EQ (3.0f, output[0]);
+    EXPECT_EQ (6.0f, output[1]);
+    EXPECT_EQ (9.0f, output[2]);
+    edited->reset();
+    ASSERT_EQ (YdspProcessResult::ok, edited->process ({ in, out, 1 }));
+    EXPECT_EQ (0.0f, output[0]);
+}
+
 TEST_F (YdspRuntimeSchedulingTests, OversampledStepsMatchBlockBoundaryChangesAndPreserveFilterHistory)
 {
     input.fill (0.5f);

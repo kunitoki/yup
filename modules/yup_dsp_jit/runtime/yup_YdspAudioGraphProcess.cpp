@@ -590,7 +590,7 @@ void YdspAudioGraph::runInitKernels()
 
 //==============================================================================
 
-void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic)
+void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic, void* const* batchOutputs)
 {
     ctx.numSamples = length;
 
@@ -604,9 +604,9 @@ void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int 
 
     for (int ch = 0; ch < node.numOutputs; ++ch)
     {
-        auto* base = static_cast<uint8_t*> (polyphonic
-                                                ? static_cast<void*> (node.voiceScratchPtrs[static_cast<size_t> (ch)])
-                                                : node.runtimeOutputs[static_cast<size_t> (ch)]);
+        const auto index = static_cast<size_t> (ch);
+        auto* base = static_cast<uint8_t*> (batchOutputs != nullptr ? batchOutputs[index]
+                                                                   : polyphonic ? node.voiceScratchPtrs[index] : node.runtimeOutputs[index]);
 
         node.subBlockOutputs[static_cast<size_t> (ch)] = base + static_cast<size_t> (offset) * static_cast<size_t> (node.outputElemSizes[static_cast<size_t> (ch)]);
     }
@@ -618,7 +618,9 @@ void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int 
     auto& entries = node.outputEventQueue.entries;
     const auto first = entries.size();
     const ScopedValueSetter splitOffset (ctx.transport.sampleOffset, ctx.transport.sampleOffset + offset);
-    if (node.rateConverter != nullptr)
+    if (batchOutputs != nullptr)
+        node.batchKernel (&ctx);
+    else if (node.rateConverter != nullptr)
         node.rateConverter->process (node.kernel, ctx, node.subBlockOutputs.data(), length);
     else
         node.kernel (&ctx);
@@ -769,7 +771,25 @@ void YdspAudioGraph::runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, con
     batchCtx.state = node.batchState.data();
     batchCtx.stateArrays = node.batchState.data();
 
-    node.batchKernel (&batchCtx);
+    if (node.automationOrder.empty())
+    {
+        node.batchKernel (&batchCtx);
+    }
+    else
+    {
+        // Keep the same lanes packed across all spans, including one-frame tails.
+        auto* const outputs = batchCtx.outputs;
+        int start = 0;
+        for (const auto index : node.automationOrder)
+        {
+            const auto& step = node.pendingAutomation[index];
+            if (step.sampleOffset > start)
+                runKernelSubBlock (node, batchCtx, start, step.sampleOffset - start, true, outputs);
+            applyAutomation (node, step, batchCtx);
+            start = step.sampleOffset;
+        }
+        runKernelSubBlock (node, batchCtx, start, blockSize - start, true, outputs);
+    }
 
     if (! node.hasAccumulatedThisBlock)
     {
@@ -804,13 +824,17 @@ void YdspAudioGraph::processNodeWithSplits (Node& node, YdspKernelContext& ctx, 
     const bool polyphonic = node.voiceCount > 1;
     node.hasAccumulatedThisBlock = false;
 
+    const bool rewindAutomation = polyphonic && ! node.pendingAutomation.empty();
+    if (rewindAutomation)
+        snapshotAutomationParams (node, ctx);
+
     if (polyphonic
         && node.batchKernel.isValid()
         && node.voiceMeters.empty()
         && node.batchVoiceWidth >= 4
         && node.accumulatesToRuntimeOutputs
         && node.pendingAllSoundOffOffsets.empty()
-        && node.pendingAutomation.empty())
+        && (! rewindAutomation || node.batchAutomation))
     {
         node.activeBatchableVoices.clear();
 
@@ -818,6 +842,8 @@ void YdspAudioGraph::processNodeWithSplits (Node& node, YdspKernelContext& ctx, 
         {
             if (node.isEventDriven && ! node.voicePendingCalls[static_cast<size_t> (v)].empty())
             {
+                if (rewindAutomation)
+                    restoreAutomationParams (node, ctx);
                 runNodeVoice (node, ctx, v, blockSize);
                 continue;
             }
@@ -834,16 +860,25 @@ void YdspAudioGraph::processNodeWithSplits (Node& node, YdspKernelContext& ctx, 
 
         while (numBatchable - cursor >= 3)
         {
+            if (rewindAutomation)
+                restoreAutomationParams (node, ctx);
             const size_t chunkCount = std::min (batchWidth, numBatchable - cursor);
             runVoiceBatchChunk (node, ctx, node.activeBatchableVoices.data() + cursor, chunkCount, blockSize);
             cursor += chunkCount;
         }
 
         for (; cursor < numBatchable; ++cursor)
+        {
+            if (rewindAutomation)
+                restoreAutomationParams (node, ctx);
             runNodeVoice (node, ctx, node.activeBatchableVoices[cursor], blockSize);
+        }
 
         if (! node.hasAccumulatedThisBlock)
         {
+            for (const auto index : node.automationOrder)
+                applyAutomation (node, node.pendingAutomation[index], ctx);
+
             for (int ch = 0; ch < node.numOutputs; ++ch)
             {
                 auto* dst = static_cast<float*> (node.runtimeOutputs[static_cast<size_t> (ch)]);
@@ -853,10 +888,6 @@ void YdspAudioGraph::processNodeWithSplits (Node& node, YdspKernelContext& ctx, 
 
         return;
     }
-
-    const bool rewindAutomation = polyphonic && ! node.pendingAutomation.empty();
-    if (rewindAutomation)
-        snapshotAutomationParams (node, ctx);
 
     for (int v = 0; v < node.voiceCount; ++v)
     {

@@ -553,6 +553,16 @@ void YdspIrBuilder::build()
     // ordinary writes and reads.
     for (const auto* state : processor.states)
     {
+        if (! isInit && ! isEventHandler && state->isPersistent())
+        {
+            const auto storage = toStorageType (state->type);
+            const auto offset = state->arraySize > 0
+                                  ? fn.stateScalarSize() + static_cast<size_t> (fn.stateArrayByteOffset (storage, stateArrayBase (state)))
+                                  : static_cast<size_t> (fn.stateScalarByteOffset (storage, stateScalarSlot (state)));
+            const auto type = state->type == YdspPrimitiveType::boolType ? YdspValueType::boolType : storage;
+            fn.persistentState.push_back ({ state->name, type, state->arraySize, offset });
+        }
+
         if (state->arraySize <= 0 || ! state->structName.isEmpty())
             continue;
 
@@ -609,7 +619,7 @@ void YdspIrBuilder::build()
         entry.base = base;
         entry.length = state->arraySize;
         entry.readOnlyInProcess = readOnlyInProcess;
-        entry.privateToProcess = ! isInit && ! isEventHandler && processor.eventHandlers.empty();
+        entry.privateToProcess = ! isInit && ! isEventHandler && processor.eventHandlers.empty() && ! state->isPersistent();
         if (entry.privateToProcess && ! readOnlyInProcess && type == YdspValueType::float32Type)
         {
             std::unordered_set<int> visited;
@@ -617,7 +627,7 @@ void YdspIrBuilder::build()
                                || ! detail::bodyWritesArrayThroughCalls (processor.decl->init->body, state->name, processor.decl->functions, visited);
         }
 
-        if (! isInit)
+        if (! isInit && ! state->isPersistent())
             detail::populateConstantElements (processor, *state, entry);
 
         fn.stateArrays.push_back (std::move (entry));

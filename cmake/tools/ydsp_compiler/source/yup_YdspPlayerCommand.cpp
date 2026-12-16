@@ -180,7 +180,11 @@ public:
         if (next == nullptr)
             return false;
 
-        retired.store (installed.load (std::memory_order_relaxed), std::memory_order_release);
+        auto* previous = installed.load (std::memory_order_relaxed);
+        if (previous != nullptr)
+            next->graph.transferPersistentStateFrom (previous->graph);
+
+        retired.store (previous, std::memory_order_release);
         installed.store (next, std::memory_order_release);
         return true;
     }

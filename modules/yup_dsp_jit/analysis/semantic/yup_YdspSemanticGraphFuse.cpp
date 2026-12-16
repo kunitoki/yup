@@ -245,6 +245,11 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
         if (! analyzed->eventHandlers.empty() || analyzed->activityState != nullptr)
             return false;
 
+        // Migration keys use the authored instance and state names.
+        for (const auto* state : analyzed->states)
+            if (state->isPersistent())
+                return false;
+
         return true;
     };
 

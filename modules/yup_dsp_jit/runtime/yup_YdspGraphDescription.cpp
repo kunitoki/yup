@@ -35,7 +35,7 @@ const YdspGraphDescription::Kernel* YdspGraphDescription::findProcessKernel (con
 
 //==============================================================================
 
-Result YdspGraphDescription::validate() const
+Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persistentSlots) const
 {
     const auto fail = [] (const String& what)
     {
@@ -83,6 +83,8 @@ Result YdspGraphDescription::validate() const
     std::vector<NodeLayout> layouts (nodes.size());
     std::unordered_map<int, int> voiceCountOfGroup;
     uint64 stateBytes = 0;
+    std::vector<YdspPersistentState> slots;
+    size_t remaining = 65536;
 
     for (size_t n = 0; n < nodes.size(); ++n)
     {
@@ -125,11 +127,39 @@ Result YdspGraphDescription::validate() const
         if (layout.kernel->stateSize > static_cast<size_t> (std::numeric_limits<int>::max()))
             return fail ("the state of the graph is too large");
 
-        stateBytes += ydspAlignStateBytes (static_cast<uint64> (layout.kernel->stateSize)) * static_cast<uint64> (node.voiceCount);
+        for (auto field : layout.kernel->persistentState)
+        {
+            if (node.voiceCount != 1 || node.rateMultiplier != 1 || node.rateDivider != 1)
+                return fail ("Persistent state requires a single base-rate instance: " + node.instanceName);
+
+            if (field.name.isEmpty() || field.arraySize < 0 || field.type < YdspValueType::float32Type || field.type > YdspValueType::boolType)
+                return fail ("Invalid persistent state in " + node.instanceName);
+
+            field.name = node.instanceName + "." + field.name;
+            const auto width = static_cast<size_t> (elementSizeBytes (field.type));
+            const auto count = static_cast<size_t> (jmax (1, field.arraySize));
+            if (slots.size() >= 256 || field.name.getNumBytesAsUTF8() > 256 || count > remaining / width)
+                return fail ("Persistent state exceeds 256 slots, 256 bytes per name or 64 KiB of data");
+
+            const auto bytes = count * width;
+            if (field.byteOffset > layout.kernel->stateSize || bytes > layout.kernel->stateSize - field.byteOffset)
+                return fail ("Invalid persistent state layout: " + field.name);
+
+            remaining -= bytes;
+            field.byteOffset += static_cast<size_t> (stateBytes);
+            slots.push_back (std::move (field));
+        }
+
+        stateBytes = ydspAlignStateBytes (stateBytes + static_cast<uint64> (layout.kernel->stateSize) * static_cast<uint64> (node.voiceCount));
 
         if (stateBytes > static_cast<uint64> (std::numeric_limits<int>::max()))
             return fail ("the state of the graph is too large");
     }
+
+    std::sort (slots.begin(), slots.end(), [] (const auto& a, const auto& b) { return a.name < b.name; });
+    for (size_t i = 1; i < slots.size(); ++i)
+        if (slots[i - 1].name == slots[i].name)
+            return fail ("Duplicate persistent state: " + slots[i].name);
 
     // Every node runs once, and the members of a voice bank run one after the other
     std::vector<int> positions (nodes.size(), -1);
@@ -246,6 +276,9 @@ Result YdspGraphDescription::validate() const
     for (const auto& site : traceSites)
         if (site.types.size() > YdspTraceQueue::maxValues || site.parts.size() <= site.types.size())
             return fail ("a trace message does not match its values");
+
+    if (persistentSlots != nullptr)
+        *persistentSlots = std::move (slots);
 
     return Result::ok();
 }

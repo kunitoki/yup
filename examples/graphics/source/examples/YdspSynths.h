@@ -1014,6 +1014,9 @@ private:
             if (prepared.wasOk())
             {
                 const yup::AudioLockType::ScopedLockType sl (graphLock);
+                if (fromEditor && currentGraph && source.graph == currentGraph)
+                    graph->transferPersistentStateFrom (*currentGraph);
+
                 currentGraph = graph;
 #if YUP_EMSCRIPTEN
                 if (auto* device = deviceManager.getCurrentAudioDevice())

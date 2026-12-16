@@ -36,6 +36,15 @@ enum class YdspValueType
 };
 
 //==============================================================================
+/** One reloadable slot. A zero array length denotes a scalar. */
+struct YdspPersistentState
+{
+    String name;
+    YdspValueType type = YdspValueType::float32Type;
+    int arraySize = 0;
+    size_t byteOffset = 0;
+};
+
 /** A compile-time constant value with its resolved type (param/state defaults). */
 struct YdspConstValue
 {
