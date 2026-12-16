@@ -468,6 +468,10 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
     this->sampleRate = sampleRate;
     this->maxBlockSize = maxBlockSize;
 
+    eventRouter.releaseAllNotes();
+    for (auto& group : voiceGroups)
+        group.reset();
+
     droppedEventCount.store (0, std::memory_order_relaxed);
     eventRouter.ensureEventInputs();
     midiCursors.resize (eventRouter.getEventInputNames().size());
@@ -633,6 +637,7 @@ void YdspAudioGraph::prepareNodes (int maxEventsPerVoicePerBlock, int maxAutomat
         node.stateOffset = static_cast<int> (stateBytes);
         stateBytes += node.stateSize * static_cast<size_t> (node.voiceCount);
 
+        node.clearVoiceCalls();
         for (auto& calls : node.voicePendingCalls)
             calls.reserve (static_cast<size_t> (maxEventsPerVoicePerBlock));
 
@@ -655,7 +660,10 @@ void YdspAudioGraph::prepareNodes (int maxEventsPerVoicePerBlock, int maxAutomat
         {
             node.feedbackVoices.resize (static_cast<size_t> (node.voiceCount));
             for (auto& voice : node.feedbackVoices)
+            {
                 voice.callOrder.reserve (static_cast<size_t> (maxEventsPerVoicePerBlock));
+                voice.meterBits.resize (node.voiceMeters.size());
+            }
         }
 
         if (node.voiceCount > 1)
@@ -1319,6 +1327,8 @@ void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request, const 
 
     for (auto& node : nodes)
     {
+        // Start every consumer from the same value before any node advances the shared slot.
+        copyGraphParameters (node);
         node.clearVoiceCalls();
 
         node.pendingAutomation.clear();
@@ -1391,8 +1401,6 @@ void YdspAudioGraph::processNode (Node& node, int nodeIndex, YdspKernelContext& 
     ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
     ctx.transforms = &node;
     ctx.outputEvents = &node.outputEventQueue;
-
-    copyGraphParameters (node);
 
     if (node.voiceCount == 1 && ! node.isEventDriven
         && transportChanges.empty() && node.pendingAutomation.empty() && node.pendingAllSoundOffOffsets.empty())

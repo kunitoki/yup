@@ -155,16 +155,13 @@ enum class YdspMonoPriority
 /** The sinc half-width every oversampled node's resampler is built with.
 
     Named so the latency figure below is *derived* from the same constant the
-    runtime instantiates its `yup::Oversampler` with, rather than restated. */
+    runtime instantiates its `yup::SincOversampler` with, rather than restated. */
 inline constexpr int ydspOversamplerSincRadius = 8;
 
-/** The group delay of an oversampled node, in input-rate samples.
+/** The round-trip group delay of an oversampled node, in input-rate samples.
 
-    `yup::Oversampler::getLatencyInSamples()` is `2 * SincRadius`: the resampler
-    contributes SincRadius going up and SincRadius coming back down. It does not
-    depend on the oversampling factor, so this is the same integer for `* 2`,
-    `* 4` and `* 8` - and it is linear phase and exactly integral, which is what
-    lets a plain integer delay compensate it perfectly. */
+    Each direction contributes one sinc radius, independent of the oversampling
+    factor. A generator only needs the output stage. */
 inline constexpr int ydspOversamplerLatencySamples = 2 * ydspOversamplerSincRadius;
 
 //==============================================================================

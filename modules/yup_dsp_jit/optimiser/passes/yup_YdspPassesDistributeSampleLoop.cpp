@@ -809,7 +809,18 @@ private:
         if (stage0Exports.size() + stage2Imports.size() > maxTotalScratchBuffers)
             return false;
 
-        return true;
+        // Both partitions spill their boundary values to float32 scratch.
+        const auto allF32 = [&] (const std::vector<int>& ids)
+        {
+            return std::all_of (ids.begin(), ids.end(), [&] (int idx)
+            {
+                const int r = nodes[static_cast<size_t> (idx)].inst.result;
+                return r >= 0 && static_cast<size_t> (r) < fn.valueTypes.size()
+                    && fn.valueTypes[static_cast<size_t> (r)] == YdspValueType::float32Type;
+            });
+        };
+
+        return allF32 (stage0Exports) && allF32 (stage2Imports);
     }
 
     bool partitionDecoupledThreeStage()
@@ -1093,20 +1104,10 @@ private:
             }
         }
 
-        const auto allF32 = [&] (const std::vector<int>& ids)
-        {
-            return std::all_of (ids.begin(), ids.end(), [&] (int idx)
-            {
-                const int r = nodes[static_cast<size_t> (idx)].inst.result;
-                return r >= 0 && static_cast<size_t> (r) < fn.valueTypes.size()
-                    && fn.valueTypes[static_cast<size_t> (r)] == YdspValueType::float32Type;
-            });
-        };
-
-        if (preExports.empty() || preExports.size() > maxBoundaryScalarsPerStage || ! allF32 (preExports))
+        if (preExports.empty() || preExports.size() > maxBoundaryScalarsPerStage)
             return false;
 
-        if (midExports.empty() || midExports.size() > maxBoundaryScalarsPerStage || ! allF32 (midExports))
+        if (midExports.empty() || midExports.size() > maxBoundaryScalarsPerStage)
             return false;
 
         if (totalStores == 0 || postStores != totalStores)
@@ -1348,6 +1349,7 @@ private:
     void rewrite (const YdspIrLoop& origLoop, int blockSizeVal)
     {
         const size_t n = nodes.size();
+        const int oldInt32Offset = fn.int32ArrayRegionOffset();
 
         // Align the first scratch buffer to 16 elements.
         if (fn.float32ArrayElements % 16 != 0)
@@ -1366,6 +1368,12 @@ private:
             scratchBase[static_cast<size_t> (nodeIdx)] = fn.float32ArrayElements;
             fn.float32ArrayElements += chunkSize;
         }
+
+        // All array regions after f32 shift by the same aligned byte count.
+        const auto shift = static_cast<size_t> (fn.int32ArrayRegionOffset() - oldInt32Offset);
+        for (auto& slot : fn.persistentState)
+            if (slot.arraySize > 0 && slot.type != YdspValueType::float32Type)
+                slot.byteOffset += shift;
 
         // Preheader (block 0): compute chunkEnd, optional stream overlap guard, and pos = 0.
         auto& preInsts = fn.blocks[0].insts;

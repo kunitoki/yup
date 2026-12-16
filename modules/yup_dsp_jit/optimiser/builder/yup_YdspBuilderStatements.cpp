@@ -44,6 +44,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
         case YdspStmtKind::block:
         {
             const auto savedLocals = locals;
+            const ScopedValueSetter capture (captureLocals, true);
             lowerStatements (stmt.children);
             locals = savedLocals;
             break;

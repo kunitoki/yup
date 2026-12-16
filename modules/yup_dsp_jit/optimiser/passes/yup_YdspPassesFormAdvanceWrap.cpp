@@ -520,9 +520,31 @@ bool YdspOptimizer::widenDelayedMix (YdspIrFunction& fn)
             mapped[op.result] = emit (hot, op.op, wide (swap ? op.b : op.a), wide (swap ? op.a : op.b), real, 4);
         }
     }
+    // A forward-shifted store can change a later lane of a stream already
+    // read or written in this vector. Backward and in-place stores are safe.
+    constexpr auto addressType = YdspValueType::int64Type;
+    const int lastByte = id (addressType);
+    entry.insts.push_back ({ Op::constI, lastByte, -1, -1, -1, -1, 0.0, 4 * sizeof (float) - 1 });
+    std::vector<int> addresses;
     for (auto& op : hot.insts)
+    {
         if (op.op == Op::addI)
             op.overflowFreeIntegerArithmetic = true;
+
+        if (op.op != Op::loadInput && op.op != Op::storeOutput)
+            continue;
+
+        const auto address = emit (entry, op.op == Op::loadInput ? Op::loadInputAddress : Op::loadOutputAddress, -1, -1, addressType, 1, op.memIndex);
+        if (op.op == Op::storeOutput)
+            for (const auto earlier : addresses)
+            {
+                const int distance = emit (entry, Op::subI, address, earlier, addressType);
+                const int outsideVector = emit (entry, Op::ltUI, lastByte, distance, boolean);
+                const int inPlace = emit (entry, Op::eqI, address, earlier, boolean);
+                require (Op::orB, outsideVector, inPlace);
+            }
+        addresses.push_back (address);
+    }
     hot.insts.push_back ({ Op::addI, index, index, four });
     hot.term = YdspIrTerm::branch;
 

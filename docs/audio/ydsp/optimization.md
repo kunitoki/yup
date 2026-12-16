@@ -178,7 +178,9 @@ Destruction alone releases registrations only in the realm that destroys it.
 `process()` never compiles or logs. A missing kernel returns `notPrepared`
 before consuming inputs or touching outputs. A WebAssembly trap returns
 `kernelFailed` after potentially writing partial output. Discard that block
-and reset the graph off the audio thread before resuming.
+and reset the graph off the audio thread before resuming. `YdspProcessor`
+discards the entire callback, including MIDI and any earlier chunks, and
+stays silent until `prepareToPlay()` succeeds again.
 
 ## Reading the report
 

@@ -184,7 +184,7 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
     {
         runtimeNode.rateConverters.reserve (static_cast<size_t> (node.voiceCount));
         for (int v = 0; v < node.voiceCount; ++v)
-            runtimeNode.rateConverters.emplace_back (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs);
+            runtimeNode.rateConverters.emplace_back (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs, kernelInfo->overwritesOutputs);
     }
 
     runtimeNode.voiceCount = node.voiceCount;

@@ -952,11 +952,20 @@ private:
 
                 if (exp == 0.5)
                 {
-                    if (! ops.empty())
-                        insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
-
-                    inst.op = YdspIrOp::sqrtF;
-                    inst.a = base;
+                    // Unlike sqrt, pow(-inf, 0.5) is +inf and pow(-0, 0.5) is +0.
+                    const auto infinity = std::numeric_limits<double>::infinity();
+                    const int negativeInfinity = emitFloatConst (-infinity, ops);
+                    const int positiveInfinity = emitFloatConst (infinity, ops);
+                    const int special = newTemp (lanes);
+                    fn.valueTypes[static_cast<size_t> (special)] = YdspValueType::boolType;
+                    const int argument = newTemp (lanes);
+                    const int root = newTemp (lanes);
+                    ops.push_back ({ YdspIrOp::eqF, special, base, negativeInfinity });
+                    ops.push_back ({ YdspIrOp::selectB, argument, special, positiveInfinity, base });
+                    ops.push_back ({ YdspIrOp::sqrtF, root, argument });
+                    insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
+                    inst.op = YdspIrOp::absF;
+                    inst.a = root;
                     inst.b = inst.c = -1;
                     changed = true;
                     return;

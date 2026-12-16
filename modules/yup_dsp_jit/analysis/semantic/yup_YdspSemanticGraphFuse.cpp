@@ -218,11 +218,22 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
         return ! graph.feedbackGroup.empty() && graph.feedbackGroup[static_cast<size_t> (index)] >= 0;
     };
 
-    const auto isNodeFusable = [&program, &graph, &inFeedback] (int index)
+    // Fusion would treat the shared return and the private stream as the same wire.
+    std::vector<bool> mixedEndpoints (graph.nodes.size());
+    for (const auto& edge : graph.edges)
+        if (edge.fromVoiceMix)
+        {
+            if (edge.srcNode >= 0)
+                mixedEndpoints[static_cast<size_t> (edge.srcNode)] = true;
+            if (edge.dstNode >= 0)
+                mixedEndpoints[static_cast<size_t> (edge.dstNode)] = true;
+        }
+
+    const auto isNodeFusable = [&program, &graph, &inFeedback, &mixedEndpoints] (int index)
     {
         const auto& node = graph.nodes[static_cast<size_t> (index)];
 
-        if (node.processor == nullptr || node.subgraphIndex >= 0 || node.isEventDriven)
+        if (node.processor == nullptr || node.subgraphIndex >= 0 || node.isEventDriven || mixedEndpoints[static_cast<size_t> (index)])
             return false;
 
         if (node.rateMultiplier != 1 || node.rateDivider != 1)
@@ -305,10 +316,6 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
     std::vector<std::vector<int>> compMembers (static_cast<size_t> (initialNodeCount));
     std::vector<bool> runtimeFeedback (graph.feedbackGroup.size());
 
-    for (const auto& edge : graph.edges)
-        if (edge.fromVoiceMix && edge.srcNode >= 0 && inFeedback (edge.srcNode))
-            runtimeFeedback[static_cast<size_t> (graph.feedbackGroup[static_cast<size_t> (edge.srcNode)])] = true;
-
     for (int i = 0; i < initialNodeCount; ++i)
     {
         const auto& node = graph.nodes[static_cast<size_t> (i)];
@@ -322,7 +329,9 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
                 return;
             }
 
-            if (! isNodeFusable (i) || node.voiceGroupIndex != graph.nodes[static_cast<size_t> (group)].voiceGroupIndex)
+            // A single kernel would move an internal compensation delay outside the recurrence.
+            if (! isNodeFusable (i) || node.voiceGroupIndex != graph.nodes[static_cast<size_t> (group)].voiceGroupIndex
+                || nodeArtifactIn[static_cast<size_t> (i)] != nodeArtifactIn[static_cast<size_t> (group)])
                 runtimeFeedback[static_cast<size_t> (group)] = true;
         }
 

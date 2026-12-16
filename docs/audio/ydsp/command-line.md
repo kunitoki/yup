@@ -310,6 +310,9 @@ Use **Go to Symbol in Editor** to jump to constants, functions, processors,
 state fields, structs, graphs and nodes in the current unsaved `.ydsp` file.
 **Go to Definition** follows local declarations, graph nodes and endpoints,
 and qualified imports. It reads unsaved editor text before disk contents.
+For overloaded helpers, **Go to Definition** and **Find All References** use
+the argument count and recognizable scalar types. If the call is ambiguous,
+the editor shows all matching declarations and their references.
 **Completion** suggests matching functions from the current file and enclosing
 processor, once per name even for overloads. Type an import name or alias and
 `.` (for example, `g.` after `import lib.Gain as g;`) to see that module's

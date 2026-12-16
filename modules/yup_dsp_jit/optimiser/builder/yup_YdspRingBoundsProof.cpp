@@ -633,7 +633,13 @@ class YdspRingBoundsProof
                 return anyFloat (isWide);
             }
             if (expr.text == "sin" || expr.text == "cos")
-                return floatRange (-1.0001, 1.0001, ! args[0].integer && args[0].wide);
+            {
+                // Fast float32 range reduction can leave the polynomial's domain for large angles.
+                const bool isWide = ! args[0].integer && args[0].wide;
+                if (isWide || (floatLower (args[0]) >= -128.0 && floatUpper (args[0]) <= 128.0))
+                    return floatRange (-1.0001, 1.0001, isWide);
+                return anyFloat();
+            }
             if (expr.text == "tanh")
                 return floatRange (-1.0, 1.0, ! args[0].integer && args[0].wide);
 

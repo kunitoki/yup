@@ -148,7 +148,7 @@ private:
     static Samples makeSamples (YdspElementType type, int numSamples);
 
     void sendParameters();
-    void render (AudioProcessContext<float>& context, const YdspAudioGraph::MidiWindow& window, YdspProcessRequest& request);
+    YdspProcessResult render (AudioProcessContext<float>& context, const YdspAudioGraph::MidiWindow& window, YdspProcessRequest& request);
     void readMeters();
 
     std::vector<Input> inputs;
@@ -284,7 +284,7 @@ void YdspProcessor::Engine::process (AudioProcessContext<float>& context, Span<c
 {
     const auto numSamples = context.audio.getNumSamples();
 
-    if (! isPrepared || ! detail::validTransportChanges (changes, numSamples))
+    const auto discardBlock = [&]
     {
         context.audio.clear();
         for (const auto& bus : context.outputs)
@@ -293,8 +293,10 @@ void YdspProcessor::Engine::process (AudioProcessContext<float>& context, Span<c
                     std::fill_n (data, numSamples, 0.0f);
 
         context.midi.clear();
-        return;
-    }
+    };
+
+    if (! isPrepared || ! detail::validTransportChanges (changes, numSamples))
+        return discardBlock();
 
     sendParameters();
     midiOutput.clear();
@@ -344,7 +346,14 @@ void YdspProcessor::Engine::process (AudioProcessContext<float>& context, Span<c
             request.eventInputs = eventInputs;
         }
 
-        render (context, window, request);
+        if (const auto result = render (context, window, request); result != YdspProcessResult::ok)
+        {
+            if (result == YdspProcessResult::kernelFailed)
+                isPrepared = false;
+
+            return discardBlock();
+        }
+
         position += numFrames;
     }
 
@@ -393,7 +402,7 @@ void YdspProcessor::Engine::sendParameters()
     }
 }
 
-void YdspProcessor::Engine::render (AudioProcessContext<float>& context, const YdspAudioGraph::MidiWindow& window, YdspProcessRequest& request)
+YdspProcessResult YdspProcessor::Engine::render (AudioProcessContext<float>& context, const YdspAudioGraph::MidiWindow& window, YdspProcessRequest& request)
 {
     const auto position = window.origin;
     const auto numFrames = request.numSamples;
@@ -464,11 +473,9 @@ void YdspProcessor::Engine::render (AudioProcessContext<float>& context, const Y
     if (! outputViews.empty())
         request.outputs = Span<YdspOutputBuffer> (outputViews.data(), outputViews.size());
 
-    const auto rendered = graph->processInternal (request, window) == YdspProcessResult::ok;
-    jassert (rendered);
-
-    if (rendered && floatOutputs)
-        return;
+    const auto result = graph->processInternal (request, window);
+    if (result != YdspProcessResult::ok || floatOutputs)
+        return result;
 
     for (size_t stream = 0; stream < outputViews.size(); ++stream)
     {
@@ -476,11 +483,7 @@ void YdspProcessor::Engine::render (AudioProcessContext<float>& context, const Y
         if (destination == nullptr)
             continue;
 
-        if (! rendered)
-        {
-            std::fill (destination, destination + frames, 0.0f);
-        }
-        else if (const auto* doubles = std::get_if<std::vector<double>> (&outputSamples[stream]))
+        if (const auto* doubles = std::get_if<std::vector<double>> (&outputSamples[stream]))
         {
             for (size_t frame = 0; frame < frames; ++frame)
                 destination[frame] = static_cast<float> ((*doubles)[frame]);
@@ -490,6 +493,8 @@ void YdspProcessor::Engine::render (AudioProcessContext<float>& context, const Y
             std::fill (destination, destination + frames, 0.0f);
         }
     }
+
+    return result;
 }
 
 void YdspProcessor::Engine::readMeters()

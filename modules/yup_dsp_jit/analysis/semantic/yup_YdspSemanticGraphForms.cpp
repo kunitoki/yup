@@ -597,6 +597,7 @@ struct AlgebraWire
 };
 
 using AlgebraBundle = std::vector<AlgebraTerminal>;
+using AlgebraRoutes = std::vector<std::pair<int, int>>;
 
 struct AlgebraValue
 {
@@ -609,6 +610,18 @@ struct AlgebraValue
     std::vector<AlgebraBundle> inPorts;
     std::vector<AlgebraBundle> outPorts;
     std::vector<AlgebraWire> wires;
+
+    // Ordered (input, output) pairs, including repeated paths. A bare '_' is unbound.
+    AlgebraRoutes identityRoutes;
+
+    void defaultIdentityToMono()
+    {
+        if (isIdentity && inArity == -1)
+        {
+            inArity = outArity = 1;
+            identityRoutes.emplace_back (0, 0);
+        }
+    }
 };
 
 AlgebraTerminal makeGraphInputTerminal (int index) { return { AlgebraTerminal::Kind::graphInput, -1, index }; }
@@ -785,22 +798,49 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
         return ":";
     };
 
+    const auto canExpand = [&] (size_t current, uint64 count)
+    {
+        if (count > YdspInputLimits::maxGraphConnections - current)
+        {
+            error (decl.location, "Graph exceeds the expanded connection limit");
+            return false;
+        }
+
+        return true;
+    };
+
     size_t wireCount = 0;
     std::vector<std::vector<AlgebraWire>> passInputs;
     const auto connect = [&] (AlgebraValue& value, const AlgebraBundle& sources, const AlgebraBundle& destinations, int delay)
     {
         const auto count = static_cast<uint64> (sources.size()) * destinations.size();
-        if (count > YdspInputLimits::maxGraphConnections - wireCount)
-        {
-            error (decl.location, "Graph exceeds the expanded connection limit");
+        if (! canExpand (wireCount, count))
             return false;
-        }
 
         wireCount += static_cast<size_t> (count);
         for (const auto& source : sources)
             for (const auto& dest : destinations)
                 value.wires.push_back ({ source, dest, delay });
         return true;
+    };
+
+    const auto composeRoutes = [&] (const AlgebraRoutes& left, const AlgebraRoutes& right, int width) -> AlgebraRoutes
+    {
+        std::vector<std::vector<int>> producers (static_cast<size_t> (width));
+        for (const auto& [input, channel] : left)
+            producers[static_cast<size_t> (channel)].push_back (input);
+
+        AlgebraRoutes routes;
+        for (const auto& [channel, output] : right)
+        {
+            const auto& inputs = producers[static_cast<size_t> (channel)];
+            if (! canExpand (routes.size(), inputs.size()))
+                return {};
+
+            for (const int input : inputs)
+                routes.emplace_back (input, output);
+        }
+        return routes;
     };
 
     auto composeFanned = [&] (AlgebraValue& a, AlgebraValue& b, YdspOperator op) -> AlgebraValue
@@ -853,7 +893,7 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             return a;
         }
 
-        std::vector<std::pair<int, int>> pairs;
+        AlgebraRoutes pairs;
 
         if (op == YdspOperator::merge)
         {
@@ -866,12 +906,20 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
                 pairs.emplace_back (j % a.outArity, j);
         }
 
+        if (! a.identityRoutes.empty())
+            pairs = composeRoutes (a.identityRoutes, pairs, a.outArity);
+        if (! b.identityRoutes.empty())
+            pairs = composeRoutes (pairs, b.identityRoutes, b.inArity);
+        if (diagnostics.hasErrors())
+            return {};
+
         if (a.isIdentity && b.isIdentity)
         {
             AlgebraValue result;
             result.isIdentity = true;
             result.inArity = a.inArity;
             result.outArity = b.outArity;
+            result.identityRoutes = std::move (pairs);
             return result;
         }
 
@@ -901,6 +949,17 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
         for (auto& wire : b.wires)
             result.wires.push_back (std::move (wire));
 
+        size_t terminalCount = 0;
+        const auto append = [&] (AlgebraBundle& target, const AlgebraBundle& terminals)
+        {
+            if (! canExpand (terminalCount, terminals.size()))
+                return false;
+
+            terminalCount += terminals.size();
+            target.insert (target.end(), terminals.begin(), terminals.end());
+            return true;
+        };
+
         if (a.isIdentity)
         {
             if (! requireInPorts())
@@ -909,12 +968,9 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             result.inPorts.assign (static_cast<size_t> (a.inArity), AlgebraBundle {});
             result.outPorts = std::move (b.outPorts);
 
-            for (const auto& [outIdx, inIdx] : pairs)
-            {
-                auto& target = result.inPorts[static_cast<size_t> (outIdx)];
-                const auto& consumers = b.inPorts[static_cast<size_t> (inIdx)];
-                target.insert (target.end(), consumers.begin(), consumers.end());
-            }
+            for (const auto& [input, inIdx] : pairs)
+                if (! append (result.inPorts[static_cast<size_t> (input)], b.inPorts[static_cast<size_t> (inIdx)]))
+                    return {};
 
             return result;
         }
@@ -927,12 +983,9 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             result.inPorts = std::move (a.inPorts);
             result.outPorts.assign (static_cast<size_t> (b.outArity), AlgebraBundle {});
 
-            for (const auto& [outIdx, inIdx] : pairs)
-            {
-                auto& target = result.outPorts[static_cast<size_t> (inIdx)];
-                const auto& producers = a.outPorts[static_cast<size_t> (outIdx)];
-                target.insert (target.end(), producers.begin(), producers.end());
-            }
+            for (const auto& [outIdx, output] : pairs)
+                if (! append (result.outPorts[static_cast<size_t> (output)], a.outPorts[static_cast<size_t> (outIdx)]))
+                    return {};
 
             return result;
         }
@@ -978,30 +1031,42 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
         {
             case YdspOperator::par:
             {
-                if (a.outArity == -1)
-                    a.inArity = a.outArity = 1;
-                if (b.outArity == -1)
-                    b.inArity = b.outArity = 1;
-
-                if (a.isIdentity != b.isIdentity)
-                {
-                    // Keep the identity's position until both sides of the parallel path are wired.
-                    auto& pass = a.isIdentity ? a : b;
-                    pass.inPorts.resize (static_cast<size_t> (pass.inArity));
-                    pass.outPorts.resize (static_cast<size_t> (pass.outArity));
-                    for (int i = 0; i < std::max (pass.inArity, pass.outArity); ++i)
-                    {
-                        const AlgebraTerminal terminal { AlgebraTerminal::Kind::passThrough, -1, static_cast<int> (passInputs.size()) };
-                        passInputs.emplace_back();
-                        pass.inPorts[static_cast<size_t> (i % pass.inArity)].push_back (terminal);
-                        pass.outPorts[static_cast<size_t> (i % pass.outArity)].push_back (terminal);
-                    }
-                }
+                a.defaultIdentityToMono();
+                b.defaultIdentityToMono();
 
                 AlgebraValue result;
                 result.isIdentity = a.isIdentity && b.isIdentity;
                 result.inArity = a.inArity + b.inArity;
                 result.outArity = a.outArity + b.outArity;
+
+                if (result.isIdentity)
+                {
+                    if (! canExpand (a.identityRoutes.size(), b.identityRoutes.size()))
+                        return {};
+
+                    result.identityRoutes = std::move (a.identityRoutes);
+                    for (const auto& [input, output] : b.identityRoutes)
+                        result.identityRoutes.emplace_back (a.inArity + input, a.outArity + output);
+                    return result;
+                }
+
+                if (a.isIdentity || b.isIdentity)
+                {
+                    // Keep the identity's position until both sides of the parallel path are wired.
+                    auto& pass = a.isIdentity ? a : b;
+                    if (! canExpand (passInputs.size(), pass.identityRoutes.size()))
+                        return {};
+
+                    pass.inPorts.resize (static_cast<size_t> (pass.inArity));
+                    pass.outPorts.resize (static_cast<size_t> (pass.outArity));
+                    for (const auto& [input, output] : pass.identityRoutes)
+                    {
+                        const AlgebraTerminal terminal { AlgebraTerminal::Kind::passThrough, -1, static_cast<int> (passInputs.size()) };
+                        passInputs.emplace_back();
+                        pass.inPorts[static_cast<size_t> (input)].push_back (terminal);
+                        pass.outPorts[static_cast<size_t> (output)].push_back (terminal);
+                    }
+                }
 
                 for (auto& port : a.inPorts)
                     result.inPorts.push_back (std::move (port));
@@ -1027,8 +1092,9 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
 
             case YdspOperator::recurse:
             {
+                b.defaultIdentityToMono();
                 if (a.inPorts.empty() || a.outPorts.empty()
-                    || (b.isIdentity ? b.inArity > 1 : (b.inPorts.size() != 1 || b.outPorts.size() != 1)))
+                    || (b.isIdentity ? (b.inArity != 1 || b.outArity != 1) : (b.inPorts.size() != 1 || b.outPorts.size() != 1)))
                 {
                     error (expr.location, "Arity mismatch in '~': the left side needs an input and an output, and the right side must be a one-input, one-output feedback path");
                     return a;
@@ -1041,8 +1107,10 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
                     return {};
 
                 const auto& feedback = b.isIdentity ? a.outPorts.front() : b.outPorts.front();
-                if (! connect (a, feedback, a.inPorts.back(), 1))
-                    return {};
+                const auto paths = b.isIdentity ? b.identityRoutes.size() : 1;
+                for (size_t i = 0; i < paths; ++i)
+                    if (! connect (a, feedback, a.inPorts.back(), 1))
+                        return {};
 
                 a.inPorts.pop_back();
                 --a.inArity;
@@ -1108,8 +1176,7 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
 
     if (root.isIdentity)
     {
-        if (root.inArity == -1)
-            root.inArity = root.outArity = 1;
+        root.defaultIdentityToMono();
 
         const int numInputs = static_cast<int> (graph.inputStreams.size());
         const int numOutputs = static_cast<int> (graph.outputStreams.size());
@@ -1120,13 +1187,13 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             return;
         }
 
-        for (int i = 0; i < numInputs; ++i)
+        for (const auto& [input, output] : root.identityRoutes)
         {
             YdspAnalyzedEdge edge;
             edge.srcNode = -1;
-            edge.srcStream = i;
+            edge.srcStream = input;
             edge.dstNode = -1;
-            edge.dstStream = i;
+            edge.dstStream = output;
             graph.edges.push_back (edge);
         }
 

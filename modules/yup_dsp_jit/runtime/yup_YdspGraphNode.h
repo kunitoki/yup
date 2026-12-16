@@ -89,7 +89,9 @@ struct YdspGraphNode
     struct FeedbackVoice
     {
         std::vector<size_t> callOrder;
+        std::vector<uint64> meterBits;
         size_t nextCall = 0;
+        bool awake = false;
     };
 
     int feedbackRegion = -1;
@@ -135,6 +137,7 @@ struct YdspGraphNode
         int dstNode = -1;            // -1 = graph boundary (deliver to host midiOut)
         int dstEventInputIndex = -1; // local input or graph output slot
         int compensationSamples = 0;
+        int groupBucket = -1;        // shared bank destination, if any
     };
 
     std::vector<std::vector<RoutedEventEdge>> outputRouting; // outer index = this node's own srcEndpoint (matches Entry::endpointIndex)
@@ -142,9 +145,8 @@ struct YdspGraphNode
     struct CarriedEventEntry
     {
         int64_t sampleOffset = 0;
-        int endpointIndex = -1;      // non-negative until a delayed emit is routed
-        int dstNode = -1;            // -1 = graph boundary (deliver to host midiOut)
-        int dstEventInputIndex = -1; // local input or graph output slot
+        int endpointIndex = -1; // non-negative until a delayed emit is routed
+        const RoutedEventEdge* destination = nullptr; // resolved route in the immutable outputRouting
         int64_t shapeTag = 0;
         YdspEventContext fields {}; // snapshot of the emitted record's fields, same as YdspOutputEventQueue::Entry::fields
     };

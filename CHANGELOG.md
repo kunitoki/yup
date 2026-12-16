@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Graphics
 
-- The YDSP demo pairs 11 retuned instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
+- The YDSP demo pairs 13 instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
 
 ### DSP
 
@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - YDSP: expose node ports directly and use parallel `_` pass-throughs in graph algebra. Nest compatible voice banks, combine voice meters with `peak` or `sum`, track voice identity, bind sample banks from planar channel pointers or `AudioBuffer` through `YdspAudioGraph` or `YdspProcessor` and route custom typed events. Read host tempo, playback and recording state, loop points, time signature, bar count and sample-accurate timeline and bar positions. Use `fft` and `ifft` on real frames with prepared `FFTProcessor` plans. Regenerate bundles and C patches for runtime ABI 9, native ABI 8 and kernel ABI 7.
 - YDSP: schedule and cancel events from patches and hosts, handle bounded SysEx and UMP packets, target overlapping notes by `noteId`, change transport mid-block and use mixed-rate voice banks and feedback. Automate oversampled nodes at host-frame offsets, package project samples in version 4 bundles, apply short FIR responses, inspect graphs and C11 generation reports, replay offline renders with transport and use definitions, references and signature help in the editor. Browser hosts must prepare kernels in the rendering realm before playback.
 - YDSP: corrected explicit `fma` rounding without hardware FMA, fixed processor selection in imported graph algebra, and initialized every repeated processor instance. Corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power.
-- YDSP: opt into eight-lane C11 kernels with `C11_TARGET avx2` on AVX2 deployments. Native and Wasm kernels inline `copysign`. Faster strict SIMD `sin` and `cos` for wrapped phases and paired scalar calls in the native JIT. Both math modes skip per-sample updates for settled crossfade controls, including on Wasm. With `fastMath`, JIT and generated C11 use a faster bounded sine, reuse interleaved scalar and SIMD `sin`/`cos` pairs, and preserve rounding through scaled delay calculations feeding `floor`. Fixed imported constants and block-dependent feedback rounding. Regenerate older bundles (codegen revision 22).
+- YDSP: opt into eight-lane C11 kernels with `C11_TARGET avx2` on AVX2 deployments. Native and Wasm kernels inline `copysign`. Faster strict SIMD `sin` and `cos` for wrapped phases and paired scalar calls in the native JIT. Both math modes skip per-sample updates for settled crossfade controls, including on Wasm. With `fastMath`, JIT and generated C11 use a faster bounded sine, reuse interleaved scalar and SIMD `sin`/`cos` pairs, and preserve rounding through scaled delay calculations feeding `floor`. Fixed imported constants and block-dependent feedback rounding. Regenerate older bundles (codegen revision 23).
 
 ---
 

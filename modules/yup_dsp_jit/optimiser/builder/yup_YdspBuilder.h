@@ -498,10 +498,10 @@ private:
         int slot, reg;
         const YdspExpr* operand;
         decltype (arrayViews) views;
-        std::optional<decltype (locals)> helperLocals;
+        std::optional<decltype (locals)> scopedLocals;
     };
     std::vector<PreviousStore> pendingPrevStores;
-    bool capturingHelper = false;
+    bool captureLocals = false;
 
     std::vector<PromotedSlot> promotedHiddenSlots;
 

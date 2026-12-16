@@ -95,20 +95,30 @@ Result bindSamples (YdspAudioGraph& graph, const var& samples, size_t required)
     return Result::ok();
 }
 
-Result render (YdspAudioGraph& graph, const var& request, size_t requiredSamples, var& response)
+struct BlockSizes
 {
-    const auto& blocks = request["blocks"];
-    if (! integerIn (request["sampleRate"], 1, 384000) || ! blocks.isArray() || blocks.size() == 0)
-        return Result::fail ("Expected sampleRate (1..384000) and a nonempty blocks array");
-
     int frames = 0, maxBlock = 0;
+};
+
+BlockSizes readBlocks (const var& blocks)
+{
+    BlockSizes sizes;
+    if (! blocks.isArray())
+        return {};
     for (const auto& block : *blocks.getArray())
     {
-        if (! integerIn (block, 1, std::min (4096, 65536 - frames)))
-            return Result::fail ("Expected blocks of 1..4096 samples, at most 65536 samples total");
-        frames += static_cast<int> (block);
-        maxBlock = std::max (maxBlock, static_cast<int> (block));
+        if (! integerIn (block, 1, std::min (4096, 65536 - sizes.frames)))
+            return {};
+        sizes.frames += static_cast<int> (block);
+        sizes.maxBlock = std::max (sizes.maxBlock, static_cast<int> (block));
     }
+    return sizes;
+}
+
+Result render (YdspAudioGraph& graph, const var& request, BlockSizes sizes, size_t requiredSamples, var& response)
+{
+    const auto& blocks = request["blocks"];
+    const auto [frames, maxBlock] = sizes;
 
     const int numInputs = graph.getInputStreamCount();
     const int numOutputs = graph.getOutputStreamCount();
@@ -333,6 +343,12 @@ int runYdspRenderCommand (int argc, char** argv)
         std::cerr << "Expected a JSON request object\n";
         return 1;
     }
+    const auto sizes = readBlocks (request["blocks"]);
+    if (! integerIn (request["sampleRate"], 1, 384000) || sizes.frames == 0)
+    {
+        std::cerr << "Expected sampleRate (1..384000) and nonempty blocks of 1..4096 samples, at most 65536 samples total\n";
+        return 1;
+    }
     if (referencePath.isNotEmpty())
     {
         if (request.hasProperty ("reference"))
@@ -357,6 +373,11 @@ int runYdspRenderCommand (int argc, char** argv)
             std::cerr << "Reference sampleRate must match the request: " << referencePath << "\n";
             return 1;
         }
+        if (readBlocks (previous["blocks"]).frames != sizes.frames)
+        {
+            std::cerr << "Reference blocks must be valid and match the request's total frame count: " << referencePath << "\n";
+            return 1;
+        }
         request.getDynamicObject()->setProperty ("reference", previous["outputs"]);
     }
 
@@ -372,7 +393,7 @@ int runYdspRenderCommand (int argc, char** argv)
         return 1;
     }
     var response;
-    const auto result = render (*graph.getReference(), request, compiler.getProjectSamples().size(), response);
+    const auto result = render (*graph.getReference(), request, sizes, compiler.getProjectSamples().size(), response);
     if (! response.isVoid())
         std::cout << JSON::toString (response, true, 17).toStdString() << "\n";
     if (result.failed())

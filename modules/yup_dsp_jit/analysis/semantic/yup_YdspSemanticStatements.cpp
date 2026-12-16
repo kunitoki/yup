@@ -1015,8 +1015,12 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
                 if (findSymbol (expr.children[0]->text, info))
                 {
-                    if (isInitMode && (info.kind == YdspSymbolKind::inputStream || info.kind == YdspSymbolKind::outputStream))
-                        error (expr.location, "Streams are not accessible during init");
+                    if (info.kind == YdspSymbolKind::inputStream || info.kind == YdspSymbolKind::outputStream)
+                    {
+                        functionAccessesStreams = true;
+                        if (isInitMode)
+                            error (expr.location, "Streams are not accessible during init");
+                    }
 
                     if (info.vectorWidth != 0)
                     {
@@ -1244,6 +1248,7 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (YdspExpr& expr
                         return info.type;
 
                     case YdspSymbolKind::outputStream:
+                        functionAccessesStreams = true;
                         if (isInitMode)
                             error (expr.location, "Cannot write to an output stream during init");
                         validateConstantIndex (*expr.children[1], -1);

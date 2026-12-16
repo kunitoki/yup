@@ -42,8 +42,9 @@ public:
     /** Returns true for a supported non-unity rate change. */
     static bool canConvert (int multiplier, int divider) noexcept;
 
-    /** Creates the converter of a node canConvert() accepts. */
-    YdspRateConverter (int multiplier, int divider, int numInputs, int numOutputs) noexcept;
+    /** Creates the converter of a node canConvert() accepts. Set overwritesOutputs
+        only for kernels that write every sample without reading output buffers. */
+    YdspRateConverter (int multiplier, int divider, int numInputs, int numOutputs, bool overwritesOutputs) noexcept;
     YdspRateConverter (YdspRateConverter&&) noexcept = default;
 
     //==============================================================================
@@ -118,6 +119,7 @@ private:
     //==============================================================================
     const int factor;
     const bool isOversampling;
+    const bool overwritesOutputs;
     const int numInputs;
     const int numOutputs;
 

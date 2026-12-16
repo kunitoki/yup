@@ -496,7 +496,7 @@ void expectBalancedStack (const std::vector<uint8_t>& code, const std::vector<Wa
 // Runs the full YDSP pipeline (lexer -> parser -> analyzer -> optimizer) and
 // emits the wasm module for the named kernel.
 
-std::vector<uint8_t> compileWasm (StringRef source, const char* kernelName, YdspDiagnostics& diagnostics, bool enableVectorization = false, bool enableTracing = false)
+std::vector<uint8_t> compileWasm (StringRef source, const char* kernelName, YdspDiagnostics& diagnostics, bool enableVectorization = false, bool enableTracing = false, bool fastMath = false)
 {
     YdspLexer lexer (source, diagnostics);
     auto tokens = lexer.tokenize();
@@ -515,6 +515,7 @@ std::vector<uint8_t> compileWasm (StringRef source, const char* kernelName, Ydsp
 
     YdspOptimizer optimizer (diagnostics);
     optimizer.setTracingEnabled (enableTracing);
+    optimizer.setFastMath (fastMath);
 
     if (enableVectorization)
     {
@@ -1204,7 +1205,7 @@ TEST (YdspWasmTests, VectorizedKernelEmitsF32x4Opcodes)
     EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::simdPrefix, YdspWasmEmitter::opF32x4Splat }));
     EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::simdPrefix, YdspWasmEmitter::opF32x4Mul }));
     EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::simdPrefix, YdspWasmEmitter::opF32x4Add }));
-    EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::simdPrefix, YdspWasmEmitter::opI8x16Shuffle }));
+    EXPECT_FALSE (containsSubsequence (code, { YdspWasmEmitter::simdPrefix, YdspWasmEmitter::opI8x16Shuffle }));
     EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::simdPrefix, YdspWasmEmitter::opF32x4ExtractLane }));
 
     const auto text = YdspWasmCodegen::toText (bytes);
@@ -1214,8 +1215,16 @@ TEST (YdspWasmTests, VectorizedKernelEmitsF32x4Opcodes)
     EXPECT_TRUE (text.contains ("f32x4.splat"));
     EXPECT_TRUE (text.contains ("f32x4.mul"));
     EXPECT_TRUE (text.contains ("f32x4.add"));
-    EXPECT_TRUE (text.contains ("i8x16.shuffle"));
+    EXPECT_FALSE (text.contains ("i8x16.shuffle"));
     EXPECT_TRUE (text.contains ("f32x4.extract_lane"));
+
+    const auto fast = compileWasm (wasmVectorBankSource, "P", diagnostics, true, false, true);
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    const auto fastSections = parseSections (fast);
+    const auto fastCode = collectCodeInstructions (fastSections[4]);
+    expectBalancedStack (fastCode, fastSections);
+    EXPECT_TRUE (containsSubsequence (fastCode, { YdspWasmEmitter::simdPrefix, YdspWasmEmitter::opI8x16Shuffle }));
+    EXPECT_TRUE (YdspWasmCodegen::toText (fast).contains ("i8x16.shuffle"));
 }
 
 TEST (YdspWasmTests, RejectsVectorWidthsBeyondF32x4)

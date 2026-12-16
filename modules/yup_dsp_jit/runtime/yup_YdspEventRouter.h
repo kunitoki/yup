@@ -123,12 +123,16 @@ private:
     {
         int nodeIndex = -1;
         int localSlot = -1; // the member's own input-event endpoint slot
+
+        bool operator== (const GroupEventTarget&) const = default;
     };
 
     struct GroupEventBucket
     {
         int groupIndex = -1;
         std::vector<GroupEventTarget> targets;
+
+        bool operator== (const GroupEventBucket&) const = default;
     };
 
     //==============================================================================
@@ -137,10 +141,10 @@ private:
     void scheduleAllSoundOff (int eventInputIndex);
     void cancelPendingCalls (Node& node);
     void routeEvent (YdspEventShape shape, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
-    void dispatchEventToNode (Node& node, YdspEventShape shape, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
-    void dispatchEventToGroup (const GroupEventBucket& bucket, VoiceGroup& group, YdspEventShape shape, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int origin);
+    void dispatchEvent (const Node::RoutedEventEdge& route, YdspEventShape shape, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset);
+    void dispatchEventToGroup (int origin, YdspEventShape shape, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset);
     void routeOutputEvents (Node& node, int srcNodeIndex, int blockSize, MidiBuffer* midiOut);
-    void deliverResolvedEvent (int dstNode, int dstEventInputIndex, int srcNodeIndex, int64_t shapeTag, const YdspEventContext& fields, int sampleOffset, int blockSize, MidiBuffer* midiOut);
+    void deliverResolvedEvent (const Node::RoutedEventEdge& route, int srcNodeIndex, int64_t shapeTag, const YdspEventContext& fields, int sampleOffset, int blockSize, MidiBuffer* midiOut);
 
     static bool handlesShape (const Node& node, int eventInputIndex, YdspEventShape shape) noexcept;
     static bool subscribesTo (const Node& node, int eventInputIndex) noexcept;
@@ -169,8 +173,7 @@ private:
     // from explicit `graphInput -> node.inputEvent;` connections only - a
     // graph input event has no implicit broadcast to same-named node inputs.
     std::vector<std::vector<Node::RoutedEventEdge>> graphInputRouting;
-    std::vector<std::vector<GroupEventBucket>> groupEventBuckets;      // per port
-    std::vector<std::vector<Node::RoutedEventEdge>> singleEventRoutes; // per port
+    std::vector<GroupEventBucket> groupEventBuckets;
 
     int currentSampleOffset = 0;
 

@@ -35,9 +35,10 @@ bool YdspRateConverter::canConvert (int multiplier, int divider) noexcept
         && (multiplier == 1 || divider == 1);
 }
 
-YdspRateConverter::YdspRateConverter (int multiplier, int divider, int numInputsToUse, int numOutputsToUse) noexcept
+YdspRateConverter::YdspRateConverter (int multiplier, int divider, int numInputsToUse, int numOutputsToUse, bool kernelOverwritesOutputs) noexcept
     : factor (multiplier > 1 ? multiplier : divider)
     , isOversampling (multiplier > 1)
+    , overwritesOutputs (kernelOverwritesOutputs)
     , numInputs (numInputsToUse)
     , numOutputs (numOutputsToUse)
 {
@@ -142,6 +143,11 @@ void YdspRateConverter::process (const YdspCompiledKernel& kernel, YdspKernelCon
 
 void YdspRateConverter::runKernel (const YdspCompiledKernel& kernel, YdspKernelContext& ctx, int numSamples) noexcept
 {
+    // Partial writes and output reads must not expose a prior block or the upsampled input.
+    if (! overwritesOutputs)
+        for (auto* output : outputPointers)
+            std::fill_n (output, numSamples, 0.0f);
+
     const ScopedValueSetter inputs (ctx.inputs, reinterpret_cast<void* const*> (inputPointers.data()));
     const ScopedValueSetter outputs (ctx.outputs, reinterpret_cast<void* const*> (outputPointers.data()));
     const ScopedValueSetter size (ctx.numSamples, numSamples);
@@ -188,13 +194,7 @@ void YdspRateConverter::oversample (Stage<Factor>& stage, const YdspCompiledKern
         stage.resampler->beginGeneration (numOutputs, blockSize);
 
     for (int channel = 0; channel < numOutputs; ++channel)
-    {
-        auto* output = stage.resampler->getOversampledChannelData (channel);
-        if (channel >= numInputs)
-            std::fill_n (output, kernelBlockSize, 0.0f);
-
-        outputPointers[static_cast<size_t> (channel)] = output;
-    }
+        outputPointers[static_cast<size_t> (channel)] = stage.resampler->getOversampledChannelData (channel);
 
     runKernel (kernel, ctx, kernelBlockSize);
 

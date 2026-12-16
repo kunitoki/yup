@@ -118,7 +118,8 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             if (! counts.definedOnce (inst.result))
                 continue;
 
-            if (inst.op == YdspIrOp::addF || inst.op == YdspIrOp::subF || inst.op == YdspIrOp::mulF || inst.op == YdspIrOp::divF)
+            if (inst.op == YdspIrOp::addF || inst.op == YdspIrOp::subF || inst.op == YdspIrOp::mulF || inst.op == YdspIrOp::divF
+                || inst.op == YdspIrOp::movF)
                 arithmetic[inst.result] = &inst;
 
             if (! fastMath)
@@ -135,7 +136,7 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             }
         }
 
-    // Follow scaled and offset taps across blocks, stopping at carried state and math intrinsics.
+    // Follow single-definition copies (including split reduction write-backs), but stop at carried state.
     while (! pending.empty())
     {
         const auto* inst = arithmetic[pending.back()];
@@ -143,7 +144,8 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
         if (inst != nullptr)
         {
             protect (inst->a);
-            protect (inst->b);
+            if (inst->op != YdspIrOp::movF)
+                protect (inst->b);
         }
     }
 

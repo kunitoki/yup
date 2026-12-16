@@ -7162,18 +7162,18 @@ TEST (YdspOptimizerTests, ConstantExponentPowerOfAScalarBaseIsSplatToTheLanesOfT
         instructions[1].fvalue = exponent;
 
         EXPECT_TRUE (optimizer.algebraicSimplification (fn)) << exponent;
-        ASSERT_EQ (4u, instructions.size()) << exponent;
-        ASSERT_EQ (4u, fn.valueTypes.size()) << exponent;
+        ASSERT_GE (instructions.size(), 4u) << exponent;
+        ASSERT_EQ (instructions.size(), fn.valueTypes.size()) << exponent;
 
         const auto& inserted = instructions[2];
-        const auto& result = instructions[3];
+        const auto& result = instructions.back();
         EXPECT_EQ (3, inserted.result) << exponent;
         EXPECT_EQ (2, result.result) << exponent;
-        EXPECT_EQ (3, result.a) << exponent;
 
         if (exponent == 0.0)
         {
             // One, on every lane
+            EXPECT_EQ (3, result.a);
             EXPECT_EQ (YdspIrOp::constF, inserted.op);
             EXPECT_EQ (1.0, inserted.fvalue);
             EXPECT_EQ (1, fn.laneCountOf (3));
@@ -7184,8 +7184,23 @@ TEST (YdspOptimizerTests, ConstantExponentPowerOfAScalarBaseIsSplatToTheLanesOfT
         EXPECT_EQ (YdspIrOp::vsplat, inserted.op) << exponent;
         EXPECT_EQ (0, inserted.a) << exponent;
         EXPECT_EQ (4, fn.laneCountOf (3)) << exponent;
-        EXPECT_EQ (exponent == 2.0 ? YdspIrOp::mulF : YdspIrOp::sqrtF, result.op) << exponent;
-        EXPECT_EQ (exponent == 2.0 ? 3 : -1, result.b) << exponent;
+        if (exponent == 0.5)
+        {
+            const auto& argument = instructions[instructions.size() - 3];
+            const auto& root = instructions[instructions.size() - 2];
+            EXPECT_EQ (YdspIrOp::selectB, argument.op);
+            EXPECT_EQ (inserted.result, argument.c);
+            EXPECT_EQ (YdspIrOp::sqrtF, root.op);
+            EXPECT_EQ (argument.result, root.a);
+            EXPECT_EQ (4, fn.laneCountOf (root.result));
+            EXPECT_EQ (YdspIrOp::absF, result.op);
+            EXPECT_EQ (root.result, result.a);
+            continue;
+        }
+
+        EXPECT_EQ (YdspIrOp::mulF, result.op);
+        EXPECT_EQ (3, result.a);
+        EXPECT_EQ (3, result.b);
     }
 }
 

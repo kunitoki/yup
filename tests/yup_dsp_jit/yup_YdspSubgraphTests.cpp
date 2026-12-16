@@ -26,6 +26,7 @@
 #include "yup_YdspTestPatches.h"
 #include "yup_YdspAllocationCounter.h"
 
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -996,6 +997,69 @@ TEST (YdspSubgraphTests, FansASubgraphsOutputEventToTwoParentDestinations)
 
     for (size_t i = 0; i < subgraphInput.size(); ++i)
         EXPECT_NEAR (144.0f, output[i], 1e-4f) << "sample " << i;
+}
+
+TEST (YdspSubgraphTests, ForwardedNoteIdsAllocateAndReleaseOnceForTheWholeBank)
+{
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
+        processor Relay [[ latency: 1 ]] {
+            input event notes;
+            output event bus;
+            output event releases;
+            event notes (e: noteOn) { emit noteOn (pitch: e.pitch, velocity: e.velocity, noteId: e.noteId) -> bus; }
+            event notes (e: pressure) { emit pressure (pressure: e.pressure, noteId: e.noteId) -> bus; }
+            event notes (e: noteOff) { emit noteOff (noteId: e.noteId) -> releases; }
+            process {}
+        }
+        processor Voice {
+            input event notes;
+            output stream out;
+            state float level;
+            state float offs;
+            event notes (e: noteOn) { level = e.velocity; }
+            event notes (e: pressure) { level = level + e.pressure; }
+            event notes (e: noteOff) { level = 0.0; offs = offs + 1.0; }
+            process { out = level + offs; }
+        }
+        graph Pair {
+            input event notes;
+            output stream out;
+            node a = Voice;
+            node b = Voice;
+            connection { notes -> a.notes; notes -> b.notes; a.out -> out; b.out -> out; }
+        }
+        graph Main [[ main ]] {
+            input event notes;
+            output stream y;
+            node relay = Relay;
+            node pair = Pair[2];
+            connection { notes -> relay.notes; relay.bus -> pair.notes; relay.releases -> pair.notes; pair.out -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 4).wasOk());
+
+    const YdspNoteEvent notes[] {
+        { YdspEventShape::noteOn, 0, 0, 42, 0, 60.0f, 0.25f },
+        { YdspEventShape::pressure, 0, 1, 42, 0, 0, 0, 0, 0.25f },
+        { YdspEventShape::noteOn, 0, 2, 42, 0, 60.0f, 0.5f },
+        { YdspEventShape::noteOff, 0, 3, 42 }
+    };
+    std::array<float, 4> samples {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, 4 };
+    request.noteEvents = notes;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_EQ ((std::array<float, 4> { 0.0f, 0.5f, 1.0f, 3.0f }), samples);
+    EXPECT_EQ (1, graph->getActiveVoiceCount ("pair"));
+
+    const YdspNoteEvent late[] { { YdspEventShape::pressure, 0, 0, 42, 0, 0, 0, 0, 0.25f } };
+    request.noteEvents = late;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_EQ ((std::array<float, 4> { 4.0f, 4.0f, 4.0f, 4.0f }), samples);
+    EXPECT_EQ (0, graph->getActiveVoiceCount ("pair"));
+    EXPECT_EQ (1u, graph->getDroppedEventCount());
 }
 
 //==============================================================================

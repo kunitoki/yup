@@ -90,6 +90,7 @@ TEST_F (YdspGraphFeedbackTests, RecursionReturnsThePreviousSample)
 {
     checkEcho ("process = x : Sum ~ Half : y;", 1, 0.5f);
     checkEcho ("process = x : Sum ~ _ : y;", 1, 1.0f);
+    checkEcho ("process = x : Sum ~ ((_ <: (_, _)) :> _) : y;", 1, 2.0f);
 }
 
 TEST_F (YdspGraphFeedbackTests, DelayedEdgesReadHistoryBeforeWritingTheCurrentSample)
@@ -218,11 +219,130 @@ TEST_F (YdspGraphFeedbackTests, MixedRateBanksKeepPrivateHistoryAndExchangeOnlyT
     EXPECT_NEAR (4.16f, samples[126], 0.005f);
 }
 
+TEST_F (YdspGraphFeedbackTests, CompensationStaysAtTheJoinInsideAFeedbackLoop)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor Slow [[ latency: 1 ]] {
+            input stream x; output stream y;
+            state float previous;
+            process { y = previous; previous = x; }
+        }
+        processor Sum { input stream x, z; output stream y; process { y = x + z; } }
+        graph G {
+            input stream x; output stream y;
+            node slow = Slow; node a = Sum; node b = Sum;
+            connection {
+                x -> a.x; b.y -> [1] -> a.z;
+                x -> slow.x; slow.y -> b.z; a.y -> b.x;
+                b.y -> y;
+            }
+        }
+    )YDSP");
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 6).wasOk());
+    EXPECT_EQ (1, graph->getLatencySamples());
+    float impulse[6] { 1.0f };
+    float samples[6] {};
+    const YdspInputBuffer inputs[] { Span<const float> (impulse) };
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 6 }));
+    for (int i = 0; i < 6; ++i)
+        EXPECT_EQ (i % 2 == 0 ? 0.0f : 2.0f, samples[i]) << i;
+}
+
 TEST_F (YdspGraphFeedbackTests, ConversionLatencyNeverSubstitutesForAnExplicitDelay)
 {
     YdspCompiler compiler;
     EXPECT_FALSE (compiler.compile (patch ("node s = Sum * 2; connection { x -> s.x; s.y -> s.z; s.y -> y; }")).wasOk());
     EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("zero-delay")) << compiler.getDiagnostics().toString();
+}
+
+TEST_F (YdspGraphFeedbackTests, ReleasedVoicesRenderAndAccumulateMetersUntilTheBlockBoundary)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor Voice {
+            input event midi;
+            input stream previous;
+            output stream out;
+            output parameter float level [[ aggregate: peak ]];
+            output parameter float64 total [[ aggregate: sum ]];
+            output parameter float last;
+            state int active [[ role: voiceActivity ]];
+            state float value;
+            event midi (e: noteOn) { active = 1; value = e.pitch - 64.0; }
+            event midi (e: noteOff) { active = 0; }
+            process { out = value; level = level + value; total = total + float64 (value); last = previous; }
+        }
+        graph Main {
+            node v = Voice[2];
+            input v.midi; output v.out;
+            connection { v.out -> [1] -> v.previous; }
+        }
+    )YDSP");
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 8).wasOk());
+    MidiBuffer notes;
+    notes.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 1);
+    notes.addEvent (MidiMessage::noteOn (1, 65, 0.8f), 3);
+    notes.addEvent (MidiMessage::noteOff (1, 60), 4);
+    notes.addEvent (MidiMessage::noteOff (1, 65), 5);
+    const MidiBuffer* events[] { &notes };
+    float samples[8] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 8, events }));
+    for (int i = 0; i < 8; ++i)
+        EXPECT_EQ (i < 1 ? 0.0f : i < 3 ? -4.0f : -3.0f, samples[i]) << i;
+    EXPECT_FLOAT_EQ (28.0f, graph->getOutputValue ("v.level"));
+    EXPECT_DOUBLE_EQ (-23.0, graph->getDoubleOutputValue ("v.total"));
+    EXPECT_FLOAT_EQ (-3.0f, graph->getOutputValue ("v.last"));
+
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 8 }));
+    for (const auto sample : samples)
+        EXPECT_EQ (0.0f, sample);
+    EXPECT_FLOAT_EQ (0.0f, graph->getOutputValue ("v.level"));
+    EXPECT_DOUBLE_EQ (0.0, graph->getDoubleOutputValue ("v.total"));
+    EXPECT_FLOAT_EQ (-3.0f, graph->getOutputValue ("v.last"));
+}
+
+TEST_F (YdspGraphFeedbackTests, AcyclicBankReturnBroadcastsTheCompleteSumAlongsidePrivateSamples)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor Voice {
+            input event midi; output stream out;
+            state float value;
+            event midi (e: noteOn) { value = e.pitch - 59.0; }
+            process { out = value; }
+        }
+        processor Send { input stream x; output stream send; process { send = x; } }
+        processor Gain { input stream dry, shared; output stream wet; process { wet = dry * shared; } }
+        graph Bank {
+            node v = Voice; node s = Send; node g = Gain;
+            input v.midi; input g.shared; output s.send; output g.wet;
+            connection { v.out -> s.x; s.send -> g.dry; }
+        }
+        graph Main [[ main ]] {
+            node bank = Bank[2];
+            input bank.midi; output bank.wet;
+            connection { bank.send -> bank.shared; }
+        }
+    )YDSP");
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    MidiBuffer notes;
+    notes.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 0);
+    notes.addEvent (MidiMessage::noteOn (1, 61, 0.8f), 2);
+    const MidiBuffer* events[] { &notes };
+    float samples[4] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 4, events }));
+    for (int i = 0; i < 4; ++i)
+        EXPECT_EQ (i < 2 ? 1.0f : 9.0f, samples[i]) << i;
 }
 
 TEST_F (YdspGraphFeedbackTests, LowRateFeedbackLatchesNotesAndMetersOnTheHostFrameCompletingEachTick)
@@ -234,9 +354,14 @@ TEST_F (YdspGraphFeedbackTests, LowRateFeedbackLatchesNotesAndMetersOnTheHostFra
             input stream previous;
             output stream out;
             output parameter float total [[ aggregate: sum ]];
+            output parameter float accumulated [[ aggregate: sum ]];
             state float level;
             event midi (e: noteOn) { level = e.pitch - 59.0; }
-            process { out = level + previous * 0.25; total = level * float (hostTimeInSamples); }
+            process {
+                out = level + previous * 0.25;
+                total = level * float (hostTimeInSamples);
+                accumulated = accumulated + level;
+            }
         }
         graph Main {
             node v = Voice[2] / 4;
@@ -285,6 +410,12 @@ TEST_F (YdspGraphFeedbackTests, LowRateFeedbackLatchesNotesAndMetersOnTheHostFra
     second.transportSampleOffset = 3;
     ASSERT_EQ (YdspProcessResult::ok, graph->process (second));
     EXPECT_FLOAT_EQ (3.0f * 105.0f, graph->getOutputValue ("v.total"));
+    EXPECT_FLOAT_EQ (3.0f, graph->getOutputValue ("v.accumulated"));
+
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 3 }));
+    EXPECT_FLOAT_EQ (3.0f, graph->getOutputValue ("v.accumulated")); // no tick
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 5 }));
+    EXPECT_FLOAT_EQ (6.0f, graph->getOutputValue ("v.accumulated")); // two ticks
 }
 
 TEST_F (YdspGraphFeedbackTests, RejectsAnInstantaneousSubcycleEvenWithAnotherDelayedPath)

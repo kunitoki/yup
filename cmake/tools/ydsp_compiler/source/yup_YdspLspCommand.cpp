@@ -23,6 +23,7 @@
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
 #include <iostream>
+#include <limits>
 
 using namespace yup;
 
@@ -113,6 +114,13 @@ static bool tokenBefore (const YdspToken& token, const YdspLocation& location)
         || (token.range.startLine == location.startLine && token.range.startColumn < location.startColumn);
 }
 
+static bool sameStart (const YdspLocation& a, const YdspLocation& b)
+{
+    return a.startLine == b.startLine && a.startColumn == b.startColumn;
+}
+
+using Functions = std::vector<YdspFuncDecl>;
+
 static void visitSymbols (const YdspProgram& program, const std::vector<YdspToken>& tokens, const auto& add)
 {
     for (const auto& constant : program.constants)
@@ -130,8 +138,8 @@ static void visitSymbols (const YdspProgram& program, const std::vector<YdspToke
         for (const auto& function : functions)
         {
             const auto& location = function.location;
-            if (previous == nullptr || previous->startLine != location.startLine || previous->startColumn != location.startColumn)
-                add (function.name, location, kind, container);
+            if (previous == nullptr || ! sameStart (*previous, location))
+                add (function.name, location, kind, container, &functions);
             previous = &location;
         }
     };
@@ -185,7 +193,7 @@ static String documentSymbols (const String& uri, const String& source)
 
     const auto lines = StringArray::fromLines (source);
     StringArray symbols;
-    visitSymbols (*program, tokens, [&] (const String& name, const YdspLocation& location, int kind, const String& container = {})
+    visitSymbols (*program, tokens, [&] (const String& name, const YdspLocation& location, int kind, const String& container = {}, const Functions* = nullptr)
     {
         if (name.isNotEmpty() && location.startLine > 0 && location.startColumn > 0)
             symbols.add ("{\"name\":" + quoted (name) + ",\"kind\":" + String (kind)
@@ -286,13 +294,116 @@ struct Definition
 {
     bool matches (const NavigationDocument& candidate, const YdspLocation& location) const
     {
-        return document == &candidate && range->startLine == location.startLine && range->startColumn == location.startColumn;
+        return document == &candidate && std::any_of (ranges.begin(), ranges.end(), [&] (const auto* range) { return sameStart (*range, location); });
+    }
+
+    bool intersects (const Definition& other) const
+    {
+        return std::any_of (other.ranges.begin(), other.ranges.end(), [&] (const auto* range) { return matches (*other.document, *range); });
     }
 
     const NavigationDocument* document = nullptr;
-    const YdspLocation* range = nullptr;
+    std::vector<const YdspLocation*> ranges;
     int kind = 0;
+    const Functions* functions = nullptr;
 };
+
+static String scalarArgumentType (const NavigationDocument& origin, size_t first, size_t end)
+{
+    using Token = YdspTokenType;
+    const auto& tokens = origin.tokens;
+    const auto canonical = [] (const String& type) { return type == "float" || type == "int" ? type + "32" : type; };
+    if (tokens[first].is (Token::minus))
+        ++first;
+    const auto& token = tokens[first];
+    if (end == first + 4 && token.is (Token::identifier) && tokens[first + 1].is (Token::lParen) && tokens[end - 1].is (Token::rParen))
+        return canonical (token.text);
+    if (end != first + 1)
+        return {};
+    if (token.is (Token::floatLiteral))
+        return "float32";
+    if (token.is (Token::intLiteral) && token.text.containsOnly ("0123456789"))
+        return token.text.getDoubleValue() <= std::numeric_limits<int32>::max() ? "int32" : "int64";
+    if (token.is (Token::kwTrue) || token.is (Token::kwFalse))
+        return "bool";
+
+    if (! token.is (Token::identifier))
+        return {};
+    String scope;
+    if (const auto* local = findLocal (tokens, first, token.text, scope))
+    {
+        const auto name = std::lower_bound (tokens.begin(), tokens.end(), *local, tokenBefore);
+        if (name != tokens.begin() && (name - 1)->is (Token::identifier))
+            return canonical ((name - 1)->text);
+        if (tokens.end() - name > 3 && name[1].is (Token::colon) && (name[3].is (Token::comma) || name[3].is (Token::rParen)))
+            return canonical (name[2].text);
+        return {};
+    }
+    for (const auto& processor : origin.program->processors)
+        if (processor.name == scope)
+            for (const auto& port : processor.endpoints)
+                if (port.name == token.text && port.kind != YdspEndpointKind::inputEvent && port.kind != YdspEndpointKind::outputEvent)
+                    return toString (port.type);
+    return {};
+}
+
+static void selectOverloads (Definition& target, const NavigationDocument& origin, size_t index)
+{
+    using Token = YdspTokenType;
+    const auto& tokens = origin.tokens;
+    const auto& cursor = tokens[index];
+    if (target.matches (origin, cursor.range))
+    {
+        target.ranges = { &cursor.range };
+        return;
+    }
+    if (! tokens[index + 1].is (Token::lParen))
+        return;
+
+    // In incomplete code, narrow only by a complete argument list and unambiguous exact types.
+    std::vector<String> types;
+    int depth = 0;
+    auto first = index + 2;
+    for (size_t i = first; i < tokens.size(); ++i)
+    {
+        const auto& token = tokens[i];
+        if (token.is (Token::semi) || token.is (Token::lBrace) || token.is (Token::rBrace) || token.is (Token::endOfFile))
+            return;
+        if (depth == 0 && (token.is (Token::comma) || token.is (Token::rParen)))
+        {
+            if (first != i)
+                types.push_back (scalarArgumentType (origin, first, i));
+            else if (token.is (Token::comma) || ! types.empty())
+                return;
+            if (token.is (Token::rParen))
+                break;
+            first = i + 1;
+        }
+        else if (token.is (Token::lParen) || token.is (Token::lBracket))
+            ++depth;
+        else if (token.is (Token::rParen) || token.is (Token::rBracket))
+            --depth;
+    }
+
+    std::vector<const YdspLocation*> arity, exact;
+    for (const auto& function : *target.functions)
+    {
+        if (function.name != cursor.text || function.params.size() != types.size())
+            continue;
+        const auto& location = function.location;
+        const auto add = [&] (auto& matches)
+        {
+            if (matches.empty() || ! sameStart (*matches.back(), location))
+                matches.push_back (&location);
+        };
+        add (arity);
+        if (function.paramWidths.empty() && function.viewParams.empty() && function.paramStructs.empty()
+            && std::equal (types.begin(), types.end(), function.params.begin(), [] (const String& type, const auto& param) { return type == toString (param.second); }))
+            add (exact);
+    }
+    if (! arity.empty())
+        target.ranges = std::move (exact.empty() ? arity : exact);
+}
 
 static String importName (const YdspImportDecl& module)
 {
@@ -349,7 +460,7 @@ static Definition resolveDefinition (File file, size_t index, const YdspCompileO
                     path.add (part->text);
 
             if (const auto* local = findLocal (tokens, index, path.size() == 1 ? path[0] : String(), scope))
-                return { &document, local };
+                return { &document, { local } };
 
             for (const auto& graph : program->graphs)
                 if (graph.name == scope && path.size() == 2)
@@ -361,19 +472,24 @@ static Definition resolveDefinition (File file, size_t index, const YdspCompileO
         const auto& name = path[path.size() - 1];
         Definition found;
         if (path.size() <= 2)
-            visitSymbols (*program, tokens, [&] (const String& symbol, const YdspLocation& range, int kind, const String& container = {})
+            visitSymbols (*program, tokens, [&] (const String& symbol, const YdspLocation& range, int kind, const String& container = {}, const Functions* functions = nullptr)
             {
                 if (name == symbol && (path.size() == 2 ? container == path[0] : container.isEmpty() || container == scope))
-                    found = { &document, &range, kind };
+                {
+                    // A processor-local helper hides the entire top-level overload set.
+                    if (functions == nullptr || functions != found.functions)
+                        found = { &document, {}, kind, functions };
+                    found.ranges.push_back (&range);
+                }
             });
-        if (found.range != nullptr)
+        if (found.document != nullptr)
             return found;
 
         if (path.size() == 1)
         {
             for (const auto& module : program->imports)
                 if (importName (module) == path[0])
-                    return { &document, &module.location };
+                    return { &document, { &module.location } };
             return {};
         }
         file = importedFile (origin, document, path[0], options);
@@ -388,31 +504,18 @@ static String functionSignatures (const Definition& target, const String& name, 
 {
     using Token = YdspTokenType;
     const auto& document = *target.document;
-    const auto containsTarget = [&] (const auto& functions)
-    {
-        return std::any_of (functions.begin(), functions.end(), [&] (const auto& function) { return &function.location == target.range; });
-    };
-    const auto* functions = &document.program->functions;
-    if (! containsTarget (*functions))
-    {
-        const auto& processors = document.program->processors;
-        const auto processor = std::find_if (processors.begin(), processors.end(), [&] (const auto& p) { return containsTarget (p.functions); });
-        if (processor == processors.end())
-            return "null";
-        functions = &processor->functions;
-    }
 
     // Read each source declaration once, not the parser's generic specializations.
     StringArray signatures;
     int active = -1;
     auto token = document.tokens.begin();
-    for (const auto& function : *functions)
+    for (const auto& function : *target.functions)
     {
         if (function.name != name)
             continue;
         const auto& location = function.location;
         token = std::lower_bound (token, document.tokens.end(), location, tokenBefore);
-        if (token == document.tokens.end() || token->range.startLine != location.startLine || token->range.startColumn != location.startColumn)
+        if (token == document.tokens.end() || ! sameStart (token->range, location))
             continue;
 
         String label, parameter;
@@ -631,7 +734,7 @@ static String signatureHelp (const NavigationDocument& origin, int line, int col
                  + "}]}],\"activeSignature\":0,\"activeParameter\":" + String (argument) + "}";
 
         const auto target = resolveDefinition (origin.file, open - 1, options, getDocument);
-        return target.range != nullptr ? functionSignatures (target, tokens[open - 1].text, argument) : "null";
+        return target.functions != nullptr ? functionSignatures (target, tokens[open - 1].text, argument) : "null";
     }
     return "null";
 }
@@ -673,7 +776,7 @@ static String semanticTokens (const NavigationDocument& document, const YdspComp
     std::unordered_map<const YdspToken*, Style> declarations;
     if (document.program != nullptr)
     {
-        visitSymbols (*document.program, tokens, [&] (const String& name, const YdspLocation& range, int kind, const String& container = {})
+        visitSymbols (*document.program, tokens, [&] (const String& name, const YdspLocation& range, int kind, const String& container = {}, const Functions* = nullptr)
         {
             const auto token = std::lower_bound (tokens.begin(), tokens.end(), range, tokenBefore);
             if (token != tokens.end() && token->text == name)
@@ -852,12 +955,22 @@ static String navigate (const File& file, const String& uri, const var& params, 
             return "{\"contents\":{\"kind\":\"plaintext\",\"value\":" + quoted (transform->label() + "\n" + transform->documentation()) + "}}";
         return "null";
     }
-    const auto target = resolveDefinition (file, index, options, getDocument);
-    if (target.range == nullptr)
+    const auto resolve = [&] (const NavigationDocument& document, size_t i)
+    {
+        auto result = resolveDefinition (document.file, i, options, getDocument);
+        if (result.ranges.size() > 1)
+            selectOverloads (result, document, i);
+        return result;
+    };
+    const auto target = resolve (origin, index);
+    if (target.document == nullptr)
         return empty;
-    const auto declaration = symbolLocation (target.document->uri, target.document->lines, *target.range);
+    StringArray locations;
+    if (! references || static_cast<bool> (params["context"]["includeDeclaration"]))
+        for (const auto* range : target.ranges)
+            locations.add (symbolLocation (target.document->uri, target.document->lines, *range));
     if (! references)
-        return declaration;
+        return locations.size() == 1 ? locations[0] : "[" + locations.joinIntoString (",") + "]";
 
     auto sources = origin.sources (options);
     sources.addIfNotAlreadyThere (file.getFullPathName());
@@ -866,9 +979,6 @@ static String navigate (const File& file, const String& uri, const var& params, 
         if (File (path).hasFileExtension ("ydsp"))
             sources.addIfNotAlreadyThere (path);
 
-    StringArray locations;
-    if (static_cast<bool> (params["context"]["includeDeclaration"]))
-        locations.add (declaration);
     for (const auto& path : sources)
     {
         const File candidate (path);
@@ -880,8 +990,7 @@ static String navigate (const File& file, const String& uri, const var& params, 
                 continue;
             if (target.matches (document, token.range))
                 continue;
-            const auto resolved = resolveDefinition (candidate, i, options, getDocument);
-            if (resolved.range != nullptr && target.matches (*resolved.document, *resolved.range))
+            if (target.intersects (resolve (document, i)))
                 locations.add (symbolLocation (document.uri, document.lines, token.range));
         }
     }

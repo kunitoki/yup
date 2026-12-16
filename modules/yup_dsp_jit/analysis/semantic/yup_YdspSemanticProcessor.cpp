@@ -314,11 +314,6 @@ std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (c
         return processor;
     }
 
-    analyzeFunctionBodies (*processor);
-
-    if (diagnostics.hasErrors())
-        return processor;
-
     processor->mode = decl.process->mode;
     isBlockMode = (decl.process->mode == YdspProcessMode::block);
 
@@ -329,6 +324,11 @@ std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (c
             info.isArray = true;
         }
     }
+
+    analyzeFunctionBodies (*processor);
+
+    if (diagnostics.hasErrors())
+        return processor;
 
     // Each top-level body is its own scope: a local declared in `process`
     // must not be visible to (or collide with a same-named local in) `init`
@@ -461,6 +461,7 @@ void YdspSemanticAnalyzer::analyzeEventHandler (const YdspEventHandlerDecl& decl
         info.vectorWidth = state->vectorWidth;
         info.index = static_cast<int> (procStates.size());
         info.isArray = state->arraySize > 0;
+        info.structType = findStruct (state->structName);
 
         symbols[state->name] = info;
         procStates.push_back (state);

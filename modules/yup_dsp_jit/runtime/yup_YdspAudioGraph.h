@@ -129,6 +129,7 @@ public:
         Sample rate must be finite and positive, including at each node's
         processing rate after conversion to float. Block size and all event
         capacities must be positive. The output reservation must fit a MidiBuffer.
+        Successful preparation clears DSP state, held notes and scheduled events.
         Invalid arguments leave the graph unchanged.
         Call only while processing and control access are stopped.
 

@@ -1757,9 +1757,9 @@ index for a given voice. A single voice always sees `0`.
 The index belongs to the **slot**, not the MIDI note or a SIMD lane. It stays
 with that slot through retriggers, release tails and stealing. A stolen note's
 `noteOff` and the replacement `noteOn` see the same index. A later press of
-the same key may land in a different slot. `reset()` forgets the notes, clears
-state and runs `init` again with the original indices. To restart a phase on
-each note instead, set it in `noteOn`.
+the same key may land in a different slot. Both `reset()` and a successful
+`prepare()` forget the notes, clear state and run `init` again with the
+original indices. To restart a phase on each note instead, set it in `noteOn`.
 
 A bank may also sit on a **graph** instantiation, which replicates the whole
 chain rather than one node:
@@ -2018,10 +2018,11 @@ allocation namespaces, even on the same input.
 
 Forward the ID on **each** emitted note and expression, for example
 `emit pressure (noteId: e.noteId, pressure: e.pressure) -> bus;`. Nonzero
-IDs are scoped to the emitting node and destination input. Remap IDs when
-combining sources that reuse numbers. With `noteId` omitted or zero, emitted
-notes still match by source and rounded pitch, and emitted expression still
-broadcasts. MIDI output cannot represent the extra identity.
+IDs are scoped to the emitting node and destination input. When a bank input
+feeds several members, they receive the same voice's onset and release.
+Remap IDs when combining sources that reuse numbers. With `noteId` omitted
+or zero, emitted notes still match by source and rounded pitch, and emitted
+expression still broadcasts. MIDI output cannot represent the extra identity.
 
 A shape with no explicit routing (every host-originated shape, and any
 emitted shape whose channel is left unconnected past its required connection)
@@ -2071,10 +2072,12 @@ pre/post timeline - the value changes at the same sample in all of them.
 Sleeping voices do not need to replay those steps. Even if every voice is
 asleep, the bank retains the final value for the next note.
 
-Automation offsets are in host frames. An oversampled node applies a step
-at frame `k` before processing internal sample `k * factor`, preserving
-resampler history and latency. This is equivalent to splitting the host
-block at `k` and changing the parameter between the two calls. Query
+Automation offsets are in host frames. All nodes driven by a graph parameter
+start with its value at the block boundary and receive the same steps.
+An oversampled node applies a step at frame `k` before processing internal
+sample `k * factor`, preserving resampler history and latency. This is
+equivalent to splitting the host block at `k` and changing the parameter
+between the two calls. Query
 `supportsSampleAccurateAutomation(slot)` before scheduling: if a slot drives
 any undersampled node, `process()` defaults to rejecting the entire request
 with `unsupportedAutomation`, including automation at offset zero.
@@ -2385,7 +2388,8 @@ graph Main [[ main ]] {
 ```
 
 A connection between banks likewise sends the **sum**, not a matching
-voice index.
+voice index. A bank output wired back to an independent input of the same
+bank also carries the complete sum, even when there is no cycle or delay.
 Private and shared returns can coexist. Event handlers may drive these
 processors, but an event connection cannot form part of the feedback loop.
 
@@ -2442,6 +2446,8 @@ In parallel, `_` passes one channel through unchanged. For a dry path
 alongside an effect, `process = dry <: (_, Chorus) :> wet;` sums the input
 with the effect output. `process = stereo : (Gain, _) : out;` processes
 only the first channel. Both sides of a pass-through must be connected.
+Each path counts: `(_ <: (_, _)) :> _` adds two copies of the input,
+even when used alongside another processor.
 
 Neither operator inserts a relay node. A standalone `_` carries no ports of its own, so
 `_ <: (a , b)` and `(a , b) :> _` emit no wires at all - they regroup which
@@ -2699,8 +2705,14 @@ filtered away and does not come back.
 Because only whole groups of N input samples can be consumed, a block size that
 is not a multiple of N leaves a remainder; the runtime carries it across blocks
 so any block size works, at the price of N - 1 samples of latency on top of the
-resampler's own. Total `/N` latency is `16 * N + (N - 1)` graph-rate samples, all
-of it artifact latency that delay compensation removes automatically.
+resampler's own. The compiler compensates for the conversion stages the node
+actually uses. A generator, for example, only filters its output.
+
+| Stream conversion | `*N` latency (graph frames) | `/N` latency (graph frames) |
+|---|---|---|
+| Both input and output | 16 | `16 * N + (N - 1)` |
+| Input or output only | 8 | `8 * N + (N - 1)` |
+| No streams | 0 | 0 |
 
 ### 3.4 Automatic kernel fusion
 

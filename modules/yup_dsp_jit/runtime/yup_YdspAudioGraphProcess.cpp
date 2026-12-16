@@ -274,12 +274,13 @@ void YdspAudioGraph::processFeedbackRegion (Span<const int> region, YdspKernelCo
             if (node.outputSlotBuffer[ch] == -1)
                 node.runtimeOutputs[ch] = const_cast<void*> (detail::getStreamBufferView (outputs[node.outputSlotGraphOut[ch]]).data);
 
-        copyGraphParameters (node);
         node.nextAutomation = 0;
         for (size_t v = 0; v < node.feedbackVoices.size(); ++v)
         {
             auto& voice = node.feedbackVoices[v];
             voice.nextCall = 0;
+            voice.awake = ! node.isEventDriven || ! voiceIsIdle (node, static_cast<int> (v));
+            std::fill (voice.meterBits.begin(), voice.meterBits.end(), 0);
             detail::orderBySampleOffset (node.voicePendingCalls[v], voice.callOrder);
         }
     }
@@ -318,6 +319,7 @@ void YdspAudioGraph::processFeedbackRegion (Span<const int> region, YdspKernelCo
             const bool polyphonic = node.voiceCount > 1;
             const bool silence = std::binary_search (node.pendingAllSoundOffOffsets.begin(), node.pendingAllSoundOffOffsets.end(), frame);
             const bool tick = node.rateConverters.empty() || node.rateConverters.front().ticksNextFrame();
+            const bool lastTick = tick && blockSize - frame <= node.rateDivider;
             if (silence)
                 for (auto& wire : node.inputConnections)
                     if (wire.readsVoiceScratch || wire.srcNode == index)
@@ -336,10 +338,14 @@ void YdspAudioGraph::processFeedbackRegion (Span<const int> region, YdspKernelCo
 
                 auto& voice = node.feedbackVoices[v];
                 const auto& calls = node.voicePendingCalls[v];
+                const auto firstCall = voice.nextCall;
                 while (voice.nextCall < voice.callOrder.size() && calls[voice.callOrder[voice.nextCall]].sampleOffset == frame)
                     invokeEventHandler (node, calls[voice.callOrder[voice.nextCall++]], ctx);
 
-                if (node.isEventDriven && voiceIsIdle (node, ctx.voiceIndex))
+                if (! voice.awake && (silence || voice.nextCall != firstCall))
+                    voice.awake = ! voiceIsIdle (node, ctx.voiceIndex);
+
+                if (! voice.awake)
                 {
                     clearVoiceSpan (node, polyphonic ? ctx.voiceIndex : frame, 1, polyphonic);
                     continue;
@@ -367,18 +373,28 @@ void YdspAudioGraph::processFeedbackRegion (Span<const int> region, YdspKernelCo
                     }
                 }
 
+                // Only aggregate slots are private across ticks. Other meters stay shared.
                 if (tick)
-                    for (const auto& meter : node.voiceMeters)
-                        std::memset (static_cast<uint8*> (ctx.paramOut) + meter.offset, 0, static_cast<size_t> (elementSizeBytes (meter.type)));
+                    for (size_t m = 0; m < node.voiceMeters.size(); ++m)
+                    {
+                        const auto& meter = node.voiceMeters[m];
+                        std::memcpy (static_cast<uint8*> (ctx.paramOut) + meter.offset, &voice.meterBits[m], static_cast<size_t> (elementSizeBytes (meter.type)));
+                    }
 
                 if (polyphonic && ! node.overwritesOutputs)
                     clearVoiceSpan (node, ctx.voiceIndex, 1, true);
                 runKernelSubBlock (node, ctx, frame, 1, polyphonic);
-                if (tick)
+                if (lastTick)
                     detail::collectVoiceMeters (node, ctx);
+                else if (tick)
+                    for (size_t m = 0; m < node.voiceMeters.size(); ++m)
+                    {
+                        const auto& meter = node.voiceMeters[m];
+                        std::memcpy (&voice.meterBits[m], static_cast<const uint8*> (ctx.paramOut) + meter.offset, static_cast<size_t> (elementSizeBytes (meter.type)));
+                    }
             }
 
-            if (tick || silence)
+            if (lastTick || silence)
                 detail::finishVoiceMeters (node, parameterBank.getMeterData());
             if (polyphonic && node.accumulatesToRuntimeOutputs)
                 for (size_t ch = 0; ch < node.runtimeOutputs.size(); ++ch)
@@ -435,8 +451,6 @@ void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
         ctx.params = parameterBank.getParameterData() + node.paramOffset;
         ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
         ctx.outputEvents = &node.outputEventQueue;
-
-        copyGraphParameters (node);
 
         if (! node.pendingAutomation.empty())
             snapshotAutomationParams (node, ctx);

@@ -533,6 +533,30 @@ TEST_F (YdspFastMathTests, ScaledDelayKeepsRoundingUpstreamOfFloor)
     }
 }
 
+TEST_F (YdspFastMathTests, FloorKeepsTheRoundedProductAcrossASplitSum)
+{
+    // Four additions trigger reduction splitting. The first term rounds to zero, not a negative residual.
+    const std::vector<float> input (129, 1.0f + std::numeric_limits<float>::epsilon());
+    const std::vector<float> zeros (input.size(), 0.0f);
+    EXPECT_EQ (zeros, runBinary ("floor ((a * 0.99999988079071044921875 - 1.0) + b + b + b + b)", input, zeros, hostFastMathOptions()));
+}
+
+TEST_F (YdspFastMathTests, LargeAnglesKeepWrappedAndClampedIndicesInRange)
+{
+    const std::vector<float> input { 1.0e9f, -1.0e9f, 0.0f };
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        for (const auto* expr : { "float (wrapIndex (int (abs (sin (in)) * 7.0), 8))",
+                                  "float (clampIndex (int (abs (cos (in)) * 7.0), 8))" })
+        {
+            const auto out = runUnary (expr, input, options);
+            ASSERT_EQ (input.size(), out.size());
+            for (const auto index : out)
+                EXPECT_TRUE (index >= 0.0f && index < 8.0f) << expr << ": " << index;
+        }
+    }
+}
+
 TEST_F (YdspFastMathTests, SinAndCosMatchLibm)
 {
     std::vector<float> input;
@@ -806,6 +830,28 @@ TEST_F (YdspFastMathTests, PowDistinguishesOddEvenAndFractionalExponentsOnNegati
             {
                 EXPECT_NEAR (ref, out[i], std::max (1.0e-6f, std::abs (ref) * 1.0e-5f));
                 EXPECT_EQ (std::signbit (ref), std::signbit (out[i]));
+            }
+        }
+    }
+}
+
+TEST_F (YdspFastMathTests, HalfPowerPreservesPowSemanticsAtNegativeZeroAndInfinity)
+{
+    const auto inf = std::numeric_limits<float>::infinity();
+    const std::vector<float> input { -0.0f, -inf, -4, 4, 0, 1, inf, -1, -0.0f, -inf };
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        const auto out = runUnary ("pow (in, 0.5)", input, options);
+        ASSERT_EQ (input.size(), out.size());
+        for (size_t i = 0; i < input.size(); ++i)
+        {
+            const auto expected = std::pow (input[i], 0.5f);
+            if (std::isnan (expected))
+                EXPECT_TRUE (std::isnan (out[i]));
+            else
+            {
+                EXPECT_EQ (expected, out[i]);
+                EXPECT_FALSE (std::signbit (out[i]));
             }
         }
     }

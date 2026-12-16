@@ -460,8 +460,8 @@ int YdspIrBuilder::deferPrevious (const YdspExpr& operand)
     const auto slot = newHiddenFloatScalar();
     const auto reg = promoteHiddenSlot (slot, YdspValueType::float32Type);
     pendingPrevStores.push_back ({ slot, reg, &operand, arrayViews, std::nullopt });
-    if (! functionsBeingInlined.empty() || capturingHelper)
-        pendingPrevStores.back().helperLocals = locals;
+    if (! functionsBeingInlined.empty() || captureLocals)
+        pendingPrevStores.back().scopedLocals = locals;
     return reg;
 }
 
@@ -471,14 +471,14 @@ void YdspIrBuilder::flushPreviousStores()
     for (size_t i = 0; i < pendingPrevStores.size(); ++i)
     {
         auto store = std::move (pendingPrevStores[i]);
-        const ScopedValueSetter helperScope (capturingHelper, store.helperLocals.has_value());
+        const ScopedValueSetter capture (captureLocals, store.scopedLocals.has_value());
         arrayViews.swap (store.views);
-        if (store.helperLocals)
-            locals.swap (*store.helperLocals);
+        if (store.scopedLocals)
+            locals.swap (*store.scopedLocals);
         const auto resolved = coerceTo (captureValue (*store.operand), YdspValueType::float32Type);
         writeHiddenSlot (store.slot, store.reg, resolved, YdspValueType::float32Type);
-        if (store.helperLocals)
-            locals.swap (*store.helperLocals);
+        if (store.scopedLocals)
+            locals.swap (*store.scopedLocals);
         arrayViews.swap (store.views);
     }
     pendingPrevStores.clear();

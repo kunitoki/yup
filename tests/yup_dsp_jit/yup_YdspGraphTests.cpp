@@ -4831,6 +4831,30 @@ TEST (YdspJitGraphTests, RunsMaskedRingBuffer)
 
 //==============================================================================
 
+TEST (YdspJitGraphTests, DeferredFieldReadsKeepTheirBlockScope)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            struct Tap { float value; }
+            output stream out;
+            process {
+                { let t = Tap (2.0); out = mem (t.value); }
+                let t = Tap (5.0);
+                out = out + t.value;
+            }
+        }
+        graph G { output stream y; process = P : y; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+    float output[2] {};
+    float* outputs[] { output };
+    runProcess32 (*graph, nullptr, outputs, 2);
+    EXPECT_EQ (5.0f, output[0]);
+    EXPECT_EQ (7.0f, output[1]);
+}
+
 TEST (YdspJitGraphTests, DeferredViewReadsKeepTheCallingStructAndArray)
 {
     YdspCompiler compiler;
@@ -7028,6 +7052,44 @@ TEST (YdspJitGraphTests, PolyAftertouchFoldsIntoTheAffectedNotesPressure)
         EXPECT_NEAR (1.0f, output[static_cast<size_t> (i)], 1e-3f) << "after aftertouch at " << i;
 
     dumpAsmOnFailure (graph);
+}
+
+TEST (YdspJitGraphTests, PreparingAgainDiscardsMidiAndIdentifiedNoteOwnership)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (std::string (expressiveVoiceSource) + R"YDSP(
+        graph G {
+            input event midi;
+            output stream y;
+            node v = ExpressiveVoice[2] [[ stealing: none ]];
+            connection { midi -> v.midi; v.out -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 4, 1).wasOk());
+
+    auto midi = makeNoteBuffer ({ { 0, 60, 1.0f } });
+    const MidiBuffer* inputs[] { &midi };
+    const YdspNoteEvent held[] { { YdspEventShape::noteOn, 0, 1, 42, 0, 64.0f, 1.0f } };
+    std::array<float, 4> samples {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, 4, inputs };
+    request.noteEvents = held;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+
+    ASSERT_TRUE (graph->prepare (48000.0, 8).wasOk());
+    midi.clear();
+    midi.addEvent (MidiMessage::aftertouchChange (1, 60, 127), 0);
+    midi.addEvent (MidiMessage::noteOn (1, 65, static_cast<uint8> (127)), 1);
+    midi.addEvent (MidiMessage::aftertouchChange (1, 65, 127), 2);
+    const YdspNoteEvent fresh[] {
+        { YdspEventShape::noteOn, 0, 1, 43, 0, 67.0f, 1.0f },
+        { YdspEventShape::pressure, 0, 3, 43, 0, 0, 0, 0, 0.5f }
+    };
+    request.noteEvents = fresh;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_EQ ((std::array<float, 4> { 0.0f, 0.0f, 1.0f, 1.5f }), samples);
+    EXPECT_EQ (0u, graph->getDroppedEventCount());
 }
 
 TEST (YdspJitGraphTests, PerNoteMpeExpressionReachesOnlyTheOwningVoice)
@@ -10360,6 +10422,51 @@ TEST (YdspJitGraphTests, MixedIdentityPreservesDryAndWetPathsAcrossSplitAndMerge
     EXPECT_EQ ((std::vector<float> { -10, 0, 15 }), out[0]);
 }
 
+TEST (YdspJitGraphTests, MixedIdentitySumsEveryPathThroughASplitAndMerge)
+{
+    YdspCompiler compiler;
+    auto graph = fanCompile (R"YDSP(
+        graph G {
+            input stream x; output stream y;
+            process = x <: ((_ <: (_, _)) : ((_, _) :> _), Gain (g = 3.0)) :> y;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 3).wasOk());
+    const auto out = fanRun (*graph, { { -2, 0, 3 } }, 1);
+    EXPECT_EQ ((std::vector<float> { -10, 0, 15 }), out[0]);
+}
+
+TEST (YdspJitGraphTests, MixedIdentityKeepsIndependentParallelChannelGroups)
+{
+    YdspCompiler compiler;
+    auto graph = fanCompile (R"YDSP(
+        graph G {
+            input stream x[4]; output stream y[4];
+            process = x : (Gain (g = 2.0), ((_ <: (_, _)), ((_, _) :> _))) : y;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (44100.0, 2).wasOk());
+    const auto out = fanRun (*graph, { { 1, 2 }, { 3, 4 }, { 5, 6 }, { 7, -8 } }, 4);
+    EXPECT_EQ ((std::vector<float> { 2, 4 }), out[0]);
+    EXPECT_EQ ((std::vector<float> { 3, 4 }), out[1]);
+    EXPECT_EQ ((std::vector<float> { 3, 4 }), out[2]);
+    EXPECT_EQ ((std::vector<float> { 12, -2 }), out[3]);
+}
+
+TEST (YdspJitGraphTests, MixedIdentityLimitsExpandedRoutes)
+{
+    String path = "_";
+    for (int i = 0; i < 17; ++i)
+        path += " <: (_, _) :> _";
+
+    YdspCompiler compiler;
+    auto result = compiler.compile (String (fanProcessors) + "graph G { input stream x; output stream y; process = x <: ((" + path + "), Gain) :> y; }");
+    EXPECT_FALSE (result.wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("expanded connection limit")) << compiler.getDiagnostics().toString();
+}
+
 TEST (YdspJitGraphTests, SplitMergeCarriesTheIdentityFanThroughToRealEdges)
 {
     YdspCompiler compiler;
@@ -12215,6 +12322,37 @@ TEST_F (YdspRuntimeSchedulingTests, OversampledStepsMatchBlockBoundaryChangesAnd
         render (0, 64);
         EXPECT_EQ (expected, output);
     }
+}
+
+TEST_F (YdspRuntimeSchedulingTests, SharedAutomationStartsAtTheSameFrameInSeparateKernels)
+{
+    auto graph = compilePatch (R"YDSP(
+        processor Gain {
+            input stream in; output stream out; input parameter float gain = 1.0;
+            process { out = in * gain; }
+        }
+        graph G {
+            input stream x; output stream left, right; input parameter float master = 1.0;
+            node a = Gain * 2; node b = Gain * 2;
+            connection {
+                x -> a.in; x -> b.in; master -> a.gain; master -> b.gain;
+                a.out -> left; b.out -> right;
+            }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 64).wasOk());
+    input.fill (1.0f);
+    std::array<float, 64> right {};
+    const YdspInputBuffer in[] { Span<const float> (input.data(), input.size()) };
+    YdspOutputBuffer out[] { Span<float> (output.data(), output.size()), Span<float> (right.data(), right.size()) };
+    const int slot = graph->getParameterSlot ("master");
+    const YdspAutomationEvent steps[] { { slot, 32, 0.0f } };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ in, out, 64, {}, steps }));
+    EXPECT_EQ (output, right);
+    EXPECT_NEAR (1.0f, output[31], 0.001f);
+    EXPECT_NEAR (0.0f, output.back(), 0.001f);
+    EXPECT_FLOAT_EQ (0.0f, graph->getParameterBySlot (slot));
 }
 
 TEST_F (YdspRuntimeSchedulingTests, QuantizedAutomationSamplesTheLastStepWhenEachGroupCompletes)

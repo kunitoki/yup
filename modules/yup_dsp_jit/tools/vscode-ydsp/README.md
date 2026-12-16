@@ -50,8 +50,9 @@ sample-accurate events and statically bounded loops.
   qualified imports. Navigation uses unsaved edits in both the current file
   and open libraries. Project imports must be listed in `sources`.
 - **Find All References** (Shift+F12) searches project sources and open `.ydsp`
-  files using unsaved edits. Only uses that resolve to the same declaration
-  are shown, so shadowed names and comments are excluded.
+  files using unsaved edits. Shadowed names and comments are excluded.
+  Both navigation commands narrow overloads by argument count and known
+  scalar types. Ambiguous calls appear under each matching overload.
 
 ## Installing
 

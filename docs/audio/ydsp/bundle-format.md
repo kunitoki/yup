@@ -107,7 +107,7 @@ No file lookup or decoder is needed to load the bundle itself.
 | Language version | int32 | 8 |
 | Graph/runtime ABI | int32 | 9 |
 | Native ABI | int32 | 8 |
-| Codegen revision | int32 | 22 |
+| Codegen revision | int32 | 23 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
 | Has WebAssembly | byte | 0 or 1 |
@@ -118,6 +118,9 @@ No file lookup or decoder is needed to load the bundle itself.
 loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
+
+Codegen revision 23 corrects index normalization, delayed-mix overlap handling
+and graph routing. Regenerate bundles so cached kernels match the corrected graph.
 
 Codegen revision 22 changes numerical lowering and emits `copysign` directly
 on native and Wasm targets. Regenerate cached bundles. The optional AVX2 C11

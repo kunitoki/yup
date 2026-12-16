@@ -409,12 +409,12 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (YdspGraph
                                + String (node.rateMultiplier));
 
                 auto latency = static_cast<int64_t> (declared) * node.rateDivider / node.rateMultiplier;
-                if (! processor->inputStreams.empty() || ! processor->outputStreams.empty())
+                const auto hasInputs = ! processor->inputStreams.empty();
+                const auto hasOutputs = ! processor->outputStreams.empty();
+                if ((hasInputs || hasOutputs) && (node.rateDivider > 1 || node.rateMultiplier > 1))
                 {
-                    if (node.rateDivider > 1)
-                        latency += ydspOversamplerLatencySamples * node.rateDivider + (node.rateDivider - 1);
-                    else if (node.rateMultiplier > 1)
-                        latency += ydspOversamplerLatencySamples;
+                    const auto filterDelay = hasInputs && hasOutputs ? ydspOversamplerLatencySamples : ydspOversamplerSincRadius;
+                    latency += filterDelay * node.rateDivider + (node.rateDivider - 1);
                 }
 
                 if (latency < 0 || latency > std::numeric_limits<int>::max())
@@ -592,7 +592,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
     const bool checkCycles = ! hasGroups
                           || std::any_of (graph.edges.begin(), graph.edges.end(), [] (const auto& edge)
                              {
-                                 return edge.srcNode >= 0 && edge.dstNode >= 0 && (edge.delaySamples > 0 || edge.srcNode == edge.dstNode);
+                                 return edge.srcNode >= 0 && edge.dstNode >= 0 && (edge.delaySamples > 0 || edge.srcNode == edge.dstNode || edge.fromVoiceMix);
                              })
                           || std::any_of (graph.eventEdges.begin(), graph.eventEdges.end(), [] (const auto& edge)
                              {
@@ -603,6 +603,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
     {
         std::vector<int> indegree (static_cast<size_t> (numNodes), 0);
         std::vector<std::vector<int>> outEdges (static_cast<size_t> (numNodes));
+        std::vector<int> mixedReturns;
 
         for (const auto& edge : graph.edges)
         {
@@ -610,6 +611,11 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
             {
                 outEdges[static_cast<size_t> (edge.srcNode)].push_back (edge.dstNode);
                 ++indegree[static_cast<size_t> (edge.dstNode)];
+
+                // Even an acyclic return needs the complete bank sum before any voice reads it.
+                if (pass == 0 && edge.fromVoiceMix
+                    && graph.nodes[static_cast<size_t> (edge.srcNode)].voiceGroupIndex == graph.nodes[static_cast<size_t> (edge.dstNode)].voiceGroupIndex)
+                    mixedReturns.push_back (edge.srcNode);
             }
         }
 
@@ -637,7 +643,8 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
                     ready.push_back (successor);
         }
 
-        if (ready.size() != static_cast<size_t> (numNodes))
+        const bool cyclic = ready.size() != static_cast<size_t> (numNodes);
+        if (cyclic || ! mixedReturns.empty())
         {
             if (pass != 0)
             {
@@ -645,11 +652,13 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
                 return;
             }
 
-            // Retry only cyclic graphs, cutting history reads inside each sample kernel.
-            graph.feedbackGroup = findFeedbackGroups (outEdges);
-            for (const auto& edge : graph.edges)
-                if (graph.readsHistory (edge) && edge.delaySamples > YdspAnalyzedProcessor::maxDelay)
-                    return error (location, "Graph feedback delay exceeds the maximum of " + String (YdspAnalyzedProcessor::maxDelay) + " samples");
+            if (cyclic)
+            {
+                graph.feedbackGroup = findFeedbackGroups (outEdges);
+                for (const auto& edge : graph.edges)
+                    if (graph.readsHistory (edge) && edge.delaySamples > YdspAnalyzedProcessor::maxDelay)
+                        return error (location, "Graph feedback delay exceeds the maximum of " + String (YdspAnalyzedProcessor::maxDelay) + " samples");
+            }
 
             // Keep each bank in one scheduling region without introducing artificial
             // dependencies into the instantaneous cycle check on the second pass.
@@ -669,14 +678,16 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
             }
 
             ranks = findFeedbackGroups (outEdges, true);
-            std::vector<bool> cyclic (graph.nodes.size());
-            for (size_t i = 0; i < graph.nodes.size(); ++i)
+            std::vector<bool> perFrame (graph.nodes.size());
+            for (size_t i = 0; i < graph.feedbackGroup.size(); ++i)
                 if (graph.feedbackGroup[i] >= 0)
-                    cyclic[static_cast<size_t> (ranks[i])] = true;
+                    perFrame[static_cast<size_t> (ranks[i])] = true;
+            for (const int source : mixedReturns)
+                perFrame[static_cast<size_t> (ranks[static_cast<size_t> (source)])] = true;
 
             graph.feedbackRegion = ranks;
             for (auto& region : graph.feedbackRegion)
-                if (! cyclic[static_cast<size_t> (region)])
+                if (! perFrame[static_cast<size_t> (region)])
                     region = -1;
 
             for (const auto& edge : graph.eventEdges)
@@ -688,7 +699,8 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
                     return;
                 }
 
-            continue;
+            if (cyclic)
+                continue;
         }
 
         if (! ranks.empty())

@@ -342,6 +342,8 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
     const auto& func = (*scope)[selected];
     if (isInitMode && func.accessesStreams)
         error (call.location, "Streams are not accessible during init");
+    if (isEventHandlerMode && func.accessesStreams)
+        error (call.location, "Streams are not accessible inside event handlers");
     call.vectorWidth = func.decl->returnWidth;
     call.structName = func.decl->returnStruct;
     if (tuple != nullptr)

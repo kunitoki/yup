@@ -201,6 +201,61 @@ TEST (YdspWasmBackendTests, MissingRealmDoesNotCompileOrAdvanceStateDuringProces
     EXPECT_FLOAT_EQ (2.0f, output);
 }
 
+#if YUP_MODULE_AVAILABLE_yup_audio_processors
+TEST (YdspWasmBackendTests, ProcessorDiscardsAllChunksAfterATrapUntilPreparedAgain)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            output stream out; output event notes;
+            process { out = 1.0; emit noteOn (pitch: 60, velocity: 0.8) -> notes; }
+        }
+        graph G {
+            output stream y; output event midi; node p = P;
+            connection { p.out -> y; p.notes -> midi; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    YdspProcessor processor (std::move (graph));
+    const AudioSpec spec (48000.0f, 2, 1);
+    processor.prepareToPlay (spec);
+    AudioBuffer<float> audio (1, 6);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> context { audio, midi, params, nullptr };
+
+    EM_ASM ({
+        Module.savedYdspRegistry = Module.yupDspKernelRegistry;
+        Module.ydspChunkCount = 0;
+        Module.yupDspKernelRegistry = Module.savedYdspRegistry.map (function (kernel) {
+            return function (ctx) {
+                if (++Module.ydspChunkCount === 2)
+                    throw new Error ('simulated trap');
+                kernel (ctx);
+            };
+        });
+    });
+    processor.processBlock (context);
+    EXPECT_EQ (2, EM_ASM_INT ({ return Module.ydspChunkCount; }));
+    EM_ASM ({
+        Module.yupDspKernelRegistry = Module.savedYdspRegistry;
+        delete Module.savedYdspRegistry;
+        delete Module.ydspChunkCount;
+    });
+    EXPECT_TRUE (midi.isEmpty());
+    for (int i = 0; i < audio.getNumSamples(); ++i)
+        EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, i));
+
+    processor.processBlock (context);
+    EXPECT_TRUE (midi.isEmpty());
+    EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
+    processor.prepareToPlay (spec);
+    processor.processBlock (context);
+    EXPECT_FALSE (midi.isEmpty());
+    EXPECT_FLOAT_EQ (1.0f, audio.getSample (0, 0));
+}
+#endif
+
 TEST (YdspWasmBackendTests, PrewarmRejectsMissingAndMalformedModules)
 {
     EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ 1 }, {}).failed());

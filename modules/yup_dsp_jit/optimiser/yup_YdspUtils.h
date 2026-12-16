@@ -323,9 +323,6 @@ struct YdspContextUsage
 };
 
 //==============================================================================
-namespace detail
-{
-
 /** How many times each value of a function is defined and used. */
 struct YdspValueUseCounts
 {
@@ -366,9 +363,5 @@ struct YdspValueUseCounts
                  : 0;
     }
 };
-
-} // namespace detail
-
-using YdspValueUseCounts = detail::YdspValueUseCounts;
 
 } // namespace yup

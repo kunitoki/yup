@@ -183,6 +183,43 @@ class CompilerCliTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, "")
                 self.assertTrue(result.stderr)
+        request["inputs"][0][2] = -1
+        (self.root / "baseline.json").write_text(json.dumps(json.loads(original.stdout) | dict(blocks=[2])))
+        result = self.render(request, *args)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("Reference", result.stderr)
+
+    def test_render_checks_reference_blocks_without_audio_outputs(self):
+        (self.root / "Main.ydsp").write_text("""
+            processor Relay {
+                input event notes;
+                output event bus;
+                event notes (e: noteOn) { emit noteOn (pitch: e.pitch, velocity: e.velocity) -> bus; }
+                process {}
+            }
+            graph Main { node p = Relay; input p.notes; output p.bus; }
+        """)
+        request = dict(sampleRate=48000, blocks=[1, 2], inputs=[], events=[dict(sample=1, input=0, midi=[144, 60, 127])])
+        original = self.render(request)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        baseline = json.loads(original.stdout)
+        self.assertEqual(baseline["outputs"], [])
+        path = self.root / "baseline.json"
+        path.write_text(original.stdout)
+        args = ("Main.ydsp", "--reference", path.name)
+        request.update(blocks=[3], absTolerance=0, relTolerance=0)
+        result = self.render(request, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["comparison"]["passed"])
+        del baseline["blocks"]
+        for change in ({}, dict(blocks=[]), dict(blocks=[2]), dict(blocks=[0, 3]), dict(blocks=[True, 2])):
+            with self.subTest(change=change):
+                path.write_text(json.dumps(baseline | change))
+                result = self.render(request, *args)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Reference", result.stderr)
 
     def test_render_midi_and_parameter_steps_use_absolute_samples(self):
         (self.root / "Main.ydsp").write_text("""
@@ -819,6 +856,62 @@ class CompilerCliTests(unittest.TestCase):
         self.assertCountEqual(results[1], [location(1, 13), location(2, 8), location(3, 11)])
         self.assertEqual(results[2], [location(2, source.splitlines()[2].index("x;"))])
         self.assertEqual(results[3], [])
+
+    def test_lsp_navigates_each_overload_and_reports_ambiguous_candidates(self):
+        library = (self.root / "lib/Gain.ydsp").as_uri()
+        main = (self.root / "Main.ydsp").as_uri()
+        helpers = ("func scale<T> (x: T) : T { return x; }\n"
+                   "func scale (x: int) : int { return x; }\n"
+                   "func scale (x: float, gain: float) : float { return x * gain; }")
+        source = ("import lib.Gain as g;\n"
+                  "func first () : float { return g.scale(1.0); }\n"
+                  "func second () : int { return g.scale(1); }\n"
+                  "func pair () : float { return g.scale(max(1.0, 2.0), 3.0); }\n"
+                  "func editing () : float { return g.scale(missing); }")
+        messages = [{"method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": uri, "version": 1, "text": text}}}
+            for uri, text in ((main, source), (library, helpers))]
+
+        def request(number, method, uri, line, include=False):
+            text = helpers if uri == library else source
+            messages.append({"id": number, "method": "textDocument/" + method, "params": {
+                "textDocument": {"uri": uri}, "position": {"line": line, "character": text.splitlines()[line].index("scale")},
+                "context": {"includeDeclaration": include}}})
+
+        for line in range(1, 5):
+            request(line, "definition", main, line)
+        request(5, "definition", library, 0)
+        request(6, "references", library, 0)
+        request(7, "references", main, 3, True)
+        request(8, "references", main, 4, True)
+        results = {r["id"]: r["result"] for r in self.lsp(messages + [{"method": "exit"}]) if "id" in r}
+
+        def start(location):
+            return location["uri"], location["range"]["start"]["line"]
+
+        for number, line in ((1, 0), (2, 1), (3, 2), (5, 0)):
+            self.assertEqual(start(results[number]), (library, line))
+        self.assertEqual(list(map(start, results[4])), [(library, 0), (library, 1)])
+        self.assertCountEqual(map(start, results[6]), [(main, 1), (main, 4)])
+        self.assertCountEqual(map(start, results[7]), [(library, 2), (main, 3)])
+        self.assertCountEqual(map(start, results[8]), [(library, 0), (library, 1), (main, 1), (main, 2), (main, 4)])
+
+    def test_lsp_processor_overloads_hide_top_level_helpers(self):
+        file = self.root / "Functions.ydsp"
+        source = ("func scale (x: float) : float { return x; }\n"
+                  "processor Test {\n"
+                  "    func scale (x: float) : float { return x; }\n"
+                  "    func scale (x: int) : int { return x; }\n"
+                  "    func use (x: float) : float { return scale(x); }\n"
+                  "    input stream signal; output stream out;\n"
+                  "    process { out = scale(signal); }\n}")
+        file.write_text(source)
+        messages = [{"method": "textDocument/definition", "id": line, "params": {
+            "textDocument": {"uri": file.as_uri()},
+            "position": {"line": line, "character": source.splitlines()[line].index("scale")}}}
+            for line in (4, 6)]
+        results = self.lsp(messages + [{"method": "exit"}])
+        self.assertEqual([r["result"]["range"]["start"]["line"] for r in results], [2, 2])
 
     def test_lsp_accepts_standalone_processors_and_functions(self):
         # Neither document is listed by Patch.ydsp-project.
