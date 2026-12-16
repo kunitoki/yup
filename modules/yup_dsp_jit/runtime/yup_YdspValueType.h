@@ -94,7 +94,7 @@ enum class YdspEndpointKind
 /** The built-in event shapes of the YDSP language.
 
     Note that `midi` is the graph-scope shape ("there is MIDI coming in") and
-    carries no payload. All processor shapes carry .channel, and noteOn
+    carries no payload. The seven channel shapes carry .channel, and noteOn
     through slide also carry .noteId.
 */
 enum class YdspEventShape
@@ -106,11 +106,13 @@ enum class YdspEventShape
     pressure,      // .pressure
     slide,         // .slide
     controlChange, // .control, .value
-    programChange  // .program
+    programChange, // .program
+    sysEx,         // .size, .word0 through .word3
+    ump            // .word0 through .word3
 };
 
 /** Program-local shape tags follow the stable built-in MIDI tags. */
-inline constexpr int numBuiltinEventShapes = static_cast<int> (YdspEventShape::programChange);
+inline constexpr int numBuiltinEventShapes = static_cast<int> (YdspEventShape::ump);
 inline constexpr int maxCustomEventShapes = 4;
 inline constexpr int numProcessorEventShapes = numBuiltinEventShapes + maxCustomEventShapes;
 

@@ -309,7 +309,8 @@ inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
     list (APPEND target_modules ydsp_transport_patch)
 
     yup_add_ydsp_patch (ydsp_voice_steps PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspVoiceSteps.ydsp")
-    list (APPEND target_modules ydsp_voice_steps)
+    yup_add_ydsp_patch (ydsp_rate_feedback PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspRateFeedback.ydsp")
+    list (APPEND target_modules ydsp_voice_steps ydsp_rate_feedback)
 
     add_library (ydsp_generated_patches INTERFACE)
     target_include_directories (ydsp_generated_patches INTERFACE "${ydsp_generated_dir}")

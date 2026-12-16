@@ -66,7 +66,7 @@ inline void YdspAudioGraph::resolveNodeInputs (Node& node, Span<const YdspInputB
 inline bool YdspAudioGraph::voiceIsIdle (const Node& node, int voice) const noexcept
 {
     // Skipping a converter would freeze both its clock and its filter history.
-    if (node.activityByteOffset < 0 || node.rateConverter != nullptr)
+    if (node.activityByteOffset < 0 || ! node.rateConverters.empty())
         return false;
 
     const auto& group = voiceGroups[static_cast<size_t> (node.groupIndex)];
@@ -227,6 +227,25 @@ void YdspAudioGraph::resolveGroupMemberInputs (Node& node, Span<const YdspInputB
 namespace detail
 {
 
+void collectVoiceMeters (YdspGraphNode& node, const YdspKernelContext& ctx) noexcept
+{
+    for (auto& meter : node.voiceMeters)
+    {
+        const auto* slot = static_cast<const uint8*> (ctx.paramOut) + meter.offset;
+        double value;
+        if (meter.type == YdspValueType::float64Type)
+            std::memcpy (&value, slot, sizeof (value));
+        else
+        {
+            float sample;
+            std::memcpy (&sample, slot, sizeof (sample));
+            value = sample;
+        }
+
+        meter.result = meter.peak ? std::max (meter.result, std::abs (value)) : meter.result + value;
+    }
+}
+
 void finishVoiceMeters (YdspGraphNode& node, uint8* meters) noexcept
 {
     for (auto& meter : node.voiceMeters)
@@ -245,6 +264,149 @@ void finishVoiceMeters (YdspGraphNode& node, uint8* meters) noexcept
 }
 
 } // namespace detail
+
+void YdspAudioGraph::processFeedbackRegion (Span<const int> region, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut)
+{
+    for (const int index : region)
+    {
+        auto& node = nodes[static_cast<size_t> (index)];
+        for (size_t ch = 0; ch < node.runtimeOutputs.size(); ++ch)
+            if (node.outputSlotBuffer[ch] == -1)
+                node.runtimeOutputs[ch] = const_cast<void*> (detail::getStreamBufferView (outputs[node.outputSlotGraphOut[ch]]).data);
+
+        copyGraphParameters (node);
+        node.nextAutomation = 0;
+        for (size_t v = 0; v < node.feedbackVoices.size(); ++v)
+        {
+            auto& voice = node.feedbackVoices[v];
+            voice.nextCall = 0;
+            detail::orderBySampleOffset (node.voicePendingCalls[v], voice.callOrder);
+        }
+    }
+
+    const ScopedValueSetter restore (ctx.transport, ctx.transport);
+    size_t nextTransport = 0;
+    for (int frame = 0; frame < blockSize; ++frame)
+    {
+        if (nextTransport < transportChanges.size() && transportChanges[nextTransport].sampleOffset == frame)
+            ctx.transport = detail::captureTransport (transportChanges[nextTransport++].position, -frame, sampleRate);
+
+        const auto source = [&] (const StreamConnection& wire, size_t voice, size_t bytes) -> const void*
+        {
+            if (wire.readsVoiceScratch)
+                return nodes[static_cast<size_t> (wire.srcNode)].voiceScratchPtrs[static_cast<size_t> (wire.srcIndex)] + voice;
+
+            return static_cast<const uint8*> (connectionSourceData (wire, inputs)) + static_cast<size_t> (frame) * bytes;
+        };
+
+        const auto history = [] (StreamConnection& wire, size_t lane) -> float&
+        {
+            return wire.delayData[lane * static_cast<size_t> (wire.delaySamples) + static_cast<size_t> (wire.delayWritePos[lane])];
+        };
+
+        for (const int index : region)
+        {
+            auto& node = nodes[static_cast<size_t> (index)];
+            ctx.params = parameterBank.getParameterData() + node.paramOffset;
+            ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
+            ctx.outputEvents = &node.outputEventQueue;
+            ctx.transforms = &node;
+            while (node.nextAutomation < node.automationOrder.size()
+                   && node.pendingAutomation[node.automationOrder[node.nextAutomation]].sampleOffset == frame)
+                applyAutomation (node, node.pendingAutomation[node.automationOrder[node.nextAutomation++]], ctx);
+
+            const bool polyphonic = node.voiceCount > 1;
+            const bool silence = std::binary_search (node.pendingAllSoundOffOffsets.begin(), node.pendingAllSoundOffOffsets.end(), frame);
+            const bool tick = node.rateConverters.empty() || node.rateConverters.front().ticksNextFrame();
+            if (silence)
+                for (auto& wire : node.inputConnections)
+                    if (wire.readsVoiceScratch || wire.srcNode == index)
+                        wire.clearDelay();
+
+            for (size_t v = 0; v < node.feedbackVoices.size(); ++v)
+            {
+                ctx.voiceIndex = static_cast<int> (v);
+                ctx.state = state.data() + node.stateOffset + v * node.stateSize;
+                ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
+                if (silence)
+                {
+                    const ScopedValueSetter offset (ctx.transport.sampleOffset, ctx.transport.sampleOffset + frame);
+                    silenceVoice (node, ctx);
+                }
+
+                auto& voice = node.feedbackVoices[v];
+                const auto& calls = node.voicePendingCalls[v];
+                while (voice.nextCall < voice.callOrder.size() && calls[voice.callOrder[voice.nextCall]].sampleOffset == frame)
+                    invokeEventHandler (node, calls[voice.callOrder[voice.nextCall++]], ctx);
+
+                if (node.isEventDriven && voiceIsIdle (node, ctx.voiceIndex))
+                {
+                    clearVoiceSpan (node, polyphonic ? ctx.voiceIndex : frame, 1, polyphonic);
+                    continue;
+                }
+
+                for (size_t ch = 0; ch < node.runtimeInputs.size(); ++ch)
+                {
+                    const auto first = node.inputConnectionStart[ch];
+                    const auto count = node.inputConnectionStart[ch + 1] - first;
+                    auto* wires = node.inputConnections.data() + first;
+                    const auto resolve = [&] (StreamConnection& wire) -> const void*
+                    {
+                        if (wire.delaySamples > 0)
+                            return &history (wire, wire.readsVoiceScratch ? v : 0);
+
+                        return source (wire, v, static_cast<size_t> (node.inputElemSizes[ch]));
+                    };
+
+                    if (count == 1)
+                        node.runtimeInputs[ch] = const_cast<void*> (resolve (*wires));
+                    else
+                    {
+                        node.runtimeInputs[ch] = node.inputMixPtrs[ch];
+                        detail::mixStreams (node.runtimeInputs[ch], wires, count, node.inputElemTypes[ch], 1, resolve);
+                    }
+                }
+
+                if (tick)
+                    for (const auto& meter : node.voiceMeters)
+                        std::memset (static_cast<uint8*> (ctx.paramOut) + meter.offset, 0, static_cast<size_t> (elementSizeBytes (meter.type)));
+
+                if (polyphonic && ! node.overwritesOutputs)
+                    clearVoiceSpan (node, ctx.voiceIndex, 1, true);
+                runKernelSubBlock (node, ctx, frame, 1, polyphonic);
+                if (tick)
+                    detail::collectVoiceMeters (node, ctx);
+            }
+
+            if (tick || silence)
+                detail::finishVoiceMeters (node, parameterBank.getMeterData());
+            if (polyphonic && node.accumulatesToRuntimeOutputs)
+                for (size_t ch = 0; ch < node.runtimeOutputs.size(); ++ch)
+                {
+                    const auto* samples = node.voiceScratchPtrs[ch];
+                    float sum = samples[0];
+                    for (int v = 1; v < node.voiceCount; ++v)
+                        sum += samples[v];
+                    static_cast<float*> (node.runtimeOutputs[ch])[frame] = sum;
+                }
+        }
+
+        // Publish after all reads, once per shared wire or once per private lane.
+        for (const int index : region)
+            for (auto& wire : nodes[static_cast<size_t> (index)].inputConnections)
+                if (wire.delaySamples > 0)
+                    for (size_t lane = 0; lane < wire.delayWritePos.size(); ++lane)
+                    {
+                        history (wire, lane) = *static_cast<const float*> (source (wire, lane, sizeof (float)));
+                        if (++wire.delayWritePos[lane] == wire.delaySamples)
+                            wire.delayWritePos[lane] = 0;
+                    }
+    }
+
+    for (const int index : region)
+        eventRouter.drainOutputEvents (nodes[static_cast<size_t> (index)], index, blockSize, midiOut);
+    ctx.numSamples = blockSize;
+}
 
 void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
                                                     int topoStart,
@@ -461,7 +623,7 @@ void YdspAudioGraph::prepareOutputIsolation (int maxBlockSize)
 
     // One single-voice node that writes every output itself is one kernel
     // call. Any other shape reads an input after some output was written.
-    bool isSingleKernel = nodes.size() == 1 && nodes.front().voiceCount == 1;
+    bool isSingleKernel = nodes.size() == 1 && nodes.front().voiceCount == 1 && nodes.front().feedbackRegion < 0;
 
     for (const bool direct : graphOutputDirect)
         isSingleKernel = isSingleKernel && direct;
@@ -594,11 +756,13 @@ void YdspAudioGraph::runInitKernels()
 void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic, void* const* batchOutputs)
 {
     ctx.numSamples = length;
+    const auto inputOffset = node.feedbackRegion >= 0 ? 0 : offset;
+    const auto outputOffset = node.feedbackRegion >= 0 && polyphonic ? ctx.voiceIndex : offset;
 
     for (int ch = 0; ch < node.numInputs; ++ch)
     {
         auto* base = static_cast<uint8_t*> (node.runtimeInputs[static_cast<size_t> (ch)]);
-        node.subBlockInputs[static_cast<size_t> (ch)] = base + static_cast<size_t> (offset) * static_cast<size_t> (node.inputElemSizes[static_cast<size_t> (ch)]);
+        node.subBlockInputs[static_cast<size_t> (ch)] = base + static_cast<size_t> (inputOffset) * static_cast<size_t> (node.inputElemSizes[static_cast<size_t> (ch)]);
     }
 
     ctx.inputs = node.subBlockInputs.data();
@@ -609,7 +773,7 @@ void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int 
         auto* base = static_cast<uint8_t*> (batchOutputs != nullptr ? batchOutputs[index]
                                                                    : polyphonic ? node.voiceScratchPtrs[index] : node.runtimeOutputs[index]);
 
-        node.subBlockOutputs[static_cast<size_t> (ch)] = base + static_cast<size_t> (offset) * static_cast<size_t> (node.outputElemSizes[static_cast<size_t> (ch)]);
+        node.subBlockOutputs[static_cast<size_t> (ch)] = base + static_cast<size_t> (outputOffset) * static_cast<size_t> (node.outputElemSizes[static_cast<size_t> (ch)]);
     }
 
     ctx.outputs = node.subBlockOutputs.data();
@@ -621,8 +785,8 @@ void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int 
     const ScopedValueSetter splitOffset (ctx.transport.sampleOffset, ctx.transport.sampleOffset + offset);
     if (batchOutputs != nullptr)
         node.batchKernel (&ctx);
-    else if (node.rateConverter != nullptr)
-        node.rateConverter->process (node.kernel, ctx, node.subBlockOutputs.data(), length);
+    else if (! node.rateConverters.empty())
+        node.rateConverters[static_cast<size_t> (ctx.voiceIndex)].process (node.kernel, ctx, node.subBlockOutputs.data(), length);
     else
         node.kernel (&ctx);
 
@@ -716,8 +880,8 @@ void YdspAudioGraph::silenceVoice (Node& node, YdspKernelContext& ctx)
 {
     std::memset (ctx.state, 0, node.stateSize);
 
-    if (node.rateConverter != nullptr)
-        node.rateConverter->clearHistory();
+    if (! node.rateConverters.empty())
+        node.rateConverters[static_cast<size_t> (ctx.voiceIndex)].clearHistory();
 
     if (node.initKernel.isValid())
     {
@@ -1039,23 +1203,7 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
     }
 
     if (rendered)
-    {
-        for (auto& meter : node.voiceMeters)
-        {
-            const auto* slot = static_cast<const uint8*> (ctx.paramOut) + meter.offset;
-            double value;
-            if (meter.type == YdspValueType::float64Type)
-                std::memcpy (&value, slot, sizeof (value));
-            else
-            {
-                float sample;
-                std::memcpy (&sample, slot, sizeof (sample));
-                value = sample;
-            }
-
-            meter.result = meter.peak ? std::max (meter.result, std::abs (value)) : meter.result + value;
-        }
-    }
+        detail::collectVoiceMeters (node, ctx);
 
     if (polyphonic && rendered && node.accumulatesToRuntimeOutputs)
     {

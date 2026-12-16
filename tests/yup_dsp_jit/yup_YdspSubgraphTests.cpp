@@ -1135,26 +1135,68 @@ TEST (YdspSubgraphTests, PerVoiceFeedbackAndSharedFeedbackKeepSeparateHistories)
     }
 }
 
-TEST (YdspSubgraphTests, RejectsFeedbackFromTheVoiceMixBackIntoIndividualVoices)
+TEST (YdspSubgraphTests, FeedsTheDelayedVoiceMixBackOncePerFrame)
 {
-    const auto message = subgraphCompileError (R"YDSP(
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
         processor Note {
             input event midi; output stream out; state float level;
-            event midi (e: noteOn) { level = e.pitch; }
+            event midi (e: noteOn) { level = e.pitch - 59.0; }
             process { out = level; }
         }
         graph Voice {
-            node note = Note; node gain = Gain;
+            node note = Note; node gain = Gain (g = 1.0);
             input note.midi; input gain.in; output gain.out;
             connection { note.out -> gain.in; }
         }
         graph Main [[ main ]] {
-            node v = Voice[4]; node mix = Gain;
+            node v = Voice[4]; node mix = Gain (g = 0.25);
             input v.midi; output mix.out;
             connection { v.out -> mix.in; mix.out -> [1] -> v.in; }
         }
-    )YDSP");
-    EXPECT_TRUE (message.contains ("voice bank boundary")) << message;
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 3).wasOk());
+    MidiBuffer events;
+    events.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 0);
+    events.addEvent (MidiMessage::noteOn (1, 61, 0.8f), 2);
+    std::vector<float> out;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        graph->reset();
+        runMidiMonoBlock (*graph, &events, out, 3);
+        EXPECT_EQ ((std::vector<float> { 0.25f, 0.5f, 1.25f }), out);
+        runMidiMonoBlock (*graph, nullptr, out, 2);
+        EXPECT_EQ ((std::vector<float> { 2.0f, 2.75f }), out);
+    }
+}
+
+TEST (YdspSubgraphTests, AReturnAcrossTheSameBankBoundaryReadsTheSumNotAPrivateLane)
+{
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
+        processor Note {
+            input event midi; input stream previous; output stream out; state float level;
+            event midi (e: noteOn) { level = 1.0; }
+            process { out = level + previous; }
+        }
+        graph Voice {
+            node n = Note;
+            input n.midi; input n.previous; output n.out;
+        }
+        graph Main [[ main ]] {
+            node v = Voice[2];
+            input v.midi; output v.out;
+            connection { v.out -> [1] -> v.previous; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    MidiBuffer events;
+    events.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 1);
+    std::vector<float> out;
+    runMidiMonoBlock (*graph, &events, out, 4);
+    EXPECT_EQ ((std::vector<float> { 0, 1, 3, 7 }), out);
 }
 
 TEST (YdspSubgraphTests, NestedVoiceBanksMultiplyCapacityAndKeepSiblingGroupsIndependent)

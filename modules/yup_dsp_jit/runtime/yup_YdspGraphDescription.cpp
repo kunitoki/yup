@@ -140,7 +140,7 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
         if (node.rateMultiplier != 1 || node.rateDivider != 1)
         {
             const auto isFloat = [] (YdspValueType type) { return type == YdspValueType::float32Type; };
-            if (node.voiceCount != 1 || ! detail::YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider)
+            if (! detail::YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider)
                 || ! std::all_of (layout.inputs.begin(), layout.inputs.end(), isFloat)
                 || ! std::all_of (layout.outputs.begin(), layout.outputs.end(), isFloat))
                 return fail ("node '" + node.instanceName + "' has an unsupported rate conversion");
@@ -196,8 +196,9 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
         if (slots[i - 1].name == slots[i].name)
             return fail ("Duplicate persistent state: " + slots[i].name);
 
-    // Every node runs once, and the members of a voice bank run one after the other
+    // A feedback region runs one frame at a time, retaining each bank's voice lanes.
     std::vector<int> positions (nodes.size(), -1);
+    std::vector<int> lastInRegion (nodes.size(), -1);
 
     if (topoOrder.size() != nodes.size())
         return fail ("the processing order does not list every node once");
@@ -210,6 +211,17 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
             return fail ("the processing order does not list every node once");
 
         positions[static_cast<size_t> (node)] = static_cast<int> (position);
+        const int region = nodes[static_cast<size_t> (node)].feedbackRegion;
+        if (region >= 0)
+        {
+            if (! isIndex (region, nodes.size()))
+                return fail ("invalid feedback region");
+
+            auto& last = lastInRegion[static_cast<size_t> (region)];
+            if (last >= 0 && last + 1 != static_cast<int> (position))
+                return fail ("a feedback region must run contiguously");
+            last = static_cast<int> (position);
+        }
     }
 
     for (const auto& [group, voiceCount] : voiceCountOfGroup)
@@ -218,18 +230,22 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
             continue;
 
         int first = numNodes, last = -1, members = 0;
+        int region = -1;
 
         for (size_t n = 0; n < nodes.size(); ++n)
         {
             if (nodes[n].voiceGroupIndex != group)
                 continue;
 
+            if (members != 0 && region != nodes[n].feedbackRegion)
+                return fail ("a voice bank cannot be split across feedback regions");
+            region = nodes[n].feedbackRegion;
             first = std::min (first, positions[n]);
             last = std::max (last, positions[n]);
             ++members;
         }
 
-        if (last - first + 1 != members)
+        if (region < 0 && last - first + 1 != members)
             return fail ("the nodes of a voice group are not processed one after the other");
     }
 
@@ -255,6 +271,18 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
 
         if (elementSizeBytes ((*source)[static_cast<size_t> (edge.srcStream)]) != elementSizeBytes ((*destination)[static_cast<size_t> (edge.dstStream)]))
             return fail ("a stream connection joins streams of different types");
+
+        if (edge.delaySamples < 0 || (edge.delaySamples > 0 && (*source)[static_cast<size_t> (edge.srcStream)] != YdspValueType::float32Type))
+            return fail ("delayed connections require a positive float32 stream delay");
+
+        if (edge.srcNode >= 0 && edge.dstNode >= 0)
+        {
+            const auto src = static_cast<size_t> (edge.srcNode);
+            const auto dst = static_cast<size_t> (edge.dstNode);
+            if (positions[src] >= positions[dst] && (edge.delaySamples == 0 || nodes[src].feedbackRegion < 0
+                                                    || nodes[src].feedbackRegion != nodes[dst].feedbackRegion))
+                return fail ("a backward stream connection requires a delayed feedback region");
+        }
 
         if (edge.dstNode < 0)
             ++numOutputSources[static_cast<size_t> (edge.dstStream)];
@@ -301,6 +329,14 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
     {
         if (edge.srcNode >= numNodes || edge.dstNode >= numNodes)
             return fail ("an event connection names a node that does not exist");
+
+        if (edge.srcNode >= 0 && edge.dstNode >= 0)
+        {
+            const auto src = static_cast<size_t> (edge.srcNode);
+            const auto dst = static_cast<size_t> (edge.dstNode);
+            if (positions[src] >= positions[dst] || (nodes[src].feedbackRegion >= 0 && nodes[src].feedbackRegion == nodes[dst].feedbackRegion))
+                return fail ("event connections cannot feed back within a processing region");
+        }
 
         const auto numSourceEndpoints = edge.srcNode < 0 ? eventInputNames.size() : layouts[static_cast<size_t> (edge.srcNode)].numEndpoints;
 

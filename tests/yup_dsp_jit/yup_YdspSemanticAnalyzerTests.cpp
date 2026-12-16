@@ -1227,6 +1227,15 @@ TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphRoutingIndices)
         EXPECT_TRUE (diagnostics.toString().contains (diagnostic)) << diagnostics.toString();
     };
     reject ("graph G { input stream x[2]; output stream y; process = x[Missing] : y; }", "Unknown program constant or graph parameter 'Missing'");
+    reject ("graph G { input parameter int n; output p[n + 1].y; }", "Unknown program constant or graph parameter 'n'");
+    reject ("graph G { connection { x[1 + 0.0] -> y; } }", "integer");
+    reject ("graph G { connection { x -> p[1 == 1].y; } }", "integer");
+    reject ("graph G (I: int = 0) { connection { x[I - 1] -> y; } }", "between 0 and 255");
+    reject ("graph G (N: int = 2) { input stream x[1 / (N - 2)]; }", "division by zero");
+    reject ("graph G { node p[2 % 0] = P; }", "division by zero");
+    reject ("graph G { output p[(65536 * 65536) % 2].y; }", "overflow");
+    reject ("graph G { node p[128 * 2 + 1] = P; }", "between 1 and 256");
+    reject ("graph G (N: int = 2) { input stream x[N]; output stream y; process = x[N + 1] : y; }", "Stream channel index out of range");
     reject ("let K = 1.0; graph G { output p[K].y; }", "integer program constant");
     reject ("let K = -1; graph G { connection { x[K] -> y; } }", "between 0 and 255");
     reject ("let K = 4294967296; graph G { connection { x -> p[K].y; } }", "between 0 and 255");
@@ -3223,11 +3232,11 @@ TEST (YdspSemanticAnalyzerTests, RejectsVoiceBankOnNonEventProcessor)
     EXPECT_TRUE (found);
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsVoiceBankWithOversampling)
+TEST (YdspSemanticAnalyzerTests, OversampledVoiceBankHasOneConverterLatencyOnThePath)
 {
     YdspDiagnostics diagnostics;
 
-    analyze (R"YDSP(
+    auto analyzed = analyze (R"YDSP(
         processor Voice {
             output stream out;
             input event midi;
@@ -3235,19 +3244,17 @@ TEST (YdspSemanticAnalyzerTests, RejectsVoiceBankWithOversampling)
             process { out = 0; }
         }
         graph G {
+            input event midi;
             output stream y;
             node v = Voice[4] * 2;
-            connection { v.out -> y; }
+            connection { midi -> v.midi; v.out -> y; }
         }
     )YDSP",
-             diagnostics);
+                             diagnostics);
 
-    bool found = false;
-    for (int i = 0; i < diagnostics.getCount(); ++i)
-        if (diagnostics.getItem (i).message.contains ("A voice bank cannot use oversampling/undersampling"))
-            found = true;
-
-    EXPECT_TRUE (found);
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, analyzed);
+    EXPECT_EQ (ydspOversamplerLatencySamples, analyzed->graph.latencySamples);
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsZeroVoiceCount)
@@ -5021,6 +5028,23 @@ TEST (YdspSemanticAnalyzerTests, RejectsEmitWithUnknownField)
 
     EXPECT_TRUE (diagnostics.hasErrors());
     EXPECT_TRUE (anyDiagnosticContains (diagnostics, "has no field 'bogus'"));
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidDelayAndUnknownCancellationTarget)
+{
+    YdspDiagnostics diagnostics;
+    analyze (R"YDSP(
+        processor P {
+            output event notes;
+            process {
+                emit noteOn (pitch: 60, velocity: 0.8) -> notes after true;
+                cancel nope;
+            }
+        }
+        graph G { input stream x; output stream y; connection { x -> y; } }
+    )YDSP", diagnostics);
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "Emit delay must be int32"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "Unknown emit target 'nope'"));
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsEmitToUnknownTarget)

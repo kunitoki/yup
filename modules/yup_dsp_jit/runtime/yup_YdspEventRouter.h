@@ -79,6 +79,14 @@ public:
     /** Routes a validated identified event at the requested host frame. */
     void ingestNote (const YdspNoteEvent& event, int sampleOffset);
 
+    /** Consumes framed SysEx directly from MidiBuffer without allocating a MidiMessage. */
+    void ingestSysEx (const uint8* bytes, int size, int eventInputIndex, int sampleOffset);
+
+    /** Routes a raw packet without passing through the MIDI note tracker. */
+    void ingestUmp (YdspUmpEvent event);
+
+    YdspUmpOutput* umpOut = nullptr; /**< Borrowed only while processing a block. */
+
     //==============================================================================
     /** Routes a single MIDI message in chronological input order. */
     void ingest (const MidiMessage& message, int eventInputIndex, int sampleOffset);

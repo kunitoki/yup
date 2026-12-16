@@ -157,7 +157,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
         for (const auto type : decl.tupleTypes)
             results->push_back (newValue (type == YdspPrimitiveType::boolType ? YdspValueType::boolType : toStorageType (type)));
         if (decl.returnStruct.isNotEmpty())
-            for (const auto& field : findStructDecl (decl.returnStruct)->fields)
+            for (const auto& field : processor.scalarFields (*findStructDecl (decl.returnStruct)))
                 results->push_back (newValue (toStorageType (field.type)));
     }
     returnBlocks.clear();

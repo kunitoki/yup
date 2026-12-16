@@ -109,7 +109,7 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.ydsp", "match": "\\b(?:static(?=\\s+(?:if|for)\\b)|if|else|for|return|match)\\b" },
+        { "name": "keyword.control.ydsp", "match": "\\b(?:static(?=\\s+(?:if|for)\\b)|if|else|for|return|match|emit|cancel(?=\\s+\\w+\\s*;)|after(?=\\s+[^;]+;))\\b" },
         {
           "name": "keyword.declaration.ydsp",
           "match": "\\b(?:processor|graph|node|input|output|connection|process|event|func|init|struct|state|import|declare|as|let)\\b"
@@ -129,7 +129,7 @@
       "patterns": [
         {
           "name": "support.type.event.ydsp",
-          "match": "(?<!\\.)\\b(?:noteOff|noteOn|pitchBend|pressure|controlChange|programChange|slide)\\b"
+          "match": "(?<!\\.)\\b(?:noteOff|noteOn|pitchBend|pressure|controlChange|programChange|slide|sysEx|ump)\\b"
         }
       ]
     },

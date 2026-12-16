@@ -118,6 +118,45 @@ void YdspEventRouter::ingestNote (const YdspNoteEvent& event, int sampleOffset)
     routeEvent (event.shape, { NoteKey::Origin::host, event.eventInputIndex, event.noteId }, payload, sampleOffset, event.eventInputIndex);
 }
 
+// The four consecutive slots are addressed as int32 by packet handlers.
+static YdspEventPayload packetPayload (const std::array<uint32_t, 4>& words, int size = 0) noexcept
+{
+    YdspEventPayload payload;
+    payload.pitch = std::bit_cast<float> (words[0]);
+    payload.velocity = std::bit_cast<float> (words[1]);
+    payload.pressure = std::bit_cast<float> (words[2]);
+    payload.slide = std::bit_cast<float> (words[3]);
+    payload.index = size;
+    return payload;
+}
+
+void YdspEventRouter::ingestSysEx (const uint8* bytes, int size, int eventInputIndex, int sampleOffset)
+{
+    if (size < 2 || size > 18 || bytes[size - 1] != 0xf7
+        || std::any_of (bytes + 1, bytes + size - 1, [] (uint8 byte) { return byte >= 0x80; }))
+    {
+        droppedEventCount.fetch_add (1, std::memory_order_relaxed);
+        return;
+    }
+
+    std::array<uint32_t, 4> words {};
+    for (int i = 0; i < size - 2; ++i)
+        words[static_cast<size_t> (i / 4)] |= static_cast<uint32_t> (bytes[i + 1]) << (24 - 8 * (i % 4));
+
+    routeEvent (YdspEventShape::sysEx, {}, packetPayload (words, size - 2), sampleOffset, eventInputIndex);
+}
+
+static void clearUnusedWords (YdspUmpEvent& event) noexcept
+{
+    std::fill (event.words.data() + event.numWords(), event.words.data() + event.words.size(), 0u);
+}
+
+void YdspEventRouter::ingestUmp (YdspUmpEvent event)
+{
+    clearUnusedWords (event);
+    routeEvent (YdspEventShape::ump, {}, packetPayload (event.words), event.sampleOffset, event.eventIndex);
+}
+
 void YdspEventRouter::ingest (const MidiMessage& message, int eventInputIndex, int sampleOffset)
 {
     currentSampleOffset = sampleOffset;
@@ -470,6 +509,8 @@ void YdspEventRouter::dispatchEventToGroup (const GroupEventBucket& bucket, Voic
 
         case YdspEventShape::controlChange:
         case YdspEventShape::programChange:
+        case YdspEventShape::sysEx:
+        case YdspEventShape::ump:
             for (int v = 0; v < group.voiceCount; ++v)
                 pushToTargets (bucket, v, shape, payload);
             break;
@@ -528,6 +569,8 @@ void YdspEventRouter::dispatchEventToNode (Node& node, YdspEventShape shape, Not
 
         case YdspEventShape::controlChange:
         case YdspEventShape::programChange:
+        case YdspEventShape::sysEx:
+        case YdspEventShape::ump:
             for (int v = 0; v < node.voiceCount; ++v)
                 pushPendingCall (node, v, sampleOffset, shape, payload, eventInputIndex);
             break;
@@ -537,45 +580,137 @@ void YdspEventRouter::dispatchEventToNode (Node& node, YdspEventShape shape, Not
     }
 }
 
+template <typename Event>
+void orderBySampleOffset (const std::vector<Event>& events, std::vector<size_t>& order)
+{
+    order.resize (events.size());
+    bool ordered = true;
+    for (size_t i = 0; i < events.size(); ++i)
+    {
+        order[i] = i;
+        if (i != 0 && events[i].sampleOffset < events[i - 1].sampleOffset)
+            ordered = false;
+    }
+
+    if (! ordered)
+        std::sort (order.begin(), order.end(), [&events] (size_t a, size_t b)
+        {
+            const auto left = events[a].sampleOffset;
+            const auto right = events[b].sampleOffset;
+            return left != right ? left < right : a < b;
+        });
+}
+
 void YdspEventRouter::routeOutputEvents (Node& node, int srcNodeIndex, int blockSize, yup::MidiBuffer* midiOut)
 {
-    size_t pending = 0;
-    for (auto carried : node.carryQueue)
-    {
-        if (carried.sampleOffset >= blockSize)
-        {
-            carried.sampleOffset -= blockSize;
-            node.carryQueue[pending++] = carried;
-        }
-        else
-        {
-            deliverResolvedEvent (carried.dstNode, carried.dstEventInputIndex, srcNodeIndex, carried.shapeTag, carried.fields, carried.sampleOffset, blockSize, midiOut);
-        }
-    }
-    node.carryQueue.resize (pending);
+    auto& pending = node.carryQueue;
+    auto& queue = node.outputEventQueue;
 
-    for (const auto& entry : node.outputEventQueue.entries)
+    // Already routed latency tails precede any sends originating in this block.
+    std::erase_if (pending, [&] (const auto& event)
     {
+        if (event.endpointIndex >= 0 || event.sampleOffset >= blockSize)
+            return false;
+        deliverResolvedEvent (event.dstNode, event.dstEventInputIndex, srcNodeIndex, event.shapeTag, event.fields, static_cast<int> (event.sampleOffset), blockSize, midiOut);
+        return true;
+    });
+
+    // Resolved tails come first, then scheduled emits in reverse due order.
+    // Inserting before equal times makes pop_back() FIFO for ties.
+    const auto enqueue = [&] (Node::CarriedEventEntry event)
+    {
+        if (pending.size() == pending.capacity())
+        {
+            queue.droppedCount.fetch_add (1, std::memory_order_relaxed);
+            return;
+        }
+
+        const auto pos = std::partition_point (pending.begin(), pending.end(), [&] (const auto& other)
+        {
+            return other.endpointIndex < 0 || (event.endpointIndex >= 0 && other.sampleOffset > event.sampleOffset);
+        });
+        pending.insert (pos, event);
+    };
+
+    const auto route = [&] (int64_t sample, int endpoint, int64_t shape, const YdspEventContext& fields)
+    {
+        for (const auto& dest : node.outputRouting[static_cast<size_t> (endpoint)])
+        {
+            const auto offset = sample + dest.compensationSamples;
+            if (offset >= blockSize)
+                enqueue ({ offset, -1, dest.dstNode, dest.dstEventInputIndex, shape, fields });
+            else
+                deliverResolvedEvent (dest.dstNode, dest.dstEventInputIndex, srcNodeIndex, shape, fields, static_cast<int> (offset), blockSize, midiOut);
+        }
+    };
+
+    const auto deliverThrough = [&] (int sample)
+    {
+        while (! pending.empty() && pending.back().endpointIndex >= 0 && pending.back().sampleOffset <= sample)
+        {
+            const auto event = pending.back();
+            pending.pop_back();
+            route (event.sampleOffset, event.endpointIndex, event.shapeTag, event.fields);
+        }
+    };
+
+    // Voices render separately. Replay their commands on a single host timeline.
+    orderBySampleOffset (queue.entries, node.pendingCallOrder);
+    for (const auto index : node.pendingCallOrder)
+    {
+        const auto& entry = queue.entries[index];
         if (static_cast<size_t> (entry.endpointIndex) >= node.outputRouting.size())
             continue;
 
-        for (const auto& dest : node.outputRouting[static_cast<size_t> (entry.endpointIndex)])
+        deliverThrough (entry.sampleOffset);
+        if (entry.shapeTag == 0)
         {
-            const auto offset = entry.sampleOffset + dest.compensationSamples;
-
-            if (offset >= blockSize)
-            {
-                if (node.carryQueue.size() < node.carryQueue.capacity())
-                    node.carryQueue.push_back ({ offset - blockSize, dest.dstNode, dest.dstEventInputIndex, entry.shapeTag, entry.fields });
-                else
-                    node.outputEventQueue.droppedCount.fetch_add (1, std::memory_order_relaxed);
-
-                continue;
-            }
-
-            deliverResolvedEvent (dest.dstNode, dest.dstEventInputIndex, srcNodeIndex, entry.shapeTag, entry.fields, offset, blockSize, midiOut);
+            std::erase_if (pending, [&] (const auto& event) { return event.endpointIndex == entry.endpointIndex; });
         }
+        else if (const auto delay = entry.fields.sampleOffset; delay > 0)
+            enqueue ({ static_cast<int64_t> (entry.sampleOffset) + delay, entry.endpointIndex, -1, -1, entry.shapeTag, entry.fields });
+        else
+            route (entry.sampleOffset, entry.endpointIndex, entry.shapeTag, entry.fields);
     }
+
+    deliverThrough (blockSize - 1);
+    for (auto& event : pending)
+        event.sampleOffset -= blockSize;
+}
+
+static bool deliverSysEx (const std::array<uint32_t, 4>& words, int size, int offset, MidiBuffer* output)
+{
+    if (size < 0 || size > 16)
+        return false;
+
+    std::array<uint8, 18> bytes { 0xf0 };
+    for (int i = 0; i < size; ++i)
+    {
+        const auto byte = static_cast<uint8> (words[static_cast<size_t> (i / 4)] >> (24 - 8 * (i % 4)));
+        if (byte >= 0x80)
+            return false;
+
+        bytes[static_cast<size_t> (i + 1)] = byte;
+    }
+
+    bytes[static_cast<size_t> (size + 1)] = 0xf7;
+    return output == nullptr || output->addEvent (bytes.data(), size + 2, offset);
+}
+
+static bool insertUmp (YdspUmpOutput& output, const YdspUmpEvent& packet) noexcept
+{
+    if (output.count == output.storage.size())
+        return false;
+
+    auto index = output.count++;
+    while (index > 0 && output.storage[index - 1].sampleOffset > packet.sampleOffset)
+    {
+        output.storage[index] = output.storage[index - 1];
+        --index;
+    }
+
+    output.storage[index] = packet;
+    return true;
 }
 
 void YdspEventRouter::deliverResolvedEvent (int dstNode, int dstEventInputIndex, int srcNodeIndex, int64_t shapeTag, const YdspEventContext& fields, int sampleOffset, int blockSize, yup::MidiBuffer* midiOut)
@@ -593,6 +728,32 @@ void YdspEventRouter::deliverResolvedEvent (int dstNode, int dstEventInputIndex,
     payload.index = fields.index;
     payload.flags = fields.flags;
     payload.channel = fields.channel;
+
+    if (shape == YdspEventShape::sysEx || shape == YdspEventShape::ump)
+    {
+        const std::array words { std::bit_cast<uint32_t> (fields.pitch),
+                                 std::bit_cast<uint32_t> (fields.velocity),
+                                 std::bit_cast<uint32_t> (fields.pressure),
+                                 std::bit_cast<uint32_t> (fields.slide) };
+        bool delivered = true;
+        if (shape == YdspEventShape::sysEx)
+        {
+            delivered = deliverSysEx (words, fields.index, offset, dstNode < 0 ? midiOut : nullptr);
+        }
+        else
+        {
+            YdspUmpEvent packet { dstEventInputIndex, offset, words };
+            clearUnusedWords (packet);
+            payload = packetPayload (packet.words);
+            delivered = dstNode >= 0 || umpOut == nullptr || insertUmp (*umpOut, packet);
+        }
+
+        if (! delivered)
+            nodes[static_cast<size_t> (srcNodeIndex)].outputEventQueue.droppedCount.fetch_add (1, std::memory_order_relaxed);
+        else if (dstNode >= 0)
+            dispatchEventToNode (nodes[static_cast<size_t> (dstNode)], shape, {}, payload, offset, dstEventInputIndex);
+        return;
+    }
 
     // Custom shapes broadcast like controller changes but never cross the MIDI boundary.
     if (static_cast<int> (shape) > numBuiltinEventShapes)
@@ -645,6 +806,8 @@ void YdspEventRouter::deliverResolvedEvent (int dstNode, int dstEventInputIndex,
                         pushPendingCall (node, v, offset, shape, payload, dstEventInputIndex);
                 break;
 
+            case YdspEventShape::sysEx:
+            case YdspEventShape::ump:
             case YdspEventShape::midi:
                 break;
         }
@@ -697,6 +860,8 @@ void YdspEventRouter::deliverResolvedEvent (int dstNode, int dstEventInputIndex,
             midiOut->addEvent (yup::MidiMessage::programChange (channel, std::clamp (payload.index, 0, 127)), offset);
             break;
 
+        case YdspEventShape::sysEx:
+        case YdspEventShape::ump:
         case YdspEventShape::midi:
             break;
     }

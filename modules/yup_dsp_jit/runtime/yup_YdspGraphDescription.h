@@ -123,6 +123,7 @@ struct YdspGraphDescription
         std::vector<YdspConstValue> paramDefaults;
         std::vector<String> paramPublicNames; /**< Empty unless the node stands for several fused ones. */
         std::vector<String> meterPublicNames; /**< Empty unless the node stands for several fused ones. */
+        int feedbackRegion = -1; /**< Contiguous host-frame schedule, or -1 for block processing. */
     };
 
     /** A stream connection. A node of -1 is the graph boundary. */
@@ -133,6 +134,7 @@ struct YdspGraphDescription
         int dstNode = -1;
         int dstStream = 0;
         int delaySamples = 0; /**< Written by the patch, plus the latency compensation. */
+        bool fromVoiceMix = false; /**< Read the bank sum even when returning to the same bank. */
     };
 
     /** A graph parameter driving a node parameter. */

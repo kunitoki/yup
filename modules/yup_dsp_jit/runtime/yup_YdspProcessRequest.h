@@ -135,6 +135,29 @@ struct YdspNoteEvent
     }
 };
 
+/** A Universal MIDI Packet on a graph event endpoint. No protocol conversion
+    or note tracking is applied. Unused words are ignored on input, zero on output.
+*/
+struct YdspUmpEvent
+{
+    int eventIndex = 0; /**< Zero-based event input or output index. */
+    int sampleOffset = 0; /**< Host frame in the current block. */
+    std::array<uint32_t, 4> words {}; /**< Native integers in packet order. */
+
+    /** Number of words (1 through 4) indicated by the packet's message type. */
+    size_t numWords() const noexcept { return ump::Utils::getNumWordsForMessageType (words[0]); }
+};
+
+/** Caller-owned, fixed-capacity UMP destination. Each successful process()
+    replaces the contents in sample order. Overflow drops new arrivals and
+    increments the graph's dropped output event count.
+*/
+struct YdspUmpOutput
+{
+    Span<YdspUmpEvent> storage; /**< Writable packets, borrowed during process(). */
+    size_t count = 0; /**< Number of packets written to storage. */
+};
+
 /** Replaces the entire host position before handlers and audio at sampleOffset.
 
     The position describes that sample, not the start of the block. Missing
@@ -174,6 +197,9 @@ struct YdspProcessRequest
     yup::Span<const YdspTransportChange> transportChanges;
     /** Identified notes sorted by nondecreasing sampleOffset in [0, numSamples). */
     yup::Span<const YdspNoteEvent> noteEvents;
+    /** Raw packets sorted by nondecreasing offset in [0, numSamples). */
+    Span<const YdspUmpEvent> umpEvents;
+    YdspUmpOutput* umpOut = nullptr; /**< Optional bounded packet destination. */
 };
 
 } // namespace yup

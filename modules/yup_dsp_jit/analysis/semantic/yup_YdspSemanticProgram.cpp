@@ -98,8 +98,8 @@ void validateDiscreteValuesAnnotation (const YdspEndpointDecl& endpoint, YdspDia
 
 void validateStreamChannelCount (const YdspEndpointDecl& endpoint, YdspDiagnostics& diagnostics)
 {
-    if (endpoint.channelCountName.isNotEmpty())
-        return diagnostics.addError (endpoint.location, "Named channel counts are only available on graph streams; processor streams are mono-only");
+    if (endpoint.channelCountExpr != nullptr)
+        return diagnostics.addError (endpoint.location, "Channel count expressions are only available on graph streams; processor streams are mono-only");
 
     if ((endpoint.kind != YdspEndpointKind::inputStream && endpoint.kind != YdspEndpointKind::outputStream)
         || endpoint.channelCount == 1)
@@ -326,6 +326,75 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
 
 //==============================================================================
 
+std::optional<int64_t> YdspSemanticAnalyzer::evaluateRoutingExpression (const YdspExpr& expr, const char* what)
+{
+    if (expr.kind == YdspExprKind::intLiteral)
+        return expr.integer;
+
+    if (const auto name = dottedPathOf (expr); name.isNotEmpty())
+    {
+        const auto it = programConstants.find (name);
+        if (it == programConstants.end())
+            error (expr.location, "Unknown program constant or graph parameter '" + name + "' used for " + String (what).toLowerCase());
+        else if (! isIntValueType (it->second.type))
+            error (expr.location, String (what) + " '" + name + "' requires an integer program constant or graph parameter");
+        else
+            return it->second.asInt;
+        return {};
+    }
+
+    // Check each operand as int32 and widen the operation, including INT32_MIN / -1.
+    const auto operand = [&] (size_t i) -> std::optional<int64_t>
+    {
+        const auto& child = *expr.children[i];
+        const auto result = evaluateRoutingExpression (child, what);
+        if (result && (*result < std::numeric_limits<int32>::min() || *result > std::numeric_limits<int32>::max()))
+        {
+            error (child.location, String (what) + " expression has an int32 overflow");
+            return {};
+        }
+        return result;
+    };
+
+    if (expr.kind == YdspExprKind::unary && expr.op == YdspOperator::neg)
+    {
+        if (expr.children.front()->kind == YdspExprKind::intLiteral)
+        {
+            int64_t literal = 0;
+            if (tryIntegerLiteral (expr, literal))
+                return literal;
+        }
+        if (const auto arg = operand (0))
+            return -*arg;
+        return {};
+    }
+
+    if (expr.kind == YdspExprKind::binary)
+    {
+        const auto a = operand (0);
+        const auto b = operand (1);
+        if (! a || ! b)
+            return {};
+        if ((expr.op == YdspOperator::div || expr.op == YdspOperator::mod) && *b == 0)
+        {
+            error (expr.location, String (what) + " expression contains division by zero");
+            return {};
+        }
+        switch (expr.op)
+        {
+            case YdspOperator::add: return *a + *b;
+            case YdspOperator::sub: return *a - *b;
+            case YdspOperator::mul: return *a * *b;
+            case YdspOperator::div: return *a / *b;
+            case YdspOperator::mod: return *a % *b;
+            default: break;
+        }
+    }
+
+    error (expr.location, String (what) + " requires a compile-time integer expression using +, -, *, / or %");
+    return {};
+}
+
 void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
 {
     using Arguments = std::pair<YdspPrimitiveType, std::vector<std::pair<String, int>>>;
@@ -406,21 +475,22 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         instances.emplace (std::move (args), target);
     };
 
-    const auto resolveGraphInteger = [&] (const String& name, int& value, const YdspLocation& location, const char* what, int minimum)
+    const auto resolveGraphInteger = [&] (const auto& expression, int& value, const char* what = "Graph index", int minimum = 0)
     {
-        if (name.isEmpty())
+        if (expression == nullptr)
             return;
 
+        const auto result = evaluateRoutingExpression (*expression, what);
+        if (! result)
+            return;
         const int maximum = YdspInputLimits::maxGraphWidth - 1 + minimum;
-        const auto it = programConstants.find (name);
-        if (it == programConstants.end())
-            error (location, "Unknown program constant or graph parameter '" + name + "' used for " + String (what).toLowerCase());
-        else if (! isIntValueType (it->second.type))
-            error (location, String (what) + " '" + name + "' requires an integer program constant or graph parameter");
-        else if (it->second.asInt < minimum || it->second.asInt > maximum)
-            error (location, String (what) + " '" + name + "' must be between " + String (minimum) + " and " + String (maximum));
+        if (*result < minimum || *result > maximum)
+        {
+            const bool overflow = *result < std::numeric_limits<int32>::min() || *result > std::numeric_limits<int32>::max();
+            error (expression->location, String (what) + (overflow ? " (int32 overflow)" : "") + " must be between " + String (minimum) + " and " + String (maximum));
+        }
         else
-            value = static_cast<int> (it->second.asInt);
+            value = static_cast<int> (*result);
     };
 
     const auto bindChildren = [&] (YdspGraphDecl& graph)
@@ -441,16 +511,16 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         {
             if (endpoint.type == YdspPrimitiveType::processorType)
                 endpoint.type = graph.typeArgument;
-            resolveGraphInteger (endpoint.channelCountName, endpoint.channelCount, endpoint.location, "Stream channel count", 1);
+            resolveGraphInteger (endpoint.channelCountExpr, endpoint.channelCount, "Stream channel count", 1);
         }
         for (auto& node : graph.nodes)
-            resolveGraphInteger (node.arraySizeName, node.arraySize, node.location, "The node array size", 1);
+            resolveGraphInteger (node.arraySizeExpr, node.arraySize, "The node array size", 1);
         for (auto& edge : graph.connections)
         {
-            resolveGraphInteger (edge.sourceNames.node, edge.sourceIndex, edge.location, "Graph index", 0);
-            resolveGraphInteger (edge.sourceNames.channel, edge.sourceChannel, edge.location, "Graph index", 0);
-            resolveGraphInteger (edge.destNames.node, edge.destIndex, edge.location, "Graph index", 0);
-            resolveGraphInteger (edge.destNames.channel, edge.destChannel, edge.location, "Graph index", 0);
+            resolveGraphInteger (edge.sourceIndices.node, edge.sourceIndex);
+            resolveGraphInteger (edge.sourceIndices.channel, edge.sourceChannel);
+            resolveGraphInteger (edge.destIndices.node, edge.destIndex);
+            resolveGraphInteger (edge.destIndices.channel, edge.destChannel);
         }
 
         if (graph.algebraRoot == nullptr && templates.empty() && graphTemplates.empty() && programConstants.empty())
@@ -466,9 +536,8 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
         {
             if (expr.kind == YdspExprKind::graphLeaf && ! expr.children.empty())
             {
-                const auto& name = *expr.children.front();
                 int index = -1;
-                resolveGraphInteger (name.text, index, name.location, "Graph index", 0);
+                resolveGraphInteger (expr.children.front(), index);
                 expr.text += "[" + String (index) + "]";
                 expr.children.clear();
                 return;

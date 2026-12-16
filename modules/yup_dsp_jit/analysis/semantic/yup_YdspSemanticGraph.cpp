@@ -372,9 +372,6 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (YdspGraph
                 node.rateDivider = 1;
             }
 
-            if (node.voiceCount > 1 && (node.rateMultiplier > 1 || node.rateDivider > 1))
-                error (nodeDecl.location, "A voice bank cannot use oversampling/undersampling (*//N)");
-
             if (node.rateMultiplier > 1 && node.rateMultiplier != 2 && node.rateMultiplier != 4 && node.rateMultiplier != 8)
                 error (nodeDecl.location,
                        "Node '" + nodeDecl.instanceName + "': oversampling (*N) supports a factor of 2, 4 or 8, but this is *" + String (node.rateMultiplier));
@@ -502,7 +499,7 @@ namespace
 {
 
 // Iterative Kosaraju: a deep graph must not consume the compiler's call stack.
-std::vector<int> findFeedbackGroups (const std::vector<std::vector<int>>& outgoing)
+std::vector<int> findFeedbackGroups (const std::vector<std::vector<int>>& outgoing, bool rankAll = false)
 {
     std::vector<std::vector<int>> incoming (outgoing.size());
     std::vector<bool> visited (outgoing.size());
@@ -536,6 +533,7 @@ std::vector<int> findFeedbackGroups (const std::vector<std::vector<int>>& outgoi
     }
 
     std::vector<int> groups (outgoing.size(), -1);
+    int rank = 0;
     while (! order.empty())
     {
         const auto root = order.back();
@@ -558,10 +556,11 @@ std::vector<int> findFeedbackGroups (const std::vector<std::vector<int>>& outgoi
             }
         }
 
-        if (stack.size() > 1 || std::find (outgoing[root].begin(), outgoing[root].end(), static_cast<int> (root)) != outgoing[root].end())
+        if (rankAll || stack.size() > 1 || std::find (outgoing[root].begin(), outgoing[root].end(), static_cast<int> (root)) != outgoing[root].end())
             for (const auto node : stack)
-                groups[node] = static_cast<int> (root);
+                groups[node] = rankAll ? rank : static_cast<int> (root);
 
+        ++rank;
         stack.clear();
     }
     return groups;
@@ -573,6 +572,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
 {
     const int numNodes = static_cast<int> (graph.nodes.size());
     graph.feedbackGroup.clear();
+    graph.feedbackRegion.clear();
 
     bool hasGroups = false;
 
@@ -585,14 +585,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         }
     }
 
-    const auto isHistoryRead = [&graph] (const YdspAnalyzedEdge& edge)
-    {
-        if (edge.delaySamples <= 0 || graph.feedbackGroup.empty() || edge.srcNode < 0 || edge.dstNode < 0)
-            return false;
-
-        const auto group = graph.feedbackGroup[static_cast<size_t> (edge.srcNode)];
-        return group >= 0 && group == graph.feedbackGroup[static_cast<size_t> (edge.dstNode)];
-    };
+    std::vector<int> ranks;
 
     // Ordinary banks need only the grouped sort below. A self-loop would
     // otherwise disappear when a singleton is contracted into its own class.
@@ -613,7 +606,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
 
         for (const auto& edge : graph.edges)
         {
-            if (edge.srcNode >= 0 && edge.dstNode >= 0 && ! isHistoryRead (edge))
+            if (edge.srcNode >= 0 && edge.dstNode >= 0 && ! graph.readsHistory (edge))
             {
                 outEdges[static_cast<size_t> (edge.srcNode)].push_back (edge.dstNode);
                 ++indegree[static_cast<size_t> (edge.dstNode)];
@@ -654,20 +647,42 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
 
             // Retry only cyclic graphs, cutting history reads inside each sample kernel.
             graph.feedbackGroup = findFeedbackGroups (outEdges);
-            if (hasGroups)
+            for (const auto& edge : graph.edges)
+                if (graph.readsHistory (edge) && edge.delaySamples > YdspAnalyzedProcessor::maxDelay)
+                    return error (location, "Graph feedback delay exceeds the maximum of " + String (YdspAnalyzedProcessor::maxDelay) + " samples");
+
+            // Keep each bank in one scheduling region without introducing artificial
+            // dependencies into the instantaneous cycle check on the second pass.
+            std::unordered_map<int, int> firstMember;
+            for (int i = 0; i < numNodes; ++i)
             {
-                for (size_t i = 0; i < graph.nodes.size(); ++i)
+                const int bank = graph.nodes[static_cast<size_t> (i)].voiceGroupIndex;
+                if (bank < 0)
+                    continue;
+
+                const auto [it, first] = firstMember.emplace (bank, i);
+                if (! first)
                 {
-                    const int group = graph.feedbackGroup[i];
-                    if (group >= 0 && graph.nodes[i].voiceGroupIndex != graph.nodes[static_cast<size_t> (group)].voiceGroupIndex)
-                        return error (location, "Feedback cannot cross a voice bank boundary: '" + graph.nodes[i].instanceName + "'");
+                    outEdges[static_cast<size_t> (it->second)].push_back (i);
+                    outEdges[static_cast<size_t> (i)].push_back (it->second);
                 }
             }
 
+            ranks = findFeedbackGroups (outEdges, true);
+            std::vector<bool> cyclic (graph.nodes.size());
+            for (size_t i = 0; i < graph.nodes.size(); ++i)
+                if (graph.feedbackGroup[i] >= 0)
+                    cyclic[static_cast<size_t> (ranks[i])] = true;
+
+            graph.feedbackRegion = ranks;
+            for (auto& region : graph.feedbackRegion)
+                if (! cyclic[static_cast<size_t> (region)])
+                    region = -1;
+
             for (const auto& edge : graph.eventEdges)
                 if (edge.srcNode >= 0 && edge.dstNode >= 0
-                    && graph.feedbackGroup[static_cast<size_t> (edge.srcNode)] >= 0
-                    && graph.feedbackGroup[static_cast<size_t> (edge.srcNode)] == graph.feedbackGroup[static_cast<size_t> (edge.dstNode)])
+                    && graph.feedbackRegion[static_cast<size_t> (edge.srcNode)] >= 0
+                    && ranks[static_cast<size_t> (edge.srcNode)] == ranks[static_cast<size_t> (edge.dstNode)])
                 {
                     error (location, "A feedback cycle through an event connection is not supported");
                     return;
@@ -676,7 +691,12 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
             continue;
         }
 
-        if (hasGroups)
+        if (! ranks.empty())
+            std::stable_sort (ready.begin(), ready.end(), [&] (int a, int b)
+            {
+                return ranks[static_cast<size_t> (a)] < ranks[static_cast<size_t> (b)];
+            });
+        else if (hasGroups)
             break;
 
         graph.topoOrder = std::move (ready);
@@ -756,7 +776,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
     };
 
     for (const auto& edge : graph.edges)
-        if (edge.srcNode >= 0 && edge.dstNode >= 0 && ! isHistoryRead (edge))
+        if (edge.srcNode >= 0 && edge.dstNode >= 0 && ! graph.readsHistory (edge))
             contractEdge (edge.srcNode, edge.dstNode);
 
     for (const auto& edge : graph.eventEdges)
@@ -901,7 +921,7 @@ void YdspSemanticAnalyzer::rebuildTopoOrder (YdspAnalyzedGraph& graph, const Yds
         };
 
         for (const auto& edge : graph.edges)
-            if (! isHistoryRead (edge))
+            if (! graph.readsHistory (edge))
                 addInternalEdge (edge.srcNode, edge.dstNode);
 
         for (const auto& edge : graph.eventEdges)

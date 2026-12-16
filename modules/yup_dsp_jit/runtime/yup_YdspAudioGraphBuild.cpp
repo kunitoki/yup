@@ -151,6 +151,7 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
     YdspGraphNode runtimeNode;
     runtimeNode.instanceName = node.instanceName;
     runtimeNode.processorName = processor.name;
+    runtimeNode.feedbackRegion = node.feedbackRegion;
 
     const auto* kernelInfo = description.findProcessKernel (processor.name);
 
@@ -180,13 +181,17 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
     }
 
     if (YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider))
-        runtimeNode.rateConverter = std::make_unique<YdspRateConverter> (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs);
+    {
+        runtimeNode.rateConverters.reserve (static_cast<size_t> (node.voiceCount));
+        for (int v = 0; v < node.voiceCount; ++v)
+            runtimeNode.rateConverters.emplace_back (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs);
+    }
 
     runtimeNode.voiceCount = node.voiceCount;
     runtimeNode.isEventDriven = node.isEventDriven;
     runtimeNode.isMidiOnly = node.isMidiOnly;
 
-    if (runtimeNode.voiceCount >= 4 && runtimeNode.rateMultiplier == 1 && runtimeNode.rateDivider == 1
+    if (runtimeNode.feedbackRegion < 0 && runtimeNode.voiceCount >= 4 && runtimeNode.rateMultiplier == 1 && runtimeNode.rateDivider == 1
         && kernelInfo->batchFunction >= 0)
     {
         runtimeNode.batchKernel = kernels[static_cast<size_t> (kernelInfo->batchFunction)];
@@ -400,7 +405,7 @@ void YdspAudioGraph::buildVoiceGroups (const YdspGraphDescription& description)
 
             const int dstGroup = edge.dstNode >= 0 ? description.nodes[static_cast<size_t> (edge.dstNode)].voiceGroupIndex : -1;
 
-            if (edge.dstNode < 0 || dstGroup != describedNode.voiceGroupIndex)
+            if (edge.dstNode < 0 || edge.fromVoiceMix || dstGroup != describedNode.voiceGroupIndex)
             {
                 boundary = true;
                 break;
@@ -421,11 +426,11 @@ void YdspAudioGraph::buildEventRoutes (const YdspGraphDescription& description)
     {
         Node::RoutedEventEdge routed;
         routed.compensationSamples = edge.compensationSamples;
+        routed.dstEventInputIndex = edge.dstEndpoint;
 
         if (edge.dstNode >= 0)
         {
             routed.dstNode = edge.dstNode;
-            routed.dstEventInputIndex = edge.dstEndpoint;
         }
         else
         {
@@ -508,7 +513,7 @@ void YdspAudioGraph::buildStreamConnections (const YdspGraphDescription& descrip
             const auto& srcNode = description.nodes[static_cast<size_t> (edge.srcNode)];
             const auto& dstNode = description.nodes[static_cast<size_t> (edge.dstNode)];
 
-            connection.readsVoiceScratch = (srcNode.voiceGroupIndex >= 0
+            connection.readsVoiceScratch = (! edge.fromVoiceMix && srcNode.voiceGroupIndex >= 0
                                             && srcNode.voiceGroupIndex == dstNode.voiceGroupIndex
                                             && srcNode.voiceCount > 1);
 

@@ -1085,7 +1085,7 @@ R"ydsp(/*
 /** Bumped whenever the contexts below, or what a generated kernel expects of
     yup_YdspKernelSupport.h, change: a kernel generated for another revision
     then fails to compile instead of misbehaving. */
-#define YDSP_KERNEL_ABI_REVISION 6
+#define YDSP_KERNEL_ABI_REVISION 7
 
 #if defined(__cplusplus)
 #define YDSP_ABI_DEFAULT(value) = value
@@ -1178,7 +1178,7 @@ typedef struct YdspKernelContext
 
     Every event shape shares this one payload block; which fields carry meaning
     depends on the shape that dispatched the handler (see ydspEventShapes in
-    yup_YdspValueType.h, the single source of truth). Fields the shape does not
+    yup_YdspAnalyzedProgram.h, the single source of truth). Fields the shape does not
     carry are zero. The IR addresses the payload by byte offset, so a shape may
     grow a field without a new opcode.
 */
@@ -1194,7 +1194,7 @@ typedef struct YdspEventContext
     float slide YDSP_ABI_DEFAULT (0.0f);           // 0..1
     float bend YDSP_ABI_DEFAULT (0.0f);            // semitones, signed
     float value YDSP_ABI_DEFAULT (0.0f);           // control value, 0..1
-    int32_t index YDSP_ABI_DEFAULT (0);            // control: CC number; programChange: program number
+    int32_t index YDSP_ABI_DEFAULT (0);            // note ID, CC or program number, or SysEx size
     int32_t flags YDSP_ABI_DEFAULT (0);            // bit flags (see ydspEventFlagLegato)
     int32_t channel YDSP_ABI_DEFAULT (0);          // 0-based channel number
     int32_t sampleOffset YDSP_ABI_DEFAULT (0);     // block-relative sample offset of the dispatching event

@@ -495,18 +495,18 @@ TEST_F (YdspProjectTests, ImportedRoutingIndicesBindPerGraphSpecialization)
         let Left = 0;
         processor Pass { input stream x; output stream y; process { y = x; } }
         graph Swap (I: int = 0, J: int = 1) {
-            input stream x[2]; output stream y[2];
-            node p[2] = Pass;
-            process = (x[ch.Right], x[Left]) : (p[I], p[J]) : y;
+            input stream x[ch.Right + 1]; output stream y[(I + J) * 2];
+            node p[2 * (1 + Left)] = Pass;
+            process = (x[ch.Right + Left], x[Left]) : (p[I], p[1 - I]) : y;
         }
         graph Route (I: int = 0, J: int = 1) {
-            node s[2] = Swap (I = I, J = J);
-            input s[I].x[Left] as x;
-            output s[J].y[ch.Right] as y;
+            node s[1 + ch.Right] = Swap (I = I, J = J);
+            input s[1 - J].x[ch.Right - 1] as x;
+            output s[(I + 1) % 2].y[ch.Right] as y;
             connection {
-                x -> s[I].x[ch.Right];
-                s[I].y -> s[J].x;
-                s[J].y[Left] -> y;
+                x -> s[I].x[3 / 2];
+                s[I].y -> s[1 - I].x;
+                s[1 - I].y[Left + 0] -> y;
             }
         }
     )YDSP");

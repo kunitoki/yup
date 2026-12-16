@@ -44,6 +44,7 @@ public:
 
     /** Creates the converter of a node canConvert() accepts. */
     YdspRateConverter (int multiplier, int divider, int numInputs, int numOutputs) noexcept;
+    YdspRateConverter (YdspRateConverter&&) noexcept = default;
 
     //==============================================================================
     /** Allocates the resamplers and the buffers for blocks of up to maxBlockSize. */
@@ -54,6 +55,9 @@ public:
 
     /** Silences buffered audio without moving the next low-rate tick. */
     void clearHistory() noexcept;
+
+    /** Whether processing one more graph frame will run the kernel. */
+    bool ticksNextFrame() const noexcept { return numPendingOutputs == 0; }
 
     /** Runs the kernel on a block: ctx gives its inputs at the rate of the graph, and
         outputs is where its outputs go at that rate. */

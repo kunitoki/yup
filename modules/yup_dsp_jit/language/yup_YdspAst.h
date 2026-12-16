@@ -133,7 +133,7 @@ struct YdspExpr
     // prev:       children[0]
     // delay:      children[0] = signal, children[1] = delay amount
     // graphOp:    children[0], children[1]
-    // graphLeaf:  optional named index before specialization
+    // graphLeaf:  optional index expression before specialization
     std::vector<std::unique_ptr<YdspExpr>> children;
 
     // graphLeaf node instances: parameter overrides (name = value)
@@ -161,6 +161,9 @@ inline String dottedPathOf (const YdspExpr& expr)
 
 using YdspExprPtr = std::unique_ptr<YdspExpr>;
 
+/** Graph specializations share the expression but resolve its value independently. */
+using YdspRoutingExpr = std::shared_ptr<const YdspExpr>;
+
 //==============================================================================
 /** The kinds of statement nodes. */
 enum class YdspStmtKind
@@ -174,7 +177,8 @@ enum class YdspStmtKind
     traceStmt,  // trace ("text {variable}");
     fftStmt,    // fft (value, target);
     ifftStmt,   // ifft (value, target);
-    emitStmt    // emit <shape> (field: expr, ...) -> <endpointName> ;
+    emitStmt,   // emit <shape> (field: expr, ...) -> <endpointName> [after value] ;
+    cancelStmt  // cancel <endpointName> ;
 };
 
 /** A YDSP statement node (compact single node type, see field comments). */
@@ -199,7 +203,7 @@ struct YdspStmt
     std::unique_ptr<YdspExpr> endExpr;
     std::unique_ptr<YdspStmt> body;
 
-    // assign, fftStmt, ifftStmt
+    // assign, fftStmt, ifftStmt; emitStmt uses value for the optional delay
     std::unique_ptr<YdspExpr> target;
     std::unique_ptr<YdspExpr> value;
 
@@ -240,7 +244,7 @@ struct YdspEndpointDecl
     YdspPrimitiveType type = YdspPrimitiveType::float32Type;
     String name;
     int channelCount = 1; // >1 for multi-channel endpoints
-    String channelCountName;
+    YdspRoutingExpr channelCountExpr;
     YdspLocation location;
 
     bool isInput() const noexcept
@@ -295,6 +299,7 @@ struct YdspStructField
     String name;
     int arraySize = 0; // 0 = scalar field, otherwise fixed-size array field
     YdspLocation location;
+    String structName; // non-empty for a nested value
 };
 
 /** A `struct Name { ... }` declaration inside a processor. */
@@ -431,7 +436,7 @@ struct YdspNodeDecl
     YdspLocation location;
 
     int arraySize = 0;      // node name[N] = ... (static replication)
-    String arraySizeName;
+    YdspRoutingExpr arraySizeExpr;
     int voiceCount = 1;     // >1 = a voice bank (pure runtime replication)
     int rateMultiplier = 1; // >1 = oversampling, 1 = normal
     int rateDivider = 1;    // >1 = undersampling, 1 = normal
@@ -467,12 +472,12 @@ struct YdspConnection
     int destChannel = -1;
     int exposedEndpoint = -1;
 
-    /** Optional constant names for indices resolved during graph specialization. */
-    struct IndexNames
+    /** Optional indices resolved during graph specialization. */
+    struct Indices
     {
-        String node, channel;
+        YdspRoutingExpr node, channel;
     };
-    IndexNames sourceNames, destNames;
+    Indices sourceIndices, destIndices;
 };
 
 /** The two mutually exclusive graph body forms. */
@@ -524,7 +529,7 @@ struct YdspGraphDecl
     YdspExprPtr algebraRoot;                 // algebra form (process = expr;)
 
     /** Reserve the public endpoint in declaration order. Its type is resolved after specialization. */
-    void expose (bool input, const String& path, const String& alias, const YdspLocation& loc, int index = -1, int channel = -1)
+    void expose (bool input, const String& path, const String& alias, const YdspLocation& loc, YdspConnection::Indices indices = {})
     {
         bodyKind = YdspGraphBodyKind::connections;
         auto& edge = connections.emplace_back();
@@ -532,8 +537,7 @@ struct YdspGraphDecl
         edge.exposedEndpoint = static_cast<int> (endpoints.size());
         edge.sourcePath = input ? alias : path;
         edge.destPath = input ? path : alias;
-        (input ? edge.destIndex : edge.sourceIndex) = index;
-        (input ? edge.destChannel : edge.sourceChannel) = channel;
+        (input ? edge.destIndices : edge.sourceIndices) = std::move (indices);
 
         auto& endpoint = endpoints.emplace_back();
         endpoint.name = alias;

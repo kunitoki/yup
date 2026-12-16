@@ -21,6 +21,7 @@
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
 #include <gtest/gtest.h>
+#include "yup_YdspAllocationCounter.h"
 
 using namespace yup;
 
@@ -123,11 +124,148 @@ TEST_F (YdspGraphFeedbackTests, RejectsInstantaneousCycleAcrossSubgraphPorts)
     EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("zero-delay")) << compiler.getDiagnostics().toString();
 }
 
-TEST_F (YdspGraphFeedbackTests, RejectsRateConversionInsideTheCycle)
+TEST_F (YdspGraphFeedbackTests, RateConvertedReturnMatchesAnExplicitHostSampleHistory)
 {
     YdspCompiler compiler;
-    EXPECT_FALSE (compiler.compile (patch ("node s = Sum * 2; connection { x -> s.x; s.y -> [1] -> s.z; s.y -> y; }")).wasOk());
-    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("at graph rate")) << compiler.getDiagnostics().toString();
+    auto closed = compiler.compile (patch ("node s = Sum * 2; node h = Half / 2; connection { x -> s.x; s.y -> h.x; h.y -> [3] -> s.z; h.y -> y; }"));
+    ASSERT_TRUE (closed.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (closed).getValue();
+    auto open = compiler.compile (patch ("input stream previous; node s = Sum * 2; node h = Half / 2; connection { x -> s.x; previous -> s.z; s.y -> h.x; h.y -> y; }"));
+    ASSERT_TRUE (open.wasOk()) << compiler.getDiagnostics().toString();
+    auto reference = std::move (open).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 256).wasOk());
+    ASSERT_TRUE (reference->prepare (48000.0, 1).wasOk());
+    EXPECT_EQ (reference->getLatencySamples(), graph->getLatencySamples());
+
+    float input[256] { 1.0f };
+    float expected[256] {};
+    for (int i = 0; i < 256; ++i)
+    {
+        const float previous = i < 3 ? 0.0f : expected[i - 3];
+        const YdspInputBuffer inputs[] { Span<const float> (input + i, 1), Span<const float> (&previous, 1) };
+        YdspOutputBuffer outputs[] { Span<float> (expected + i, 1) };
+        ASSERT_EQ (reference->process ({ inputs, outputs, 1 }), YdspProcessResult::ok);
+    }
+    EXPECT_GT (*std::max_element (expected, expected + 256), 0.1f);
+
+    for (const auto& blocks : { std::vector<int> { 1, 13, 95, 147 }, std::vector<int> { 256 } })
+    {
+        float output[256] {};
+        int offset = 0;
+        for (const int count : blocks)
+        {
+            const YdspInputBuffer inputs[] { Span<const float> (input + offset, static_cast<size_t> (count)) };
+            YdspOutputBuffer outputs[] { Span<float> (output + offset, static_cast<size_t> (count)) };
+#if YUP_ENABLE_ALLOCATION_HOOKS
+            yup::test::YdspAllocationCounter counter;
+            counter.start();
+#endif
+            const auto result = graph->process ({ inputs, outputs, count });
+#if YUP_ENABLE_ALLOCATION_HOOKS
+            const auto allocations = counter.stop();
+            EXPECT_EQ (0u, allocations);
+#endif
+            ASSERT_EQ (result, YdspProcessResult::ok);
+            offset += count;
+        }
+        for (int i = 0; i < 256; ++i)
+            EXPECT_NEAR (expected[i], output[i], 1.0e-6f) << i;
+        graph->reset();
+    }
+}
+
+TEST_F (YdspGraphFeedbackTests, MixedRateBanksKeepPrivateHistoryAndExchangeOnlyTheirSums)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor Voice {
+            input event midi;
+            input stream previous, shared;
+            output stream out;
+            input parameter float gain = 0.0;
+            state float level;
+            event midi (e: noteOn) { level = 1.0; }
+            process { out = level + previous * 0.125 + shared * gain; }
+        }
+        graph Bank {
+            node v = Voice * 2;
+            input v.midi; input v.shared; output v.out;
+            connection { v.out -> [1] -> v.previous; }
+        }
+        graph Main [[ main ]] {
+            node a = Bank[2]; node b = Bank[3];
+            input event midi; output b.out;
+            connection { midi -> a.midi; midi -> b.midi; a.out -> b.shared; b.out -> [3] -> a.shared; }
+        }
+    )YDSP");
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 127).wasOk());
+    const YdspAutomationEvent steps[] { { graph->getParameterSlot ("a.v.gain"), 17, 0.25f },
+                                        { graph->getParameterSlot ("b.v.gain"), 19, 0.25f } };
+    MidiBuffer notes;
+    notes.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 4);
+    const MidiBuffer* events[] { &notes };
+    float samples[127] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 127, events, steps }));
+    for (int i = 0; i < 4; ++i)
+        EXPECT_EQ (0.0f, samples[i]);
+    for (int block = 0; block < 15; ++block)
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 127 }));
+
+    // At DC: 0.875 a = 1 + 2 * 0.25 b; 0.875 b = 1 + 3 * 0.25 a.
+    EXPECT_NEAR (4.16f, samples[126], 0.005f);
+}
+
+TEST_F (YdspGraphFeedbackTests, ConversionLatencyNeverSubstitutesForAnExplicitDelay)
+{
+    YdspCompiler compiler;
+    EXPECT_FALSE (compiler.compile (patch ("node s = Sum * 2; connection { x -> s.x; s.y -> s.z; s.y -> y; }")).wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("zero-delay")) << compiler.getDiagnostics().toString();
+}
+
+TEST_F (YdspGraphFeedbackTests, LowRateFeedbackLatchesNotesAndMetersOnTheHostFrameCompletingEachTick)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor Voice {
+            input event midi;
+            input stream previous;
+            output stream out;
+            output parameter float total [[ aggregate: sum ]];
+            state float level;
+            event midi (e: noteOn) { level = e.pitch - 59.0; }
+            process { out = level + previous * 0.25; total = level * float (hostTimeInSamples); }
+        }
+        graph Main {
+            node v = Voice[2] / 4;
+            input v.midi; output v.out;
+            connection { v.out -> [1] -> v.previous; }
+        }
+    )YDSP");
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 5).wasOk());
+    MidiBuffer notes;
+    notes.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 3);
+    notes.addEvent (MidiMessage::noteOn (1, 61, 0.8f), 4);
+    const MidiBuffer* events[] { &notes };
+    float samples[5] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    AudioPlayHead::PositionInfo seek;
+    seek.setIsPlaying (true);
+    seek.setTimeInSamples (100);
+    const YdspTransportChange changes[] { { 2, &seek } };
+    YdspProcessRequest first { {}, outputs, 5, events };
+    first.transportChanges = changes;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (first));
+    EXPECT_FLOAT_EQ (101.0f, graph->getOutputValue ("v.total"));
+    YdspProcessRequest second { {}, outputs, 3 };
+    second.transport = &seek;
+    second.transportSampleOffset = 3;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (second));
+    EXPECT_FLOAT_EQ (3.0f * 105.0f, graph->getOutputValue ("v.total"));
 }
 
 TEST_F (YdspGraphFeedbackTests, RejectsAnInstantaneousSubcycleEvenWithAnotherDelayedPath)

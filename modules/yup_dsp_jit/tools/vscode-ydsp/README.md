@@ -29,7 +29,7 @@ sample-accurate events and statically bounded loops.
   - Builtin constants (`pi`, `e`, `sampleRate`,
     `samplePeriod`, `blockSize`, host transport values and availability flags, `true`, `false`)
   - Intrinsics (`sin`, `tanh`, `pow`, `smooth`, `clamp`, `fma`, `select`,
-    `mem`, …) and the seven event shapes
+    `mem`, …) and the built-in event shapes
   - Graph operators (`->`, `<:`, `:>`, `~`, `@`, `'`, `..`) and endpoint
     annotation blocks (`[[ name: "…", min: 0, max: 1 ]]`)
 - **Snippets** for processor / graph skeletons (both the `connection` block and

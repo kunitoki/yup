@@ -139,14 +139,16 @@ int YdspIrBuilder::lowerExpr (const YdspExpr& expr)
 
         case YdspExprKind::member:
         {
-            if (! expr.children.empty() && expr.children[0]->structName.isNotEmpty())
-            {
-                const auto& call = *expr.children[0];
-                const auto fields = lowerStruct (*findStructDecl (call.structName), &call);
-                return fields.empty() ? emitConstF (0.0) : fields[static_cast<size_t> (expr.integer)];
-            }
             if (const auto it = locals.find (dottedPathOf (expr)); it != locals.end())
                 return it->second;
+
+            if (! expr.children.empty() && expr.children[0]->structName.isNotEmpty())
+            {
+                const auto& base = *expr.children[0];
+                const auto fields = lowerStruct (*findStructDecl (base.structName), &base);
+                const auto offset = static_cast<size_t> (expr.integer);
+                return offset < fields.size() ? fields[offset] : emitConstF (0.0);
+            }
 
             // `e.<field>` - a payload field of the dispatching event.
             if (isEventHandler && eventHandler != nullptr

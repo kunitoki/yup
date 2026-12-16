@@ -182,7 +182,7 @@ TEST (YdspBundleTests, RejectsOldLanguageVersionWithParameterMigrationDiagnostic
     ASSERT_EQ ('E', data[25]);
     ASSERT_EQ ('T', data[26]);
     ASSERT_EQ ('A', data[27]);
-    ASSERT_EQ (7, data[32]);
+    ASSERT_EQ (8, data[32]);
     data[32] = 2;
 
     const auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
@@ -190,7 +190,7 @@ TEST (YdspBundleTests, RejectsOldLanguageVersionWithParameterMigrationDiagnostic
     EXPECT_TRUE (loaded.getErrorMessage().contains ("'input value' has been replaced by 'input parameter'"));
 }
 
-TEST (YdspBundleTests, RejectsPreviousRuntimeAndNativeContexts)
+TEST (YdspBundleTests, RejectsPreviousLanguageAndRuntimeAndNativeContexts)
 {
     YdspCompiler compiler;
     auto compiled = compiler.compileBundle (simplePatch, {});
@@ -199,14 +199,15 @@ TEST (YdspBundleTests, RejectsPreviousRuntimeAndNativeContexts)
     ASSERT_TRUE (compiled.getReference().saveToMemoryBlock (bytes).wasOk());
     ASSERT_GE (bytes.getSize(), 44u);
     auto* data = static_cast<uint8*> (bytes.getData());
-    // META runtime and native ABI immediately follow the language version.
-    for (const auto offset : { 36, 40 })
+    // META language, runtime ABI and native ABI.
+    for (const auto offset : { 32, 36, 40 })
     {
         const auto current = data[offset];
         data[offset] = static_cast<uint8> (current - 1);
         const auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
         ASSERT_TRUE (loaded.failed());
         EXPECT_TRUE (loaded.getErrorMessage().contains ("runtime ABI"));
+        EXPECT_TRUE (loaded.getErrorMessage().contains ("regenerate"));
         data[offset] = current;
     }
 }

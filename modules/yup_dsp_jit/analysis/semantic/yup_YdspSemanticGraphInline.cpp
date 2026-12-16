@@ -262,9 +262,6 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
 
             if (banked)
             {
-                if (copy.rateMultiplier != 1 || copy.rateDivider != 1)
-                    error (decl.location, "Node '" + copy.instanceName + "': oversampling/undersampling (*//N) on a node inside a graph used as a voice bank ([N]) is not supported in this version");
-
                 if (copy.isMidiOnly)
                     error (decl.location, "Node '" + copy.instanceName + "': a midi-only node inside a graph used as a voice bank ([N]) is not supported in this version");
 
@@ -431,6 +428,8 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
                     spliced.srcStream = source.stream;
                     spliced.dstNode = dest.node;
                     spliced.dstStream = dest.stream;
+                    spliced.fromVoiceMix = edge.fromVoiceMix || (edge.srcNode < 0 && source.node >= base
+                                                               && graph.nodes[static_cast<size_t> (source.node)].voiceGroupIndex >= 0);
                     const auto delay = edge.delaySamples + source.delay + dest.delay;
                     if (delay > std::numeric_limits<int>::max())
                         return error (decl.location, "Combined stream delay exceeds the supported range");

@@ -167,6 +167,21 @@ inline constexpr std::array<YdspEventShapeDesc, numBuiltinEventShapes> ydspEvent
       "programChange",
       { { { "program", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
+
+    { YdspEventShape::sysEx,
+      "sysEx",
+      { { { "size", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
+          { "word0", static_cast<int> (offsetof (YdspEventContext, pitch)), YdspValueType::int32Type },
+          { "word1", static_cast<int> (offsetof (YdspEventContext, velocity)), YdspValueType::int32Type },
+          { "word2", static_cast<int> (offsetof (YdspEventContext, pressure)), YdspValueType::int32Type },
+          { "word3", static_cast<int> (offsetof (YdspEventContext, slide)), YdspValueType::int32Type } } } },
+
+    { YdspEventShape::ump,
+      "ump",
+      { { { "word0", static_cast<int> (offsetof (YdspEventContext, pitch)), YdspValueType::int32Type },
+          { "word1", static_cast<int> (offsetof (YdspEventContext, velocity)), YdspValueType::int32Type },
+          { "word2", static_cast<int> (offsetof (YdspEventContext, pressure)), YdspValueType::int32Type },
+          { "word3", static_cast<int> (offsetof (YdspEventContext, slide)), YdspValueType::int32Type } } } },
 } };
 
 /** Returns the descriptor of the named processor-scope shape, or nullptr. */
@@ -252,6 +267,16 @@ struct YdspAnalyzedProcessor
     std::vector<const YdspEndpointDecl*> inputEvents;   // event endpoints (noteOn/noteOff)
     std::vector<const YdspEndpointDecl*> outputEvents;  // event endpoints (noteOn/noteOff)
     std::vector<const YdspStateDecl*> states;           // state variables
+
+    /** Dotted scalar paths in declaration order, only for nested value structs. */
+    std::unordered_map<String, std::vector<YdspStructField>> nestedFields;
+
+    /** Returns the slots used for by-value copies, parameters and results. */
+    const std::vector<YdspStructField>& scalarFields (const YdspStructDecl& structure) const
+    {
+        const auto it = nestedFields.find (structure.name);
+        return it == nestedFields.end() ? structure.fields : it->second;
+    }
 
     // The `state int x [[ role: voiceActivity ]]` declaration, when the
     // processor has one. The runtime reads this scalar out of each voice's
@@ -399,6 +424,7 @@ struct YdspAnalyzedEdge
     int dstStream = 0;           // node output index
     int delaySamples = 0;        // inline delay on this edge
     int compensationSamples = 0; // added by the latency-compensation pass
+    bool fromVoiceMix = false;   // re-entering a bank through its own public output
 };
 
 /** A resolved parameter edge (graph inputParameter -> node inputParameter). */
@@ -468,8 +494,18 @@ struct YdspAnalyzedGraph
     // Node indices in topological execution order, for the graph's process body.
     std::vector<int> topoOrder;
 
-    // Temporary SCC representative per node (-1 outside cycles), cleared by mandatory fusion.
+    // SCC representative per node (-1 outside cycles), recomputed after fusion.
     std::vector<int> feedbackGroup;
+    std::vector<int> feedbackRegion; // sample schedule including the rest of each participating bank
+
+    bool readsHistory (const YdspAnalyzedEdge& edge) const noexcept
+    {
+        if (edge.delaySamples <= 0 || feedbackGroup.empty() || edge.srcNode < 0 || edge.dstNode < 0)
+            return false;
+
+        const auto group = feedbackGroup[static_cast<size_t> (edge.srcNode)];
+        return group >= 0 && group == feedbackGroup[static_cast<size_t> (edge.dstNode)];
+    }
 
     // Artifact latency of the whole graph, in samples: the figure a plugin
     // wrapper reports to its host. One scalar, because that is all any plugin

@@ -134,6 +134,7 @@ private:
     [[nodiscard]] double constantValue (const YdspExpr& expr) const;
     [[nodiscard]] bool tryConstantFold (const YdspExpr& expr, double& out) const;
     [[nodiscard]] bool tryIntegerLiteral (const YdspExpr& expr, int64_t& out) const;
+    [[nodiscard]] std::optional<int64_t> evaluateRoutingExpression (const YdspExpr& expr, const char* what);
     void validateConstantIndex (const YdspExpr& expr, int length);
 
     void analyzeFunctionBodies (YdspAnalyzedProcessor& proc);

@@ -320,21 +320,42 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             break;
         }
 
+        case YdspStmtKind::cancelStmt:
         case YdspStmtKind::emitStmt:
         {
-            const auto* shape = findEventShape (stmt.shapeName, processor.customEventShapes);
+            if (! isEventHandler && sampleIndex < 0)
+            {
+                diagnostics.addError (stmt.location, "emit is not allowed in init or block-mode process (only in the per-sample process body or an event handler)");
+                break;
+            }
 
+            const auto endpoint = std::find_if (processor.outputEvents.begin(), processor.outputEvents.end(), [&] (const auto* output) { return output->name == stmt.endpointName; });
+            if (endpoint == processor.outputEvents.end())
+            {
+                diagnostics.addError (stmt.location, "Unknown emit target '" + stmt.endpointName + "'");
+                break;
+            }
+
+            const auto endpointIndex = static_cast<int> (endpoint - processor.outputEvents.begin());
+            const auto offsetField = static_cast<int> (offsetof (YdspEventContext, sampleOffset));
+            const auto sampleOffset = isEventHandler
+                                         ? emitInst ({ YdspIrOp::loadEventFieldI, newValue (YdspValueType::int32Type), -1, -1, -1, offsetField })
+                                         : sampleIndex;
+
+            if (stmt.kind == YdspStmtKind::cancelStmt)
+            {
+                emitInst ({ YdspIrOp::emitEvent, -1, sampleOffset, -1, -1, endpointIndex, 0.0, 0 });
+                break;
+            }
+
+            const auto* shape = findEventShape (stmt.shapeName, processor.customEventShapes);
             if (shape == nullptr)
             {
                 diagnostics.addError (stmt.location, "Unknown event shape '" + stmt.shapeName + "'");
                 break;
             }
 
-            if (! isEventHandler && sampleIndex < 0)
-            {
-                diagnostics.addError (stmt.location, "emit is not allowed in init or block-mode process (only in the per-sample process body or an event handler)");
-                break;
-            }
+            const auto delay = stmt.value != nullptr ? lowerExpr (*stmt.value) : -1;
 
             for (const auto& [fieldName, valueExpr] : stmt.emitFields)
             {
@@ -387,26 +408,8 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                             field.byteOffset });
             }
 
-            int endpointIndex = -1;
-
-            for (size_t i = 0; i < processor.outputEvents.size(); ++i)
-            {
-                if (processor.outputEvents[i]->name == stmt.endpointName)
-                {
-                    endpointIndex = static_cast<int> (i);
-                    break;
-                }
-            }
-
-            if (endpointIndex < 0)
-            {
-                diagnostics.addError (stmt.location, "Unknown emit target '" + stmt.endpointName + "'");
-                break;
-            }
-
-            const auto sampleOffset = isEventHandler
-                                         ? emitInst ({ YdspIrOp::loadEventFieldI, newValue (YdspValueType::int32Type), -1, -1, -1, static_cast<int> (offsetof (YdspEventContext, sampleOffset)) })
-                                         : sampleIndex;
+            if (delay >= 0)
+                emitInst ({ YdspIrOp::storeEventFieldI, -1, delay, -1, -1, offsetField });
 
             emitInst ({ YdspIrOp::emitEvent, -1, sampleOffset, -1, -1, endpointIndex, 0.0, static_cast<int64_t> (shape->shape) });
 
@@ -606,14 +609,16 @@ YdspIrBuilder::VectorLanes YdspIrBuilder::lowerVector (const YdspExpr& expr)
 void YdspIrBuilder::bindStruct (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value)
 {
     const auto fields = lowerStruct (structure, value);
+    const auto& leaves = processor.scalarFields (structure);
     for (size_t i = 0; i < fields.size(); ++i)
-        destination[name + "." + structure.fields[i].name] = fields[i];
+        destination[name + "." + leaves[i].name] = fields[i];
 }
 
 std::vector<int> YdspIrBuilder::lowerStruct (const YdspStructDecl& structure, const YdspExpr* value)
 {
     std::vector<int> fields;
-    fields.reserve (structure.fields.size());
+    const auto& leaves = processor.scalarFields (structure);
+    fields.reserve (leaves.size());
     if (value != nullptr && value->kind == YdspExprKind::call && value->functionIndex >= 0)
     {
         lowerFunctionCall (*value, &fields);
@@ -623,17 +628,37 @@ std::vector<int> YdspIrBuilder::lowerStruct (const YdspStructDecl& structure, co
     const bool indexed = value != nullptr && value->kind == YdspExprKind::index;
     const auto index = indexed ? lowerExpr (*value->children[1]) : -1;
     const auto* source = indexed ? value->children[0].get() : value;
-
-    for (size_t i = 0; i < structure.fields.size(); ++i)
+    const auto path = source != nullptr ? dottedPathOf (*source) : String();
+    if (source != nullptr && source->kind == YdspExprKind::member && path.isEmpty())
     {
-        const auto& field = structure.fields[i];
+        const auto& parent = *source->children[0];
+        const auto slots = lowerStruct (*findStructDecl (parent.structName), &parent);
+        const auto offset = static_cast<size_t> (source->integer);
+        if (offset + leaves.size() > slots.size())
+            return {};
+        return { slots.begin() + offset, slots.begin() + offset + leaves.size() };
+    }
+
+    const bool constructing = source != nullptr && source->kind == YdspExprKind::call;
+    const auto& inputs = constructing ? structure.fields : leaves;
+    for (size_t i = 0; i < inputs.size(); ++i)
+    {
+        const auto& field = inputs[i];
+        if (field.structName.isNotEmpty())
+        {
+            const auto child = lowerStruct (*findStructDecl (field.structName), source->children[i].get());
+            if (child.empty())
+                return {};
+            fields.insert (fields.end(), child.begin(), child.end());
+            continue;
+        }
         const auto type = toStorageType (field.type);
         int initial;
         if (source == nullptr)
             initial = isFloatValueType (type) ? emitConstFFor (0.0, type) : emitConstIFor (0, type);
-        else if (source->kind == YdspExprKind::call)
+        else if (constructing)
             initial = coerceTo (lowerExpr (*source->children[i]), type);
-        else if (const auto it = locals.find (source->text + "." + field.name); it != locals.end())
+        else if (const auto it = locals.find (path + "." + field.name); it != locals.end())
             initial = it->second;
         else
         {
@@ -678,8 +703,10 @@ void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
         // Snapshot all fields before updating any of them, e.g. p = Pair (p.y, p.x).
         const auto& structure = *findStructDecl (stmt.value->structName);
         const auto fields = lowerStruct (structure, stmt.value.get());
+        const auto& leaves = processor.scalarFields (structure);
+        const auto path = dottedPathOf (target);
         for (size_t i = 0; i < fields.size(); ++i)
-            assignLocal (lowerIdentifier (target.text + "." + structure.fields[i].name, target.location), fields[i]);
+            assignLocal (lowerIdentifier (path + "." + leaves[i].name, target.location), fields[i]);
         return;
     }
     const auto value = lowerExpr (*stmt.value);

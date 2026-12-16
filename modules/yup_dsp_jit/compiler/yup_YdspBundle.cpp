@@ -30,10 +30,10 @@ namespace
 constexpr int ydspBundleFormatVersion = 2;
 constexpr int ydspProjectBundleFormatVersion = 3;
 constexpr int ydspSampleBundleFormatVersion = 4;
-constexpr int ydspBundleLanguageVersion = 7;
-constexpr int ydspBundleRuntimeAbiVersion = 8;
-constexpr int ydspBundleNativeAbiVersion = 7;
-constexpr int ydspBundleCodegenRevision = 20;
+constexpr int ydspBundleLanguageVersion = 8;
+constexpr int ydspBundleRuntimeAbiVersion = 9;
+constexpr int ydspBundleNativeAbiVersion = 8;
+constexpr int ydspBundleCodegenRevision = 21;
 constexpr int ydspBundleLegacyLanguageVersion = 2;
 
 constexpr uint32_t fourCC (char a, char b, char c, char d)
@@ -494,7 +494,7 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
                 || body.readInt() != ydspBundleRuntimeAbiVersion
                 || body.readInt() != ydspBundleNativeAbiVersion
                 || body.readInt() != ydspBundleCodegenRevision)
-                return makeResultValueFail ("YdspBundle: incompatible language, runtime ABI or codegen revision");
+                return makeResultValueFail ("YdspBundle: incompatible language, runtime ABI or codegen revision; regenerate the bundle with the current compiler");
 
             metadataFound = true;
 

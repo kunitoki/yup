@@ -282,7 +282,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
         int latest = 0;
 
         for (const auto& edge : graph.edges)
-            if (edge.dstNode == index && edge.srcNode >= 0)
+            if (edge.dstNode == index && edge.srcNode >= 0 && ! graph.readsHistory (edge))
                 latest = std::max (latest, nodeArtifactOut[static_cast<size_t> (edge.srcNode)]);
 
         nodeArtifactIn[static_cast<size_t> (index)] = latest;
@@ -303,17 +303,29 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
     // ---- Connected convex DAG component discovery ----
     std::vector<int> compOf (static_cast<size_t> (initialNodeCount));
     std::vector<std::vector<int>> compMembers (static_cast<size_t> (initialNodeCount));
+    std::vector<bool> runtimeFeedback (graph.feedbackGroup.size());
+
+    for (const auto& edge : graph.edges)
+        if (edge.fromVoiceMix && edge.srcNode >= 0 && inFeedback (edge.srcNode))
+            runtimeFeedback[static_cast<size_t> (graph.feedbackGroup[static_cast<size_t> (edge.srcNode)])] = true;
 
     for (int i = 0; i < initialNodeCount; ++i)
     {
         const auto& node = graph.nodes[static_cast<size_t> (i)];
-        if (inFeedback (i) && ! isNodeFusable (i))
+        const auto group = inFeedback (i) ? graph.feedbackGroup[static_cast<size_t> (i)] : i;
+        if (inFeedback (i))
         {
-            error (program.ast->graphs.front().location, "Graph feedback requires sample processors at graph rate without events, activity or declared latency: '" + node.instanceName + "'");
-            return;
+            const auto* processor = program.findProcessor (node.processor);
+            if (processor == nullptr || processor->mode != YdspProcessMode::sample || processor->declaredLatencySamples != 0)
+            {
+                error (program.ast->graphs.front().location, "Graph feedback requires sample processors without declared latency: '" + node.instanceName + "'");
+                return;
+            }
+
+            if (! isNodeFusable (i) || node.voiceGroupIndex != graph.nodes[static_cast<size_t> (group)].voiceGroupIndex)
+                runtimeFeedback[static_cast<size_t> (group)] = true;
         }
 
-        const auto group = inFeedback (i) ? graph.feedbackGroup[static_cast<size_t> (i)] : i;
         compOf[static_cast<size_t> (i)] = group;
         compMembers[static_cast<size_t> (group)].push_back (i);
     }
@@ -529,6 +541,9 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
 
     for (int c = 0; c < initialNodeCount; ++c)
     {
+        if (inFeedback (c) && runtimeFeedback[static_cast<size_t> (c)])
+            continue;
+
         if (compMembers[static_cast<size_t> (c)].empty() || (compMembers[static_cast<size_t> (c)].size() < 2 && ! inFeedback (c)))
             continue;
 
@@ -699,11 +714,6 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
                 term.srcMember = sm;
                 term.srcStream = edge.srcStream;
                 term.delaySamples = edge.delaySamples;
-                if (term.delaySamples > YdspAnalyzedProcessor::maxDelay)
-                {
-                    error (members[static_cast<size_t> (sm)].decl->location, "Graph feedback delay exceeds the maximum of " + String (YdspAnalyzedProcessor::maxDelay) + " samples");
-                    return;
-                }
                 inputTerms[static_cast<size_t> (dm)][static_cast<size_t> (edge.dstStream)].push_back (term);
                 outputUsedInternally[static_cast<size_t> (sm)][static_cast<size_t> (edge.srcStream)] = true;
             }
@@ -1021,6 +1031,9 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
                 copy.name = ydspRenamedTo (member.renames, structDecl.name);
                 copy.location = structDecl.location;
                 copy.fields = structDecl.fields; // field names belong to the type
+                for (auto& field : copy.fields)
+                    if (field.structName.isNotEmpty())
+                        field.structName = ydspRenamedTo (member.renames, field.structName);
                 fused->structs.push_back (std::move (copy));
             }
 

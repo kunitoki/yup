@@ -235,27 +235,25 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
         case YdspStmtKind::assign:
         {
             YdspSymbolInfo info;
-            if (stmt.target->kind == YdspExprKind::identifier && findSymbol (stmt.target->text, info)
-                && (info.vectorWidth != 0 || (info.kind == YdspSymbolKind::local && info.structType != nullptr)))
+            if (stmt.target->kind == YdspExprKind::identifier && findSymbol (stmt.target->text, info) && info.vectorWidth != 0)
             {
                 if (info.isLet)
                     error (stmt.location, "Cannot assign to the immutable local '" + stmt.target->text + "'");
-                if (info.vectorWidth != 0)
-                {
-                    analyzeValue (*stmt.value, proc);
-                    if (stmt.value->vectorWidth != info.vectorWidth)
-                        error (stmt.location, "Assignment does not match the target vector width");
-                }
-                else
-                {
-                    if (stmt.value != nullptr)
-                        analyzeValue (*stmt.value, proc, nullptr, true);
-                    if (stmt.value == nullptr || stmt.value->structName != info.structType->name)
-                        error (stmt.location, "Expected a value of struct type '" + info.structType->name + "'");
-                }
+                analyzeValue (*stmt.value, proc);
+                if (stmt.value->vectorWidth != info.vectorWidth)
+                    error (stmt.location, "Assignment does not match the target vector width");
                 break;
             }
             const auto targetType = analyzeLvalue (*stmt.target, proc);
+
+            if (stmt.target->structName.isNotEmpty())
+            {
+                if (stmt.value != nullptr)
+                    analyzeValue (*stmt.value, proc, nullptr, true);
+                if (stmt.value == nullptr || stmt.value->structName != stmt.target->structName)
+                    error (stmt.location, "Expected a value of struct type '" + stmt.target->structName + "'");
+                break;
+            }
 
             if (stmt.value != nullptr)
             {
@@ -354,6 +352,7 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
             break;
         }
 
+        case YdspStmtKind::cancelStmt:
         case YdspStmtKind::emitStmt:
         {
             if (isInitMode || isBlockMode)
@@ -361,6 +360,15 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
                 error (stmt.location, "emit is not allowed in init or block-mode process (only in the per-sample process body or an event handler)");
                 break;
             }
+
+            if (std::none_of (proc.outputEvents.begin(), proc.outputEvents.end(), [&] (const auto* endpoint) { return endpoint->name == stmt.endpointName; }))
+                error (stmt.location, "Unknown emit target '" + stmt.endpointName + "'");
+
+            if (stmt.kind == YdspStmtKind::cancelStmt)
+                break;
+
+            if (stmt.value != nullptr && analyzeExpr (*stmt.value, proc) != YdspValueType::int32Type)
+                error (stmt.value->location, "Emit delay must be int32 (host samples)");
 
             const auto* shapeDesc = findEventShape (stmt.shapeName, proc.customEventShapes);
 
@@ -402,18 +410,6 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
                 if (! canCoerce (valueType, field->type) && ! isAdaptableTo (*valueExpr, field->type))
                     error (valueExpr->location, "Cannot pass a '" + typeName (valueType) + "' value for emit field '" + fieldName + "' of type '" + typeName (field->type) + "' (use an explicit cast)");
             }
-
-            const YdspEndpointDecl* endpoint = nullptr;
-
-            for (const auto* candidate : proc.outputEvents)
-                if (candidate->name == stmt.endpointName)
-                {
-                    endpoint = candidate;
-                    break;
-                }
-
-            if (endpoint == nullptr)
-                error (stmt.location, "Unknown emit target '" + stmt.endpointName + "'");
 
             break;
         }
@@ -513,18 +509,31 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
         case YdspExprKind::member:
         {
-            if (! expr.children.empty() && expr.children[0]->kind == YdspExprKind::call)
+            const auto memberType = [&] (const YdspStructField& field)
             {
-                auto& call = *expr.children[0];
-                analyzeValue (call, proc, nullptr, true);
-                if (const auto* structure = findStruct (call.structName))
+                expr.structName = field.structName;
+                if (! allowStruct && expr.structName.isNotEmpty())
+                    error (expr.location, "Struct field '" + expr.text + "' cannot be used in a scalar expression");
+                return toValueType (field.type);
+            };
+
+            if (! expr.children.empty() && (expr.children[0]->kind == YdspExprKind::call || expr.children[0]->kind == YdspExprKind::member))
+            {
+                auto& base = *expr.children[0];
+                analyzeValue (base, proc, nullptr, true);
+                if (const auto* structure = findStruct (base.structName))
                 {
-                    for (size_t i = 0; i < structure->fields.size(); ++i)
-                        if (structure->fields[i].name == expr.text)
+                    size_t offset = 0;
+                    for (const auto& field : structure->fields)
+                    {
+                        if (field.name == expr.text)
                         {
-                            expr.integer = static_cast<int64> (i);
-                            return toValueType (structure->fields[i].type);
+                            expr.integer = static_cast<int64> (offset);
+                            return memberType (field);
                         }
+                        const auto* child = findStruct (field.structName);
+                        offset += child == nullptr ? 1 : proc.scalarFields (*child).size();
+                    }
                     error (expr.location, "Struct '" + structure->name + "' has no field '" + expr.text + "'");
                 }
                 else
@@ -565,7 +574,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
                 return YdspValueType::float32Type;
             }
 
-            return toValueType (field->type);
+            return memberType (*field);
         }
 
         case YdspExprKind::unary:
@@ -1138,6 +1147,8 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (YdspExpr& expr
             case YdspSymbolKind::local:
                 if (info.isLet)
                     error (expr.location, "Cannot assign to the immutable local '" + expr.text + "'");
+                if (info.structType != nullptr)
+                    expr.structName = info.structType->name;
 
                 return info.type;
 
@@ -1280,11 +1291,30 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (YdspExpr& expr
 
     if (expr.kind == YdspExprKind::member)
     {
-        if (! expr.children.empty() && expr.children[0]->kind == YdspExprKind::index
-            && ! expr.children[0]->children.empty())
+        if (expr.children.empty())
+            return std::nullopt;
+
+        const auto* root = &expr;
+        while (root->kind == YdspExprKind::member && ! root->children.empty())
+            root = root->children.front().get();
+        YdspSymbolInfo local;
+        if (root->kind == YdspExprKind::identifier && findSymbol (root->text, local)
+            && local.kind == YdspSymbolKind::local && local.structType != nullptr)
+        {
+            if (local.isLet)
+                error (expr.location, "Cannot assign to the immutable local '" + root->text + "'");
+            return analyzeValue (expr, proc, nullptr, true);
+        }
+        if (root->kind == YdspExprKind::call || expr.children.front()->kind == YdspExprKind::member)
+        {
+            error (expr.location, "Invalid struct assignment target");
+            return std::nullopt;
+        }
+
+        if (expr.children[0]->kind == YdspExprKind::index && ! expr.children[0]->children.empty())
             analyzeArrayIndex (*expr.children[0]->children[1], proc);
 
-        if (isEventHandlerMode && ! expr.children.empty() && expr.children[0]->kind == YdspExprKind::identifier)
+        if (isEventHandlerMode && expr.children[0]->kind == YdspExprKind::identifier)
         {
             YdspSymbolInfo info;
 
@@ -1295,18 +1325,11 @@ std::optional<YdspValueType> YdspSemanticAnalyzer::analyzeLvalue (YdspExpr& expr
             }
         }
 
-        if (expr.children.empty())
-            return std::nullopt;
-
         const YdspStateDecl* state = nullptr;
         const YdspStructField* field = nullptr;
 
         if (resolveStructField (*expr.children[0], expr.text, state, field))
         {
-            YdspSymbolInfo info;
-            if (state == nullptr && findSymbol (expr.children[0]->text, info) && info.isLet)
-                error (expr.location, "Cannot assign to the immutable local '" + expr.children[0]->text + "'");
-
             if (field->arraySize > 0)
             {
                 error (expr.location, "Array field '" + expr.text + "' must be indexed when assigned");

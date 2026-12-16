@@ -42,6 +42,32 @@ struct LibraryNames
         if (name.isNotEmpty() && (constants.contains (name) || enums.contains (name.upToLastOccurrenceOf (".", false, false))))
             name = nsPrefix + "." + name;
     }
+
+    void qualifyRouting (YdspExpr& expr, const String& nsPrefix) const
+    {
+        auto name = dottedPathOf (expr);
+        if (name.isNotEmpty())
+        {
+            qualifyGraphInteger (name, nsPrefix);
+            expr.kind = YdspExprKind::identifier;
+            expr.text = std::move (name);
+            expr.children.clear();
+            return;
+        }
+
+        for (auto& child : expr.children)
+            qualifyRouting (*child, nsPrefix);
+    }
+
+    void qualifyRouting (YdspRoutingExpr& expr, const String& nsPrefix) const
+    {
+        if (expr == nullptr)
+            return;
+
+        auto copy = YdspExprFactory::clone (*expr);
+        qualifyRouting (*copy, nsPrefix);
+        expr = std::move (copy);
+    }
 };
 
 void qualifyLibraryNames (YdspExpr& expr, const LibraryNames& names, const String& nsPrefix)
@@ -53,8 +79,8 @@ void qualifyLibraryNames (YdspExpr& expr, const LibraryNames& names, const Strin
     if (expr.kind == YdspExprKind::graphLeaf)
     {
         if (! expr.children.empty())
-            names.qualifyGraphInteger (expr.children.front()->text, nsPrefix);
-        else if (names.processors.contains (expr.text))
+            return names.qualifyRouting (*expr.children.front(), nsPrefix);
+        if (names.processors.contains (expr.text))
             expr.text = nsPrefix + "." + expr.text;
     }
 
@@ -136,7 +162,7 @@ YdspEndpointDecl cloneEndpoint (const YdspEndpointDecl& endpoint)
     copy.type = endpoint.type;
     copy.name = endpoint.name;
     copy.channelCount = endpoint.channelCount;
-    copy.channelCountName = endpoint.channelCountName;
+    copy.channelCountExpr = endpoint.channelCountExpr;
     copy.location = endpoint.location;
     copy.defaultValue = endpoint.defaultValue != nullptr ? YdspExprFactory::clone (*endpoint.defaultValue) : nullptr;
     copy.annotations = endpoint.annotations;
@@ -233,7 +259,7 @@ YdspNodeDecl cloneNode (const YdspNodeDecl& node)
     copy.processorName = node.processorName;
     copy.location = node.location;
     copy.arraySize = node.arraySize;
-    copy.arraySizeName = node.arraySizeName;
+    copy.arraySizeExpr = node.arraySizeExpr;
     copy.voiceCount = node.voiceCount;
     copy.rateMultiplier = node.rateMultiplier;
     copy.rateDivider = node.rateDivider;
@@ -406,15 +432,15 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
 
         for (auto& endpoint : importedGraph.endpoints)
         {
-            names.qualifyGraphInteger (endpoint.channelCountName, nsPrefix);
+            names.qualifyRouting (endpoint.channelCountExpr, nsPrefix);
             if (endpoint.defaultValue != nullptr)
                 qualifyLibraryNames (*endpoint.defaultValue, names, nsPrefix);
         }
         for (auto& edge : importedGraph.connections)
-            for (auto* indices : { &edge.sourceNames, &edge.destNames })
+            for (auto* indices : { &edge.sourceIndices, &edge.destIndices })
             {
-                names.qualifyGraphInteger (indices->node, nsPrefix);
-                names.qualifyGraphInteger (indices->channel, nsPrefix);
+                names.qualifyRouting (indices->node, nsPrefix);
+                names.qualifyRouting (indices->channel, nsPrefix);
             }
         if (importedGraph.algebraRoot != nullptr)
         {
@@ -429,7 +455,7 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
         for (auto& node : importedGraph.nodes)
         {
             node.processorName = nsPrefix + "." + node.processorName;
-            names.qualifyGraphInteger (node.arraySizeName, nsPrefix);
+            names.qualifyRouting (node.arraySizeExpr, nsPrefix);
 
             for (auto& [paramName, valueExpr] : node.overrides)
                 if (valueExpr != nullptr)
@@ -1399,6 +1425,8 @@ YdspGraphDescription describeGraph (const YdspAnalyzedGraph& graph)
         described.instanceName = node.instanceName;
         described.voiceCount = node.voiceCount;
         described.voiceGroupIndex = node.voiceGroupIndex;
+        if (! graph.feedbackRegion.empty())
+            described.feedbackRegion = graph.feedbackRegion[description.nodes.size()];
         described.isEventDriven = node.isEventDriven;
         described.isMidiOnly = node.isMidiOnly;
         described.voiceMode = node.voiceMode;
@@ -1454,7 +1482,7 @@ YdspGraphDescription describeGraph (const YdspAnalyzedGraph& graph)
     // analyzed graph so the fusion predicate keeps its meaning and the pass
     // stays idempotent; the ring does not care which is which.
     for (const auto& edge : graph.edges)
-        description.edges.push_back ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples + edge.compensationSamples });
+        description.edges.push_back ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples + edge.compensationSamples, edge.fromVoiceMix });
 
     for (const auto& edge : graph.valueEdges)
         description.valueEdges.push_back ({ edge.srcParam, edge.dstNode, edge.dstParam });
@@ -1565,6 +1593,8 @@ public:
             put ("node.processor = " + String (node.processor) + ";");
             put ("node.voiceCount = " + String (node.voiceCount) + ";");
             put ("node.voiceGroupIndex = " + String (node.voiceGroupIndex) + ";");
+            if (node.feedbackRegion >= 0)
+                put ("node.feedbackRegion = " + String (node.feedbackRegion) + ";");
             put ("node.isEventDriven = " + boolean (node.isEventDriven) + ";");
             put ("node.isMidiOnly = " + boolean (node.isMidiOnly) + ";");
             put ("node.voiceMode = " + enumeration ("VoiceMode", static_cast<int> (node.voiceMode)) + ";");
@@ -1604,7 +1634,7 @@ public:
             put ("description.outputValueNames.push_back (" + text (name) + ");");
 
         for (const auto& edge : description.edges)
-            put ("description.edges.push_back ({ " + list ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples }) + " });");
+            put ("description.edges.push_back ({ " + list ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples }) + ", " + boolean (edge.fromVoiceMix) + " });");
 
         for (const auto& edge : description.valueEdges)
             put ("description.valueEdges.push_back ({ " + list ({ edge.srcParam, edge.dstNode, edge.dstParam }) + " });");

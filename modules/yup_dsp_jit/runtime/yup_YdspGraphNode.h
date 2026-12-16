@@ -85,6 +85,16 @@ struct YdspGraphNode
     bool hasIntraGroupOutputs = false;
     bool handledAsBatchThisBlock = false;
 
+    struct FeedbackVoice
+    {
+        std::vector<size_t> callOrder;
+        size_t nextCall = 0;
+    };
+
+    int feedbackRegion = -1;
+    std::vector<FeedbackVoice> feedbackVoices;
+    size_t nextAutomation = 0;
+
     struct EventInputBinding
     {
         // Position of this node's own declared `input event` endpoint,
@@ -113,7 +123,7 @@ struct YdspGraphNode
     struct RoutedEventEdge
     {
         int dstNode = -1;            // -1 = graph boundary (deliver to host midiOut)
-        int dstEventInputIndex = -1; // valid only when dstNode >= 0 (see below)
+        int dstEventInputIndex = -1; // local input or graph output slot
         int compensationSamples = 0;
     };
 
@@ -121,9 +131,10 @@ struct YdspGraphNode
 
     struct CarriedEventEntry
     {
-        int sampleOffset = 0;        // remaining compensated offset relative to the next block's start
+        int64_t sampleOffset = 0;
+        int endpointIndex = -1;      // non-negative until a delayed emit is routed
         int dstNode = -1;            // -1 = graph boundary (deliver to host midiOut)
-        int dstEventInputIndex = -1; // valid only when dstNode >= 0 (see RoutedEventEdge above)
+        int dstEventInputIndex = -1; // local input or graph output slot
         int64_t shapeTag = 0;
         YdspEventContext fields {}; // snapshot of the emitted record's fields, same as YdspOutputEventQueue::Entry::fields
     };
@@ -214,7 +225,7 @@ struct YdspGraphNode
 
     int rateMultiplier = 1;
     int rateDivider = 1;
-    std::unique_ptr<YdspRateConverter> rateConverter; // null for a node at the rate of the graph
+    std::vector<YdspRateConverter> rateConverters; // one per voice, empty at the graph rate
 };
 
 } // namespace detail

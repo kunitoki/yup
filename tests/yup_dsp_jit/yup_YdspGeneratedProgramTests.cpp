@@ -36,6 +36,7 @@
 #include "YdspInverseFftPatch.h"
 #include "YdspNeuralPatch.h"
 #include "YdspPowerPatch.h"
+#include "YdspRateFeedback.h"
 #include "YdspSamplerPatch.h"
 #include "YdspTestPatch.h"
 #include "YdspTransportPatch.h"
@@ -595,6 +596,72 @@ TEST_F (YdspGeneratedProgramTests, VoiceFeedbackContinuesAcrossStaggeredNotes)
     ASSERT_TRUE (file.existsAsFile());
     YdspCompiler compiler;
     check (compiler.compile (file.loadFileAsString()));
+}
+
+TEST_F (YdspGeneratedProgramTests, MixedRateFeedbackReturnsTheBankSumAcrossUnevenBlocks)
+{
+    auto instance = YdspPatch::fromGenerated<YdspRateFeedback>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    auto& graph = *instance.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 127).wasOk());
+    const YdspNoteEvent notes[] {
+        { YdspEventShape::noteOn, 0, 0, 1, 0, 60.0f, 1.0f },
+        { YdspEventShape::noteOn, 0, 2, 2, 0, 60.0f, 0.5f }
+    };
+    float samples[127] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, 3 };
+    request.noteEvents = notes;
+    ASSERT_EQ (YdspProcessResult::ok, graph.process (request));
+    for (int i = 0; i < 24; ++i)
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 127 }));
+
+    // At DC the return is shared by both voices: y = 1.5 + 2 * 0.25 * y.
+    EXPECT_NEAR (3.0f, samples[126], 0.005f);
+    graph.reset();
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 127 }));
+    for (const auto sample : samples)
+        EXPECT_EQ (0.0f, sample);
+}
+
+TEST_F (YdspGeneratedProgramTests, DelayedPacketsPreserveBitsAndOffsetsAcrossBlocks)
+{
+    auto instance = YdspPatch::fromGenerated<YdspTransportPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    auto& graph = *instance.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 5).wasOk());
+
+    float audio[6][5] {};
+    YdspOutputBuffer outputs[6];
+    for (int i = 0; i < 6; ++i)
+        outputs[i] = Span<float> (audio[i]);
+    const uint8 bytes[] { 0xf0, 0x7d, 1, 2, 3, 4, 0xf7 };
+    MidiBuffer midi, out;
+    midi.addEvent (bytes, sizeof (bytes), 4);
+    out.ensureSize (graph.getMidiOutputBufferSizeBytes());
+    const MidiBuffer* inputs[] { &midi };
+    const YdspUmpEvent packets[] { { 0, 4, { 0x50100000, 0x7f800001, 0x80000000, 0xffffffff } } };
+    YdspUmpEvent storage[1];
+    YdspUmpOutput result { storage };
+    YdspProcessRequest request { {}, outputs, 5, inputs, {}, &out };
+    request.umpEvents = packets;
+    request.umpOut = &result;
+    ASSERT_EQ (YdspProcessResult::ok, graph.process (request));
+    EXPECT_EQ (0u, result.count);
+    EXPECT_TRUE (out.isEmpty());
+
+    request.eventInputs = {};
+    request.umpEvents = {};
+    request.numSamples = 3;
+    ASSERT_EQ (YdspProcessResult::ok, graph.process (request));
+    ASSERT_EQ (1u, result.count);
+    EXPECT_EQ (2, storage[0].sampleOffset);
+    EXPECT_EQ (packets[0].words, storage[0].words);
+    ASSERT_EQ (1, out.getNumEvents());
+    const auto event = *out.begin();
+    EXPECT_EQ (1, event.samplePosition);
+    ASSERT_EQ (sizeof (bytes), event.numBytes);
+    EXPECT_TRUE (std::equal (std::begin (bytes), std::end (bytes), event.data));
 }
 
 TEST_F (YdspGeneratedProgramTests, ScheduledNoteCapturesSameFrameTransportChangeAcrossBlocks)

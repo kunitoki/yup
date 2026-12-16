@@ -137,9 +137,9 @@ public:
             thread).
         @param maxAutomationPerNodePerBlock  fixed capacity of each node's
             per-block pending-automation queue (same overflow semantics).
-        @param maxOutputEventsPerBlock  fixed capacity of each node's
-            per-block output-event queue; overflowing `emit`s are dropped and
-            counted in getDroppedOutputEventCount() (same overflow semantics).
+        @param maxOutputEventsPerBlock  fixed capacity of each node's per-block
+            `emit` and `cancel` queue and, separately, its pending delayed sends
+            and latency tails. Overflow counts in getDroppedOutputEventCount().
         @param maxScheduledEvents  graph-wide capacity for future input events
             across blocks. Preparing again clears the schedule.
 
@@ -170,7 +170,7 @@ public:
         zero-length blocks do not advance the schedule.
 
         Before voice allocation, equal-time scheduled events run in insertion
-        order, then request MIDI in input order, then request note events.
+        order, then request MIDI in input order, then note events, then UMP.
         Returns a nonzero cancellation ID, or zero if unprepared, invalid or
         full. Only overflow increments getDroppedEventCount(). Per-voice limits
         still apply at delivery. Use all scheduling methods exclusively between
@@ -202,8 +202,12 @@ public:
         getEventInputName() order; missing entries or null buffers carry no MIDI.
         Optional noteEvents address individual notes by positive ID per input,
         sorted by nondecreasing in-block sample offset. They bypass MIDI tracking.
-        Each input is routed only to explicitly connected nodes. Optional
-        midiOut collects latency-compensated graph output events.
+        Each input is routed only to explicitly connected nodes. Framed SysEx
+        in eventInputs carries up to 16 seven-bit data bytes. Malformed and
+        oversized messages are dropped, not truncated. Optional umpEvents
+        address the same inputs in nondecreasing host frame order. midiOut
+        collects MIDI including SysEx; umpOut receives raw Universal MIDI
+        Packets. Both outputs are latency compensated.
         All nodes and event handlers start with request.transport, defaulting
         to 120 BPM, stopped, 4/4 and zero positions. Each transportChanges entry
         replaces that snapshot before events at its offset. When playing,
@@ -260,7 +264,8 @@ public:
         flag, that flag currently reads 0, and the voice's key is not held. A
         processor that declares no such flag never sleeps a voice, so this
         returns its full voice count. Rate-changed nodes also stay awake to
-        maintain their converter state. Returns 0 for an unknown node name.
+        maintain their converter state. A bank containing such a member
+        reports its full count. Returns 0 for an unknown node name.
 
         Useful as a voice meter, and the observable side of the voice-skipping
         optimization: this shares the scheduler's predicate exactly, so the
@@ -433,8 +438,8 @@ public:
     int64_t getIntOutputValueBySlot (int slot) const noexcept;
 
     //==============================================================================
-    /** Returns the number of MIDI/automation events dropped so far because a
-        scheduling, per-voice or per-node queue overflowed its fixed capacity.
+    /** Returns the number of dropped input events, including malformed or
+        oversized SysEx and scheduling, per-voice or per-node queue overflow.
 
         The host may log this count to warn the user that the patch is being
         fed more events than it can handle. The count is reset to 0 on prepare()
@@ -445,9 +450,9 @@ public:
     */
     uint64_t getDroppedEventCount() const noexcept;
 
-    /** Returns the number of `emit`ted output events dropped so far because a
-        node's per-block output-event queue overflowed its fixed capacity
-        (`maxOutputEventsPerBlock` on prepare()).
+    /** Returns the number of output commands and sends dropped so far because
+        of a negative delay, invalid SysEx, exhausted UMP output storage or a
+        full command or pending queue (`maxOutputEventsPerBlock` on prepare()).
 
         Unlike getDroppedEventCount(), which reads one graph-wide counter,
         this sums each node's own counter, since every node owns its output-
@@ -552,6 +557,7 @@ private:
     YdspProcessResult checkRequest (const YdspProcessRequest& request);
     void queueBlockEvents (const YdspProcessRequest& request);
     void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
+    void processFeedbackRegion (Span<const int> region, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
 
     //==============================================================================
     // Parameters

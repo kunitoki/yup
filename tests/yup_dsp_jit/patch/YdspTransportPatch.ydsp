@@ -21,6 +21,7 @@
 
 processor Transport {
     input event notes;
+    output event packets;
     output stream out;
     output stream beat;
     output stream bar;
@@ -33,6 +34,14 @@ processor Transport {
     event notes (e: noteOn) {
         captured = hostPlaying ? hostTempo : -hostTempo;
         trigger = hostTimeInSamples;
+    }
+
+    event notes (e: ump) {
+        emit ump (word0: e.word0, word1: e.word1, word2: e.word2, word3: e.word3) -> packets after 3;
+    }
+
+    event notes (e: sysEx) {
+        emit sysEx (size: e.size, word0: e.word0, word1: e.word1, word2: e.word2, word3: e.word3) -> packets after 2;
     }
 
     process {
@@ -49,6 +58,7 @@ processor Transport {
 graph YdspTransportPatch {
     node transport = Transport;
     input transport.notes;
+    output transport.packets;
     output transport.out;
     output transport.beat;
     output transport.bar;

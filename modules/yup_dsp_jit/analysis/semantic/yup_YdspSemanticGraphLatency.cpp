@@ -36,7 +36,7 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
         int latest = 0;
 
         for (const auto& edge : graph.edges)
-            if (edge.dstNode == index && edge.srcNode >= 0)
+            if (edge.dstNode == index && edge.srcNode >= 0 && ! graph.readsHistory (edge))
                 latest = std::max (latest, artifactOut[static_cast<size_t> (edge.srcNode)]);
 
         artifactIn[static_cast<size_t> (index)] = latest;
@@ -53,6 +53,12 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
 
     for (auto& edge : graph.edges)
     {
+        if (graph.readsHistory (edge))
+        {
+            edge.compensationSamples = 0;
+            continue;
+        }
+
         const auto upstream = edge.srcNode >= 0 ? artifactOut[static_cast<size_t> (edge.srcNode)] : 0;
         const auto needed = edge.dstNode >= 0 ? artifactIn[static_cast<size_t> (edge.dstNode)] : graphLatency;
 
@@ -62,6 +68,9 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
 
         if (edge.compensationSamples <= 0)
             continue;
+
+        if (edge.delaySamples > std::numeric_limits<int>::max() - edge.compensationSamples)
+            return error (location, "Combined stream delay exceeds the supported range");
 
         const auto* source = graphStreamEndpoint (graph, edge.srcNode, edge.srcStream, true);
 

@@ -104,10 +104,10 @@ No file lookup or decoder is needed to load the bundle itself.
 
 | Field | Encoding | Current value |
 |---|---|---|
-| Language version | int32 | 7 |
-| Graph/runtime ABI | int32 | 8 |
-| Native ABI | int32 | 7 |
-| Codegen revision | int32 | 20 |
+| Language version | int32 | 8 |
+| Graph/runtime ABI | int32 | 9 |
+| Native ABI | int32 | 8 |
+| Codegen revision | int32 | 21 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
 | Has WebAssembly | byte | 0 or 1 |
@@ -118,6 +118,12 @@ No file lookup or decoder is needed to load the bundle itself.
 loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
+
+Language version 8 adds nested value structs, graph index expressions,
+scheduled emits, SysEx and UMP. Graph/runtime ABI 9 adds feedback regions
+and expands the handler table. Native ABI 8, kernel ABI 7 and codegen
+revision 21 account for the shifted custom event tags and the delay in
+event staging. Regenerate bundles and C11 patches, including their metadata.
 
 Language version 7 adds `noteId` to note and expression events and permits
 event handlers on single-voice rate-changed processors. Regenerate older

@@ -567,7 +567,7 @@ one field of every instance with unit stride.
 
 #### Struct values
 
-A processor-local struct with one or more scalar fields can be a local
+A processor-local struct with one or more scalar or value-struct fields can be a local
 variable, a by-value argument or the result of a function in that processor:
 
 ```ydsp
@@ -599,6 +599,24 @@ directly to another function (`sum (make (in))`) or read a field (`make (in).x`)
 The compiler lowers copies and returns to scalar values in both JIT and C11
 output. Array fields remain state-only. Structs cannot be endpoints or tuple
 components.
+
+Nest structs to group related values without flattening helper signatures:
+
+```ydsp
+struct Position { int index; }
+struct Window { Position head; int offset; }
+func windowAt (i: int): Window { return Window (Position (i), 0); }
+func advance (w: Window): Position {
+    w.head.index = w.head.index + 1;
+    return w.head;
+}
+```
+
+`advance (windowAt (3)).index` is `4`. You can also read `windowAt (3).head.index`
+or replace an entire nested field (`w.head = Position (0)`) on a mutable copy.
+Each nested argument must have the declared struct type. Nested structs are
+by-value only, not persistent state. They must be nonrecursive, contain no
+arrays and expand to at most 16 struct levels and 256 scalar fields.
 
 ### 2.3 Process bodies
 
@@ -1496,7 +1514,7 @@ processor Voice {
 
 #### Shapes and payload fields
 
-The seven built-in shapes are:
+The built-in shapes are:
 
 | Shape | Fields | Source |
 |-------|--------|--------|
@@ -1507,8 +1525,10 @@ The seven built-in shapes are:
 | `slide` | `.slide` | CC74 / MPE Y |
 | `controlChange` | `.control` (`int`), `.value` | any CC |
 | `programChange` | `.program` (`int`) | program change |
+| `sysEx` | `.size`, `.word0` through `.word3` (all `int`) | framed MIDI 1.0 System Exclusive |
+| `ump` | `.word0` through `.word3` (all `int`) | Universal MIDI Packet |
 
-All seven shapes also carry `.channel` (zero-based `int`). The first five
+The first seven shapes also carry `.channel` (zero-based `int`). The first five
 carry `.noteId` (`int`), the note's identity, not its `voiceIndex`. For MIDI
 and MPE this is `MPENote::noteID`, which can repeat on a later key press.
 
@@ -1528,6 +1548,58 @@ node carries `.bendSemitones == 0` unless the emitter wrote one.
 Polyphonic aftertouch is *not* a separate shape: it folds into the affected
 note's `pressure`, so a patch handles per-note and channel aftertouch with
 one handler.
+
+#### SysEx and Universal MIDI Packets
+
+Use ordinary event endpoints to inspect or forward packets without allocating
+notes. This relay forwards only non-commercial SysEx (manufacturer ID 125)
+and passes all UMPs unchanged:
+
+```ydsp
+processor Relay {
+    input event midi;
+    output event bus;
+    event midi (e: sysEx) {
+        if (e.size > 0 && (e.word0 >> 24) == 125) {
+            emit sysEx (size: e.size, word0: e.word0, word1: e.word1,
+                        word2: e.word2, word3: e.word3) -> bus;
+        }
+    }
+    event midi (e: ump) {
+        emit ump (word0: e.word0, word1: e.word1, word2: e.word2, word3: e.word3) -> bus;
+    }
+    process {}
+}
+```
+
+Supply complete `F0 ... F7` messages in the host's `eventInputs` MIDI buffers.
+`size` counts **0 to 16 seven-bit data bytes**, excluding framing. Each word
+holds four bytes, first byte in bits 31-24, padded with zeros on input.
+`midiOut` restores framing. Missing terminators, oversized messages and
+non-data bytes drop the whole message, not a truncated prefix. Reserve
+`graph.getMidiOutputBufferSizeBytes()` bytes before real-time processing.
+
+UMP uses a separate span on the same graph inputs. Words are native integers
+in packet order. The top nibble of `word0` determines the length (one to
+four words); unused words read as zero. No MIDI conversion or reassembly is
+performed. Use shifts and masks such as `(e.word0 >> 28) & 15` for the type.
+
+```cpp
+const yup::YdspUmpEvent packets[] { { 0, 3, { 0x40903c00, 0xffff0000 } } };
+yup::YdspUmpEvent storage[32];
+yup::YdspUmpOutput output { storage };
+request.umpEvents = packets;
+request.umpOut = &output;
+graph.process (request); // at least four frames
+```
+
+Use zero-based event indices in declaration order. Invalid input indices or
+unsorted or out-of-block offsets reject the request. Each successful call
+replaces `storage[0..output.count)` in sample order, with the output index in
+`eventIndex`. Both packet types use normal event timing and queue limits.
+Invalid SysEx input increments `getDroppedEventCount()`. Invalid SysEx emits
+and UMP arrivals beyond the supplied output capacity increment
+`getDroppedOutputEventCount()`. Omit `umpOut` to ignore UMP output.
 
 #### Custom shapes
 
@@ -1611,7 +1683,7 @@ shape it emits). Every declared `output event` endpoint must be connected at
 least once. In a `connection { }` block, a node's `output event` wires to
 another node's `input event` (any name on either side, including the
 polymorphic `midi` input) or to the graph's own `output event` boundary,
-which the host reads back as MIDI:
+which the host reads back as MIDI or UMP:
 
 ```ydsp
 graph G {
@@ -1635,6 +1707,37 @@ delays audio. An inline delay (`[N]`) is not supported on an event
 connection; latency compensation instead aligns an emitted event with the
 already-compensated audio its source node produces in the same block.
 
+#### Scheduling and cancelling emits
+
+Use `after` to snapshot a payload now and send it later. For example, a
+monophonic gate can replace its pending close whenever a new note arrives:
+
+```ydsp
+event midi (e: noteOn) {
+    cancel gate;
+    emit controlChange (control: 64, value: 1.0) -> gate;
+    emit controlChange (control: 64, value: 0.0) -> gate after 4800;
+}
+```
+
+The delay is an `int32` expression in **host samples**, even on a rate-converted
+node. It starts at the current sample or the handler's triggering frame.
+Zero sends immediately. Delays cross any number of blocks; a deadline at the
+end of a block falls on frame zero of the next. Normal latency compensation
+applies after the delay. Equal deadlines on a node preserve scheduling order,
+before new commands at that frame. Ties between commands follow execution order.
+
+`cancel gate;` removes still-future sends on that output across all voices
+of the node. It cannot recall events already due or in latency compensation.
+`reset()` and `prepare()` discard all pending sends.
+
+`prepare()`'s `maxOutputEventsPerBlock` bounds both the commands a node can
+issue in a block (including cancellations) and its separate pending queue.
+Each delayed send uses one pending slot until due or cancelled. Latency
+compensation across a block boundary uses a slot per destination. A full
+queue drops the incoming command or send, never an older one. Drops and
+negative delays increment `getDroppedOutputEventCount()`.
+
 #### Voice banks and voice modes
 
 `node v = Voice[8];` runs eight independent copies of the processor
@@ -1644,7 +1747,10 @@ stereo voice (`output stream outL, outR;`): each is summed across the voices
 on its own.
 `Voice[1]` (or a bare `Voice`) is a degenerate one-voice bank and still
 receives MIDI. A voice bank is only legal on processors that declare event
-handlers. Only single-voice processors can use `*N` or `/N`.
+handlers. Add a rate factor after the count, for example
+`node v = Voice[8] * 2;` or `node v = Voice[8] / 4;`. Each slot keeps its own
+filter history and partial frames across blocks, retriggers and steals.
+`reset()` clears them and restarts every slot's clock.
 
 Use the read-only `voiceIndex` in `init`, event handlers or `process` to give
 each slot a distinct starting phase, for example `init { phase = float (voiceIndex) / 8.0; }`
@@ -1667,7 +1773,7 @@ graph VoiceChain {
     output stream out;
 
     node osc = Osc;
-    node flt = fx.Ladder;
+    node flt = fx.Ladder * 2;
     node dly = fx.Delay;
 
     connection { midi -> osc.midi; osc.out -> flt.in; flt.out -> dly.in; dly.out -> out; }
@@ -1690,8 +1796,10 @@ voice loop wraps around changes (voice-major over the group's members, with
 intra-group delay rings strided per voice). A banked graph must declare at
 least one `input event` and at least one output stream, all of them float32,
 and contain at least one member that declares an event handler. Members must
-use float32 streams. Per-member over/undersampling and MIDI-only members
-are rejected. Annotations are
+use float32 streams and cannot be MIDI-only. Set rates on individual
+processors, not the graph: here only the filter runs at twice the host
+rate. Wires between members carry host-rate samples for that slot, so a
+chain can mix `*N`, `/N` and base-rate processors. Annotations are
 accepted on the banked instantiation only (`mode: mono` is still rejected on
 `[N > 1]`, and a `[1]` or bare instantiation behaves exactly like a plain
 subgraph - bit-identical output to writing the chain inline).
@@ -1727,9 +1835,9 @@ parameter behavior are unchanged while the intra-group junction stops being a
 per-voice scratch round-trip. Fusion never crosses a group boundary.
 
 Put a feedback delay **inside** `VoiceChain` to give each voice its own
-delay buffer. Each note then feeds only its own repeats, and the delay runs
-only while that voice is active. Put the delay **after** `voices.out` to
-share one buffer across the mix and let repeats continue after voices stop.
+delay buffer. Each note then feeds only its own repeats. Put the delay
+**after** `voices.out` to share one buffer across the mix, including when
+feeding that mix [back into the bank](#feedback).
 
 Voice behavior is declared with node annotations:
 
@@ -1926,7 +2034,7 @@ keeps this structural broadcast behavior:
   delivered to the single voice holding that note. Expression for a note with
   no allocated voice is discarded and counted in
   `YdspAudioGraph::getDroppedEventCount()`.
-- **Graph-scoped** (`controlChange`, `programChange`) - broadcast to every voice of
+- **Graph-scoped** (`controlChange`, `programChange`, `sysEx`, `ump`) - broadcast to every voice of
   every event-driven node that declares a handler for the shape.
 
 By default all voices run every block, even idle ones (fixed worst-case
@@ -1982,7 +2090,7 @@ using the value at 3. Equal-offset steps keep submission order. Frames already
 rendered are never changed. This does not change converter latency or make
 `supportsSampleAccurateAutomation()` true for the slot.
 
-**Event timing at other rates.** A single-voice processor, including a
+**Event timing at other rates.** A processor, including a voice bank or a
 MIDI-only processor, can use `*N` or `/N` for `N` = 2, 4 or 8. `sampleRate`
 reports the processor rate in `init`, handlers and `process`. Handlers run
 at the triggering host frame, before its processing, and their `emit`s keep
@@ -2126,9 +2234,8 @@ be used in the same graph.
 #### Multichannel stream buses
 
 In a graph or subgraph, put a channel count on a stream to group 2 to 256
-channels. Use an integer literal, an integer program constant (including an
-imported name like `fx.Channels`) or a compile-time graph parameter. For
-example, this effect runs one mono processor per channel, defaulting to stereo:
+channels. The count is a compile-time integer expression. For example, this
+effect runs one mono processor per channel, defaulting to stereo:
 
 ```ydsp
 graph Effect (Channels: int = 2) {
@@ -2171,7 +2278,7 @@ graph Parallel {
 }
 ```
 
-Sizes accept the same literals and names as stream channel counts. Both
+Sizes accept the same expressions as stream channel counts. Both
 must be 1 to 256 after graph specialization. In a `connection` block, two whole arrays must have the
 same size. A single endpoint on either side fans out or receives all elements
 in index order, subject to the usual endpoint and summing rules. An inline
@@ -2179,19 +2286,21 @@ delay applies separately to each expanded wire. Host parameter paths use the
 same indices, for example `gains[2].gain`. Expansion, including subgraph
 inlining, is limited to 4096 nodes and 65536 connections per graph.
 
-Node and channel indices in connections, exposed ports and graph algebra
-accept an integer literal, an integer program constant (including a qualified
-name such as `fx.Right`) or a compile-time graph parameter. Each index must
-be zero or greater and less than the corresponding size after specialization.
-Runtime parameters and expressions such as `I + 1` are not indices.
+Node and channel indices in connections, exposed ports and graph algebra use
+the same expressions as widths. Combine integer literals, integer program
+constants (including qualified names such as `fx.Right`) and compile-time
+graph parameters with parentheses, unary `-`, `+`, `-`, `*`, `/` and `%`.
+Division truncates toward zero. Runtime inputs, non-integer operands, int32
+overflow and division or remainder by zero are compile errors. Each index
+must be zero or greater and less than the corresponding size after specialization.
 
 ```ydsp
-graph Stereo (First: int = 0, Second: int = 1) {
+graph Stereo (First: int = 0) {
     node gains[2] = Gain;
     input gains[First].in as left;
-    input gains[Second].in as right;
+    input gains[1 - First].in as right;
     output stream wet[2];
-    connection { gains[First].out -> wet[First]; gains[Second].out -> wet[Second]; }
+    connection { gains[First].out -> wet[0]; gains[1 - First].out -> wet[1]; }
 }
 ```
 
@@ -2214,13 +2323,17 @@ graph G {
 }
 ```
 
-History starts at zero, persists across blocks, and clears on reset. Within
-the cycle, processors run once per sample, reading delayed wires from history
-before publishing the new sample. A `[0]` wire, a processor's internal state,
-or its declared latency cannot break a zero-delay cycle.
+History starts at zero, persists across blocks, and clears on reset. Every
+delayed return reads history before publishing the new frame. A `[0]` wire,
+processor state, conversion latency or declared latency cannot break a cycle.
 
-Feedback supports delays of 1 to 65536 samples and per-sample
-processors at graph rate, without events, activity flags or declared latency.
+Use delays of 1 to 65536 **graph-rate samples** and per-sample processors
+without declared latency. A `* 2` processor executes two ticks per frame;
+a `/ 2` processor executes on the second frame of each pair. The return
+stores the converted stream, so `[3]` still delays it by three host frames.
+Converter filters keep their normal latency. Automatic alignment follows
+the feed-forward paths only; it never lengthens a delayed return.
+
 Feedback may cross subgraph boundaries. The compiler checks cycles after
 inlining, so a delay inside a child counts even when the parent wire has
 no delay. For example, move two samples of the three-sample return above
@@ -2260,9 +2373,24 @@ graph Voice {
 ```
 
 With `node voices = Voice[4];`, each of the four echoes processes only its
-own note. To share one echo, put it after the bank's summed output instead.
-Both arrangements can coexist, but a loop cannot feed the mix back into
-the bank or cross between banks. Keep event handlers outside the loop.
+own note. To send one shared return to all four voices, reduce `Echo`'s
+gain from `0.5` to `0.125` to account for summing four voices. Replace
+`Voice`'s `connection` with `input echo.previous; connection { note.out -> echo.dry; }`
+and wire the delayed sum at the parent level:
+
+```ydsp
+graph Main [[ main ]] {
+    node voices = Voice[4];
+    input voices.midi;
+    output voices.wet;
+    connection { voices.wet -> [3] -> voices.previous; }
+}
+```
+
+A connection between banks likewise sends the **sum**, not a matching
+voice index.
+Private and shared returns can coexist. Event handlers may drive these
+processors, but an event connection cannot form part of the feedback loop.
 
 ### 3.2 The Faust-style algebra
 
@@ -2498,7 +2626,7 @@ an explicit diagnostic:
 | `node v = Chain[8];` where no member declares an event handler | nothing in the chain would ever respond to a note |
 | `node v = Chain[8];` with `[[ mode: mono ]]` | mono needs exactly one voice; use a single-voice processor instead |
 | `node v = Outer[8];` where `Outer` mixes separate banks or a bank and shared processors | nested banks must flatten to a single voice pool |
-| a member of a banked graph that is rate-changed, MIDI-only, or declares a non-float32 stream | the group runs one kernel per member under one shared slot table |
+| a member of a banked graph that is MIDI-only or declares a non-float32 stream | the group runs one kernel per member under one shared slot table |
 | `node g = Sub * 4;` | over/undersampling is a per-processor rate change |
 | `node g = Sub;` where `Sub` routes a graph input event to an unbanked processor | event inputs of a plain subgraph must target banks |
 
@@ -2514,8 +2642,10 @@ graph_definition = "graph" identifier
     [ process_definition ] "}" ;
 
 graph_parameter = processor_parameter ;
-graph_width = integer | identifier { "." identifier } ;
-graph_index = integer | identifier { "." identifier } ;
+graph_width = graph_index ;
+graph_index = routing_term { ("+" | "-") routing_term } ;
+routing_term = routing_factor { ("*" | "/" | "%") routing_factor } ;
+routing_factor = integer | identifier { "." identifier } | "-" routing_factor | "(" graph_index ")" ;
 
 exposed_port = ("input" | "output") identifier [ "[" graph_index "]" ] "."
     identifier [ "[" graph_index "]" ] [ "as" identifier ] ";" ;
@@ -2548,8 +2678,7 @@ algebra_primary   = "_" | identifier [ "[" graph_index "]" | "(" assignment_list
 
 The optional `[N]` after the processor name declares a **voice bank** (see
 [2.11](#211-events)): the runtime runs `N` independent copies and sums their
-outputs. Voice banks with more than one voice and rate changes (`*N`, `/N`) are mutually exclusive on
-the same node. The trailing `[[ ... ]]` block carries the node's voice-mode
+outputs at the graph rate. The trailing `[[ ... ]]` block carries the node's voice-mode
 annotations (`mode`, `stealing`, `priority`).
 
 A rate change (`*N` or `/N`) requires every stream of the node's processor to be
@@ -2674,7 +2803,7 @@ running at `* 4` divides it by 4 - and a factor that does not divide it is a
 compile error naming both numbers, because rounding would leave a sub-sample
 residual inside the one feature whose job is phase alignment.
 
-**The reported value is a compile-time constant.** A YDSP graph is a fixed DAG:
+**The reported value is a compile-time constant.** A YDSP graph has fixed routing:
 no parameter can reroute it or change an oversampling factor, so latency cannot
 vary while a compiled patch runs and a host never has to be told it changed. A
 plugin that offers an oversampling *selector* implements it by recompiling the
@@ -2970,7 +3099,8 @@ if (result.wasOk())
   requests and empty blocks do not advance time.
   The graph merges inputs chronologically **before** allocating voices. At
   equal offsets it takes scheduled events in insertion order, then request
-  MIDI in input declaration and buffer order, then `noteEvents` in span order.
+  MIDI in input declaration and buffer order, then `noteEvents`, then
+  `umpEvents`, each in span order.
 - Save the nonzero scheduling ID to call `graph->cancelScheduledEvent (id)`
   before delivery. `clearScheduledEvents()` removes all future inputs without
   silencing active voices. `reset()` and successful `prepare()` also clear
@@ -3073,7 +3203,7 @@ actual block sizes, voices, events and host overhead.
   expose the event input, float32 output streams (at least one) and at least
   one event-handler member.
 - Nested voice banks must share one pool and stealing policy, with at most
-  256 voices after multiplying capacities. Members cannot change rate.
+  256 voices after multiplying capacities.
 - `output event` edges out of a group member are not supported yet: the
   per-node output event queue carries no voice identity, which is a Phase 2
   concern.
@@ -3088,7 +3218,8 @@ actual block sizes, voices, events and host overhead.
 - An event endpoint's declared name is a channel identifier, not a shape: it
   need not equal a shape name, and one channel may carry any
   number of different shapes over its lifetime (see [2.11](#211-events)).
-  MIDI clock and transport, SysEx and MIDI 2.0 UMP are not decoded.
+  MIDI clock and transport are not decoded. SysEx and UMP arrive as
+  [raw packets](#sysex-and-universal-midi-packets).
 - Under MPE, the number of concurrently sounding notes is capped by the
   zone's member-channel count (≤ 15) regardless of `Voice[N]`: a `Voice[16]`
   patch cannot reach 16 notes from an MPE controller.
@@ -3098,8 +3229,8 @@ actual block sizes, voices, events and host overhead.
 - Expression events (`pitchBend`, `pressure`, `slide`) for a note that has no
   allocated voice are discarded and counted in `getDroppedEventCount()`.
 - `mode: mono` cannot produce release tails: one voice means one tail.
-- Multi-voice banks cannot use rate changes. Rate-changed processors always
-  run, even with a `voiceActivity` flag, to maintain clock and filter history.
+- Rate-changed processors always run, even with a `voiceActivity` flag, to
+  maintain clock and filter history. Budget converter memory and work per voice.
 - Idle voices are only skipped when the processor opts in with a
   `[[ role: voiceActivity ]]` state; without it every voice of a bank runs
   every block. Skipping applies to *released* voices only - a held voice always
@@ -3136,7 +3267,7 @@ actual block sizes, voices, events and host overhead.
 - Latency compensation reuses the `float32` inline-delay ring, so a compensated
   non-`float32` stream is a compile error (only reachable by declaring
   `[[ latency ]]` on a `float64` processor).
-- The reported latency is a compile-time constant. A graph is a fixed DAG with no
+- The reported latency is a compile-time constant. A graph has fixed wiring with no
   conditional routing, so it cannot change while a patch runs; a plugin offering
   an oversampling *selector* recompiles the patch and reports again.
 - A graph input or output identifier used as an algebra leaf carries a port on

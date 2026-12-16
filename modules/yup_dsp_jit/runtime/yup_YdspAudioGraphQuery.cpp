@@ -201,9 +201,9 @@ size_t YdspAudioGraph::getMidiOutputBufferSizeBytes() const noexcept
         size_t routes = 0;
         for (const auto& destinations : node.outputRouting)
             routes = std::max (routes, destinations.size());
-        events += static_cast<size_t> (node.voiceCount) * (node.carryQueue.capacity() + node.outputEventQueue.entries.capacity() * routes);
+        events += static_cast<size_t> (node.voiceCount) * (node.carryQueue.capacity() + node.outputEventQueue.entries.capacity()) * routes;
     }
-    return events * 16;
+    return events * 24; // six-byte MidiBuffer header, F0, up to 16 data bytes, F7
 }
 
 uint64_t YdspAudioGraph::getDroppedOutputEventCount() const noexcept
@@ -291,11 +291,12 @@ int YdspAudioGraph::getActiveVoiceCount (StringRef nodeName) const noexcept
 
         for (const int member : group.members)
         {
-            if (nodes[static_cast<size_t> (member)].activityByteOffset >= 0)
-            {
+            const auto& memberNode = nodes[static_cast<size_t> (member)];
+            if (! memberNode.rateConverters.empty())
+                return group.voiceCount;
+
+            if (activityMember < 0 && memberNode.activityByteOffset >= 0)
                 activityMember = member;
-                break;
-            }
         }
 
         if (activityMember < 0)

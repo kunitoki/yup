@@ -60,7 +60,7 @@ void YdspSemanticAnalyzer::analyzeEventShapes (YdspAnalyzedProgram& program)
             const auto& field = decl.fields[i];
             const auto type = toValueType (field.type);
 
-            if (field.arraySize != 0 || (type != YdspValueType::float32Type && type != YdspValueType::int32Type && type != YdspValueType::boolType))
+            if (field.structName.isNotEmpty() || field.arraySize != 0 || (type != YdspValueType::float32Type && type != YdspValueType::int32Type && type != YdspValueType::boolType))
                 error (field.location, "Event fields must be scalar float, int or bool");
 
             if (findEventField (shape, field.name) != nullptr)
@@ -113,6 +113,60 @@ std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (c
         for (const auto& field : structDecl.fields)
             if (! names.insert (field.name).second)
                 error (field.location, "Duplicate field '" + field.name + "' in struct '" + structDecl.name + "'");
+    }
+
+    for (const auto& structure : decl.structs)
+    {
+        if (std::none_of (structure.fields.begin(), structure.fields.end(), [] (const auto& field) { return field.structName.isNotEmpty(); }))
+            continue;
+
+        auto& leaves = processor->nestedFields[structure.name];
+        std::vector<const YdspStructDecl*> path;
+        const auto expand = [&] (auto&& self, const YdspStructDecl& current, const String& prefix) -> bool
+        {
+            if (std::find (path.begin(), path.end(), &current) != path.end())
+            {
+                error (current.location, "Recursive struct '" + current.name + "' cannot be stored by value");
+                return false;
+            }
+            if (path.size() >= 16)
+            {
+                error (current.location, "Value struct nesting exceeds 16 levels");
+                return false;
+            }
+            path.push_back (&current);
+            for (const auto& field : current.fields)
+            {
+                if (field.arraySize != 0)
+                {
+                    error (field.location, "Nested value structs require scalar fields only");
+                    return false;
+                }
+                if (field.structName.isNotEmpty())
+                {
+                    const auto* child = findStruct (field.structName);
+                    if (child == nullptr || child->fields.empty())
+                    {
+                        valueStruct (field.structName, field.location);
+                        return false;
+                    }
+                    if (! self (self, *child, prefix + field.name + "."))
+                        return false;
+                    continue;
+                }
+                if (leaves.size() >= 256)
+                {
+                    error (structure.location, "Value struct '" + structure.name + "' exceeds 256 scalar fields");
+                    return false;
+                }
+                leaves.push_back (field);
+                leaves.back().name = prefix + field.name;
+            }
+            path.pop_back();
+            return true;
+        };
+        if (! expand (expand, structure, {}))
+            return processor;
     }
 
     for (const auto& endpoint : decl.endpoints)
@@ -220,6 +274,11 @@ std::unique_ptr<YdspAnalyzedProcessor> YdspSemanticAnalyzer::analyzeProcessor (c
             if (findStruct (state.structName) == nullptr)
             {
                 error (state.location, "Unknown struct type '" + state.structName + "'");
+                continue;
+            }
+            if (processor->nestedFields.contains (state.structName))
+            {
+                error (state.location, "Nested struct '" + state.structName + "' is by-value only and cannot be state");
                 continue;
             }
         }
@@ -495,6 +554,13 @@ const YdspStructDecl* YdspSemanticAnalyzer::analyzeStructValue (YdspExpr& expr, 
         {
             auto& value = *expr.children[i];
             const auto& field = structure->fields[i];
+            if (field.structName.isNotEmpty())
+            {
+                analyzeValue (value, proc, nullptr, true);
+                if (value.structName != field.structName)
+                    error (value.location, "Cannot initialize field '" + field.name + "': expected '" + field.structName + "'");
+                continue;
+            }
             const auto actual = analyzeExpr (value, proc);
             const auto expected = toValueType (field.type);
             if (! canCoerce (actual, expected) && ! isAdaptableTo (value, expected) && ! isImplicitlyConvertibleTo (actual, expected))
