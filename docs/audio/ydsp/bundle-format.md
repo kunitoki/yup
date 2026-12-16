@@ -104,7 +104,7 @@ No file lookup or decoder is needed to load the bundle itself.
 
 | Field | Encoding | Current value |
 |---|---|---|
-| Language version | int32 | 6 |
+| Language version | int32 | 7 |
 | Graph/runtime ABI | int32 | 8 |
 | Native ABI | int32 | 7 |
 | Codegen revision | int32 | 20 |
@@ -118,6 +118,10 @@ No file lookup or decoder is needed to load the bundle itself.
 loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
+
+Language version 7 adds `noteId` to note and expression events and permits
+event handlers on single-voice rate-changed processors. Regenerate older
+bundles. Note IDs reuse the event index slot; the kernel layout is unchanged.
 
 Language version 6 adds `fft` and `ifft`. Graph/runtime ABI 8 and native
 ABI 7 add prepared transforms to the process context. Regenerate bundles

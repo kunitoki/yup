@@ -171,6 +171,36 @@ TEST_F (YdspProcessorTests, SamplesPlayHeadOnceAcrossGeneratedKernelChunksAndEve
     EXPECT_EQ (3, playHead.reads);
 }
 
+TEST_F (YdspProcessorTests, RebasesTransportChangesAndEventsAcrossChunks)
+{
+    YdspProcessor patch (YdspPatch::fromGenerated<YdspTransportPatch>(), "Transport");
+    patch.prepareToPlay (AudioSpec (1024.0f, 4, 6));
+    AudioBuffer<float> block (6, 11);
+    AudioProcessContext<float> context { block, midi, params, nullptr };
+    AudioPlayHead::PositionInfo start, seek;
+    start.setIsPlaying (true);
+    start.setTimeInSamples (200);
+    seek.setIsPlaying (true);
+    seek.setTimeInSamples (30);
+    seek.setBpm (60.0);
+    seek.setPpqPosition (2.0);
+    YdspTransportChange changes[] { { 1, &start }, { 4, &seek }, { 11, &start } };
+    midi.addEvent (MidiMessage::noteOn (1, 60, static_cast<uint8> (100)), 4);
+    patch.processBlock (context, changes);
+    EXPECT_TRUE (midi.isEmpty());
+    EXPECT_FLOAT_EQ (0.0f, block.getSample (0, 2));
+    changes[2].sampleOffset = 10;
+    midi.addEvent (MidiMessage::noteOn (1, 60, static_cast<uint8> (100)), 4);
+    patch.processBlock (context, changes);
+    EXPECT_FLOAT_EQ (-120.0f, block.getSample (0, 0));
+    EXPECT_FLOAT_EQ (202.0f, block.getSample (3, 3));
+    EXPECT_FLOAT_EQ (120.0f, block.getSample (0, 4));
+    EXPECT_FLOAT_EQ (0.0f, block.getSample (3, 4));
+    EXPECT_FLOAT_EQ (5.0f, block.getSample (3, 9));
+    EXPECT_FLOAT_EQ (2.0f + 5.0f / 1024, block.getSample (1, 9));
+    EXPECT_FLOAT_EQ (170.0f, block.getSample (3, 10));
+}
+
 TEST_F (YdspProcessorTests, DeclaresABusForStreamsAndMidi)
 {
     const auto& layout = processor->getBusLayout();

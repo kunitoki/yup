@@ -137,6 +137,15 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
         if (node.voiceCount < 1 || node.rateMultiplier < 1 || node.rateDivider < 1)
             return fail ("node '" + node.instanceName + "' has an invalid voice count or rate");
 
+        if (node.rateMultiplier != 1 || node.rateDivider != 1)
+        {
+            const auto isFloat = [] (YdspValueType type) { return type == YdspValueType::float32Type; };
+            if (node.voiceCount != 1 || ! detail::YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider)
+                || ! std::all_of (layout.inputs.begin(), layout.inputs.end(), isFloat)
+                || ! std::all_of (layout.outputs.begin(), layout.outputs.end(), isFloat))
+                return fail ("node '" + node.instanceName + "' has an unsupported rate conversion");
+        }
+
         if (node.voiceGroupIndex >= 0
             && voiceCountOfGroup.try_emplace (node.voiceGroupIndex, node.voiceCount).first->second != node.voiceCount)
             return fail ("the nodes of a voice group differ in voice count");

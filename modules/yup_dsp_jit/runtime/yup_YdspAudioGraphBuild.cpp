@@ -179,7 +179,7 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
         }
     }
 
-    if (YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs))
+    if (YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider))
         runtimeNode.rateConverter = std::make_unique<YdspRateConverter> (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs);
 
     runtimeNode.voiceCount = node.voiceCount;

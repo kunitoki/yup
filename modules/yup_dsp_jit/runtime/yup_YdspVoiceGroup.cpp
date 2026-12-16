@@ -39,7 +39,7 @@ YdspVoiceGroup::YdspVoiceGroup (const String& nameToUse, int voiceCountToUse, Yd
 
 //==============================================================================
 
-int YdspVoiceGroup::chooseVoice() const noexcept
+int YdspVoiceGroup::chooseVoice (NoteKey noteId, int eventInputIndex) const noexcept
 {
     int chosen = -1;
     auto oldestRelease = std::numeric_limits<uint64>::max();
@@ -47,6 +47,9 @@ int YdspVoiceGroup::chooseVoice() const noexcept
     for (int index = 0; index < voiceCount; ++index)
     {
         const auto& voice = getVoice (index);
+
+        if (noteId.isExplicit() && voice.held && voice.noteId == noteId && voice.eventInputIndex == eventInputIndex)
+            return index;
 
         if (! voice.held && voice.releaseOrder < oldestRelease)
         {
@@ -78,7 +81,7 @@ int YdspVoiceGroup::chooseVoice() const noexcept
     return chosen;
 }
 
-int YdspVoiceGroup::findVoice (uint16 noteId, int eventInputIndex) const noexcept
+int YdspVoiceGroup::findVoice (NoteKey noteId, int eventInputIndex) const noexcept
 {
     for (int index = 0; index < voiceCount; ++index)
     {
@@ -91,11 +94,12 @@ int YdspVoiceGroup::findVoice (uint16 noteId, int eventInputIndex) const noexcep
     return -1;
 }
 
-void YdspVoiceGroup::holdVoice (int index, uint16 noteId, int pitch, int eventInputIndex) noexcept
+void YdspVoiceGroup::holdVoice (int index, NoteKey noteId, float pitch, int eventInputIndex, int channel) noexcept
 {
     auto& voice = voices[static_cast<size_t> (index)];
     voice.noteId = noteId;
     voice.currentPitch = pitch;
+    voice.channel = channel;
     voice.eventInputIndex = eventInputIndex;
     voice.held = true;
     voice.triggerOrder = triggerCounter++;
@@ -120,6 +124,9 @@ int YdspVoiceGroup::getNumHeldVoices() const noexcept
 
 bool YdspVoiceGroup::addHeldNote (const HeldNote& note) noexcept
 {
+    if (note.noteId.isExplicit())
+        removeHeldNote (note.noteId, note.eventInputIndex);
+
     if (numHeldNotes >= maxHeldNotes)
         return false;
 
@@ -127,7 +134,7 @@ bool YdspVoiceGroup::addHeldNote (const HeldNote& note) noexcept
     return true;
 }
 
-bool YdspVoiceGroup::removeHeldNote (uint16 noteId, int eventInputIndex) noexcept
+bool YdspVoiceGroup::removeHeldNote (NoteKey noteId, int eventInputIndex) noexcept
 {
     int found = -1;
 

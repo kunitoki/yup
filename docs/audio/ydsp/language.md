@@ -1110,7 +1110,10 @@ the next block without a reset.
 
 Each host block starts from a fresh snapshot, including after seeks or loops.
 Tempo, transport flags, loop points and meter stay fixed until the next snapshot.
-There is no tempo map. Preparation and reset use the defaults.
+Hosts can replace the snapshot at exact sample offsets, including at a tempo
+change, stop, seek or loop jump. A replacement takes effect before handlers
+and audio at that sample. It starts a new sub-block, not a new callback.
+There is no interpolation between snapshots. Preparation and reset use the defaults.
 Invalid tempo, non-finite PPQ or bar start, and non-positive time signature
 components count as missing. Missing positions stay zero even during playback.
 
@@ -1125,7 +1128,8 @@ at the triggering event, and `process block` at the start of its current
 sub-block (not at a user loop's index). Stopping freezes all positions at the
 snapshot. No position carries over to the next callback. `hostTimeInSamples`
 saturates at the `int64` limits and stays in host samples at other rates:
-oversampled ticks within one host sample share its integer position.
+oversampled ticks within one host sample share its integer position. An
+undersampled tick reads the position of the **last** frame in its group.
 `hostPpq` advances continuously at the node's rate using the host tempo,
 or 120 BPM when tempo is missing.
 
@@ -1504,6 +1508,10 @@ The seven built-in shapes are:
 | `controlChange` | `.control` (`int`), `.value` | any CC |
 | `programChange` | `.program` (`int`) | program change |
 
+All seven shapes also carry `.channel` (zero-based `int`). The first five
+carry `.noteId` (`int`), the note's identity, not its `voiceIndex`. For MIDI
+and MPE this is `MPENote::noteID`, which can repeat on a later key press.
+
 All floats are normalized to `[0, 1]` except `.pitch` (MIDI note scale) and
 `.bendSemitones` (signed semitones). `.isLegato` is a `bool`, true only for a
 mono-mode legato continuation. Reading a field that does not belong to the
@@ -1636,7 +1644,7 @@ stereo voice (`output stream outL, outR;`): each is summed across the voices
 on its own.
 `Voice[1]` (or a bare `Voice`) is a degenerate one-voice bank and still
 receives MIDI. A voice bank is only legal on processors that declare event
-handlers, and event-driven nodes cannot use oversampling.
+handlers. Only single-voice processors can use `*N` or `/N`.
 
 Use the read-only `voiceIndex` in `init`, event handlers or `process` to give
 each slot a distinct starting phase, for example `init { phase = float (voiceIndex) / 8.0; }`
@@ -1880,6 +1888,36 @@ graph.setMpeZoneLayout (layout);  // MPE
 Under plain MIDI, channel bend, channel pressure and CC74 are broadcast to
 every note on the channel. Under MPE they are resolved per member channel.
 
+For overlapping notes on the same channel and pitch, supply `YdspNoteEvent`s
+directly instead of encoding them as MIDI. Use a positive 32-bit ID per live
+note on each graph input, and send expression and release with the same ID:
+
+```cpp
+using Shape = yup::YdspEventShape;
+const yup::YdspNoteEvent notes[] {
+    { Shape::noteOn,  0, 0, 101, 0, 60.0f, 0.8f },
+    { Shape::noteOn,  0, 1, 102, 0, 60.0f, 0.6f },
+    { Shape::pressure, 0, 2, 102, 0, 0, 0, 0, 0.75f },
+    { Shape::noteOff, 0, 3, 102, 0, 60.0f }
+};
+request.noteEvents = notes;
+graph.process (request); // at least four frames; note 101 remains held
+```
+
+Sort by nondecreasing host sample offset within the block. Invalid payloads,
+inputs, offsets or order reject the block with `invalidArgument`. These
+events bypass MIDI pedal tracking. A repeated live ID retriggers its polyphonic
+slot. Stealing sends the displaced ID, channel and pitch to `noteOff`; a late
+release cannot silence its replacement. MIDI and explicit IDs have separate
+allocation namespaces, even on the same input.
+
+Forward the ID on **each** emitted note and expression, for example
+`emit pressure (noteId: e.noteId, pressure: e.pressure) -> bus;`. Nonzero
+IDs are scoped to the emitting node and destination input. Remap IDs when
+combining sources that reuse numbers. With `noteId` omitted or zero, emitted
+notes still match by source and rounded pitch, and emitted expression still
+broadcasts. MIDI output cannot represent the extra identity.
+
 A shape with no explicit routing (every host-originated shape, and any
 emitted shape whose channel is left unconnected past its required connection)
 keeps this structural broadcast behavior:
@@ -1905,6 +1943,7 @@ is no separate sustain state in the patch. All-sound-off (CC120) additionally
 silences every event-driven node at its exact sample offset: voice state is
 zeroed and the processor's `init` block re-runs, with no release tail. Every
 CC - including these - is also delivered as a `controlChange` event.
+CC120 clears converter history but does not restart the low-rate clock.
 
 ### 2.12 Sample-accurate dispatch and automation
 
@@ -1942,6 +1981,23 @@ group spans callbacks. Steps at frames 1 and 3 therefore produce one update
 using the value at 3. Equal-offset steps keep submission order. Frames already
 rendered are never changed. This does not change converter latency or make
 `supportsSampleAccurateAutomation()` true for the slot.
+
+**Event timing at other rates.** A single-voice processor, including a
+MIDI-only processor, can use `*N` or `/N` for `N` = 2, 4 or 8. `sampleRate`
+reports the processor rate in `init`, handlers and `process`. Handlers run
+at the triggering host frame, before its processing, and their `emit`s keep
+that timestamp. Unlike automation, events are never coalesced and need no
+opt-in. Only the tick that observes the resulting state is quantized:
+
+- `*N` runs `N` ticks per host frame. Tick `i` emits at `floor(i / N)`;
+  events sharing a frame retain their emission order.
+- `/N` runs tick `i` at frame `(i + 1) * N - 1`, counting from preparation
+  or reset. With `/4`, events at 1, 2 and 3 all run in order before the
+  first tick at 3. An event at 4 affects the tick at 7. A callback boundary
+  or transport change inside the group does not restart it.
+
+Route latency compensation is added **after** this conversion. A processor
+with no audio streams has no resampler delay.
 
 Dispatch uses ordered cursors rather than rescanning every queue at every split.
 Node-wide automation is ordered once and reused across voices. At equal offsets,
@@ -2492,7 +2548,7 @@ algebra_primary   = "_" | identifier [ "[" graph_index "]" | "(" assignment_list
 
 The optional `[N]` after the processor name declares a **voice bank** (see
 [2.11](#211-events)): the runtime runs `N` independent copies and sums their
-outputs. Voice banks and oversampling (`*N`) are mutually exclusive on
+outputs. Voice banks with more than one voice and rate changes (`*N`, `/N`) are mutually exclusive on
 the same node. The trailing `[[ ... ]]` block carries the node's voice-mode
 annotations (`mode`, `stealing`, `priority`).
 
@@ -2750,7 +2806,7 @@ struct YdspKernelContext {
     void*        paramOut;   // output parameter endpoint values
     void*        state;      // scalar segment: every scalar slot
     void*        stateArrays;// array segment: every array (delay lines, rings)
-    float        sampleRate; // host sample rate
+    float        sampleRate; // processor sample rate
     int32_t      numSamples; // samples in this block
     void*        outputEvents;
     void*        traceQueue;
@@ -2789,7 +2845,7 @@ struct YdspEventContext {
     float   slide;       // 0..1
     float   bend;        // semitones, signed
     float   value;       // control value, 0..1
-    int32_t index;       // control: CC number; programChange: program number
+    int32_t index;       // noteId, CC number or program number, depending on shape
     int32_t flags;       // bit 0 = this noteOn continues a mono legato phrase
     int32_t channel;     // zero-based MIDI channel
     int32_t sampleOffset;
@@ -2851,7 +2907,8 @@ if (result.wasOk())
   width, rejected transforms, generated code size and compile time with
   `YdspCompiler::getOptimizationReport()`.
 - `YdspAudioGraph::prepare(sampleRate, maxBlockSize, maxEventsPerVoicePerBlock =
-  64, maxAutomationPerNodePerBlock = 32, maxOutputEventsPerBlock = 32)`
+  64, maxAutomationPerNodePerBlock = 32, maxOutputEventsPerBlock = 32,
+  maxScheduledEvents = 128)`
   returns `Result` and preallocates state, buffers and parameter storage.
   It must succeed before `process`. Sample rates must be finite, positive and
   representable as float at every node's rate; block sizes and capacities must
@@ -2872,6 +2929,24 @@ if (result.wasOk())
   `process()`. If splitting a callback yourself, reuse its position and set
   `request.transportSampleOffset` to each chunk's non-negative host sample
   offset, or supply a fresh position for each chunk and leave the offset zero.
+  To change position within a call, pass `YdspTransportChange` entries in
+  `request.transportChanges`. Each is a complete replacement at a sample
+  relative to this call, independent of `transportSampleOffset`. Keep the
+  snapshots alive until return. Null positions, duplicate or decreasing
+  offsets and offsets outside `[0, numSamples)` return `invalidArgument`
+  before processing. Offset zero overrides the initial snapshot.
+
+  ```cpp
+  AudioPlayHead::PositionInfo seek;
+  seek.setIsPlaying (true);
+  seek.setBpm (90.0);
+  seek.setPpqPosition (8.0);
+  seek.setTimeInSamples (256000);
+  const YdspTransportChange changes[] { { 32, &seek } };
+  request.transportChanges = changes; // request.numSamples > 32
+  auto result = graph.process (request);
+  ```
+
   Missing transport defaults to 120 BPM and stopped, not the previous block.
   A tempo that is not finite and positive as a `float32` falls back to 120 BPM
   without changing the playing flag. A shorter event-input span or a null entry
@@ -2886,6 +2961,23 @@ if (result.wasOk())
 - `YdspAudioGraph::getEventInputCount()` / `getEventInputName(index)` - enumerate
   the graph's event inputs (declaration order), so a host can build the
   request's `eventInputs` span.
+- Between calls on the processing thread, `graph->scheduleEvent (0, message, 512)`
+  copies a MIDI channel message for input 0, due 512 host samples from the next
+  block's start. `graph->scheduleEvent (note, 512)` copies a `YdspNoteEvent`,
+  replacing its `sampleOffset`. Delays are non-negative `int64` sample counts,
+  not transport positions: stopping or seeking does not move them. With two
+  256-frame blocks the event lands at frame zero of the third block. Rejected
+  requests and empty blocks do not advance time.
+  The graph merges inputs chronologically **before** allocating voices. At
+  equal offsets it takes scheduled events in insertion order, then request
+  MIDI in input declaration and buffer order, then `noteEvents` in span order.
+- Save the nonzero scheduling ID to call `graph->cancelScheduledEvent (id)`
+  before delivery. `clearScheduledEvents()` removes all future inputs without
+  silencing active voices. `reset()` and successful `prepare()` also clear
+  the queue. Scheduling returns zero for invalid input, an unprepared graph,
+  or a full graph-wide queue. Overflow rejects the new event and increments
+  `getDroppedEventCount()`; delivery still uses the ordinary per-voice limits.
+  Scheduling and cancellation use prepared storage, not a cross-thread queue.
 - `YdspAudioGraph::getParameterSlot("node.param")` - resolves a parameter's integer
   slot once on the control thread for use in `YdspAutomationEvent`;
   returns -1 for unknown names.
@@ -2897,7 +2989,7 @@ if (result.wasOk())
 - `YdspAudioGraph::getInputStreamCount()` / `getOutputStreamCount()` - stream
   counts (0 for a MIDI-only synth patch).
 - `YdspAudioGraph::getDroppedEventCount()` - how many MIDI/automation events were
-  dropped because a fixed-capacity per-block queue overflowed (never
+  dropped because a fixed-capacity queue overflowed (never
   allocated on the audio thread).
 - `YdspAudioGraph::getParameter(name)` / `setParameter(name, value)` - typed
   parameter access, with double/int variants. Setters share a bounded
@@ -3006,8 +3098,8 @@ actual block sizes, voices, events and host overhead.
 - Expression events (`pitchBend`, `pressure`, `slide`) for a note that has no
   allocated voice are discarded and counted in `getDroppedEventCount()`.
 - `mode: mono` cannot produce release tails: one voice means one tail.
-- Event-driven nodes (voice banks or not) cannot be combined with
-  oversampling/undersampling.
+- Multi-voice banks cannot use rate changes. Rate-changed processors always
+  run, even with a `voiceActivity` flag, to maintain clock and filter history.
 - Idle voices are only skipped when the processor opts in with a
   `[[ role: voiceActivity ]]` state; without it every voice of a bank runs
   every block. Skipping applies to *released* voices only - a held voice always

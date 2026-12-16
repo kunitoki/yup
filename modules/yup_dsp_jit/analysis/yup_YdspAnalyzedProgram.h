@@ -107,7 +107,7 @@ struct YdspEventShapeDesc
 {
     YdspEventShape shape = YdspEventShape::noteOn;
     const char* name = nullptr;
-    std::array<YdspEventFieldDesc, 5> fields {};
+    std::array<YdspEventFieldDesc, 6> fields {};
 };
 
 /** Every built-in processor-scope event shape with its legal payload fields.
@@ -119,7 +119,8 @@ struct YdspEventShapeDesc
 
     All floats are normalized to [0, 1] except `.pitch` (MIDI note scale) and
     `.bendSemitones` (signed semitones). `.isLegato` reads bit 0 of the flags
-    word, so it is declared as a bool over the `flags` offset.
+    word, so it is declared as a bool over the `flags` offset. Note shapes
+    use the controller/program index slot for their note identity.
 */
 inline constexpr std::array<YdspEventShapeDesc, numBuiltinEventShapes> ydspEventShapes { {
     { YdspEventShape::noteOn,
@@ -128,27 +129,32 @@ inline constexpr std::array<YdspEventShapeDesc, numBuiltinEventShapes> ydspEvent
           { "velocity", static_cast<int> (offsetof (YdspEventContext, velocity)), YdspValueType::float32Type },
           { "bendSemitones", static_cast<int> (offsetof (YdspEventContext, bend)), YdspValueType::float32Type },
           { "isLegato", static_cast<int> (offsetof (YdspEventContext, flags)), YdspValueType::boolType },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::noteOff,
       "noteOff",
       { { { "pitch", static_cast<int> (offsetof (YdspEventContext, pitch)), YdspValueType::float32Type },
           { "velocity", static_cast<int> (offsetof (YdspEventContext, velocity)), YdspValueType::float32Type },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::pitchBend,
       "pitchBend",
       { { { "bendSemitones", static_cast<int> (offsetof (YdspEventContext, bend)), YdspValueType::float32Type },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::pressure,
       "pressure",
       { { { "pressure", static_cast<int> (offsetof (YdspEventContext, pressure)), YdspValueType::float32Type },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::slide,
       "slide",
       { { { "slide", static_cast<int> (offsetof (YdspEventContext, slide)), YdspValueType::float32Type },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::controlChange,
@@ -199,7 +205,7 @@ inline const YdspEventFieldDesc* findEventField (const YdspEventShapeDesc& shape
     return nullptr;
 }
 
-/** Returns "'pitch', 'velocity', 'bendSemitones', 'isLegato', 'channel'" - a shape's legal fields, for diagnostics. */
+/** Returns a shape's legal fields for diagnostics. */
 inline String eventShapeFieldList (const YdspEventShapeDesc& shape)
 {
     StringArray names;

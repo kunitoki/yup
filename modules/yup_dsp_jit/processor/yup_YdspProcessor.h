@@ -36,7 +36,8 @@ namespace yup
     - event inputs all receive the MIDI of the host, and the events the graph outputs are its
       MIDI output, sample accurate;
     - the host play-head supplies tempo, play/record/loop flags, loop points, meter and timeline
-      positions once per block. Missing data defaults to 120 BPM, false flags, 4/4 and zero positions;
+      positions once per block. Hosts can pass mid-block snapshots to processBlock().
+      Missing data defaults to 120 BPM, false flags, 4/4 and zero positions;
     - parameters are AudioParameter objects with their qualified name as ID (`cutoff`, or
       `filter.cutoff` for the one of a node), built from their annotations: `name`, `min`,
       `max`, `step`, `mid`, `unit` and `values`. Those of a node are grouped under its name;
@@ -117,6 +118,16 @@ public:
     void releaseResources() override;
     /** @internal */
     void processBlock (AudioProcessContext<float>& context) override;
+
+    /** Renders with sample-accurate replacements for the initial play head position.
+
+        Pass strictly increasing offsets in [0, context.audio.getNumSamples()),
+        relative to the full callback even when larger than the prepared block.
+        Positions must remain valid until return. Invalid changes silence the
+        whole callback and clear MIDI without processing any part of it.
+    */
+    void processBlock (AudioProcessContext<float>& context, Span<const YdspTransportChange> changes);
+
     /** @internal */
     void flush() override;
 

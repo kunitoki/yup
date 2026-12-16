@@ -94,7 +94,8 @@ enum class YdspEndpointKind
 /** The built-in event shapes of the YDSP language.
 
     Note that `midi` is the graph-scope shape ("there is MIDI coming in") and
-    carries no payload.
+    carries no payload. All processor shapes carry .channel, and noteOn
+    through slide also carry .noteId.
 */
 enum class YdspEventShape
 {

@@ -953,6 +953,109 @@ TEST (YdspJitGraphTests, TransportSnapshotSurvivesAutomationAndEventSplits)
     EXPECT_EQ (YdspProcessResult::invalidArgument, graph->process (request));
 }
 
+TEST (YdspJitGraphTests, TransportChangesReplaceTheSnapshotBeforeHandlersAndAcrossNodes)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Clock {
+            input event notes;
+            input parameter float offset = 0.0;
+            output stream out;
+            state float captured = 0.0;
+            event notes (e: noteOn) { captured = hostTempo + float (hostTimeInSamples); }
+            process { out = captured + offset + float (hostPpq); }
+        }
+        processor Timeline {
+            output stream int64 frames;
+            process { frames = hostTimeInSamples; }
+        }
+        graph G {
+            node c = Clock;
+            node t = Timeline;
+            input c.notes;
+            output c.out;
+            output t.frames;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (512.0, 8).wasOk());
+
+    std::array<float, 8> samples {};
+    std::array<int64_t, 8> frames {};
+    YdspOutputBuffer outputs[] { Span<float> (samples), Span<int64_t> (frames) };
+    MidiBuffer midi;
+    midi.addEvent (MidiMessage::noteOn (1, 60, static_cast<uint8> (100)), 2);
+    const MidiBuffer* inputs[] { &midi };
+    const YdspAutomationEvent step { graph->getParameterSlot ("c.offset"), 4, 1.0f };
+    YdspProcessRequest request { {}, outputs, 8, inputs, { &step, 1 } };
+    AudioPlayHead::PositionInfo start, seek, stop;
+    start.setIsPlaying (true);
+    start.setTimeInSamples (10);
+    seek.setIsPlaying (true);
+    seek.setTimeInSamples (100);
+    seek.setPpqPosition (3.0);
+    seek.setBpm (60.0);
+    stop.setTimeInSamples (-8);
+    request.transport = &start;
+    request.transportSampleOffset = 5;
+    request.transportChanges = { static_cast<const YdspTransportChange*> (nullptr), 1 };
+    EXPECT_EQ (YdspProcessResult::invalidArgument, graph->process (request));
+    YdspTransportChange changes[] { { 2, &seek }, { 6, &stop } };
+    request.transportChanges = changes;
+    for (int invalid : { -1, 1, 2, 8 })
+    {
+        changes[1].sampleOffset = invalid;
+        EXPECT_EQ (YdspProcessResult::invalidArgument, graph->process (request));
+    }
+    changes[1] = { 6, nullptr };
+    EXPECT_EQ (YdspProcessResult::invalidArgument, graph->process (request));
+    EXPECT_EQ (0, frames.front());
+    changes[1].position = &stop;
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    YdspAllocationCounter allocations;
+    allocations.start();
+#endif
+    const auto result = graph->process (request);
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    EXPECT_EQ (0u, allocations.stop());
+#endif
+    ASSERT_EQ (YdspProcessResult::ok, result);
+    EXPECT_EQ ((std::array<int64_t, 8> { 15, 16, 100, 101, 102, 103, -8, -8 }), frames);
+    EXPECT_EQ ((std::array<float, 8> { 0, 0, 163, 163 + 1.0f / 512, 164 + 2.0f / 512, 164 + 3.0f / 512, 161, 161 }), samples);
+}
+
+TEST (YdspJitGraphTests, UndersampledTransportUsesTheSnapshotAtGroupCompletion)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Clock {
+            output stream out;
+            output parameter float total;
+            state float sum = 0.0;
+            process {
+                sum += float (hostTimeInSamples);
+                total = sum;
+                out = 0.0;
+            }
+        }
+        graph G { node c = Clock / 4; output c.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 8).wasOk());
+    std::array<float, 8> samples {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, 8 };
+    AudioPlayHead::PositionInfo start, seek;
+    start.setIsPlaying (true);
+    start.setTimeInSamples (10);
+    seek.setIsPlaying (true);
+    seek.setTimeInSamples (100);
+    const YdspTransportChange changes[] { { 0, &start }, { 5, &seek } };
+    request.transportChanges = changes;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_FLOAT_EQ (13.0f + 102.0f, graph->getOutputValue ("c.total"));
+}
+
 TEST (YdspJitGraphTests, BarCountAdvancesOnlyAcrossKnownBarBoundaries)
 {
     YdspCompiler compiler;
@@ -6449,6 +6552,133 @@ constexpr const char* monoVoiceSource = R"YDSP(
 
 } // namespace
 
+TEST (YdspJitGraphTests, FutureEventsMergeBeforeVoiceStealingAcrossUnevenBlocks)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (std::string (monoVoiceSource) + R"YDSP(
+        graph G {
+            input event midi;
+            output stream y;
+            node v = MonoVoice;
+            connection { midi -> v.midi; v.out -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 8).wasOk());
+
+    const auto on = [] (int pitch) { return MidiMessage::noteOn (1, pitch, static_cast<uint8> (100)); };
+    YdspNoteEvent release { YdspEventShape::noteOff, 0, 99, 42 };
+    ASSERT_NE (0u, graph->scheduleEvent (release, 6));
+    ASSERT_NE (0u, graph->scheduleEvent (0, on (62), 7));
+    ASSERT_NE (0u, graph->scheduleEvent (0, on (60), 3));
+
+    float audio[8] {};
+    YdspOutputBuffer outputs[] { Span<float> (audio, 8) };
+    YdspProcessRequest request { {}, outputs, 9 };
+    EXPECT_EQ (YdspProcessResult::blockTooLarge, graph->process (request));
+    request.numSamples = 0;
+    EXPECT_EQ (YdspProcessResult::ok, graph->process (request));
+    request.numSamples = 3;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_EQ (0.0f, audio[2]);
+
+    MidiBuffer midi;
+    midi.addEvent (MidiMessage::noteOff (1, 60), 2);
+    midi.addEvent (on (65), 5);
+    midi.addEvent (on (68), 6);
+    const MidiBuffer* inputs[] { &midi };
+    const YdspNoteEvent notes[] {
+        { YdspEventShape::noteOn, 0, 1, 42, 0, 63.0f, 1.0f },
+        { YdspEventShape::noteOn, 0, 6, 43, 0, 69.0f, 1.0f },
+        { YdspEventShape::noteOff, 0, 7, 43 }
+    };
+    request.numSamples = 8;
+    request.eventInputs = inputs;
+    request.noteEvents = notes;
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    YdspAllocationCounter allocations;
+    allocations.start();
+#endif
+    const auto id = graph->scheduleEvent (0, on (64), 4);
+    const auto other = graph->scheduleEvent (0, on (67), 5);
+    const auto cancelled = graph->scheduleEvent (0, on (70), 0);
+    const auto removed = graph->cancelScheduledEvent (cancelled);
+    const auto result = graph->process (request);
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    EXPECT_EQ (0u, allocations.stop());
+#endif
+    ASSERT_TRUE (removed);
+    ASSERT_NE (0u, other);
+    ASSERT_NE (0u, id);
+    ASSERT_EQ (YdspProcessResult::ok, result);
+    EXPECT_FALSE (graph->cancelScheduledEvent (id));
+    const float expected[] { 60, 63, 63, 0, 64, 65, 69, 0 };
+    for (int i = 0; i < 8; ++i)
+        EXPECT_FLOAT_EQ (expected[i], audio[i]) << i;
+}
+
+TEST (YdspJitGraphTests, ScheduleRejectsInvalidInputsAndDropsNewestWhenFull)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    ASSERT_NE (nullptr, graph);
+    const auto on = MidiMessage::noteOn (1, 60, static_cast<uint8> (100));
+    EXPECT_EQ (0u, graph->scheduleEvent (0, on, 0));
+    ASSERT_TRUE (graph->prepare (48000.0, 8).wasOk());
+    const auto previous = graph->scheduleEvent (0, on, 0);
+    ASSERT_TRUE (graph->prepare (48000.0, 8, 8, 8, 8, 1).wasOk());
+    EXPECT_FALSE (graph->cancelScheduledEvent (previous));
+    EXPECT_EQ (0u, graph->scheduleEvent (1, on, 0));
+    EXPECT_EQ (0u, graph->scheduleEvent (0, on, -1));
+    EXPECT_EQ (0u, graph->scheduleEvent (0, MidiMessage::midiClock(), 0));
+    EXPECT_EQ (0u, graph->scheduleEvent (YdspNoteEvent {}, 0));
+    EXPECT_EQ (0u, graph->getDroppedEventCount());
+
+    const auto first = graph->scheduleEvent (0, on, std::numeric_limits<int64>::max());
+    ASSERT_NE (0u, first);
+    EXPECT_TRUE (graph->prepare (48000.0, 8, 8, 8, 8, 0).failed());
+    EXPECT_EQ (0u, graph->scheduleEvent (0, on, 0));
+    EXPECT_EQ (1u, graph->getDroppedEventCount());
+    EXPECT_TRUE (graph->cancelScheduledEvent (first));
+    EXPECT_FALSE (graph->cancelScheduledEvent (first));
+    const auto second = graph->scheduleEvent (0, on, 2);
+    ASSERT_NE (0u, second);
+    graph->reset();
+    EXPECT_EQ (0u, graph->getDroppedEventCount());
+    const auto third = graph->scheduleEvent (0, on, 1);
+    ASSERT_NE (0u, third);
+    EXPECT_FALSE (graph->cancelScheduledEvent (second));
+    graph->clearScheduledEvents();
+    EXPECT_FALSE (graph->cancelScheduledEvent (third));
+}
+
+#if YUP_ENABLE_ALLOCATION_HOOKS
+TEST (YdspJitGraphTests, ScheduledAndLiveMidiSharePreparedNoteStorageAcrossChannels)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (std::string (activeVoiceSource) + activeVoiceGraph, compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 1, 256).wasOk());
+    MidiBuffer midi;
+    for (int pitch = 0; pitch < 128; ++pitch)
+    {
+        midi.addEvent (MidiMessage::noteOn (1, pitch, static_cast<uint8> (100)), 0);
+        ASSERT_NE (0u, graph->scheduleEvent (0, MidiMessage::noteOn (2, pitch, static_cast<uint8> (100)), 0));
+    }
+
+    float audio = 0.0f;
+    YdspOutputBuffer outputs[] { Span<float> (&audio, 1) };
+    const MidiBuffer* inputs[] { &midi };
+    const YdspProcessRequest request { {}, outputs, 1, inputs };
+    YdspAllocationCounter allocations;
+    allocations.start();
+    const auto result = graph->process (request);
+    EXPECT_EQ (0u, allocations.stop());
+    EXPECT_EQ (YdspProcessResult::ok, result);
+    EXPECT_EQ (0u, graph->getDroppedEventCount());
+}
+#endif
+
 TEST (YdspJitGraphTests, ControlChangeReachesEveryVoiceAtItsSampleOffset)
 {
     YdspCompiler compiler;
@@ -10162,6 +10392,104 @@ TEST (YdspJitGraphTests, MidiOnlyNodeReceivesEveryHeldNoteWithoutSyntheticSteali
     EXPECT_NEAR (0.0f, graph.getOutputValue ("c.noteOffs"), 1e-6f);
 
     dumpAsmOnFailure (graph);
+}
+
+TEST (YdspJitGraphTests, ForwardedNoteIdsSeparateUnisonsAndAnonymousExpressionStillBroadcasts)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Relay {
+            input event notes;
+            output event bus;
+            event notes (e: noteOn) { emit noteOn (pitch: e.pitch, velocity: e.velocity, noteId: e.noteId) -> bus; }
+            event notes (e: noteOff) { emit noteOff (noteId: e.noteId) -> bus; }
+            event notes (e: pressure) { emit pressure (pressure: e.pressure, noteId: e.noteId) -> bus; }
+            event notes (e: pitchBend) { emit pitchBend (bendSemitones: e.bendSemitones, noteId: e.noteId) -> bus; }
+            event notes (e: slide) { emit slide (slide: e.slide) -> bus; }
+            process {}
+        }
+        processor Voice {
+            input event notes;
+            output stream out;
+            state float level;
+            state int owner;
+            event notes (e: noteOn) { owner = e.noteId; level = e.velocity; }
+            event notes (e: noteOff) { if (owner == e.noteId) { level = 0.0; } }
+            event notes (e: pressure) { level = level + e.pressure; }
+            event notes (e: pitchBend) { level = level + e.bendSemitones; }
+            event notes (e: slide) { level = level + e.slide; }
+            process { out = level; }
+        }
+        graph G {
+            input event notes;
+            output stream y;
+            node relay = Relay;
+            node v = Voice[2];
+            connection { notes -> relay.notes; relay.bus -> v.notes; v.out -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 8).wasOk());
+
+    const YdspNoteEvent notes[] {
+        { YdspEventShape::noteOn, 0, 0, 1, 0, 60.0f, 0.25f },
+        { YdspEventShape::noteOn, 0, 1, 65537, 0, 60.0f, 0.5f },
+        { YdspEventShape::pressure, 0, 2, 65537, 0, 0, 0, 0, 0.5f },
+        { YdspEventShape::pitchBend, 0, 3, 1, 0, 0, 0, 2.0f },
+        { YdspEventShape::slide, 0, 4, 1, 0, 0, 0, 0, 0, 0.25f },
+        { YdspEventShape::noteOff, 0, 5, 65537 },
+        { YdspEventShape::pressure, 0, 6, 65537, 0, 0, 0, 0, 1.0f },
+        { YdspEventShape::noteOff, 0, 7, 1 }
+    };
+    std::array<float, 8> samples {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, 8 };
+    request.noteEvents = notes;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_EQ ((std::array<float, 8> { 0.25f, 0.75f, 1.25f, 3.25f, 3.75f, 2.5f, 2.5f, 0.0f }), samples);
+    EXPECT_EQ (1u, graph->getDroppedEventCount());
+}
+
+TEST (YdspJitGraphTests, IdentifiedNotesValidateBeforeAllocationAndPreserveTheStolenIdentity)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Voice {
+            input event notes;
+            output stream out;
+            state float level;
+            event notes (e: noteOn) { level = level + 1.0; }
+            event notes (e: noteOff) {
+                if (e.noteId == 42 && e.channel == 3) { level = e.pitch; }
+                else { level = 0.0; }
+            }
+            process { out = level; }
+        }
+        graph G { node v = Voice; input v.notes; output v.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 5).wasOk());
+    YdspNoteEvent notes[] {
+        { YdspEventShape::noteOn, 0, 1, 42, 3, 60.5f },
+        { YdspEventShape::noteOn, 0, 2, 43, 0, 60.5f },
+        { YdspEventShape::noteOff, 0, 3, 42 },
+        { YdspEventShape::noteOff, 0, 4, 43 }
+    };
+    std::array<float, 5> samples {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, 5 };
+    request.noteEvents = notes;
+    for (int invalid : { -1, 0, 5 })
+    {
+        notes[1].sampleOffset = invalid;
+        EXPECT_EQ (YdspProcessResult::invalidArgument, graph->process (request));
+    }
+    notes[1].sampleOffset = 2;
+    notes[1].noteId = 0;
+    EXPECT_EQ (YdspProcessResult::invalidArgument, graph->process (request));
+    notes[1].noteId = 43;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_EQ ((std::array<float, 5> { 0.0f, 1.0f, 61.5f, 61.5f, 0.0f }), samples);
 }
 
 TEST (YdspJitGraphTests, TwoSourceNodesRoutingTheSamePitchDoNotCollideOnOneVoiceBank)

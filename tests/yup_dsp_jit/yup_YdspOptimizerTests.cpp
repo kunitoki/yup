@@ -3153,11 +3153,9 @@ TEST (YdspOptimizerTests, EmitZeroFillsFieldsOmittedFromTheEmitCall)
 
     const auto& fn = *ir->kernels[0];
 
-    // noteOn declares 5 fields (pitch, velocity, bendSemitones, isLegato,
-    // channel); only `pitch` is given, so all 5 must still be staged - the
-    // other 4 zero-filled.
+    // Only pitch is given. Every other field must still be staged as zero.
     EXPECT_EQ (3, countInst (fn, YdspIrOp::storeEventFieldF));
-    EXPECT_EQ (2, countInst (fn, YdspIrOp::storeEventFieldI));
+    EXPECT_EQ (3, countInst (fn, YdspIrOp::storeEventFieldI));
     EXPECT_EQ (1, countInst (fn, YdspIrOp::emitEvent));
 
     const auto pitchOffset = static_cast<int> (offsetof (YdspEventContext, pitch));
@@ -3165,6 +3163,9 @@ TEST (YdspOptimizerTests, EmitZeroFillsFieldsOmittedFromTheEmitCall)
     const auto bendOffset = static_cast<int> (offsetof (YdspEventContext, bend));
     const auto flagsOffset = static_cast<int> (offsetof (YdspEventContext, flags));
     const auto channelOffset = static_cast<int> (offsetof (YdspEventContext, channel));
+    const auto noteIdValue = storeEventFieldValueFor (fn, YdspIrOp::storeEventFieldI, offsetof (YdspEventContext, index));
+    ASSERT_GE (noteIdValue, 0);
+    EXPECT_TRUE (isZeroConst (fn, noteIdValue));
 
     const auto pitchValue = storeEventFieldValueFor (fn, YdspIrOp::storeEventFieldF, pitchOffset);
     ASSERT_GE (pitchValue, 0);

@@ -372,12 +372,19 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (YdspGraph
                 node.rateDivider = 1;
             }
 
-            if (node.isEventDriven && (node.rateMultiplier > 1 || node.rateDivider > 1))
-                error (nodeDecl.location, "An event-driven node cannot use oversampling/undersampling (*//N) in this version");
+            if (node.voiceCount > 1 && (node.rateMultiplier > 1 || node.rateDivider > 1))
+                error (nodeDecl.location, "A voice bank cannot use oversampling/undersampling (*//N)");
+
+            if (node.rateMultiplier > 1 && node.rateMultiplier != 2 && node.rateMultiplier != 4 && node.rateMultiplier != 8)
+                error (nodeDecl.location,
+                       "Node '" + nodeDecl.instanceName + "': oversampling (*N) supports a factor of 2, 4 or 8, but this is *" + String (node.rateMultiplier));
 
             if (node.rateDivider > 1 && node.rateDivider != 2 && node.rateDivider != 4 && node.rateDivider != 8)
+            {
                 error (nodeDecl.location,
                        "Node '" + nodeDecl.instanceName + "': undersampling (/N) supports a factor of 2, 4 or 8, but this is /" + String (node.rateDivider));
+                node.rateDivider = 1;
+            }
 
             if (node.rateMultiplier > 1 || node.rateDivider > 1)
             {
@@ -404,17 +411,19 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (YdspGraph
                                + " ]]' in its own sample domain, which is not divisible by this instance's oversampling factor of "
                                + String (node.rateMultiplier));
 
-                if (node.rateDivider > 1)
+                auto latency = static_cast<int64_t> (declared) * node.rateDivider / node.rateMultiplier;
+                if (! processor->inputStreams.empty() || ! processor->outputStreams.empty())
                 {
-                    node.latencySamples = ydspOversamplerLatencySamples * node.rateDivider
-                                        + (node.rateDivider - 1)
-                                        + declared * node.rateDivider;
+                    if (node.rateDivider > 1)
+                        latency += ydspOversamplerLatencySamples * node.rateDivider + (node.rateDivider - 1);
+                    else if (node.rateMultiplier > 1)
+                        latency += ydspOversamplerLatencySamples;
                 }
+
+                if (latency < 0 || latency > std::numeric_limits<int>::max())
+                    error (nodeDecl.location, "Node '" + nodeDecl.instanceName + "' exceeds the graph-rate latency range");
                 else
-                {
-                    node.latencySamples = (node.rateMultiplier > 1 ? ydspOversamplerLatencySamples : 0)
-                                        + declared / node.rateMultiplier;
-                }
+                    node.latencySamples = static_cast<int> (latency);
             }
 
             if (node.isEventDriven)

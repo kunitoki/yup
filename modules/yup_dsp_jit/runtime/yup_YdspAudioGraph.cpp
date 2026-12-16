@@ -163,10 +163,26 @@ static std::optional<int> totalBoundedIterations (const std::vector<YdspKernelRe
     return total;
 }
 
-static YdspKernelTransport captureTransport (const YdspProcessRequest& request, double sampleRate) noexcept
+static bool validTransportChanges (Span<const YdspTransportChange> changes, int numSamples) noexcept
+{
+    if (! changes.empty() && (changes.data() == nullptr || changes.size() > static_cast<size_t> (numSamples)))
+        return false;
+
+    int previous = -1;
+    for (const auto& change : changes)
+    {
+        if (change.position == nullptr || change.sampleOffset <= previous || change.sampleOffset >= numSamples)
+            return false;
+
+        previous = change.sampleOffset;
+    }
+
+    return true;
+}
+
+static YdspKernelTransport captureTransport (const AudioPlayHead::PositionInfo* position, int offset, double sampleRate) noexcept
 {
     YdspKernelTransport t;
-    const auto* position = request.transport;
     if (position == nullptr)
         return t;
 
@@ -174,7 +190,7 @@ static YdspKernelTransport captureTransport (const YdspProcessRequest& request, 
     t.hostPlaying = position->getIsPlaying();
     t.hostRecording = position->getIsRecording();
     t.hostLooping = position->getIsLooping();
-    t.sampleOffset = request.transportSampleOffset;
+    t.sampleOffset = offset;
     if (const auto loop = position->getLoopPoints(); loop && std::isfinite (loop->ppqStart) && std::isfinite (loop->ppqEnd) && loop->ppqStart < loop->ppqEnd)
     {
         t.hostLoopStart = loop->ppqStart;
@@ -423,9 +439,9 @@ void YdspAudioGraph::setSampleBank (YdspKernelContext& ctx) const noexcept
     ctx.sampleCount = static_cast<int> (sampleData.size());
 }
 
-Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock)
+Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock, int maxScheduledEvents)
 {
-    if (const auto checked = checkPrepareArguments (sampleRate, maxBlockSize, maxEventsPerVoicePerBlock, maxAutomationPerNodePerBlock, maxOutputEventsPerBlock); checked.failed())
+    if (const auto checked = checkPrepareArguments (sampleRate, maxBlockSize, maxEventsPerVoicePerBlock, maxAutomationPerNodePerBlock, maxOutputEventsPerBlock, maxScheduledEvents); checked.failed())
         return checked;
 
     if (const auto warmed = prewarmKernels(); warmed.failed())
@@ -442,6 +458,10 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
 
     droppedEventCount.store (0, std::memory_order_relaxed);
     eventRouter.ensureEventInputs();
+    midiCursors.resize (eventRouter.getEventInputNames().size());
+    clearScheduledEvents();
+    scheduledCapacity = midiCursors.empty() ? 0 : static_cast<size_t> (maxScheduledEvents);
+    scheduledEvents.reserve (scheduledCapacity);
 
     prepareNodes (maxEventsPerVoicePerBlock, maxAutomationPerNodePerBlock, maxOutputEventsPerBlock);
     planScratch();
@@ -486,14 +506,15 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
 
 //==============================================================================
 
-Result YdspAudioGraph::checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock) const
+Result YdspAudioGraph::checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock, int maxScheduledEvents) const
 {
     if (! std::isfinite (sampleRate) || sampleRate <= 0.0
         || sampleRate > std::numeric_limits<float>::max() || static_cast<float> (sampleRate) <= 0.0f)
         return Result::fail ("Sample rate must be finite, positive and representable as float");
 
     if (maxBlockSize <= 0 || maxEventsPerVoicePerBlock <= 0
-        || maxAutomationPerNodePerBlock <= 0 || maxOutputEventsPerBlock <= 0)
+        || maxAutomationPerNodePerBlock <= 0 || maxOutputEventsPerBlock <= 0 || maxScheduledEvents <= 0
+        || static_cast<size_t> (maxScheduledEvents) > scheduledEvents.max_size())
         return Result::fail ("Block size and event capacities must be positive");
 
     const auto maxInt = std::numeric_limits<int>::max();
@@ -532,7 +553,7 @@ void YdspAudioGraph::prepareNodes (int maxEventsPerVoicePerBlock, int maxAutomat
         node.stateOffset = static_cast<int> (stateBytes);
         stateBytes += node.stateSize * static_cast<size_t> (node.voiceCount);
 
-        jassert (! (node.isEventDriven && (node.rateMultiplier > 1 || node.rateDivider > 1)));
+        jassert (node.voiceCount == 1 || node.rateConverter == nullptr);
 
         for (auto& calls : node.voicePendingCalls)
             calls.reserve (static_cast<size_t> (maxEventsPerVoicePerBlock));
@@ -734,6 +755,7 @@ void YdspAudioGraph::reset()
 #endif
 
     eventRouter.releaseAllNotes();
+    clearScheduledEvents();
 
     state.fillWithZeros();
 
@@ -837,7 +859,8 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
     ctx.traceQueue = &traceQueue;
     ctx.sampleRate = static_cast<float> (sampleRate);
     ctx.numSamples = blockSize;
-    ctx.transport = detail::captureTransport (request, sampleRate);
+    const ScopedValueSetter changes (transportChanges, request.transportChanges);
+    ctx.transport = detail::captureTransport (request.transport, request.transportSampleOffset, sampleRate);
     setSampleBank (ctx);
 
     size_t topoIndex = 0;
@@ -897,6 +920,7 @@ YdspProcessResult YdspAudioGraph::checkRequest (const YdspProcessRequest& reques
         || (! inputs.empty() && inputs.data() == nullptr)
         || (! outputs.empty() && outputs.data() == nullptr)
         || (! eventInputs.empty() && eventInputs.data() == nullptr)
+        || (! request.noteEvents.empty() && request.noteEvents.data() == nullptr)
         || (! automation.empty() && automation.data() == nullptr))
         return YdspProcessResult::invalidArgument;
 
@@ -905,6 +929,9 @@ YdspProcessResult YdspAudioGraph::checkRequest (const YdspProcessRequest& reques
     // the maximum. Report it; the host splits the block itself.
     if (numSamples > maxBlockSize)
         return YdspProcessResult::blockTooLarge;
+
+    if (! detail::validTransportChanges (request.transportChanges, numSamples))
+        return YdspProcessResult::invalidArgument;
 
     const int blockSize = numSamples;
 
@@ -959,6 +986,16 @@ YdspProcessResult YdspAudioGraph::checkRequest (const YdspProcessRequest& reques
             return YdspProcessResult::unsupportedAutomation;
     }
 
+    int previousNoteOffset = 0;
+    for (const auto& event : request.noteEvents)
+    {
+        if (event.sampleOffset < previousNoteOffset || event.sampleOffset >= blockSize
+            || ! event.isValid (static_cast<int> (eventRouter.getEventInputNames().size())))
+            return YdspProcessResult::invalidArgument;
+
+        previousNoteOffset = event.sampleOffset;
+    }
+
     for (const auto* midiIn : eventInputs)
     {
         if (midiIn == nullptr)
@@ -973,9 +1010,121 @@ YdspProcessResult YdspAudioGraph::checkRequest (const YdspProcessRequest& reques
     return YdspProcessResult::ok;
 }
 
+uint64 YdspAudioGraph::scheduleEvent (int eventInputIndex, const MidiMessage& message, int64 delaySamples) noexcept
+{
+    if (eventInputIndex < 0 || eventInputIndex >= getEventInputCount() || message.getRawDataSize() < 2)
+        return 0;
+
+    const auto* bytes = message.getRawData();
+    if (bytes[0] < 0x80 || bytes[0] >= 0xf0 || MidiMessage::getMessageLengthFromFirstByte (bytes[0]) != message.getRawDataSize()
+        || bytes[1] >= 0x80 || (message.getRawDataSize() == 3 && bytes[2] >= 0x80))
+        return 0;
+
+    return enqueueEvent ({ delaySamples, eventInputIndex, message });
+}
+
+uint64 YdspAudioGraph::scheduleEvent (const YdspNoteEvent& note, int64 delaySamples) noexcept
+{
+    if (! note.isValid (getEventInputCount()))
+        return 0;
+
+    return enqueueEvent ({ delaySamples, note.eventInputIndex, note });
+}
+
+uint64 YdspAudioGraph::enqueueEvent (ScheduledEvent event) noexcept
+{
+    if (maxBlockSize == 0 || event.delay < 0)
+        return 0;
+
+    if (scheduledEvents.size() >= scheduledCapacity)
+    {
+        droppedEventCount.fetch_add (1, std::memory_order_relaxed);
+        return 0;
+    }
+
+    if (++lastScheduledId == 0)
+        ++lastScheduledId;
+
+    event.id = lastScheduledId;
+    const auto position = std::upper_bound (scheduledEvents.begin(), scheduledEvents.end(), event.delay,
+                                            [] (int64 delay, const ScheduledEvent& other) { return delay < other.delay; });
+    scheduledEvents.insert (position, std::move (event));
+    return lastScheduledId;
+}
+
+bool YdspAudioGraph::cancelScheduledEvent (uint64 id) noexcept
+{
+    const auto found = std::find_if (scheduledEvents.begin(), scheduledEvents.end(), [id] (const ScheduledEvent& event) { return event.id == id; });
+    if (found == scheduledEvents.end())
+        return false;
+
+    scheduledEvents.erase (found);
+    return true;
+}
+
+void YdspAudioGraph::ingestEvents (const YdspProcessRequest& request)
+{
+    const auto& inputs = request.eventInputs;
+    const auto& notes = request.noteEvents;
+    for (size_t i = 0; i < inputs.size(); ++i)
+        if (inputs[i] != nullptr)
+            midiCursors[i] = inputs[i]->begin();
+
+    // Merge before routing: sorting pending calls cannot undo a voice steal.
+    auto scheduled = scheduledEvents.begin();
+    size_t note = 0;
+    for (;;)
+    {
+        int offset = request.numSamples;
+        size_t port = inputs.size();
+        for (size_t i = 0; i < inputs.size(); ++i)
+        {
+            if (inputs[i] == nullptr || midiCursors[i] == inputs[i]->end())
+                continue;
+
+            const auto position = (*midiCursors[i]).samplePosition;
+            if (position < offset)
+            {
+                offset = position;
+                port = i;
+            }
+        }
+
+        if (note < notes.size())
+            offset = std::min (offset, notes[note].sampleOffset);
+
+        if (scheduled != scheduledEvents.end() && scheduled->delay <= offset && scheduled->delay < request.numSamples)
+        {
+            const auto due = static_cast<int> (scheduled->delay);
+            if (const auto* midi = std::get_if<MidiMessage> (&scheduled->message))
+                eventRouter.ingest (*midi, scheduled->input, due);
+            else
+                eventRouter.ingestNote (std::get<YdspNoteEvent> (scheduled->message), due);
+            ++scheduled;
+        }
+        else if (port < inputs.size() && (*midiCursors[port]).samplePosition == offset)
+        {
+            const auto metadata = *midiCursors[port]++;
+            if (metadata.numBytes <= 3)
+                eventRouter.ingest (metadata.getMessage(), static_cast<int> (port), offset);
+        }
+        else if (note < notes.size())
+        {
+            eventRouter.ingestNote (notes[note++], offset);
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    scheduledEvents.erase (scheduledEvents.begin(), scheduled);
+    for (auto& event : scheduledEvents)
+        event.delay -= request.numSamples;
+}
+
 void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request)
 {
-    const auto& eventInputs = request.eventInputs;
     const auto& automation = request.automation;
 
     for (auto& node : nodes)
@@ -989,7 +1138,7 @@ void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request)
         node.outputEventQueue.entries.clear();
     }
 
-    if (automation.empty() && eventInputs.empty())
+    if (automation.empty() && request.eventInputs.empty() && request.noteEvents.empty() && scheduledEvents.empty())
         return;
 
     for (const auto& event : automation)
@@ -1013,15 +1162,7 @@ void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request)
         }
     }
 
-    for (size_t s = 0; s < eventInputs.size(); ++s)
-    {
-        const auto* midiIn = eventInputs[s];
-
-        if (midiIn == nullptr)
-            continue;
-
-        eventRouter.ingest (*midiIn, static_cast<int> (s));
-    }
+    ingestEvents (request);
 
     for (auto& node : nodes)
     {
@@ -1064,7 +1205,7 @@ void YdspAudioGraph::processNode (Node& node, int nodeIndex, YdspKernelContext& 
 
     copyGraphParameters (node);
 
-    bool hasSplits = ! node.pendingAutomation.empty() || ! node.pendingAllSoundOffOffsets.empty();
+    bool hasSplits = ! transportChanges.empty() || ! node.pendingAutomation.empty() || ! node.pendingAllSoundOffOffsets.empty();
     if (! hasSplits && node.isEventDriven)
     {
         for (const auto& calls : node.voicePendingCalls)

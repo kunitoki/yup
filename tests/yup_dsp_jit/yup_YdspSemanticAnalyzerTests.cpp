@@ -3244,7 +3244,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsVoiceBankWithOversampling)
 
     bool found = false;
     for (int i = 0; i < diagnostics.getCount(); ++i)
-        if (diagnostics.getItem (i).message.contains ("An event-driven node cannot use oversampling/undersampling"))
+        if (diagnostics.getItem (i).message.contains ("A voice bank cannot use oversampling/undersampling"))
             found = true;
 
     EXPECT_TRUE (found);

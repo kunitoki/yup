@@ -140,6 +140,8 @@ public:
         @param maxOutputEventsPerBlock  fixed capacity of each node's
             per-block output-event queue; overflowing `emit`s are dropped and
             counted in getDroppedOutputEventCount() (same overflow semantics).
+        @param maxScheduledEvents  graph-wide capacity for future input events
+            across blocks. Preparing again clears the schedule.
 
         @returns success, or a descriptive validation failure. Existing calls
                  may ignore this result, but hosts should check it.
@@ -148,17 +150,42 @@ public:
                     int maxBlockSize,
                     int maxEventsPerVoicePerBlock = 64,
                     int maxAutomationPerNodePerBlock = 32,
-                    int maxOutputEventsPerBlock = 32);
+                    int maxOutputEventsPerBlock = 32,
+                    int maxScheduledEvents = 128);
 
     /** Re-runs the patch's init/reset sequence.
 
         Does nothing until prepare() has succeeded at least once.
         Zeroes every node's state memory and re-executes the processors' one-shot
         init kernels (in topological order), restoring the patch to its freshly
-        prepared state. Parameter values are left untouched. Safe to call between
-        process() blocks (not from the realtime audio thread).
+        prepared state. Clears scheduled events but retains parameter values.
+        Safe to call between process() blocks (not from the realtime audio thread).
     */
     void reset();
+
+    /** Schedules a MIDI channel message on a graph input, copying it without
+        allocation. delaySamples counts host samples from the next process()
+        block, independent of transport; zero means its first frame. Events at
+        the end of a block wait for the next one. Validation failures and
+        zero-length blocks do not advance the schedule.
+
+        Before voice allocation, equal-time scheduled events run in insertion
+        order, then request MIDI in input order, then request note events.
+        Returns a nonzero cancellation ID, or zero if unprepared, invalid or
+        full. Only overflow increments getDroppedEventCount(). Per-voice limits
+        still apply at delivery. Use all scheduling methods exclusively between
+        process() calls, on the processing thread. */
+    uint64 scheduleEvent (int eventInputIndex, const MidiMessage& message, int64 delaySamples) noexcept;
+
+    /** Schedules an identified note with the same rules as MIDI. The delay
+        replaces the note's sampleOffset; its noteId is not a cancellation ID. */
+    uint64 scheduleEvent (const YdspNoteEvent& note, int64 delaySamples) noexcept;
+
+    /** Removes a pending event. Returns false for an unknown or expired ID. */
+    bool cancelScheduledEvent (uint64 id) noexcept;
+
+    /** Cancels all future inputs without releasing notes already sounding. */
+    void clearScheduledEvents() noexcept { scheduledEvents.clear(); }
 
     /** Copies explicitly persistent state from a compatible prepared graph.
         Call between blocks with exclusive access to both graphs. The sample
@@ -173,11 +200,14 @@ public:
         Stream buffers follow declaration order and must match each endpoint's
         type and hold at least request.numSamples elements. Event inputs follow
         getEventInputName() order; missing entries or null buffers carry no MIDI.
+        Optional noteEvents address individual notes by positive ID per input,
+        sorted by nondecreasing in-block sample offset. They bypass MIDI tracking.
         Each input is routed only to explicitly connected nodes. Optional
         midiOut collects latency-compensated graph output events.
-        All nodes and event handlers use the same request.transport snapshot
-        across splits, defaulting to 120 BPM, stopped, 4/4 and zero positions.
-        When playing, timeline positions advance from that snapshot in host time
+        All nodes and event handlers start with request.transport, defaulting
+        to 120 BPM, stopped, 4/4 and zero positions. Each transportChanges entry
+        replaces that snapshot before events at its offset. When playing,
+        timeline positions advance from the latest snapshot in host time
         without wrapping at the reported loop end.
 
         Validation completes before consuming parameter updates or changing
@@ -229,7 +259,8 @@ public:
         when its processor declares a `state int x [[ role: voiceActivity ]]`
         flag, that flag currently reads 0, and the voice's key is not held. A
         processor that declares no such flag never sleeps a voice, so this
-        returns its full voice count. Returns 0 for an unknown node name.
+        returns its full voice count. Rate-changed nodes also stay awake to
+        maintain their converter state. Returns 0 for an unknown node name.
 
         Useful as a voice meter, and the observable side of the voice-skipping
         optimization: this shares the scheduler's predicate exactly, so the
@@ -403,7 +434,7 @@ public:
 
     //==============================================================================
     /** Returns the number of MIDI/automation events dropped so far because a
-        per-voice or per-node per-block queue overflowed its fixed capacity.
+        scheduling, per-voice or per-node queue overflowed its fixed capacity.
 
         The host may log this count to warn the user that the patch is being
         fed more events than it can handle. The count is reset to 0 on prepare()
@@ -499,7 +530,7 @@ private:
     //==============================================================================
     // Preparing: the memory of the nodes, for a sample rate and a block size
 
-    Result checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock) const;
+    Result checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock, int maxScheduledEvents) const;
     void prepareNodes (int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock);
     void planScratch();
     void prepareOutputIsolation (int maxBlockSize);
@@ -508,6 +539,16 @@ private:
     //==============================================================================
     // Processing: one block
 
+    struct ScheduledEvent
+    {
+        int64 delay;
+        int input;
+        std::variant<MidiMessage, YdspNoteEvent> message;
+        uint64 id = 0;
+    };
+
+    uint64 enqueueEvent (ScheduledEvent event) noexcept;
+    void ingestEvents (const YdspProcessRequest& request);
     YdspProcessResult checkRequest (const YdspProcessRequest& request);
     void queueBlockEvents (const YdspProcessRequest& request);
     void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
@@ -576,6 +617,7 @@ private:
     YdspExecutionReport report;
     YdspDiagnostics diagnostics;
     YdspTraceQueue traceQueue;
+    Span<const YdspTransportChange> transportChanges;
 
     std::vector<Node> nodes;
     std::vector<VoiceGroup> voiceGroups;
@@ -605,6 +647,10 @@ private:
 
     std::atomic<uint64_t> droppedEventCount { 0 };
     detail::YdspEventRouter eventRouter { nodes, voiceGroups, droppedEventCount };
+    std::vector<MidiBufferIterator> midiCursors;
+    std::vector<ScheduledEvent> scheduledEvents;
+    size_t scheduledCapacity = 0;
+    uint64 lastScheduledId = 0;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspAudioGraph)
 };

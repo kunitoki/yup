@@ -170,6 +170,12 @@ events, MPE and latency behave as for a JIT-compiled patch.
 | `output parameter` endpoints | Read-only meter parameters, from 0 to 1. |
 | [Host transport](language.md#host-transport) | Tempo, play/record/loop flags, loop points, meter, PPQ, bar start and timeline samples from `AudioProcessContext::playHead`, read once even across chunks. Check the `hostHas…` flags for missing data. |
 
+For mid-block changes call `YdspProcessor::processBlock (context, changes)`
+with a span of `YdspTransportChange` snapshots. Use strictly increasing
+offsets from the start of the entire callback. The processor rebases changes
+and carries the latest position across its internal chunks. Invalid changes
+silence the whole callback and clear MIDI.
+
 A parameter takes its name from `name`, its range from `min`, `max` and `step`,
 its skew from `mid`, its unit from `unit`, and becomes an enumerated one with
 `values`. The parameters of a node are grouped under its name. Each gets a host

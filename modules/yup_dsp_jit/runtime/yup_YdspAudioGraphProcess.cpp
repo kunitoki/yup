@@ -65,7 +65,8 @@ inline void YdspAudioGraph::resolveNodeInputs (Node& node, Span<const YdspInputB
 
 inline bool YdspAudioGraph::voiceIsIdle (const Node& node, int voice) const noexcept
 {
-    if (node.activityByteOffset < 0)
+    // Skipping a converter would freeze both its clock and its filter history.
+    if (node.activityByteOffset < 0 || node.rateConverter != nullptr)
         return false;
 
     const auto& group = voiceGroups[static_cast<size_t> (node.groupIndex)];
@@ -556,7 +557,6 @@ void YdspAudioGraph::runInitKernels()
     YdspKernelContext ctx;
     setSampleBank (ctx);
     ctx.traceQueue = &traceQueue;
-    ctx.sampleRate = static_cast<float> (sampleRate);
     ctx.numSamples = 0;
     ctx.inputs = nullptr;
     ctx.outputs = nullptr;
@@ -568,6 +568,7 @@ void YdspAudioGraph::runInitKernels()
         if (! node.initKernel.isValid())
             continue;
 
+        ctx.sampleRate = static_cast<float> (sampleRate * node.rateMultiplier / node.rateDivider);
         ctx.params = parameterBank.getParameterData() + node.paramOffset;
         ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
         ctx.outputEvents = &node.outputEventQueue;
@@ -687,7 +688,7 @@ void YdspAudioGraph::invokeEventHandler (Node& node, const Node::PendingHandlerC
     eventCtx.state = static_cast<float*> (ctx.state);
     eventCtx.stateArrays = eventCtx.state + node.stateScalarSize / sizeof (float);
     eventCtx.params = static_cast<float*> (ctx.params);
-    eventCtx.sampleRate = ctx.sampleRate;
+    eventCtx.sampleRate = static_cast<float> (sampleRate * node.rateMultiplier / node.rateDivider);
     eventCtx.transport = ctx.transport;
     eventCtx.samples = ctx.samples;
     eventCtx.sampleCount = ctx.sampleCount;
@@ -715,8 +716,14 @@ void YdspAudioGraph::silenceVoice (Node& node, YdspKernelContext& ctx)
 {
     std::memset (ctx.state, 0, node.stateSize);
 
+    if (node.rateConverter != nullptr)
+        node.rateConverter->clearHistory();
+
     if (node.initKernel.isValid())
+    {
+        const ScopedValueSetter rate (ctx.sampleRate, static_cast<float> (sampleRate * node.rateMultiplier / node.rateDivider));
         node.initKernel (&ctx);
+    }
 }
 
 //==============================================================================
@@ -829,6 +836,7 @@ void YdspAudioGraph::processNodeWithSplits (Node& node, YdspKernelContext& ctx, 
         snapshotAutomationParams (node, ctx);
 
     if (polyphonic
+        && transportChanges.empty()
         && node.batchKernel.isValid()
         && node.voiceMeters.empty()
         && node.batchVoiceWidth >= 4
@@ -955,15 +963,23 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
 
     bool rendered = false;
 
+    std::optional<ScopedValueSetter<YdspKernelTransport>> restoreTransport;
+    if (! transportChanges.empty())
+        restoreTransport.emplace (ctx.transport, ctx.transport);
+
+    size_t transportCursor = 0;
     int prevOffset = 0;
     size_t automationCursor = 0;
     size_t allSoundOffCursor = 0;
     size_t callCursor = 0;
-    while (automationCursor < node.automationOrder.size()
+    while (transportCursor < transportChanges.size()
+           || automationCursor < node.automationOrder.size()
            || allSoundOffCursor < node.pendingAllSoundOffOffsets.size()
            || callCursor < callOrder.size())
     {
         int p = blockSize;
+        if (transportCursor < transportChanges.size())
+            p = transportChanges[transportCursor].sampleOffset;
         if (automationCursor < node.automationOrder.size())
             p = std::min (p, node.pendingAutomation[node.automationOrder[automationCursor]].sampleOffset);
         if (allSoundOffCursor < node.pendingAllSoundOffOffsets.size())
@@ -984,6 +1000,10 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
             }
         }
 
+        // Split kernels and handlers add their block-relative offset to this origin.
+        if (transportCursor < transportChanges.size() && transportChanges[transportCursor].sampleOffset == p)
+            ctx.transport = detail::captureTransport (transportChanges[transportCursor++].position, -p, sampleRate);
+
         while (automationCursor < node.automationOrder.size()
                && node.pendingAutomation[node.automationOrder[automationCursor]].sampleOffset == p)
             applyAutomation (node, node.pendingAutomation[node.automationOrder[automationCursor++]], ctx);
@@ -991,6 +1011,7 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
         while (allSoundOffCursor < node.pendingAllSoundOffOffsets.size()
                && node.pendingAllSoundOffOffsets[allSoundOffCursor] == p)
         {
+            const ScopedValueSetter splitOffset (ctx.transport.sampleOffset, ctx.transport.sampleOffset + p);
             silenceVoice (node, ctx);
             ++allSoundOffCursor;
         }

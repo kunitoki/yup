@@ -38,6 +38,7 @@
 #include "YdspPowerPatch.h"
 #include "YdspSamplerPatch.h"
 #include "YdspTestPatch.h"
+#include "YdspTransportPatch.h"
 #include "YdspVoiceSteps.h"
 
 using namespace yup;
@@ -594,6 +595,49 @@ TEST_F (YdspGeneratedProgramTests, VoiceFeedbackContinuesAcrossStaggeredNotes)
     ASSERT_TRUE (file.existsAsFile());
     YdspCompiler compiler;
     check (compiler.compile (file.loadFileAsString()));
+}
+
+TEST_F (YdspGeneratedProgramTests, ScheduledNoteCapturesSameFrameTransportChangeAcrossBlocks)
+{
+    auto instance = YdspPatch::fromGenerated<YdspTransportPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    auto& graph = *instance.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 7).wasOk());
+
+    YdspNoteEvent note;
+    note.noteId = 42;
+    note.pitch = 60.0f;
+    note.velocity = 1.0f;
+    ASSERT_NE (0u, graph.scheduleEvent (note, 8));
+
+    float audio[6][7] {};
+    YdspOutputBuffer outputs[6];
+    for (int i = 0; i < 6; ++i)
+        outputs[i] = Span<float> (audio[i]);
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 5 }));
+
+    AudioPlayHead::PositionInfo seek;
+    seek.setIsPlaying (true);
+    seek.setBpm (90.0);
+    seek.setTimeInSamples (500);
+    const YdspTransportChange changes[] { { 3, &seek } };
+    YdspProcessRequest request { {}, outputs, 7 };
+    request.transportChanges = changes;
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    yup::test::YdspAllocationCounter allocations;
+    allocations.start();
+#endif
+    const auto result = graph.process (request);
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    EXPECT_EQ (0u, allocations.stop());
+#endif
+    ASSERT_EQ (YdspProcessResult::ok, result);
+    for (int i = 0; i < 7; ++i)
+    {
+        EXPECT_EQ (i < 3 ? -120.0f : 180.0f, audio[0][i]);
+        if (i >= 3)
+            EXPECT_EQ (i - 3, audio[3][i]);
+    }
 }
 
 TEST_F (YdspGeneratedProgramTests, PackedVoiceStepsRespectSharedInputReleaseAndContinuation)
