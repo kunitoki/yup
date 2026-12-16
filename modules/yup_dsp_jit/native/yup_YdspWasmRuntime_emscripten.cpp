@@ -84,8 +84,9 @@ EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes,
     }
 
     var registry = Module.yupDspKernelRegistry || (Module.yupDspKernelRegistry = []);
+    Module.yupDspKernelFailed = false;
 
-    if (registry[targetHandle])
+    if (typeof registry[targetHandle] === 'function')
         return 0; // already compiled this module (e.g. a prewarmed one): skip
 
     try
@@ -110,31 +111,45 @@ EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes,
     }
 });
 
-EM_JS (void, yupDspWasmCallKernel, (int kernelId, const uint8_t* bytes, int numBytes, int ctxPtr), {
-    var registry = Module.yupDspKernelRegistry || (Module.yupDspKernelRegistry = []);
-    var kernel = registry[kernelId];
+EM_JS (int, yupDspWasmBeginBlock, (const int* handles, size_t count), {
+    var registry = Module.yupDspKernelRegistry;
+    if (registry)
+        Module.yupDspKernelFailed = false;
+    for (var i = 0; i < count; ++i)
+        if (! registry || typeof registry[HEAP32[(handles >>> 2) + i]] !== 'function')
+            return 0;
 
-    if (! kernel)
+    return 1;
+});
+
+EM_JS (void, yupDspWasmCallKernel, (int kernelId, void* ctxPtr), {
+    if (Module.yupDspKernelFailed)
+        return;
+
+    var registry = Module.yupDspKernelRegistry;
+    var kernel = registry && registry[kernelId];
+    if (typeof kernel !== 'function')
     {
-        if (yupDspWasmRegisterKernelAt (kernelId, bytes, numBytes, 0, 0) != 0)
-            return;
-
-        kernel = registry[kernelId];
+        Module.yupDspKernelFailed = true;
+        return;
     }
-
     try
     {
         kernel (ctxPtr);
     }
     catch (e)
     {
-        console.error ('YDSP kernel #' + kernelId + ' trapped: ' + (e && e.stack ? e.stack : e));
+        Module.yupDspKernelFailed = true;
     }
 });
 
+EM_JS (int, yupDspWasmBlockFailed, (), {
+    return Module.yupDspKernelFailed ? 1 : 0;
+});
+
 EM_JS (void, yupDspWasmFreeKernel, (int kernelId), {
-    var registry = Module.yupDspKernelRegistry || (Module.yupDspKernelRegistry = []);
-    registry[kernelId] = null;
+    if (Module.yupDspKernelRegistry)
+        Module.yupDspKernelRegistry[kernelId] = null;
 });
 
 //==============================================================================
@@ -193,24 +208,19 @@ YdspWasmKernelHandle YdspWasmRuntime::registerKernel (const uint8_t* bytes, size
     return handle;
 }
 
-void YdspWasmRuntime::callKernel (YdspWasmKernelHandle handle, const uint8_t* bytes, size_t numBytes, YdspKernelContext* ctx)
+bool YdspWasmRuntime::beginBlock (const std::vector<YdspWasmKernelHandle>& kernelIds) noexcept
 {
-    jassert (handle >= 0);
-
-    if (handle < 0)
-        return;
-
-    yupDspWasmCallKernel (handle, bytes, ydspWasmModuleSize (numBytes), static_cast<int> (reinterpret_cast<uintptr_t> (ctx)));
+    return yupDspWasmBeginBlock (kernelIds.data(), kernelIds.size()) != 0;
 }
 
-void YdspWasmRuntime::callEventHandler (YdspWasmKernelHandle handle, const uint8_t* bytes, size_t numBytes, YdspEventContext* ctx)
+void YdspWasmRuntime::callKernel (YdspWasmKernelHandle handle, void* ctx) noexcept
 {
-    jassert (handle >= 0);
+    yupDspWasmCallKernel (handle, ctx);
+}
 
-    if (handle < 0)
-        return;
-
-    yupDspWasmCallKernel (handle, bytes, ydspWasmModuleSize (numBytes), static_cast<int> (reinterpret_cast<uintptr_t> (ctx)));
+bool YdspWasmRuntime::blockFailed() noexcept
+{
+    return yupDspWasmBlockFailed() != 0;
 }
 
 void YdspWasmRuntime::freeKernel (YdspWasmKernelHandle handle)
@@ -221,11 +231,23 @@ void YdspWasmRuntime::freeKernel (YdspWasmKernelHandle handle)
         yupDspWasmFreeKernel (handle);
 }
 
-void YdspWasmRuntime::prewarmInCurrentRealm (const std::vector<YdspWasmKernelHandle>& kernelIds, const std::vector<std::vector<uint8_t>>& modules)
+Result YdspWasmRuntime::prewarmInCurrentRealm (const std::vector<YdspWasmKernelHandle>& kernelIds, const std::vector<std::vector<uint8_t>>& modules)
 {
-    for (size_t i = 0; i < modules.size() && i < kernelIds.size(); ++i)
-        if (kernelIds[i] >= 0)
-            yupDspWasmRegisterKernelAt (kernelIds[i], modules[i].data(), ydspWasmModuleSize (modules[i].size()), nullptr, 0);
+    if (kernelIds.size() != modules.size())
+        return Result::fail ("Wasm kernel handle and module counts differ");
+
+    char errorBuffer[512] = {};
+    for (size_t i = 0; i < modules.size(); ++i)
+    {
+        const auto size = ydspWasmModuleSize (modules[i].size());
+        if (kernelIds[i] <= 0 || size == 0)
+            return Result::fail ("Invalid wasm kernel handle or module at index " + String (static_cast<int> (i)));
+
+        if (yupDspWasmRegisterKernelAt (kernelIds[i], modules[i].data(), size, errorBuffer, static_cast<int> (sizeof (errorBuffer))) != 0)
+            return Result::fail ("Cannot prepare wasm kernel " + String (kernelIds[i]) + ": " + String (errorBuffer));
+    }
+
+    return Result::ok();
 }
 
 } // namespace yup

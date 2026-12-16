@@ -30,6 +30,7 @@
 // The example patches as generated programs: tests/CMakeLists.txt generates them when building
 #if __has_include("YdspGeneratedPatches.h")
 #include "YdspGeneratedPatches.h"
+#include "YdspConvolutionPatch.h"
 #include "YdspPowerPatch.h"
 #include "YdspSamplerPatch.h"
 #include "YdspTestPatch.h"
@@ -591,9 +592,12 @@ TEST_F (YdspGeneratedProgramTests, VoiceFeedbackContinuesAcrossStaggeredNotes)
         EXPECT_EQ (1.5f, wet[1]);
         EXPECT_EQ (7.75f, wet[2]);
         EXPECT_EQ (10.875f, wet[3]);
+        ASSERT_EQ (1, patch.graph.getOutputValueCount());
+        EXPECT_EQ (4.0f, patch.graph.getOutputValueBySlot (0));
         notes.clear();
         ASSERT_EQ (YdspProcessResult::ok, patch.render (notes, 1));
         EXPECT_EQ (12.4375f, wet[0]);
+        EXPECT_EQ (4.0f, patch.graph.getOutputValueBySlot (0));
     };
 
     check (YdspPatch::fromGenerated<YdspPowerPatch>().instantiate());
@@ -605,6 +609,40 @@ TEST_F (YdspGeneratedProgramTests, VoiceFeedbackContinuesAcrossStaggeredNotes)
     ASSERT_TRUE (file.existsAsFile());
     YdspCompiler compiler;
     check (compiler.compile (file.loadFileAsString()));
+}
+
+TEST_F (YdspGeneratedProgramTests, StereoConvolutionTruncatesTheImpulseAndWrapsHistoryAcrossBlocks)
+{
+    auto instance = YdspPatch::fromGenerated<YdspConvolutionPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    std::array<float, 65> left {}, right {};
+    left[0] = 1.0f;
+    left[63] = -0.25f;
+    right[1] = 0.5f;
+    right[64] = 10.0f;
+    const float* channels[] { left.data(), right.data() };
+    ASSERT_TRUE (patch.graph.bindSample (0, channels, 65, 48000.0).wasOk());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 64).wasOk());
+    ASSERT_EQ (1u, patch.inputs.size());
+    ASSERT_EQ (2u, patch.outputs.size());
+
+    const auto sample = [] (int frame) { return frame < 0 ? 0.0f : static_cast<float> (frame + 1); };
+    int offset = 0;
+    for (int frames : { 1, 61, 5, 64 })
+    {
+        auto& input = std::get<std::vector<float>> (patch.inputs[0]);
+        for (int i = 0; i < frames; ++i)
+            input[i] = sample (offset + i);
+        ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, frames));
+        for (int i = 0; i < frames; ++i)
+        {
+            const int frame = offset + i;
+            EXPECT_EQ (sample (frame) - 0.25f * sample (frame - 63), std::get<std::vector<float>> (patch.outputs[0])[i]);
+            EXPECT_EQ (0.5f * sample (frame - 1), std::get<std::vector<float>> (patch.outputs[1])[i]);
+        }
+        offset += frames;
+    }
 }
 
 TEST_F (YdspGeneratedProgramTests, PlaysBoundStereoSampleAtSourceRateAcrossBlocks)
@@ -641,6 +679,36 @@ TEST_F (YdspGeneratedProgramTests, PlaysBoundStereoSampleAtSourceRateAcrossBlock
             }
         }
     }
+}
+
+TEST_F (YdspGeneratedProgramTests, OversampledDrumDriveFollowsHostFrameOffsets)
+{
+    const auto patch = YdspPatch::fromGenerated<YdspGeneratedDigitalDrumsStrict>();
+    auto instance = patch.instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    auto& graph = *instance.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 256).wasOk());
+    const int slot = graph.getParameterSlot ("drive.drive");
+    ASSERT_TRUE (graph.supportsSampleAccurateAutomation (slot));
+    MidiBuffer notes;
+    notes.addEvent (MidiMessage::noteOn (1, 36, static_cast<uint8> (127)), 0);
+    const MidiBuffer* ports[] { &notes };
+    const YdspAutomationEvent step[] { { slot, 37, 12.0f } };
+    float actual[256] {}, expected[256] {};
+    YdspOutputBuffer out[] { Span<float> (actual, 256) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, out, 256, ports, step }));
+
+    auto split = patch.instantiate();
+    ASSERT_TRUE (split.wasOk());
+    auto& reference = *split.getReference();
+    ASSERT_TRUE (reference.prepare (48000.0, 256).wasOk());
+    out[0] = Span<float> (expected, 37);
+    ASSERT_EQ (YdspProcessResult::ok, reference.process ({ {}, out, 37, ports }));
+    reference.setParameterBySlot (slot, 12.0f);
+    out[0] = Span<float> (expected + 37, 219);
+    ASSERT_EQ (YdspProcessResult::ok, reference.process ({ {}, out, 219 }));
+    for (int i = 0; i < 256; ++i)
+        EXPECT_FLOAT_EQ (expected[i], actual[i]) << i;
 }
 
 TEST_F (YdspGeneratedProgramTests, ShakerStartsOnTheNoteAndReplaysAfterReset)

@@ -555,6 +555,16 @@ public:
 
     void refreshDisplay (double)
     {
+#if YUP_EMSCRIPTEN
+        if (workletSetup != nullptr && ! workletSetup->reported && workletSetup->done.load()
+            && (workletSetup->result.failed() || renderFailed.load()))
+        {
+            workletSetup->reported = true;
+            showCompileError (workletSetup->result.failed() ? workletSetup->result.getErrorMessage()
+                                                            : "Wasm rendering failed. Recompile the patch to restart playback.");
+        }
+#endif
+
         if (panel != nullptr && ! showingEditorTab)
             panel->refresh();
 
@@ -604,10 +614,15 @@ public:
 
         midiCollector.reset (deviceSampleRate);
         midiCollector.ensureStorageAllocated (4096);
-        needsPrewarm = true;
 
         if (auto graph = getCurrentGraph())
-            graph->prepare (deviceSampleRate, deviceBufferSize);
+        {
+            [[maybe_unused]] const auto result = graph->prepare (deviceSampleRate, deviceBufferSize);
+#if YUP_EMSCRIPTEN
+            const yup::AudioLockType::ScopedLockType sl (graphLock);
+            prepareWorklet (*device, graph, result);
+#endif
+        }
     }
 
     void audioDeviceStopped() override
@@ -624,24 +639,18 @@ public:
         (void) inputChannelData;
         (void) numInputChannels;
 
-        auto graph = getCurrentGraph();
+        auto graph = getCurrentGraph (true);
 
         const auto graphOutputs = graph != nullptr ? graph->getOutputStreamCount() : 0;
 
+        const auto silence = [&]
+        {
+            for (int channel = 0; channel < numOutputChannels; ++channel)
+                std::fill_n (outputChannelData[channel], numSamples, 0.0f);
+        };
+
         if (graph == nullptr || graphOutputs < 1 || graphOutputs > 2)
-        {
-            for (int sample = 0; sample < numSamples; ++sample)
-                for (int channel = 0; channel < numOutputChannels; ++channel)
-                    outputChannelData[channel][sample] = 0.0f;
-
-            return;
-        }
-
-        if (needsPrewarm)
-        {
-            graph->prewarmKernels();
-            needsPrewarm = false;
-        }
+            return silence();
 
         midiMessages.clear();
         midiCollector.removeNextBlockOfMessages (midiMessages, numSamples);
@@ -650,13 +659,7 @@ public:
             || renderBufferRight.size() < static_cast<size_t> (numSamples)
             || inputBufferL.size() < static_cast<size_t> (numSamples)
             || inputBufferR.size() < static_cast<size_t> (numSamples))
-        {
-            for (int sample = 0; sample < numSamples; ++sample)
-                for (int channel = 0; channel < numOutputChannels; ++channel)
-                    outputChannelData[channel][sample] = 0.0f;
-
-            return;
-        }
+            return silence();
 
         yup::YdspOutputBuffer outputBuffers[] = {
             yup::Span<float> (renderBuffer.data(), static_cast<size_t> (numSamples)),
@@ -690,13 +693,21 @@ public:
 
         const yup::MidiBuffer* processEventInputs[] { &midiMessages };
 
-        graph->process (yup::YdspProcessRequest {
+        const auto result = graph->process (yup::YdspProcessRequest {
             inputBuffersSpan,
             yup::Span<yup::YdspOutputBuffer> (outputBuffers, static_cast<size_t> (graphOutputs)),
             numSamples,
             yup::Span<const yup::MidiBuffer*> (processEventInputs, graph->getEventInputCount() > 0 ? 1 : 0),
             {}
         });
+
+        if (result != yup::YdspProcessResult::ok)
+        {
+#if YUP_EMSCRIPTEN
+            renderFailed = true;
+#endif
+            return silence();
+        }
 
         const yup::AudioLockType::ScopedLockType sl (renderMutex);
         const auto volume = masterVolume.load();
@@ -1004,7 +1015,10 @@ private:
             {
                 const yup::AudioLockType::ScopedLockType sl (graphLock);
                 currentGraph = graph;
-                needsPrewarm = true;
+#if YUP_EMSCRIPTEN
+                if (auto* device = deviceManager.getCurrentAudioDevice())
+                    prepareWorklet (*device, graph);
+#endif
             }
         }
 
@@ -1016,6 +1030,15 @@ private:
 
         // The callback lock above drained readers of the old graph. Release the
         // cache reference here, outside both locks, on the message thread.
+#if YUP_EMSCRIPTEN
+        if (source.graph && source.graph != graph)
+        {
+            source.graph->releaseKernelsInCurrentRealm();
+            if (auto* device = deviceManager.getCurrentAudioDevice(); device != nullptr && device->isOpen())
+                if (! yup::postToAudioWorklet (*device, [old = source.graph] { old->releaseKernelsInCurrentRealm(); }))
+                    showCompileError ("Cannot schedule cleanup of the previous audio worklet kernels.");
+        }
+#endif
         source.graph = graph;
         source.fastMath = options.fastMath;
         if (fromEditor)
@@ -1031,11 +1054,39 @@ private:
         updateTab();
     }
 
-    std::shared_ptr<yup::YdspAudioGraph> getCurrentGraph() const
+    std::shared_ptr<yup::YdspAudioGraph> getCurrentGraph ([[maybe_unused]] bool forPlayback = false) const
     {
         const yup::AudioLockType::ScopedLockType sl (graphLock);
+#if YUP_EMSCRIPTEN
+        if (forPlayback && (workletSetup == nullptr || ! workletSetup->done.load() || workletSetup->result.failed() || renderFailed.load()))
+            return {};
+#endif
         return currentGraph;
     }
+
+#if YUP_EMSCRIPTEN
+    struct WorkletSetup
+    {
+        yup::Result result = yup::Result::ok();
+        std::atomic<bool> done { false };
+        bool reported = false;
+    };
+
+    void prepareWorklet (yup::AudioIODevice& device, const std::shared_ptr<yup::YdspAudioGraph>& graph, yup::Result result = yup::Result::ok())
+    {
+        renderFailed = false;
+        workletSetup = std::make_shared<WorkletSetup>();
+        if (result.wasOk() && yup::postToAudioWorklet (device, [graph, setup = workletSetup]
+            {
+                setup->result = graph->prewarmKernels();
+                setup->done = true;
+            }))
+            return;
+
+        workletSetup->result = result.failed() ? result : yup::Result::fail ("Cannot schedule audio worklet preparation.");
+        workletSetup->done = true;
+    }
+#endif
 
     //==============================================================================
     // Performance / Editor tab switching
@@ -1736,7 +1787,10 @@ private:
     // The patch currently being processed
     mutable yup::AudioLockType graphLock;
     std::shared_ptr<yup::YdspAudioGraph> currentGraph;
-    bool needsPrewarm = true;
+#if YUP_EMSCRIPTEN
+    std::shared_ptr<WorkletSetup> workletSetup;
+    std::atomic<bool> renderFailed { false };
+#endif
 
     // Lazily compiled patches, cached per combo index
     std::vector<SynthSource> synthSources;

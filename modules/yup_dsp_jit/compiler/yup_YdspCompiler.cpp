@@ -476,6 +476,8 @@ struct YdspTargetSelection
     YdspNativeTarget target = YdspNativeTarget::scalar;
     int vectorWidth = 1;
     bool supportsFusedMultiplyAdd = false;
+    bool hasVectorMath = false;
+    bool hasLoopTransforms = true;
     StringArray rejectedTransforms;
 };
 
@@ -641,12 +643,16 @@ YdspTargetSelection selectTarget (const YdspCompileOptions& options, const YdspH
     if (requested == YdspNativeTarget::asimd)
         result.supportsFusedMultiplyAdd = true;
 
-#if YUP_WASM && defined(__wasm_simd128__)
+#if ! YUP_WASM
+    result.hasVectorMath = true;
+#elif defined(__wasm_simd128__)
     // wasm has no native-target tiers; -msimd128 enables the portable f32x4
     // lowering, a four-lane width. The scalar baseline tier stays scalar so
     // its report keeps vectorWidth 1.
     if (options.optimizationTier != YdspOptimizationTier::baseline)
         result.vectorWidth = 4;
+#else
+    result.hasLoopTransforms = false;
 #endif
 
     return result;
@@ -766,8 +772,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
                                                         const YdspIrFunction& scalarKernel,
                                                         const YdspTargetSelection& target,
                                                         bool fastMath,
-                                                        bool enableUnrolling,
-                                                        bool hasVectorMath)
+                                                        bool enableUnrolling)
 {
     const int batchVectorWidth = std::min (target.vectorWidth, 8);
 
@@ -799,22 +804,14 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     if (localDiagnostics.hasErrors())
         return nullptr;
 
-#if ! YUP_WASM
-    const bool allowFma = target.supportsFusedMultiplyAdd && batchVectorWidth > 1;
-    const bool allowVectorMath = hasVectorMath;
-#else
-    const bool allowFma = false;
-    const bool allowVectorMath = false;
-#endif
-
     fn->name = processor.decl->name + ".batch";
 
     YdspOptimizer batchOpt (localDiagnostics);
     batchOpt.setFastMath (fastMath);
     batchOpt.setTracingEnabled (false);
     batchOpt.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
-    batchOpt.setTargetHasPackedFusedMultiplyAdd (allowFma);
-    batchOpt.setTargetHasVectorMath (allowVectorMath);
+    batchOpt.setTargetHasPackedFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
+    batchOpt.setTargetHasVectorMath (target.hasVectorMath);
     batchOpt.setTargetHasVectorRamp (false);
     batchOpt.setVectorizationEnabled (false);
     batchOpt.setUnrollingEnabled (enableUnrolling);
@@ -1046,7 +1043,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
             if (inst.op == YdspIrOp::loadStateF || inst.op == YdspIrOp::loadStateI || isScalarOnlyProducer (inst.op))
                 continue;
 
-            if (! isCrossVoiceBatchableOp (inst.op, allowFma, allowVectorMath))
+            if (! isCrossVoiceBatchableOp (inst.op, target.supportsFusedMultiplyAdd, target.hasVectorMath))
                 return nullptr;
 
             for (const int operand : { inst.a, inst.b, inst.c })
@@ -1073,8 +1070,8 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     batchFn->paramTypes = fn->paramTypes;
     batchFn->paramOutTypes = fn->paramOutTypes;
     batchFn->fastMath = fn->fastMath;
-    batchFn->vectorMathEnabled = allowVectorMath;
-    batchFn->packedFmaAvailable = allowFma;
+    batchFn->vectorMathEnabled = target.hasVectorMath;
+    batchFn->packedFmaAvailable = target.supportsFusedMultiplyAdd;
     batchFn->vectorRampAvailable = false;
     batchFn->vectorized = true;
     batchFn->vectorWidth = batchVectorWidth;
@@ -1265,7 +1262,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
         }
     }
 
-    if (fastMath && allowFma)
+    if (fastMath && target.supportsFusedMultiplyAdd)
     {
         batchOpt.setContractionEnabled (true);
         batchOpt.contractMultiplyAdd (*batchFn);
@@ -1293,14 +1290,23 @@ struct YdspCompiledKernelOwner final : detail::YdspKernelOwner
 {
     ~YdspCompiledKernelOwner() override
     {
+        releaseInCurrentRealm();
+    }
+
+    void releaseInCurrentRealm() const noexcept override
+    {
         for (const auto handle : wasmHandles)
             YdspWasmRuntime::freeKernel (handle);
     }
 
-    void prewarm() override
+    Result prewarm() const override
     {
-        if (! wasmModules.empty())
-            YdspWasmRuntime::prewarmInCurrentRealm (wasmHandles, wasmModules);
+        return YdspWasmRuntime::prewarmInCurrentRealm (wasmHandles, wasmModules);
+    }
+
+    bool beginBlock() const noexcept override
+    {
+        return YdspWasmRuntime::beginBlock (wasmHandles);
     }
 
     std::vector<std::vector<uint8_t>> wasmModules;
@@ -1714,7 +1720,6 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
                               const YdspTargetSelection& target,
                               bool fastMath,
                               bool enableUnrolling,
-                              bool hasVectorMath,
                               YdspDiagnostics& diagnostics,
                               YdspGeneratedSource& output)
 {
@@ -1783,7 +1788,7 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
             if (processor != analyzed.processors.end())
             {
                 // A processor that can't run its voices together runs them one by one.
-                if (const auto batchIr = buildCrossVoiceBatchIr (*processor, analyzed.functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
+                if (const auto batchIr = buildCrossVoiceBatchIr (*processor, analyzed.functions, *kernel, target, fastMath, enableUnrolling))
                 {
                     YdspDiagnostics batchDiagnostics;
                     info.batchFunction = emitFunction (*batchIr, false, batchDiagnostics);
@@ -1865,8 +1870,16 @@ struct YdspCompiler::Pimpl
     {
     }
 
+    void reset()
+    {
+        diagnostics = YdspDiagnostics();
+        optimizationReport = YdspOptimizationReport {};
+        projectSamples.clear();
+    }
+
     YdspDiagnostics diagnostics;
     YdspOptimizationReport optimizationReport;
+    std::vector<YdspProject::SampleResource> projectSamples;
     YdspHostTargetInfo hostTarget;
 };
 
@@ -1884,6 +1897,11 @@ YdspCompiler::~YdspCompiler() = default;
 const YdspDiagnostics& YdspCompiler::getDiagnostics() const noexcept
 {
     return pimpl->diagnostics;
+}
+
+const std::vector<YdspProject::SampleResource>& YdspCompiler::getProjectSamples() const noexcept
+{
+    return pimpl->projectSamples;
 }
 
 //==============================================================================
@@ -1927,6 +1945,7 @@ ResultValue<YdspGeneratedSource> YdspCompiler::generateSource (StringRef source,
     YdspCompileOptions compileOptions;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
+    compileOptions.emitOptimizationReport = options.emitOptimizationReport;
 
     YdspGeneratedSource generated;
     const auto result = compileInternal (source, compileOptions, importBasePath, threadPool, nullptr, nullptr, nullptr, nullptr, {}, false, &generated, &options);
@@ -1939,9 +1958,7 @@ ResultValue<YdspGeneratedSource> YdspCompiler::generateSource (StringRef source,
 
 ResultValue<YdspGeneratedSource> YdspCompiler::generateProjectSource (const File& projectFile, const YdspGenerateOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
-
+    pimpl->reset();
     auto project = YdspProject::load (projectFile, pimpl->diagnostics);
     if (! project.wasOk())
         return makeResultValueFail (project.getErrorMessage());
@@ -1949,6 +1966,7 @@ ResultValue<YdspGeneratedSource> YdspCompiler::generateProjectSource (const File
     YdspCompileOptions compileOptions;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
+    compileOptions.emitOptimizationReport = options.emitOptimizationReport;
 
     YdspGeneratedSource generated;
     const auto result = compileInternal ({}, compileOptions, projectFile.getFullPathName(), threadPool, nullptr, nullptr, nullptr,
@@ -1975,8 +1993,7 @@ Result YdspCompiler::validate (StringRef source, const YdspCompileOptions& optio
 
 ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectFile, const YdspBundleCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
+    pimpl->reset();
     auto project = YdspProject::load (projectFile, pimpl->diagnostics);
     if (! project.wasOk())
         return makeResultValueFail (project.getErrorMessage());
@@ -1984,6 +2001,8 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
     YdspBundle bundle;
     bundle.projectMain = String (mainOverride).isNotEmpty() ? String (mainOverride) : project.getReference().getMain();
     bundle.projectMetadata = project.getReference().getMetadata();
+    if (const auto packaged = bundle.packageSamples (project.getReference()); packaged.failed())
+        return makeResultValueFail (packaged.getErrorMessage());
     YdspCompileOptions compileOptions;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
@@ -2002,8 +2021,7 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
 
 ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProject (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
+    pimpl->reset();
     const auto overlay = options.sourceOverrides.find (projectFile.getFullPathName());
     auto project = overlay != options.sourceOverrides.end()
                      ? YdspProject::parse (overlay->second, projectFile, pimpl->diagnostics)
@@ -2497,25 +2515,18 @@ private:
     //==============================================================================
     void chooseTarget()
     {
-        target = selectTarget (options, hostTarget);
-
         // A generated program is one source for every target: four lanes, which
         // SSE2, ASIMD and WebAssembly SIMD all have, and a fused multiply-add its
         // helpers round once wherever it is compiled.
         if (generatedOutput != nullptr)
         {
-            target = {};
             target.vectorWidth = 4;
             target.supportsFusedMultiplyAdd = true;
+            target.hasVectorMath = generateOptions->vectorMath;
         }
+        else
+            target = selectTarget (options, hostTarget);
 
-        // fastMath is the default everywhere, wasm included. The wasm backend
-        // neither links sleef_library nor widens transcendentals (vector math is
-        // off there), so on wasm the flag's practical effects are scalar float32
-        // contraction - a target without a fused multiply-add instruction expands
-        // the fused op through the exact float64 sequence, so it still rounds once
-        // and stays bit-stable with the native default - plus the usual fast-math
-        // algebraic rewrites.
         fastMath = options.fastMath;
 
         if (options.emitOptimizationReport)
@@ -2523,7 +2534,7 @@ private:
             optimizationReport.optimizationTier = options.optimizationTier;
             optimizationReport.fastMath = fastMath;
             optimizationReport.selectedIsa = target.target;
-            optimizationReport.selectedMicroarchitecture = hostTarget.microarchitecture;
+            optimizationReport.selectedMicroarchitecture = generatedOutput != nullptr ? String ("Portable C11") : hostTarget.microarchitecture;
             optimizationReport.vectorWidth = target.vectorWidth;
             optimizationReport.rejectedTransforms = target.rejectedTransforms;
             optimizationReport.cacheDecision = "No persistent native-code cache is configured";
@@ -2720,6 +2731,9 @@ private:
         if (analyzed == nullptr || diagnostics.hasErrors())
             return Result::fail (diagnostics.getItem (0).message);
 
+        if (options.onGraphAnalyzed)
+            options.onGraphAnalyzed (analyzed->graph);
+
         return Result::ok();
     }
 
@@ -2730,46 +2744,20 @@ private:
 
         useNativeTier = options.optimizationTier != YdspOptimizationTier::baseline;
 
-#if YUP_WASM && ! defined(__wasm_simd128__)
-        // A scalar wasm build (no -msimd128) keeps every loop transform off, but
-        // for the C it generates: that is compiled for another target.
-        hasLoopTransforms = generatedOutput != nullptr;
-#else
-        hasLoopTransforms = true;
-#endif
-
-        // The wasm SIMD backend (compiled with -msimd128, the emscripten default)
-        // applies the same automatic-tier transform set as native: vectorization
-        // at four f32x4 lanes, unrolling of the widened loops, and splitting of
-        // the widened reduction chains the unrolled copies expose. All three are
-        // pure IR passes that run before codegen, so the wasm backend consumes
-        // exactly the IR the native suite already validates.
-        const bool enableVectorization = useNativeTier && hasLoopTransforms && target.vectorWidth > 1;
-        enableUnrolling = useNativeTier && hasLoopTransforms;
-        const bool enableReductionSplitting = useNativeTier && hasLoopTransforms;
+        const bool enableVectorization = useNativeTier && target.hasLoopTransforms && target.vectorWidth > 1;
+        enableUnrolling = useNativeTier && target.hasLoopTransforms;
+        const bool enableReductionSplitting = useNativeTier && target.hasLoopTransforms;
 
         // Only fast-math compilation may change an expression's evaluation order.
-        // An explicit YDSP fma() remains a one-rounding operation in every tier;
-        // targetHasFusedMultiplyAdd selects its native or exact float64 lowering.
+        // An explicit YDSP fma() remains a one-rounding operation in every tier.
         optimizer.setContractionEnabled (fastMath);
         optimizer.setFastMath (fastMath);
         optimizer.setTracingEnabled (options.enableTracing);
         optimizer.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
         optimizer.setTargetHasPackedFusedMultiplyAdd (target.supportsFusedMultiplyAdd && target.vectorWidth > 1);
 
-        // Native builds link sleef_library, so a widened transcendental lowers to
-        // 4-lane SLEEF calls (u35 under fastMath, u10 <= 1 ULP under strict mode);
-        // wasm keeps strict libm-only numerics and must not widen transcendental
-        // loops (the wasm backend imports libm per call).
-        // A generated program widens them when the target it is compiled for
-        // links sleef_library, which is for who generates it to say.
-#if ! YUP_WASM
-        hasVectorMath = generatedOutput == nullptr || generateOptions->vectorMath;
-#else
-        hasVectorMath = generatedOutput != nullptr && generateOptions->vectorMath;
-#endif
-        optimizer.setTargetHasVectorMath (hasVectorMath);
-        optimizer.setTargetHasVectorRamp (hasVectorMath);
+        optimizer.setTargetHasVectorMath (target.hasVectorMath);
+        optimizer.setTargetHasVectorRamp (target.hasVectorMath);
 
         optimizer.setVectorizationEnabled (enableVectorization);
         optimizer.setVectorWidth (target.vectorWidth);
@@ -2788,10 +2776,8 @@ private:
             optimizationReport.reductionSplittingEnabled = enableReductionSplitting;
             optimizationReport.contractionEnabled = fastMath;
 
-#if YUP_WASM && ! defined(__wasm_simd128__)
-            if (useNativeTier)
+            if (useNativeTier && ! target.hasLoopTransforms)
                 optimizationReport.rejectedTransforms.add ("WASM SIMD lowering requires compiling with -msimd128");
-#endif
 
             if (options.optimizationTier == YdspOptimizationTier::aggressive)
                 optimizationReport.rejectedTransforms.add ("Advanced loop versioning, masked tails and e-graph rewrites require benchmark validation and are not enabled");
@@ -2940,7 +2926,7 @@ private:
         description.traceSites = std::move (ir->traceSites);
 
         // ---- Compile one kernel per analyzed processor (node) ----
-        if (useNativeTier && hasLoopTransforms && target.vectorWidth > 1 && bundleInput == nullptr)
+        if (useNativeTier && target.hasLoopTransforms && target.vectorWidth > 1 && bundleInput == nullptr)
         {
             for (const auto& node : analyzed->graph.nodes)
                 if (node.voiceCount >= 4 && node.rateMultiplier == 1 && node.rateDivider == 1 && node.processor != nullptr)
@@ -2953,10 +2939,13 @@ private:
     Result generateSource()
     {
         const auto generated = generateProgramSource (*analyzed, *ir, std::move (description), polyphonicProcessors, *generateOptions,
-                                                      target, fastMath, enableUnrolling, hasVectorMath, diagnostics, *generatedOutput);
+                                                      target, fastMath, enableUnrolling, diagnostics, *generatedOutput);
 
         if (generated.failed())
             return Result::fail (diagnostics.hasErrors() ? diagnostics.getItem (0).message : generated.getErrorMessage());
+
+        if (options.emitOptimizationReport)
+            optimizationReport.generatedCodeSize = generatedOutput->kernelSource.getNumBytesAsUTF8();
 
         return Result::ok();
     }
@@ -2987,10 +2976,7 @@ private:
         kernelOwner->wasmModules.push_back (std::move (bytes));
         kernelOwner->wasmHandles.push_back (handle);
 
-        // The wrapper carries the unique registry key and the position of the
-        // bytes in wasmModules, so other realms (e.g. the audio worklet) can
-        // lazily instantiate their own copy on first use.
-        return YdspCompiledKernel (handle, &kernelOwner->wasmModules, kernelOwner->wasmModules.size() - 1);
+        return YdspCompiledKernel (handle);
     }
 #endif
 
@@ -3030,7 +3016,7 @@ private:
 
                 if (procIt != analyzed->processors.end())
                 {
-                    if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
+                    if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling))
                     {
                         YdspDiagnostics batchDiagnostics;
 #if YUP_WASM
@@ -3138,9 +3124,7 @@ private:
     std::unique_ptr<YdspAnalyzedProgram> analyzed;
 
     bool useNativeTier = false;
-    bool hasLoopTransforms = true;
     bool enableUnrolling = false;
-    bool hasVectorMath = false;
     std::unique_ptr<YdspIrProgram> ir;
 
     size_t artifactIndex = 0;
@@ -3157,8 +3141,9 @@ private:
 
 ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project, StringRef mainOverride, bool validationOnly, YdspGeneratedSource* generatedOutput, const YdspGenerateOptions* generateOptions)
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
+    pimpl->reset();
+    if (project != nullptr)
+        pimpl->projectSamples = project->getSamples();
 
     return Compilation (*pimpl, source, options, importBasePath, threadPool, bundleOutput, bundleInput, bundleOptions,
                         project, mainOverride, validationOnly, generatedOutput, generateOptions)

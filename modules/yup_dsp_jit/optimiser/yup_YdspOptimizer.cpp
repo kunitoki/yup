@@ -260,6 +260,48 @@ std::unique_ptr<YdspIrProgram> YdspOptimizer::build (const YdspAnalyzedProgram& 
 
 //==============================================================================
 
+static String describeIterationExpression (const std::vector<const YdspIrLoop*>& loops)
+{
+    if (loops.empty())
+        return "1";
+
+    String expression;
+    std::vector<int> exits;
+    for (size_t i = 0; i < loops.size(); ++i)
+    {
+        const auto& loop = *loops[i];
+        if (loop.headerBlock < 0 || loop.exitBlock <= loop.headerBlock
+            || (i > 0 && loops[i - 1]->headerBlock == loop.headerBlock)
+            || (! exits.empty() && loop.exitBlock > exits.back())
+            || (loop.bound.kind == YdspLoopBoundKind::constant && loop.bound.constant < 0))
+            return {};
+
+        if (loop.bound.kind == YdspLoopBoundKind::blockSizeMinusConst)
+            expression << "max(0, " << loop.bound.toString() << ")";
+        else if (loop.bound.kind == YdspLoopBoundKind::blockSizePlusConst)
+            expression << "(" << loop.bound.toString() << ")";
+        else
+            expression << loop.bound.toString();
+
+        const auto next = i + 1 < loops.size() ? loops[i + 1]->headerBlock : std::numeric_limits<int>::max();
+        if (next < loop.exitBlock)
+        {
+            expression << " * (";
+            exits.push_back (loop.exitBlock);
+            continue;
+        }
+
+        while (! exits.empty() && exits.back() <= next)
+        {
+            expression << ")";
+            exits.pop_back();
+        }
+        if (i + 1 < loops.size())
+            expression << " + ";
+    }
+    return expression;
+}
+
 void YdspOptimizer::buildReport (const YdspIrProgram& program, YdspExecutionReport& report)
 {
     report.getKernels().clear();
@@ -274,16 +316,19 @@ void YdspOptimizer::buildReport (const YdspIrProgram& program, YdspExecutionRepo
         for (const auto& loop : kernel->loops)
         {
             entry.loopBounds.add (String (loop.bound.toString()));
-            if (loop.bound.kind == YdspLoopBoundKind::constant)
-                loops.push_back (&loop);
+            loops.push_back (&loop);
         }
 
-        // Builders finish inner loops first. Walk in header order instead,
-        // accumulating the enclosing product only at each innermost loop.
+        // Builders finish inner loops first. Walk in header order instead.
         std::sort (loops.begin(), loops.end(), [] (const auto* a, const auto* b)
         {
             return a->headerBlock < b->headerBlock;
         });
+
+        entry.iterationExpression = describeIterationExpression (loops);
+
+        // Preserve the constant-only projection used by boundedIterationCount.
+        std::erase_if (loops, [] (const auto* loop) { return loop->bound.kind != YdspLoopBoundKind::constant; });
 
         struct Region
         {

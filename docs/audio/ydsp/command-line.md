@@ -18,8 +18,9 @@ Both inputs package explicit imports. Projects select the manifest's `main`
 unless `--main` overrides it. Files remain separately scoped. Project bundles
 retain the chosen entry point and patch metadata; they do not need the original
 manifest or source files when instantiated. Unused alternate source files are
-not packaged. Project bundles use format version 3; ordinary source bundles
-continue to use version 2. Older readers reject project bundles.
+not packaged. Projects with declared samples use version 4 and embed the
+original files. `--inspect --list` shows the slot, relative path and byte
+count. Projects without samples use version 3; plain patches use version 2.
 
 `--target` can be repeated, using `macos`, `linux`, or `windows` with `arm64` or
 `x64`, separated by a hyphen. WebAssembly is included by default. Without a
@@ -35,6 +36,126 @@ when one of them changes.
 
 The corresponding library API is
 `YdspCompiler::compileProjectBundle(file, bundleOptions, mainOverride)`.
+
+## Graph inspection
+
+```sh
+yup_dsp_compiler graph Main.ydsp
+yup_dsp_compiler graph Patch.ydsp-project --main AlternateMain --json
+```
+
+`graph` compiles the patch with the host's playback settings without opening
+devices or processing audio. It prints one JSON object, indented by default
+or on one line with `--json`. `--main` overrides a project's entry point;
+standalone sources must supply an executable graph. Invalid arguments exit
+with status 2. Missing files and compilation errors exit with status 1.
+Diagnostics go to stderr, leaving stdout empty on failure.
+
+- `ports` describes the graph boundary. Each `nodes` entry has its own
+  `ports`, instance `name`, `processor`, voice count, rate multiplier and
+  divider, and `latencySamples` at the graph rate. These are the resolved
+  nodes after subgraph expansion and fusion, not necessarily the nodes as
+  written. `topologicalOrder` lists zero-based indices into `nodes`.
+- `edges` connects `srcNode` and `srcPort` to `dstNode` and `dstPort`.
+  Node `-1` means the graph boundary. Port indices count from zero **within
+  the relevant kind and direction**: a `stream` from the boundary to a node
+  connects two `inputStream` ports, while a node-to-node `event` connects
+  `outputEvent` to `inputEvent`. A `parameter` connects two `inputParameter`
+  ports and a `meter` connects two `outputParameter` ports. `delaySamples`
+  excludes the compiler's separate `compensationSamples`.
+- `samples` lists project sample slots and manifest-relative paths in binding
+  order. Inspection does not open the audio files.
+- Top-level `latencySamples` is the latency a host should report.
+  `executionReport` includes total bounded iterations and per-kernel
+  instruction counts, loop bounds and optimization decisions. `iterationExpression`
+  includes block-dependent loop endpoints. `provenRealtimeSafe`
+  describes representable constant counts, not a guarantee that a callback meets
+  its deadline. Results omit timings and are deterministic for the same
+  inputs, compiler and host target; vectorization can differ between CPUs.
+
+## Offline render
+
+```sh
+yup_dsp_compiler render Main.ydsp --request probe.json
+yup_dsp_compiler render Patch.ydsp-project --main AlternateMain --request probe.json
+```
+
+`render` runs a short probe on a freshly prepared host graph with fast math
+disabled, without opening devices. Save this `probe.json` for a mono patch
+that doubles its input:
+
+```json
+{
+  "sampleRate": 48000,
+  "blocks": [1, 3, 2],
+  "inputs": [[0, 1, -1, 0.25, 2, 0]],
+  "reference": [[0, 2, -2, 0.5, 4, 0]],
+  "absTolerance": 0.000001,
+  "relTolerance": 0.00001
+}
+```
+
+`blocks` gives the exact sequence of host block lengths, not a repeating
+pattern. Each row in `inputs` holds one stream in declaration order, with
+one finite float32 sample per frame across all blocks. Use `[]` for synths.
+The JSON result on stdout contains `sampleRate`, `blocks` and `outputs`
+in the same layout. Keep the request alongside the patch to replay it on
+the same host and compiler. Different CPUs can produce different results.
+
+To replay a host position, add `"transport": {"playing": true, "bpm": 120,
+"ppq": 1.5, "timeInSamples": -3}`. Supply all four fields. BPM must be
+positive and the sample position is a signed integer. This snapshot describes
+the start of the render. While playing, both positions advance continuously
+across blocks and event splits. When stopped they stay fixed. Event offsets
+are always relative to the render, not the host position. Omit `transport`
+to render without a host position.
+
+Omit `reference` and both tolerances to just render. To compare, supply all
+three, using a previous `outputs` array or another float32 reference.
+Both tolerances must be nonnegative. Every sample must satisfy
+`abs(actual - expected) <= absTolerance + relTolerance * abs(expected)`.
+The result adds `comparison` with `passed`, `maxAbsoluteError` and
+`firstMismatch` (null on success, otherwise the zero-based channel and
+sample, expected and actual, scanned channel by channel). A mismatch still
+prints the render but exits 1. Other errors leave stdout empty, with
+diagnostics on stderr and exit 2 for usage or 1 for render failures.
+
+For a patch with a MIDI input and a float32 parameter, add an `events`
+array in nondecreasing absolute sample order, for example:
+
+```json
+[
+  { "sample": 1, "input": 0, "midi": [144, 60, 127] },
+  { "sample": 3, "parameter": "p.gain", "value": 0.5 },
+  { "sample": 5, "input": 0, "midi": [128, 60, 0] }
+]
+```
+
+Samples start at zero. An event on a block boundary lands at offset zero
+of the next block. `input` indexes graph event inputs from zero; `midi`
+accepts three-byte channel messages. Automation uses the graph or qualified
+node parameter name and the runtime's sample-accurate step semantics.
+For undersampled nodes, opt in with `"allowQuantizedAutomation": true`.
+Each `/ N` node latches the last step on completion of each `N`-frame group,
+including groups split across blocks.
+Unsupported automation and dropped events fail the render. The response's
+`midiOut` lists emitted MIDI bytes with absolute `sample` positions, up to
+4096 messages. Audio reference comparisons do not compare MIDI.
+
+For sample playback, supply decoded planar PCM in slot order. Projects
+declaring samples require one entry per slot. The renderer uses these values
+instead of opening the original files. Each of up to 256 entries has its
+own sample rate and 1..16 equal channels of 1..65536 frames:
+
+```json
+{"sampleRate":48000, "blocks":[4], "inputs":[],
+ "samples":[{"sampleRate":24000, "channels":[[1,0],[0,1]]}]}
+```
+
+Limits: 4 MiB request, integer sample rate 1..384000 Hz, 1..4096 frames
+per block, 65536 frames total, 4096 events subject to runtime queue limits,
+and up to 16 streams per direction and 16 event inputs. Only float32 audio
+is returned. This command does not supply transport snapshots.
 
 ## Generated C
 
@@ -58,6 +179,7 @@ runs them; `yup_add_ydsp_patch` invokes this mode when building.
 | `--trace` | Keeps `trace` statements recording. |
 | `--no-vector-math` | Keeps loops calling a transcendental scalar, for targets built without `sleef_library` (WebAssembly, iOS). |
 | `--no-line-directives` | Leaves out the `#line` directives mapping the kernels to the patch. |
+| `--optimization-report` | Prints JSON on stdout after generation: portable target, math mode, IR width, enabled passes, rejected transforms, diagnostics, generation time and UTF-8 kernel source bytes before file newline conversion. Does not measure the downstream C compiler. |
 | `--depfile FILE` | Writes the sources the patch was generated from as a rule a build system reads. |
 
 The corresponding library API is `YdspCompiler::generateSource(source, options, path)`
@@ -107,8 +229,13 @@ messages distinguish device stops, format/layout changes, and graph processing
 errors, preserving device error text (up to 511 UTF-8 bytes). Callback errors are
 captured in bounded storage; console printing happens on the control thread.
 
-MIDI input is applied at the next block boundary. MIDI output is drained on the
-control thread approximately every 5 ms, without preserving sample offsets.
+The player maps MIDI input timestamps from the block duration immediately
+before each audio callback to sample offsets in the new block. For example,
+a note received half a block before the callback plays halfway through the
+block. Older messages start at sample zero; messages at or after the callback
+are clamped to the last sample. Messages stay in arrival order even if their
+timestamps go backward. MIDI output is drained on the control thread
+approximately every 5 ms, without preserving sample offsets.
 This is an auditioning host, not a sample-accurate external MIDI sequencer.
 Queues are bounded; overflow counts are printed outside the audio callback and
 all-sound-off messages prevent dropped note-offs from leaving voices held.
@@ -117,7 +244,9 @@ a message; restart to use the new configuration.
 
 `run` accepts both an individual `.ydsp` file and a `.ydsp-project`. `--main`
 requires a project; `--hotreload` works for either input. Playing `.ydsb` files
-directly is not currently a CLI mode.
+directly is not currently a CLI mode. The CLI player rejects projects with
+declared samples instead of silently playing unbound slots. Use a host with
+a decoder and [bind the samples before preparation](language.md#prepared-samples).
 
 ## Hot reload
 
@@ -152,6 +281,8 @@ watches `.ydsp` and `.ydsp-project` files. Project manifests carry the YDSP icon
 and are highlighted as YAML.
 Use **Go to Symbol in Editor** to jump to constants, functions, processors,
 state fields, structs, graphs and nodes in the current unsaved `.ydsp` file.
+**Go to Definition** follows local declarations, graph nodes and endpoints,
+and qualified imports. It reads unsaved editor text before disk contents.
 Diagnostics support unsaved source and manifest contents, explicit imports,
 UTF-16 editor positions, and clearing errors after a fix or document closure.
 Errors in imports are published against their own file URI.
@@ -221,7 +352,7 @@ then run:
   `YdspKernelSupportTests.*` for generated C: the example patches beside the
   JIT, the generated text, and what the kernels are written with.
 - `python3 cmake/tools/ydsp_compiler/tests/test_cli.py /absolute/path/to/yup_dsp_compiler`
-  for bundle CLI, `generate`, invalid arguments, standalone `--hotreload`, and
+  for bundle CLI, `graph`, `generate`, invalid arguments, standalone `--hotreload`, and
   LSP framing/ranges/unsaved imports.
 - The VS Code extension's TypeScript build, then open a source and manifest,
   introduce an imported-file error, and verify Problems and its caret range.

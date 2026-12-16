@@ -172,6 +172,28 @@ The region includes frame 12000 but excludes 36000. `linearLoop` and
 `0 <= start < end <= sampleFrames (slot)`; otherwise playback is a one-shot.
 See [StereoSampler](generated-c.md) for host-controlled speed and loop points.
 
+## Short impulse responses
+
+`fx/StereoConvolution.ydsp` filters a mono input with the first two channels
+of a stereo impulse response in sample slot zero. Bind the response at the
+processing rate before preparation. To use one channel in your own graph:
+
+```ydsp
+import fx.Convolution as fir;
+
+graph Cabinet {
+    node filter = fir.Convolution (Taps = 64, slot = 0, channel = 0);
+    input filter.in;
+    output filter.out;
+}
+```
+
+Tap zero multiplies the current input. Short responses are zero-padded,
+longer responses are truncated, and unbound channels produce silence.
+Changing `slot` or `channel` preserves input history. Reset clears it.
+Direct convolution adds no buffering latency and costs one multiply per
+tap per sample. Use it for short filters, not long reverb tails.
+
 ## Wavetable playback
 
 Place `math/Wavetable.ydsp` alongside `math/SamplePlayback.ydsp` and
@@ -272,6 +294,35 @@ Use matching `float32` or `float64` samples, state and coefficients. Prefer
 keep separate zero-initialized state for each channel and stage. Save every
 delay result for the next sample.
 
+## Running power, RMS and peak hold
+
+Import `synth/Analysis.ydsp` for sample-by-sample levels in linear units.
+At 48 kHz this meter averages over 10 ms and holds peaks for 100 ms:
+
+```ydsp
+import synth.Analysis as analysis;
+
+graph Meter {
+    input stream x;
+    node level = analysis.RunningPower (Window = 480);
+    node hold = analysis.PeakHold (HoldSamples = 4800);
+    output level.power;
+    output level.rms;
+    output hold.peak;
+    connection { x -> level.in; x -> hold.in; }
+}
+```
+
+`power` is the sum of squares of the last `Window` samples, including the
+current one, divided by `Window`. Use a positive window size. Missing
+history counts as silence. `rms` is the square root of that mean.
+`peak` holds an absolute amplitude for the next `HoldSamples` samples.
+An equal or larger magnitude restarts the hold. On expiry the current
+magnitude becomes the new peak. Set `HoldSamples = 0` for instantaneous
+magnitude. Both nodes preserve state across blocks and reset to silence.
+For double precision, declare `input stream float64 x;` and set
+`Sample = float64` on both nodes.
+
 ## Peak following and compression
 
 Use `synth/Dynamics.ydsp` with `math/Units.ydsp` to apply a 4:1 compressor
@@ -342,6 +393,34 @@ The other helpers accept matching `float32` or `float64` arguments:
   to `1` (right). `crossfade (a, b, mix)` uses the same law from `0` (only `a`)
   to `1` (only `b`). Both controls clamp at their endpoints. Correlated signals
   can sum above unity in the middle of a fade.
+
+## Mid/side and stereo width
+
+Copy `examples/graphics/data/synths/math/Spatial.ydsp` to `math/Spatial.ydsp`
+beside your patch. Use matching `float32` or `float64` arguments.
+
+```ydsp
+import math.Spatial as spatial;
+
+processor StereoWidth {
+    input stream left, right;
+    input parameter float amount = 1.0;
+    output stream outL, outR;
+    process {
+        let (l, r) = spatial.width (left, right, amount);
+        outL = l;
+        outR = r;
+    }
+}
+```
+
+`width` scales only the side signal. Set `amount` to `0` for mono, `1` for
+the original stereo image or above `1` to widen it. The gain is not clamped:
+`-1` swaps channels and widening can push peaks above unity.
+
+To process the channels separately, `encodeMidSide (left, right)` returns
+the mid `(left + right) / 2` and side `(left - right) / 2`. Call
+`decodeMidSide (mid, side)` to recover left and right.
 
 ## Oscillators and envelopes
 

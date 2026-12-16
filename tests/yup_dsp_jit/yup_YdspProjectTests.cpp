@@ -82,9 +82,64 @@ TEST_F (YdspProjectTests, ParsesYamlMetadataAndSourceList)
     EXPECT_EQ ("Main", parsed.getReference().getMain());
     EXPECT_EQ (2, parsed.getReference().getSources().size());
     EXPECT_EQ ("lib/Math.ydsp", parsed.getReference().getSources()[1]);
+    EXPECT_TRUE (parsed.getReference().getSamples().empty());
     EXPECT_EQ ("Patch: test", parsed.getReference().getMetadata()["name"].toString());
     EXPECT_TRUE (parsed.getReference().getMetadata()["description"].toString().contains ("explicit imports"));
     EXPECT_EQ (manifest, parsed.getReference().getFile());
+}
+
+TEST_F (YdspProjectTests, ResolvesSamplesInBindingOrderWithoutReadingThem)
+{
+    write ("test.ydsp-project", "formatVersion: 1\nmain: P\nsources: [P.ydsp]\nsamples:\n"
+                                "  - slot: 1\n    path: audio/Kick Drum.wav\n"
+                                "  - slot: 0\n    path: table.raw\n");
+    YdspDiagnostics diagnostics;
+    auto loaded = YdspProject::load (manifest, diagnostics);
+    ASSERT_TRUE (loaded.wasOk()) << diagnostics.toString();
+    const auto& samples = loaded.getReference().getSamples();
+    ASSERT_EQ (2u, samples.size());
+    EXPECT_EQ (0, samples[0].slot);
+    EXPECT_EQ (directory.getChildFile ("table.raw"), samples[0].file);
+    EXPECT_EQ (1, samples[1].slot);
+    EXPECT_EQ ("audio/Kick Drum.wav", samples[1].path);
+    EXPECT_EQ (directory.getChildFile (samples[1].path), samples[1].file);
+    EXPECT_EQ (samples[1].path, loaded.getReference().getMetadata()["samples"][0]["path"].toString());
+}
+
+TEST_F (YdspProjectTests, CompilerExposesOnlyTheCurrentProjectsSampleBindings)
+{
+    write ("test.ydsp-project", "formatVersion: 1\nmain: P\nsources: [P.ydsp]\nsamples: [{slot: 0, path: room.raw}]\n");
+    write ("P.ydsp", "processor P { output stream out; process { out = readSample (0, 0, 1); } }");
+    YdspCompiler compiler;
+    auto result = compiler.compileProject (manifest);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    ASSERT_EQ (1u, compiler.getProjectSamples().size());
+    EXPECT_EQ (directory.getChildFile ("room.raw"), compiler.getProjectSamples().front().file);
+    EXPECT_FALSE (compiler.getDiagnostics().getSourceIds().contains (directory.getChildFile ("room.raw").getFullPathName()));
+    write ("test.ydsp-project", "formatVersion: 1\n");
+    EXPECT_TRUE (compiler.compileProject (manifest).failed());
+    EXPECT_TRUE (compiler.getProjectSamples().empty());
+}
+
+TEST_F (YdspProjectTests, RejectsInvalidSampleDeclarations)
+{
+    for (const auto* samples : {
+             "null", "{}", "[kick.wav]", "[{slot: 0}]", "[{path: kick.wav}]",
+             "[{slot: 0, path: kick.wav, typo: 1}]",
+             "[{slot: -1, path: a}]", "[{slot: 1, path: a}]", "[{slot: 4294967296, path: a}]",
+             "[{slot: false, path: a}]", "[{slot: '0', path: a}]", "[{slot: 0.5, path: a}]",
+             "[{slot: 0, path: a}, {slot: 0, path: b}]",
+             "[{slot: 0, path: 1}]", "[{slot: 0, path: ' '}]",
+             "[{slot: 0, path: /a}]", "[{slot: 0, path: '~/a'}]", "[{slot: 0, path: 'C:/a'}]",
+             "[{slot: 0, path: '..\\a'}]", "[{slot: 0, path: audio/../a}]",
+             "[{slot: 0, path: audio/}]", "[{slot: 0, path: audio//a}]", "[{slot: 0, path: ./a}]" })
+    {
+        SCOPED_TRACE (samples);
+        YdspDiagnostics diagnostics;
+        EXPECT_FALSE (YdspProject::parse (String ("formatVersion: 1\nmain: P\nsources: [P.ydsp]\nsamples: ") + samples,
+                                          manifest, diagnostics).wasOk());
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
 }
 
 TEST_F (YdspProjectTests, RejectsInvalidManifestFields)
@@ -523,6 +578,40 @@ TEST_F (YdspProjectTests, NestedLibraryFunctionsGainOuterPrefixWithoutCapturingL
     auto direct = compiler.compile (source, directory.getChildFile ("Main.ydsp").getFullPathName());
     ASSERT_TRUE (direct.wasOk()) << compiler.getDiagnostics().toString();
     expectOutput (*direct.getReference(), 1.25f);
+}
+
+TEST_F (YdspProjectTests, BundlesCarryVerifiedSampleBytesInSlotOrder)
+{
+    write ("test.ydsp-project", "formatVersion: 1\nmain: P\nsources: [P.ydsp]\nsamples:\n"
+                                "  - slot: 1\n    path: room.raw\n  - slot: 0\n    path: source.bin\n");
+    write ("P.ydsp", "processor P { output stream out; process { out = readSample (0, 0, 0); } }");
+    YdspCompiler compiler;
+    EXPECT_TRUE (compiler.compileProjectBundle (manifest, {}).failed());
+    const std::vector<uint8> payload { 0xff, 0x80, 0, 0x2a, 0x44 };
+    ASSERT_TRUE (directory.getChildFile ("source.bin").replaceWithData (payload.data(), payload.size()));
+    write ("room.raw", "impulse");
+    auto compiled = compiler.compileProjectBundle (manifest, {});
+    ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
+    MemoryBlock bytes;
+    ASSERT_TRUE (compiled.getReference().saveToMemoryBlock (bytes).wasOk());
+    ASSERT_TRUE (directory.deleteRecursively());
+    auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    const auto& samples = loaded.getReference().getSamples();
+    ASSERT_EQ (2u, samples.size());
+    EXPECT_EQ ("source.bin", samples[0].path);
+    EXPECT_EQ (payload, samples[0].bytes);
+    EXPECT_EQ ("room.raw", samples[1].path);
+    EXPECT_EQ (7u, samples[1].bytes.size());
+
+    auto* begin = static_cast<uint8*> (bytes.getData());
+    auto* end = begin + bytes.getSize();
+    auto* data = std::search (begin, end, payload.begin(), payload.end());
+    ASSERT_NE (end, data);
+    *data ^= 1;
+    auto corrupted = YdspBundle::loadFromMemoryBlock (bytes);
+    ASSERT_TRUE (corrupted.failed());
+    EXPECT_TRUE (corrupted.getErrorMessage().contains ("sample digest"));
 }
 
 TEST_F (YdspProjectTests, BundlesPreserveMainOverrideAndNestedImportsWithoutSourceFiles)

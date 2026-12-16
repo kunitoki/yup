@@ -127,6 +127,14 @@ public:
         bool isRoot = false;
     };
 
+    /** An encoded file, not decoded PCM. The path identifies the format and
+        resource; use the bytes directly rather than opening the path on disk. */
+    struct Sample
+    {
+        String path;
+        std::vector<uint8> bytes;
+    };
+
     /** Import edge for a YdspBundle. */
     struct ImportEdge
     {
@@ -225,13 +233,19 @@ public:
     /** Returns the packaged root and imported source files. */
     const std::vector<SourceFile>& getSources() const noexcept { return sources; }
 
+    /** Returns packaged files in sample slot order. Decode and bind them to the
+        instantiated graph on the control thread before calling prepare(). */
+    const std::vector<Sample>& getSamples() const noexcept { return samples; }
+
 private:
     friend class YdspCompiler;
 
     YdspBundle() = default;
+    Result packageSamples (const YdspProject& project);
 
     String projectMain;
     var projectMetadata;
+    std::vector<Sample> samples;
     std::vector<SourceFile> sources;
     std::vector<ImportEdge> importEdges;
     YdspDiagnostics diagnostics;

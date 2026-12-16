@@ -662,6 +662,13 @@ void YdspAudioGraph::buildMeters (const YdspGraphDescription& description)
             if (endpoint.kind != YdspEndpointKind::outputParameter)
                 continue;
 
+            if (node.voiceCount > 1 && (endpoint.type == YdspValueType::float32Type || endpoint.type == YdspValueType::float64Type))
+            {
+                const auto policy = detail::annotationString (endpoint, "aggregate", {});
+                if (policy == "peak" || policy == "sum")
+                    node.voiceMeters.push_back ({ parameterBank.getMeterBlockSize() - node.paramOutOffset, endpoint.type, policy == "peak" });
+            }
+
             const auto slot = parameterBank.addMeter (endpoint.type, detail::publicEndpointName (publicNames, meterIndex, node, endpoint));
 
             // A meter routed to a graph-scope `output parameter` is seen by a

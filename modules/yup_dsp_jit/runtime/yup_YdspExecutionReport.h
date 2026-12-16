@@ -113,8 +113,9 @@ struct YdspKernelReport
     /** The number of instructions in the kernel's IR after optimization. */
     int instructionCount = 0;
 
-    /** Structural count of innermost constant iterations, one without constant
-        loops, or zero if the count cannot be represented. */
+    /** Structural count after omitting block-dependent loops, one without
+        constant loops, or zero if the count cannot be represented. This is
+        not a bound on iterations per audio block. */
     int boundedIterationCount = 0;
 
     /** True when the constant loop structure is valid and its count fits in an int. */
@@ -145,6 +146,12 @@ struct YdspKernelReport
         `unrolled` because it only fires on chains long enough to be worth it -
         so neither of those answers "did this kernel's reduction get shortened". */
     bool reductionSplit = false;
+
+    /** Structural estimate using all reported loop bounds, including synthetic
+        loops. Nested bounds multiply and siblings add, e.g. `blockSize * (5 + 3)`.
+        Uses loop endpoints rather than exact trip counts. Returns "1" for a
+        loop-free kernel and is empty for invalid loop nesting. */
+    String iterationExpression;
 };
 
 //==============================================================================
@@ -156,16 +163,17 @@ struct YdspKernelReport
 class YdspExecutionReport
 {
 public:
-    /** Returns the per-kernel worst-case analyzes (const). */
+    /** Returns the per-kernel structural estimates. */
     const std::vector<YdspKernelReport>& getKernels() const noexcept;
 
-    /** Returns the per-kernel worst-case analyzes (mutable, for the optimizer). */
+    /** Returns mutable structural estimates for the optimizer. */
     std::vector<YdspKernelReport>& getKernels() noexcept;
 
-    /** Returns the sum of representable kernel counts, or zero if the sum is out of range. */
+    /** Sums the constant-only kernel counts, or returns zero if the sum is out of range. */
     int getTotalBoundedIterations() const noexcept;
 
-    /** Returns true when all reported bounds and their sum are representable. */
+    /** Returns true when all constant-only counts and their sum are representable.
+        This does not check block-dependent costs or guarantee realtime safety. */
     bool isProvenRealtimeSafe() const noexcept;
 
 private:

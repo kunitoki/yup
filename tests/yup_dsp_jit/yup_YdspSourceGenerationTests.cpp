@@ -170,6 +170,46 @@ TEST_F (YdspSourceGenerationTests, GenerationIsDeterministic)
     EXPECT_EQ (first.programHeader, second.programHeader);
 }
 
+TEST_F (YdspSourceGenerationTests, ReportsPortableKernelBytesWithoutChangingGeneratedSource)
+{
+    YdspCompiler compiler;
+    auto settings = options();
+    settings.emitOptimizationReport = true;
+    const auto generated = compiler.generateSource (patch, settings);
+    ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+    const auto& report = compiler.getOptimizationReport();
+    EXPECT_EQ ("Portable C11", report.selectedMicroarchitecture);
+    EXPECT_TRUE (report.vectorizationEnabled);
+    EXPECT_EQ (generated.getReference().kernelSource.getNumBytesAsUTF8(), report.generatedCodeSize);
+
+    settings.emitOptimizationReport = false;
+    const auto plain = compiler.generateSource (patch, settings);
+    ASSERT_TRUE (plain.wasOk()) << plain.getErrorMessage();
+    EXPECT_EQ (generated.getReference().kernelSource, plain.getReference().kernelSource);
+    EXPECT_EQ (generated.getReference().programHeader, plain.getReference().programHeader);
+    EXPECT_EQ (0u, compiler.getOptimizationReport().generatedCodeSize);
+}
+
+TEST_F (YdspSourceGenerationTests, VoiceBatchesUseGeneratedTargetCapabilities)
+{
+    const auto voices = String (patch).replace ("node voice = Voice;", "node voice = Voice[4];");
+    const auto checkBatch = [&] (const String& expression, bool vectorMath, bool expectBatch)
+    {
+        auto settings = options();
+        settings.fastMath = false;
+        settings.vectorMath = vectorMath;
+
+        YdspCompiler compiler;
+        const auto generated = compiler.generateSource (voices.replace ("in * gain * level", expression), settings);
+        ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+        EXPECT_EQ (expectBatch, generated.getReference().programHeader.contains ("kernel.batchVoiceWidth = 4;")) << expression;
+    };
+
+    checkBatch ("fma (level, in, gain)", false, true);
+    checkBatch ("sin (level * in)", true, true);
+    checkBatch ("sin (level * in)", false, false);
+}
+
 TEST_F (YdspSourceGenerationTests, RejectsAClassNameThatIsNoIdentifier)
 {
     for (const auto* name : { "", "1Patch", "Voice-Patch", "Voice Patch" })

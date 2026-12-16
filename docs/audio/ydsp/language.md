@@ -1843,13 +1843,24 @@ keeping it in one place is worth one extra call per block.
 A voice bank's parameters are shared by every voice, so an automation point
 inside a block is applied once per voice and every voice observes the same
 pre/post timeline - the value changes at the same sample in all of them.
+Sleeping voices do not need to replay those steps. Even if every voice is
+asleep, the bank retains the final value for the next note.
 
-Sample-accurate automation currently requires base-rate nodes. Query
+Automation offsets are in host frames. An oversampled node applies a step
+at frame `k` before processing internal sample `k * factor`, preserving
+resampler history and latency. This is equivalent to splitting the host
+block at `k` and changing the parameter between the two calls. Query
 `supportsSampleAccurateAutomation(slot)` before scheduling: if a slot drives
-any oversampled or undersampled node, `process()` rejects the entire request
-with `unsupportedAutomation`, including automation at offset zero. Use the
-block-boundary parameter setters for those nodes instead; these do not promise
-sample-accurate timing through the resampler's buffered history.
+any undersampled node, `process()` defaults to rejecting the entire request
+with `unsupportedAutomation`, including automation at offset zero.
+
+Set `request.allowQuantizedAutomation = true` to accept low-rate steps.
+A `/ N` processor reads the latest value when each group of `N` host frames
+completes. For `/ 4`, frames 3, 7, 11 and so on latch the controls, even if a
+group spans callbacks. Steps at frames 1 and 3 therefore produce one update
+using the value at 3. Equal-offset steps keep submission order. Frames already
+rendered are never changed. This does not change converter latency or make
+`supportsSampleAccurateAutomation()` true for the slot.
 
 Dispatch uses ordered cursors rather than rescanning every queue at every split.
 Node-wide automation is ordered once and reused across voices. At equal offsets,
@@ -2837,12 +2848,14 @@ After optimization the compiler emits, per kernel:
 - every loop's bound provenance (`constant` or `blockSize`-derived);
 - a structural count of innermost constant iterations. Two loops of lengths
   5 and 3 inside a loop of length 7 contribute `7 * (5 + 3)`, not `7 * 5 * 3`.
-  Block-dependent bounds remain symbolic. A kernel without constant loops
-  contributes one unit;
+    A kernel without constant loops contributes one unit;
+  - `iterationExpression`, which also includes block-dependent loop endpoints,
+    for example `blockSize * (5 + 3)`. This describes nesting, not exact trip
+    counts or the number of times a host invokes the kernel;
 - whether any loop was vectorized, and at what lane count (1 when none was, and
   always 1 on a wasm build compiled without `-msimd128` - see
   [2.6](#automatic-vectorization));
-- a `provenRealtimeSafe` flag for known kernel bounds. An unrepresentable
+- a `provenRealtimeSafe` flag for constant-only counts. An unrepresentable
   count or total returns zero and makes the corresponding check fail.
 
 `YdspAudioGraph::getExecutionReport()` exposes this structural information.
@@ -2870,9 +2883,15 @@ actual block sizes, voices, events and host overhead.
   256 voices after multiplying capacities. Members cannot change rate.
 - `output event` edges out of a group member are not supported yet: the
   per-node output event queue carries no voice identity, which is a Phase 2
-  concern. Per-voice meters (`output parameter` read inside a banked chain's
-  members) also have no defined meaning - every voice writes the same slot and
-  the last voice wins.
+  concern.
+- By default, voices share each meter slot and the last write wins. To
+  combine voices, declare a processor meter such as
+  `output parameter float level [[ aggregate: peak ]];`. `peak` takes the
+  greatest absolute value and `sum` adds signed values. Each rendered voice
+  starts that meter at zero and contributes its final value once per block,
+  including when events split processing. An idle bank reports zero. These
+  policies apply to `float` and `float64` meters on multi-voice nodes only;
+  `last` preserves the default. This is not a peak over time.
 - An event endpoint's declared name is a channel identifier, not a shape: it
   need not equal a shape name, and one channel may carry any
   number of different shapes over its lifetime (see [2.11](#211-events)).
@@ -2911,8 +2930,10 @@ actual block sizes, voices, events and host overhead.
   intrinsics are imported from `env` backed by `Math.*` with C-exact
   semantics for `round`/`copysign`/`fmod`. Kernels are instantiated per JS
   realm (the main thread and the audio-worklet thread each get their own
-  copy); `YdspAudioGraph::prewarmKernels()` pre-registers them in the
-  calling realm to avoid a one-time cost on the first audio block.
+  copy). `prepare()` installs kernels in its realm. Before rendering in
+  another realm, call `prewarmKernels()` there and check the returned `Result`.
+  Missing kernels return `notPrepared` without compiling during processing.
+  A trap returns `kernelFailed`; discard the block and reprepare the graph.
 - A rate change (`*N` or `/N`) is `float32`-only, on every stream of the node,
   and supports a factor of 2, 4 or 8 only.
 - `/N` is lossy by construction: it band-limits to the node's own Nyquist, so it
@@ -2990,6 +3011,29 @@ quote versions such as `"1.0"` so YAML does not interpret them as numbers.
 `yes`/`no`; quoted `"yes"`/`"no"` are strings and are rejected for this field.
 Unknown properties are errors.
 Hosts can inspect these fields through `YdspProject::getMetadata()`.
+
+Use the optional `samples` list to associate sample-bank slots with files:
+
+```yaml
+samples:
+  - slot: 0
+    path: audio/room.wav
+  - slot: 1
+    path: audio/table.raw
+```
+
+Slots must be unique and consecutive from zero. Use manifest-relative paths
+with forward slashes and no empty, `.` or `..` components. `YdspProject::getSamples()`
+returns bindings in slot order. After `compileProject()`, use
+`compiler.getProjectSamples()` to get the same bindings without rereading the
+manifest. Each has a `slot`, the original `path` and a resolved `file`.
+
+The compiler validates declarations, not file contents or availability.
+Decode each file on the control thread and call `graph.bindSample` in slot
+order before `prepare`. Treat missing files and decoder or binding failures
+as preparation errors. Generated C leaves packaging to the host. Project
+bundles include the original encoded bytes in `bundle.getSamples()` and
+verify them on load. Both CLI depfiles include the declared paths.
 
 Each source file has its own scope. **Listing a file does not import its
 definitions.** Use the existing import syntax to reuse constants, functions,

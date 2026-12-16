@@ -223,6 +223,28 @@ void YdspAudioGraph::resolveGroupMemberInputs (Node& node, Span<const YdspInputB
 
 //==============================================================================
 
+namespace detail
+{
+
+void finishVoiceMeters (YdspGraphNode& node, uint8* meters) noexcept
+{
+    for (auto& meter : node.voiceMeters)
+    {
+        auto* slot = meters + node.paramOutOffset + meter.offset;
+        if (meter.type == YdspValueType::float64Type)
+            std::memcpy (slot, &meter.result, sizeof (double));
+        else
+        {
+            const auto value = static_cast<float> (meter.result);
+            std::memcpy (slot, &value, sizeof (value));
+        }
+
+        meter.result = 0.0;
+    }
+}
+
+} // namespace detail
+
 void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
                                                     int topoStart,
                                                     YdspKernelContext& ctx,
@@ -265,6 +287,7 @@ void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
             && ! node.hasIntraGroupOutputs
             && node.accumulatesToRuntimeOutputs
             && node.batchKernel.isValid()
+            && node.voiceMeters.empty()
             && node.batchVoiceWidth >= 4
             && node.pendingAllSoundOffOffsets.empty()
             && node.pendingAutomation.empty())
@@ -275,7 +298,7 @@ void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
     }
 
     // ---- Voice-major schedule ----
-    const bool hasBlockWork = [&]
+    const bool hasAllSoundOff = [&]
     {
         for (int m = 0; m < memberCount; ++m)
         {
@@ -284,7 +307,7 @@ void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
             if (node.handledAsBatchThisBlock)
                 continue;
 
-            if (! node.pendingAllSoundOffOffsets.empty() || ! node.pendingAutomation.empty())
+            if (! node.pendingAllSoundOffOffsets.empty())
                 return true;
         }
 
@@ -293,7 +316,7 @@ void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
 
     for (int v = 0; v < group.voiceCount; ++v)
     {
-        bool voiceRuns = hasBlockWork;
+        bool voiceRuns = hasAllSoundOff;
 
         if (! voiceRuns)
         {
@@ -304,7 +327,8 @@ void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
                 if (node.handledAsBatchThisBlock)
                     continue;
 
-                if (! voiceIsIdle (node, v) || ! node.voicePendingCalls[static_cast<size_t> (v)].empty())
+                if (! voiceIsIdle (node, v) || ! node.voicePendingCalls[static_cast<size_t> (v)].empty()
+                    || (! node.pendingAutomation.empty() && (v == 0 || ! node.isEventDriven)))
                     voiceRuns = true;
             }
         }
@@ -336,6 +360,8 @@ void YdspAudioGraph::processPolyphonicGroup (VoiceGroup& group,
     {
         const auto nodeIndex = topoOrder[static_cast<size_t> (topoStart + m)];
         auto& node = nodes[static_cast<size_t> (nodeIndex)];
+
+        detail::finishVoiceMeters (node, parameterBank.getMeterData());
 
         if (node.accumulatesToRuntimeOutputs && ! node.hasAccumulatedThisBlock)
         {
@@ -592,7 +618,10 @@ void YdspAudioGraph::runKernelSubBlock (Node& node, YdspKernelContext& ctx, int 
     auto& entries = node.outputEventQueue.entries;
     const auto first = entries.size();
     const ScopedValueSetter splitOffset (ctx.transport.sampleOffset, ctx.transport.sampleOffset + offset);
-    node.kernel (&ctx);
+    if (node.rateConverter != nullptr)
+        node.rateConverter->process (node.kernel, ctx, node.subBlockOutputs.data(), length);
+    else
+        node.kernel (&ctx);
 
     if (offset != 0)
         for (size_t i = first; i < entries.size(); ++i)
@@ -777,6 +806,7 @@ void YdspAudioGraph::processNodeWithSplits (Node& node, YdspKernelContext& ctx, 
 
     if (polyphonic
         && node.batchKernel.isValid()
+        && node.voiceMeters.empty()
         && node.batchVoiceWidth >= 4
         && node.accumulatesToRuntimeOutputs
         && node.pendingAllSoundOffOffsets.empty()
@@ -831,10 +861,19 @@ void YdspAudioGraph::processNodeWithSplits (Node& node, YdspKernelContext& ctx, 
     for (int v = 0; v < node.voiceCount; ++v)
     {
         if (rewindAutomation && v > 0)
+        {
+            // Voice zero publishes the timeline even when the whole bank sleeps.
+            if (node.isEventDriven && node.pendingAllSoundOffOffsets.empty()
+                && node.voicePendingCalls[static_cast<size_t> (v)].empty() && voiceIsIdle (node, v))
+                continue;
+
             restoreAutomationParams (node, ctx);
+        }
 
         runNodeVoice (node, ctx, v, blockSize);
     }
+
+    detail::finishVoiceMeters (node, parameterBank.getMeterData());
 
     if (polyphonic && node.accumulatesToRuntimeOutputs && ! node.hasAccumulatedThisBlock)
     {
@@ -866,6 +905,10 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
 
         return;
     }
+
+    // Keep the packed kernel layout and leave unannotated slots shared as before.
+    for (const auto& meter : node.voiceMeters)
+        std::memset (static_cast<uint8*> (ctx.paramOut) + meter.offset, 0, static_cast<size_t> (elementSizeBytes (meter.type)));
 
     const bool preClearedPolyScratch = polyphonic && ! node.overwritesOutputs;
     if (preClearedPolyScratch)
@@ -939,6 +982,25 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
         else if (! preClearedPolyScratch)
         {
             clearVoiceSpan (node, prevOffset, blockSize - prevOffset, polyphonic);
+        }
+    }
+
+    if (rendered)
+    {
+        for (auto& meter : node.voiceMeters)
+        {
+            const auto* slot = static_cast<const uint8*> (ctx.paramOut) + meter.offset;
+            double value;
+            if (meter.type == YdspValueType::float64Type)
+                std::memcpy (&value, slot, sizeof (value));
+            else
+            {
+                float sample;
+                std::memcpy (&sample, slot, sizeof (sample));
+                value = sample;
+            }
+
+            meter.result = meter.peak ? std::max (meter.result, std::abs (value)) : meter.result + value;
         }
     }
 

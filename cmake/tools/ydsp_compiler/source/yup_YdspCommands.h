@@ -24,16 +24,17 @@
 namespace yup
 {
 class File;
-class StringArray;
+class YdspCompiler;
 } // namespace yup
 
-/** Writes the rule making `target` depend on `input` and on the sources of a
-    compilation that are files, for a build system. Returns false on failure. */
-bool writeYdspDependencyFile (const yup::File& dependencyFile, const yup::File& target, const yup::File& input, const yup::StringArray& sourceIds);
+/** Writes the input, source and sample dependencies of the last compilation. */
+bool writeYdspDependencyFile (const yup::File& dependencyFile, const yup::File& target, const yup::File& input, const yup::YdspCompiler& compiler);
 
 int runYdspCompilerCommand (int argc, char** argv);
 int runYdspGenerateCommand (int argc, char** argv);
 int runYdspInspectorCommand (int argc, char** argv);
+int runYdspGraphCommand (int argc, char** argv);
+int runYdspRenderCommand (int argc, char** argv);
 int runYdspDevicesCommand (int argc, char** argv);
 int runYdspPlayerCommand (int argc, char** argv);
 int runYdspLspCommand();

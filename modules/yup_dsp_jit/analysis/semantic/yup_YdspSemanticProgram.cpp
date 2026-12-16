@@ -160,14 +160,29 @@ void expandStreamBuses (YdspGraphDecl& graph, YdspDiagnostics& diagnostics)
     graph.endpoints = std::move (expanded);
 }
 
-void validateEndpointAnnotationKeys (const YdspEndpointDecl& endpoint, YdspDiagnostics& diagnostics)
+void validateEndpointAnnotationKeys (const YdspEndpointDecl& endpoint, YdspDiagnostics& diagnostics, bool graphEndpoint)
 {
     static constexpr std::array<const char*, 11> allowedEndpointKeys = {
         "name", "min", "max", "values", "init", "smoothing", "unit", "step", "style", "mid", "bipolar"
     };
 
+    bool hasAggregate = false;
     for (const auto& [key, value] : endpoint.annotations)
     {
+        if (key == "aggregate")
+        {
+            if (graphEndpoint || endpoint.kind != YdspEndpointKind::outputParameter
+                || (endpoint.type != YdspPrimitiveType::float32Type && endpoint.type != YdspPrimitiveType::float64Type))
+                diagnostics.addError (endpoint.location, "[[ aggregate ]] requires a processor output parameter of type float or float64");
+            else if (hasAggregate)
+                diagnostics.addError (endpoint.location, "Duplicate 'aggregate' annotation on '" + endpoint.name + "'");
+            else if (value != "last" && value != "peak" && value != "sum")
+                diagnostics.addError (endpoint.location, "Unknown aggregate policy '" + value + "' (expected 'last', 'peak' or 'sum')");
+
+            hasAggregate = true;
+            continue;
+        }
+
         const auto isAllowed = std::any_of (allowedEndpointKeys.begin(), allowedEndpointKeys.end(), [&] (const char* allowedKey)
         {
             return key == allowedKey;
@@ -176,7 +191,7 @@ void validateEndpointAnnotationKeys (const YdspEndpointDecl& endpoint, YdspDiagn
         if (! isAllowed)
             diagnostics.addWarning (endpoint.location,
                                     "Unknown endpoint annotation '" + key + "' on '" + endpoint.name
-                                        + "' (expected 'name', 'min', 'max', 'values', 'init', 'smoothing', 'unit', 'step', 'style', 'mid' or 'bipolar')");
+                                        + "' (expected 'name', 'min', 'max', 'values', 'init', 'smoothing', 'unit', 'step', 'style', 'mid', 'bipolar' or 'aggregate')");
     }
 }
 
@@ -281,7 +296,7 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
         {
             validateDiscreteValuesAnnotation (endpoint, diagnostics);
             validateStreamChannelCount (endpoint, diagnostics);
-            validateEndpointAnnotationKeys (endpoint, diagnostics);
+            validateEndpointAnnotationKeys (endpoint, diagnostics, false);
         }
     }
 
@@ -295,7 +310,7 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
                 error (endpoint.location, "[[ smoothing ]] is not available on a graph endpoint (annotate the processor's parameter instead)");
 
             validateDiscreteValuesAnnotation (endpoint, diagnostics);
-            validateEndpointAnnotationKeys (endpoint, diagnostics);
+            validateEndpointAnnotationKeys (endpoint, diagnostics, true);
         }
 
         if (std::none_of (graph.connections.begin(), graph.connections.end(), [] (const auto& edge) { return edge.exposedEndpoint >= 0; }))

@@ -26,20 +26,22 @@
 
 using namespace yup;
 
-// The sources the compiler read are what a hot reload watches as well.
-bool writeYdspDependencyFile (const File& dependencyFile, const File& target, const File& input, const StringArray& sourceIds)
+bool writeYdspDependencyFile (const File& dependencyFile, const File& target, const File& input, const YdspCompiler& compiler)
 {
     const auto escaped = [] (const File& file)
     {
-        return file.getFullPathName().replace ("\\", "/").replace (" ", "\\ ");
+        return file.getFullPathName().replaceCharacter (File::getSeparatorChar(), '/').replace (" ", "\\ ").replace ("#", "\\#").replace ("$", "$$");
     };
 
     StringArray dependencies;
     dependencies.add (escaped (input));
 
-    for (const auto& sourceId : sourceIds)
+    for (const auto& sourceId : compiler.getDiagnostics().getSourceIds())
         if (File::isAbsolutePath (sourceId) && File (sourceId).existsAsFile())
             dependencies.addIfNotAlreadyThere (escaped (File (sourceId)));
+
+    for (const auto& sample : compiler.getProjectSamples())
+        dependencies.addIfNotAlreadyThere (escaped (sample.file));
 
     return dependencyFile.replaceWithText (escaped (target) + ": \\\n  " + dependencies.joinIntoString (" \\\n  ") + "\n");
 }
@@ -65,6 +67,8 @@ int runYdspGenerateCommand (int argc, char** argv)
             options.vectorMath = false;
         else if (argument == "--no-line-directives")
             options.lineDirectives = false;
+        else if (argument == "--optimization-report")
+            options.emitOptimizationReport = true;
         else if (argument == "--output" && hasValue)
             outputDirectory = File::getCurrentWorkingDirectory().getChildFile (argv[++i]);
         else if (argument == "--depfile" && hasValue)
@@ -118,10 +122,29 @@ int runYdspGenerateCommand (int argc, char** argv)
     if (! outputDirectory.createDirectory()
         || ! sourceFile.replaceWithText (generated.getReference().kernelSource)
         || ! headerFile.replaceWithText (generated.getReference().programHeader)
-        || (dependencyFile != File() && ! writeYdspDependencyFile (dependencyFile, sourceFile, input, compiler.getDiagnostics().getSourceIds())))
+        || (dependencyFile != File() && ! writeYdspDependencyFile (dependencyFile, sourceFile, input, compiler)))
     {
         std::cerr << "Failed to write the generated files to " << outputDirectory.getFullPathName().toStdString() << "\n";
         return 3;
+    }
+
+    if (options.emitOptimizationReport)
+    {
+        const auto& report = compiler.getOptimizationReport();
+        Array<var> rejected;
+        for (const auto& reason : report.rejectedTransforms)
+            rejected.add (reason);
+        const auto output = var::object ({ { "target", report.selectedMicroarchitecture },
+                                          { "fastMath", report.fastMath },
+                                          { "vectorWidth", report.vectorWidth },
+                                          { "vectorizationEnabled", report.vectorizationEnabled },
+                                          { "unrollingEnabled", report.unrollingEnabled },
+                                          { "contractionEnabled", report.contractionEnabled },
+                                          { "kernelSourceBytes", static_cast<int64> (report.generatedCodeSize) },
+                                          { "generationMilliseconds", report.compileTimeMilliseconds },
+                                          { "rejectedTransforms", std::move (rejected) },
+                                          { "diagnostics", compiler.getDiagnostics().toString() } });
+        std::cout << JSON::toString (output, true).toStdString() << "\n";
     }
 
     return 0;

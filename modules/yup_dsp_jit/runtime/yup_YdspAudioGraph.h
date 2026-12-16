@@ -84,15 +84,19 @@ public:
 
         On wasm targets each JS realm (the main thread, and the audio-worklet
         thread, which is its own realm) instantiates its own copy of the
-        generated kernels. This call registers every kernel in the current
-        realm up front, so the first audio block does not pay the one-time
-        instantiation cost. It is idempotent (kernels already registered are
-        left untouched) and a no-op on desktop, where kernels are native code
-        and are always invoked directly.
+        generated kernels. prepare() registers them in its own realm. Call
+        this in any other realm before processing, outside the audio callback.
+        It is idempotent and a no-op on desktop.
 
-        @warning This is a no-op on anything else than Emscripten/WebAssembly.
+        @returns success or a description of the first registration failure.
     */
-    void prewarmKernels();
+    Result prewarmKernels() const;
+
+    /** Releases this graph's WebAssembly instances in the calling realm only.
+        Call outside rendering when retiring a graph from a worklet that will
+        outlive it. The graph retains its state and module bytes. Call
+        prewarmKernels() before resuming in that realm. No-op for native code. */
+    void releaseKernelsInCurrentRealm() const noexcept;
 
     /** Binds slot zero. See the indexed bindSample() overload. */
     Result bindSample (const AudioBuffer<float>& source, double sourceRate) { return bindSample (0, source, sourceRate); }
@@ -171,12 +175,17 @@ public:
         prepare() must have succeeded, including for zero-length requests.
 
         Automation requires valid float32 slots and offsets within the block.
-        Slots driving rate-converted nodes return unsupportedAutomation; use
-        block-boundary setters for those nodes. Event queue capacity overflow
+        Oversampled nodes apply steps before the first sub-sample of the
+        specified host frame. Slots driving undersampled nodes return
+        unsupportedAutomation unless request.allowQuantizedAutomation is set.
+        Event queue capacity overflow
         during a valid call still drops excess events and increments counters.
 
         @param request storage must remain valid for the synchronous call
-        @returns ok on success, or a validation error with no side effects
+        @returns ok on success, or a validation error with no side effects.
+                 Missing wasm kernels return notPrepared before rendering.
+                 A wasm trap returns kernelFailed after potentially changing
+                 state and outputs: discard the block and reset the graph.
     */
     YdspProcessResult process (const YdspProcessRequest& request);
 
@@ -264,7 +273,7 @@ public:
     int getParameterSlot (StringRef qualifiedName) const noexcept;
 
     /** Returns whether a slot accepts sample-accurate float32 automation.
-        False for invalid/non-float32 slots or any slot driving a rate-converted
+        False for invalid/non-float32 slots or any slot driving an undersampled
         node. Resolve this capability on the control thread before scheduling. */
     bool supportsSampleAccurateAutomation (int slot) const noexcept;
 

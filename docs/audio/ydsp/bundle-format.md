@@ -70,6 +70,8 @@ outer `RIFF` payload begins with form type `YDSP`.
 ```text
 RIFF 'YDSP'
   VERS
+  PROJ           project bundles only
+  SAMP ...       one per declared sample, in slot order
   META
   LIST 'SOUR'
     SRCF ...
@@ -81,8 +83,22 @@ RIFF 'YDSP'
 
 ### VERS
 
-One `int32`, currently **2**. The loader requires an exact match. Version 1
-source-only bundles must be regenerated.
+One `int32`: **2** for a plain patch, **3** for a project without samples,
+**4** for a project with embedded samples. Version 1 source-only bundles
+must be regenerated.
+
+### PROJ and SAMP
+
+`PROJ` contains the selected main name and the JSON project metadata as
+two strings. Each `SAMP` contains the 32 raw SHA-256 digest bytes followed
+by one nonempty length-prefixed blob of the original encoded file. The
+declarations in `PROJ` map slots to relative paths. Loading checks the
+declarations, count and file digests. These checks detect corruption, not
+authenticity. The RIFF payload including all assets is limited to 256 MiB.
+
+`bundle.getSamples()` returns the encoded bytes in slot order. Decode them
+in the host and bind the PCM to the instantiated graph before preparation.
+No file lookup or decoder is needed to load the bundle itself.
 
 ### META
 
@@ -233,8 +249,8 @@ Foreign code can be inspected and serialized without being executed.
 An `int32` module count followed by length-prefixed wasm32 module blobs, in
 the same process/init/event-handler order. Each blob includes the standard
 WebAssembly magic and version header. The runtime registers these stored
-modules in the current realm; `prewarmKernels()` is still available for
-preparing an audio-worklet realm.
+modules in the current realm. Before rendering in a different AudioWorklet
+realm, call `prewarmKernels()` in that realm and check the result.
 
 Event payload offsets are translated from the compiler host's pointer width
 to the wasm32 ABI, including emitted-event staging.

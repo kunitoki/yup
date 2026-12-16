@@ -28,8 +28,10 @@ static void printHelp()
 {
     std::cerr << "yup_dsp_compiler <input.ydsp|input.ydsp-project> --output <output.ydsb> [--main NAME] [--target <os>-<arch>]... [--fast-math] [--listing] [--depfile FILE]\n"
               << "yup_dsp_compiler generate <input.ydsp|input.ydsp-project> --output <directory> [--name CLASS] [--main NAME]\n"
-              << "  [--no-fast-math] [--trace] [--no-vector-math] [--no-line-directives] [--depfile FILE]\n"
+              << "  [--no-fast-math] [--trace] [--no-vector-math] [--no-line-directives] [--depfile FILE] [--optimization-report]\n"
               << "yup_dsp_compiler --inspect <bundle.ydsb> [--list]\n"
+              << "yup_dsp_compiler graph <input.ydsp|input.ydsp-project> [--main NAME] [--json]\n"
+              << "yup_dsp_compiler render <input.ydsp|input.ydsp-project> --request FILE [--main NAME]\n"
               << "yup_dsp_compiler devices [--json]\n"
               << "yup_dsp_compiler run <input.ydsp|input.ydsp-project> [--main NAME] [--hotreload]\n"
               << "  [--audio-type TYPE] [--audio-input NAME|none] [--audio-output NAME]\n"
@@ -55,6 +57,10 @@ int main (int argc, char** argv)
         return runYdspLspCommand();
     if (mode == "--inspect")
         return runYdspInspectorCommand (argc, argv);
+    if (mode == "graph")
+        return runYdspGraphCommand (argc, argv);
+    if (mode == "render")
+        return runYdspRenderCommand (argc, argv);
     if (mode == "devices")
         return runYdspDevicesCommand (argc, argv);
     if (mode == "run")

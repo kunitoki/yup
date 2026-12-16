@@ -32,6 +32,8 @@
 
 #if YUP_WASM
 
+#include <emscripten/emscripten.h>
+
 #include "yup_YdspTestPatches.h"
 
 using namespace yup;
@@ -141,7 +143,7 @@ TEST (YdspWasmBackendTests, CompilesAndRunsPassThrough)
     auto& graph = *graphOwner;
     graph.prepare (44100.0, 128);
 
-    graph.prewarmKernels();
+    ASSERT_TRUE (graph.prewarmKernels().wasOk());
 
     const auto input = makeRamp (128);
     std::vector<float> output (128, 0.0f);
@@ -153,6 +155,58 @@ TEST (YdspWasmBackendTests, CompilesAndRunsPassThrough)
 
     for (int i = 0; i < 128; ++i)
         EXPECT_FLOAT_EQ (input[static_cast<size_t> (i)], output[static_cast<size_t> (i)]);
+}
+
+TEST (YdspWasmBackendTests, MissingRealmDoesNotCompileOrAdvanceStateDuringProcessing)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (wasmAccumulateSource, compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 1).wasOk());
+
+    float input = 2.0f;
+    float output = -1.0f;
+    YdspInputBuffer inputs[] { Span<const float> (&input, 1) };
+    YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
+    const YdspProcessRequest request { inputs, outputs, 1 };
+
+    // Simulate a fresh worklet realm without disturbing other graphs' handles.
+    EM_ASM ({
+        Module.savedYdspRegistry = Module.yupDspKernelRegistry;
+        Module.yupDspKernelRegistry = undefined;
+    });
+    EXPECT_EQ (YdspProcessResult::notPrepared, graph->process (request));
+    EXPECT_FLOAT_EQ (-1.0f, output);
+    EXPECT_EQ (0, EM_ASM_INT ({ return Module.yupDspKernelRegistry ? 1 : 0; }));
+    EXPECT_TRUE (graph->prewarmKernels().wasOk());
+    EXPECT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_FLOAT_EQ (2.0f, output);
+    graph->releaseKernelsInCurrentRealm();
+    EXPECT_EQ (YdspProcessResult::notPrepared, graph->process (request));
+    EXPECT_TRUE (graph->prewarmKernels().wasOk());
+    EXPECT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_FLOAT_EQ (4.0f, output);
+    EM_ASM ({
+        Module.yupDspKernelRegistry = Module.yupDspKernelRegistry.map (function () {
+            return function () { throw new Error ('simulated trap'); };
+        });
+    });
+    EXPECT_EQ (YdspProcessResult::kernelFailed, graph->process (request));
+    EM_ASM ({
+        Module.yupDspKernelRegistry = Module.savedYdspRegistry;
+        delete Module.savedYdspRegistry;
+    });
+    graph->reset();
+    EXPECT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_FLOAT_EQ (2.0f, output);
+}
+
+TEST (YdspWasmBackendTests, PrewarmRejectsMissingAndMalformedModules)
+{
+    EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ 1 }, {}).failed());
+    EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ -1 }, { { 0 } }).failed());
+    EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ 1 }, { {} }).failed());
+    EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ std::numeric_limits<int>::max() }, { { 0 } }).failed());
 }
 
 TEST (YdspWasmBackendTests, StateAccumulatesAcrossBlocks)

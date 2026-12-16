@@ -29,6 +29,7 @@ namespace
 
 constexpr int ydspBundleFormatVersion = 2;
 constexpr int ydspProjectBundleFormatVersion = 3;
+constexpr int ydspSampleBundleFormatVersion = 4;
 constexpr int ydspBundleLanguageVersion = 5;
 constexpr int ydspBundleRuntimeAbiVersion = 7;
 constexpr int ydspBundleNativeAbiVersion = 6;
@@ -47,6 +48,7 @@ constexpr auto riff = fourCC ('R', 'I', 'F', 'F');
 constexpr auto form = fourCC ('Y', 'D', 'S', 'P');
 constexpr auto vers = fourCC ('V', 'E', 'R', 'S');
 constexpr auto proj = fourCC ('P', 'R', 'O', 'J');
+constexpr auto samp = fourCC ('S', 'A', 'M', 'P');
 constexpr auto meta = fourCC ('M', 'E', 'T', 'A');
 constexpr auto list = fourCC ('L', 'I', 'S', 'T');
 constexpr auto sour = fourCC ('S', 'O', 'U', 'R');
@@ -128,6 +130,27 @@ void writeChunk (MemoryOutputStream& stream, uint32_t id, Function&& function)
 
 //==============================================================================
 
+Result YdspBundle::packageSamples (const YdspProject& project)
+{
+    auto remaining = YdspInputLimits::maxBundleBytes;
+    for (const auto& sample : project.getSamples())
+    {
+        FileInputStream input (sample.file);
+        if (input.failedToOpen())
+            return Result::fail ("Cannot open project sample: " + sample.path);
+        const auto size = input.getTotalLength();
+        if (size <= 0 || size > remaining)
+            return Result::fail ("Empty or oversized project sample: " + sample.path);
+        auto& entry = samples.emplace_back();
+        entry.path = sample.path;
+        entry.bytes.resize (static_cast<size_t> (size));
+        if (input.read (entry.bytes.data(), static_cast<int> (size)) != size)
+            return Result::fail ("Cannot read project sample: " + sample.path);
+        remaining -= size;
+    }
+    return Result::ok();
+}
+
 Result YdspBundle::saveToStream (OutputStream& output) const
 {
     MemoryOutputStream data;
@@ -136,7 +159,8 @@ Result YdspBundle::saveToStream (OutputStream& output) const
         data.writeInt (static_cast<int> (form));
         writeChunk (data, vers, [&]
                     {
-            data.writeInt (projectMain.isEmpty() ? ydspBundleFormatVersion : ydspProjectBundleFormatVersion);
+            data.writeInt (! samples.empty() ? ydspSampleBundleFormatVersion
+                                             : projectMain.isEmpty() ? ydspBundleFormatVersion : ydspProjectBundleFormatVersion);
         });
 
         if (projectMain.isNotEmpty())
@@ -144,6 +168,14 @@ Result YdspBundle::saveToStream (OutputStream& output) const
             {
                 writeString (data, projectMain);
                 writeString (data, JSON::toString (projectMetadata));
+            });
+
+        for (const auto& sample : samples)
+            writeChunk (data, samp, [&]
+            {
+                const SHA256 digest (sample.bytes.data(), sample.bytes.size());
+                data.write (digest.getRawData().data(), digest.getRawData().size());
+                writeBytes (data, sample.bytes);
             });
 
         writeChunk (data, meta, [&]
@@ -232,6 +264,9 @@ Result YdspBundle::saveToStream (OutputStream& output) const
         });
     });
 
+    if (data.getDataSize() - 8 > static_cast<size_t> (YdspInputLimits::maxBundleBytes))
+        return Result::fail ("YdspBundle: the bundle is too large");
+
     return output.write (data.getData(), data.getDataSize())
              ? Result::ok()
              : Result::fail ("YdspBundle: failed to write stream");
@@ -300,7 +335,7 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
             if (versionFound || chunkSize != 4)
                 return makeResultValueFail ("YdspBundle: invalid version chunk");
             formatVersion = body.readInt();
-            if (formatVersion != ydspBundleFormatVersion && formatVersion != ydspProjectBundleFormatVersion)
+            if (formatVersion != ydspBundleFormatVersion && formatVersion != ydspProjectBundleFormatVersion && formatVersion != ydspSampleBundleFormatVersion)
                 return makeResultValueFail ("YdspBundle: unsupported format version");
 
             versionFound = true;
@@ -313,6 +348,17 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
                 || JSON::parse (metadata, bundle.projectMetadata).failed() || ! bundle.projectMetadata.isObject())
                 return makeResultValueFail ("YdspBundle: invalid project metadata");
             projectFound = true;
+        }
+        else if (id == samp)
+        {
+            std::array<uint8, 32> expected {};
+            auto& sample = bundle.samples.emplace_back();
+            if (body.read (expected.data(), 32) != 32 || ! readBytes (body, sample.bytes) || body.getNumBytesRemaining() != 0)
+                return makeResultValueFail ("YdspBundle: malformed sample chunk");
+
+            const SHA256 digest (sample.bytes.data(), sample.bytes.size());
+            if (! std::equal (expected.begin(), expected.end(), digest.getRawData().begin()))
+                return makeResultValueFail ("YdspBundle: sample digest mismatch");
         }
         else if (id == list && chunkSize >= 4 && static_cast<uint32_t> (body.readInt()) == sour)
         {
@@ -507,11 +553,22 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
         }
     }
 
-    if (! versionFound || ! metadataFound || (projectFound != (formatVersion == ydspProjectBundleFormatVersion)) || bundle.sources.empty()
+    if (! versionFound || ! metadataFound || (projectFound != (formatVersion != ydspBundleFormatVersion)) || bundle.sources.empty()
+        || (! bundle.samples.empty() != (formatVersion == ydspSampleBundleFormatVersion))
         || (bundle.nativeArtifacts.empty() && bundle.wasmModules.empty())
         || bundle.hasWasm != ! bundle.wasmModules.empty())
     {
         return makeResultValueFail ("YdspBundle: missing required chunks");
+    }
+
+    if (projectFound)
+    {
+        auto paths = YdspProject::samplePaths (bundle.projectMetadata);
+        if (paths.failed() || paths.getReference().size() != bundle.samples.size())
+            return makeResultValueFail ("YdspBundle: sample declarations do not match packaged files");
+
+        for (size_t i = 0; i < bundle.samples.size(); ++i)
+            bundle.samples[i].path = paths.getReference()[i];
     }
 
     StringArray emittedTargets;

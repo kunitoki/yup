@@ -95,6 +95,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -144,8 +145,8 @@
 // Compiler: the control-thread compile API
 #include "compiler/yup_YdspRecursionGuard.h"
 #include "compiler/yup_YdspCompileOptions.h"
-#include "compiler/yup_YdspBundle.h"
 #include "compiler/yup_YdspProject.h"
+#include "compiler/yup_YdspBundle.h"
 #include "compiler/yup_YdspCompiler.h"
 
 #include "language/yup_YdspAstVisitor.h"

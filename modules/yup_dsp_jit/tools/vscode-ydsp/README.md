@@ -6,7 +6,8 @@ the realtime JIT-compiled audio DSP language of the
 
 Platform packages launch the bundled `yup_dsp_compiler`. During development, set
 `ydsp.server.path` to an absolute compiler path. The same binary supplies live
-diagnostics and **Go to Symbol in Editor** over stdio (`--lsp`) and owns
+diagnostics, **Go to Symbol in Editor**, **Go to Definition** and **Find All
+References** over stdio (`--lsp`) and owns
 playback (`run`); syntax highlighting remains available if the binary cannot
 be started.
 
@@ -42,6 +43,15 @@ sample-accurate events and statically bounded loops.
   `yup_dsp_compiler run`, with hot reload of the entry file and everything it
   imports, a status-bar control and one pinned player per window
 - **Diagnostics** from `yup_dsp_compiler --lsp` over stdio
+- **Outline and Go to Symbol in Editor** (`Ctrl+Shift+O` or `Cmd+Shift+O`)
+  list declarations in the current `.ydsp` buffer, including processor and
+  graph endpoints, state, functions, graph nodes, constants and enum members.
+- **Go to Definition** (F12) for local names, graph nodes and endpoints, and
+  qualified imports. Navigation uses unsaved edits in both the current file
+  and open libraries. Project imports must be listed in `sources`.
+- **Find All References** (Shift+F12) searches project sources and open `.ydsp`
+  files using unsaved edits. Only uses that resolve to the same declaration
+  are shown, so shadowed names and comments are excluded.
 
 ## Installing
 

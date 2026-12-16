@@ -1,0 +1,37 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+func encodeMidSide<T> (left: T, right: T): (T, T) {
+    let l = left * T (0.5);
+    let r = right * T (0.5);
+    return (l + r, l - r);
+}
+
+func decodeMidSide<T> (mid: T, side: T): (T, T) {
+    return (mid + side, mid - side);
+}
+
+// Side gain: 0 folds to mono, 1 preserves stereo, values above 1 widen.
+func width<T> (left: T, right: T, amount: T): (T, T) {
+    let (mid, side) = encodeMidSide (left, right);
+    let (l, r) = decodeMidSide (mid, side * amount);
+    return (l, r);
+}

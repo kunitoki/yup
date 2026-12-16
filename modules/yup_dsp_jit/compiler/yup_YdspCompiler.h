@@ -102,7 +102,8 @@ public:
     /** Compiles a project's selected processor or graph into a self-contained bundle.
         Explicit imports are resolved relative to their source files. mainOverride,
         when nonempty, replaces the manifest's main. No source files are needed
-        when instantiating the resulting bundle.
+        when instantiating the resulting bundle. Declared samples must exist
+        and be nonempty. Their original bytes are available via YdspBundle::getSamples().
     */
     ResultValue<YdspBundle> compileProjectBundle (const File& projectFile, const YdspBundleCompileOptions& options, StringRef mainOverride = {}, ThreadPool* threadPool = nullptr);
 
@@ -134,7 +135,12 @@ public:
     /** Returns the diagnostics of the most recent compile. */
     const YdspDiagnostics& getDiagnostics() const noexcept;
 
-    /** Returns the native-code report of the most recent compile.
+    /** Returns the sample bindings of the last project compilation in slot order.
+        The host decodes and binds these before preparation. The list is cleared
+        by the next compilation and is empty for plain sources and loaded bundles. */
+    const std::vector<YdspProject::SampleResource>& getProjectSamples() const noexcept;
+
+    /** Returns the report of the most recent compile or C11 generation.
 
         When the most recent options did not request a report, this returns an
         empty report whose generatedCodeSize and compileTimeMilliseconds are 0.

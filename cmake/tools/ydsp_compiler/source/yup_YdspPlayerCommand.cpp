@@ -59,7 +59,21 @@ struct MidiPacket
 {
     std::array<uint8_t, 3> bytes {};
     int size = 0;
+    double timeSeconds = 0;
 };
+
+// Replay the preceding block's arrivals, keeping FIFO order even if device timestamps regress.
+constexpr int midiOffset (double arrival, double callback, double rate, int samples, int previous) noexcept
+{
+    const auto position = samples + (arrival - callback) * rate;
+    return static_cast<int> (std::clamp (position, static_cast<double> (previous), static_cast<double> (samples - 1)));
+}
+
+static_assert (midiOffset (9.0, 10.0, 48000, 128, 0) == 0);
+static_assert (midiOffset (10.0 - 1.0 / 1024, 10.0, 48000, 128, 0) == 81);
+static_assert (midiOffset (10.0 - 1.0 / 512, 10.0, 48000, 128, 81) == 81);
+static_assert (midiOffset (10.0, 10.0, 48000, 128, 0) == 127);
+static_assert (midiOffset (11.0, 10.0, 48000, 1, 0) == 0);
 
 class MidiQueue
 {
@@ -362,6 +376,7 @@ private:
             case YdspProcessResult::invalidArgument: return "invalid argument or MIDI timestamp";
             case YdspProcessResult::invalidAutomation: return "invalid automation";
             case YdspProcessResult::unsupportedAutomation: return "unsupported automation";
+            case YdspProcessResult::kernelFailed: return "wasm kernel trapped";
         }
         return "unknown processing error";
     }
@@ -379,6 +394,9 @@ private:
 
         if (! result.wasOk())
             return makeResultValueFail (result.getErrorMessage());
+
+        if (! compiler.getProjectSamples().empty())
+            return makeResultValueFail ("This project requires a host sample decoder; the CLI player cannot bind its samples");
 
         return makeResultValueOk (CompiledPatch { std::move (result.getReference()), compiler.getDiagnostics().getSourceIds() });
     }
@@ -401,8 +419,6 @@ private:
         const auto result = graph.prepare (sampleRate, blockSize);
         if (result.failed())
             return makeResultValueFail (result.getErrorMessage());
-
-        graph.prewarmKernels();
 
         auto state = std::make_unique<PlaybackState> (std::move (owner));
         state->inputs.resize (static_cast<size_t> (inputCount));
@@ -438,6 +454,11 @@ private:
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out,
                                            int numOut, int samples, const AudioIODeviceCallbackContext&) override
     {
+        if (samples <= 0)
+            return;
+
+        const auto callbackSeconds = Time::getMillisecondCounterHiRes() * 0.001;
+
         if (options.verbose)
             audioBlocks.fetch_add (1, std::memory_order_relaxed);
 
@@ -505,16 +526,18 @@ private:
         }
         else
         {
+            int offset = 0;
             for (int i = 0; i < 256 && incoming.pop (packet); ++i)
             {
-                state.midiIn.addEvent (packet.bytes.data(), packet.size, 0);
+                offset = midiOffset (packet.timeSeconds, callbackSeconds, sampleRate, samples, offset);
+                state.midiIn.addEvent (packet.bytes.data(), packet.size, offset);
 
                 if (options.verbose)
                     midiDelivered.fetch_add (1, std::memory_order_relaxed);
             }
         }
 
-        if (options.testNote >= 0 && samples > 0)
+        if (options.testNote >= 0)
         {
             if (! testNoteStarted)
             {
@@ -602,6 +625,10 @@ private:
 
         if (packet.size < 1 || packet.size > 3 || message.isSysEx())
             return;
+
+        packet.timeSeconds = message.getTimeStamp();
+        if (! std::isfinite (packet.timeSeconds) || packet.timeSeconds <= 0)
+            packet.timeSeconds = Time::getMillisecondCounterHiRes() * 0.001;
 
         if (options.verbose)
         {

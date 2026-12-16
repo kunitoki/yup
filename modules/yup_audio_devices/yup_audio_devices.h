@@ -185,22 +185,6 @@
 #include "midi_io/yup_MidiDevices.h"
 #include "midi_io/yup_MidiMessageCollector.h"
 #include "midi_io/ump/yup_UMPPacketCollector.h"
-
-namespace yup
-{
-/** Available modes for the WASAPI audio device.
-
-    Pass one of these to the AudioIODeviceType::createAudioIODeviceType_WASAPI()
-    method to create a WASAPI AudioIODeviceType object in this mode.
-*/
-enum class WASAPIDeviceMode
-{
-    shared,
-    exclusive,
-    sharedLowLatency
-};
-} // namespace yup
-
 #include "audio_io/yup_AudioIODevice.h"
 #include "audio_io/yup_AudioIODeviceType.h"
 #include "audio_io/yup_SystemAudioVolume.h"
@@ -210,4 +194,8 @@ enum class WASAPIDeviceMode
 
 #if YUP_IOS
 #include "native/yup_Audio_ios.h"
+#endif
+
+#if YUP_EMSCRIPTEN
+#include "native/yup_Audio_emscripten.h"
 #endif

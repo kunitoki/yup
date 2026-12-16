@@ -54,10 +54,11 @@ enum class YdspProcessResult
     bufferTypeMismatch, // a buffer's variant alternative != declared stream type
     bufferTooShort,     // a buffer holds fewer than numSamples elements
     blockTooLarge,      // numSamples exceeds the block size prepared for
-    notPrepared,        // prepare() has not succeeded
+    notPrepared,        // prepare() has not succeeded or this realm lacks kernels
     invalidArgument,    // negative size/count/transport offset, null storage or invalid MIDI timestamp
     invalidAutomation, // invalid slot, type or offset
-    unsupportedAutomation // target includes a rate-converted node
+    unsupportedAutomation, // target includes an undersampled node
+    kernelFailed // a wasm kernel trapped; discard the block and reset the graph
 };
 
 //==============================================================================
@@ -124,6 +125,9 @@ struct YdspProcessRequest
     yup::MidiBuffer* midiOut = nullptr; /**< Optional output-event destination. */
     const AudioPlayHead::PositionInfo* transport = nullptr; /**< Optional snapshot at the start of the host block. */
     int transportSampleOffset = 0; /**< Non-negative start of this chunk relative to that snapshot, in host samples. */
+    /** Allow undersampled processors to latch the latest step on the last host
+        frame of each rate group. Base and oversampled timing is unchanged. */
+    bool allowQuantizedAutomation = false;
 };
 
 } // namespace yup

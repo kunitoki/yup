@@ -55,6 +55,185 @@ class CompilerCliTests(unittest.TestCase):
                 self.assertIn("sources: 2", inspected.stdout)
                 self.assertIn("source-0 (root)", inspected.stdout)
 
+    def test_graph_reports_resolved_ports_latency_and_execution(self):
+        (self.root / "lib/Gain.ydsp").write_text(self.gain.replace("Gain {", "Gain [[ latency: 8 ]] {"))
+        for source in ("Main.ydsp", "Patch.ydsp-project"):
+            with self.subTest(source=source):
+                result = self.invoke("graph", source, "--json")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, self.invoke("graph", source, "--json").stdout)
+                graph = json.loads(result.stdout)
+                self.assertEqual(graph["latencySamples"], 8)
+                self.assertEqual(graph["topologicalOrder"], [0])
+                self.assertEqual(graph["nodes"][0]["name"], "p")
+                self.assertEqual(graph["nodes"][0]["latencySamples"], 8)
+                self.assertEqual(graph["ports"], graph["nodes"][0]["ports"])
+                self.assertEqual(graph["ports"][0], {"name": "in", "kind": "inputStream", "type": "float32", "channelCount": 1})
+                self.assertEqual([(e["srcNode"], e["srcPort"], e["dstNode"], e["dstPort"])
+                                  for e in graph["edges"]], [(-1, 0, 0, 0), (0, 0, -1, 0)])
+                report = graph["executionReport"]
+                self.assertTrue(report["provenRealtimeSafe"])
+                self.assertGreater(report["kernels"][0]["instructionCount"], 0)
+                self.assertTrue(report["kernels"][0]["iterationExpression"])
+
+    def test_graph_selects_project_main_and_rejects_invalid_inputs(self):
+        result = self.invoke("graph", "Patch.ydsp-project", "--main", "Gain")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["nodes"][0]["processor"], "Gain")
+        for args in ((), ("Main.ydsp", "--main", "Main"), ("Patch.ydsp-project", "--main"),
+                     ("Patch.ydsp-project", "--main", "--json"), ("Main.ydsp", "--unknown"),
+                     ("missing.ydsp",), ("Patch.ydsp-project", "--main", "Missing")):
+            with self.subTest(args=args):
+                result = self.invoke("graph", *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr)
+
+    def render(self, request, source="Main.ydsp", *args):
+        (self.root / "probe.json").write_text(json.dumps(request))
+        return self.invoke("render", source, "--request", "probe.json", *args)
+
+    def test_render_replays_irregular_blocks_and_compares_reference(self):
+        request = dict(sampleRate=48000, blocks=[1, 3, 2], inputs=[[0, 1, -1, 0.25, 2, 0]])
+        result = self.render(request)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.render(request, "Patch.ydsp-project", "--main", "Main").stdout)
+        outputs = json.loads(result.stdout)["outputs"]
+        self.assertEqual(outputs, [[0, 2, -2, 0.5, 4, 0]])
+        request.update(reference=outputs, absTolerance=0.125, relTolerance=0.25)
+        outputs[0][:2] = [0.125, 1.5]
+        result = self.render(request)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["comparison"]["passed"])
+        request["relTolerance"] = 0
+        result = self.render(request)
+        self.assertEqual(result.returncode, 1)
+        comparison = json.loads(result.stdout)["comparison"]
+        self.assertFalse(comparison["passed"])
+        self.assertEqual(comparison["firstMismatch"]["sample"], 1)
+        self.assertEqual(comparison["maxAbsoluteError"], 0.5)
+
+    def test_render_midi_and_parameter_steps_use_absolute_samples(self):
+        (self.root / "Main.ydsp").write_text("""
+            processor Gate {
+                input event midi; input parameter float gain = 1.0; output stream out;
+                state float level;
+                event midi (e: noteOn) { level = 1.0; }
+                event midi (e: noteOff) { level = 0.0; }
+                process { out = level * gain; }
+            }
+            graph Main {
+                input event midi; output stream out; node p = Gate;
+                connection { midi -> p.midi; p.out -> out; }
+            }""")
+        events = [dict(sample=1, input=0, midi=[144, 60, 127]),
+                  dict(sample=3, parameter="p.gain", value=0.5),
+                  dict(sample=4, parameter="p.gain", value=0.25),
+                  dict(sample=6, input=0, midi=[128, 60, 0])]
+        for blocks in ([3, 2, 1, 1], [7]):
+            result = self.render(dict(sampleRate=44100, blocks=blocks, inputs=[], events=events))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["outputs"], [[0, 1, 1, 0.5, 0.25, 0.25, 0]])
+
+    def test_render_transport_tracks_blocks_and_event_splits(self):
+        (self.root / "Main.ydsp").write_text("""
+            processor Clock {
+                input event notes;
+                output stream elapsed, beat;
+                state int64 origin;
+                event notes (e: noteOn) { origin = hostTimeInSamples; }
+                process {
+                    elapsed = float (hostTimeInSamples - origin);
+                    beat = float (hostPpq);
+                }
+            }
+            graph Main { node c = Clock; input c.notes; output c.elapsed; output c.beat; }
+        """)
+        position = dict(playing=True, bpm=120, ppq=1.5, timeInSamples=-3)
+        probe = dict(sampleRate=32768, inputs=[], transport=position,
+                     events=[dict(sample=3, input=0, midi=[144, 60, 127])])
+        for blocks in ([6], [2, 3, 1]):
+            result = self.render(dict(probe, blocks=blocks))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["outputs"],
+                             [[-3, -2, -1, 0, 1, 2], [1.5 + i / 16384 for i in range(6)]])
+        position.update(playing=False, timeInSamples=9007199254740993)
+        result = self.render(dict(probe, blocks=[2, 4]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["outputs"][0][3:], [0, 0, 0])
+        for invalid in (dict(bpm=0), dict(playing=1), dict(timeInSamples=1.5), dict(tempo=120)):
+            result = self.render(dict(probe, blocks=[6], transport=position | invalid))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+
+    def test_render_rejects_unbound_project_samples(self):
+        (self.root / "sample.raw").write_bytes(b"\x00\x00")
+        (self.root / "Patch.ydsp-project").write_text(self.manifest + "samples: [{slot: 0, path: sample.raw}]\n")
+        result = self.render(dict(sampleRate=48000, blocks=[1], inputs=[[0]]), "Patch.ydsp-project")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("sample PCM data", result.stderr)
+
+    def test_render_binds_planar_pcm_and_reports_midi_across_blocks(self):
+        (self.root / "Main.ydsp").write_text("""
+            processor P {
+                input stream x;
+                output stream y;
+                output event notes;
+                process {
+                    y = x * readSample (0, 1, 1) * sampleSourceRate (0) / sampleRate;
+                    if (x > 0.0) { emit noteOn (pitch: 60, velocity: 1.0) -> notes; }
+                }
+            }
+            graph Main { node p = P; input p.x; output p.y; output p.notes; }
+        """)
+        (self.root / "Patch.ydsp-project").write_text(self.manifest + "samples: [{slot: 0, path: room.raw}]\n")
+        probe = dict(sampleRate=48000, blocks=[1, 2], inputs=[[1, 0, 2]],
+                     samples=[dict(sampleRate=24000, channels=[[0, 0], [0, 0.5]])])
+        result = self.render(probe, "Patch.ydsp-project")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = json.loads(result.stdout)
+        self.assertEqual(rendered["outputs"], [[0.25, 0, 0.5]])
+        self.assertEqual(rendered["midiOut"], [dict(sample=i, midi=[144, 60, 127]) for i in (0, 2)])
+        for channels in ([], [[]], [[1, 2], [3]], [[1e40]]):
+            probe["samples"][0]["channels"] = channels
+            self.assertNotEqual(self.render(probe, "Patch.ydsp-project").returncode, 0)
+
+    def test_render_quantized_automation_preserves_partial_groups(self):
+        (self.root / "Main.ydsp").write_text("""
+            processor Control {
+                input parameter float value = 0.0;
+                output stream out;
+                process { out = value; }
+            }
+            graph Main { node c = Control / 4; output c.out; }
+        """)
+        events = [dict(sample=i, parameter="c.value", value=v) for i, v in ((1, 9), (3, 1), (7, 0))]
+        probe = dict(sampleRate=48000, blocks=[512], inputs=[], events=events)
+        self.assertNotEqual(self.render(probe).returncode, 0)
+        probe["allowQuantizedAutomation"] = True
+        whole = self.render(probe)
+        self.assertEqual(whole.returncode, 0, whole.stderr)
+        audio = json.loads(whole.stdout)["outputs"]
+        self.assertGreater(max(map(abs, audio[0])), 0)
+        split = self.render(dict(probe, blocks=[1, 2, 1, 2, 1, 505], events=events[1:]))
+        self.assertEqual(split.returncode, 0, split.stderr)
+        self.assertEqual(audio, json.loads(split.stdout)["outputs"])
+
+    def test_render_rejects_invalid_probes_without_output(self):
+        for invalid in (dict(blocks=[0]), dict(blocks=[65537]), dict(inputs=[]),
+                        dict(inputs=[[1e40]]), dict(inputs=[[False]]), dict(inputs=[[1, 2]]),
+                        dict(allowQuantizedAutomation=1),
+                        dict(reference=[[0]]), dict(reference=[], absTolerance=0, relTolerance=0),
+                        dict(reference=[[0]], absTolerance=-1, relTolerance=0),
+                        dict(events=[dict(sample=1, parameter="missing", value=1)]),
+                        dict(events=[dict(sample=0, input=0, midi=[144, 60, 127])])):
+            with self.subTest(invalid=invalid):
+                result = self.render(dict(sampleRate=48000, blocks=[1], inputs=[[1]]) | invalid)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr)
+
     def test_invalid_project_has_path_excerpt_and_caret(self):
         result = self.invoke("Patch.ydsp-project", "--output", "patch.ydsb", "--main", "Missing")
         self.assertNotEqual(result.returncode, 0)
@@ -82,6 +261,57 @@ class CompilerCliTests(unittest.TestCase):
                 self.assertTrue(dependencies.startswith(target + ":"), dependencies)
                 self.assertIn("Main.ydsp", dependencies)
                 self.assertIn("lib/Gain.ydsp", dependencies)
+
+    def test_generate_escapes_depfile_paths(self):
+        folder = "Patch $1#2" if sys.platform == "win32" else r"Patch $1#2\mix"
+        project = self.root / folder
+        project.mkdir()
+        (self.root / "Main.ydsp").rename(project / "Main.ydsp")
+        (self.root / "lib").rename(project / "lib")
+        (project / "room $3#4.raw").write_bytes(b"\xff\x00")
+        (project / "Patch.ydsp-project").write_text(self.manifest + 'samples: [{slot: 0, path: "room $3#4.raw"}]\n')
+
+        result = self.invoke("generate", Path(folder) / "Patch.ydsp-project", "--output", folder,
+                             "--name", "Patch", "--depfile", "Patch.d")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = (self.root / "Patch.d").read_text().splitlines()
+        prefix = project.resolve().as_posix().replace(" ", "\\ ").replace("$", "$$").replace("#", "\\#")
+        self.assertEqual(lines[0], prefix + "/Patch.c: \\")
+        self.assertCountEqual([line.removesuffix(" \\").strip() for line in lines[1:]],
+                              [prefix + "/" + name for name in ("Patch.ydsp-project", "Main.ydsp", "lib/Gain.ydsp", r"room\ $$3\#4.raw")])
+
+    def test_sample_dependencies_are_not_dsp_sources(self):
+        (self.root / "room ir.raw").write_bytes(b"\xff\x00")
+        (self.root / "Patch.ydsp-project").write_text(self.manifest + "samples: [{slot: 0, path: room ir.raw}]\n")
+        for args in (("generate", "Patch.ydsp-project", "--output", "generated"), ("Patch.ydsp-project", "--output", "Patch.ydsb")):
+            result = self.invoke(*args, "--depfile", "Patch.d")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(r"room\ ir.raw", (self.root / "Patch.d").read_text())
+        inspected = self.invoke("graph", "Patch.ydsp-project", "--json")
+        self.assertEqual(inspected.returncode, 0, inspected.stderr)
+        self.assertEqual(json.loads(inspected.stdout)["samples"], [{"slot": 0, "path": "room ir.raw"}])
+        bundled = self.invoke("--inspect", "Patch.ydsb", "--list")
+        self.assertEqual(bundled.returncode, 0, bundled.stderr)
+        self.assertIn("sample 0: room ir.raw, 2 bytes", bundled.stdout)
+        result = self.invoke("run", "Patch.ydsp-project")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("host sample decoder", result.stderr)
+
+    def test_generate_reports_portable_c_without_changing_output(self):
+        for source in ("Main.ydsp", "Patch.ydsp-project"):
+            args = ("generate", source, "--output", "generated", "--name", "Probe", "--no-fast-math")
+            plain = self.invoke(*args)
+            self.assertEqual(plain.returncode, 0, plain.stderr)
+            self.assertFalse(plain.stdout)
+            kernel = self.root / "generated/Probe.c"
+            before = kernel.read_bytes()
+            result = self.invoke(*args, "--optimization-report")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["target"], "Portable C11")
+            self.assertFalse(report["fastMath"])
+            self.assertEqual(report["kernelSourceBytes"], len(before.replace(b"\r\n", b"\n")))
+            self.assertEqual(kernel.read_bytes(), before)
 
     def test_generate_without_line_directives_is_plain_c(self):
         result = self.invoke("generate", "Main.ydsp", "--output", "generated", "--no-line-directives")
@@ -172,6 +402,125 @@ class CompilerCliTests(unittest.TestCase):
         self.assertIn(("bypass", 22, "Mode"), symbols)
         self.assertNotIn("twice", [item["name"] for item in results[3]])
 
+    def test_lsp_definition_follows_import_overlays_and_close(self):
+        main = (self.root / "Main.ydsp").as_uri()
+        library = (self.root / "lib/Gain.ydsp").as_uri()
+        source = self.source.replace("node p", "/* 🎵 */ node p")
+        prefix = "\n/* 🎵 */ processor "
+        changed = self.gain.replace("processor ", prefix)
+
+        def definition(request, word):
+            column = len(source[:source.index(word)].encode("utf-16-le")) // 2
+            return {"id": request, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": main}, "position": {"line": 0, "character": column}}}
+
+        responses = self.lsp([
+            {"method": "initialize", "id": 1, "params": {}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": main, "version": 1, "text": source}}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": library, "version": 1, "text": self.gain}}},
+            {"method": "textDocument/didChange", "params": {"textDocument": {"uri": library, "version": 2},
+                                                            "contentChanges": [{"text": changed}]}},
+            definition(2, "Gain;"),
+            definition(3, "out ->"),
+            definition(4, "p.out"),
+            {"method": "textDocument/didClose", "params": {"textDocument": {"uri": library}}},
+            definition(5, "Gain;"),
+            {"method": "textDocument/didOpen", "params": {"textDocument": {
+                "uri": (self.root / "Patch.ydsp-project").as_uri(), "version": 1,
+                "text": self.manifest.replace(", lib/Gain.ydsp", "")}}},
+            definition(6, "Gain;"),
+            {"method": "exit"},
+        ])
+        results = {r["id"]: r["result"] for r in responses if "id" in r}
+        self.assertTrue(results[1]["capabilities"]["definitionProvider"])
+        start = len(prefix.splitlines()[1].encode("utf-16-le")) // 2
+        self.assertEqual(results[2], {"uri": library, "range": {
+            "start": {"line": 1, "character": start}, "end": {"line": 1, "character": start + 4}}})
+        self.assertEqual(results[3]["uri"], library)
+        self.assertEqual(results[3]["range"]["start"], {"line": 1, "character": start + self.gain.index("out;") - len("processor ")})
+        self.assertEqual(results[4]["uri"], main)
+        self.assertEqual(results[4]["range"]["start"]["character"], source.index("p =") + 1)
+        self.assertEqual(results[5]["range"]["start"], {"line": 0, "character": len("processor ")})
+        self.assertIsNone(results[6])
+
+    def test_lsp_definition_uses_active_scope_and_ignores_comments(self):
+        uri = (self.root / "Functions.ydsp").as_uri()
+        source = ("func first (x: float) : float { let y = x; return y; }\n"
+                  "func second (x: float) : float {\n"
+                  "    let y = x;\n"
+                  "    return y; // y\n}")
+        messages = [{"method": "initialize", "id": 1, "params": {}},
+                    {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "version": 1, "text": source}}}]
+        for request, line, column in [(2, 2, 12), (3, 3, 11), (4, 3, 17), (5, 99, 0)]:
+            messages.append({"id": request, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": line, "character": column}}})
+        results = {r["id"]: r["result"] for r in self.lsp(messages + [{"method": "exit"}]) if "id" in r}
+        self.assertEqual(results[2]["range"]["start"], {"line": 1, "character": 13})
+        self.assertEqual(results[3]["range"]["start"], {"line": 2, "character": 8})
+        self.assertIsNone(results[4])
+        self.assertIsNone(results[5])
+
+    def test_lsp_references_resolve_project_sources_and_unsaved_imports(self):
+        main = (self.root / "Main.ydsp").as_uri()
+        library = (self.root / "lib/Gain.ydsp").as_uri()
+        source = self.source.replace("node p", "/* 🎵 */ node p")
+        changed = self.gain.replace("process { ", "process {\n")
+
+        def references(request, uri, column, include):
+            return {"id": request, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": 0, "character": column},
+                "context": {"includeDeclaration": include}}}
+
+        responses = self.lsp([
+            {"method": "initialize", "id": 1, "params": {}},
+            references(2, library, self.gain.index("out;"), False),
+            {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": main, "version": 1, "text": source}}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": library, "version": 1, "text": self.gain}}},
+            {"method": "textDocument/didChange", "params": {"textDocument": {"uri": library, "version": 2},
+                                                            "contentChanges": [{"text": changed}]}},
+            references(3, main, source.index("out ->") + 1, True),
+            {"method": "textDocument/didClose", "params": {"textDocument": {"uri": library}}},
+            references(4, main, source.index("out ->") + 1, False),
+            references(5, main, source.index("lib.Gain;") + 1, True),
+            references(6, main, source.index("Gain;") + 1, False),
+            {"method": "exit"},
+        ])
+        results = {r["id"]: r["result"] for r in responses if "id" in r}
+        self.assertTrue(results[1]["capabilities"]["referencesProvider"])
+
+        def starts(request):
+            return sorted((r["uri"], r["range"]["start"]["line"], r["range"]["start"]["character"])
+                          for r in results[request])
+
+        disk = (library, 0, self.gain.index("out ="))
+        edited = (main, 0, source.index("out ->") + 1)
+        self.assertEqual(starts(2), sorted([disk, (main, 0, self.source.index("out ->"))]))
+        self.assertEqual(starts(3), sorted([edited, (library, 0, self.gain.index("out;")), (library, 1, 0)]))
+        self.assertEqual(starts(4), sorted([edited, disk]))
+        self.assertEqual(starts(5), [(main, 0, source.index("lib;")), (main, 0, source.index("lib.Gain;") + 1)])
+        self.assertEqual(starts(6), [(main, 0, source.index("Gain;") + 1)])
+
+    def test_lsp_references_distinguish_shadowed_names(self):
+        uri = (self.root / "Functions.ydsp").as_uri()
+        source = ("func first (x: float) : float { return x; }\n"
+                  "func second (x: float) : float {\n"
+                  "    if (x > 0.0) { let x = 1.0; return x; }\n"
+                  "    return x; // x\n}")
+        messages = [{"method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "version": 1, "text": source}}}]
+        for request, line, column, include in [(1, 1, 13, True), (2, 2, 23, False), (3, 3, 17, True)]:
+            messages.append({"id": request, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": line, "character": column},
+                "context": {"includeDeclaration": include}}})
+        results = {r["id"]: r["result"] for r in self.lsp(messages + [{"method": "exit"}]) if "id" in r}
+
+        def location(line, column):
+            return {"uri": uri, "range": {"start": {"line": line, "character": column},
+                                          "end": {"line": line, "character": column + 1}}}
+
+        self.assertCountEqual(results[1], [location(1, 13), location(2, 8), location(3, 11)])
+        self.assertEqual(results[2], [location(2, source.splitlines()[2].index("x;"))])
+        self.assertEqual(results[3], [])
+
     def test_lsp_accepts_standalone_processors_and_functions(self):
         # Neither document is listed by Patch.ydsp-project.
         processor_uri = (self.root / "Standalone.ydsp").as_uri()
@@ -195,6 +544,26 @@ class CompilerCliTests(unittest.TestCase):
                 self.assertIn("missing", item["message"])
                 self.assertNotIn("at least one graph", item["message"])
         self.assertTrue(any(d["uri"] == library_uri and not d["diagnostics"] for d in diagnostics))
+
+    def test_lsp_document_symbols_include_individual_endpoints_and_only_local_declarations(self):
+        main = (self.root / "Main.ydsp").as_uri()
+        library = (self.root / "lib/Gain.ydsp").as_uri()
+        source = "processor Gain { input stream left, right; output stream mix; process { mix = left + right; } }"
+        responses = self.lsp([
+            {"id": 1, "method": "initialize", "params": {}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": library, "version": 1, "text": source}}},
+            {"id": 2, "method": "textDocument/documentSymbol", "params": {"textDocument": {"uri": library}}},
+            {"id": 3, "method": "textDocument/documentSymbol", "params": {"textDocument": {"uri": main}}},
+            {"method": "exit"},
+        ])
+        results = {r["id"]: r["result"] for r in responses if "id" in r}
+        members = {item["name"]: item for item in results[2] if item["containerName"] == "Gain"}
+        for name in ("left", "right", "mix"):
+            start = source.index(name)
+            self.assertEqual(members[name]["location"], {"uri": library, "range": {
+                "start": {"line": 0, "character": start}, "end": {"line": 0, "character": start + len(name)}}})
+        self.assertEqual({item["name"] for item in results[3] if item["containerName"] == "Main"}, {"in", "out", "p"})
+        self.assertNotIn("Gain", [item["name"] for item in results[3]])
 
 
 if __name__ == "__main__":

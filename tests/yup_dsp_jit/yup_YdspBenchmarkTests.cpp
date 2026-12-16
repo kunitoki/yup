@@ -3980,6 +3980,48 @@ TEST_F (YdspBenchmarkTests, IdleVoiceSkippingAgainstEveryVoiceRunning)
         << "voice skipping collapsed: the two held voices cost close to what all sixteen do";
 }
 
+TEST_F (YdspBenchmarkTests, DenseAutomationAcrossAnIdleBank)
+{
+    auto graph = compilePatch (R"YDSP(
+        processor Voice {
+            input event midi;
+            input parameter float gain = 0.0;
+            output stream out;
+            state int active [[ role: voiceActivity ]];
+            event midi (e: noteOn) { active = 1; }
+            process { out = float (active) * gain; }
+        }
+        graph G {
+            input event midi; output stream y;
+            node v = Voice[64];
+            connection { midi -> v.midi; v.out -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (graph, nullptr);
+    ASSERT_TRUE (graph->prepare (benchmarkSampleRate, benchmarkBlockSize, 8, 64).wasOk());
+    const auto slot = graph->getParameterSlot ("v.gain");
+    ASSERT_GE (slot, 0);
+    std::array<YdspAutomationEvent, 64> steps;
+    for (int i = 0; i < 64; ++i)
+        steps[static_cast<size_t> (i)] = { slot, i * 8, static_cast<float> (i) / 64.0f };
+    float samples[benchmarkBlockSize] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, benchmarkBlockSize };
+    const auto render = [&]
+    {
+        for (int i = 0; i < benchmarkBlockCount; ++i)
+            if (graph->process (request) != YdspProcessResult::ok)
+                FAIL() << "Processing failed";
+    };
+    const auto plain = benchmarkTimeRepeats (render);
+    request.automation = Span<const YdspAutomationEvent> (steps.data(), steps.size());
+    const auto automated = benchmarkTimeRepeats (render);
+    EXPECT_EQ (0u, graph->getDroppedEventCount());
+    EXPECT_EQ (steps.back().value, graph->getParameterBySlot (slot));
+    EXPECT_TRUE (std::all_of (std::begin (samples), std::end (samples), [] (float s) { return s == 0.0f; }));
+    benchmarkReportVariants ("idle 64-voice bank", "no steps", plain, "64 steps", automated);
+}
+
 TEST_F (YdspBenchmarkTests, GraphLevelDryWetAgainstAnInlinedDryWet)
 {
     YdspCompiler fannedCompiler;

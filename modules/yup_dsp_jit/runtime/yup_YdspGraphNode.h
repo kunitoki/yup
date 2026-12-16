@@ -35,7 +35,14 @@ struct YdspKernelOwner
     virtual ~YdspKernelOwner() = default;
 
     /** Registers the kernels in the calling JS realm. A no-op for native code. */
-    virtual void prewarm() {}
+    virtual Result prewarm() const { return Result::ok(); }
+
+#if YUP_WASM
+    virtual void releaseInCurrentRealm() const noexcept = 0;
+
+    /** Checks realm-local registrations before any graph state is changed. */
+    virtual bool beginBlock() const noexcept { return true; }
+#endif
 };
 
 //==============================================================================
@@ -153,6 +160,16 @@ struct YdspGraphNode
     int numParams = 0;
     int paramOutOffset = 0; // into the meter block
     int numParamOuts = 0;
+
+    struct VoiceMeter
+    {
+        int offset;
+        YdspValueType type;
+        bool peak;
+        double result = 0.0;
+    };
+
+    std::vector<VoiceMeter> voiceMeters;
 
     int stateOffset = 0;        // byte offset into state
     size_t stateSize = 0;       // bytes

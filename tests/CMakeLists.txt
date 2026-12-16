@@ -297,6 +297,9 @@ inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
     yup_add_ydsp_patch (ydsp_sampler_patch PATCH "${ydsp_patches_dir}/math/StereoSampler.ydsp" CLASS_NAME YdspSamplerPatch)
     list (APPEND target_modules ydsp_sampler_patch)
 
+    yup_add_ydsp_patch (ydsp_convolution_patch PATCH "${ydsp_patches_dir}/fx/StereoConvolution.ydsp" CLASS_NAME YdspConvolutionPatch)
+    list (APPEND target_modules ydsp_convolution_patch)
+
     yup_add_ydsp_patch (ydsp_transport_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTransportPatch.ydsp")
     list (APPEND target_modules ydsp_transport_patch)
 

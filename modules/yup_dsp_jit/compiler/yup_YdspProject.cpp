@@ -50,7 +50,7 @@ ResultValue<YdspProject> YdspProject::parse (StringRef text, const File& project
     {
         const auto key = properties.getName (i).toString();
         const auto& value = properties.getValueAt (i);
-        if (key == "formatVersion" || key == "sources" || key == "main")
+        if (key == "formatVersion" || key == "sources" || key == "main" || key == "samples")
             continue;
         if (key == "isInstrument")
         {
@@ -93,7 +93,57 @@ ResultValue<YdspProject> YdspProject::parse (StringRef text, const File& project
         project.sources.add (path);
     }
 
+    auto paths = samplePaths (project.metadata);
+    if (paths.failed())
+        return fail (paths.getErrorMessage());
+    for (const auto& path : paths.getReference())
+        project.samples.push_back ({ static_cast<int> (project.samples.size()), path, projectFile.getParentDirectory().getChildFile (path) });
+
     return makeResultValueOk (std::move (project));
+}
+
+ResultValue<std::vector<String>> YdspProject::samplePaths (const var& metadata)
+{
+    std::vector<String> paths;
+    if (metadata.hasProperty ("samples"))
+    {
+        const auto* samples = metadata["samples"].getArray();
+        if (samples == nullptr)
+            return makeResultValueFail ("Project 'samples' must be a list of slot and path mappings");
+
+        paths.resize (static_cast<size_t> (samples->size()));
+        for (const auto& item : *samples)
+        {
+            const auto* entry = item.getDynamicObject();
+            if (entry == nullptr || entry->getProperties().size() != 2 || ! item.hasProperty ("slot") || ! item.hasProperty ("path"))
+                return makeResultValueFail ("Each project sample must contain only 'slot' and 'path'");
+
+            const auto& slot = item["slot"];
+            if ((! slot.isInt() && ! slot.isInt64()) || static_cast<int64> (slot) < 0 || static_cast<int64> (slot) >= samples->size())
+                return makeResultValueFail ("Project sample slots must be consecutive integers starting at zero");
+
+            const auto index = static_cast<int> (slot);
+            auto& sample = paths[static_cast<size_t> (index)];
+            if (sample.isNotEmpty())
+                return makeResultValueFail ("Duplicate project sample slot: " + String (index));
+
+            if (! item["path"].isString() || item["path"].toString().isEmpty())
+                return makeResultValueFail ("Each project sample path must be a nonempty string");
+            const auto path = item["path"].toString();
+            if (path.startsWithChar ('~') || path.startsWithChar ('/') || path.endsWithChar ('/') || path.contains ("//") || path.containsAnyOf (":\\\r\n"))
+                return makeResultValueFail ("Expected a relative project sample path: '" + path + "'");
+            for (const auto& part : StringArray::fromTokens (path, "/", {}))
+            {
+                const auto component = part.trim();
+                if (component.isEmpty() || component == "." || component == "..")
+                    return makeResultValueFail ("Invalid project sample path component in '" + path + "'");
+            }
+
+            sample = path;
+        }
+    }
+
+    return makeResultValueOk (std::move (paths));
 }
 
 ResultValue<YdspProject> YdspProject::load (const File& projectFile, YdspDiagnostics& diagnostics)

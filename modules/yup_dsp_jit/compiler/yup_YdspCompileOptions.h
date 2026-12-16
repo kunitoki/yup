@@ -95,13 +95,18 @@ struct YdspCompileOptions
         The map must not be modified while compilation is in progress.
     */
     std::unordered_map<String, String> sourceOverrides;
+
+    /** Optionally inspects the resolved topology after successful semantic analysis,
+        before code generation. The graph and its pointers are borrowed only for
+        the duration of this synchronous call. Do not reenter the compiler. */
+    std::function<void (const YdspAnalyzedGraph&)> onGraphAnalyzed;
 };
 
 //==============================================================================
-/** The native-code decisions made by the most recent compilation.
+/** The code generation decisions made by the most recent compilation.
 
-    The report is populated when YdspCompileOptions::emitOptimizationReport
-    is true. It records the target actually emitted after capability and
+    The report is populated when the compile or generation options enable
+    `emitOptimizationReport`. It records the target actually emitted after capability and
     profitability checks, rather than merely echoing the requested target.
 */
 struct YdspOptimizationReport
@@ -137,9 +142,9 @@ struct YdspGenerateOptions
     /** Emit bounded trace recording, as YdspCompileOptions::enableTracing. */
     bool enableTracing = false;
 
-    /** Whether loops calling a transcendental are given four lanes. Set it for
-        the targets the kernels are compiled with sleef_library for: those the
-        JIT runs on. Without it, they stay scalar, as in a WebAssembly build. */
+    /** Whether loops and voice batches may use four-lane transcendental math.
+        Enable this when the generated C will link sleef_library, regardless
+        of the platform running the generator. */
     bool vectorMath = true;
 
     /** Whether `#line` directives map the kernels to the statements of the
@@ -149,6 +154,10 @@ struct YdspGenerateOptions
     /** The path the kernels will be saved at, which the directives give to
         what belongs to no statement. Empty for the class name with `.c`. */
     String kernelSourcePath;
+
+    /** Populate YdspCompiler::getOptimizationReport() for this generation.
+        generatedCodeSize counts UTF-8 kernel source bytes, excluding the header. */
+    bool emitOptimizationReport = false;
 };
 
 //==============================================================================

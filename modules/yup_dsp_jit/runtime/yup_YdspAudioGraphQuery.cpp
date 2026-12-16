@@ -181,7 +181,7 @@ bool YdspAudioGraph::supportsSampleAccurateAutomation (int slot) const noexcept
             continue;
 
         const auto& node = nodes[static_cast<size_t> (nodeIndex)];
-        if (node.rateMultiplier != 1 || node.rateDivider != 1)
+        if (node.rateDivider != 1)
             return false;
     }
 

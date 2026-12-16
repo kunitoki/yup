@@ -109,6 +109,55 @@ TEST_F (YdspRuntimeOptimizationTests, SampleLoopPlaysPrefixAndWrapsInterpolation
     EXPECT_EQ ((std::array<float, 10> { 0, 1, 4, 9, 16 }), invalid);
 }
 
+TEST_F (YdspRuntimeOptimizationTests, ConvolutionTruncatesAndPadsBoundImpulsesAndResetsHistory)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    auto compiled = compiler.compile (R"YDSP(
+        import fx.Convolution as fx;
+        graph G {
+            input stream x;
+            output stream y;
+            node fir = fx.Convolution (Taps = 3, slot = 1, channel = 1);
+            connection { x -> fir.in; fir.out -> y; }
+        }
+    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 2).wasOk());
+
+    using Block = std::array<float, 2>;
+    const auto check = [&] (Block input, Block expected)
+    {
+        Block output {};
+        const YdspInputBuffer inputs[] { Span<const float> (input) };
+        YdspOutputBuffer outputs[] { Span<float> (output) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 2 }));
+        EXPECT_EQ (expected, output);
+    };
+
+    const float left[] { 2, 2, 2, 2 };
+    const float right[] { 1, -0.5f, 0.25f, 8 };
+    const float* channels[] { left, right };
+    ASSERT_TRUE (graph.bindSample (0, channels, 2, 48000.0).wasOk());
+    check ({ 1, 0 }, { 0, 0 });
+
+    ASSERT_TRUE (graph.bindSample (1, channels, 4, 48000.0).wasOk());
+    graph.reset();
+    check ({ 1, 0 }, { 1, -0.5f });
+    check ({ 0, 0 }, { 0.25f, 0 });
+    check ({ 1, 2 }, { 1, 1.5f });
+    graph.reset();
+    check ({ 0, 1 }, { 0, 1 });
+
+    ASSERT_TRUE (graph.bindSample (1, channels, 2, 48000.0).wasOk());
+    graph.reset();
+    check ({ 1, 0 }, { 1, -0.5f });
+    check ({ 0, 0 }, { 0, 0 });
+}
+
 TEST_F (YdspRuntimeOptimizationTests, SaturationMatchesHardAndCubicCurvesAtBothWidths)
 {
     const auto synths = yup::test::patches::exampleSynthsFolder();

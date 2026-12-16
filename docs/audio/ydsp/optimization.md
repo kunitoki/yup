@@ -143,7 +143,36 @@ return, and the compiler has no benchmark feedback to tell the two cases
 apart. It uses AVX2 instead and says so in `rejectedTransforms`.
 ```
 
+## Preparing browser audio
+
+Each JavaScript realm has its own WebAssembly instances, even when two realms
+share memory. `graph.prepare()` prepares the calling realm. If another realm
+will render the graph, call `graph.prewarmKernels()` there **before** enabling
+playback, not in the first render callback. Repeat for every new graph or
+worklet. The call is idempotent and succeeds without doing work on native hosts.
+
+With a YUP AudioWorklet device, use `yup::postToAudioWorklet()` from the main
+thread to schedule setup outside the render callback. Check both the scheduling
+result and the `Result` returned by `prewarmKernels()`. Keep the graph alive
+and render silence until setup succeeds. The graphics demo's `YdspSynths.h`
+shows how to publish readiness and report failures on the UI thread. For a
+`YdspProcessor`, prewarm the graph returned by `getGraph()` the same way.
+When replacing a graph in a long-lived worklet, stop rendering it, then
+post `releaseKernelsInCurrentRealm()` there before dropping the graph.
+Destruction alone releases registrations only in the realm that destroys it.
+
+`process()` never compiles or logs. A missing kernel returns `notPrepared`
+before consuming inputs or touching outputs. A WebAssembly trap returns
+`kernelFailed` after potentially writing partial output. Discard that block
+and reset the graph off the audio thread before resuming.
+
 ## Reading the report
+
+For C11, set `YdspGenerateOptions::emitOptimizationReport` before calling
+`generateSource()` or `generateProjectSource()`. The target is `Portable C11`,
+not the generator CPU. `generatedCodeSize` counts UTF-8 bytes in the `.c`
+file only. Timing covers generation, not the downstream C build. The reported
+width describes the optimized IR, not the instructions chosen by the C compiler.
 
 Set `emitOptimizationReport` and read `YdspCompiler::getOptimizationReport()`
 after a successful compile. It describes the code that was actually emitted:

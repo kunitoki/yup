@@ -361,6 +361,63 @@ protected:
     }
 
     template <typename Sample>
+    void checkAnalysisLibrary (const char* type)
+    {
+        const auto source = String (R"YDSP(
+            import synth.Analysis as analysis;
+            graph Meter {
+                input stream Scalar x;
+                node level = analysis.RunningPower (Window = 5, Sample = Scalar);
+                node hold = analysis.PeakHold (HoldSamples = 2, Sample = Scalar);
+                output level.power;
+                output level.rms;
+                output hold.peak;
+                connection { x -> level.in; x -> hold.in; }
+            }
+        )YDSP").replace ("Scalar", type);
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Meter.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+        ASSERT_TRUE (graph.prepare (48000.0, 7).wasOk());
+
+        const Sample signal[] { -1, 0.5, 1, 0, 0.25, -0.5, -1, 0.1f, 0, 0, 0, 0, 0, 0.75 };
+        const Sample peaks[] { 1, 1, 1, 1, 1, 0.5, 1, 1, 1, 0, 0, 0, 0, 0.75 };
+        const Sample silence[7] {};
+        Sample power[7] {}, rms[7] {}, peak[7] {};
+        YdspOutputBuffer outputs[] { Span<Sample> (power), Span<Sample> (rms), Span<Sample> (peak) };
+        int offset = 0;
+        for (const int frames : { 1, 3, 2, 7, 1 })
+        {
+            const YdspInputBuffer inputs[] { Span<const Sample> (signal + offset, frames) };
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+            for (int i = 0; i < frames; ++i, ++offset)
+            {
+                SCOPED_TRACE (offset);
+                double energy = 0;
+                for (int j = std::max (0, offset - 4); j <= offset; ++j)
+                    energy += static_cast<double> (signal[j]) * signal[j];
+
+                constexpr auto tolerance = 8 * std::numeric_limits<Sample>::epsilon();
+                EXPECT_NEAR (power[i], energy / 5, tolerance);
+                EXPECT_NEAR (rms[i], std::sqrt (energy / 5), tolerance);
+                EXPECT_EQ (peak[i], peaks[offset]);
+            }
+        }
+
+        graph.reset();
+        const YdspInputBuffer inputs[] { Span<const Sample> (silence) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 7 }));
+        for (int i = 0; i < 7; ++i)
+        {
+            EXPECT_EQ (power[i], 0);
+            EXPECT_EQ (rms[i], 0);
+            EXPECT_EQ (peak[i], 0);
+        }
+    }
+
+    template <typename Sample>
     void checkFilterLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
@@ -468,6 +525,80 @@ protected:
     }
 
     template <typename Sample>
+    void checkSpatialLibrary (const char* type)
+    {
+        const auto source = String (R"YDSP(
+            import math.Spatial as spatial;
+            processor Probe {
+                input stream Sample left;
+                input stream Sample right;
+                input stream Sample amount;
+                output stream Sample mid;
+                output stream Sample side;
+                output stream Sample decodedL;
+                output stream Sample decodedR;
+                output stream Sample wideL;
+                output stream Sample wideR;
+                process {
+                    let (m, s) = spatial.encodeMidSide (left, right);
+                    let (l, r) = spatial.decodeMidSide (m, s);
+                    let (wl, wr) = spatial.width (left, right, amount);
+                    mid = m;
+                    side = s;
+                    decodedL = l;
+                    decodedR = r;
+                    wideL = wl;
+                    wideR = wr;
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.left;
+                input p.right;
+                input p.amount;
+                output p.mid;
+                output p.side;
+                output p.decodedL;
+                output p.decodedR;
+                output p.wideL;
+                output p.wideR;
+            }
+        )YDSP").replace ("Sample", type);
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+
+        constexpr int frames = 5;
+        const Sample left[] { 1, -1, 1, 0.5, 0.5 };
+        const Sample right[] { 0, 1, 0, 0.5, -1 };
+        const Sample amount[] { 0, 1, 2, 2, -1 };
+        const YdspInputBuffer inputs[] { Span<const Sample> (left, frames), Span<const Sample> (right, frames),
+                                         Span<const Sample> (amount, frames) };
+        Sample rendered[6][frames] {};
+        std::vector<YdspOutputBuffer> outputs;
+        for (auto& channel : rendered)
+            outputs.emplace_back (Span<Sample> (channel, frames));
+
+        ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+        ASSERT_EQ (YdspProcessResult::ok, graph.process (YdspProcessRequest { inputs, outputs, frames }));
+
+        const Sample wideL[] { 0.5, -1, 1.5, 0.5, -1 };
+        const Sample wideR[] { 0.5, 1, -0.5, 0.5, 0.5 };
+        for (int i = 0; i < frames; ++i)
+        {
+            SCOPED_TRACE (i);
+            EXPECT_EQ ((left[i] + right[i]) / 2, rendered[0][i]);
+            EXPECT_EQ ((left[i] - right[i]) / 2, rendered[1][i]);
+            EXPECT_EQ (left[i], rendered[2][i]);
+            EXPECT_EQ (right[i], rendered[3][i]);
+            EXPECT_EQ (wideL[i], rendered[4][i]);
+            EXPECT_EQ (wideR[i], rendered[5][i]);
+        }
+    }
+
+    template <typename Sample>
     void checkComplexLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
@@ -562,6 +693,12 @@ TEST_F (YdspExamplePatchTests, ImportsAndRendersUnitsFloat64)
     checkUnitsLibrary<double> ("float64");
 }
 
+TEST_F (YdspExamplePatchTests, RunningPowerRmsAndPeakHoldAcrossBlocksAndReset)
+{
+    checkAnalysisLibrary<float> ("float32");
+    checkAnalysisLibrary<double> ("float64");
+}
+
 TEST_F (YdspExamplePatchTests, DynamicsEnvelopeAndGainFloat32)
 {
     checkDynamicsLibrary<float> ("float32");
@@ -580,6 +717,16 @@ TEST_F (YdspExamplePatchTests, ImportsAndRendersInterpolationFloat32)
 TEST_F (YdspExamplePatchTests, ImportsAndRendersInterpolationFloat64)
 {
     checkInterpolationLibrary<double> ("float64");
+}
+
+TEST_F (YdspExamplePatchTests, ImportsAndRendersSpatialFloat32)
+{
+    checkSpatialLibrary<float> ("float32");
+}
+
+TEST_F (YdspExamplePatchTests, ImportsAndRendersSpatialFloat64)
+{
+    checkSpatialLibrary<double> ("float64");
 }
 
 TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat32)

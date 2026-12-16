@@ -6670,6 +6670,64 @@ std::vector<float> renderOneBlock (YdspAudioGraph& graph, const yup::MidiBuffer*
 
 } // namespace
 
+TEST (YdspJitGraphTests, VoiceMetersReduceOnlyOptedInSlotsOncePerRenderedVoice)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Voice {
+            input event midi;
+            output stream out;
+            output parameter float level [[ aggregate: peak ]];
+            output parameter float64 total [[ aggregate: sum ]];
+            output parameter float conventional;
+            state int active [[ role: voiceActivity ]];
+            state float value;
+            event midi (e: noteOn) { active = 1; value = e.pitch - 64.0; }
+            event midi (e: noteOff) { active = 0; }
+            process {
+                out = value;
+                level = value;
+                total = total + float64 (value);
+                conventional = value;
+            }
+        }
+        graph G {
+            input event midi;
+            output stream y;
+            output parameter float peakLevel;
+            node v = Voice[4];
+            connection { midi -> v.midi; v.out -> y; v.level -> peakLevel; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (graph, nullptr);
+    ASSERT_TRUE (graph->prepare (44100.0, 16).wasOk());
+
+    const auto notes = makeNoteBuffer ({ { 0, 60, 1.0f }, { 0, 65, 1.0f }, { 8, 60, 0.0f }, { 12, 65, 0.0f } });
+    renderOneBlock (*graph, &notes, 16);
+    EXPECT_FLOAT_EQ (4.0f, graph->getOutputValue ("peakLevel"));
+    EXPECT_DOUBLE_EQ (-48.0, graph->getDoubleOutputValue ("v.total"));
+    EXPECT_FLOAT_EQ (1.0f, graph->getOutputValue ("v.conventional"));
+
+    renderOneBlock (*graph, nullptr, 16);
+    EXPECT_FLOAT_EQ (0.0f, graph->getOutputValue ("peakLevel"));
+    EXPECT_DOUBLE_EQ (0.0, graph->getDoubleOutputValue ("v.total"));
+    EXPECT_FLOAT_EQ (1.0f, graph->getOutputValue ("v.conventional"));
+}
+
+TEST (YdspJitGraphTests, VoiceMeterAggregationRejectsInvalidPoliciesAndEndpoints)
+{
+    for (const auto* declaration : { "output parameter float level [[ aggregate: average ]];",
+                                     "input parameter float level [[ aggregate: sum ]];",
+                                     "output parameter int level [[ aggregate: peak ]];" })
+    {
+        YdspCompiler compiler;
+        const auto source = String ("processor P { output stream out; ") + declaration
+                          + " process { out = 0.0; } } graph G { node p = P; output p.out; }";
+        EXPECT_TRUE (compiler.compile (source).failed());
+        EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("aggregate"));
+    }
+}
+
 TEST (YdspJitGraphTests, VoiceIndexIsLocalToTheBankAndSharedByItsMembers)
 {
     YdspCompiler compiler;
@@ -6677,13 +6735,15 @@ TEST (YdspJitGraphTests, VoiceIndexIsLocalToTheBankAndSharedByItsMembers)
         processor Weight {
             input stream in;
             output stream out;
-            process { out = in * float (voiceIndex + 1); }
+            output parameter float weight [[ aggregate: sum ]];
+            process { weight = float (voiceIndex + 1); out = in * weight; }
         }
         graph Chain {
             input event midi;
             output stream y;
             node v = ActiveVoice;
             node w = Weight;
+            output w.weight;
             connection { midi -> v.midi; v.out -> w.in; w.out -> y; }
         }
         graph G [[ main ]] {
@@ -6691,6 +6751,7 @@ TEST (YdspJitGraphTests, VoiceIndexIsLocalToTheBankAndSharedByItsMembers)
             output stream y;
             node bank = Chain[2];
             node post = Weight;
+            output bank.weight;
             connection { midi -> bank.midi; bank.y -> post.in; post.out -> y; }
         }
     )YDSP", compiler);
@@ -6702,6 +6763,8 @@ TEST (YdspJitGraphTests, VoiceIndexIsLocalToTheBankAndSharedByItsMembers)
     EXPECT_FLOAT_EQ (1.0f, output[0]);
     EXPECT_FLOAT_EQ (3.0f, output[4]);
     EXPECT_FLOAT_EQ (2.0f, output[8]);
+    EXPECT_FLOAT_EQ (3.0f, graph->getOutputValue ("weight"));
+    EXPECT_FLOAT_EQ (1.0f, graph->getOutputValue ("post.weight"));
 }
 
 TEST (YdspJitGraphTests, VoiceBankedSubgraphRunsEachVoiceThroughTheWholeChain)
@@ -11031,10 +11094,103 @@ TEST_F (YdspRuntimeSchedulingTests, InvalidRequestsDoNotConsumeParametersOrChang
     EXPECT_FLOAT_EQ (2.0f, graph.getParameterBySlot (slot));
 }
 
-TEST_F (YdspRuntimeSchedulingTests, RateConvertedAutomationIsRejectedBeforeAnyProcessing)
+TEST_F (YdspRuntimeSchedulingTests, OversampledStepsMatchBlockBoundaryChangesAndPreserveFilterHistory)
 {
-    for (const String rate : { String ("* 2"), String ("* 4"), String ("* 8"),
-                               String ("/ 2"), String ("/ 4"), String ("/ 8") })
+    input.fill (0.5f);
+    for (const int factor : { 2, 4, 8 })
+    {
+        SCOPED_TRACE (factor);
+        const auto source = String (R"YDSP(
+            processor Gain {
+                input stream in; output stream out; input parameter float gain = 1.0;
+                process { out = in * gain; }
+            }
+            graph G { input stream x; output stream y; node p = Gain *
+        )YDSP") + String (factor) + "; connection { x -> p.in; p.out -> y; } }";
+        auto graph = compilePatch (source, compiler);
+        auto reference = compilePatch (source, compiler);
+        ASSERT_NE (graph, nullptr);
+        ASSERT_NE (reference, nullptr);
+        ASSERT_TRUE (graph->prepare (48000.0, 64).wasOk());
+        ASSERT_TRUE (reference->prepare (48000.0, 64).wasOk());
+        const int slot = graph->getParameterSlot ("p.gain");
+        ASSERT_TRUE (graph->supportsSampleAccurateAutomation (slot));
+        const YdspAutomationEvent steps[] { { slot, 19, 9.0f }, { slot, 0, 2.0f }, { slot, 19, -1.0f }, { slot, 63, 3.0f } };
+        const YdspInputBuffer in[] { Span<const float> (input.data(), input.size()) };
+        YdspOutputBuffer out[] { Span<float> (output.data(), output.size()) };
+#if YUP_ENABLE_ALLOCATION_HOOKS
+        yup::test::YdspAllocationCounter allocations;
+        allocations.start();
+#endif
+        const auto result = graph->process ({ in, out, 64, {}, steps });
+#if YUP_ENABLE_ALLOCATION_HOOKS
+        EXPECT_EQ (0u, allocations.stop());
+#endif
+        ASSERT_EQ (YdspProcessResult::ok, result);
+        EXPECT_FLOAT_EQ (3.0f, graph->getParameterBySlot (slot));
+
+        std::array<float, 64> expected {};
+        const auto render = [&] (size_t offset, size_t count)
+        {
+            const YdspInputBuffer src[] { Span<const float> (input.data() + offset, count) };
+            YdspOutputBuffer dst[] { Span<float> (expected.data() + offset, count) };
+            ASSERT_EQ (YdspProcessResult::ok, reference->process ({ src, dst, static_cast<int> (count) }));
+        };
+        reference->setParameterBySlot (slot, 2.0f);
+        render (0, 19);
+        reference->setParameterBySlot (slot, -1.0f);
+        render (19, 44);
+        reference->setParameterBySlot (slot, 3.0f);
+        render (63, 1);
+        EXPECT_EQ (expected, output);
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ in, out, 64 }));
+        render (0, 64);
+        EXPECT_EQ (expected, output);
+    }
+}
+
+TEST_F (YdspRuntimeSchedulingTests, QuantizedAutomationSamplesTheLastStepWhenEachGroupCompletes)
+{
+    for (const int factor : { 2, 4, 8 })
+    {
+        SCOPED_TRACE (factor);
+        auto graph = compilePatch (String (R"YDSP(
+            processor Control {
+                input parameter float value = 0.0;
+                output parameter float history;
+                output stream out;
+                state float sequence;
+                process {
+                    sequence = sequence * 10.0 + value;
+                    history = sequence;
+                    out = value;
+                }
+            }
+            graph Main { output stream y; node c = Control /
+        )YDSP") + String (factor) + "; connection { c.out -> y; } }", compiler);
+        ASSERT_NE (graph, nullptr);
+        ASSERT_TRUE (graph->prepare (48000.0, 64).wasOk());
+        const int slot = graph->getParameterSlot ("c.value");
+        ASSERT_GE (slot, 0);
+        YdspOutputBuffer out[] { Span<float> (output.data(), output.size()) };
+        const YdspAutomationEvent first[] { { slot, 0, 1.0f } };
+        YdspProcessRequest request { {}, out, factor - 1, {}, first };
+        request.allowQuantizedAutomation = true;
+        ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+        EXPECT_EQ (0.0f, graph->getOutputValue ("c.history"));
+
+        const YdspAutomationEvent next[] { { slot, factor, 3.0f }, { slot, 0, 2.0f },
+                                           { slot, factor, 4.0f }, { slot, factor + 1, 5.0f } };
+        request.numSamples = 2 * factor + 1;
+        request.automation = next;
+        ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+        EXPECT_EQ (245.0f, graph->getOutputValue ("c.history"));
+    }
+}
+
+TEST_F (YdspRuntimeSchedulingTests, UndersampledAutomationIsRejectedBeforeAnyProcessing)
+{
+    for (const String rate : { String ("/ 2"), String ("/ 4"), String ("/ 8") })
     {
         const auto source = String (R"YDSP(
             processor Gain {

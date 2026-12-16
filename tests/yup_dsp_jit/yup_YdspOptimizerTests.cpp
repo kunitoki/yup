@@ -2134,7 +2134,7 @@ TEST (YdspOptimizerTests, RecordsEachNestedLoopsOwnBound)
     // The outer loop's bound is resolved before its body is lowered, but only
     // recorded afterwards - so lowering the inner loop in between must not
     // clobber it. With the bound held in a builder member both loops reported
-    // the inner bound, and the worst-case iteration count came out as 5 x 5.
+    // the inner bound, and the structural count came out as 5 x 5.
     auto ir = buildIr (R"YDSP(
         processor Nested {
             input stream in;
@@ -2196,6 +2196,40 @@ TEST (YdspOptimizerTests, AddsSiblingLoopBoundsWithinEachEnclosingIteration)
     EXPECT_EQ (7 * (5 + 3) + 2, report.getTotalBoundedIterations());
 }
 
+TEST (YdspOptimizerTests, PreservesBlockDependentNestingAlongsideTheConstantCount)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Mixed {
+            output stream out;
+            state float acc;
+            process block {
+                for i in 0..blockSize {
+                    for j in 0..5 { acc = acc + 1.0; }
+                    for k in 0..3 { acc = acc * 0.5; }
+                }
+                for l in 0..blockSize - 1 { acc = acc - 1.0; }
+                out[0] = acc;
+            }
+        }
+        graph G { output stream y; node n = Mixed; connection { n.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    YdspExecutionReport report;
+    YdspOptimizer::buildReport (*ir, report);
+    ASSERT_EQ (1u, report.getKernels().size());
+    EXPECT_EQ ("blockSize * (5 + 3) + max(0, blockSize - 1)", report.getKernels()[0].iterationExpression);
+    EXPECT_EQ (8, report.getTotalBoundedIterations());
+    EXPECT_TRUE (report.isProvenRealtimeSafe());
+
+    auto& loops = ir->kernels[0]->loops;
+    ASSERT_FALSE (loops.empty());
+    loops.back().exitBlock = loops.back().headerBlock;
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_TRUE (report.getKernels()[0].iterationExpression.isEmpty());
+}
+
 TEST (YdspOptimizerTests, RejectsExecutionCountsThatOverflowTheReport)
 {
     YdspDiagnostics diagnostics;
@@ -2222,6 +2256,7 @@ TEST (YdspOptimizerTests, RejectsExecutionCountsThatOverflowTheReport)
     EXPECT_FALSE (report.isProvenRealtimeSafe());
     EXPECT_EQ (0, report.getTotalBoundedIterations());
     EXPECT_EQ (3u, report.getKernels()[0].loopBounds.size());
+    EXPECT_EQ ("2048 * (2048 * (1024))", report.getKernels()[0].iterationExpression);
 
     report.getKernels().assign (2, YdspKernelReport {});
     report.getKernels()[0].boundedIterationCount = std::numeric_limits<int>::max();

@@ -392,6 +392,9 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
     if (const auto checked = checkPrepareArguments (sampleRate, maxBlockSize, maxEventsPerVoicePerBlock, maxAutomationPerNodePerBlock, maxOutputEventsPerBlock); checked.failed())
         return checked;
 
+    if (const auto warmed = prewarmKernels(); warmed.failed())
+        return warmed;
+
     if (! traceQueue.sites.empty())
         traceQueue.entries.resize (257);
     traceQueue.read.store (0, std::memory_order_relaxed);
@@ -431,6 +434,14 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
     }
 
     runInitKernels();
+
+#if YUP_WASM
+    if (kernelOwner != nullptr && YdspWasmRuntime::blockFailed())
+    {
+        this->maxBlockSize = 0;
+        return Result::fail ("Wasm kernel trapped during initialization");
+    }
+#endif
 
     parameterBank.publish();
 
@@ -653,6 +664,14 @@ void YdspAudioGraph::reset()
     if (maxBlockSize == 0)
         return;
 
+#if YUP_WASM
+    if (prewarmKernels().failed())
+    {
+        maxBlockSize = 0;
+        return;
+    }
+#endif
+
     eventRouter.releaseAllNotes();
 
     state.fillWithZeros();
@@ -683,6 +702,14 @@ void YdspAudioGraph::reset()
 
     runInitKernels();
 
+#if YUP_WASM
+    if (kernelOwner != nullptr && YdspWasmRuntime::blockFailed())
+    {
+        maxBlockSize = 0;
+        return;
+    }
+#endif
+
     parameterBank.publish();
 }
 
@@ -700,10 +727,17 @@ void YdspAudioGraph::setLegacyMidiMode (int pitchbendRangeSemitones)
 
 //==============================================================================
 
-void YdspAudioGraph::prewarmKernels()
+Result YdspAudioGraph::prewarmKernels() const
 {
+    return kernelOwner != nullptr ? kernelOwner->prewarm() : Result::ok();
+}
+
+void YdspAudioGraph::releaseKernelsInCurrentRealm() const noexcept
+{
+#if YUP_WASM
     if (kernelOwner != nullptr)
-        kernelOwner->prewarm();
+        kernelOwner->releaseInCurrentRealm();
+#endif
 }
 
 //==============================================================================
@@ -720,6 +754,11 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
 
     if (blockSize == 0)
         return YdspProcessResult::ok;
+
+#if YUP_WASM
+    if (kernelOwner != nullptr && ! kernelOwner->beginBlock())
+        return YdspProcessResult::notPrepared;
+#endif
 
     const bool isolateOutputs = ! isolatedOutputs.empty() && outputsOverlapInputs (inputs, outputs, blockSize);
     if (isolateOutputs)
@@ -761,6 +800,11 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
         processNode (node, nodeIndex, ctx, inputs, outputs, blockSize, midiOut);
         ++topoIndex;
     }
+
+#if YUP_WASM
+    if (kernelOwner != nullptr && YdspWasmRuntime::blockFailed())
+        return YdspProcessResult::kernelFailed;
+#endif
 
     if (hasMixedGraphOutputs)
         mixGraphOutputs (inputs, outputs, blockSize);
@@ -849,7 +893,7 @@ YdspProcessResult YdspAudioGraph::checkRequest (const YdspProcessRequest& reques
             || event.sampleOffset < 0 || event.sampleOffset >= blockSize)
             return YdspProcessResult::invalidAutomation;
 
-        if (! supportsSampleAccurateAutomation (event.parameterSlot))
+        if (! request.allowQuantizedAutomation && ! supportsSampleAccurateAutomation (event.parameterSlot))
             return YdspProcessResult::unsupportedAutomation;
     }
 
