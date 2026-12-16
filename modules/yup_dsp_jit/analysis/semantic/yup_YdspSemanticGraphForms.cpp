@@ -1134,37 +1134,6 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
         return;
     }
 
-    auto streamType = [&graph] (int node, int stream, bool isOutput) -> const YdspEndpointDecl*
-    {
-        if (node < 0)
-        {
-            const auto& list = isOutput ? graph.inputStreams : graph.outputStreams;
-
-            if (stream >= 0 && static_cast<size_t> (stream) < list.size())
-                return list[static_cast<size_t> (stream)];
-
-            return nullptr;
-        }
-
-        int count = 0;
-
-        for (const auto& endpoint : graph.nodes[static_cast<size_t> (node)].endpoints())
-        {
-            const bool matches = isOutput ? (endpoint.kind == YdspEndpointKind::outputStream)
-                                          : (endpoint.kind == YdspEndpointKind::inputStream);
-
-            if (matches)
-            {
-                if (count == stream)
-                    return &endpoint;
-
-                ++count;
-            }
-        }
-
-        return nullptr;
-    };
-
     for (const auto& wire : root.wires)
     {
         YdspAnalyzedEdge edge;
@@ -1202,8 +1171,8 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             continue;
         }
 
-        const auto* srcEndpoint = streamType (edge.srcNode, edge.srcStream, true);
-        const auto* dstEndpoint = streamType (edge.dstNode, edge.dstStream, false);
+        const auto* srcEndpoint = graphStreamEndpoint (graph, edge.srcNode, edge.srcStream, true);
+        const auto* dstEndpoint = graphStreamEndpoint (graph, edge.dstNode, edge.dstStream, false);
 
         if (edge.delaySamples > 0 && (srcEndpoint == nullptr || srcEndpoint->type != YdspPrimitiveType::float32Type))
         {

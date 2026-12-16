@@ -50,9 +50,13 @@ which it was.
 `fastMath` is on by default and changes three things:
 
 - **Transcendentals.** Common float32 operations such as `sin`, `tanh`, `exp`
-  and `log` can use inline polynomials in scalar and vector code. Paired
+  and `log` can use inline polynomials in scalar and vector code. When an
+  angle is known to be in `[-128, 128]` radians and only its sine is needed,
+  `sin` can use one polynomial instead of evaluating both sine and cosine.
+  This helps oscillator banks with wrapped phases. Paired
   `sin` and `cos` calls on the same angle can share the range reduction
-  and both polynomials within a basic block. For opposite rotations such
+  and both polynomials within a basic block, even when scalar and SIMD
+  calls are interleaved. For opposite rotations such
   as `0.5 * angle` and `-0.5 * angle`, scalar float32 code can also reuse
   the cosine and negate the sine. Other paths
   use the platform math library or [SLEEF](https://sleef.org/) where available.

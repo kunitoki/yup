@@ -122,16 +122,10 @@ String resolveImportPath (StringRef dottedPath, const String& parentPath)
 //==============================================================================
 // Deep clone of the parsed AST
 
-YdspStmtPtr cloneStmt (const YdspStmt& stmt)
-{
-    // Single AST clone pair lives in yup_YdspAstVisitor.h.
-    return ydspCloneStmt (stmt);
-}
-
 void cloneBody (const std::vector<YdspStmtPtr>& source, std::vector<YdspStmtPtr>& target)
 {
     for (const auto& stmt : source)
-        target.push_back (stmt != nullptr ? cloneStmt (*stmt) : nullptr);
+        target.push_back (stmt != nullptr ? ydspCloneStmt (*stmt) : nullptr);
 }
 
 YdspEndpointDecl cloneEndpoint (const YdspEndpointDecl& endpoint)

@@ -308,6 +308,63 @@ TEST_F (YdspFastMathTests, SharesSinCosReductionOnlyUntilInputIsOverwritten)
     }
 }
 
+TEST_F (YdspFastMathTests, InterleavedScalarAndVectorAnglesShareTheirOwnReductions)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    YdspIrFunction fn;
+    fn.fastMath = true;
+    fn.valueTypes.assign (6, YdspValueType::float32Type);
+    fn.valueLanes = { 1, 4, 1, 4, 1, 4 };
+    fn.blocks.emplace_back().insts = {
+        { Op::loadStateF, 0, 0 },
+        { Op::loadStateF, 1, 1 },
+        { Op::sinF, 2, 0 },
+        { Op::cosF, 3, 1 },
+        { Op::cosF, 4, 0 },
+        { Op::sinF, 5, 1 }
+    };
+    ASSERT_TRUE (optimizer.lowerFastMathTranscendentals (fn));
+    EXPECT_EQ (2, countInst (fn, Op::rintF));
+    EXPECT_EQ (0, countTranscendentals (fn));
+}
+
+TEST_F (YdspFastMathTests, OnlyBoundedUnpairedFastSineSkipsQuadrantSelection)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    for (const int lanes : { 1, 4, 8 })
+    {
+        for (const bool paired : { false, true })
+        {
+            YdspIrFunction fn;
+            fn.fastMath = true;
+            fn.valueTypes.resize (5, YdspValueType::float32Type);
+            fn.valueLanes.resize (5, lanes);
+            auto& ops = fn.blocks.emplace_back().insts;
+            ops = {
+                { Op::loadStateF, 0, 0 },
+                { Op::floorF, 1, 0 },
+                { Op::subF, 2, 0, 1 },
+                { Op::sinF, 3, 2 }
+            };
+            if (paired)
+                ops.push_back ({ Op::cosF, 4, 2 });
+
+            ASSERT_TRUE (optimizer.lowerFastMathTranscendentals (fn));
+            EXPECT_EQ (0, countInst (fn, Op::sinF));
+            EXPECT_EQ (1, countInst (fn, Op::rintF));
+            EXPECT_EQ (paired ? 2 : 0, countInst (fn, Op::selectB));
+        }
+
+        auto unbounded = makeUnaryFunction (Op::sinF, YdspValueType::float32Type, lanes, true);
+        ASSERT_TRUE (optimizer.lowerFastMathTranscendentals (unbounded));
+        EXPECT_EQ (1, countInst (unbounded, Op::selectB));
+    }
+}
+
 TEST_F (YdspFastMathTests, LowersScalarFloat32Transcendentals)
 {
     YdspDiagnostics diagnostics;
@@ -490,6 +547,24 @@ TEST_F (YdspFastMathTests, SinAndCosMatchLibm)
             EXPECT_NEAR (std::sin (input[i]), sinOut[i], 1.0e-5f) << "x=" << input[i];
             EXPECT_NEAR (std::cos (input[i]), cosOut[i], 1.0e-5f) << "x=" << input[i];
             EXPECT_NEAR (std::cos (input[i]) - std::sin (input[i]), paired[i], 2.0e-5f) << "x=" << input[i];
+        }
+    }
+}
+
+TEST_F (YdspFastMathTests, WrappedFastSineMatchesLibmAcrossHalfTurns)
+{
+    std::vector<float> input;
+    for (int i = 0; i <= 8192; ++i)
+        input.push_back (static_cast<float> (i) / 8192.0f);
+
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        const auto out = runUnary ("sin (64.0 * (in - floor (in)) - 32.0)", input, options);
+        ASSERT_EQ (input.size(), out.size());
+        for (size_t i = 0; i < input.size(); ++i)
+        {
+            const auto angle = 64.0f * (input[i] - std::floor (input[i])) - 32.0f;
+            EXPECT_NEAR (std::sin (angle), out[i], 3.0e-7f) << "angle=" << angle;
         }
     }
 }

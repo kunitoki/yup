@@ -1617,9 +1617,20 @@ private:
             addStageLoop (k0, insts);
         }
 
-        // ---- Stage 1 (stateful core loop) ----
+        // Stage 1 is the stateful core, stage 2 the optional stateless output loop.
+        for (int stage = 1; stage <= (useStage2 ? 2 : 1); ++stage)
         {
-            const int k1 = newValue (YdspValueType::int32Type);
+            const auto inStage = [&] (size_t i) -> bool
+            {
+                return stage == 1 ? ! inStage0[i] && ! inStage2[i] : inStage2[i];
+            };
+
+            const auto needsInputReload = [&] (size_t i)
+            {
+                return nodes[i].isLoadInput && (stage == 1 ? inStage0[i] : ! inStage2[i]);
+            };
+
+            const int k = newValue (YdspValueType::int32Type);
             std::vector<YdspIrInst> insts;
             std::vector<int> valMap (n, -1);
 
@@ -1627,7 +1638,7 @@ private:
 
             for (size_t i = 0; i < n; ++i)
             {
-                if (inStage0[i] || inStage2[i])
+                if (! inStage (i))
                     continue;
 
                 if (nodes[i].isLoadInput || nodes[i].isStoreOutput)
@@ -1640,7 +1651,7 @@ private:
                 {
                     const int dep = nodes[i].opNode[operand];
 
-                    if (dep >= 0 && inStage0[static_cast<size_t> (dep)] && nodes[static_cast<size_t> (dep)].isLoadInput)
+                    if (dep >= 0 && needsInputReload (static_cast<size_t> (dep)))
                         needsStreamIdx = true;
                 }
             }
@@ -1650,165 +1661,45 @@ private:
             if (needsStreamIdx)
             {
                 streamIdx = newValue (YdspValueType::int32Type);
-                insts.push_back ({ YdspIrOp::addI, streamIdx, pos, k1 });
+                insts.push_back ({ YdspIrOp::addI, streamIdx, pos, k });
             }
 
-            // Load Stage 0 exports needed by Stage 1.
-            for (const int expIdx : stage0Exports)
-            {
-                bool usedInStage1 = false;
-
-                for (size_t i = 0; i < n && ! usedInStage1; ++i)
-                {
-                    if (inStage0[i] || inStage2[i])
-                        continue;
-
-                    for (int operand = 0; operand < 3; ++operand)
-                        if (nodes[i].opNode[operand] == expIdx)
-                            usedInStage1 = true;
-                }
-
-                if (usedInStage1)
-                {
-                    const int loaded = newValue (YdspValueType::float32Type);
-                    insts.push_back ({ YdspIrOp::loadStateArrayF, loaded, k1, -1, -1, scratchBase[static_cast<size_t> (expIdx)] });
-                    valMap[static_cast<size_t> (expIdx)] = loaded;
-                }
-            }
-
-            for (size_t i = 0; i < n; ++i)
-            {
-                if (inStage0[i] || inStage2[i])
-                    continue;
-
-                auto copy = nodes[i].inst;
-                copy.distributedStage = 1;
-
-                if (nodes[i].isLoadInput)
-                {
-                    copy.a = streamIdx;
-                }
-                else
-                {
-                    if (nodes[i].isStoreOutput)
-                        copy.a = streamIdx;
-
-                    for (int operand = 0; operand < 3; ++operand)
-                    {
-                        const int dep = nodes[i].opNode[operand];
-
-                        if (dep < 0)
-                            continue;
-
-                        const auto depIdx = static_cast<size_t> (dep);
-
-                        if (valMap[depIdx] < 0)
-                        {
-                            if (inStage0[depIdx] && nodes[depIdx].isLoadInput)
-                            {
-                                auto loadCopy = nodes[depIdx].inst;
-                                loadCopy.a = streamIdx;
-                                loadCopy.result = newValue (YdspValueType::float32Type);
-                                insts.push_back (loadCopy);
-                                valMap[depIdx] = loadCopy.result;
-                            }
-                            else
-                            {
-                                cloneConstantNode (dep, insts, valMap);
-                            }
-                        }
-
-                        setOperand (copy, operand, valMap[depIdx]);
-                    }
-                }
-
-                if (copy.result >= 0 && ! nodes[i].writesCarried)
-                    copy.result = newValue (fn.valueTypes[static_cast<size_t> (copy.result)]);
-
-                valMap[i] = copy.result;
-                insts.push_back (copy);
-
-                if (scratchBase[i] >= 0)
-                    insts.push_back ({ YdspIrOp::storeStateArrayF, -1, k1, copy.result, -1, scratchBase[i] });
-            }
-
-            addStageLoop (k1, insts);
-        }
-
-        // ---- Stage 2 (optional post-stateful stateless loop) ----
-        if (useStage2)
-        {
-            const int k2 = newValue (YdspValueType::int32Type);
-            std::vector<YdspIrInst> insts;
-            std::vector<int> valMap (n, -1);
-
-            bool needsStreamIdx = false;
-
-            for (size_t i = 0; i < n; ++i)
-            {
-                if (! inStage2[i])
-                    continue;
-
-                if (nodes[i].isLoadInput || nodes[i].isStoreOutput)
-                {
-                    needsStreamIdx = true;
-                    break;
-                }
-
-                for (int operand = 0; operand < 3; ++operand)
-                {
-                    const int dep = nodes[i].opNode[operand];
-
-                    if (dep >= 0 && ! inStage2[static_cast<size_t> (dep)] && nodes[static_cast<size_t> (dep)].isLoadInput)
-                        needsStreamIdx = true;
-                }
-            }
-
-            int streamIdx = -1;
-
-            if (needsStreamIdx)
-            {
-                streamIdx = newValue (YdspValueType::int32Type);
-                insts.push_back ({ YdspIrOp::addI, streamIdx, pos, k2 });
-            }
-
-            // Load Stage 0 exports needed by Stage 2, and Stage 2 imports from Stage 1.
-            for (const int expIdx : stage0Exports)
-            {
-                bool usedInStage2 = false;
-
-                for (size_t i = 0; i < n && ! usedInStage2; ++i)
-                {
-                    if (! inStage2[i])
-                        continue;
-
-                    for (int operand = 0; operand < 3; ++operand)
-                        if (nodes[i].opNode[operand] == expIdx)
-                            usedInStage2 = true;
-                }
-
-                if (usedInStage2)
-                {
-                    const int loaded = newValue (YdspValueType::float32Type);
-                    insts.push_back ({ YdspIrOp::loadStateArrayF, loaded, k2, -1, -1, scratchBase[static_cast<size_t> (expIdx)] });
-                    valMap[static_cast<size_t> (expIdx)] = loaded;
-                }
-            }
-
-            for (const int impIdx : stage2Imports)
+            const auto loadScratch = [&] (size_t index)
             {
                 const int loaded = newValue (YdspValueType::float32Type);
-                insts.push_back ({ YdspIrOp::loadStateArrayF, loaded, k2, -1, -1, scratchBase[static_cast<size_t> (impIdx)] });
-                valMap[static_cast<size_t> (impIdx)] = loaded;
+                insts.push_back ({ YdspIrOp::loadStateArrayF, loaded, k, -1, -1, scratchBase[index] });
+                valMap[index] = loaded;
+            };
+
+            for (const int expIdx : stage0Exports)
+            {
+                bool used = false;
+
+                for (size_t i = 0; i < n && ! used; ++i)
+                {
+                    if (! inStage (i))
+                        continue;
+
+                    for (int operand = 0; operand < 3; ++operand)
+                        if (nodes[i].opNode[operand] == expIdx)
+                            used = true;
+                }
+
+                if (used)
+                    loadScratch (static_cast<size_t> (expIdx));
             }
+
+            if (stage == 2)
+                for (const int impIdx : stage2Imports)
+                    loadScratch (static_cast<size_t> (impIdx));
 
             for (size_t i = 0; i < n; ++i)
             {
-                if (! inStage2[i])
+                if (! inStage (i))
                     continue;
 
                 auto copy = nodes[i].inst;
-                copy.distributedStage = 2;
+                copy.distributedStage = stage;
 
                 if (nodes[i].isLoadInput)
                 {
@@ -1830,7 +1721,7 @@ private:
 
                         if (valMap[depIdx] < 0)
                         {
-                            if (! inStage2[depIdx] && nodes[depIdx].isLoadInput)
+                            if (needsInputReload (depIdx))
                             {
                                 auto loadCopy = nodes[depIdx].inst;
                                 loadCopy.a = streamIdx;
@@ -1853,9 +1744,12 @@ private:
 
                 valMap[i] = copy.result;
                 insts.push_back (copy);
+
+                if (stage == 1 && scratchBase[i] >= 0)
+                    insts.push_back ({ YdspIrOp::storeStateArrayF, -1, k, copy.result, -1, scratchBase[i] });
             }
 
-            addStageLoop (k2, insts);
+            addStageLoop (k, insts);
         }
 
         // ---- Outer latch ----

@@ -325,6 +325,30 @@ TEST_F (YdspProcessorTests, FlushStartsThePatchAgainWithItsParameters)
 }
 
 #if YUP_DSP_JIT_ENABLE_COMPILER
+TEST_F (YdspProcessorTests, MeterHostIDWrapsWhenItCollidesWithAnInput)
+{
+    // Both names hash to maximumHostParameterID.
+    YdspCompiler compiler;
+    auto graph = compiler.compile (R"YDSP(
+        processor P {
+            input parameter float gaintXtdCv = 0.5;
+            output parameter float levelrn2aav;
+            output stream out;
+            process { out = gaintXtdCv; levelrn2aav = gaintXtdCv; }
+        }
+        graph G { node n = P; input n.gaintXtdCv; output n.levelrn2aav; output n.out; }
+    )YDSP");
+    ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
+    processor = std::make_unique<YdspProcessor> (std::move (graph).getValue());
+
+    const auto gain = getParameter ("gaintXtdCv");
+    const auto meter = getParameter ("levelrn2aav");
+    ASSERT_TRUE (gain != nullptr);
+    ASSERT_TRUE (meter != nullptr);
+    EXPECT_EQ (AudioParameter::maximumHostParameterID, gain->getHostParameterID());
+    EXPECT_EQ (0u, meter->getHostParameterID());
+}
+
 TEST_F (YdspProcessorTests, ContinuousAutomationDoesNotStarveLaterParameters)
 {
     String source = "processor P { output stream out;";

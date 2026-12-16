@@ -51,37 +51,6 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
 
     graph.latencySamples = graphLatency;
 
-    const auto streamEndpoint = [&graph] (int node, int stream, bool isOutput) -> const YdspEndpointDecl*
-    {
-        if (node < 0)
-        {
-            const auto& list = isOutput ? graph.inputStreams : graph.outputStreams;
-
-            if (stream >= 0 && static_cast<size_t> (stream) < list.size())
-                return list[static_cast<size_t> (stream)];
-
-            return nullptr;
-        }
-
-        int count = 0;
-
-        for (const auto& endpoint : graph.nodes[static_cast<size_t> (node)].endpoints())
-        {
-            const bool matches = isOutput ? (endpoint.kind == YdspEndpointKind::outputStream)
-                                          : (endpoint.kind == YdspEndpointKind::inputStream);
-
-            if (matches)
-            {
-                if (count == stream)
-                    return &endpoint;
-
-                ++count;
-            }
-        }
-
-        return nullptr;
-    };
-
     for (auto& edge : graph.edges)
     {
         const auto upstream = edge.srcNode >= 0 ? artifactOut[static_cast<size_t> (edge.srcNode)] : 0;
@@ -94,7 +63,7 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
         if (edge.compensationSamples <= 0)
             continue;
 
-        const auto* source = streamEndpoint (edge.srcNode, edge.srcStream, true);
+        const auto* source = graphStreamEndpoint (graph, edge.srcNode, edge.srcStream, true);
 
         if (source != nullptr && source->type != YdspPrimitiveType::float32Type)
         {

@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [4.0.0] - Unreleased
 
+### Graphics
+
+- The YDSP demo pairs 11 retuned instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
+
+### DSP
+
+- YDSP: use scoped integer enums in `match`, fixed float vectors with `dot`, `wrapIndex` and `clampIndex`, generic floating-point functions, overloads, struct and tuple results, `static if` and bounded `static for`. Specialize processors and graphs by primitive type, integer dimensions and routing indices. Regenerate older bundles for language version 5.
+- YDSP: pass scalar-field structs by value and fixed state arrays or slices as read-only views. Build causal feedback across subgraphs, per voice or after mixing, with `~` or delayed stream connections.
+- YDSP: expose node ports directly and use parallel `_` pass-throughs in graph algebra. Nest compatible voice banks, track voice identity, bind sample banks through `YdspAudioGraph` or `YdspProcessor` and route custom typed events. Read host tempo, playback and recording state, loop points, time signature, bar count and sample-accurate timeline and bar positions. Regenerate bundles and C patches for runtime ABI 7, native ABI 6 and kernel ABI 5.
+- YDSP: corrected explicit `fma` rounding without hardware FMA, fixed processor selection in imported graph algebra, and initialized every repeated processor instance. Corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power. Regenerate older bundles (codegen revision 18).
+- YDSP: with `fastMath`, JIT and generated C11 use a faster sine for bounded angles such as wrapped oscillator phases. The last bits can differ. Interleaved scalar and SIMD `sin`/`cos` pairs reuse their calculations.
+
 ---
 
 ## [3.0.0] - 2026-12-15
@@ -75,7 +87,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Graphics
 
-- The YDSP demo pairs 11 retuned instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
 - **Breaking**: `Font` equality also compares the height, so fonts differing only in height compare different.
 - **Breaking**: `Font::withAxisValue` and `Font::withAxisValues` return the font unchanged, instead of an empty font, for an axis the font does not have or an index out of range, so text styled for a variable font still draws with a font lacking the axis. Check for an axis with `Font::getAxisDescription`.
 - **Breaking**: `AnimationEasing` is renamed to `Easing` and moved from `yup_animation` to `yup_graphics`, so graphics-level animation and styling can interpolate with it without depending on `yup_animation`. It is now built on `CubicBezier` (exposed through `getCurve()`) and no longer caches a lookup table, so a shared easing can be evaluated from several threads. `Easing` is also available in the Python bindings.
@@ -242,13 +253,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - YDSP JIT: **behavior change**: a source or a `.ydsp-project` manifest larger than 16 MiB and a bundle larger than 256 MiB are rejected (`YdspInputLimits`), and a graph is only built from a description `YdspGraphDescription::validate` accepts, so a malformed generated patch fails to instantiate instead of reading out of bounds.
 - YDSP JIT: **behavior change**: compiling is about 30% faster because the diagnostics no longer receive the assembly of every kernel. Ask for it with `YdspCompileOptions::emitAssemblyListing`, `YdspBundleCompileOptions::emitAssemblyListing` or `yup_dsp_compiler --listing`; bundles compiled without it are smaller.
 - YDSP JIT: **behavior change**: source that nests too deeply fails with an error instead of overflowing the stack of the compiler. A chain of operators (`a + b + c ...`, `x.y.z`, `a : b : c`) counts as nesting like parentheses do, graphs instantiated in graphs and imports of imports stop at 250 levels, and `YdspDiagnostics` keeps the first 256 errors (`YdspInputLimits::maxErrors`). `YdspDiagnostics::toString` no longer excerpts source lines longer than 1024 bytes.
-- YDSP: use scoped integer enums in `match`, fixed float vectors with `dot`, `wrapIndex` and `clampIndex`, generic floating-point functions, overloads, struct and tuple results, `static if` and bounded `static for`. Specialize processors and graphs by primitive type, integer dimensions and routing indices. Regenerate older bundles for language version 5.
-- YDSP: pass scalar-field structs by value and fixed state arrays or slices as read-only views. Build causal feedback across subgraphs, per voice or after mixing, with `~` or delayed stream connections.
-- YDSP: expose node ports directly and use parallel `_` pass-throughs in graph algebra. Nest compatible voice banks, track voice identity, bind sample banks through `YdspAudioGraph` or `YdspProcessor` and route custom typed events. Read host tempo, playback and recording state, loop points, time signature, bar count and sample-accurate timeline and bar positions. Regenerate bundles and C patches for runtime ABI 7, native ABI 6 and kernel ABI 5.
-- YDSP: corrected explicit `fma` rounding without hardware FMA, fixed processor selection in imported graph algebra, and initialized every repeated processor instance. Corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power. Regenerate older bundles (codegen revision 18).
-- Fixed `RbjFilter` and `ZoelzerFilter` aborting with a pure virtual call when constructed with a mode other than `lowpass`.
-- Fixed `ZoelzerFilter` and `FilterDesigner::designZoelzer`: a negative gain now cuts instead of boosting in the peaking and shelf modes, and the high shelf changes the high end instead of the low end.
-- YDSP patches can be compiled into the application: `yup_add_ydsp_patch` generates one as C when building (`yup_dsp_compiler generate`) and `YdspPatch::fromGenerated` runs it as a `YdspAudioGraph`, with nothing parsed or compiled. The generated files include nothing of YUP and map to the patch for debuggers. `YdspProcessor` runs a program as an `AudioProcessor` when `yup_audio_processors` is linked, and `YUP_DSP_JIT_ENABLE_COMPILER=0` leaves the compiler out of `yup_dsp_jit`, which now builds for iOS that way. `yup_add_ydsp_bundle` compiles its bundle when building instead of when configuring. See `examples/ydsp`.
 - YDSP JIT: an event-driven processor, and a graph used as a voice bank, may declare several float32 output streams (a stereo voice): each is summed across the voices on its own.
 - YDSP JIT: `YdspAudioGraph::process` gives the same samples whether or not the host output buffers overlap its input buffers. Vectorized stream loops fall back to their scalar form for buffers less than one vector apart, and graphs with several nodes or pass-through connections no longer overwrite an input another node still has to read.
 - YDSP JIT: a vectorized loop whose trip count is not a multiple of the vector width now fuses multiply-adds in its leftover iterations like in its vector lanes, and no longer recomputes loop-invariant work for each of them. Elements of one bank used to round differently, and 6 to 15 element in-place banks ran about 20% slower than needed.

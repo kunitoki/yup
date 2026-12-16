@@ -24,6 +24,24 @@ namespace yup
 
 //==============================================================================
 
+static const YdspEndpointDecl* graphStreamEndpoint (const YdspAnalyzedGraph& graph, int node, int stream, bool isSource)
+{
+    if (node < 0)
+    {
+        const auto& streams = isSource ? graph.inputStreams : graph.outputStreams;
+        return stream >= 0 && static_cast<size_t> (stream) < streams.size() ? streams[static_cast<size_t> (stream)] : nullptr;
+    }
+
+    const auto kind = isSource ? YdspEndpointKind::outputStream : YdspEndpointKind::inputStream;
+    int index = 0;
+
+    for (const auto& endpoint : graph.nodes[static_cast<size_t> (node)].endpoints())
+        if (endpoint.kind == kind && index++ == stream)
+            return &endpoint;
+
+    return nullptr;
+}
+
 void YdspSemanticAnalyzer::analyzeNodeAnnotations (const YdspNodeDecl& decl, YdspAnalyzedNode& node)
 {
     for (const auto& [key, value] : decl.annotations)

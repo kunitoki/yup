@@ -26,6 +26,15 @@ namespace
 {
 
 //==============================================================================
+uint32 allocateYdspHostID (StringRef name, std::unordered_set<uint32>& usedIDs)
+{
+    auto id = AudioParameter::makeHostParameterID (name);
+    while (! usedIDs.insert (id).second)
+        id = (id + 1) & AudioParameter::maximumHostParameterID;
+
+    return id;
+}
+
 AudioParameter::Ptr makeYdspParameter (const YdspParameterInfo& info, std::unordered_set<uint32>& hostParameterIDs)
 {
     const auto isBoolean = info.type == YdspElementType::boolean;
@@ -53,15 +62,10 @@ AudioParameter::Ptr makeYdspParameter (const YdspParameterInfo& info, std::unord
     if (const auto middle = static_cast<float> (info.midValue.value_or (info.minValue)); middle > minimum && middle < maximum)
         range.setSkewForCentre (middle);
 
-    // Two IDs hashing alike is unlikely: the one built later takes the next free ID
-    auto hostParameterID = AudioParameter::makeHostParameterID (info.name);
-    while (! hostParameterIDs.insert (hostParameterID).second)
-        hostParameterID = (hostParameterID + 1) & AudioParameter::maximumHostParameterID;
-
     AudioParameterBuilder builder;
     builder.withID (info.name)
         .withName (info.displayName.isNotEmpty() ? info.displayName : info.name)
-        .withHostID (hostParameterID)
+        .withHostID (allocateYdspHostID (info.name, hostParameterIDs))
         .withRange (range)
         .withDefault (jlimit (minimum, maximum, static_cast<float> (info.defaultValue)))
         .withModulePath (info.name.containsChar ('.') ? info.name.upToLastOccurrenceOf (".", false, false) : String())
@@ -91,14 +95,10 @@ AudioParameter::Ptr makeYdspParameter (const YdspParameterInfo& info, std::unord
 
 AudioParameter::Ptr makeYdspMeter (const String& name, std::unordered_set<uint32>& hostParameterIDs)
 {
-    auto hostParameterID = AudioParameter::makeHostParameterID (name);
-    while (! hostParameterIDs.insert (hostParameterID).second)
-        hostParameterID = (hostParameterID + 1) & AudioParameter::maximumHostParameterID;
-
     AudioParameterBuilder builder;
     builder.withID (name)
         .withName (name)
-        .withHostID (hostParameterID)
+        .withHostID (allocateYdspHostID (name, hostParameterIDs))
         .withRange (NormalisableRange<float> (0.0f, 1.0f))
         .withDefault (0.0f)
         .withModulePath (name.containsChar ('.') ? name.upToLastOccurrenceOf (".", false, false) : String())

@@ -170,8 +170,10 @@ inline YdspFuncDecl ydspCloneFunction (const YdspFuncDecl& func, const YdspRenam
 // rename walk, constant substitution). Each walker keeps its own semantics but
 // no longer re-iterates the AST node's child fields with its own loop.
 
+namespace YdspAstDetail
+{
 template <typename F>
-inline void ydspForEachSubExpr (const YdspExpr& expr, F&& visit)
+inline void forEachSubExpr (const YdspExpr& expr, F&& visit)
 {
     for (const auto& child : expr.children)
         if (child != nullptr)
@@ -183,10 +185,10 @@ inline void ydspForEachSubExpr (const YdspExpr& expr, F&& visit)
 }
 
 template <typename F>
-inline void ydspForEachSubExpr (const YdspStmt& stmt, F&& visit)
+inline void forEachSubExpr (const YdspStmt& stmt, F&& visit)
 {
-    for (const auto* subExpr : { stmt.cond.get(), stmt.startExpr.get(), stmt.endExpr.get(),
-                                 stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
+    for (auto* subExpr : { stmt.cond.get(), stmt.startExpr.get(), stmt.endExpr.get(),
+                           stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
         if (subExpr != nullptr)
             visit (*subExpr);
 
@@ -204,9 +206,9 @@ inline void ydspForEachSubExpr (const YdspStmt& stmt, F&& visit)
 }
 
 template <typename F>
-inline void ydspForEachSubStmt (const YdspStmt& stmt, F&& visit)
+inline void forEachSubStmt (const YdspStmt& stmt, F&& visit)
 {
-    for (const auto* subStmt : { stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get() })
+    for (auto* subStmt : { stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get() })
         if (subStmt != nullptr)
             visit (*subStmt);
 
@@ -215,51 +217,43 @@ inline void ydspForEachSubStmt (const YdspStmt& stmt, F&& visit)
             visit (*child);
 }
 
-// Non-const overloads for the mutating walks (rename / substitute).
+} // namespace YdspAstDetail
+
+// A const unique_ptr does not propagate constness to its child.
+template <typename F>
+inline void ydspForEachSubExpr (const YdspExpr& expr, F&& visit)
+{
+    YdspAstDetail::forEachSubExpr (expr, [&] (const YdspExpr& child) { visit (child); });
+}
+
+template <typename F>
+inline void ydspForEachSubExpr (const YdspStmt& stmt, F&& visit)
+{
+    YdspAstDetail::forEachSubExpr (stmt, [&] (const YdspExpr& child) { visit (child); });
+}
+
+template <typename F>
+inline void ydspForEachSubStmt (const YdspStmt& stmt, F&& visit)
+{
+    YdspAstDetail::forEachSubStmt (stmt, [&] (const YdspStmt& child) { visit (child); });
+}
 
 template <typename F>
 inline void ydspForEachSubExpr (YdspExpr& expr, F&& visit)
 {
-    for (auto& child : expr.children)
-        if (child != nullptr)
-            visit (*child);
-
-    for (auto& override : expr.overrides)
-        if (override.second != nullptr)
-            visit (*override.second);
+    YdspAstDetail::forEachSubExpr (expr, visit);
 }
 
 template <typename F>
 inline void ydspForEachSubExpr (YdspStmt& stmt, F&& visit)
 {
-    for (auto* subExpr : { stmt.cond.get(), stmt.startExpr.get(), stmt.endExpr.get(),
-                           stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
-        if (subExpr != nullptr)
-            visit (*subExpr);
-
-    for (auto& value : stmt.tupleValues)
-        if (value != nullptr)
-            visit (*value);
-
-    for (auto& value : stmt.traceValues)
-        if (value != nullptr)
-            visit (*value);
-
-    for (auto& field : stmt.emitFields)
-        if (field.second != nullptr)
-            visit (*field.second);
+    YdspAstDetail::forEachSubExpr (stmt, visit);
 }
 
 template <typename F>
 inline void ydspForEachSubStmt (YdspStmt& stmt, F&& visit)
 {
-    for (auto* subStmt : { stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get() })
-        if (subStmt != nullptr)
-            visit (*subStmt);
-
-    for (auto& child : stmt.children)
-        if (child != nullptr)
-            visit (*child);
+    YdspAstDetail::forEachSubStmt (stmt, visit);
 }
 
 } // namespace yup

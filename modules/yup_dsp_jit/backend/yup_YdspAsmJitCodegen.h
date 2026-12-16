@@ -402,8 +402,8 @@ protected:
     YdspMem vectorConstMem (uint32_t bits);
     YdspMem rampConstMem();
 
-    void computeLoopScopes (const YdspIrFunction& fn);
-    void prepareRampConsts (const YdspIrFunction& fn);
+    std::vector<bool> computeLoopScopes (const YdspIrFunction& fn);
+    void prepareRampConsts (const YdspIrFunction& fn, const std::vector<bool>& rampEligible);
 
     /** The channel pointer of a stream for an access in the given block. */
     YdspGp streamBase (int blockIndex, bool isInput, int slot) const;

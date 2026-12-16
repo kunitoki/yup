@@ -286,7 +286,7 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     this->cc = &cc;
     this->isEventHandler = isEventHandler;
     activeFn = &fn;
-    computeLoopScopes (fn);
+    const auto rampEligible = computeLoopScopes (fn);
     streamBaseRegs.clear();
     loopStreamBases.clear();
     activeVectorWidth = fn.vectorWidth == 8 || fn.vectorWidth == 16 ? fn.vectorWidth : YdspVectorizer::vectorWidth;
@@ -619,7 +619,7 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     planLoopPointers (fn);
     prepareStateAddressing (fn);
     prepareWrapBounds (fn);
-    prepareRampConsts (fn);
+    prepareRampConsts (fn, rampEligible);
     materializeMathCallTargets (fn);
 
     // Emit the blocks.
@@ -1418,10 +1418,11 @@ void YdspAsmJitCodegenImpl<Traits>::planCompareFusion (const YdspIrFunction& fn)
 //==============================================================================
 
 template <typename Traits>
-void YdspAsmJitCodegenImpl<Traits>::computeLoopScopes (const YdspIrFunction& fn)
+std::vector<bool> YdspAsmJitCodegenImpl<Traits>::computeLoopScopes (const YdspIrFunction& fn)
 {
     const auto numBlocks = static_cast<int> (fn.blocks.size());
     blockLoopScope.assign (fn.blocks.size(), -1);
+    std::vector<bool> rampEligible (fn.loops.size(), false);
 
     for (size_t l = 0; l < fn.loops.size(); ++l)
     {
@@ -1449,6 +1450,8 @@ void YdspAsmJitCodegenImpl<Traits>::computeLoopScopes (const YdspIrFunction& fn)
         if (! entersThroughPreheader)
             continue;
 
+        bool hasCall = false;
+
         // Keep a ring bank's bases local to its stage, not live across sibling banks.
         const bool ringBank = ! Traits::isX64 && exit == header + 2
                            && std::count_if (fn.blocks[header + 1].insts.begin(), fn.blocks[header + 1].insts.end(),
@@ -1459,8 +1462,18 @@ void YdspAsmJitCodegenImpl<Traits>::computeLoopScopes (const YdspIrFunction& fn)
 
             if (ringBank || scope < 0 || fn.loops[static_cast<size_t> (scope)].headerBlock > header)
                 scope = static_cast<int> (l);
+
+            if (! hasCall)
+            {
+                const auto& insts = fn.blocks[static_cast<size_t> (b)].insts;
+                hasCall = std::any_of (insts.begin(), insts.end(), [] (const auto& inst) { return mayCallFunction (inst.op); });
+            }
         }
+
+        rampEligible[l] = ! hasCall;
     }
+
+    return rampEligible;
 }
 
 template <typename Traits>
@@ -2534,52 +2547,12 @@ typename YdspAsmJitCodegenImpl<Traits>::YdspMem YdspAsmJitCodegenImpl<Traits>::r
 }
 
 template <typename Traits>
-void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn)
+void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn, const std::vector<bool>& rampEligible)
 {
     vrampRegs.clear();
     loopRampConsts.clear();
 
     const int numBlocks = static_cast<int> (fn.blocks.size());
-    std::vector<bool> loopEligible (fn.loops.size(), false);
-    std::vector<bool> loopHasCall (fn.loops.size(), false);
-
-    for (size_t l = 0; l < fn.loops.size(); ++l)
-    {
-        const auto& loop = fn.loops[l];
-        const int header = loop.headerBlock;
-        const int exit = std::min (loop.exitBlock, numBlocks);
-
-        if (loop.unrolled || header < 1 || exit <= header)
-            continue;
-
-        const auto& preheader = fn.blocks[static_cast<size_t> (header) - 1];
-        bool entersThroughPreheader = preheader.term == YdspIrTerm::fallthrough
-                                   || (preheader.term == YdspIrTerm::branch && preheader.termTarget == header);
-
-        for (int b = 0; b < numBlocks && entersThroughPreheader; ++b)
-        {
-            const auto& block = fn.blocks[static_cast<size_t> (b)];
-            const bool inside = b >= header && b < exit;
-
-            for (const int target : { block.termTarget, block.termTarget2, block.term == YdspIrTerm::fallthrough ? b + 1 : -1 })
-                if (! inside && b != header - 1 && target >= header && target < exit)
-                    entersThroughPreheader = false;
-        }
-
-        loopEligible[l] = entersThroughPreheader;
-
-        if (! entersThroughPreheader)
-            continue;
-
-        for (int b = header; b < exit && ! loopHasCall[l]; ++b)
-            for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
-                if (mayCallFunction (inst.op))
-                {
-                    loopHasCall[l] = true;
-                    break;
-                }
-    }
-
     std::unordered_map<int, YdspFp> loopRampReg;
     std::vector<YdspInstPosition> topLevelRamps;
     double topLevelReferences = 0.0;
@@ -2604,7 +2577,7 @@ void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn)
 
             for (size_t l = 0; l < fn.loops.size(); ++l)
             {
-                if (! loopEligible[l] || loopHasCall[l])
+                if (! rampEligible[l])
                     continue;
 
                 const auto& loop = fn.loops[l];

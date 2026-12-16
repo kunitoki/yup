@@ -240,18 +240,50 @@ public:
         bool separateRounding = false;
     };
 
-    SinCosPair lastPair;
+    SinCosPair scalarPair, vectorPair;
+
+    void invalidateSinCos (int result)
+    {
+        if (scalarPair.input == result)
+            scalarPair.input = -1;
+        if (vectorPair.input == result)
+            vectorPair.input = -1;
+    }
+
+    std::pair<int, int> reduceAngle (int x, int lanes, float scale)
+    {
+        // Three-part Cody-Waite reduction by pi/2 or pi. Scaling by two is exact.
+        const auto k = rintF (mulF (x, constF (0.63661977236758134308f / scale, lanes), lanes), lanes);
+        auto r = subF (x, mulF (k, constF (1.5703125f * scale, lanes), lanes), lanes);
+        r = subF (r, mulF (k, constF (4.837512969970703e-4f * scale, lanes), lanes), lanes);
+        r = subF (r, mulF (k, constF (7.549789948768648e-8f * scale, lanes), lanes), lanes);
+        return { k, r };
+    }
+
+    int emitSinPoly11 (int r, int r2, int r3, int lanes)
+    {
+        auto tail = addF (constF (2.755731922398589e-6f, lanes),
+                          mulF (r2, constF (-2.505210838544172e-8f, lanes), lanes),
+                          lanes);
+        tail = addF (constF (-1.984126984126984e-4f, lanes), mulF (r2, tail, lanes), lanes);
+        tail = addF (constF (0.008333333333333333f, lanes), mulF (r2, tail, lanes), lanes);
+        tail = addF (constF (-0.16666666666666666f, lanes), mulF (r2, tail, lanes), lanes);
+        return addF (r, mulF (r3, tail, lanes), lanes);
+    }
+
+    void lowerBoundedSine (int x, int lanes, int dst)
+    {
+        // sin(k*pi + r) = (-1)^k sin(r). The wider interval needs only one polynomial.
+        const auto [k, r] = reduceAngle (x, lanes, 2.0f);
+        const auto r2 = mulF (r, r, lanes);
+        const auto sine = emitSinPoly11 (r, r2, mulF (r, r2, lanes), lanes);
+        const auto sign = emitShift (YdspIrOp::shlI, emitFtoi (k, lanes, false), 31, lanes);
+        emitBitcastItoF (xorI (emitBitcastFtoI (sine, lanes), sign, lanes), lanes, dst);
+    }
 
     SinCosPair reduceSinCos (int x, int lanes, bool highPrecision)
     {
-        // Quadrant reduction modulo pi/2 using 3-part Cody-Waite constants
-        // (12-bit hi/mid are exact products up to |k| <= 4096).
-        const auto k = rintF (mulF (x, constF (0.63661977236758134308f, lanes), lanes), lanes);
-
-        auto r = subF (x, mulF (k, constF (1.5703125f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (4.837512969970703e-4f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (7.549789948768648e-8f, lanes), lanes), lanes);
-
+        const auto [k, r] = reduceAngle (x, lanes, 1.0f);
         const auto r2 = mulF (r, r, lanes);
         const auto r3 = mulF (r, r2, lanes);
         const auto r4 = mulF (r2, r2, lanes);
@@ -262,13 +294,7 @@ public:
         if (highPrecision)
         {
             // Degree-11 sin / degree-10 cos gives <= 1 ULP across |x| <= 128.
-            auto sinTail = addF (constF (2.755731922398589e-6f, lanes),
-                                 mulF (r2, constF (-2.505210838544172e-8f, lanes), lanes),
-                                 lanes);
-            sinTail = addF (constF (-1.984126984126984e-4f, lanes), mulF (r2, sinTail, lanes), lanes);
-            sinTail = addF (constF (0.008333333333333333f, lanes), mulF (r2, sinTail, lanes), lanes);
-            sinTail = addF (constF (-0.16666666666666666f, lanes), mulF (r2, sinTail, lanes), lanes);
-            sinPoly = addF (r, mulF (r3, sinTail, lanes), lanes);
+            sinPoly = emitSinPoly11 (r, r2, r3, lanes);
 
             auto cosTail = addF (constF (2.48015873015873e-5f, lanes),
                                  mulF (r2, constF (-2.755731922398589e-7f, lanes), lanes),
@@ -302,6 +328,7 @@ public:
 
     void lowerSinCos (int x, bool isCos, int lanes, int dst, bool highPrecision = false)
     {
+        auto& lastPair = lanes == 1 ? scalarPair : vectorPair;
         if (lastPair.input != x || lastPair.separateRounding != keepsSeparateRounding)
             lastPair = reduceSinCos (x, lanes, highPrecision);
 
@@ -321,13 +348,7 @@ public:
 
     void lowerTan (int x, int lanes, int dst)
     {
-        // Quadrant reduction modulo pi/2 using the 3-part Cody-Waite constants.
-        const auto k = rintF (mulF (x, constF (0.63661977236758134308f, lanes), lanes), lanes);
-
-        auto r = subF (x, mulF (k, constF (1.5703125f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (4.837512969970703e-4f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (7.549789948768648e-8f, lanes), lanes), lanes);
-
+        const auto [k, r] = reduceAngle (x, lanes, 1.0f);
         const auto r2 = mulF (r, r, lanes);
         const auto r3 = mulF (r, r2, lanes);
 
@@ -568,6 +589,8 @@ int findConstPreheader (const YdspIrFunction& fn, int blockIndex, const auto& is
     return best;
 }
 
+std::vector<bool> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed);
+
 } // namespace
 
 //==============================================================================
@@ -579,11 +602,13 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
 
     int maxResultId = -1;
     bool hasLog = false;
+    bool hasSin = false;
 
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
         {
             hasLog |= inst.op == YdspIrOp::logF || inst.op == YdspIrOp::log10F;
+            hasSin |= inst.op == YdspIrOp::sinF;
             if (inst.result > maxResultId)
                 maxResultId = inst.result;
         }
@@ -636,6 +661,9 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
     }
 
     bool changed = false;
+    std::vector<bool> boundedAngles;
+    if (hasSin)
+        boundedAngles = analyzeTranscendentalInputs (fn, changed);
 
     for (size_t blockIndex = 0; blockIndex < fn.blocks.size(); ++blockIndex)
     {
@@ -653,8 +681,7 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
 
         for (const auto& inst : block.insts)
         {
-            if (inst.result == builder.lastPair.input)
-                builder.lastPair.input = -1;
+            builder.invalidateSinCos (inst.result);
 
             if (! isEligible (inst))
             {
@@ -674,7 +701,10 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
                     break;
 
                 case YdspIrOp::sinF:
-                    builder.lowerSinCos (a, false, lanes, inst.result);
+                    if (boundedAngles[inst.a])
+                        builder.lowerBoundedSine (a, lanes, inst.result);
+                    else
+                        builder.lowerSinCos (a, false, lanes, inst.result);
                     break;
 
                 case YdspIrOp::cosF:
@@ -730,30 +760,12 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
     return changed;
 }
 
-bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
+namespace
 {
-    if (fn.fastMath || ! fn.vectorMathEnabled)
-        return false;
 
-    int maxResultId = -1;
-    for (const auto& block : fn.blocks)
-        for (const auto& inst : block.insts)
-            if (inst.result > maxResultId)
-                maxResultId = inst.result;
-
-    if (maxResultId >= 0 && static_cast<size_t> (maxResultId) >= fn.valueTypes.size())
-        fn.valueTypes = resolveValueTypes (fn);
-
-    const auto valueTypeOf = [&fn] (int id) noexcept -> YdspValueType
-    {
-        if (id < 0 || static_cast<size_t> (id) >= fn.valueTypes.size())
-            return YdspValueType::boolType;
-
-        return fn.valueTypes[static_cast<size_t> (id)];
-    };
-
-    // Track provable |x| upper bounds across the function so 4-lane sin/cos
-    // inside [-128, 128] can lower to the <= 1 ULP degree-11/10 SIMD polynomial.
+// Identify angles in [-128, 128] and annotate strict vector powers with known bases.
+std::vector<bool> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed)
+{
     std::vector<std::optional<double>> maxAbs (fn.valueTypes.size(), std::nullopt);
     std::unordered_map<int, std::optional<double>> arrayMaxAbs;
     std::vector<int> defCount (fn.valueTypes.size(), 0);
@@ -786,7 +798,6 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
         return maxAbs[static_cast<size_t> (id)];
     };
 
-    bool changed = false;
     for (int pass = 0; pass < 3; ++pass)
     {
         for (auto& block : fn.blocks)
@@ -831,7 +842,7 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
                         b = boundOf (inst.a);
                         break;
                     case YdspIrOp::powF:
-                        if (fn.laneCountOf (inst.result) > 1 && powerBase[inst.a] != 0 && inst.vectorPowerBase == 0)
+                        if (! fn.fastMath && fn.laneCountOf (inst.result) > 1 && powerBase[inst.a] != 0 && inst.vectorPowerBase == 0)
                         {
                             inst.vectorPowerBase = powerBase[inst.a];
                             changed = true;
@@ -839,6 +850,9 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
                         break;
                     case YdspIrOp::sinF:
                     case YdspIrOp::cosF:
+                        if (fn.fastMath)
+                            break;
+                        [[fallthrough]];
                     case YdspIrOp::tanhF:
                         b = 1.0;
                         break;
@@ -860,7 +874,8 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
                     }
                     case YdspIrOp::subF:
                     {
-                        if (const auto fl = floorInputs.find (inst.b); fl != floorInputs.end() && fl->second == inst.a)
+                        if (const auto fl = floorInputs.find (inst.b); fl != floorInputs.end() && fl->second == inst.a
+                            && defCount[inst.a] == 1 && defCount[inst.b] == 1)
                         {
                             b = 1.0;
                         }
@@ -890,7 +905,47 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
         }
     }
 
-    const auto isEligible = [&fn, &valueTypeOf, &boundOf] (const YdspIrInst& inst) noexcept -> bool
+    std::vector<bool> bounded (maxAbs.size());
+    for (size_t i = 0; i < maxAbs.size(); ++i)
+        bounded[i] = maxAbs[i].has_value() && *maxAbs[i] <= 128.0;
+
+    // Keep both results on the shared quadrant reduction, in either call order.
+    if (fn.fastMath)
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
+                if (inst.op == YdspIrOp::cosF && static_cast<size_t> (inst.a) < bounded.size())
+                    bounded[inst.a] = false;
+
+    return bounded;
+}
+
+} // namespace
+
+bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
+{
+    if (fn.fastMath || ! fn.vectorMathEnabled)
+        return false;
+
+    int maxResultId = -1;
+    for (const auto& block : fn.blocks)
+        for (const auto& inst : block.insts)
+            if (inst.result > maxResultId)
+                maxResultId = inst.result;
+
+    if (maxResultId >= 0 && static_cast<size_t> (maxResultId) >= fn.valueTypes.size())
+        fn.valueTypes = resolveValueTypes (fn);
+
+    const auto valueTypeOf = [&fn] (int id) noexcept -> YdspValueType
+    {
+        if (id < 0 || static_cast<size_t> (id) >= fn.valueTypes.size())
+            return YdspValueType::boolType;
+
+        return fn.valueTypes[static_cast<size_t> (id)];
+    };
+
+    bool changed = false;
+    const auto boundedAngles = analyzeTranscendentalInputs (fn, changed);
+    const auto isEligible = [&fn, &valueTypeOf, &boundedAngles] (const YdspIrInst& inst) noexcept -> bool
     {
         if (inst.result < 0 || fn.laneCountOf (inst.result) <= 1)
             return false;
@@ -903,10 +958,7 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
             return true;
 
         if (inst.op == YdspIrOp::sinF || inst.op == YdspIrOp::cosF)
-        {
-            const auto b = boundOf (inst.a);
-            return b.has_value() && *b <= 128.0;
-        }
+            return boundedAngles[inst.a];
 
         return false;
     };
@@ -951,8 +1003,7 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
 
         for (const auto& inst : block.insts)
         {
-            if (inst.result == builder.lastPair.input)
-                builder.lastPair.input = -1;
+            builder.invalidateSinCos (inst.result);
 
             if (! isEligible (inst))
             {

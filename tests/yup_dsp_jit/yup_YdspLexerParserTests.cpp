@@ -88,6 +88,44 @@ TEST (YdspLexerTests, RejectsMalformedExponentsAndBaseDigitsAtTheirRange)
     }
 }
 
+TEST (YdspAstVisitorTests, MutableAndConstWalksVisitTheSameChildrenInOrder)
+{
+    YdspStmt stmt;
+    stmt.cond = std::make_unique<YdspExpr>();
+    stmt.tupleValues.push_back (nullptr);
+    stmt.traceValues.push_back (std::make_unique<YdspExpr>());
+    stmt.emitFields.emplace_back ("level", std::make_unique<YdspExpr>());
+    stmt.cond->children.push_back (std::make_unique<YdspExpr>());
+    stmt.cond->overrides.emplace_back ("gain", std::make_unique<YdspExpr>());
+    stmt.elseStmt = std::make_unique<YdspStmt>();
+    stmt.children.push_back (std::make_unique<YdspStmt>());
+
+    const auto check = []<typename Child> (auto& node, auto walk, std::initializer_list<Child*> expected)
+    {
+        const auto collect = [&] (auto& parent)
+        {
+            std::vector<const Child*> visited;
+            walk (parent, [&] (auto& child)
+            {
+                static_assert (std::is_const_v<std::remove_reference_t<decltype (child)>>
+                               == std::is_const_v<std::remove_reference_t<decltype (parent)>>);
+                visited.push_back (&child);
+            });
+            return visited;
+        };
+
+        const std::vector<const Child*> order (expected.begin(), expected.end());
+        EXPECT_EQ (order, collect (node));
+        EXPECT_EQ (order, collect (std::as_const (node)));
+    };
+
+    const auto expressions = [] (auto& node, auto visit) { ydspForEachSubExpr (node, visit); };
+    const auto statements = [] (auto& node, auto visit) { ydspForEachSubStmt (node, visit); };
+    check (stmt, expressions, { stmt.cond.get(), stmt.traceValues.front().get(), stmt.emitFields.front().second.get() });
+    check (*stmt.cond, expressions, { stmt.cond->children.front().get(), stmt.cond->overrides.front().second.get() });
+    check (stmt, statements, { stmt.elseStmt.get(), stmt.children.front().get() });
+}
+
 TEST (YdspParserTests, MissingSemicolonPreservesClosingBracesAndReportsFoundToken)
 {
     YdspDiagnostics diagnostics;

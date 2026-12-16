@@ -210,53 +210,9 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
             if (loop.induction >= 0 && static_cast<size_t> (loop.induction) < foldableFromInduction.size())
                 foldableFromInduction[static_cast<size_t> (loop.induction)] = 1;
 
-            auto isPureFoldableOp = [&] (const YdspIrInst& inst) -> bool
-            {
-                if (inst.result < 0 || static_cast<size_t> (inst.result) >= fn.valueTypes.size() || fn.laneCountOf (inst.result) != 1)
-                    return false;
-
-                if (inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI)
-                {
-                    const auto type = fn.valueTypes[static_cast<size_t> (inst.result)];
-                    return std::any_of (fn.stateArrays.begin(), fn.stateArrays.end(), [&] (const YdspIrFunction::StateArray& array)
-                    {
-                        return array.compileTimeConstant && array.base == inst.memIndex && array.type == type;
-                    });
-                }
-
-                if (isLibraryCall (inst.op))
-                    return true;
-
-                switch (inst.op)
-                {
-                    case YdspIrOp::addF:
-                    case YdspIrOp::subF:
-                    case YdspIrOp::mulF:
-                    case YdspIrOp::divF:
-                    case YdspIrOp::negF:
-                    case YdspIrOp::absF:
-                    case YdspIrOp::minF:
-                    case YdspIrOp::maxF:
-                    case YdspIrOp::sqrtF:
-                    case YdspIrOp::floorF:
-                    case YdspIrOp::ceilF:
-                    case YdspIrOp::rintF:
-                    case YdspIrOp::itof:
-                    case YdspIrOp::extI:
-                    case YdspIrOp::addI:
-                    case YdspIrOp::subI:
-                    case YdspIrOp::mulI:
-                    case YdspIrOp::movF:
-                    case YdspIrOp::movI:
-                        return true;
-                    default:
-                        return false;
-                }
-            };
-
             for (const auto& inst : bodyBlock.insts)
             {
-                if (! isPureFoldableOp (inst))
+                if (! isFoldableAfterUnrolling (fn, inst) || fn.laneCountOf (inst.result) != 1)
                     continue;
 
                 bool allFoldable = true;
