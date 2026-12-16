@@ -255,6 +255,24 @@ test ("an agent is shown a drawing where the interface uses it", () => {
     assert.equal (run ("--version").code, 0);
 });
 
+test ("an outline distinguishes a broken edit from a document with nothing to preview", () => {
+    function outline (text) {
+        write ("editing/main.yui", text);
+        return JSON.parse (run ("outline", "editing/main.yui").stdout);
+    }
+
+    assert.equal (outline ("Label {}").targets[0].id, "root");
+    assert.equal (outline ("Label").parseFailed, true);
+    assert.equal (outline ("Label {}").targets[0].id, "root");
+    assert.equal (outline ("").parseFailed, false);
+    assert.equal (outline ("// cleared").parseFailed, false);
+
+    write ("editing/parts.yui", "// no targets");
+    assert.equal (outline ('import "parts.yui";').parseFailed, false);
+    write ("editing/parts.yui", "drawing");
+    assert.equal (outline ('import "parts.yui";').parseFailed, true);
+});
+
 test ("an editor is told what a file is made of and what can be written in it, while it does not load", () => {
     write ("typed/main.yui", "import \"parts.yui\";\n\ndrawing Knob { property ring: color = #abc; }\n\nColumn {\n    Slider { wid\n");
     write ("typed/parts.yui", "component Dial : Slider { }\n");

@@ -395,7 +395,7 @@ void addSymbols (const YuiToolIndex& index, const YuiToolBlock& parent, bool are
 
 // What a file can show: its interface first, then what it declares, then what the files it imports declare,
 // each of these told with the name of its file
-var describeTargets (const std::vector<YuiToolSource>& sources)
+Array<var> describeTargets (const std::vector<YuiToolSource>& sources)
 {
     Array<var> targets;
     StringArray ids;
@@ -426,7 +426,7 @@ var describeTargets (const std::vector<YuiToolSource>& sources)
                     add (kind + ":" + declaration.name, kind.substring (0, 1).toUpperCase() + kind.substring (1) + ": " + declaration.name + from, kind, declaration.name);
     }
 
-    return var (targets);
+    return targets;
 }
 
 // True for a type of a 3D scene. A scene shows what its nodes are, which paint nothing: a drawing is shown as none of them
@@ -465,6 +465,12 @@ var describeOutline (const std::vector<YuiToolSource>& sources)
     Array<var> symbols;
     Array<var> colors;
 
+    const auto findImport = [&] (const String& path)
+    {
+        const auto file = main.file.getParentDirectory().getChildFile (path);
+        return std::find_if (sources.begin(), sources.end(), [&] (const YuiToolSource& source) { return source.file == file; });
+    };
+
     for (const auto& imported : index.getImports())
     {
         auto* record = new DynamicObject();
@@ -472,10 +478,7 @@ var describeOutline (const std::vector<YuiToolSource>& sources)
         record->setProperty ("range", describeRange (index, imported.start, imported.end));
 
         // Where the file is, when it was found
-        const auto found = std::find_if (sources.begin(), sources.end(), [&] (const YuiToolSource& source)
-        {
-            return source.file == main.file.getParentDirectory().getChildFile (imported.path);
-        });
+        const auto found = findImport (imported.path);
 
         if (found != sources.end())
             record->setProperty ("file", found->file.getFullPathName());
@@ -495,11 +498,26 @@ var describeOutline (const std::vector<YuiToolSource>& sources)
         colors.add (var::object ({ { "range", describeRange (index, color.start, color.end) },
                                    { "color", var (Array<var> { part (color.red), part (color.green), part (color.blue), part (color.alpha) }) } }));
 
+    // Only a targetless scan needs to distinguish an unfinished edit from a valid empty preview.
+    const auto targets = describeTargets (sources);
+    const auto resolveImport = [&] (const String& path) -> std::optional<String>
+    {
+        const auto found = findImport (path);
+        if (found == sources.end())
+            return std::nullopt;
+
+        return found->index->getText (0, found->index->getLength());
+    };
+
+    const bool parseFailed = targets.isEmpty()
+                          && ! YuiParser::parse (index.getText (0, index.getLength()), resolveImport, main.file.getFileName()).wasOk();
+
     return var::object ({ { "file", main.file.getFullPathName() },
                           { "imports", var (imports) },
                           { "symbols", var (symbols) },
                           { "colors", var (colors) },
-                          { "targets", describeTargets (sources) },
+                          { "targets", var (targets) },
+                          { "parseFailed", parseFailed },
                           { "hosts", describeHosts (sources) } });
 }
 

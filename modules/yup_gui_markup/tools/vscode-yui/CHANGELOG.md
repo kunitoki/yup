@@ -3,7 +3,13 @@
 All notable changes to the YUI extension for Visual Studio Code are documented here.
 Dates for past versions follow the version changes in the repository.
 
-## [2.7.0] - Unreleased
+## [3.0.1] - Unreleased
+
+### Fixed
+
+- The preview keeps the last working interface instead of flashing "Nothing to preview" while typing an incomplete declaration.
+
+## [3.0.0] - 2026-12-15
 
 ### Added
 

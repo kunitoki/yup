@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as vm from "node:vm";
-import { previewPage } from "../src/previewPage";
+import { keepPreview, previewPage } from "../src/previewPage";
 
 const nonce = "0123456789abcdef0123456789abcdef";
 
@@ -28,6 +28,14 @@ function scriptOf (page: string): string {
 function settingsOf (page: string): unknown {
     return JSON.parse (/^const settings = (.*);\n/.exec (scriptOf (page))?.[1] ?? "null");
 }
+
+test ("only an invalid edit of the displayed document keeps the previous preview", () => {
+    assert.equal (keepPreview ("a", undefined, { parseFailed: true }), false);
+    assert.equal (keepPreview ("a", "a", { parseFailed: true }), true);
+    assert.equal (keepPreview ("b", "a", { parseFailed: true }), false);
+    assert.equal (keepPreview ("a", "a", { parseFailed: false }), false);
+    assert.equal (keepPreview ("a", "a", undefined), false);
+});
 
 test ("the script written in the page is one a page can compile", () => {
     for (const page of [previewPage (nonce, tool), previewPage (nonce, undefined)]) {
