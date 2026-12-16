@@ -195,15 +195,32 @@ uint64_t YdspAudioGraph::getDroppedEventCount() const noexcept
 
 size_t YdspAudioGraph::getMidiOutputBufferSizeBytes() const noexcept
 {
-    size_t events = 0;
+    return report.prepared ? static_cast<size_t> (report.prepared->midiOutputBytes) : 0;
+}
+
+std::optional<int> YdspAudioGraph::midiOutputBytes (int requestedSlots) const noexcept
+{
+    // MidiBuffer grows its int-sized array by half plus alignment padding.
+    constexpr size_t maxBytes = (std::numeric_limits<int>::max() - 8) / 3 * 2;
+    constexpr size_t bytesPerEvent = 24; // six-byte header, F0, up to 16 data bytes, F7
+    size_t bytes = 0;
     for (const auto& node : nodes)
     {
         size_t routes = 0;
         for (const auto& destinations : node.outputRouting)
-            routes = std::max (routes, destinations.size());
-        events += static_cast<size_t> (node.voiceCount) * (node.carryQueue.capacity() + node.outputEventQueue.entries.capacity()) * routes;
+        {
+            const auto hostRoutes = std::count_if (destinations.begin(), destinations.end(), [] (const auto& route) { return route.dstNode < 0; });
+            routes = std::max (routes, static_cast<size_t> (hostRoutes));
+        }
+
+        // Voices share both queues, drained once per node after all voices.
+        const auto slots = requestedSlots > 0 ? static_cast<size_t> (requestedSlots) * 2
+                                              : node.carryQueue.capacity() + node.outputEventQueue.entries.capacity();
+        if (routes != 0 && slots > (maxBytes - bytes) / bytesPerEvent / routes)
+            return std::nullopt;
+        bytes += slots * routes * bytesPerEvent;
     }
-    return events * 24; // six-byte MidiBuffer header, F0, up to 16 data bytes, F7
+    return static_cast<int> (bytes);
 }
 
 uint64_t YdspAudioGraph::getDroppedOutputEventCount() const noexcept

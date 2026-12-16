@@ -364,6 +364,21 @@ TEST (YdspJitExecutionReportTests, EmptyReportIsSafe)
     EXPECT_TRUE (report.isProvenRealtimeSafe());
 }
 
+TEST (YdspJitExecutionReportTests, RoundsCarriedTicksPerVoiceAndRejectsFrameOverflow)
+{
+    YdspNodeReport node;
+    node.voiceCount = 2;
+    node.rateDivider = 4;
+    EXPECT_EQ (4, node.maxVoiceFrames (5));
+    EXPECT_EQ (0, node.maxVoiceFrames (0));
+    EXPECT_FALSE (node.maxVoiceFrames (-1));
+
+    node.rateDivider = 1;
+    node.rateMultiplier = 8;
+    node.voiceCount = std::numeric_limits<int>::max();
+    EXPECT_FALSE (node.maxVoiceFrames (std::numeric_limits<int>::max()));
+}
+
 TEST (YdspJitExecutionReportTests, SingleKernelReportFields)
 {
     YdspExecutionReport report;

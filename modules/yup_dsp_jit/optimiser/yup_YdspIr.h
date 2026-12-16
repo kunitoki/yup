@@ -530,7 +530,7 @@ struct YdspIrFunction
     // the exact reason it stayed scalar. Empty when the vectorizer did not run.
     std::vector<YdspVectorizationResult> vectorizationResults;
 
-    // Set when a widened accumulator was halved. Unlike the loop flags this is
+    // Set when a fast-math sum was split. Unlike the loop flags this is
     // per-function rather than per-loop: the chain it rewrites lives in a block,
     // and after unrolling that block no longer belongs to any loop.
     bool reductionSplit = false;

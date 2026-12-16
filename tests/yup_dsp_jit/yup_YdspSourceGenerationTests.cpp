@@ -190,6 +190,26 @@ TEST_F (YdspSourceGenerationTests, ReportsPortableKernelBytesWithoutChangingGene
     EXPECT_EQ (0u, compiler.getOptimizationReport().generatedCodeSize);
 }
 
+TEST_F (YdspSourceGenerationTests, Avx2GenerationUsesDeploymentWidthForVoiceBatchesAndReports)
+{
+    const auto voices = String (patch).replace ("node voice = Voice;", "node voice = Voice[8];")
+                                      .replace ("in * gain * level", "fma (level, in, gain)");
+    auto settings = options();
+    settings.fastMath = false;
+    settings.emitOptimizationReport = true;
+    settings.target = YdspGenerateTarget::avx2;
+
+    YdspCompiler compiler;
+    const auto generated = compiler.generateSource (voices, settings);
+    ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+    EXPECT_TRUE (generated.getReference().programHeader.contains ("kernel.batchVoiceWidth = 8;"));
+    EXPECT_TRUE (generated.getReference().kernelSource.contains ("#error \"This YDSP patch requires AVX2"));
+    const auto& report = compiler.getOptimizationReport();
+    EXPECT_EQ (YdspNativeTarget::avx2, report.selectedIsa);
+    EXPECT_EQ (8, report.vectorWidth);
+    EXPECT_FALSE (report.contractionEnabled);
+}
+
 TEST_F (YdspSourceGenerationTests, VoiceBatchesUseGeneratedTargetCapabilities)
 {
     const auto voices = String (patch).replace ("node voice = Voice;", "node voice = Voice[4];");

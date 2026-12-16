@@ -164,6 +164,8 @@ uint8_t floatBinaryOpcode (YdspIrOp op, bool is64) noexcept
             return is64 ? YdspWasmEmitter::opF64Min : YdspWasmEmitter::opF32Min;
         case YdspIrOp::maxF:
             return is64 ? YdspWasmEmitter::opF64Max : YdspWasmEmitter::opF32Max;
+        case YdspIrOp::copysignF:
+            return is64 ? YdspWasmEmitter::opF64Copysign : YdspWasmEmitter::opF32Copysign;
         default:
             break;
     }
@@ -430,7 +432,7 @@ uint8_t convertOpcode (YdspIrOp op, YdspValueType src, YdspValueType dst) noexce
 // libm intrinsics: names and signatures. f32 variants use the C `*f` name
 // ("sinf"), f64 variants the C name ("sin"). The JS glue provides them as
 // `env.<name>` imports backed by Math.* (with exact C semantics where the JS
-// built-in differs, e.g. round and copysign).
+// built-in differs, e.g. round).
 
 const char* libmBaseName (YdspIrOp op) noexcept
 {
@@ -474,8 +476,6 @@ const char* libmBaseName (YdspIrOp op) noexcept
             return "atan2";
         case YdspIrOp::fmodF:
             return "fmod";
-        case YdspIrOp::copysignF:
-            return "copysign";
         default:
             return "";
     }
@@ -483,7 +483,7 @@ const char* libmBaseName (YdspIrOp op) noexcept
 
 bool isLibmBinaryOp (YdspIrOp op) noexcept
 {
-    return op == YdspIrOp::powF || op == YdspIrOp::atan2F || op == YdspIrOp::fmodF || op == YdspIrOp::copysignF;
+    return op == YdspIrOp::powF || op == YdspIrOp::atan2F || op == YdspIrOp::fmodF;
 }
 
 //==============================================================================
@@ -1808,7 +1808,7 @@ private:
     {
         const bool is64 = name.empty() || name.back() != 'f';
         const bool isBinary = name == "pow" || name == "powf" || name == "atan2" || name == "atan2f"
-                           || name == "fmod" || name == "fmodf" || name == "copysign" || name == "copysignf";
+                           || name == "fmod" || name == "fmodf";
 
         return { is64, isBinary };
     }
@@ -2894,6 +2894,7 @@ private:
         switch (inst.op)
         {
             // ---- float arithmetic ----
+            case YdspIrOp::copysignF:
             case YdspIrOp::addF:
             case YdspIrOp::subF:
             case YdspIrOp::mulF:
@@ -4030,7 +4031,6 @@ private:
             case YdspIrOp::powF:
             case YdspIrOp::atan2F:
             case YdspIrOp::fmodF:
-            case YdspIrOp::copysignF:
             {
                 const auto operandType = valueType (inst.a);
                 const auto name = std::string (libmBaseName (inst.op)) + (is64BitValueType (operandType) ? "" : "f");

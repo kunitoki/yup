@@ -30,9 +30,9 @@ namespace yup
     An IR → IR pass, so it is testable without a JIT and every backend sees the
     same widened IR. It does not introduce a new instruction set: a widened
     value simply carries `lanes > 1`, and the existing arithmetic opcodes are
-    reused (`addF` on a 4-lane value *is* a packed add). Only two opcodes are
-    added, for the two places where the operand and result lane counts differ:
-    `vsplat` and `vreduceAddF`.
+    reused (`addF` on a 4-lane value *is* a packed add). `vsplat` broadcasts
+    scalars. Reductions use `vreduceAddF` under fast math or `vextractF`
+    followed by scalar adds in iteration order under strict math.
 
     The target shapes are a bank of parallel `state float[N]` arrays stepped
     once per sample - an additive oscillator bank, a modal filter bank - and

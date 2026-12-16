@@ -899,11 +899,11 @@ when **all** of the following hold:
   loop (a shared `exp`-derived coefficient, say) has already been hoisted into
   the loop's preheader by then, so it stays scalar and is broadcast once.
 
-**An accumulation is not bit-exact.** Lane *j* accumulates elements *j*,
-*j+W*, *j+2W* … and the lanes are then added in a target-specific tree. That
-reassociates the sum and also removes the serial dependency between
-iterations, and so most of the speedup. Element-wise work (a loop with no
-accumulator) is bit-exact, and the peeled scalar remainder is bit-exact too.
+**Accumulation order depends on `fastMath`.** With fast math, lane *j*
+accumulates elements *j*, *j+W*, *j+2W* … and the lanes are then added in a
+target-specific tree. In strict mode the independent terms can still be
+computed together, but each term is added to the original accumulator in
+source order, including the scalar remainder.
 
 **Why a loop stayed scalar is reported, per loop.** `YdspKernelReport` gained
 `loopVectorization`, one `YdspVectorizationResult` per original loop: `widened`
@@ -947,15 +947,9 @@ a patch, and the execution report still states the worst-case iteration count
 rather than 1 - `YdspKernelReport::unrolled` is what tells the two forms
 apart.
 
-Once the copies exist, a **widened accumulator** is halved: the odd copies add
-into a second accumulator and the two are added at the end, which halves the
-serial depth of the reduction for one extra instruction. A long enough chain is
-halved more than once - a 32-partial bank widened to four lanes has eight adds
-in a row, and ends with four.
-
-This re-associates the sum a second time, and is applied only where the
-vectorizer has already taken that licence - a scalar accumulator, in a loop that
-was not widened, is left exactly as written.
+With fast math, an unrolled chain of scalar or vector additions can be split
+into a tree or several independent partial sums. Explicit `fma()` chains
+retain their original addends in either mode.
 
 ### 2.7 Expressions
 
@@ -1205,6 +1199,9 @@ width (f32 lowers to `sinf`/`powf`/..., f64 to `sin`/`pow`/...).
 For a finite negative base, `pow` returns a negative result for odd integer
 exponents, a positive result for even ones, and NaN for fractional exponents.
 This applies to runtime exponents too, even with [fast math](optimization.md#fast-math).
+For dynamic exponents, `pow(x, 0)` and `pow(1, x)` return one even for NaN,
+as does `pow(-1, x)` when `x` is infinite. Negative zero and negative infinity
+give a negative result only for odd integer exponents.
 
 `min`, `max`, `clamp` and `abs`/`sign` also have an integer overload: if every
 non-literal argument is `int32` or `int64`, the result stays integral instead
@@ -3136,7 +3133,7 @@ if (result.wasOk())
   typed slot-based setters/getters to avoid name lookup and allocation. Lifecycle
   operations (`prepare()`, `reset()`, moving or destroying the graph) must not
   overlap processing or control access.
-- `YdspAudioGraph::getExecutionReport()` - the optimizer's worst-case report
+- `YdspAudioGraph::getExecutionReport()` - structural work and prepared resources
   (see below).
 
 The processing API is `process(const YdspProcessRequest&)`. The
@@ -3181,9 +3178,38 @@ After optimization the compiler emits, per kernel:
 - a `provenRealtimeSafe` flag for constant-only counts. An unrepresentable
   count or total returns zero and makes the corresponding check fail.
 
-`YdspAudioGraph::getExecutionReport()` exposes this structural information.
-It does not prove a callback deadline. Measure the prepared graph with its
-actual block sizes, voices, events and host overhead.
+Read `graph.getExecutionReport()` on the control thread. `getKernels()` and
+`getTotalBoundedIterations()` describe process and one-shot `isInit` kernels
+once each, not once per instance. `getEventHandlers()` reports each handler
+separately, per call, with its local `eventInput`. The structural safety
+check also checks handlers. It is **not** a callback deadline guarantee.
+
+`getNodes()` lists scheduled instances after fusion and inlining. Each
+`node.maxVoiceFrames(B)` counts at most
+`voiceCount * ceil(B * rateMultiplier / rateDivider)` process samples,
+rounding **before** multiplying by voices to allow for carried samples.
+A non-negative `feedbackRegion` schedules the node one host frame at a time.
+For example, two voices at quarter rate in feedback visit ten voice slots
+over five host frames but process at most four kernel samples.
+
+`getPrepared()` is empty until `prepare()` succeeds. It then reports:
+
+- The sample rate, maximum host block size, requested queue limits and actual
+  aggregate slots. Per-voice handlers and per-node automation can retain
+  larger capacities after re-preparation. Output and carry slots are shared
+  by a node's voices. `scheduledSlots` is zero without event inputs.
+  `midiOutputBytes` is the host reservation for one block. Preparation
+  rejects an output reservation too large for `MidiBuffer`.
+- `maxVoiceFrames` and `feedbackVoiceFrames` summed over node instances at
+  maximum block size. An empty frame count means overflow, not zero work.
+- State, shared stream scratch (after reuse), output isolation, voice and
+  batch scratch, delays and converter sample buffers in bytes. These are
+  live buffer sizes, not a heap total or a bound on memory consumption.
+
+`getUnknownCosts()` names omissions, including resampler or FFT internals
+where applicable. Queue sizes do not bound host input traffic. Skipping,
+batching and splits for events, automation and transport change invocation
+counts. Measure the prepared graph with the actual host workload.
 
 ## 8. Known limitations (v1)
 

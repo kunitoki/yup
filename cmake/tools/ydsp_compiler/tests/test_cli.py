@@ -76,6 +76,34 @@ class CompilerCliTests(unittest.TestCase):
                 self.assertGreater(report["kernels"][0]["instructionCount"], 0)
                 self.assertTrue(report["kernels"][0]["iterationExpression"])
 
+    def test_graph_and_generation_report_voice_costs_without_assuming_host_limits(self):
+        (self.root / "Voice.ydsp").write_text("""
+            processor Voice {
+                input event notes;
+                input stream previous;
+                output stream out;
+                state float level;
+                event notes (e: noteOn) { level = e.velocity; }
+                process { out = level + previous * 0.25; }
+            }
+            graph Main {
+                node v = Voice[2] / 4;
+                input v.notes; output v.out;
+                connection { v.out -> [1] -> v.previous; }
+            }
+        """)
+        for args in (("graph", "Voice.ydsp", "--json"),
+                     ("generate", "Voice.ydsp", "--output", "generated", "--optimization-report")):
+            result = self.invoke(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)["executionReport"]
+            self.assertIsNone(report["prepared"])
+            self.assertIn("resamplerInternals", report["unknownCosts"])
+            self.assertEqual(report["eventHandlers"][0]["eventInput"], "notes")
+            node, = report["nodes"]
+            self.assertEqual((node["voiceCount"], node["rateDivider"], node["voiceScratchChannels"]), (2, 4, 1))
+            self.assertGreaterEqual(node["feedbackRegion"], 0)
+
     def test_graph_reports_transform_sizes_and_directions(self):
         (self.root / "Spectrum.ydsp").write_text("""
             processor Spectral {
@@ -355,6 +383,21 @@ class CompilerCliTests(unittest.TestCase):
             self.assertFalse(report["fastMath"])
             self.assertEqual(report["kernelSourceBytes"], len(before.replace(b"\r\n", b"\n")))
             self.assertEqual(kernel.read_bytes(), before)
+
+    def test_generate_selects_c11_target_independently_of_host(self):
+        args = ("generate", "Patch.ydsp-project", "--output", "generated", "--optimization-report", "--c11-target")
+        for target, name, width in (("avx2", "AVX2 C11", 8), ("portable", "Portable C11", 4)):
+            result = self.invoke(*args, target)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["target"], name)
+            self.assertEqual(report["vectorWidth"], width)
+            self.assertEqual(report["executionReport"]["kernels"][0]["vectorWidth"], width)
+            kernel = (self.root / "generated/Patch.c").read_text()
+            self.assertEqual("This YDSP patch requires AVX2" in kernel, target == "avx2")
+
+        self.assertEqual(self.invoke(*args, "host").returncode, 2)
+        self.assertEqual(self.invoke(*args).returncode, 2)
 
     def test_generate_without_line_directives_is_plain_c(self):
         result = self.invoke("generate", "Main.ydsp", "--output", "generated", "--no-line-directives")

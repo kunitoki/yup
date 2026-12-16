@@ -222,6 +222,37 @@ static YdspKernelTransport captureTransport (const AudioPlayHead::PositionInfo* 
 
 // YdspExecutionReport
 
+std::optional<int64> YdspNodeReport::maxVoiceFrames (int hostFrames) const noexcept
+{
+    if (hostFrames < 0 || voiceCount <= 0 || rateMultiplier <= 0 || rateDivider <= 0)
+        return std::nullopt;
+
+    const auto frames = (static_cast<int64> (hostFrames) * rateMultiplier + rateDivider - 1) / rateDivider;
+    if (frames > std::numeric_limits<int64>::max() / voiceCount)
+        return std::nullopt;
+
+    return frames * voiceCount;
+}
+
+void YdspExecutionReport::describeGraph (const YdspGraphDescription& description)
+{
+    nodes.clear();
+    unknownCosts = StringArray { "callbackTime", "hostInputTraffic", "actualKernelCalls", "totalMemoryBytes" };
+    for (const auto& node : description.nodes)
+    {
+        const auto& processor = description.processors[static_cast<size_t> (node.processor)];
+        const auto& kernel = *description.findProcessKernel (processor.name);
+        nodes.push_back ({ node.instanceName, processor.name, node.voiceCount, node.rateMultiplier, node.rateDivider,
+                           node.feedbackRegion, node.isEventDriven, static_cast<int> (kernel.stateSize),
+                           node.voiceCount > 1 ? kernel.numOutputs : 0 });
+
+        if (node.rateMultiplier != 1 || node.rateDivider != 1)
+            unknownCosts.addIfNotAlreadyThere ("resamplerInternals");
+        if (! kernel.transforms.empty())
+            unknownCosts.addIfNotAlreadyThere ("fftInternals");
+    }
+}
+
 const std::vector<YdspKernelReport>& YdspExecutionReport::getKernels() const noexcept
 {
     return kernels;
@@ -239,7 +270,10 @@ int YdspExecutionReport::getTotalBoundedIterations() const noexcept
 
 bool YdspExecutionReport::isProvenRealtimeSafe() const noexcept
 {
-    return std::all_of (kernels.begin(), kernels.end(), [] (const auto& kernel) { return kernel.provenRealtimeSafe; })
+    const auto safe = [] (const auto& kernel) { return kernel.provenRealtimeSafe; };
+    return (nodes.empty() || ! kernels.empty())
+        && std::all_of (kernels.begin(), kernels.end(), safe)
+        && std::all_of (handlers.begin(), handlers.end(), safe)
         && detail::totalBoundedIterations (kernels).has_value();
 }
 
@@ -442,6 +476,13 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
     scheduledEvents.reserve (scheduledCapacity);
 
     prepareNodes (maxEventsPerVoicePerBlock, maxAutomationPerNodePerBlock, maxOutputEventsPerBlock);
+    const auto midiBytes = midiOutputBytes (0);
+    if (! midiBytes)
+    {
+        this->maxBlockSize = 0;
+        report.prepared.reset();
+        return Result::fail ("Reserved output queues exceed the MidiBuffer size limit");
+    }
     planScratch();
     prepareOutputIsolation (maxBlockSize);
 
@@ -473,16 +514,74 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
     if (kernelOwner != nullptr && YdspWasmRuntime::blockFailed())
     {
         this->maxBlockSize = 0;
+        report.prepared.reset();
         return Result::fail ("Wasm kernel trapped during initialization");
     }
 #endif
 
     parameterBank.publish();
 
+    auto& costs = report.prepared.emplace();
+    costs.sampleRate = sampleRate;
+    costs.maxBlockSize = maxBlockSize;
+    costs.maxEventsPerVoicePerBlock = maxEventsPerVoicePerBlock;
+    costs.maxAutomationPerNodePerBlock = maxAutomationPerNodePerBlock;
+    costs.maxOutputEventsPerBlock = maxOutputEventsPerBlock;
+    costs.maxScheduledEvents = maxScheduledEvents;
+    costs.midiOutputBytes = *midiBytes;
+    describePreparation (costs);
+
     return Result::ok();
 }
 
 //==============================================================================
+
+void YdspAudioGraph::describePreparation (YdspPreparedReport& costs) const noexcept
+{
+    const auto addFrames = [] (std::optional<int64>& sum, std::optional<int64> count)
+    {
+        if (! sum || ! count || *count > std::numeric_limits<int64>::max() - *sum)
+            sum.reset();
+        else
+            *sum += *count;
+    };
+
+    costs.maxVoiceFrames = 0;
+    costs.feedbackVoiceFrames = 0;
+    for (const auto& node : report.getNodes())
+    {
+        addFrames (costs.maxVoiceFrames, node.maxVoiceFrames (maxBlockSize));
+        if (node.feedbackRegion >= 0)
+            addFrames (costs.feedbackVoiceFrames, static_cast<int64> (maxBlockSize) * node.voiceCount);
+    }
+
+    // These are disjoint live allocations, not products of requested limits.
+    costs.scheduledSlots = static_cast<int64> (scheduledCapacity);
+    costs.stateBytes = static_cast<int64> (state.size());
+    costs.streamScratchBytes = static_cast<int64> (getScratchMemorySizeBytes());
+    costs.isolationBytes = static_cast<int64> (isolatedOutputData.size());
+    const auto addDelay = [&] (const StreamConnection& connection)
+    {
+        costs.delayBytes += static_cast<int64> ((connection.delayData.size() + connection.delayOutput.size()) * sizeof (float));
+    };
+
+    for (const auto& node : nodes)
+    {
+        for (const auto& calls : node.voicePendingCalls)
+            costs.handlerSlots += static_cast<int64> (calls.capacity());
+        costs.automationSlots += static_cast<int64> (node.pendingAutomation.capacity());
+        costs.outputEventSlots += static_cast<int64> (node.outputEventQueue.entries.capacity());
+        costs.carrySlots += static_cast<int64> (node.carryQueue.capacity());
+        costs.voiceScratchBytes += static_cast<int64> (node.voiceScratch.size() * sizeof (float));
+        costs.batchScratchBytes += static_cast<int64> (node.batchScratch.size() * sizeof (float) + node.batchState.size());
+        for (const auto& converter : node.rateConverters)
+            costs.rateBufferBytes += static_cast<int64> (converter.getBufferBytes());
+        for (const auto& connection : node.inputConnections)
+            addDelay (connection);
+    }
+    for (const auto& source : graphOutputSources)
+        addDelay (source);
+}
 
 Result YdspAudioGraph::checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock, int maxScheduledEvents) const
 {
@@ -494,6 +593,9 @@ Result YdspAudioGraph::checkPrepareArguments (double sampleRate, int maxBlockSiz
         || maxAutomationPerNodePerBlock <= 0 || maxOutputEventsPerBlock <= 0 || maxScheduledEvents <= 0
         || static_cast<size_t> (maxScheduledEvents) > scheduledEvents.max_size())
         return Result::fail ("Block size and event capacities must be positive");
+
+    if (! midiOutputBytes (maxOutputEventsPerBlock))
+        return Result::fail ("Output event capacity exceeds the MidiBuffer size limit");
 
     const auto maxInt = std::numeric_limits<int>::max();
     for (const auto& node : nodes)
@@ -748,6 +850,7 @@ void YdspAudioGraph::reset()
     if (prewarmKernels().failed())
     {
         maxBlockSize = 0;
+        report.prepared.reset();
         return;
     }
 #endif
@@ -769,8 +872,7 @@ void YdspAudioGraph::reset()
         node.outputEventQueue.staging.sampleOffset = 0;
         node.outputEventQueue.droppedCount.store (0, std::memory_order_relaxed);
 
-        for (auto& calls : node.voicePendingCalls)
-            calls.clear();
+        node.clearVoiceCalls();
 
         for (auto& converter : node.rateConverters)
             converter.reset();
@@ -788,6 +890,7 @@ void YdspAudioGraph::reset()
     if (kernelOwner != nullptr && YdspWasmRuntime::blockFailed())
     {
         maxBlockSize = 0;
+        report.prepared.reset();
         return;
     }
 #endif
@@ -826,6 +929,11 @@ void YdspAudioGraph::releaseKernelsInCurrentRealm() const noexcept
 
 YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
 {
+    return processInternal (request, {});
+}
+
+YdspProcessResult YdspAudioGraph::processInternal (const YdspProcessRequest& request, const MidiWindow& window)
+{
     if (const auto checked = checkRequest (request); checked != YdspProcessResult::ok)
         return checked;
 
@@ -854,12 +962,13 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
     }
 
     const ScopedValueSetter packetOutput (eventRouter.umpOut, request.umpOut);
+    const ScopedValueSetter midiOrigin (eventRouter.midiOutputOrigin, window.origin);
     if (request.umpOut != nullptr)
         request.umpOut->count = 0;
 
     parameterBank.applyUpdates();
 
-    queueBlockEvents (request);
+    queueBlockEvents (request, window);
 
     YdspKernelContext ctx;
     ctx.transform = detail::runTransform;
@@ -1025,12 +1134,14 @@ YdspProcessResult YdspAudioGraph::checkRequest (const YdspProcessRequest& reques
         previousPacketOffset = event.sampleOffset;
     }
 
+    const MidiBuffer* previous = nullptr;
     for (const auto* midiIn : eventInputs)
     {
-        if (midiIn == nullptr)
+        if (midiIn == nullptr || midiIn == previous)
             continue;
         if (midiIn == midiOut)
             return YdspProcessResult::invalidArgument;
+        previous = midiIn;
         for (const auto metadata : *midiIn)
             if (metadata.samplePosition < 0 || metadata.samplePosition >= blockSize)
                 return YdspProcessResult::invalidArgument;
@@ -1091,10 +1202,40 @@ bool YdspAudioGraph::cancelScheduledEvent (uint64 id) noexcept
     return true;
 }
 
-void YdspAudioGraph::ingestEvents (const YdspProcessRequest& request)
+void YdspAudioGraph::ingestEvents (const YdspProcessRequest& request, const MidiWindow& window)
 {
-    const auto& inputs = request.eventInputs;
+    auto inputs = request.eventInputs;
     const auto& notes = request.noteEvents;
+    auto broadcast = window;
+    size_t ports = midiCursors.size();
+    if (! inputs.empty() && inputs[0] != nullptr && std::all_of (inputs.begin() + 1, inputs.end(), [&] (const auto* input) { return input == inputs[0]; }))
+    {
+        ports = inputs.size();
+        broadcast = { inputs[0]->begin(), inputs[0]->end(), 0 };
+        inputs = {};
+    }
+
+    const auto route = [&] (MidiMessageMetadata metadata, size_t port, int offset)
+    {
+        if (metadata.numBytes > 0 && metadata.data[0] == 0xf0)
+            eventRouter.ingestSysEx (metadata.data, metadata.numBytes, static_cast<int> (port), offset);
+        else if (metadata.numBytes <= 3)
+        {
+            metadata.samplePosition = offset;
+            eventRouter.ingest (metadata.getMessage(), static_cast<int> (port), offset);
+        }
+    };
+
+    if (ports == 1 && inputs.empty() && scheduledEvents.empty() && notes.empty() && request.umpEvents.empty())
+    {
+        for (auto it = broadcast.first; it != broadcast.last; ++it)
+        {
+            const auto event = *it;
+            route (event, 0, event.samplePosition - broadcast.origin);
+        }
+        return;
+    }
+
     for (size_t i = 0; i < inputs.size(); ++i)
         if (inputs[i] != nullptr)
             midiCursors[i] = inputs[i]->begin();
@@ -1105,7 +1246,8 @@ void YdspAudioGraph::ingestEvents (const YdspProcessRequest& request)
     size_t packet = 0;
     for (;;)
     {
-        int offset = request.numSamples;
+        const auto broadcastOffset = broadcast.first == broadcast.last ? request.numSamples : (*broadcast.first).samplePosition - broadcast.origin;
+        int offset = broadcastOffset;
         size_t port = inputs.size();
         for (size_t i = 0; i < inputs.size(); ++i)
         {
@@ -1134,13 +1276,23 @@ void YdspAudioGraph::ingestEvents (const YdspProcessRequest& request)
                 eventRouter.ingestNote (std::get<YdspNoteEvent> (scheduled->message), due);
             ++scheduled;
         }
+        else if (broadcastOffset == offset && broadcast.first != broadcast.last)
+        {
+            // For equal timestamps, finish each port before starting the next.
+            const auto first = broadcast.first;
+            for (size_t i = 0; i < ports; ++i)
+            {
+                broadcast.first = first;
+                do
+                {
+                    route (*broadcast.first++, i, offset);
+                }
+                while (broadcast.first != broadcast.last && (*broadcast.first).samplePosition - broadcast.origin == offset);
+            }
+        }
         else if (port < inputs.size() && (*midiCursors[port]).samplePosition == offset)
         {
-            const auto metadata = *midiCursors[port]++;
-            if (metadata.numBytes > 0 && metadata.data[0] == 0xf0)
-                eventRouter.ingestSysEx (metadata.data, metadata.numBytes, static_cast<int> (port), offset);
-            else if (metadata.numBytes <= 3)
-                eventRouter.ingest (metadata.getMessage(), static_cast<int> (port), offset);
+            route (*midiCursors[port]++, port, offset);
         }
         else if (note < notes.size() && notes[note].sampleOffset == offset)
         {
@@ -1161,14 +1313,13 @@ void YdspAudioGraph::ingestEvents (const YdspProcessRequest& request)
         event.delay -= request.numSamples;
 }
 
-void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request)
+void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request, const MidiWindow& window)
 {
     const auto& automation = request.automation;
 
     for (auto& node : nodes)
     {
-        for (auto& calls : node.voicePendingCalls)
-            calls.clear();
+        node.clearVoiceCalls();
 
         node.pendingAutomation.clear();
         node.automationOrder.clear();
@@ -1176,7 +1327,7 @@ void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request)
         node.outputEventQueue.entries.clear();
     }
 
-    if (automation.empty() && request.eventInputs.empty() && request.noteEvents.empty() && request.umpEvents.empty() && scheduledEvents.empty())
+    if (automation.empty() && window.first == window.last && request.eventInputs.empty() && request.noteEvents.empty() && request.umpEvents.empty() && scheduledEvents.empty())
         return;
 
     for (const auto& event : automation)
@@ -1200,7 +1351,7 @@ void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request)
         }
     }
 
-    ingestEvents (request);
+    ingestEvents (request, window);
 
     for (auto& node : nodes)
     {
@@ -1243,20 +1394,8 @@ void YdspAudioGraph::processNode (Node& node, int nodeIndex, YdspKernelContext& 
 
     copyGraphParameters (node);
 
-    bool hasSplits = ! transportChanges.empty() || ! node.pendingAutomation.empty() || ! node.pendingAllSoundOffOffsets.empty();
-    if (! hasSplits && node.isEventDriven)
-    {
-        for (const auto& calls : node.voicePendingCalls)
-        {
-            if (! calls.empty())
-            {
-                hasSplits = true;
-                break;
-            }
-        }
-    }
-
-    if (! hasSplits && node.voiceCount == 1 && ! node.isEventDriven)
+    if (node.voiceCount == 1 && ! node.isEventDriven
+        && transportChanges.empty() && node.pendingAutomation.empty() && node.pendingAllSoundOffOffsets.empty())
     {
         ctx.voiceIndex = 0;
         if (! node.rateConverters.empty())

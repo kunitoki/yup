@@ -93,7 +93,7 @@ inline bool isTranscendental (YdspIrOp op) noexcept
 /** True for what a kernel calls the C library for. */
 inline bool isLibraryCall (YdspIrOp op) noexcept
 {
-    return isTranscendental (op) || op == YdspIrOp::roundF || op == YdspIrOp::copysignF;
+    return isTranscendental (op) || op == YdspIrOp::roundF;
 }
 
 /** Integer and floating-point state arrays can share the same base offset. */

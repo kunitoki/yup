@@ -304,12 +304,12 @@ static String describeIterationExpression (const std::vector<const YdspIrLoop*>&
 
 void YdspOptimizer::buildReport (const YdspIrProgram& program, YdspExecutionReport& report)
 {
-    report.getKernels().clear();
-
-    for (const auto& kernel : program.kernels)
+    const auto describe = [] (const auto& kernel)
     {
         YdspKernelReport entry;
         entry.name = String (kernel->name);
+        entry.isInit = kernel->isInit;
+        entry.eventInput = kernel->eventInputName;
         entry.instructionCount = kernel->getInstructionCount();
 
         std::vector<const YdspIrLoop*> loops;
@@ -409,8 +409,15 @@ void YdspOptimizer::buildReport (const YdspIrProgram& program, YdspExecutionRepo
 
         entry.reductionSplit = kernel->reductionSplit;
 
-        report.getKernels().push_back (std::move (entry));
-    }
+        return entry;
+    };
+
+    report.kernels.clear();
+    report.handlers.clear();
+    for (const auto& kernel : program.kernels)
+        report.kernels.push_back (describe (kernel));
+    for (const auto& handler : program.eventHandlers)
+        report.handlers.push_back (describe (handler));
 }
 
 //==============================================================================

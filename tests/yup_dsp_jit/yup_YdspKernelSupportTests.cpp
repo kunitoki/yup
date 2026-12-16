@@ -362,3 +362,51 @@ TEST_F (YdspKernelSupportTests, LaneTranscendentalsAreThoseOfEachValue)
         EXPECT_NEAR (value * value, powers[lane], 1.0e-5f);
     }
 }
+
+#if YDSP_KERNEL_SIMD_SSE2 && defined(__AVX2__)
+TEST_F (YdspKernelSupportTests, Avx2UsesBothHalvesAndTheJitReductionOrder)
+{
+    const float input[] = { 0.0f, 1.0e30f, 1.0f, 2.0f, 3.0f, -1.0e30f, 4.0f, 5.0f, 6.0f };
+    const auto values = ydsp_f32x8_load (input + 1);
+    EXPECT_EQ (21.0f, ydsp_f32x8_reduce_add (values));
+
+    const auto ramp = ydsp_f32x8_insert (ydsp_f32x8_ramp (-2.0f), 7, -7.0f);
+    EXPECT_EQ (-7.0f, ydsp_f32x8_extract (ramp, 7));
+    const auto mask = ydsp_f32x8_lt (ramp, ydsp_f32x8_zero());
+    std::array<float, 10> output {};
+    ydsp_f32x8_store (output.data() + 1, ydsp_f32x8_select (mask, ydsp_f32x8_neg (ramp), ramp));
+    EXPECT_EQ ((std::array<float, 10> { 0, 2, 1, 0, 1, 2, 3, 4, 7, 0 }), output);
+}
+
+TEST_F (YdspKernelSupportTests, Avx2SaturatesConversionsAndMasksEachShift)
+{
+    const float infinity = std::numeric_limits<float>::infinity();
+    const float input[] = { 1.5f, -2.5f, 3.0f, 4.0f, infinity, -infinity, std::numeric_limits<float>::quiet_NaN(), 7.0f };
+    const auto values = ydsp_i32x8_from_f32x8 (ydsp_f32x8_load (input));
+    std::array<int32_t, 8> output {};
+    ydsp_i32x8_store (output.data(), values);
+    EXPECT_EQ ((std::array<int32_t, 8> { 1, -2, 3, 4, maxInt32, minInt32, 0, 7 }), output);
+    ydsp_i32x8_store (output.data(), ydsp_i32x8_mul_sat (values, ydsp_i32x8_splat (-2)));
+    EXPECT_EQ ((std::array<int32_t, 8> { -2, 4, -6, -8, minInt32, maxInt32, 0, -14 }), output);
+    ydsp_i32x8_store (output.data(), ydsp_i32x8_shl_lanes (ydsp_i32x8_splat (1), values));
+    EXPECT_EQ ((std::array<int32_t, 8> { 2, 1 << 30, 8, 16, minInt32, 1, 1, 128 }), output);
+}
+
+TEST_F (YdspKernelSupportTests, Avx2MathKeepsLaneOrderAndExplicitFmaRoundsOnce)
+{
+    const auto ramp = ydsp_f32x8_ramp (1.0f);
+    float sines[8], powers[8], fused[8];
+    ydsp_f32x8_store (sines, ydsp_f32x8_sin_u10 (ramp));
+    ydsp_f32x8_store (powers, ydsp_f32x8_pow_u10 (ramp, ydsp_f32x8_splat (2.0f)));
+    const auto residual = ydsp_f32x8_mul (ydsp_f32x8_ramp (-3.5f), ydsp_f32x8_splat (1.0e-30f));
+    ydsp_f32x8_store (fused, ydsp_f32x8_fma (ydsp_f32x8_splat (1.5f), ydsp_f32x8_splat (0x1.000002p0f), residual));
+
+    for (int lane = 0; lane < 8; ++lane)
+    {
+        const auto value = static_cast<float> (lane + 1);
+        EXPECT_NEAR (std::sin (value), sines[lane], 1.0e-6f);
+        EXPECT_NEAR (value * value, powers[lane], 1.0e-5f);
+        EXPECT_EQ (lane < 4 ? 0x1.800002p0f : 0x1.800004p0f, fused[lane]);
+    }
+}
+#endif

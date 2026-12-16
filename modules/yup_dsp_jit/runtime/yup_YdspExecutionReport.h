@@ -175,13 +175,69 @@ struct YdspKernelReport
     /** One entry per fft or ifft instruction in IR order. Transform work is
         separate from boundedIterationCount and iterationExpression. */
     std::vector<YdspTransformReport> transforms;
+
+    /** One-shot setup rather than a process kernel. */
+    bool isInit = false;
+
+    /** Local input endpoint for a handler, empty for process and init kernels. */
+    String eventInput;
 };
 
 //==============================================================================
-/** Kernel loop bounds and transform sites exposed through YdspAudioGraph::getExecutionReport().
+/** One scheduled instance, after graph inlining and fusion. */
+struct YdspNodeReport
+{
+    String name;
+    String processor; /**< Matches the process kernel name. */
+    int voiceCount = 1; /**< Per member, not a count of distinct notes. */
+    int rateMultiplier = 1;
+    int rateDivider = 1;
+    int feedbackRegion = -1; /**< Non-negative regions run one host frame at a time. */
+    bool eventDriven = false;
+    int stateBytesPerVoice = 0;
+    int voiceScratchChannels = 0; /**< Float channels, each holding one block or one frame across feedback voices. */
 
-    These do not account for event handlers, voice counts or host overhead and
-    do not prove that an audio callback will meet its deadline.
+    /** Maximum process samples across the voices, including any carried
+        fractional tick. Empty for invalid arguments or overflow. */
+    std::optional<int64> maxVoiceFrames (int hostFrames) const noexcept;
+};
+
+/** Limits requested at prepare(), actual queue slots and selected live buffer sizes.
+    Slots are summed across nodes and voices, not a bound on host input traffic.
+    Byte counts exclude allocator overhead, DSP library internals and unused capacity. */
+struct YdspPreparedReport
+{
+    double sampleRate = 0.0;
+    int maxBlockSize = 0;
+    int maxEventsPerVoicePerBlock = 0;
+    int maxAutomationPerNodePerBlock = 0;
+    int maxOutputEventsPerBlock = 0;
+    int maxScheduledEvents = 0;
+
+    int64 scheduledSlots = 0;
+    int64 handlerSlots = 0; /**< Pending calls, including queues reserved for nodes without handlers. */
+    int64 automationSlots = 0;
+    int64 outputEventSlots = 0;
+    int64 carrySlots = 0;
+    int midiOutputBytes = 0; /**< Conservative host MidiBuffer reservation for one block. */
+    int64 stateBytes = 0; /**< Graph state including inter-node alignment. */
+    int64 streamScratchBytes = 0; /**< Shared scratch after buffer reuse. */
+    int64 isolationBytes = 0;
+    int64 voiceScratchBytes = 0;
+    int64 batchScratchBytes = 0; /**< Batch state and output scratch. */
+    int64 delayBytes = 0; /**< Delay rings and block outputs. */
+    int64 rateBufferBytes = 0; /**< Converter sample buffers, excluding resampler internals. */
+
+    /** Maximum process samples across all node voices, empty on overflow. */
+    std::optional<int64> maxVoiceFrames;
+    /** Host-frame visits to feedback node voices before idle skipping, empty on overflow. */
+    std::optional<int64> feedbackVoiceFrames;
+};
+
+//==============================================================================
+/** Kernel structure, scheduled instances and prepared graph resources.
+
+    These do not prove that an audio callback will meet its deadline.
 */
 class YdspExecutionReport
 {
@@ -192,6 +248,18 @@ public:
     /** Returns mutable structural estimates for the optimizer. */
     std::vector<YdspKernelReport>& getKernels() noexcept;
 
+    /** Per-call handler structure, separate from process/init totals. */
+    const std::vector<YdspKernelReport>& getEventHandlers() const noexcept { return handlers; }
+
+    /** Scheduled instances in graph description order. */
+    const std::vector<YdspNodeReport>& getNodes() const noexcept { return nodes; }
+
+    /** Absent before preparation and for offline generation. */
+    const std::optional<YdspPreparedReport>& getPrepared() const noexcept { return prepared; }
+
+    /** Costs not measured or bounded by this report. */
+    const StringArray& getUnknownCosts() const noexcept { return unknownCosts; }
+
     /** Sums the constant-only kernel counts, or returns zero if the sum is out of range. */
     int getTotalBoundedIterations() const noexcept;
 
@@ -201,8 +269,16 @@ public:
 
 private:
     friend class YdspAudioGraph;
+    friend class YdspCompiler;
+    friend class YdspOptimizer;
+
+    void describeGraph (const struct YdspGraphDescription& description);
 
     std::vector<YdspKernelReport> kernels;
+    std::vector<YdspKernelReport> handlers;
+    std::vector<YdspNodeReport> nodes;
+    std::optional<YdspPreparedReport> prepared;
+    StringArray unknownCosts;
 };
 
 } // namespace yup

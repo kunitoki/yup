@@ -668,6 +668,15 @@ void YdspAsmJitCodegenARM64::floatBinary (YdspIrOp op, const YdspFp& dst, const 
 {
     switch (op)
     {
+        case YdspIrOp::copysignF:
+        {
+            const bool is64 = dst.size() == sizeof (double);
+            const auto bits = newFpVector ("signedMagnitude");
+            loadVectorFromMem (bits, packedConstMem (uint64 (1) << (is64 ? 63 : 31), is64));
+            cc->bsl (bits.b16(), srcB.b16(), srcA.b16());
+            moveFloat (dst, bits);
+            break;
+        }
         case YdspIrOp::addF:
             cc->fadd (dst, srcA, srcB);
             break;

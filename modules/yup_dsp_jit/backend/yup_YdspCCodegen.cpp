@@ -42,9 +42,9 @@ public:
 
     String compile()
     {
-        if (fn.vectorized && fn.vectorWidth > 4)
+        if (fn.vectorized && fn.vectorWidth != 4 && fn.vectorWidth != 8)
         {
-            fail ("the kernel was vectorized for " + String (fn.vectorWidth) + " lanes, a C kernel has four");
+            fail ("unsupported vector width " + String (fn.vectorWidth));
             return {};
         }
 
@@ -104,6 +104,15 @@ private:
     bool isVector (int value) const noexcept { return fn.laneCountOf (value) > 1; }
     bool isFloat (int value) const noexcept { return isFloatValueType (typeOf (value)); }
     bool is64Bit (int value) const noexcept { return is64BitValueType (typeOf (value)); }
+
+    String f32x (int value) const { return fn.laneCountOf (value) == 8 ? "ydsp_f32x8" : "ydsp_f32x4"; }
+    String i32x (int value) const { return fn.laneCountOf (value) == 8 ? "ydsp_i32x8" : "ydsp_i32x4"; }
+    String vectorType (int value) const { return isFloat (value) ? f32x (value) : i32x (value); }
+
+    String vectorConversion (const YdspIrInst& inst, const char* operation) const
+    {
+        return vectorType (inst.result) + operation + suffix (typeOf (inst.a)) + "x" + String (fn.laneCountOf (inst.a));
+    }
 
     static String v (int value) { return "v" + String (value); }
 
@@ -435,8 +444,12 @@ private:
             }
 
         for (const int value : usedValues)
+        {
             if (isVector (value) && is64BitValueType (typeOf (value)))
                 fail ("a 64-bit value has lanes");
+            if (isVector (value) && fn.laneCountOf (value) != 4 && fn.laneCountOf (value) != 8)
+                fail ("unsupported vector width " + String (fn.laneCountOf (value)));
+        }
 
         if (fn.isEventHandler && (usage.paramOut || usage.blockSize || ! inputStreams.empty() || ! outputStreams.empty()))
             fail ("an event handler reaches a stream, a meter or the block size");
@@ -461,10 +474,8 @@ private:
         {
             if (! isVector (value))
                 statement (String (scalarType (typeOf (value))) + " " + v (value) + " = 0");
-            else if (isFloat (value))
-                statement ("ydsp_f32x4 " + v (value) + " = ydsp_f32x4_zero()");
             else
-                statement ("ydsp_i32x4 " + v (value) + " = ydsp_i32x4_splat (0)");
+                statement (vectorType (value) + " " + v (value) + " = " + vectorType (value) + (isFloat (value) ? "_zero()" : "_splat (0)"));
         }
 
         // The memory of the graph is no host buffer, and each of these is the only way in the function to its own.
@@ -613,12 +624,12 @@ private:
 
     String lanesLoad (int result, const String& pointer) const
     {
-        return call (isFloat (result) ? "ydsp_f32x4_load" : "ydsp_i32x4_load", pointer);
+        return call (vectorType (result) + "_load", pointer);
     }
 
     String lanesStore (int value, const String& pointer) const
     {
-        return call (isFloat (value) ? "ydsp_f32x4_store" : "ydsp_i32x4_store", pointer, v (value));
+        return call (vectorType (value) + "_store", pointer, v (value));
     }
 
     //==============================================================================
@@ -872,7 +883,7 @@ private:
                 const char* const operators[] = { " + ", " - ", " * ", " / " };
                 const auto which = inst.op == YdspIrOp::addF ? 0 : (inst.op == YdspIrOp::subF ? 1 : (inst.op == YdspIrOp::mulF ? 2 : 3));
 
-                assign (inst, lanes ? call ("ydsp_f32x4_" + String (names[which]), a, b) : a + operators[which] + b);
+                assign (inst, lanes ? call (f32x (inst.result) + "_" + names[which], a, b) : a + operators[which] + b);
                 return true;
             }
 
@@ -880,7 +891,7 @@ private:
             case YdspIrOp::maxF:
             {
                 const String name = inst.op == YdspIrOp::minF ? "min" : "max";
-                assign (inst, call (lanes ? "ydsp_f32x4_" + name : "ydsp_" + name + "_" + suffix (resultType), a, b));
+                assign (inst, call (lanes ? f32x (inst.result) + "_" + name : "ydsp_" + name + "_" + suffix (resultType), a, b));
                 return true;
             }
 
@@ -889,7 +900,7 @@ private:
                 return true;
 
             case YdspIrOp::negF:
-                assign (inst, lanes ? call ("ydsp_f32x4_neg", a) : "-" + a);
+                assign (inst, lanes ? call (f32x (inst.result) + "_neg", a) : "-" + a);
                 return true;
 
             case YdspIrOp::absF:
@@ -905,7 +916,7 @@ private:
                                                                 : "rint";
 
                 if (lanes)
-                    assign (inst, call ("ydsp_f32x4_" + name, a));
+                    assign (inst, call (f32x (inst.result) + "_" + name, a));
                 else
                     assign (inst, call ((inst.op == YdspIrOp::absF ? "fabs" : name) + (is64Bit (inst.result) ? "" : "f"), a));
 
@@ -916,7 +927,7 @@ private:
             // returns its second operand for a NaN, the NaN is passed through.
             case YdspIrOp::clampF:
                 if (lanes)
-                    assign (inst, call ("ydsp_f32x4_min", c, call ("ydsp_f32x4_max", b, a)));
+                    assign (inst, call (f32x (inst.result) + "_min", c, call (f32x (inst.result) + "_max", b, a)));
                 else
                     assign (inst, call ("ydsp_min_" + String (suffix (resultType)), c, call ("ydsp_max_" + String (suffix (resultType)), b, a)));
 
@@ -924,7 +935,10 @@ private:
 
             case YdspIrOp::lerpF:
                 if (lanes)
-                    assign (inst, call ("ydsp_f32x4_add", call ("ydsp_f32x4_mul", call ("ydsp_f32x4_sub", b, a), c), a));
+                {
+                    const auto type = f32x (inst.result);
+                    assign (inst, call (type + "_add", call (type + "_mul", call (type + "_sub", b, a), c), a));
+                }
                 else
                     assign (inst, "(" + b + " - " + a + ") * " + c + " + " + a);
 
@@ -941,7 +955,7 @@ private:
                     return true;
                 }
 
-                assign (inst, call (lanes ? "ydsp_f32x4_" + name : "ydsp_" + name + "_f32", a, b, c));
+                assign (inst, call (lanes ? f32x (inst.result) + "_" + name : "ydsp_" + name + "_f32", a, b, c));
                 return true;
             }
             default:
@@ -963,7 +977,7 @@ private:
                 const String name = String (inst.op == YdspIrOp::addI ? "add" : (inst.op == YdspIrOp::subI ? "sub" : "mul"))
                                   + (inst.saturatingIntegerArithmetic ? "_sat" : "");
 
-                assign (inst, call (lanes ? "ydsp_i32x4_" + name : "ydsp_" + name + "_" + suffix (resultType), a, lanes ? b : as (inst.b, resultType)));
+                assign (inst, call (lanes ? i32x (inst.result) + "_" + name : "ydsp_" + name + "_" + suffix (resultType), a, lanes ? b : as (inst.b, resultType)));
                 return true;
             }
 
@@ -977,7 +991,7 @@ private:
                 const bool isOr = inst.op == YdspIrOp::orI || inst.op == YdspIrOp::orB;
 
                 if (lanes)
-                    assign (inst, call (isAnd ? "ydsp_i32x4_and" : (isOr ? "ydsp_i32x4_or" : "ydsp_i32x4_xor"), a, b));
+                    assign (inst, call (i32x (inst.result) + (isAnd ? "_and" : (isOr ? "_or" : "_xor")), a, b));
                 else
                     assign (inst, a + (isAnd ? " & " : (isOr ? " | " : " ^ ")) + b);
 
@@ -992,9 +1006,9 @@ private:
                 if (! lanes)
                     assign (inst, call ("ydsp_" + name + "_" + suffix (resultType), a, as (inst.b, resultType)));
                 else if (isVector (inst.b))
-                    assign (inst, call ("ydsp_i32x4_" + name + "_lanes", a, b));
+                    assign (inst, call (i32x (inst.result) + "_" + name + "_lanes", a, b));
                 else
-                    assign (inst, call ("ydsp_i32x4_" + name, a, as (inst.b, YdspValueType::int32Type)));
+                    assign (inst, call (i32x (inst.result) + "_" + name, a, as (inst.b, YdspValueType::int32Type)));
 
                 return true;
             }
@@ -1003,7 +1017,7 @@ private:
             case YdspIrOp::absI:
             {
                 const String name = inst.op == YdspIrOp::negI ? "neg" : "abs";
-                assign (inst, call (lanes ? "ydsp_i32x4_" + name : "ydsp_" + name + "_" + suffix (resultType), a));
+                assign (inst, call (lanes ? i32x (inst.result) + "_" + name : "ydsp_" + name + "_" + suffix (resultType), a));
                 return true;
             }
 
@@ -1024,13 +1038,13 @@ private:
             case YdspIrOp::maxI:
             {
                 const String name = inst.op == YdspIrOp::minI ? "min" : "max";
-                assign (inst, call (lanes ? "ydsp_i32x4_" + name : "ydsp_" + name + "_" + suffix (resultType), a, lanes ? b : as (inst.b, resultType)));
+                assign (inst, call (lanes ? i32x (inst.result) + "_" + name : "ydsp_" + name + "_" + suffix (resultType), a, lanes ? b : as (inst.b, resultType)));
                 return true;
             }
 
             case YdspIrOp::clampI:
                 if (lanes)
-                    assign (inst, call ("ydsp_i32x4_min", call ("ydsp_i32x4_max", a, b), c));
+                    assign (inst, call (i32x (inst.result) + "_min", call (i32x (inst.result) + "_max", a, b), c));
                 else
                     assign (inst, call ("ydsp_min_" + String (suffix (resultType)), call ("ydsp_max_" + String (suffix (resultType)), a, as (inst.b, resultType)), as (inst.c, resultType)));
 
@@ -1076,7 +1090,7 @@ private:
                 if (lanes)
                 {
                     const String name = isEqual ? "eq" : (isNotEqual ? "ne" : (isLess ? "lt" : (isLessEqual ? "le" : (isGreater ? "gt" : "ge"))));
-                    assign (inst, call ((isFloatCompare ? "ydsp_f32x4_" : "ydsp_i32x4_") + name, a, b));
+                    assign (inst, call ((isFloatCompare ? f32x (inst.result) : i32x (inst.result)) + "_" + name, a, b));
                 }
                 else
                 {
@@ -1089,7 +1103,7 @@ private:
 
             case YdspIrOp::ltUI:
                 if (lanes)
-                    assign (inst, call ("ydsp_i32x4_ltu", a, b));
+                    assign (inst, call (i32x (inst.result) + "_ltu", a, b));
                 else if (is64Bit (inst.a))
                     assign (inst, "(int32_t) ((uint64_t) " + a + " < (uint64_t) " + b + ")");
                 else
@@ -1099,7 +1113,7 @@ private:
 
             // ---- logic ----
             case YdspIrOp::notB:
-                assign (inst, lanes ? call ("ydsp_i32x4_not", a) : a + " ^ 1");
+                assign (inst, lanes ? call (i32x (inst.result) + "_not", a) : a + " ^ 1");
                 return true;
             default:
                 return false;
@@ -1114,12 +1128,12 @@ private:
         {
             // ---- conversions ----
             case YdspIrOp::itof:
-                assign (inst, lanes ? call ("ydsp_f32x4_from_i32x4", a) : "(" + String (scalarType (resultType)) + ") " + a);
+                assign (inst, lanes ? call (vectorConversion (inst, "_from_"), a) : "(" + String (scalarType (resultType)) + ") " + a);
                 return true;
 
             case YdspIrOp::ftoi:
                 if (lanes)
-                    assign (inst, call (inst.boundedFloatToInt ? "ydsp_i32x4_from_f32x4_bounded" : "ydsp_i32x4_from_f32x4", a));
+                    assign (inst, call (vectorConversion (inst, "_from_") + (inst.boundedFloatToInt ? "_bounded" : ""), a));
                 else if (inst.boundedFloatToInt)
                     assign (inst, "(" + String (scalarType (resultType)) + ") " + a);
                 else
@@ -1144,11 +1158,11 @@ private:
                 return true;
 
             case YdspIrOp::bitcastFtoI:
-                assign (inst, call (lanes ? "ydsp_i32x4_cast_f32x4" : "ydsp_f32_bits", a));
+                assign (inst, call (lanes ? vectorConversion (inst, "_cast_") : "ydsp_f32_bits", a));
                 return true;
 
             case YdspIrOp::bitcastItoF:
-                assign (inst, call (lanes ? "ydsp_f32x4_cast_i32x4" : "ydsp_f32_from_bits", a));
+                assign (inst, call (lanes ? vectorConversion (inst, "_cast_") : "ydsp_f32_from_bits", a));
                 return true;
 
             // ---- moves ----
@@ -1161,7 +1175,7 @@ private:
             // ---- select ----
             case YdspIrOp::selectB:
                 if (lanes)
-                    assign (inst, call (isFloat (inst.result) ? "ydsp_f32x4_select" : "ydsp_i32x4_select", a, b, c));
+                    assign (inst, call (vectorType (inst.result) + "_select", a, b, c));
                 else
                     assign (inst, a + " ? " + as (inst.b, resultType) + " : " + as (inst.c, resultType));
 
@@ -1213,7 +1227,7 @@ private:
                 {
                     if (inst.op == YdspIrOp::powF && inst.vectorPowerBase != 0)
                     {
-                        assign (inst, call (inst.vectorPowerBase == 2 ? "ydsp_f32x4_exp2_u10" : "ydsp_f32x4_exp10_u10", b));
+                        assign (inst, call (f32x (inst.result) + (inst.vectorPowerBase == 2 ? "_exp2_u10" : "_exp10_u10"), b));
                         return true;
                     }
                     if (! function.hasLanes)
@@ -1222,7 +1236,7 @@ private:
                         return true;
                     }
 
-                    name = "ydsp_f32x4_" + String (function.name) + (fn.fastMath && function.hasFastLanes ? "_u35" : "_u10");
+                    name = f32x (inst.result) + "_" + function.name + (fn.fastMath && function.hasFastLanes ? "_u35" : "_u10");
                 }
                 else if (inst.op == YdspIrOp::fmodF && typeOf (inst.a) == YdspValueType::float32Type)
                 {
@@ -1271,30 +1285,29 @@ private:
                                                          String (lane), as (inst.a, YdspValueType::float32Type)));
                     return true;
                 }
-                assign (inst, isFloat (inst.result) ? call ("ydsp_f32x4_splat", as (inst.a, YdspValueType::float32Type))
-                                                    : call ("ydsp_i32x4_splat", as (inst.a, YdspValueType::int32Type)));
+                assign (inst, call (vectorType (inst.result) + "_splat", as (inst.a, storageType (resultType))));
                 return true;
 
             case YdspIrOp::vrampF:
-                assign (inst, call ("ydsp_f32x4_ramp", a));
+                assign (inst, call (f32x (inst.result) + "_ramp", a));
                 return true;
 
             case YdspIrOp::vreduceAddF:
-                assign (inst, call ("ydsp_f32x4_reduce_add", a));
+                assign (inst, call (f32x (inst.a) + "_reduce_add", a));
                 return true;
 
             case YdspIrOp::vinsertF:
             case YdspIrOp::vextractF:
-                if (inst.memIndex < 0 || inst.memIndex >= 4)
+                if (inst.memIndex < 0 || inst.memIndex >= fn.laneCountOf (inst.op == YdspIrOp::vextractF ? inst.a : inst.result))
                 {
-                    fail ("a lane is addressed outside the four of a value");
+                    fail ("a lane is addressed outside the value");
                     return true;
                 }
 
                 if (inst.op == YdspIrOp::vextractF)
-                    assign (inst, call ("ydsp_f32x4_extract", a, String (inst.memIndex)));
+                    assign (inst, call (f32x (inst.a) + "_extract", a, String (inst.memIndex)));
                 else
-                    assign (inst, call ("ydsp_f32x4_insert", inst.a >= 0 ? a : String ("ydsp_f32x4_zero()"), String (inst.memIndex), b));
+                    assign (inst, call (f32x (inst.result) + "_insert", inst.a >= 0 ? a : f32x (inst.result) + "_zero()", String (inst.memIndex), b));
 
                 return true;
             default:

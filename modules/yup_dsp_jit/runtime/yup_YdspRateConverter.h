@@ -50,6 +50,12 @@ public:
     /** Allocates the resamplers and the buffers for blocks of up to maxBlockSize. */
     void prepare (double sampleRate, int maxBlockSize);
 
+    /** Sample storage owned directly by the converter, not by the resamplers. */
+    size_t getBufferBytes() const noexcept
+    {
+        return (inputData.size() + outputData.size() + pendingInputs.size() + pendingOutputs.size()) * sizeof (float);
+    }
+
     /** Clears the history of the resamplers and the samples waiting for the next block. */
     void reset() noexcept;
 

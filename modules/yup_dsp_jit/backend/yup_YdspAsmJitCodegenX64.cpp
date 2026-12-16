@@ -227,6 +227,26 @@ asmjit::InstId YdspAsmJitCodegenX64::scalarFloatInst (YdspIrOp op, bool is64) co
 void YdspAsmJitCodegenX64::floatBinary (YdspIrOp op, const YdspFp& dst, const YdspFp& srcA, const YdspFp& srcB)
 {
     const bool is64 = isDoubleFloat (dst);
+    if (op == YdspIrOp::copysignF)
+    {
+        const auto sign = is64 ? newFp64 ("sign") : newFp ("sign");
+        const auto mask = packedConstMem (uint64 (1) << (is64 ? 63 : 31), is64);
+        if (hasAvx)
+            cc->vandps (sign, srcB, mask);
+        else
+        {
+            moveFloat (sign, srcB);
+            cc->andps (sign, mask);
+        }
+
+        floatUnary (YdspIrOp::absF, dst, srcA, is64 ? YdspValueType::float64Type : YdspValueType::float32Type);
+        if (hasAvx)
+            cc->vorps (dst, dst, sign);
+        else
+            cc->orps (dst, sign);
+        return;
+    }
+
     const auto inst = scalarFloatInst (op, is64);
 
     if (inst == asmjit::x86::Inst::kIdNone)

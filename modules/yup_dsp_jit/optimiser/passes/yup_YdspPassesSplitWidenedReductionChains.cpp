@@ -290,11 +290,7 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
     constexpr size_t maxTreeLength = 8;
     constexpr size_t numPartials = 4;
 
-    const bool allowScalar = fastMath || fn.fastMath;
-
-    // A widened accumulator has already been re-associated by the vectorizer;
-    // a scalar one is only re-associated under fastMath.
-    if (! allowScalar && (! fn.vectorized || fn.valueLanes.empty()))
+    if (! fastMath && ! fn.fastMath)
         return;
 
     fn.valueLanes.resize (fn.valueTypes.size(), 1);
@@ -393,56 +389,32 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
             std::vector<int> leaves;
             leaves.reserve (links.size() + 1);
             // Bound live addends for long mixes, including those widened across samples.
-            std::vector<int> partials (links.size() > maxTreeLength && allowScalar ? numPartials : 0, -1);
+            std::vector<int> partials (links.size() > maxTreeLength ? numPartials : 0, -1);
             leaves.push_back (initialAccumulator);
 
             for (size_t n = 0; n < links.size(); ++n)
             {
-                const auto& add = insts[links[n].addIndex];
-                YdspIrInst leafSnapshot;
-
-                if (add.op == YdspIrOp::fmaF)
+                const auto addend = linkAddends[n];
+                if (partials.empty() && contractionEnabled && addend != targetRegister
+                    && std::none_of (insts.begin() + links[n].addIndex, insts.begin() + chainEnd + 1,
+                                     [addend] (const auto& inst) { return inst.result == addend; }))
                 {
-                    leafSnapshot.result = newAccumulator (add.result);
+                    leaves.push_back (addend);
+                    continue;
+                }
 
-                    if (partials.empty() || partials[n % numPartials] < 0)
-                    {
-                        leafSnapshot.op = YdspIrOp::mulF;
-                        leafSnapshot.a = add.a;
-                        leafSnapshot.b = add.b;
-                    }
-                    else
-                    {
-                        leafSnapshot.op = YdspIrOp::fmaF;
-                        leafSnapshot.a = add.a;
-                        leafSnapshot.b = add.b;
-                        leafSnapshot.c = partials[n % numPartials];
-                    }
+                YdspIrInst leafSnapshot;
+                leafSnapshot.result = newAccumulator (addend);
+                if (partials.empty() || partials[n % numPartials] < 0)
+                {
+                    leafSnapshot.op = YdspIrOp::movF;
+                    leafSnapshot.a = addend;
                 }
                 else
                 {
-                    const auto addend = linkAddends[n];
-                    if (partials.empty() && contractionEnabled && allowScalar && addend != targetRegister
-                        && std::none_of (insts.begin() + links[n].addIndex, insts.begin() + chainEnd + 1,
-                                         [addend] (const auto& inst) { return inst.result == addend; }))
-                    {
-                        leaves.push_back (addend);
-                        continue;
-                    }
-
-                    leafSnapshot.result = newAccumulator (addend);
-
-                    if (partials.empty() || partials[n % numPartials] < 0)
-                    {
-                        leafSnapshot.op = YdspIrOp::movF;
-                        leafSnapshot.a = addend;
-                    }
-                    else
-                    {
-                        leafSnapshot.op = YdspIrOp::addF;
-                        leafSnapshot.a = partials[n % numPartials];
-                        leafSnapshot.b = addend;
-                    }
+                    leafSnapshot.op = YdspIrOp::addF;
+                    leafSnapshot.a = partials[n % numPartials];
+                    leafSnapshot.b = addend;
                 }
 
                 leafSnapshots.push_back (leafSnapshot);
@@ -538,54 +510,25 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
 
         for (size_t start = 0; start < insts.size(); ++start)
         {
-            const auto startOp = insts[start].op;
-
-            if (insts[start].result >= initialValueCount)
-                continue;
-
-            if (startOp != YdspIrOp::addF && (! allowScalar || startOp != YdspIrOp::fmaF))
+            // Explicit fma() chains must retain their addends even under fast math.
+            if (insts[start].op != YdspIrOp::addF || insts[start].result >= initialValueCount
+                || insts[start].a == insts[start].b)
                 continue;
 
             int accumulator = -1;
 
-            if (startOp == YdspIrOp::addF)
+            for (const auto candidate : { insts[start].a, insts[start].b })
             {
-                if (insts[start].a != insts[start].b)
-                {
-                    for (const auto candidate : { insts[start].a, insts[start].b })
-                    {
-                        if (candidate < 0 || (fn.laneCountOf (candidate) <= 1 && ! allowScalar)
-                            || fn.valueTypes[static_cast<size_t> (candidate)] != YdspValueType::float32Type)
-                            continue;
+                if (candidate < 0 || fn.valueTypes[static_cast<size_t> (candidate)] != YdspValueType::float32Type)
+                    continue;
 
-                        if (insts[start].result == candidate)
-                            accumulator = candidate;
-                        else if (start + 1 < insts.size()
-                                 && insts[start + 1].op == YdspIrOp::movF
-                                 && insts[start + 1].result == candidate
-                                 && insts[start + 1].a == insts[start].result)
-                            accumulator = candidate;
-                    }
-                }
-            }
-            else
-            {
-                const int candidate = insts[start].c;
-
-                if (candidate >= 0
-                    && insts[start].a != candidate
-                    && insts[start].b != candidate
-                    && (fn.laneCountOf (candidate) > 1 || allowScalar)
-                    && fn.valueTypes[static_cast<size_t> (candidate)] == YdspValueType::float32Type)
-                {
-                    if (insts[start].result == candidate)
-                        accumulator = candidate;
-                    else if (start + 1 < insts.size()
-                             && insts[start + 1].op == YdspIrOp::movF
-                             && insts[start + 1].result == candidate
-                             && insts[start + 1].a == insts[start].result)
-                        accumulator = candidate;
-                }
+                if (insts[start].result == candidate)
+                    accumulator = candidate;
+                else if (start + 1 < insts.size()
+                         && insts[start + 1].op == YdspIrOp::movF
+                         && insts[start + 1].result == candidate
+                         && insts[start + 1].a == insts[start].result)
+                    accumulator = candidate;
             }
 
             if (accumulator >= 0)
@@ -608,16 +551,10 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
                     const bool isAddLink = inst.op == YdspIrOp::addF
                                         && inst.a != inst.b
                                         && (inst.a == accumulator || inst.b == accumulator);
-                    const bool isFmaLink = allowScalar
-                                        && inst.op == YdspIrOp::fmaF
-                                        && inst.c == accumulator
-                                        && inst.a != accumulator
-                                        && inst.b != accumulator;
-
-                    if (! isAddLink && ! isFmaLink)
+                    if (! isAddLink)
                         break;
 
-                    const int addend = isAddLink ? (inst.a == accumulator ? inst.b : inst.a) : -1;
+                    const int addend = inst.a == accumulator ? inst.b : inst.a;
 
                     if (inst.result == accumulator)
                     {
@@ -650,16 +587,13 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
 
             // Single-def addF chain (for example after copy propagation or
             // state write-back folding): t0 = a + b; t1 = t0 + c; ...
-            if (startOp != YdspIrOp::addF || insts[start].result < 0
-                || insts[start].a < 0 || insts[start].b < 0 || insts[start].a == insts[start].b)
+            if (insts[start].result < 0 || insts[start].a < 0 || insts[start].b < 0)
                 continue;
 
             const int startResult = insts[start].result;
             const int startLanes = fn.laneCountOf (startResult);
 
-            // Independent lanes can each hold an ordered sum, not a horizontal reduction.
-            if (! allowScalar
-                || fn.valueTypes[static_cast<size_t> (startResult)] != YdspValueType::float32Type
+            if (fn.valueTypes[static_cast<size_t> (startResult)] != YdspValueType::float32Type
                 || fn.laneCountOf (insts[start].a) != startLanes
                 || fn.laneCountOf (insts[start].b) != startLanes)
                 continue;

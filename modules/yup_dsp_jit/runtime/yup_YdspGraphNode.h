@@ -84,6 +84,7 @@ struct YdspGraphNode
     bool hasIntraGroupInputs = false;
     bool hasIntraGroupOutputs = false;
     bool handledAsBatchThisBlock = false;
+    bool hasQueuedVoiceCalls = false;
 
     struct FeedbackVoice
     {
@@ -117,6 +118,15 @@ struct YdspGraphNode
     };
 
     std::vector<std::vector<PendingHandlerCall>> voicePendingCalls;
+    void clearVoiceCalls() noexcept
+    {
+        if (! hasQueuedVoiceCalls)
+            return;
+
+        for (auto& calls : voicePendingCalls)
+            calls.clear();
+        hasQueuedVoiceCalls = false;
+    }
 
     YdspOutputEventQueue outputEventQueue; // per node, not per voice (Phase 2 concern)
 

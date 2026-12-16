@@ -81,13 +81,22 @@ which it was.
   fixed for the block. A sum built one term at a time over many statements -
   `acc = acc + c[i] * h[i]` across the taps of a FIR - may be added up in a
   few partial sums side by side. This also applies to long channel mixes
-  vectorized across samples. With `fastMath` off, each sample's channel sum
-  keeps source order, including in the scalar tail.
+  vectorized across samples. With `fastMath` off, channel sums and loop
+  accumulations keep source order, including in the scalar tail. Explicit
+  `fma()` calls are never split into partial sums or reordered with each other.
   With fast math, eligible held voices also stay packed across parameter
   steps. Each batch reads the same control timeline and mixes its lanes as
   a group, which can change rounding. Voices with pending handlers run
   individually. Strict automation, per-voice traces and explicit meter
   aggregation keep the scalar voice path.
+
+  For sparse banks, mark a `state int` with `[[ role: voiceActivity ]]`
+  so released, silent slots can skip processing at the graph rate. The
+  runtime still checks activity each block. It packs eligible slots in
+  slot order, runs tails of one or two voices individually, and writes
+  state back before the next block. A lone handler at frame zero can
+  precede a full scalar block without splitting it. Automation, transport
+  changes and all-sound-off events at that frame keep their usual priority.
 
 Turn it off when a patch is a reference implementation, when you are comparing
 output against a double-precision model, or when a resonant structure at the
@@ -174,8 +183,9 @@ and reset the graph off the audio thread before resuming.
 ## Reading the report
 
 For C11, set `YdspGenerateOptions::emitOptimizationReport` before calling
-`generateSource()` or `generateProjectSource()`. The target is `Portable C11`,
-not the generator CPU. `generatedCodeSize` counts UTF-8 bytes in the `.c`
+`generateSource()` or `generateProjectSource()`. The target is `Portable C11`
+or `AVX2 C11`, not the generator CPU. `vectorWidth` includes the widest emitted
+voice batch. `generatedCodeSize` counts UTF-8 bytes in the `.c`
 file only. Timing covers generation, not the downstream C build. The reported
 width describes the optimized IR, not the instructions chosen by the C compiler.
 

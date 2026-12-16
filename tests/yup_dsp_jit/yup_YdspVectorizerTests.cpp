@@ -207,7 +207,8 @@ TEST (YdspVectorizerTests, WidensAConstantBoundBankLoop)
     EXPECT_EQ (YdspVectorizer::vectorWidth, fn.vectorWidth);
 
     EXPECT_GT (vectorizerCountInst (fn, YdspIrOp::vsplat), 0);
-    EXPECT_EQ (1, vectorizerCountInst (fn, YdspIrOp::vreduceAddF));
+    EXPECT_EQ (0, vectorizerCountInst (fn, YdspIrOp::vreduceAddF));
+    EXPECT_EQ (fn.vectorWidth, vectorizerCountInst (fn, YdspIrOp::vextractF));
 
     bool foundWidenedLoad = false;
 
@@ -718,9 +719,34 @@ TEST (YdspVectorizerTests, WidensAStreamLoopWithAReduction)
 
     EXPECT_TRUE (fn.vectorized);
 
-    // The vector accumulator folds into the scalar one in the tail loop's
-    // header, and the scalar tail accumulates on top of it.
-    EXPECT_EQ (1, vectorizerCountInst (fn, YdspIrOp::vreduceAddF));
+    EXPECT_EQ (0, vectorizerCountInst (fn, YdspIrOp::vreduceAddF));
+    EXPECT_EQ (fn.vectorWidth, vectorizerCountInst (fn, YdspIrOp::vextractF));
+}
+
+TEST (YdspVectorizerTests, StrictReductionKeepsItsSeedAndLaneOrderBeforeTheTail)
+{
+    YdspCompileOptions options;
+    options.fastMath = false;
+    YdspCompiler compiler;
+    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            process block {
+                float sum = 1.0;
+                for i in 0..blockSize { sum = sum + in[i]; }
+                out[0] = sum;
+            }
+        }
+    )YDSP"), compiler, options);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 17).wasOk());
+    std::vector<float> input (17), output (17);
+    input[0] = 0x1p26f;
+    input[1] = -0x1p26f;
+    input[16] = 2.0f;
+    vectorizerRunBlock (*graph, input.data(), output.data(), 17);
+    EXPECT_EQ (2.0f, output[0]);
 }
 
 TEST (YdspVectorizerTests, RejectsAStreamStoreAtANonInductionIndex)

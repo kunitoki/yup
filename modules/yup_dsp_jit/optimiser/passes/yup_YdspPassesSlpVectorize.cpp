@@ -2694,7 +2694,7 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
         }
 
         // 3. Horizontal addF reduction trees.
-        if (! stepChanged)
+        if (! stepChanged && fn.fastMath)
         {
             std::vector<bool> usedInParentAdd (static_cast<size_t> (N), false);
 

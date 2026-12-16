@@ -62,6 +62,7 @@ endfunction()
 #       PATCH        <file.ydsp | file.ydsp-project>
 #       [CLASS_NAME  <name>]       # default: the name of the patch file
 #       [MAIN        <name>]       # of a project: the processor or graph to run, in the place of its `main`
+#       [C11_TARGET  portable|avx2] # default: portable. avx2 requires x86-64 with AVX2.
 #       [OPTIONS     <option>...]) # of `yup_dsp_compiler generate`: --no-fast-math, --trace, --no-line-directives
 #
 # Link <library_name> and include "<CLASS_NAME>.h": it defines the class of that
@@ -90,12 +91,19 @@ endfunction()
 # on the platforms yup_dsp_jit links it for, and a sample at a time elsewhere.
 
 function (yup_add_ydsp_patch library_name)
-    set (one_value_args PATCH CLASS_NAME MAIN)
+    set (one_value_args PATCH CLASS_NAME MAIN C11_TARGET)
     set (multi_value_args OPTIONS)
     cmake_parse_arguments (YUP_ARG "" "${one_value_args}" "${multi_value_args}" ${ARGN})
 
     if (NOT YUP_ARG_PATCH)
         _yup_message (FATAL_ERROR "yup_add_ydsp_patch: PATCH argument is required")
+    endif()
+
+    if ("--c11-target" IN_LIST YUP_ARG_OPTIONS)
+        _yup_message (FATAL_ERROR "yup_add_ydsp_patch: use C11_TARGET instead of OPTIONS --c11-target so the C compiler flags match")
+    endif()
+    if ("C11_TARGET" IN_LIST YUP_ARG_KEYWORDS_MISSING_VALUES OR (DEFINED YUP_ARG_C11_TARGET AND NOT YUP_ARG_C11_TARGET MATCHES "^(portable|avx2)$"))
+        _yup_message (FATAL_ERROR "yup_add_ydsp_patch: C11_TARGET must be portable or avx2")
     endif()
 
     get_filename_component (patch_path "${YUP_ARG_PATCH}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -120,6 +128,9 @@ function (yup_add_ydsp_patch library_name)
     _yup_add_ydsp_compiler_host_target (compiler_executable compiler_target)
 
     set (output_dir "${CMAKE_CURRENT_BINARY_DIR}/${library_name}")
+    if (YUP_ARG_C11_TARGET STREQUAL "avx2")
+        string (APPEND output_dir "/avx2")
+    endif()
     set (source_path "${output_dir}/${YUP_ARG_CLASS_NAME}.c")
     set (header_path "${output_dir}/${YUP_ARG_CLASS_NAME}.h")
 
@@ -131,6 +142,10 @@ function (yup_add_ydsp_patch library_name)
 
     if (YUP_ARG_MAIN)
         list (APPEND generate_arguments --main "${YUP_ARG_MAIN}")
+    endif()
+
+    if (YUP_ARG_C11_TARGET)
+        list (APPEND generate_arguments --c11-target "${YUP_ARG_C11_TARGET}")
     endif()
 
     # ==== The platforms yup_dsp_jit links sleef_library for: elsewhere a transcendental has no lanes
@@ -168,6 +183,14 @@ function (yup_add_ydsp_patch library_name)
 
     if (NOT has_vector_math)
         target_compile_definitions (${kernels_target} PRIVATE YDSP_KERNEL_HAS_SLEEF=0)
+    endif()
+
+    if (YUP_ARG_C11_TARGET STREQUAL "avx2")
+        if (MSVC)
+            target_compile_options (${kernels_target} PRIVATE /arch:AVX2)
+        else()
+            target_compile_options (${kernels_target} PRIVATE -mavx2)
+        endif()
     endif()
 
     # ==== Optimized with debug information in every configuration, and with the arithmetic as written

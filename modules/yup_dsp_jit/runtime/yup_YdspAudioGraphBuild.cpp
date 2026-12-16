@@ -279,6 +279,8 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspAudioGraph::create (const YdspG
         return makeResultValueFail (built.getErrorMessage());
 
     graph->kernelOwner = std::move (kernelOwner);
+    if (graph->kernelOwner == nullptr)
+        graph->report.unknownCosts.add ("optimizerIR");
 
     return makeResultValueOk (std::move (graph));
 }
@@ -310,6 +312,7 @@ Result YdspAudioGraph::build (const YdspGraphDescription& description, const std
 
     parameterBank.finishBuilding();
     eventRouter.buildEventRouteBuckets();
+    report.describeGraph (description);
 
     return Result::ok();
 }

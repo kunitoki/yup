@@ -28,7 +28,7 @@ static void printHelp()
 {
     std::cerr << "yup_dsp_compiler <input.ydsp|input.ydsp-project> --output <output.ydsb> [--main NAME] [--target <os>-<arch>]... [--fast-math] [--listing] [--depfile FILE]\n"
               << "yup_dsp_compiler generate <input.ydsp|input.ydsp-project> --output <directory> [--name CLASS] [--main NAME]\n"
-              << "  [--no-fast-math] [--trace] [--no-vector-math] [--no-line-directives] [--depfile FILE] [--optimization-report]\n"
+              << "  [--c11-target portable|avx2] [--no-fast-math] [--trace] [--no-vector-math] [--no-line-directives] [--depfile FILE] [--optimization-report]\n"
               << "yup_dsp_compiler --inspect <bundle.ydsb> [--list]\n"
               << "yup_dsp_compiler graph <input.ydsp|input.ydsp-project> [--main NAME] [--json]\n"
               << "yup_dsp_compiler render <input.ydsp|input.ydsp-project> --request FILE [--main NAME] [--reference FILE]\n"

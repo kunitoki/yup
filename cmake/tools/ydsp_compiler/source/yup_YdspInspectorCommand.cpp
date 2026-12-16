@@ -134,8 +134,7 @@ static var describeTopology (const YdspAnalyzedGraph& graph)
 
 var describeYdspExecution (const YdspExecutionReport& report)
 {
-    Array<var> kernels;
-    for (const auto& kernel : report.getKernels())
+    const auto describeKernel = [] (const YdspKernelReport& kernel)
     {
         Array<var> loops;
         for (const auto& loop : kernel.loopVectorization.loops)
@@ -148,22 +147,68 @@ var describeYdspExecution (const YdspExecutionReport& report)
                                            { "bounded", site.bounded },
                                            { "iterationExpression", site.iterationExpression } }));
 
-        kernels.add (var::object ({ { "name", kernel.name },
-                                    { "transforms", transforms },
-                                    { "instructionCount", kernel.instructionCount },
-                                    { "boundedIterationCount", kernel.boundedIterationCount },
-                                    { "iterationExpression", kernel.iterationExpression },
-                                    { "provenRealtimeSafe", kernel.provenRealtimeSafe },
-                                    { "loopBounds", kernel.loopBounds },
-                                    { "vectorized", kernel.vectorized },
-                                    { "vectorWidth", kernel.vectorWidth },
-                                    { "loopVectorization", loops },
-                                    { "unrolled", kernel.unrolled },
-                                    { "reductionSplit", kernel.reductionSplit } }));
-    }
+        return var::object ({ { "name", kernel.name },
+                              { "isInit", kernel.isInit },
+                              { "eventInput", kernel.eventInput },
+                              { "transforms", transforms },
+                              { "instructionCount", kernel.instructionCount },
+                              { "boundedIterationCount", kernel.boundedIterationCount },
+                              { "iterationExpression", kernel.iterationExpression },
+                              { "provenRealtimeSafe", kernel.provenRealtimeSafe },
+                              { "loopBounds", kernel.loopBounds },
+                              { "vectorized", kernel.vectorized },
+                              { "vectorWidth", kernel.vectorWidth },
+                              { "loopVectorization", loops },
+                              { "unrolled", kernel.unrolled },
+                              { "reductionSplit", kernel.reductionSplit } });
+    };
+
+    Array<var> kernels, handlers, nodes;
+    for (const auto& kernel : report.getKernels())
+        kernels.add (describeKernel (kernel));
+    for (const auto& handler : report.getEventHandlers())
+        handlers.add (describeKernel (handler));
+    for (const auto& node : report.getNodes())
+        nodes.add (var::object ({ { "name", node.name },
+                                  { "processor", node.processor },
+                                  { "voiceCount", node.voiceCount },
+                                  { "rateMultiplier", node.rateMultiplier },
+                                  { "rateDivider", node.rateDivider },
+                                  { "feedbackRegion", node.feedbackRegion },
+                                  { "eventDriven", node.eventDriven },
+                                  { "stateBytesPerVoice", node.stateBytesPerVoice },
+                                  { "voiceScratchChannels", node.voiceScratchChannels } }));
+
+    var prepared;
+    if (const auto& p = report.getPrepared())
+        prepared = var::object ({ { "sampleRate", p->sampleRate },
+                                  { "maxBlockSize", p->maxBlockSize },
+                                  { "maxEventsPerVoicePerBlock", p->maxEventsPerVoicePerBlock },
+                                  { "maxAutomationPerNodePerBlock", p->maxAutomationPerNodePerBlock },
+                                  { "maxOutputEventsPerBlock", p->maxOutputEventsPerBlock },
+                                  { "maxScheduledEvents", p->maxScheduledEvents },
+                                  { "scheduledSlots", p->scheduledSlots },
+                                  { "handlerSlots", p->handlerSlots },
+                                  { "automationSlots", p->automationSlots },
+                                  { "outputEventSlots", p->outputEventSlots },
+                                  { "carrySlots", p->carrySlots },
+                                  { "midiOutputBytes", p->midiOutputBytes },
+                                  { "stateBytes", p->stateBytes },
+                                  { "streamScratchBytes", p->streamScratchBytes },
+                                  { "isolationBytes", p->isolationBytes },
+                                  { "voiceScratchBytes", p->voiceScratchBytes },
+                                  { "batchScratchBytes", p->batchScratchBytes },
+                                  { "delayBytes", p->delayBytes },
+                                  { "rateBufferBytes", p->rateBufferBytes },
+                                  { "maxVoiceFrames", p->maxVoiceFrames ? var (*p->maxVoiceFrames) : var() },
+                                  { "feedbackVoiceFrames", p->feedbackVoiceFrames ? var (*p->feedbackVoiceFrames) : var() } });
 
     return var::object ({ { "totalBoundedIterations", report.getTotalBoundedIterations() },
                           { "provenRealtimeSafe", report.isProvenRealtimeSafe() },
+                          { "nodes", nodes },
+                          { "eventHandlers", handlers },
+                          { "unknownCosts", report.getUnknownCosts() },
+                          { "prepared", prepared },
                           { "kernels", kernels } });
 }
 

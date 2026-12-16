@@ -638,6 +638,28 @@ TEST (YdspFusedMultiplyAddTests, MidpointKeepsTheDirectionOfTheTinyAddend)
     }
 }
 
+TEST (YdspFusedMultiplyAddTests, ExplicitFmaChainRetainsTheInitialAddend)
+{
+    const auto source = fmaPatch (R"(
+        processor P {
+            input stream in;
+            output stream out;
+            process {
+                float acc = -1.5;
+                acc = fma (in, 1.00000011920928955078125, acc);
+                acc = fma (in, 0.0, acc);
+                acc = fma (in, 0.0, acc);
+                acc = fma (in, 0.0, acc);
+                out = acc;
+            }
+        }
+    )");
+    const std::vector<float> input (17, 1.5f);
+    const auto expected = std::fma (1.5f, 0x1.000002p0f, -1.5f);
+    for (const bool fast : { false, true })
+        EXPECT_EQ (std::vector<float> (input.size(), expected), fmaRun (source, input, nullptr, fast));
+}
+
 TEST (YdspFusedMultiplyAddTests, MidpointKeepsTheResidualOfASmallProduct)
 {
     // The product is just below half an ulp: 2^-24 * (1 - 2^-46).
@@ -984,6 +1006,10 @@ TEST (YdspFusedMultiplyAddTests, DelaysFeedbackUntilTheCoefficientIsAvailableUnl
             { YdspIrOp::fmaF, 0, 5, 3, 4 }
         };
         optimizer.rebalanceMultiplyAddChains (fn);
+        EXPECT_EQ (0, ops.front().a);
+        EXPECT_EQ (5, ops.back().a);
+        ops.front().isContraction = ops.back().isContraction = true;
+        optimizer.rebalanceMultiplyAddChains (fn);
         EXPECT_EQ (overwrite ? 5 : 0, ops.back().a);
         EXPECT_EQ (overwrite ? YdspIrOp::fmaF : YdspIrOp::loadStateF, ops.front().op);
         EXPECT_EQ (overwrite ? 0 : 5, ops[overwrite ? 0 : 2].a);
@@ -1011,6 +1037,7 @@ TEST (YdspFusedMultiplyAddTests, CombinesHistoriesOnlyWhileLateInputIsAvailable)
             { Op::fmsubF, 8, 0, 1, 2 },
             { Op::addF, 9, 6, 8 }
         };
+        ops[2].isContraction = true;
         optimizer.rebalanceMultiplyAddChains (fn);
         EXPECT_EQ (overwrite ? Op::addF : Op::fmaF, ops.back().op);
         if (! overwrite)
@@ -1318,7 +1345,7 @@ TEST (YdspFusedMultiplyAddTests, SplitsScalarReductionChainOnlyUnderFastMath)
         }
     }
 
-    // Explicit scalar fma() accumulation chains also split into 4 partials under fastMath.
+    // Splitting explicit fma() calls would round the first products separately.
     const auto fmaFir32Source = fmaPatch (R"YDSP(
         processor P {
             input stream in;
@@ -1360,19 +1387,9 @@ TEST (YdspFusedMultiplyAddTests, SplitsScalarReductionChainOnlyUnderFastMath)
 
         const auto* kernel = fmaKernel (*ir);
         ASSERT_NE (nullptr, kernel);
-        EXPECT_EQ (fastMath, kernel->reductionSplit);
-
-        if (fastMath)
-        {
-            EXPECT_EQ (4, fmaCountInst (*kernel, YdspIrOp::mulF));
-            EXPECT_EQ (28, fmaCountInst (*kernel, YdspIrOp::fmaF));
-            EXPECT_EQ (4, fmaCountInst (*kernel, YdspIrOp::addF));
-        }
-        else
-        {
-            EXPECT_EQ (0, fmaCountInst (*kernel, YdspIrOp::mulF));
-            EXPECT_EQ (32, fmaCountInst (*kernel, YdspIrOp::fmaF));
-        }
+        EXPECT_FALSE (kernel->reductionSplit);
+        EXPECT_EQ (0, fmaCountInst (*kernel, YdspIrOp::mulF));
+        EXPECT_EQ (32, fmaCountInst (*kernel, YdspIrOp::fmaF));
     }
 }
 

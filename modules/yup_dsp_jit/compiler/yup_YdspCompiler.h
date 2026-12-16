@@ -119,7 +119,7 @@ public:
 
         The two are what `yup_add_ydsp_patch` builds and YdspPatch::fromGenerated
         runs: nothing of the compiler is needed where they do. The patch is
-        optimized as for the JIT, for four lanes on every target. Imports
+        optimized as for the JIT, for the chosen deployment target. Imports
         resolve as in compile().
 
         @see YdspGenerateOptions, YdspPatch

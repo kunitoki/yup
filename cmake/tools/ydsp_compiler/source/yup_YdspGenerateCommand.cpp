@@ -69,6 +69,19 @@ int runYdspGenerateCommand (int argc, char** argv)
             options.lineDirectives = false;
         else if (argument == "--optimization-report")
             options.emitOptimizationReport = true;
+        else if (argument == "--c11-target")
+        {
+            const String target = hasValue ? argv[++i] : "";
+            if (target == "portable")
+                options.target = YdspGenerateTarget::portable;
+            else if (target == "avx2")
+                options.target = YdspGenerateTarget::avx2;
+            else
+            {
+                std::cerr << "--c11-target requires portable or avx2\n";
+                return 2;
+            }
+        }
         else if (argument == "--output" && hasValue)
             outputDirectory = File::getCurrentWorkingDirectory().getChildFile (argv[++i]);
         else if (argument == "--depfile" && hasValue)

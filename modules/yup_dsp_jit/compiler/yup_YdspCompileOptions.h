@@ -127,12 +127,19 @@ struct YdspOptimizationReport
     String cacheDecision;
     String benchmarkDecision;
 
-    /** Structural loop bounds and transform sites for C11 generation only.
+    /** Kernel, handler and graph structure for C11 generation only.
         For live compilation use YdspAudioGraph::getExecutionReport() instead. */
     YdspExecutionReport executionReport;
 };
 
 //==============================================================================
+/** Deployment target for generated C11, independent of the generator CPU. */
+enum class YdspGenerateTarget
+{
+    portable, /**< Four lanes using the C compiler's platform SIMD support. */
+    avx2      /**< Up to eight lanes. Requires x86-64 with AVX2, not FMA. */
+};
+
 /** Options controlling one YdspCompiler::generateSource() call. */
 struct YdspGenerateOptions
 {
@@ -162,6 +169,10 @@ struct YdspGenerateOptions
     /** Populate YdspCompiler::getOptimizationReport() for this generation.
         generatedCodeSize counts UTF-8 kernel source bytes, excluding the header. */
     bool emitOptimizationReport = false;
+
+    /** Select the instruction set required by the generated kernels. There is
+        no runtime dispatch; use portable for mixed or unknown CPUs. */
+    YdspGenerateTarget target = YdspGenerateTarget::portable;
 };
 
 //==============================================================================

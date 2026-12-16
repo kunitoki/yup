@@ -715,8 +715,9 @@ static bool insertUmp (YdspUmpOutput& output, const YdspUmpEvent& packet) noexce
 
 void YdspEventRouter::deliverResolvedEvent (int dstNode, int dstEventInputIndex, int srcNodeIndex, int64_t shapeTag, const YdspEventContext& fields, int sampleOffset, int blockSize, yup::MidiBuffer* midiOut)
 {
-    const auto offset = std::clamp (sampleOffset, 0, blockSize);
     const auto shape = static_cast<YdspEventShape> (shapeTag);
+    const auto offset = std::clamp (sampleOffset, 0, blockSize)
+                      + (dstNode < 0 && shape != YdspEventShape::ump ? midiOutputOrigin : 0);
 
     YdspEventPayload payload;
     payload.pitch = fields.pitch;
@@ -881,6 +882,7 @@ void YdspEventRouter::pushPendingCall (Node& node, int voice, int sampleOffset, 
     }
 
     calls.push_back ({ sampleOffset, eventInputIndex, shape, payload });
+    node.hasQueuedVoiceCalls = true;
 }
 
 void YdspEventRouter::resolveNoteOn (Node& node, VoiceGroup& group, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex)

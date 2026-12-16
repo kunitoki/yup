@@ -43,7 +43,7 @@ struct YdspIrProgram
     (params loaded once per block) and lowering the delay primitives (' and
     @) into hidden state. The optimizer then runs constant folding, algebraic
     simplification, copy propagation, dead-code elimination and loop-invariant
-    code motion, and can produce a worst-case execution report.
+    code motion, and can produce a structural execution report.
 */
 class YdspOptimizer
 {
@@ -95,7 +95,7 @@ public:
     /** Keep large scalar banks in state memory rather than spilling loop-carried registers. */
     void setLargeStateLocalityEnabled (bool enabled) noexcept { largeStateLocalityEnabled = enabled; }
 
-    /** Enables splitting a widened accumulator in two (off by default).
+    /** Enables splitting fast-math accumulation chains (off by default).
 
         Kept separate from the unroller it depends on for two reasons: it
         re-associates a sum a second time, so a caller that wants exactly the
@@ -562,24 +562,8 @@ public:
         bank-loop is sensitive to. Kept behind the unroller: only an unrolled
         loop exposes the addends as separate values.
 
-        Unrolling a widened bank loop leaves `acc = acc + x` repeated once per
-        copy, and each add waits on the one before it. Sending the odd links to
-        a second accumulator and adding the two at the end halves that serial
-        depth for the cost of a single instruction.
-
-        Halving can fire more than once, because the scan resumes just inside
-        the chain it rewrote and finds the suffix still on the accumulator: an
-        eight-link chain halves twice and ends at depth four. That is not the
-        depth a balanced tree would reach - restarting the block scan after
-        each split would go further, and has not been measured.
-
-        A *widened* accumulator is always eligible. Its association has already
-        been changed by the vectorizer - lane j sums elements j, j+4, j+8 … and
-        the lanes are then folded pairwise - and that is documented as not
-        bit-exact, so this stays inside a licence the language already takes.
-
-        Scalar chains and single-definition sums across independent samples
-        are only reassociated under `fastMath`. A long fast chain (more
+        Only plain additions under `fastMath` are reassociated. Explicit
+        `fma()` calls retain their original addends. A long fast chain (more
         than eight links) is not balanced into
         a tree, which would hold every addend at once, but summed into four
         running partials that take the addends in turn.

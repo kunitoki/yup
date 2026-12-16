@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <limits>
 
 // The example patches as generated programs: tests/CMakeLists.txt generates them when building
 #if __has_include("YdspGeneratedPatches.h")
@@ -41,6 +42,10 @@
 #include "YdspTestPatch.h"
 #include "YdspTransportPatch.h"
 #include "YdspVoiceSteps.h"
+#if __has_include("YdspAvx2Voices.h")
+#include "YdspAvx2Gain.h"
+#include "YdspAvx2Voices.h"
+#endif
 
 using namespace yup;
 
@@ -49,6 +54,8 @@ class YdspGeneratedProgramTests : public ::testing::Test
 protected:
     static constexpr int blockSize = 128;
     static constexpr int numBlocks = 24;
+
+    static void checkGeneratedGain (const YdspPatch& program);
 
     using Samples = std::variant<std::vector<float>, std::vector<double>, std::vector<int32_t>, std::vector<int64_t>>;
 
@@ -475,9 +482,9 @@ TEST_F (YdspGeneratedProgramTests, DISABLED_StereoDelayCallbackLatency)
     }
 }
 
-TEST_F (YdspGeneratedProgramTests, KeepsGainEventsAndMetersAlignedAcrossIrregularBlocksAndReset)
+void YdspGeneratedProgramTests::checkGeneratedGain (const YdspPatch& program)
 {
-    auto instance = YdspPatch::fromGenerated<YdspTestPatch>().instantiate();
+    auto instance = program.instantiate();
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
     Rendering patch (std::move (instance).getValue());
     ASSERT_TRUE (patch.graph.prepare (48000.0, 129).wasOk());
@@ -523,6 +530,15 @@ TEST_F (YdspGeneratedProgramTests, KeepsGainEventsAndMetersAlignedAcrossIrregula
     }
 }
 
+TEST_F (YdspGeneratedProgramTests, KeepsGainEventsAndMetersAlignedAcrossIrregularBlocksAndReset)
+{
+    checkGeneratedGain (YdspPatch::fromGenerated<YdspTestPatch>());
+#if __has_include("YdspAvx2Gain.h")
+    if (asmjit::CpuInfo::host().features().x86().has_avx2())
+        checkGeneratedGain (YdspPatch::fromGenerated<YdspAvx2Gain>());
+#endif
+}
+
 TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries)
 {
     auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
@@ -553,6 +569,33 @@ TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries
                 EXPECT_TRUE (std::isnan (logarithm));
             else
                 EXPECT_FLOAT_EQ (std::log (bases[i]), logarithm);
+        }
+    }
+}
+
+TEST_F (YdspGeneratedProgramTests, DynamicPowerHandlesSpecialValues)
+{
+    auto instance = YdspPatch::fromGenerated<YdspPowerPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, blockSize).wasOk());
+    const auto inf = std::numeric_limits<float>::infinity();
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<float> bases { -inf, inf, -inf, -inf, nan, 1, -1, -0.0f, nan };
+    const std::vector<float> exponents { 0.5f, -0.5f, -3, 3, 0, nan, inf, -3, 2 };
+    patch.inputs[0] = bases;
+    patch.inputs[1] = exponents;
+    ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, 9));
+    const auto& result = std::get<std::vector<float>> (patch.outputs[0]);
+    for (size_t i = 0; i < bases.size(); ++i)
+    {
+        const auto expected = std::pow (bases[i], exponents[i]);
+        if (std::isnan (expected))
+            EXPECT_TRUE (std::isnan (result[i]));
+        else
+        {
+            EXPECT_EQ (expected, result[i]);
+            EXPECT_EQ (std::signbit (expected), std::signbit (result[i]));
         }
     }
 }
@@ -604,6 +647,12 @@ TEST_F (YdspGeneratedProgramTests, MixedRateFeedbackReturnsTheBankSumAcrossUneve
     ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
     auto& graph = *instance.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 127).wasOk());
+    const auto& report = graph.getExecutionReport();
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    EXPECT_TRUE (report.getUnknownCosts().contains ("optimizerIR"));
+    ASSERT_TRUE (report.getPrepared());
+    EXPECT_EQ (2 * 127 * 2 + 64, report.getPrepared()->maxVoiceFrames);
+    EXPECT_EQ (3 * 127, report.getPrepared()->feedbackVoiceFrames);
     const YdspNoteEvent notes[] {
         { YdspEventShape::noteOn, 0, 0, 1, 0, 60.0f, 1.0f },
         { YdspEventShape::noteOn, 0, 2, 2, 0, 60.0f, 0.5f }
@@ -761,6 +810,12 @@ TEST_F (YdspGeneratedProgramTests, PackedVoiceStepsRespectSharedInputReleaseAndC
     const auto patch = YdspPatch::fromGenerated<YdspVoiceSteps>();
     ASSERT_TRUE (patch.description.kernels.front().batchAutomation);
     check (patch.instantiate());
+#if __has_include("YdspAvx2Voices.h")
+    const auto wide = YdspPatch::fromGenerated<YdspAvx2Voices>();
+    ASSERT_EQ (8, wide.description.kernels.front().batchVoiceWidth);
+    if (asmjit::CpuInfo::host().features().x86().has_avx2())
+        check (wide.instantiate());
+#endif
 #if YUP_EMSCRIPTEN
     const File file ("/data/ydsp/YdspVoiceSteps.ydsp");
 #else

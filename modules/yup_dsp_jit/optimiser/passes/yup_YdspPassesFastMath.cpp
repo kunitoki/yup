@@ -537,19 +537,18 @@ public:
 
     void lowerPow (int a, int b, int lanes, int dst)
     {
-        const auto logA = emitLogCore (absF (a, lanes), lanes);
-        const auto prod = mulF (b, logA, lanes);
-        const auto expVal = emitExpCore (prod, lanes);
-
         const auto zero = constF (0.0f, lanes);
-        const auto aZero = cmpF (YdspIrOp::eqF, a, zero, lanes);
-        const auto bPos = cmpF (YdspIrOp::gtF, b, zero, lanes);
-        const auto bNeg = cmpF (YdspIrOp::ltF, b, zero, lanes);
-        const auto bZero = cmpF (YdspIrOp::eqF, b, zero, lanes);
-        const auto aNeg = cmpF (YdspIrOp::ltF, a, zero, lanes);
+        const auto one = constF (1.0f, lanes);
+        const auto infinity = constF (std::numeric_limits<float>::infinity(), lanes);
+        const auto magnitude = absF (a, lanes);
+        const auto finite = cmpF (YdspIrOp::ltF, magnitude, infinity, lanes);
+        const auto negative = andB (finite, cmpF (YdspIrOp::ltF, a, zero, lanes), lanes);
 
-        auto res = selectF (andB (aZero, bPos, lanes), zero, expVal, lanes);
-        res = selectF (andB (aZero, bNeg, lanes), constF (std::numeric_limits<float>::infinity(), lanes), res, lanes);
+        // The logarithm polynomial assumes normal inputs. Restore log(0),
+        // log(+inf) and log(NaN) before applying the signed exponent.
+        auto logA = selectF (finite, emitLogCore (magnitude, lanes), magnitude, lanes);
+        logA = selectF (cmpF (YdspIrOp::eqF, magnitude, zero, lanes), constF (-std::numeric_limits<float>::infinity(), lanes), logA, lanes);
+        const auto res = emitExpCore (mulF (b, logA, lanes), lanes);
 
         // Test parity without narrowing the exponent to an integer. Beyond
         // 2^24 every finite float32 integer is even.
@@ -559,8 +558,13 @@ public:
         const auto sign = andI (emitBitcastFtoI (a, lanes), constI (std::numeric_limits<int32>::min(), lanes), lanes);
         const auto signedResult = emitBitcastItoF (orI (emitBitcastFtoI (res, lanes), sign, lanes), lanes);
         const auto integerPower = selectF (even, res, signedResult, lanes);
-        const auto fractionalPower = selectF (aNeg, constF (std::numeric_limits<float>::quiet_NaN(), lanes), res, lanes);
-        selectF (bZero, constF (1.0f, lanes), selectF (integral, integerPower, fractionalPower, lanes), lanes, dst);
+        const auto fractionalPower = selectF (negative, constF (std::numeric_limits<float>::quiet_NaN(), lanes), res, lanes);
+        auto power = selectF (integral, integerPower, fractionalPower, lanes);
+        const auto unitLimit = andB (cmpF (YdspIrOp::eqF, magnitude, one, lanes),
+                                     cmpF (YdspIrOp::eqF, absF (b, lanes), infinity, lanes), lanes);
+        power = selectF (unitLimit, one, power, lanes);
+        power = selectF (cmpF (YdspIrOp::eqF, a, one, lanes), one, power, lanes);
+        selectF (cmpF (YdspIrOp::eqF, b, zero, lanes), one, power, lanes, dst);
     }
 
 private:

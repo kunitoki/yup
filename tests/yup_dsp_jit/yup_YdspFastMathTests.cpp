@@ -777,13 +777,19 @@ TEST_F (YdspFastMathTests, PowMatchesLibmAndHandlesZeroBase)
 
 TEST_F (YdspFastMathTests, PowDistinguishesOddEvenAndFractionalExponentsOnNegativeBases)
 {
+    const auto inf = std::numeric_limits<float>::infinity();
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
     const std::vector<float> bases { -2, -2, -2, -2, -2, -2, -1, -1,
-                                     -2, -2, -1, -1, -0.0f, -0.0f, 4, -2, -2 };
+                                     -2, -2, -1, -1, -0.0f, -0.0f, 4, -2,
+                                     inf, -inf, -inf, -inf, -inf, -inf, nan, nan,
+                                     1, 1, -1, -1, -1, 0, -2, 0.5f, -inf };
     const std::vector<float> exps { 3, 4, -3, -4, 0, 1.5f, 16777215, 16777216,
                                     std::nextafter (3.0f, 0.0f), std::nextafter (-4.0f, -5.0f),
-                                    -16777215, -16777216, 3, -3, -0.5f, -0.5f, 5 };
+                                    -16777215, -16777216, 3, -3, -0.5f, -0.5f,
+                                    0.5f, 0.5f, -0.5f, 3, -3, 2, 0, 2,
+                                    nan, inf, inf, -inf, nan, nan, -inf, inf, -0.5f };
 
-    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions(), hostStrictOptions() })
     {
         const auto out = runBinary ("pow (a, b)", bases, exps, options);
         ASSERT_EQ (bases.size(), out.size());

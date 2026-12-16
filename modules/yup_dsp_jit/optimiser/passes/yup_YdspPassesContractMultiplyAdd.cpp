@@ -598,7 +598,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
                 {
                     const auto pos = definedAt[outer.a];
                     const auto mix = insts[pos];
-                    if (mix.op == Op::fmaF && ! mix.keepsSeparateRounding
+                    if (mix.op == Op::fmaF && mix.isContraction && ! mix.keepsSeparateRounding
                         && definedAt[mix.a] < pos && definedAt[mix.b] < pos && definedAt[mix.c] < pos
                         && jmax (depth[mix.a], depth[mix.b]) > jmax (depth[mix.c], depth[outer.b]))
                     {
@@ -614,6 +614,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
                 const auto innerIndex = isFusedOp (outer.op) && outer.c >= 0 ? definedAt[static_cast<size_t> (outer.c)] : -1;
 
                 if (innerIndex < 0 || ! onRecurrencePath[r] || ! isFusedOp (insts[static_cast<size_t> (innerIndex)].op)
+                    || ! outer.isContraction || ! insts[static_cast<size_t> (innerIndex)].isContraction
                     || outer.a == outer.c || outer.b == outer.c || outer.result < 0
                     || ! counts.definedOnce (outer.c) || counts.uses[static_cast<size_t> (outer.c)] != 1
                     || fn.laneCountOf (outer.result) != 1 || fn.laneCountOf (outer.c) != 1)
@@ -659,7 +660,6 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
                     const auto innerB = inner.b;
 
                     inner.op = outer.op;
-                    std::swap (inner.isContraction, outer.isContraction);
                     inner.a = outer.a;
                     inner.b = outer.b;
 
@@ -690,7 +690,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
                 auto& input = block.insts[i - 2];
                 auto& add = block.insts[i - 1];
                 auto& mix = block.insts[i];
-                if (add.op != YdspIrOp::addF || mix.op != YdspIrOp::fmaF || add.result != mix.c
+                if (add.op != YdspIrOp::addF || mix.op != YdspIrOp::fmaF || ! mix.isContraction || add.result != mix.c
                     || input.result != add.b || (input.op != YdspIrOp::subF && input.op != YdspIrOp::fmaF)
                     || ! counts.definedOnce (add.result) || counts.useCount (add.result) != 1
                     || add.keepsSeparateRounding || mix.a == input.result || mix.b == input.result

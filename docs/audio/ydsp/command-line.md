@@ -71,6 +71,13 @@ Diagnostics go to stderr, leaving stdout empty on failure.
   includes block-dependent loop endpoints. Each kernel's `transforms` lists
   `fft` and `ifft` call sites, their frame sizes, whether the plan is bounded
   and the enclosing loop expression. Branches can reduce the actual call count.
+  `executionReport.nodes` describes scheduled instances, voice counts, rate
+  factors, feedback regions, state bytes per voice and float voice scratch
+  channels. Each such channel holds one block, or one sample per voice in
+  feedback. `eventHandlers` lists per-call work separately. Both `graph` and
+  `generate` leave `prepared` null: no host limits or scratch allocations are
+  assumed. `unknownCosts` lists work or storage the report cannot quantify.
+  See [the execution report](language.md#7-realtime-safety-and-the-execution-report).
   `provenRealtimeSafe` describes structural bounds, not a guarantee that a callback meets
   its deadline. Results omit timings and are deterministic for the same
   inputs, compiler and host target; vectorization can differ between CPUs.
@@ -188,11 +195,12 @@ runs them; `yup_add_ydsp_patch` invokes this mode when building.
 | Option | Effect |
 | --- | --- |
 | `--main NAME` | Of a project: the processor or graph to generate, in the place of its `main`. |
+| `--c11-target portable\|avx2` | Four lanes by default. `avx2` allows eight lanes and requires compiling the C file for x86-64 with `-mavx2` or `/arch:AVX2`. No runtime CPU detection. |
 | `--no-fast-math` | Strict numerics, as `fastMath = false` for the JIT. Fast math is on by default, as it is for playback. |
 | `--trace` | Keeps `trace` statements recording. |
 | `--no-vector-math` | Keeps loops calling a transcendental scalar, for targets built without `sleef_library` (WebAssembly, iOS). |
 | `--no-line-directives` | Leaves out the `#line` directives mapping the kernels to the patch. |
-| `--optimization-report` | Prints JSON on stdout after generation: portable target, math mode, IR width, enabled passes, rejected transforms, diagnostics, generation time and UTF-8 kernel source bytes before file newline conversion. `executionReport` uses the same layout as `graph --json` but describes the C11 target's optimized kernels, not the downstream C compiler's output. |
+| `--optimization-report` | Prints JSON on stdout after generation: deployment target, math mode, IR width, enabled passes, rejected transforms, diagnostics, generation time and UTF-8 kernel source bytes before file newline conversion. `executionReport` uses the same layout as `graph --json` but describes the C11 target's optimized kernels, not the downstream C compiler's output. |
 | `--depfile FILE` | Writes the sources the patch was generated from as a rule a build system reads. |
 
 The corresponding library API is `YdspCompiler::generateSource(source, options, path)`

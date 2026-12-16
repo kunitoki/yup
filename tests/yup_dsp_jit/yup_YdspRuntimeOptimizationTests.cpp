@@ -1568,6 +1568,11 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesIntermediateBuffersAndSupportsRepeat
 
         const auto regionBytes = ydspAlignStateBytes (static_cast<size_t> (size) * sizeof (float));
         EXPECT_EQ (2 * regionBytes, graph.getScratchMemorySizeBytes());
+        const auto& costs = graph.getExecutionReport().getPrepared();
+        ASSERT_TRUE (costs);
+        EXPECT_EQ (static_cast<int64> (2 * regionBytes), costs->streamScratchBytes);
+        EXPECT_EQ (static_cast<int64> (regionBytes), costs->isolationBytes);
+        EXPECT_EQ (0, costs->feedbackVoiceFrames);
 
         std::vector<float> input (static_cast<size_t> (size), 2.0f);
         std::vector<float> output (static_cast<size_t> (size));

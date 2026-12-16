@@ -33,7 +33,7 @@
 // these files by `just ydsp_kernel_sources`.
 //
 // YDSP_KERNEL_HAS_SLEEF can be defined to 0 to build without sleef_library:
-// transcendentals of four lanes then call the C library a lane at a time.
+// vector transcendentals then call the C library a lane at a time.
 //
 // Where two targets differ on a corner the language leaves to the target (the
 // operand a float min/max returns for a NaN, the order a lane sum associates
@@ -62,9 +62,12 @@
 #include <smmintrin.h>
 #endif
 
-#if defined(__FMA__) || (defined(_MSC_VER) && ! defined(__clang__) && defined(__AVX2__))
-#define YDSP_KERNEL_HAS_FMA 1
+#if defined(__AVX2__) || defined(__FMA__)
 #include <immintrin.h>
+#endif
+
+#if defined(__FMA__)
+#define YDSP_KERNEL_HAS_FMA 1
 #endif
 
 #elif defined(__aarch64__) || defined(_M_ARM64)
@@ -1010,6 +1013,206 @@ YDSP_KERNEL_F32_LANES_1 (ydsp_f32x4_exp10_u10, powf (10.0f, x[k]))
 #undef YDSP_KERNEL_F32_LANES_3
 #undef YDSP_KERNEL_I32_LANES_1
 #undef YDSP_KERNEL_I32_LANES_2
+
+//==============================================================================
+// Eight lanes are an explicit deployment choice. AVX2 alone does not imply FMA.
+
+#if YDSP_KERNEL_SIMD_SSE2 && defined(__AVX2__)
+
+typedef __m256 ydsp_f32x8;
+typedef __m256i ydsp_i32x8;
+
+#define ydsp_f32x8_load(address) _mm256_loadu_ps (address)
+#define ydsp_f32x8_store(address, a) _mm256_storeu_ps ((address), (a))
+#define ydsp_i32x8_load(address) _mm256_loadu_si256 ((const __m256i*) (address))
+#define ydsp_i32x8_store(address, a) _mm256_storeu_si256 ((__m256i*) (address), (a))
+#define ydsp_f32x8_splat(x) _mm256_set1_ps (x)
+#define ydsp_i32x8_splat(x) _mm256_set1_epi32 (x)
+#define ydsp_f32x8_zero() _mm256_setzero_ps()
+
+#define ydsp_f32x8_add(a, b) _mm256_add_ps ((a), (b))
+#define ydsp_f32x8_sub(a, b) _mm256_sub_ps ((a), (b))
+#define ydsp_f32x8_mul(a, b) _mm256_mul_ps ((a), (b))
+#define ydsp_f32x8_div(a, b) _mm256_div_ps ((a), (b))
+#define ydsp_f32x8_min(a, b) _mm256_min_ps ((a), (b))
+#define ydsp_f32x8_max(a, b) _mm256_max_ps ((a), (b))
+#define ydsp_f32x8_sqrt(a) _mm256_sqrt_ps (a)
+#define ydsp_f32x8_neg(a) _mm256_xor_ps ((a), _mm256_set1_ps (-0.0f))
+#define ydsp_f32x8_abs(a) _mm256_andnot_ps (_mm256_set1_ps (-0.0f), (a))
+#define ydsp_f32x8_floor(a) _mm256_round_ps ((a), _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC)
+#define ydsp_f32x8_ceil(a) _mm256_round_ps ((a), _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC)
+#define ydsp_f32x8_rint(a) _mm256_round_ps ((a), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC)
+
+#define ydsp_f32x8_eq(a, b) _mm256_castps_si256 (_mm256_cmp_ps ((a), (b), _CMP_EQ_OQ))
+#define ydsp_f32x8_ne(a, b) _mm256_castps_si256 (_mm256_cmp_ps ((a), (b), _CMP_NEQ_UQ))
+#define ydsp_f32x8_lt(a, b) _mm256_castps_si256 (_mm256_cmp_ps ((a), (b), _CMP_LT_OQ))
+#define ydsp_f32x8_le(a, b) _mm256_castps_si256 (_mm256_cmp_ps ((a), (b), _CMP_LE_OQ))
+#define ydsp_f32x8_gt(a, b) _mm256_castps_si256 (_mm256_cmp_ps ((a), (b), _CMP_GT_OQ))
+#define ydsp_f32x8_ge(a, b) _mm256_castps_si256 (_mm256_cmp_ps ((a), (b), _CMP_GE_OQ))
+
+#define ydsp_i32x8_add(a, b) _mm256_add_epi32 ((a), (b))
+#define ydsp_i32x8_sub(a, b) _mm256_sub_epi32 ((a), (b))
+#define ydsp_i32x8_mul(a, b) _mm256_mullo_epi32 ((a), (b))
+#define ydsp_i32x8_min(a, b) _mm256_min_epi32 ((a), (b))
+#define ydsp_i32x8_max(a, b) _mm256_max_epi32 ((a), (b))
+#define ydsp_i32x8_and(a, b) _mm256_and_si256 ((a), (b))
+#define ydsp_i32x8_or(a, b) _mm256_or_si256 ((a), (b))
+#define ydsp_i32x8_xor(a, b) _mm256_xor_si256 ((a), (b))
+#define ydsp_i32x8_not(a) _mm256_xor_si256 ((a), _mm256_set1_epi32 (-1))
+#define ydsp_i32x8_shl(a, count) _mm256_sll_epi32 ((a), _mm_cvtsi32_si128 ((count) & 31))
+#define ydsp_i32x8_shr(a, count) _mm256_sra_epi32 ((a), _mm_cvtsi32_si128 ((count) & 31))
+#define ydsp_i32x8_shl_lanes(a, b) _mm256_sllv_epi32 ((a), _mm256_and_si256 ((b), _mm256_set1_epi32 (31)))
+#define ydsp_i32x8_shr_lanes(a, b) _mm256_srav_epi32 ((a), _mm256_and_si256 ((b), _mm256_set1_epi32 (31)))
+#define ydsp_i32x8_eq(a, b) _mm256_cmpeq_epi32 ((a), (b))
+#define ydsp_i32x8_lt(a, b) _mm256_cmpgt_epi32 ((b), (a))
+#define ydsp_i32x8_gt(a, b) _mm256_cmpgt_epi32 ((a), (b))
+#define ydsp_i32x8_ne(a, b) ydsp_i32x8_not (ydsp_i32x8_eq ((a), (b)))
+#define ydsp_i32x8_le(a, b) ydsp_i32x8_not (ydsp_i32x8_gt ((a), (b)))
+#define ydsp_i32x8_ge(a, b) ydsp_i32x8_not (ydsp_i32x8_lt ((a), (b)))
+
+static inline ydsp_i32x8 ydsp_i32x8_ltu (ydsp_i32x8 a, ydsp_i32x8 b)
+{
+    const __m256i bias = _mm256_set1_epi32 (INT32_MIN);
+    return ydsp_i32x8_lt (_mm256_xor_si256 (a, bias), _mm256_xor_si256 (b, bias));
+}
+
+static inline ydsp_i32x8 ydsp_i32x8_select (ydsp_i32x8 mask, ydsp_i32x8 a, ydsp_i32x8 b)
+{
+    return _mm256_or_si256 (_mm256_and_si256 (mask, a), _mm256_andnot_si256 (mask, b));
+}
+
+static inline ydsp_f32x8 ydsp_f32x8_select (ydsp_i32x8 mask, ydsp_f32x8 a, ydsp_f32x8 b)
+{
+    return _mm256_castsi256_ps (ydsp_i32x8_select (mask, _mm256_castps_si256 (a), _mm256_castps_si256 (b)));
+}
+
+#define ydsp_f32x8_from_i32x8(a) _mm256_cvtepi32_ps (a)
+#define ydsp_i32x8_from_f32x8_bounded(a) _mm256_cvttps_epi32 (a)
+#define ydsp_i32x8_cast_f32x8(a) _mm256_castps_si256 (a)
+#define ydsp_f32x8_cast_i32x8(a) _mm256_castsi256_ps (a)
+
+static inline ydsp_i32x8 ydsp_i32x8_from_f32x8 (ydsp_f32x8 a)
+{
+    const __m256i overflow = ydsp_f32x8_ge (a, _mm256_set1_ps (2147483648.0f));
+    return _mm256_and_si256 (_mm256_xor_si256 (_mm256_cvttps_epi32 (a), overflow), ydsp_f32x8_eq (a, a));
+}
+
+static inline ydsp_i32x8 ydsp_i32x8_neg (ydsp_i32x8 a)
+{
+    return ydsp_i32x8_sub (_mm256_setzero_si256(), ydsp_i32x8_max (a, _mm256_set1_epi32 (-INT32_MAX)));
+}
+
+static inline ydsp_i32x8 ydsp_i32x8_abs (ydsp_i32x8 a)
+{
+    return ydsp_i32x8_max (a, ydsp_i32x8_neg (a));
+}
+
+#define YDSP_KERNEL_I32_SAT_8(op)                                                                 \
+    static inline ydsp_i32x8 ydsp_i32x8_##op (ydsp_i32x8 a, ydsp_i32x8 b)                           \
+    {                                                                                              \
+        const __m128i lo = ydsp_i32x4_##op (_mm256_castsi256_si128 (a), _mm256_castsi256_si128 (b)); \
+        const __m128i hi = ydsp_i32x4_##op (_mm256_extracti128_si256 (a, 1), _mm256_extracti128_si256 (b, 1)); \
+        return _mm256_inserti128_si256 (_mm256_castsi128_si256 (lo), hi, 1);                        \
+    }
+
+YDSP_KERNEL_I32_SAT_8 (add_sat)
+YDSP_KERNEL_I32_SAT_8 (sub_sat)
+YDSP_KERNEL_I32_SAT_8 (mul_sat)
+#undef YDSP_KERNEL_I32_SAT_8
+
+#define ydsp_f32x8_extract(a, lane) ydsp_f32x4_extract (_mm256_extractf128_ps ((a), (lane) >> 2), (lane) & 3)
+#define ydsp_f32x8_insert(a, lane, value) _mm256_blend_ps ((a), _mm256_set1_ps (value), 1 << (lane))
+
+static inline ydsp_f32x8 ydsp_f32x8_ramp (float base)
+{
+    return _mm256_add_ps (_mm256_set1_ps (base), _mm256_setr_ps (0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f));
+}
+
+// The AVX2 JIT adds corresponding lanes before reducing adjacent pairs.
+static inline float ydsp_f32x8_reduce_add (ydsp_f32x8 a)
+{
+    return ydsp_f32x4_reduce_add (_mm_add_ps (_mm256_castps256_ps128 (a), _mm256_extractf128_ps (a, 1)));
+}
+
+// The linked SLEEF ABI takes four lanes. Keep its accuracy policy and the
+// same per-lane C library fallback when SLEEF is not linked.
+#define YDSP_KERNEL_LO(a) _mm256_castps256_ps128 (a)
+#define YDSP_KERNEL_HI(a) _mm256_extractf128_ps ((a), 1)
+#define YDSP_KERNEL_JOIN(lo, hi) _mm256_insertf128_ps (_mm256_castps128_ps256 (lo), (hi), 1)
+
+#if YDSP_KERNEL_HAS_FMA
+#define ydsp_f32x8_fma(a, b, c) _mm256_fmadd_ps ((a), (b), (c))
+#define ydsp_f32x8_fmsub(a, b, c) _mm256_fnmadd_ps ((a), (b), (c))
+#define ydsp_f32x8_contract_fma ydsp_f32x8_fma
+#define ydsp_f32x8_contract_fmsub ydsp_f32x8_fmsub
+#else
+#define YDSP_KERNEL_FMA_8(op)                                                                     \
+    static inline ydsp_f32x8 ydsp_f32x8_##op (ydsp_f32x8 a, ydsp_f32x8 b, ydsp_f32x8 c)             \
+    {                                                                                              \
+        const __m128 lo = ydsp_f32x4_##op (YDSP_KERNEL_LO (a), YDSP_KERNEL_LO (b), YDSP_KERNEL_LO (c)); \
+        const __m128 hi = ydsp_f32x4_##op (YDSP_KERNEL_HI (a), YDSP_KERNEL_HI (b), YDSP_KERNEL_HI (c)); \
+        return YDSP_KERNEL_JOIN (lo, hi);                                                          \
+    }
+YDSP_KERNEL_FMA_8 (fma)
+YDSP_KERNEL_FMA_8 (fmsub)
+YDSP_KERNEL_FMA_8 (contract_fma)
+YDSP_KERNEL_FMA_8 (contract_fmsub)
+#undef YDSP_KERNEL_FMA_8
+#endif
+
+#define YDSP_KERNEL_MATH_8_1(op)                                                   \
+    static inline ydsp_f32x8 ydsp_f32x8_##op (ydsp_f32x8 a)                         \
+    {                                                                              \
+        const __m128 lo = ydsp_f32x4_##op (YDSP_KERNEL_LO (a));                     \
+        const __m128 hi = ydsp_f32x4_##op (YDSP_KERNEL_HI (a));                     \
+        return YDSP_KERNEL_JOIN (lo, hi);                                          \
+    }
+#define YDSP_KERNEL_MATH_8_2(op)                                                   \
+    static inline ydsp_f32x8 ydsp_f32x8_##op (ydsp_f32x8 a, ydsp_f32x8 b)          \
+    {                                                                              \
+        const __m128 lo = ydsp_f32x4_##op (YDSP_KERNEL_LO (a), YDSP_KERNEL_LO (b)); \
+        const __m128 hi = ydsp_f32x4_##op (YDSP_KERNEL_HI (a), YDSP_KERNEL_HI (b)); \
+        return YDSP_KERNEL_JOIN (lo, hi);                                          \
+    }
+
+YDSP_KERNEL_MATH_8_1 (sin_u10)
+YDSP_KERNEL_MATH_8_1 (sin_u35)
+YDSP_KERNEL_MATH_8_1 (cos_u10)
+YDSP_KERNEL_MATH_8_1 (cos_u35)
+YDSP_KERNEL_MATH_8_1 (tan_u10)
+YDSP_KERNEL_MATH_8_1 (tan_u35)
+YDSP_KERNEL_MATH_8_1 (asin_u10)
+YDSP_KERNEL_MATH_8_1 (asin_u35)
+YDSP_KERNEL_MATH_8_1 (acos_u10)
+YDSP_KERNEL_MATH_8_1 (acos_u35)
+YDSP_KERNEL_MATH_8_1 (atan_u10)
+YDSP_KERNEL_MATH_8_1 (atan_u35)
+YDSP_KERNEL_MATH_8_1 (sinh_u10)
+YDSP_KERNEL_MATH_8_1 (sinh_u35)
+YDSP_KERNEL_MATH_8_1 (cosh_u10)
+YDSP_KERNEL_MATH_8_1 (cosh_u35)
+YDSP_KERNEL_MATH_8_1 (tanh_u10)
+YDSP_KERNEL_MATH_8_1 (tanh_u35)
+YDSP_KERNEL_MATH_8_1 (asinh_u10)
+YDSP_KERNEL_MATH_8_1 (acosh_u10)
+YDSP_KERNEL_MATH_8_1 (atanh_u10)
+YDSP_KERNEL_MATH_8_1 (exp_u10)
+YDSP_KERNEL_MATH_8_1 (exp2_u10)
+YDSP_KERNEL_MATH_8_1 (exp10_u10)
+YDSP_KERNEL_MATH_8_1 (log_u10)
+YDSP_KERNEL_MATH_8_1 (log_u35)
+YDSP_KERNEL_MATH_8_1 (log10_u10)
+YDSP_KERNEL_MATH_8_2 (pow_u10)
+YDSP_KERNEL_MATH_8_2 (atan2_u10)
+YDSP_KERNEL_MATH_8_2 (atan2_u35)
+YDSP_KERNEL_MATH_8_2 (fmod_u10)
+
+#undef YDSP_KERNEL_MATH_8_1
+#undef YDSP_KERNEL_MATH_8_2
+#undef YDSP_KERNEL_LO
+#undef YDSP_KERNEL_HI
+#undef YDSP_KERNEL_JOIN
+#endif
 
 //==============================================================================
 // What a kernel calls of the runtime. C++ declares them with the types of the

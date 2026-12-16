@@ -38,7 +38,7 @@ protected:
     static constexpr auto i64 = YdspValueType::int64Type;
     static constexpr auto flag = YdspValueType::boolType;
 
-    /** An instruction and what is expected of it: the types of the values it names, and their lanes when some have four. */
+    /** An instruction and what is expected of it: the types and lane counts of the values it names. */
     struct Case
     {
         YdspIrInst instruction;
@@ -727,13 +727,58 @@ TEST_F (YdspCCodegenTests, BlocksAreLabelsAndBranchesAreGotos)
         << compile (fn);
 }
 
-TEST_F (YdspCCodegenTests, ReportsAKernelWidenedBeyondFourLanes)
+TEST_F (YdspCCodegenTests, EightLaneKernelsKeepNarrowValuesAndScalarTails)
+{
+    auto fn = function ({ i32, f32, i32, f32, f32, f32, f32 },
+                        {
+                            inst (YdspIrOp::loadInput, 1, 0, -1, -1, 0),
+                            inst (YdspIrOp::ftoi, 2, 1),
+                            inst (YdspIrOp::storeStateArrayI, -1, 0, 2, -1, 0),
+                            inst (YdspIrOp::sinF, 3, 1),
+                            inst (YdspIrOp::storeOutput, -1, 0, 3, -1, 0),
+                            inst (YdspIrOp::vextractF, 4, 3, -1, -1, 7),
+                            inst (YdspIrOp::vsplat, 5, 4),
+                            inst (YdspIrOp::loadInput, 6, 0, -1, -1, 0),
+                            inst (YdspIrOp::storeOutput, -1, 0, 6, -1, 0),
+                        },
+                        { 1, 8, 8, 8, 1, 4, 1 });
+    fn.vectorized = true;
+    fn.vectorWidth = 8;
+    fn.fastMath = false;
+    const auto code = compile (fn);
+
+    EXPECT_TRUE (hasStatement (code, "ydsp_f32x8 v1 = ydsp_f32x8_zero()"));
+    EXPECT_TRUE (hasStatement (code, "v1 = ydsp_f32x8_load ((in0 + (ptrdiff_t) v0))"));
+    EXPECT_TRUE (hasStatement (code, "v2 = ydsp_i32x8_from_f32x8 (v1)"));
+    EXPECT_TRUE (hasStatement (code, "ydsp_i32x8_store (((int32_t*) (arrays + (0)) + (ptrdiff_t) v0), v2)"));
+    EXPECT_TRUE (hasStatement (code, "v3 = ydsp_f32x8_sin_u10 (v1)"));
+    EXPECT_TRUE (hasStatement (code, "ydsp_f32x8_store ((out0 + (ptrdiff_t) v0), v3)"));
+    EXPECT_TRUE (hasStatement (code, "v4 = ydsp_f32x8_extract (v3, 7)"));
+    EXPECT_TRUE (hasStatement (code, "v5 = ydsp_f32x4_splat (v4)"));
+    EXPECT_TRUE (hasStatement (code, "v6 = *(in0 + (ptrdiff_t) v0)"));
+    EXPECT_TRUE (hasStatement (code, "*(out0 + (ptrdiff_t) v0) = v6"));
+}
+
+TEST_F (YdspCCodegenTests, EightLaneVoiceOperationsUseTheWidthOfTheVector)
+{
+    expectCases ({
+        { inst (YdspIrOp::vinsertF, 1, -1, 0, -1, 7), { f32, f32 }, "v1 = ydsp_f32x8_insert (ydsp_f32x8_zero(), 7, v0);", { 1, 8 } },
+        { inst (YdspIrOp::fmaF, 3, 0, 1, 2), { f32, f32, f32, f32 }, "v3 = ydsp_f32x8_fma (v0, v1, v2);", { 8, 8, 8, 8 } },
+        { inst (YdspIrOp::geF, 2, 0, 1), { f32, f32, flag }, "v2 = ydsp_f32x8_ge (v0, v1);", { 8, 8, 8 } },
+        { inst (YdspIrOp::selectB, 3, 0, 1, 2), { flag, f32, f32, f32 }, "v3 = ydsp_f32x8_select (v0, v1, v2);", { 8, 8, 8, 8 } },
+        { inst (YdspIrOp::vreduceAddF, 1, 0), { f32, f32 }, "v1 = ydsp_f32x8_reduce_add (v0);", { 8, 1 } },
+    });
+}
+
+TEST_F (YdspCCodegenTests, ReportsUnsupportedLaneCounts)
 {
     auto fn = function ({ f32 }, { inst (YdspIrOp::constF, 0) });
     fn.vectorized = true;
-    fn.vectorWidth = 8;
+    fn.vectorWidth = 16;
 
-    EXPECT_EQ ("C codegen: the kernel was vectorized for 8 lanes, a C kernel has four (kernel 'kernel')", failure (fn));
+    EXPECT_EQ ("C codegen: unsupported vector width 16 (kernel 'kernel')", failure (fn));
+    EXPECT_EQ ("C codegen: unsupported vector width 6 (kernel 'kernel')",
+               failure (function ({ f32, f32 }, { inst (YdspIrOp::vsplat, 1, 0) }, { 1, 6 })));
 }
 
 TEST_F (YdspCCodegenTests, ReportsWhatAKernelCanNotReach)
@@ -779,6 +824,8 @@ TEST_F (YdspCCodegenTests, ReportsAnInstructionWithoutACForm)
     EXPECT_EQ ("C codegen: copysign() has lanes (kernel 'kernel')",
                failure (function ({ f32, f32, f32 }, { inst (YdspIrOp::copysignF, 2, 0, 1) }, { 4, 4, 4 })));
 
-    EXPECT_EQ ("C codegen: a lane is addressed outside the four of a value (kernel 'kernel')",
+    EXPECT_EQ ("C codegen: a lane is addressed outside the value (kernel 'kernel')",
                failure (function ({ f32, f32 }, { inst (YdspIrOp::vextractF, 1, 0, -1, -1, 4) }, { 4, 1 })));
+    EXPECT_EQ ("C codegen: a lane is addressed outside the value (kernel 'kernel')",
+               failure (function ({ f32, f32 }, { inst (YdspIrOp::vinsertF, 1, -1, 0, -1, 8) }, { 1, 8 })));
 }

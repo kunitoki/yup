@@ -3914,7 +3914,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
             return true;
 
         case YdspIrOp::copysignF:
-            emitLibmBinary (&::copysignf, &::copysign, inst);
+            floatBinary (inst.op, fp (inst.result), fp (inst.a), fp (inst.b));
             return true;
 
         case YdspIrOp::signF:
@@ -4224,8 +4224,6 @@ void visitNativeSymbols (Visitor&& visitor)
     visitor ("sincos.f32.strict", reinterpret_cast<const void*> (&strictSinCosF32));
     visitor ("round.f32", reinterpret_cast<const void*> (&::roundf));
     visitor ("round.f64", reinterpret_cast<const void*> (static_cast<double (*) (double)> (&::round)));
-    visitor ("copysign.f32", reinterpret_cast<const void*> (&::copysignf));
-    visitor ("copysign.f64", reinterpret_cast<const void*> (static_cast<double (*) (double, double)> (&::copysign)));
     visitor ("emit", reinterpret_cast<const void*> (&ydspCommitOutputEvent));
     visitor ("traceInt", reinterpret_cast<const void*> (&ydspTraceInt));
     visitor ("traceFloat", reinterpret_cast<const void*> (&ydspTraceFloat));
@@ -4354,11 +4352,6 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
                 case YdspIrOp::roundF:
                     fnPtr = useDouble ? reinterpret_cast<void*> (static_cast<double (*) (double)> (&::round))
                                       : reinterpret_cast<void*> (&::roundf);
-                    break;
-
-                case YdspIrOp::copysignF:
-                    fnPtr = useDouble ? reinterpret_cast<void*> (static_cast<double (*) (double, double)> (&::copysign))
-                                      : reinterpret_cast<void*> (&::copysignf);
                     break;
 
                 default:

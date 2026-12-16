@@ -18,6 +18,12 @@ FFT's real sample count (`size`), direction (`inverse` is true for `ifft`)
 and enclosing loop expression (`1` outside loops). These expressions describe
 loop bounds, not measured call counts or processing time.
 
+The generation report also lists scheduled nodes and event handlers. An
+instantiated generated patch exposes node metadata and, after `prepare()`,
+[buffer sizes and queue limits](language.md#7-realtime-safety-and-the-execution-report).
+It does not embed optimizer IR: kernel and handler lists are empty at runtime
+and a graph with nodes cannot pass the IR safety check there.
+
 ## How it works
 
 ```mermaid
@@ -176,6 +182,13 @@ offsets from the start of the entire callback. The processor rebases changes
 and carries the latest position across its internal chunks. Invalid changes
 silence the whole callback and clear MIDI.
 
+MIDI offsets also refer to the full callback. The processor reads the host
+buffer directly, even across chunks, and replaces its contents with the
+patch's output. For allocation-free MIDI storage, prepare for the largest
+callback and reserve `processor.getGraph()->getMidiOutputBufferSizeBytes()`
+bytes in the host `MidiBuffer` after successful preparation. A larger callback
+can accumulate more output than one prepared block and grow either buffer.
+
 A parameter takes its name from `name`, its range from `min`, `max` and `step`,
 its skew from `mid`, its unit from `unit`, and becomes an enumerated one with
 `values`. The parameters of a node are grouped under its name. Each gets a host
@@ -224,11 +237,23 @@ to `params.<id>`, meters included.
 The kernels are optimized twice. The YDSP optimizer does what it does for the
 JIT - it vectorizes loops, runs the voices of a bank together, fuses
 multiply-adds and removes the checks it can prove - and writes the result with
-SIMD intrinsics: SSE2, NEON or WebAssembly SIMD, four lanes on every target. The
+SIMD intrinsics: SSE2, NEON or WebAssembly SIMD, four lanes by default. The
 C compiler then optimizes that, whatever the configuration of the build: a Debug
 application runs the kernels it will ship.
 
-It is given no license to change a result. The kernels are compiled without
+For an x86-64 deployment with AVX2, enable eight-lane loops and voice batches:
+
+```cmake
+yup_add_ydsp_patch (my_synth_patch PATCH "patch/MySynth.ydsp" C11_TARGET avx2)
+```
+
+This sets `generate --c11-target avx2` and compiles only the kernels with
+`-mavx2` or `/arch:AVX2`. In C++, set `options.target = yup::YdspGenerateTarget::avx2`
+and supply the corresponding flag when compiling the generated C. The generator
+can run on any host. AVX2 does not require hardware FMA. There is no runtime
+dispatch: keep `portable` for universal binaries or unknown CPUs.
+
+The C compiler is given no license to change a result. The kernels are compiled without
 contraction or fast math, and call the C library where the patch does: without
 fast math a `float` call is evaluated in `double` and rounded once, as the JIT
 does. A patch generated with `--no-fast-math` renders the samples of the JIT
@@ -239,7 +264,7 @@ place.
 
 | | JIT | Compiled |
 | --- | --- | --- |
-| Lanes | 4, or 8 with AVX2 | 4 |
+| Lanes | 4, or 8 with AVX2 | 4, or up to 8 with `C11_TARGET avx2` |
 | Transcendentals of a vectorized loop | `sleef_library` | `sleef_library`, and the C library on WebAssembly and iOS |
 | Optimized for | The CPU it runs on | The flags the application is built with |
 
@@ -262,7 +287,6 @@ generated code itself.
 
 ## Limits
 
-- Four lanes: an AVX2 host runs bank loops at half the width the JIT gives them.
 - The generated graph's execution report is empty at runtime. The compiler
   collects it only on request during generation and does not export it.
 - Two patches generated as a class of the same name can't be linked in one

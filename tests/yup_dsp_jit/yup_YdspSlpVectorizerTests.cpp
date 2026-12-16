@@ -225,6 +225,9 @@ TEST_F (YdspSlpVectorizerTests, VectorizesContiguousArrayReduction)
     YdspOptimizer optimizer (diagnostics);
     optimizer.setVectorWidth (4);
 
+    EXPECT_FALSE (optimizer.slpVectorize (fn));
+    EXPECT_EQ (3, countOp (fn, YdspIrOp::addF));
+    fn.fastMath = true;
     EXPECT_TRUE (optimizer.slpVectorize (fn));
     EXPECT_TRUE (fn.vectorized);
     EXPECT_EQ (4, fn.vectorWidth);
@@ -285,6 +288,7 @@ TEST_F (YdspSlpVectorizerTests, VectorizesReverbStyleEightParallelCombs)
 {
     // Sample-loop structure: block 0 (preheader), block 1 (header), block 2 (body), block 3 (epilogue).
     YdspIrFunction fn;
+    fn.fastMath = true;
     fn.numInputs = 1;
     fn.numOutputs = 1;
     fn.inputTypes.push_back (YdspValueType::float32Type);
@@ -509,6 +513,7 @@ TEST_F (YdspSlpVectorizerTests, VectorizesCompiledReverbPatchFromSource)
     ASSERT_FALSE (ir->kernels.empty());
 
     auto& fn = *ir->kernels[0];
+    fn.fastMath = true;
 
     YdspOptimizer optimizer (diagnostics);
     optimizer.setVectorWidth (8);
@@ -620,6 +625,7 @@ TEST_F (YdspSlpVectorizerTests, RejectsUnprofitableSingleLevelGatherReduction)
 {
     // DelayTaps shape: 4 distinct inputs multiplied by 4 distinct weights and summed.
     YdspIrFunction fn;
+    fn.fastMath = true;
     fn.numInputs = 1;
     fn.numOutputs = 1;
     fn.inputTypes.push_back (YdspValueType::float32Type);
@@ -702,6 +708,7 @@ TEST_F (YdspSlpVectorizerTests, RejectsGatheredReductionWhoseWeightsAreHoisted)
     ASSERT_FALSE (ir->kernels.empty());
 
     auto& fn = *ir->kernels[0];
+    fn.fastMath = true;
 
     YdspOptimizer optimizer (diagnostics);
     optimizer.setVectorWidth (4);

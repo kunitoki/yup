@@ -312,6 +312,16 @@ inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
     yup_add_ydsp_patch (ydsp_rate_feedback PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspRateFeedback.ydsp")
     list (APPEND target_modules ydsp_voice_steps ydsp_rate_feedback)
 
+    if (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" OR
+        (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"
+         AND NOT CMAKE_GENERATOR_PLATFORM MATCHES "^(ARM|Win32)"))
+        yup_add_ydsp_patch (ydsp_avx2_voices PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspVoiceSteps.ydsp"
+            CLASS_NAME YdspAvx2Voices C11_TARGET avx2)
+        yup_add_ydsp_patch (ydsp_avx2_gain PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTestPatch.ydsp"
+            CLASS_NAME YdspAvx2Gain C11_TARGET avx2 OPTIONS --no-fast-math)
+        list (APPEND target_modules ydsp_avx2_voices ydsp_avx2_gain)
+    endif()
+
     add_library (ydsp_generated_patches INTERFACE)
     target_include_directories (ydsp_generated_patches INTERFACE "${ydsp_generated_dir}")
     list (APPEND target_modules ydsp_generated_patches)

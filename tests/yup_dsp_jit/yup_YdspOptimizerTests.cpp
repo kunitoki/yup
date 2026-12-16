@@ -3523,6 +3523,7 @@ std::unique_ptr<YdspIrProgram> buildNativeIr (StringRef source, YdspDiagnostics&
     YdspOptimizer optimizer (diagnostics);
     optimizer.setVectorizationEnabled (true);
     optimizer.setUnrollingEnabled (true);
+    optimizer.setFastMath (true);
     optimizer.setReductionSplittingEnabled (splitReductions);
 
     return optimizer.build (*analyzed);

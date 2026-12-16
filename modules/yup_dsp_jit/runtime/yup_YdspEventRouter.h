@@ -86,6 +86,7 @@ public:
     void ingestUmp (YdspUmpEvent event);
 
     YdspUmpOutput* umpOut = nullptr; /**< Borrowed only while processing a block. */
+    int midiOutputOrigin = 0; /**< Host frame of this chunk; internal events stay chunk-relative. */
 
     //==============================================================================
     /** Routes a single MIDI message in chronological input order. */

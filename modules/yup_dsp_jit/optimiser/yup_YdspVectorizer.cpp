@@ -1510,13 +1510,16 @@ private:
         const auto step = newValue (YdspValueType::int32Type, 1);
         preheaderInsts.push_back ({ YdspIrOp::constI, step, -1, -1, -1, -1, 0.0, lanes });
 
-        for (auto& reduction : reductions)
+        if (fn.fastMath && ! reductions.empty())
         {
             const auto zero = newValue (YdspValueType::float32Type, 1);
             preheaderInsts.push_back ({ YdspIrOp::constF, zero, -1, -1, -1, -1, 0.0 });
 
-            reduction.vectorAcc = newValue (YdspValueType::float32Type, lanes);
-            preheaderInsts.push_back ({ YdspIrOp::vsplat, reduction.vectorAcc, zero });
+            for (auto& reduction : reductions)
+            {
+                reduction.vectorAcc = newValue (YdspValueType::float32Type, lanes);
+                preheaderInsts.push_back ({ YdspIrOp::vsplat, reduction.vectorAcc, zero });
+            }
         }
 
         std::vector<YdspIrInst> newBody;
@@ -1582,11 +1585,27 @@ private:
             {
                 if (reduction->addIndex == static_cast<int> (j))
                 {
+                    const int addends = splatOf (reduction->addend);
+                    if (! fn.fastMath)
+                    {
+                        // Compute independent terms in parallel but add each to the scalar seed in order.
+                        int sum = reduction->accumulator;
+                        for (int lane = 0; lane < lanes; ++lane)
+                        {
+                            const int term = newValue (YdspValueType::float32Type, 1);
+                            const int next = lane + 1 == lanes ? inst.result : newValue (YdspValueType::float32Type, 1);
+                            newBody.push_back ({ YdspIrOp::vextractF, term, addends, -1, -1, lane });
+                            newBody.push_back ({ YdspIrOp::addF, next, sum, term });
+                            sum = next;
+                        }
+                        continue;
+                    }
+
                     inst.a = reduction->vectorAcc;
-                    inst.b = splatOf (reduction->addend);
+                    inst.b = addends;
                     fn.valueLanes[static_cast<size_t> (inst.result)] = lanes;
                 }
-                else
+                else if (fn.fastMath)
                 {
                     inst.result = reduction->vectorAcc;
                 }
@@ -1666,6 +1685,9 @@ private:
         }
 
         keepLaneRoundingInDistributedRemainder (oldBody);
+
+        if (! fn.fastMath)
+            return;
 
         std::vector<YdspIrInst> reduceOnExit;
 

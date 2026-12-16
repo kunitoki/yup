@@ -27,6 +27,7 @@
 
 // Generated from patch/YdspTestPatch.ydsp when building, by tests/CMakeLists.txt
 #if YUP_MODULE_AVAILABLE_yup_audio_processors && __has_include("YdspTestPatch.h")
+#include "yup_YdspAllocationCounter.h"
 #include "YdspTestPatch.h"
 #include "YdspSamplerPatch.h"
 #include "YdspTransportPatch.h"
@@ -312,6 +313,44 @@ TEST_F (YdspProcessorTests, RendersBlocksLongerThanTheOnePreparedFor)
 
     ASSERT_EQ (1, midi.getNumEvents());
     EXPECT_EQ (230, (*midi.begin()).samplePosition);
+}
+
+TEST_F (YdspProcessorTests, PreservesMidiOrderAndHostStorageAcrossChunks)
+{
+    processor->prepareToPlay (AudioSpec (48000.0f, 63, numChannels));
+    midi.ensureSize (8192);
+    const auto* storage = midi.data.begin();
+    std::array<uint8, 4096> payload {};
+    midi.addEvent (MidiMessage::createSysExMessage (payload.data(), static_cast<int> (payload.size())), 63);
+    const int offsets[] { 0, 62, 63, 63, 189, 255 };
+    int pitch = 48;
+    for (const auto offset : offsets)
+        midi.addEvent (MidiMessage::noteOn (1, pitch++, 0.5f), offset);
+
+    fillInput (0.5f, 0.5f);
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    test::YdspAllocationCounter allocations;
+    allocations.start();
+#endif
+    process();
+#if YUP_ENABLE_ALLOCATION_HOOKS
+    EXPECT_EQ (0u, allocations.stop());
+#endif
+
+    EXPECT_EQ (1u, processor->getGraph()->getDroppedEventCount());
+    EXPECT_EQ (storage, midi.data.begin());
+    ASSERT_EQ (std::size (offsets), static_cast<size_t> (midi.getNumEvents()));
+    size_t index = 0;
+    for (const auto event : midi)
+    {
+        EXPECT_EQ (offsets[index], event.samplePosition);
+        EXPECT_EQ (60 + static_cast<int> (index), event.getMessage().getNoteNumber());
+        ++index;
+    }
+
+    midi.clear();
+    process();
+    EXPECT_TRUE (midi.isEmpty());
 }
 
 TEST_F (YdspProcessorTests, ReadsAndWritesBusViewsWhenTheHostGivesThem)

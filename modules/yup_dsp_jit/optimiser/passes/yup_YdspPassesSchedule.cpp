@@ -86,7 +86,6 @@ int scheduleLatencyOf (YdspIrOp op) noexcept
         case YdspIrOp::fmodF:
         case YdspIrOp::atan2F:
         case YdspIrOp::roundF:
-        case YdspIrOp::copysignF:
             return 20;
 
         default:

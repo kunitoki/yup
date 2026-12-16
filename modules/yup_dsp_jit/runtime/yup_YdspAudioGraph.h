@@ -128,7 +128,8 @@ public:
         Must be called before process() (once per sample rate / block size).
         Sample rate must be finite and positive, including at each node's
         processing rate after conversion to float. Block size and all event
-        capacities must be positive. Invalid arguments leave the graph unchanged.
+        capacities must be positive. The output reservation must fit a MidiBuffer.
+        Invalid arguments leave the graph unchanged.
         Call only while processing and control access are stopped.
 
         @param maxEventsPerVoicePerBlock  fixed capacity of each voice's
@@ -498,7 +499,8 @@ public:
     size_t getScratchMemorySizeBytes() const noexcept;
 
     //==============================================================================
-    /** Returns the optimizer's worst-case execution report. */
+    /** Returns the graph's structural report, with limits and buffer sizes
+        updated by prepare(). Generated patches have no optimizer IR. */
     const YdspExecutionReport& getExecutionReport() const noexcept;
 
     /** Returns the diagnostics produced during compilation (empty on success). */
@@ -507,6 +509,7 @@ public:
 private:
     friend class YdspCompiler;
     friend class YdspPatch;
+    friend class YdspProcessor;
 
     using Node = detail::YdspGraphNode;
     using StreamConnection = detail::YdspStreamConnection;
@@ -540,6 +543,8 @@ private:
     void planScratch();
     void prepareOutputIsolation (int maxBlockSize);
     void prepareBatchKernels (int maxBlockSize);
+    void describePreparation (YdspPreparedReport& costs) const noexcept;
+    std::optional<int> midiOutputBytes (int requestedSlots) const noexcept;
 
     //==============================================================================
     // Processing: one block
@@ -552,10 +557,17 @@ private:
         uint64 id = 0;
     };
 
+    struct MidiWindow
+    {
+        MidiBufferIterator first, last;
+        int origin = 0;
+    };
+
     uint64 enqueueEvent (ScheduledEvent event) noexcept;
-    void ingestEvents (const YdspProcessRequest& request);
+    YdspProcessResult processInternal (const YdspProcessRequest& request, const MidiWindow& window);
+    void ingestEvents (const YdspProcessRequest& request, const MidiWindow& window);
     YdspProcessResult checkRequest (const YdspProcessRequest& request);
-    void queueBlockEvents (const YdspProcessRequest& request);
+    void queueBlockEvents (const YdspProcessRequest& request, const MidiWindow& window);
     void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
     void processFeedbackRegion (Span<const int> region, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
 
@@ -601,7 +613,9 @@ private:
                                  MidiBuffer* midiOut);
     void processNodeWithSplits (Node& node, YdspKernelContext& ctx, int blockSize);
     void runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, const int* voices, size_t count, int blockSize);
-    void runNodeVoice (Node& node, YdspKernelContext& ctx, int voice, int blockSize, bool clearIdlePolyScratch = false);
+    void runNodeVoice (Node& node, YdspKernelContext& ctx, int voice, int blockSize, bool awake, bool clearIdlePolyScratch = false);
+    bool runVoiceWithEvents (Node& node, YdspKernelContext& ctx, int blockSize, bool awake);
+    void runAutomationSpans (Node& node, YdspKernelContext& ctx, int blockSize, void* const* batchOutputs);
     void runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic, void* const* batchOutputs = nullptr);
     bool voiceIsIdle (const Node& node, int voice) const noexcept;
     void clearVoiceSpan (Node& node, int offset, int length, bool polyphonic);

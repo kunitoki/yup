@@ -40,9 +40,9 @@ EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes,
         return a % b; // JS % matches C fmod for finite values
     }
 
-    function jsCopysign (a, b)
+    function jsPow (a, b)
     {
-        return (b < 0 || Object.is (b, -0)) ? -Math.abs (a) : Math.abs (a);
+        return a === 1 || (a === -1 && Math.abs (b) === Infinity) ? 1 : Math.pow (a, b);
     }
 
     function buildEnv ()
@@ -62,8 +62,8 @@ EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes,
         };
 
         var binary = {
-            pow: Math.pow, atan2: Math.atan2,
-            fmod: jsFmod, copysign: jsCopysign
+            pow: jsPow, atan2: Math.atan2,
+            fmod: jsFmod
         };
 
         var env = { memory: memory };
