@@ -463,6 +463,7 @@
         // A document that stops loading keeps the interface it had, with its problems listed under it, after what
         // its host could not give the tool
         shown = report.hasInterface ? { message: message, report: report } : undefined;
+        vscode.postMessage ({ type: "displayed", sequence: message.sequence, hasInterface: report.hasInterface });
         stage.classList.toggle ("idle", ! report.hasInterface);
         showText (note, report.status === "nothing" ? "Nothing to preview: " + report.message + "." : "");
         told = (message.notes || []).map (text => "warning: " + text).concat (lines, errors.map (named));
@@ -869,8 +870,10 @@
             agentCall (message);
         else if (message.type === "caret")
             caretMoved (message);
-        else if (message.type === "note" && ! failed)
+        else if (message.type === "note" && ! failed) {
+            waiting = undefined;
             showNote (message.text);
+        }
     });
 
     target.addEventListener ("change", () => choose ("target", target.value));

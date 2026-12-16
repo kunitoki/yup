@@ -180,6 +180,7 @@ endmacro()
 
 function (_yup_glob_recurse folder output_variable)
     file (GLOB_RECURSE all_files "${folder}")
+    list (FILTER all_files EXCLUDE REGEX "/node_modules/")
 
     set (non_hidden_files "")
     foreach (item ${all_files})

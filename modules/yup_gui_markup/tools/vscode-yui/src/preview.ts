@@ -3,7 +3,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { collectDocumentFiles, isNamedBy, noteMissingFiles, realPathOf } from "./documentFiles";
 import { toolColumnOf } from "./positions";
-import { maximumSize, PreviewModule, previewPage, zoomLevels } from "./previewPage";
+import { keepPreview, maximumSize, PreviewModule, previewPage, zoomLevels } from "./previewPage";
 import { unsentFiles, YuiAgentAnswer, YuiToolFile } from "./tool";
 
 export interface PreviewHost {
@@ -100,6 +100,8 @@ export class YuiPreview {
     private typingTimer: NodeJS.Timeout | undefined;
     private zoom = "fit";
     private shown: string | undefined;
+    private displayed: string | undefined;
+    private lastShow: { sequence: number; key: string } | undefined;
     private modelsFile: string | undefined;
     private sought: ReadonlySet<string> = new Set<string> ();
     private ready = false;
@@ -310,12 +312,16 @@ export class YuiPreview {
         if (record["type"] === "ready") {
             // A page that was loaded again, as one moved to another window is, has none of the files
             this.sent.clear ();
+            this.displayed = this.lastShow = undefined;
             this.ready = true;
 
             for (const started of this.startWaiters.splice (0))
                 started (true);
 
             void this.render ();
+        }
+        else if (record["type"] === "displayed" && this.lastShow !== undefined && record["sequence"] === this.lastShow.sequence) {
+            this.displayed = record["hasInterface"] === true ? this.lastShow.key : undefined;
         }
         else if (record["type"] === "agentResult" && typeof id === "number") {
             const call = this.agentCallEnded (id);
@@ -381,6 +387,8 @@ export class YuiPreview {
     }
 
     private renderSoon (): void {
+        // An edit also invalidates in-flight outlines during the debounce, including edits to imports.
+        ++this.sequence;
         this.cancelTyping ();
 
         this.typingTimer = setTimeout (() => {
@@ -455,8 +463,14 @@ export class YuiPreview {
         const target: PreviewTarget | undefined = targets.find (candidate => candidate.id === this.targets.get (key)) ?? targets[0];
         const hosts = target !== undefined && target.drawing.length > 0 ? strings (outline?.["hosts"]) : [];
 
-        if (sequence !== this.sequence || this.panel === undefined)
+        if (sequence !== this.sequence || this.panel === undefined || document !== this.document)
             return;
+
+        if (target === undefined && keepPreview (key, this.displayed, outline))
+            return;
+
+        if (target === undefined || key !== this.displayed)
+            this.displayed = this.lastShow = undefined;
 
         this.panel.title = `YUI Preview: ${path.basename (document.uri.fsPath)}`;
         this.shown = target === undefined ? undefined : `${key} ${target.id}`;
@@ -511,8 +525,10 @@ export class YuiPreview {
 
         const files = this.unsent (collected.files);
 
+        this.lastShow = { sequence, key };
         this.post ({
             type: "show",
+            sequence,
             main: collected.main,
             models: collected.models,
             modelsFile: modelsFile === undefined ? "" : path.basename (modelsFile),

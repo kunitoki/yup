@@ -81,6 +81,7 @@ interface StateMessage {
 
 /** What to show: the files of a document, and what of it. */
 interface ShowMessage {
+    sequence: number;
     main: string;
     models: string;
     modelsFile: string;
