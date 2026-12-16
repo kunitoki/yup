@@ -78,6 +78,24 @@ Use finite `float32` or `float64` arguments of the same width. Results have
 that width too. For `float64` offsets, pass `float64 (sampleRate)`. The
 functions do not check domains or guard against overflow or underflow.
 
+## MIDI controls and velocity
+
+Copy `midi/Conversions.ydsp` from `examples/graphics/data/synths/` and
+`import midi.Conversions as convert;`. The helpers accept `float32` or
+`float64` values and clamp the input to its valid range.
+
+```ydsp
+let bend = convert.pitchBendToSemitones (wheel, 12.0);
+let amount = convert.controllerToNormalized (cc);
+let gain = convert.velocityCurve (velocity, 2.0);
+```
+
+Raw wheel values 0, 8192 and 16383 give exactly -12, 0 and +12 semitones
+here. YDSP pitch-bend events already carry semitones. A raw controller
+value of 127 gives 1.0. For normalized note velocity, use exponent 2 for a
+squared response, 0.5 for a square root or 1 for linear. Nonpositive
+exponents also select linear response.
+
 ## Fractional delays
 
 Copy `examples/graphics/data/synths/math/Interpolation.ydsp` to
@@ -193,6 +211,31 @@ longer responses are truncated, and unbound channels produce silence.
 Changing `slot` or `channel` preserves input history. Reset clears it.
 Direct convolution adds no buffering latency and costs one multiply per
 tap per sample. Use it for short filters, not long reverb tails.
+
+## Partitioned convolution
+
+For up to 1024 taps, use `fx/PartitionedConvolution.ydsp`. Bind the impulse
+response at the processing rate before rendering. `Slot` and `Channel` are
+compile-time choices. Reset the graph after replacing the response to clear
+the cached spectra, input history and overlap.
+
+```ydsp
+import fx.PartitionedConvolution as fx;
+
+graph Cabinet {
+    node filter = fx.PartitionedConvolution (Slot = 0, Channel = 0);
+    input filter.in;
+    output filter.out;
+}
+```
+
+The filter adds **128 samples of latency** regardless of host block size.
+It transforms one 128-tap partition per hop for the first eight hops, just
+before that partition first contributes. Short responses are zero-padded;
+frames beyond 1024 are ignored. Each hop multiplies the eight spectra by
+the corresponding input spectra, sums them and runs one 256-point `ifft`.
+Overlap-add carries the second half into the next hop. Feed zeros after the
+input ends to hear the tail.
 
 ## Wavetable playback
 
@@ -504,6 +547,23 @@ the original stereo image or above `1` to widen it. The gain is not clamped:
 To process the channels separately, `encodeMidSide (left, right)` returns
 the mid `(left + right) / 2` and side `(left - right) / 2`. Call
 `decodeMidSide (mid, side)` to recover left and right.
+
+## Horizontal ambisonics
+
+Copy `math/Ambisonics.ydsp` from `examples/graphics/data/synths/` and
+`import math.Ambisonics as ambi;`. In `process`, encode a mono source and
+decode the horizontal sound field to stereo:
+
+```ydsp
+let (w, y, x) = ambi.encodeHorizontal (mono, azimuth);
+let (left, right) = ambi.decodeStereo (w, y, x);
+```
+
+Azimuth is in radians, from front (+X) toward left (+Y). The encoder uses
+first-order SN3D normalization and ACN channels 0, 1 and 3, omitting the
+silent vertical channel. For multiple sources, sum each component before
+decoding. The decoder uses two unit-peak cardioids aimed 45 degrees left
+and right of front.
 
 ## Oscillators and envelopes
 

@@ -92,6 +92,10 @@ class CompilerCliTests(unittest.TestCase):
             dict(operation=op, size=128, bounded=True, iterationExpression=kernel["iterationExpression"])
             for op in ("fft", "ifft")
         ])
+        generated = self.invoke("generate", "Spectrum.ydsp", "--output", "generated", "--optimization-report")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        exported = json.loads(generated.stdout)["executionReport"]["kernels"][0]
+        self.assertEqual(exported["transforms"], kernel["transforms"])
 
     def test_graph_selects_project_main_and_rejects_invalid_inputs(self):
         result = self.invoke("graph", "Patch.ydsp-project", "--main", "Gain")
@@ -608,6 +612,50 @@ class CompilerCliTests(unittest.TestCase):
             signature = help_result["signatures"][0]
             self.assertEqual(signature["label"], label)
             self.assertEqual([p["label"] for p in signature["parameters"]], args)
+
+    def test_lsp_completion_filters_helpers_in_unsaved_scopes(self):
+        (self.root / "Patch.ydsp-project").write_text(self.manifest.replace("lib/Gain.ydsp]", "lib/Gain.ydsp, lib/Math.ydsp]"))
+        document = {"uri": (self.root / "Main.ydsp").as_uri()}
+        library = {"uri": (self.root / "lib/Gain.ydsp").as_uri()}
+        source = ("import lib.Gain as g;\n"
+                  "func scale (x: float) : float { return x; }\n"
+                  "func scale (x: int) : int { return x; }\n"
+                  "processor Other { func scatter (x: float) : float { return x; } process {} }\n"
+                  "processor Test {\n"
+                  "    func scan (x: float) : float { return g.scale(x); }\n"
+                  "    process { /* 🎵 */ let y = scale(1.0); // sc\n} }")
+        helper = "import Math; func scale<T> (x: T) : T { return x; } func twice (x: float) : float { return x + x; }"
+
+        def complete(number, line, prefix):
+            return {"id": number, "method": "textDocument/completion", "params": {
+                "textDocument": document, "position": {"line": line, "character": len(prefix.encode("utf-16-le")) // 2}}}
+
+        call = source.splitlines()[5].split("scale")[0]
+        expression = source.splitlines()[6]
+        changed = call + "Math.sq"
+        responses = self.lsp([
+            {"method": "textDocument/didOpen", "params": {"textDocument": {**document, "version": 1, "text": source}}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {**library, "version": 1, "text": helper}}},
+            complete(1, 6, expression.split("scale")[0] + "sc"),
+            complete(2, 6, expression),
+            complete(3, 5, call),
+            complete(4, 5, call + "sc"),
+            {"method": "textDocument/didChange", "params": {"textDocument": {**library, "version": 2},
+                                                            "contentChanges": [{"text": helper.replace("scale", "score")}]}},
+            complete(5, 5, call + "sc"),
+            {"method": "textDocument/didOpen", "params": {"textDocument": {
+                "uri": (self.root / "lib/Math.ydsp").as_uri(), "version": 1,
+                "text": "func square (x: float) : float { return x * x; }"}}},
+            {"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 2},
+                                                            "contentChanges": [{"text": "\n".join(source.splitlines()[:5] + [changed])}]}},
+            complete(6, 5, changed),
+            {"method": "textDocument/didClose", "params": {"textDocument": library}},
+            complete(7, 5, call),
+            {"method": "exit"},
+        ])
+        labels = {r["id"]: sorted(item["label"] for item in r["result"]) for r in responses if "id" in r}
+        self.assertEqual(labels, {1: ["scale", "scan"], 2: [], 3: ["scale", "twice"], 4: ["scale"],
+                                  5: ["score"], 6: ["square"], 7: []})
 
     def test_lsp_signature_help_tracks_nested_calls_and_unsaved_overloads(self):
         document = {"uri": (self.root / "Functions.ydsp").as_uri()}

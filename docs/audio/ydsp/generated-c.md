@@ -11,6 +11,13 @@ Generated C11 calls `fft` and `ifft` through the kernel context. The graph
 prepares one `FFTProcessor<float>` per transform size per node, just as for
 live patches. No compiler or C++ FFT headers are needed in the C source.
 
+Set `YdspGenerateOptions::emitOptimizationReport` before generation, then read
+`compiler.getOptimizationReport().executionReport.getKernels()`. Each kernel
+reports a structural `iterationExpression`. Its `transforms` list gives each
+FFT's real sample count (`size`), direction (`inverse` is true for `ifft`)
+and enclosing loop expression (`1` outside loops). These expressions describe
+loop bounds, not measured call counts or processing time.
+
 ## How it works
 
 ```mermaid
@@ -250,8 +257,8 @@ generated code itself.
 ## Limits
 
 - Four lanes: an AVX2 host runs bank loops at half the width the JIT gives them.
-- The optimization report of a graph is empty: it describes decisions of the
-  compiler, which is not there.
+- The generated graph's execution report is empty at runtime. The compiler
+  collects it only on request during generation and does not export it.
 - Two patches generated as a class of the same name can't be linked in one
   binary.
 - With the Visual C++ compiler, Debug builds optimize the kernels through

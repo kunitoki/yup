@@ -576,6 +576,64 @@ TEST (YdspJitGraphTests, RangesMapLinearlyAndClampNormalizedValues)
     check.operator()<double> ("float64");
 }
 
+TEST (YdspJitGraphTests, MidiConversionsPreserveBendEndpointsAndShapeVelocity)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    const auto check = [&]<typename Sample> (const char* type)
+    {
+        SCOPED_TRACE (type);
+        const auto source = String (R"YDSP(
+            import midi.Conversions as convert;
+            processor Probe {
+                input stream Scalar wheel, cc, velocity, exponent;
+                output stream Scalar bend, normalized, gain;
+                process {
+                    bend = convert.pitchBendToSemitones (wheel, Scalar (12));
+                    normalized = convert.controllerToNormalized (cc);
+                    gain = convert.velocityCurve (velocity, exponent);
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.wheel; input p.cc; input p.velocity; input p.exponent;
+                output p.bend; output p.normalized; output p.gain;
+            }
+        )YDSP").replace ("Scalar", type);
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, synths.getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+        constexpr int frames = 7;
+        ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+        const Sample wheel[] { -1, 0, 4096, 8192, 12288, 16383, 16384 };
+        const Sample cc[] { -1, 0, 1, 64, 126, 127, 128 };
+        const Sample velocity[] { -1, 0, 0.5, 0.25, 0.75, 1, 2 };
+        const Sample exponent[] { 2, 0.5, 2, 0.5, 0, 2, 2 };
+        const YdspInputBuffer inputs[] { Span<const Sample> (wheel), Span<const Sample> (cc), Span<const Sample> (velocity), Span<const Sample> (exponent) };
+        std::array<Sample, frames> bend {}, normalized {}, gain {};
+        YdspOutputBuffer outputs[] { Span<Sample> (bend), Span<Sample> (normalized), Span<Sample> (gain) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+
+        EXPECT_EQ (-12, bend[0]);
+        EXPECT_EQ (-12, bend[1]);
+        EXPECT_EQ (-6, bend[2]);
+        EXPECT_EQ (0, bend[3]);
+        EXPECT_NEAR (12.0 * 4096 / 8191, bend[4], 1e-6);
+        EXPECT_EQ (12, bend[5]);
+        EXPECT_EQ (12, bend[6]);
+        for (size_t i = 0; i < frames; ++i)
+            EXPECT_NEAR (std::clamp (cc[i] / 127.0, 0.0, 1.0), normalized[i], 1e-7);
+        EXPECT_EQ ((std::array<Sample, frames> { 0, 0, 0.25, 0.5, 0.75, 1, 1 }), gain);
+    };
+
+    check.operator()<float> ("float32");
+    check.operator()<double> ("float64");
+}
+
 TEST (YdspJitGraphTests, SlewLimitsEachDirectionAtTheExplicitRateWithoutOvershoot)
 {
     const auto synths = yup::test::patches::exampleSynthsFolder();

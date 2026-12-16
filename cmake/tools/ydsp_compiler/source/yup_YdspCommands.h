@@ -24,8 +24,13 @@
 namespace yup
 {
 class File;
+class var;
 class YdspCompiler;
+class YdspExecutionReport;
 } // namespace yup
+
+/** Serializes the optimized kernels for graph inspection and C11 generation. */
+yup::var describeYdspExecution (const yup::YdspExecutionReport& report);
 
 /** Writes the input, source and sample dependencies of the last compilation. */
 bool writeYdspDependencyFile (const yup::File& dependencyFile, const yup::File& target, const yup::File& input, const yup::YdspCompiler& compiler);

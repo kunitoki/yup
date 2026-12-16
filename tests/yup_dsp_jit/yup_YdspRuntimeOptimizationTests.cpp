@@ -208,6 +208,68 @@ TEST_F (YdspRuntimeOptimizationTests, SaturationMatchesHardAndCubicCurvesAtBothW
     }
 }
 
+TEST_F (YdspRuntimeOptimizationTests, HorizontalAmbisonicsMatchesCardinalAxesAndStereoCardioids)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    auto compiled = compiler.compile (R"YDSP(
+        import math.Ambisonics as ambi;
+        processor Probe {
+            input stream mono, azimuth;
+            output stream omni, lateral, forward, left, right;
+            process {
+                let (w, y, x) = ambi.encodeHorizontal (mono, azimuth);
+                let (l, r) = ambi.decodeStereo (w, y, x);
+                omni = w;
+                lateral = y;
+                forward = x;
+                left = l;
+                right = r;
+            }
+        }
+        graph G {
+            node p = Probe;
+            input p.mono;
+            input p.azimuth;
+            output p.omni;
+            output p.lateral;
+            output p.forward;
+            output p.left;
+            output p.right;
+        }
+    )YDSP", strictOptions(), synths.getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    constexpr auto q = MathConstants<float>::pi / 4;
+    constexpr std::array<float, 8> angles { 0, 2 * q, -2 * q, 4 * q, q, -q, 3 * q, -3 * q };
+    constexpr std::array<float, 8> mono { 1, 1, 1, 1, -0.5f, -0.5f, 1, 1 };
+    ASSERT_TRUE (graph.prepare (48000.0, angles.size()).wasOk());
+    std::array<float, angles.size()> w {}, y {}, x {}, left {}, right {};
+    const YdspInputBuffer inputs[] { Span<const float> (mono), Span<const float> (angles) };
+    YdspOutputBuffer outputs[] { Span<float> (w), Span<float> (y), Span<float> (x), Span<float> (left), Span<float> (right) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, angles.size() }));
+
+    EXPECT_EQ (mono, w);
+    constexpr std::array<float, 4> lateral { 0, 1, -1, 0 };
+    constexpr std::array<float, 4> forward { 1, 0, 0, -1 };
+    for (size_t i = 0; i < lateral.size(); ++i)
+    {
+        EXPECT_NEAR (lateral[i], y[i], 1e-6f);
+        EXPECT_NEAR (forward[i], x[i], 1e-6f);
+    }
+
+    // On axis, perpendicular and opposite each virtual microphone.
+    constexpr std::array<float, 4> expectedLeft { -0.5f, -0.25f, 0.5f, 0 };
+    constexpr std::array<float, 4> expectedRight { -0.25f, -0.5f, 0, 0.5f };
+    for (size_t i = 0; i < expectedLeft.size(); ++i)
+    {
+        EXPECT_NEAR (expectedLeft[i], left[i + 4], 1e-6f);
+        EXPECT_NEAR (expectedRight[i], right[i + 4], 1e-6f);
+    }
+}
+
 TEST_F (YdspRuntimeOptimizationTests, LargeScalarBankPreservesUpdatesAcrossSamplesAndReset)
 {
     String source = "processor Bank { output stream out; state int count = 0; ";

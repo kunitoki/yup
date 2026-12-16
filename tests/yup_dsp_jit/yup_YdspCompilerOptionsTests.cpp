@@ -162,6 +162,46 @@ TEST (YdspCompilerOptionsTests, DisablingTheReportAvoidsReportCollection)
     EXPECT_TRUE (optimizationReport.cacheDecision.isEmpty());
 }
 
+TEST (YdspCompilerOptionsTests, C11GenerationReportsTransformSitesOnlyWhenRequested)
+{
+    const auto source = R"YDSP(
+        processor Spectrum {
+            output stream out;
+            state float samples[64], bins[128];
+            process block {
+                fft (samples, bins);
+                for n in 0..blockSize {
+                    ifft (bins, samples);
+                    out[n] = samples[0];
+                }
+            }
+        }
+        graph G { output stream y; node s = Spectrum; connection { s.out -> y; } }
+    )YDSP";
+
+    YdspCompiler compiler;
+    YdspGenerateOptions options;
+    options.className = "SpectrumProgram";
+    options.emitOptimizationReport = true;
+    ASSERT_TRUE (compiler.generateSource (source, options).wasOk()) << compiler.getDiagnostics().toString();
+
+    const auto& kernels = compiler.getOptimizationReport().executionReport.getKernels();
+    ASSERT_EQ (1u, kernels.size());
+    EXPECT_EQ ("blockSize", kernels[0].iterationExpression);
+    const auto& transforms = kernels[0].transforms;
+    ASSERT_EQ (2u, transforms.size());
+    EXPECT_EQ (64, transforms[0].size);
+    EXPECT_FALSE (transforms[0].inverse);
+    EXPECT_EQ ("1", transforms[0].iterationExpression);
+    EXPECT_EQ (64, transforms[1].size);
+    EXPECT_TRUE (transforms[1].inverse);
+    EXPECT_EQ ("blockSize", transforms[1].iterationExpression);
+
+    options.emitOptimizationReport = false;
+    ASSERT_TRUE (compiler.generateSource (source, options).wasOk()) << compiler.getDiagnostics().toString();
+    EXPECT_TRUE (compiler.getOptimizationReport().executionReport.getKernels().empty());
+}
+
 TEST (YdspCompilerOptionsTests, ScalarFloat32ExpInlinePathIsUsedUnderFastMathOnAArch64)
 {
 #if ASMJIT_ARCH_ARM

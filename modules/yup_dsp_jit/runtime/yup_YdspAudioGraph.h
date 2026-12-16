@@ -115,8 +115,11 @@ public:
     Result bindSample (int slot, const AudioBuffer<float>& source, double sourceRate);
 
     /** Copies planar audio from the host into an existing or next free slot.
-        Each channel must point to at least `frames` consecutive floats. No pointer
-        is retained. The same rate, size and threading rules apply as for AudioBuffer.
+        Each channel must point to at least `frames` consecutive floats. Channels
+        may refer to the slot's current audio, which remains valid until the copy
+        completes. Successful replacement invalidates pointers to that audio.
+        No pointer is retained. The same rate, size and threading rules apply as
+        for AudioBuffer.
     */
     Result bindSample (int slot, std::span<const float* const> channels, int frames, double sourceRate);
 

@@ -777,8 +777,11 @@ TEST_F (YdspFastMathTests, PowMatchesLibmAndHandlesZeroBase)
 
 TEST_F (YdspFastMathTests, PowDistinguishesOddEvenAndFractionalExponentsOnNegativeBases)
 {
-    const std::vector<float> bases { -2, -2, -2, -2, -2, -2, -1, -1, -2, -0.0f };
-    const std::vector<float> exps { 3, 4, -3, -4, 0, 1.5f, 16777215, 16777216, 5, 3 };
+    const std::vector<float> bases { -2, -2, -2, -2, -2, -2, -1, -1,
+                                     -2, -2, -1, -1, -0.0f, -0.0f, 4, -2, -2 };
+    const std::vector<float> exps { 3, 4, -3, -4, 0, 1.5f, 16777215, 16777216,
+                                    std::nextafter (3.0f, 0.0f), std::nextafter (-4.0f, -5.0f),
+                                    -16777215, -16777216, 3, -3, -0.5f, -0.5f, 5 };
 
     for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
     {
@@ -791,6 +794,8 @@ TEST_F (YdspFastMathTests, PowDistinguishesOddEvenAndFractionalExponentsOnNegati
             const auto ref = std::pow (bases[i], exps[i]);
             if (std::isnan (ref))
                 EXPECT_TRUE (std::isnan (out[i]));
+            else if (std::isinf (ref))
+                EXPECT_EQ (ref, out[i]);
             else
             {
                 EXPECT_NEAR (ref, out[i], std::max (1.0e-6f, std::abs (ref) * 1.0e-5f));

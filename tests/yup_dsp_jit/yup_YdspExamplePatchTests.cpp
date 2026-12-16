@@ -775,6 +775,66 @@ TEST_F (YdspExamplePatchTests, FFTInverseObservesSpectrumEditsAndOverwritesPrevi
         EXPECT_NEAR (result[i], signal[i] * (127.0f / 128.0f), 1.0e-5f);
 }
 
+TEST_F (YdspExamplePatchTests, PartitionedConvolutionMatchesDirectFirAcrossIrregularBlocksAndReset)
+{
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (R"YDSP(
+        import fx.PartitionedConvolution as fx;
+        graph Cabinet {
+            node filter = fx.PartitionedConvolution (Slot = 1, Channel = 1);
+            input filter.in;
+            output filter.out;
+        }
+    )YDSP", exampleSynthsFolder().getChildFile ("Cabinet.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    constexpr int latency = 128;
+    constexpr int taps = 1024;
+    constexpr int maxBlock = 257;
+    ASSERT_TRUE (graph.prepare (48000.0, maxBlock).wasOk());
+    EXPECT_EQ (latency, graph.getLatencySamples());
+
+    constexpr int length = 1379;
+    float signal[length + latency + taps] {};
+    for (int i = 0; i < length; ++i)
+        signal[i] = static_cast<float> ((i * 17) % 31 - 13) / 16.0f;
+
+    float ir[taps + 1] {};
+    for (int i = 0; i < taps; ++i)
+        ir[i] = static_cast<float> ((i * 13) % 23 - 11) / 512.0f;
+    ir[taps] = 1.0f;
+    const float* channels[] { signal, ir };
+    ASSERT_TRUE (graph.bindSample (0, channels, 1, 48000.0).wasOk());
+    float result[maxBlock] {};
+    YdspOutputBuffer outputs[] { Span<float> (result) };
+
+    for (const int frames : { taps + 1, 301 })
+    {
+        ASSERT_TRUE (graph.bindSample (1, channels, frames, 48000.0).wasOk());
+        graph.reset();
+        int offset = 0;
+        constexpr int total = length + latency + taps;
+        for (int n = 0; offset < total; ++n)
+        {
+            const int block = std::min (1 + (n * 73) % maxBlock, total - offset);
+            const YdspInputBuffer inputs[] { Span<const float> (signal + offset, block) };
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, block }));
+            for (int i = 0; i < block; ++i, ++offset)
+            {
+                double expected = 0.0;
+                for (int j = 0; j < std::min (frames, taps) && j <= offset - latency; ++j)
+                    expected += signal[offset - latency - j] * ir[j];
+
+                EXPECT_NEAR (result[i], expected, 1.0e-5) << frames << " frames at sample " << offset;
+            }
+        }
+
+        // Leave a partial hop and nonzero overlap for the next reset.
+        const YdspInputBuffer inputs[] { Span<const float> (signal, maxBlock) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, maxBlock }));
+    }
+}
+
 TEST_F (YdspExamplePatchTests, STFT64ReconstructsAcrossIrregularBlocksAndReset)
 {
     YdspCompiler compiler;

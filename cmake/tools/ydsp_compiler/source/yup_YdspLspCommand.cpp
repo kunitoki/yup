@@ -294,6 +294,29 @@ struct Definition
     int kind = 0;
 };
 
+static String importName (const YdspImportDecl& module)
+{
+    return module.alias.isEmpty() ? module.path.fromLastOccurrenceOf (".", false, false) : module.alias;
+}
+
+static File importedFile (NavigationDocument& origin, const NavigationDocument& document, const String& name, const YdspCompileOptions& options)
+{
+    File target;
+    for (const auto& module : document.program->imports)
+    {
+        if (importName (module) != name)
+            continue;
+        const auto next = document.file.getSiblingFile (module.path.replaceCharacter ('.', '/') + ".ydsp");
+        if (target != File() && target != next)
+            return {};
+        target = next;
+    }
+    if (target == File())
+        return {};
+    const auto& projectSources = origin.sources (options);
+    return projectSources.isEmpty() || projectSources.contains (target.getFullPathName()) ? target : File();
+}
+
 static Definition resolveDefinition (File file, size_t index, const YdspCompileOptions& options, const auto& getDocument)
 {
     using Token = YdspTokenType;
@@ -346,26 +369,17 @@ static Definition resolveDefinition (File file, size_t index, const YdspCompileO
         if (found.range != nullptr)
             return found;
 
-        File target;
-        for (const auto& module : program->imports)
+        if (path.size() == 1)
         {
-            const auto prefix = module.alias.isEmpty() ? module.path.fromLastOccurrenceOf (".", false, false) : module.alias;
-            if (prefix != path[0])
-                continue;
-            if (path.size() == 1)
-                return { &document, &module.location };
-            const auto next = file.getSiblingFile (module.path.replaceCharacter ('.', '/') + ".ydsp");
-            if (target != File() && target != next)
-                return {};
-            target = next;
-        }
-        if (target == File())
+            for (const auto& module : program->imports)
+                if (importName (module) == path[0])
+                    return { &document, &module.location };
             return {};
-        const auto& projectSources = origin.sources (options);
-        if (! projectSources.isEmpty() && ! projectSources.contains (target.getFullPathName()))
+        }
+        file = importedFile (origin, document, path[0], options);
+        if (file == File())
             return {};
         path.remove (0);
-        file = target;
     }
     return {};
 }
@@ -494,17 +508,11 @@ static int sourceColumn (const String& text, int character)
     return units == character ? column : 0;
 }
 
-static String transformCompletions (const String& source, int line, int character)
+static String completions (NavigationDocument& origin, int line, int column, const YdspCompileOptions& options, const auto& getDocument)
 {
     using Token = YdspTokenType;
-    auto lines = StringArray::fromLines (source);
-    if (! isPositiveAndBelow (line, lines.size()))
-        return "[]";
-    const auto column = sourceColumn (lines[line], character);
-    if (column == 0)
-        return "[]";
-
     // A marker makes even an empty prefix an identifier, except inside comments and strings.
+    auto lines = origin.lines;
     lines.set (line, lines[line].substring (0, column - 1) + "x");
     const auto text = lines.joinIntoString ("\n", 0, line + 1);
     YdspDiagnostics diagnostics;
@@ -514,7 +522,7 @@ static String transformCompletions (const String& source, int line, int characte
         return "[]";
     const auto index = tokens.size() - 2;
     const auto& cursor = tokens[index];
-    if (! cursor.is (Token::identifier) || cursor.range.endLine != line + 1 || cursor.range.endColumn != column + 1 || ! atStatement (tokens, index))
+    if (! cursor.is (Token::identifier) || cursor.range.endLine != line + 1 || cursor.range.endColumn != column + 1)
         return "[]";
 
     int depth = 0, processDepth = 0;
@@ -531,15 +539,52 @@ static String transformCompletions (const String& source, int line, int characte
         else if (token.is (Token::rBrace) && --depth < processDepth)
             processDepth = 0;
     }
-    if (processDepth == 0)
+    String scope;
+    findLocal (tokens, index, {}, scope);
+    if (depth <= (scope.isEmpty() ? 0 : 1) || origin.program == nullptr)
         return "[]";
 
     const auto prefix = cursor.text.dropLastCharacters (1);
     StringArray items;
-    for (const auto& transform : transforms)
-        if (transform.name.startsWith (prefix))
-            items.add ("{\"label\":" + quoted (transform.name) + ",\"kind\":3,\"detail\":" + quoted (transform.label())
-                       + ",\"documentation\":" + quoted (transform.documentation()) + "}");
+    std::unordered_set<String> names;
+    const auto addFunctions = [&] (const auto& functions)
+    {
+        for (const auto& function : functions)
+            if (function.name.isNotEmpty() && function.name.startsWith (prefix) && names.insert (function.name).second)
+                items.add ("{\"label\":" + quoted (function.name) + ",\"kind\":3}");
+    };
+    if (index > 0 && tokens[index - 1].is (Token::dot))
+    {
+        auto first = index;
+        while (first >= 2 && tokens[first - 1].is (Token::dot) && tokens[first - 2].is (Token::identifier))
+            first -= 2;
+        if (first > 0 && tokens[first - 1].is (Token::dot))
+            return "[]";
+
+        const auto* document = &origin;
+        for (auto i = first; i < index; i += 2)
+        {
+            const auto file = importedFile (origin, *document, tokens[i].text, options);
+            if (file == File())
+                return "[]";
+            document = &getDocument (file);
+            if (document->program == nullptr)
+                return "[]";
+        }
+        addFunctions (document->program->functions);
+    }
+    else
+    {
+        if (processDepth != 0 && atStatement (tokens, index))
+            for (const auto& transform : transforms)
+                if (transform.name.startsWith (prefix))
+                    items.add ("{\"label\":" + quoted (transform.name) + ",\"kind\":3,\"detail\":" + quoted (transform.label())
+                               + ",\"documentation\":" + quoted (transform.documentation()) + "}");
+        addFunctions (origin.program->functions);
+        for (const auto& processor : origin.program->processors)
+            if (processor.name == scope)
+                addFunctions (processor.functions);
+    }
     return "[" + items.joinIntoString (",") + "]";
 }
 
@@ -777,18 +822,18 @@ static String navigate (const File& file, const String& uri, const var& params, 
     const auto& position = params["position"];
     const int line = position["line"];
     const int character = position["character"];
-    if (method == "textDocument/completion")
-        return transformCompletions (sourceText (file, options), line, character);
     auto& origin = getDocument (file);
     if (method == "textDocument/semanticTokens/full")
         return semanticTokens (origin, options, getDocument);
     const bool references = method == "textDocument/references";
-    const String empty = references ? "[]" : "null";
+    const String empty = references || method == "textDocument/completion" ? "[]" : "null";
     if (! isPositiveAndBelow (line, origin.lines.size()) || character < 0)
         return empty;
     const auto column = sourceColumn (origin.lines[line], character);
     if (column == 0)
         return empty;
+    if (method == "textDocument/completion")
+        return completions (origin, line, column, options, getDocument);
     if (method == "textDocument/signatureHelp")
         return signatureHelp (origin, line + 1, column, options, getDocument);
 
@@ -921,7 +966,7 @@ int runYdspLspCommand()
         const auto& params = message["params"];
         if (method == "initialize")
             sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"capabilities\":{\"documentSymbolProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,"
-                     "\"completionProvider\":{},\"hoverProvider\":true,\"semanticTokensProvider\":{\"full\":true,\"legend\":" + semanticTokenLegend + "},"
+                     "\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"hoverProvider\":true,\"semanticTokensProvider\":{\"full\":true,\"legend\":" + semanticTokenLegend + "},"
                      "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}}}}");
         else if (method == "textDocument/documentSymbol" || method == "textDocument/definition" || method == "textDocument/references"
                  || method == "textDocument/completion" || method == "textDocument/hover"

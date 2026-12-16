@@ -399,18 +399,20 @@ Result YdspAudioGraph::bindSample (int slot, std::span<const float* const> chann
         || sourceRate > std::numeric_limits<float>::max() || static_cast<float> (sourceRate) <= 0.0f)
         return Result::fail ("Invalid sample source rate");
 
+    // A kernel may have exposed channels from the slot being replaced.
+    std::vector<float> data (channels.size() * frames);
+    for (size_t ch = 0; ch < channels.size(); ++ch)
+        std::copy_n (channels[ch], frames, data.data() + ch * frames);
+
     const auto index = static_cast<size_t> (slot);
     if (index == sampleData.size())
     {
         sampleDescriptors.resize (index + 2); // keep a trailing empty slot for invalid reads
         sampleData.emplace_back();
     }
-    auto& data = sampleData[index];
-    data.resize (channels.size() * frames);
-    for (size_t ch = 0; ch < channels.size(); ++ch)
-        std::copy_n (channels[ch], frames, data.data() + ch * frames);
 
-    sampleDescriptors[index] = { frames, static_cast<int32> (channels.size()), static_cast<float> (sourceRate), data.data() };
+    sampleData[index].swap (data);
+    sampleDescriptors[index] = { frames, static_cast<int32> (channels.size()), static_cast<float> (sourceRate), sampleData[index].data() };
     return Result::ok();
 }
 

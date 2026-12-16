@@ -141,6 +141,7 @@ int runYdspGenerateCommand (int argc, char** argv)
                                           { "unrollingEnabled", report.unrollingEnabled },
                                           { "contractionEnabled", report.contractionEnabled },
                                           { "kernelSourceBytes", static_cast<int64> (report.generatedCodeSize) },
+                                          { "executionReport", describeYdspExecution (report.executionReport) },
                                           { "generationMilliseconds", report.compileTimeMilliseconds },
                                           { "rejectedTransforms", std::move (rejected) },
                                           { "diagnostics", compiler.getDiagnostics().toString() } });

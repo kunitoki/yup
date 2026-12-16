@@ -2967,7 +2967,10 @@ private:
             return Result::fail (diagnostics.hasErrors() ? diagnostics.getItem (0).message : generated.getErrorMessage());
 
         if (options.emitOptimizationReport)
+        {
             optimizationReport.generatedCodeSize = generatedOutput->kernelSource.getNumBytesAsUTF8();
+            YdspOptimizer::buildReport (*ir, optimizationReport.executionReport);
+        }
 
         return Result::ok();
     }

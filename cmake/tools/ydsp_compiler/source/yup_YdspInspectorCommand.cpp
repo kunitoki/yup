@@ -132,7 +132,7 @@ static var describeTopology (const YdspAnalyzedGraph& graph)
     return var::object ({ { "ports", ports }, { "nodes", nodes }, { "edges", edges }, { "topologicalOrder", order }, { "latencySamples", graph.latencySamples } });
 }
 
-static var describeExecution (const YdspExecutionReport& report)
+var describeYdspExecution (const YdspExecutionReport& report)
 {
     Array<var> kernels;
     for (const auto& kernel : report.getKernels())
@@ -230,7 +230,7 @@ int runYdspGraphCommand (int argc, char** argv)
     for (const auto& sample : compiler.getProjectSamples())
         samples.add (var::object ({ { "slot", sample.slot }, { "path", sample.path } }));
     output.getDynamicObject()->setProperty ("samples", samples);
-    output.getDynamicObject()->setProperty ("executionReport", describeExecution (result.getReference()->getExecutionReport()));
+    output.getDynamicObject()->setProperty ("executionReport", describeYdspExecution (result.getReference()->getExecutionReport()));
     std::cout << JSON::toString (output, compact).toStdString() << "\n";
     return 0;
 }

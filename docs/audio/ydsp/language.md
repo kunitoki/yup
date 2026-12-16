@@ -1051,6 +1051,11 @@ const float* channels[] { left, right };
 return graph->bindSample (0, channels, frames, sourceRate);
 ```
 
+Replace a slot only while processing is stopped. The graph copies all
+channels before replacing the slot, so the source may be its existing
+audio. A successful replacement invalidates pointers to the previous audio;
+a rejected binding leaves the slot unchanged.
+
 Each pointer must address at least `frames` contiguous floats. Binding copies
 the channels in order without resampling. The host can release its buffers
 when the call returns.
@@ -1174,6 +1179,10 @@ returns `0`. Both normalize before narrowing, even for the most negative
 
 Float intrinsics require float operands of a single width and preserve that
 width (f32 lowers to `sinf`/`powf`/..., f64 to `sin`/`pow`/...).
+
+For a finite negative base, `pow` returns a negative result for odd integer
+exponents, a positive result for even ones, and NaN for fractional exponents.
+This applies to runtime exponents too, even with [fast math](optimization.md#fast-math).
 
 `min`, `max`, `clamp` and `abs`/`sign` also have an integer overload: if every
 non-literal argument is `int32` or `int64`, the result stays integral instead
@@ -2718,6 +2727,11 @@ To measure `process()` latency separately from batch throughput, run:
 ```sh
 GTEST_ALSO_RUN_DISABLED_TESTS=1 just test Release 'YdspBenchmarkTests.DISABLED_AllPatchesAcrossBlockSizes' yup_dsp_jit
 ```
+
+The sweep includes streaming `STFT64` and runs each patch with fixed
+32, 128, 512 and 2048-frame blocks, then a repeating 127, 255, 113 and
+17-frame sequence. Irregular callbacks share one continuous stream but
+are grouped by size for timing and deadline checks.
 
 Each `YDSP_CALLBACK` row reports the call count, nearest-rank p99 and p99.9,
 worst time (all timings in microseconds), and deadline misses for one patch

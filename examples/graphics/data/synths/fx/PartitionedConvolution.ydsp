@@ -1,0 +1,75 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+let partitions = 8;
+let stride = 2 * 129; // Interleaved DC through Nyquist.
+let storage = partitions * stride;
+
+// Bind the IR at the processing rate and reset after replacing it.
+processor PartitionedConvolution (Slot: int = 0, Channel: int = 0) [[ latency: 128 ]] {
+    input stream in;
+    output stream out;
+    state int cursor, head, prepared;
+    state float samples[256], frame[256], bins[512], tail[128];
+    state float impulse[storage], history[storage];
+
+    process {
+        out = frame[cursor] + tail[cursor];
+        tail[cursor] = frame[cursor + 128];
+        samples[cursor] = in;
+        cursor = wrapIndex (cursor + 1, 128);
+
+        if (cursor == 0) {
+            // Partition p first contributes on hop p, so prepare just one per hop.
+            if (prepared < partitions) {
+                for i in 0..128 {
+                    frame[i] = readSample (Slot, Channel, prepared * 128 + i);
+                    frame[i + 128] = 0.0;
+                }
+                fft (frame, bins);
+                for i in 0..stride {
+                    impulse[prepared * stride + i] = bins[i];
+                }
+                prepared += 1;
+            }
+
+            fft (samples, bins);
+            for i in 0..stride {
+                history[head * stride + i] = bins[i];
+            }
+
+            for k in 0..129 {
+                float re = 0.0;
+                float im = 0.0;
+                for p in 0..partitions {
+                    int x = wrapIndex (head - p, partitions) * stride + 2 * k;
+                    int h = p * stride + 2 * k;
+                    re += history[x] * impulse[h] - history[x + 1] * impulse[h + 1];
+                    im += history[x] * impulse[h + 1] + history[x + 1] * impulse[h];
+                }
+                bins[2 * k] = re;
+                bins[2 * k + 1] = im;
+            }
+            ifft (bins, frame);
+            head = wrapIndex (head + 1, partitions);
+        }
+    }
+}

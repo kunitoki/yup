@@ -192,7 +192,7 @@ runs them; `yup_add_ydsp_patch` invokes this mode when building.
 | `--trace` | Keeps `trace` statements recording. |
 | `--no-vector-math` | Keeps loops calling a transcendental scalar, for targets built without `sleef_library` (WebAssembly, iOS). |
 | `--no-line-directives` | Leaves out the `#line` directives mapping the kernels to the patch. |
-| `--optimization-report` | Prints JSON on stdout after generation: portable target, math mode, IR width, enabled passes, rejected transforms, diagnostics, generation time and UTF-8 kernel source bytes before file newline conversion. Does not measure the downstream C compiler. |
+| `--optimization-report` | Prints JSON on stdout after generation: portable target, math mode, IR width, enabled passes, rejected transforms, diagnostics, generation time and UTF-8 kernel source bytes before file newline conversion. `executionReport` uses the same layout as `graph --json` but describes the C11 target's optimized kernels, not the downstream C compiler's output. |
 | `--depfile FILE` | Writes the sources the patch was generated from as a rule a build system reads. |
 
 The corresponding library API is `YdspCompiler::generateSource(source, options, path)`
@@ -302,7 +302,11 @@ Use **Go to Symbol in Editor** to jump to constants, functions, processors,
 state fields, structs, graphs and nodes in the current unsaved `.ydsp` file.
 **Go to Definition** follows local declarations, graph nodes and endpoints,
 and qualified imports. It reads unsaved editor text before disk contents.
-Inside `process` and `process block`, **Completion** suggests `fft` and `ifft`
+**Completion** suggests matching functions from the current file and enclosing
+processor, once per name even for overloads. Type an import name or alias and
+`.` (for example, `g.` after `import lib.Gain as g;`) to see that module's
+helpers. Suggestions follow unsaved edits and the prefix typed so far.
+Inside `process` and `process block`, completion also suggests `fft` and `ifft`
 at the start of a statement. **Hover** over a transform call to see the buffer
 order, sizes and scaling. **Signature Help** highlights the current array
 argument, including while you type an unfinished call in an unsaved file.

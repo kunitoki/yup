@@ -28,6 +28,7 @@
 #include "yup_YdspGraphTests.cpp"
 #include "yup_YdspGraphFeedbackTests.cpp"
 #include "yup_YdspRuntimeOptimizationTests.cpp"
+#include "yup_YdspSampleBankTests.cpp"
 #include "yup_YdspLatencyTests.cpp"
 #include "yup_YdspLexerParserTests.cpp"
 #include "yup_YdspOptimizerTests.cpp"

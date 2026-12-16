@@ -126,6 +126,10 @@ struct YdspOptimizationReport
     bool cacheHit = false;
     String cacheDecision;
     String benchmarkDecision;
+
+    /** Structural loop bounds and transform sites for C11 generation only.
+        For live compilation use YdspAudioGraph::getExecutionReport() instead. */
+    YdspExecutionReport executionReport;
 };
 
 //==============================================================================
