@@ -243,10 +243,11 @@ A few consequences are worth knowing when you write a patch:
   gains have opposite signs. Strict mode can reuse a product by subtracting
   it instead of adding its opposite, without reordering the sum.
 - **Settled controls.** In either mode a sample loop can check whether a
-  group of input-independent smoothers would leave every state bit unchanged.
-  If so, their coefficients and fixed delay taps are computed once for that
-  span. Delay heads and buffer accesses still run in sample order. A parameter
-  change or a still-moving smoother keeps the per-sample updates.
+  group of input-independent smoothers or crossfade controls would leave
+  every state bit unchanged. If so, their coefficients and fixed delay taps
+  are computed once for that span. Delay heads, buffer accesses and decisions
+  based on audio input still run in sample order. A new target or a fade in
+  progress keeps the per-sample updates.
   In strict mode an oscillator's conditional phase wrap can keep running
   every sample while independent, settled filter coefficients are reused.
 - **Math calls.** Strict four-lane sine and cosine of the same angle

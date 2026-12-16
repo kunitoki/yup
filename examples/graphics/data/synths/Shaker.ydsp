@@ -1,0 +1,64 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+import synth.Noise as random;
+import synth.Smoothing as smooth;
+import math.Saturation as shape;
+import math.Mixing as mix;
+
+declare name "Shaker";
+declare description "A short burst of bright noise with adjustable drive and stereo pan.";
+
+processor ShakerVoice {
+    input event midi;
+    input parameter float drive = 1.0 [[ name: "Drive", min: 0.0, max: 4.0 ]];
+    input parameter float pan = 0.0 [[ name: "Pan", min: -1.0, max: 1.0 ]];
+    output stream left, right;
+    state int seed;
+    state float previous, level, velocity;
+
+    event midi (e: noteOn) {
+        velocity = e.velocity;
+        level = 1.0;
+    }
+
+    process {
+        float signal = 0.0;
+        if (level > 0.0) {
+            let (noise, nextSeed) = random.white (seed);
+            seed = nextSeed;
+            signal = 0.25 * velocity * level * shape.softClip (drive * (noise - previous));
+            previous = noise;
+            level = smooth.slew (level, 0.0, 0.0, 12.0, sampleRate);
+        }
+        left = signal * mix.panLeft (pan);
+        right = signal * mix.panRight (pan);
+    }
+}
+
+graph Shaker {
+    node shaker = ShakerVoice;
+    input shaker.midi;
+    input shaker.drive;
+    input shaker.pan;
+    output shaker.left;
+    output shaker.right;
+}

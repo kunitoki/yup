@@ -109,6 +109,56 @@ TEST_F (YdspRuntimeOptimizationTests, SampleLoopPlaysPrefixAndWrapsInterpolation
     EXPECT_EQ ((std::array<float, 10> { 0, 1, 4, 9, 16 }), invalid);
 }
 
+TEST_F (YdspRuntimeOptimizationTests, SaturationMatchesHardAndCubicCurvesAtBothWidths)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    auto compiled = compiler.compile (R"YDSP(
+        import math.Saturation as sat;
+        processor Probe {
+            input stream float64 x;
+            output stream float32 hard, soft;
+            output stream float64 hard64, soft64;
+            process {
+                hard = sat.hardClip (float32 (x));
+                soft = sat.softClip (float32 (x));
+                hard64 = sat.hardClip (x);
+                soft64 = sat.softClip (x);
+            }
+        }
+        graph G {
+            node p = Probe;
+            input p.x;
+            output p.hard;
+            output p.soft;
+            output p.hard64;
+            output p.soft64;
+        }
+    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    constexpr std::array<double, 10> x { -8, -1, -0.999, -0.5, 0, 0.123456789, 0.5, 0.999, 1, 8 };
+    ASSERT_TRUE (graph.prepare (48000.0, x.size()).wasOk());
+    std::array<float, x.size()> hard {}, soft {};
+    std::array<double, x.size()> hard64 {}, soft64 {};
+    const YdspInputBuffer inputs[] { Span<const double> (x) };
+    YdspOutputBuffer outputs[] { Span<float> (hard), Span<float> (soft), Span<double> (hard64), Span<double> (soft64) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, x.size() }));
+
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const auto v = x[i];
+        const auto clipped = std::clamp (v, -1.0, 1.0);
+        const auto cubic = std::abs (v) >= 1.0 ? clipped : (3 * v - v * v * v) / 2;
+        EXPECT_EQ (static_cast<float> (clipped), hard[i]);
+        EXPECT_FLOAT_EQ (static_cast<float> (cubic), soft[i]);
+        EXPECT_EQ (clipped, hard64[i]);
+        EXPECT_DOUBLE_EQ (cubic, soft64[i]);
+    }
+}
+
 TEST_F (YdspRuntimeOptimizationTests, LargeScalarBankPreservesUpdatesAcrossSamplesAndReset)
 {
     String source = "processor Bank { output stream out; state int count = 0; ";

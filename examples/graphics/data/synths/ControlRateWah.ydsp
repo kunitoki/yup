@@ -10,6 +10,8 @@
   is what makes the delay compensation below audible instead of theoretical.
 */
 
+import synth.Noise as random;
+
 declare name "Control Rate Wah";
 declare description "Karplus-Strong plucked string into an auto-wah whose detector runs at 1/8 rate.";
 
@@ -68,8 +70,9 @@ processor StringVoice {
         let strength = e.velocity;
 
         for i in 0..ringSize {
-            rng = int (int64 (rng) * 1664525 + 1013904223);
-            buf[i] = float (rng >> 8) * 1.1920929e-7 * strength;
+            let (noise, nextSeed) = random.white (rng);
+            rng = nextSeed;
+            buf[i] = noise * strength;
         }
     }
 

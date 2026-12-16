@@ -1162,8 +1162,9 @@ private:
         if (updates < (bodyIndex == 2 ? 2 : 1))
             return false;
 
-        // Coupled recurrences such as a quadrature oscillator need not
-        // settle for the independent delay smoothers to become stationary.
+        // Keep coupled arithmetic (e.g. a quadrature oscillator) out of the guard.
+        // A select can stop a crossfade, so break the coupling heuristic there.
+        // The fixed-point proof below still checks the condition and both arms.
         std::vector<int> source (fixed.size(), -1);
         for (const auto& node : nodes)
             if (node.writesCarried && node.opNode[0] >= 0)
@@ -1171,7 +1172,7 @@ private:
         for (const auto& node : nodes)
         {
             const auto& inst = node.inst;
-            if (inst.result < 0 || ! fixed[inst.result])
+            if (inst.result < 0 || ! fixed[inst.result] || inst.op == YdspIrOp::selectB)
                 continue;
             const int operands[] { inst.a, inst.b, inst.c };
             auto& origin = source[inst.result];

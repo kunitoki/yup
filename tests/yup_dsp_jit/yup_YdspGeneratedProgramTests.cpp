@@ -643,6 +643,45 @@ TEST_F (YdspGeneratedProgramTests, PlaysBoundStereoSampleAtSourceRateAcrossBlock
     }
 }
 
+TEST_F (YdspGeneratedProgramTests, ShakerStartsOnTheNoteAndReplaysAfterReset)
+{
+    auto instance = YdspPatch::fromGenerated<YdspGeneratedShaker>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 8).wasOk());
+    ASSERT_EQ (2u, patch.outputs.size());
+
+    for (int side : { 0, 1 })
+    {
+        patch.graph.reset();
+        patch.graph.setParameter ("pan", side == 0 ? -1.0f : 1.0f);
+        MidiBuffer events;
+        events.addEvent (MidiMessage::noteOn (1, 60, static_cast<uint8> (127)), 2);
+        uint32 seed = 0;
+        double previous = 0.0;
+        int frame = -2;
+        for (int frames : { 3, 8 })
+        {
+            ASSERT_EQ (YdspProcessResult::ok, patch.render (events, frames));
+            events.clear();
+            for (int i = 0; i < frames; ++i, ++frame)
+            {
+                double expected = 0.0;
+                if (frame >= 0)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    const auto noise = (static_cast<int32> (seed) >> 8) / 8388608.0;
+                    const auto x = std::clamp (noise - previous, -1.0, 1.0);
+                    expected = 0.125 * (1.0 - frame / 4000.0) * (3.0 * x - x * x * x);
+                    previous = noise;
+                }
+                EXPECT_NEAR (expected, std::get<std::vector<float>> (patch.outputs[side])[i], 1.0e-6);
+                EXPECT_EQ (0.0f, std::get<std::vector<float>> (patch.outputs[1 - side])[i]);
+            }
+        }
+    }
+}
+
 TEST_F (YdspGeneratedProgramTests, SamplerChangesPitchAndWrapsOnlyTheSelectedRegion)
 {
     auto instance = YdspPatch::fromGenerated<YdspSamplerPatch>().instantiate();

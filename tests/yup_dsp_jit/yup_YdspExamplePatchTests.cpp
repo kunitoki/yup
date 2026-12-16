@@ -809,60 +809,63 @@ TEST_F (YdspExamplePatchTests, DigitalDrumsCompilesAndRenders)
 
 TEST_F (YdspExamplePatchTests, NoiseGeneratorsPreserveModulo32BitSequence)
 {
+    StringArray seedStatements;
     for (const auto* patchName : { "DigitalDrums.ydsp", "ControlRateWah.ydsp" })
     {
         SCOPED_TRACE (patchName);
-        String seedStatement, updateStatement;
+        String seedStatement;
         for (const auto& line : StringArray::fromLines (exampleSynthsFolder().getChildFile (patchName).loadFileAsString()))
-        {
             if (line.contains ("1103515245"))
                 seedStatement = line.trim();
-            if (line.contains ("1664525"))
-                updateStatement = line.trim();
-        }
         ASSERT_FALSE (seedStatement.isEmpty());
-        ASSERT_FALSE (updateStatement.isEmpty());
+        seedStatements.addIfNotAlreadyThere (seedStatement);
+    }
 
+    for (const auto& seedStatement : seedStatements)
+    {
         for (const auto tier : { YdspOptimizationTier::baseline, YdspOptimizationTier::automatic, YdspOptimizationTier::aggressive })
             for (const bool fastMath : { false, true })
-                for (const int pitch : { 36, 42, 127 })
+                for (const int pitch : { 0, 36, 42, 127 })
                 {
                     SCOPED_TRACE (::testing::Message() << "tier=" << static_cast<int> (tier) << ", fastMath=" << fastMath << ", pitch=" << pitch);
                     const auto source = String (R"YDSP(
-                        processor Noise {
+                        import synth.Noise as random;
+                        processor Probe {
                             state int rng;
                             output stream out;
                             init { SEED }
                             process {
-                                UPDATE
-                                out = float (rng >> 8) * 1.1920929e-7;
+                                let (noise, nextSeed) = random.white (rng);
+                                rng = nextSeed;
+                                out = noise;
                             }
                         }
-                        graph G { output stream out; node n = Noise; connection { n.out -> out; } }
-                    )YDSP").replace ("SEED", seedStatement.replace ("e.pitch", String (pitch)))
-                               .replace ("UPDATE", updateStatement);
+                        graph G { node p = Probe; output p.out; }
+                    )YDSP").replace ("SEED", seedStatement.replace ("e.pitch", String (pitch)));
                     YdspCompileOptions options;
                     options.optimizationTier = tier;
                     options.fastMath = fastMath;
                     YdspCompiler compiler;
-                    auto result = compiler.compile (source, options);
+                    auto result = compiler.compile (source, options, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
                     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
-                    auto graphOwner = std::move (result).getValue();
-                    auto& graph = *graphOwner;
-                    constexpr int blockSize = 64;
-                    ASSERT_TRUE (graph.prepare (48000.0, blockSize).wasOk());
-                    float samples[blockSize] {};
-                    YdspOutputBuffer outputs[] { Span<float> (samples, blockSize) };
-                    uint32_t reference = static_cast<uint32_t> (pitch) * 1103515245u;
-                    for (int block = 0; block < 8; ++block)
+                    auto& graph = *result.getReference();
+                    constexpr int frames = 512;
+                    ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+                    for (const int blockSize : { frames, 64 })
                     {
-                        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, blockSize }));
-                        for (const float sample : samples)
+                        graph.reset();
+                        float samples[frames] {};
+                        YdspOutputBuffer outputs[] { Span<float> (samples, blockSize) };
+                        uint32_t reference = static_cast<uint32_t> (pitch) * 1103515245u;
+                        for (int offset = 0; offset < frames; offset += blockSize)
                         {
-                            reference = reference * 1664525u + 1013904223u;
-                            const int64_t signedHighBits = static_cast<int64_t> (reference >> 8)
-                                                        - ((reference & 0x80000000u) != 0 ? 16777216 : 0);
-                            EXPECT_FLOAT_EQ (static_cast<float> (signedHighBits) * 1.1920929e-7f, sample);
+                            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, blockSize }));
+                            for (int i = 0; i < blockSize; ++i)
+                            {
+                                reference = reference * 1664525u + 1013904223u;
+                                const auto expected = static_cast<float> (static_cast<int32_t> (reference) >> 8) / 8388608.0f;
+                                ASSERT_EQ (expected, samples[i]) << "frame " << offset + i;
+                            }
                         }
                     }
                 }

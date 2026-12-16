@@ -198,6 +198,69 @@ TEST_F (YdspProjectTests, WavetableInterpolatesPeriodicPhaseAcrossTheSeam)
     EXPECT_EQ ((std::array<float, 8> { 0.5625f, 1, 0.5625f, 0, -0.0625f, 0.5625f, 1, 0.5625f }), curve);
 }
 
+TEST_F (YdspProjectTests, MixingUsesEqualPowerAndClampsToExactEndpoints)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    project ("Main", "[Main.ydsp, math/Mixing.ydsp]");
+    write ("math/Mixing.ydsp", synths.getChildFile ("math/Mixing.ydsp").loadFileAsString());
+
+    auto check = [&]<typename T> (const char* type, T tolerance)
+    {
+        SCOPED_TRACE (type);
+        write ("Main.ydsp", String (R"YDSP(
+            import math.Mixing as mixing;
+            processor Main {
+                input stream Scalar position;
+                output stream Scalar left, right, blend;
+                process {
+                    Scalar pan = position * Scalar (2) - Scalar (1);
+                    left = mixing.panLeft (pan);
+                    right = mixing.panRight (pan);
+                    blend = mixing.crossfade (Scalar (-2), Scalar (3), position);
+                }
+            }
+        )YDSP").replace ("Scalar", type));
+
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = false;
+        auto compiled = compiler.compileProject (manifest, options);
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+        ASSERT_TRUE (graph.prepare (48000.0, 8).wasOk());
+
+        const std::array<T, 7> positions { -1, 0, 0.25, 0.5, 0.75, 1, 2 };
+        std::array<T, 7> left {}, right {}, blend {};
+        const YdspInputBuffer inputs[] { Span<const T> (positions) };
+        YdspOutputBuffer outputs[] { Span<T> (left), Span<T> (right), Span<T> (blend) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 7 }));
+        for (size_t i = 0; i < positions.size(); ++i)
+        {
+            SCOPED_TRACE (i);
+            const auto x = positions[i];
+            if (x <= 0 || x >= 1)
+            {
+                EXPECT_EQ (x <= 0 ? 1 : 0, left[i]);
+                EXPECT_EQ (x <= 0 ? 0 : 1, right[i]);
+                EXPECT_EQ (x <= 0 ? -2 : 3, blend[i]);
+                continue;
+            }
+
+            const auto angle = x * MathConstants<double>::pi / 2;
+            EXPECT_NEAR (std::cos (angle), left[i], tolerance);
+            EXPECT_NEAR (std::sin (angle), right[i], tolerance);
+            EXPECT_NEAR (1, left[i] * left[i] + right[i] * right[i], tolerance);
+            EXPECT_NEAR (-2 * std::cos (angle) + 3 * std::sin (angle), blend[i], tolerance);
+        }
+    };
+
+    check ("float32", 1.0e-6f);
+    check ("float64", 1.0e-12);
+}
+
 TEST_F (YdspProjectTests, ListedFilesDoNotShareDefinitionsWithoutImports)
 {
     project ("Main", "[Main.ydsp, Library.ydsp]");

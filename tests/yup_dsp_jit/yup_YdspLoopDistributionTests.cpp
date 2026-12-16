@@ -959,6 +959,68 @@ TEST (YdspLoopDistributionTests, SettledControlsLeaveCoupledOscillatorRunning)
     }
 }
 
+TEST (YdspLoopDistributionTests, SettledCrossfadeResumesWhenTheTargetChanges)
+{
+    const auto source = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float target = 0.0, gain = 1.0;
+            state float lastGain, lastTarget, step, mix, held;
+            process {
+                let level = 0.5 * (gain + lastGain);
+                let goal = 0.5 * (target + lastTarget);
+                lastGain = gain;
+                lastTarget = target;
+                step = select (mix == goal, 0.0, select (step != 0.0, step, select (mix < goal, 0.25, -0.25)));
+                mix = clamp (mix + step, 0.0, 1.0);
+                held = select (in > 0.0, in, held);
+                out = held * level * mix + step;
+            }
+        }
+    )YDSP");
+    for (const bool fastMath : { false, true })
+    {
+        YdspDiagnostics diagnostics;
+        const auto ir = loopDistBuildIr (source, diagnostics, true, fastMath);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        const auto& fn = *ir->kernels.front();
+        ASSERT_EQ (2u, fn.loops.size());
+        const auto& hot = fn.loops.back();
+        ASSERT_EQ (fn.loops.front().headerBlock, hot.settledFallback);
+        const auto countSelects = [&] (int header)
+        {
+            const auto& body = fn.blocks[header + 1].insts;
+            return std::count_if (body.begin(), body.end(), [] (const auto& op) { return op.op == YdspIrOp::selectB; });
+        };
+        EXPECT_GT (countSelects (hot.settledFallback), 1);
+        EXPECT_EQ (1, countSelects (hot.headerBlock)); // Only the input-dependent hold remains.
+
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        auto graph = loopDistCompileGraph (source, compiler, options);
+        options.optimizationTier = YdspOptimizationTier::baseline;
+        auto baseline = loopDistCompileGraph (source, compiler, options);
+        ASSERT_NE (nullptr, graph);
+        ASSERT_NE (nullptr, baseline);
+        ASSERT_TRUE (graph->prepare (48000.0, 31).wasOk());
+        ASSERT_TRUE (baseline->prepare (48000.0, 31).wasOk());
+        const auto input = loopDistMakeSignal (31);
+        std::vector<float> output (31), reference (31);
+        for (const auto [target, frames] : { std::pair { 0.0f, 17 }, { 1.0f, 1 }, { 1.0f, 2 }, { 1.0f, 17 },
+                                             { 1.0f, 31 }, { 0.0f, 2 }, { 0.0f, 17 }, { 0.0f, 3 } })
+        {
+            graph->setParameter ("p.target", target);
+            baseline->setParameter ("p.target", target);
+            loopDistRunBlock (*graph, input.data(), output.data(), frames);
+            loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+            for (int i = 0; i < frames; ++i)
+                EXPECT_NEAR (reference[i], output[i], fastMath ? 1e-7f : 0.0f) << i;
+        }
+    }
+}
+
 TEST (YdspLoopDistributionTests, SettledDelayReevaluatesTheTapWhenTheGateChanges)
 {
     const auto source = loopDistPatch (R"YDSP(

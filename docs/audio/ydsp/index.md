@@ -299,6 +299,50 @@ exponential time constants in samples; nonpositive values respond immediately.
 at or below one give unity gain. A nonpositive knee width selects a hard
 knee. Both helpers support matching `float32` or `float64` arguments.
 
+## Noise, slew limiting and stereo mixing
+
+Play `Shaker.ydsp` to hear a short noise burst on each note. **Drive**
+changes how strongly the noise is clipped, and **Pan** moves it between
+the two outputs. The patch combines four imports from `examples/graphics/data/synths/`:
+
+```ydsp
+import synth.Noise as random;
+import synth.Smoothing as smooth;
+import math.Saturation as shape;
+import math.Mixing as mix;
+
+processor NoiseBed {
+    input parameter float gain = 0.1;
+    input parameter float pan = 0.0;
+    output stream left, right;
+    state int seed;
+    state float level;
+    process {
+        let (noise, nextSeed) = random.white (seed);
+        seed = nextSeed;
+        level = smooth.slew (level, gain, 2.0, 4.0, sampleRate);
+        let signal = level * shape.softClip (noise);
+        left = signal * mix.panLeft (pan);
+        right = signal * mix.panRight (pan);
+    }
+}
+```
+
+`white` returns a `float32` sample in `[-1, 1)` and the next `int` seed.
+Zero is a valid seed. Reusing the same seed replays the sequence; keep
+separate, distinct seeds for different noise streams.
+
+The other helpers accept matching `float32` or `float64` arguments:
+
+- `slew` limits rise and fall in units per second without passing the target.
+  Pass the update rate in Hz. A nonpositive rate or active limit holds the current value.
+- `hardClip` clamps to `[-1, 1]`. `softClip` applies `(3x - x³) / 2` to the
+  clamped value, reaching each limit with zero slope. Neither suppresses aliasing.
+- `panLeft` and `panRight` return equal-power gains for pan from `-1` (left)
+  to `1` (right). `crossfade (a, b, mix)` uses the same law from `0` (only `a`)
+  to `1` (only `b`). Both controls clamp at their endpoints. Correlated signals
+  can sum above unity in the middle of a fade.
+
 ## Oscillators and envelopes
 
 Play `Blend.ydsp` in the graphics demo's YDSP synth panel and move **Pulse

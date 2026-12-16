@@ -576,6 +576,57 @@ TEST (YdspJitGraphTests, RangesMapLinearlyAndClampNormalizedValues)
     check.operator()<double> ("float64");
 }
 
+TEST (YdspJitGraphTests, SlewLimitsEachDirectionAtTheExplicitRateWithoutOvershoot)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    const auto check = [&]<typename Sample> (const char* type)
+    {
+        SCOPED_TRACE (type);
+        const auto source = String (R"YDSP(
+            import synth.Smoothing as smoothing;
+            processor Probe {
+                input stream Scalar target, rise, fall, rate;
+                output stream Scalar out;
+                state Scalar level;
+                process {
+                    level = smoothing.slew (level, target, rise, fall, rate);
+                    out = level;
+                }
+            }
+            graph Main {
+                node p = Probe;
+                input p.target;
+                input p.rise;
+                input p.fall;
+                input p.rate;
+                output p.out;
+            }
+        )YDSP").replace ("Scalar", type);
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, synths.getChildFile ("Probe.ydsp").getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+        constexpr int frames = 14;
+        ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+        const Sample target[] { 0.625, 0.625, 0.625, 0.625, -0.5, -0.5, -0.5, 1, 1, -1, -1, 1, -1, 1 };
+        const Sample rise[] { 2, 2, 2, 2, 2, 2, 2, 0, -2, 2, 2, 2, 2, 2 };
+        const Sample fall[] { 4, 4, 4, 4, 4, 4, 4, 4, 4, 0, -4, 4, 4, 0 };
+        const Sample rate[] { 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 0, -8, 4 };
+        const YdspInputBuffer inputs[] { Span<const Sample> (target), Span<const Sample> (rise), Span<const Sample> (fall), Span<const Sample> (rate) };
+        std::array<Sample, frames> output {};
+        YdspOutputBuffer outputs[] { Span<Sample> (output) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+        EXPECT_EQ ((std::array<Sample, frames> { 0.25, 0.5, 0.625, 0.625, 0.125, -0.375, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, 0 }), output);
+    };
+
+    check.operator()<float> ("float32");
+    check.operator()<double> ("float64");
+}
+
 TEST (YdspJitGraphTests, SamplePlaybackInterpolatesAcrossLoopSeamsAndStopsOneShots)
 {
     const auto synths = yup::test::patches::exampleSynthsFolder();
