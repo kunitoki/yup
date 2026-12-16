@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [4.0.0] - Unreleased
 
+### Core
+
+- Fixed `SystemStats::setEnvironmentVariable` and `removeEnvironmentVariable` returning `false` on success and `true` on failure on POSIX.
+
 ### Graphics
 
 - The YDSP demo pairs 13 instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
