@@ -223,6 +223,8 @@ enum class YdspIrOp
     ltUI,       // unsigned integer comparison; bounds checks reject negative indices
     loadSample,      // float32 at checked planar index a of sample b
     loadSampleField, // metadata of checked slot a, field offset memIndex
+    fft,             // real forward transform, memIndex selects the prepared plan
+    ifft,            // normalized real inverse transform
 };
 
 //==============================================================================
@@ -496,6 +498,7 @@ struct YdspIrFunction
 
     // The plain (non-struct) state arrays the processor declares.
     std::vector<StateArray> stateArrays;
+    std::vector<YdspTransform> transforms;
     std::vector<YdspPersistentState> persistentState;
 
     // Byte offset within a voice's scalar segment of the processor's

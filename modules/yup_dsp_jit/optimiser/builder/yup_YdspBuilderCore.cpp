@@ -263,6 +263,9 @@ bool assignsElementOf (const YdspStmt& stmt, const String& array)
 
 bool writesArray (const YdspStmt& stmt, const String& array)
 {
+    if (stmt.kind == YdspStmtKind::fftStmt || stmt.kind == YdspStmtKind::ifftStmt)
+        return stmt.target->text == array;
+
     if (assignsElementOf (stmt, array))
         return true;
 
@@ -571,7 +574,19 @@ void YdspIrBuilder::build()
         const bool isFloat = isFloatValueType (type);
         const bool is64 = is64BitValueType (type);
 
-        bool readOnlyInProcess = ! isInit && ! isEventHandler;
+        bool transformInput = false;
+        bool transformOutput = false;
+        if (type == YdspValueType::float32Type)
+        {
+            const auto offset = fn.stateArrayByteOffset (type, base);
+            for (const auto& transform : fn.transforms)
+            {
+                transformInput |= transform.inputOffset == offset;
+                transformOutput |= transform.outputOffset == offset;
+            }
+        }
+
+        bool readOnlyInProcess = ! isInit && ! isEventHandler && ! transformOutput;
 
         if (readOnlyInProcess)
         {
@@ -619,7 +634,8 @@ void YdspIrBuilder::build()
         entry.base = base;
         entry.length = state->arraySize;
         entry.readOnlyInProcess = readOnlyInProcess;
-        entry.privateToProcess = ! isInit && ! isEventHandler && processor.eventHandlers.empty() && ! state->isPersistent();
+        entry.privateToProcess = ! isInit && ! isEventHandler && processor.eventHandlers.empty() && ! state->isPersistent()
+                              && ! transformInput && ! transformOutput;
         if (entry.privateToProcess && ! readOnlyInProcess && type == YdspValueType::float32Type)
         {
             std::unordered_set<int> visited;

@@ -46,7 +46,8 @@ struct LibraryNames
 
 void qualifyLibraryNames (YdspExpr& expr, const LibraryNames& names, const String& nsPrefix)
 {
-    if (expr.kind == YdspExprKind::call && names.functions.contains (expr.text))
+    if ((expr.kind == YdspExprKind::call && names.functions.contains (expr.text))
+        || (expr.kind == YdspExprKind::identifier && names.constants.contains (expr.text)))
         expr.text = nsPrefix + "." + expr.text;
 
     if (expr.kind == YdspExprKind::graphLeaf)
@@ -371,8 +372,7 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
 
         for (auto& state : importedProcessor.states)
         {
-            if (names.enums.contains (state.arraySizeName.upToLastOccurrenceOf (".", false, false)))
-                state.arraySizeName = nsPrefix + "." + state.arraySizeName;
+            names.qualifyGraphInteger (state.arraySizeName, nsPrefix);
             for (auto& initializer : state.initializers)
                 if (initializer != nullptr)
                     qualifyLibraryNames (*initializer, localNames, nsPrefix);
@@ -785,6 +785,12 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     if (processor.outputStreams.empty())
         return nullptr;
 
+    // Batch IR is rebuilt without tracing and cannot preserve voice-major trace order.
+    for (const auto& block : scalarKernel.blocks)
+        for (const auto& inst : block.insts)
+            if (inst.op == YdspIrOp::traceCommit)
+                return nullptr;
+
     for (const auto* endpoint : processor.outputStreams)
         if (toStorageType (endpoint->type) != YdspValueType::float32Type)
             return nullptr;
@@ -834,7 +840,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     if (localDiagnostics.hasErrors())
         return nullptr;
 
-    if (! fn->isSampleMode || fn->isInit || fn->isEventHandler || fn->numOutputs <= 0)
+    if (! fn->isSampleMode || fn->isInit || fn->isEventHandler || fn->numOutputs <= 0 || ! fn->transforms.empty())
         return nullptr;
 
     if (fn->float64Scalars != 0 || fn->int64Scalars != 0
@@ -1331,6 +1337,7 @@ YdspGraphDescription::Kernel describeKernel (const YdspIrFunction& kernel)
     info.numParamOuts = kernel.numParamsOut;
     info.stateSize = kernel.stateSize();
     info.stateScalarSize = kernel.stateScalarSize();
+    info.transforms = kernel.transforms;
     info.activityByteOffset = kernel.activityByteOffset;
     info.persistentState = kernel.persistentState;
 
@@ -1527,6 +1534,10 @@ public:
             put ("kernel.stateSize = " + String (static_cast<int64> (kernel.stateSize)) + ";");
             put ("kernel.stateScalarSize = " + String (static_cast<int64> (kernel.stateScalarSize)) + ";");
             put ("kernel.activityByteOffset = " + String (kernel.activityByteOffset) + ";");
+
+            for (const auto& plan : kernel.transforms)
+                put ("kernel.transforms.push_back ({ " + String (plan.size) + ", " + String (plan.inputOffset)
+                     + ", " + String (plan.outputOffset) + ", " + boolean (plan.inverse) + " });");
 
             for (const auto& slot : kernel.persistentState)
                 put ("kernel.persistentState.push_back ({ " + text (slot.name) + ", " + enumeration ("ValueType", static_cast<int> (slot.type))

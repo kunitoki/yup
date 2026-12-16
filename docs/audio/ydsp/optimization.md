@@ -83,6 +83,11 @@ which it was.
   few partial sums side by side. This also applies to long channel mixes
   vectorized across samples. With `fastMath` off, each sample's channel sum
   keeps source order, including in the scalar tail.
+  With fast math, eligible held voices also stay packed across parameter
+  steps. Each batch reads the same control timeline and mixes its lanes as
+  a group, which can change rounding. Voices with pending handlers run
+  individually. Strict automation, per-voice traces and explicit meter
+  aggregation keep the scalar voice path.
 
 Turn it off when a patch is a reference implementation, when you are comparing
 output against a double-precision model, or when a resonant structure at the
@@ -365,8 +370,8 @@ GTEST_ALSO_RUN_DISABLED_TESTS=1 just emscripten_test_release 'YdspGeneratedProgr
 ```
 
 Read the `StereoDelay` rows in the CTest log. Compare the median and
-interquartile range across repeated runs on the same machine. The 99th
-percentile, maximum and deadline misses describe 1,000 calls per case,
+interquartile range across repeated runs on the same machine. The 99th and
+99.9th percentiles, maximum and deadline misses describe 1,000 calls per case,
 not an audio driver's scheduling guarantees. A miss means `process()` took
 longer than the block duration. Keep strict and fast-math results separate.
 

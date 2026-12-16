@@ -734,6 +734,11 @@ private:
                 return true;
             }
 
+            case YdspIrOp::fft:
+            case YdspIrOp::ifft:
+                statement ("ctx->transform (ctx->transforms, arrays, " + String (inst.memIndex) + ", " + (inst.op == YdspIrOp::ifft ? "1" : "0") + ")");
+                return true;
+
             case YdspIrOp::traceInt:
                 statement (call ("ydspTraceInt", "traceQueue", String (inst.memIndex), "(int64_t) " + a));
                 return true;

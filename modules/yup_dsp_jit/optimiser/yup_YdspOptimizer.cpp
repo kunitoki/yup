@@ -692,7 +692,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // Fuse adjacent same-bound loops before the vectorizer so the merged loop
     // is widened and unrolled as one (the per-loop overhead it removes only
     // matters once loop transforms run, so the scalar baseline skips it).
-    if (vectorizationEnabled || unrollingEnabled)
+    if ((vectorizationEnabled || unrollingEnabled) && fn.transforms.empty())
         loopFusion (fn);
 
     // The vectorizer runs last, and deliberately so: it relies on LICM having

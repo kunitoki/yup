@@ -577,10 +577,13 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
 
                     int latest = 0;
 
-                    forEachOperand (outer, [&] (int value)
-                    {
-                        latest = jmax (latest, depth[static_cast<size_t> (value)]);
-                    });
+                    // A distributed input uses pos + k instead of k. Address arithmetic
+                    // must not change which feedback product rounds first in the tail.
+                    if (outer.op != Op::loadInput || outer.distributedStage < 0)
+                        forEachOperand (outer, [&] (int value)
+                        {
+                            latest = jmax (latest, depth[static_cast<size_t> (value)]);
+                        });
 
                     depth[static_cast<size_t> (outer.result)] = latest + latencyOf (outer.op);
                     definedAt[static_cast<size_t> (outer.result)] = static_cast<int> (r);

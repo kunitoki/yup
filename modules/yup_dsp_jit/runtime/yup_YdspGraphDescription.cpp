@@ -63,6 +63,23 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
         if (kernel.numInputs < 0 || kernel.numOutputs < 0 || kernel.stateScalarSize > kernel.stateSize)
             return fail ("the kernel of '" + kernel.processorName + "' has an invalid layout");
 
+        for (const auto& transform : kernel.transforms)
+        {
+            if (kernel.isInit || kernel.batchFunction >= 0 || ! YdspTransform::supportsSize (transform.size))
+                return fail ("invalid FFT plan in '" + kernel.processorName + "'");
+
+            const auto real = static_cast<size_t> (transform.inverse ? transform.outputOffset : transform.inputOffset);
+            const auto spectrum = static_cast<size_t> (transform.inverse ? transform.inputOffset : transform.outputOffset);
+            const auto bytes = static_cast<size_t> (transform.size) * sizeof (float);
+            const auto available = kernel.stateSize - kernel.stateScalarSize;
+
+            if (transform.inputOffset < 0 || transform.outputOffset < 0 || real % alignof (float) != 0 || spectrum % alignof (float) != 0
+                || kernel.stateScalarSize % alignof (float) != 0 || kernel.stateSize % alignof (float) != 0
+                || real + bytes > available || spectrum + 2 * bytes > available
+                || (real < spectrum + 2 * bytes && spectrum < real + bytes))
+                return fail ("invalid FFT array layout in '" + kernel.processorName + "'");
+        }
+
         if (kernel.batchFunction < 0)
             continue;
 
@@ -154,6 +171,15 @@ Result YdspGraphDescription::validate (std::vector<YdspPersistentState>* persist
 
         if (stateBytes > static_cast<uint64> (std::numeric_limits<int>::max()))
             return fail ("the state of the graph is too large");
+    }
+
+    std::sort (slots.begin(), slots.end(), [] (const auto& a, const auto& b) { return a.byteOffset < b.byteOffset; });
+    for (size_t i = 1; i < slots.size(); ++i)
+    {
+        const auto& previous = slots[i - 1];
+        const auto bytes = static_cast<size_t> (jmax (1, previous.arraySize) * elementSizeBytes (previous.type));
+        if (slots[i].byteOffset - previous.byteOffset < bytes)
+            return fail ("Overlapping persistent state: " + previous.name + " and " + slots[i].name);
     }
 
     std::sort (slots.begin(), slots.end(), [] (const auto& a, const auto& b) { return a.name < b.name; });

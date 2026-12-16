@@ -1496,7 +1496,8 @@ public:
 
         // ---- type section ----
         emitter.beginSection (YdspWasmEmitter::sectionType);
-        emitter.u32 (static_cast<uint32_t> (1 + libmSignatures.size() + (usesEmitEvent ? 1 : 0) + (usesTrace ? 3 : 0)));
+        const int callbackCount = (usesEmitEvent ? 1 : 0) + (usesTrace ? 3 : 0) + (usesTransform ? 1 : 0);
+        emitter.u32 (static_cast<uint32_t> (1 + libmSignatures.size() + callbackCount));
 
         kernelTypeIndex = emitter.funcType ({ ValType::i32 }, {});
 
@@ -1508,6 +1509,8 @@ public:
 
         if (usesEmitEvent)
             emitEventTypeIndex = emitter.funcType ({ ValType::i32, ValType::i32, ValType::i32, ValType::i32 }, {});
+        if (usesTransform)
+            transformType = emitter.funcType ({ ValType::i32, ValType::i32, ValType::i32 }, {});
         if (usesTrace)
         {
             traceIntType = emitter.funcType ({ ValType::i32, ValType::i32, ValType::i32, ValType::i32 }, {});
@@ -1517,10 +1520,9 @@ public:
 
         emitter.endSection();
 
-        // ---- import section: memory first, then the libm functions, then the
-        // output-event commit function (if used) ----
+        // ---- import section: memory first, then libm functions and host callbacks ----
         emitter.beginSection (YdspWasmEmitter::sectionImport);
-        emitter.u32 (static_cast<uint32_t> (1 + libmNames.size() + (usesEmitEvent ? 1 : 0) + (usesTrace ? 3 : 0)));
+        emitter.u32 (static_cast<uint32_t> (1 + libmNames.size() + callbackCount));
 
         // Shared min+max limits: emscripten's wasmMemory is a shared, growable
         // memory, and a shared import must declare a maximum. Limits matching
@@ -1544,6 +1546,11 @@ public:
         {
             emitter.importFunction ("env", "ydspCommitOutputEvent", static_cast<uint32_t> (emitEventTypeIndex));
             emitEventFuncIndex = importIndex++;
+        }
+        if (usesTransform)
+        {
+            emitter.importFunction ("env", "ydspTransform", static_cast<uint32_t> (transformType));
+            transformFunc = importIndex++;
         }
         if (usesTrace)
         {
@@ -1647,6 +1654,9 @@ private:
 
                 if (inst.op == YdspIrOp::emitEvent)
                     usesEmitEvent = true;
+
+                if (inst.op == YdspIrOp::fft || inst.op == YdspIrOp::ifft)
+                    usesTransform = true;
 
                 switch (inst.op)
                 {
@@ -2164,7 +2174,9 @@ private:
 
             const auto& block = fn->blocks[static_cast<size_t> (i)];
 
-            if (block.term == YdspIrTerm::branchIf && block.termTarget == i + 1 && block.termTarget2 != -1)
+            if (block.term == YdspIrTerm::branchIf
+                && ((block.termTarget == i + 1 && block.termTarget2 > i)
+                    || (block.termTarget2 == i + 1 && block.termTarget > i)))
             {
                 i = emitIfElse (i);
                 continue;
@@ -2185,7 +2197,7 @@ private:
                 case YdspIrTerm::branchIf:
                 {
                     // A conditional branch that is neither a loop header nor
-                    // an if/else cond (then == block + 1) - the IR is not
+                    // an if/else cond with a fallthrough arm - the IR is not
                     // structured as expected.
                     String message = "Wasm codegen: unexpected conditional branch in the IR control flow (block " + String (i) + ": target="
                                    + String (block.termTarget) + ", target2=" + String (block.termTarget2) + ")";
@@ -2243,14 +2255,10 @@ private:
     {
         const auto& cond = fn->blocks[static_cast<size_t> (condIndex)];
         const int thenStart = condIndex + 1;
-        int elseIndex = cond.termTarget2;
+        // Settled-control guards lay out the false (smoothing) arm first.
+        const bool inverted = cond.termTarget != thenStart;
+        int elseIndex = inverted ? cond.termTarget : cond.termTarget2;
         int join = -1;
-
-        if (elseIndex == -1)
-        {
-            diagnostics->addError ({}, "Wasm codegen: an if/else region is missing its else/join target");
-            return condIndex + 1;
-        }
 
         if (elseIndex > thenStart && fn->blocks[static_cast<size_t> (elseIndex - 1)].term == YdspIrTerm::branch
             && fn->blocks[static_cast<size_t> (elseIndex - 1)].termTarget != elseIndex)
@@ -2261,7 +2269,7 @@ private:
         }
         else
         {
-            // No else region: termTarget2 is the join directly.
+            // No else region: the forward target is the join directly.
             join = elseIndex;
             elseIndex = -1;
         }
@@ -2273,6 +2281,9 @@ private:
 
         if (! condOnStack && cond.termCond >= 0)
             emitter.localGet (localIndex (cond.termCond));
+
+        if (inverted)
+            emitter.op (YdspWasmEmitter::opI32Eqz);
 
         emitter.if_();
 
@@ -3690,6 +3701,14 @@ private:
                 emitStoreAtOffset (outputEventsOff, outputEventsBaseLocal, wasmEventPayloadOffset (inst.memIndex), inst.a, valueType (inst.a));
                 return true;
 
+            case YdspIrOp::fft:
+            case YdspIrOp::ifft:
+                emitter.localGet (0);
+                emitter.i32Const (inst.memIndex);
+                emitter.i32Const (inst.op == YdspIrOp::ifft ? 1 : 0);
+                emitter.call (static_cast<uint32_t> (transformFunc));
+                return true;
+
             case YdspIrOp::traceInt:
                 pushBasePointer (traceQueueOff, traceQueueBaseLocal);
                 emitter.i32Const (inst.memIndex);
@@ -4166,6 +4185,9 @@ private:
     std::map<std::string, int> libmFuncIndex;
 
     // The output-event commit import, only added when the function uses it.
+    bool usesTransform = false;
+    int transformType = 0;
+    int transformFunc = 0;
     bool usesTrace = false;
     int traceQueueOff = 0;
     int traceIntType = 0, traceFloatType = 0, traceCommitType = 0;

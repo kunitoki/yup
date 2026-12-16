@@ -166,6 +166,19 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
     runtimeNode.rateMultiplier = node.rateMultiplier;
     runtimeNode.rateDivider = node.rateDivider;
 
+    if (! kernelInfo->transforms.empty())
+    {
+        std::unordered_map<int, std::shared_ptr<FFTProcessor<float>>> engines;
+        for (const auto& transform : kernelInfo->transforms)
+        {
+            auto& engine = engines[transform.size];
+            if (! engine)
+                engine = std::make_shared<FFTProcessor<float>> (transform.size);
+
+            runtimeNode.transforms.push_back ({ engine, transform.inputOffset, transform.outputOffset, transform.inverse });
+        }
+    }
+
     if (YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs))
         runtimeNode.rateConverter = std::make_unique<YdspRateConverter> (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs);
 

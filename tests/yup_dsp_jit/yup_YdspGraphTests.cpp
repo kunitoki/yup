@@ -691,6 +691,69 @@ TEST (YdspJitGraphTests, SamplePlaybackInterpolatesAcrossLoopSeamsAndStopsOneSho
         EXPECT_EQ (4.0f, sample);
 }
 
+TEST (YdspJitGraphTests, NeuralEffectMatchesDenseReferenceAndBypassesInvalidWeights)
+{
+    const auto synths = yup::test::patches::exampleSynthsFolder();
+    if (! synths.isDirectory())
+        GTEST_SKIP() << "example synth folder not available on this platform";
+
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (R"YDSP(
+        import fx.Neural as fx;
+        graph G {
+            input stream x;
+            output stream y;
+            node model = fx.DenseTanh (slot = 1);
+            connection { x -> model.in; model.out -> y; }
+        }
+    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 7).wasOk());
+
+    const std::array<float, 7> input { -2, -0.75f, -0.125f, 0, 0.25f, 0.875f, 3 };
+    std::array<float, 7> output {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    const auto checkBypass = [&]
+    {
+        output.fill (0);
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 7 }));
+        EXPECT_EQ (input, output);
+    };
+
+    float weights[] { 1, -2, 0.5f, 3, 0.25f, -0.5f, 0.125f, -0.25f, -1, 0.25f, 2, 0.5f, 0.125f, 0 };
+    const float* mono[] { weights };
+    const float* stereo[] { weights, weights };
+    ASSERT_TRUE (graph.bindSample (0, mono, 13, 44100.0).wasOk());
+    checkBypass();
+    ASSERT_TRUE (graph.bindSample (1, mono, 12, 44100.0).wasOk());
+    checkBypass();
+    ASSERT_TRUE (graph.bindSample (1, mono, 14, 44100.0).wasOk());
+    checkBypass();
+    ASSERT_TRUE (graph.bindSample (1, stereo, 13, 44100.0).wasOk());
+    checkBypass();
+
+    ASSERT_TRUE (graph.bindSample (1, mono, 13, 44100.0).wasOk());
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 7 }));
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        const double x = input[i];
+        const double expected = std::tanh (0.125 - std::tanh (x + 0.25)
+                                           + 0.25 * std::tanh (-2 * x - 0.5)
+                                           + 2 * std::tanh (0.5 * x + 0.125)
+                                           + 0.5 * std::tanh (3 * x - 0.25));
+        EXPECT_NEAR (expected, output[i], 1.0e-6) << i;
+    }
+
+    for (const float invalid : { std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+    {
+        weights[12] = invalid;
+        ASSERT_TRUE (graph.bindSample (1, mono, 13, 44100.0).wasOk());
+        checkBypass();
+    }
+}
+
 TEST (YdspJitGraphTests, TransportSnapshotSurvivesAutomationAndEventSplits)
 {
     YdspCompiler compiler;

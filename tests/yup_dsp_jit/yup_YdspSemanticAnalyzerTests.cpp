@@ -47,6 +47,58 @@ std::unique_ptr<YdspAnalyzedProgram> analyze (StringRef source, YdspDiagnostics&
 
 //==============================================================================
 
+TEST (YdspSemanticAnalyzerTests, AcceptsTransformsInSampleAndBlockProcesses)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Small {
+            output stream out;
+            state float samples[64], bins[128];
+            process { fft (samples, bins); ifft (bins, samples); out = samples[0]; }
+        }
+        processor Large {
+            output stream out;
+            state float samples[65536], bins[131072];
+            process block { fft (samples, bins); ifft (bins, samples); out[0] = samples[0]; }
+        }
+        graph G { output stream a, b; node p = Small; node q = Large; connection { p.out -> a; q.out -> b; } }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidTransformBuffers)
+{
+    for (const auto* statement : { "fft (samples);", "fft (samples, bins, samples);",
+                                   "fft (samples[0], bins);", "fft (ints, bins);", "ifft (bins, doubles);",
+                                   "fft (samples, samples);", "ifft (samples, bins);",
+                                   "fft (shorter, samples);", "ifft (longer, odd);", "fft (huge, twiceHuge);" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String (R"YDSP(
+            processor P {
+                output stream out;
+                state float samples[64], bins[128], shorter[32], odd[96], longer[192], huge[131072], twiceHuge[262144];
+                state int ints[64];
+                state float64 doubles[64];
+                process {
+        )YDSP") + statement + " out = 0; } } graph G { node p = P; output p.out; }", diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << statement;
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsTransformsOutsideProcess)
+{
+    for (const auto* body : { "init { fft (samples, bins); }",
+                              "event midi (e: noteOn) { ifft (bins, samples); }",
+                              "func f (): float { fft (samples, bins); return 0; }" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String ("processor P { input event midi; output stream out; state float samples[64], bins[128]; ")
+                     + body + " process { out = 0; } } graph G { node p = P; output p.out; }", diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("only allowed in process")) << diagnostics.toString();
+    }
+}
+
 TEST (YdspSemanticAnalyzerTests, MandatoryFeedbackLoweringRespectsDisabledChainFusion)
 {
     YdspDiagnostics diagnostics;
@@ -4065,6 +4117,13 @@ TEST (YdspSemanticAnalyzerTests, LeavesVoiceActivityUnsetWithoutTheAnnotation)
     ASSERT_EQ (1u, analyzed->processors.size());
 
     EXPECT_EQ (nullptr, analyzed->processors[0].activityState);
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsPersistentVoiceActivity)
+{
+    YdspDiagnostics diagnostics;
+    analyze (voiceActivitySource ("state int active [[ role: voiceActivity, role: persistent ]];"), diagnostics);
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "no other role"));
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsUnknownStateRole)

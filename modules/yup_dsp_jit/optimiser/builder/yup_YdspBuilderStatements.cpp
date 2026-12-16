@@ -49,6 +49,21 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             break;
         }
 
+        case YdspStmtKind::fftStmt:
+        case YdspStmtKind::ifftStmt:
+        {
+            const auto* input = findState (stmt.value->text);
+            const auto* output = findState (stmt.target->text);
+            const bool inverse = stmt.kind == YdspStmtKind::ifftStmt;
+            const auto index = static_cast<int> (fn.transforms.size());
+            fn.transforms.push_back ({ inverse ? output->arraySize : input->arraySize,
+                                       fn.stateArrayByteOffset (YdspValueType::float32Type, stateArrayBase (input)),
+                                       fn.stateArrayByteOffset (YdspValueType::float32Type, stateArrayBase (output)),
+                                       inverse });
+            emitInst ({ inverse ? YdspIrOp::ifft : YdspIrOp::fft, -1, -1, -1, -1, index });
+            break;
+        }
+
         case YdspStmtKind::traceStmt:
         {
             if (traceSites == nullptr)

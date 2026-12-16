@@ -1297,6 +1297,8 @@ private:
                 case YdspIrOp::storeParamOut:
                 case YdspIrOp::storeEventFieldF:
                 case YdspIrOp::storeEventFieldI:
+                case YdspIrOp::fft:
+                case YdspIrOp::ifft:
                     return fail (YdspVectorizationReason::stateWriteInBody);
 
                 case YdspIrOp::traceInt:

@@ -503,6 +503,8 @@ private:
                 case YdspIrOp::traceInt:
                 case YdspIrOp::traceFloat:
                 case YdspIrOp::traceCommit:
+                case YdspIrOp::fft:
+                case YdspIrOp::ifft:
                 case YdspIrOp::emitEvent:
                 case YdspIrOp::storeParam:
                 case YdspIrOp::storeParamOut:

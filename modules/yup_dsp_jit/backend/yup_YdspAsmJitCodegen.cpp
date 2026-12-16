@@ -40,12 +40,16 @@ namespace
 {
 
 // Native kernel/event headers contain 64-bit pointers on both target ISAs.
+constexpr int nativeTransformsOff = 72 + YdspContextField::samples + 8;
+constexpr int nativeTransformOff = nativeTransformsOff + 8;
 #if ! YUP_WASM
 static_assert (offsetof (YdspKernelContext, outputEvents) == 56);
 static_assert (offsetof (YdspEventContext, outputEvents) == 72);
 static_assert (offsetof (YdspKernelContext, transport) == 72);
 static_assert (offsetof (YdspEventContext, transport) == 88);
 static_assert (offsetof (YdspKernelContext, samples) == 72 + YdspContextField::samples);
+static_assert (offsetof (YdspKernelContext, transforms) == nativeTransformsOff);
+static_assert (offsetof (YdspKernelContext, transform) == nativeTransformOff);
 static_assert (offsetof (YdspEventContext, samples) == 88 + YdspContextField::samples);
 static_assert (sizeof (YdspKernelSample) == 24 && offsetof (YdspKernelSample, data) == 16);
 #endif
@@ -118,9 +122,7 @@ uint64_t doubleBits (double value)
     return bits;
 }
 
-// The condition each comparison opcode tests. Float comparisons use the
-// unsigned codes: comiss/fcmp report an ordered result through the carry flag,
-// so the unsigned forms are the ones that exclude NaN.
+// Float predicates map these conditions to the target's unordered flags.
 template <typename YdspCond>
 YdspCond conditionForComparison (YdspIrOp op) noexcept
 {
@@ -3499,6 +3501,30 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
             storeGpToMem (memPtr (outputEventsReg, nativeEventPayloadOffset (inst.memIndex)), gp (inst.a));
             return true;
 
+        case YdspIrOp::fft:
+        case YdspIrOp::ifft:
+        {
+            auto target = cc->new_gp64 ("transformFn");
+            auto plans = cc->new_gp64 ("transforms");
+            auto index = cc->new_gp32 ("planIndex");
+            auto inverse = cc->new_gp32 ("inverse");
+            loadGpFromMem (target, memPtr (ctxReg, nativeTransformOff));
+            loadGpFromMem (plans, memPtr (ctxReg, nativeTransformsOff));
+            cc->mov (index, asmjit::Imm (inst.memIndex));
+            cc->mov (inverse, asmjit::Imm (inst.op == YdspIrOp::ifft ? 1 : 0));
+
+            asmjit::InvokeNode* node = nullptr;
+            const auto signature = asmjit::FuncSignature::build<void, void*, void*, int32_t, int32_t>();
+            if (cc->invoke (asmjit::Out (node), target, signature) == asmjit::kErrorOk && node != nullptr)
+            {
+                node->set_arg (0, plans);
+                node->set_arg (1, stateArraysReg);
+                node->set_arg (2, index);
+                node->set_arg (3, inverse);
+            }
+            return true;
+        }
+
         case YdspIrOp::traceInt:
         case YdspIrOp::traceFloat:
         case YdspIrOp::traceCommit:
@@ -3672,12 +3698,11 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
                     && emitSelectFloatOnFloatCompare (compare.op, fp (compare.a), fp (compare.b), fp (inst.result), fp (inst.b), fp (inst.c)))
                     return true;
 
+                auto cond = conditionForComparison<YdspCond> (compare.op);
                 if (isFloatComparison (compare.op))
-                    emitFloatCompareToFlags (fp (compare.a), fp (compare.b));
+                    cond = emitFloatPredicate (cond, fp (compare.a), fp (compare.b));
                 else
                     emitPlannedIntCompareToFlags (compare);
-
-                const auto cond = conditionForComparison<YdspCond> (compare.op);
 
                 if (isFloatResult)
                     emitSelectFloatOnFlags (cond, fp (inst.result), fp (inst.b), fp (inst.c));
@@ -4677,14 +4702,13 @@ void YdspAsmJitCodegenImpl<Traits>::emitTerminator (const YdspIrBlock& sourceBlo
                     return;
                 }
 
+                auto cond = conditionForComparison<YdspCond> (compare.op);
                 if (endRelative != endRelativeLoops.end())
                     cc->cmp (gp (endRelative->induction), asmjit::Imm (0));
                 else if (isFloatComparison (compare.op))
-                    emitFloatCompareToFlags (fp (compare.a), fp (compare.b));
+                    cond = emitFloatPredicate (cond, fp (compare.a), fp (compare.b));
                 else
                     emitPlannedIntCompareToFlags (compare);
-
-                const auto cond = conditionForComparison<YdspCond> (compare.op);
 
                 if (isNextBlock (block.termTarget))
                 {

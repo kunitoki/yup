@@ -104,10 +104,10 @@ No file lookup or decoder is needed to load the bundle itself.
 
 | Field | Encoding | Current value |
 |---|---|---|
-| Language version | int32 | 5 |
-| Graph/runtime ABI | int32 | 7 |
-| Native ABI | int32 | 6 |
-| Codegen revision | int32 | 19 |
+| Language version | int32 | 6 |
+| Graph/runtime ABI | int32 | 8 |
+| Native ABI | int32 | 7 |
+| Codegen revision | int32 | 20 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
 | Has WebAssembly | byte | 0 or 1 |
@@ -118,6 +118,10 @@ No file lookup or decoder is needed to load the bundle itself.
 loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
+
+Language version 6 adds `fft` and `ifft`. Graph/runtime ABI 8 and native
+ABI 7 add prepared transforms to the process context. Regenerate bundles
+and generated C patches (kernel ABI revision 6).
 
 Graph/runtime ABI 7 and native ABI 6 add a bank-local `voiceIndex` and a
 read-only bank of `YdspKernelSample` descriptors to kernel and event contexts,
@@ -140,6 +144,10 @@ Graph/runtime ABI 3 expands each event input's handler table from seven
 to eleven slots for program-defined shapes. Regenerate older bundles and
 rebuild applications that use generated graph metadata. The C kernel ABI
 and native calling convention are unchanged.
+
+Codegen revision 20 fixes imported constant resolution, x64 comparisons
+with NaN and feedback rounding across distributed loops and scalar tails.
+Regenerate older bundles.
 
 Codegen revision 19 adds a native helper for paired strict scalar sine and
 cosine. Regenerate older bundles.

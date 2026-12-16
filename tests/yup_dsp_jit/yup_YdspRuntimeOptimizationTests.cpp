@@ -1746,6 +1746,44 @@ TEST_F (YdspRuntimeOptimizationTests, TraceCapturesScalarsInOrderAndCanBeDisable
         }
 }
 
+TEST_F (YdspRuntimeOptimizationTests, VoiceAutomationKeepsPerVoiceTraceOrder)
+{
+    YdspCompileOptions options;
+    options.enableTracing = true;
+    auto graph = yup::test::patches::compilePatch (R"YDSP(
+        processor Voice {
+            input event notes;
+            input parameter float gain = 1.0;
+            output stream out;
+            state int key;
+            event notes (e: noteOn) { key = int (e.pitch); }
+            process { trace("{key}"); out = gain * float (key); }
+        }
+        graph G {
+            node v = Voice[4];
+            input event notes;
+            output stream y;
+            connection { notes -> v.notes; v.out -> y; }
+        }
+    )YDSP", compiler, options);
+    ASSERT_NE (graph, nullptr);
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+    MidiBuffer notes;
+    for (int i = 0; i < 4; ++i)
+        notes.addEvent (MidiMessage::noteOn (1, 60 + i, 1.0f), 0);
+    const MidiBuffer* ports[] { &notes };
+    float samples[2] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 1, ports }));
+    ASSERT_EQ (4, graph->drainTraceMessages().size());
+    const YdspAutomationEvent steps[] { { graph->getParameterSlot ("v.gain"), 1, 2.0f } };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 2, {}, steps }));
+    const auto records = graph->drainTraceMessages();
+    ASSERT_EQ (8, records.size());
+    for (int i = 0; i < 8; ++i)
+        EXPECT_EQ (String (60 + i / 2), records[i]);
+}
+
 TEST_F (YdspRuntimeOptimizationTests, TraceQueueDropsWholeMessagesAndReusesDrainedSlots)
 {
     YdspCompileOptions options;

@@ -270,15 +270,19 @@ Result render (YdspAudioGraph& graph, const var& request, size_t requiredSamples
             const double expected = reference[i][j];
             const double error = std::abs (actual - expected);
             maxError = std::max (maxError, error);
-            if (mismatch.isVoid() && error > static_cast<double> (absolute) + static_cast<double> (relative) * std::abs (expected))
-                mismatch = var::object ({ { "channel", i }, { "sample", j }, { "expected", expected }, { "actual", actual } });
+            const double allowed = static_cast<double> (absolute) + static_cast<double> (relative) * std::abs (expected);
+            if (mismatch.isVoid() && error > allowed)
+                mismatch = var::object ({ { "channel", i }, { "sample", j }, { "expected", expected }, { "actual", actual },
+                                          { "absoluteError", error }, { "allowedError", allowed } });
         }
         rows.add (std::move (row));
     }
     response = var::object ({ { "sampleRate", request["sampleRate"] }, { "blocks", blocks }, { "outputs", std::move (rows) }, { "midiOut", std::move (emitted) } });
     if (compare)
         response.getDynamicObject()->setProperty ("comparison", var::object ({ { "passed", mismatch.isVoid() }, { "maxAbsoluteError", maxError }, { "firstMismatch", mismatch } }));
-    return mismatch.isVoid() ? Result::ok() : Result::fail ("Render differs from reference");
+    if (! mismatch.isVoid())
+        return Result::fail ("Render differs from reference at channel " + mismatch["channel"].toString() + ", sample " + mismatch["sample"].toString());
+    return Result::ok();
 }
 } // namespace
 
@@ -287,10 +291,11 @@ int runYdspRenderCommand (int argc, char** argv)
     using namespace yup;
     const auto usage = []
     {
-        std::cerr << "Usage: yup_dsp_compiler render <input.ydsp|input.ydsp-project> --request FILE [--main NAME]\n";
+        std::cerr << "Usage: yup_dsp_compiler render <input.ydsp|input.ydsp-project> --request FILE [--main NAME] [--reference FILE]\n"
+                  << "  --reference reads a previous render JSON; specify absTolerance and relTolerance in the request\n";
         return 2;
     };
-    if ((argc != 5 && argc != 7) || argv[2][0] == '-')
+    if ((argc != 5 && argc != 7 && argc != 9) || argv[2][0] == '-')
         return usage();
 
     const auto cwd = File::getCurrentWorkingDirectory();
@@ -298,7 +303,7 @@ int runYdspRenderCommand (int argc, char** argv)
     const bool project = file.hasFileExtension ("ydsp-project");
     if (! project && ! file.hasFileExtension ("ydsp"))
         return usage();
-    String path, mainOverride;
+    String path, mainOverride, referencePath;
     for (int i = 3; i < argc; i += 2)
     {
         const String option (argv[i]);
@@ -308,6 +313,8 @@ int runYdspRenderCommand (int argc, char** argv)
             path = argv[i + 1];
         else if (option == "--main" && project && mainOverride.isEmpty())
             mainOverride = argv[i + 1];
+        else if (option == "--reference" && referencePath.isEmpty())
+            referencePath = argv[i + 1];
         else
             return usage();
     }
@@ -320,11 +327,37 @@ int runYdspRenderCommand (int argc, char** argv)
         std::cerr << "Expected an existing patch and a JSON request file up to 4 MiB\n";
         return 1;
     }
-    const auto request = JSON::parse (probe);
+    auto request = JSON::parse (probe);
     if (! request.isObject())
     {
         std::cerr << "Expected a JSON request object\n";
         return 1;
+    }
+    if (referencePath.isNotEmpty())
+    {
+        if (request.hasProperty ("reference"))
+        {
+            std::cerr << "Cannot combine --reference with an inline reference\n";
+            return 1;
+        }
+        const auto baseline = cwd.getChildFile (referencePath);
+        if (! baseline.existsAsFile() || baseline.getSize() > 32 * 1024 * 1024)
+        {
+            std::cerr << "Expected an existing reference JSON file up to 32 MiB: " << referencePath << "\n";
+            return 1;
+        }
+        const auto previous = JSON::parse (baseline);
+        if (! previous.isObject() || ! previous["outputs"].isArray())
+        {
+            std::cerr << "Expected a reference JSON object with an outputs array: " << referencePath << "\n";
+            return 1;
+        }
+        if (! integerIn (previous["sampleRate"], 1, 384000) || previous["sampleRate"] != request["sampleRate"])
+        {
+            std::cerr << "Reference sampleRate must match the request: " << referencePath << "\n";
+            return 1;
+        }
+        request.getDynamicObject()->setProperty ("reference", previous["outputs"]);
     }
 
     YdspCompileOptions options;

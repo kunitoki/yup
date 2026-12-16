@@ -176,6 +176,15 @@ struct YdspGraphNode
     size_t stateSize = 0;       // bytes
     size_t stateScalarSize = 0; // bytes; stateArrays = state + this
 
+    struct Transform
+    {
+        std::shared_ptr<FFTProcessor<float>> engine;
+        int inputOffset;
+        int outputOffset;
+        bool inverse;
+    };
+    std::vector<Transform> transforms;
+
     int activityByteOffset = -1;
 
     bool accumulatesToRuntimeOutputs = true;

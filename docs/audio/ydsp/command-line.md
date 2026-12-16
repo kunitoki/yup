@@ -112,11 +112,22 @@ to render without a host position.
 
 Omit `reference` and both tolerances to just render. To compare, supply all
 three, using a previous `outputs` array or another float32 reference.
+Alternatively, save a render and pass it back with `--reference`. Keep
+both tolerances in the second request but omit its inline `reference`:
+
+```sh
+yup_dsp_compiler render Main.ydsp --request probe.json > baseline.json
+yup_dsp_compiler render Main.ydsp --request compare.json --reference baseline.json
+```
+
+The saved JSON (up to 32 MiB) must match the sample rate, channel count
+and total frames. Block sizes may differ. Only audio is compared.
 Both tolerances must be nonnegative. Every sample must satisfy
 `abs(actual - expected) <= absTolerance + relTolerance * abs(expected)`.
 The result adds `comparison` with `passed`, `maxAbsoluteError` and
 `firstMismatch` (null on success, otherwise the zero-based channel and
-sample, expected and actual, scanned channel by channel). A mismatch still
+sample, expected and actual values, `absoluteError` and `allowedError`,
+scanned channel by channel). A mismatch still
 prints the render but exits 1. Other errors leave stdout empty, with
 diagnostics on stderr and exit 2 for usage or 1 for render failures.
 
@@ -281,10 +292,20 @@ not stored in the portable project manifest.
 `yup_dsp_compiler --lsp` reserves stdout for LSP messages. The VS Code extension
 watches `.ydsp` and `.ydsp-project` files. Project manifests carry the YDSP icon
 and are highlighted as YAML.
+Editors that support `textDocument/semanticTokens/full` can highlight YDSP
+declarations and references, helper calls, built-ins, keywords, operators and
+literals. The server uses UTF-16 positions and the latest unsaved source.
+Comments retain the editor's syntax highlighting.
 Use **Go to Symbol in Editor** to jump to constants, functions, processors,
 state fields, structs, graphs and nodes in the current unsaved `.ydsp` file.
 **Go to Definition** follows local declarations, graph nodes and endpoints,
 and qualified imports. It reads unsaved editor text before disk contents.
+**Signature Help** opens on `(` and updates on `,` for user-defined helpers
+in the file, the enclosing processor or a qualified import. It shows overloads
+in declaration order and tracks the active argument of the innermost call,
+including in unsaved edits. It selects the first overload with that parameter,
+not by argument type. Generic declarations appear once. Built-ins and
+unresolved calls have no signature help.
 Diagnostics support unsaved source and manifest contents, explicit imports,
 UTF-16 editor positions, and clearing errors after a fix or document closure.
 Errors in imports are published against their own file URI.
@@ -355,7 +376,7 @@ then run:
   JIT, the generated text, and what the kernels are written with.
 - `python3 cmake/tools/ydsp_compiler/tests/test_cli.py /absolute/path/to/yup_dsp_compiler`
   for bundle CLI, `graph`, `generate`, invalid arguments, standalone `--hotreload`, and
-  LSP framing/ranges/unsaved imports.
+  LSP framing, ranges, unsaved imports, semantic tokens and signature help.
 - The VS Code extension's TypeScript build, then open a source and manifest,
   introduce an imported-file error, and verify Problems and its caret range.
 - On hardware: enumerate devices, play a generator and an audio-input effect,

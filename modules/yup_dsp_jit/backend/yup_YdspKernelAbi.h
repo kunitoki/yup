@@ -27,7 +27,7 @@
 /** Bumped whenever the contexts below, or what a generated kernel expects of
     yup_YdspKernelSupport.h, change: a kernel generated for another revision
     then fails to compile instead of misbehaving. */
-#define YDSP_KERNEL_ABI_REVISION 5
+#define YDSP_KERNEL_ABI_REVISION 6
 
 #if defined(__cplusplus)
 #define YDSP_ABI_DEFAULT(value) = value
@@ -110,6 +110,8 @@ typedef struct YdspKernelContext
     int32_t voiceIndex YDSP_ABI_DEFAULT (0); // bank-local slot, independent of the current note
     int32_t sampleCount YDSP_ABI_DEFAULT (0);
     const YdspKernelSample* samples YDSP_ABI_DEFAULT (nullptr); // runtime supplies an empty descriptor at sampleCount
+    void* transforms YDSP_ABI_DEFAULT (nullptr);
+    void (*transform) (void* transforms, void* stateArrays, int32_t planIndex, int32_t inverse) YDSP_ABI_DEFAULT (nullptr);
 } YdspKernelContext;
 
 //==============================================================================

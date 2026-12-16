@@ -107,6 +107,12 @@ static String symbolLocation (const String& uri, const StringArray& lines, const
          + "},\"end\":{\"line\":" + String (line) + ",\"character\":" + String (end) + "}}}";
 }
 
+static bool tokenBefore (const YdspToken& token, const YdspLocation& location)
+{
+    return token.range.startLine < location.startLine
+        || (token.range.startLine == location.startLine && token.range.startColumn < location.startColumn);
+}
+
 static void visitSymbols (const YdspProgram& program, const std::vector<YdspToken>& tokens, const auto& add)
 {
     for (const auto& constant : program.constants)
@@ -135,11 +141,7 @@ static void visitSymbols (const YdspProgram& program, const std::vector<YdspToke
         auto token = tokens.begin();
         for (const auto& port : declaration.endpoints)
         {
-            token = std::lower_bound (token, tokens.end(), port.location, [] (const auto& item, const auto& location)
-            {
-                return item.range.startLine < location.startLine
-                    || (item.range.startLine == location.startLine && item.range.startColumn < location.startColumn);
-            });
+            token = std::lower_bound (token, tokens.end(), port.location, tokenBefore);
             for (; token != tokens.end() && ! token->is (YdspTokenType::semi); ++token)
             {
                 if (token->is (YdspTokenType::identifier) && token->text == port.name)
@@ -289,6 +291,7 @@ struct Definition
 
     const NavigationDocument* document = nullptr;
     const YdspLocation* range = nullptr;
+    int kind = 0;
 };
 
 static Definition resolveDefinition (File file, size_t index, const YdspCompileOptions& options, const auto& getDocument)
@@ -333,15 +336,15 @@ static Definition resolveDefinition (File file, size_t index, const YdspCompileO
         }
 
         const auto& name = path[path.size() - 1];
-        const YdspLocation* found = nullptr;
+        Definition found;
         if (path.size() <= 2)
-            visitSymbols (*program, tokens, [&] (const String& symbol, const YdspLocation& range, int, const String& container = {})
+            visitSymbols (*program, tokens, [&] (const String& symbol, const YdspLocation& range, int kind, const String& container = {})
             {
                 if (name == symbol && (path.size() == 2 ? container == path[0] : container.isEmpty() || container == scope))
-                    found = &range;
+                    found = { &document, &range, kind };
             });
-        if (found != nullptr)
-            return { &document, found };
+        if (found.range != nullptr)
+            return found;
 
         File target;
         for (const auto& module : program->imports)
@@ -367,7 +370,298 @@ static Definition resolveDefinition (File file, size_t index, const YdspCompileO
     return {};
 }
 
-static String navigate (const File& file, const String& uri, const var& params, const YdspCompileOptions& options, bool references)
+static String functionSignatures (const Definition& target, const String& name, int argument)
+{
+    using Token = YdspTokenType;
+    const auto& document = *target.document;
+    const auto containsTarget = [&] (const auto& functions)
+    {
+        return std::any_of (functions.begin(), functions.end(), [&] (const auto& function) { return &function.location == target.range; });
+    };
+    const auto* functions = &document.program->functions;
+    if (! containsTarget (*functions))
+    {
+        const auto& processors = document.program->processors;
+        const auto processor = std::find_if (processors.begin(), processors.end(), [&] (const auto& p) { return containsTarget (p.functions); });
+        if (processor == processors.end())
+            return "null";
+        functions = &processor->functions;
+    }
+
+    // Read each source declaration once, not the parser's generic specializations.
+    StringArray signatures;
+    int active = -1;
+    auto token = document.tokens.begin();
+    for (const auto& function : *functions)
+    {
+        if (function.name != name)
+            continue;
+        const auto& location = function.location;
+        token = std::lower_bound (token, document.tokens.end(), location, tokenBefore);
+        if (token == document.tokens.end() || token->range.startLine != location.startLine || token->range.startColumn != location.startColumn)
+            continue;
+
+        String label, parameter;
+        StringArray parameters;
+        enum class Part { name, params, result };
+        auto part = Part::name;
+        for (; token != document.tokens.end() && ! token->is (Token::lBrace); ++token)
+        {
+            if (part == Part::params && (token->is (Token::comma) || token->is (Token::rParen)))
+            {
+                if (parameter.isNotEmpty())
+                    parameters.add ("{\"label\":" + quoted (parameter) + "}");
+                label += parameter + (token->is (Token::comma) ? ", " : ")");
+                parameter.clear();
+                if (token->is (Token::rParen))
+                    part = Part::result;
+            }
+            else if (part == Part::params)
+                parameter += token->is (Token::colon) ? String (": ") : token->text;
+            else if (part == Part::name && token->is (Token::lParen))
+            {
+                label += " (";
+                part = Part::params;
+            }
+            else if (token->is (Token::colon))
+                label += " : ";
+            else if (token->is (Token::comma))
+                label += ", ";
+            else
+                label += token->text;
+        }
+        if (token == document.tokens.end() || part != Part::result)
+            continue;
+        if (active < 0 && argument < parameters.size())
+            active = signatures.size();
+        signatures.add ("{\"label\":" + quoted (label) + ",\"parameters\":[" + parameters.joinIntoString (",") + "]}");
+    }
+    if (signatures.isEmpty())
+        return "null";
+    return "{\"signatures\":[" + signatures.joinIntoString (",") + "],\"activeSignature\":" + String (jmax (0, active))
+         + ",\"activeParameter\":" + String (argument) + "}";
+}
+
+static String signatureHelp (const NavigationDocument& origin, int line, int column, const YdspCompileOptions& options, const auto& getDocument)
+{
+    using Token = YdspTokenType;
+    struct Frame
+    {
+        size_t open;
+        int argument = 0;
+    };
+
+    const auto& tokens = origin.tokens;
+    std::vector<Frame> stack;
+    for (size_t i = 0; i < tokens.size(); ++i)
+    {
+        const auto& token = tokens[i];
+        if (token.range.startLine > line || (token.range.startLine == line && token.range.startColumn >= column))
+            break;
+        if (token.is (Token::lParen) || token.is (Token::lBracket))
+            stack.push_back ({ i });
+        else if (token.is (Token::semi) || token.is (Token::lBrace) || token.is (Token::rBrace))
+            stack.clear();
+        else if (! stack.empty())
+        {
+            if (token.is (Token::rParen) || token.is (Token::rBracket))
+                stack.pop_back();
+            else if (token.is (Token::comma))
+                ++stack.back().argument;
+        }
+    }
+
+    while (! stack.empty())
+    {
+        const auto [open, argument] = stack.back();
+        stack.pop_back();
+        if (open == 0 || ! tokens[open].is (Token::lParen) || ! tokens[open - 1].is (Token::identifier))
+            continue;
+        if (open >= 2 && tokens[open - 2].is (Token::kwFunc))
+            return "null";
+
+        const auto target = resolveDefinition (origin.file, open - 1, options, getDocument);
+        return target.range != nullptr ? functionSignatures (target, tokens[open - 1].text, argument) : "null";
+    }
+    return "null";
+}
+
+static constexpr auto semanticTokenLegend = R"({"tokenTypes":["keyword","type","class","struct","enum","enumMember","namespace","function","parameter","property","variable","string","number","operator"],"tokenModifiers":["declaration","readonly","defaultLibrary"]})";
+
+static String semanticTokens (const NavigationDocument& document, const YdspCompileOptions& options, const auto& getDocument)
+{
+    using Token = YdspTokenType;
+    // Indices and bits follow semanticTokenLegend.
+    enum Kind { keyword, type, className, structure, enumeration, member, module, function, parameter, property, variable, stringLiteral, number, operation };
+    enum Modifier { declaration = 1, readOnly = 2, library = 4 };
+    struct Style
+    {
+        Kind kind;
+        int modifiers = 0;
+    };
+    const auto symbolStyle = [] (int kind) -> Style
+    {
+        switch (kind)
+        {
+            case 2:
+            case 5: return { className };
+            case 6:
+            case 12: return { function };
+            case 7:
+            case 8: return { property };
+            case 10: return { enumeration };
+            case 14: return { variable, readOnly };
+            case 22: return { member };
+            case 23: return { structure };
+            default: return { variable };
+        }
+    };
+
+    const auto& tokens = document.tokens;
+    using Names = std::unordered_map<String, Style>;
+    std::unordered_map<String, Names> symbols;
+    std::unordered_map<const YdspToken*, Style> declarations;
+    if (document.program != nullptr)
+    {
+        visitSymbols (*document.program, tokens, [&] (const String& name, const YdspLocation& range, int kind, const String& container = {})
+        {
+            const auto token = std::lower_bound (tokens.begin(), tokens.end(), range, tokenBefore);
+            if (token != tokens.end() && token->text == name)
+                declarations[&*token] = symbols[container][name] = symbolStyle (kind);
+        });
+        for (const auto& imported : document.program->imports)
+        {
+            const auto token = std::lower_bound (tokens.begin(), tokens.end(), imported.location, tokenBefore);
+            if (token != tokens.end())
+                declarations[&*token] = symbols[String()][token->text] = { module };
+        }
+    }
+
+    static const std::unordered_set<String> types { "bool", "float", "float32", "float64", "int", "int32", "int64" };
+    static const std::unordered_set<String> constants {
+        "pi", "e", "sampleRate", "samplePeriod", "sampleFrames", "sampleChannels", "sampleSourceRate", "blockSize", "voiceIndex", "sampleCount",
+        "hostTempo", "hostPlaying", "hostRecording", "hostLooping", "hostLoopStart", "hostLoopEnd", "hostPpq", "hostBarStart", "hostBarCount",
+        "hostTimeInSamples", "hostNumerator", "hostDenominator", "hostHasPosition", "hostHasLoopPoints", "hostHasTempo", "hostHasPpq",
+        "hostHasBarStart", "hostHasBarCount", "hostHasTimeSignature", "hostHasTimeInSamples"
+    };
+    String container;
+    std::vector<Names> scopes (1);
+    Names header;
+    const auto classify = [&] (size_t i) -> std::optional<Style>
+    {
+        const auto& token = tokens[i];
+        const auto& name = token.text;
+        const auto previous = i == 0 ? Token::endOfFile : tokens[i - 1].type;
+        const auto next = tokens[i + 1].type;
+        if (token.is (Token::lBrace))
+        {
+            scopes.push_back (std::move (header));
+            header.clear();
+        }
+        if (token.is (Token::rBrace) && scopes.size() > 1)
+        {
+            scopes.pop_back();
+            if (scopes.size() == 1)
+                container.clear();
+        }
+        if (const auto found = declarations.find (&token); found != declarations.end())
+        {
+            const auto style = found->second;
+            if (style.kind == className)
+                container = name;
+            return Style { style.kind, style.modifiers | declaration };
+        }
+        if (token.is (Token::stringLiteral))
+            return Style { stringLiteral };
+        if (token.is (Token::intLiteral) || token.is (Token::floatLiteral))
+            return Style { number };
+        if (token.type >= Token::assign || (token.type >= Token::tilde && token.type <= Token::range)
+            || token.is (Token::question) || token.is (Token::at))
+            return Style { operation };
+        if (previous == Token::dot && (token.is (Token::identifier) || isKeywordToken (token.type)))
+        {
+            const auto target = resolveDefinition (document.file, i, options, getDocument);
+            return target.kind != 0 ? symbolStyle (target.kind) : Style { next == Token::lParen ? function : property };
+        }
+        if (isKeywordToken (token.type))
+            return Style { keyword };
+        if (! token.is (Token::identifier))
+            return {};
+        if (name == "as" || name == "enum" || name == "static" || (name == "in" && i >= 2 && tokens[i - 2].is (Token::kwFor)))
+            return Style { keyword };
+        if (previous == Token::less && i >= 3 && tokens[i - 3].is (Token::kwFunc))
+        {
+            header[name] = { type };
+            return Style { type, declaration };
+        }
+        if (header.contains (name))
+            return header.at (name);
+        if (types.contains (name))
+            return Style { type, library };
+        if ((previous == Token::lParen || previous == Token::comma) && next == Token::colon)
+        {
+            header[name] = { parameter };
+            return Style { parameter, declaration };
+        }
+        if (previous == Token::kwFor || previous == Token::kwLet || (previous == Token::identifier && types.contains (tokens[i - 1].text)))
+        {
+            (previous == Token::kwFor ? header : scopes.back())[name] = { variable };
+            return Style { variable, declaration };
+        }
+        for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope)
+            if (const auto found = scope->find (name); found != scope->end())
+                return found->second;
+        for (const auto& scope : { container, String() })
+            if (const auto found = symbols[scope].find (name); found != symbols[scope].end())
+                return found->second;
+        if (next == Token::lParen)
+            return Style { function, isIntrinsicName (name) || name == "size" ? library : 0 };
+        if (constants.contains (name))
+            return Style { variable, library | readOnly };
+        return Style { variable };
+    };
+
+    String data;
+    int lastLine = 0, lastStart = 0, column = 1, units = 0;
+    auto cursor = document.lines[0].getCharPointer();
+    // Token ranges are ordered. Scan each line once, even for long generated expressions.
+    const auto advanceTo = [&] (int target)
+    {
+        while (column < target && ! cursor.isEmpty())
+        {
+            units += cursor.getAndAdvance() > 0xffff ? 2 : 1;
+            ++column;
+        }
+        return units;
+    };
+    for (size_t i = 0; i + 1 < tokens.size(); ++i)
+    {
+        const auto style = classify (i);
+        const auto& range = tokens[i].range;
+        if (! style || range.startLine != range.endLine)
+            continue;
+        const auto line = range.startLine - 1;
+        if (line != lastLine)
+        {
+            cursor = document.lines[line].getCharPointer();
+            column = 1;
+            units = 0;
+        }
+        const auto start = advanceTo (range.startColumn);
+        const auto length = advanceTo (range.endColumn) - start;
+        if (length <= 0)
+            continue;
+        if (data.isNotEmpty())
+            data << ',';
+        data << (line - lastLine) << ',' << (line == lastLine ? start - lastStart : start) << ','
+             << length << ',' << static_cast<int> (style->kind) << ',' << style->modifiers;
+        lastLine = line;
+        lastStart = start;
+    }
+    return "{\"data\":[" + data + "]}";
+}
+
+static String navigate (const File& file, const String& uri, const var& params, const YdspCompileOptions& options, const String& method)
 {
     // One parse per file per request keeps declaration ranges stable across lookups.
     std::unordered_map<String, NavigationDocument> documents;
@@ -376,9 +670,12 @@ static String navigate (const File& file, const String& uri, const var& params, 
         return documents.try_emplace (target.getFullPathName(), target, target == file ? uri : URL (target).toString (false), options).first->second;
     };
     auto& origin = getDocument (file);
+    if (method == "textDocument/semanticTokens/full")
+        return semanticTokens (origin, options, getDocument);
     const auto& position = params["position"];
     const int line = position["line"];
     const int character = position["character"];
+    const bool references = method == "textDocument/references";
     const String empty = references ? "[]" : "null";
     if (! isPositiveAndBelow (line, origin.lines.size()) || character < 0)
         return empty;
@@ -390,6 +687,9 @@ static String navigate (const File& file, const String& uri, const var& params, 
         units += ch > 0xffff ? 2 : 1;
         ++column;
     }
+    if (method == "textDocument/signatureHelp")
+        return units == character ? signatureHelp (origin, line + 1, column, options, getDocument) : "null";
+
     const auto cursor = std::find_if (origin.tokens.begin(), origin.tokens.end(), [&] (const auto& token)
     {
         return token.range.startLine == line + 1 && token.range.startColumn <= column && column < token.range.endColumn
@@ -511,8 +811,11 @@ int runYdspLspCommand()
         const auto id = JSON::toString (message["id"], true);
         const auto& params = message["params"];
         if (method == "initialize")
-            sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"capabilities\":{\"documentSymbolProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}}}}");
-        else if (method == "textDocument/documentSymbol" || method == "textDocument/definition" || method == "textDocument/references")
+            sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"capabilities\":{\"documentSymbolProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,"
+                     "\"semanticTokensProvider\":{\"full\":true,\"legend\":" + semanticTokenLegend + "},"
+                     "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}}}}");
+        else if (method == "textDocument/documentSymbol" || method == "textDocument/definition" || method == "textDocument/references"
+                 || method == "textDocument/signatureHelp" || method == "textDocument/semanticTokens/full")
         {
             const auto address = params["textDocument"]["uri"].toString();
             const URL uri (address);
@@ -523,7 +826,7 @@ int runYdspLspCommand()
             {
                 const auto file = uri.getLocalFile();
                 result = symbols ? documentSymbols (address, sourceText (file, options))
-                                 : navigate (file, address, params, options, references);
+                                 : navigate (file, address, params, options, method);
             }
             sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":" + result + "}");
         }

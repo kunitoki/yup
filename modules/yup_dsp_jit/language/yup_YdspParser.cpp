@@ -1379,6 +1379,21 @@ YdspStmtPtr YdspParser::parseStatement()
 
     if (at (YdspTokenType::identifier))
     {
+        if ((current().text == "fft" || current().text == "ifft") && peekNext().type == YdspTokenType::lParen)
+        {
+            auto stmt = std::make_unique<YdspStmt>();
+            stmt->kind = current().text == "fft" ? YdspStmtKind::fftStmt : YdspStmtKind::ifftStmt;
+            stmt->location = current().range;
+            advance();
+            advance();
+            stmt->value = parseExpression();
+            expect (YdspTokenType::comma, "',' between transform buffers");
+            stmt->target = parseExpression();
+            expect (YdspTokenType::rParen, "')' after transform buffers");
+            expect (YdspTokenType::semi, "';' after the transform");
+            return stmt;
+        }
+
         if (peekNext().type == YdspTokenType::identifier || (peekNext().type == YdspTokenType::less && parsePrimitiveType (current()).has_value()))
             return parseLocalDeclaration();
 

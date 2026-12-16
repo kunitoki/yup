@@ -24,6 +24,19 @@
 namespace yup
 {
 
+/** A real FFT between N samples and N interleaved complex bins.
+    Both byte offsets are relative to the current voice's stateArrays. */
+struct YdspTransform
+{
+    /** The real transform lengths supported by FFTProcessor. */
+    static bool supportsSize (int n) noexcept { return n >= 64 && n <= 65536 && isPowerOfTwo (n); }
+
+    int size = 0;
+    int inputOffset = 0;
+    int outputOffset = 0;
+    bool inverse = false; /**< Read the spectrum and normalize the output by N. */
+};
+
 //==============================================================================
 /** Everything a YdspAudioGraph is built from, besides the kernels themselves.
 
@@ -90,6 +103,7 @@ struct YdspGraphDescription
         std::vector<EventHandlerTable> eventHandlerTables;
         std::vector<YdspPersistentState> persistentState;
         bool batchAutomation = false; /**< Permit grouped voice reductions across stepped controls. */
+        std::vector<YdspTransform> transforms; /**< Process call sites in plan index order. */
     };
 
     /** A node of the graph: an instance of a processor. */

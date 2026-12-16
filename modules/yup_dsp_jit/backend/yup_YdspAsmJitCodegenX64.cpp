@@ -621,7 +621,7 @@ void YdspAsmJitCodegenX64::vectorFloatCompare (YdspIrOp op, const YdspFp& dst, c
                 predicate = 0x00;
                 break;
             case YdspIrOp::neF:
-                predicate = 0x0c;
+                predicate = 0x04;
                 break;
             case YdspIrOp::ltF:
                 predicate = 0x11;
@@ -1808,8 +1808,29 @@ void YdspAsmJitCodegenX64::emitIntCompare (YdspCond cond, const YdspGp& a, const
 void YdspAsmJitCodegenX64::emitFloatCompareToReg (YdspCond cond, const YdspFp& a, const YdspFp& b, const YdspGp& dst)
 {
     cc->xor_ (dst.r32(), dst.r32());
-    emitFloatCompareToFlags (a, b);
+    cond = emitFloatPredicate (cond, a, b);
     cc->set (cond, dst.r8());
+}
+
+auto YdspAsmJitCodegenX64::emitFloatPredicate (YdspCond cond, const YdspFp& a, const YdspFp& b) -> YdspCond
+{
+    // Unordered sets carry, zero and parity. Only > and >= reject it directly.
+    if (cond == YdspCond::kUnsignedLT || cond == YdspCond::kUnsignedLE)
+    {
+        emitFloatCompareToFlags (b, a);
+        return cond == YdspCond::kUnsignedLT ? YdspCond::kUnsignedGT : YdspCond::kUnsignedGE;
+    }
+
+    emitFloatCompareToFlags (a, b);
+    if (cond == YdspCond::kEqual || cond == YdspCond::kNotEqual)
+    {
+        const auto different = cc->new_gp32();
+        const auto unordered = cc->new_gp32();
+        cc->setne (different.r8());
+        cc->setp (unordered.r8());
+        cc->or_ (different.r8(), unordered.r8());
+    }
+    return cond;
 }
 
 //==============================================================================
@@ -1897,32 +1918,23 @@ bool YdspAsmJitCodegenX64::emitSelectFloatOnFloatCompare (YdspIrOp compare, cons
 {
     namespace Inst = asmjit::x86::Inst;
 
-    // The predicates give what comiss and conditionForComparison() give, unordered
-    // operands included: `<`, `<=` and `==` hold for a NaN there, the others do not.
-    uint32_t predicate = 0;
-    bool swapped = true;
+    uint32 predicate = 0;
+    const bool swapped = compare == YdspIrOp::gtF || compare == YdspIrOp::geF;
 
     switch (compare)
     {
         case YdspIrOp::ltF:
-            predicate = 6; // not (b <= a)
+        case YdspIrOp::gtF:
+            predicate = 1;
             break;
         case YdspIrOp::leF:
-            predicate = 5; // not (b < a)
-            break;
-        case YdspIrOp::gtF:
-            predicate = 1; // b < a
-            break;
         case YdspIrOp::geF:
-            predicate = 2; // b <= a
+            predicate = 2;
             break;
         case YdspIrOp::eqF:
-            predicate = 0x08; // equal or unordered, VEX only
-            swapped = false;
             break;
         case YdspIrOp::neF:
-            predicate = 0x0c; // ordered and not equal, VEX only
-            swapped = false;
+            predicate = 4;
             break;
         default:
             return false;
@@ -1930,7 +1942,7 @@ bool YdspAsmJitCodegenX64::emitSelectFloatOnFloatCompare (YdspIrOp compare, cons
 
     const bool is64 = isDoubleFloat (dst);
 
-    if (isDoubleFloat (a) != is64 || (! hasAvx && predicate > 7))
+    if (isDoubleFloat (a) != is64)
         return false;
 
     const auto& left = swapped ? b : a;

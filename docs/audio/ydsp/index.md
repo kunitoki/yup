@@ -257,6 +257,37 @@ small normal divisors need not overflow or underflow their squared norm.
 Use finite inputs; out-of-range results, subnormals and precision lost to
 cancellation are not protected.
 
+## Streaming FFT analysis
+
+Copy `math/FFT.ydsp` from
+`examples/graphics/data/synths/` beside your patch, keeping the `math/`
+folder. List it in `sources` if using a project manifest.
+
+```ydsp
+import math.FFT as fft;
+
+graph Spectrum {
+    node analysis = fft.FFT64;
+    input analysis.in;
+    output analysis.re;
+    output analysis.im;
+}
+```
+
+Feed real `float32` samples to `in`. The first 64 output pairs are zero.
+During each subsequent 64 samples, `re` and `im` emit bins 0 through 63
+of the previous frame, one complex bin per sample. Frames do not overlap
+and use a rectangular window. Host block boundaries do not affect framing.
+Reset discards any partial frame and pending bins. To drain the last
+complete frame, feed another 64 zeros.
+
+The forward transform uses a negative exponent and no normalization.
+Bin `k` represents `k * sampleRate / 64` Hz up to Nyquist (bin 32);
+bins 33 through 63 mirror the positive frequencies with conjugated values.
+The processor calls `fft (frame, bins)` on the last sample of each frame.
+For other frame sizes or inverse transforms, use the
+[real FFT intrinsics](language.md#real-fft-transforms) directly.
+
 ## One-pole and biquad filters
 
 Copy `examples/graphics/data/synths/synth/Filters.ydsp` to `synth/Filters.ydsp`
@@ -349,6 +380,32 @@ exponential time constants in samples; nonpositive values respond immediately.
 `compressorGainDb` returns a gain adjustment, not the output level. Ratios
 at or below one give unity gain. A nonpositive knee width selects a hard
 knee. Both helpers support matching `float32` or `float64` arguments.
+
+## Plucked-string waveguide
+
+Play `ControlRateWah.ydsp` to hear four plucked strings through an auto-wah.
+For a dry mono instrument, import the voice from `examples/graphics/data/synths/`:
+
+```ydsp
+import synth.PluckedString as strings;
+
+graph Instrument {
+    node voice = strings.PluckedString (damping = 0.5, decay = 1.0, mute = 0.2);
+    input voice.midi;
+    output voice.out;
+}
+```
+
+Each note-on fills a 2048-sample ring with velocity-scaled noise. The
+Karplus-Strong loop reads a fractional delay and feeds a low-pass filtered
+copy back at less than unity gain. Higher `damping` (0 to 0.9) darkens the
+tone. `decay` (0.1 to 8 seconds) sets the nominal time to lose 60 dB;
+`mute` (0.02 to 1 second) applies an additional fade on note-off.
+
+Pitch bend and mod-wheel vibrato move the read tap. The delay saturates
+at 2 and 2040 samples, so very low notes stop tracking below roughly
+`sampleRate / 2040` Hz. For polyphony, use `strings.PluckedString[4]`
+and leave headroom for the summed voices.
 
 ## Noise, slew limiting and stereo mixing
 

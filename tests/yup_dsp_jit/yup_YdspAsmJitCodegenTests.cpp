@@ -1669,13 +1669,12 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsFusedWithFloatComparisonsKeepTheirResu
                 SCOPED_TRACE (String (static_cast<int> (op)) + (type == YdspValueType::float64Type ? " float64" : " float32") + (avx ? " avx" : " sse"));
                 const auto fn = makeFunction (op, type, avx);
 
-                // The fused select stays in the vector registers on x86-64: SSE has no unordered-equal predicate
+                // All six predicates can stay in the vector registers on SSE and AVX.
                 YdspDiagnostics diagnostics;
                 const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
                 ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
                 const auto listing = diagnostics.toString();
-                const bool blends = avx || (op != YdspIrOp::eqF && op != YdspIrOp::neF);
-                EXPECT_EQ (blends, listing.contains (avx ? "vblendvp" : "andnps")) << listing;
+                EXPECT_TRUE (listing.contains (avx ? "vblendvp" : "andnps")) << listing;
                 EXPECT_EQ (avx, ! listing.contains ("cmov")) << listing;
                 EXPECT_FALSE (listing.contains ("movzx")) << listing;
 
@@ -1687,17 +1686,20 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsFusedWithFloatComparisonsKeepTheirResu
                 for (const auto [a, b] : { std::pair { 1.0f, 2.0f }, { 2.0f, 1.0f }, { 1.0f, 1.0f }, { nan, 1.0f }, { 1.0f, nan }, { nan, nan } })
                 {
                     SCOPED_TRACE (String (a) + " ? " + String (b));
+                    const bool expected = (op == YdspIrOp::ltF && a < b) || (op == YdspIrOp::leF && a <= b)
+                                       || (op == YdspIrOp::gtF && a > b) || (op == YdspIrOp::geF && a >= b)
+                                       || (op == YdspIrOp::eqF && a == b) || (op == YdspIrOp::neF && a != b);
                     if (type == YdspValueType::float64Type)
                     {
                         const auto [fused, materialized] = run (fn, static_cast<double> (a), static_cast<double> (b));
                         EXPECT_EQ (materialized, fused);
-                        EXPECT_TRUE (fused == 1.0 || fused == 2.0);
+                        EXPECT_EQ (expected ? 1.0 : 2.0, fused);
                     }
                     else
                     {
                         const auto [fused, materialized] = run (fn, a, b);
                         EXPECT_EQ (materialized, fused);
-                        EXPECT_TRUE (fused == 1.0f || fused == 2.0f);
+                        EXPECT_EQ (expected ? 1.0f : 2.0f, fused);
                     }
                 }
             }

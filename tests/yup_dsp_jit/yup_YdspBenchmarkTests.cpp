@@ -3407,6 +3407,20 @@ TEST_F (YdspBenchmarkTests, SvfAgainstNative)
     benchmarkReportPolicies ("state-variable low-pass (TPT)", { "baseline (strict)", "baseline + fastMath", "host (strict)", "host + fastMath (default)" }, benchmarkPolicies (benchmarkSvfSource), nativeTiming);
 }
 
+TEST_F (YdspBenchmarkTests, PhaserKeepsFeedbackIdenticalAcrossDistributedAndScalarBlocks)
+{
+    auto graph = compilePatch (benchmarkPhaserSource, compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (benchmarkSampleRate, benchmarkBlockSize).wasOk());
+    benchmarkRunGraph (*graph, input, nativeOutput);
+    for (const int frames : { 32, 80 })
+    {
+        graph->reset();
+        benchmarkRunGraph (*graph, input, jitOutput, frames);
+        ASSERT_EQ (nativeOutput, jitOutput) << frames;
+    }
+}
+
 TEST_F (YdspBenchmarkTests, PhaserAgainstNative)
 {
     auto graphOwner = compilePatch (benchmarkPhaserSource, compiler, allOptimizations());
@@ -3536,6 +3550,19 @@ TEST_F (YdspBenchmarkTests, MeasurementSummaryUsesMedianAndInterquartileRange)
     EXPECT_DOUBLE_EQ (0.0, constant.interquartileRange);
 }
 
+TEST_F (YdspBenchmarkTests, CallbackSummaryUsesNearestRankAndExcludesOnTimeBlocks)
+{
+    std::vector<double> seconds (1001);
+    for (size_t i = 0; i < seconds.size(); ++i)
+        seconds[i] = static_cast<double> (seconds.size() - i);
+
+    const auto summary = yup::test::patches::callbackStats (seconds, 999.0);
+    EXPECT_DOUBLE_EQ (991.0, summary.p99);
+    EXPECT_DOUBLE_EQ (1000.0, summary.p999);
+    EXPECT_DOUBLE_EQ (1001.0, summary.maximum);
+    EXPECT_EQ (2u, summary.misses);
+}
+
 TEST_F (YdspBenchmarkTests, PreparedRequestsMatchExistingRunnerWithAndWithoutInput)
 {
     for (const auto* source : { benchmarkDelaySource, benchmarkSineBankSource })
@@ -3613,6 +3640,7 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
 
     std::cout << "YDSP_COLUMNS\tpatch\tblock\tphase\tmedian-ns/sample\tbest-ns/sample\tworst-ns/sample\tiqr-ns/sample\n";
     std::cout << "YDSP_SETUP_COLUMNS\tpatch\tcompile-ms\tprepare-ms\tprewarm-ms\tcode-bytes\n";
+    std::cout << "YDSP_CALLBACK_COLUMNS\tpatch\tblock\tcalls\tp99-us\tp99.9-us\tworst-us\tdeadline-misses\n";
 
     for (size_t shape = 0; shape < sources.size(); ++shape)
     {
@@ -3713,6 +3741,31 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
             reportMeasurement (labels[shape], blockSizes[index], "end-to-end", times[index][1]);
             reportMeasurement (labels[shape], blockSizes[index], "reset-init", resetTimes[index]);
             reportMeasurement (labels[shape], blockSizes[index], "views", viewTimes[index]);
+
+            // Keep per-call clock reads out of the throughput batches.
+            const auto& requests = runs[index].requests;
+            const auto passes = (1000 + requests.size() - 1) / requests.size();
+            std::vector<double> seconds (passes * requests.size());
+            size_t call = 0;
+            for (size_t pass = 0; pass < passes; ++pass)
+            {
+                graph.reset();
+                for (const auto& request : requests)
+                {
+                    start = MeasurementClock::now();
+                    const auto processed = graph.process (request);
+                    seconds[call++] = elapsed (start);
+                    ASSERT_EQ (YdspProcessResult::ok, processed);
+                }
+                ASSERT_EQ (nativeOutput, jitOutput);
+            }
+
+            const auto summary = yup::test::patches::callbackStats (seconds, blockSizes[index] / benchmarkSampleRate);
+            std::cout << "YDSP_CALLBACK\t" << labels[shape] << '\t' << blockSizes[index] << '\t' << seconds.size()
+                      << '\t' << String (summary.p99 * 1.0e6, 6)
+                      << '\t' << String (summary.p999 * 1.0e6, 6)
+                      << '\t' << String (summary.maximum * 1.0e6, 6)
+                      << '\t' << summary.misses << '\n';
         }
     }
 }

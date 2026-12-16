@@ -24,6 +24,11 @@ namespace yup
 
 //==============================================================================
 
+extern "C" void EMSCRIPTEN_KEEPALIVE ydspTransformWasm (YdspKernelContext* ctx, int32_t planIndex, int32_t inverse)
+{
+    ctx->transform (ctx->transforms, ctx->stateArrays, planIndex, inverse);
+}
+
 EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes, int numBytes, char* errorBuffer, int errorBufferSize), {
     function roundHalfAwayFromZero (x)
     {
@@ -64,6 +69,7 @@ EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes,
         var env = { memory: memory };
 
         env.ydspCommitOutputEvent = Module._ydspCommitOutputEventWasm;
+        env.ydspTransform = Module._ydspTransformWasm;
         env.ydspTraceInt = Module._ydspTraceIntWasm;
         env.ydspTraceFloat = Module._ydspTraceFloat;
         env.ydspTraceCommit = Module._ydspTraceCommit;

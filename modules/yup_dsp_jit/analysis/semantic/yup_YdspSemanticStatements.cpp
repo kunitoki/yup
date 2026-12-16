@@ -112,6 +112,39 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
             break;
         }
 
+        case YdspStmtKind::fftStmt:
+        case YdspStmtKind::ifftStmt:
+        {
+            if (isInitMode || isEventHandlerMode || currentFunction != nullptr)
+            {
+                error (stmt.location, "fft and ifft are only allowed in process");
+                break;
+            }
+
+            const auto bufferLength = [&] (const YdspExpr& expr)
+            {
+                YdspSymbolInfo info;
+                if (expr.kind != YdspExprKind::identifier || ! findSymbol (expr.text, info)
+                    || info.kind != YdspSymbolKind::stateArray || info.type != YdspValueType::float32Type || info.structType != nullptr)
+                {
+                    error (expr.location, "fft and ifft require whole float32 state arrays");
+                    return 0;
+                }
+                return procStates[static_cast<size_t> (info.index)]->arraySize;
+            };
+
+            const auto inverse = stmt.kind == YdspStmtKind::ifftStmt;
+            const auto size = bufferLength (inverse ? *stmt.target : *stmt.value);
+            const auto spectrum = bufferLength (inverse ? *stmt.value : *stmt.target);
+            if (size == 0 || spectrum == 0)
+                break;
+            if (! YdspTransform::supportsSize (size))
+                error (stmt.location, "FFT size must be a power of two from 64 to 65536");
+            else if (spectrum != 2 * size)
+                error (stmt.location, "FFT spectrum must have twice the length of the sample array");
+            break;
+        }
+
         case YdspStmtKind::traceStmt:
         {
             for (const auto& value : stmt.traceValues)

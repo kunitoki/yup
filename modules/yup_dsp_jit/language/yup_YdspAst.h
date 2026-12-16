@@ -172,6 +172,8 @@ enum class YdspStmtKind
     returnStmt, // return [value] ;
     block,      // { children }
     traceStmt,  // trace ("text {variable}");
+    fftStmt,    // fft (value, target);
+    ifftStmt,   // ifft (value, target);
     emitStmt    // emit <shape> (field: expr, ...) -> <endpointName> ;
 };
 
@@ -197,7 +199,7 @@ struct YdspStmt
     std::unique_ptr<YdspExpr> endExpr;
     std::unique_ptr<YdspStmt> body;
 
-    // assign
+    // assign, fftStmt, ifftStmt
     std::unique_ptr<YdspExpr> target;
     std::unique_ptr<YdspExpr> value;
 

@@ -1746,7 +1746,8 @@ void vectorizerCheckCompares (YdspAudioGraph& graph, const char* what)
 
     graph.prepare (44100.0, numSamples);
 
-    const std::vector<float> input { 1.0f, -1.0f, 0.0f, 2.5f, -2.5f, 0.0f, 0.25f, -0.25f, 7.0f, -7.0f, 0.0f };
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<float> input { 1.0f, -1.0f, 0.0f, nan, -2.5f, -0.0f, 0.25f, -0.25f, nan, -7.0f, 0.0f };
     std::vector<float> output (numSamples, 0.0f);
 
     vectorizerRunBlock (graph, input.data(), output.data(), numSamples);

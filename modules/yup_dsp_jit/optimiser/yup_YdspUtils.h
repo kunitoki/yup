@@ -144,10 +144,17 @@ inline bool isFoldableAfterUnrolling (const YdspIrFunction& fn, const YdspIrInst
     }
 }
 
-/** True for what a kernel may leave for a function: the C library, an event or a trace. */
+/** Transforms read and write entire state arrays rather than individual elements. */
+inline bool isFourierTransform (YdspIrOp op) noexcept
+{
+    return op == YdspIrOp::fft || op == YdspIrOp::ifft;
+}
+
+/** True for instructions that can call outside the kernel. */
 inline bool mayCallFunction (YdspIrOp op) noexcept
 {
     return isLibraryCall (op) || op == YdspIrOp::emitEvent
+        || isFourierTransform (op)
         || op == YdspIrOp::traceInt || op == YdspIrOp::traceFloat || op == YdspIrOp::traceCommit;
 }
 
@@ -284,6 +291,8 @@ struct YdspContextUsage
             case YdspIrOp::loadStateArrayI:
             case YdspIrOp::storeStateArrayF:
             case YdspIrOp::storeStateArrayI:
+            case YdspIrOp::fft:
+            case YdspIrOp::ifft:
                 stateArrays = true;
                 break;
 

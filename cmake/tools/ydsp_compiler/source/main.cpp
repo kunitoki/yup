@@ -31,7 +31,7 @@ static void printHelp()
               << "  [--no-fast-math] [--trace] [--no-vector-math] [--no-line-directives] [--depfile FILE] [--optimization-report]\n"
               << "yup_dsp_compiler --inspect <bundle.ydsb> [--list]\n"
               << "yup_dsp_compiler graph <input.ydsp|input.ydsp-project> [--main NAME] [--json]\n"
-              << "yup_dsp_compiler render <input.ydsp|input.ydsp-project> --request FILE [--main NAME]\n"
+              << "yup_dsp_compiler render <input.ydsp|input.ydsp-project> --request FILE [--main NAME] [--reference FILE]\n"
               << "yup_dsp_compiler devices [--json]\n"
               << "yup_dsp_compiler run <input.ydsp|input.ydsp-project> [--main NAME] [--hotreload]\n"
               << "  [--audio-type TYPE] [--audio-input NAME|none] [--audio-output NAME]\n"

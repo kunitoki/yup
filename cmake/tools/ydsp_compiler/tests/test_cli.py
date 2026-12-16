@@ -113,6 +113,28 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(comparison["firstMismatch"]["sample"], 1)
         self.assertEqual(comparison["maxAbsoluteError"], 0.5)
 
+    def test_render_compares_previous_output_across_block_partitions(self):
+        request = dict(sampleRate=48000, blocks=[1, 2], inputs=[[0, 1, -1]])
+        original = self.render(request)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        (self.root / "baseline.json").write_text(original.stdout)
+        request.update(blocks=[3], absTolerance=0.125, relTolerance=0.25)
+        args = ("Patch.ydsp-project", "--main", "Main", "--reference", "baseline.json")
+        result = self.render(request, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["comparison"]["passed"])
+        request["inputs"][0][2] = 0
+        result = self.render(request, *args)
+        self.assertEqual(result.returncode, 1)
+        mismatch = json.loads(result.stdout)["comparison"]["firstMismatch"]
+        self.assertEqual((mismatch["sample"], mismatch["absoluteError"], mismatch["allowedError"]), (2, 2, 0.625))
+        for change in (dict(sampleRate=44100), dict(reference=[[0, 2, -2]]), dict(blocks=[1], inputs=[[0]])):
+            with self.subTest(change=change):
+                result = self.render({**request, **change}, *args)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr)
+
     def test_render_midi_and_parameter_steps_use_absolute_samples(self):
         (self.root / "Main.ydsp").write_text("""
             processor Gate {
@@ -402,6 +424,69 @@ class CompilerCliTests(unittest.TestCase):
         self.assertIn(("bypass", 22, "Mode"), symbols)
         self.assertNotIn("twice", [item["name"] for item in results[3]])
 
+    def test_lsp_semantic_tokens_follow_unsaved_edits_and_utf16_ranges(self):
+        document = {"uri": (self.root / "lib/Gain.ydsp").as_uri()}
+        request = {"method": "textDocument/semanticTokens/full", "params": {"textDocument": document}}
+        main_request = {**request, "params": {"textDocument": {"uri": (self.root / "Main.ydsp").as_uri()}}}
+        source = ('/* 🎵 */ func twice (x: float) : float { return sin (x) * 2.0; }\n'
+                  'processor Tone { output stream out; state float phase;\n'
+                  '  process { out = twice (phase / sampleRate); } }')
+        changed = 'declare name "🎵"; enum Mode { mute, bypass }'
+        responses = self.lsp([
+            {"method": "initialize", "id": 1, "params": {}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {**document, "version": 1, "text": source}}},
+            {**request, "id": 2},
+            {"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 2},
+                                                            "contentChanges": [{"text": changed}]}},
+            {**request, "id": 3},
+            {**main_request, "id": 5},
+            {"method": "textDocument/didClose", "params": {"textDocument": document}},
+            {**request, "id": 4},
+            {**main_request, "id": 6},
+            {"method": "exit"},
+        ])
+        results = {r["id"]: r["result"] for r in responses if "id" in r}
+        provider = results[1]["capabilities"]["semanticTokensProvider"]
+        self.assertTrue(provider["full"])
+        legend = provider["legend"]
+
+        def decode(result, text):
+            lines = [line.encode("utf-16-le") for line in text.splitlines()]
+            data = results[result]["data"]
+            self.assertEqual(len(data) % 5, 0)
+            line = start = end = 0
+            tokens = []
+            for i in range(0, len(data), 5):
+                delta, offset, length, kind, flags = data[i:i + 5]
+                line += delta
+                start = offset if delta else start + offset
+                self.assertGreaterEqual(start, 0 if delta else end)
+                self.assertGreater(length, 0)
+                end = start + length
+                self.assertLessEqual(end * 2, len(lines[line]))
+                modifiers = {name for bit, name in enumerate(legend["tokenModifiers"]) if flags & (1 << bit)}
+                tokens.append((lines[line][start * 2:end * 2].decode("utf-16-le"), legend["tokenTypes"][kind], modifiers))
+            return tokens
+
+        tokens = decode(2, source)
+        for expected in [("func", "keyword", set()), ("twice", "function", {"declaration"}),
+                         ("twice", "function", set()), ("x", "parameter", set()),
+                         ("sin", "function", {"defaultLibrary"}), ("*", "operator", set()),
+                         ("2.0", "number", set()), ("Tone", "class", {"declaration"}),
+                         ("phase", "property", {"declaration"}), ("out", "property", set()),
+                         ("sampleRate", "variable", {"defaultLibrary", "readonly"})]:
+            self.assertIn(expected, tokens)
+        tokens = decode(3, changed)
+        self.assertIn(('"🎵"', "string", set()), tokens)
+        self.assertIn(("Mode", "enum", {"declaration"}), tokens)
+        self.assertIn(("mute", "enumMember", {"declaration"}), tokens)
+        self.assertIn(("Gain", "class", {"declaration"}), decode(4, self.gain))
+        self.assertNotIn(("Gain", "class", set()), decode(5, self.source))
+        main = decode(6, self.source)
+        self.assertIn(("Gain", "class", set()), main)
+        self.assertIn(("Main", "class", {"declaration"}), main)
+        self.assertIn(("p", "variable", {"declaration"}), main)
+
     def test_lsp_definition_follows_import_overlays_and_close(self):
         main = (self.root / "Main.ydsp").as_uri()
         library = (self.root / "lib/Gain.ydsp").as_uri()
@@ -459,6 +544,65 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(results[3]["range"]["start"], {"line": 2, "character": 8})
         self.assertIsNone(results[4])
         self.assertIsNone(results[5])
+
+    def test_lsp_signature_help_tracks_nested_calls_and_unsaved_overloads(self):
+        document = {"uri": (self.root / "Functions.ydsp").as_uri()}
+        source = ("func scale (x: float) : float { return x; }\n"
+                  "func scale (x: float, gain: float) : float { return x * gain; }\n"
+                  "processor Test {\n"
+                  "    func pair (a: float, b: float) : float { return a + b; }\n"
+                  "    process { /* 🎵 */ let y = scale(pair(1.0, 2.0), /* , */ 3.0); }\n}")
+
+        def signature(request, line, prefix):
+            return {"id": request, "method": "textDocument/signatureHelp", "params": {
+                "textDocument": document, "position": {"line": line, "character": len(prefix.encode("utf-16-le")) // 2}}}
+
+        call = source.splitlines()[4]
+        changed = source[:source.index("3.0")].replace("gain", "factor")
+        responses = self.lsp([
+            {"method": "initialize", "id": 1, "params": {}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {**document, "version": 1, "text": source}}},
+            signature(2, 4, call.split("pair")[0]),
+            signature(3, 4, call.split(" 2.0")[0]),
+            signature(4, 4, call.split(", /*")[0]),
+            signature(5, 4, call.split(";")[0]),
+            signature(6, 0, "func scale ("),
+            {"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 2},
+                                                            "contentChanges": [{"text": changed}]}},
+            signature(7, 4, changed.splitlines()[4]),
+            {"method": "exit"},
+        ])
+        results = {r["id"]: r["result"] for r in responses if "id" in r}
+        self.assertEqual(results[1]["capabilities"]["signatureHelpProvider"]["triggerCharacters"], ["(", ","])
+        self.assertEqual([s["label"] for s in results[2]["signatures"]],
+                         ["scale (x: float) : float", "scale (x: float, gain: float) : float"])
+        self.assertEqual(results[3]["signatures"][0]["label"], "pair (a: float, b: float) : float")
+        self.assertEqual(results[3]["activeParameter"], 1)
+        self.assertEqual(results[4]["activeParameter"], 0)
+        self.assertIsNone(results[5])
+        self.assertIsNone(results[6])
+        self.assertEqual(results[7]["activeSignature"], 1)
+        self.assertEqual(results[7]["activeParameter"], 1)
+        self.assertEqual(results[7]["signatures"][1]["parameters"], [{"label": "x: float"}, {"label": "factor: float"}])
+
+    def test_lsp_signature_help_follows_qualified_import_overlays(self):
+        document = {"uri": (self.root / "Main.ydsp").as_uri()}
+        library = {"uri": (self.root / "lib/Gain.ydsp").as_uri()}
+        source = "import lib.Gain as g; func use (x: float) : float { return g.twice(x); }"
+        helper = "func twice<T> (x: T) : T { return x + x; }"
+        request = {"method": "textDocument/signatureHelp", "params": {
+            "textDocument": document, "position": {"line": 0, "character": source.index("twice(") + 6}}}
+        responses = self.lsp([
+            {"method": "textDocument/didOpen", "params": {"textDocument": {**document, "version": 1, "text": source}}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {**library, "version": 1, "text": helper}}},
+            {**request, "id": 1},
+            {"method": "textDocument/didClose", "params": {"textDocument": library}},
+            {**request, "id": 2},
+            {"method": "exit"},
+        ])
+        results = {r["id"]: r["result"] for r in responses if "id" in r}
+        self.assertEqual([s["label"] for s in results[1]["signatures"]], ["twice<T> (x: T) : T"])
+        self.assertIsNone(results[2])
 
     def test_lsp_references_resolve_project_sources_and_unsaved_imports(self):
         main = (self.root / "Main.ydsp").as_uri()

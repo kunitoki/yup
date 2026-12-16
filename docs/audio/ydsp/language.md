@@ -726,7 +726,8 @@ Arrays of vectors are not supported. For runtime indexing, use a scalar array.
 
 ```ebnf
 statement = assignment | ["static"] if_statement | match_statement | ["static"] for_statement
-          | local_declaration | block ;
+          | local_declaration | block | transform ;
+transform = ("fft" | "ifft") "(" identifier "," identifier ")" ";" ;
 ```
 
 - `target = expression ;` where target is a local, a `state` variable
@@ -1076,6 +1077,30 @@ processor Sampler {
 }
 ```
 
+##### Dense neural effect
+
+`examples/graphics/data/synths/fx/Neural.ydsp` uses a prepared sample as a
+weight table, not audio. It supports only a **1 → 4 → 1** mono network with
+`tanh` after both dense layers. Each input sample is processed independently.
+
+```ydsp
+import fx.Neural as fx;
+graph Effect {
+    input stream x;
+    output stream y;
+    node model = fx.DenseTanh (slot = 0);
+    connection { x -> model.in; model.out -> y; }
+}
+```
+
+Bind one channel of exactly 13 finite floats with `bindSample`. Frames 0-3
+are input weights, 4-7 hidden biases, 8-11 output weights (all in the same
+hidden-unit order), and 12 the output bias. The source rate must be valid
+but does not affect inference. The effect passes the input through unchanged
+if the selected slot (default 0) is missing, has the wrong dimensions or
+contains a nonfinite coefficient. Rebinding while stopped takes effect on
+the next block without a reset.
+
 #### Host transport
 
 Each host block starts from a fresh snapshot, including after seeks or loops.
@@ -1211,6 +1236,31 @@ and generated C11 evaluate `fmod (x, y)` as an exact subtraction when
 `0 < y <= x < 2*y`. Other scalar cases use `libm`. This shortcut works in
 both strict and fast math. Transcendentals (`sin`, `tanh`, `pow`, ...) use
 `libm` unless a fast math optimization applies.
+
+#### Real FFT transforms
+
+`fft` and `ifft` operate on whole `float32` state arrays inside `process`
+or `process block`. The sample array determines the size N, a power of two
+from 64 to 65536. The spectrum array must hold exactly 2N floats.
+
+```ydsp
+state float frame[1024], bins[2048];
+
+// In process, once the frame is ready:
+fft (frame, bins);
+bins[0] = 0.0;       // remove DC
+ifft (bins, frame);
+```
+
+`fft` writes all N bins in frequency order. Bin `k` has real part
+`bins[2 * k]` and imaginary part `bins[2 * k + 1]`. The forward transform
+uses a negative exponent and no scaling. `ifft` reads bins 0 through N/2,
+ignores the imaginary parts of DC and Nyquist, and scales by 1/N.
+Neither call modifies its input.
+
+Each call transforms a complete frame immediately, regardless of host block
+size. Choose the window, hop and overlap in your processor. Calling `fft`
+unconditionally in a sample process computes a full transform **per sample**.
 
 ### 2.9 Delay and smoothing primitives
 
@@ -2595,6 +2645,8 @@ non-float32 stream is a compile error in this version (only reachable by putting
   `int -> bool`).
 - Result type of `a op b` is the common operand type (`float32 + float64`
   requires a cast); comparisons and `&& || !` produce `bool`.
+  When either floating-point operand is NaN, `!=` is true and `==`, `<`,
+  `<=`, `>` and `>=` are false.
 - Indexing and `for` loop bounds require an `int32` index; `int64` indices
   need an explicit `int32(...)` cast. The delay primitives (`'`, `@`, `mem`)
   require `float32` operands in v1.
@@ -2660,6 +2712,19 @@ calls `YdspAudioGraph::process`, which:
 5. for event-driven nodes, splits the block at each event/automation sample
    offset and interleaves kernel sub-blocks with compiled event-handler
    calls (see [2.12](#212-sample-accurate-dispatch-and-automation)).
+
+To measure `process()` latency separately from batch throughput, run:
+
+```sh
+GTEST_ALSO_RUN_DISABLED_TESTS=1 just test Release 'YdspBenchmarkTests.DISABLED_AllPatchesAcrossBlockSizes' yup_dsp_jit
+```
+
+Each `YDSP_CALLBACK` row reports the call count, nearest-rank p99 and p99.9,
+worst time (all timings in microseconds), and deadline misses for one patch
+and block size. The sweep measures at least 1,000 calls per row, excluding
+reset, request setup and output checks. Only calls longer than the block
+duration at 48 kHz count as misses. These observations do not predict driver
+scheduling or bound future latency.
 
 The generated kernel ABI is fixed for every node:
 

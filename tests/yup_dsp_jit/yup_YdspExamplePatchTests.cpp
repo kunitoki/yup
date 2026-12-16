@@ -24,6 +24,7 @@
 #include <yup_dsp_jit/yup_dsp_jit.h>
 #include "yup_YdspTestPatches.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -739,6 +740,105 @@ TEST_F (YdspExamplePatchTests, ImportsAndRendersComplexFloat64)
     checkComplexLibrary<double> ("float64");
 }
 
+TEST_F (YdspExamplePatchTests, FFTInverseObservesSpectrumEditsAndOverwritesPreviousFrame)
+{
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (R"YDSP(
+        processor RoundTrip {
+            input stream in;
+            output stream out;
+            state float frame[128], bins[256];
+            process {
+                frame[0] = in;
+                fft (frame, bins);
+                bins[0] = 0.0;
+                ifft (bins, frame);
+                out = frame[0];
+                for i in 1..128 { frame[i] = 0.0; }
+            }
+        }
+        graph Main {
+            node analysis = RoundTrip;
+            input analysis.in;
+            output analysis.out;
+        }
+    )YDSP");
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 4).wasOk());
+    const float signal[] { 1.0f, -0.5f, 0.0f, 2.0f };
+    float result[4] {};
+    const YdspInputBuffer inputs[] { Span<const float> (signal) };
+    YdspOutputBuffer outputs[] { Span<float> (result) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 4 }));
+    for (int i = 0; i < 4; ++i)
+        EXPECT_NEAR (result[i], signal[i] * (127.0f / 128.0f), 1.0e-5f);
+}
+
+TEST_F (YdspExamplePatchTests, FFT64MatchesDirectDftAcrossIrregularBlocks)
+{
+    const auto source = R"YDSP(
+        import math.FFT as fft;
+        graph Spectrum {
+            node analysis = fft.FFT64;
+            input analysis.in;
+            output analysis.re;
+            output analysis.im;
+        }
+    )YDSP";
+
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Spectrum.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    constexpr int size = 64;
+    constexpr int maxBlock = 91;
+    ASSERT_TRUE (graph.prepare (48000.0, maxBlock).wasOk());
+
+    float signal[4 * size + 3] {};
+    signal[5] = 1.0f;
+    for (int i = 0; i < size; ++i)
+        signal[size + i] = static_cast<float> ((i * 17) % 31 - 13) / 16.0f;
+    signal[3 * size] = 1.0f;
+
+    float re[maxBlock] {}, im[maxBlock] {};
+    YdspOutputBuffer outputs[] { Span<float> (re), Span<float> (im) };
+    int offset = 0;
+    for (const int frames : { 1, 61, 7, 91, 35, 64 })
+    {
+        const YdspInputBuffer inputs[] { Span<const float> (signal + offset, frames) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+        for (int i = 0; i < frames; ++i, ++offset)
+        {
+            const int bin = offset % size;
+            const int start = offset - bin - size;
+            double real = 0.0, imaginary = 0.0;
+            if (start >= 0)
+            {
+                for (int n = 0; n < size; ++n)
+                {
+                    const auto angle = -MathConstants<double>::twoPi * bin * n / size;
+                    real += signal[start + n] * std::cos (angle);
+                    imaginary += signal[start + n] * std::sin (angle);
+                }
+            }
+
+            SCOPED_TRACE (offset);
+            EXPECT_NEAR (re[i], real, 2.0e-5);
+            EXPECT_NEAR (im[i], imaginary, 2.0e-5);
+        }
+    }
+
+    graph.reset();
+    const YdspInputBuffer inputs[] { Span<const float> (signal, size) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, size }));
+    for (int i = 0; i < size; ++i)
+    {
+        EXPECT_EQ (re[i], 0.0f);
+        EXPECT_EQ (im[i], 0.0f);
+    }
+}
+
 TEST_F (YdspExamplePatchTests, FilterImpulseResponseAndStabilityFloat32)
 {
     checkFilterLibrary<float> ("float32");
@@ -949,6 +1049,114 @@ TEST_F (YdspExamplePatchTests, ControlRateWahCompilesAndRenders)
     testPatch ("ControlRateWah.ydsp");
 }
 
+TEST_F (YdspExamplePatchTests, PluckedStringRecirculatesAndResetsAcrossBlocks)
+{
+    const auto source = R"YDSP(
+        import synth.PluckedString as strings;
+        graph Main {
+            node voice = strings.PluckedString (damping = 0.5, decay = 1.0);
+            input voice.midi;
+            output voice.out;
+        }
+    )YDSP";
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+
+    // A4 takes exactly 100 samples at this rate. Compare each return
+    // with the filtered attack, without duplicating the exciter or ring.
+    constexpr int period = 100;
+    constexpr int frames = 4096;
+    ASSERT_TRUE (graph.prepare (44000.0, frames).wasOk());
+    float reference[frames] {};
+    for (const int blockSize : { frames, 64 })
+    {
+        graph.reset();
+        float audio[frames] {};
+        MidiBuffer midi;
+        const MidiBuffer* events[] { &midi };
+        midi.addEvent (MidiMessage::noteOn (1, 69, 1.0f), 0);
+        for (int start = 0; start < frames; start += blockSize)
+        {
+            YdspOutputBuffer outputs[] { Span<float> (audio + start, blockSize) };
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, blockSize, events, {} }));
+            midi.clear();
+        }
+
+        if (blockSize == frames)
+            std::copy_n (audio, frames, reference);
+        else
+            for (int i = 0; i < frames; ++i)
+                ASSERT_FLOAT_EQ (reference[i], audio[i]) << i;
+    }
+
+    const auto gain = std::pow (0.001, 1.0 / 440.0);
+    double filtered = 0.0;
+    float peak = 0.0f;
+    for (int i = 0; i < frames - period; ++i)
+    {
+        peak = std::max (peak, std::abs (reference[i]));
+        filtered = (filtered + reference[i]) * 0.5;
+        ASSERT_NEAR (filtered * gain, reference[i + period], 1.0e-5) << i;
+    }
+    EXPECT_GT (peak, 0.4f);
+    EXPECT_LE (peak, 0.6f);
+}
+
+TEST_F (YdspExamplePatchTests, PluckedStringLimitsExtremePeriodsAndMutes)
+{
+    const auto source = R"YDSP(
+        import synth.PluckedString as strings;
+        graph Main {
+            node voice = strings.PluckedString (damping = 0.0, decay = 8.0, mute = 0.02);
+            input voice.midi;
+            output voice.out;
+        }
+    )YDSP";
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+
+    constexpr int frames = 4096;
+    ASSERT_TRUE (graph.prepare (24000.0, frames).wasOk());
+    for (const int pitch : { 0, 127 })
+    {
+        SCOPED_TRACE (pitch);
+        graph.reset();
+        float audio[frames] {};
+        YdspOutputBuffer outputs[] { Span<float> (audio) };
+        MidiBuffer midi;
+        const MidiBuffer* events[] { &midi };
+        midi.addEvent (MidiMessage::noteOn (1, pitch, 1.0f), 7);
+        midi.addEvent (MidiMessage::noteOff (1, pitch), 3000);
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, frames, events, {} }));
+
+        const int period = pitch == 0 ? 2040 : 2;
+        const double gain = std::min (0.9995, std::pow (0.001, period / (8.0 * 24000.0)));
+        float attack = 0.0f;
+        for (int i = 0; i < frames; ++i)
+        {
+            ASSERT_LE (std::abs (audio[i]), 0.6f) << i;
+            if (i < 7)
+            {
+                EXPECT_EQ (0.0f, audio[i]);
+            }
+            else if (i + period < 3000)
+            {
+                attack = std::max (attack, std::abs (audio[i]));
+                ASSERT_NEAR (audio[i] * gain, audio[i + period], 1.0e-5) << i;
+            }
+            else if (i >= 3480)
+            {
+                ASSERT_LT (std::abs (audio[i]), 0.00061f) << i;
+            }
+        }
+        EXPECT_GT (attack, 0.001f);
+    }
+}
+
 TEST_F (YdspExamplePatchTests, DigitalDrumsCompilesAndRenders)
 {
     testPatch ("DigitalDrums.ydsp");
@@ -957,7 +1165,7 @@ TEST_F (YdspExamplePatchTests, DigitalDrumsCompilesAndRenders)
 TEST_F (YdspExamplePatchTests, NoiseGeneratorsPreserveModulo32BitSequence)
 {
     StringArray seedStatements;
-    for (const auto* patchName : { "DigitalDrums.ydsp", "ControlRateWah.ydsp" })
+    for (const auto* patchName : { "DigitalDrums.ydsp", "synth/PluckedString.ydsp" })
     {
         SCOPED_TRACE (patchName);
         String seedStatement;

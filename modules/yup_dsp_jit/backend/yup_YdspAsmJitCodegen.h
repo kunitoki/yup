@@ -323,6 +323,11 @@ protected:
         nothing else - so the matching emitSelect*OnFlags() can consume them
         directly instead of going through a 0/1 general-purpose register. */
     virtual void emitFloatCompareToFlags (const YdspFp& a, const YdspFp& b) = 0;
+    virtual YdspCond emitFloatPredicate (YdspCond cond, const YdspFp& a, const YdspFp& b)
+    {
+        emitFloatCompareToFlags (a, b);
+        return cond;
+    }
     virtual void emitIntCompareToFlags (const YdspGp& a, const YdspGp& b) = 0;
 
     /** dst = <flags match cond> ? whenTrue : whenFalse. Must be emitted

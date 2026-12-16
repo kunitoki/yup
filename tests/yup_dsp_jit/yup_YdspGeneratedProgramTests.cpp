@@ -23,6 +23,7 @@
 
 #include <gtest/gtest.h>
 #include "yup_YdspTestPatches.h"
+#include "yup_YdspAllocationCounter.h"
 #include <algorithm>
 #include <chrono>
 #include <iostream>
@@ -31,6 +32,8 @@
 #if __has_include("YdspGeneratedPatches.h")
 #include "YdspGeneratedPatches.h"
 #include "YdspConvolutionPatch.h"
+#include "YdspFftPatch.h"
+#include "YdspNeuralPatch.h"
 #include "YdspPowerPatch.h"
 #include "YdspSamplerPatch.h"
 #include "YdspTestPatch.h"
@@ -291,28 +294,6 @@ protected:
         return true;
     }
 
-    struct CallbackStats
-    {
-        double median;
-        double interquartileRange;
-        double p99;
-        double maximum;
-        size_t misses;
-    };
-
-    static CallbackStats callbackStats (std::vector<double>& times, double deadline)
-    {
-        std::sort (times.begin(), times.end());
-        const auto percentile = [&] (size_t percent)
-        {
-            return times[(times.size() * percent - 1) / 100];
-        };
-
-        const auto firstMiss = std::upper_bound (times.begin(), times.end(), deadline);
-        return { percentile (50), percentile (75) - percentile (25), percentile (99), times.back(),
-                 static_cast<size_t> (times.end() - firstMiss) };
-    }
-
     // Renders a program beside the JIT compilation of the patch it was generated from.
     static void expectSameAsJit (const YdspPatch& program, const char* patchName, bool fastMath)
     {
@@ -377,14 +358,15 @@ protected:
 TEST_F (YdspGeneratedProgramTests, CallbackStatsUseNearestRankAndCountOnlyLateBlocks)
 {
     std::vector<double> times;
-    for (int i = 100; i > 0; --i)
+    for (int i = 1000; i > 0; --i)
         times.push_back (i);
 
-    const auto stats = callbackStats (times, 98.0);
-    EXPECT_EQ (50.0, stats.median);
-    EXPECT_EQ (50.0, stats.interquartileRange);
-    EXPECT_EQ (99.0, stats.p99);
-    EXPECT_EQ (100.0, stats.maximum);
+    const auto stats = yup::test::patches::callbackStats (times, 998.0);
+    EXPECT_EQ (500.0, stats.median);
+    EXPECT_EQ (500.0, stats.interquartileRange);
+    EXPECT_EQ (990.0, stats.p99);
+    EXPECT_EQ (999.0, stats.p999);
+    EXPECT_EQ (1000.0, stats.maximum);
     EXPECT_EQ (2u, stats.misses);
 }
 
@@ -477,12 +459,13 @@ TEST_F (YdspGeneratedProgramTests, DISABLED_StereoDelayCallbackLatency)
                 for (int i = 0; i < 2; ++i)
                 {
                     ASSERT_EQ (0u, graphs[i]->getDroppedEventCount());
-                    const auto stats = callbackStats (times[i], frames / sampleRate);
+                    const auto stats = yup::test::patches::callbackStats (times[i], frames / sampleRate);
                     std::cout << "StereoDelay " << (i == 0 ? runtime : "c11")
                               << (fastMath ? " fast" : " strict") << (automated ? " automated" : " steady")
                               << ", " << frames << " frames: median " << stats.median * 1.0e6
                               << " us, IQR " << stats.interquartileRange * 1.0e6 << " us, p99 " << stats.p99 * 1.0e6
-                              << " us, max " << stats.maximum * 1.0e6 << " us, misses " << stats.misses << "/" << callbacks << '\n';
+                              << " us, p99.9 " << stats.p999 * 1.0e6 << " us, max " << stats.maximum * 1.0e6
+                              << " us, misses " << stats.misses << "/" << callbacks << '\n';
                 }
             }
         }
@@ -640,7 +623,15 @@ TEST_F (YdspGeneratedProgramTests, PackedVoiceStepsRespectSharedInputReleaseAndC
             notes.addEvent (MidiMessage::noteOff (1, 61), 12);
             for (int i = 0; i < 31; ++i)
                 input[i] = static_cast<float> (i + 1);
-            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ in, out, 31, ports, steps }));
+#if YUP_ENABLE_ALLOCATION_HOOKS
+            yup::test::YdspAllocationCounter allocations;
+            allocations.start();
+#endif
+            const auto result = graph.process ({ in, out, 31, ports, steps });
+#if YUP_ENABLE_ALLOCATION_HOOKS
+            EXPECT_EQ (0u, allocations.stop());
+#endif
+            ASSERT_EQ (YdspProcessResult::ok, result);
             const int total = count * (count + 1) / 2;
             float sum = 0;
             for (int i = 0; i < 31; ++i)
@@ -666,6 +657,43 @@ TEST_F (YdspGeneratedProgramTests, PackedVoiceStepsRespectSharedInputReleaseAndC
     ASSERT_TRUE (file.existsAsFile());
     YdspCompiler compiler;
     check (compiler.compile (file.loadFileAsString()));
+}
+
+TEST_F (YdspGeneratedProgramTests, FourierTransformOfAnImpulseStartsAfterOneFrameOfBins)
+{
+    auto instance = YdspPatch::fromGenerated<YdspFftPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    auto& graph = *instance.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 128).wasOk());
+    float input[128] { 1.0f }, real[128] {}, imaginary[128] {};
+    const YdspInputBuffer in[] { Span<const float> (input) };
+    YdspOutputBuffer out[] { Span<float> (real), Span<float> (imaginary) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ in, out, 128 }));
+    for (int i = 0; i < 128; ++i)
+    {
+        EXPECT_EQ (i < 64 ? 0.0f : 1.0f, real[i]) << i;
+        EXPECT_EQ (0.0f, imaginary[i]) << i;
+    }
+}
+
+TEST_F (YdspGeneratedProgramTests, DenseModelUsesBoundWeightsAndBypassesMissingModel)
+{
+    auto instance = YdspPatch::fromGenerated<YdspNeuralPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    auto& graph = *instance.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 3).wasOk());
+    float input[] { -1.0f, 0.0f, 0.75f }, output[3] {};
+    const YdspInputBuffer in[] { Span<const float> (input) };
+    YdspOutputBuffer out[] { Span<float> (output) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ in, out, 3 }));
+    for (int i = 0; i < 3; ++i)
+        EXPECT_EQ (input[i], output[i]);
+    const float weights[] { 1, 0, 0, 0, 0.25f, 0, 0, 0, -2, 0, 0, 0, 0.5f };
+    const float* channels[] { weights };
+    ASSERT_TRUE (graph.bindSample (0, channels, 13, 48000.0).wasOk());
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ in, out, 3 }));
+    for (int i = 0; i < 3; ++i)
+        EXPECT_NEAR (std::tanh (0.5 - 2.0 * std::tanh (input[i] + 0.25)), output[i], 1.0e-6);
 }
 
 TEST_F (YdspGeneratedProgramTests, StereoConvolutionTruncatesTheImpulseAndWrapsHistoryAcrossBlocks)

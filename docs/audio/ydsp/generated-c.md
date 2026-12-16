@@ -7,6 +7,10 @@ of the compiler in the binary.
 
 **Module:** `yup_dsp_jit`, with the `yup_add_ydsp_patch` CMake function.
 
+Generated C11 calls `fft` and `ifft` through the kernel context. The graph
+prepares one `FFTProcessor<float>` per transform size per node, just as for
+live patches. No compiler or C++ FFT headers are needed in the C source.
+
 ## How it works
 
 ```mermaid
@@ -87,9 +91,43 @@ named after it. CMake stops when two patches share one.
 
 `YUP_DSP_JIT_ENABLE_COMPILER=0` builds `yup_dsp_jit` without the language, the
 optimizer, the JIT and bundles. `YdspPatch`, `YdspProcessor` and
-`YdspAudioGraph` remain, which is all a compiled patch needs. It is always 0 on
-iOS, where an application can't make code while running: compiled patches are
-how YDSP runs there.
+`YdspAudioGraph` remain, which is all a compiled patch needs. On iOS the module
+enforces `YUP_DSP_JIT_ENABLE_COMPILER=0`. Ship generated C there.
+
+### Could iOS run interpreted WebAssembly instead?
+
+**No-go for release.** An interpreter-only prototype using bundled, host-built
+kernels is plausible, but YDSP has no iOS Wasm runtime. The [WAMR 2.4.6 iOS configuration](https://github.com/bytecodealliance/wasm-micro-runtime/blob/WAMR-2.4.6/product-mini/platforms/ios/CMakeLists.txt)
+enables the interpreter with AOT and both JITs off. Keep those settings
+and exclude LLVM and `wamrc`. Avoiding [executable-memory restrictions](https://support.apple.com/guide/security/security-of-runtime-process-sec15bfe098e/web)
+does not establish App Store eligibility. Review [guideline 2.5.2](https://developer.apple.com/app-store/review/guidelines/#software-requirements)
+separately before considering downloaded or user-authored patches.
+
+The browser backend is not a drop-in replacement:
+
+- `YdspWasmCodegen` exports `ydsp_kernel(i32) -> void` for both processing and
+  events. The argument is a wasm32 context offset into shared `env.memory`
+  (1 to 65,536 pages, not a required 4 GiB allocation). Emscripten already
+  lives in that memory. An arm64 host cannot cast its pointers to `i32`.
+  Provide bounded linear memory, marshal both context layouts and nested
+  offsets for channels, state, parameters and samples, preserve state across
+  calls and copy results back. Account for transfers between kernel instances.
+- Replace the Emscripten registry with [WAMR embedding calls](https://github.com/bytecodealliance/wasm-micro-runtime/blob/WAMR-2.4.6/core/iwasm/include/wasm_export.h).
+  Bind the requested `env` math functions with matching `f32`/`f64` signatures
+  and bridge `ydspCommitOutputEvent` and `ydspTrace*` to bounded host queues.
+  [WAMR build options](https://github.com/bytecodealliance/wasm-micro-runtime/blob/WAMR-2.4.6/doc/build_wamr.md)
+  default shared memory off. Test the actual import or emit private memory;
+  start scalar, then check SIMD with the fast interpreter and SIMDe.
+
+No iOS size, memory, startup or callback measurements are available. Before
+reconsidering, compare signed Release builds against generated C on the oldest
+supported iPhone and a current device. Measure binary size delta, peak resident
+memory and cold load time. Instantiate and warm off the audio thread. At 48 kHz
+and 64/128 frames, stress a polyphonic patch with events and sample playback
+under sustained load. Verify sample and event parity, silence on traps, no
+callback allocations, locks or memory growth, and zero underruns. Record p99
+and worst callback times including copies; require headroom within the
+1.33/2.67 ms deadlines.
 
 ## Running a patch
 

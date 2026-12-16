@@ -25,6 +25,40 @@ namespace yup
 namespace detail
 {
 
+static void runTransform (void* context, void* stateArrays, int32 planIndex, int32 inverse) noexcept
+{
+    auto& node = *static_cast<YdspGraphNode*> (context);
+    if (static_cast<size_t> (planIndex) >= node.transforms.size())
+        return;
+
+    const auto& plan = node.transforms[static_cast<size_t> (planIndex)];
+    if (inverse != static_cast<int32> (plan.inverse))
+        return;
+
+    const auto* input = reinterpret_cast<const float*> (static_cast<uint8*> (stateArrays) + plan.inputOffset);
+    auto* output = reinterpret_cast<float*> (static_cast<uint8*> (stateArrays) + plan.outputOffset);
+    const int n = plan.engine->getSize();
+
+    // The packed API stores Nyquist in the DC imaginary slot on every backend.
+    if (plan.inverse)
+    {
+        std::copy_n (input, n, output);
+        output[1] = input[n];
+        plan.engine->performRealFFTInversePacked (output, output);
+        FloatVectorOperations::multiply (output, 1.0f / static_cast<float> (n), n);
+        return;
+    }
+
+    plan.engine->performRealFFTForwardPacked (input, output);
+    output[n] = output[1];
+    output[1] = output[n + 1] = 0.0f;
+    for (int k = 1; k < n / 2; ++k)
+    {
+        output[2 * (n - k)] = output[2 * k];
+        output[2 * (n - k) + 1] = -output[2 * k + 1];
+    }
+}
+
 YdspElementType toElementType (YdspValueType type) noexcept
 {
     switch (type)
@@ -797,6 +831,7 @@ YdspProcessResult YdspAudioGraph::process (const YdspProcessRequest& request)
     queueBlockEvents (request);
 
     YdspKernelContext ctx;
+    ctx.transform = detail::runTransform;
     ctx.traceQueue = &traceQueue;
     ctx.sampleRate = static_cast<float> (sampleRate);
     ctx.numSamples = blockSize;
@@ -1022,6 +1057,7 @@ void YdspAudioGraph::processNode (Node& node, int nodeIndex, YdspKernelContext& 
     ctx.paramOut = parameterBank.getMeterData() + node.paramOutOffset;
     ctx.state = state.data() + node.stateOffset;
     ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
+    ctx.transforms = &node;
     ctx.outputEvents = &node.outputEventQueue;
 
     copyGraphParameters (node);

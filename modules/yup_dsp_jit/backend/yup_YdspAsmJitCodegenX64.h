@@ -108,6 +108,7 @@ protected:
     void emitSelectFloat (const YdspGp& cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) override;
     void emitSelectInt (const YdspGp& cond, const YdspGp& dst, const YdspGp& whenTrue, const YdspGp& whenFalse) override;
     void emitFloatCompareToFlags (const YdspFp& a, const YdspFp& b) override;
+    YdspCond emitFloatPredicate (YdspCond cond, const YdspFp& a, const YdspFp& b) override;
     void emitIntCompareToFlags (const YdspGp& a, const YdspGp& b) override;
     void emitSelectFloatOnFlags (YdspCond cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) override;
     bool emitSelectFloatOnFloatCompare (YdspIrOp compare, const YdspFp& a, const YdspFp& b, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) override;

@@ -951,6 +951,7 @@ void YdspAudioGraph::runNodeVoice (Node& node, YdspKernelContext& ctx, int voice
     ctx.voiceIndex = voice;
     ctx.state = state.data() + node.stateOffset + static_cast<size_t> (voice) * node.stateSize;
     ctx.stateArrays = static_cast<char*> (ctx.state) + node.stateScalarSize;
+    ctx.transforms = &node;
 
     bool rendered = false;
 

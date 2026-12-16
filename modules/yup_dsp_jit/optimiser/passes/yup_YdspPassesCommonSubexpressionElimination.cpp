@@ -153,6 +153,9 @@ bool YdspOptimizer::commonSubexpressionElimination (YdspIrFunction& fn)
                 if (isValueIdOperand (inst.op, 2))
                     shareUse (inst.c);
 
+                if (isFourierTransform (inst.op))
+                    std::erase_if (expressions, [] (const Expression& expression) { return expression.inst.op == YdspIrOp::loadStateArrayF; });
+
                 if (inst.op == YdspIrOp::storeStateArrayF || inst.op == YdspIrOp::storeStateArrayI)
                 {
                     const auto load = inst.op == YdspIrOp::storeStateArrayF ? YdspIrOp::loadStateArrayF : YdspIrOp::loadStateArrayI;

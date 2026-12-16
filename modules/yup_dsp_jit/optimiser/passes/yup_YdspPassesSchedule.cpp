@@ -106,6 +106,8 @@ bool isScheduleBarrierOp (YdspIrOp op) noexcept
         case YdspIrOp::traceInt:
         case YdspIrOp::traceFloat:
         case YdspIrOp::traceCommit:
+        case YdspIrOp::fft:
+        case YdspIrOp::ifft:
         case YdspIrOp::emitEvent:
             return true;
 

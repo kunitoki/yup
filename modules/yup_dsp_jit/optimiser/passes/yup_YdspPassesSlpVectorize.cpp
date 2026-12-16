@@ -162,6 +162,7 @@ int slpValueOperandCount (YdspIrOp op) noexcept
 bool isMemoryBarrierOp (YdspIrOp op) noexcept
 {
     return op == YdspIrOp::emitEvent
+        || isFourierTransform (op)
         || op == YdspIrOp::traceInt
         || op == YdspIrOp::traceFloat
         || op == YdspIrOp::traceCommit;
