@@ -744,10 +744,45 @@ TEST_F (ComponentNativeTouchThreadTests, WindowRemovedByAnEventHandlerOutlivesTh
     EXPECT_FALSE (recorder.isOnDesktop());
 
     // SDL goes on using the window of the event it was dispatching
-    EXPECT_NE (nullptr, SDL_GetWindowFromID (windowId));
+    auto* window = SDL_GetWindowFromID (windowId);
+    ASSERT_NE (nullptr, window);
+    EXPECT_EQ (0u, SDL_GetWindowFlags (window) & SDL_WINDOW_HIDDEN);
 
     runDispatchLoopUntil (50);
 
+    EXPECT_EQ (nullptr, SDL_GetWindowFromID (windowId));
+}
+
+TEST_F (ComponentNativeTouchThreadTests, WindowRemovedByGlobalMouseMoveOutlivesEventDispatch)
+{
+    struct Listener final : MouseListener
+    {
+        explicit Listener (Component& target)
+            : component (target)
+        {
+        }
+
+        void mouseMove (const MouseEvent&) override
+        {
+            component.removeFromDesktop();
+        }
+
+        Component& component;
+    };
+
+    Listener listener (recorder);
+    Desktop::getInstance()->addGlobalMouseListener (&listener);
+
+    SDL_Event event {};
+    event.motion.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.windowID = windowId;
+    SDL_PushEvent (&event);
+
+    Desktop::getInstance()->removeGlobalMouseListener (&listener);
+    EXPECT_FALSE (recorder.isOnDesktop());
+    EXPECT_NE (nullptr, SDL_GetWindowFromID (windowId));
+
+    runDispatchLoopUntil (50);
     EXPECT_EQ (nullptr, SDL_GetWindowFromID (windowId));
 }
 
