@@ -2122,9 +2122,88 @@ TEST (YdspOptimizerTests, BuildsExecutionReport)
     EXPECT_GT (kernel.instructionCount, 0);
     EXPECT_EQ (16, kernel.boundedIterationCount);
     EXPECT_TRUE (kernel.provenRealtimeSafe);
+    EXPECT_TRUE (kernel.transforms.empty());
     ASSERT_EQ (1u, kernel.loopBounds.size());
     EXPECT_EQ ("16", kernel.loopBounds[0]);
     EXPECT_TRUE (report.isProvenRealtimeSafe());
+}
+
+TEST (YdspOptimizerTests, ReportsPreparedTransformsSeparatelyFromLoopCounts)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Spectrum {
+            output stream out;
+            state float samples[64], bins[128], frame[128], spectrum[256];
+            process block {
+                fft (samples, bins);
+                for i in 0..3 { ifft (bins, samples); }
+                for n in 0..blockSize {
+                    fft (frame, spectrum);
+                    out[n] = spectrum[0] + samples[0];
+                }
+                fft (samples, bins);
+            }
+        }
+        graph G { output stream y; node s = Spectrum; connection { s.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+
+    YdspExecutionReport report;
+    YdspOptimizer::buildReport (*ir, report);
+    ASSERT_EQ (1u, report.getKernels().size());
+    const auto& kernel = report.getKernels()[0];
+    EXPECT_TRUE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (3, report.getTotalBoundedIterations());
+    EXPECT_EQ ("3 + blockSize", kernel.iterationExpression);
+    ASSERT_EQ (4u, kernel.transforms.size());
+    EXPECT_EQ (64, kernel.transforms[0].size);
+    EXPECT_FALSE (kernel.transforms[0].inverse);
+    EXPECT_TRUE (kernel.transforms[0].bounded);
+    EXPECT_EQ ("1", kernel.transforms[0].iterationExpression);
+    EXPECT_EQ (64, kernel.transforms[1].size);
+    EXPECT_TRUE (kernel.transforms[1].inverse);
+    EXPECT_EQ ("3", kernel.transforms[1].iterationExpression);
+    EXPECT_EQ (128, kernel.transforms[2].size);
+    EXPECT_FALSE (kernel.transforms[2].inverse);
+    EXPECT_EQ ("blockSize", kernel.transforms[2].iterationExpression);
+    EXPECT_EQ ("1", kernel.transforms[3].iterationExpression);
+}
+
+TEST (YdspOptimizerTests, DoesNotProveTransformWorkWithInvalidOrMissingPlans)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Spectrum {
+            output stream out;
+            state float samples[64], bins[128];
+            process block { fft (samples, bins); out[0] = bins[0]; }
+        }
+        graph G { output stream y; node s = Spectrum; connection { s.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    auto& plans = ir->kernels[0]->transforms;
+    ASSERT_EQ (1u, plans.size());
+
+    YdspExecutionReport report;
+    plans[0].size = 63;
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (1, report.getTotalBoundedIterations());
+
+    plans[0].size = 64;
+    plans[0].inverse = true;
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+
+    plans.clear();
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    ASSERT_EQ (1u, report.getKernels()[0].transforms.size());
+    EXPECT_EQ (0, report.getKernels()[0].transforms[0].size);
+    EXPECT_FALSE (report.getKernels()[0].transforms[0].bounded);
 }
 
 TEST (YdspOptimizerTests, RecordsEachNestedLoopsOwnBound)
@@ -2228,6 +2307,7 @@ TEST (YdspOptimizerTests, PreservesBlockDependentNestingAlongsideTheConstantCoun
     loops.back().exitBlock = loops.back().headerBlock;
     YdspOptimizer::buildReport (*ir, report);
     EXPECT_TRUE (report.getKernels()[0].iterationExpression.isEmpty());
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
 }
 
 TEST (YdspOptimizerTests, RejectsExecutionCountsThatOverflowTheReport)

@@ -225,6 +225,26 @@ A report requested on one compile describes that compile only;
 compile did not request a report, `generatedCodeSize` and
 `compileTimeMilliseconds` are zero.
 
+## Reading FFT work in the execution report
+
+Read `graph->getExecutionReport().getKernels()` to see the work in each
+kernel. `boundedIterationCount` and `getTotalBoundedIterations()` count
+constant loop structure, not FFT arithmetic. A loop-free block with an
+`fft` and an `ifft` still contributes one unit, but `kernel.transforms`
+contains two entries in optimized IR order.
+
+Each entry gives the real sample count `size` (not the length of the
+interleaved spectrum), `inverse` (`true` for `ifft`) and the enclosing
+loops' `iterationExpression`. For example, a site outside loops reports
+`1`, while one in the sample loop reports `blockSize`. These expressions
+use loop endpoints, not exact call counts. A branch can skip a site.
+
+`bounded` means **one call** references a supported fixed-size plan with
+the matching direction. A missing or inconsistent plan makes both
+`kernel.provenRealtimeSafe` and `report.isProvenRealtimeSafe()` false.
+A valid plan does not guarantee a callback deadline. Measure the prepared
+graph at the block sizes and voice counts you use.
+
 ## What the compiler does on its own
 
 You do not schedule any of this; it is listed so the report's fields mean

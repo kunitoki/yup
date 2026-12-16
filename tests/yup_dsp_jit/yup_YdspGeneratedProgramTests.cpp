@@ -33,6 +33,7 @@
 #include "YdspGeneratedPatches.h"
 #include "YdspConvolutionPatch.h"
 #include "YdspFftPatch.h"
+#include "YdspInverseFftPatch.h"
 #include "YdspNeuralPatch.h"
 #include "YdspPowerPatch.h"
 #include "YdspSamplerPatch.h"
@@ -673,6 +674,44 @@ TEST_F (YdspGeneratedProgramTests, FourierTransformOfAnImpulseStartsAfterOneFram
     {
         EXPECT_EQ (i < 64 ? 0.0f : 1.0f, real[i]) << i;
         EXPECT_EQ (0.0f, imaginary[i]) << i;
+    }
+}
+
+TEST_F (YdspGeneratedProgramTests, InverseFftRemovesFrameMeanAcrossIrregularBlocksAndReset)
+{
+    auto instance = YdspPatch::fromGenerated<YdspInverseFftPatch>().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    Rendering patch (std::move (instance).getValue());
+    ASSERT_TRUE (patch.graph.prepare (48000.0, 64).wasOk());
+    ASSERT_EQ (1u, patch.inputs.size());
+    ASSERT_EQ (2u, patch.outputs.size());
+
+    // An impulse a quarter frame in rotates each successive bin by -pi/2.
+    constexpr float amplitudes[] { 0.0f, 1.0f, 0.0f, -0.5f, 2.0f };
+    constexpr float imaginary[] { 0.0f, -1.0f, 0.0f, 1.0f };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        patch.graph.reset();
+        int offset = 0;
+        for (int frames : { 1, 60, 7, 63, 64, 21 })
+        {
+            auto& input = std::get<std::vector<float>> (patch.inputs[0]);
+            for (int i = 0; i < frames; ++i)
+            {
+                const int sample = offset + i;
+                input[i] = sample % 64 == 16 ? amplitudes[sample / 64 + 1] : 0.0f;
+            }
+            ASSERT_EQ (YdspProcessResult::ok, patch.render ({}, frames));
+            for (int i = 0; i < frames; ++i)
+            {
+                const int sample = offset + i;
+                const float amplitude = amplitudes[sample / 64];
+                const float expected = (sample % 64 == 16 ? amplitude : 0.0f) - amplitude / 64.0f;
+                EXPECT_NEAR (expected, std::get<std::vector<float>> (patch.outputs[0])[i], 1.0e-5f) << sample;
+                EXPECT_NEAR (amplitude * imaginary[sample % 4], std::get<std::vector<float>> (patch.outputs[1])[i], 1.0e-5f) << sample;
+            }
+            offset += frames;
+        }
     }
 }
 

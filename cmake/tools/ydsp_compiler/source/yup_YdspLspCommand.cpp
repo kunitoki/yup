@@ -442,6 +442,107 @@ static String functionSignatures (const Definition& target, const String& name, 
          + ",\"activeParameter\":" + String (argument) + "}";
 }
 
+struct TransformHelp
+{
+    String name, input, output, description;
+
+    String label() const { return name + " (" + input + ", " + output + ")"; }
+
+    String documentation() const
+    {
+        return description + " Use whole float32 state arrays in process or process block. N must be a power of two from 64 to 65536.";
+    }
+};
+
+static const TransformHelp transforms[] {
+    { "fft", "frame: float32[N]", "bins: float32[2N]", "Writes all N complex bins as interleaved real and imaginary values, without scaling." },
+    { "ifft", "bins: float32[2N]", "frame: float32[N]", "Reads interleaved bins 0 through N/2 and writes real samples scaled by 1/N." }
+};
+
+static bool atStatement (const std::vector<YdspToken>& tokens, size_t index)
+{
+    using Token = YdspTokenType;
+    if (index == 0)
+        return false;
+    const auto& previous = tokens[index - 1];
+    if (index >= 2 && tokens[index - 2].is (Token::range))
+        return previous.is (Token::intLiteral) || previous.is (Token::identifier);
+
+    return previous.is (Token::lBrace) || previous.is (Token::rBrace) || previous.is (Token::semi)
+        || previous.is (Token::rParen) || previous.is (Token::kwElse);
+}
+
+static const TransformHelp* transformCall (const std::vector<YdspToken>& tokens, size_t index)
+{
+    if (index + 1 < tokens.size() && tokens[index + 1].is (YdspTokenType::lParen) && atStatement (tokens, index))
+        for (const auto& transform : transforms)
+            if (tokens[index].text == transform.name)
+                return &transform;
+    return nullptr;
+}
+
+static int sourceColumn (const String& text, int character)
+{
+    int column = 1, units = 0;
+    for (const auto ch : text)
+    {
+        if (units >= character)
+            break;
+        units += ch > 0xffff ? 2 : 1;
+        ++column;
+    }
+    return units == character ? column : 0;
+}
+
+static String transformCompletions (const String& source, int line, int character)
+{
+    using Token = YdspTokenType;
+    auto lines = StringArray::fromLines (source);
+    if (! isPositiveAndBelow (line, lines.size()))
+        return "[]";
+    const auto column = sourceColumn (lines[line], character);
+    if (column == 0)
+        return "[]";
+
+    // A marker makes even an empty prefix an identifier, except inside comments and strings.
+    lines.set (line, lines[line].substring (0, column - 1) + "x");
+    const auto text = lines.joinIntoString ("\n", 0, line + 1);
+    YdspDiagnostics diagnostics;
+    YdspLexer lexer (text, diagnostics);
+    const auto tokens = lexer.tokenize();
+    if (tokens.size() < 2)
+        return "[]";
+    const auto index = tokens.size() - 2;
+    const auto& cursor = tokens[index];
+    if (! cursor.is (Token::identifier) || cursor.range.endLine != line + 1 || cursor.range.endColumn != column + 1 || ! atStatement (tokens, index))
+        return "[]";
+
+    int depth = 0, processDepth = 0;
+    for (size_t i = 0; i < index; ++i)
+    {
+        const auto& token = tokens[i];
+        if (token.is (Token::lBrace))
+        {
+            ++depth;
+            if ((i >= 1 && tokens[i - 1].is (Token::kwProcess))
+                || (i >= 2 && tokens[i - 2].is (Token::kwProcess) && tokens[i - 1].is (Token::kwBlock)))
+                processDepth = depth;
+        }
+        else if (token.is (Token::rBrace) && --depth < processDepth)
+            processDepth = 0;
+    }
+    if (processDepth == 0)
+        return "[]";
+
+    const auto prefix = cursor.text.dropLastCharacters (1);
+    StringArray items;
+    for (const auto& transform : transforms)
+        if (transform.name.startsWith (prefix))
+            items.add ("{\"label\":" + quoted (transform.name) + ",\"kind\":3,\"detail\":" + quoted (transform.label())
+                       + ",\"documentation\":" + quoted (transform.documentation()) + "}");
+    return "[" + items.joinIntoString (",") + "]";
+}
+
 static String signatureHelp (const NavigationDocument& origin, int line, int column, const YdspCompileOptions& options, const auto& getDocument)
 {
     using Token = YdspTokenType;
@@ -479,6 +580,10 @@ static String signatureHelp (const NavigationDocument& origin, int line, int col
             continue;
         if (open >= 2 && tokens[open - 2].is (Token::kwFunc))
             return "null";
+        if (const auto* transform = transformCall (tokens, open - 1))
+            return "{\"signatures\":[{\"label\":" + quoted (transform->label()) + ",\"documentation\":" + quoted (transform->documentation())
+                 + ",\"parameters\":[{\"label\":" + quoted (transform->input) + "},{\"label\":" + quoted (transform->output)
+                 + "}]}],\"activeSignature\":0,\"activeParameter\":" + String (argument) + "}";
 
         const auto target = resolveDefinition (origin.file, open - 1, options, getDocument);
         return target.range != nullptr ? functionSignatures (target, tokens[open - 1].text, argument) : "null";
@@ -669,26 +774,23 @@ static String navigate (const File& file, const String& uri, const var& params, 
     {
         return documents.try_emplace (target.getFullPathName(), target, target == file ? uri : URL (target).toString (false), options).first->second;
     };
-    auto& origin = getDocument (file);
-    if (method == "textDocument/semanticTokens/full")
-        return semanticTokens (origin, options, getDocument);
     const auto& position = params["position"];
     const int line = position["line"];
     const int character = position["character"];
+    if (method == "textDocument/completion")
+        return transformCompletions (sourceText (file, options), line, character);
+    auto& origin = getDocument (file);
+    if (method == "textDocument/semanticTokens/full")
+        return semanticTokens (origin, options, getDocument);
     const bool references = method == "textDocument/references";
     const String empty = references ? "[]" : "null";
     if (! isPositiveAndBelow (line, origin.lines.size()) || character < 0)
         return empty;
-    int column = 1, units = 0;
-    for (const auto ch : origin.lines[line])
-    {
-        if (units >= character)
-            break;
-        units += ch > 0xffff ? 2 : 1;
-        ++column;
-    }
+    const auto column = sourceColumn (origin.lines[line], character);
+    if (column == 0)
+        return empty;
     if (method == "textDocument/signatureHelp")
-        return units == character ? signatureHelp (origin, line + 1, column, options, getDocument) : "null";
+        return signatureHelp (origin, line + 1, column, options, getDocument);
 
     const auto cursor = std::find_if (origin.tokens.begin(), origin.tokens.end(), [&] (const auto& token)
     {
@@ -698,7 +800,14 @@ static String navigate (const File& file, const String& uri, const var& params, 
     if (cursor == origin.tokens.end())
         return empty;
 
-    const auto target = resolveDefinition (file, static_cast<size_t> (cursor - origin.tokens.begin()), options, getDocument);
+    const auto index = static_cast<size_t> (cursor - origin.tokens.begin());
+    if (method == "textDocument/hover")
+    {
+        if (const auto* transform = transformCall (origin.tokens, index))
+            return "{\"contents\":{\"kind\":\"plaintext\",\"value\":" + quoted (transform->label() + "\n" + transform->documentation()) + "}}";
+        return "null";
+    }
+    const auto target = resolveDefinition (file, index, options, getDocument);
     if (target.range == nullptr)
         return empty;
     const auto declaration = symbolLocation (target.document->uri, target.document->lines, *target.range);
@@ -812,9 +921,10 @@ int runYdspLspCommand()
         const auto& params = message["params"];
         if (method == "initialize")
             sendLsp ("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"capabilities\":{\"documentSymbolProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,"
-                     "\"semanticTokensProvider\":{\"full\":true,\"legend\":" + semanticTokenLegend + "},"
+                     "\"completionProvider\":{},\"hoverProvider\":true,\"semanticTokensProvider\":{\"full\":true,\"legend\":" + semanticTokenLegend + "},"
                      "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true}}}}");
         else if (method == "textDocument/documentSymbol" || method == "textDocument/definition" || method == "textDocument/references"
+                 || method == "textDocument/completion" || method == "textDocument/hover"
                  || method == "textDocument/signatureHelp" || method == "textDocument/semanticTokens/full")
         {
             const auto address = params["textDocument"]["uri"].toString();

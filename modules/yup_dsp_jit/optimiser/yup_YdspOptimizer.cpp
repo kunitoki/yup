@@ -327,6 +327,35 @@ void YdspOptimizer::buildReport (const YdspIrProgram& program, YdspExecutionRepo
 
         entry.iterationExpression = describeIterationExpression (loops);
 
+        for (size_t block = 0; block < kernel->blocks.size(); ++block)
+        {
+            for (const auto& inst : kernel->blocks[block].insts)
+            {
+                if (! isFourierTransform (inst.op))
+                    continue;
+
+                auto& site = entry.transforms.emplace_back();
+                site.inverse = inst.op == YdspIrOp::ifft;
+                const auto index = static_cast<size_t> (inst.memIndex);
+                if (index < kernel->transforms.size())
+                {
+                    const auto& plan = kernel->transforms[index];
+                    site.size = plan.size;
+                    site.bounded = YdspTransform::supportsSize (plan.size) && plan.inverse == site.inverse;
+                }
+
+                if (entry.iterationExpression.isNotEmpty())
+                {
+                    std::vector<const YdspIrLoop*> enclosing;
+                    for (const auto* loop : loops)
+                        if (loop->headerBlock <= static_cast<int> (block) && static_cast<int> (block) < loop->exitBlock)
+                            enclosing.push_back (loop);
+
+                    site.iterationExpression = describeIterationExpression (enclosing);
+                }
+            }
+        }
+
         // Preserve the constant-only projection used by boundedIterationCount.
         std::erase_if (loops, [] (const auto* loop) { return loop->bound.kind != YdspLoopBoundKind::constant; });
 
@@ -367,6 +396,8 @@ void YdspOptimizer::buildReport (const YdspIrProgram& program, YdspExecutionRepo
         }
 
         entry.boundedIterationCount = entry.provenRealtimeSafe ? boundedIterations : 0;
+        entry.provenRealtimeSafe = entry.provenRealtimeSafe && entry.iterationExpression.isNotEmpty()
+                                && std::all_of (entry.transforms.begin(), entry.transforms.end(), [] (const auto& site) { return site.bounded; });
         entry.vectorized = kernel->vectorized;
         entry.vectorWidth = kernel->vectorWidth;
         entry.loopVectorization.loops = kernel->vectorizationResults;

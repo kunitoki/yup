@@ -775,6 +775,46 @@ TEST_F (YdspExamplePatchTests, FFTInverseObservesSpectrumEditsAndOverwritesPrevi
         EXPECT_NEAR (result[i], signal[i] * (127.0f / 128.0f), 1.0e-5f);
 }
 
+TEST_F (YdspExamplePatchTests, STFT64ReconstructsAcrossIrregularBlocksAndReset)
+{
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (R"YDSP(
+        import math.FFT as fft;
+        graph Identity {
+            node transform = fft.STFT64;
+            input transform.in;
+            output transform.out;
+        }
+    )YDSP", exampleSynthsFolder().getChildFile ("Identity.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    constexpr int latency = 64;
+    constexpr int maxBlock = 91;
+    ASSERT_TRUE (graph.prepare (48000.0, maxBlock).wasOk());
+    EXPECT_EQ (latency, graph.getLatencySamples());
+
+    constexpr int length = 195;
+    float signal[length + latency] {};
+    for (int i = 0; i < length; ++i)
+        signal[i] = static_cast<float> ((i * 17) % 31 - 13) / 16.0f;
+
+    float result[maxBlock] {};
+    YdspOutputBuffer outputs[] { Span<float> (result) };
+    const YdspInputBuffer initial[] { Span<const float> (signal, maxBlock) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ initial, outputs, maxBlock }));
+    EXPECT_NEAR (result[latency], signal[0], 1.0e-5f);
+    graph.reset(); // Discard a partial hop and pending overlap.
+
+    int offset = 0;
+    for (const int frames : { 1, 61, 7, 91, 35, latency })
+    {
+        const YdspInputBuffer inputs[] { Span<const float> (signal + offset, frames) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, frames }));
+        for (int i = 0; i < frames; ++i, ++offset)
+            EXPECT_NEAR (result[i], offset < latency ? 0.0f : signal[offset - latency], 1.0e-5f) << offset;
+    }
+}
+
 TEST_F (YdspExamplePatchTests, FFT64MatchesDirectDftAcrossIrregularBlocks)
 {
     const auto source = R"YDSP(

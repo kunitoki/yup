@@ -288,6 +288,32 @@ The processor calls `fft (frame, bins)` on the last sample of each frame.
 For other frame sizes or inverse transforms, use the
 [real FFT intrinsics](language.md#real-fft-transforms) directly.
 
+### Windowed overlap-add reconstruction
+
+Use `STFT64` from the same `math/FFT.ydsp` file to pass mono audio through
+the forward and inverse transforms with **64 samples of latency**.
+
+```ydsp
+import math.FFT as fft;
+
+graph Identity {
+    node transform = fft.STFT64;
+    input transform.in;
+    output transform.out;
+}
+```
+
+Every 32 samples the processor transforms a 64-sample frame, starting
+with 32 zeros and the first 32 input samples. It applies the same sine
+window before `fft` and after `ifft`. The squared window weights of the
+two overlapping frames sum to one, so unchanged bins reconstruct the
+input without a gain correction. To make a spectral effect, edit bins
+0 through 32 between the two calls.
+
+Host blocks can be any size. Reset clears the history and pending output.
+After startup or reset, expect 64 samples of silence (up to roundoff).
+Feed 64 zeros at the end to recover the last input samples.
+
 ## One-pole and biquad filters
 
 Copy `examples/graphics/data/synths/synth/Filters.ydsp` to `synth/Filters.ydsp`

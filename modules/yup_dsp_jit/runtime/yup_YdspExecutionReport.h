@@ -100,7 +100,25 @@ struct YdspVectorizationReport
 };
 
 //==============================================================================
-/** The optimizer's structural loop analysis for one generated kernel.
+/** One prepared real FFT call site in the optimized kernel. */
+struct YdspTransformReport
+{
+    /** Real sample count N, or zero if the referenced plan is missing. */
+    int size = 0;
+
+    /** True for ifft, false for fft. */
+    bool inverse = false;
+
+    /** Whether the instruction references a supported fixed size and matching direction. */
+    bool bounded = false;
+
+    /** Structural product of enclosing loop endpoints, not a dynamic call count.
+        "1" outside loops, empty for invalid loop nesting. */
+    String iterationExpression;
+};
+
+//==============================================================================
+/** The optimizer's structural loop and transform analysis for one generated kernel.
 
     Constant loop bounds are multiplied across nesting and summed across
     siblings. Block-dependent bounds remain symbolic.
@@ -118,7 +136,8 @@ struct YdspKernelReport
         not a bound on iterations per audio block. */
     int boundedIterationCount = 0;
 
-    /** True when the constant loop structure is valid and its count fits in an int. */
+    /** True when the constant loop count fits in an int, loop nesting is valid
+        and all transform calls have bounded plans. Not a deadline guarantee. */
     bool provenRealtimeSafe = true;
 
     /** Rendered loop bounds ("16", "blockSize", "blockSize - 1"), one per loop. */
@@ -152,10 +171,14 @@ struct YdspKernelReport
         Uses loop endpoints rather than exact trip counts. Returns "1" for a
         loop-free kernel and is empty for invalid loop nesting. */
     String iterationExpression;
+
+    /** One entry per fft or ifft instruction in IR order. Transform work is
+        separate from boundedIterationCount and iterationExpression. */
+    std::vector<YdspTransformReport> transforms;
 };
 
 //==============================================================================
-/** Kernel loop bounds exposed through YdspAudioGraph::getExecutionReport().
+/** Kernel loop bounds and transform sites exposed through YdspAudioGraph::getExecutionReport().
 
     These do not account for event handlers, voice counts or host overhead and
     do not prove that an audio callback will meet its deadline.
@@ -172,7 +195,7 @@ public:
     /** Sums the constant-only kernel counts, or returns zero if the sum is out of range. */
     int getTotalBoundedIterations() const noexcept;
 
-    /** Returns true when all constant-only counts and their sum are representable.
+    /** Returns true when kernel structural checks pass and the constant-only sum fits.
         This does not check block-dependent costs or guarantee realtime safety. */
     bool isProvenRealtimeSafe() const noexcept;
 

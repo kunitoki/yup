@@ -23,6 +23,8 @@
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
+#include "yup_YdspAllocationCounter.h"
+
 using namespace yup;
 
 namespace
@@ -299,6 +301,59 @@ TEST_F (YdspBundleArtifactTests, EmitsShortCircuitBranchesForEveryTarget)
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     EXPECT_EQ (6u, compiled.getReference().getNativeArtifacts().size());
     EXPECT_EQ (2u, compiled.getReference().getWasmModules().size());
+}
+
+TEST_F (YdspBundleArtifactTests, RestoresMultipleTransformSizesBeforeFirstCallback)
+{
+    const auto source = R"YDSP(
+        processor P {
+            output stream out;
+            state float a[64], b[256], small[128], large[512];
+            process {
+                a[0] = 1.0;
+                b[1] = 2.0;
+                fft (a, small);
+                fft (b, large);
+                small[0] = 0.0;
+                large[256] = 0.0;
+                ifft (large, b);
+                ifft (small, a);
+                out = a[0] + b[1];
+            }
+        }
+        graph Main { node p = P; output p.out; }
+    )YDSP";
+    YdspCompiler compiler;
+    auto compiled = compiler.compileBundle (source, allTargets());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    MemoryBlock bytes;
+    ASSERT_TRUE (compiled.getReference().saveToMemoryBlock (bytes).wasOk());
+    auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    auto instance = loaded.getReference().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    auto& graph = *instance.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
+    ASSERT_TRUE (graph.prewarmKernels().wasOk());
+
+    float sample = 0.0f;
+    YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
+    const YdspProcessRequest request { {}, outputs, 1 };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+#if YUP_ENABLE_ALLOCATION_HOOKS
+        yup::test::YdspAllocationCounter allocations;
+        allocations.start();
+#endif
+        const auto result = graph.process (request);
+#if YUP_ENABLE_ALLOCATION_HOOKS
+        const auto count = allocations.stop();
+        EXPECT_EQ (0u, count);
+#endif
+        ASSERT_EQ (YdspProcessResult::ok, result);
+        EXPECT_NEAR (sample, 3.0f - 1.0f / 64 - 2.0f / 256, 1.0e-5f);
+        graph.reset();
+    }
 }
 
 TEST_F (YdspBundleArtifactTests, PreservesExactIntegerLiteralsThroughSerialization)

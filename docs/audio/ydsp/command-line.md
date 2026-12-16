@@ -68,8 +68,10 @@ Diagnostics go to stderr, leaving stdout empty on failure.
 - Top-level `latencySamples` is the latency a host should report.
   `executionReport` includes total bounded iterations and per-kernel
   instruction counts, loop bounds and optimization decisions. `iterationExpression`
-  includes block-dependent loop endpoints. `provenRealtimeSafe`
-  describes representable constant counts, not a guarantee that a callback meets
+  includes block-dependent loop endpoints. Each kernel's `transforms` lists
+  `fft` and `ifft` call sites, their frame sizes, whether the plan is bounded
+  and the enclosing loop expression. Branches can reduce the actual call count.
+  `provenRealtimeSafe` describes structural bounds, not a guarantee that a callback meets
   its deadline. Results omit timings and are deterministic for the same
   inputs, compiler and host target; vectorization can differ between CPUs.
 
@@ -300,11 +302,17 @@ Use **Go to Symbol in Editor** to jump to constants, functions, processors,
 state fields, structs, graphs and nodes in the current unsaved `.ydsp` file.
 **Go to Definition** follows local declarations, graph nodes and endpoints,
 and qualified imports. It reads unsaved editor text before disk contents.
-**Signature Help** opens on `(` and updates on `,` for user-defined helpers
+Inside `process` and `process block`, **Completion** suggests `fft` and `ifft`
+at the start of a statement. **Hover** over a transform call to see the buffer
+order, sizes and scaling. **Signature Help** highlights the current array
+argument, including while you type an unfinished call in an unsaved file.
+See [Real FFT transforms](language.md#real-fft-transforms).
+
+**Signature Help** also opens on `(` and updates on `,` for user-defined helpers
 in the file, the enclosing processor or a qualified import. It shows overloads
 in declaration order and tracks the active argument of the innermost call,
 including in unsaved edits. It selects the first overload with that parameter,
-not by argument type. Generic declarations appear once. Built-ins and
+not by argument type. Generic declarations appear once. Other built-ins and
 unresolved calls have no signature help.
 Diagnostics support unsaved source and manifest contents, explicit imports,
 UTF-16 editor positions, and clearing errors after a fix or document closure.

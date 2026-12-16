@@ -141,7 +141,15 @@ static var describeExecution (const YdspExecutionReport& report)
         for (const auto& loop : kernel.loopVectorization.loops)
             loops.add (var::object ({ { "loopId", loop.loopId }, { "widened", loop.widened() }, { "laneCount", loop.laneCount }, { "description", loop.describe() } }));
 
+        Array<var> transforms;
+        for (const auto& site : kernel.transforms)
+            transforms.add (var::object ({ { "operation", site.inverse ? "ifft" : "fft" },
+                                           { "size", site.size },
+                                           { "bounded", site.bounded },
+                                           { "iterationExpression", site.iterationExpression } }));
+
         kernels.add (var::object ({ { "name", kernel.name },
+                                    { "transforms", transforms },
                                     { "instructionCount", kernel.instructionCount },
                                     { "boundedIterationCount", kernel.boundedIterationCount },
                                     { "iterationExpression", kernel.iterationExpression },

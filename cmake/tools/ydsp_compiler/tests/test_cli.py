@@ -76,6 +76,23 @@ class CompilerCliTests(unittest.TestCase):
                 self.assertGreater(report["kernels"][0]["instructionCount"], 0)
                 self.assertTrue(report["kernels"][0]["iterationExpression"])
 
+    def test_graph_reports_transform_sizes_and_directions(self):
+        (self.root / "Spectrum.ydsp").write_text("""
+            processor Spectral {
+                output stream out;
+                state float frame[128], bins[256];
+                process { fft (frame, bins); ifft (bins, frame); out = frame[0]; }
+            }
+            graph Main { node p = Spectral; output p.out; }
+        """)
+        result = self.invoke("graph", "Spectrum.ydsp", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        kernel = json.loads(result.stdout)["executionReport"]["kernels"][0]
+        self.assertEqual(kernel["transforms"], [
+            dict(operation=op, size=128, bounded=True, iterationExpression=kernel["iterationExpression"])
+            for op in ("fft", "ifft")
+        ])
+
     def test_graph_selects_project_main_and_rejects_invalid_inputs(self):
         result = self.invoke("graph", "Patch.ydsp-project", "--main", "Gain")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -544,6 +561,53 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(results[3]["range"]["start"], {"line": 2, "character": 8})
         self.assertIsNone(results[4])
         self.assertIsNone(results[5])
+
+    def test_lsp_transform_help_tracks_unsaved_statements(self):
+        document = {"uri": (self.root / "Transforms.ydsp").as_uri()}
+        prefix = "processor Test { state float frame[64], bins[128]; process block { /* 🎵 */ "
+        source = prefix + "fft (frame, bins); // ifft (bins, frame);\n} }"
+
+        def request(number, method, text):
+            return {"id": number, "method": "textDocument/" + method, "params": {
+                "textDocument": document, "position": {"line": 0, "character": len((prefix + text).encode("utf-16-le")) // 2}}}
+
+        responses = self.lsp([
+            {"method": "initialize", "id": 1, "params": {}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {**document, "version": 1, "text": source}}},
+            request(2, "completion", ""),
+            request(3, "hover", "ff"),
+            request(4, "signatureHelp", "fft ("),
+            request(5, "hover", "fft (frame, bins); // if"),
+            request(9, "completion", "fft (frame, bins); // if"),
+            request(10, "completion", "fft ("),
+            {"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 2},
+                                                            "contentChanges": [{"text": prefix + "ifft (bins, "}]}},
+            request(6, "completion", "if"),
+            request(7, "hover", "if"),
+            request(8, "signatureHelp", "ifft (bins, "),
+            {"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 3},
+                                                            "contentChanges": [{"text": prefix + "for i in 0..2 ff"}]}},
+            request(11, "completion", "for i in 0..2 ff"),
+            {"method": "exit"},
+        ])
+        results = {r["id"]: r["result"] for r in responses if "id" in r}
+        self.assertIn("completionProvider", results[1]["capabilities"])
+        self.assertTrue(results[1]["capabilities"]["hoverProvider"])
+        self.assertEqual({item["label"] for item in results[2]}, {"fft", "ifft"})
+        self.assertIsNone(results[5])
+        self.assertEqual(results[9], [])
+        self.assertEqual(results[10], [])
+        self.assertEqual([item["label"] for item in results[11]], ["fft"])
+        self.assertEqual([item["label"] for item in results[6]], ["ifft"])
+        for index, name, args, active in [(3, "fft", ["frame: float32[N]", "bins: float32[2N]"], 0),
+                                          (7, "ifft", ["bins: float32[2N]", "frame: float32[N]"], 1)]:
+            label = f"{name} ({', '.join(args)})"
+            self.assertIn(label, results[index]["contents"]["value"])
+            help_result = results[index + 1]
+            self.assertEqual(help_result["activeParameter"], active)
+            signature = help_result["signatures"][0]
+            self.assertEqual(signature["label"], label)
+            self.assertEqual([p["label"] for p in signature["parameters"]], args)
 
     def test_lsp_signature_help_tracks_nested_calls_and_unsaved_overloads(self):
         document = {"uri": (self.root / "Functions.ydsp").as_uri()}
