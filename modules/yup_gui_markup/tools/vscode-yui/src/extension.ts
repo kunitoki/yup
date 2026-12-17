@@ -231,6 +231,15 @@ class YuiSession {
         }
     }
 
+    /** The preview tracks its own render sequence, independent of workspace index invalidations. */
+    async previewOutline (document: vscode.TextDocument, collected: DocumentFiles): Promise<Record<string, unknown> | undefined> {
+        if (! isYuiDocument (document) || ! this.hasTool ())
+            return undefined;
+
+        const outline = await this.query (collected, "outline", [], { supersedes: "preview outline" });
+        return Array.isArray (outline?.["targets"]) ? outline : undefined;
+    }
+
     /** What a document is made of, as the tool tells it: asked once for each state of the document. */
     outline (document: vscode.TextDocument): Promise<Record<string, unknown> | undefined> {
         const key = document.uri.toString ();

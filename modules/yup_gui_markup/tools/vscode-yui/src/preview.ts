@@ -1,7 +1,7 @@
 import * as crypto from "crypto";
 import * as path from "path";
 import * as vscode from "vscode";
-import { collectDocumentFiles, isNamedBy, noteMissingFiles, realPathOf } from "./documentFiles";
+import { collectDocumentFiles, DocumentFiles, isNamedBy, noteMissingFiles, realPathOf } from "./documentFiles";
 import { toolColumnOf } from "./positions";
 import { keepPreview, maximumSize, PreviewModule, previewPage, zoomLevels } from "./previewPage";
 import { unsentFiles, YuiAgentAnswer, YuiToolFile } from "./tool";
@@ -10,7 +10,7 @@ export interface PreviewHost {
     log (message: string): void;
 
     /** What the tool tells a document is made of: what it can show, and the types a drawing can be shown alone as. */
-    outline (document: vscode.TextDocument): Promise<Record<string, unknown> | undefined>;
+    previewOutline (document: vscode.TextDocument, collected: DocumentFiles): Promise<Record<string, unknown> | undefined>;
 
     modelsPath (document: vscode.TextDocument): string | undefined;
 }
@@ -271,6 +271,7 @@ export class YuiPreview {
         this.panel.iconPath = this.icon;
 
         this.panel.onDidDispose (() => {
+            ++this.sequence;
             this.cancelTyping ();
             this.panel = undefined;
             this.ready = false;
@@ -322,6 +323,7 @@ export class YuiPreview {
         }
         else if (record["type"] === "displayed" && this.lastShow !== undefined && record["sequence"] === this.lastShow.sequence) {
             this.displayed = record["hasInterface"] === true ? this.lastShow.key : undefined;
+            this.lastShow = undefined;
         }
         else if (record["type"] === "agentResult" && typeof id === "number") {
             const call = this.agentCallEnded (id);
@@ -457,16 +459,23 @@ export class YuiPreview {
         const modelsFile = this.host.modelsPath (document);
         const collected = await collectDocumentFiles (document, modelsFile);
 
-        // The tool tells what the document can show, what the documents it imports declare included
-        const outline = await this.host.outline (document);
-        const targets = targetsOf (outline);
-        const target: PreviewTarget | undefined = targets.find (candidate => candidate.id === this.targets.get (key)) ?? targets[0];
-        const hosts = target !== undefined && target.drawing.length > 0 ? strings (outline?.["hosts"]) : [];
+        // An older collection must not supersede a newer render waiting for the tool.
+        if (sequence !== this.sequence || document !== this.document)
+            return;
+
+        const outline = await this.host.previewOutline (document, collected);
 
         if (sequence !== this.sequence || this.panel === undefined || document !== this.document)
             return;
 
-        if (target === undefined && keepPreview (key, this.displayed, outline))
+        if (outline === undefined && this.toolScript !== undefined)
+            this.host.log (`Could not determine preview targets for ${document.uri.fsPath}.`);
+
+        const targets = targetsOf (outline);
+        const target: PreviewTarget | undefined = targets.find (candidate => candidate.id === this.targets.get (key)) ?? targets[0];
+        const hosts = target !== undefined && target.drawing.length > 0 ? strings (outline?.["hosts"]) : [];
+
+        if (target === undefined && keepPreview (key, this.displayed ?? this.lastShow?.key, outline))
             return;
 
         if (target === undefined || key !== this.displayed)
@@ -474,6 +483,7 @@ export class YuiPreview {
 
         this.panel.title = `YUI Preview: ${path.basename (document.uri.fsPath)}`;
         this.shown = target === undefined ? undefined : `${key} ${target.id}`;
+        this.modelsFile = target === undefined ? undefined : modelsFile;
 
         // A drawing stands alone as a type of component when one was chosen, and is otherwise shown where the
         // interface uses it, as a component always is: on the use chosen, by its path
@@ -503,11 +513,11 @@ export class YuiPreview {
         }
 
         if (target === undefined) {
-            this.post ({ type: "note", text: "Nothing to preview: the document has no root component, drawing, palette or component declaration." });
+            const text = outline === undefined ? "Could not load preview targets. Refresh to retry or check the YUI output."
+                                               : "Nothing to preview: the document has no root component, drawing, palette or component declaration.";
+            this.post ({ type: "note", text });
             return;
         }
-
-        this.modelsFile = modelsFile;
 
         // The values of the file, which the models panel resets to
         const modelsData = collected.files.find (file => file.path === collected.models);
