@@ -67,10 +67,7 @@ set (thirdparty_modules
     rive_decoders
     harfbuzz
     sheenbidi_library
-    yoga_library
-    libhydrogen
     tinygltf
-    luau
     glad
     vulkan_library)
 

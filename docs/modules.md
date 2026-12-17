@@ -370,6 +370,9 @@ It is opt-in: an interface without Rive content needs `yup_gui` only.
 flowchart LR
     yup_artboard:::self --> yup_gui
     yup_artboard --> rive:::ext
+    yup_artboard --> yoga_library:::ext
+    yup_artboard --> libhydrogen:::ext
+    yup_artboard --> luau:::ext
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
 ```
