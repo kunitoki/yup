@@ -420,19 +420,6 @@ const File findAllSchemaFixturesDirectory()
     return File ("/data/rive");
 }
 
-// viewmodel-lab.riv ships ScriptAssets, which the Rive runtime can only import when
-// it is compiled with WITH_RIVE_SCRIPTING (the rive module's `defines:`): without it
-// a script's in-band FileAssetContents is routed to the previous asset's importer and
-// trips the assert in FileAssetImporter::onFileAssetContents.
-constexpr bool isViewModelLabSchemaScriptingAvailable() noexcept
-{
-#ifdef WITH_RIVE_SCRIPTING
-    return true;
-#else
-    return false;
-#endif
-}
-
 } // namespace
 
 TEST (ArtboardViewModelFixtureCoverage, EverySchemaPropertyReportsAConsistentType)
@@ -443,11 +430,6 @@ TEST (ArtboardViewModelFixtureCoverage, EverySchemaPropertyReportsAConsistentTyp
     {
         const auto file = directory.getChildFile (fileName);
         if (! file.existsAsFile())
-            continue;
-
-        // A scripting-less Rive build cannot import the ScriptAssets of this
-        // fixture, so it is covered by ViewModelLabSchemaTests instead.
-        if (fileName == "viewmodel-lab.riv" && ! isViewModelLabSchemaScriptingAvailable())
             continue;
 
         ::testing::NiceMock<MockRiveFactory> factory;
@@ -539,12 +521,6 @@ class ViewModelLabSchemaTests : public ::testing::Test
 protected:
     void SetUp() override
     {
-        if (! isViewModelLabSchemaScriptingAvailable())
-        {
-            GTEST_SKIP() << "tests/data/rive/viewmodel-lab.riv ships ScriptAssets, which needs Rive built with WITH_RIVE_SCRIPTING";
-            return;
-        }
-
         const auto file = findViewModelLabSchemaTestFile();
         if (! file.existsAsFile())
         {
