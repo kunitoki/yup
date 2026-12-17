@@ -119,6 +119,7 @@
         "tools/rive_patches/rive-font-colr-sweep-gradient.patch",
         "tools/rive_patches/rive-metal-shader-math-mode.patch",
         "tools/rive_patches/rive-vulkan-common-layouts-guard.patch",
+        "tools/rive_patches/rive-text-input-without-layout.patch",
         "tools/rive_patches/rive-layer-mask-depth-stencil.patch",
         "tools/rive_patches/rive-image-mesh-instancing.patch",
         "tools/rive_patches/rive-clip-stroke-outset-bounds.patch",

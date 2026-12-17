@@ -436,12 +436,16 @@ void TextInput::controlSize(
   m_layoutWidth = size.x;
   m_layoutHeight = size.y;
 #ifdef WITH_RIVE_TEXT
+#ifdef WITH_RIVE_LAYOUT
   // A legacy file encodes a hugging layout as fixed scales, so ask the layout
   // sizing us rather than going by the scale type alone.
   LayoutComponent* layout = contentSizingLayout(parent());
   m_rawTextInput.hugsWidth(
       widthScaleType == LayoutScaleType::hug ||
       (layout != nullptr && layout->hugsContentWidth()));
+#else
+  m_rawTextInput.hugsWidth(widthScaleType == LayoutScaleType::hug);
+#endif
 #endif
   updateMultiline();
 }
