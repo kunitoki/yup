@@ -45,6 +45,14 @@ public:
     YdspCompiler (YdspCompiler&&) = default;
     YdspCompiler& operator= (YdspCompiler&&) = default;
 
+    /** Lists the versioned import names embedded in this compiler, in lexical order. */
+    static StringArray getStandardLibraryModules();
+
+    /** Returns the original YDSP text for an exact import name, e.g. std.math.Units.
+        Returns an empty string for an unknown name. No filesystem access is required.
+    */
+    static String getStandardLibrarySource (StringRef name);
+
     //==============================================================================
     /** Parses, resolves imports, and checks semantics without generating code.
         Processor and function libraries do not need a graph. Sources containing
@@ -56,7 +64,7 @@ public:
     //==============================================================================
     /** Compiles YDSP source text into a runnable graph.
 
-        `import` directives in the source resolve relative to the directory of
+        `std.*` imports use the embedded standard library. Other imports resolve relative to the directory of
         the importing file: nested imports inside an imported file resolve
         against that file's own folder, and the top-level source resolves
         against `importBasePath`. Pass the directory (or the file path) of the

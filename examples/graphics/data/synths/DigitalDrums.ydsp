@@ -5,7 +5,7 @@
   One key of the keyboard per drum C-4 (kick), C#4 (snare), D-4 (hat), D#4 (tom).
 */
 
-import synth.Noise as random;
+import std.synth.Noise as random;
 
 declare name "Digital Drums";
 declare description "A digital drum voice split into clean and oversampled-clipped paths, with the 48-sample skew compensated.";

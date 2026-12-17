@@ -34,6 +34,7 @@
 
     dependencies:         yup_core yup_yaml yup_dsp yup_audio_basics yup_audio_mpe
     optionalDeps:         yup_audio_processors yup_audio_gui
+    bundledResources:     backend/yup_YdspKernelSupport.h backend/yup_YdspKernelAbi.h stdlib
     macDeps:              asmjit_library sleef_library
     linuxDeps:            asmjit_library sleef_library
     windowsDeps:          asmjit_library sleef_library

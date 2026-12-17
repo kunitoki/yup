@@ -294,15 +294,15 @@ inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
     yup_add_ydsp_patch (ydsp_power_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspPowerPatch.ydsp")
     list (APPEND target_modules ydsp_power_patch)
 
-    yup_add_ydsp_patch (ydsp_sampler_patch PATCH "${ydsp_patches_dir}/math/StereoSampler.ydsp" CLASS_NAME YdspSamplerPatch)
+    yup_add_ydsp_patch (ydsp_sampler_patch PATCH "${ydsp_patches_dir}/samples/StereoSampler.ydsp" CLASS_NAME YdspSamplerPatch)
     list (APPEND target_modules ydsp_sampler_patch)
 
-    yup_add_ydsp_patch (ydsp_convolution_patch PATCH "${ydsp_patches_dir}/fx/StereoConvolution.ydsp" CLASS_NAME YdspConvolutionPatch)
+    yup_add_ydsp_patch (ydsp_convolution_patch PATCH "${ydsp_patches_dir}/samples/StereoConvolution.ydsp" CLASS_NAME YdspConvolutionPatch)
     list (APPEND target_modules ydsp_convolution_patch)
 
-    yup_add_ydsp_patch (ydsp_fft_patch PATCH "${ydsp_patches_dir}/math/FFT.ydsp" CLASS_NAME YdspFftPatch)
+    yup_add_ydsp_patch (ydsp_fft_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/../modules/yup_dsp_jit/stdlib/math/FFT.ydsp" CLASS_NAME YdspFftPatch)
     yup_add_ydsp_patch (ydsp_inverse_fft_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspInverseFftPatch.ydsp")
-    yup_add_ydsp_patch (ydsp_neural_patch PATCH "${ydsp_patches_dir}/fx/Neural.ydsp" CLASS_NAME YdspNeuralPatch)
+    yup_add_ydsp_patch (ydsp_neural_patch PATCH "${ydsp_patches_dir}/samples/Neural.ydsp" CLASS_NAME YdspNeuralPatch)
     list (APPEND target_modules ydsp_fft_patch ydsp_inverse_fft_patch ydsp_neural_patch)
 
     yup_add_ydsp_patch (ydsp_transport_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTransportPatch.ydsp")

@@ -21,7 +21,6 @@
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
 #include <gtest/gtest.h>
-#include "yup_YdspTestPatches.h"
 
 using namespace yup;
 
@@ -209,16 +208,10 @@ TEST_F (YdspProjectTests, CompilesProcessorEntryWithExplicitFunctionImport)
 
 TEST_F (YdspProjectTests, WavetableInterpolatesPeriodicPhaseAcrossTheSeam)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
-    project ("Main", "[Main.ydsp, math/Wavetable.ydsp, math/SamplePlayback.ydsp, math/Interpolation.ydsp]");
-    for (const auto* path : { "math/Wavetable.ydsp", "math/SamplePlayback.ydsp", "math/Interpolation.ydsp" })
-        write (path, synths.getChildFile (path).loadFileAsString());
+    project ("Main", "[Main.ydsp]");
 
     write ("Main.ydsp", R"YDSP(
-        import math.Wavetable as wave;
+        import std.math.Wavetable as wave;
         processor Main {
             input stream phase;
             output stream line, curve;
@@ -255,18 +248,13 @@ TEST_F (YdspProjectTests, WavetableInterpolatesPeriodicPhaseAcrossTheSeam)
 
 TEST_F (YdspProjectTests, MixingUsesEqualPowerAndClampsToExactEndpoints)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
-    project ("Main", "[Main.ydsp, math/Mixing.ydsp]");
-    write ("math/Mixing.ydsp", synths.getChildFile ("math/Mixing.ydsp").loadFileAsString());
+    project ("Main", "[Main.ydsp]");
 
     auto check = [&]<typename T> (const char* type, T tolerance)
     {
         SCOPED_TRACE (type);
         write ("Main.ydsp", String (R"YDSP(
-            import math.Mixing as mixing;
+            import std.math.Mixing as mixing;
             processor Main {
                 input stream Scalar position;
                 output stream Scalar left, right, blend;

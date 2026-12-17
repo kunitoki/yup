@@ -194,6 +194,26 @@ Possible values:
 - shaderDefinePrefix
   - (Optional) A prefix added to every define of shaderBundles, e.g. `YUP_3D_`.
 
+- bundledResources
+  - (Optional) Embed files and folders directly in a module. List paths relative to the module directory, separated by spaces, commas or continuation lines. Use forward slashes. Paths must exist and resolve inside the module. Folders include non-hidden files recursively in lexical order. Duplicate paths appear once, at their first position.
+
+        bundledResources:     backend/yup_YdspKernelSupport.h backend/yup_YdspKernelAbi.h
+                              stdlib
+
+    CMake generates `<yup_module_resources/MODULE_ID.h>` in the build tree and tracks changes to the declaration, file contents and folder membership. Include the header in the module implementation that needs the bytes. For example, in `yup_dsp_jit`:
+
+    ```cpp
+    #include <yup_module_resources/yup_dsp_jit.h>
+
+    for (const auto& resource : yup::bundled::yup_dsp_jit::files)
+        if (std::string_view (resource.path) == "stdlib/math/Ranges.ydsp")
+            return yup::String::createStringFromData (resource.data, static_cast<int> (resource.size));
+    ```
+
+    `path` is the module-relative name with `/` separators. `data` is a pointer to immutable bytes and `size` is the byte count, not including a terminator. Never assume text is null-terminated. No generated header or `.inc` file belongs in the source tree. Without CMake, the build must provide the equivalent resource header.
+
+    Use this for small resources private to the module. For a separately compiled library or files copied beside an application, see [embedding and bundling resources](cmake-api.md#yup-add-embedded-binary-resources).
+
 - shaderBundles
   - (Optional) Shader bundles compiled with `yup_shader_bundler` while building the module, separated by commas or continuation lines. Each entry is a shader name followed by space-separated defines; a define ending in `?` is optional and the entry expands into every combination of its optional defines. The entry `Name` bundles `yup_Name.vert` (or `yup_Fullscreen.vert` for a fragment-only pass), `yup_Name.frag` and `yup_Name.comp`, whichever exist in shaderDirectory, into `<module>_shaders/yup_Name[_<define>...].inc` (defines in lowercase, without the prefix), a byte array initializer:
 

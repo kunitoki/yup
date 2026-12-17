@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- CMake: `bundledResources` in module declarations embeds files and folders in a generated header. YDSP uses it for its standard library and C11 support headers.
 - Fixed `SystemStats::setEnvironmentVariable` and `removeEnvironmentVariable` returning `false` on success and `true` on failure on POSIX.
 
 ### Graphics
@@ -18,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### DSP
 
+- YDSP: import built-in `std.*` modules for math, synthesis, MIDI and convolution without copying example files or editing project manifests.
 - YDSP: retain explicitly marked scalar and array state across compatible hot reloads in the player, graphics editor and embedded hosts.
 - YDSP: regenerate bundles and C11 patches for language 5, runtime and native ABI 3, kernel ABI 2 and codegen revision 15. Check compatibility with `yup_dsp_compiler --version` and `--inspect`. Saving to the same path now replaces the previous bundle.
 - YDSP: use scoped integer enums in `match`, fixed float vectors with `dot`, `wrapIndex` and `clampIndex`, generic floating-point functions, overloads, nested structs and tuple results, `static if` and bounded `static for`. Specialize processors and graphs by primitive type, integer dimensions and routing expressions.

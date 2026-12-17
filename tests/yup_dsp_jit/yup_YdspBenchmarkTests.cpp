@@ -3609,14 +3609,13 @@ TEST_F (YdspBenchmarkTests, PreparedRequestsMatchExistingRunnerWithAndWithoutInp
 TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
 {
     constexpr auto stftSource = R"YDSP(
-        import math.FFT as fft;
+        import std.math.FFT as fft;
         graph Streaming {
             node transform = fft.STFT64;
             input transform.in;
             output transform.out;
         }
     )YDSP";
-    const auto stftPath = patches::exampleSynthsFolder().getChildFile ("Streaming.ydsp").getFullPathName();
     const std::array<const char*, 20> sources {
         benchmarkDelaySource, benchmarkLadderSource, benchmarkBiquadSource,
         benchmarkBankSource, benchmarkSineBankSource, benchmarkTanhShaperSource,
@@ -3682,9 +3681,8 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
         YdspCompileOptions options;
         options.emitOptimizationReport = true;
         const auto isStft = sources[shape] == stftSource;
-        const auto importPath = isStft ? stftPath : String();
         auto start = MeasurementClock::now();
-        auto result = measurementCompiler.compile (sources[shape], options, importPath);
+        auto result = measurementCompiler.compile (sources[shape], options);
         const auto compileSeconds = elapsed (start);
         ASSERT_TRUE (result.wasOk()) << measurementCompiler.getDiagnostics().toString();
         auto graphOwner = std::move (result).getValue();

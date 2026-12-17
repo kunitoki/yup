@@ -46,6 +46,38 @@ class CompilerCliTests(unittest.TestCase):
             data = data[length:]
         return responses
 
+    def test_standard_library_is_self_contained(self):
+        source = """import std.math.Wavetable as wave;
+            processor Player { input stream x; output stream y;
+                process { y = wave.linear (0, 0, x); }
+            }
+            graph Main { node p = Player; input p.x; output p.y; }"""
+        (self.root / "Main.ydsp").write_text(source)
+        (self.root / "Patch.ydsp-project").write_text("formatVersion: 1\nmain: Main\nsources: [Main.ydsp]\n")
+        for patch in ("Main.ydsp", "Patch.ydsp-project"):
+            with self.subTest(patch=patch):
+                result = self.invoke("generate", patch, "--output", "gen", "--depfile", "gen/Main.d")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("Wavetable", (self.root / "gen/Main.d").read_text())
+                result = self.invoke(patch, "--output", "Main.ydsb")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                # Main -> Wavetable -> SamplePlayback -> Interpolation, no unrelated modules.
+                self.assertIn("sources: 4\n", self.invoke("--inspect", "Main.ydsb").stdout)
+
+    def test_standard_library_does_not_shadow_relative_imports_or_fall_back_to_disk(self):
+        for name in ("math", "std/math"):
+            folder = self.root / name
+            folder.mkdir(parents=True)
+            (folder / "Local.ydsp").write_text(self.gain)
+        for prefix in ("", "std."):
+            (self.root / "Main.ydsp").write_text(self.source.replace("lib.Gain", prefix + "math.Local", 1))
+            result = self.invoke("graph", "Main.ydsp")
+            if prefix:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unknown standard library module 'std.math.Local'", result.stderr)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_version_matches_bundle_metadata_and_generated_kernel(self):
         result = self.invoke("--version")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -796,6 +828,18 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(results[7]["activeSignature"], 1)
         self.assertEqual(results[7]["activeParameter"], 1)
         self.assertEqual(results[7]["signatures"][1]["parameters"], [{"label": "x: float"}, {"label": "factor: float"}])
+
+    def test_lsp_completes_and_describes_standard_functions(self):
+        document = {"uri": (self.root / "Main.ydsp").as_uri()}
+        source = "import std.math.Units as u; func hz (x: float): float { return u.midiToHz (x); }"
+        messages = [{"method": "textDocument/didOpen", "params": {
+            "textDocument": {**document, "version": 1, "text": source}}}]
+        for method, prefix in (("completion", "u.mi"), ("signatureHelp", "u.midiToHz (")):
+            messages.append({"id": method, "method": "textDocument/" + method, "params": {
+                "textDocument": document, "position": {"line": 0, "character": source.index(prefix) + len(prefix)}}})
+        results = {r["id"]: r["result"] for r in self.lsp(messages + [{"method": "exit"}]) if "id" in r}
+        self.assertIn("midiToHz", [item["label"] for item in results["completion"]])
+        self.assertIn("pitch: T", results["signatureHelp"]["signatures"][0]["label"])
 
     def test_lsp_signature_help_follows_qualified_import_overlays(self):
         document = {"uri": (self.root / "Main.ydsp").as_uri()}

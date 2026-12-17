@@ -271,7 +271,7 @@ TEST_F (YdspSourceGenerationTests, EmbeddedSupportIsTheOneOfTheModule)
 
     for (const auto& [name, text] : files)
         EXPECT_EQ (moduleFolder.getChildFile (name).loadFileAsString().replace ("\r\n", "\n"), text)
-            << name << " was edited: run `just ydsp_kernel_sources`";
+            << name;
 
     const auto support = YdspCCodegen::getSupportSource();
     EXPECT_TRUE (support.contains ("typedef struct YdspKernelContext"));

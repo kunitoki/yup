@@ -219,7 +219,7 @@ state does not include samples, so bind them again for a new instance.
 For host-decoded audio, `processor.bindSample (slot, channels, frames, sourceRate)`
 accepts a span of channel pointers without requiring a file format library.
 
-For a complete example, build `examples/graphics/data/synths/math/StereoSampler.ydsp`
+For a complete example, build `examples/graphics/data/synths/samples/StereoSampler.ydsp`
 with `yup_add_ydsp_patch`. Bind a mono or stereo recording in slot zero before
 preparation. The patch duplicates mono input to both outputs. By default it
 plays once at the recording's original speed. Set `speed` to `2` to play an

@@ -253,7 +253,7 @@ struct NavigationDocument
     NavigationDocument (const File& sourceFile, const String& address, const YdspCompileOptions& options)
         : file (sourceFile), uri (address)
     {
-        const auto source = sourceText (file, options);
+        const auto source = file == File() ? YdspCompiler::getStandardLibrarySource (address) : sourceText (file, options);
         lines = StringArray::fromLines (source);
         YdspDiagnostics diagnostics;
         YdspLexer lexer (source, diagnostics);
@@ -410,22 +410,24 @@ static String importName (const YdspImportDecl& module)
     return module.alias.isEmpty() ? module.path.fromLastOccurrenceOf (".", false, false) : module.alias;
 }
 
-static File importedFile (NavigationDocument& origin, const NavigationDocument& document, const String& name, const YdspCompileOptions& options)
+static const NavigationDocument* importedDocument (NavigationDocument& origin, const NavigationDocument& document, const String& name, const YdspCompileOptions& options, const auto& getDocument)
 {
-    File target;
+    String path;
     for (const auto& module : document.program->imports)
     {
         if (importName (module) != name)
             continue;
-        const auto next = document.file.getSiblingFile (module.path.replaceCharacter ('.', '/') + ".ydsp");
-        if (target != File() && target != next)
-            return {};
-        target = next;
+        if (path.isNotEmpty() && path != module.path)
+            return nullptr;
+        path = module.path;
     }
-    if (target == File())
-        return {};
+    if (path.startsWith ("std."))
+        return &getDocument (File(), path);
+    if (path.isEmpty() || document.file == File())
+        return nullptr;
+    const auto target = document.file.getSiblingFile (path.replaceCharacter ('.', '/') + ".ydsp");
     const auto& projectSources = origin.sources (options);
-    return projectSources.isEmpty() || projectSources.contains (target.getFullPathName()) ? target : File();
+    return projectSources.isEmpty() || projectSources.contains (target.getFullPathName()) ? &getDocument (target) : nullptr;
 }
 
 static Definition resolveDefinition (File file, size_t index, const YdspCompileOptions& options, const auto& getDocument)
@@ -433,10 +435,11 @@ static Definition resolveDefinition (File file, size_t index, const YdspCompileO
     using Token = YdspTokenType;
     auto& origin = getDocument (file);
     StringArray path;
-    std::unordered_set<String> visited;
-    while (visited.insert (file.getFullPathName()).second)
+    std::unordered_set<const NavigationDocument*> visited;
+    const auto* current = &origin;
+    while (current != nullptr && visited.insert (current).second)
     {
-        const auto& document = getDocument (file);
+        const auto& document = *current;
         const auto& tokens = document.tokens;
         const auto& program = document.program;
         if (program == nullptr)
@@ -492,9 +495,7 @@ static Definition resolveDefinition (File file, size_t index, const YdspCompileO
                     return { &document, { &module.location } };
             return {};
         }
-        file = importedFile (origin, document, path[0], options);
-        if (file == File())
-            return {};
+        current = importedDocument (origin, document, path[0], options, getDocument);
         path.remove (0);
     }
     return {};
@@ -667,11 +668,8 @@ static String completions (NavigationDocument& origin, int line, int column, con
         const auto* document = &origin;
         for (auto i = first; i < index; i += 2)
         {
-            const auto file = importedFile (origin, *document, tokens[i].text, options);
-            if (file == File())
-                return "[]";
-            document = &getDocument (file);
-            if (document->program == nullptr)
+            document = importedDocument (origin, *document, tokens[i].text, options, getDocument);
+            if (document == nullptr || document->program == nullptr)
                 return "[]";
         }
         addFunctions (document->program->functions);
@@ -918,8 +916,10 @@ static String navigate (const File& file, const String& uri, const var& params, 
 {
     // One parse per file per request keeps declaration ranges stable across lookups.
     std::unordered_map<String, NavigationDocument> documents;
-    const auto getDocument = [&] (const File& target) -> NavigationDocument&
+    const auto getDocument = [&] (const File& target, const String& module = {}) -> NavigationDocument&
     {
+        if (module.isNotEmpty())
+            return documents.try_emplace (module, target, module, options).first->second;
         return documents.try_emplace (target.getFullPathName(), target, target == file ? uri : URL (target).toString (false), options).first->second;
     };
     const auto& position = params["position"];
@@ -966,7 +966,7 @@ static String navigate (const File& file, const String& uri, const var& params, 
     if (target.document == nullptr)
         return empty;
     StringArray locations;
-    if (! references || static_cast<bool> (params["context"]["includeDeclaration"]))
+    if (target.document->file != File() && (! references || static_cast<bool> (params["context"]["includeDeclaration"])))
         for (const auto* range : target.ranges)
             locations.add (symbolLocation (target.document->uri, target.document->lines, *range));
     if (! references)
@@ -974,7 +974,8 @@ static String navigate (const File& file, const String& uri, const var& params, 
 
     auto sources = origin.sources (options);
     sources.addIfNotAlreadyThere (file.getFullPathName());
-    sources.addIfNotAlreadyThere (target.document->file.getFullPathName());
+    if (target.document->file != File())
+        sources.addIfNotAlreadyThere (target.document->file.getFullPathName());
     for (const auto& [path, source] : options.sourceOverrides)
         if (File (path).hasFileExtension ("ydsp"))
             sources.addIfNotAlreadyThere (path);

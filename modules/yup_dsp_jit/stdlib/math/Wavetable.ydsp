@@ -19,17 +19,20 @@
   ==============================================================================
 */
 
-import Convolution as fir;
+import std.math.SamplePlayback as player;
 
-graph StereoConvolution {
-    input stream in;
-    output stream left, right;
-    node l = fir.Convolution (channel = 0);
-    node r = fir.Convolution (channel = 1);
-    connection {
-        in -> l.in;
-        in -> r.in;
-        l.out -> left;
-        r.out -> right;
-    }
+// One cycle spans the entire channel, without a duplicated endpoint.
+func position (slot: int, phase: float64): float64 {
+    let cycle = phase - floor (phase);
+    // A tiny negative phase can round up to exactly one cycle.
+    if (cycle == 1.0) { return float64 (0); }
+    return cycle * float64 (sampleFrames (slot));
+}
+
+func linear<T> (slot: int, channel: int, phase: T): float {
+    return player.linear (slot, channel, position (slot, float64 (phase)), true);
+}
+
+func cubic<T> (slot: int, channel: int, phase: T): float {
+    return player.cubic (slot, channel, position (slot, float64 (phase)), true);
 }

@@ -443,7 +443,7 @@ private:
 
         for (const auto& source : sourceFiles)
         {
-            if (source.isEmpty() || source == root || source == "<memory>")
+            if (source == root || ! File::isAbsolutePath (source))
                 continue;
 
             const File file (source);

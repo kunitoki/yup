@@ -19,7 +19,7 @@
   ==============================================================================
 */
 
-import Interpolation as interp;
+import std.math.Interpolation as interp;
 
 // Play the prefix once, then repeat [loopStart, loopEnd). Invalid regions play once.
 func validLoop (loopStart: int, loopEnd: int, count: int): bool {

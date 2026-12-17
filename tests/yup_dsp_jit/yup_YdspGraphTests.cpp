@@ -518,15 +518,11 @@ TEST (YdspJitGraphTests, SelectsIndependentSamplesPerFrameAndReplacesOneSlot)
 
 TEST (YdspJitGraphTests, RangesMapLinearlyAndClampNormalizedValues)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
     const auto check = [&]<typename Sample> (const char* type)
     {
         SCOPED_TRACE (type);
         const auto source = String (R"YDSP(
-            import math.Ranges as ranges;
+            import std.math.Ranges as ranges;
             processor Probe {
                 input stream Scalar x;
                 input stream Scalar a;
@@ -554,7 +550,7 @@ TEST (YdspJitGraphTests, RangesMapLinearlyAndClampNormalizedValues)
         )YDSP").replace ("Scalar", type);
 
         YdspCompiler compiler;
-        auto compiled = compiler.compile (source, synths.getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
         constexpr int frames = 7;
@@ -578,15 +574,11 @@ TEST (YdspJitGraphTests, RangesMapLinearlyAndClampNormalizedValues)
 
 TEST (YdspJitGraphTests, MidiConversionsPreserveBendEndpointsAndShapeVelocity)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
     const auto check = [&]<typename Sample> (const char* type)
     {
         SCOPED_TRACE (type);
         const auto source = String (R"YDSP(
-            import midi.Conversions as convert;
+            import std.midi.Conversions as convert;
             processor Probe {
                 input stream Scalar wheel, cc, velocity, exponent;
                 output stream Scalar bend, normalized, gain;
@@ -604,7 +596,7 @@ TEST (YdspJitGraphTests, MidiConversionsPreserveBendEndpointsAndShapeVelocity)
         )YDSP").replace ("Scalar", type);
 
         YdspCompiler compiler;
-        auto compiled = compiler.compile (source, synths.getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
         constexpr int frames = 7;
@@ -636,15 +628,11 @@ TEST (YdspJitGraphTests, MidiConversionsPreserveBendEndpointsAndShapeVelocity)
 
 TEST (YdspJitGraphTests, SlewLimitsEachDirectionAtTheExplicitRateWithoutOvershoot)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
     const auto check = [&]<typename Sample> (const char* type)
     {
         SCOPED_TRACE (type);
         const auto source = String (R"YDSP(
-            import synth.Smoothing as smoothing;
+            import std.synth.Smoothing as smoothing;
             processor Probe {
                 input stream Scalar target, rise, fall, rate;
                 output stream Scalar out;
@@ -665,7 +653,7 @@ TEST (YdspJitGraphTests, SlewLimitsEachDirectionAtTheExplicitRateWithoutOvershoo
         )YDSP").replace ("Scalar", type);
 
         YdspCompiler compiler;
-        auto compiled = compiler.compile (source, synths.getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
         constexpr int frames = 14;
@@ -687,13 +675,9 @@ TEST (YdspJitGraphTests, SlewLimitsEachDirectionAtTheExplicitRateWithoutOvershoo
 
 TEST (YdspJitGraphTests, SamplePlaybackInterpolatesAcrossLoopSeamsAndStopsOneShots)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
     YdspCompiler compiler;
     auto compiled = compiler.compile (R"YDSP(
-        import math.SamplePlayback as player;
+        import std.math.SamplePlayback as player;
         processor Probe {
             output stream line, curve, loopLine, loopCurve;
             state float64 once, repeated;
@@ -713,7 +697,7 @@ TEST (YdspJitGraphTests, SamplePlaybackInterpolatesAcrossLoopSeamsAndStopsOneSho
             output p.loopLine;
             output p.loopCurve;
         }
-    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    )YDSP");
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 10).wasOk());
@@ -757,7 +741,7 @@ TEST (YdspJitGraphTests, NeuralEffectMatchesDenseReferenceAndBypassesInvalidWeig
 
     YdspCompiler compiler;
     auto compiled = compiler.compile (R"YDSP(
-        import fx.Neural as fx;
+        import samples.Neural as fx;
         graph G {
             input stream x;
             output stream y;

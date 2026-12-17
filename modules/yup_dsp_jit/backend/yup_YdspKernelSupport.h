@@ -28,9 +28,8 @@
 //
 // It needs the C library alone, and no generated source includes it: the
 // compiler writes this file, then yup_YdspKernelAbi.h, at the top of each one,
-// so a generated patch is compiled with nothing of YUP at hand. The text it
-// writes is the one embedded in yup_YdspKernelSources.inc, made again from
-// these files by `just ydsp_kernel_sources`.
+// so a generated patch is compiled with nothing of YUP at hand. Both headers
+// are bundled by the module declaration when building the compiler.
 //
 // YDSP_KERNEL_HAS_SLEEF can be defined to 0 to build without sleef_library:
 // vector transcendentals then call the C library a lane at a time.

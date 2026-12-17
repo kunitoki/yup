@@ -110,4 +110,4 @@
 #include "optimiser/yup_YdspVectorizer.cpp"
 #include "optimiser/yup_YdspOptimizer.cpp"
 
-#endif // YUP_DSP_JIT_ENABLE_COMPILER
+#endif

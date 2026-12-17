@@ -211,10 +211,6 @@ dsp_compiler_test:
   @just dsp_compiler --help
   uv run python tests/test_cli.py build/yup_dsp_compiler
 
-[doc("embed the C files YDSP kernels are generated with into modules/yup_dsp_jit/backend/yup_YdspKernelSources.inc")]
-ydsp_kernel_sources:
-  uv run python tools/embed_ydsp_kernel.py
-
 [doc("build and install the YDSP VSCode extension")]
 [working-directory: 'modules/yup_dsp_jit/tools/vscode-ydsp']
 vscode_ydsp:

@@ -1342,17 +1342,6 @@ private:
     bool failed = false;
 };
 
-//==============================================================================
-String kernelSupportFileText (const detail::YdspKernelSourceFile& file)
-{
-    String text;
-
-    for (int chunk = 0; chunk < file.numChunks; ++chunk)
-        text << String::fromUTF8 (file.chunks[chunk]);
-
-    return text;
-}
-
 } // namespace
 
 //==============================================================================
@@ -1366,8 +1355,9 @@ std::vector<std::pair<String, String>> YdspCCodegen::getSupportFiles()
 {
     std::vector<std::pair<String, String>> files;
 
-    for (const auto& file : detail::ydspKernelSourceFiles)
-        files.emplace_back (String (file.name), kernelSupportFileText (file));
+    for (const auto& file : bundled::yup_dsp_jit::files)
+        if (std::string_view (file.path).starts_with ("backend/"))
+            files.emplace_back (file.path, String::createStringFromData (file.data, static_cast<int> (file.size)).replace ("\r\n", "\n"));
 
     return files;
 }
@@ -1379,9 +1369,9 @@ String YdspCCodegen::getSupportSource()
     // The files follow one another under the license of the first
     bool isInLicense = false;
 
-    for (const auto& file : detail::ydspKernelSourceFiles)
+    for (const auto& file : getSupportFiles())
     {
-        for (const auto& line : StringArray::fromLines (kernelSupportFileText (file)))
+        for (const auto& line : StringArray::fromLines (file.second))
         {
             const auto directive = line.trimStart();
 

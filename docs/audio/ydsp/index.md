@@ -52,14 +52,39 @@ maintain as C++ templates.
 Both live side by side: a `YdspAudioGraph` is just another processor inside an
 audio graph, next to filters, dynamics and oscillators written in C++.
 
-## Pitch, level and time
+## Standard library
 
-Copy `examples/graphics/data/synths/math/Units.ydsp` to `math/Units.ydsp`
-beside your patch. For a project manifest, include it in `sources`. These
-are ordinary YDSP functions, with no extra runtime dependency.
+Import [standard modules](stdlib.md) directly. No files to copy, search paths
+to configure or entries to add to a project's `sources`:
 
 ```ydsp
-import math.Units as units;
+import std.math.Ranges as ranges;
+
+processor Level {
+    input stream x;
+    output stream y;
+    process { y = ranges.toNormalized (x, -1.0, 1.0); }
+}
+
+graph Main { node level = Level; input level.x; output level.y; }
+```
+
+Pin the YUP revision for reproducible builds. A bundle stores the source of
+each imported module and its dependencies. Generated C11 needs no library
+files at runtime. Existing local imports such as `math.Ranges` still refer
+to your own files. To migrate, change the import to `std.math.Ranges`
+and remove unused copies from the manifest.
+
+The compiler exposes `YdspCompiler::getStandardLibraryModules()` and
+`getStandardLibrarySource(name)` for hosts and editors. Contributors edit
+`modules/yup_dsp_jit/stdlib/`. CMake bundles those files automatically
+when building the compiler. Update the [API reference](stdlib.md) when
+changing public signatures.
+
+## Pitch, level and time
+
+```ydsp
+import std.math.Units as units;
 
 processor Convert {
     input stream pitch;
@@ -92,8 +117,7 @@ functions do not check domains or guard against overflow or underflow.
 
 ## MIDI controls and velocity
 
-Copy `midi/Conversions.ydsp` from `examples/graphics/data/synths/` and
-`import midi.Conversions as convert;`. The helpers accept `float32` or
+Use `import std.midi.Conversions as convert;`. The helpers accept `float32` or
 `float64` values and clamp the input to its valid range.
 
 ```ydsp
@@ -110,12 +134,8 @@ exponents also select linear response.
 
 ## Fractional delays
 
-Copy `examples/graphics/data/synths/math/Interpolation.ydsp` to
-`math/Interpolation.ydsp` beside your patch and include it in `sources` if
-using a project manifest.
-
 ```ydsp
-import math.Interpolation as interp;
+import std.math.Interpolation as interp;
 
 processor FractionalDelay {
     input stream a;
@@ -142,8 +162,7 @@ cubic through all four samples.
 
 ## Mapping control ranges
 
-Copy `math/Ranges.ydsp` from `examples/graphics/data/synths/` and use
-`import math.Ranges as ranges;`. All arguments must share one precision
+Use `import std.math.Ranges as ranges;`. All arguments must share one precision
 (`float32` or `float64`). For a bipolar control `x`:
 
 ```ydsp
@@ -158,13 +177,10 @@ backwards. A zero-width input maps to the first output value, or zero for
 
 ## Fractional sample playback
 
-Copy `math/SamplePlayback.ydsp` and `math/Interpolation.ydsp` from
-`examples/graphics/data/synths/` beside your patch, keeping the `math/`
-folder. Include both in the project manifest's `sources` if using one.
 Bind a [prepared sample](language.md#prepared-samples) to slot 0:
 
 ```ydsp
-import math.SamplePlayback as player;
+import std.math.SamplePlayback as player;
 
 processor Loop {
     output stream out;
@@ -204,12 +220,12 @@ See [StereoSampler](generated-c.md) for host-controlled speed and loop points.
 
 ## Short impulse responses
 
-`fx/StereoConvolution.ydsp` filters a mono input with the first two channels
+`samples/StereoConvolution.ydsp` filters a mono input with the first two channels
 of a stereo impulse response in sample slot zero. Bind the response at the
 processing rate before preparation. To use one channel in your own graph:
 
 ```ydsp
-import fx.Convolution as fir;
+import std.fx.Convolution as fir;
 
 graph Cabinet {
     node filter = fir.Convolution (Taps = 64, slot = 0, channel = 0);
@@ -226,13 +242,13 @@ tap per sample. Use it for short filters, not long reverb tails.
 
 ## Partitioned convolution
 
-For up to 1024 taps, use `fx/PartitionedConvolution.ydsp`. Bind the impulse
+For up to 1024 taps, use `std.fx.PartitionedConvolution`. Bind the impulse
 response at the processing rate before rendering. `Slot` and `Channel` are
 compile-time choices. Reset the graph after replacing the response to clear
 the cached spectra, input history and overlap.
 
 ```ydsp
-import fx.PartitionedConvolution as fx;
+import std.fx.PartitionedConvolution as fx;
 
 graph Cabinet {
     node filter = fx.PartitionedConvolution (Slot = 0, Channel = 0);
@@ -251,13 +267,12 @@ input ends to hear the tail.
 
 ## Wavetable playback
 
-Place `math/Wavetable.ydsp` alongside `math/SamplePlayback.ydsp` and
-`math/Interpolation.ydsp`. Bind one cycle per channel, **without** a duplicate
+Bind one cycle per channel, **without** a duplicate
 endpoint. Phase rather than the recording's sample rate sets the pitch.
 
 ```ydsp
-import math.Wavetable as wave;
-import synth.Oscillators as osc;
+import std.math.Wavetable as wave;
+import std.synth.Oscillators as osc;
 
 processor Tone {
     state float phase;
@@ -276,13 +291,11 @@ does not band-limit the table.
 
 ## Complex arithmetic
 
-Copy `examples/graphics/data/synths/math/Complex.ydsp` to `math/Complex.ydsp`
-beside your patch. If using a project manifest, list it in `sources` too.
 This is ordinary YDSP source, not a built-in type. Pass each complex number
 as two scalars, real first, and destructure each pair of results immediately.
 
 ```ydsp
-import math.Complex as cx;
+import std.math.Complex as cx;
 
 processor Rotate {
     input stream re;
@@ -314,12 +327,8 @@ cancellation are not protected.
 
 ## Streaming FFT analysis
 
-Copy `math/FFT.ydsp` from
-`examples/graphics/data/synths/` beside your patch, keeping the `math/`
-folder. List it in `sources` if using a project manifest.
-
 ```ydsp
-import math.FFT as fft;
+import std.math.FFT as fft;
 
 graph Spectrum {
     node analysis = fft.FFT64;
@@ -345,11 +354,11 @@ For other frame sizes or inverse transforms, use the
 
 ### Windowed overlap-add reconstruction
 
-Use `STFT64` from the same `math/FFT.ydsp` file to pass mono audio through
+Use `STFT64` from `std.math.FFT` to pass mono audio through
 the forward and inverse transforms with **64 samples of latency**.
 
 ```ydsp
-import math.FFT as fft;
+import std.math.FFT as fft;
 
 graph Identity {
     node transform = fft.STFT64;
@@ -371,13 +380,11 @@ Feed 64 zeros at the end to recover the last input samples.
 
 ## One-pole and biquad filters
 
-Copy `examples/graphics/data/synths/synth/Filters.ydsp` to `synth/Filters.ydsp`
-beside your patch and list it in the project manifest's `sources` if you use
-one. Design coefficients from a cutoff in Hz at the processor's sample rate.
+Design coefficients from a cutoff in Hz at the processor's sample rate.
 The last argument selects low-pass (`false`) or high-pass (`true`).
 
 ```ydsp
-import synth.Filters as filters;
+import std.synth.Filters as filters;
 
 processor Band {
     input stream x;
@@ -408,11 +415,11 @@ delay result for the next sample.
 
 ## Running power, RMS and peak hold
 
-Import `synth/Analysis.ydsp` for sample-by-sample levels in linear units.
+Import `std.synth.Analysis` for sample-by-sample levels in linear units.
 At 48 kHz this meter averages over 10 ms and holds peaks for 100 ms:
 
 ```ydsp
-import synth.Analysis as analysis;
+import std.synth.Analysis as analysis;
 
 graph Meter {
     input stream x;
@@ -437,12 +444,12 @@ For double precision, declare `input stream float64 x;` and set
 
 ## Peak following and compression
 
-Use `synth/Dynamics.ydsp` with `math/Units.ydsp` to apply a 4:1 compressor
+Use `std.synth.Dynamics` with `std.math.Units` to apply a 4:1 compressor
 above -12 dB with a 6 dB soft knee:
 
 ```ydsp
-import synth.Dynamics as dyn;
-import math.Units as units;
+import std.synth.Dynamics as dyn;
+import std.math.Units as units;
 
 processor Compressor {
     input stream x;
@@ -465,10 +472,10 @@ knee. Both helpers support matching `float32` or `float64` arguments.
 ## Plucked-string waveguide
 
 Play `ControlRateWah.ydsp` to hear four plucked strings through an auto-wah.
-For a dry mono instrument, import the voice from `examples/graphics/data/synths/`:
+For a dry mono instrument, import the voice directly:
 
 ```ydsp
-import synth.PluckedString as strings;
+import std.synth.PluckedString as strings;
 
 graph Instrument {
     node voice = strings.PluckedString (damping = 0.5, decay = 1.0, mute = 0.2);
@@ -492,13 +499,13 @@ and leave headroom for the summed voices.
 
 Play `Shaker.ydsp` to hear a short noise burst on each note. **Drive**
 changes how strongly the noise is clipped, and **Pan** moves it between
-the two outputs. The patch combines four imports from `examples/graphics/data/synths/`:
+the two outputs. The patch combines four standard modules:
 
 ```ydsp
-import synth.Noise as random;
-import synth.Smoothing as smooth;
-import math.Saturation as shape;
-import math.Mixing as mix;
+import std.synth.Noise as random;
+import std.synth.Smoothing as smooth;
+import std.math.Saturation as shape;
+import std.math.Mixing as mix;
 
 processor NoiseBed {
     input parameter float gain = 0.1;
@@ -534,11 +541,10 @@ The other helpers accept matching `float32` or `float64` arguments:
 
 ## Mid/side and stereo width
 
-Copy `examples/graphics/data/synths/math/Spatial.ydsp` to `math/Spatial.ydsp`
-beside your patch. Use matching `float32` or `float64` arguments.
+Use matching `float32` or `float64` arguments.
 
 ```ydsp
-import math.Spatial as spatial;
+import std.math.Spatial as spatial;
 
 processor StereoWidth {
     input stream left, right;
@@ -562,8 +568,7 @@ the mid `(left + right) / 2` and side `(left - right) / 2`. Call
 
 ## Horizontal ambisonics
 
-Copy `math/Ambisonics.ydsp` from `examples/graphics/data/synths/` and
-`import math.Ambisonics as ambi;`. In `process`, encode a mono source and
+Use `import std.math.Ambisonics as ambi;`. In `process`, encode a mono source and
 decode the horizontal sound field to stereo:
 
 ```ydsp
@@ -580,14 +585,11 @@ and right of front.
 ## Oscillators and envelopes
 
 Play `Blend.ydsp` in the graphics demo's YDSP synth panel and move **Pulse
-Mix** to crossfade from saw to square. To reuse the helpers, copy
-`synth/Oscillators.ydsp` and `synth/Envelopes.ydsp` from
-`examples/graphics/data/synths/` beside your patch, keeping the `synth/`
-directory. Include the files you import in the project manifest's `sources`.
+Mix** to crossfade from saw to square. To reuse the helpers:
 
 ```ydsp
-import synth.Oscillators as osc;
-import synth.Envelopes as env;
+import std.synth.Oscillators as osc;
+import std.synth.Envelopes as env;
 
 processor Tone {
     input stream trigger;
@@ -624,6 +626,7 @@ same precision for all floating-point arguments.
 
 ## In this area
 
+- [Standard library reference](stdlib.md) - import names, function signatures and processor ports.
 - [Language reference](language.md) - program structure, `processor` and
   `graph` definitions, the Faust-style composition algebra, the type system,
   intrinsics, the realtime contract, the public C++ API, diagnostics and
@@ -654,6 +657,7 @@ same precision for all floating-point arguments.
 :maxdepth: 1
 
 language
+stdlib
 optimization
 command-line
 bundle-format

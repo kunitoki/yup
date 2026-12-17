@@ -190,6 +190,44 @@ TEST (YdspBundleTests, RejectsOldLanguageVersionWithParameterMigrationDiagnostic
     EXPECT_TRUE (loaded.getErrorMessage().contains ("'input value' has been replaced by 'input parameter'"));
 }
 
+TEST (YdspBundleTests, EveryStandardModuleImportsWithoutFiles)
+{
+    YdspCompiler compiler;
+    const auto modules = YdspCompiler::getStandardLibraryModules();
+    ASSERT_FALSE (modules.isEmpty());
+    for (const auto& name : modules)
+    {
+        SCOPED_TRACE (name.toStdString());
+        const auto source = "import " + name + " as lib;\n" + simplePatch;
+        EXPECT_TRUE (compiler.validate (source).wasOk()) << compiler.getDiagnostics().toString();
+    }
+}
+
+TEST_F (YdspBundleArtifactTests, StandardLibraryRoundTripUsesOnlyReachableModules)
+{
+    YdspCompiler compiler;
+    const auto compiled = compiler.compileBundle (R"YDSP(
+        import std.math.Ranges as ranges;
+        processor Gain {
+            input stream in;
+            output stream out;
+            process { out = ranges.mapLinear (in, 0.0, 1.0, 0.0, 2.0); }
+        }
+        graph Main { node g = Gain; input g.in; output g.out; }
+    )YDSP", allTargets());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    MemoryBlock bytes;
+    ASSERT_TRUE (compiled.getReference().saveToMemoryBlock (bytes).wasOk());
+    auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    const auto& sources = loaded.getReference().getSources();
+    ASSERT_EQ (2u, sources.size());
+    EXPECT_EQ (YdspCompiler::getStandardLibrarySource ("std.math.Ranges"), sources[1].source);
+    auto graph = loaded.getReference().instantiate();
+    ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
+    expectGain (*graph.getReference(), 2.0f);
+}
+
 TEST (YdspBundleTests, RejectsPreviousLanguageAndRuntimeAndNativeContexts)
 {
     YdspCompiler compiler;

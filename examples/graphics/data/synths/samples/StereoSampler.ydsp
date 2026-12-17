@@ -19,7 +19,7 @@
   ==============================================================================
 */
 
-import SamplePlayback as playback;
+import std.math.SamplePlayback as playback;
 
 processor Sampler {
     output stream left, right;

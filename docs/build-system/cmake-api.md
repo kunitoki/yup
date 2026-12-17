@@ -497,6 +497,10 @@ auto stream = config.createInputStream();
 
 ### `yup_add_embedded_binary_resources`
 
+For files and folders owned by a module, the [module declaration](module-format.md)
+also supports `bundledResources`. It generates a header-only table of paths
+and bytes, without a separate library or manually assigned symbol names.
+
 ```cmake
 yup_add_embedded_binary_resources(<library_name>
     OUT_DIR        <subdir>

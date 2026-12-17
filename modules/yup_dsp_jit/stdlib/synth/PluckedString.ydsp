@@ -19,7 +19,7 @@
   ==============================================================================
 */
 
-import Noise as random;
+import std.synth.Noise as random;
 
 let ringSize = 2048;
 

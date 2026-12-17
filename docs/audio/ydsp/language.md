@@ -277,7 +277,10 @@ import fx.Delay as fx;
   library function as `fx.helper (x)` inside any processor body. An imported
   graph is always a subgraph: any `[[ main ]]` it carries applies to its own
   file, never to the importing program.
-- Paths resolve relative to the importing file: nested imports inside an
+- `std.` is reserved for [standard modules](stdlib.md). These imports
+  use the sources embedded in the compiler, not files or editor overrides.
+  Unknown standard modules are errors. Bundles load their captured sources.
+- Other paths resolve relative to the importing file: nested imports inside an
   imported file resolve against that file's folder, and the top-level
   program's imports resolve against the `importBasePath` argument of
   `YdspCompiler::compile()` (falling back to the process's current working
@@ -1096,12 +1099,12 @@ processor Sampler {
 
 ##### Dense neural effect
 
-`examples/graphics/data/synths/fx/Neural.ydsp` uses a prepared sample as a
+`examples/graphics/data/synths/samples/Neural.ydsp` uses a prepared sample as a
 weight table, not audio. It supports only a **1 → 4 → 1** mono network with
 `tanh` after both dense layers. Each input sample is processed independently.
 
 ```ydsp
-import fx.Neural as fx;
+import samples.Neural as fx;
 graph Effect {
     input stream x;
     output stream y;
@@ -3363,7 +3366,7 @@ sources:
 `formatVersion`, `main` and `sources` are required. Format version 1 accepts
 a nonempty list of explicit `.ydsp` paths. Paths resolve relative to the
 manifest's directory; duplicate paths and missing files are errors. Wildcards
-are not expanded. Every file reached through imports must appear in the list.
+are not expanded. List every imported file, but not `std.*` modules.
 A manifest or a source larger than 16 MiB is rejected.
 
 Optional metadata fields `id`, `name`, `version`, `description`,

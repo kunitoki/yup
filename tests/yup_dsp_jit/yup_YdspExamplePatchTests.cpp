@@ -178,7 +178,7 @@ protected:
     void checkUnitsLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
-            import math.Units as units;
+            import std.math.Units as units;
             processor Probe {
                 input stream Scalar pitch;
                 input stream Scalar frequency;
@@ -221,7 +221,7 @@ protected:
         YdspCompiler compiler;
         YdspCompileOptions options;
         options.fastMath = false;
-        auto compiled = compiler.compile (source, options, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source, options);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
 
@@ -257,8 +257,8 @@ protected:
     void checkDynamicsLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
-            import synth.Dynamics as dyn;
-            import math.Units as units;
+            import std.synth.Dynamics as dyn;
+            import std.math.Units as units;
             processor Probe {
                 input stream Scalar x, db;
                 output stream Scalar peak, instant, soft, hard, bypass;
@@ -287,7 +287,7 @@ protected:
         YdspCompiler compiler;
         YdspCompileOptions options;
         options.fastMath = false;
-        auto compiled = compiler.compile (source, options, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source, options);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
 
@@ -319,7 +319,7 @@ protected:
     void checkInterpolationLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
-            import math.Interpolation as interp;
+            import std.math.Interpolation as interp;
             processor Probe {
                 input stream Scalar t;
                 output stream Scalar hermiteOut;
@@ -338,7 +338,7 @@ protected:
         )YDSP").replace ("Scalar", type);
 
         YdspCompiler compiler;
-        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
 
@@ -365,7 +365,7 @@ protected:
     void checkAnalysisLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
-            import synth.Analysis as analysis;
+            import std.synth.Analysis as analysis;
             graph Meter {
                 input stream Scalar x;
                 node level = analysis.RunningPower (Window = 5, Sample = Scalar);
@@ -378,7 +378,7 @@ protected:
         )YDSP").replace ("Scalar", type);
 
         YdspCompiler compiler;
-        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Meter.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
         ASSERT_TRUE (graph.prepare (48000.0, 7).wasOk());
@@ -422,7 +422,7 @@ protected:
     void checkFilterLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
-            import synth.Filters as filters;
+            import std.synth.Filters as filters;
             processor Probe {
                 input stream Sample x;
                 input parameter float hz = 12000.0;
@@ -451,7 +451,7 @@ protected:
         )YDSP").replace ("Sample", type);
 
         YdspCompiler compiler;
-        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
 
@@ -529,7 +529,7 @@ protected:
     void checkSpatialLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
-            import math.Spatial as spatial;
+            import std.math.Spatial as spatial;
             processor Probe {
                 input stream Sample left;
                 input stream Sample right;
@@ -567,7 +567,7 @@ protected:
         )YDSP").replace ("Sample", type);
 
         YdspCompiler compiler;
-        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
 
@@ -603,7 +603,7 @@ protected:
     void checkComplexLibrary (const char* type)
     {
         const auto source = String (R"YDSP(
-            import math.Complex as cx;
+            import std.math.Complex as cx;
             processor Probe {
                 input stream Sample a;
                 input stream Sample b;
@@ -646,7 +646,7 @@ protected:
         )YDSP").replace ("Sample", type);
 
         YdspCompiler compiler;
-        auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+        auto compiled = compiler.compile (source);
         ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
         auto& graph = *compiled.getReference();
 
@@ -779,13 +779,13 @@ TEST_F (YdspExamplePatchTests, PartitionedConvolutionMatchesDirectFirAcrossIrreg
 {
     YdspCompiler compiler;
     auto compiled = compiler.compile (R"YDSP(
-        import fx.PartitionedConvolution as fx;
+        import std.fx.PartitionedConvolution as fx;
         graph Cabinet {
             node filter = fx.PartitionedConvolution (Slot = 1, Channel = 1);
             input filter.in;
             output filter.out;
         }
-    )YDSP", exampleSynthsFolder().getChildFile ("Cabinet.ydsp").getFullPathName());
+    )YDSP");
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
     constexpr int latency = 128;
@@ -839,13 +839,13 @@ TEST_F (YdspExamplePatchTests, STFT64ReconstructsAcrossIrregularBlocksAndReset)
 {
     YdspCompiler compiler;
     auto compiled = compiler.compile (R"YDSP(
-        import math.FFT as fft;
+        import std.math.FFT as fft;
         graph Identity {
             node transform = fft.STFT64;
             input transform.in;
             output transform.out;
         }
-    )YDSP", exampleSynthsFolder().getChildFile ("Identity.ydsp").getFullPathName());
+    )YDSP");
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
     constexpr int latency = 64;
@@ -878,7 +878,7 @@ TEST_F (YdspExamplePatchTests, STFT64ReconstructsAcrossIrregularBlocksAndReset)
 TEST_F (YdspExamplePatchTests, FFT64MatchesDirectDftAcrossIrregularBlocks)
 {
     const auto source = R"YDSP(
-        import math.FFT as fft;
+        import std.math.FFT as fft;
         graph Spectrum {
             node analysis = fft.FFT64;
             input analysis.in;
@@ -888,7 +888,7 @@ TEST_F (YdspExamplePatchTests, FFT64MatchesDirectDftAcrossIrregularBlocks)
     )YDSP";
 
     YdspCompiler compiler;
-    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Spectrum.ydsp").getFullPathName());
+    auto compiled = compiler.compile (source);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
     constexpr int size = 64;
@@ -957,7 +957,7 @@ TEST_F (YdspExamplePatchTests, BlendCompilesAndRenders)
 TEST_F (YdspExamplePatchTests, OscillatorsStayInTuneAndSuppressFoldedThirdHarmonic)
 {
     const auto source = R"YDSP(
-        import synth.Oscillators as osc;
+        import std.synth.Oscillators as osc;
         processor Probe {
             output stream tone, saw, pulse;
             state float phase;
@@ -980,7 +980,7 @@ TEST_F (YdspExamplePatchTests, OscillatorsStayInTuneAndSuppressFoldedThirdHarmon
     YdspCompiler compiler;
     YdspCompileOptions options;
     options.fastMath = false;
-    auto compiled = compiler.compile (source, options, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    auto compiled = compiler.compile (source, options);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
 
@@ -1018,7 +1018,7 @@ TEST_F (YdspExamplePatchTests, OscillatorsStayInTuneAndSuppressFoldedThirdHarmon
 TEST_F (YdspExamplePatchTests, EnvelopesReleaseAndRetriggerContinuouslyAcrossBlocks)
 {
     const auto source = R"YDSP(
-        import synth.Envelopes as env;
+        import std.synth.Envelopes as env;
         processor Probe {
             input stream trigger;
             output stream arOut, adsrOut;
@@ -1043,7 +1043,7 @@ TEST_F (YdspExamplePatchTests, EnvelopesReleaseAndRetriggerContinuouslyAcrossBlo
     )YDSP";
 
     YdspCompiler compiler;
-    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    auto compiled = compiler.compile (source);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
 
@@ -1152,7 +1152,7 @@ TEST_F (YdspExamplePatchTests, ControlRateWahCompilesAndRenders)
 TEST_F (YdspExamplePatchTests, PluckedStringRecirculatesAndResetsAcrossBlocks)
 {
     const auto source = R"YDSP(
-        import synth.PluckedString as strings;
+        import std.synth.PluckedString as strings;
         graph Main {
             node voice = strings.PluckedString (damping = 0.5, decay = 1.0);
             input voice.midi;
@@ -1160,7 +1160,7 @@ TEST_F (YdspExamplePatchTests, PluckedStringRecirculatesAndResetsAcrossBlocks)
         }
     )YDSP";
     YdspCompiler compiler;
-    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    auto compiled = compiler.compile (source);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
 
@@ -1207,7 +1207,7 @@ TEST_F (YdspExamplePatchTests, PluckedStringRecirculatesAndResetsAcrossBlocks)
 TEST_F (YdspExamplePatchTests, PluckedStringLimitsExtremePeriodsAndMutes)
 {
     const auto source = R"YDSP(
-        import synth.PluckedString as strings;
+        import std.synth.PluckedString as strings;
         graph Main {
             node voice = strings.PluckedString (damping = 0.0, decay = 8.0, mute = 0.02);
             input voice.midi;
@@ -1215,7 +1215,7 @@ TEST_F (YdspExamplePatchTests, PluckedStringLimitsExtremePeriodsAndMutes)
         }
     )YDSP";
     YdspCompiler compiler;
-    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    auto compiled = compiler.compile (source);
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
 
@@ -1265,11 +1265,11 @@ TEST_F (YdspExamplePatchTests, DigitalDrumsCompilesAndRenders)
 TEST_F (YdspExamplePatchTests, NoiseGeneratorsPreserveModulo32BitSequence)
 {
     StringArray seedStatements;
-    for (const auto* patchName : { "DigitalDrums.ydsp", "synth/PluckedString.ydsp" })
+    for (const auto& source : { exampleSynthsFolder().getChildFile ("DigitalDrums.ydsp").loadFileAsString(),
+                               YdspCompiler::getStandardLibrarySource ("std.synth.PluckedString") })
     {
-        SCOPED_TRACE (patchName);
         String seedStatement;
-        for (const auto& line : StringArray::fromLines (exampleSynthsFolder().getChildFile (patchName).loadFileAsString()))
+        for (const auto& line : StringArray::fromLines (source))
             if (line.contains ("1103515245"))
                 seedStatement = line.trim();
         ASSERT_FALSE (seedStatement.isEmpty());
@@ -1284,7 +1284,7 @@ TEST_F (YdspExamplePatchTests, NoiseGeneratorsPreserveModulo32BitSequence)
                 {
                     SCOPED_TRACE (::testing::Message() << "tier=" << static_cast<int> (tier) << ", fastMath=" << fastMath << ", pitch=" << pitch);
                     const auto source = String (R"YDSP(
-                        import synth.Noise as random;
+                        import std.synth.Noise as random;
                         processor Probe {
                             state int rng;
                             output stream out;
@@ -1301,7 +1301,7 @@ TEST_F (YdspExamplePatchTests, NoiseGeneratorsPreserveModulo32BitSequence)
                     options.optimizationTier = tier;
                     options.fastMath = fastMath;
                     YdspCompiler compiler;
-                    auto result = compiler.compile (source, options, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+                    auto result = compiler.compile (source, options);
                     ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
                     auto& graph = *result.getReference();
                     constexpr int frames = 512;

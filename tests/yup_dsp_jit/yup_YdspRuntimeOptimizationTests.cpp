@@ -62,12 +62,8 @@ protected:
 
 TEST_F (YdspRuntimeOptimizationTests, SampleLoopPlaysPrefixAndWrapsInterpolationTapsInsideRegion)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
     auto compiled = compiler.compile (R"YDSP(
-        import math.SamplePlayback as player;
+        import std.math.SamplePlayback as player;
         processor Probe {
             output stream line, curve, single, invalid;
             state float64 position, once;
@@ -87,7 +83,7 @@ TEST_F (YdspRuntimeOptimizationTests, SampleLoopPlaysPrefixAndWrapsInterpolation
             output p.single;
             output p.invalid;
         }
-    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    )YDSP");
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 10).wasOk());
@@ -111,19 +107,15 @@ TEST_F (YdspRuntimeOptimizationTests, SampleLoopPlaysPrefixAndWrapsInterpolation
 
 TEST_F (YdspRuntimeOptimizationTests, ConvolutionTruncatesAndPadsBoundImpulsesAndResetsHistory)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
     auto compiled = compiler.compile (R"YDSP(
-        import fx.Convolution as fx;
+        import std.fx.Convolution as fx;
         graph G {
             input stream x;
             output stream y;
             node fir = fx.Convolution (Taps = 3, slot = 1, channel = 1);
             connection { x -> fir.in; fir.out -> y; }
         }
-    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    )YDSP");
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
     ASSERT_TRUE (graph.prepare (48000.0, 2).wasOk());
@@ -160,12 +152,8 @@ TEST_F (YdspRuntimeOptimizationTests, ConvolutionTruncatesAndPadsBoundImpulsesAn
 
 TEST_F (YdspRuntimeOptimizationTests, SaturationMatchesHardAndCubicCurvesAtBothWidths)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
     auto compiled = compiler.compile (R"YDSP(
-        import math.Saturation as sat;
+        import std.math.Saturation as sat;
         processor Probe {
             input stream float64 x;
             output stream float32 hard, soft;
@@ -185,7 +173,7 @@ TEST_F (YdspRuntimeOptimizationTests, SaturationMatchesHardAndCubicCurvesAtBothW
             output p.hard64;
             output p.soft64;
         }
-    )YDSP", synths.getChildFile ("Probe.ydsp").getFullPathName());
+    )YDSP");
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
     constexpr std::array<double, 10> x { -8, -1, -0.999, -0.5, 0, 0.123456789, 0.5, 0.999, 1, 8 };
@@ -210,12 +198,8 @@ TEST_F (YdspRuntimeOptimizationTests, SaturationMatchesHardAndCubicCurvesAtBothW
 
 TEST_F (YdspRuntimeOptimizationTests, HorizontalAmbisonicsMatchesCardinalAxesAndStereoCardioids)
 {
-    const auto synths = yup::test::patches::exampleSynthsFolder();
-    if (! synths.isDirectory())
-        GTEST_SKIP() << "example synth folder not available on this platform";
-
     auto compiled = compiler.compile (R"YDSP(
-        import math.Ambisonics as ambi;
+        import std.math.Ambisonics as ambi;
         processor Probe {
             input stream mono, azimuth;
             output stream omni, lateral, forward, left, right;
@@ -239,7 +223,7 @@ TEST_F (YdspRuntimeOptimizationTests, HorizontalAmbisonicsMatchesCardinalAxesAnd
             output p.left;
             output p.right;
         }
-    )YDSP", strictOptions(), synths.getChildFile ("Probe.ydsp").getFullPathName());
+    )YDSP", strictOptions());
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     auto& graph = *compiled.getReference();
     constexpr auto q = MathConstants<float>::pi / 4;

@@ -1942,6 +1942,32 @@ struct YdspCompiler::Pimpl
 
 //==============================================================================
 
+StringArray YdspCompiler::getStandardLibraryModules()
+{
+    StringArray names;
+    for (const auto& file : bundled::yup_dsp_jit::files)
+    {
+        const String path (file.path);
+        if (path.startsWith ("stdlib/") && path.endsWith (".ydsp"))
+            names.add ("std." + path.substring (7, path.length() - 5).replaceCharacter ('/', '.'));
+    }
+    return names;
+}
+
+String YdspCompiler::getStandardLibrarySource (StringRef name)
+{
+    const String module (name);
+    if (! module.startsWith ("std.") || module.containsAnyOf ("/\\"))
+        return {};
+
+    const auto path = "stdlib/" + module.substring (4).replaceCharacter ('.', '/') + ".ydsp";
+    for (const auto& file : bundled::yup_dsp_jit::files)
+        if (path == file.path)
+            return String::createStringFromData (file.data, static_cast<int> (file.size)).replace ("\r\n", "\n");
+
+    return {};
+}
+
 YdspCompiler::YdspCompiler()
     : pimpl (std::make_unique<Pimpl>())
 {
@@ -2157,7 +2183,7 @@ private:
     {
         std::unique_ptr<YdspProgram> program;
         String source;
-        bool found = false; // the file exists on disk
+        bool found = false;
         std::vector<YdspDiagnostic> errors;
     };
 
@@ -2228,6 +2254,11 @@ private:
                     parsed.source = file.source;
                     break;
                 }
+        }
+        else if (resolvedPath.startsWith ("std."))
+        {
+            parsed.source = getStandardLibrarySource (resolvedPath);
+            parsed.found = parsed.source.isNotEmpty();
         }
         else if (const auto overlay = options.sourceOverrides.find (resolvedPath); overlay != options.sourceOverrides.end())
         {
@@ -2336,7 +2367,8 @@ private:
         for (const auto& importDecl : prog.imports)
         {
             const auto resolvedPath = resolvePath (importDecl.path, importParent (importDecl, parentPath));
-            if (project != nullptr)
+            const bool standardModule = resolvedPath.startsWith ("std.");
+            if (project != nullptr && ! standardModule)
             {
                 const auto listed = std::any_of (project->getSources().begin(), project->getSources().end(),
                                                  [&] (const auto& path)
@@ -2392,7 +2424,9 @@ private:
                 // here so diagnostics keep the traversal order.
                 if (parsedIt != parsedImports.end())
                 {
-                    if (! parsedIt->second.found)
+                    if (! parsedIt->second.found && standardModule)
+                        diagnostics.addError (importDecl.location, "Unknown standard library module '" + importDecl.path + "'");
+                    else if (! parsedIt->second.found)
                         diagnostics.addError (importDecl.location, "Imported file not found: '" + resolvedPath + "'");
                     else
                         for (const auto& diagnostic : parsedIt->second.errors)
@@ -2447,7 +2481,7 @@ private:
                     return edge.importedSourceId;
             return String();
         }
-        return resolveImportPath (spelling, parent);
+        return spelling.startsWith ("std.") ? spelling : resolveImportPath (spelling, parent);
     }
 
     /** Returns what the path of an import is relative to. */

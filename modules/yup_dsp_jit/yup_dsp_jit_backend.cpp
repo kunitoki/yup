@@ -30,6 +30,10 @@
 
 #include "yup_dsp_jit.h"
 
+#if YUP_DSP_JIT_ENABLE_COMPILER
+#include <yup_module_resources/yup_dsp_jit.h>
+#endif
+
 //==============================================================================
 
 #include <algorithm>
@@ -45,6 +49,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -54,14 +59,10 @@
 //==============================================================================
 
 #if YUP_DSP_JIT_ENABLE_COMPILER
-
-// Backend: native emission on every compiler host; installation is native-only.
 #include "backend/yup_YdspAsmJitCodegen.cpp"
 #include "backend/yup_YdspAsmJitCodegenX64.cpp"
 #include "backend/yup_YdspAsmJitCodegenARM64.cpp"
 #include "backend/yup_YdspWasmEmitter.cpp"
 #include "backend/yup_YdspWasmCodegen.cpp"
-#include "backend/yup_YdspKernelSources.inc"
 #include "backend/yup_YdspCCodegen.cpp"
-
-#endif // YUP_DSP_JIT_ENABLE_COMPILER
+#endif

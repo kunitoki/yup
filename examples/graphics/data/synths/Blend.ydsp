@@ -19,9 +19,9 @@
   ==============================================================================
 */
 
-import math.Units as units;
-import synth.Oscillators as osc;
-import synth.Envelopes as env;
+import std.math.Units as units;
+import std.synth.Oscillators as osc;
+import std.synth.Envelopes as env;
 
 declare name "Blend";
 declare description "A saw and pulse sharing one phase and a linear ADSR.";

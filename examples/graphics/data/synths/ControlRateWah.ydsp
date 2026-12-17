@@ -3,7 +3,7 @@
   makes the delay compensation on the control-rate path audible.
 */
 
-import synth.PluckedString as strings;
+import std.synth.PluckedString as strings;
 
 declare name "Control Rate Wah";
 declare description "Karplus-Strong plucked string into an auto-wah whose detector runs at 1/8 rate.";

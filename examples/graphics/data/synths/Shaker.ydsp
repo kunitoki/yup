@@ -19,10 +19,10 @@
   ==============================================================================
 */
 
-import synth.Noise as random;
-import synth.Smoothing as smooth;
-import math.Saturation as shape;
-import math.Mixing as mix;
+import std.synth.Noise as random;
+import std.synth.Smoothing as smooth;
+import std.math.Saturation as shape;
+import std.math.Mixing as mix;
 
 declare name "Shaker";
 declare description "A short burst of bright noise with adjustable drive and stereo pan.";
