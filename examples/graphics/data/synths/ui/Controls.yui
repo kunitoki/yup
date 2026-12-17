@@ -3,6 +3,7 @@ component Dial : Slider {
     property reading: string = "";
 
     sliderType: rotaryVerticalDrag;
+    dragSensitivity: 0.3;
     unboundedDrag: true;
     flexBasis: 0;
     flexGrow: 1;
@@ -26,7 +27,7 @@ drawing Encoder {
              fillGradient: linearGradient (face.brighter (0.08), c.translated (0, -r), face, c.translated (0, r));
              stroke: hovered ? light : palette.outline; strokeWidth: 1; }
     line { from: polar (c, r * 0.41, angle); to: polar (c, r * 0.73, angle); stroke: ink; strokeWidth: weight; cap: round; }
-    text { bounds: rect (bounds.x, c.y - r - 19, bounds.width, 17); text: caption; font: defaultFont.withHeight (h); fill: ink; }
+    text { bounds: rect (bounds.x, max (bounds.y, c.y - r - 26), bounds.width, 17); text: caption; font: defaultFont.withHeight (h); fill: ink; }
     text { bounds: rect (bounds.x, c.y + r + 1, bounds.width, 17); text: reading; font: defaultFont.withHeight (h); fill: light; }
 }
 
