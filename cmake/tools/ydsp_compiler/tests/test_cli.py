@@ -4,6 +4,7 @@
 
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -45,13 +46,31 @@ class CompilerCliTests(unittest.TestCase):
             data = data[length:]
         return responses
 
-    def test_both_input_formats_compile_and_inspect(self):
-        for source in ("Main.ydsp", "Patch.ydsp-project"):
+    def test_version_matches_bundle_metadata_and_generated_kernel(self):
+        result = self.invoke("--version")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        versions = dict(line.split(": ", 1) for line in result.stdout.splitlines())
+        result = self.invoke("Main.ydsp", "--output", "patch.ydsb")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = (self.root / "patch.ydsb").read_bytes()
+        metadata = struct.unpack_from("<4i", data, data.index(b"META") + 8)
+        for key, value in zip(("language", "runtime ABI", "native ABI", "codegen revision"), metadata):
+            self.assertEqual(versions[key], str(value))
+        result = self.invoke("generate", "Main.ydsp", "--output", "generated", "--name", "Patch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"kernelAbiVersion = {versions['C11 kernel ABI']};", (self.root / "generated/Patch.h").read_text())
+        self.assertEqual(self.invoke("--version", "Main.ydsp").returncode, 2)
+
+    def test_recompiling_to_same_path_replaces_the_bundle(self):
+        for source, version in (("Main.ydsp", 2), ("Patch.ydsp-project", 3)):
             with self.subTest(source=source):
                 result = self.invoke(source, "--output", "patch.ydsb")
                 self.assertEqual(result.returncode, 0, result.stderr)
+                data = (self.root / "patch.ydsb").read_bytes()
+                self.assertEqual(len(data), struct.unpack_from("<I", data, 4)[0] + 8)
                 inspected = self.invoke("--inspect", "patch.ydsb", "--list")
                 self.assertEqual(inspected.returncode, 0, inspected.stderr)
+                self.assertIn(f"bundle format: {version}\n", inspected.stdout)
                 self.assertIn("sources: 2", inspected.stdout)
                 self.assertIn("source-0 (root)", inspected.stdout)
 
@@ -400,6 +419,7 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(json.loads(inspected.stdout)["samples"], [{"slot": 0, "path": "room ir.raw"}])
         bundled = self.invoke("--inspect", "Patch.ydsb", "--list")
         self.assertEqual(bundled.returncode, 0, bundled.stderr)
+        self.assertIn("bundle format: 4\n", bundled.stdout)
         self.assertIn("sample 0: room ir.raw, 2 bytes", bundled.stdout)
         result = self.invoke("run", "Patch.ydsp-project")
         self.assertNotEqual(result.returncode, 0)

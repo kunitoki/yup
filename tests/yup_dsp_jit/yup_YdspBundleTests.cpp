@@ -182,7 +182,7 @@ TEST (YdspBundleTests, RejectsOldLanguageVersionWithParameterMigrationDiagnostic
     ASSERT_EQ ('E', data[25]);
     ASSERT_EQ ('T', data[26]);
     ASSERT_EQ ('A', data[27]);
-    ASSERT_EQ (8, data[32]);
+    ASSERT_EQ (YdspBundle::languageVersion, data[32]);
     data[32] = 2;
 
     const auto loaded = YdspBundle::loadFromMemoryBlock (bytes);

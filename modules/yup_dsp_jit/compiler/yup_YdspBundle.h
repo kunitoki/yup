@@ -109,6 +109,26 @@ struct YdspBundleCompileOptions
 class YUP_API YdspBundle final
 {
 public:
+    /** Supported RIFF container versions. These are independent of the project manifest format. */
+    static constexpr int patchFormatVersion = 2;
+    static constexpr int projectFormatVersion = 3; /**< Project without encoded samples. */
+    static constexpr int sampleFormatVersion = 4;  /**< Project with encoded samples. */
+
+    /** Required META revisions. A mismatch requires recompiling the bundle from source. */
+    static constexpr int languageVersion = 5;
+    static constexpr int runtimeAbiVersion = 3; /**< Graph reconstruction and runtime layout. */
+    static constexpr int nativeAbiVersion = 3;  /**< Native kernel calling convention. */
+    static constexpr int codegenRevision = 15;  /**< Compatibility of stored code with reconstructed metadata. */
+
+    /** Returns the container version used when saving this bundle. */
+    int getFormatVersion() const noexcept
+    {
+        if (! samples.empty())
+            return sampleFormatVersion;
+
+        return projectMain.isEmpty() ? patchFormatVersion : projectFormatVersion;
+    }
+
     //==============================================================================
     /** Kernels for one OS/architecture, in compiler kernel/handler order.
         Bundles use the architecture's baseline instruction set.

@@ -1898,7 +1898,7 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
            << "class " << className << "\n"
            << "{\n"
            << "public:\n"
-           << "    static constexpr int kernelAbiRevision = " << String (YDSP_KERNEL_ABI_REVISION) << ";\n"
+           << "    static constexpr int kernelAbiVersion = " << String (YDSP_KERNEL_ABI_REVISION) << ";\n"
            << "\n"
            << "    template <typename Program>\n"
            << "    static void describe (Program& program)\n"

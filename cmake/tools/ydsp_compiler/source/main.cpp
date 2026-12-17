@@ -26,7 +26,8 @@
 
 static void printHelp()
 {
-    std::cerr << "yup_dsp_compiler <input.ydsp|input.ydsp-project> --output <output.ydsb> [--main NAME] [--target <os>-<arch>]... [--fast-math] [--listing] [--depfile FILE]\n"
+    std::cerr << "yup_dsp_compiler --version\n"
+              << "yup_dsp_compiler <input.ydsp|input.ydsp-project> --output <output.ydsb> [--main NAME] [--target <os>-<arch>]... [--fast-math] [--listing] [--depfile FILE]\n"
               << "yup_dsp_compiler generate <input.ydsp|input.ydsp-project> --output <directory> [--name CLASS] [--main NAME]\n"
               << "  [--c11-target portable|avx2] [--no-fast-math] [--trace] [--no-vector-math] [--no-line-directives] [--depfile FILE] [--optimization-report]\n"
               << "yup_dsp_compiler --inspect <bundle.ydsb> [--list]\n"
@@ -55,7 +56,7 @@ int main (int argc, char** argv)
     }
     if (mode == "--lsp")
         return runYdspLspCommand();
-    if (mode == "--inspect")
+    if (mode == "--inspect" || mode == "--version")
         return runYdspInspectorCommand (argc, argv);
     if (mode == "graph")
         return runYdspGraphCommand (argc, argv);

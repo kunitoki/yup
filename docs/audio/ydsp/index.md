@@ -3,8 +3,7 @@
 **YDSP** is a realtime audio DSP language, compiled by the `yup_dsp_jit` module
 straight to native AArch64 and x86-64 code, and to WebAssembly with SIMD in the
 browser. A `.ydsp` file declares `processor` kernels and composes them into
-`graph` signal flows; the compiler turns that into an allocation-free function
-the audio thread calls.
+`graph` signal flows. Prepare the graph before processing audio.
 
 <p align="center">
   <img class="rounded" src="../../_static/images/yup_dsp_jit.jpg" alt="A synthesizer written in YDSP, in the graphics example" width="640">
@@ -12,6 +11,19 @@ the audio thread calls.
 
 **Modules covered:** `yup_dsp_jit`, with the `asmjit_library` and
 `sleef_library` third-party modules and the `yup_dsp_compiler` host tool.
+
+## Choosing a deployment
+
+| Workflow | What runs | Requirements |
+|---|---|---|
+| Live editing | Native JIT or browser Wasm | Compile off the audio thread. Prepare Wasm kernels in the rendering realm before playback. |
+| [Bundle](bundle-format.md) | Stored native or Wasm kernels | The compiler reconstructs the graph from packaged sources. Include the matching native target explicitly. |
+| [Generated C11](generated-c.md) | Compiled C kernels and generated graph metadata | Supports compiler-free applications, including iOS. Portable by default; opt into AVX2 only for a known x86-64 target. |
+
+Live compilation and C11 generation default to fast math. Bundles and offline
+`render` default to strict math. Check [compatibility](command-line.md#compatibility)
+before reusing artifacts. A successful Wasm build does not establish
+AudioWorklet latency, and an execution report is not a deadline guarantee.
 
 ## Play and edit a patch
 

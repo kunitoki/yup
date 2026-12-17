@@ -1,10 +1,22 @@
 # YDSP compiler and player
 
-`yup_dsp_compiler` builds bundles, generates patches as C, supplies VS Code
-diagnostics, and plays patches through the computer's audio and MIDI devices.
-The standalone host tool lives in `cmake/tools/ydsp_compiler`. `main.cpp` handles
-dispatch; compiler, generator, inspector, devices, player, and LSP modes each
-have their own `yup_Ydsp*Command.cpp` implementation.
+`yup_dsp_compiler` builds and inspects bundles, generates C11, inspects graphs,
+renders offline, provides language-server support and plays patches through
+the computer's audio and MIDI devices. Run `yup_dsp_compiler --help` for usage.
+
+## Compatibility
+
+```sh
+yup_dsp_compiler --version
+yup_dsp_compiler --inspect Patch.ydsb
+```
+
+`--version` prints the YUP build version, supported bundle formats, language,
+runtime and native ABI versions, codegen revision and generated C11 kernel ABI.
+`--inspect` validates the bundle before printing its format and required
+revisions. It does not execute the kernels. If the loader rejects an older
+bundle, [regenerate it from source](bundle-format.md#upgrading-bundles).
+The project manifest's `formatVersion` stays at `1`.
 
 ## Bundles
 

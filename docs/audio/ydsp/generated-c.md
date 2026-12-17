@@ -7,6 +7,11 @@ of the compiler in the binary.
 
 **Module:** `yup_dsp_jit`, with the `yup_add_ydsp_patch` CMake function.
 
+When upgrading, check `yup_dsp_compiler --version` and [regenerate the C11
+kernels and metadata together](bundle-format.md#upgrading-bundles).
+`YdspPatch::fromGenerated` checks the generated header's kernel ABI at
+compile time. It cannot detect a stale `.c` file paired with a new header.
+
 Generated C11 calls `fft` and `ifft` through the kernel context. The graph
 prepares one `FFTProcessor<float>` per transform size per node, just as for
 live patches. No compiler or C++ FFT headers are needed in the C source.

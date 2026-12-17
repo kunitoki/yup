@@ -27,13 +27,6 @@ namespace yup
 namespace
 {
 
-constexpr int ydspBundleFormatVersion = 2;
-constexpr int ydspProjectBundleFormatVersion = 3;
-constexpr int ydspSampleBundleFormatVersion = 4;
-constexpr int ydspBundleLanguageVersion = 8;
-constexpr int ydspBundleRuntimeAbiVersion = 9;
-constexpr int ydspBundleNativeAbiVersion = 8;
-constexpr int ydspBundleCodegenRevision = 23;
 constexpr int ydspBundleLegacyLanguageVersion = 2;
 
 constexpr uint32_t fourCC (char a, char b, char c, char d)
@@ -159,8 +152,7 @@ Result YdspBundle::saveToStream (OutputStream& output) const
         data.writeInt (static_cast<int> (form));
         writeChunk (data, vers, [&]
                     {
-            data.writeInt (! samples.empty() ? ydspSampleBundleFormatVersion
-                                             : projectMain.isEmpty() ? ydspBundleFormatVersion : ydspProjectBundleFormatVersion);
+            data.writeInt (getFormatVersion());
         });
 
         if (projectMain.isNotEmpty())
@@ -180,10 +172,10 @@ Result YdspBundle::saveToStream (OutputStream& output) const
 
         writeChunk (data, meta, [&]
                     {
-            data.writeInt (ydspBundleLanguageVersion);
-            data.writeInt (ydspBundleRuntimeAbiVersion);
-            data.writeInt (ydspBundleNativeAbiVersion);
-            data.writeInt (ydspBundleCodegenRevision);
+            data.writeInt (languageVersion);
+            data.writeInt (runtimeAbiVersion);
+            data.writeInt (nativeAbiVersion);
+            data.writeInt (codegenRevision);
             data.writeByte (fastMath ? 1 : 0);
             data.writeByte (enableTracing ? 1 : 0);
             data.writeByte (hasWasm ? 1 : 0);
@@ -274,13 +266,22 @@ Result YdspBundle::saveToStream (OutputStream& output) const
 
 Result YdspBundle::saveToFile (const File& file) const
 {
-    FileOutputStream stream (file);
+    TemporaryFile replacement (file);
+    {
+        FileOutputStream stream (replacement.getFile());
+        if (stream.failedToOpen())
+            return Result::fail ("YdspBundle: failed to open output file");
 
-    if (stream.failedToOpen())
-        return Result::fail ("YdspBundle: failed to open output file");
+        if (auto result = saveToStream (stream); result.failed())
+            return result;
 
-    stream.truncate();
-    return saveToStream (stream);
+        stream.flush();
+        if (stream.getStatus().failed())
+            return stream.getStatus();
+    }
+
+    return replacement.overwriteTargetFileWithTemporary() ? Result::ok()
+                                                           : Result::fail ("YdspBundle: failed to replace output file");
 }
 
 Result YdspBundle::saveToMemoryBlock (MemoryBlock& block) const
@@ -335,7 +336,7 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
             if (versionFound || chunkSize != 4)
                 return makeResultValueFail ("YdspBundle: invalid version chunk");
             formatVersion = body.readInt();
-            if (formatVersion != ydspBundleFormatVersion && formatVersion != ydspProjectBundleFormatVersion && formatVersion != ydspSampleBundleFormatVersion)
+            if (formatVersion != patchFormatVersion && formatVersion != projectFormatVersion && formatVersion != sampleFormatVersion)
                 return makeResultValueFail ("YdspBundle: unsupported format version");
 
             versionFound = true;
@@ -486,15 +487,15 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
             if (metadataFound || chunkSize < 23)
                 return makeResultValueFail ("YdspBundle: invalid metadata");
 
-            const auto languageVersion = body.readInt();
-            if (languageVersion == ydspBundleLegacyLanguageVersion)
+            const auto storedLanguageVersion = body.readInt();
+            if (storedLanguageVersion == ydspBundleLegacyLanguageVersion)
                 return makeResultValueFail ("YdspBundle: 'input value' has been replaced by 'input parameter' and 'output value' by 'output parameter'; migrate the source and regenerate the bundle");
 
-            if (languageVersion != ydspBundleLanguageVersion
-                || body.readInt() != ydspBundleRuntimeAbiVersion
-                || body.readInt() != ydspBundleNativeAbiVersion
-                || body.readInt() != ydspBundleCodegenRevision)
-                return makeResultValueFail ("YdspBundle: incompatible language, runtime ABI or codegen revision; regenerate the bundle with the current compiler");
+            if (storedLanguageVersion != languageVersion
+                || body.readInt() != runtimeAbiVersion
+                || body.readInt() != nativeAbiVersion
+                || body.readInt() != codegenRevision)
+                return makeResultValueFail ("YdspBundle: incompatible language, runtime ABI, native ABI or codegen revision; regenerate the bundle with the current compiler");
 
             metadataFound = true;
 
@@ -553,8 +554,8 @@ ResultValue<YdspBundle> YdspBundle::loadFromStream (InputStream& input)
         }
     }
 
-    if (! versionFound || ! metadataFound || (projectFound != (formatVersion != ydspBundleFormatVersion)) || bundle.sources.empty()
-        || (! bundle.samples.empty() != (formatVersion == ydspSampleBundleFormatVersion))
+    if (! versionFound || ! metadataFound || (projectFound != (formatVersion != patchFormatVersion)) || bundle.sources.empty()
+        || (! bundle.samples.empty() != (formatVersion == sampleFormatVersion))
         || (bundle.nativeArtifacts.empty() && bundle.wasmModules.empty())
         || bundle.hasWasm != ! bundle.wasmModules.empty())
     {

@@ -1289,7 +1289,7 @@ R"ydsp(/*
 /** Bumped whenever the contexts below, or what a generated kernel expects of
     yup_YdspKernelSupport.h, change: a kernel generated for another revision
     then fails to compile instead of misbehaving. */
-#define YDSP_KERNEL_ABI_REVISION 7
+#define YDSP_KERNEL_ABI_REVISION 2
 
 #if defined(__cplusplus)
 #define YDSP_ABI_DEFAULT(value) = value

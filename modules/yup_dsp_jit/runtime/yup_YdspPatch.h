@@ -62,7 +62,8 @@ public:
     template <typename GeneratedClass>
     static YdspPatch fromGenerated()
     {
-        static_assert (GeneratedClass::kernelAbiRevision == YDSP_KERNEL_ABI_REVISION,
+        // Pre-release headers used kernelAbiRevision with overlapping version numbers.
+        static_assert (requires { requires GeneratedClass::kernelAbiVersion == YDSP_KERNEL_ABI_REVISION; },
                        "The patch was generated for another revision of yup_dsp_jit: generate it again");
 
         YdspPatch patch;

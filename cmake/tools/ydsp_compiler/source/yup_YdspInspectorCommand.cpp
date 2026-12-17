@@ -26,6 +26,14 @@
 
 using namespace yup;
 
+static void printBundleRevisions()
+{
+    std::cout << "language: " << YdspBundle::languageVersion << "\n"
+              << "runtime ABI: " << YdspBundle::runtimeAbiVersion << "\n"
+              << "native ABI: " << YdspBundle::nativeAbiVersion << "\n"
+              << "codegen revision: " << YdspBundle::codegenRevision << "\n";
+}
+
 static int inspectBundle (const File& file, bool listSources)
 {
     auto loaded = YdspBundle::loadFromFile (file);
@@ -40,6 +48,8 @@ static int inspectBundle (const File& file, bool listSources)
               << "diagnostics: " << bundle.getDiagnostics().getCount() << "\n"
               << "native targets: " << bundle.getNativeTargets().joinIntoString (", ").toStdString() << "\n"
               << "wasm kernels: " << bundle.getWasmModules().size() << "\n";
+    std::cout << "bundle format: " << bundle.getFormatVersion() << "\n";
+    printBundleRevisions();
 
     for (size_t i = 0; i < bundle.getNativeArtifacts().size(); ++i)
     {
@@ -67,6 +77,21 @@ static int inspectBundle (const File& file, bool listSources)
 
 int runYdspInspectorCommand (int argc, char** argv)
 {
+    if (String (argv[1]) == "--version")
+    {
+        if (argc != 2)
+        {
+            std::cerr << "Usage: yup_dsp_compiler --version\n";
+            return 2;
+        }
+
+        std::cout << "YUP: " << YUP_VERSION_STRING << "\n"
+                  << "bundle formats: " << YdspBundle::patchFormatVersion << ", " << YdspBundle::projectFormatVersion << ", " << YdspBundle::sampleFormatVersion << "\n";
+        printBundleRevisions();
+        std::cout << "C11 kernel ABI: " << YDSP_KERNEL_ABI_REVISION << "\n";
+        return 0;
+    }
+
     if (argc < 3 || argc > 4 || (argc == 4 && String (argv[3]) != "--list"))
     {
         std::cerr << "Usage: yup_dsp_compiler --inspect <bundle.ydsb> [--list]\n";
