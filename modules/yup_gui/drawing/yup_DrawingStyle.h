@@ -35,7 +35,9 @@ class DependencyObserver;
 
     - shapes: `rect`, `ellipse`, `circle`, `arc`, `line`, `path`, `polygon`, `star`, `text`,
       `image` and `svg`, each with its own geometry and paint properties (including `dash`
-      and `dashOffset` for stroked shapes);
+      and `dashOffset` for stroked shapes). Both fitted and anchored `text` take `maxLength`
+      (Unicode code points), `maxWidth` (drawing units) and `ellipsis` (`none` by default,
+      `start`, `middle` or `end`). Both limits include the marker and apply before layout;
     - `vertex` (`at`, `series`, `base`, `smooth` and paint properties), only among the shapes of a
       `repeat`: one point of the line its turns make together, which is how a data series becomes
       a polyline, an area down to its `base` or a band between two curves. Each `vertex` element
