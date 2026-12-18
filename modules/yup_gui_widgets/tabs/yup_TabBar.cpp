@@ -580,6 +580,12 @@ bool TabBar::mouseWheel (const MouseEvent& event, const MouseWheelData& wheelDat
     return scrollOffset != previousOffset;
 }
 
+void TabBar::focusGained()
+{
+    keyboardNavigated = true;
+    repaint();
+}
+
 void TabBar::focusLost()
 {
     keyboardNavigated = false;

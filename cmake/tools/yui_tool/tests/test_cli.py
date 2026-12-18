@@ -1688,6 +1688,7 @@ class YuiToolCliTests(unittest.TestCase):
                     '    Slider { onDrag: (e) => { action ("moved", e.); } }\n'
                     '    Slider { onValueChanged: (v) => action ("a", v.); }\n'
                     '    Slider { onPress: (e) => { } }\n'
+                    '    Component { onKeyPress: root.moveFocus ("next"); }\n'
                     '}\n')
         self.write("handlers.yui", handlers)
 
@@ -1707,6 +1708,7 @@ class YuiToolCliTests(unittest.TestCase):
 
         # In the block of a handler: what it can call
         self.assertTrue({"action", "set", "take", "drag", "if"} <= set(labels("(e) => { }", 2)))
+        self.assertTrue({"focus", "moveFocus"} <= set(labels("onKeyPress: root.")))
 
     def test_complete_tells_the_shaders_and_what_they_take(self):
         self.write("fx.yui", SHADERS)

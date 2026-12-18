@@ -565,6 +565,8 @@ protected:
         Point<float> mouseDownScreenPosition;
     };
 
+    bool focusable = false;
+
     void SetUp() override
     {
         const auto windowsBefore = getWindowIds();
@@ -574,9 +576,9 @@ protected:
         recorder.addToDesktop (ComponentNative::Options{}
                                    .withDecoration (false)
                                    .withResizableWindow (false)
-                                   .withFocusable (false)
+                                   .withFocusable (focusable)
                                    .withAllowedHighDensityDisplay (false)
-                                   .withTemporaryWindow (true));
+                                   .withTemporaryWindow (! focusable));
 
         auto* native = recorder.getNativeComponent();
 
@@ -829,6 +831,211 @@ TEST_F (ComponentNativeTouchThreadTests, WheelEventsCarryTheScrollDirectionOfThe
 
     Desktop::getInstance()->removeInputFilter (&wheelRecorder);
     Desktop::getInstance()->removeGlobalMouseListener (&wheelRecorder);
+}
+
+class ComponentNativeFocusTests : public ComponentNativeTouchThreadTests
+{
+protected:
+    ComponentNativeFocusTests() { focusable = true; }
+};
+
+TEST_F (ComponentNativeFocusTests, OnlyUnhandledTabTraversesAndModalFocusIsContained)
+{
+    struct Field final : Component
+    {
+        bool consume = true;
+        bool keyDown (const KeyPress& key, const Point<float>&) override { return consume && key.getKey() == KeyPress::tabKey; }
+    };
+
+    Field first, second;
+    for (auto* field : { &first, &second })
+    {
+        field->setOpaque (false);
+        recorder.addAndMakeVisible (*field);
+        field->setWantsKeyboardFocus (true);
+        field->setBounds (field == &first ? 0.0f : 40.0f, 0.0f, 30.0f, 20.0f);
+    }
+
+    first.takeKeyboardFocus();
+    runDispatchLoopUntil (50);
+    if (! first.hasKeyboardFocus())
+        GTEST_SKIP() << "The window manager did not grant focus";
+
+    const auto tab = [&] (SDL_Keymod modifiers)
+    {
+        SDL_Event event {};
+        event.key.type = SDL_EVENT_KEY_DOWN;
+        event.key.windowID = windowId;
+        event.key.key = SDLK_TAB;
+        event.key.scancode = SDL_SCANCODE_TAB;
+        event.key.mod = modifiers;
+        event.key.down = true;
+        SDL_PushEvent (&event);
+        event.key.type = SDL_EVENT_KEY_UP;
+        event.key.down = false;
+        SDL_PushEvent (&event);
+        runDispatchLoopUntil (10);
+    };
+
+    tab (SDL_KMOD_NONE);
+    EXPECT_TRUE (first.hasKeyboardFocus());
+    first.consume = second.consume = false;
+    tab (SDL_KMOD_LCTRL);
+    EXPECT_TRUE (first.hasKeyboardFocus());
+    tab (SDL_KMOD_NONE);
+    EXPECT_TRUE (second.hasKeyboardFocus());
+    tab (SDL_KMOD_LSHIFT);
+    EXPECT_TRUE (first.hasKeyboardFocus());
+
+    auto* peer = recorder.getNativeComponent();
+    peer->setFocusBoundary (first, true);
+    second.takeKeyboardFocus (FocusChangeType::focusChangedByAccessibility);
+    EXPECT_TRUE (first.hasKeyboardFocus());
+    peer->setFocusBoundary (first, false);
+    first.setEnabled (false);
+    EXPECT_TRUE (second.hasKeyboardFocus());
+    recorder.removeChildComponent (second);
+    EXPECT_EQ (nullptr, peer->getFocusedComponent());
+}
+
+TEST_F (ComponentNativeFocusTests, GroupRemembersTheLastMemberUntilItBecomesUnavailable)
+{
+    Component group, first, second, next;
+    group.setOpaque (false);
+    group.setFocusGroup (true);
+    group.setBounds (0, 0, 90, 40);
+    recorder.addAndMakeVisible (group);
+    group.addAndMakeVisible (first);
+    group.addAndMakeVisible (second);
+    recorder.addAndMakeVisible (next);
+    for (auto* field : { &first, &second, &next })
+    {
+        field->setOpaque (false);
+        field->setWantsKeyboardFocus (true);
+    }
+    first.setBounds (0, 0, 30, 20);
+    second.setBounds (40, 0, 30, 20);
+    next.setBounds (100, 0, 30, 20);
+
+    first.takeKeyboardFocus();
+    runDispatchLoopUntil (50);
+    if (! first.hasKeyboardFocus())
+        GTEST_SKIP() << "The window manager did not grant focus";
+
+    EXPECT_TRUE (recorder.moveKeyboardFocus (FocusMove::right));
+    EXPECT_TRUE (second.hasKeyboardFocus());
+    EXPECT_TRUE (recorder.moveKeyboardFocus (FocusMove::next));
+    EXPECT_TRUE (next.hasKeyboardFocus());
+    EXPECT_TRUE (recorder.moveKeyboardFocus (FocusMove::next));
+    EXPECT_TRUE (second.hasKeyboardFocus());
+    second.setVisible (false);
+    EXPECT_EQ (&first, group.findKeyboardFocusEntry());
+}
+
+TEST_F (ComponentNativeFocusTests, ReentrantFocusRequestWinsAndNotifiesOnce)
+{
+    struct Redirect final : Component
+    {
+        Component* destination = nullptr;
+        void focusLost() override
+        {
+            if (auto* target = std::exchange (destination, nullptr))
+                target->takeKeyboardFocus (FocusChangeType::focusChangedByAccessibility);
+        }
+    };
+
+    Redirect first, second, third;
+    for (auto* field : { &first, &second, &third })
+    {
+        field->setOpaque (false);
+        recorder.addAndMakeVisible (*field);
+        field->setWantsKeyboardFocus (true);
+    }
+    first.takeKeyboardFocus();
+    runDispatchLoopUntil (50);
+    if (! first.hasKeyboardFocus())
+        GTEST_SKIP() << "The window manager did not grant focus";
+
+    int changes = 0;
+    auto* peer = recorder.getNativeComponent();
+    peer->onKeyboardFocusChanged = [&] (WeakReference<Component> oldTarget, WeakReference<Component> newTarget, FocusChangeType cause)
+    {
+        ++changes;
+        EXPECT_EQ (&first, oldTarget.get());
+        EXPECT_EQ (&third, newTarget.get());
+        EXPECT_EQ (FocusChangeType::focusChangedByAccessibility, cause);
+    };
+    first.destination = &third;
+    second.takeKeyboardFocus();
+    third.takeKeyboardFocus();
+    EXPECT_TRUE (third.hasKeyboardFocus());
+    EXPECT_FALSE (second.isFocused());
+    EXPECT_EQ (1, changes);
+    peer->onKeyboardFocusChanged = nullptr;
+}
+
+TEST_F (ComponentNativeFocusTests, DeletingTheFocusedControlMovesToTheNextStop)
+{
+    auto first = std::make_unique<Component>();
+    Component second;
+    for (auto* field : { first.get(), &second })
+    {
+        field->setOpaque (false);
+        field->setWantsKeyboardFocus (true);
+        field->setBounds (field == first.get() ? 0 : 40, 0, 30, 20);
+        recorder.addAndMakeVisible (*field);
+    }
+
+    first->takeKeyboardFocus();
+    runDispatchLoopUntil (50);
+    if (! first->hasKeyboardFocus())
+        GTEST_SKIP() << "The window manager did not grant focus";
+
+    first.reset();
+    EXPECT_TRUE (second.hasKeyboardFocus());
+}
+
+TEST_F (ComponentNativeFocusTests, ActivationRestoresTextInputOnlyForAValidTarget)
+{
+    struct Editor final : Component, TextInputTarget
+    {
+        Rectangle<float> getTextInputRect() const override { return getLocalBounds(); }
+        void focusGained() override { requestTextInput(); }
+        void focusLost() override { relinquishTextInput(); }
+    };
+
+    Editor editor;
+    editor.setOpaque (false);
+    editor.setWantsKeyboardFocus (true);
+    editor.setBounds (0, 0, 100, 30);
+    recorder.addAndMakeVisible (editor);
+    editor.takeKeyboardFocus();
+    runDispatchLoopUntil (50);
+    if (! editor.hasKeyboardFocus())
+        GTEST_SKIP() << "The window manager did not grant focus";
+
+    const auto activate = [&] (bool active)
+    {
+        SDL_Event event {};
+        event.window.type = active ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST;
+        event.window.windowID = windowId;
+        SDL_PushEvent (&event);
+        runDispatchLoopUntil (10);
+    };
+
+    EXPECT_TRUE (editor.isTextInputActive());
+    activate (false);
+    EXPECT_FALSE (editor.isFocused());
+    EXPECT_FALSE (editor.hasKeyboardFocus());
+    EXPECT_FALSE (editor.isTextInputActive());
+    activate (true);
+    EXPECT_TRUE (editor.isFocused());
+    EXPECT_TRUE (editor.isTextInputActive());
+    activate (false);
+    editor.setEnabled (false);
+    activate (true);
+    EXPECT_FALSE (editor.isTextInputActive());
+    EXPECT_EQ (nullptr, recorder.getNativeComponent()->getFocusedComponent());
 }
 
 TEST_F (ComponentNativeTouchThreadTests, WheelGoesToTheComponentUnderThePointerNotTheFocusedOne)

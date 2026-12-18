@@ -138,6 +138,7 @@ public:
 
     //==============================================================================
     void setFocusedComponent (Component* comp, FocusChangeType cause) override;
+    bool isEmbedded() const override { return parentWindow != nullptr; }
     Component* getFocusedComponent() const override;
 
     //==============================================================================
@@ -201,8 +202,7 @@ public:
     void scheduleLongPressCheck();
     void handleMouseEnter (const Point<float>& position);
     void handleMouseLeave (const Point<float>& position);
-    void handleKeyDown (const KeyPress& keys, const Point<float>& position);
-    void handleKeyUp (const KeyPress& keys, const Point<float>& position);
+    void handleKeyEvent (const KeyPress& keys, const Point<float>& position, bool isDown);
     void handleTextInput (const String& textInput);
     void updateKeyModifiers (KeyModifiers modifiers);
     Component* getKeyboardEventTarget();
@@ -348,6 +348,10 @@ private:
 
     WeakReference<Component> lastComponentClicked;
     WeakReference<Component> lastComponentFocused;
+    WeakReference<Component> reportedFocus;
+    uint64 focusRevision = 0;
+    void reportFocus (Component* target, FocusChangeType cause);
+    bool acceptsFocus (Component* target) const;
     WeakReference<Component> lastComponentUnderMouse;
     WeakReference<Component> currentTextInputComponent;
 

@@ -318,6 +318,38 @@ TEST_F (ComboBoxTest, ComponentIdIsSet)
     EXPECT_EQ (String ("uniqueComboBoxId"), newComboBox->getComponentID());
 }
 
+TEST_F (ComboBoxTest, ArrowSelectionSkipsSeparatorsAndLeavesShortcutsAndTabAlone)
+{
+    comboBox->addItem (kTestText1, 7);
+    comboBox->addSeparator();
+    comboBox->addItem (kTestText2, 42);
+    const KeyPress down (KeyPress::downKey);
+    const KeyPress up (KeyPress::upKey);
+    EXPECT_TRUE (comboBox->keyDown (down, {}));
+    EXPECT_EQ (7, comboBox->getSelectedId());
+    EXPECT_TRUE (comboBox->keyDown (down, {}));
+    EXPECT_EQ (42, comboBox->getSelectedId());
+    EXPECT_TRUE (comboBox->keyDown (down, {}));
+    EXPECT_EQ (42, comboBox->getSelectedId());
+    EXPECT_TRUE (comboBox->keyDown (up, {}));
+    EXPECT_EQ (7, comboBox->getSelectedId());
+    EXPECT_FALSE (comboBox->keyDown (KeyPress (KeyPress::tabKey), {}));
+    EXPECT_FALSE (comboBox->keyDown (KeyPress (KeyPress::downKey, KeyModifiers (KeyModifiers::controlMask)), {}));
+    comboBox->setEnabled (false);
+    EXPECT_FALSE (comboBox->keyDown (down, {}));
+    EXPECT_EQ (7, comboBox->getSelectedId());
+}
+
+TEST_F (ComboBoxTest, KeyboardOpensTheSamePopupAsAClick)
+{
+    const KeyPress space (KeyPress::spaceKey);
+    EXPECT_FALSE (comboBox->keyDown (space, {}));
+    comboBox->addItem (kTestText1, kTestId1);
+    EXPECT_TRUE (comboBox->keyDown (space, {}));
+    EXPECT_TRUE (comboBox->isPopupShown());
+    PopupMenu::dismissAllPopups();
+}
+
 TEST_F (ComboBoxTest, PopupDismissalClickDoesNotReopenPopup)
 {
     comboBox->addItem (kTestText1, kTestId1);

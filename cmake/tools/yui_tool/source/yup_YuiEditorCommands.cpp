@@ -768,6 +768,8 @@ void addMembersOf (Completions& found, const std::vector<YuiToolSource>& sources
     else if (const auto type = receiverType (index, owner, start); ! qualified && type.isNotEmpty())
     {
         addTypeMembers (found, sources, type);
+        found.add ("focus", "function", "Component");
+        found.add ("moveFocus", "function", "Component");
         if (type == "PageSlot")
             for (const auto* call : { "push", "replace", "pop", "close", "retry" })
                 found.add (call, "function", "PageSlot");
@@ -1526,6 +1528,11 @@ StringArray callLabels (const std::vector<YuiToolSource>& sources, const String&
         for (const auto& candidate : *candidates)
             if (const auto label = candidate.toString(); callName (label) == name)
                 labels.addIfNotAlreadyThere (label);
+
+    if (type.isNotEmpty())
+        for (const String label : { "focus ()", "moveFocus (direction)" })
+            if (callName (label) == name)
+                labels.add (label);
 
     if (type == "PageSlot")
         for (const String label : { "push (path)", "replace (path)", "pop ()", "close ()", "retry ()" })

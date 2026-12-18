@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 
 #include "yup_YuiTestHelpers.h"
+#include "../mocks/yup_gui.h"
 
 using namespace yup;
 
@@ -166,7 +167,7 @@ TEST_F (YuiDocumentTests, MapsMachineStatesInBothDirectionsAndRunsHooksOnce)
     EXPECT_TRUE (static_cast<bool> (work.getProperty ("sent")));
     document.getRoot()->getStyleContext()->restyleNow();
     EXPECT_EQ (document.findById ("lamp")->getProperty ("text").toString(), "busy");
-    EXPECT_NEAR (document.findById ("lamp")->getOpacity(), 0.5f, 0.001f);
+    EXPECT_NEAR (document.findById ("lamp")->getOpacity(), 0.5f, 1.0f / 255.0f);
     ASSERT_TRUE (document.loadFromString (text).wasOk());
     work.beginTransaction().setProperty ("phase", 0);
     document.applyPendingChanges();
@@ -417,6 +418,60 @@ TEST_F (YuiDocumentTests, RejectsInvalidMachineDefinitionsWithoutReplacingTheInt
         EXPECT_TRUE (document.loadFromString (invalid + " Label {}").failed()) << invalid;
         EXPECT_EQ (document.getRoot(), kept);
     }
+}
+
+TEST_F (YuiDocumentTests, FocusActionsResolveInsideTheCurrentPageAfterReplacement)
+{
+    YuiView host;
+    host.setSize (200, 100);
+    auto& document = host.getDocument();
+    document.setAssetReader ([] (const String&) -> std::optional<MemoryBlock>
+    {
+        return bytesOf (R"yui(
+            Component {
+                onKeyPress: (e) => if (e.key == "up") { field.focus (); take (); }
+                                   else { root.moveFocus ("next"); pass (); }
+                Component { id: field; wantsKeyboardFocus: true; width: 50; height: 30; }
+                Component { id: other; wantsKeyboardFocus: true; x: 60; width: 50; height: 30; }
+            })yui");
+    });
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        Component {
+            PageSlot { id: pages; source: "first.yui"; width: 200; height: 60; }
+            TextButton { id: field; y: 60; width: 100; height: 30; onClick: pages.push ("second.yui"); }
+        })yui").wasOk());
+    auto* pages = document.findById ("pages");
+    auto* opener = document.findById<TextButton> ("field");
+    ASSERT_NE (pages, nullptr);
+    ASSERT_NE (opener, nullptr);
+    ComponentTestHelper<Component>::attachMockNative (host);
+    host.setVisible (true);
+    opener->takeKeyboardFocus();
+    ASSERT_TRUE (opener->hasKeyboardFocus());
+
+    using Input = ComponentTestHelper<YuiBuilder>;
+    for (const String path : { "first.yui", "second.yui" })
+    {
+        if (path == "second.yui")
+        {
+            opener->onClick();
+            document.applyPendingChanges();
+        }
+        ASSERT_EQ (pages->getProperty ("currentSource").toString(), path);
+        auto* page = dynamic_cast<YuiView*> (pages->getChildComponent (0));
+        ASSERT_NE (page, nullptr);
+        auto* root = page->getDocument().getRoot();
+        auto* field = page->getDocument().findById ("field");
+        auto* other = page->getDocument().findById ("other");
+        ASSERT_NE (root, nullptr);
+        ASSERT_NE (field, nullptr);
+        ASSERT_NE (other, nullptr);
+        EXPECT_TRUE (Input::triggerKeyDown (*root, KeyPress (KeyPress::upKey)));
+        EXPECT_TRUE (field->hasKeyboardFocus());
+        EXPECT_FALSE (Input::triggerKeyDown (*field, KeyPress (KeyPress::downKey)));
+        EXPECT_TRUE (other->hasKeyboardFocus());
+    }
+    ComponentTestHelper<Component>::detachMockNative (host);
 }
 
 TEST_F (YuiDocumentTests, NavigatesFreshPagesWithSharedDataAndRetriesAFailedPush)

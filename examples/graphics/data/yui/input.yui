@@ -88,7 +88,7 @@ component Pad : Component {
     onClick:     (e) => set (root.last, format ("click %d", e.clicks));
     onLongPress: (e) => set (root.last, "long press");
     onWheel:     (e) => set (root.last, format ("wheel %.2f", e.deltaY));
-    onKeyPress:  (e) => { take (); set (root.last, "key " + upper (e.key)); }
+    onKeyPress:  (e) => { if (e.key != "tab") take (); set (root.last, "key " + upper (e.key)); }
 }
 
 component Target : Component {
@@ -119,6 +119,8 @@ component Slot : Component {
 style {
     .caption { textFillColor: palette.textMuted; }
     .readout { textFillColor: palette.accent; }
+    TextEditor { focusedOutlineColor: palette.accent; }
+    ToggleButton:focus { borderColor: palette.accent; borderToggledColor: palette.accent; }
 }
 
 Column {
@@ -140,6 +142,27 @@ Column {
 
     Label { class: caption; text: "A right press taken from a slider, which keeps the left one"; preferredHeight: 14; }
     Slider { id: guarded; value: 0.3; preferredHeight: 28; onPress: (e) => if (e.right) { take (); set (guarded.value, 0); } }
+
+    Label { class: caption; text: "Start, then Tab or Return: first by priority, then right to left. Use arrows inside the last stop."; preferredHeight: 14; }
+    Row {
+        id: panel; gap: 8; preferredHeight: 36; spatialNavigation: true;
+        TextButton { text: "Start"; tabStop: false; preferredWidth: 60; onClick: field.focus (); }
+        Row {
+            gap: 6; flexGrow: 1; focusDirection: rtl;
+            TextEditor { text: "3"; alignSelf: end; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus ("next"); }
+            TextEditor { id: field; text: "1"; focusOrder: 1; alignSelf: start; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus ("next"); }
+            TextEditor { text: "2"; alignSelf: end; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus ("next"); }
+        }
+        Row {
+            gap: 6; preferredWidth: 180; focusGroup: true;
+            ToggleButton { text: "Kick"; flexGrow: 1; }
+            Row {
+                gap: 6; flexGrow: 2; focusGroup: true;
+                ToggleButton { text: "Hat"; flexGrow: 1; }
+                ToggleButton { text: "Clap"; flexGrow: 1; }
+            }
+        }
+    }
 
     Row {
         gap: 12; flexGrow: 1;

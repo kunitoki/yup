@@ -1207,6 +1207,22 @@ TEST_F (PopupMenuTest, ScrollsPastASeparatorAtTheTop)
 //==============================================================================
 // Keyboard Navigation
 
+TEST_F (PopupMenuTest, TabReachesCustomControlsWithoutSelectingAMenuItem)
+{
+    parentComponent->setVisible (true);
+    auto menu = PopupMenu::create (PopupMenu::Options().withParentComponent (parentComponent.get()).withPosition (Point<int> (10, 10)));
+    auto button = std::make_unique<TextButton> ("customButton");
+    button->setSize (120, 30);
+    auto* target = button.get();
+    menu->addCustomItem (std::move (button), kCustomItemId);
+    menu->show ([] (int) {});
+
+    EXPECT_FALSE (menu->keyDown (KeyPress (KeyPress::tabKey), {}));
+    EXPECT_EQ (target, menu->findKeyboardFocusEntry());
+    EXPECT_TRUE (menu->isBeingShown());
+    menu->dismiss();
+}
+
 TEST_F (PopupMenuTest, SpaceAndKeypadEnterPickTheHighlightedItem)
 {
     for (const auto key : { KeyPress::spaceKey, KeyPress::kpEnterKey })

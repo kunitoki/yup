@@ -26,11 +26,16 @@
 namespace yup
 {
 
-/** Gives the markup tests access to the internal mouse entry points of a component. */
+/** Gives the markup tests access to the internal input entry points of a component. */
 template <>
 class ComponentTestHelper<YuiBuilder>
 {
 public:
+    static bool triggerKeyDown (Component& component, const KeyPress& key)
+    {
+        return component.internalKeyDown (key, {});
+    }
+
     static void triggerMouseDown (Component& component, const MouseEvent& event)
     {
         component.internalMouseDown (event);

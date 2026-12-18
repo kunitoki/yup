@@ -392,6 +392,8 @@ Slider     { onValueChanged: (v) => if (v > 0.9) action ("hot"); else action ("f
   so a host records it and it is undone in one step.
 - `edit (element.property)` opens a text editor to type the value of a
   property, see [Editing a value as text](#editing-a-value-as-text).
+- `field.focus ()` and `panel.moveFocus ("next")` move the
+  [keyboard focus](input.md#keyboard-navigation).
 - `root.signal (arguments...)` or `id.signal (...)` emits a signal declared by
   a `component` block, converting the arguments to the types it declares.
 - `(a, b) => call` names the arguments of the signal, in order. The names hide
@@ -1284,7 +1286,7 @@ covering one area:
 | Machines | `machines.yui` | A simulated looper with state selectors, two-way model updates, a timed count-in and a transition triggered by the waveform animation |
 | Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, functions, composite components and the place of their children, handlers, `repeat`, `if` |
 | Lists | `lists.yui` | A `repeat` over the tracks of a model and over the clips of each track, strips kept with their records as the rows of a `ListBox` and as the items of a `TreeView`, actions adding, removing and moving them |
-| Input | `input.yui` | Pointer, key and drop signals with their events, `take`, `drag`, a menu, hit shapes, drag and drop |
+| Input | `input.yui` | Pointer, key and drop signals, keyboard navigation, `take`, `drag`, a menu, hit shapes, drag and drop |
 | Drawing | `drawing.yui` | Shapes, paints, text, scopes, filters, patterns and markers |
 | Series | `series.yui` | `vertex` lines, areas and bands, `sample`, `min`, `max` and `mean` |
 | Audio | `audio.yui` | The analyzer, the meter and the keyboard painted from what they tell |

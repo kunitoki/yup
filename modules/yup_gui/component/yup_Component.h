@@ -40,6 +40,18 @@ class StyleContext;
 class StyleSheet;
 class StyleState;
 
+/** A sequential or physical direction for keyboard focus navigation. */
+enum class FocusMove
+{
+    next, previous, left, right, up, down
+};
+
+/** Reading order within a visual row. The window defaults to left-to-right. */
+enum class FocusDirection
+{
+    inherit, ltr, rtl
+};
+
 //==============================================================================
 
 /**
@@ -1185,6 +1197,52 @@ public:
      */
     bool getWantsKeyboardFocus() const;
 
+    /** Includes this control in navigation if it accepts keyboard focus (default true).
+        Turning this off still permits clicks and direct requests, and does not exclude children.
+    */
+    void setTabStop (bool enabled);
+    /** Returns the local navigation preference, independent of visibility and eligibility. */
+    bool isTabStop() const noexcept { return ! flags.skipTab; }
+
+    /** Sets the sibling priority. Positive values come first, lowest first; zero uses visual order. */
+    void setFocusOrder (int order);
+    /** Returns the sibling priority, or zero for automatic ordering. */
+    int getFocusOrder() const noexcept { return focusOrder; }
+
+    /** Sets the reading order of children, without changing physical arrow directions. */
+    void setFocusDirection (FocusDirection direction);
+    /** Returns the local preference, which defaults to inherit. */
+    FocusDirection getFocusDirection() const noexcept { return focusDirection; }
+
+    /** Makes this subtree a single Tab stop. Arrows navigate inside and re-entry remembers the last member. */
+    void setFocusGroup (bool enabled);
+    /** Returns whether the subtree is a single stop. */
+    bool isFocusGroup() const noexcept { return flags.focusGroup; }
+    /** Returns the group's last focused member, if still present. */
+    Component* getRememberedFocus() const;
+
+    /** Enables unhandled arrow keys to navigate among descendants without collapsing their Tab stops. */
+    void setSpatialNavigationEnabled (bool enabled);
+    /** Returns the explicit spatial preference. Focus groups also support arrows implicitly. */
+    bool isSpatialNavigationEnabled() const noexcept { return flags.spatialNavigation; }
+
+    /** Returns true for a window root or an active modal navigation boundary. */
+    bool isFocusBoundary() const;
+    /** Finds the destination from this anchor without moving focus. Only sequential moves can wrap. */
+    Component* findKeyboardFocusTarget (FocusMove move, bool wrap = true) const;
+    /** Finds the first or last stop inside this subtree without moving focus. */
+    Component* findKeyboardFocusEntry (bool backwards = false) const;
+    /** Enters this subtree from the host or another scope. Returns false if no stop is available. */
+    bool enterKeyboardFocus (bool backwards = false);
+    /** Moves from the focused member of this subtree, or enters it if focus is elsewhere.
+        Returns whether a destination or an accepting host was found.
+    */
+    bool moveKeyboardFocus (FocusMove move);
+    /** Called on an embedded root at a Tab boundary. Return true if the host accepted focus.
+        The argument is true for backwards traversal.
+    */
+    std::function<bool (bool backwards)> onFocusTraversalExit;
+
     /**
         Set whether clicking this component can make it grab keyboard focus.
 
@@ -1208,6 +1266,9 @@ public:
         Take the focus.
      */
     void takeKeyboardFocus();
+
+    /** Requests focus with an explicit cause, including requests from accessibility adapters. */
+    void takeKeyboardFocus (FocusChangeType cause);
 
     /**
         Leave the focus.
@@ -1922,9 +1983,9 @@ public:
         Called when a key is pressed.
 
         The key goes to the component with the keyboard focus first. When that one does not
-        handle it, it goes to its parent, and so on up to the top-level component, so a
-        focused control never swallows the keys meant for what is around it, such as
-        shortcuts or an on-screen keyboard. Invisible components are skipped, and so are
+        handle it, it goes up the parents to the active modal boundary or window root.
+        Unhandled Tab and Shift+Tab move focus, as do unmodified arrows in a focus group
+        or spatial navigation container. Invisible components are skipped, and so are
         disabled ones and everything inside a disabled parent (see isEnabled()).
 
         @param keys The key press.
@@ -2506,7 +2567,8 @@ private:
     void internalAttachedToNative();
     void internalDetachedFromNative();
 
-    void takeKeyboardFocus (FocusChangeType cause);
+    Component* findFocusReplacement (bool excludeSubtree) const;
+    void relinquishFocus (bool excludeSubtree);
     void handleKeyboardFocusFromClick();
 
     bool dispatchKey (const KeyPress& keys, const Point<float>& position, bool isDown);
@@ -2622,6 +2684,9 @@ private:
     EdgeSpacing<float> paintMargin;
     Point<float> offscreenOrigin;
     ComponentNative::Ptr native;
+    WeakReference<Component> rememberedFocus;
+    int focusOrder = 0;
+    FocusDirection focusDirection = FocusDirection::inherit;
     WeakReference<Component>::Master masterReference;
     MouseListenerList mouseListeners;
     MouseListenerList nestedMouseListeners;
@@ -2672,6 +2737,11 @@ private:
         bool isTransparent : 1;
         bool unclippedRendering : 1;
         bool wantsKeyboardFocus : 1;
+        bool skipTab : 1;
+        bool focusGroup : 1;
+        bool spatialNavigation : 1;
+        bool relinquishingFocus : 1;
+        bool relinquishingSubtree : 1;
         bool clickingDoesNotGrabFocus : 1;
         bool blockSelfMouseEvents : 1;
         bool blockChildrenMouseEvents : 1;

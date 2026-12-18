@@ -79,6 +79,46 @@ Slider { onPress: (e) => if (e.right) { take (); action ("sliderMenu"); } }
 - A component gets keys while it, or one inside it, has the keyboard focus.
   `wantsKeyboardFocus: true` makes a component take it on a click.
 
+## Keyboard navigation
+
+Tab moves forward, Shift+Tab back. The focused control and its parents get
+the key first: a slider can keep its arrows, and `take ()` in `onKeyPress`
+stops automatic navigation. Leave Tab untaken to let the user move on.
+
+```yui
+Row {
+    TextButton { text: "Start"; tabStop: false; onClick: field.focus (); }
+    Row {
+        id: panel;
+        focusDirection: rtl;
+        TextEditor { text: "Third"; }
+        TextEditor { id: field; text: "First"; focusOrder: 1; onReturnKey: panel.moveFocus ("next"); }
+        TextEditor { text: "Second"; }
+    }
+}
+```
+
+Click Start to focus the middle field. Return moves to the right field,
+then Tab visits the left one: the explicit priority comes first, then the
+remaining fields in right-to-left order.
+
+| Property | Effect |
+|---|---|
+| `tabStop` | Defaults to `true`. Set it to `false` to skip this component, not its children. Clicks and direct requests can still focus it. It must want keyboard focus either way. |
+| `focusOrder` | Positive integers come first among siblings, lowest first. Equal priorities and the remaining siblings (`0`) follow visual order, row by row. |
+| `focusDirection` | Reading order for children: `inherit` (default), `ltr` or `rtl`. The root starts left to right. |
+| `focusGroup` | `true` makes the subtree one Tab stop. It remembers its last focused member, otherwise entering at the first or last member according to direction. Use arrows inside and Tab to leave. |
+| `spatialNavigation` | `true` enables unmodified arrows between controls without grouping their Tab stops. Groups already do this. Left and right stay physical in either reading order. |
+
+In handlers, `field.focus ()` requests focus directly. `panel.moveFocus ("next")`
+moves from the focused control inside `panel`, or enters the panel if focus
+is outside. Use a literal `"next"`, `"previous"`, `"left"`, `"right"`, `"up"`
+or `"down"`. Neither call replaces `take ()` or `pass ()`.
+
+Read `focused` in a drawing, or use the [style selectors](styles.md#selectors)
+`:focus` on a control and `:focus-within` on its container. C++ and `.yui`
+components share the same [navigation order](../component-basics.md#keyboard-navigation).
+
 ## The event
 
 A handler names the event to read it, as `e` above, by its fields only: the
@@ -314,7 +354,6 @@ signal->connect (knob, [] (const Array<var>& arguments)
 - A long press is one of the mouse or of one finger. Taps of several fingers
   have no signal.
 - Gestures can't be taken.
-- A handler can't move the keyboard focus.
 - A component with a handler of a signal makes an event object each time the
   signal is emitted, which matters for `onMove` and `onDrag` on many
   components at once.

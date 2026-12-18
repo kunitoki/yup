@@ -48,6 +48,11 @@ struct ComponentIds
     static inline const Identifier palette { "palette" };
     static inline const Identifier hitShape { "hitShape" };
     static inline const Identifier wantsKeyboardFocus { "wantsKeyboardFocus" };
+    static inline const Identifier tabStop { "tabStop" };
+    static inline const Identifier focusOrder { "focusOrder" };
+    static inline const Identifier focusDirection { "focusDirection" };
+    static inline const Identifier focusGroup { "focusGroup" };
+    static inline const Identifier spatialNavigation { "spatialNavigation" };
     static inline const Identifier dropTypes { "dropTypes" };
     static inline const Identifier dropHovered { "dropHovered" };
 };
@@ -354,6 +359,14 @@ void Component::setEnabled (bool shouldBeEnabled)
     if (flags.isDisabled == ! shouldBeEnabled)
         return;
 
+    if (! shouldBeEnabled)
+    {
+        const BailOutChecker checker (this);
+        relinquishFocus (true);
+        if (checker.shouldBailOut() || flags.isDisabled)
+            return;
+    }
+
     flags.isDisabled = ! shouldBeEnabled;
 
     // Inside a disabled parent the effective state of the subtree doesn't change
@@ -427,11 +440,17 @@ void Component::setVisible (bool shouldBeVisible)
     if (flags.isVisible == shouldBeVisible)
         return;
 
-    const bool wasShowing = isShowing();
-
-    flags.isVisible = shouldBeVisible;
-
     auto bailOutChecker = BailOutChecker (this);
+
+    if (! shouldBeVisible)
+    {
+        relinquishFocus (true);
+        if (bailOutChecker.shouldBailOut() || ! flags.isVisible)
+            return;
+    }
+
+    const bool wasShowing = isShowing();
+    flags.isVisible = shouldBeVisible;
 
     if (flags.onDesktop && native != nullptr)
         native->setVisible (shouldBeVisible);
@@ -1227,6 +1246,14 @@ void Component::removeFromDesktop()
     if (! flags.onDesktop)
         return;
 
+    if (! flags.isBeingDeleted)
+    {
+        const BailOutChecker checker (this);
+        relinquishFocus (true);
+        if (checker.shouldBailOut() || ! flags.onDesktop)
+            return;
+    }
+
     flags.onDesktop = false;
 
     // What the subtree keeps of the window is released while its rendering context is there to release it with
@@ -1464,7 +1491,20 @@ void Component::removeChildComponent (int index)
     if (! isPositiveAndBelow (index, children.size()))
         return;
 
-    auto component = children.removeAndReturn (index);
+    auto* component = children[index];
+    if (! flags.isBeingDeleted && component->getNativeComponent() != nullptr)
+    {
+        const BailOutChecker parentChecker (this), childChecker (component);
+        component->relinquishFocus (true);
+        if (parentChecker.shouldBailOut() || childChecker.shouldBailOut())
+            return;
+
+        index = children.indexOf (component);
+        if (index < 0)
+            return;
+    }
+
+    children.remove (index);
 
     if (component->isShowing())
         repaint (component->getPaintBounds().translated (component->getPosition()));
@@ -1774,6 +1814,14 @@ void Component::setWantsKeyboardFocus (bool wantsFocus)
     if (flags.wantsKeyboardFocus == wantsFocus)
         return;
 
+    if (! wantsFocus)
+    {
+        const BailOutChecker checker (this);
+        relinquishFocus (false);
+        if (checker.shouldBailOut() || ! flags.wantsKeyboardFocus)
+            return;
+    }
+
     flags.wantsKeyboardFocus = wantsFocus;
     notifyPropertyChanged (ComponentIds::wantsKeyboardFocus);
 }
@@ -1781,6 +1829,150 @@ void Component::setWantsKeyboardFocus (bool wantsFocus)
 bool Component::getWantsKeyboardFocus() const
 {
     return flags.wantsKeyboardFocus;
+}
+
+void Component::setTabStop (bool enabled)
+{
+    if (enabled == isTabStop())
+        return;
+
+    flags.skipTab = ! enabled;
+    notifyPropertyChanged (ComponentIds::tabStop);
+}
+
+void Component::setFocusOrder (int order)
+{
+    if (order < 0 || order == focusOrder)
+        return;
+
+    focusOrder = order;
+    notifyPropertyChanged (ComponentIds::focusOrder);
+}
+
+void Component::setFocusDirection (FocusDirection direction)
+{
+    if (direction == focusDirection)
+        return;
+
+    focusDirection = direction;
+    notifyPropertyChanged (ComponentIds::focusDirection);
+}
+
+void Component::setFocusGroup (bool enabled)
+{
+    if (flags.focusGroup == enabled)
+        return;
+
+    flags.focusGroup = enabled;
+    rememberedFocus = nullptr;
+    if (enabled && hasFocusWithin() && getNativeComponent() != nullptr)
+        rememberedFocus = getNativeComponent()->getFocusedComponent();
+
+    notifyPropertyChanged (ComponentIds::focusGroup);
+}
+
+void Component::setSpatialNavigationEnabled (bool enabled)
+{
+    if (flags.spatialNavigation == enabled)
+        return;
+
+    flags.spatialNavigation = enabled;
+    notifyPropertyChanged (ComponentIds::spatialNavigation);
+}
+
+static bool focusIsWithin (const Component* scope, const Component* target)
+{
+    for (auto* current = target; current != nullptr; current = current->getParentComponent())
+        if (current == scope)
+            return true;
+
+    return false;
+}
+
+Component* Component::getRememberedFocus() const
+{
+    return focusIsWithin (this, rememberedFocus.get()) ? rememberedFocus.get() : nullptr;
+}
+
+bool Component::isFocusBoundary() const
+{
+    const auto* peer = getNativeComponent();
+    return parentComponent == nullptr || (peer != nullptr && &peer->getFocusBoundary() == this);
+}
+
+bool Component::enterKeyboardFocus (bool backwards)
+{
+    if (getNativeComponent() == nullptr)
+        return false;
+
+    if (auto* target = findKeyboardFocusEntry (backwards))
+    {
+        target->takeKeyboardFocus (FocusChangeType::focusChangedByTraversal);
+        return true;
+    }
+
+    return false;
+}
+
+bool Component::moveKeyboardFocus (FocusMove move)
+{
+    auto* peer = getNativeComponent();
+    if (peer == nullptr)
+        return false;
+
+    const bool sequential = move == FocusMove::next || move == FocusMove::previous;
+    const bool backwards = move == FocusMove::previous;
+    auto* focused = peer->getFocusedComponent();
+    auto& boundary = peer->getFocusBoundary();
+    auto* root = getTopLevelComponent();
+    const bool handOff = sequential && peer->isEmbedded() && root == &boundary;
+
+    if (! focusIsWithin (this, focused) || ! focusIsWithin (&boundary, focused))
+    {
+        if (! sequential)
+            return false;
+
+        if (enterKeyboardFocus (backwards))
+            return true;
+    }
+    else if (auto* target = focused->findKeyboardFocusTarget (move, ! handOff))
+    {
+        if (target != focused)
+            target->takeKeyboardFocus (sequential ? FocusChangeType::focusChangedByTraversal : FocusChangeType::focusChangedByDirection);
+
+        return true;
+    }
+
+    if (handOff && root->onFocusTraversalExit && (this == root || focusIsWithin (this, focused)))
+    {
+        auto exit = root->onFocusTraversalExit;
+        return exit (backwards);
+    }
+
+    return false;
+}
+
+void Component::relinquishFocus (bool excludeSubtree)
+{
+    auto* peer = getNativeComponent();
+    if (peer == nullptr)
+        return;
+
+    auto* focused = peer->getFocusedComponent();
+    if (focused == nullptr || (focused != this && (! excludeSubtree || ! focusIsWithin (this, focused))))
+        return;
+
+    // A focusLost handler may redirect focus, but not back into the branch being removed.
+    const BailOutChecker checker (this);
+    flags.relinquishingFocus = true;
+    flags.relinquishingSubtree = excludeSubtree;
+    auto* replacement = excludeSubtree && focusIsWithin (this, &peer->getFocusBoundary()) ? nullptr : findFocusReplacement (excludeSubtree);
+    peer->setFocusedComponent (replacement, FocusChangeType::focusRestored);
+    if (! checker.shouldBailOut())
+    {
+        flags.relinquishingFocus = false;
+        flags.relinquishingSubtree = false;
+    }
 }
 
 void Component::setClickingGrabFocus (bool shouldGrabFocus)
@@ -2377,6 +2569,11 @@ const ComponentTypeInfo& Component::getClassTypeInfo()
                                  .state (ComponentIds::pressed, &Component::isPressed, false)
                                  .state (ComponentIds::dropHovered, [] (const Component& c) { return c.inputSignals != nullptr && c.inputSignals->isDropHovered(); }, false, "Whether a drag the component takes is over it.")
                                  .property (ComponentIds::wantsKeyboardFocus, &Component::getWantsKeyboardFocus, &Component::setWantsKeyboardFocus, false, "Whether the component takes the keyboard focus, on a click or from code, and so gets the keys.")
+                                 .property (ComponentIds::tabStop, &Component::isTabStop, &Component::setTabStop, true, "Include this focusable control in keyboard navigation.")
+                                 .property (ComponentIds::focusOrder, &Component::getFocusOrder, &Component::setFocusOrder, 0, "Sibling priority, lowest positive number first, then zero in visual order.")
+                                 .enumeration (ComponentIds::focusDirection, { "inherit", "ltr", "rtl" }, &Component::getFocusDirection, &Component::setFocusDirection, "Reading order within each row of children.")
+                                 .property (ComponentIds::focusGroup, &Component::isFocusGroup, &Component::setFocusGroup, false, "One Tab stop with arrow navigation and a remembered member.")
+                                 .property (ComponentIds::spatialNavigation, &Component::isSpatialNavigationEnabled, &Component::setSpatialNavigationEnabled, false, "Navigate children with unhandled arrow keys.")
                                  .property (
                                      ComponentIds::dropTypes,
                                      [] (const Component& c) { return c.inputSignals != nullptr ? c.inputSignals->getDropTypes() : StringArray(); },
@@ -3929,7 +4126,9 @@ void Component::internalTextInput (const String& text)
 
 bool Component::internalKeyStateChanged (const KeyPress& keys, bool isDown)
 {
-    for (auto* component = this; component != nullptr; component = component->parentComponent)
+    const auto* peer = getNativeComponent();
+    const auto* boundary = peer != nullptr ? &peer->getFocusBoundary() : nullptr;
+    for (auto* component = this; component != nullptr; component = component == boundary ? nullptr : component->parentComponent)
     {
         if (! component->isVisible() || ! component->isEnabled())
             continue;
@@ -4012,7 +4211,7 @@ void Component::internalFocusChanged (bool gotFocus)
         component = next;
     }
 
-    if (self == nullptr)
+    if (self == nullptr || flags.isFocused != gotFocus)
         return;
 
     if (gotFocus)
@@ -4407,7 +4606,9 @@ AffineTransform Component::getTransformToScreen() const
 
 bool Component::dispatchKey (const KeyPress& keys, const Point<float>& position, bool isDown)
 {
-    for (auto* component = this; component != nullptr; component = component->parentComponent)
+    const auto* peer = getNativeComponent();
+    const auto* boundary = peer != nullptr ? &peer->getFocusBoundary() : nullptr;
+    for (auto* component = this; component != nullptr; component = component == boundary ? nullptr : component->parentComponent)
     {
         if (! component->isVisible() || ! component->isEnabled())
             continue;

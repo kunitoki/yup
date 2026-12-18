@@ -47,6 +47,17 @@ protected:
     }
 };
 
+TEST_F (YuiWriterTests, RoundTripsFocusNavigationAndHandlerCalls)
+{
+    expectRoundTrip (R"yui(
+        Component {
+            focusGroup: true; focusDirection: rtl; spatialNavigation: true;
+            onKeyPress: (e) => if (e.key == "up") { take (); root.moveFocus ("previous"); }
+            Component { id: field; wantsKeyboardFocus: true; focusOrder: 2; tabStop: false; }
+            TextButton { onClick: field.focus (); }
+        })yui");
+}
+
 TEST_F (YuiWriterTests, PreservesMachineMappingsAndOrderedTransitions)
 {
     expectRoundTrip (R"yui(

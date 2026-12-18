@@ -98,7 +98,7 @@ Row {
         Field {
             name: "Multi line";
             flexGrow: 2;
-            TextEditor { multiLine: true; text: "Several lines of text, wrapped where the editor ends."; flexGrow: 1; }
+            TextEditor { multiLine: true; tabKeySpaces: 4; text: "Tab inserts four spaces. Shift+Tab moves back."; flexGrow: 1; }
             TextEditor { readOnly: true; text: "Read only"; preferredWidth: 96; }
         }
 

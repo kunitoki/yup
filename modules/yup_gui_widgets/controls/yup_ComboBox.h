@@ -213,6 +213,8 @@ public:
     void resized() override;
     /** @internal */
     void mouseDown (const MouseEvent& event) override;
+    /** Up and Down select adjacent items. Space or Return opens the popup. */
+    bool keyDown (const KeyPress& key, const Point<float>& position) override;
     /** @internal */
     void focusGained() override;
     /** @internal */

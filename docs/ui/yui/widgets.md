@@ -96,9 +96,12 @@ drawing Field {
 
 | Widget | Properties a drawing reads | Parts |
 | --- | --- | --- |
-| `TextEditor` | `text`, `readOnly`, `multiLine`, `textBounds`, `caretBounds`, `caretVisible`, `hasSelection`, `scrollOffset` | `selection`, `text`, `caret` |
+| `TextEditor` | `text`, `readOnly`, `multiLine`, `tabKeySpaces`, `textBounds`, `caretBounds`, `caretVisible`, `hasSelection`, `scrollOffset` | `selection`, `text`, `caret` |
 | `CodeEditor` | `gutterWidth`, `textBounds`, and its settings | `content` |
 
+- `TextEditor { multiLine: true; tabKeySpaces: 4; }` inserts four spaces
+  with Tab. The default (`0`) leaves Tab for navigation. Shift+Tab always
+  moves backwards.
 - The parts of a `TextEditor` are where the editor puts them. `caret` paints
   nothing while the caret is hidden, so it needs no `visible`.
 - A `CodeEditor` is one part, `content`: the editor as the theme paints it,

@@ -332,6 +332,8 @@ var describeExpressionsTopic()
                                      "The value of an enumeration is written by its name where one is expected. colors.<name> is a named color of CSS, such as "
                                      "colors.orange. An expression also reads the properties of the component it is in, those of the components and models "
                                      "it names as id.property, palette.<role>, and tokens. A machine exposes its state as root.name. "
+                                     "In handlers, field.focus () requests keyboard focus and panel.moveFocus (\"next\") moves it inside the panel. "
+                                     "Use a string literal: next, previous, left, right, up or down. Use take () to consume the key. "
                                      "Handlers can send (\"machine\", \"event\"), emit (\"event\", value) to a hosting PageSlot, or call "
                                      "slot.push (path), slot.replace (path), slot.pop (), slot.close () and slot.retry ()." },
                           { "docs", "docs/ui/yui/language.md" } });

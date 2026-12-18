@@ -458,7 +458,25 @@ void registerYupGuiBindings (py::module_& m)
 
     py::enum_<FocusChangeType> (m, "FocusChangeType")
         .value ("focusChangedByMouseClick", FocusChangeType::focusChangedByMouseClick)
-        .value ("focusChangedDirectly", FocusChangeType::focusChangedDirectly);
+        .value ("focusChangedDirectly", FocusChangeType::focusChangedDirectly)
+        .value ("focusChangedByTraversal", FocusChangeType::focusChangedByTraversal)
+        .value ("focusChangedByDirection", FocusChangeType::focusChangedByDirection)
+        .value ("focusChangedByAccessibility", FocusChangeType::focusChangedByAccessibility)
+        .value ("focusRestored", FocusChangeType::focusRestored)
+        .value ("nativeActivation", FocusChangeType::nativeActivation);
+
+    py::enum_<FocusMove> (m, "FocusMove")
+        .value ("next", FocusMove::next)
+        .value ("previous", FocusMove::previous)
+        .value ("left", FocusMove::left)
+        .value ("right", FocusMove::right)
+        .value ("up", FocusMove::up)
+        .value ("down", FocusMove::down);
+
+    py::enum_<FocusDirection> (m, "FocusDirection")
+        .value ("inherit", FocusDirection::inherit)
+        .value ("ltr", FocusDirection::ltr)
+        .value ("rtl", FocusDirection::rtl);
 
     // ============================================================================================ yup::ComponentNative
 
@@ -806,6 +824,18 @@ void registerYupGuiBindings (py::module_& m)
         // Keyboard focus
         .def ("setWantsKeyboardFocus", &Component::setWantsKeyboardFocus)
         .def ("getWantsKeyboardFocus", &Component::getWantsKeyboardFocus)
+        .def ("setTabStop", &Component::setTabStop)
+        .def ("isTabStop", &Component::isTabStop)
+        .def ("setFocusOrder", &Component::setFocusOrder)
+        .def ("getFocusOrder", &Component::getFocusOrder)
+        .def ("setFocusDirection", &Component::setFocusDirection)
+        .def ("getFocusDirection", &Component::getFocusDirection)
+        .def ("setFocusGroup", &Component::setFocusGroup)
+        .def ("isFocusGroup", &Component::isFocusGroup)
+        .def ("setSpatialNavigationEnabled", &Component::setSpatialNavigationEnabled)
+        .def ("isSpatialNavigationEnabled", &Component::isSpatialNavigationEnabled)
+        .def ("moveKeyboardFocus", &Component::moveKeyboardFocus)
+        .def ("enterKeyboardFocus", &Component::enterKeyboardFocus, "backwards"_a = false)
         .def ("setClickingGrabFocus", &Component::setClickingGrabFocus)
         .def ("getClickingGrabFocus", &Component::getClickingGrabFocus)
         .def ("takeKeyboardFocus", py::overload_cast<>(&Component::takeKeyboardFocus))

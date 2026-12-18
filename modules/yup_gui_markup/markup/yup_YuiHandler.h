@@ -33,6 +33,8 @@ namespace yup
     @code
     onClick: action ("save");
     onClick: set (params.mode, 2);
+    onClick: field.focus ();
+    onKeyPress: (e) => if (e.key == "down") { take (); panel.moveFocus ("next"); }
     onDoubleClick: edit (knob.value);
     onValueChanged: (v) => action ("gain", v * 2);
     onPicked: (index, name) => { action ("pick", name); root.onChanged (index); }

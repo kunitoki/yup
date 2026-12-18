@@ -456,6 +456,8 @@ void DialogWindow::show (Callback callback)
     updateLayout();
 
     setVisible (true);
+    if (auto* peer = getNativeComponent())
+        peer->setFocusBoundary (*this, true);
     toFront (false);
 
     if (inputEditors.empty())
@@ -511,6 +513,8 @@ void DialogWindow::close()
     });
 
     setVisible (false);
+    if (auto* peer = getNativeComponent())
+        peer->setFocusBoundary (*this, false);
 
     backdrop = nullptr;
     backdropBlur.releaseResources();
@@ -518,14 +522,17 @@ void DialogWindow::close()
     if (auto* owner = std::exchange (attachedOwner, nullptr))
         owner->removeComponentListener (this);
 
+    const WeakReference<Component> restoreParent (attachedParent);
     if (auto* parent = std::exchange (attachedParent, nullptr))
     {
         parent->removeComponentListener (this);
         parent->removeChildComponent (this);
     }
 
-    if (auto* focus = std::exchange (focusToRestore, {}).get())
-        focus->takeKeyboardFocus();
+    if (auto* focus = std::exchange (focusToRestore, {}).get(); focus != nullptr && focus->isShowing() && focus->isEnabled() && focus->getWantsKeyboardFocus())
+        focus->takeKeyboardFocus (FocusChangeType::focusRestored);
+    else if (restoreParent != nullptr)
+        restoreParent->enterKeyboardFocus();
 
     std::erase_if (activeDialogWindows, [this] (const Ptr& dialog)
     {

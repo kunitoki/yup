@@ -477,7 +477,7 @@ private:
                     return;
                 resized();
             }
-            if (! stale() && hadFocus && getParentComponent() != nullptr)
+            if (! stale() && hadFocus && ! enterKeyboardFocus() && ! stale() && getParentComponent() != nullptr)
                 getParentComponent()->takeKeyboardFocus();
             if (stale())
                 return;

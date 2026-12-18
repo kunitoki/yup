@@ -2490,6 +2490,26 @@ YuiBuilder::ApplyOutcome YuiBuilder::applyProperty (Component& component, const 
         }
     }
 
+    // Diagnose constant priorities before the component setter rejects them. Live values are guarded by the setter.
+    if (name == StringRef ("focusOrder"))
+    {
+        auto order = PropertyExpression::compile (component, value.text, type, resolverFor (scope), scope.locals.get(), baseDirectory);
+        if (order.wasOk() && ! order.getReference()->hasInputs())
+        {
+            const auto priority = order.getReference()->evaluate();
+            if (static_cast<int> (priority) < 0)
+            {
+                report (component, name, "focusOrder must be non-negative", value);
+                return ApplyOutcome::failed;
+            }
+            if (! priority.isVoid())
+            {
+                component.setProperty (name, priority);
+                return ApplyOutcome::constant;
+            }
+        }
+    }
+
     // What a stand-in does not declare is of the custom component it stands for: nothing tells what that one declares
     const auto isOfCustom = descriptor == nullptr && standIns.contains (&component);
     bool isLive = false;
@@ -2723,6 +2743,7 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             send,
             emitToHost,
             navigate,
+            focus,
             write,
             emitSignal,
             edit,
@@ -2736,6 +2757,7 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
         Kind kind = Kind::action;
         String actionName;
         WeakReference<Component> target;
+        std::optional<FocusMove> focusMove;
 
         // The signal emitted, or the property written, edited or dragged
         Identifier name;
@@ -3003,6 +3025,39 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             step.name = Identifier (call.name);
             emitted = findDeclaredSignal (*target, step.name);
 
+            if (emitted == nullptr && (call.name == "focus" || call.name == "moveFocus"))
+            {
+                if (dynamic_cast<BindingModel*> (target) != nullptr)
+                    return fail (callee + " requires a component");
+
+                step.target = target;
+                step.kind = Step::Kind::focus;
+                if (call.name == "focus")
+                    return call.arguments.empty() || fail (callee + " expects no arguments");
+
+                if (call.arguments.size() != 1 || call.arguments[0].getKind() != Expression::Kind::constant
+                    || ! call.arguments[0].getConstantValue().isString())
+                    return fail (callee + " expects one direction as a string");
+
+                const auto direction = call.arguments[0].getConstantValue().toString();
+                if (direction == "next")
+                    step.focusMove = FocusMove::next;
+                else if (direction == "previous")
+                    step.focusMove = FocusMove::previous;
+                else if (direction == "left")
+                    step.focusMove = FocusMove::left;
+                else if (direction == "right")
+                    step.focusMove = FocusMove::right;
+                else if (direction == "up")
+                    step.focusMove = FocusMove::up;
+                else if (direction == "down")
+                    step.focusMove = FocusMove::down;
+                else
+                    return fail (callee + " expects next, previous, left, right, up or down");
+
+                return true;
+            }
+
             if (emitted == nullptr && dynamic_cast<YuiPageSlot*> (target) != nullptr
                 && (call.name == "push" || call.name == "replace" || call.name == "pop" || call.name == "close" || call.name == "retry"))
             {
@@ -3035,6 +3090,10 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
 
             if (compiled.failed())
                 return fail (compiled.getErrorMessage());
+
+            if (step.kind == Step::Kind::write && step.name == StringRef ("focusOrder") && dynamic_cast<BindingModel*> (step.target.get()) == nullptr
+                && ! compiled.getReference()->hasInputs() && static_cast<int> (compiled.getReference()->evaluate()) < 0)
+                return fail ("focusOrder must be non-negative");
 
             if (step.kind == Step::Kind::emitToHost && argIndex == 1)
             {
@@ -3322,6 +3381,16 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
                     {
                         const auto forward = owner.emitToHost;
                         forward (callArguments);
+                    }
+                }
+                else if (step.kind == Step::Kind::focus)
+                {
+                    if (auto* target = step.target.get(); target != nullptr && ! owner.isBuilding)
+                    {
+                        if (step.focusMove)
+                            target->moveKeyboardFocus (*step.focusMove);
+                        else
+                            target->takeKeyboardFocus();
                     }
                 }
                 else if (step.kind == Step::Kind::navigate)

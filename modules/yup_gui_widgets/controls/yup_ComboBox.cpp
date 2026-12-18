@@ -313,9 +313,8 @@ void ComboBox::setSelectedId (int newItemId, NotificationType notification)
             selectedItemId = newItemId;
             updateDisplayText();
 
-            sendSelectionChanged (notification);
-
             repaint();
+            sendSelectionChanged (notification);
         }
     }
 }
@@ -420,6 +419,39 @@ void ComboBox::mouseDown (const MouseEvent& event)
 }
 
 //==============================================================================
+
+bool ComboBox::keyDown (const KeyPress& key, const Point<float>&)
+{
+    if (! isEnabled() || items.isEmpty() || isPopupShown()
+        || key.getModifiers().testFlags (KeyModifiers::shiftMask | KeyModifiers::controlMask | KeyModifiers::commandMask | KeyModifiers::altMask | KeyModifiers::superMask))
+        return false;
+
+    const auto code = key.getKey();
+    if (code == KeyPress::spaceKey || code == KeyPress::enterKey || code == KeyPress::kpEnterKey)
+    {
+        showPopup();
+        return true;
+    }
+
+    if (code != KeyPress::upKey && code != KeyPress::downKey)
+        return false;
+
+    const auto step = code == KeyPress::downKey ? 1 : -1;
+    auto index = getSelectedItemIndex();
+    if (index < 0 && step < 0)
+        index = items.size();
+
+    for (index += step; isPositiveAndBelow (index, items.size()); index += step)
+    {
+        if (! items.getReference (index).isSeparator)
+        {
+            setSelectedItemIndex (index);
+            break;
+        }
+    }
+
+    return true;
+}
 
 void ComboBox::focusGained()
 {

@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### UI
 
+- Tab and Shift+Tab navigate controls in visual or explicit order. C++ and `.yui` support nested focus groups and optional arrow navigation. A focused `ComboBox` accepts Up and Down to select items and Space or Return to open its menu.
 - `yup_add_yui_resources` can `PRECOMPILE` `.yui` files and their imports into binary DataTrees for faster loading.
 - **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
 - YUI state machines drive styles and animations from model values, and `PageSlot` opens runtime `.yui` panels with Back history.

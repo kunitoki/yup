@@ -2939,6 +2939,66 @@ TEST_F (YuiBuilderTests, AHandlerReadsTheEventOfAPointerSignalAndChoosesWhatToRu
     EXPECT_TRUE (static_cast<bool> (clickEvent["left"]));
 }
 
+TEST_F (YuiBuilderTests, BindsFocusOrderAndTabParticipation)
+{
+    DataTree tree ("settings");
+    tree.beginTransaction().setProperty ("priority", 2);
+    DataTreeBindingProvider settings (tree, nullptr);
+    YuiBuilder builder;
+    builder.setModel ("params", settings);
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            focusDirection: rtl;
+            focusGroup: true;
+            spatialNavigation: true;
+            focusOrder: params.priority;
+            tabStop: params.priority > 0;
+        })yui")).wasOk());
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    auto* root = builder.getRoot();
+    EXPECT_EQ (root->getFocusDirection(), FocusDirection::rtl);
+    EXPECT_TRUE (root->isFocusGroup());
+    EXPECT_TRUE (root->isSpatialNavigationEnabled());
+    EXPECT_EQ (root->getFocusOrder(), 2);
+    EXPECT_TRUE (root->isTabStop());
+
+    tree.beginTransaction().setProperty ("priority", -1);
+    EXPECT_EQ (root->getFocusOrder(), 2);
+    EXPECT_FALSE (root->isTabStop());
+
+    tree.beginTransaction().setProperty ("priority", 0);
+    EXPECT_EQ (root->getFocusOrder(), 0);
+    EXPECT_FALSE (root->isTabStop());
+}
+
+TEST_F (YuiBuilderTests, ReportsInvalidFocusPropertiesAndCalls)
+{
+    RecordingProvider provider;
+    YuiBuilder builder;
+    builder.setModel ("params", provider);
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            focusOrder: 1 - 2;
+            focusDirection: sideways;
+            focused: true;
+            Component { onClick: set (self.focusOrder, -1); }
+            Component { onClick: params.focus (); }
+            Component { onClick: self.focus (1); }
+            Component { onClick: root.moveFocus (); }
+            Component { onClick: root.moveFocus ("back"); }
+            Component { onClick: root.moveFocus (42); }
+        })yui")).wasOk());
+    const auto diagnostics = DataTreeDiagnostic::join (builder.getDiagnostics());
+    ASSERT_EQ (builder.getDiagnostics().size(), 9u) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("focusOrder must be non-negative")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("expected one of inherit, ltr, rtl")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("read-only")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("params.focus")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("self.focus expects no arguments")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("root.moveFocus expects")) << diagnostics;
+}
+
 TEST_F (YuiBuilderTests, ReportsTheCallsAHandlerOfAPointerSignalCantMake)
 {
     YuiBuilder builder;

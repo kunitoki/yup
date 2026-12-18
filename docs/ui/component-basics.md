@@ -908,7 +908,7 @@ component whose focus changed is notified, along with what caused the change:
 ```cpp
 void MyPanel::focusOfChildComponentChanged (Component* child, FocusChangeType cause) override
 {
-    ignoreUnused (cause); // focusChangedByMouseClick or focusChangedDirectly
+    ignoreUnused (cause);
 
     setHighlighted (child->hasKeyboardFocus());
 }
@@ -917,6 +917,85 @@ void MyPanel::focusOfChildComponentChanged (Component* child, FocusChangeType ca
 Moving the focus between two components notifies the ancestors of both, so a
 shared ancestor is called twice: once with the component that lost the focus and
 once with the one that gained it.
+
+### Keyboard navigation
+
+Tab visits visible, enabled components that want keyboard focus and have
+non-empty bounds. Shift+Tab follows the same route backwards. A component
+can still take focus directly or on a click without being a Tab stop:
+
+```cpp
+searchShortcut.setTabStop (false);
+nameField.setFocusOrder (1);
+addressField.setFocusOrder (2);
+form.setFocusDirection (yup::FocusDirection::rtl);
+form.moveKeyboardFocus (yup::FocusMove::next);
+```
+
+Each sibling subtree stays together. Positive orders come first, lowest
+first, then automatic order (`0`). Ties follow the layout in rows, from
+the top down. The direction within a row is inherited from the container
+and defaults to left to right. Setting the order on a container moves its
+whole subtree; skipping the container itself does not skip its children.
+
+`moveKeyboardFocus` starts at the focused member of the subtree, or enters
+it if focus is elsewhere. To preview a move without taking focus, call
+`findKeyboardFocusTarget` on the starting control, or `findKeyboardFocusEntry`
+on a container to find its first or last stop.
+
+```cpp
+toolbar.setFocusGroup (true);
+panel.setSpatialNavigationEnabled (true);
+```
+
+A group is one Tab stop. Tab enters at the last focused member, or the
+first member on forward entry and the last on reverse entry if there's no
+valid memory. Tab from any member leaves the group. Groups can nest.
+Use the arrows to move between members. Enabling spatial navigation on
+an ordinary panel adds arrow navigation without combining its Tab stops.
+Arrows follow physical directions even in a right-to-left layout. At an
+edge they try the enclosing navigation area rather than wrapping.
+
+The focused control and its parents get [first use of the key](#keyboard-input).
+Only unhandled Tab, Shift+Tab and unmodified arrows navigate. For instance,
+`TextEditor` keeps the arrows for its caret but leaves Tab and Shift+Tab
+for navigation by default. In an editable multiline field, call
+`editor.setTabKeySpaces (4)` to insert four spaces with Tab. Shift+Tab
+still moves backwards. Set the count to `0` to restore navigation.
+Tabs in pasted text display as single spaces without changing the text.
+In a `ComboBox`, Up and Down
+select items, skipping separators, and Space or Return opens the menu.
+A handler that moves focus doesn't cause a second automatic move.
+
+Tab wraps in a standalone window and stays inside the active modal dialog.
+Keys bubble up to the dialog, not to controls behind it.
+At the edge of an embedded window, the host must transfer focus itself.
+Set the callback on the embedded root component:
+
+```cpp
+embedded.onFocusTraversalExit = [&host] (bool backwards)
+{
+    return host.moveToAdjacentControl (backwards); // supplied by the host
+};
+```
+
+Return `true` only if the host accepted the transfer. Otherwise focus stays
+put. When the host tabs back into the embedded window, call
+`embedded.enterKeyboardFocus (backwards)` with `false` to enter at the
+first stop or `true` to enter at the last.
+
+### Observing keyboard focus
+
+Use `ComponentNative::onKeyboardFocusChanged` to observe a window's
+committed changes on the message thread. It receives weak references to
+the previous and current controls and a `FocusChangeType`. Either control
+may be absent, for example when the window loses or regains focus.
+
+An accessibility adapter can request keyboard focus with
+`control.takeKeyboardFocus (yup::FocusChangeType::focusChangedByAccessibility)`.
+This follows the same visibility, enabled and modal checks as a direct
+request. Keep screen-reader exploration separate: reading a label should
+not move the keyboard or interrupt text entry.
 
 ### Keyboard input
 
