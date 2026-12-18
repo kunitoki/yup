@@ -263,7 +263,11 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
     String name;
     Usage usage;
 
-    if (element.isValid() && element.getType().toString() == "bind"
+    if (element.isValid() && element.getType().toString() == "machine" && diagnostic.message.startsWith ("Unknown model property '"))
+    {
+        name = element.getProperty ("value").toString();
+    }
+    else if (element.isValid() && element.getType().toString() == "bind"
         && (diagnostic.message.contains ("unknown element '") || diagnostic.message.contains ("has no property '")))
     {
         // A link: the property it links tells what the one of the model is
@@ -283,7 +287,8 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
         const auto text = element.isValid() && diagnostic.property.isValid() ? element.getProperty (diagnostic.property).toString() : String();
 
         // The condition of an `if` is read as holding or not
-        const auto expected = element.isValid() && element.getType().toString() == "if" ? Expected { Reading::boolean } : expectedBy (set);
+        const auto condition = element.isValid() && (element.getType().toString() == "if" || (element.getType().toString() == "transition" && diagnostic.property == Identifier ("when")));
+        const auto expected = condition ? Expected { Reading::boolean } : expectedBy (set);
 
         if (auto parsed = Expression::parse (text); parsed.wasOk())
             findUsage (parsed.getReference(), name.upToFirstOccurrenceOf (".", false, false) + "." + name.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (".", false, false), expected, usage);
@@ -318,6 +323,19 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
         return std::nullopt;
 
     auto sample = sampleOf (usage.reading);
+
+    if (element.isValid() && element.getType().toString() == "machine")
+        for (const auto& state : element)
+            if (state.getProperty ("name") == element.getProperty ("initial"))
+            {
+                const auto literal = state.getProperty ("value").toString().trim();
+                if (literal == "true" || literal == "false")
+                    sample = literal == "true";
+                else if (literal.isQuotedString())
+                    sample = literal.unquoted();
+                else
+                    sample = literal.getLargeIntValue();
+            }
 
     // The end of a repeat is given one turn, so what its body reads is found too
     if (element.isValid() && element.getType().toString() == "repeat" && ! usage.isList && usage.reading != Reading::boolean && usage.reading != Reading::text)

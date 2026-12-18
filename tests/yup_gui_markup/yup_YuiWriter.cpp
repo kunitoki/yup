@@ -47,6 +47,26 @@ protected:
     }
 };
 
+TEST_F (YuiWriterTests, PreservesMachineMappingsAndOrderedTransitions)
+{
+    expectRoundTrip (R"yui(
+        machine job {
+            initial: idle;
+            value <=> work.phase;
+            state idle {
+                value: "waiting";
+                transition busy { event: start; when: work.ready; onTransition: set (work.sent, true); }
+            }
+            state busy {
+                value: "running";
+                onExit: { action ("log"); set (work.sent, false); }
+                transition idle { finished: lamp.pulse; }
+                transition idle { after: 2s; }
+            }
+        }
+        Label { id: lamp; text: root.job; })yui");
+}
+
 TEST_F (YuiWriterTests, WritesDocumentsInTheCanonicalLayout)
 {
     const auto document = parse (R"yui(

@@ -1,0 +1,5 @@
+Row {
+    gap: 8;
+    Label { text: "Preset: " + demo.preset; flexGrow: 1; }
+    TextButton { text: "Done"; onClick: emit ("done"); }
+}

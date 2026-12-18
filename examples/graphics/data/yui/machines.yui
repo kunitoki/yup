@@ -1,0 +1,136 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Machines: a simulated loop recorder. Record and Stop send events. The bottom row
+// writes the model instead, selecting a state without taking a transition.
+machine transport {
+    initial: idle;
+    value <=> demo.mode;
+
+    state idle {
+        value: 0;
+        transition counting { event: record; }
+    }
+    state counting {
+        value: 1;
+        transition idle { event: stop; }
+        transition recording { after: 1500ms; }
+    }
+    state recording {
+        value: 2;
+        transition idle { event: stop; }
+        transition playing { finished: wave.sweep; when: autoPlay.checked; }
+        transition idle { finished: wave.sweep; }
+    }
+    state playing {
+        value: 3;
+        transition idle { event: stop; }
+    }
+}
+
+style {
+    #wave { drawing: Waveform; tone: palette.textMuted; beats: 0; progress: 0; transition: tone 200ms; }
+    :root[transport=counting] #wave { tone: #e8a23b; animation: countIn 1.5s linear; }
+    :root[transport=recording] #wave { tone: #f2516a; animation: sweep 4s linear forwards; }
+    :root[transport=playing] #wave { tone: #2eb88a; animation: sweep 4s linear infinite; }
+
+    @keyframes countIn {
+        from { beats: 3; }
+        to { beats: 0; }
+    }
+    @keyframes sweep {
+        from { progress: 0; }
+        to { progress: 1; }
+    }
+
+    .caption { textFillColor: palette.textMuted; }
+    .states > TextButton {
+        backgroundColor: palette.surfaceRaised; textColor: palette.text;
+        transition: backgroundColor 160ms, textColor 160ms;
+    }
+    :root[transport=idle] #idle,
+    :root[transport=counting] #counting,
+    :root[transport=recording] #recording,
+    :root[transport=playing] #playing { backgroundColor: palette.accent; textColor: palette.onAccent; }
+}
+
+drawing Waveform {
+    property tone: color = palette.textMuted;
+    property beats: number = 0;
+    property progress: number = 0;
+
+    let plot: bounds.reduced (16);
+    let slot: plot.width / 64;
+    let head: plot.x + progress * plot.width;
+
+    rect { bounds: bounds; cornerRadius: 12; fill: palette.surface; stroke: tone; strokePosition: inside; }
+    repeat i in 0 .. 64 {
+        let x: plot.x + (i + 0.5) * slot;
+        let level: 0.1 + 0.8 * abs (sin (i * 0.28) * cos (i * 1.17));
+        let h: level * plot.height;
+
+        rect { bounds: rect (x - slot * 0.33, plot.centerY - h / 2, slot * 0.66, h); cornerRadius: slot * 0.33;
+               fill: tone; opacity: beats > 0 ? 0.1 : x < head ? 1 : 0.35; }
+    }
+    text { bounds: plot; text: format ("%.0f", ceil (beats)); font: defaultFont.withHeight (plot.height * 0.7);
+           fill: tone; visible: beats > 0; }
+    line { from: point (head, plot.y); to: point (head, plot.bottom); stroke: tone; strokeWidth: 2;
+           cap: round; visible: progress > 0; }
+}
+
+Column {
+    padding: 12;
+    gap: 10;
+
+    Row {
+        preferredHeight: 28;
+        Label { text: "Simulated looper"; textHeightProportion: 0.7; flexGrow: 1; }
+        Label { text: upper (root.transport); justification: centerRight; }
+    }
+
+    Component { id: wave; flexGrow: 1; }
+    Label {
+        class: caption; justification: center;
+        text: root.transport == "idle" ? "Press Record for a three-beat count-in."
+            : root.transport == "counting" ? "Recording starts after 1.5 seconds."
+            : root.transport == "playing" ? "The sweep repeats until you press Stop."
+            : autoPlay.checked ? "The loop will play when the sweep ends." : "The looper will stop when the sweep ends.";
+    }
+
+    Row {
+        gap: 8; preferredHeight: 34;
+        TextButton { id: record; text: "Record"; flexGrow: 1; enabled: root.transport == "idle"; onClick: send ("transport", "record"); }
+        TextButton { id: stop; text: "Stop"; flexGrow: 1; enabled: root.transport != "idle"; onClick: send ("transport", "stop"); }
+        ToggleButton { id: autoPlay; text: "Auto-play"; checked: true; flexGrow: 1; }
+    }
+
+    Row {
+        Label { text: "Jump to a state"; flexGrow: 1; }
+        Label { class: caption; text: format ("demo.mode = %d", demo.mode); justification: centerRight; }
+    }
+    Row {
+        class: states; gap: 6; preferredHeight: 32;
+        TextButton { id: idle; text: "Idle"; flexGrow: 1; onClick: set (demo.mode, 0); }
+        TextButton { id: counting; text: "Count-in"; flexGrow: 1; onClick: set (demo.mode, 1); }
+        TextButton { id: recording; text: "Recording"; flexGrow: 1; onClick: set (demo.mode, 2); }
+        TextButton { id: playing; text: "Playing"; flexGrow: 1; onClick: set (demo.mode, 3); }
+    }
+}

@@ -46,6 +46,9 @@ void registerYuiComponentTypes()
 {
     registerBuiltInComponentTypes();
 
+    static std::once_flag pagesOnce;
+    std::call_once (pagesOnce, [] { ComponentTypeRegistry::getInstance().registerDefaultType (YuiPageSlot::getClassTypeInfo()); });
+
 #if YUP_MODULE_AVAILABLE_yup_gui_widgets
     static std::once_flag widgetsOnce;
     std::call_once (widgetsOnce, registerGuiWidgetsComponentTypes);
@@ -535,9 +538,26 @@ Result YuiBuilder::build (const DataTree& document)
         }
     }
 
-    const auto checked = root.isValid() && detail::isYuiComponentElement (root)
-                           ? checkTypes (root)
-                           : report ("The document has no root component", document);
+    auto checked = root.isValid() && detail::isYuiComponentElement (root)
+                     ? checkTypes (root)
+                     : report ("The document has no root component", document);
+
+    std::shared_ptr<Machines> nextMachines;
+    if (checked.wasOk() && document.getType() == Identifier ("yui"))
+    {
+        for (const auto& block : document)
+        {
+            if (block.getType() != Identifier ("machine"))
+                continue;
+
+            if (nextMachines == nullptr)
+                nextMachines = std::make_shared<Machines> (*this);
+
+            checked = nextMachines->add (block, *resolveType (root.getType()).getValue());
+            if (checked.failed())
+                break;
+        }
+    }
 
     if (checked.failed())
     {
@@ -557,6 +577,16 @@ Result YuiBuilder::build (const DataTree& document)
     }
 
     const ScopedValueSetter<bool> building (isBuilding, true);
+    if (machines != nullptr)
+        machines->observer.clear();
+    machines = std::move (nextMachines);
+    if (machines != nullptr)
+        for (const auto& block : document)
+            if (block.getType() == Identifier ("style"))
+                for (const auto& child : block)
+                    if (child.getType() == Identifier ("keyframes"))
+                        machines->keyframes.add (child.getProperty ("name").toString());
+
     const auto numDeclarationDiagnostics = static_cast<std::ptrdiff_t> (diagnostics.size());
 
     // What was waiting to be applied is: the tree and the ranges are read as they are now
@@ -632,6 +662,8 @@ Result YuiBuilder::build (const DataTree& document)
 
             // The tree exists before any value is applied, so expressions can reference any element
             applyValues (std::exchange (applied, {}));
+            if (machines != nullptr)
+                machines->connect (scope);
 
             // Children go first, so that no parent is destroyed while still holding them
             while (! previousComponents.empty())
@@ -660,13 +692,39 @@ Result YuiBuilder::build (const DataTree& document)
     return Result::ok();
 }
 
+void YuiBuilder::scheduleUpdate()
+{
+    if (! isBuilding)
+        changeUpdater->triggerAsyncUpdate();
+}
+
 void YuiBuilder::applyPendingChanges()
 {
+    if (isBuilding || (machines != nullptr && machines->flushing))
+        return;
+
+    if (auto active = machines)
+    {
+        active->flush();
+        if (active->lifetime.expired())
+            return;
+    }
+
     // A change of the tree is the one applied: the build it leads to makes the components of the repeats again too
     const auto hasTreeChange = std::exchange (hasPendingTreeChange, false);
 
     if (! hasTreeChange && ! std::exchange (hasPendingRangeChange, false))
+    {
+        if (pageSlots.empty())
+            return;
+
+        const auto scope = scopes.front()->weak_from_this();
+        applyPages();
+        if (! scope.expired())
+            if (auto active = machines)
+                active->flush();
         return;
+    }
 
     changeUpdater->cancelPendingUpdate();
 
@@ -747,6 +805,9 @@ bool YuiBuilder::bindRanges()
 
 void YuiBuilder::clear()
 {
+    if (machines != nullptr)
+        machines->observer.clear();
+    machines.reset();
     if (treeWatcher != nullptr)
         treeWatcher->detachAll();
 
@@ -791,6 +852,9 @@ void YuiBuilder::clear()
    tracked again, both ended by endSuspendedPresses() when the build made nothing for them. */
 void YuiBuilder::resetBindings (bool keepsPresses)
 {
+    pageSlots.clear();
+    if (machines != nullptr)
+        machines->observer.clear();
     bindings.clear();
     bindings.clearDiagnostics();
     pending.clear();
@@ -920,14 +984,34 @@ void YuiBuilder::setFallbackAction (FallbackAction action)
     fallbackAction = std::move (action);
 }
 
+void YuiBuilder::invokeAction (const String& name, const Array<var>& arguments)
+{
+    if (const auto found = actions.find (name); found != actions.end())
+    {
+        const auto action = found->second;
+        action (arguments);
+    }
+    else if (fallbackAction != nullptr)
+    {
+        const auto action = fallbackAction;
+        action (name, arguments);
+    }
+}
+
 void YuiBuilder::setModel (const String& name, BindingProvider& provider)
 {
     models[name] = std::make_unique<BindingModel> (provider);
+    for (const auto& component : pageSlots)
+        if (auto* slot = component.get())
+            static_cast<YuiPageSlot*> (slot)->updateModel (name, &provider);
 }
 
 void YuiBuilder::removeModel (const String& name)
 {
     models.erase (name);
+    for (const auto& component : pageSlots)
+        if (auto* slot = component.get())
+            static_cast<YuiPageSlot*> (slot)->updateModel (name, nullptr);
 }
 
 void YuiBuilder::setComponentInitializer (ComponentInitializer initializer)
@@ -1433,6 +1517,8 @@ Component& YuiBuilder::createComponent (const DataTree& element, Component* pare
             placeChild (*parent, *component, isReused);
 
         components.push_back ({ key, parent, &type, std::move (created), turn, previousId, std::move (factory) });
+        if (auto* slot = dynamic_cast<YuiPageSlot*> (component))
+            pageSlots.emplace_back (slot);
 
         // The components made under the root can look for what builds them from here on
         if (parent == nullptr && onRootCreated != nullptr)
@@ -1941,7 +2027,7 @@ void YuiBuilder::applyFunctions (Component& root)
 
 void YuiBuilder::applyTokens (Component& root, Scope& scope)
 {
-    if (tokens.empty())
+    if (tokens.empty() && machines == nullptr)
         return;
 
     std::vector<ComponentProperty> properties;
@@ -1970,7 +2056,10 @@ void YuiBuilder::applyTokens (Component& root, Scope& scope)
         properties.push_back (std::move (property));
     }
 
-    // The tokens extend the type of the root, so they read and cascade like any of its properties
+    if (machines != nullptr)
+        machines->prepare (scope, properties);
+
+    // Tokens and document states extend the type of the root
     tokensInfo = std::make_unique<ComponentTypeInfo> (root.getTypeInfo().getTypeName(), &root.getTypeInfo(), std::move (properties));
     root.setTypeInfo (tokensInfo.get());
 
@@ -2483,9 +2572,16 @@ void YuiBuilder::applyLink (Component& component, const Value& link, Scope& scop
     if (model != nullptr)
         model->ensureProperty (sourceProperty);
 
-    if (source->getTypeInfo().findProperty (sourceProperty) == nullptr)
+    const auto* sourceDescriptor = source->getTypeInfo().findProperty (sourceProperty);
+    if (sourceDescriptor == nullptr)
     {
         report (component, name, source->getTypeInfo().getTypeName().toString() + " has no property '" + sourceProperty.toString() + "'", link);
+        return;
+    }
+
+    if (sourceDescriptor->isReadOnly())
+    {
+        report (component, name, "'" + path + "' is read-only", link);
         return;
     }
 
@@ -2624,6 +2720,9 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
         enum class Kind
         {
             action,
+            send,
+            emitToHost,
+            navigate,
             write,
             emitSignal,
             edit,
@@ -2748,6 +2847,28 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
 
             step.actionName = call.arguments[0].getConstantValue().toString();
             firstArgument = 1;
+        }
+        else if (isBare && call.name == "send")
+        {
+            if (call.arguments.size() != 2 || call.arguments[0].getKind() != Expression::Kind::constant
+                || ! call.arguments[0].getConstantValue().isString())
+                return fail ("send expects a machine name as a string and an event name");
+
+            step.actionName = call.arguments[0].getConstantValue().toString();
+            if (machines == nullptr || machines->find (step.actionName) == nullptr)
+                return fail ("Unknown machine '" + step.actionName + "'");
+
+            step.kind = Step::Kind::send;
+            writtenType = Type::string;
+            firstArgument = 1;
+        }
+        else if (isBare && call.name == "emit")
+        {
+            if (call.arguments.empty() || call.arguments.size() > 2)
+                return fail ("emit expects an event name and an optional value");
+
+            step.kind = Step::Kind::emitToHost;
+            writtenType = Type::string;
         }
         else if (isBare && call.name == "set")
         {
@@ -2882,10 +3003,20 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
             step.name = Identifier (call.name);
             emitted = findDeclaredSignal (*target, step.name);
 
-            if (emitted == nullptr)
+            if (emitted == nullptr && dynamic_cast<YuiPageSlot*> (target) != nullptr
+                && (call.name == "push" || call.name == "replace" || call.name == "pop" || call.name == "close" || call.name == "retry"))
+            {
+                const auto needsPath = call.name == "push" || call.name == "replace";
+                if (call.arguments.size() != (needsPath ? 1u : 0u))
+                    return fail (callee + (needsPath ? " expects a page path" : " expects no arguments"));
+                writtenType = Type::string;
+                step.kind = Step::Kind::navigate;
+            }
+            else if (emitted == nullptr)
                 return fail ("'" + callee + "' is not a signal declared by a component");
+            else
+                step.kind = Step::Kind::emitSignal;
 
-            step.kind = Step::Kind::emitSignal;
             step.target = target;
         }
 
@@ -2894,7 +3025,7 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
         for (std::size_t i = firstArgument; i < call.arguments.size(); ++i)
         {
             const auto argIndex = i - firstArgument;
-            auto type = step.kind == Step::Kind::startDrag && argIndex > 0 ? std::nullopt : writtenType;
+            auto type = (step.kind == Step::Kind::startDrag || step.kind == Step::Kind::emitToHost) && argIndex > 0 ? std::nullopt : writtenType;
 
             if (emitted != nullptr && argIndex < emitted->arguments.size())
                 if (const auto declared = emitted->arguments[argIndex].type; ComponentProperty::isExpressionType (declared))
@@ -2904,6 +3035,13 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
 
             if (compiled.failed())
                 return fail (compiled.getErrorMessage());
+
+            if (step.kind == Step::Kind::emitToHost && argIndex == 1)
+            {
+                const auto payload = compiled.getReference()->getType();
+                if (payload != Type::string && payload != Type::integer && payload != Type::number && payload != Type::boolean)
+                    return fail ("emit takes a string, number or boolean payload");
+            }
 
             step.values.push_back (std::move (compiled.getReference()));
         }
@@ -2990,6 +3128,9 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
 
     signal.connect (component, [this, locals, events, numArguments, indices, source = WeakReference<Component> (&component), madeFor = scope.weak_from_this(), steps = std::shared_ptr<const std::vector<Step>> (std::move (steps))] (const Array<var>& signalArguments)
     {
+        if (madeFor.expired() || (isBuilding && (machines != nullptr || emitToHost != nullptr)))
+            return;
+
         // A call may have the document built again, which destroys this function while it runs: what it reads is held here
         auto& owner = *this;
         const auto heldLocals = locals;
@@ -3170,15 +3311,27 @@ void YuiBuilder::connectHandler (Component& component, const ComponentSignal& si
                     if (auto* target = step.target.get())
                         owner.emit (*target, step.name, callArguments);
                 }
-                else if (const auto found = owner.actions.find (step.actionName); found != owner.actions.end())
+                else if (step.kind == Step::Kind::send)
                 {
-                    const auto action = found->second;
-                    action (callArguments);
+                    if (! owner.isBuilding && owner.machines != nullptr)
+                        owner.machines->send (step.actionName, callArguments[0].toString());
                 }
-                else if (owner.fallbackAction != nullptr)
+                else if (step.kind == Step::Kind::emitToHost)
                 {
-                    const auto action = owner.fallbackAction;
-                    action (step.actionName, callArguments);
+                    if (! owner.isBuilding && owner.emitToHost != nullptr)
+                    {
+                        const auto forward = owner.emitToHost;
+                        forward (callArguments);
+                    }
+                }
+                else if (step.kind == Step::Kind::navigate)
+                {
+                    if (auto* slot = dynamic_cast<YuiPageSlot*> (step.target.get()); slot != nullptr && ! owner.isBuilding)
+                        slot->request (step.name.toString(), step.values.empty() ? String() : callArguments[0].toString());
+                }
+                else
+                {
+                    owner.invokeAction (step.actionName, callArguments);
                 }
             }
 

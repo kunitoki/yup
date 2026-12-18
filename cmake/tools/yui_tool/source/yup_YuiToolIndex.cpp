@@ -534,7 +534,7 @@ void YuiToolIndex::readSymbols (const YuiToolBlock& block)
             for (size_t i = 1; i < header.size() && header[i].name != "in"; ++i)
                 symbols.push_back ({ header[i].name, "local", {}, block.start, block.end, header[i].offset, &block, block.open + 1, block.end });
         }
-        else if (keyword == "component" || keyword == "palette" || keyword == "drawing" || keyword == "shader"
+        else if (keyword == "machine" || keyword == "state" || keyword == "component" || keyword == "palette" || keyword == "drawing" || keyword == "shader"
                  || keyword == "pattern" || keyword == "marker" || block.header.startsWith ("@keyframes"))
         {
             const auto kind = header[0].name;
@@ -858,7 +858,7 @@ public:
             for (const auto& symbol : source.index->getSymbols())
             {
                 // Uniforms, drawing inputs and palette roles can also be set outside their lexical owner.
-                const auto external = symbol.kind == "color" || symbol.kind == "class"
+                const auto external = symbol.kind == "color" || symbol.kind == "class" || symbol.kind == "state"
                                    || (symbol.kind == "property" && symbol.owner->getKeyword() != "component")
                                    || (symbol.kind == "id" && idScope (symbol.owner)->getKeyword() == "drawing");
                 bindings.push_back ({ &source, &symbol, {}, ! external });
@@ -896,6 +896,9 @@ private:
     {
         if (symbol.kind == "parameter")
             return { symbol.owner, symbol.start };
+
+        if (symbol.kind == "state")
+            return { symbol.owner->parent, 0 };
 
         if (symbol.kind == "local" || symbol.kind == "property" || symbol.kind == "alias" || symbol.kind == "signal")
             return { symbol.owner, 0 };
@@ -1092,6 +1095,10 @@ private:
             while (current != nullptr && element (current->parent) != nullptr)
                 current = element (current->parent);
 
+            if (current == nullptr || current->getKeyword() != "component")
+                if (auto machines = named (name, "machine"); ! machines.empty())
+                    return machines;
+
             return onElement (current, name, builtin);
         }
 
@@ -1211,6 +1218,21 @@ private:
             const auto& word = words[i];
             const auto& name = word.name;
 
+            if (name == "send" && word.after == '(' && word.before != '.')
+            {
+                auto quote = word.offset + name.length();
+                while (quote < end && (isSpace (index.getCodeAt (quote)) || index.getCodeAt (quote) == '('))
+                    ++quote;
+                if (quote < end && isQuote (index.getCodeAt (quote)))
+                {
+                    auto stop = quote + 1;
+                    while (stop < end && index.getCodeAt (stop) != index.getCodeAt (quote))
+                        ++stop;
+                    const auto machine = index.getText (quote + 1, stop);
+                    record (source, { machine, quote + 1, 0, 0 }, named (machine, "machine"));
+                }
+            }
+
             const auto found = names.find (name);
 
             if (word.offset < body || found == names.end())
@@ -1226,12 +1248,26 @@ private:
 
             if (selector)
             {
-                if (word.before == '#')
+                if (word.before == '[')
+                    use (named (name, "machine"));
+                else if (i > 0 && word.before == '=' && words[i - 1].before == '[')
+                    for (auto* machine : named (words[i - 1].name, "machine"))
+                        use (select (name, [&] (const auto& state) { return state.kind == "state" && state.owner->parent == machine->symbol->owner; }));
+                else if (word.before == '#')
                     use (ids (block, name, true));
                 else if (word.before == '.')
                     use (named (name, "class"));
                 else if (CharacterFunctions::isUpperCase (name[0]))
                     use (named (name, "component"));
+            }
+            else if (i == 1 && ((header && key == "transition") || (! header && key == "initial" && block.getKeyword() == "machine")))
+            {
+                const auto* machine = header && block.parent != nullptr ? block.parent->parent : &block;
+                use (select (name, [&] (const auto& state) { return state.kind == "state" && state.owner->parent == machine; }));
+            }
+            else if (! header && key == "finished" && block.getKeyword() == "transition" && word.before == '.')
+            {
+                use (named (name, "keyframes"));
             }
             else if (word.before == '#')
             {

@@ -478,9 +478,7 @@ std::vector<YuiToolProblem> YuiToolView::findProblems() const
 void YuiToolView::settle()
 {
     auto* root = getRoot();
-    auto* context = root != nullptr ? root->getStyleContext() : nullptr;
-
-    if (context == nullptr)
+    if (root == nullptr)
         return;
 
     // A pass restyles what the size, a state or the pass before changed, which may start transitions, then
@@ -489,10 +487,18 @@ void YuiToolView::settle()
     for (int pass = 0; pass < 4; ++pass)
     {
         finishLoadingYuiToolScenes (*root);
-        context->refresh (3600.0);
+        visitYuiToolDocuments (document, [] (YuiDocument& page)
+        {
+            if (auto* component = page.getRoot(); component != nullptr && component->getStyleContext() != nullptr)
+                component->getStyleContext()->refreshPreview (3600.0);
+        });
     }
 
-    context->restyleNow();
+    visitYuiToolDocuments (document, [] (YuiDocument& page)
+    {
+        if (auto* component = page.getRoot(); component != nullptr && component->getStyleContext() != nullptr)
+            component->getStyleContext()->restyleNow();
+    });
 }
 
 //==============================================================================

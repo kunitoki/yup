@@ -22,6 +22,12 @@ display such as build servers. `yup_yui_tool --version` prints its version.
 
 ## Checking files
 
+Supply model values for linked machines and page paths in the document's
+`.models.json`. Checking loads the selected pages, not every path a handler
+might compute. Check other routes with the corresponding model values.
+Static previews settle visual animations without advancing machine timers
+or dispatching completion handlers.
+
 ```sh
 yup_yui_tool verify ui/main.yui ui/parts/style.yui
 yup_yui_tool lint ui/main.yui

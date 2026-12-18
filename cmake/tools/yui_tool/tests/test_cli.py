@@ -704,6 +704,16 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(f"{main}: error: 'models/triangle.gltf' is read by 'main.yui' but is not embedded\n", result.stderr)
 
+    def test_verify_checks_the_active_runtime_page_and_its_imports_in_the_bundle(self):
+        self.write("ui/main.yui", 'PageSlot { source: "parts/page.yui"; }')
+        self.write("ui/parts/page.yui", 'import "theme.yui"; Label {}')
+        self.write("ui/parts/theme.yui", "style {}")
+        self.write("embedded.txt", "main.yui\nparts/page.yui\n")
+        found = self.embedded("ui/main.yui", code=1)
+        self.assertIn("'parts/theme.yui' is read by 'main.yui' but is not embedded", found[0]["message"])
+        self.write("embedded.txt", "main.yui\nparts/page.yui\nparts/theme.yui\n")
+        self.assertEqual(self.embedded("ui/main.yui", code=0), [])
+
     def test_verify_of_what_is_embedded_compiles_the_shaders_from_their_source(self):
         self.embed("main.yui", "parts/caption.yui", "fx/tint.frag", "models/triangle.gltf")
         self.write("ui/fx/tint.frag", BROKEN_FRAGMENT)
@@ -1388,6 +1398,16 @@ class YuiToolCliTests(unittest.TestCase):
 
         # At the top of a file: what it is made of
         self.assertTrue({"import", "style", "Slider"} <= set(self.labels('import "parts.yui";\n')))
+
+    def test_machine_references_resolve_in_their_own_scope(self):
+        self.write("main.yui", 'machine job { initial: idle; state idle { transition done { event: go; } } state done {} }\n'
+                   'machine other { initial: done; state done {} }\n'
+                   'TextButton { text: root.job; onClick: send ("job", "go"); }\n')
+        symbols = self.ask("symbols", "main.yui")["symbols"]
+        job = next(symbol for symbol in symbols if symbol["name"] == "job")
+        self.assertEqual([ref["range"][0] for ref in job["references"]], [3, 3])
+        for state in (symbol for symbol in symbols if symbol["name"] == "done"):
+            self.assertEqual([ref["range"][0] for ref in state["references"]], [state["selection"][0]])
 
     def test_symbols_resolve_a_shared_fragment_in_each_importing_root(self):
         fragment = ('Column {\n    Dial { id: cutoff; }\n'
