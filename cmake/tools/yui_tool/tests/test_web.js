@@ -127,10 +127,21 @@ test ("an import is read from the files given, and its problems are reported on 
 
 test ("the models a document binds to are declared by a file", () => {
     write ("models/main.yui", "Slider {\n    value <=> params.cutoff;\n}\n");
-    write ("models/models.json", "{ \"params\": { \"cutoff\": 0.5 } }");
+    write ("models/models.json", JSON.stringify ({ type: "models", children: [{ type: "params", properties: { cutoff: 0.5 } }] }));
 
     assert.equal (lint ("models/main.yui").code, 1);
     assert.deepEqual (lint ("--models", "models/models.json", "models/main.yui"), { code: 0, diagnostics: [] });
+});
+
+test ("the editor can initialize a native model from unsaved bindings in either format", () => {
+    for (const format of ["json", "yaml"]) {
+        const main = `init-${format}/main.yui`;
+        write (main, "ToggleButton { checked <=> params.power; }\n");
+        const result = JSON.parse (tool.ccall ("yuiInitModels", "string", ["string", "string"], [main, format]));
+        assert.ok (result.text, result.error);
+        write (`init-${format}/main.models.${format}`, result.text);
+        assert.deepEqual (lint (main), { code: 0, diagnostics: [] });
+    }
 });
 
 test ("the schema describes the component types, the palette roles and the named colors", () => {
@@ -229,7 +240,7 @@ test ("an agent plays pointer events and reads what they changed", () => {
                               + "    Slider { id: gain; preferredHeight: 30; value <=> model.gain; }\n"
                               + "    TextButton { id: save; preferredHeight: 30; onClick: action (\"save\", model.gain); }\n"
                               + "    Row { preferredHeight: 30; repeat i in 0 .. (model.power ? 3 : 1) { Label { text: format (\"%d\", i); } } }\n}\n");
-    write ("events/main.models.json", JSON.stringify ({ model: { power: false, gain: 0.25 } }));
+    write ("events/main.models.json", JSON.stringify ({ type: "models", children: [{ type: "model", properties: { power: false, gain: 0.25 } }] }));
 
     const played = agent ("yui_inspect", { file: "events/main.yui", events: [{ id: "power", type: "click" },
                                                                              { id: "gain", type: "drag", by: [60, 0] },
@@ -254,7 +265,9 @@ test ("an agent is told what a file can name, the models it lacks and where its 
 
     const checked = JSON.parse (agent ("yui_check", { file: "lacking/main.yui" }).text);
 
-    assert.deepEqual (checked.missingModels, { seq: { on: false, steps: [0] } });
+    assert.equal (checked.missingModels.type, "models");
+    assert.equal (checked.missingModels.children[0].type, "seq");
+    assert.deepEqual (checked.missingModels.children[0].properties, { on: false, steps: [0] });
     assert.equal (checked.errorsWithMissingModels, 0);
 
     write ("lacking/main.models.json", JSON.stringify (checked.missingModels));
@@ -663,7 +676,7 @@ test ("the snippets of the extension write what the tool finds no problem in", (
     write ("snippets/palette.yui", "");
     write ("snippets/models/device.glb", model);
     write ("snippets/fx/name.frag", tintFragment);
-    write ("snippets/models.json", JSON.stringify ({ params: { cutoff: 0.5 } }));
+    write ("snippets/models.json", JSON.stringify ({ type: "models", children: [{ type: "params", properties: { cutoff: 0.5 } }] }));
 
     const told = {};
 

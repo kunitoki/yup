@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { isInsideFolders } from "./agentFiles";
-import { toolFilesFolder, YuiToolFile, YuiToolResult } from "./tool";
+import { toolFilesFolder, YuiTool, YuiToolFile, YuiToolResult } from "./tool";
 
 /** A document as it is in its editor: its file and its text. */
 export interface EditedDocument {
@@ -17,12 +17,23 @@ export function lintDocument (document: EditedDocument, models: string | undefin
     return runUntilFilesAreGiven (async () => {
         const collected = await collectDocumentFiles (document, models);
         const args = ["lint", "--json"];
+        const context = { document: document.uri.fsPath, sought: collected.sought, problems: collected.problems };
+        const failure = (message: string) => ({
+            ...context, code: 1, stdout: JSON.stringify ({ diagnostics: [{ severity: "error", message }] }), stderr: "", missing: []
+        });
+
+        if (collected.modelsError)
+            return failure (collected.modelsError);
 
         if (collected.models.length > 0)
             args.push ("--models", collected.models);
 
         const ran = await run ([...args, collected.main], collected.files);
-        return ran === undefined ? undefined : { ...ran, document: document.uri.fsPath, sought: collected.sought, problems: collected.problems };
+        // A models parse error refuses the command before the tool can emit lint JSON.
+        if (ran?.code === 2 && collected.models && ran.stderr.trim ())
+            return failure (ran.stderr.trim ().replace (toolFilesFolder + collected.models, () => realPathOf (collected.models) ?? collected.models));
+
+        return ran === undefined ? undefined : { ...ran, ...context };
     });
 }
 
@@ -33,6 +44,7 @@ export interface DocumentFiles {
 
     /** The path of the models, empty without any. */
     models: string;
+    modelsError?: string;
 
     files: YuiToolFile[];
 
@@ -41,6 +53,33 @@ export interface DocumentFiles {
 
     /** The files the document was given or looked for, which are no reason to run on it again (see noteMissingFiles). */
     sought: ReadonlySet<string>;
+}
+
+function sidecars (main: string) {
+    const stem = path.join (path.dirname (main), path.parse (main).name);
+    return { json: stem + ".models.json", yaml: stem + ".models.yaml" };
+}
+
+function existingSidecars (main: string): string[] {
+    return Object.values (sidecars (main)).filter (file => fs.existsSync (file) || unsavedText (file) !== undefined);
+}
+
+/** Generate from the editor snapshot, never replacing a sidecar or adding a competing format. */
+export async function initializeModels (document: EditedDocument, format: "json" | "yaml", tool: Pick<YuiTool, "initModels">): Promise<string> {
+    const main = document.uri.fsPath;
+    const check = () => {
+        const existing = existingSidecars (main);
+        if (existing.length)
+            throw new Error (`Models already exist: ${existing.join (", ")}`);
+    };
+
+    check ();
+    const collected = await collectDocumentFiles (document, undefined);
+    const text = await tool.initModels (collected.main, format, collected.files);
+    const file = sidecars (main)[format];
+    check ();
+    await fs.promises.writeFile (file, text, { flag: "wx" });
+    return file;
 }
 
 // What a document can name: the documents it imports, and the images, fonts, models and data it reads
@@ -331,18 +370,31 @@ export async function collectDocumentFiles (document: EditedDocument, modelsPath
     const sought = new Set ([...contents.keys (), ...missing].filter (file => file !== main));
     named.set (main, sought);
 
-    const models = modelsPath === undefined ? undefined : (await read (modelsPath, maximumFileBytes))?.data;
+    const candidates = modelsPath === undefined ? existingSidecars (main) : [modelsPath];
+    let models = "";
+    let modelsError: string | undefined;
+    if (candidates.length > 1)
+        modelsError = `Ambiguous models files: ${candidates.join (", ")}. Set yui.lint.models to select one.`;
+    else if (candidates.length === 1) {
+        const file = candidates[0];
+        sought.add (file);
+        const found = modelsPath !== undefined || isAllowed (file) ? await read (file, maximumFileBytes) : undefined;
+        if (found?.data === undefined)
+            modelsError = found === undefined ? `Cannot read models file '${file}'` : leftOutProblem (file, found.size);
+        else {
+            models = toolPathOf (file);
+            files.push ({ path: models, data: found.data });
+        }
+    }
 
-    if (modelsPath !== undefined && models !== undefined)
-        files.push ({ path: toolPathOf (modelsPath), data: models });
+    // The persistent tool also discovers siblings itself. Do not leave it an older or unselected file.
+    for (const beside of Object.values (sidecars (main))) {
+        sought.add (beside);
+        if (toolPath (beside) !== models && ! contents.has (beside))
+            files.push ({ path: toolPath (beside), data: new Uint8Array (), removed: true });
+    }
 
-    // The tool reads the models next to a document by itself: those that are gone are forgotten there too
-    const beside = path.join (path.dirname (main), path.basename (main, ".yui") + ".models.json");
-
-    if (! fs.existsSync (beside))
-        files.push ({ path: toolPath (beside), data: new Uint8Array (), removed: true });
-
-    return { main: toolPath (main), models: modelsPath !== undefined && models !== undefined ? toolPathOf (modelsPath) : "", files, problems, sought };
+    return { main: toolPath (main), models, modelsError, files, problems, sought };
 }
 
 /**

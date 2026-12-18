@@ -228,7 +228,20 @@ SHADERS = ('shader Crt {\n'
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>\n'
 
 
+def node(name, properties=None, *children):
+    return {"type": name, "properties": properties or {}, "children": list(children)}
+
+
+def models_json(*models):
+    return json.dumps(node("models", {}, *models))
+
+
 class YuiToolCliTests(unittest.TestCase):
+    def assertMissing(self, result, *models):
+        tree = result["missingModels"]
+        self.assertEqual(tree["type"], "models")
+        self.assertCountEqual(tree["children"], models)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -383,14 +396,14 @@ class YuiToolCliTests(unittest.TestCase):
 
     def test_models_declare_what_a_document_binds_to(self):
         self.write("ui.yui", "Slider { id: gain; value <=> model.gain; }\n")
-        self.write("models.json", json.dumps({"model": {"gain": 0.5}}))
+        self.write("models.json", models_json(node("model", {"gain": 0.5})))
         self.assertEqual(self.diagnostics("verify", "--models", "models.json", "ui.yui", code=0), [])
         self.assertEqual(self.diagnostics("lint", "--models", "models.json", "--stdin", "--path", "ui.yui",
                                           stdin="Slider { id: gain; value <=> model.gain; }\n", code=0), [])
 
     def test_a_property_missing_from_a_model_is_an_error(self):
         self.write("ui.yui", "Slider { id: gain; value <=> model.gain; }\n")
-        self.write("models.json", json.dumps({"model": {"level": 0.5}}))
+        self.write("models.json", models_json(node("model", {"level": 0.5})))
         found = self.diagnostics("verify", "--models", "models.json", "ui.yui", code=1)
         self.assertIn("gain", found[0]["message"])
 
@@ -398,16 +411,54 @@ class YuiToolCliTests(unittest.TestCase):
         self.write("ui.yui", VALID)
         self.write("broken.json", "{ not json")
         self.write("list.json", "[1, 2]")
-        self.write("flat.json", json.dumps({"model": 1}))
+        self.write("flat.json", json.dumps({"model": {"gain": 0.5}}))
         for models in ("missing.json", "broken.json", "list.json", "flat.json"):
             with self.subTest(models=models):
                 self.assertEqual(self.invoke("verify", "--models", models, "ui.yui").returncode, 2)
         self.assertEqual(self.invoke("verify", "ui.yui", "--models").returncode, 2)
 
+    def test_init_models_generates_usable_sidecars_without_overwriting(self):
+        for fmt in ("json", "yaml"):
+            document = f"{fmt}.yui"
+            self.write(document, "ToggleButton { checked <=> params.power; }\n")
+            args = () if fmt == "json" else ("--format", fmt)
+            result = self.invoke("init-models", document, *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            sidecar = self.root / f"{fmt}.models.{fmt}"
+            text = sidecar.read_text()
+            if fmt == "json":
+                self.assertEqual(json.loads(text), node("models", {}, node("params", {"power": False})))
+            self.assertEqual(self.invoke("verify", document).returncode, 0)
+            self.assertNotEqual(self.invoke("init-models", document, *args).returncode, 0)
+            self.assertNotEqual(self.invoke("init-models", document, "--format", "json" if fmt == "yaml" else "yaml").returncode, 0)
+            self.assertEqual(sidecar.read_text(), text)
+            self.assertEqual(list(self.root.glob(f"{fmt}.models.*")), [sidecar])
+
+    def test_init_models_rejects_invalid_documents(self):
+        self.write("ui.yui", SYNTAX_ERROR)
+        self.assertNotEqual(self.invoke("init-models", "ui.yui").returncode, 0)
+        self.assertFalse((self.root / "ui.models.json").exists())
+
+    def test_init_models_with_no_bindings_creates_an_empty_root(self):
+        self.write("ui.yui", VALID)
+        result = self.invoke("init-models", "ui.yui")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.root / "ui.models.json").read_text()), node("models"))
+
+    def test_ambiguous_siblings_require_explicit_models(self):
+        self.write("ui.yui", "Slider { value <=> model.gain; }\n")
+        self.write("ui.models.json", models_json(node("model", {"gain": 0.5})))
+        self.write("ui.models.yaml", "type: models\nchildren:\n  - type: model\n    properties:\n      gain: 0.5\n")
+        result = self.invoke("verify", "ui.yui")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("ui.models.json", result.stderr)
+        self.assertIn("ui.models.yaml", result.stderr)
+        self.assertEqual(self.invoke("verify", "--models", "ui.models.yaml", "ui.yui").returncode, 0)
+
     def test_the_models_next_to_a_file_are_used_when_none_are_given(self):
         document = "Slider { id: gain; value <=> model.gain; }\n"
         self.write("ui.yui", document)
-        self.write("ui.models.json", json.dumps({"model": {"gain": 0.5}}))
+        self.write("ui.models.json", models_json(node("model", {"gain": 0.5})))
         plain = self.write("plain.yui", document)
 
         # A <name>.yui file is checked with the <name>.models.json next to it, and one that has none as before
@@ -437,8 +488,8 @@ class YuiToolCliTests(unittest.TestCase):
 
     def test_the_models_given_win_over_those_next_to_a_file(self):
         self.write("ui.yui", "Slider { id: gain; value <=> model.gain; }\n")
-        self.write("ui.models.json", json.dumps({"model": {"gain": 0.5}}))
-        self.write("other.json", json.dumps({"model": {"level": 0.5}}))
+        self.write("ui.models.json", models_json(node("model", {"gain": 0.5})))
+        self.write("other.json", models_json(node("model", {"level": 0.5})))
 
         # Those next to the file declare what the document binds to and the ones given do not: these are the ones used
         for command in ("verify", "lint"):
@@ -452,7 +503,7 @@ class YuiToolCliTests(unittest.TestCase):
     def test_unusable_models_next_to_a_file_are_a_usage_error(self):
         self.write("ui.yui", VALID)
         models = self.write("ui.models.json", "{ not json")
-        self.write("good.json", json.dumps({"model": {"gain": 0.5}}))
+        self.write("good.json", models_json(node("model", {"gain": 0.5})))
 
         # As the ones given are, and told with their file
         for args in (("verify", "ui.yui"), ("lint", "ui.yui"), ("inspect", "ui.yui"), ("render", "ui.yui", "--output", "out.png")):
@@ -1366,7 +1417,7 @@ class YuiToolCliTests(unittest.TestCase):
     def test_complete_tells_what_can_be_written_at_a_place(self):
         self.write("ui.yui", TYPED)
         self.write("parts.yui", PARTS)
-        self.write("ui.models.json", '{ "params": { "cutoff": 0.5, "name": "Init" } }')
+        self.write("ui.models.json", models_json(node("params", {"cutoff": 0.5, "name": "Init"})))
 
         # Where a statement starts: the properties and signals of the component, and the types it can hold
         statements = self.labels("Slider { wid")
@@ -1496,7 +1547,7 @@ class YuiToolCliTests(unittest.TestCase):
     def test_hover_shows_model_and_event_field_types(self):
         text = 'Slider { value: params.gain; onPress: (e) => action ("clicked", e.right); }'
         self.write("ui.yui", text)
-        self.write("ui.models.json", '{"params":{"gain":0.5}}')
+        self.write("ui.models.json", models_json(node("params", {"gain": 0.5})))
         for field, code in (("params.gain", "gain: number"), ("e.right", "right: boolean")):
             self.assertEqual(self.ask("hover", "ui.yui", "--at", self.place(text, field, 1))["code"], code)
 
@@ -1760,7 +1811,7 @@ class YuiToolCliTests(unittest.TestCase):
         self.write("ui.yui", "Slider { id: gain; value <=> model.gain; }\n")
         self.assertEqual(json.loads(self.call("yui_check", file="ui.yui")[1])["errors"], 1)
 
-        self.write("ui.models.json", json.dumps({"model": {"gain": 0.5}}))
+        self.write("ui.models.json", models_json(node("model", {"gain": 0.5})))
         self.assertEqual(json.loads(self.call("yui_check", file="ui.yui")[1])["errors"], 0)
         self.assertFalse(self.call("yui_inspect", file="ui.yui", values={"model": {"gain": 0.9}})[0])
         self.assertTrue(self.call("yui_inspect", file="ui.yui", values={"model": {"level": 0.9}})[0])
@@ -1778,17 +1829,16 @@ class YuiToolCliTests(unittest.TestCase):
 
         # With no models at all, every binding is told with a sample value of the type it feeds
         found = json.loads(self.call("yui_check", file="ui.yui")[1])
-        self.assertEqual(found["missingModels"], {"params": {"cutoff": 0, "power": False, "inner": 0, "title": ""},
-                                                  "other": {"flag": False},
-                                                  "seq": {"name": "", "level": 0, "on": False, "steps": [False]}})
+        self.assertMissing(found, node("params", {"cutoff": 0, "power": False, "inner": 0, "title": ""}),
+                           node("other", {"flag": False}), node("seq", {"name": "", "level": 0, "on": False, "steps": [False]}))
 
         # What is left once they are added is not theirs to fix: here a property a component does not have
         self.assertEqual(found["errorsWithMissingModels"], 1)
 
         # What the models file declares is left out, and its values are kept
-        self.write("ui.models.json", json.dumps({"params": {"cutoff": 0.5, "power": True}, "seq": {"name": "A", "level": 1, "on": True, "steps": [True]}}))
+        self.write("ui.models.json", models_json(node("params", {"cutoff": 0.5, "power": True}), node("seq", {"name": "A", "level": 1, "on": True, "steps": [True]})))
         found = json.loads(self.call("yui_check", file="ui.yui")[1])
-        self.assertEqual(found["missingModels"], {"params": {"inner": 0, "title": ""}, "other": {"flag": False}})
+        self.assertMissing(found, node("params", {"inner": 0, "title": ""}), node("other", {"flag": False}))
 
         # A file lacking nothing says nothing of it
         self.write("plain.yui", VALID)
@@ -2004,7 +2054,7 @@ class YuiToolCliTests(unittest.TestCase):
 
     def test_mcp_plays_pointer_events_and_tells_what_they_did(self):
         self.write("ui.yui", INTERACTIVE)
-        self.write("ui.models.json", json.dumps({"model": {"power": False, "gain": 0.25}}))
+        self.write("ui.models.json", models_json(node("model", {"power": False, "gain": 0.25})))
 
         def play(*events):
             failed, text, _ = self.call("yui_inspect", file="ui.yui", events=list(events))
@@ -2043,9 +2093,9 @@ class YuiToolCliTests(unittest.TestCase):
         self.write("ui.yui", REPEATED)
 
         # What the document binds to is found through the repeat, each element of a list as a list
-        self.assertEqual(json.loads(self.call("yui_check", file="ui.yui")[1])["missingModels"], {"seq": {"wide": False, "steps": [False]}})
+        self.assertMissing(json.loads(self.call("yui_check", file="ui.yui")[1]), node("seq", {"wide": False, "steps": [False]}))
 
-        self.write("ui.models.json", json.dumps({"seq": {"wide": False, "steps": [False, False, False, False]}}))
+        self.write("ui.models.json", models_json(node("seq", {"wide": False, "steps": [False, False, False, False]})))
 
         def steps(told):
             return told["root"]["children"][1].get("children", [])
@@ -2073,10 +2123,10 @@ class YuiToolCliTests(unittest.TestCase):
         self.write("ui.yui", conditional)
 
         # What a condition reads is found lacking as holding, so that what its block reads is found too
-        self.assertEqual(json.loads(self.call("yui_check", file="ui.yui")[1])["missingModels"], {"ui": {"advanced": True}})
+        self.assertMissing(json.loads(self.call("yui_check", file="ui.yui")[1]), node("ui", {"advanced": True}))
 
         def children(advanced):
-            self.write("ui.models.json", json.dumps({"ui": {"advanced": advanced}}))
+            self.write("ui.models.json", models_json(node("ui", {"advanced": advanced})))
             failed, text, _ = self.call("yui_inspect", file="ui.yui")
             self.assertFalse(failed, text)
             return [child["type"] for child in json.loads(text)["root"]["children"]]
@@ -2110,9 +2160,9 @@ class YuiToolCliTests(unittest.TestCase):
 
         # What a function names its parameters is no model: the one its argument reads is what lacks
         checked = json.loads(self.call("yui_check", file="ui.yui")[1])
-        self.assertEqual(checked["missingModels"], {"params": {"gain": 0}})
+        self.assertMissing(checked, node("params", {"gain": 0}))
 
-        self.write("ui.models.json", json.dumps({"params": {"gain": 1}}))
+        self.write("ui.models.json", models_json(node("params", {"gain": 1})))
         self.assertEqual(self.invoke("lint", "ui.yui").returncode, 0)
 
         failed, text, _ = self.call("yui_inspect", file="ui.yui", size="200x100")
@@ -2144,13 +2194,14 @@ class YuiToolCliTests(unittest.TestCase):
 
         # What lacks is the list, with one record holding what the document reads of each, down the lists of a record
         checked = json.loads(self.call("yui_check", file="ui.yui")[1])
-        self.assertEqual(checked["missingModels"], {"session": {"tempo": 0,
-                                                                "tracks": [{"name": "", "volume": 0, "muted": False, "clips": [{"name": ""}]}]}})
+        clips = node("clips", {}, node("record", {"name": ""}))
+        track = node("record", {"name": "", "volume": 0, "muted": False}, clips)
+        self.assertMissing(checked, node("session", {"tempo": 0}, node("tracks", {}, track)))
 
-        # A list of a models file is an array of objects, one for each record
-        self.write("ui.models.json", json.dumps({"session": {"tempo": 120, "tracks": [
-            {"name": "Kick", "volume": 0.5, "muted": False, "clips": [{"name": "Intro"}, {"name": "Verse"}]},
-            {"name": "Snare", "volume": 0.25, "muted": True, "clips": []}]}}))
+        kick = node("track", {"name": "Kick", "volume": 0.5, "muted": False},
+                    node("clips", {}, node("clip", {"name": "Intro"}), node("clip", {"name": "Verse"})))
+        snare = node("track", {"name": "Snare", "volume": 0.25, "muted": True}, node("clips"))
+        self.write("ui.models.json", models_json(node("session", {"tempo": 120}, node("tracks", {}, kick, snare))))
 
         self.assertEqual(self.invoke("lint", "ui.yui").returncode, 0)
 
@@ -2162,9 +2213,10 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(rows[2]["text"], "120 bpm")
 
         # The records of the file that lack what the document reads are given it, and stay the ones of the file
-        self.write("ui.models.json", json.dumps({"session": {"tempo": 120, "tracks": [{"name": "Kick"}, {"name": "Snare"}]}}))
+        tracks = node("tracks", {}, node("track", {"name": "Kick"}), node("track", {"name": "Snare"}))
+        self.write("ui.models.json", models_json(node("session", {"tempo": 120}, tracks)))
         checked = json.loads(self.call("yui_check", file="ui.yui")[1])
-        self.assertEqual(checked["missingModels"], {"session": {"tracks": [{"volume": 0, "muted": False, "clips": [{"name": ""}]}]}})
+        self.assertMissing(checked, node("session", {}, node("tracks", {}, node("record", {"volume": 0, "muted": False}, clips))))
 
         failed, text, _ = self.call("yui_inspect", file="ui.yui", size="300x120")
         self.assertEqual([child["type"] for child in json.loads(text)["root"]["children"]], ["Row", "Row", "Label"])
@@ -2173,9 +2225,9 @@ class YuiToolCliTests(unittest.TestCase):
         self.write("ui.yui", SELECTED)
 
         # A property a selection is linked to, or one a handler only writes, is found lacking as one that is read
-        self.assertEqual(json.loads(self.call("yui_check", file="ui.yui")[1])["missingModels"], {"keys": {"note": 0, "octave": 0}})
+        self.assertMissing(json.loads(self.call("yui_check", file="ui.yui")[1]), node("keys", {"note": 0, "octave": 0}))
 
-        self.write("ui.models.json", json.dumps({"keys": {"note": 0, "octave": 2}}))
+        self.write("ui.models.json", models_json(node("keys", {"note": 0, "octave": 2})))
 
         def play(*events):
             failed, text, _ = self.call("yui_inspect", file="ui.yui", events=list(events))
@@ -2196,9 +2248,9 @@ class YuiToolCliTests(unittest.TestCase):
 
         # A property an edit names is found lacking as one that is read, and the handler is one of any component
         checked = json.loads(self.call("yui_check", file="ui.yui")[1])
-        self.assertEqual(checked["missingModels"], {"keys": {"level": 0, "octave": 0}})
+        self.assertMissing(checked, node("keys", {"level": 0, "octave": 0}))
 
-        self.write("ui.models.json", json.dumps({"keys": {"level": 0.25, "octave": 2}}))
+        self.write("ui.models.json", models_json(node("keys", {"level": 0.25, "octave": 2})))
         self.assertNotIn("missingModels", json.loads(self.call("yui_check", file="ui.yui")[1]))
 
         def play(*events):
@@ -2356,7 +2408,7 @@ class YuiToolCliTests(unittest.TestCase):
 
     def test_mcp_reads_documents_and_models_inside_its_folder_only(self):
         document = "Slider { id: gain; value <=> model.gain; }\n"
-        models = json.dumps({"model": {"gain": 0.5}})
+        models = models_json(node("model", {"gain": 0.5}))
         self.write("ui.yui", document)
         self.write("models.json", models)
 

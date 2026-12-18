@@ -396,8 +396,8 @@ int runYuiInspectCommand (int argc, char** argv)
     }
 
     // Without models given, those next to the file are used
-    if (const auto beside = findYuiToolModelsFile (options.input); ! options.hasModels && beside.existsAsFile())
-        if (const auto loaded = models.load (beside.getFullPathName()); loaded.failed())
+    if (! options.hasModels)
+        if (const auto loaded = models.loadBeside (options.input); loaded.failed())
             return refuseYuiToolCommand (loaded);
 
     YuiToolView view (options, models);

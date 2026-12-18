@@ -1,3 +1,6 @@
 {
-    "demo": { "page": "", "preset": "Warm pad" }
+    "type": "models",
+    "children": [
+        { "type": "demo", "properties": { "page": "", "preset": "Warm pad" } }
+    ]
 }

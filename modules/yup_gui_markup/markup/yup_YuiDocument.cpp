@@ -1031,6 +1031,59 @@ void YuiDocument::applyPendingChanges()
     builder.applyPendingChanges();
 }
 
+ResultValue<DataTree> YuiDocument::parseModels (const var& data)
+{
+    if (data["type"].toString() != "models")
+        return makeResultValueFail ("expected a DataTree with root type 'models'");
+
+    // DataTree::fromJson skips malformed children. A models file must survive saving intact.
+    const auto validNode = [] (const auto& self, const var& node) -> bool
+    {
+        const auto* object = node.getDynamicObject();
+        if (object == nullptr || ! node["type"].isString() || node["type"].toString().isEmpty())
+            return false;
+
+        for (const auto& member : object->getProperties())
+            if (member.name != Identifier ("type") && member.name != Identifier ("properties") && member.name != Identifier ("children"))
+                return false;
+
+        if (object->hasProperty ("properties") && node["properties"].getDynamicObject() == nullptr)
+            return false;
+
+        if (object->hasProperty ("children"))
+        {
+            const auto* children = node["children"].getArray();
+            if (children == nullptr)
+                return false;
+
+            for (const auto& child : *children)
+                if (! self (self, child))
+                    return false;
+        }
+
+        return true;
+    };
+
+    if (! validNode (validNode, data))
+        return makeResultValueFail ("invalid DataTree node: expected type, optional properties object and optional children array");
+
+    auto root = DataTree::fromJson (data);
+    StringArray names;
+    for (const auto& model : root)
+    {
+        const auto name = model.getType().toString();
+        if (CharacterFunctions::isDigit (name[0]) || ! name.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"))
+            return makeResultValueFail ("invalid model name '" + name + "'");
+
+        if (names.contains (name))
+            return makeResultValueFail ("duplicate model '" + name + "'");
+
+        names.add (name);
+    }
+
+    return makeResultValueOk (std::move (root));
+}
+
 void YuiDocument::setModel (const String& name, BindingProvider& provider)
 {
     builder.setModel (name, provider);

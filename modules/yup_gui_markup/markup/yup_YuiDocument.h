@@ -224,6 +224,17 @@ public:
     /** Sets the function run by the handlers calling an action no function is registered for (see YuiBuilder::setFallbackAction). */
     void setFallbackAction (YuiBuilder::FallbackAction action);
 
+    /** Reads a native DataTree from a parsed JSON or YAML models file.
+
+        The root must have type `models`. Each immediate child is a model whose type
+        is its unique binding name. Root properties are reserved for editor metadata.
+        Pass a child to a DataTreeBindingProvider and keep the provider alive while
+        the document uses it. Returns a failure for malformed or ambiguous trees.
+
+        @see setModel, DataTree::fromJson
+    */
+    static ResultValue<DataTree> parseModels (const var& data);
+
     /** Makes the values of a provider available as `name.property` (see YuiBuilder::setModel).
 
         Set models before loading: they are seen by the interfaces loaded afterwards.

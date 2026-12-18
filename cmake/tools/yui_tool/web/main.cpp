@@ -25,6 +25,7 @@
 #include "../source/yup_YuiToolCheck.h"
 #include "../source/yup_YuiToolGuides.h"
 #include "../source/yup_YuiToolModels.h"
+#include "../source/yup_YuiToolMissingModels.h"
 #include "../source/yup_YuiToolView.h"
 
 #include <yup_audio_gui/yup_audio_gui.h>
@@ -389,7 +390,7 @@ public:
     void show (const File& input, const YuiToolTarget& target, const String& chosenUse, const File& modelsFile, bool lightTheme)
     {
         const auto modelsText = modelsFile.existsAsFile() ? modelsFile.loadFileAsString() : String();
-        const auto key = StringArray { input.getFullPathName(), target.drawing, target.palette, target.hostType, modelsText }
+        const auto key = StringArray { input.getFullPathName(), target.drawing, target.palette, target.hostType, modelsFile.getFullPathName(), modelsText }
                              .joinIntoString ("\n");
 
         if (shownLight != lightTheme)
@@ -484,6 +485,16 @@ public:
         report->setProperty ("use", use != nullptr ? describeYuiToolComponent (document, *use.get())["path"] : var());
         report->setProperty ("needsHost", shown.needsHost);
         report->setProperty ("models", session->models.toJson());
+        auto* modelLists = new DynamicObject();
+        for (const auto& model : session->models.getRoot())
+        {
+            Array<var> names;
+            for (const auto& list : model)
+                names.add (list.getType().toString());
+
+            modelLists->setProperty (model.getType(), var (names));
+        }
+        report->setProperty ("modelLists", var (modelLists));
 
         repaint();
 
@@ -691,6 +702,32 @@ public:
     var getModels() const
     {
         return session != nullptr ? session->models.toJson() : var (new DynamicObject());
+    }
+
+    String getModelsText() const
+    {
+        return session != nullptr ? session->models.toFileText() : String();
+    }
+
+    void resetModels()
+    {
+        sessionKey.clear();
+    }
+
+    var getModelsMetadata() const
+    {
+        auto* metadata = new DynamicObject();
+        if (session != nullptr)
+        {
+            const auto& root = session->models.getRoot();
+            for (int i = 0; i < root.getNumProperties(); ++i)
+            {
+                const auto name = root.getPropertyName (i);
+                metadata->setProperty (name, root.getProperty (name));
+            }
+        }
+
+        return var (metadata);
     }
 
     /** Captures the interface as it is shown now, for an agent: its image, with what it is an image of. */
@@ -1086,7 +1123,34 @@ extern "C"
         return previewWindow->setModelValue (String::fromUTF8 (model), String::fromUTF8 (property), value) ? 1 : 0;
     }
 
-    // Returns the current values of the models as JSON, in the shape of the models file
+    const char* EMSCRIPTEN_KEEPALIVE yuiInitModels (const char* path, const char* format)
+    {
+        String text;
+        const auto ready = YUPApplicationBase::getInstance() != nullptr || prepareToRunWithoutPage();
+        const auto result = ready ? generateYuiModels (getFilesFolder().getChildFile (String::fromUTF8 (path)), String::fromUTF8 (format), text)
+                                  : Result::fail ("the windowing system can't be initialised");
+        const auto reply = result.failed() ? var::object ({ { "error", result.getErrorMessage() } })
+                                           : var::object ({ { "text", text } });
+        return keep (JSON::toString (reply, true));
+    }
+
+    void EMSCRIPTEN_KEEPALIVE yuiPreviewResetModels()
+    {
+        if (previewWindow != nullptr)
+            previewWindow->resetModels();
+    }
+
+    const char* EMSCRIPTEN_KEEPALIVE yuiPreviewModelsText()
+    {
+        return keep (previewWindow != nullptr ? previewWindow->getModelsText() : String());
+    }
+
+    const char* EMSCRIPTEN_KEEPALIVE yuiPreviewModelsMetadata()
+    {
+        return keep (previewWindow != nullptr ? JSON::toString (previewWindow->getModelsMetadata(), true) : String ("{}"));
+    }
+
+    // Returns compact live values for the preview controls.
     const char* EMSCRIPTEN_KEEPALIVE yuiPreviewModels()
     {
         return keep (previewWindow != nullptr ? JSON::toString (previewWindow->getModels(), true) : String ("{}"));
