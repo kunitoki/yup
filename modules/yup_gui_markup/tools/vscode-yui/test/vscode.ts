@@ -20,10 +20,31 @@
 */
 
 import { EventEmitter } from "node:events";
+import * as path from "node:path";
 
 // The editor events and webview used by the preview in Node tests.
 export const events = new EventEmitter ();
-export const Uri = { file: (fsPath: string) => ({ fsPath, scheme: "file", toString: () => fsPath }) };
+const file = (fsPath: string) => ({ fsPath, scheme: "file", toString: () => fsPath });
+export const Uri = { file, joinPath: (base: { fsPath: string }, ...parts: string[]) => file (path.join (base.fsPath, ...parts)) };
+export const env = { clipboard: { readText: async () => "" } };
+export const EndOfLine = { LF: 1, CRLF: 2 };
+
+export class FileSystemError extends Error {
+    constructor (readonly code: string) { super (code); }
+}
+
+export class WorkspaceEdit {
+    created: { file: string; contents: Uint8Array; overwrite?: boolean }[] = [];
+    inserted: { file: string; offset: number; text: string }[] = [];
+
+    createFile (uri: { fsPath: string }, options: { contents: Uint8Array; overwrite?: boolean }): void {
+        this.created.push ({ file: uri.fsPath, ...options });
+    }
+
+    insert (uri: { fsPath: string }, offset: number, text: string): void {
+        this.inserted.push ({ file: uri.fsPath, offset, text });
+    }
+}
 export const ViewColumn = { Beside: 2 };
 export const ColorThemeKind = { Light: 1, HighContrastLight: 4 };
 

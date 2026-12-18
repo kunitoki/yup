@@ -723,17 +723,64 @@ command writes there, once git is known not to commit that file (see
 
 ## Importing an SVG
 
+In Figma, select the artwork and **Copy as SVG**. In Illustrator, export the
+selection as SVG, or copy it with SVG clipboard output enabled. In VS Code use
+`YUI: Paste SVG as Drawing` for SVG text or `YUI: Import SVG as Drawing` for
+an exported file. Keep layer IDs and groups when exporting so you can find
+them by name. Outlining text preserves its shape but removes editable text.
+
+Name the drawing and optionally search the group list by layer or ancestor.
+Select the groups you also want as reusable [components](documents.md#composite-components).
+Save the definitions together in a new file or insert them at the end of the
+active `.yui` file. No root instance is added. For example, selecting `Power`
+in a drawing named `Panel` gives you `Panel`, `PanelPowerFace` and `PanelPower`.
+Use the component as often as needed:
+
+```yui
+Row {
+    PanelPower { preferredWidth: 24; preferredHeight: 24; }
+    PanelPower { preferredWidth: 48; preferredHeight: 48; }
+}
+```
+
+The full drawing and each extracted drawing are independent copies. Colors
+stay as exported unless you opt into color properties. Check YUI Output for
+warnings about fonts, missing resources and groups that kept the original
+viewBox. A flat SVG still imports as a drawing, but has no groups to select.
+SVG does not carry over auto layout or control behavior.
+
+When the SVG contains embedded raster images, **Extract Images** saves the
+original bytes once per image in a new folder beside the document (for
+example `Panel_assets/image1.png`). Keep that folder with the `.yui` file.
+**Embed Images** keeps the document self-contained instead. Repeated uses
+of the same image within a drawing share a single data URI. Both choices
+keep the surrounding vector shapes, clips and filters editable.
+
+From the command line:
+
 ```sh
 yup_yui_tool import-svg logo.svg --name Logo --output ui/logo.yui
 yup_yui_tool import-svg logo.svg --color-properties
+yup_yui_tool import-svg panel.svg --name Panel --list-groups
+yup_yui_tool import-svg panel.svg --name Panel --component-group 0/1 --output ui/panel.yui
 ```
 
-writes the SVG as a `drawing` of native elements, to the standard output
+`--list-groups` prints a JSON array of `key`, `label` and `name` records.
+Use a key from the same SVG in place of `0/1`. Repeat `--component-group`
+for more than one group. Without `--list-groups`, the tool writes the SVG
+as a `drawing` of native elements, to the standard output
 without `--output`. `--name` is the name of the drawing (`Imported` by
 default), and `--color-properties` declares every color the SVG is painted with
 as a `color` property, so the component styled with the drawing can change
 them. What can't be painted exactly as the SVG is listed as warnings. This is
 `YuiSvgImporter`, described in [Data-driven drawing](drawing.md).
+
+For editor integrations, `--inspect-svg` returns JSON with `groups` and
+`images`. Each image has a generated `name` and base64 `data`. Decode and
+save those files in a new folder beside the document, then pass the folder's
+relative path to `--image-folder` when converting the same SVG. This flag
+only changes the generated references; the tool doesn't write image files.
+Omit it to keep images embedded.
 
 ## The tool for the web
 
@@ -799,8 +846,8 @@ support to VS Code:
 - Peek Definition, Find All References, Go to Symbol in Workspace and Rename Symbol;
 - `YUI: Open Preview`, a panel beside the editor running the interface, a
   drawing, a palette or a component of the file;
-- the `YUI: Import SVG as Drawing` command, which saves the drawing as a `.yui`
-  file;
+- `YUI: Import SVG as Drawing` and `YUI: Paste SVG as Drawing` for
+  [drawings and components from SVG](#importing-an-svg);
 - the [tools for agents](#tools-for-agents), once `YUI: Set Up Agent Tools` was
   run in a workspace.
 

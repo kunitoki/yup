@@ -147,7 +147,8 @@ The parser handles a broad subset of SVG, including:
 - Shapes and paths, with fills, strokes, dash arrays, and markers.
 - Linear and radial gradients (`SVGGradient`).
 - Clip paths (`SVGClipPath`) and masks (`SVGMask`).
-- Patterns (`SVGPattern`) for tiled fills.
+- Patterns (`SVGPattern`) for tiled fills, including images referenced by
+  `<use>` and content scaled to the shape with `patternContentUnits="objectBoundingBox"`.
 - Filters (`SVGFilter`), run on the GPU: `feGaussianBlur`, `feOffset`, `feFlood`,
   `feColorMatrix`, `feComposite`, `feBlend`, `feMorphology`, `feMerge`,
   `feDiffuseLighting` and `feSpecularLighting` (distant and point lights),

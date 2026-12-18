@@ -744,6 +744,18 @@ drawing Imported {
 }
 ```
 
+To extract a group, parse once with `SVGParser::parse`, list the groups
+with `YuiSvgImporter::getGroups (*document, "Panel")` and pass the selected
+key to `YuiSvgImporter::importGroup (*document, key, options)`. This keeps
+ancestor transforms and paints, and includes the resources used by the group.
+The [VS Code extension and command line tool](tooling.md#importing-an-svg)
+can also wrap each extracted drawing in a reusable component.
+
+Embedded raster images become shared string values used by `image` elements,
+including images referenced through SVG patterns. To extract files instead,
+set `Options::imageSource` to a function that saves the data URI and returns
+its document-relative path. Return an empty string to leave an image embedded.
+
 The drawing paints what a `Drawable` paints for the same SVG, see the
 [supported SVG features](../../graphics/svg.md#supported-svg-features). The
 `warnings` of the result list what it paints differently, mainly:

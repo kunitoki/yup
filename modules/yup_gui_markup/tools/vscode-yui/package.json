@@ -137,6 +137,10 @@
         "title": "YUI: Import SVG as Drawing"
       },
       {
+        "command": "yui.pasteSvg",
+        "title": "YUI: Paste SVG as Drawing"
+      },
+      {
         "command": "yui.setUpAgentTools",
         "title": "YUI: Set Up Agent Tools"
       }
@@ -156,6 +160,10 @@
         },
         {
           "command": "yui.importSvg",
+          "when": "yui.hasTool"
+        },
+        {
+          "command": "yui.pasteSvg",
           "when": "yui.hasTool"
         },
         {

@@ -92,6 +92,11 @@ public:
             of them, with Component::setProperty or from a style sheet.
         */
         bool colorProperties = false;
+
+        /** Maps a decoded, embedded image's data URI to a replacement source, such as a
+            document-relative file name. Return an empty string to keep it embedded.
+            The caller is responsible for saving any external files. */
+        std::function<String (const String& dataUri)> imageSource;
     };
 
     //==============================================================================
@@ -112,6 +117,32 @@ public:
     };
 
     //==============================================================================
+    /** A group available for extraction from the painted SVG tree. */
+    struct Group
+    {
+        String key;   /**< Child-index path, valid only for this document. */
+        String label; /**< Ancestor names and this group's name, for display. */
+        String name;  /**< Suggested unique YUI component type. */
+    };
+
+    /** Lists visible groups in source order, excluding definitions and symbols.
+
+        @param document The parsed SVG to inspect.
+        @param prefix   The full drawing's name, used to prefix component types.
+    */
+    static std::vector<Group> getGroups (const SVGDocument& document, const String& prefix);
+
+    /** Converts one group with its inherited paint, transforms and referenced resources.
+
+        The drawing fits the group, or keeps the document viewBox with a warning
+        when its painted extent cannot be determined. Invalid or empty groups fail.
+
+        @param document The document passed to getGroups().
+        @param key      The selected Group::key.
+        @param options  The name and paint options for the independent drawing.
+    */
+    static ImportResult importGroup (const SVGDocument& document, const String& key, const Options& options = {});
+
     /** Converts a parsed SVG document.
 
         @param document  The document to convert.

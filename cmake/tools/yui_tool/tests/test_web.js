@@ -153,6 +153,34 @@ test ("an SVG is imported as a drawing", () => {
     assert.match (result.stdout, /^drawing Logo\b/m);
 });
 
+test ("SVG groups can be selected from a virtual clipboard file", () => {
+    write ("svg/paste.svg", '<svg viewBox="0 0 24 24"><g id="Dot"><circle cx="12" cy="12" r="6"/></g></svg>');
+    const args = ["import-svg", "svg/paste.svg", "--name", "Logo"];
+    const [group] = JSON.parse (run (...args, "--list-groups").stdout);
+    assert.equal (group.name, "LogoDot");
+    const result = run (...args, "--component-group", group.key);
+    assert.equal (result.code, 0);
+    assert.match (result.stdout, /component LogoDot : Component/);
+});
+
+test ("a clipboard image can stay embedded or use the same bytes in a sibling asset folder", () => {
+    const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    write ("svg/photo.svg", `<svg viewBox="0 0 32 32" fill="none">
+        <use href="#photo"/><defs><image id="photo" width="32" height="32" href="data:image/png;base64,${pixel}"/></defs>
+    </svg>`);
+    const args = ["import-svg", "svg/photo.svg"];
+    const info = JSON.parse (run (...args, "--inspect-svg").stdout);
+    assert.deepEqual (info.images, [{ name: "image1.png", data: pixel }]);
+    assert.ok (run (...args).stdout.includes (pixel));
+    const extracted = run (...args, "--image-folder", "Photo_assets");
+    assert.equal (extracted.code, 0);
+    assert.ok (! extracted.stdout.includes (pixel));
+    assert.match (extracted.stdout, /"Photo_assets\/image1\.png"/);
+    write ("svg/Photo_assets/image1.png", Buffer.from (info.images[0].data, "base64"));
+    write ("svg/photo.yui", extracted.stdout + "\nComponent { drawing: Imported; }\n");
+    assert.equal (verify ("svg/photo.yui").code, 0);
+});
+
 test ("what is not a command is refused with the usage", () => {
     const result = run ("bogus");
 

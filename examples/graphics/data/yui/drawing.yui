@@ -270,7 +270,14 @@ drawing Toolbar {
 drawing Icon {
     viewBox: rect (0, 0, 24, 24);
 
-    circle { center: bounds.center; radius: 10; fill: palette.accent; }
+    // A raster fill from an SVG. Extracting it replaces the data URI with a relative path.
+    let imageSource: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    pattern Cover {
+        tile: rect (2, 2, 20, 20);
+        image { source: imageSource; bounds: bounds; fitting: fill; }
+    }
+
+    circle { center: bounds.center; radius: 10; fillPattern: Cover; }
 
     viewport {
         bounds: rect (14, 14, 8, 8);
@@ -278,6 +285,18 @@ drawing Icon {
         fitting: scaleToFill;
         rect { bounds: bounds; fill: palette.text; }
     }
+}
+
+// An SVG group extracted as a component, with a color property per instance.
+drawing PanelPowerFace {
+    property color1: color = #418cff;
+    viewBox: rect (0, 0, 24, 24);
+    circle { center: point (12, 12); radius: 12; fill: color1; }
+    path { data: "M 8 7 A 6.5 6.5 0 1 0 16 7 M 12 5 V 12"; fill: none; stroke: #ffffff; strokeWidth: 2; }
+}
+
+component PanelPower : Component {
+    drawing: PanelPowerFace;
 }
 
 style {
@@ -326,5 +345,7 @@ Column {
         Component { class: badge; preferredWidth: 48; preferredHeight: 48; }
         Component { class: toolbar; preferredWidth: 96; preferredHeight: 48; }
         Component { class: icon; preferredWidth: 48; preferredHeight: 48; }
+        PanelPower { preferredWidth: 32; preferredHeight: 32; }
+        PanelPower { preferredWidth: 40; preferredHeight: 40; color1: palette.accent; }
     }
 }

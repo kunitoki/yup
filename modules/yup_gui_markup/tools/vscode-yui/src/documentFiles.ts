@@ -1,12 +1,29 @@
 import * as fs from "fs";
 import * as path from "path";
 import { isInsideFolders } from "./agentFiles";
-import { toolFilesFolder, YuiToolFile } from "./tool";
+import { toolFilesFolder, YuiToolFile, YuiToolResult } from "./tool";
 
 /** A document as it is in its editor: its file and its text. */
 export interface EditedDocument {
     uri: { fsPath: string };
     getText (): string;
+    /** Assets to check alongside proposed text before creating them on disk. */
+    pendingFiles?: ReadonlyMap<string, Uint8Array>;
+}
+
+/** Check editor or proposed text with the same imports, models and resource discovery. */
+export function lintDocument (document: EditedDocument, models: string | undefined,
+                              run: (args: string[], files: YuiToolFile[]) => Promise<YuiToolResult | undefined>) {
+    return runUntilFilesAreGiven (async () => {
+        const collected = await collectDocumentFiles (document, models);
+        const args = ["lint", "--json"];
+
+        if (collected.models.length > 0)
+            args.push ("--models", collected.models);
+
+        const ran = await run ([...args, collected.main], collected.files);
+        return ran === undefined ? undefined : { ...ran, document: document.uri.fsPath, sought: collected.sought, problems: collected.problems };
+    });
 }
 
 /** A document with the files it needs, at the paths the tool knows them by. */
@@ -232,6 +249,8 @@ function commonFolder (files: string[]): string {
 export async function collectDocumentFiles (document: EditedDocument, modelsPath: string | undefined, isAllowed: (file: string) => boolean = readableBy (document.uri.fsPath)): Promise<DocumentFiles> {
     const main = document.uri.fsPath;
     const contents = new Map<string, Uint8Array> ([[main, Buffer.from (document.getText (), "utf8")]]);
+    for (const [file, data] of document.pendingFiles ?? [])
+        contents.set (file, data);
     const pending = [main];
     const missing = new Set<string> ();
     const refused: string[] = [];
