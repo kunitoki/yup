@@ -465,6 +465,73 @@ TEST_F (YuiLoaderTests, LoadsAStringWithoutASource)
     EXPECT_NE (document.findById ("knob"), nullptr);
 }
 
+TEST_F (YuiLoaderTests, LoadsPrecompiledImportsWithoutLookingUpTheirSources)
+{
+    const auto compiled = YuiLoader::precompileResource ("ui.yui", &YuiLoaderTests::findResource);
+    ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
+    const auto& bytes = compiled.getReference();
+    int reads = 0;
+    YuiDocument document;
+    YuiLoader loader (document);
+    const auto loaded = loader.loadResource ("ui.yui", [&] (const char* name, std::size_t& size)
+    {
+        ++reads;
+        EXPECT_STREQ (name, "ui.yui");
+        size = bytes.getSize();
+        return static_cast<const uint8*> (bytes.getData());
+    });
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    EXPECT_EQ (reads, 1);
+    EXPECT_DOUBLE_EQ (getTrackWidth (document), 3.0);
+    EXPECT_FALSE (loader.getLoadedText ("ui.yui").has_value());
+    ASSERT_TRUE (loader.reloadFromString ("Label { id: edited; }").wasOk());
+    EXPECT_NE (document.findById ("edited"), nullptr);
+    loader.clearOverrides();
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_DOUBLE_EQ (getTrackWidth (document), 3.0);
+}
+
+TEST_F (YuiLoaderTests, RejectsDamagedOrIncompatiblePrecompiledResources)
+{
+    auto compiled = YuiLoader::precompileResource ("ui.yui", &YuiLoaderTests::findResource);
+    ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
+    auto bytes = compiled.getValue();
+    YuiDocument document;
+    YuiLoader loader (document);
+    const auto find = [&] (const char*, std::size_t& size)
+    {
+        size = bytes.getSize();
+        return static_cast<const uint8*> (bytes.getData());
+    };
+    bytes[4] ^= 1;
+    EXPECT_TRUE (loader.loadResource ("ui.yui", find).failed());
+    bytes[4] ^= 1;
+    bytes.setSize (bytes.getSize() - 1);
+    EXPECT_TRUE (loader.reload().failed());
+}
+
+TEST_F (YuiLoaderTests, LoadsPrecompiledPageWithMergedStyles)
+{
+    const auto compiled = YuiLoader::precompileResource ("ui.yui", &YuiLoaderTests::findResource);
+    ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
+    const auto& bytes = compiled.getReference();
+    YuiDocument document;
+    YuiLoader loader (document);
+    const auto loaded = loader.loadResource ("ui/panel.yui", [&] (const char* name, std::size_t& size)
+    {
+        if (String (name) != "ui/pages/step.yui")
+            return findPanelResource (name, size);
+        size = bytes.getSize();
+        return static_cast<const uint8*> (bytes.getData());
+    });
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    ASSERT_TRUE (loader.reloadFromString (R"yui(PageSlot { source: "pages/step.yui"; })yui").wasOk());
+    auto* view = dynamic_cast<YuiView*> (document.getRoot()->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+    EXPECT_DOUBLE_EQ (getTrackWidth (view->getDocument()), 3.0);
+    EXPECT_EQ (textOf (view->getDocument().readAsset ("../fx/crt.frag")), "void main() {}");
+}
+
 TEST_F (YuiLoaderTests, ResolvesPageImportsInResourcesAndReloadsOverridesInPlace)
 {
     YuiDocument document;
@@ -978,14 +1045,19 @@ TEST_F (YuiLoaderTests, ReportsTheAssetsBeforeLoadingSoWhatALoadCreatesIsNotTold
 }
 
 #if YUP_HAS_YUI_NESTED_RESOURCES
-TEST_F (YuiLoaderTests, LoadsHyphenatedTargetAndNestedResourcesEmbeddedWithCMake)
+TEST_F (YuiLoaderTests, LoadsNestedResourcesPrecompiledWithCMake)
 {
     YuiDocument document;
     YuiLoader loader (document);
 
-    const auto result = loader.loadResource ("parts/panel.yui", yui_nested_resources_find);
+    const auto result = loader.loadResource ("parts/panel.yui", [] (const char* name, std::size_t& size)
+    {
+        EXPECT_STREQ (name, "parts/panel.yui");
+        return yui_nested_resources_find (name, size);
+    });
 
     ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_FALSE (loader.getLoadedText ("parts/panel.yui").has_value());
     EXPECT_DOUBLE_EQ (getTrackWidth (document), 4.0);
 }
 #endif

@@ -225,6 +225,7 @@ if ("yup_gui_markup" IN_LIST target_modules)
             "${yui_resources_dir}/fx/rim.glsl")
 
     yup_add_yui_resources (yui-nested-resources
+        PRECOMPILE
         BASE_DIR "${yui_resources_dir}"
         FILES
             "${yui_resources_dir}/parts/panel.yui"

@@ -232,6 +232,26 @@ Result loadForChecking (YuiDocument& document, YuiLoader& loader, const File& fi
 
 } // namespace
 
+Result precompileYuiToolFile (const File& file, const YuiToolEmbedded& embedded, const File& output)
+{
+    EmbeddedFiles files (embedded, file);
+    if (const auto reason = files.findWhyNotEmbedded(); reason.isNotEmpty())
+        return Result::fail (reason);
+
+    if (embedded.paths.contains (output.getRelativePathFrom (embedded.base).replaceCharacter ('\\', '/')))
+        return Result::fail ("output would overwrite an embedded source");
+
+    const auto compiled = YuiLoader::precompileResource (files.getPath(), files.getFinder());
+    if (compiled.failed())
+        return Result::fail (compiled.getErrorMessage());
+
+    const auto& bytes = compiled.getReference();
+    if (! output.replaceWithData (bytes.getData(), bytes.getSize()) || output.getSize() != static_cast<int64> (bytes.getSize()))
+        return Result::fail ("can't write '" + output.getFullPathName() + "'");
+
+    return Result::ok();
+}
+
 std::vector<YuiToolProblem> findYuiToolFileProblems (const File& file, const std::optional<String>& unsavedText, const YuiToolModels& models, const YuiToolEmbedded* embedded)
 {
     // Outlives the loader, which finds its files with it

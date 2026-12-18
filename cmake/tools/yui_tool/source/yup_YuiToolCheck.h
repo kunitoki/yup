@@ -71,6 +71,9 @@ struct YuiToolEmbedded
     yup::StringArray paths;
 };
 
+/** Writes a binary YUI resource, resolving imports only from the listed source files. */
+yup::Result precompileYuiToolFile (const yup::File& file, const YuiToolEmbedded& embedded, const yup::File& output);
+
 /** Returns the problems of a file, checked as `verify` and `lint` check it.
 
     What a file with an interface needs is checked whether it is used or not: every shader it

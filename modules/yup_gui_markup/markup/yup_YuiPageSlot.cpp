@@ -213,7 +213,7 @@ private:
 
     // The ordinary asset reader can fall back to the working directory. A runtime document
     // outside its source must instead be supplied explicitly by the application.
-    static std::optional<String> readPage (YuiDocument& source, const String& path)
+    static std::optional<String> readPage (YuiDocument& source, const String& path, YuiParser::ParseResult* compiled = nullptr)
     {
         if (! path.endsWithIgnoreCase (".yui") || path.contains ("://") || path.startsWith ("//") || path.startsWith ("\\\\"))
             return std::nullopt;
@@ -237,7 +237,7 @@ private:
         {
             const auto read = source.assetReader;
             if (const auto bytes = read (path))
-                return bytes->toString();
+                return detail::readYuiResource (bytes->getData(), bytes->getSize(), compiled);
         }
 
         if (external || base == File() || loader)
@@ -336,11 +336,12 @@ private:
         {
             follow (&source);
             reads.insert (path);
-            const auto text = readPage (source, path);
+            YuiParser::ParseResult parsed;
+            const auto text = readPage (source, path, &parsed);
             if (stale() || requested != selection)
                 return;
 
-            if (! text.has_value())
+            if (! text.has_value() && ! parsed.document.isValid() && parsed.wasOk())
                 return fail ("Cannot load '" + path + "'");
 
             int depth = 0;
@@ -359,14 +360,17 @@ private:
                 }
             }
 
-            const auto parsed = YuiParser::parse (*text, [&] (const String& file)
+            if (text.has_value())
             {
-                if (stale())
-                    return std::optional<String>();
-                const auto dependency = relativeTo (path, file);
-                reads.insert (dependency);
-                return readPage (source, dependency);
-            }, path.fromLastOccurrenceOf ("/", false, false));
+                parsed = YuiParser::parse (*text, [&] (const String& file)
+                {
+                    if (stale())
+                        return std::optional<String>();
+                    const auto dependency = relativeTo (path, file);
+                    reads.insert (dependency);
+                    return readPage (source, dependency);
+                }, path.fromLastOccurrenceOf ("/", false, false));
+            }
 
             if (stale() || requested != selection)
                 return;

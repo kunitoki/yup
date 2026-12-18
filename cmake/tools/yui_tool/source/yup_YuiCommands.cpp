@@ -41,7 +41,7 @@ std::optional<int> checkYuiToolCommand (int argc, char** argv)
         return argument == "--help" || argument == "-h";
     };
 
-    auto isCommand = mode == "verify" || mode == "lint" || mode == "init-models" || mode == "schema" || mode == "import-svg" || mode == "render" || mode == "inspect"
+    auto isCommand = mode == "verify" || mode == "precompile" || mode == "lint" || mode == "init-models" || mode == "schema" || mode == "import-svg" || mode == "render" || mode == "inspect"
                   || mode == "outline" || mode == "symbols" || mode == "complete" || mode == "definition" || mode == "hover" || mode == "signature";
 
 #if ! YUP_WASM
@@ -64,6 +64,7 @@ std::optional<int> checkYuiToolCommand (int argc, char** argv)
     auto& usage = isHelp ? std::cout : std::cerr;
 
     usage << "yup_yui_tool verify [--json] [--models <models.json|models.yaml>] [--embedded-base <dir> --embedded <list file>] <file.yui>...\n"
+          << "yup_yui_tool precompile <file.yui> --embedded-base <dir> --embedded <list file> --output <file>\n"
           << "yup_yui_tool lint [--json] [--strict] [--models <models.json|models.yaml>] <file.yui>...\n"
           << "yup_yui_tool lint [--json] [--strict] [--models <models.json|models.yaml>] --stdin --path <file.yui>\n"
           << "yup_yui_tool init-models <file.yui> [--format json|yaml]\n"
@@ -144,10 +145,13 @@ int runYuiToolCommand (int argc, char** argv)
     const std::string_view mode (argv[1]);
 
     if (mode == "verify")
-        return runYuiVerifyCommand (argc, argv, false);
+        return runYuiVerifyCommand (argc, argv);
 
     if (mode == "lint")
-        return runYuiVerifyCommand (argc, argv, true);
+        return runYuiLintCommand (argc, argv);
+
+    if (mode == "precompile")
+        return runYuiPrecompileCommand (argc, argv);
 
     if (mode == "init-models")
         return runYuiInitModelsCommand (argc, argv);
