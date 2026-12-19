@@ -491,6 +491,37 @@ TEST_F (YuiLoaderTests, ResolvesPageImportsInResourcesAndReloadsOverridesInPlace
     EXPECT_DOUBLE_EQ (getTrackWidth (view->getDocument()), 9.0);
 }
 
+TEST_F (YuiLoaderTests, RefreshesTheRetainedPageAfterNoOpAndFailedNavigation)
+{
+    write ("page.yui", "Label { id: original; }");
+    YuiDocument document;
+    document.setBaseDirectory (folder);
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        Row {
+            PageSlot { id: pages; source: "page.yui"; }
+            TextButton { id: back; onClick: pages.pop (); }
+            TextButton { id: next; onClick: pages.push ("missing.yui"); }
+        })yui").wasOk());
+    auto* pages = document.findById ("pages");
+    ASSERT_NE (pages, nullptr);
+    auto* view = dynamic_cast<YuiView*> (pages->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+
+    for (const String command : { "back", "next" })
+    {
+        write ("page.yui", "Label { id: " + command + "; }");
+        document.notifyAssetChanged ("page.yui");
+        auto* button = document.findById<TextButton> (command);
+        ASSERT_NE (button, nullptr);
+        button->onClick();
+        document.applyPendingChanges();
+        ASSERT_EQ (pages->getChildComponent (0), view);
+        EXPECT_NE (view->getDocument().findById (command), nullptr);
+        EXPECT_FALSE (static_cast<bool> (pages->getProperty ("canGoBack")));
+        EXPECT_EQ (static_cast<bool> (pages->getProperty ("canRetry")), command == "next");
+    }
+}
+
 TEST_F (YuiLoaderTests, KeepsTheActivePageWhenAnEditIntroducesABrokenNestedSlot)
 {
     write ("steps/one.yui", "Label { id: kept; }");
