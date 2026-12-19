@@ -25,7 +25,6 @@
 #include "yup_YuiToolView.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <iostream>
 #include <string_view>
 #include <utility>
@@ -110,20 +109,20 @@ static int runYuiInitModelsCommand (int argc, char** argv)
     if (const auto result = generateYuiModels (document, format, text); result.failed())
         return refuseYuiToolCommand (result);
 
-    // Create exclusively even if another writer appeared after discovery.
     const auto output = document.withFileExtension (".models." + format);
     const auto path = output.getFullPathName();
-#if YUP_WINDOWS
-    auto* stream = _wfopen (path.toWideCharPointer(), L"wbx");
-#else
-    auto* stream = std::fopen (path.toRawUTF8(), "wbx");
-#endif
-    if (stream == nullptr)
-        return refuseYuiToolCommand (Result::fail ("can't create '" + path + "'"));
+    bool written;
+    {
+        FileOutputStream stream (output, FileOutputStream::OpenMode::createNew, 0);
+        if (stream.failedToOpen())
+            return refuseYuiToolCommand (Result::fail ("can't create '" + path + "'"));
 
-    const auto size = text.getNumBytesAsUTF8();
-    const auto written = std::fwrite (text.toRawUTF8(), 1, size, stream);
-    if (std::fclose (stream) != 0 || written != size)
+        written = stream.write (text.toRawUTF8(), text.getNumBytesAsUTF8());
+        stream.flush();
+        written = written && stream.getStatus().wasOk();
+    }
+
+    if (! written)
     {
         output.deleteFile();
         return refuseYuiToolCommand (Result::fail ("can't write '" + path + "'"));

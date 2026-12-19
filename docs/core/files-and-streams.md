@@ -134,6 +134,10 @@ MemoryBlock block = mos.getMemoryBlock();
 MemoryInputStream mis (block, /* keepCopy */ false);
 ```
 
+`FileOutputStream` normally appends. To create a file only if the path is unused,
+use `FileOutputStream stream (file, FileOutputStream::OpenMode::createNew)` and
+check `stream.openedOk()`. The check and creation are atomic.
+
 ### Input sources
 
 `InputSource` abstracts "something you can open a stream from" - a `File`, a
