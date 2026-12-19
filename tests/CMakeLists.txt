@@ -411,6 +411,10 @@ foreach (module ${target_test_modules})
     endif()
 endforeach()
 
+if (TARGET yup_python_tests)
+    target_compile_definitions (yup_python_tests PRIVATE YUP_TEST_PYTHON_EXECUTABLE="$<TARGET_FILE:Python::Interpreter>")
+endif()
+
 if (YUP_PLATFORM_APPLE)
     set_source_files_properties ("${CMAKE_CURRENT_LIST_DIR}/yup_rhi/module.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
