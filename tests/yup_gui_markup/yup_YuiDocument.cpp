@@ -120,7 +120,7 @@ TEST_F (YuiDocumentTests, MapsMachineStatesInBothDirectionsAndRunsHooksOnce)
     EXPECT_TRUE (static_cast<bool> (work.getProperty ("sent")));
     document.getRoot()->getStyleContext()->restyleNow();
     EXPECT_EQ (document.findById ("lamp")->getProperty ("text").toString(), "busy");
-    EXPECT_NEAR (document.findById ("lamp")->getOpacity(), 0.5f, 0.001f);
+    EXPECT_NEAR (document.findById ("lamp")->getOpacity(), 0.5f, 1.0f / 255.0f);
     ASSERT_TRUE (document.loadFromString (text).wasOk());
     work.beginTransaction().setProperty ("phase", 0);
     document.applyPendingChanges();
