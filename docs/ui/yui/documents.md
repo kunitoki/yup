@@ -625,8 +625,10 @@ It then runs `onExit`, runs `onTransition`, publishes the new name and runs
 `onEnter`. A direct model change skips the edge action and does not echo
 the write. These handlers use the same calls, conditions and blocks as
 button handlers. Their writes are ordinary model edits, not one undo step.
-Changes they cause are queued. A chain exceeding 16 transitions stops with
-a diagnostic; the last committed state remains usable.
+Changes they cause are queued in order. Once the queue drains, a machine
+that received model changes follows the model's current value, even if an
+earlier event overwrote a queued value. A chain exceeding 16 transitions
+stops with a diagnostic; independent changes still run.
 
 Try **Machines** in the YUI graphics example. Press **Record** to start a
 count-in. After 1.5 seconds the `recording` style starts a single sweep of

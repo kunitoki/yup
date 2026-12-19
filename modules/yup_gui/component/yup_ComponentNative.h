@@ -456,6 +456,11 @@ public:
     */
     virtual Size<int> getContentSize() const = 0;
 
+    /** Returns the native borders around the client area in logical points.
+        Embedded, borderless and fullscreen windows have zero margins.
+    */
+    EdgeSpacing<int> getFrameMargins() const noexcept { return frameMargins; }
+
     /** Gets the position of the window.
 
         @return The current window position.
@@ -468,13 +473,13 @@ public:
     */
     virtual void setPosition (const Point<int>& newPosition) = 0;
 
-    /** Gets the bounds of the window.
+    /** Gets the bounds of the window including its native frame.
 
         @return The current window bounds.
     */
     virtual Rectangle<int> getBounds() const = 0;
 
-    /** Sets the bounds of the window.
+    /** Sets the bounds of the window including its native frame.
 
         @param newBounds The new bounds to set.
     */
@@ -950,6 +955,7 @@ protected:
     std::vector<WeakReference<Component>> focusBoundaries;
     /** The configuration flags for this native component. */
     Flags flags;
+    EdgeSpacing<int> frameMargins;
     /** The areas that were dirty when the frame being painted started. */
     RectangleList<float> frameRepaintAreas;
 

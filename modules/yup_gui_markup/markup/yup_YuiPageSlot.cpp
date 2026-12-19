@@ -93,9 +93,7 @@ public:
         const auto couldRetry = canRetry();
         applying = true;
         auto requests = std::exchange (pending, {});
-        if (refresh && page != nullptr && requests.empty())
-            requests.push_front ({ "reload", current, generation });
-        refresh = false;
+        WeakReference<Component> refreshing (std::exchange (refresh, false) ? page.get() : nullptr);
 
         for (auto& next : requests)
         {
@@ -118,6 +116,8 @@ public:
             if (next.operation == "select" && next.path != requested)
                 continue;
 
+            if (next.operation == "reload")
+                refreshing = nullptr;
             navigate (*document, next);
             if (self == nullptr)
                 return;
@@ -125,12 +125,19 @@ public:
                 break;
         }
 
+        if (refreshing != nullptr && refreshing.get() == page.get() && document->getLoadGeneration() == generation)
+        {
+            navigate (*document, { "reload", current, generation });
+            if (self == nullptr)
+                return;
+        }
+
         if (page != nullptr)
         {
             auto& child = page->getDocument();
             if (document->isLoading || outermost (*document).isLoading)
             {
-                if (requests.empty())
+                if (requests.empty() && refreshing == nullptr)
                     child.builder.applyPages();
                 if (self != nullptr)
                     forwardProblems (*document, child, current);

@@ -251,6 +251,11 @@ This avoids an unnecessary repaint and a spurious `visibilityChanged` call.
 Every component has bounds relative to its parent. The position (x, y) is the
 top-left corner in the parent's coordinate space.
 
+For a decorated desktop window, save `getBounds()` and restore it with `setBounds()`.
+Both include the native frame, even after the user moves or resizes the window.
+Use `getLocalBounds()` for layout. `getPosition()` and `getSize()` describe the
+client area, and `getNativeComponent()->getFrameMargins()` gives the borders in logical points.
+
 ### Setting bounds
 
 ```cpp
