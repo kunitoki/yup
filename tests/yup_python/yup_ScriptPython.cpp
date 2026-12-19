@@ -97,31 +97,20 @@ TEST_F (ScriptPythonTest, RunPythonTests)
 
     auto script = String (R"(
         import importlib
-        import runpy
         import sys
 
         sys.path.append('{{root_path}}/lib/python{{version}}/site-packages')
         sys.path.append('{{root_path}}')
 
-        package = 'pytest'
-
         try:
             import pytest
         except ImportError:
-            # Temporarily remove target from sys.path to avoid pip's
-            # "Unexpected import after pip install started" deprecation warnings
-            sys.path.remove('{{root_path}}')
+            import subprocess
 
-            old_argv = [x for x in sys.argv]
-            sys.argv = ['pip', 'install', '--upgrade', 'pytest', '--target', '{{root_path}}']
-            try:
-                runpy.run_module('pip', run_name='__main__')
-            except SystemExit as ex:
-                print(str(ex))
-            finally:
-                sys.argv = old_argv
-
-            sys.path.append('{{root_path}}')
+            # Keep pip's import hooks out of the embedded interpreter.
+            subprocess.run(['{{python_executable}}', '-m', 'pip', 'install', '--upgrade', 'pytest',
+                            '--target', '{{root_path}}'], check=True)
+            importlib.invalidate_caches()
             import pytest
 
         assert pytest.main(['-x', '{{test_path}}', '-vvv', '-p', 'no:cacheprovider']) == 0
@@ -129,6 +118,7 @@ TEST_F (ScriptPythonTest, RunPythonTests)
 
     script = script
                  .dedentLines()
+                 .replace ("{{python_executable}}", YUP_TEST_PYTHON_EXECUTABLE)
                  .replace ("{{version}}", scriptingVersionCompact)
                  .replace ("{{root_path}}", scriptingHome.getFullPathName())
                  .replace ("{{test_path}}", getPytestTestFolder().getFullPathName());

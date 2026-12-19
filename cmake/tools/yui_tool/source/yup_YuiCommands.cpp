@@ -20,10 +20,12 @@
 */
 
 #include "yup_YuiCommands.h"
+#include "yup_YuiToolMissingModels.h"
 #include "yup_YuiToolModels.h"
 #include "yup_YuiToolView.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <iostream>
 #include <string_view>
 #include <utility>
@@ -39,7 +41,7 @@ std::optional<int> checkYuiToolCommand (int argc, char** argv)
         return argument == "--help" || argument == "-h";
     };
 
-    auto isCommand = mode == "verify" || mode == "lint" || mode == "schema" || mode == "import-svg" || mode == "render" || mode == "inspect"
+    auto isCommand = mode == "verify" || mode == "lint" || mode == "init-models" || mode == "schema" || mode == "import-svg" || mode == "render" || mode == "inspect"
                   || mode == "outline" || mode == "symbols" || mode == "complete" || mode == "definition" || mode == "hover" || mode == "signature";
 
 #if ! YUP_WASM
@@ -61,19 +63,21 @@ std::optional<int> checkYuiToolCommand (int argc, char** argv)
     // The usage that was asked for is the output of the tool, the one of a mistake is an error
     auto& usage = isHelp ? std::cout : std::cerr;
 
-    usage << "yup_yui_tool verify [--json] [--models <models.json>] [--embedded-base <dir> --embedded <list file>] <file.yui>...\n"
-          << "yup_yui_tool lint [--json] [--strict] [--models <models.json>] <file.yui>...\n"
-          << "yup_yui_tool lint [--json] [--strict] [--models <models.json>] --stdin --path <file.yui>\n"
+    usage << "yup_yui_tool verify [--json] [--models <models.json|models.yaml>] [--embedded-base <dir> --embedded <list file>] <file.yui>...\n"
+          << "yup_yui_tool lint [--json] [--strict] [--models <models.json|models.yaml>] <file.yui>...\n"
+          << "yup_yui_tool lint [--json] [--strict] [--models <models.json|models.yaml>] --stdin --path <file.yui>\n"
+          << "yup_yui_tool init-models <file.yui> [--format json|yaml]\n"
           << "yup_yui_tool schema [--output <file.json>]\n"
-          << "yup_yui_tool import-svg <input.svg> [--output <output.yui>] [--name <Name>] [--color-properties]\n"
+          << "yup_yui_tool import-svg <input.svg> [--name <Name>] [--list-groups | --inspect-svg]\n"
+          << "    [--output <output.yui>] [--color-properties] [--component-group <key> ...] [--image-folder <relative-folder>]\n"
           << "yup_yui_tool render <file.yui> --output <image.png> [--size <width>x<height>] [--default-size <width>x<height>]\n"
-          << "  [--scale <factor>] [--theme dark|light] [--models <models.json>] [--drawing <Name>] [--as <Type>] [--palette <Name>]\n"
+          << "  [--scale <factor>] [--theme dark|light] [--models <models.json|models.yaml>] [--drawing <Name>] [--as <Type>] [--palette <Name>]\n"
           << "  [--element <id|path> [--margin <pixels>]] [--region <x>,<y>,<width>,<height>] [--guides <id|path>[,<id|path>...]]\n"
           << "yup_yui_tool inspect <file.yui> [--size <width>x<height>] [--default-size <width>x<height>]\n"
-          << "  [--theme dark|light] [--models <models.json>] [--drawing <Name>] [--as <Type>] [--palette <Name>] [--element <id|path>]\n"
+          << "  [--theme dark|light] [--models <models.json|models.yaml>] [--drawing <Name>] [--as <Type>] [--palette <Name>] [--element <id|path>]\n"
           << "yup_yui_tool outline <file.yui>\n"
           << "yup_yui_tool symbols <file.yui>\n"
-          << "yup_yui_tool complete <file.yui> [--source <path>] --at <line>:<column> [--models <models.json>]\n"
+          << "yup_yui_tool complete <file.yui> [--source <path>] --at <line>:<column> [--models <models.json|models.yaml>]\n"
           << "yup_yui_tool definition <file.yui> [--source <path>] --at <line>:<column>\n"
           << "yup_yui_tool hover <file.yui> [--source <path>] --at <line>:<column>\n"
           << "yup_yui_tool signature <file.yui> [--source <path>] --at <line>:<column>\n"
@@ -86,6 +90,55 @@ std::optional<int> checkYuiToolCommand (int argc, char** argv)
     return isHelp ? 0 : 2;
 }
 
+static int runYuiInitModelsCommand (int argc, char** argv)
+{
+    if (argc != 3 && (argc != 5 || std::string_view (argv[3]) != "--format"))
+        return refuseYuiToolCommand (Result::fail ("usage: yup_yui_tool init-models <file.yui> [--format json|yaml]"));
+
+    const auto document = File::getCurrentWorkingDirectory().getChildFile (argv[2]);
+    const String format (argc == 5 ? argv[4] : "json");
+
+    File existing;
+    if (const auto result = findYuiToolModelsFile (document, existing); result.failed())
+        return refuseYuiToolCommand (result);
+
+    if (existing.exists() || existing.isSymbolicLink())
+        return refuseYuiToolCommand (Result::fail ("models file already exists: " + existing.getFullPathName()));
+
+    String text;
+    if (const auto result = generateYuiModels (document, format, text); result.failed())
+        return refuseYuiToolCommand (result);
+
+    // Create exclusively even if another writer appeared after discovery.
+    const auto output = document.withFileExtension (".models." + format);
+    const auto path = output.getFullPathName();
+#if YUP_WINDOWS
+    auto* stream = _wfopen (path.toWideCharPointer(), L"wbx");
+#else
+    auto* stream = std::fopen (path.toRawUTF8(), "wbx");
+#endif
+    if (stream == nullptr)
+        return refuseYuiToolCommand (Result::fail ("can't create '" + path + "'"));
+
+    const auto size = text.getNumBytesAsUTF8();
+    const auto written = std::fwrite (text.toRawUTF8(), 1, size, stream);
+    if (std::fclose (stream) != 0 || written != size)
+    {
+        output.deleteFile();
+        return refuseYuiToolCommand (Result::fail ("can't write '" + path + "'"));
+    }
+
+    const auto sibling = document.withFileExtension (format == "json" ? ".models.yaml" : ".models.json");
+    if (sibling.exists() || sibling.isSymbolicLink())
+    {
+        output.deleteFile();
+        return refuseYuiToolCommand (Result::fail ("models file already exists: " + sibling.getFullPathName()));
+    }
+
+    std::cout << path << "\n";
+    return 0;
+}
+
 int runYuiToolCommand (int argc, char** argv)
 {
     const std::string_view mode (argv[1]);
@@ -95,6 +148,9 @@ int runYuiToolCommand (int argc, char** argv)
 
     if (mode == "lint")
         return runYuiVerifyCommand (argc, argv, true);
+
+    if (mode == "init-models")
+        return runYuiInitModelsCommand (argc, argv);
 
     if (mode == "schema")
         return runYuiSchemaCommand (argc, argv);

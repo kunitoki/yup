@@ -248,8 +248,8 @@ export class YuiAgentBackend implements AgentBackend {
         // The files the document names are held to the workspace too. The models of the settings are where the user said
         const collected = await collectDocumentFiles (document, modelsPath, isInWorkspace);
 
-        if (typeof givenModels === "string" && givenModels.length > 0 && collected.models.length === 0)
-            return `can't read '${modelsPath}'`;
+        if (collected.modelsError)
+            return collected.modelsError;
 
         const prepared: Record<string, unknown> = { ...args, file: collected.main };
 

@@ -246,7 +246,7 @@ vscode_yui_test:
 vscode_yui:
   @just yui_tool_wasm
   sh tools/package-tool.sh
-  npm install
+  npm ci
   npm run compile
   npx --no-install vsce package -o vscode-yui.vsix
   npx --no-install vsce ls --tree

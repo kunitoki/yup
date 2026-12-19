@@ -1,0 +1,40 @@
+type: models
+children:
+  - type: session
+    properties:
+      tempo: 120
+    children:
+      - type: tracks
+        children:
+          - type: track
+            properties: { name: Kick, volume: 0.8, muted: false }
+            children:
+              - type: clips
+                children:
+                  - type: clip
+                    properties: { name: Intro }
+                  - type: clip
+                    properties: { name: Verse }
+          - type: track
+            properties: { name: Snare, volume: 0.6, muted: false }
+            children:
+              - type: clips
+                children:
+                  - type: clip
+                    properties: { name: Verse }
+          - type: track
+            properties: { name: Hat, volume: 0.45, muted: true }
+            children:
+              - type: clips
+                children: []
+          - type: track
+            properties: { name: Bass, volume: 0.7, muted: false }
+            children:
+              - type: clips
+                children:
+                  - type: clip
+                    properties: { name: Intro }
+                  - type: clip
+                    properties: { name: Verse }
+                  - type: clip
+                    properties: { name: Outro }

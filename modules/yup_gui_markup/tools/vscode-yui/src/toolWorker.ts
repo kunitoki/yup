@@ -1,7 +1,7 @@
 import { parentPort, workerData } from "worker_threads";
 
-/** What the tool is asked: a command, a tool of an agent with its arguments as JSON, or the list of those tools. */
-type Asked = { args: string[] } | { agentTool: string; agentArguments: string } | { agentTools: true };
+/** What the tool is asked: a command, a models file, a tool of an agent or the list of those tools. */
+type Asked = { args: string[] } | { initModels: string; format: string } | { agentTool: string; agentArguments: string } | { agentTools: true };
 
 type Request = Asked & {
     id: number;
@@ -46,6 +46,8 @@ parentPort?.on ("message", (request: Request) => {
             answer = tool.ccall ("yuiAgentCall", "string", ["string", "string"], [request.agentTool, request.agentArguments]);
         else if ("agentTools" in request)
             answer = tool.ccall ("yuiAgentTools", "string", [], []);
+        else if ("initModels" in request)
+            answer = tool.ccall ("yuiInitModels", "string", ["string", "string"], [request.initModels, request.format]);
         else
             code = tool.ccall ("yuiToolRun", "number", ["string"], [JSON.stringify (request.args)]);
 

@@ -32,7 +32,8 @@
     website:              https://github.com/kunitoki/yup
     license:              ISC
 
-    dependencies:         yup_gui rive
+    dependencies:         yup_gui rive yoga_library libhydrogen luau
+    defines:              WITH_RIVE_YOGA=1 WITH_RIVE_LAYOUT=1 WITH_RIVE_SCRIPTING=1 WITH_RIVE_SCRIPTING_LUAU=1 RIVE_LUAU=1
 
   END_YUP_MODULE_DECLARATION
 

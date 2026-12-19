@@ -143,6 +143,9 @@ Result YuiLoader::loadSource()
     {
         return readAsset (assetPath);
     });
+    document.loaderReadsAssets = true;
+    // Page paths are relative to the main file. findAsset adds the resource directory once.
+    document.pagePath = getMainPath().fromLastOccurrenceOf ("/", false, false);
 
     // A load is in place, so what it keeps still has the assets of the source before: it is told about every one that
     // was read, before the load as a reload tells. The ones read again are then remembered for this source

@@ -211,6 +211,22 @@ text { anchor: point (432, 40); textAnchor: middle; letterSpacing: 3; text: "anc
   <img class="dark-only rounded" src="../../_static/images/ui/yui/drawing_text_dark.jpg#gh-dark-mode-only" alt="A text centered in its bounds, one justified to their bottom right, and one centered on an anchor point of its baseline" width="640">
 </p>
 
+For either placement, `maxLength` limits the number of Unicode code points and
+`maxWidth` limits the width of the widest line in drawing units, measured with
+the label's font and `letterSpacing` before wrapping. Set `maxWidth` explicitly
+to shorten a label instead of relying on its `bounds` to wrap it.
+
+```yui
+text { bounds: bounds; text: "Recording session"; maxLength: 10; ellipsis: end; }
+text { anchor: point (12, 40); text: "Recording session.wav"; maxWidth: 120; ellipsis: middle; }
+```
+
+`ellipsis` marks what was removed: `start` keeps the ending, `middle` keeps
+both ends, and `end` keeps the beginning. The default, `none`, keeps the
+beginning without a marker. Text that fits stays unchanged. Both limits include
+the `…` and round down. A nonpositive limit or a marker that cannot fit leaves
+the label empty. A code-point limit can split a combined character or emoji.
+
 A font also tells where a text placed from an anchor lands, and gives its
 glyphs as a path. `font.textBounds (text, anchor)` is the box of the text, to
 size something to it, and `font.textOutline (text, anchor)` its glyphs, to
@@ -743,6 +759,18 @@ drawing Imported {
     }
 }
 ```
+
+To extract a group, parse once with `SVGParser::parse`, list the groups
+with `YuiSvgImporter::getGroups (*document, "Panel")` and pass the selected
+key to `YuiSvgImporter::importGroup (*document, key, options)`. This keeps
+ancestor transforms and paints, and includes the resources used by the group.
+The [VS Code extension and command line tool](tooling.md#importing-an-svg)
+can also wrap each extracted drawing in a reusable component.
+
+Embedded raster images become shared string values used by `image` elements,
+including images referenced through SVG patterns. To extract files instead,
+set `Options::imageSource` to a function that saves the data URI and returns
+its document-relative path. Return an empty string to leave an image embedded.
 
 The drawing paints what a `Drawable` paints for the same SVG, see the
 [supported SVG features](../../graphics/svg.md#supported-svg-features). The

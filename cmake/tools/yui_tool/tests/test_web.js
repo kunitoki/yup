@@ -127,10 +127,21 @@ test ("an import is read from the files given, and its problems are reported on 
 
 test ("the models a document binds to are declared by a file", () => {
     write ("models/main.yui", "Slider {\n    value <=> params.cutoff;\n}\n");
-    write ("models/models.json", "{ \"params\": { \"cutoff\": 0.5 } }");
+    write ("models/models.json", JSON.stringify ({ type: "models", children: [{ type: "params", properties: { cutoff: 0.5 } }] }));
 
     assert.equal (lint ("models/main.yui").code, 1);
     assert.deepEqual (lint ("--models", "models/models.json", "models/main.yui"), { code: 0, diagnostics: [] });
+});
+
+test ("the editor can initialize a native model from unsaved bindings in either format", () => {
+    for (const format of ["json", "yaml"]) {
+        const main = `init-${format}/main.yui`;
+        write (main, "ToggleButton { checked <=> params.power; }\n");
+        const result = JSON.parse (tool.ccall ("yuiInitModels", "string", ["string", "string"], [main, format]));
+        assert.ok (result.text, result.error);
+        write (`init-${format}/main.models.${format}`, result.text);
+        assert.deepEqual (lint (main), { code: 0, diagnostics: [] });
+    }
 });
 
 test ("the schema describes the component types, the palette roles and the named colors", () => {
@@ -151,6 +162,34 @@ test ("an SVG is imported as a drawing", () => {
 
     assert.equal (result.code, 0);
     assert.match (result.stdout, /^drawing Logo\b/m);
+});
+
+test ("SVG groups can be selected from a virtual clipboard file", () => {
+    write ("svg/paste.svg", '<svg viewBox="0 0 24 24"><g id="Dot"><circle cx="12" cy="12" r="6"/></g></svg>');
+    const args = ["import-svg", "svg/paste.svg", "--name", "Logo"];
+    const [group] = JSON.parse (run (...args, "--list-groups").stdout);
+    assert.equal (group.name, "LogoDot");
+    const result = run (...args, "--component-group", group.key);
+    assert.equal (result.code, 0);
+    assert.match (result.stdout, /component LogoDot : Component/);
+});
+
+test ("a clipboard image can stay embedded or use the same bytes in a sibling asset folder", () => {
+    const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    write ("svg/photo.svg", `<svg viewBox="0 0 32 32" fill="none">
+        <use href="#photo"/><defs><image id="photo" width="32" height="32" href="data:image/png;base64,${pixel}"/></defs>
+    </svg>`);
+    const args = ["import-svg", "svg/photo.svg"];
+    const info = JSON.parse (run (...args, "--inspect-svg").stdout);
+    assert.deepEqual (info.images, [{ name: "image1.png", data: pixel }]);
+    assert.ok (run (...args).stdout.includes (pixel));
+    const extracted = run (...args, "--image-folder", "Photo_assets");
+    assert.equal (extracted.code, 0);
+    assert.ok (! extracted.stdout.includes (pixel));
+    assert.match (extracted.stdout, /"Photo_assets\/image1\.png"/);
+    write ("svg/Photo_assets/image1.png", Buffer.from (info.images[0].data, "base64"));
+    write ("svg/photo.yui", extracted.stdout + "\nComponent { drawing: Imported; }\n");
+    assert.equal (verify ("svg/photo.yui").code, 0);
 });
 
 test ("what is not a command is refused with the usage", () => {
@@ -201,7 +240,7 @@ test ("an agent plays pointer events and reads what they changed", () => {
                               + "    Slider { id: gain; preferredHeight: 30; value <=> model.gain; }\n"
                               + "    TextButton { id: save; preferredHeight: 30; onClick: action (\"save\", model.gain); }\n"
                               + "    Row { preferredHeight: 30; repeat i in 0 .. (model.power ? 3 : 1) { Label { text: format (\"%d\", i); } } }\n}\n");
-    write ("events/main.models.json", JSON.stringify ({ model: { power: false, gain: 0.25 } }));
+    write ("events/main.models.json", JSON.stringify ({ type: "models", children: [{ type: "model", properties: { power: false, gain: 0.25 } }] }));
 
     const played = agent ("yui_inspect", { file: "events/main.yui", events: [{ id: "power", type: "click" },
                                                                              { id: "gain", type: "drag", by: [60, 0] },
@@ -226,7 +265,9 @@ test ("an agent is told what a file can name, the models it lacks and where its 
 
     const checked = JSON.parse (agent ("yui_check", { file: "lacking/main.yui" }).text);
 
-    assert.deepEqual (checked.missingModels, { seq: { on: false, steps: [0] } });
+    assert.equal (checked.missingModels.type, "models");
+    assert.equal (checked.missingModels.children[0].type, "seq");
+    assert.deepEqual (checked.missingModels.children[0].properties, { on: false, steps: [0] });
     assert.equal (checked.errorsWithMissingModels, 0);
 
     write ("lacking/main.models.json", JSON.stringify (checked.missingModels));
@@ -253,6 +294,24 @@ test ("an agent is shown a drawing where the interface uses it", () => {
     assert.deepEqual (used.use, { type: "Slider", id: "first", path: "0" });
     assert.deepEqual ([used.root.bounds, used.root.paintBounds, used.problems], [[10, 20, 30, 30], [6, 16, 38, 38], []]);
     assert.equal (run ("--version").code, 0);
+});
+
+test ("an outline distinguishes a broken edit from a document with nothing to preview", () => {
+    function outline (text) {
+        write ("editing/main.yui", text);
+        return JSON.parse (run ("outline", "editing/main.yui").stdout);
+    }
+
+    assert.equal (outline ("Label {}").targets[0].id, "root");
+    assert.equal (outline ("Label").parseFailed, true);
+    assert.equal (outline ("Label {}").targets[0].id, "root");
+    assert.equal (outline ("").parseFailed, false);
+    assert.equal (outline ("// cleared").parseFailed, false);
+
+    write ("editing/parts.yui", "// no targets");
+    assert.equal (outline ('import "parts.yui";').parseFailed, false);
+    write ("editing/parts.yui", "drawing");
+    assert.equal (outline ('import "parts.yui";').parseFailed, true);
 });
 
 test ("an editor is told what a file is made of and what can be written in it, while it does not load", () => {
@@ -617,7 +676,7 @@ test ("the snippets of the extension write what the tool finds no problem in", (
     write ("snippets/palette.yui", "");
     write ("snippets/models/device.glb", model);
     write ("snippets/fx/name.frag", tintFragment);
-    write ("snippets/models.json", JSON.stringify ({ params: { cutoff: 0.5 } }));
+    write ("snippets/models.json", JSON.stringify ({ type: "models", children: [{ type: "params", properties: { cutoff: 0.5 } }] }));
 
     const told = {};
 

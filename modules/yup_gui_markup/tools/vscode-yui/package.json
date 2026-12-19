@@ -2,7 +2,7 @@
   "name": "vscode-yui",
   "displayName": "YUI - YUP UI Language",
   "description": "Syntax highlighting, snippets, diagnostics, completions, navigation, live preview, SVG import and tools for coding agents for YUI, the declarative UI language of the YUP library.",
-  "version": "3.0.0",
+  "version": "3.0.2",
   "publisher": "yup-audio",
   "license": "ISC",
   "icon": "images/yui-icon.png",
@@ -53,7 +53,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "description": "Path to a JSON file declaring the application models bound by the documents, absolute or relative to the workspace folder of the linted file. Without it, bindings such as 'value <=> params.cutoff' are reported as unknown elements."
+          "description": "Path to a JSON or YAML models DataTree, absolute or relative to the document's workspace folder. When empty, use the sole sibling named <document>.models.json or <document>.models.yaml."
         },
         "yui.files.readOutsideWorkspace": {
           "type": "boolean",
@@ -133,8 +133,16 @@
         "icon": "$(open-preview)"
       },
       {
+        "command": "yui.initModels",
+        "title": "YUI: Initialize Models"
+      },
+      {
         "command": "yui.importSvg",
         "title": "YUI: Import SVG as Drawing"
+      },
+      {
+        "command": "yui.pasteSvg",
+        "title": "YUI: Paste SVG as Drawing"
       },
       {
         "command": "yui.setUpAgentTools",
@@ -155,7 +163,15 @@
           "when": "resourceLangId == yui"
         },
         {
+          "command": "yui.initModels",
+          "when": "resourceLangId == yui && yui.hasTool"
+        },
+        {
           "command": "yui.importSvg",
+          "when": "yui.hasTool"
+        },
+        {
+          "command": "yui.pasteSvg",
           "when": "yui.hasTool"
         },
         {

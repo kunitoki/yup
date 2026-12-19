@@ -35,6 +35,7 @@ option (YUP_YUI_TOOL_WEB_SHADER_COMPILER "Compile the shaders written in GLSL in
 
 set (yup_modules
     yup_core
+    yup_yaml
     yup_events
     yup_data_model
     yup_expression
@@ -67,10 +68,7 @@ set (thirdparty_modules
     rive_decoders
     harfbuzz
     sheenbidi_library
-    yoga_library
-    libhydrogen
     tinygltf
-    luau
     glad
     vulkan_library)
 
@@ -101,6 +99,7 @@ file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/source/*.cpp")
 
 set (base_modules
     yup::yup_core
+    yup::yup_yaml
     yup::yup_events
     yup::yup_graphics
     yup::yup_gui

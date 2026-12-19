@@ -149,6 +149,15 @@ public:
     */
     void refresh (double elapsedSeconds);
 
+    /** Advances visual styles only, for a static preview that must not dispatch frame events. */
+    void refreshPreview (double elapsedSeconds);
+
+    /** Called after applying a live frame, with its delta in seconds and the animations
+        that ended. Return true to request another frame even when no animation runs.
+        Queue any work that could destroy the context until after the frame.
+    */
+    std::function<bool (double, const std::vector<StyleAnimator::Completion>&)> onFrame;
+
     /** Restyles whatever is dirty immediately, without waiting for the next frame. */
     void restyleNow();
 
@@ -406,6 +415,7 @@ private:
     bool updateAnimations (Component& component, ComponentCache& cache, const StyleSheet::Declaration* animationDeclaration, const DrawingStyle* drawing, Array<Identifier>& touched);
     std::vector<StyleAnimator::Track> compileTracks (Component& component, ComponentCache& cache, const StyleSheet::KeyframeSequence& keyframes, const DrawingStyle* drawing);
     void showAnimatedValue (Component& component, const Identifier& storageId, const var* value);
+    void advanceFrame (double elapsedSeconds, bool live);
     void markPaletteDependentDirty (Component& component);
     void report (const DataTreeDiagnostic& diagnostic);
     void rebuildObserver();

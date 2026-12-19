@@ -63,12 +63,12 @@ void CriticalSection::exit() const noexcept { pthread_mutex_unlock (&lock); }
 //==============================================================================
 bool SystemStats::setEnvironmentVariable (const String& name, const String& value)
 {
-    return ::setenv (name.toUTF8(), value.toUTF8(), 1) ? true : false;
+    return ::setenv (name.toUTF8(), value.toUTF8(), 1) == 0;
 }
 
 bool SystemStats::removeEnvironmentVariable (const String& name)
 {
-    return ::unsetenv (name.toUTF8()) ? true : false;
+    return ::unsetenv (name.toUTF8()) == 0;
 }
 
 StringPairArray SystemStats::getEnvironmentVariables()

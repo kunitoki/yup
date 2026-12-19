@@ -1231,6 +1231,9 @@ private:
         StringArray properties { "id", "color" };
         addPropertyNames (properties, shape.paint);
 
+        if (std::strcmp (shape.type, "text") == 0)
+            properties.addArray ({ "maxLength", "maxWidth", "ellipsis" });
+
         if (shape.acceptsMarkers)
             properties.addArray ({ "markerStart", "markerMid", "markerEnd" });
 
@@ -3236,25 +3239,37 @@ private:
         return node;
     }
 
-    /* The bounds of a text placed from its anchor: where its font lays it out, which its paints read as their
-       `objectBounds`. An anchor written by its name alone is given the type it is of, as only an output tells it. */
-    static Expression makeAnchoredTextBounds (const std::map<String, Expression>& placement)
+    static void compileTextPlacement (Statements& own, const DataTree& element, const String& path,
+                                      const std::map<String, Expression>& placement, bool limitsText, bool needsAnchoredBounds)
     {
-        static const StringArray anchorNames { "start", "middle", "end" };
-        static const std::vector<Expression> anchors { Expression::symbol ("textAnchor.start"), Expression::symbol ("textAnchor.middle"), Expression::symbol ("textAnchor.end") };
-        static const auto textBounds = parseStatic ("_font.textBounds (_text, _anchor, _textAnchor, _letterSpacing)");
-
         const auto find = [&placement] (const char* output, const Expression& fallback)
         {
             const auto found = placement.find (output);
             return found != placement.end() ? found->second : fallback;
         };
 
-        const std::vector<Expression> values { find ("labelFont", Expression::symbol ("defaultFont")),
-                                               find ("labelTextAnchor", anchors.front()).withReplacedSymbols (anchorNames, anchors),
-                                               find ("labelLetterSpacing", Expression (0.0f)) };
+        const auto font = find ("labelFont", Expression::symbol ("defaultFont"));
+        const auto spacing = find ("labelLetterSpacing", Expression (0.0f));
 
-        return textBounds.withReplacedSymbols ({ "_font", "_textAnchor", "_letterSpacing" }, values);
+        if (limitsText)
+        {
+            const auto length = element.hasProperty ("maxLength") ? Expression::symbol ("_maxLength") : Expression (-1.0f);
+            const auto width = element.hasProperty ("maxWidth") ? Expression::symbol ("_maxWidth") : Expression (-1.0f);
+            const auto marker = Expression::symbol (element.hasProperty ("ellipsis") ? "_ellipsis" : "_ellipsisNone");
+            const auto shortened = Expression::call ("_shortenText", { Expression::symbol ("_sourceText"), length, width, marker, font, spacing });
+            own.push_back ({ Expression::let ("_text", shortened), path + ".text", element, "text" });
+        }
+
+        if (needsAnchoredBounds)
+        {
+            static const StringArray anchorNames { "start", "middle", "end" };
+            static const std::vector<Expression> anchors { Expression::symbol ("textAnchor.start"), Expression::symbol ("textAnchor.middle"), Expression::symbol ("textAnchor.end") };
+            static const auto textBounds = parseStatic ("_font.textBounds (_text, _anchor, _textAnchor, _letterSpacing)");
+            const auto anchor = find ("labelTextAnchor", anchors.front()).withReplacedSymbols (anchorNames, anchors);
+            const std::vector<Expression> values { font, anchor, spacing };
+            const auto bounds = textBounds.withReplacedSymbols ({ "_font", "_textAnchor", "_letterSpacing" }, values);
+            own.push_back ({ Expression::let (objectBoundsSymbol, bounds), path, element });
+        }
     }
 
     std::unique_ptr<Node> compileShape (const DataTree& element, const String& path, const Scope& outerScope, bool repeated)
@@ -3282,6 +3297,7 @@ private:
 
         Statements own, paint;
         Uses uses;
+        const bool limitsText = isText && (element.hasProperty ("maxLength") || element.hasProperty ("maxWidth"));
 
         for (const auto& geometry : shape->geometryProperties)
         {
@@ -3289,7 +3305,8 @@ private:
             const auto value = isExplicit ? parseValue (element, geometry.property, path, scope) : Value { *geometry.fallback, {} };
             const auto made = geometry.type != nullptr ? Expression::call (geometry.type, { value.expression }) : value.expression;
 
-            own.push_back ({ Expression::let (geometry.local, made), path + "." + geometry.name, element, isExplicit ? geometry.property : Identifier {} });
+            const auto local = limitsText && geometry.name == "text" ? String ("_sourceText") : geometry.local;
+            own.push_back ({ Expression::let (local, made), path + "." + geometry.name, element, isExplicit ? geometry.property : Identifier {} });
             uses.add (value.uses);
         }
 
@@ -3317,6 +3334,22 @@ private:
             const auto property = propId.toString();
             if (property == "id" || property == "color" || shape->hasGeometry (property))
                 continue;
+
+            if (isText && (property == "maxLength" || property == "maxWidth" || property == "ellipsis"))
+            {
+                auto value = parseValue (element, propId, path, scope);
+                if (property == "ellipsis")
+                {
+                    static const std::vector<Expression> modes { Expression::symbol ("_ellipsisNone"), Expression::symbol ("_ellipsisStart"),
+                                                                 Expression::symbol ("_ellipsisMiddle"), Expression::symbol ("_ellipsisEnd") };
+                    value.expression = value.expression.withReplacedSymbols ({ "none", "start", "middle", "end" }, modes);
+                }
+
+                const auto checked = Expression::call (property == "ellipsis" ? "_textEllipsis" : "_textLimit", { value.expression });
+                own.push_back ({ Expression::let ("_" + property, checked), path + "." + property, element, propId });
+                uses.add (value.uses);
+                continue;
+            }
 
             if (isFillPaint (property))
                 eraseInherited (inherited, isFillPaint);
@@ -3408,8 +3441,12 @@ private:
 
         if (! shape->shapePath.has_value())
         {
-            if (uses.objectBounds)
-                own.push_back ({ Expression::let (objectBoundsSymbol, shape->objectBounds.has_value() ? *shape->objectBounds : makeAnchoredTextBounds (placement)), path, element });
+            if (uses.objectBounds && shape->objectBounds.has_value())
+                own.push_back ({ Expression::let (objectBoundsSymbol, *shape->objectBounds), path, element });
+
+            const bool needsAnchoredBounds = isText && uses.objectBounds && ! shape->objectBounds.has_value();
+            if (limitsText || needsAnchoredBounds)
+                compileTextPlacement (own, element, path, placement, limitsText, needsAnchoredBounds);
 
             for (const auto& statement : shape->lowering)
                 own.push_back ({ statement, path, element });
@@ -3494,6 +3531,72 @@ private:
 namespace
 {
 
+enum class DrawingEllipsis
+{
+    none,
+    start,
+    middle,
+    end
+};
+
+String shortenDrawingText (const String& text, float maxLength, float maxWidth, DrawingEllipsis mode, const Font& font, float spacing)
+{
+    if (text.isEmpty() || maxLength == 0.0f || maxWidth == 0.0f)
+        return {};
+
+    const auto fits = [&] (const String& candidate)
+    {
+        if (maxWidth < 0.0f || candidate.isEmpty() || font.isEmpty())
+            return true;
+
+        StyledText shaped;
+        {
+            auto modifier = shaped.startUpdate();
+            modifier.setWrap (StyledText::noWrap);
+            modifier.appendText (candidate, font, -1.0f, spacing);
+        }
+
+        return shaped.getComputedTextBounds().getWidth() <= maxWidth;
+    };
+
+    const int length = text.length();
+    const int limit = maxLength < 0.0f || maxLength >= static_cast<double> (length) ? length : static_cast<int> (maxLength);
+    if (limit == length && fits (text))
+        return text;
+
+    const auto marker = mode == DrawingEllipsis::none ? String() : String::charToString (0x2026);
+    const auto shorten = [&] (int keep)
+    {
+        const int suffix = mode == DrawingEllipsis::start ? keep : (mode == DrawingEllipsis::middle ? keep / 2 : 0);
+        return text.substring (0, keep - suffix) + marker + text.substring (length - suffix);
+    };
+
+    // Shape whole candidates so kerning and spacing around the marker count towards the width.
+    int high = length;
+    if (limit < length)
+    {
+        high = limit - marker.length();
+        const auto candidate = shorten (high);
+        if (fits (candidate))
+            return candidate;
+    }
+
+    if (! fits (marker))
+        return {};
+
+    int low = 0;
+    while (high - low > 1)
+    {
+        const int mid = low + (high - low) / 2;
+        if (fits (shorten (mid)))
+            low = mid;
+        else
+            high = mid;
+    }
+
+    return shorten (low);
+}
+
 struct DrawingBaseContext
 {
     DrawingBaseContext()
@@ -3516,6 +3619,16 @@ struct DrawingBaseContext
         context.declareOutput<Point<float>> ("_reference");
         context.declareOutput<float> ("_angle");
         context.declareOutput<Color> ("_color");
+        context.addEnum<DrawingEllipsis> ("_drawingEllipsis", {
+            { "_ellipsisNone", DrawingEllipsis::none },
+            { "_ellipsisStart", DrawingEllipsis::start },
+            { "_ellipsisMiddle", DrawingEllipsis::middle },
+            { "_ellipsisEnd", DrawingEllipsis::end },
+        });
+        context.addFunction ("_textEllipsis", [] (DrawingEllipsis mode) { return mode; });
+        // Reserve -1 for omitted limits.
+        context.addFunction ("_textLimit", [] (float value) { return jmax (0.0f, std::floor (value)); });
+        context.addFunction ("_shortenText", &shortenDrawingText);
         context.addFunction ("_toMaskPath", [] (const Path& p) { return p; });
         context.addFunction ("_toMaskPath", [] (const Rectangle<float>& r)
         {

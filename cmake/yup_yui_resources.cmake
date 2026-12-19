@@ -78,9 +78,9 @@
 # is built for the host by the first build needing it, into the build tree, so
 # the option costs a build of yup_gui with its theme, widgets, code editor and
 # dialogs, of yup_gui_markup, of yup_renderer, of yup_audio_gui and of that
-# transpiler. VERIFY_MODELS is the JSON file declaring the models the files
+# transpiler. VERIFY_MODELS is the JSON or YAML DataTree declaring the models the files
 # bind to (see `--models`). Without it, each file is checked with the
-# `<name>.models.json` next to it, when there is one.
+# `<name>.models.json` or `<name>.models.yaml` next to it, when there is one.
 
 #==============================================================================
 # Adds the target that builds the host yup_yui_tool at build time, once per
@@ -318,9 +318,11 @@ function (yup_add_yui_resources library_name)
             foreach (yui_file IN LISTS yui_files)
                 cmake_path (GET yui_file PARENT_PATH yui_dir)
                 cmake_path (GET yui_file STEM LAST_ONLY yui_name)
-                if (EXISTS "${yui_dir}/${yui_name}.models.json")
-                    list (APPEND verify_depends "${yui_dir}/${yui_name}.models.json")
-                endif()
+                foreach (extension IN ITEMS json yaml)
+                    if (EXISTS "${yui_dir}/${yui_name}.models.${extension}")
+                        list (APPEND verify_depends "${yui_dir}/${yui_name}.models.${extension}")
+                    endif()
+                endforeach()
             endforeach()
         endif()
 

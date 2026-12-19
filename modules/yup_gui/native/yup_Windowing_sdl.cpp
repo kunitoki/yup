@@ -236,7 +236,9 @@ SDLComponentNative::SDLComponentNative (Component& component,
 #endif
 
     SDL_SetWindowFocusable (window, ! options.flags.test (nonFocusableWindow));
-    SDL_PumpEvents();
+
+    if (eventDispatchDepth == 0)
+        SDL_PumpEvents();
 
     nativeWindowHandle = getNativeWindowHandle (window);
 
@@ -410,20 +412,18 @@ SDLComponentNative::~SDLComponentNative()
         parentAttachment.reset();
         foreignOwnerTracker.reset();
 
-        const auto destroyWindow = [windowToDestroy = window]
-        {
-            SDL_DestroyProperties (SDL_GetWindowProperties (windowToDestroy));
-            SDL_DestroyWindow (windowToDestroy);
-        };
-
         if (eventDispatchDepth == 0)
         {
-            destroyWindow();
+            SDL_DestroyWindow (window);
         }
         else
         {
-            SDL_HideWindow (window);
-            MessageManager::callAsync (destroyWindow);
+            // Even hiding the window can pump events on X11.
+            MessageManager::callAsync ([windowId = SDL_GetWindowID (window)]
+            {
+                if (auto* windowToDestroy = SDL_GetWindowFromID (windowId))
+                    SDL_DestroyWindow (windowToDestroy);
+            });
         }
 
         YUP_MODULE_DBG (GUI_WINDOWING, "SDL: destroyed window");
@@ -3688,7 +3688,7 @@ bool SDLComponentNative::eventDispatcher (void* userdata, SDL_Event* event)
     }
 
     // Outlives the native component held below, which a handler may leave as its last owner
-    const ScopedValueSetter<int> dispatching (eventDispatchDepth, eventDispatchDepth + 1);
+    const auto dispatching = enterEventDispatch();
 
     if (auto component = Desktop::getInstance()->getNativeComponent (userdata))
     {

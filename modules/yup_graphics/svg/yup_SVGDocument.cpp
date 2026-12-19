@@ -75,6 +75,9 @@ void includeContentBounds (const SVGData& data, const SVGElement& element, const
         if (refElement->path)
             include (getTransformedBounds (*refElement->path, refTransform));
 
+        if (refElement->imageBounds)
+            include (refElement->imageBounds->transformed (refTransform));
+
         includeChildren (*refElement, refTransform);
     }
 }

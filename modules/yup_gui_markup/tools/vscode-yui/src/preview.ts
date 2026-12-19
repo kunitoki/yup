@@ -1,16 +1,16 @@
 import * as crypto from "crypto";
 import * as path from "path";
 import * as vscode from "vscode";
-import { collectDocumentFiles, isNamedBy, noteMissingFiles, realPathOf } from "./documentFiles";
+import { collectDocumentFiles, DocumentFiles, isNamedBy, noteMissingFiles, realPathOf } from "./documentFiles";
 import { toolColumnOf } from "./positions";
-import { maximumSize, PreviewModule, previewPage, zoomLevels } from "./previewPage";
+import { keepPreview, maximumSize, PreviewModule, previewPage, zoomLevels } from "./previewPage";
 import { unsentFiles, YuiAgentAnswer, YuiToolFile } from "./tool";
 
 export interface PreviewHost {
     log (message: string): void;
 
     /** What the tool tells a document is made of: what it can show, and the types a drawing can be shown alone as. */
-    outline (document: vscode.TextDocument): Promise<Record<string, unknown> | undefined>;
+    previewOutline (document: vscode.TextDocument, collected: DocumentFiles): Promise<Record<string, unknown> | undefined>;
 
     modelsPath (document: vscode.TextDocument): string | undefined;
 }
@@ -100,6 +100,8 @@ export class YuiPreview {
     private typingTimer: NodeJS.Timeout | undefined;
     private zoom = "fit";
     private shown: string | undefined;
+    private displayed: string | undefined;
+    private lastShow: { sequence: number; key: string } | undefined;
     private modelsFile: string | undefined;
     private sought: ReadonlySet<string> = new Set<string> ();
     private ready = false;
@@ -269,6 +271,7 @@ export class YuiPreview {
         this.panel.iconPath = this.icon;
 
         this.panel.onDidDispose (() => {
+            ++this.sequence;
             this.cancelTyping ();
             this.panel = undefined;
             this.ready = false;
@@ -310,12 +313,17 @@ export class YuiPreview {
         if (record["type"] === "ready") {
             // A page that was loaded again, as one moved to another window is, has none of the files
             this.sent.clear ();
+            this.displayed = this.lastShow = undefined;
             this.ready = true;
 
             for (const started of this.startWaiters.splice (0))
                 started (true);
 
             void this.render ();
+        }
+        else if (record["type"] === "displayed" && this.lastShow !== undefined && record["sequence"] === this.lastShow.sequence) {
+            this.displayed = record["hasInterface"] === true ? this.lastShow.key : undefined;
+            this.lastShow = undefined;
         }
         else if (record["type"] === "agentResult" && typeof id === "number") {
             const call = this.agentCallEnded (id);
@@ -338,7 +346,10 @@ export class YuiPreview {
             void this.optionChosen (name, value);
         }
         else if (record["type"] === "saveModels" && typeof record["text"] === "string") {
-            void this.saveModels (record["text"]);
+            if (record["sequence"] === this.sequence && record["text"].trim () && this.modelsFile)
+                void this.saveModels (this.modelsFile, record["text"]);
+            else
+                void vscode.window.showErrorMessage ("Cannot save models. Refresh the preview and try again.");
         }
     }
 
@@ -352,12 +363,7 @@ export class YuiPreview {
     }
 
     // The values set in the models panel replace those of the models file, which shows them again
-    private async saveModels (text: string): Promise<void> {
-        const file = this.modelsFile;
-
-        if (file === undefined)
-            return;
-
+    private async saveModels (file: string, text: string): Promise<void> {
         try {
             const uri = vscode.Uri.file (file);
             const open = vscode.workspace.textDocuments.find (document => document.uri.fsPath === file);
@@ -365,15 +371,17 @@ export class YuiPreview {
             if (open !== undefined) {
                 const edit = new vscode.WorkspaceEdit ();
                 edit.replace (uri, new vscode.Range (open.positionAt (0), open.positionAt (open.getText ().length)), text);
-                await vscode.workspace.applyEdit (edit);
-                await open.save ();
+                if (! await vscode.workspace.applyEdit (edit) || ! await open.save ())
+                    throw new Error ("The editor rejected the change.");
             }
             else {
                 await vscode.workspace.fs.writeFile (uri, Buffer.from (text, "utf8"));
             }
         }
         catch (error) {
-            this.host.log (`the models could not be saved to ${file}: ${error instanceof Error ? error.message : String (error)}`);
+            const message = `Could not save models to ${file}: ${error instanceof Error ? error.message : String (error)}`;
+            this.host.log (message);
+            void vscode.window.showErrorMessage (message);
             return;
         }
 
@@ -381,6 +389,8 @@ export class YuiPreview {
     }
 
     private renderSoon (): void {
+        // An edit also invalidates in-flight outlines during the debounce, including edits to imports.
+        ++this.sequence;
         this.cancelTyping ();
 
         this.typingTimer = setTimeout (() => {
@@ -446,20 +456,34 @@ export class YuiPreview {
 
         const sequence = ++this.sequence;
         const key = document.uri.toString ();
-        const modelsFile = this.host.modelsPath (document);
-        const collected = await collectDocumentFiles (document, modelsFile);
+        const collected = await collectDocumentFiles (document, this.host.modelsPath (document));
+        const modelsFile = realPathOf (collected.models);
 
-        // The tool tells what the document can show, what the documents it imports declare included
-        const outline = await this.host.outline (document);
+        // An older collection must not supersede a newer render waiting for the tool.
+        if (sequence !== this.sequence || document !== this.document)
+            return;
+
+        const outline = await this.host.previewOutline (document, collected);
+
+        if (sequence !== this.sequence || this.panel === undefined || document !== this.document)
+            return;
+
+        if (outline === undefined && this.toolScript !== undefined)
+            this.host.log (`Could not determine preview targets for ${document.uri.fsPath}.`);
+
         const targets = targetsOf (outline);
         const target: PreviewTarget | undefined = targets.find (candidate => candidate.id === this.targets.get (key)) ?? targets[0];
         const hosts = target !== undefined && target.drawing.length > 0 ? strings (outline?.["hosts"]) : [];
 
-        if (sequence !== this.sequence || this.panel === undefined)
+        if (target === undefined && keepPreview (key, this.displayed ?? this.lastShow?.key, outline))
             return;
+
+        if (target === undefined || key !== this.displayed)
+            this.displayed = this.lastShow = undefined;
 
         this.panel.title = `YUI Preview: ${path.basename (document.uri.fsPath)}`;
         this.shown = target === undefined ? undefined : `${key} ${target.id}`;
+        this.modelsFile = target === undefined ? undefined : modelsFile;
 
         // A drawing stands alone as a type of component when one was chosen, and is otherwise shown where the
         // interface uses it, as a component always is: on the use chosen, by its path
@@ -489,21 +513,10 @@ export class YuiPreview {
         }
 
         if (target === undefined) {
-            this.post ({ type: "note", text: "Nothing to preview: the document has no root component, drawing, palette or component declaration." });
+            const text = outline === undefined ? "Could not load preview targets. Refresh to retry or check the YUI output."
+                                               : "Nothing to preview: the document has no root component, drawing, palette or component declaration.";
+            this.post ({ type: "note", text });
             return;
-        }
-
-        this.modelsFile = modelsFile;
-
-        // The values of the file, which the models panel resets to
-        const modelsData = collected.files.find (file => file.path === collected.models);
-        let modelsValues: unknown = null;
-
-        try {
-            modelsValues = modelsData === undefined ? null : JSON.parse (Buffer.from (modelsData.data).toString ("utf8"));
-        }
-        catch {
-            modelsValues = null;
         }
 
         // What the page shows it with, for the files it then tells it was not given (see filesMissing)
@@ -511,14 +524,15 @@ export class YuiPreview {
 
         const files = this.unsent (collected.files);
 
+        this.lastShow = { sequence, key };
         this.post ({
             type: "show",
+            sequence,
             main: collected.main,
             models: collected.models,
             modelsFile: modelsFile === undefined ? "" : path.basename (modelsFile),
-            modelsValues,
             files,
-            notes: collected.problems,
+            notes: collected.modelsError ? [collected.modelsError, ...collected.problems] : collected.problems,
             drawing: target.drawing,
             palette: target.palette,
             host: target.component.length > 0 ? target.component : host,

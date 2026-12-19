@@ -463,6 +463,7 @@
         // A document that stops loading keeps the interface it had, with its problems listed under it, after what
         // its host could not give the tool
         shown = report.hasInterface ? { message: message, report: report } : undefined;
+        vscode.postMessage ({ type: "displayed", sequence: message.sequence, hasInterface: report.hasInterface });
         stage.classList.toggle ("idle", ! report.hasInterface);
         showText (note, report.status === "nothing" ? "Nothing to preview: " + report.message + "." : "");
         told = (message.notes || []).map (text => "warning: " + text).concat (lines, errors.map (named));
@@ -476,10 +477,13 @@
             vscode.postMessage ({ type: "missing", main: message.main, files: missing });
 
         liveValues = report.models || {};
-        fileValues = message.modelsValues !== null && typeof message.modelsValues === "object" ? message.modelsValues : null;
+        if (message.models !== modelSource || message.files.some (file => file.path === message.models))
+            fileValues = structuredClone (liveValues);
+        modelSource = message.models;
+        ranges = JSON.parse (tool.ccall ("yuiPreviewModelsMetadata", "string", [], []))?.["$ranges"];
         modelsFile.textContent = message.modelsFile || "";
         modelsFile.title = message.modelsFile || "";
-        buildModels ();
+        buildModels (report.modelLists || {});
     }
 
     // ------------------------------------------------------------ guides
@@ -555,7 +559,11 @@
     let liveValues = {};
 
     /** @type {Record<string, any>} */
-    let fileValues = null;
+    let fileValues = {};
+    let modelSource = "";
+
+    /** @type {Record<string, any>} */
+    let ranges;
 
     /** @type {string} */
     let modelsSignature;
@@ -575,9 +583,6 @@
         @param {string} property
     */
     const keyOf = (model, property) => model + "\u0000" + property;
-
-    /** @param {string} name */
-    const isMeta = name => name.startsWith ("$");
 
     /** @param {number} value */
     const rounded = value => Math.round (value * 1e6) / 1e6;
@@ -616,8 +621,13 @@
         if (tool === undefined)
             return;
 
+        if (! tool.ccall ("yuiPreviewSetModelValue", "number", ["string", "string", "string"], [model, property, JSON.stringify (value)])) {
+            told.push (`error: cannot change ${model}.${property}`);
+            listProblems ();
+            return;
+        }
+
         liveValues[model][property] = value;
-        tool.ccall ("yuiPreviewSetModelValue", "number", ["string", "string", "string"], [model, property, JSON.stringify (value)]);
         markModified (model, property);
     }
 
@@ -627,7 +637,7 @@
     */
     function markModified (model, property) {
         const control = controls.get (keyOf (model, property));
-        const original = fileValues !== null && fileValues[model] !== undefined ? fileValues[model][property] : undefined;
+        const original = fileValues[model]?.[property];
 
         if (control !== undefined)
             control.row.classList.toggle ("modified", formatJson (liveValues[model][property], "") !== formatJson (original, ""));
@@ -655,7 +665,7 @@
         @param {number} value
     */
     function rangeOf (model, property, value) {
-        const declared = fileValues !== null && fileValues["$ranges"] && fileValues["$ranges"][model] ? fileValues["$ranges"][model][property] : undefined;
+        const declared = ranges?.[model]?.[property];
 
         if (Array.isArray (declared) && declared.length >= 2)
             return { minimum: declared[0], maximum: declared[1], step: declared[2] > 0 ? declared[2] : "any" };
@@ -722,7 +732,11 @@
             /** @type {HTMLInputElement} */ (field).type = "text";
 
         field.spellcheck = false;
+        field.readOnly = kind === "list";
         field.addEventListener ("change", () => {
+            if (field.readOnly)
+                return;
+
             if (kind === "string") {
                 send (model, property, field.value);
                 return;
@@ -759,9 +773,10 @@
         return value => { box.checked = value === true; };
     }
 
-    function buildModels () {
+    /** @param {Record<string, string[]>} lists */
+    function buildModels (lists) {
         const signature = JSON.stringify (Object.entries (liveValues).map (([model, properties]) =>
-            [model, Object.entries (properties).map (([property, value]) => [property, kindOf (value)])])) + JSON.stringify (fileValues && fileValues["$ranges"]);
+            [model, Object.entries (properties).map (([property, value]) => [property, kindOf (value)])])) + JSON.stringify ([ranges, lists]);
 
         if (signature === modelsSignature) {
             for (const [model, properties] of Object.entries (liveValues)) {
@@ -780,7 +795,7 @@
 
         if (Object.keys (liveValues).length === 0) {
             const hint = document.createElement ("p");
-            hint.textContent = "No models. Name a models file with the setting yui.lint.models, or put one next to the document named <document>.models.json.";
+            hint.textContent = "No models. Run YUI: Initialize Models to create a .models.json or .models.yaml file, or set yui.lint.models.";
             modelsBody.append (hint);
             return;
         }
@@ -794,7 +809,7 @@
                 const row = document.createElement ("div");
                 const label = document.createElement ("label");
                 const control = document.createElement ("div");
-                const kind = kindOf (value);
+                const kind = lists[model]?.includes (property) ? "list" : kindOf (value);
 
                 row.className = "property";
                 label.textContent = property;
@@ -824,36 +839,28 @@
     modelsToggle.addEventListener ("click", () => showModels (modelsPanel.hidden));
 
     element ("modelsReset").addEventListener ("click", () => {
-        if (fileValues === null)
+        if (! modelSource || ! shown || ! tool)
             return;
 
-        for (const [model, properties] of Object.entries (fileValues)) {
-            if (isMeta (model) || liveValues[model] === undefined || properties === null || typeof properties !== "object")
-                continue;
-
-            for (const [property, value] of Object.entries (properties)) {
-                send (model, property, value);
-                controls.get (keyOf (model, property))?.update (value);
-                markModified (model, property);
-            }
-        }
+        tool.ccall ("yuiPreviewResetModels", null, [], []);
+        modelSource = "";
+        show ({ ...shown.message, files: [] });
     });
 
     element ("modelsSave").addEventListener ("click", () => {
-        if (fileValues === null || tool === undefined)
+        if (! modelSource || ! shown || ! tool)
             return;
 
-        // What the tool does not read, as the ranges, is kept as the file has it
-        /** @type {Record<string, any>} */
-        const saved = {};
-
-        for (const [name, value] of Object.entries (fileValues)) {
-            if (isMeta (name))
-                saved[name] = value;
+        try {
+            const text = tool.ccall ("yuiPreviewModelsText", "string", [], []);
+            if (! text)
+                throw new Error ("The models could not be serialized.");
+            vscode.postMessage ({ type: "saveModels", sequence: shown.message.sequence, text });
         }
-
-        Object.assign (saved, JSON.parse (tool.ccall ("yuiPreviewModels", "string", [], [])));
-        vscode.postMessage ({ type: "saveModels", text: formatJson (saved, "") + "\n" });
+        catch (error) {
+            told.push ("error: could not save models: " + error);
+            listProblems ();
+        }
     });
 
     // ------------------------------------------------------------ messages
@@ -869,8 +876,10 @@
             agentCall (message);
         else if (message.type === "caret")
             caretMoved (message);
-        else if (message.type === "note" && ! failed)
+        else if (message.type === "note" && ! failed) {
+            waiting = undefined;
             showNote (message.text);
+        }
     });
 
     target.addEventListener ("change", () => choose ("target", target.value));

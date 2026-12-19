@@ -3,6 +3,11 @@ import pageScript from "../page/preview.page.js";
 /** The zoom levels of the preview. 'fit' scales what is shown to the panel, up or down. */
 export const zoomLevels = ["fit", "50", "100", "200", "400"];
 
+/** A missing outline or unfinished edit is not confirmation that the document has no targets. */
+export function keepPreview (key: string, displayed: string | undefined, outline: Record<string, unknown> | undefined): boolean {
+    return key === displayed && (outline === undefined || outline["parseFailed"] === true);
+}
+
 /** Where the page finds the tool, the module running the interface. */
 export interface PreviewModule {
     /** The address of the script of the module. */

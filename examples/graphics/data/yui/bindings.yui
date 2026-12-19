@@ -15,6 +15,14 @@ tokens {
 function decibels (level): lerp (-60.0, 6.0, level);
 function percent (level): format ("%.0f %%", level * 100);
 
+machine step {
+    initial: closed;
+    value <=> demo.page;
+    state closed { value: ""; }
+    state details { value: "details.yui"; }
+    state review { value: "review.yui"; }
+}
+
 // A slider with its name and its value, declared once. `value` is the value of the slider
 // inside, `onMoved` is emitted with it in percent.
 component Fader : Row {
@@ -46,6 +54,7 @@ style {
     .caption { textFillColor: palette.textMuted; }
     .readout { textFillColor: palette.accent; }
     .step:checked { backgroundToggledColor: palette.accent; }
+    :root[step=review] #back { textColor: palette.accent; }
 }
 
 Column {
@@ -122,5 +131,22 @@ Column {
         else {
             Label { class: readout; text: "nothing more"; flexGrow: 1; }
         }
+    }
+
+    Section {
+        title: "A wizard over the same row: " + root.step;
+
+        Stack {
+            flexGrow: 1;
+            TextButton { id: editPreset; text: "Edit preset"; visible: pages.currentSource == ""; onClick: pages.replace ("details.yui"); }
+            PageSlot {
+                id: pages;
+                source <=> demo.page;
+                onEvent: (e) => if (e.name == "next") pages.push (e.text);
+                                else if (e.name == "done") pages.close ();
+            }
+        }
+        TextButton { id: back; text: "Back"; visible: pages.canGoBack; onClick: pages.pop (); }
+        TextButton { text: "Retry"; visible: pages.canRetry; onClick: pages.retry (); }
     }
 }

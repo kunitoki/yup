@@ -30,7 +30,7 @@ Or manually:
 just yui_tool_wasm
 cd modules/yup_gui_markup/tools/vscode-yui
 sh tools/package-tool.sh
-npm install
+npm ci
 npm run compile
 npx --no-install vsce package -o vscode-yui.vsix
 code --install-extension vscode-yui.vsix

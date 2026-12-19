@@ -43,8 +43,71 @@ public:
                      "gradient", "linearGradient", "radialGradient", "angularGradient" };
     }
 
-    DataTree convert()
+    static std::vector<Group> getGroups (const SVGData& data, const String& prefix)
     {
+        std::vector<Group> groups;
+        std::set<String> names;
+        const auto base = sanitizeName (prefix, "Imported");
+        const auto type = base.substring (0, 1).toUpperCase() + base.substring (1);
+        const auto visit = [&] (auto&& self, const auto& elements, const String& path, const String& parent, int depth) -> void
+        {
+            if (depth > maxDepth)
+                return;
+
+            for (size_t index = 0; index < elements.size(); ++index)
+            {
+                const auto& element = elements[index];
+                if (element == nullptr || element->hidden || element->isSymbol || element->children.empty())
+                    continue;
+
+                const auto key = path + String (static_cast<int> (index));
+                auto label = parent;
+                if (element->tagName == "g")
+                {
+                    const auto id = element->id.value_or ("Group" + String (static_cast<int> (groups.size()) + 1));
+                    label << id;
+                    const auto stem = type + sanitizeName (id.substring (0, 1).toUpperCase() + id.substring (1), "Group");
+                    auto name = stem;
+                    for (int suffix = 2; names.count (name) || names.count (name + "Face"); ++suffix)
+                        name = stem + String (suffix);
+
+                    names.insert (name);
+                    names.insert (name + "Face");
+                    groups.push_back ({ key, label, name });
+                    label << " / ";
+                }
+
+                self (self, element->children, key + "/", label, depth + 1);
+            }
+        };
+
+        visit (visit, data.elements, {}, {}, 0);
+        return groups;
+    }
+
+    DataTree convert (const String& key = {})
+    {
+        if (key.isNotEmpty())
+        {
+            const auto* elements = &data.elements;
+            for (const auto& part : StringArray::fromTokens (key, "/", ""))
+            {
+                const auto index = part.getIntValue();
+                if (branch.size() > maxDepth || index < 0 || String (index) != part || static_cast<size_t> (index) >= elements->size())
+                    return {};
+
+                const auto* element = (*elements)[index].get();
+                if (element == nullptr || element->hidden || element->isSymbol)
+                    return {};
+
+                branch.push_back (element);
+                elements = &element->children;
+            }
+
+            if (branch.empty() || branch.back()->tagName != "g")
+                return {};
+        }
+
         Item drawing ("drawing");
         drawing.set ("name", sanitizeName (options.name, "Imported"));
         drawing.set ("viewBox", rectText (data.viewBox.isEmpty() ? data.bounds : data.viewBox));
@@ -66,9 +129,24 @@ public:
         if (scope.state.strokeEnabled)
             write (root, scope.cascade, "stroke", scope.state.stroke);
 
-        for (const auto& element : data.elements)
-            if (element != nullptr)
-                convertElement (*element, scope, root.children);
+        if (branch.empty())
+        {
+            for (const auto& element : data.elements)
+                if (element != nullptr)
+                    convertElement (*element, scope, root.children);
+        }
+        else
+        {
+            scope.toDocument.emplace();
+            convertElement (*branch.front(), scope, root.children);
+            if (root.children.empty())
+                return {};
+
+            if (canFit && groupBounds && ! groupBounds->isEmpty())
+                drawing.set ("viewBox", rectText (*groupBounds));
+            else
+                warn ("The group's painted bounds are uncertain: keeping the SVG viewBox");
+        }
 
         drawing.children = std::move (definitions);
 
@@ -262,6 +340,7 @@ private:
     {
         State state;
         Cascade cascade;
+        std::optional<AffineTransform> toDocument;
     };
 
     /* How a path is stroked. */
@@ -1122,12 +1201,20 @@ private:
             item.set ("viewBox", rectText (*pattern.viewBox));
             item.set ("fitting", "fill");
         }
-        else if (hasViewBox)
+        else if (hasViewBox || pattern.patternContentUnits == SVGPattern::ObjectBoundingBox)
         {
-            // Drawable moves the view box after scaling it, which a view box of the drawing doesn't do
             Item scaled ("group");
-            scaled.transform = AffineTransform::scaling (tile.getWidth() / pattern.viewBox->getWidth(), tile.getHeight() / pattern.viewBox->getHeight())
-                                   .translated (-pattern.viewBox->getX(), -pattern.viewBox->getY());
+            if (hasViewBox)
+            {
+                // Drawable moves the view box after scaling it, which a view box of the drawing doesn't do
+                scaled.transform = AffineTransform::scaling (tile.getWidth() / pattern.viewBox->getWidth(), tile.getHeight() / pattern.viewBox->getHeight())
+                                       .translated (-pattern.viewBox->getX(), -pattern.viewBox->getY());
+            }
+            else
+            {
+                const auto bounds = shape.getBounds();
+                scaled.transform = AffineTransform::scaling (bounds.getWidth(), bounds.getHeight());
+            }
             scaled.children = std::move (content);
             content.clear();
             content.push_back (std::move (scaled));
@@ -1544,9 +1631,7 @@ private:
 
         const bool isInstancedShape = referenced != nullptr
                                    && ! element.path
-                                   && ! useDefinesFill
-                                   && ! useDefinesStroke
-                                   && referenced->path
+                                   && (referenced->imageBounds || (referenced->path && ! useDefinesFill && ! useDefinesStroke))
                                    && referenced->children.empty();
 
         const bool referenceDefinesStroke = ! isStrokeDefined
@@ -1564,6 +1649,28 @@ private:
         inner.state.fillEnabled = drawsFill;
         inner.state.strokeEnabled = isStrokeDefined && ! element.noStroke;
         inner.state.depth = state.depth + 1;
+
+        if (scope.toDocument)
+        {
+            const auto transform = element.transform.value_or (AffineTransform()).followedBy (*scope.toDocument);
+            inner.toDocument = transform;
+            if (element.text || element.filter || element.filterUrl || element.viewportBounds || element.markerStart
+                || element.markerMid || element.markerEnd || (referenced != nullptr && ! referenced->children.empty()))
+                canFit = false;
+
+            if (blend || (static_cast<size_t> (inner.state.depth) < branch.size() && (element.filter || element.filterUrl || element.maskUrl)))
+                warn ("Isolating a group can change how it blends with neighboring artwork");
+
+            if (element.path)
+                includePath (*element.path, transform, drawsStroke ? state.strokeWidth : 0.0f);
+            else if (element.imageBounds)
+                includeBounds (element.imageBounds->transformed (transform));
+            else if (referenced != nullptr && referenced->path && ! isInstancedShape)
+            {
+                const auto width = useDefinesStroke ? state.strokeWidth : referenced->strokeWidth.value_or (state.strokeWidth);
+                includePath (*referenced->path, referenced->localTransform.value_or (AffineTransform()).followedBy (transform), drawsStroke ? width : 0.0f);
+            }
+        }
 
         Stroke ownStroke;
         ownStroke.width = state.strokeWidth;
@@ -1778,21 +1885,24 @@ private:
                 content.push_back (std::move (text));
             }
         }
-        else if ((element.imageHref || element.image) && element.imageBounds)
+        else if (element.imageBounds && element.imageHref && element.imageHref->isNotEmpty())
         {
-            if (drawsFill && element.imageHref && element.imageHref->isNotEmpty())
-            {
-                Item image ("image");
-                image.set ("source", quoted (*element.imageHref));
-                image.set ("bounds", rectText (*element.imageBounds));
-                writeFitting (image, element.preserveAspectRatioFitting, element.preserveAspectRatioJustification);
-                content.push_back (std::move (image));
+            const auto& href = *element.imageHref;
+            const bool embedded = href.startsWithIgnoreCase ("data:image/");
+            String source;
+            if (! element.image || ! element.image->isValid())
+                warn ("The image '" + shortened (href) + "' could not be loaded: Drawable doesn't paint it");
+            else if (embedded && options.imageSource)
+                source = options.imageSource (href);
+            else if (href.startsWithIgnoreCase ("http:") || href.startsWithIgnoreCase ("https:"))
+                warn ("The image '" + shortened (href) + "' is not a file: give it to the drawing with DrawingStyle::setImageResolver");
 
-                if (! element.image || ! element.image->isValid())
-                    warn ("The image '" + shortened (*element.imageHref) + "' could not be loaded: Drawable doesn't paint it");
-                else if (element.imageHref->startsWithIgnoreCase ("http:") || element.imageHref->startsWithIgnoreCase ("https:"))
-                    warn ("The image '" + shortened (*element.imageHref) + "' is not a file: give it to the drawing with DrawingStyle::setImageResolver");
-            }
+            Item image ("image");
+            image.set ("source", embedded && source.isEmpty() ? addLet ("image", "Source", quoted (href))
+                                                             : quoted (source.isEmpty() ? href : source));
+            image.set ("bounds", rectText (*element.imageBounds));
+            writeFitting (image, element.preserveAspectRatioFitting, element.preserveAspectRatioJustification);
+            content.push_back (std::move (image));
         }
 
         //==============================================================================
@@ -1877,9 +1987,13 @@ private:
             }
         }
 
-        for (const auto& child : element.children)
-            if (child != nullptr)
-                convertElement (*child, inner, content);
+        // Only restrict the route to the selected group, never its resource definitions.
+        if (scope.toDocument && static_cast<size_t> (inner.state.depth) < branch.size())
+            convertElement (*branch[inner.state.depth], inner, content);
+        else
+            for (const auto& child : element.children)
+                if (child != nullptr)
+                    convertElement (*child, inner, content);
 
         if (content.empty())
             return;
@@ -1932,9 +2046,27 @@ private:
     }
 
     //==============================================================================
+    void includeBounds (const Rectangle<float>& area)
+    {
+        groupBounds = groupBounds ? groupBounds->unionWith (area) : area;
+    }
+
+    void includePath (const Path& path, const AffineTransform& transform, float strokeWidth)
+    {
+        if (strokeWidth > 0.0f)
+            includeBounds (path.getBounds().enlarged (strokeWidth * 0.5f).transformed (transform));
+        else if (transform.getShearX() != 0.0f || transform.getShearY() != 0.0f)
+            includeBounds (path.transformed (transform).getBounds());
+        else
+            includeBounds (path.getBoundsTransformed (transform));
+    }
+
     const SVGData& data;
     const Options& options;
     StringArray& warnings;
+    std::vector<const SVGElement*> branch;
+    std::optional<Rectangle<float>> groupBounds;
+    bool canFit = true;
 
     std::vector<Item> definitions;
     std::map<String, String> letNames, definitionNames;
@@ -1951,6 +2083,30 @@ String YuiSvgImporter::ImportResult::toText() const
 }
 
 //==============================================================================
+std::vector<YuiSvgImporter::Group> YuiSvgImporter::getGroups (const SVGDocument& document, const String& prefix)
+{
+    std::vector<Group> groups;
+    document.visit ([&] (const SVGData& data)
+    {
+        groups = Converter::getGroups (data, prefix);
+    });
+    return groups;
+}
+
+YuiSvgImporter::ImportResult YuiSvgImporter::importGroup (const SVGDocument& document, const String& key, const Options& options)
+{
+    ImportResult result;
+    if (key.isEmpty())
+        return result;
+
+    document.visit ([&] (const SVGData& data)
+    {
+        result.drawing = Converter (data, options, result.warnings).convert (key);
+    });
+
+    return result;
+}
+
 YuiSvgImporter::ImportResult YuiSvgImporter::importSvg (const SVGDocument& document, const Options& options)
 {
     ImportResult result;

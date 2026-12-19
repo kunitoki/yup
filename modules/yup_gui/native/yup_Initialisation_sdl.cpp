@@ -61,6 +61,8 @@ bool displayEventDispatcher (void* userdata, SDL_Event* event)
         return true;
     }
 
+    // Global mouse listeners can close a submenu before its own event watch runs.
+    const auto dispatching = SDLComponentNative::enterEventDispatch();
     auto desktop = static_cast<Desktop*> (userdata);
 
     if (event->type >= SDL_EVENT_DISPLAY_FIRST && event->type <= SDL_EVENT_DISPLAY_LAST)

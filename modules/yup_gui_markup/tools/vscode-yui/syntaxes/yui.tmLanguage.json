@@ -60,7 +60,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(drawing|shader|palette|component|pattern|marker|use|part)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(drawing|shader|palette|component|machine|state|transition|pattern|marker|use|part)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.yui" },
             "2": { "name": "entity.name.type.yui" }
@@ -156,7 +156,7 @@
     },
     "functions": {
       "patterns": [
-        { "name": "support.function.builtin.yui", "match": "\\b(?:sin|cos|tan|asin|acos|atan2|atan|sqrt|pow|exp|log2|log10|log|abs|floor|ceil|round|trunc|sign|fmod|min|max|clamp|lerp|mix|map|smoothstep|hypot|deg|rad|len|sample|sum|mean|indexOf|contains|join|upper|lower|trim|startsWith|endsWith|replace|format|bool|int|float|double|string|rgba|rgb|hsla|hsl|polar|linearGradient|radialGradient|angularGradient|action|set|edit|take|pass|drag|startDrag|point|size|rect|line|path|dash|transform|color|font|pattern|cubicBezier|hue-rotate|drop-shadow)\\b(?=\\s*\\()" },
+        { "name": "support.function.builtin.yui", "match": "\\b(?:sin|cos|tan|asin|acos|atan2|atan|sqrt|pow|exp|log2|log10|log|abs|floor|ceil|round|trunc|sign|fmod|min|max|clamp|lerp|mix|map|smoothstep|hypot|deg|rad|len|sample|sum|mean|indexOf|contains|join|upper|lower|trim|startsWith|endsWith|replace|format|bool|int|float|double|string|rgba|rgb|hsla|hsl|polar|linearGradient|radialGradient|angularGradient|action|set|send|emit|edit|take|pass|drag|startDrag|point|size|rect|line|path|dash|transform|color|font|pattern|cubicBezier|hue-rotate|drop-shadow)\\b(?=\\s*\\()" },
         { "name": "entity.name.function.yui", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*\\()" }
       ]
     },

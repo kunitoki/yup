@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [4.0.0] - Unreleased
 
+### Core
+
+- Fixed `SystemStats::setEnvironmentVariable` and `removeEnvironmentVariable` returning `false` on success and `true` on failure on POSIX.
+
+### Graphics
+
+- **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.
+
+### UI
+
+- **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
+- YUI state machines drive styles and animations from model values, and `PageSlot` opens runtime `.yui` panels with Back history.
+- YUI drawing `text` supports `maxLength`, `maxWidth` and ellipses at the start, middle or end.
+- The YUI extension imports SVG files or clipboard text as editable drawings and reusable components. Embedded images can stay inline or be saved as assets. SVG image patterns now scale to the shapes they fill.
+
 ---
 
 ## [3.0.0] - 2026-12-15

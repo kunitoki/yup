@@ -26,6 +26,8 @@
 
 #include "../mocks/rive_gpu.h"
 
+static_assert (WITH_RIVE_YOGA && WITH_RIVE_LAYOUT && WITH_RIVE_SCRIPTING && WITH_RIVE_SCRIPTING_LUAU && RIVE_LUAU);
+
 using namespace yup;
 
 //==============================================================================
@@ -3936,10 +3938,6 @@ protected:
 
 TEST_F (ArtboardGpuTests, ScriptedArtboardsShareTheFilesRecordingSession)
 {
-#ifndef WITH_RIVE_SCRIPTING
-    GTEST_SKIP() << "tests/data/rive/viewmodel-lab.riv ships ScriptAssets, which needs Rive built with WITH_RIVE_SCRIPTING";
-#endif
-
     auto artboardFile = load ("viewmodel-lab.riv");
     ASSERT_NE (nullptr, artboardFile);
 

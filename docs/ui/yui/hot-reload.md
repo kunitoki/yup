@@ -55,6 +55,24 @@ together, such as saving several files at once, trigger a single reload.
 Watching is available on macOS, Windows and Linux, through `Watchdog`. On other
 platforms, and for sources that aren't files, it has no effect.
 
+## Runtime pages
+
+Package every `.yui` file a [PageSlot](documents.md#runtime-pages) can
+select, along with its imports and assets. An `import` is not needed to
+make a page available. The loader reads pages from its current folder or
+resource finder, honoring overrides. A slot resolves a path from the file
+holding its document, and a page resolves its own assets from its folder.
+Nested slots can go 16 pages deep. A page cannot include an active ancestor.
+
+For `loadFromString`, supply a base directory or persistent `setAssetReader`;
+the parser's import callback is not retained. Outside the source directory,
+the application must explicitly supply the bytes through its reader.
+There is no implicit working-directory or network lookup for pages.
+
+On desktop, watching includes requested pages and imports. Correcting a
+missing file or an invalid import retries the request. A reload of the active
+file updates it in place; navigating to another builds a fresh view.
+
 ## Shaders, models and textures
 
 A document reads other files than `.yui` texts, by paths relative to the folder

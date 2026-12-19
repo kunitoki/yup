@@ -336,7 +336,8 @@ flowchart LR
 ### yup_gui_markup
 
 [YUI](ui/yui/index.md), the declarative language of `.yui` files: the parser
-and the writer, the builder turning a document into components, `YuiDocument`,
+and the writer, the builder turning a document into components, model-driven
+[state machines and runtime pages](ui/yui/documents.md#state-machines), `YuiDocument`,
 `YuiLoader` and `YuiView` with hot reload, and the SVG importer. It is opt-in:
 an interface written in C++ needs `yup_gui` and the widgets it uses only. Its
 only hard dependency is `yup_gui`: link `yup_gui_widgets` next to it and a
@@ -370,6 +371,9 @@ It is opt-in: an interface without Rive content needs `yup_gui` only.
 flowchart LR
     yup_artboard:::self --> yup_gui
     yup_artboard --> rive:::ext
+    yup_artboard --> yoga_library:::ext
+    yup_artboard --> libhydrogen:::ext
+    yup_artboard --> luau:::ext
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
 ```

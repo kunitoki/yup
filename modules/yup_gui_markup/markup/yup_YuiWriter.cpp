@@ -95,10 +95,30 @@ private:
         {
             writeComponent (block);
         }
+        else if (type == "machine")
+        {
+            writeLine (0, "machine " + text (block, "name") + " {");
+            for (int i = 0; i < block.getNumProperties(); ++i)
+            {
+                const auto key = block.getPropertyName (i).toString();
+                if (key != "name")
+                    writeLine (1, key + (key == "value" ? " <=> " : ": ") + text (block, key) + ";");
+            }
+
+            for (const auto& state : block)
+                writeMachineMember (state, 1);
+
+            writeLine (0, "}");
+        }
         else
         {
             writeBodyMember (block, 0);
         }
+    }
+
+    void writeMachineMember (const DataTree& node, int depth)
+    {
+        writeElement (node.getType().toString() + " " + text (node, "name"), node, depth, { "name" }, &YuiTextWriter::writeMachineMember);
     }
 
     void writePalette (const DataTree& palette)

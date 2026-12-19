@@ -27,6 +27,11 @@ yup_standalone_app (
 #include <yup_artboard/yup_artboard.h>
 ```
 
+Link `yup::yup_artboard` even if you use Rive directly to load `.riv` files.
+It enables Yoga layout, Luau scripting and script signature verification with
+libhydrogen for that target. Targets that only use Rive for drawing or text
+do not pull in these libraries.
+
 <p align="center">
   <img class="rounded" src="../_static/images/yup_rive_artboard.jpg" alt="A Rive artboard, in the graphics example" width="640">
 </p>
