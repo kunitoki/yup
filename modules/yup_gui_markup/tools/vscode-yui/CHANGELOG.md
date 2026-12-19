@@ -7,10 +7,15 @@ Dates for past versions follow the version changes in the repository.
 
 ### Added
 
+- **YUI: Initialize Models** creates a JSON or YAML models file from the active document and its imports.
 - **YUI: Paste SVG as Drawing** imports copied SVG text. Both SVG commands can
   also turn selected groups into reusable components, expose color properties,
   extract embedded images to a new folder (default) or keep them inline,
   and append the result to the active YUI file in one undoable edit.
+
+### Changed
+
+- **Breaking:** Models files now use native `DataTree` format instead of compact JSON. See [Models](README.md#models) for migration.
 
 ### Fixed
 

@@ -1,3 +1,6 @@
 {
-    "demo": { "mode": 0 }
+    "type": "models",
+    "children": [
+        { "type": "demo", "properties": { "mode": 0 } }
+    ]
 }

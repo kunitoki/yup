@@ -30,10 +30,8 @@
 //==============================================================================
 /** The models the documents bind to.
 
-    They belong to the application, which sets them with YuiDocument::setModel, so their
-    properties are declared to the tool in a JSON file: an object with a member for each model,
-    itself an object giving each property a sample value. Members whose name starts with `$` are
-    left to the editors.
+    The children of a native JSON or YAML DataTree are the models the application
+    sets with YuiDocument::setModel. Root properties belong to the editor.
 
     The values stay live: the preview changes them with setValue, reads them back with toJson,
     and hears about the ones the interface writes through onValueChanged.
@@ -50,8 +48,17 @@ public:
     /** Reads the models of a file, failing with the reason when it can't. */
     yup::Result loadFile (const yup::File& file);
 
-    /** Adds the models of an object in the shape of a models file, failing with the reason when it is not one. */
-    yup::Result loadValues (const yup::var& declared);
+    /** Loads the sole sibling models file, if present. */
+    yup::Result loadBeside (const yup::File& document);
+
+    /** Binds an already constructed models tree, including inferred samples. */
+    yup::Result loadTree (const yup::DataTree& models);
+
+    /** Returns the live models and editor metadata. */
+    const yup::DataTree& getRoot() const noexcept { return root; }
+
+    /** Serializes the live tree in the original file format, or returns empty if not loaded. */
+    yup::String toFileText() const;
 
     /** Sets the models on a document, which they must outlive. */
     void attachTo (yup::YuiDocument& document) const;
@@ -59,7 +66,7 @@ public:
     /** Changes the value of a property of a model, returning false when neither exists. */
     bool setValue (const yup::String& model, const yup::String& property, const yup::var& value);
 
-    /** Returns the current values, in the shape of the file they were loaded from. */
+    /** Returns compact live values for the editor and agent, not for persistence. */
     yup::var toJson() const;
 
     /** Called with the model, the property and the value when the interface changes a value. */
@@ -68,13 +75,11 @@ public:
 private:
     void propertyChanged (yup::DataTree& tree, const yup::Identifier& property) override;
 
-    yup::StringArray names;
-    std::vector<yup::DataTree> trees;
+    yup::DataTree root;
     std::vector<std::unique_ptr<yup::DataTreeBindingProvider>> providers;
+    bool yaml = false;
     bool isSettingValue = false;
 };
 
-/** Returns the file declaring the models of a document that is given none: the `<name>.models.json` next to
-    `<name>.yui`, whether it is there or not.
-*/
-yup::File findYuiToolModelsFile (const yup::File& document);
+/** Finds the sibling JSON or YAML file, returning the default JSON path when neither exists. */
+yup::Result findYuiToolModelsFile (const yup::File& document, yup::File& file);

@@ -21,6 +21,9 @@
 
 #include <yup_gui_widgets/yup_gui_widgets.h>
 #include <yup_gui_markup/yup_gui_markup.h>
+#if YUP_MODULE_AVAILABLE_yup_yaml
+#include <yup_yaml/yup_yaml.h>
+#endif
 
 #include <gtest/gtest.h>
 
@@ -79,6 +82,49 @@ protected:
     ApplicationTheme::Ptr oldTheme;
     File folder;
 };
+
+TEST_F (YuiDocumentTests, ParsesNativeModelsWithoutInferringListsFromArrays)
+{
+    const auto parsed = YuiDocument::parseModels (JSON::parse (R"({
+        "type":"models", "children":[{"type":"session", "properties":{"steps":[],"playing":false,"name":"007"},
+        "children":[{"type":"tracks","children":[{"type":"track","children":[{"type":"clips"}]}]}]}]
+    })"));
+    ASSERT_FALSE (parsed.failed()) << parsed.getErrorMessage();
+    const auto session = parsed.getValue().getChildWithName ("session");
+    EXPECT_TRUE (session.getProperty ("steps").isArray());
+    EXPECT_TRUE (session.getProperty ("playing").isBool());
+    EXPECT_TRUE (session.getProperty ("name").isString());
+    EXPECT_TRUE (session.getChildWithName ("tracks").getChildWithName ("track").getChildWithName ("clips").isValid());
+}
+
+#if YUP_MODULE_AVAILABLE_yup_yaml
+TEST_F (YuiDocumentTests, PreservesModelTypesAndEditorMetadataAcrossYamlSaves)
+{
+    const auto parsed = YuiDocument::parseModels (JSON::parse (R"({
+        "type":"models", "properties":{"$ranges":{"params":{"level":[0,1,0.1]}}},
+        "children":[{"type":"params","properties":{"level":0.5,"on":false,"label":"007","steps":[true,false]}},
+                    {"type":"session","children":[{"type":"tracks","children":[{"type":"track"}]}]}]
+    })"));
+    ASSERT_FALSE (parsed.failed()) << parsed.getErrorMessage();
+    auto root = parsed.getValue();
+    root.getChildWithName ("params").beginTransaction().setProperty ("level", 0.75);
+
+    const auto saved = root.createJson();
+    const auto loaded = YuiDocument::parseModels (YAML::parse (YAML::toString (saved)));
+    ASSERT_FALSE (loaded.failed()) << loaded.getErrorMessage();
+    EXPECT_EQ (JSON::toString (saved), JSON::toString (loaded.getValue().createJson()));
+}
+#endif
+
+TEST_F (YuiDocumentTests, RejectsInvalidOrAmbiguousModelsBeforeBinding)
+{
+    for (const auto* input : { R"({"session":{"tempo":120}})",
+                               R"({"type":"other"})",
+                               R"({"type":"models","children":[{"type":"a"},{"type":"a"}]})",
+                               R"({"type":"models","children":[{"type":"a.b"}]})",
+                               R"({"type":"models","children":[{"type":"a","children":[{}]}]})" })
+        EXPECT_TRUE (YuiDocument::parseModels (JSON::parse (String (input))).failed()) << input;
+}
 
 TEST_F (YuiDocumentTests, MapsMachineStatesInBothDirectionsAndRunsHooksOnce)
 {

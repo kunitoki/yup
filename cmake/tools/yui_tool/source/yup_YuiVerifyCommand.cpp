@@ -150,8 +150,8 @@ int runYuiVerifyCommand (int argc, char** argv, bool includeWarnings)
         // Without models given, each file is checked with those next to it
         YuiToolModels beside;
 
-        if (const auto modelsFile = findYuiToolModelsFile (file); ! hasModels && modelsFile.existsAsFile())
-            if (const auto loaded = beside.load (modelsFile.getFullPathName()); loaded.failed())
+        if (! hasModels)
+            if (const auto loaded = beside.loadBeside (file); loaded.failed())
                 return refuseYuiToolCommand (loaded);
 
         for (const auto& problem : findYuiToolFileProblems (file, unsavedText, hasModels ? models : beside, embedded.has_value() ? &*embedded : nullptr))

@@ -20,57 +20,12 @@
 */
 
 #include "yup_YuiToolModels.h"
+#include <yup_yaml/yup_yaml.h>
 
 using namespace yup;
 
 namespace
 {
-
-// A list of records is written as an array of objects, each with the values of a record
-bool isListOfRecords (const var& value)
-{
-    const auto* elements = value.getArray();
-
-    return elements != nullptr && ! elements->isEmpty() && std::all_of (elements->begin(), elements->end(), [] (const var& element)
-    {
-        return element.getDynamicObject() != nullptr;
-    });
-}
-
-// Makes the tree a provider exposes of an object of a models file: its values as properties, and each of its
-// lists as a child holding a child for each record
-DataTree makeModelTree (const Identifier& type, const DynamicObject& values)
-{
-    DataTree tree (type);
-    auto transaction = tree.beginTransaction();
-
-    for (const auto& property : values.getProperties())
-    {
-        if (! isListOfRecords (property.value))
-        {
-            transaction.setProperty (property.name, property.value);
-
-            // An array with nothing in it is as well a list with no record
-            if (const auto* elements = property.value.getArray(); elements != nullptr && elements->isEmpty())
-                transaction.addChild (DataTree (property.name));
-
-            continue;
-        }
-
-        DataTree list (property.name);
-
-        {
-            auto records = list.beginTransaction();
-
-            for (const auto& record : *property.value.getArray())
-                records.addChild (makeModelTree ("record", *record.getDynamicObject()));
-        }
-
-        transaction.addChild (list);
-    }
-
-    return tree;
-}
 
 var writeModelTree (const DataTree& tree)
 {
@@ -84,10 +39,6 @@ var writeModelTree (const DataTree& tree)
 
     for (const auto& list : tree)
     {
-        // An array with nothing in it was written as one already
-        if (list.getNumChildren() == 0 && tree.hasProperty (list.getType()))
-            continue;
-
         Array<var> records;
 
         for (const auto& record : list)
@@ -105,7 +56,7 @@ var writeModelTree (const DataTree& tree)
 
 YuiToolModels::~YuiToolModels()
 {
-    for (auto& tree : trees)
+    for (auto tree : root)
         tree.removeListener (this);
 }
 
@@ -124,58 +75,76 @@ Result YuiToolModels::load (const String& path)
 
 Result YuiToolModels::loadFile (const File& file)
 {
+    const auto isYaml = file.hasFileExtension ("yaml");
+    if (! isYaml && ! file.hasFileExtension ("json"))
+        return Result::fail ("expected a .json or .yaml models file");
+
+    const auto text = file.loadFileAsString();
     var parsed;
 
-    if (const auto result = JSON::parse (file.loadFileAsString(), parsed); result.failed())
+    if (const auto result = isYaml ? YAML::parse (text, parsed) : JSON::parse (text, parsed); result.failed())
         return result;
 
-    return loadValues (parsed);
+    const auto models = YuiDocument::parseModels (parsed);
+    if (models.failed())
+        return Result::fail (models.getErrorMessage());
+
+    if (const auto result = loadTree (models.getValue()); result.failed())
+        return result;
+
+    yaml = isYaml;
+    return Result::ok();
 }
 
-Result YuiToolModels::loadValues (const var& parsed)
+Result YuiToolModels::loadBeside (const File& document)
 {
-    const auto* declared = parsed.getDynamicObject();
+    File file;
+    if (const auto result = findYuiToolModelsFile (document, file); result.failed())
+        return result;
 
-    if (declared == nullptr)
-        return Result::fail ("expected an object with a member for each model");
+    return file.existsAsFile() ? load (file.getFullPathName()) : Result::ok();
+}
 
-    for (const auto& model : declared->getProperties())
+Result YuiToolModels::loadTree (const DataTree& models)
+{
+    if (root.isValid())
+        return Result::fail ("models already loaded");
+
+    root = models;
+
+    for (auto tree : root)
     {
-        // Members starting with $ are for the editors, as the ranges of the models panel of VS Code
-        if (model.name.toString().startsWith ("$"))
-            continue;
-
-        const auto* properties = model.value.getDynamicObject();
-
-        if (properties == nullptr)
-            return Result::fail ("model '" + model.name.toString() + "' must be an object of properties and sample values");
-
-        auto tree = makeModelTree ("model", *properties);
         tree.addListener (this);
-
-        names.add (model.name.toString());
-        trees.push_back (tree);
         providers.push_back (std::make_unique<DataTreeBindingProvider> (tree));
     }
 
     return Result::ok();
 }
 
+String YuiToolModels::toFileText() const
+{
+    if (! root.isValid())
+        return {};
+
+    const auto data = root.createJson();
+    return (yaml ? YAML::toString (data) : JSON::toString (data)) + "\n";
+}
+
 void YuiToolModels::attachTo (YuiDocument& document) const
 {
-    for (int index = 0; index < names.size(); ++index)
-        document.setModel (names[index], *providers[static_cast<std::size_t> (index)]);
+    for (int index = 0; index < root.getNumChildren(); ++index)
+        document.setModel (root.getChild (index).getType().toString(), *providers[static_cast<std::size_t> (index)]);
 }
 
 bool YuiToolModels::setValue (const String& model, const String& property, const var& value)
 {
-    const auto index = names.indexOf (model);
+    auto tree = root.getChildWithName (model);
 
-    if (index < 0 || property.isEmpty())
+    if (! tree.isValid() || property.isEmpty() || ! tree.hasProperty (property))
         return false;
 
     const ScopedValueSetter<bool> setting (isSettingValue, true);
-    trees[static_cast<std::size_t> (index)].beginTransaction().setProperty (property, value);
+    tree.beginTransaction().setProperty (property, value);
 
     return true;
 }
@@ -184,10 +153,8 @@ var YuiToolModels::toJson() const
 {
     auto* models = new DynamicObject();
 
-    for (int index = 0; index < names.size(); ++index)
-    {
-        models->setProperty (names[index], writeModelTree (trees[static_cast<std::size_t> (index)]));
-    }
+    for (const auto& tree : root)
+        models->setProperty (tree.getType(), writeModelTree (tree));
 
     return var (models);
 }
@@ -197,19 +164,23 @@ void YuiToolModels::propertyChanged (DataTree& tree, const Identifier& property)
     if (isSettingValue || onValueChanged == nullptr)
         return;
 
-    for (std::size_t index = 0; index < trees.size(); ++index)
-    {
-        if (trees[index] == tree)
-        {
-            onValueChanged (names[static_cast<int> (index)], property.toString(), tree.getProperty (property));
-            return;
-        }
-    }
+    if (tree.getParent() == root)
+        onValueChanged (tree.getType().toString(), property.toString(), tree.getProperty (property));
 }
 
 //==============================================================================
 
-File findYuiToolModelsFile (const File& document)
+Result findYuiToolModelsFile (const File& document, File& file)
 {
-    return document.getSiblingFile (document.getFileNameWithoutExtension() + ".models.json");
+    file = document.withFileExtension (".models.json");
+    const auto yaml = document.withFileExtension (".models.yaml");
+    if (yaml.existsAsFile())
+    {
+        if (file.existsAsFile())
+            return Result::fail ("ambiguous models: '" + file.getFullPathName() + "' and '" + yaml.getFullPathName() + "'");
+
+        file = yaml;
+    }
+
+    return Result::ok();
 }

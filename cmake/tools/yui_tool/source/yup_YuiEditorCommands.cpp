@@ -117,8 +117,8 @@ Result readAsked (int argc, char** argv, bool needsPlace, Asked& asked)
     }
 
     // Without models named, those next to the file are used
-    if (const auto beside = findYuiToolModelsFile (asked.file); ! hasModels && beside.existsAsFile())
-        ignoreUnused (asked.models.loadFile (beside));
+    if (needsPlace && ! hasModels)
+        return asked.models.loadBeside (asked.file);
 
     return Result::ok();
 }
