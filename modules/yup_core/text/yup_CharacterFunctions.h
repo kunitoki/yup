@@ -305,7 +305,8 @@ public:
             storage.reset (new char[length + 1]);
 
         auto* buffer = storage != nullptr ? storage.get() : local;
-        std::copy_n (start.getAddress(), length, buffer);
+        // The decimal scanner accepts only ASCII, even for UTF-16 and UTF-32 input.
+        std::transform (start.getAddress(), text.getAddress(), buffer, [] (auto unit) { return static_cast<char> (unit); });
         buffer[length] = 0;
 
 #if YUP_WINDOWS
