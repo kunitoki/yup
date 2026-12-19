@@ -25,6 +25,7 @@ namespace yup
 struct YuiBuilder::Machines
 {
     using Handler = ComponentSignal::Handler;
+    using Chain = std::shared_ptr<int>;
 
     struct Edge
     {
@@ -58,6 +59,7 @@ struct YuiBuilder::Machines
         std::shared_ptr<String> current = std::make_shared<String>();
         double elapsed = 0.0;
         bool dirty = false;
+        Chain dirtyChain, reconcileChain;
         State* writing = nullptr;
         bool frameDue = false;
         std::vector<StyleAnimator::Completion> finished;
@@ -102,6 +104,7 @@ struct YuiBuilder::Machines
         Machine* machine;
         String event;
         var value;
+        Chain chain;
     };
 
     explicit Machines (YuiBuilder& builder)
@@ -364,7 +367,7 @@ struct YuiBuilder::Machines
                     const auto value = source.getProperty (property);
                     if (machine.writing == nullptr || machine.mapped (value) != machine.writing)
                     {
-                        inputs.push_back ({ &machine, {}, value });
+                        inputs.push_back ({ &machine, {}, value, activeChain });
                         owner.scheduleUpdate();
                     }
                 }
@@ -374,6 +377,7 @@ struct YuiBuilder::Machines
                         { return input.component == &source && input.property == property; }))
                     {
                         machine.dirty = true;
+                        machine.dirtyChain = activeChain;
                         owner.scheduleUpdate();
                         break;
                     }
@@ -399,7 +403,7 @@ struct YuiBuilder::Machines
 
         if (auto* machine = find (name))
         {
-            inputs.push_back ({ machine, event, {} });
+            inputs.push_back ({ machine, event, {}, activeChain });
             owner.scheduleUpdate();
         }
     }
@@ -440,6 +444,7 @@ struct YuiBuilder::Machines
                 if (edge.guard != nullptr && edge.guard->readsPalette())
                 {
                     machine.dirty = true;
+                    machine.dirtyChain = activeChain;
                     owner.scheduleUpdate();
                 }
     }
@@ -470,7 +475,7 @@ struct YuiBuilder::Machines
             {
                 if (machine.mapped (actual) != nullptr && std::none_of (inputs.begin(), inputs.end(), [&] (const auto& input)
                     { return input.machine == &machine && input.event.isEmpty() && actual.equalsWithSameType (input.value); }))
-                    inputs.push_back ({ &machine, {}, actual });
+                    inputs.push_back ({ &machine, {}, actual, activeChain });
                 report ("Model did not accept state '" + target.name + "'", machine.node, "value");
                 return false;
             }
@@ -488,6 +493,7 @@ struct YuiBuilder::Machines
         machine.frameDue = false;
         machine.finished.clear();
         machine.dirty = true;
+        machine.dirtyChain = activeChain;
         root->notifyPropertyChanged (machine.name);
         if (lifetime.expired())
             return false;
@@ -507,22 +513,26 @@ struct YuiBuilder::Machines
             return;
 
         const ScopedValueSetter<bool> guard (flushing, true);
-        int count = 0;
         while (! lifetime.expired())
         {
             Machine* machine = nullptr;
             State* target = nullptr;
+            Chain chain;
             String event;
             if (! inputs.empty())
             {
                 const auto input = std::move (inputs.front());
                 inputs.pop_front();
                 machine = input.machine;
+                chain = input.chain;
                 event = input.event;
                 if (event.isEmpty())
                 {
                     if (machine->liveModel() == nullptr)
                         continue;
+                    if (chain == nullptr)
+                        chain = std::make_shared<int> (0);
+                    machine->reconcileChain = chain;
                     target = machine->mapped (input.value);
                     if (target == nullptr)
                     {
@@ -533,14 +543,34 @@ struct YuiBuilder::Machines
             }
             else
             {
+                // A preceding event may have written over a queued model snapshot.
                 for (auto& next : all)
-                    if (next.dirty || next.frameDue || ! next.finished.empty())
+                {
+                    if (next.reconcileChain == nullptr)
+                        continue;
+
+                    chain = std::move (next.reconcileChain);
+                    if (auto* model = next.liveModel())
+                        target = next.mapped (model->getProperty (next.property));
+                    if (target != nullptr && target->name != *next.current)
                     {
                         machine = &next;
                         break;
                     }
+                    target = nullptr;
+                }
                 if (machine == nullptr)
-                    break;
+                {
+                    for (auto& next : all)
+                        if (next.dirty || next.frameDue || ! next.finished.empty())
+                        {
+                            machine = &next;
+                            chain = std::move (next.dirtyChain);
+                            break;
+                        }
+                    if (machine == nullptr)
+                        break;
+                }
             }
 
             const Edge* chosen = nullptr;
@@ -571,17 +601,18 @@ struct YuiBuilder::Machines
             }
             if (target == nullptr || target->name == *machine->current)
                 continue;
-            if (++count > 16)
+
+            // Only work caused by this transition shares its budget, even across machines.
+            if (chain == nullptr)
+                chain = std::make_shared<int> (0);
+            constexpr int maxChanges = 16;
+            if ((*chain)++ >= maxChanges)
             {
-                inputs.clear();
-                for (auto& entry : all)
-                {
-                    entry.dirty = entry.frameDue = false;
-                    entry.finished.clear();
-                }
-                report ("Machine transition cycle (16 changes)", machine->node);
-                break;
+                if (*chain == maxChanges + 1)
+                    report ("Machine transition cycle (" + String (maxChanges) + " changes)", machine->node);
+                continue;
             }
+            const ScopedValueSetter<Chain> processing (activeChain, chain);
             change (*machine, *target, chosen, silent);
         }
     }
@@ -592,6 +623,7 @@ struct YuiBuilder::Machines
     std::vector<Machine> all;
     StringArray keyframes;
     std::deque<Input> inputs;
+    Chain activeChain;
     DependencyObserver observer;
     bool flushing = false;
 };

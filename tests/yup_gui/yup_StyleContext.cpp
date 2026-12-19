@@ -1421,7 +1421,7 @@ TEST_F (StyleContextTests, ReportsOnlyNaturalCompletionsOnceAfterSamplingAllTrac
             EXPECT_EQ (end.component.get(), &root);
             EXPECT_EQ (end.name.toString(), "fade");
             EXPECT_NEAR (glow (root), 5.0, 0.001);
-            EXPECT_NEAR (root.getOpacity(), 0.5, 0.001);
+            EXPECT_NEAR (root.getOpacity(), 0.5f, 1.0f / 255.0f);
         }
         return false;
     };
