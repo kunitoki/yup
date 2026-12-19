@@ -327,6 +327,7 @@ SDLComponentNative::SDLComponentNative (Component& component,
     YUP_MODULE_DBG (GUI_WINDOWING, "SDL: created YUP GraphicsContext");
 
     // Resize after callbacks are in place
+    updateFrameMargins();
     setBounds (
         { screenBounds.getX(),
           screenBounds.getY(),
@@ -476,7 +477,14 @@ void SDLComponentNative::setVisible (bool shouldBeVisible)
 
     if (shouldBeVisible)
     {
+        const auto frame = getBounds();
+        const auto previousMargins = frameMargins;
         SDL_ShowWindow (window);
+        // Some window managers only report the borders once the window is shown.
+        updateFrameMargins();
+        if (previousMargins.isZero() && ! frameMargins.isZero())
+            setBounds (frame);
+
         repaint();
         updateMouseCapture (true);
 
@@ -519,6 +527,7 @@ void SDLComponentNative::setResizable (bool shouldBeResizable)
         return;
 
     SDL_SetWindowResizable (window, shouldBeResizable);
+    updateFrameMargins();
 }
 
 //==============================================================================
@@ -624,6 +633,22 @@ void SDLComponentNative::setSize (const Size<int>& newSize)
     }
 }
 
+void SDLComponentNative::updateFrameMargins()
+{
+#if YUP_DESKTOP && ! YUP_EMSCRIPTEN
+    if (parentAttachment != nullptr || isFullScreen() || ! isDecorated())
+    {
+        frameMargins = {};
+        return;
+    }
+
+    const auto borders = getWindowBorders (window);
+    const auto scale = windowUnitsPerPoint;
+    frameMargins = { roundToInt (borders.getLeft() / scale), roundToInt (borders.getTop() / scale),
+                     roundToInt (borders.getRight() / scale), roundToInt (borders.getBottom() / scale) };
+#endif
+}
+
 void SDLComponentNative::clampSizeToUsableFrame (int& widthInWindowUnits, int& heightInWindowUnits) const
 {
 #if YUP_DESKTOP && ! YUP_EMSCRIPTEN
@@ -635,12 +660,10 @@ void SDLComponentNative::clampSizeToUsableFrame (int& widthInWindowUnits, int& h
     if (displayID == 0 || ! SDL_GetDisplayUsableBounds (displayID, &usable))
         return;
 
-    int top = 0, left = 0, bottom = 0, right = 0;
-    SDL_GetWindowBordersSize (window, &top, &left, &bottom, &right);
-
+    const auto borders = getWindowBorders (window);
     constexpr int margin = 2;
-    const int maxWidth = jmax (1, usable.w - left - right - margin);
-    const int maxHeight = jmax (1, usable.h - top - bottom - margin);
+    const int maxWidth = jmax (1, usable.w - borders.getHorizontal() - margin);
+    const int maxHeight = jmax (1, usable.h - borders.getVertical() - margin);
 
     if (widthInWindowUnits <= maxWidth && heightInWindowUnits <= maxHeight)
         return;
@@ -740,7 +763,6 @@ void SDLComponentNative::setBounds (const Rectangle<int>& newBounds)
     }
 
     auto adjustedBounds = newBounds;
-    int leftMargin = 0, topMargin = 0, rightMargin = 0, bottomMargin = 0;
 
 #if YUP_EMSCRIPTEN && (RIVE_WEBGL || RIVE_WEBGPU)
     //const double devicePixelRatio = emscripten_get_device_pixel_ratio();
@@ -759,24 +781,12 @@ void SDLComponentNative::setBounds (const Rectangle<int>& newBounds)
 #else
     const auto scale = windowUnitsPerPoint;
 
-    if (! isFullScreen() && isDecorated())
-    {
-        // Window borders are reported in native window units
-        SDL_GetWindowBordersSize (window, &leftMargin, &topMargin, &rightMargin, &bottomMargin);
-
-        leftMargin = roundToInt (leftMargin / scale);
-        topMargin = roundToInt (topMargin / scale);
-        rightMargin = roundToInt (rightMargin / scale);
-        bottomMargin = roundToInt (bottomMargin / scale);
-    }
-
-    adjustedBounds.translate (leftMargin, topMargin);
-    adjustedBounds.setSize ({ jmax (1, adjustedBounds.getWidth() - leftMargin - rightMargin),
-                              jmax (1, adjustedBounds.getHeight() - topMargin - bottomMargin) });
+    adjustedBounds.reduce (frameMargins);
+    adjustedBounds.setSize ({ jmax (1, adjustedBounds.getWidth()), jmax (1, adjustedBounds.getHeight()) });
 
     if (auto currentSize = getSize(); currentSize != adjustedBounds.getSize())
     {
-        YUP_MODULE_DBG (GUI_WINDOWING, "SDL: setBounds size " << currentSize.toString() << " -> " << adjustedBounds.getSize().toString() << ", requested=" << newBounds.toString() << ", margins=" << leftMargin << "," << topMargin << "," << rightMargin << "," << bottomMargin);
+        YUP_MODULE_DBG (GUI_WINDOWING, "SDL: setBounds size " << currentSize.toString() << " -> " << adjustedBounds.getSize().toString() << ", requested=" << newBounds.toString());
         SDL_SetWindowSize (window,
                            roundToInt (adjustedBounds.getWidth() * scale),
                            roundToInt (adjustedBounds.getHeight() * scale));
@@ -794,14 +804,14 @@ void SDLComponentNative::setBounds (const Rectangle<int>& newBounds)
                                roundToInt (adjustedBounds.getY() * positionScale));
     }
 
-    screenBounds = newBounds;
+    screenBounds = adjustedBounds;
 
 #endif
 }
 
 Rectangle<int> SDLComponentNative::getBounds() const
 {
-    return screenBounds;
+    return screenBounds.enlarged (frameMargins);
 }
 
 //==============================================================================
@@ -859,7 +869,7 @@ void SDLComponentNative::setFullScreen (bool shouldBeFullScreen)
 
     if (shouldBeFullScreen)
     {
-        lastScreenBounds = screenBounds;
+        lastScreenBounds = getBounds();
 
 #if YUP_EMSCRIPTEN
         emscripten_request_fullscreen (canvasId.toRawUTF8(), false);
@@ -1454,7 +1464,14 @@ void SDLComponentNative::timerCallback()
                                         && activeTouches.isEmpty()
                                         && SDL_GetGlobalMouseState (nullptr, nullptr) != 0;
 
-        if (! gestureOwnedElsewhere)
+        const auto ownsPointer = lastComponentClicked != nullptr || parentAttachment != nullptr || SDL_GetMouseFocus() == window;
+
+        if (! ownsPointer)
+        {
+            if (lastComponentUnderMouse != nullptr)
+                handleMouseLeave (getCursorPosition());
+        }
+        else if (! gestureOwnedElsewhere)
         {
             const auto cursorPosition = getCursorPosition();
 
@@ -2771,13 +2788,6 @@ void SDLComponentNative::handleMouseEnter (const Point<float>& position)
                      .withPosition (position);
 
     updateComponentUnderMouse (event);
-
-    if (lastComponentUnderMouse != nullptr)
-    {
-        event = event.withSourceComponent (lastComponentUnderMouse);
-
-        lastComponentUnderMouse->mouseEnter (event.withRelativePositionTo (lastComponentUnderMouse));
-    }
 }
 
 void SDLComponentNative::handleMouseLeave (const Point<float>& position)
@@ -2793,14 +2803,12 @@ void SDLComponentNative::handleMouseLeave (const Point<float>& position)
                      .withModifiers (currentKeyModifiers)
                      .withPosition (position);
 
-    if (lastComponentUnderMouse != nullptr)
+    // A covering window can take focus while the pointer is still inside our bounds.
+    if (auto* previous = lastComponentUnderMouse.get())
     {
-        event = event.withSourceComponent (lastComponentUnderMouse);
-
-        lastComponentUnderMouse->mouseExit (event.withRelativePositionTo (lastComponentUnderMouse));
+        lastComponentUnderMouse = nullptr;
+        previous->internalMouseExit (event.withSourceComponent (previous).withRelativePositionTo (previous), false);
     }
-
-    updateComponentUnderMouse (event);
 }
 
 //==============================================================================
@@ -2972,9 +2980,9 @@ void SDLComponentNative::handleMoved (int xpos, int ypos)
 #endif
     }
 
-    component.internalMoved (xpos, ypos);
-
+    updateFrameMargins();
     screenBounds = screenBounds.withPosition (xpos, ypos);
+    component.internalMoved (xpos, ypos);
 }
 
 void SDLComponentNative::handleResized (int width, int height)
@@ -2986,9 +2994,9 @@ void SDLComponentNative::handleResized (int width, int height)
     if (context == nullptr)
         return;
 
-    component.internalResized (width, height);
-
+    updateFrameMargins();
     screenBounds = screenBounds.withSize (width, height);
+    component.internalResized (width, height);
 
     if (parentAttachment != nullptr)
         parentAttachment->glue();
@@ -3214,9 +3222,9 @@ void SDLComponentNative::handleWindowEvent (const SDL_WindowEvent& windowEvent)
         case SDL_EVENT_WINDOW_RESIZED:
         {
             YUP_MODULE_DBG (GUI_WINDOWING, "SDL_EVENT_WINDOW_RESIZED " << windowEvent.data1 << " " << windowEvent.data2);
-            const auto x = static_cast<int> (windowEvent.data1);
-            const auto y = static_cast<int> (windowEvent.data2);
-            processEvent ([this, x, y] { handleResized (x, y); });
+            const auto width = roundToInt (windowEvent.data1 / windowUnitsPerPoint);
+            const auto height = roundToInt (windowEvent.data2 / windowUnitsPerPoint);
+            processEvent ([this, width, height] { handleResized (width, height); });
             break;
         }
 
