@@ -46,6 +46,7 @@ A file is a sequence of blocks, in any order:
 | `style { ... }` | Rules and `@keyframes` | [Stylesheets](styles.md) |
 | `tokens { ... }` | Typed values shared by the document | [Tokens](documents.md#tokens) |
 | `function name (a, b): expression;` | A formula the expressions of the document call | [Functions](documents.md#functions) |
+| `machine name { ... }` | A named state with guarded transitions and an optional two-way model link | [State machines](documents.md#state-machines) |
 | `component Name : Base { ... }` | A new component type | [Composite components](documents.md#composite-components) |
 | `Type { ... }` | The root component instance, at most one per document, imports included | [Complete UIs](documents.md) |
 
@@ -278,6 +279,10 @@ See [Handlers and actions](documents.md#handlers-and-actions),
 [Editing a value as text](documents.md#editing-a-value-as-text).
 
 ## Imports
+
+Use `import` to combine declarations into one document. To show a different
+document at runtime, put a [PageSlot](documents.md#runtime-pages) in the
+layout. Each page has its own root, styles, IDs and machines.
 
 `import "path";` inserts the blocks of another file where it is written. Nested
 imports resolve relative to the directory of the file importing them, and each

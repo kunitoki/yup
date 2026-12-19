@@ -135,6 +135,9 @@ public:
     StyleAnimator() = default;
 
     //==============================================================================
+    /** Parses a stylesheet time with an `ms` or `s` suffix, returning seconds. */
+    static std::optional<double> parseTime (const String& token);
+
     /** Parses the text of a `transition:` declaration.
 
         The entries are separated by commas. Times take an `ms` or `s` unit, the first is the
@@ -235,7 +238,17 @@ public:
     */
     void advance (double now, const Callback& callback);
 
+    /** A named animation that reached its natural end during a frame. */
+    struct Completion
+    {
+        WeakReference<Component> component;
+        Identifier name;
+    };
+
 private:
+    friend class StyleContext;
+    void advanceFrame (double now, const Callback& callback, std::vector<Completion>* completed);
+
     //==============================================================================
     struct Timing
     {
@@ -255,6 +268,7 @@ private:
         double start = 0.0;
         bool isTransition = false;
         bool holding = false;
+        Identifier name;
     };
 
     struct Update

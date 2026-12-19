@@ -587,6 +587,16 @@ void StyleContext::propertyChanged (Component& component, const Identifier& name
 
 void StyleContext::refresh (double elapsedSeconds)
 {
+    advanceFrame (elapsedSeconds, true);
+}
+
+void StyleContext::refreshPreview (double elapsedSeconds)
+{
+    advanceFrame (elapsedSeconds, false);
+}
+
+void StyleContext::advanceFrame (double elapsedSeconds, bool live)
+{
     clock += elapsedSeconds;
 
     if (auto theme = ApplicationTheme::getGlobalTheme())
@@ -603,16 +613,19 @@ void StyleContext::refresh (double elapsedSeconds)
 
     restyleNow();
 
+    std::vector<StyleAnimator::Completion> completed;
     if (animator.isAnimating())
     {
-        animator.advance (clock, [this] (Component& component, const Identifier& storageId, const var* value)
+        animator.advanceFrame (clock, [this] (Component& component, const Identifier& storageId, const var* value)
         {
             showAnimatedValue (component, storageId, value);
-        });
+        }, live && onFrame != nullptr ? &completed : nullptr);
     }
 
+    const auto needsFrame = live && onFrame != nullptr && onFrame (elapsedSeconds, completed);
+
     // With every style applied and nothing left running, the window is free to skip its frames
-    frameAttachment.setActive (! dirtyComponents.empty() || animator.isAnimating());
+    frameAttachment.setActive (needsFrame || ! dirtyComponents.empty() || animator.isAnimating());
 }
 
 void StyleContext::themeChanged()

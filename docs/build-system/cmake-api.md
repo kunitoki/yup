@@ -655,8 +655,10 @@ well. All are checked again when a listed file or a models file changed, and
 not otherwise. The tool is built for the host into the build tree by the first
 build that needs it. It links `yup_gui_markup`, `yup_renderer`, `yup_audio_gui`
 and the shader transpiler, so that first build takes as long as building them.
-Files binding to the models of the application (`value <=> params.cutoff`) need
-`VERIFY_MODELS`, the JSON file declaring them.
+For bindings such as `value <=> params.cutoff`, generate a
+[models file](../ui/yui/tooling.md#models) with
+`yup_yui_tool init-models ui/main.yui [--format json|yaml]`. Verification
+tracks the selected file as a dependency.
 
 #### Arguments
 
@@ -666,7 +668,7 @@ Files binding to the models of the application (`value <=> params.cutoff`) need
 | `BASE_DIR` | path | current source dir | Folder the lookup paths are relative to. |
 | `NAMESPACE` | string | `yup` | C++ namespace wrapping the function. |
 | `VERIFY` | flag | off | Check the `FILES` when building, loaded as the library serves them, failing on errors. |
-| `VERIFY_MODELS` | path | *(none)* | With `VERIFY`, the JSON file declaring the models the files bind to. Without it, each file is checked with the `<name>.models.json` next to it, when there is one. |
+| `VERIFY_MODELS` | path | *(none)* | With `VERIFY`, use this JSON or YAML `models` tree for all files. Otherwise each document uses its sibling `<name>.models.json` or `<name>.models.yaml`, if present. Having both without an explicit selection is an error. |
 | `FILES` | list | *(required)* | The `.yui` files, relative to the current source dir or absolute. |
 | `ASSETS` | list | - | Files embedded as they are: models, textures, compiled bundles, anything a document reads. |
 | `SHADERS` | list | - | GLSL 450 fragment stages, the files `shader Name { fragment: "P"; }` names. Embedded as `P.ysl`. |

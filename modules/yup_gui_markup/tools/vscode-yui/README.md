@@ -46,8 +46,8 @@ platform.
 1. Open a `.yui` file: its problems are reported as you type.
 2. Run **YUI: Open Preview** from the command palette, or click the preview
    icon in the editor title, to run the interface beside the editor.
-3. When the document binds to the models of an application, describe them in a
-   models file next to it, as told under [Settings](#settings).
+3. If the document binds application models, run **YUI: Initialize Models**
+   to create a [models file](#models) beside it.
 
 ## Features
 
@@ -162,7 +162,7 @@ incomplete input and conflicting names can prevent a rename.
 | Setting | Default | Description |
 |---|---|---|
 | `yui.lint.enabled` | `true` | Report problems while editing. |
-| `yui.lint.models` | empty | Path to a JSON file declaring the application models, absolute or relative to the workspace folder of the linted document. When empty, a document uses `<document>.models.json` next to it. Documents are linted again when their models file is created, edited or deleted. Each folder of a workspace can set its own. |
+| `yui.lint.models` | empty | Path to a JSON or YAML models file, absolute or relative to the document's workspace folder. An explicit path overrides discovery, even if missing or invalid. Otherwise the extension looks for `<document>.models.json` or `<document>.models.yaml` beside the document. If both exist, select one here or remove one. Changes to the file refresh diagnostics and preview. |
 | `yui.files.readOutsideWorkspace` | `false` | **Unsafe.** Read the files a document names wherever they are, instead of only in the folders of the workspace and of the document. See [Preview](#preview). |
 | `yui.preview.size` | `auto` | The size of the preview: `auto`, `panel` or `<width>x<height>` in logical pixels, such as `640x400`. See [Preview](#preview). |
 | `yui.preview.theme` | `auto` | The theme the preview is shown with: `auto` follows the VSCode color theme, `light` and `dark` set it. |
@@ -175,20 +175,37 @@ agents, and ignores what the workspace sets for `yui.mcp.enabled`,
 `yui.mcp.port`, `yui.lint.models` and `yui.files.readOutsideWorkspace`, which
 is then off whoever set it.
 
-A document that binds to a model (`value <=> params.cutoff;`) reads something
-that only exists inside the application, so without a models file those
-bindings are reported as `unknown element 'params'`. The file declares each
-model with its properties and sample values:
+## Models
+
+For bindings such as `value <=> params.cutoff;`, the tool needs sample
+values in place of your running application. Open a saved `.yui` document,
+run **YUI: Initialize Models** and choose **JSON** or **YAML**. The bundled
+tool uses current editor text, including unsaved imports, and opens the new
+file beside your document. It won't overwrite a file or create a second
+format. Review the inferred values and adjust them for your application.
+
+Both formats store a native YUP `DataTree`. The old compact form
+`{"params":{"cutoff":0.65}}` is no longer supported. Move each binding name
+to the `type` of a child of `models`, and its values to `properties`:
 
 ```json
 {
-  "params": {
-    "cutoff": 0.65,
-    "resonance": 0.3,
-    "mode": 0
-  }
+  "type": "models",
+  "properties": { "$ranges": { "params": { "cutoff": [0, 1, 0.01] } } },
+  "children": [
+    { "type": "params", "properties": { "cutoff": 0.65 } }
+  ]
 }
 ```
+
+Use the same keys in YAML. Root properties hold editor metadata, not bindings.
+Primitive arrays are properties; a list is a named child with ordered record
+children. An empty list node is distinct from an empty array property.
+
+The **Models** panel lets you edit properties, including primitive arrays.
+Lists are read-only; edit their records in the file. **Reset** reloads the tree and **Save**
+writes it in its original format, preserving ranges, record types and nested
+lists. Saving may reformat the file and discard YAML comments.
 
 ## Preview
 
@@ -212,7 +229,7 @@ The toolbar of the panel controls the preview:
 | **Models** | Opens the values of the models the interface binds to, to change them and see it follow, go back to those of the models file or write them to it. |
 | **Guides** | Shows the bounds of components, the area each paints when it has a paint margin, dotted, and its distances to the bounds of what holds it. The parts of a 3D scene are outlined where the scene shows them. |
 | **Statistics** | Tells how the interface is drawn, once a second: the frames a second, the time painting one takes, how much of the panel the last one painted again, the pixels and the GPU it is drawn with, and the components taking the longest to paint. |
-| **Refresh** | Shows the document again, for a change the panel can't see, such as one of the models file. |
+| **Refresh** | Shows the document again, for a change the panel can't see. |
 
 With the `Auto` size:
 

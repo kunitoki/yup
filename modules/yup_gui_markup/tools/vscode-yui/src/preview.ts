@@ -346,7 +346,10 @@ export class YuiPreview {
             void this.optionChosen (name, value);
         }
         else if (record["type"] === "saveModels" && typeof record["text"] === "string") {
-            void this.saveModels (record["text"]);
+            if (record["sequence"] === this.sequence && record["text"].trim () && this.modelsFile)
+                void this.saveModels (this.modelsFile, record["text"]);
+            else
+                void vscode.window.showErrorMessage ("Cannot save models. Refresh the preview and try again.");
         }
     }
 
@@ -360,12 +363,7 @@ export class YuiPreview {
     }
 
     // The values set in the models panel replace those of the models file, which shows them again
-    private async saveModels (text: string): Promise<void> {
-        const file = this.modelsFile;
-
-        if (file === undefined)
-            return;
-
+    private async saveModels (file: string, text: string): Promise<void> {
         try {
             const uri = vscode.Uri.file (file);
             const open = vscode.workspace.textDocuments.find (document => document.uri.fsPath === file);
@@ -373,15 +371,17 @@ export class YuiPreview {
             if (open !== undefined) {
                 const edit = new vscode.WorkspaceEdit ();
                 edit.replace (uri, new vscode.Range (open.positionAt (0), open.positionAt (open.getText ().length)), text);
-                await vscode.workspace.applyEdit (edit);
-                await open.save ();
+                if (! await vscode.workspace.applyEdit (edit) || ! await open.save ())
+                    throw new Error ("The editor rejected the change.");
             }
             else {
                 await vscode.workspace.fs.writeFile (uri, Buffer.from (text, "utf8"));
             }
         }
         catch (error) {
-            this.host.log (`the models could not be saved to ${file}: ${error instanceof Error ? error.message : String (error)}`);
+            const message = `Could not save models to ${file}: ${error instanceof Error ? error.message : String (error)}`;
+            this.host.log (message);
+            void vscode.window.showErrorMessage (message);
             return;
         }
 
@@ -456,8 +456,8 @@ export class YuiPreview {
 
         const sequence = ++this.sequence;
         const key = document.uri.toString ();
-        const modelsFile = this.host.modelsPath (document);
-        const collected = await collectDocumentFiles (document, modelsFile);
+        const collected = await collectDocumentFiles (document, this.host.modelsPath (document));
+        const modelsFile = realPathOf (collected.models);
 
         // An older collection must not supersede a newer render waiting for the tool.
         if (sequence !== this.sequence || document !== this.document)
@@ -519,17 +519,6 @@ export class YuiPreview {
             return;
         }
 
-        // The values of the file, which the models panel resets to
-        const modelsData = collected.files.find (file => file.path === collected.models);
-        let modelsValues: unknown = null;
-
-        try {
-            modelsValues = modelsData === undefined ? null : JSON.parse (Buffer.from (modelsData.data).toString ("utf8"));
-        }
-        catch {
-            modelsValues = null;
-        }
-
         // What the page shows it with, for the files it then tells it was not given (see filesMissing)
         this.sought = collected.sought;
 
@@ -542,9 +531,8 @@ export class YuiPreview {
             main: collected.main,
             models: collected.models,
             modelsFile: modelsFile === undefined ? "" : path.basename (modelsFile),
-            modelsValues,
             files,
-            notes: collected.problems,
+            notes: collected.modelsError ? [collected.modelsError, ...collected.problems] : collected.problems,
             drawing: target.drawing,
             palette: target.palette,
             host: target.component.length > 0 ? target.component : host,

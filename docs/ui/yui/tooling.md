@@ -22,6 +22,12 @@ display such as build servers. `yup_yui_tool --version` prints its version.
 
 ## Checking files
 
+Supply model values for linked machines and page paths in the document's
+[models file](#models). Checking loads the selected pages, not every path a handler
+might compute. Check other routes with the corresponding model values.
+Static previews settle visual animations without advancing machine timers
+or dispatching completion handlers.
+
 ```sh
 yup_yui_tool verify ui/main.yui ui/parts/style.yui
 yup_yui_tool lint ui/main.yui
@@ -72,47 +78,102 @@ file.
 
 ### Models
 
-A document binding to the models of the application (`value <=> params.cutoff`)
-can only be checked when the tool knows them, since they are set in C++ with
-`YuiDocument::setModel`. Without them every such binding is an error. Declare
-them in a JSON file, each model with its properties and a sample value of the
-type the application gives them:
+A binding like `value <=> params.cutoff` needs a model that the application
+normally supplies in C++. To check or preview the document without running the
+application, generate a models file next to it:
 
-```json
-{
-    "params": { "cutoff": 0.65, "resonance": 0.3, "mode": 0, "name": "Init" }
-}
+```sh
+yup_yui_tool init-models ui/main.yui --format yaml
+yup_yui_tool verify ui/main.yui
 ```
+
+`init-models` writes `main.models.yaml` here. Omit `--format` or pass
+`--format json` for `main.models.json`. It infers sample values from bindings,
+or writes an empty `models` tree if none are needed. If errors remain after
+inference, it reports them without writing. It won't overwrite a file or create a second
+format next to the first. In VS Code, **YUI: Initialize Models** offers the
+same choice using the current editor contents.
+
+Commands and agent tools use the sole `.models.json` or `.models.yaml` sibling
+with the document's base name, if present. Two siblings are ambiguous. Select
+a file explicitly with `--models`, the agent's `models` argument or the
+`yui.lint.models` setting to override discovery. An unreadable or invalid file
+is an error, not a reason to try another file.
 
 ```sh
 yup_yui_tool verify --models ui/models.json ui/main.yui
+```
+
+#### File format
+
+Both formats store one `DataTree` of type `models`. Each immediate child's
+`type` is a unique model name. Put values under that child's `properties`;
+root properties are reserved for editor metadata such as `$ranges`.
+The old compact format is no longer accepted. For example, replace
+`{"params":{"cutoff":0.65}}` with:
+
+```json
+{
+    "type": "models",
+    "children": [
+        { "type": "params", "properties": { "cutoff": 0.65 } }
+    ]
+}
 ```
 
 A binding to a property the file doesn't list is then an error, which catches
 misspelled names. Actions need no declaration, since they are looked up when
 they run.
 
-Without `--models`, a file is checked with the `<name>.models.json` next to
-it when there is one: `yup_yui_tool lint ui/main.yui` reads
-`ui/main.models.json`, and each of several files its own. Every command and
-every tool of an agent follows this rule. A models file that can't be read is
-an error of the arguments (exit code `2`).
+Keep arrays of primitive values in `properties`, even when empty. For a
+`repeat track in session.tracks`, replace the old array of records with a
+`tracks` child whose children are the records in order. A record can have
+lists of its own. Here `steps` is an empty array and `clips` an empty list:
 
-A list of records, which a `repeat name in model.list` runs over, is written
-as an array of objects, one for each record, with the lists of a record
-inside it. An array with nothing in it is a list with no record:
-
-```json
-{
-    "session": {
-        "tempo": 120,
-        "tracks": [
-            { "name": "Kick", "volume": 0.8, "muted": false, "clips": [ { "name": "Intro" } ] },
-            { "name": "Snare", "volume": 0.6, "muted": true, "clips": [] }
-        ]
-    }
-}
+```yaml
+type: models
+children:
+  - type: session
+    properties: { tempo: 120, steps: [] }
+    children:
+      - type: tracks
+        children:
+          - type: track
+            properties: { name: Kick, volume: 0.8, muted: false }
+            children:
+              - type: clips
+                children: []
 ```
+
+#### Using the same file in C++
+
+Applications don't load sibling files automatically. Parse the text, validate
+the tree with `YuiDocument::parseModels`, then bind the child before loading
+the document. For the JSON example above:
+
+```cpp
+yup::var data;
+if (auto result = yup::JSON::parse (modelsText, data); result.failed())
+    return result;
+
+auto models = yup::YuiDocument::parseModels (data);
+if (models.failed())
+    return yup::Result::fail (models.getErrorMessage());
+
+auto params = models.getValue().getChildWithName ("params");
+if (! params.isValid())
+    return yup::Result::fail ("Missing params model");
+
+yup::DataTreeBindingProvider provider (params);
+yup::YuiDocument document;
+document.setModel ("params", provider);
+if (auto result = document.loadFromString (yuiText); result.failed())
+    return result;
+```
+
+The document borrows the provider. Keep both alive while using the UI, with
+the provider declared first so it outlives the document. For YAML, add the
+`yup_yaml` module and use `yup::YAML::parse (modelsText, data)` instead.
 
 ### Machine readable output
 
@@ -474,7 +535,7 @@ declared, the properties of the shader a rule or a `use` names, the colors
 after `palette.`, the tokens after `tokens.`, the properties of a model, the
 fields of an event after the name its handler gives it, and the calls a block
 of a handler holds.
-Without `--models`, the `<name>.models.json` next to the file is used.
+Without `--models`, the editor commands use [models file discovery](#models).
 
 `definition` answers the `file`, `line` and `column` what is named at the place
 is declared at: a drawing, a shader (after `effect:`, `use` and `shader:`), a
@@ -505,14 +566,14 @@ The tools taking a `file` also take what `render` takes, under the same names:
 giving an image (1 by default, 4 at most). A `drawing`, or a type given as
 `as` alone, is shown where the interface uses it, and the answer names that
 component as `use`. A drawing shown on a plain component that reads what it
-lacks gets a `hint`. Without `models`, a `<name>.yui`
-file uses the `<name>.models.json` next to it when there is one. Answers are
+lacks gets a `hint`. Without `models`, the tools use
+[models file discovery](#models). Answers are
 JSON on one line.
 
 ### The state shown
 
-- `values` sets model values over those of the models file:
-  `{ "params": { "cutoff": 0.9 } }`.
+- `values` overrides live values: `{ "params": { "cutoff": 0.9 } }`.
+  This compact form is for overrides, not the models file.
 - `states` shows components as their `:hover` or `:pressed` rules style them,
   each named by its `id` or by the `path` `yui_inspect` gives it:
   `[{ "id": "play", "state": "hover" }]`. The focus can't be shown, as it
@@ -671,15 +732,24 @@ tell what the tool does not accept:
 ### The models a file lacks
 
 When a file binds to models, or to properties, that its models file does not
-declare, `yui_check` lists them ready to be added to that file:
+declare, `yui_check` returns the missing entries as a native tree. Use it as
+a new models file or merge the missing properties into the matching children
+of an existing file:
 
 ```json
-"missingModels": { "seq": { "tempo": 0, "running": false, "steps": [false] } },
-"errorsWithMissingModels": 0
+{
+    "missingModels": {
+        "type": "models",
+        "children": [
+            { "type": "seq", "properties": { "tempo": 0, "running": false, "steps": [false] } }
+        ]
+    },
+    "errorsWithMissingModels": 0
+}
 ```
 
 Each has a sample value of the kind the file reads it as: a number, `false`,
-`""`, or a list of one of these. `errorsWithMissingModels` is how many errors
+`""`, or an array of one of these. `errorsWithMissingModels` is how many errors
 the file still has once they are added, 0 when it then loads clean.
 
 ### Serving the tools
@@ -920,8 +990,9 @@ The toolbar of the preview chooses what it shows and how:
   the editor while neither is pressed. It changes what the document takes
   from the theme: its palette where the document sets none, the version of a
   [palette declared for both modes](styles.md#palettes), and `theme.dark`;
-- **Models**: the values of the [models](#models) the interface binds to, to
-  change them and see it follow;
+- **Models**: edit the [models](#models) live, reset to the file's values or
+  save the tree in its original format. Saving preserves nested records and
+  ranges but may change formatting and remove YAML comments;
 - **Guides**: the bounds of the components clicked in the preview, or of the
   one the caret of the editor is in, with their paint margin, dotted, and
   their distances to what holds them. While they show, a click picks a

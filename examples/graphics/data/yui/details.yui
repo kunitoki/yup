@@ -1,0 +1,5 @@
+Row {
+    gap: 8;
+    TextEditor { text <=> demo.preset; flexGrow: 1; }
+    TextButton { text: "Next"; onClick: emit ("next", "review.yui"); }
+}

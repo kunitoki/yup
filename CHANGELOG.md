@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### UI
 
+- **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
+- YUI state machines drive styles and animations from model values, and `PageSlot` opens runtime `.yui` panels with Back history.
 - YUI drawing `text` supports `maxLength`, `maxWidth` and ellipses at the start, middle or end.
 - The YUI extension imports SVG files or clipboard text as editable drawings and reusable components. Embedded images can stay inline or be saved as assets. SVG image patterns now scale to the shapes they fill.
 

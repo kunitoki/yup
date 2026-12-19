@@ -22,6 +22,8 @@
 #include "yup_YuiToolMissingModels.h"
 #include "yup_YuiToolCheck.h"
 
+#include <yup_yaml/yup_yaml.h>
+
 #include <algorithm>
 #include <limits>
 #include <optional>
@@ -198,21 +200,9 @@ struct MissingProperty
 {
     String model;
     String property;
-    var sample;
+    var sample; // Void for a list of records.
     StringArray records;
 };
-
-// A list a repeat runs over, sampled as one record with nothing in it
-var sampleOfRecords()
-{
-    return var (Array<var> { var (new DynamicObject()) });
-}
-
-bool isSampleOfRecords (const var& sample)
-{
-    const auto* records = sample.getArray();
-    return records != nullptr && ! records->isEmpty() && (*records)[0].getDynamicObject() != nullptr;
-}
 
 // Where the records a name stands for are, when the name is the one a repeat around an element gives the records
 // of a list: the model and the lists leading to them. Empty for any other name
@@ -263,7 +253,11 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
     String name;
     Usage usage;
 
-    if (element.isValid() && element.getType().toString() == "bind"
+    if (element.isValid() && element.getType().toString() == "machine" && diagnostic.message.startsWith ("Unknown model property '"))
+    {
+        name = element.getProperty ("value").toString();
+    }
+    else if (element.isValid() && element.getType().toString() == "bind"
         && (diagnostic.message.contains ("unknown element '") || diagnostic.message.contains ("has no property '")))
     {
         // A link: the property it links tells what the one of the model is
@@ -283,7 +277,8 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
         const auto text = element.isValid() && diagnostic.property.isValid() ? element.getProperty (diagnostic.property).toString() : String();
 
         // The condition of an `if` is read as holding or not
-        const auto expected = element.isValid() && element.getType().toString() == "if" ? Expected { Reading::boolean } : expectedBy (set);
+        const auto condition = element.isValid() && (element.getType().toString() == "if" || (element.getType().toString() == "transition" && diagnostic.property == Identifier ("when")));
+        const auto expected = condition ? Expected { Reading::boolean } : expectedBy (set);
 
         if (auto parsed = Expression::parse (text); parsed.wasOk())
             findUsage (parsed.getReference(), name.upToFirstOccurrenceOf (".", false, false) + "." + name.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (".", false, false), expected, usage);
@@ -296,7 +291,7 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
         const auto records = findRecordsOf (name.upToFirstOccurrenceOf (".", false, false), element.getParent());
 
         if (name.containsChar ('.') && name.indexOfChar ('.') == name.lastIndexOfChar ('.'))
-            return MissingProperty { name.upToFirstOccurrenceOf (".", false, false), name.fromFirstOccurrenceOf (".", false, false), sampleOfRecords(), records };
+            return MissingProperty { name.upToFirstOccurrenceOf (".", false, false), name.fromFirstOccurrenceOf (".", false, false), {}, records };
 
         return std::nullopt;
     }
@@ -318,6 +313,19 @@ std::optional<MissingProperty> readMissingProperty (YuiDocument& document, const
         return std::nullopt;
 
     auto sample = sampleOf (usage.reading);
+
+    if (element.isValid() && element.getType().toString() == "machine")
+        for (const auto& state : element)
+            if (state.getProperty ("name") == element.getProperty ("initial"))
+            {
+                const auto literal = state.getProperty ("value").toString().trim();
+                if (literal == "true" || literal == "false")
+                    sample = literal == "true";
+                else if (literal.isQuotedString())
+                    sample = literal.unquoted();
+                else
+                    sample = literal.getLargeIntValue();
+            }
 
     // The end of a repeat is given one turn, so what its body reads is found too
     if (element.isValid() && element.getType().toString() == "repeat" && ! usage.isList && usage.reading != Reading::boolean && usage.reading != Reading::text)
@@ -345,7 +353,7 @@ struct Lacking
         , candidates { missing.sample }
     {
         // A list of records is nothing else
-        if (isSampleOfRecords (missing.sample))
+        if (missing.sample.isVoid())
             return;
 
         for (const auto& other : { var (0), var (false), var (String()), var (Array<var> { 0 }), var (Array<var> { String() }), var (Array<var> { false }) })
@@ -416,69 +424,54 @@ String findTextOf (const DataTreeDiagnostic& diagnostic)
     return values.joinIntoString ("\n");
 }
 
-// The object a member of another is, made when the member is none
-DynamicObject& getObjectOf (DynamicObject& owner, const Identifier& name)
+// Only new lists get a sample record. Existing lists keep their records, including none.
+DataTree getOrAddList (DataTree owner, const Identifier& name)
 {
-    if (owner.getProperty (name).getDynamicObject() == nullptr)
-        owner.setProperty (name, var (new DynamicObject()));
+    if (auto list = owner.getChildWithName (name); list.isValid())
+        return list;
 
-    return *owner.getProperty (name).getDynamicObject();
+    DataTree list (name);
+    list.beginTransaction().addChild (DataTree ("record"));
+    owner.beginTransaction().addChild (list);
+    return list;
 }
 
-var listLacking (const std::vector<Lacking>& lacking)
+void addSample (DataTree owner, const Lacking& entry, int depth)
 {
-    var listed (new DynamicObject());
+    if (depth < entry.records.size())
+    {
+        for (auto record : getOrAddList (owner, Identifier (entry.records[depth])))
+            addSample (record, entry, depth + 1);
 
+        return;
+    }
+
+    const Identifier name (entry.property);
+    const auto& sample = entry.candidates[entry.index];
+
+    if (sample.isVoid())
+        getOrAddList (owner, name);
+    else if (! owner.hasProperty (name))
+        owner.beginTransaction().setProperty (name, sample);
+}
+
+DataTree mergeModels (DataTree root, const std::vector<Lacking>& lacking)
+{
     for (const auto& entry : lacking)
     {
-        // What a model lacks, or what the first record of a list does, down the lists leading to it
-        auto* owner = std::addressof (getObjectOf (*listed.getDynamicObject(), Identifier (entry.records.isEmpty() ? entry.model : entry.records[0])));
+        const Identifier name (entry.records.isEmpty() ? entry.model : entry.records[0]);
+        auto model = root.getChildWithName (name);
 
-        for (int index = 1; index < entry.records.size(); ++index)
+        if (! model.isValid())
         {
-            const Identifier list (entry.records[index]);
-
-            if (! isSampleOfRecords (owner->getProperty (list)))
-                owner->setProperty (list, sampleOfRecords());
-
-            owner = (*owner->getProperty (list).getArray())[0].getDynamicObject();
+            model = DataTree (name);
+            root.beginTransaction().addChild (model);
         }
 
-        owner->setProperty (Identifier (entry.property), entry.candidates[entry.index]);
+        addSample (model, entry, 1);
     }
 
-    return listed;
-}
-
-// Gives an object the members of another. The records a file declares are each given what a sample of them has,
-// and stay the ones of the file
-void mergeObject (DynamicObject& target, const DynamicObject& source)
-{
-    for (const auto& member : source.getProperties())
-    {
-        const auto declared = target.getProperty (member.name);
-
-        if (! isSampleOfRecords (member.value) || ! isSampleOfRecords (declared))
-        {
-            target.setProperty (member.name, member.value);
-            continue;
-        }
-
-        for (const auto& record : *declared.getArray())
-            if (auto* object = record.getDynamicObject())
-                mergeObject (*object, *(*member.value.getArray())[0].getDynamicObject());
-    }
-}
-
-// Adds to the models of a file those found lacking, as one object in the shape of a models file
-var mergeModels (const var& declared, const var& lacking)
-{
-    auto merged = declared.clone();
-
-    for (const auto& model : lacking.getDynamicObject()->getProperties())
-        mergeObject (getObjectOf (*merged.getDynamicObject(), model.name), *model.value.getDynamicObject());
-
-    return merged;
+    return root;
 }
 
 } // namespace
@@ -487,7 +480,7 @@ YuiToolMissingModels findYuiToolMissingModels (const File& file, const YuiToolMo
 {
     YuiToolMissingModels missing;
     std::vector<Lacking> lacking;
-    const auto declared = models.toJson();
+    const auto& declared = models.getRoot();
 
     // An expression stops at the first name it can't read, so what lacks shows a few names at a time. A property
     // given a value of the wrong kind then fails where it is read, which is what tells the kind it must be
@@ -495,9 +488,10 @@ YuiToolMissingModels findYuiToolMissingModels (const File& file, const YuiToolMo
     {
         YuiToolModels combined;
 
-        if (combined.loadValues (mergeModels (declared, listLacking (lacking))).failed())
+        auto root = declared.isValid() ? declared.clone() : DataTree ("models");
+        if (const auto loaded = combined.loadTree (mergeModels (root, lacking)); loaded.failed())
         {
-            jassertfalse;
+            missing.errors.add (loaded.getErrorMessage());
             return missing;
         }
 
@@ -513,19 +507,24 @@ YuiToolMissingModels findYuiToolMissingModels (const File& file, const YuiToolMo
 
         bool foundMore = false;
         std::set<size_t> misread;
-        missing.numErrorsLeft = 0;
 
         for (const auto& diagnostic : document.getDiagnostics())
         {
             if (! diagnostic.isError())
                 continue;
 
-            ++missing.numErrorsLeft;
-
             const auto isKnown = [&] (const MissingProperty& found)
             {
-                return declared[Identifier (found.model)].hasProperty (Identifier (found.property))
-                    || std::any_of (lacking.begin(), lacking.end(), [&found] (const Lacking& entry)
+                if (found.records.isEmpty())
+                {
+                    const auto model = declared.getChildWithName (Identifier (found.model));
+                    const Identifier name (found.property);
+
+                    if (model.hasProperty (name) || model.getChildWithName (name).isValid())
+                        return true;
+                }
+
+                return std::any_of (lacking.begin(), lacking.end(), [&found] (const Lacking& entry)
                 {
                     return entry.model == found.model && entry.property == found.property && entry.records == found.records;
                 });
@@ -568,22 +567,43 @@ YuiToolMissingModels findYuiToolMissingModels (const File& file, const YuiToolMo
                 misread.insert (first);
         }
 
-        if (result.failed() && missing.numErrorsLeft == 0)
-            missing.numErrorsLeft = 1;
+        // The last pass counts what is left with the values as they are
+        if ((! foundMore && misread.empty()) || pass == maximumMissingModelPasses - 1)
+        {
+            for (const auto& problem : findYuiToolProblems (document, file, result))
+                if (problem.isError)
+                    missing.errors.add (problem.file.getFullPathName() + ":" + String (problem.line) + ":" + String (problem.column) + ": " + problem.message);
+
+            break;
+        }
 
         if (foundMore)
             continue;
-
-        // The last pass counts what is left with the values as they are
-        if (misread.empty() || pass == maximumMissingModelPasses - 1)
-            break;
 
         for (const auto index : misread)
             lacking[index].tryNext();
     }
 
     if (! lacking.empty())
-        missing.models = listLacking (lacking);
+        missing.models = mergeModels (DataTree ("models"), lacking).createJson();
 
     return missing;
+}
+
+Result generateYuiModels (const File& document, const String& format, String& text)
+{
+    if (format != "json" && format != "yaml")
+        return Result::fail ("--format must be json or yaml");
+
+    if (! document.existsAsFile())
+        return Result::fail ("can't read '" + document.getFullPathName() + "'");
+
+    const auto missing = findYuiToolMissingModels (document, YuiToolModels());
+
+    if (! missing.errors.isEmpty())
+        return Result::fail (missing.errors.joinIntoString ("\n"));
+
+    const auto models = missing.models.isVoid() ? DataTree ("models").createJson() : missing.models;
+    text = (format == "yaml" ? YAML::toString (models) : JSON::toString (models)) + "\n";
+    return Result::ok();
 }

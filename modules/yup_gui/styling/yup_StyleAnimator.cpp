@@ -37,7 +37,9 @@ bool isAnimationName (const String& token)
     return true;
 }
 
-std::optional<double> parseAnimationTime (const String& token)
+} // namespace
+
+std::optional<double> StyleAnimator::parseTime (const String& token)
 {
     if (! token.endsWithChar ('s'))
         return std::nullopt;
@@ -49,6 +51,9 @@ std::optional<double> parseAnimationTime (const String& token)
 
     return *parsed / (milliseconds ? 1000.0 : 1.0);
 }
+
+namespace
+{
 
 /* Returns true when the token is an easing, leaving an error when it is a malformed one. */
 bool parseAnimationEasing (const String& token, Easing& easing, String& error)
@@ -174,7 +179,7 @@ Result parseTimingTokens (const StringArray& tokens,
     {
         String kind, error;
 
-        if (const auto time = parseAnimationTime (token))
+        if (const auto time = StyleAnimator::parseTime (token))
         {
             kind = times == 0 ? "duration" : "delay";
             (times++ == 0 ? duration : delay) = *time;
@@ -512,7 +517,7 @@ void StyleAnimator::startAnimation (Component& component, const Animation& anima
     });
 
     Timing timing { animation.duration, animation.delay, animation.easing, animation.iterations, animation.direction, animation.fillMode };
-    entries.push_back ({ WeakReference<Component> (&component), std::move (timing), std::move (tracks), now, false, false });
+    entries.push_back ({ WeakReference<Component> (&component), std::move (timing), std::move (tracks), now, false, false, animation.name });
 }
 
 Array<Identifier> StyleAnimator::stopAnimations (const Component& component)
@@ -557,6 +562,11 @@ bool StyleAnimator::isAnimating() const noexcept
 }
 
 void StyleAnimator::advance (double now, const Callback& callback)
+{
+    advanceFrame (now, callback, nullptr);
+}
+
+void StyleAnimator::advanceFrame (double now, const Callback& callback, std::vector<Completion>* completed)
 {
     // The callback may restyle or relayout, so the values are collected before any is reported
     updates.clear();
@@ -622,6 +632,9 @@ void StyleAnimator::advance (double now, const Callback& callback)
 
             updates.push_back ({ it->component, track.storageId, std::move (value) });
         }
+
+        if (finished && ! it->isTransition && std::isfinite (timing.iterations) && completed != nullptr)
+            completed->push_back ({ it->component, it->name });
 
         if (finished && ! fillsForwards)
         {

@@ -550,6 +550,157 @@ read-only parameters, such as meters, are ignored. Give a slider the range of it
 `maximum`, `interval` and `skew`; `minValue` and `maxValue` are the thumbs of a
 two-value slider, not its range.
 
+## State machines
+
+A top-level `machine` exposes one read-only string on the document root.
+Use `root.job` in expressions and `:root[job=busy]` in selectors. The state
+name is separate from the value stored by the application.
+
+```yui
+machine job {
+    initial: idle;
+    value <=> work.phase;
+
+    state idle {
+        value: 0;
+        transition busy {
+            event: start;
+            when: work.ready;
+            onTransition: action ("submit");
+        }
+    }
+    state busy {
+        value: 1;
+        onEnter: action ("started");
+        onExit: action ("stopped");
+        transition idle { when: work.cancelled; }
+        transition done { finished: lamp.pulse; }
+    }
+    state done {
+        value: 2;
+        transition idle { after: 2s; }
+    }
+}
+
+style {
+    :root[job=busy] #lamp { animation: pulse 400ms easeInOut 2 alternate; }
+    @keyframes pulse { from { opacity: 0.4; } to { opacity: 1; } }
+}
+
+Row {
+    TextButton { text: "Run"; onClick: send ("job", "start"); }
+    Label { id: lamp; text: root.job; }
+}
+```
+
+Register `work` with `setModel` before loading. A linked machine requires
+one distinct literal per state, all booleans, integers or strings. A number
+must match an integer exactly. For a local machine omit the link and the
+state values. Names must not hide root properties or tokens.
+
+The model selects a state directly, including on undo. An unmapped value
+produces a diagnostic without rewriting the model. On load the machine
+uses the mapped value, otherwise its previous state if still present, or
+`initial`. It follows guard-only transitions silently: no handlers or
+writes, even if that leaves the displayed name different from the model.
+
+Each transition names its destination. The first eligible one in source
+order wins. A transition to the current state does not re-enter it.
+
+| Trigger | When it is considered |
+|---|---|
+| `when: expression;` alone | On entry or a change to an input of the guard |
+| `event: start;` | When a handler calls `send ("job", "start")` |
+| `finished: lamp.pulse;` | When that component's finite named animation ends naturally |
+| `after: 500ms;` | After the state has accumulated that much UI frame time |
+
+Use at most one of `event`, `finished` and `after`. Any can have a `when`
+guard. An event or completion is consumed even if the guard is false.
+A deadline stays eligible until the guard becomes true or the state changes.
+
+A local transition first asks the linked model to accept the destination.
+It then runs `onExit`, runs `onTransition`, publishes the new name and runs
+`onEnter`. A direct model change skips the edge action and does not echo
+the write. These handlers use the same calls, conditions and blocks as
+button handlers. Their writes are ordinary model edits, not one undo step.
+Changes they cause are queued in order. Once the queue drains, a machine
+that received model changes follows the model's current value, even if an
+earlier event overwrote a queued value. A chain exceeding 16 transitions
+stops with a diagnostic; independent changes still run.
+
+Try **Machines** in the YUI graphics example. Press **Record** to start a
+count-in. After 1.5 seconds the `recording` style starts a single sweep of
+the waveform. When it finishes, **Auto-play** selects a repeating sweep
+instead of returning to idle. The highlighted button follows `root.transport`;
+click any state button to write `demo.mode` directly.
+
+## Runtime pages
+
+`PageSlot` fills its bounds with another `.yui` document. Place it in a
+`Column` for a wizard or above other content in a `Stack` for an inline
+panel. It does not open a window, make the panel modal or intercept clicks
+when empty.
+
+```yui
+// main.yui, with wizard.page initially "steps/details.yui"
+Column {
+    PageSlot {
+        id: pages;
+        source <=> wizard.page;
+        flexGrow: 1;
+        onEvent: (e) => if (e.name == "next") pages.push (e.text);
+                        else if (e.name == "done") pages.close ();
+    }
+    TextButton { text: "Back"; visible: pages.canGoBack; onClick: pages.pop (); }
+    TextButton { text: "Retry"; visible: pages.canRetry; onClick: pages.retry (); }
+}
+```
+
+```yui
+// steps/details.yui
+Row {
+    TextEditor { text <=> wizard.name; flexGrow: 1; }
+    TextButton { text: "Next"; onClick: emit ("next", "steps/review.yui"); }
+}
+```
+
+```yui
+// steps/review.yui
+Row {
+    Label { text: wizard.name; }
+    TextButton { text: "Done"; onClick: emit ("done"); }
+}
+```
+
+Models and actions are shared live. A child has separate IDs, bindings,
+styles, machines and history. `emit` sends only to the immediate hosting
+slot. The handler receives `name`, `kind` (`none`, `string`, `number` or
+`boolean`) and the payload as `text`, `number` or `boolean`. The host above
+interprets the path in `e.text` relative to **main.yui**, not details.yui.
+
+| Operation | Result |
+|---|---|
+| Set `source` or call `pages.replace (path)` | Show the page, keeping Back history. Selecting the same page keeps its instance. |
+| `pages.push (path)` | Show a different page and remember the previous nonempty path. |
+| `pages.pop ()` | Reload the last path and remove it from history. At the bottom, do nothing. |
+| `pages.close ()` or select `""` | Destroy the page and clear history. Hiding the slot does neither. |
+| `pages.retry ()` | Retry the last failed request, including a failed push or pop. |
+
+History holds paths, not live views or snapshots, and has no fixed length.
+Keep data that must survive Back in the model. Navigation runs after the
+handler returns. Commands publish to a linked model only after the page
+loads. If loading fails, the old page and history stay put. `source` is
+the request, so an external model change can leave it different from
+`currentSource`, the path actually displayed. The read-only `canRetry` is
+true while the slot has a failed request to retry.
+
+For a computed source, change its inputs rather than issuing commands:
+`PageSlot { source: root.job == "busy" ? "progress.yui" : ""; }`.
+Navigation commands cannot overwrite a live expression. A machine can
+also map the same path property as a slot with string-valued states.
+See [loading runtime files](hot-reload.md#runtime-pages) for packaging,
+file permissions and reload behavior.
+
 ## Editing a value as text
 
 `edit (element.property)` in a handler opens a single line text editor over
@@ -1132,6 +1283,7 @@ covering one area:
 | Layout | `layout.yui` | `Row`, `Column`, `FlexBox`, `Grid`, `Stack`, item properties, and items as large as their text or their drawing |
 | Styles | `styles.yui` | Selectors, tokens, scoped palettes, transitions, animations, effects |
 | Animation | `animation.yui` | Transitions and `@keyframes` on components (colors, geometry, opacity, transform) and on the properties drawings are made from |
+| Machines | `machines.yui` | A simulated looper with state selectors, two-way model updates, a timed count-in and a transition triggered by the waveform animation |
 | Bindings | `bindings.yui` | Expressions, links, texts and lists in expressions, functions, composite components and the place of their children, handlers, `repeat`, `if` |
 | Lists | `lists.yui` | A `repeat` over the tracks of a model and over the clips of each track, strips kept with their records as the rows of a `ListBox` and as the items of a `TreeView`, actions adding, removing and moving them |
 | Input | `input.yui` | Pointer, key and drop signals with their events, `take`, `drag`, a menu, hit shapes, drag and drop |

@@ -1,10 +1,9 @@
-import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { YuiAgentBackend } from "./agentBackend";
 import { YuiAgentTools } from "./agentSetup";
 import { SharedDiagnostics } from "./diagnostics";
-import { collectDocumentFiles, DocumentFiles, importPaths, isNamedBy, lintDocument, realPathOf, setReadableAnywhere, setReadableFolders, setUnsavedTexts } from "./documentFiles";
+import { collectDocumentFiles, DocumentFiles, importPaths, initializeModels, isNamedBy, lintDocument, realPathOf, setReadableAnywhere, setReadableFolders, setUnsavedTexts } from "./documentFiles";
 import { importSvg } from "./importSvg";
 import { characterIn, registerLanguageFeatures } from "./language";
 import { YuiPreview } from "./preview";
@@ -34,7 +33,6 @@ class YuiSession {
     private readonly outlines = new Map<string, { version: number; outline: Promise<Record<string, unknown> | undefined> }> ();
     private readonly timers = new Map<string, NodeJS.Timeout> ();
     private readonly sequences = new Map<string, number> ();
-    private readonly reportedModels = new Set<string> ();
     private readonly indices = new Map<string, RootIndex> ();
     private revision = 0;
 
@@ -117,7 +115,7 @@ class YuiSession {
                 continue;
             }
 
-            const collected = await collectDocumentFiles (document, undefined);
+            const collected = await collectDocumentFiles (document, this.modelsPath (document));
             const answer = await this.query (collected, "symbols", [], { cancellation: token });
             if (answer !== undefined && revision === this.revision) {
                 try {
@@ -246,9 +244,6 @@ class YuiSession {
     }
 
     configurationChanged (event: vscode.ConfigurationChangeEvent): void {
-        if (event.affectsConfiguration ("yui.lint.models"))
-            this.reportedModels.clear ();
-
         if (event.affectsConfiguration ("yui.lint.enabled") || event.affectsConfiguration ("yui.lint.models") || event.affectsConfiguration ("yui.files")) {
             this.invalidate ();
             this.lintOpenDocuments ();
@@ -268,7 +263,7 @@ class YuiSession {
             this.invalidate (file);
 
         for (const document of vscode.workspace.textDocuments) {
-            if (isYuiDocument (document) && (isNamedBy (document.uri.fsPath, file) || this.wantedModelsPath (document).file === file)) {
+            if (isYuiDocument (document) && (isNamedBy (document.uri.fsPath, file) || this.modelsPath (document) === file)) {
                 // What the tool told the document is made of counted the file as it was
                 this.outlines.delete (document.uri.toString ());
                 this.lintSoon (document);
@@ -421,37 +416,19 @@ class YuiSession {
         }
     }
 
-    // The models file a document asks for, whether it exists or not
-    private wantedModelsPath (document: vscode.TextDocument): { file: string; configured: boolean } {
+    // Return only an explicit selection. File collection discovers siblings otherwise.
+    modelsPath (document: vscode.TextDocument): string | undefined {
         const configured = vscode.workspace.getConfiguration ("yui.lint", document.uri).get<string> ("models")?.trim () ?? "";
 
-        // Without a setting, a document uses the models next to it, named after it
-        if (configured.length === 0)
-            return { file: path.join (path.dirname (document.uri.fsPath), path.basename (document.uri.fsPath, ".yui") + ".models.json"), configured: false };
+        if (document.uri.scheme !== "file" || configured.length === 0)
+            return undefined;
 
         if (path.isAbsolute (configured))
-            return { file: configured, configured: true };
+            return configured;
 
         const folder = vscode.workspace.getWorkspaceFolder (document.uri);
         const base = folder === undefined ? path.dirname (document.uri.fsPath) : folder.uri.fsPath;
-        return { file: path.resolve (base, configured), configured: true };
-    }
-
-    modelsPath (document: vscode.TextDocument): string | undefined {
-        if (document.uri.scheme !== "file")
-            return undefined;
-
-        const { file: resolved, configured } = this.wantedModelsPath (document);
-
-        if (fs.existsSync (resolved))
-            return resolved;
-
-        if (configured && ! this.reportedModels.has (resolved)) {
-            this.reportedModels.add (resolved);
-            this.log (`models file not found, continuing without it: ${resolved}`);
-        }
-
-        return undefined;
+        return path.resolve (base, configured);
     }
 }
 
@@ -531,6 +508,26 @@ export function activate (context: vscode.ExtensionContext): void {
         }),
         ...registerLanguageFeatures (session),
         vscode.commands.registerCommand ("yui.preview", () => preview.open ()),
+        vscode.commands.registerCommand ("yui.initModels", async () => {
+            const document = vscode.window.activeTextEditor?.document;
+            const tool = session.yuiTool ();
+            if (! document || ! isYuiDocument (document) || ! tool)
+                return vscode.window.showErrorMessage ("Initialize Models requires a saved YUI document and the bundled YUI tool.");
+
+            const format = await vscode.window.showQuickPick (["JSON", "YAML"], { title: "Initialize Models" });
+            if (! format)
+                return;
+
+            try {
+                const file = await initializeModels (document, format === "JSON" ? "json" : "yaml", tool);
+                const uri = vscode.Uri.file (file);
+                fileChanged (uri);
+                await vscode.window.showTextDocument (uri, { preview: false });
+            }
+            catch (error) {
+                void vscode.window.showErrorMessage (`Could not initialize models: ${errorMessage (error)}`);
+            }
+        }),
         vscode.commands.registerCommand ("yui.importSvg", () => importSvg (session, output, "file")),
         vscode.commands.registerCommand ("yui.pasteSvg", () => importSvg (session, output, "clipboard")),
         vscode.commands.registerCommand ("yui.setUpAgentTools", () => agentTools.setUp ())

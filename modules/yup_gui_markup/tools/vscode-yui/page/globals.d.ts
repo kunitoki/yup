@@ -85,7 +85,6 @@ interface ShowMessage {
     main: string;
     models: string;
     modelsFile: string;
-    modelsValues: any;
     files: ToolFile[];
     notes: string[];
     drawing: string;
@@ -128,4 +127,5 @@ interface Outcome {
     use: string;
     needsHost: boolean;
     models: Record<string, Record<string, any>>;
+    modelLists: Record<string, string[]>;
 }

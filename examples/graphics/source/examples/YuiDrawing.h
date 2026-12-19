@@ -147,7 +147,8 @@ private:
             { "Layout", "", { "layout.yui" } },
             { "Styles", "", { "styles.yui" } },
             { "Animation", "", { "animation.yui" } },
-            { "Bindings", "", { "bindings.yui" } },
+            { "Machines", "", { "machines.yui" } },
+            { "Bindings", "", { "bindings.yui", "details.yui", "review.yui" } },
             { "Lists", "", { "lists.yui" }, false, true },
             { "Input", "", { "input.yui" } },
             { "Drawing", "", { "drawing.yui" } },
@@ -267,6 +268,10 @@ private:
 
         auto& document = view->getDocument();
         document.addListener (this);
+
+        demo.beginTransaction().setProperty ("page", "");
+        demo.beginTransaction().setProperty ("mode", 0);
+        document.setModel ("demo", demoProvider);
 
         // The Filter is wired to a model owned by the page, so its values outlive a rebuild and every change is one
         // undo step. The other documents are complete by themselves
@@ -453,8 +458,8 @@ private:
     // it: from its file, or from what was typed in its tab
     std::optional<yup::String> readSource (const Source& source) const
     {
-        if (source.fileName.endsWithIgnoreCase (".yui"))
-            return view->getLoader().getLoadedText (source.fileName);
+        if (const auto text = view->getLoader().getLoadedText (source.fileName))
+            return text;
 
         if (const auto bytes = view->getDocument().readAsset (source.fileName))
             return bytes->toString();
@@ -574,6 +579,9 @@ private:
     static constexpr int ticksPerSecond = 30;
     static constexpr int ticksBeforeRebuild = 5;
     static constexpr int ticksPerNote = 8;
+
+    yup::DataTree demo { "demo", { { "phase", 0 }, { "preset", "Warm pad" } } };
+    yup::DataTreeBindingProvider demoProvider { demo };
 
     // The model of the Filter outlives the documents, which listen to it
     yup::DataTree params = makeParams();

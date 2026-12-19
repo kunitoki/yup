@@ -140,6 +140,19 @@ export class YuiTool {
         return this.ask ({ args }, files, asking);
     }
 
+    /** Generate a native models tree in the requested format, using the mounted document and imports. */
+    async initModels (main: string, format: "json" | "yaml", files: YuiToolFile[]): Promise<string> {
+        const result = await this.ask ({ initModels: main, format }, files);
+        if (! result)
+            throw new Error ("The YUI tool is unavailable.");
+
+        const answer = JSON.parse (result.stdout);
+        if (typeof answer?.text !== "string" || ! answer.text.trim ())
+            throw new Error (answer?.error || "The YUI tool returned no models.");
+
+        return answer.text;
+    }
+
     /** Returns the tools of an agent as the tool describes them, in JSON. */
     async agentTools (): Promise<string | undefined> {
         return (await this.ask ({ agentTools: true }, []))?.stdout;

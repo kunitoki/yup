@@ -336,7 +336,8 @@ flowchart LR
 ### yup_gui_markup
 
 [YUI](ui/yui/index.md), the declarative language of `.yui` files: the parser
-and the writer, the builder turning a document into components, `YuiDocument`,
+and the writer, the builder turning a document into components, model-driven
+[state machines and runtime pages](ui/yui/documents.md#state-machines), `YuiDocument`,
 `YuiLoader` and `YuiView` with hot reload, and the SVG importer. It is opt-in:
 an interface written in C++ needs `yup_gui` and the widgets it uses only. Its
 only hard dependency is `yup_gui`: link `yup_gui_widgets` next to it and a

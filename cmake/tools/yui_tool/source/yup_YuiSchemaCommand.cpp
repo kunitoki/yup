@@ -331,7 +331,9 @@ var describeExpressionsTopic()
                           { "notes", "A member is read as value.name and a method called as value.name (arguments), on a value of the type they are listed for. "
                                      "The value of an enumeration is written by its name where one is expected. colors.<name> is a named color of CSS, such as "
                                      "colors.orange. An expression also reads the properties of the component it is in, those of the components and models "
-                                     "it names as id.property, palette.<role>, and tokens." },
+                                     "it names as id.property, palette.<role>, and tokens. A machine exposes its state as root.name. "
+                                     "Handlers can send (\"machine\", \"event\"), emit (\"event\", value) to a hosting PageSlot, or call "
+                                     "slot.push (path), slot.replace (path), slot.pop (), slot.close () and slot.retry ()." },
                           { "docs", "docs/ui/yui/language.md" } });
 }
 
