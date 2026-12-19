@@ -465,6 +465,101 @@ TEST_F (YuiLoaderTests, LoadsAStringWithoutASource)
     EXPECT_NE (document.findById ("knob"), nullptr);
 }
 
+TEST_F (YuiLoaderTests, ResolvesPageImportsInResourcesAndReloadsOverridesInPlace)
+{
+    YuiDocument document;
+    YuiLoader loader (document);
+    ASSERT_TRUE (loader.loadResource ("ui/panel.yui", &YuiLoaderTests::findPanelResource).wasOk());
+    loader.setOverride ("ui/pages/step.yui", R"yui(import "theme.yui"; Slider { id: knob; class: knob; })yui");
+    loader.setOverride ("ui/pages/theme.yui", "style { .knob { trackWidth: 4; } }");
+    ASSERT_TRUE (loader.reloadFromString (R"yui(PageSlot { source: "pages/step.yui"; })yui").wasOk());
+    ASSERT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    auto* view = dynamic_cast<YuiView*> (document.getRoot()->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+    auto* knob = view->getDocument().getRoot();
+    EXPECT_EQ (textOf (view->getDocument().readAsset ("../fx/crt.frag")), "void main() {}");
+    EXPECT_DOUBLE_EQ (getTrackWidth (view->getDocument()), 4.0);
+    loader.setOverride ("ui/pages/theme.yui", "style {");
+    ASSERT_TRUE (loader.reload().wasOk());
+    ASSERT_FALSE (document.getDiagnostics().empty());
+    EXPECT_EQ (document.getDiagnostics().front().source, "pages/theme.yui");
+    EXPECT_EQ (view->getDocument().getRoot(), knob);
+    loader.setOverride ("ui/pages/theme.yui", "style { .knob { trackWidth: 9; } }");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_TRUE (document.getDiagnostics().empty());
+    EXPECT_EQ (view->getDocument().getRoot(), knob);
+    EXPECT_DOUBLE_EQ (getTrackWidth (view->getDocument()), 9.0);
+}
+
+TEST_F (YuiLoaderTests, RefreshesTheRetainedPageAfterNoOpAndFailedNavigation)
+{
+    write ("page.yui", "Label { id: original; }");
+    YuiDocument document;
+    document.setBaseDirectory (folder);
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        Row {
+            PageSlot { id: pages; source: "page.yui"; }
+            TextButton { id: back; onClick: pages.pop (); }
+            TextButton { id: next; onClick: pages.push ("missing.yui"); }
+        })yui").wasOk());
+    auto* pages = document.findById ("pages");
+    ASSERT_NE (pages, nullptr);
+    auto* view = dynamic_cast<YuiView*> (pages->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+
+    for (const String command : { "back", "next" })
+    {
+        write ("page.yui", "Label { id: " + command + "; }");
+        document.notifyAssetChanged ("page.yui");
+        auto* button = document.findById<TextButton> (command);
+        ASSERT_NE (button, nullptr);
+        button->onClick();
+        document.applyPendingChanges();
+        ASSERT_EQ (pages->getChildComponent (0), view);
+        EXPECT_NE (view->getDocument().findById (command), nullptr);
+        EXPECT_FALSE (static_cast<bool> (pages->getProperty ("canGoBack")));
+        EXPECT_EQ (static_cast<bool> (pages->getProperty ("canRetry")), command == "next");
+    }
+}
+
+TEST_F (YuiLoaderTests, KeepsTheActivePageWhenAnEditIntroducesABrokenNestedSlot)
+{
+    write ("steps/one.yui", "Label { id: kept; }");
+    YuiDocument document;
+    YuiLoader loader (document);
+    ASSERT_TRUE (loader.loadFile (folder.getChildFile ("ui.yui")).wasOk());
+    ASSERT_TRUE (loader.reloadFromString (R"yui(PageSlot { source: "steps/one.yui"; })yui").wasOk());
+    auto* view = dynamic_cast<YuiView*> (document.getRoot()->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+    WeakReference<Component> kept (view->getDocument().getRoot());
+    loader.setOverride ("steps/one.yui", R"yui(PageSlot { source: "missing.yui"; })yui");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_FALSE (document.getDiagnostics().empty());
+    EXPECT_NE (kept.get(), nullptr);
+    loader.setOverride ("steps/missing.yui", "Label {}");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_TRUE (document.getDiagnostics().empty());
+    EXPECT_EQ (kept.get(), nullptr);
+}
+
+TEST_F (YuiLoaderTests, RejectsARecursiveCandidateAndRetriesWhenANestedPageIsRepaired)
+{
+    write ("steps/one.yui", R"yui(PageSlot { source: "../ui.yui"; })yui");
+    YuiDocument document;
+    YuiLoader loader (document);
+    ASSERT_TRUE (loader.loadFile (folder.getChildFile ("ui.yui")).wasOk());
+    ASSERT_TRUE (loader.reloadFromString (R"yui(PageSlot { source: "steps/one.yui"; })yui").wasOk());
+    EXPECT_EQ (document.getRoot()->getNumChildComponents(), 0);
+    EXPECT_TRUE (DataTreeDiagnostic::join (document.getDiagnostics()).contains ("Recursive page"));
+    loader.setOverride ("steps/one.yui", R"yui(PageSlot { source: "two.yui"; })yui");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_EQ (document.getRoot()->getNumChildComponents(), 0);
+    loader.setOverride ("steps/two.yui", "Label {}");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_EQ (document.getRoot()->getNumChildComponents(), 1);
+    EXPECT_TRUE (document.getDiagnostics().empty());
+}
+
 TEST_F (YuiLoaderTests, LoadsEmbeddedResources)
 {
     YuiDocument document;

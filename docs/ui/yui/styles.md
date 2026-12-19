@@ -482,6 +482,14 @@ and their properties.
 
 ## Transitions and animations
 
+An ordinary attribute selector can read a [machine](documents.md#state-machines)
+on the document root, for example `:root[job=busy] #lamp`. A state change
+restyles matching elements without replacing an explicit property value.
+An unchanged winning animation does not restart. `finished: lamp.pulse;`
+fires once per finite run, after the last samples, including with `forwards`
+fill. Cancellation, removal, infinite loops and style transitions do not
+send completions.
+
 A `transition:` declaration animates a property when a restyle changes its
 value, from the value shown before to the new one:
 

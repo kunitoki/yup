@@ -2,12 +2,33 @@
 // the next when a state changes, an animation runs keyframes for as long as its rule
 // matches. Both move properties: those of a component (its colors, its geometry, its
 // opacity, its transform) and those a drawing declares, which the drawing turns into
-// shapes. The toggle at the top is what the animations follow: `#go:checked ~ *` matches
+// shapes. The toggle at the top is what the loops follow: `#go:checked ~ *` matches
 // what comes after it while it is on.
 tokens {
     property spacing: number = 8;
     property positive: color = #2fb573;
     property alert: color = #ff4d6d;
+}
+
+machine transfer {
+    initial: ready;
+    value <=> demo.phase;
+
+    state ready {
+        value: 0;
+        transition sending { event: start; when: go.checked; onTransition: action ("send"); }
+    }
+    state sending {
+        value: 1;
+        transition ready { when: !go.checked; }
+        transition saved { finished: save.pulse; }
+    }
+    state saved {
+        value: 2;
+        onEnter: action ("saved");
+        onExit: action ("reset");
+        transition ready { after: 1500ms; }
+    }
 }
 
 // A title over a row, holding what is written at each use
@@ -220,7 +241,8 @@ style {
     .call { backgroundColor: palette.accent; textColor: palette.onAccent; }
 
     #go:checked ~ * .rec  { animation: fade 800ms easeInOut infinite alternate; }
-    #go:checked ~ * .call { animation: pulse 900ms easeInOut infinite alternate; }
+    :root[transfer=sending] #save { animation: pulse 420ms easeInOut 4 alternate; }
+    :root[transfer=saved] #save { backgroundColor: positive; }
 
     #go:checked ~ * .typing > .dot              { animation: hop 400ms easeInOut infinite alternate; }
     #go:checked ~ * .typing > .dot:nth-child(2) { animation: hop 400ms easeInOut 130ms infinite alternate; }
@@ -325,7 +347,12 @@ Column {
             Component { class: dot; }
         }
 
-        TextButton { text: "Get started"; class: call; alignSelf: center; }
+        TextButton {
+            id: save; class: call; alignSelf: center; preferredWidth: 100;
+            text: root.transfer == "ready" ? "Save" : root.transfer == "sending" ? "Sending..." : "Saved";
+            enabled: go.checked;
+            onClick: send ("transfer", "start");
+        }
 
         Column {
             gap: 5; flexGrow: 1; justify: center;

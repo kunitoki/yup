@@ -64,6 +64,13 @@ can reference an element declared further down the document.
 
 ## How updates run
 
+Ordinary bindings propagate immediately. [State machines and runtime pages](documents.md#state-machines)
+queue transitions and navigation so a model notification or a handler can
+finish before its view is replaced. With no message loop, call
+`document.applyPendingChanges()` after an edit or event. To drive a timer
+or animation, first advance the root style context with `refresh (seconds)`.
+No frames means no elapsed time for a machine.
+
 `BindingGraph` records every property an expression reads while compiling it,
 and listens to the components those properties belong to. A change marks the
 bindings that depend on it dirty and evaluates them immediately, in dependency

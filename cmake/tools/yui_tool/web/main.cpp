@@ -108,8 +108,17 @@ StringArray findNamedFiles (YuiDocument& document)
 
     if (auto* root = document.getRoot())
     {
-        forEachComponent (*root, [&names] (Component& component)
+        forEachComponent (*root, [&] (Component& component)
         {
+            if (YuiDocument::findDocumentFor (&component) != &document)
+                return;
+
+            if (auto* view = dynamic_cast<YuiView*> (&component))
+                noteYuiToolMissingFiles (view->getDocument());
+
+            if (component.getTypeInfo().getTypeName().toString() == "PageSlot")
+                names.add (component.getProperty ("source").toString());
+
             if (const auto* model = dynamic_cast<const SceneModelComponent*> (&component))
                 names.add (model->getSource());
 

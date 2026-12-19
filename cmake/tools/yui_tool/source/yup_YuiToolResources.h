@@ -26,6 +26,9 @@
 #include <functional>
 
 //==============================================================================
+/** Visits the document and each active page, in layout order. */
+void visitYuiToolDocuments (yup::YuiDocument& document, const std::function<void (yup::YuiDocument&)>& visit);
+
 /** Waits for the files the scenes of an interface are loading: no message loop brings them in while a command runs. */
 void finishLoadingYuiToolScenes (yup::Component& component);
 

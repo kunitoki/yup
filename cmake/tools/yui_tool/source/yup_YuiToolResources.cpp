@@ -122,6 +122,22 @@ void checkMaterialShader (YuiDocument& document, const DataTree& block)
 
 //==============================================================================
 
+void visitYuiToolDocuments (YuiDocument& document, const std::function<void (YuiDocument&)>& visit)
+{
+    const auto walk = [&] (auto& self, Component& component) -> void
+    {
+        if (auto* view = dynamic_cast<YuiView*> (&component))
+            visit (view->getDocument());
+
+        for (int i = 0; i < component.getNumChildComponents(); ++i)
+            self (self, *component.getChildComponent (i));
+    };
+
+    visit (document);
+    if (auto* root = document.getRoot())
+        walk (walk, *root);
+}
+
 void finishLoadingYuiToolScenes ([[maybe_unused]] Component& component)
 {
 #if YUP_MODULE_AVAILABLE_yup_renderer
@@ -141,24 +157,27 @@ void checkYuiToolResources (YuiDocument& document)
         return;
 
 #if YUP_ENABLE_SHADER_TRANSPILER
-    for (const auto& element : document.getTree())
+    visitYuiToolDocuments (document, [] (YuiDocument& page)
     {
-        if (element.getType().toString() != "shader")
-            continue;
+        if (page.getRoot() == nullptr)
+            return;
 
-        // One made from a fragment is loaded by the styles, which tell what prevents it once, however many components use
-        // it. They compile it for one graphics API: the others are checked once that one loads
-        if (auto* context = root->getStyleContext(); context != nullptr && element.hasProperty ("fragment"))
+        for (const auto& element : page.getTree())
         {
-            if (context->findShader (element.getProperty ("name").toString().trim()) != nullptr)
-                checkFragmentShader (document, element);
-        }
+            if (element.getType().toString() != "shader")
+                continue;
+
+            // The styles compile the fragment for one graphics API. Check the others once that one loads.
+            if (auto* context = page.getRoot()->getStyleContext(); context != nullptr && element.hasProperty ("fragment"))
+                if (context->findShader (element.getProperty ("name").toString().trim()) != nullptr)
+                    checkFragmentShader (page, element);
 
 #if YUP_MODULE_AVAILABLE_yup_renderer
-        if (element.hasProperty ("material"))
-            checkMaterialShader (document, element);
+            if (element.hasProperty ("material"))
+                checkMaterialShader (page, element);
 #endif
-    }
+        }
+    });
 #endif
 
 #if YUP_MODULE_AVAILABLE_yup_renderer

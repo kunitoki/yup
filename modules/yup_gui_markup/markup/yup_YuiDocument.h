@@ -139,12 +139,18 @@ public:
         These are the files read with @ref readAsset, such as the source of a shader or a model. A
         reader serves them from somewhere else than a folder: a YuiLoader sets its own on the document
         it fills, to read embedded resources and the unsaved texts of an editor, and removes it when
-        it is destroyed.
+        it is destroyed. Runtime PageSlot documents and their imports must be within the base
+        directory or supplied by the reader. A reader accepting an external path should check
+        it against the application's allowed sources before returning its bytes.
 
         @param newReader  Receives the path given to @ref readAsset, and returns nothing for a path
                           it doesn't have, which is then read from its file.
     */
-    void setAssetReader (AssetReader newReader) { assetReader = std::move (newReader); }
+    void setAssetReader (AssetReader newReader)
+    {
+        assetReader = std::move (newReader);
+        loaderReadsAssets = false;
+    }
 
     /** Returns the bytes of a file the document refers to, or nothing when it can't be read.
 
@@ -292,7 +298,8 @@ public:
         These are the changes made in place to the tree of the document (see @ref getTree) and the
         ranges of the `repeat` blocks that changed: the interface is built again for them once
         they are over, and the listeners are told as for a load. The message loop does it by
-        itself, a tool or a test with none calls this.
+        itself, a tool or a test with none calls this. This also processes queued machine
+        transitions and page navigation after the triggering handler has returned.
     */
     void applyPendingChanges();
 
@@ -422,6 +429,8 @@ public:
 
 private:
     //==============================================================================
+    friend class YuiPageSlot;
+    friend class YuiLoader;
     class LoadAction;
 
     // A stylesheet with the copy of the document it reads
@@ -451,6 +460,10 @@ private:
     DataTreeSchema::Ptr grammarSchema;
     std::vector<DataTreeDiagnostic> diagnostics;
     AssetReader assetReader;
+    WeakReference<YuiDocument> parentDocument;
+    String pagePath;
+    std::map<String, String> pageAssets;
+    bool loaderReadsAssets = false;
     UndoManager* undoManager = nullptr;
     bool isLoading = false;
     bool lastLoadSucceeded = false;
