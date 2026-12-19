@@ -24,7 +24,7 @@ class CustomFullInputStream(yup.InputStream):
     def read(self, destBuffer):
         maxSize = min(len(destBuffer), len(self.data) - self.offset)
         if maxSize > 0:
-            destBuffer[:] = self.data[self.offset:self.offset+maxSize]
+            destBuffer[:maxSize] = self.data[self.offset:self.offset+maxSize]
             self.offset += maxSize
         return maxSize
 
@@ -179,7 +179,7 @@ class CustomMinimalInputStream(yup.InputStream):
     def read(self, destBuffer):
         maxSize = min(len(destBuffer), len(self.data) - self.offset)
         if maxSize > 0:
-            destBuffer[:] = self.data[self.offset:self.offset+maxSize]
+            destBuffer[:maxSize] = self.data[self.offset:self.offset+maxSize]
             self.offset += maxSize
         return maxSize
 
