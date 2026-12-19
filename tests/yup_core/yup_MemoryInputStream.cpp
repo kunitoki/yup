@@ -66,6 +66,14 @@ String createRandomWideCharString (Random& r)
 }
 } // namespace
 
+TEST (MemoryInputStreamTests, StringContainsAllUtf8BytesWithoutTerminator)
+{
+    const auto text = String::fromUTF8 ("A\xc3\xa9\xf0\x9f\x98\x80");
+    MemoryInputStream input (text);
+    ASSERT_EQ (input.getTotalLength(), (int64) text.getNumBytesAsUTF8());
+    EXPECT_EQ (std::memcmp (input.getData(), text.toRawUTF8(), input.getDataSize()), 0);
+}
+
 TEST (MemoryInputStreamTests, Basics)
 {
     Random r = Random::getSystemRandom();
@@ -138,6 +146,45 @@ TEST (MemoryInputStreamTests, Read)
     EXPECT_TRUE (stream.isExhausted());
 
     EXPECT_TRUE (readBuffer == data);
+}
+
+TEST (MemoryInputStreamTests, TypedReadsAccumulatePartialChunks)
+{
+    struct ChunkedStream : MemoryInputStream
+    {
+        using MemoryInputStream::MemoryInputStream;
+        int read (void* dest, int size) override { return MemoryInputStream::read (dest, jmin (1, size)); }
+    };
+
+    MemoryOutputStream out;
+    out.writeShort (1234);
+    out.writeIntBigEndian (123456);
+    out.writeInt64 (-123456);
+    out.writeCompressedInt (-123456);
+    out.writeByte (1);
+    ChunkedStream input (out.getData(), out.getDataSize(), false);
+    EXPECT_EQ (input.readShort(), 1234);
+    EXPECT_EQ (input.readIntBigEndian(), 123456);
+    EXPECT_EQ (input.readInt64(), -123456);
+    EXPECT_EQ (input.readCompressedInt(), -123456);
+    EXPECT_EQ (input.readShort(), 0);
+}
+
+TEST (MemoryInputStreamTests, OutOfRangeSeekPreservesPosition)
+{
+    MemoryInputStream input ("abcd", 4, false);
+    ASSERT_TRUE (input.setPosition (2));
+    EXPECT_FALSE (input.setPosition (-1));
+    EXPECT_FALSE (input.setPosition (5));
+    EXPECT_EQ (input.getPosition(), 2);
+}
+
+TEST (MemoryInputStreamTests, MaximumSkipFromNonzeroPositionStopsAtEnd)
+{
+    MemoryInputStream input ("abcd", 4, false);
+    input.setPosition (1);
+    input.skipNextBytes (std::numeric_limits<int64>::max());
+    EXPECT_EQ (input.getPosition(), 4);
 }
 
 TEST (MemoryInputStreamTests, Skip)

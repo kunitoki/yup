@@ -158,10 +158,9 @@ void LocalisedStrings::loadFromText (const String& fileContents, bool ignoreCase
             {
                 auto openingQuote = findCloseQuote (line, closeQuote + 1);
                 closeQuote = findCloseQuote (line, openingQuote + 1);
-                auto newText = unescapeString (line.substring (openingQuote + 1, closeQuote));
 
-                if (newText.isNotEmpty())
-                    translations.set (originalText, newText);
+                if (closeQuote < line.length())
+                    translations.set (originalText, unescapeString (line.substring (openingQuote + 1, closeQuote)));
             }
         }
         else if (line.startsWithIgnoreCase ("language:"))

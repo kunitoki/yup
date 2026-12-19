@@ -207,13 +207,8 @@ public:
 
         bool isNegative = false;
 
-        constexpr const int maxSignificantDigits = 17 + 1;             // An additional digit for rounding
-        constexpr const int bufferSize = maxSignificantDigits + 7 + 1; // -.E-XXX and a trailing null-terminator
-        char buffer[(size_t) bufferSize] = {};
-        char* writePtr = &(buffer[0]);
-
-        const auto endOfWhitspace = text.findEndOfWhitespace();
-        text = endOfWhitspace;
+        const auto start = text.findEndOfWhitespace();
+        text = start;
 
         auto c = *text;
 
@@ -221,7 +216,6 @@ public:
         {
             case '-':
                 isNegative = true;
-                *writePtr++ = '-';
                 YUP_FALLTHROUGH
             case '+':
                 c = *++text;
@@ -241,7 +235,7 @@ public:
                     return std::numeric_limits<double>::quiet_NaN();
                 }
 
-                text = endOfWhitspace;
+                text = start;
                 return 0.0;
             }
 
@@ -254,7 +248,7 @@ public:
                     return isNegative ? -inf : inf;
                 }
 
-                text = endOfWhitspace;
+                text = start;
                 return 0.0;
             }
 
@@ -262,127 +256,48 @@ public:
                 break;
         }
 
-        int numSigFigs = 0, extraExponent = 0;
-        bool decimalPointFound = false, leadingZeros = false;
-
-        for (;;)
+        const auto skipDigits = [&text]
         {
-            if (text.isDigit())
-            {
-                auto digit = (int) text.getAndAdvance() - '0';
-
-                if (decimalPointFound)
-                {
-                    if (numSigFigs >= maxSignificantDigits)
-                        continue;
-                }
-                else
-                {
-                    if (numSigFigs >= maxSignificantDigits)
-                    {
-                        ++extraExponent;
-                        continue;
-                    }
-
-                    if (numSigFigs == 0 && digit == 0)
-                    {
-                        leadingZeros = true;
-                        continue;
-                    }
-                }
-
-                *writePtr++ = (char) ('0' + (char) digit);
-                numSigFigs++;
-            }
-            else if ((! decimalPointFound) && *text == '.')
-            {
+            const auto before = text;
+            while (*text >= '0' && *text <= '9')
                 ++text;
-                *writePtr++ = '.';
-                decimalPointFound = true;
-            }
-            else
-            {
-                break;
-            }
+            return text != before;
+        };
+
+        bool hasDigits = skipDigits();
+        if (*text == '.')
+        {
+            ++text;
+            hasDigits = skipDigits() || hasDigits;
         }
 
-        if ((! leadingZeros) && (numSigFigs == 0))
+        if (! hasDigits)
         {
-            text = endOfWhitspace;
+            text = start;
             return 0.0;
         }
 
-        auto writeExponentDigits = [] (int exponent, char* destination)
-        {
-            auto exponentDivisor = 100;
-
-            while (exponentDivisor > 1)
-            {
-                auto digit = exponent / exponentDivisor;
-                *destination++ = (char) ('0' + (char) digit);
-                exponent -= digit * exponentDivisor;
-                exponentDivisor /= 10;
-            }
-
-            *destination++ = (char) ('0' + (char) exponent);
-        };
-
-        c = *text;
-
-        if (c == 'e' || c == 'E')
+        if (*text == 'e' || *text == 'E')
         {
             const auto startOfExponent = text;
-            *writePtr++ = 'e';
-            bool parsedExponentIsPositive = true;
+            ++text;
+            if (*text == '-' || *text == '+')
+                ++text;
 
-            switch (*++text)
-            {
-                case '-':
-                    parsedExponentIsPositive = false;
-                    YUP_FALLTHROUGH
-                case '+':
-                    ++text;
-                    break;
-                default:
-                    break;
-            }
-
-            int exponent = 0;
-            const auto startOfExponentDigits = text;
-
-            while (text.isDigit())
-            {
-                auto digit = (int) text.getAndAdvance() - '0';
-
-                if (digit != 0 || exponent != 0)
-                    exponent = (exponent * 10) + digit;
-            }
-
-            if (text == startOfExponentDigits)
+            if (! skipDigits())
                 text = startOfExponent;
-
-            exponent = extraExponent + (parsedExponentIsPositive ? exponent : -exponent);
-
-            if (exponent < 0)
-            {
-                if (exponent < std::numeric_limits<double>::min_exponent10 - 1)
-                    return isNegative ? -0.0 : 0.0;
-
-                *writePtr++ = '-';
-                exponent = -exponent;
-            }
-            else if (exponent > std::numeric_limits<double>::max_exponent10 + 1)
-            {
-                return isNegative ? -inf : inf;
-            }
-
-            writeExponentDigits (exponent, writePtr);
         }
-        else if (extraExponent > 0)
-        {
-            *writePtr++ = 'e';
-            writeExponentDigits (extraExponent, writePtr);
-        }
+
+        // Let the C-locale converter round the complete decimal, including subnormals.
+        const auto length = (size_t) (text.getAddress() - start.getAddress());
+        char local[64];
+        std::unique_ptr<char[]> storage;
+        if (length >= sizeof (local))
+            storage.reset (new char[length + 1]);
+
+        auto* buffer = storage != nullptr ? storage.get() : local;
+        std::copy_n (start.getAddress(), length, buffer);
+        buffer[length] = 0;
 
 #if YUP_WINDOWS
         static _locale_t locale = _create_locale (LC_ALL, "C");

@@ -294,6 +294,43 @@ TEST_F (ThreadPoolTests, RemoveJobNotInPool)
     EXPECT_TRUE (removed); // Returns true because job isn't in pool
 }
 
+TEST_F (ThreadPoolTests, RemoveAllDoesNotReportARequeuedJobAsRemoved)
+{
+    struct Selector : ThreadPool::JobSelector
+    {
+        bool isJobSuitable (ThreadPoolJob* job) override
+        {
+            if (job != selected)
+                return false;
+
+            resume.signal();
+            return true;
+        }
+
+        ThreadPoolJob* selected = nullptr;
+        WaitableEvent resume;
+    };
+
+    Selector selector;
+    WaitableEvent started, unblock;
+    ThreadPool pool (1);
+    pool.addJob (std::function<ThreadPoolJob::JobStatus()> ([&]
+    {
+        started.signal();
+        selector.resume.wait (2000);
+        return ThreadPoolJob::jobNeedsRunningAgain;
+    }));
+    ASSERT_TRUE (started.wait (1000));
+    selector.selected = pool.getJob (0);
+    pool.addJob ([&] { unblock.wait (2000); });
+
+    EXPECT_FALSE (pool.removeAllJobs (false, 100, &selector));
+    EXPECT_TRUE (pool.contains (selector.selected));
+    EXPECT_TRUE (pool.removeJob (selector.selected, true, 1000));
+    unblock.signal();
+    EXPECT_TRUE (pool.removeAllJobs (true, 1000));
+}
+
 TEST_F (ThreadPoolTests, WaitForJobToFinishTimeout)
 {
     ThreadPool pool (1);

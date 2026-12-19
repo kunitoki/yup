@@ -123,8 +123,9 @@ public:
         that comes along.
     */
     explicit StreamingSocket (const SocketOptions& optionsIn)
-        : options { optionsIn }
+        : StreamingSocket()
     {
+        options = optionsIn;
     }
 
     /** Destructor. */

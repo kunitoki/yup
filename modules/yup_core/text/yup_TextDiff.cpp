@@ -94,12 +94,9 @@ struct TextDiffHelpers
 
     static void diffSkippingCommonStart (TextDiff& td, StringRegion a, StringRegion b)
     {
-        for (;;)
+        while (a.length > 0 && b.length > 0)
         {
-            auto ca = *a.text;
-            auto cb = *b.text;
-
-            if (ca != cb || ca == 0)
+            if (*a.text != *b.text)
                 break;
 
             a.incrementStart();
@@ -153,7 +150,7 @@ struct TextDiffHelpers
             return findLongestCommonSubstring (a, lenA, indexInA, b, lenB, indexInB, scratchSpace, scratch);
         }
 
-        HeapBlock<int> scratch (scratchSpace);
+        HeapBlock<int> scratch (scratchSpace / sizeof (int));
         return findLongestCommonSubstring (a, lenA, indexInA, b, lenB, indexInB, scratchSpace, scratch);
     }
 
@@ -207,15 +204,11 @@ struct TextDiffHelpers
     static int findCommonSuffix (String::CharPointerType a, int lenA, int& indexInA, String::CharPointerType b, int lenB, int& indexInB) noexcept
     {
         int length = 0;
-        a += lenA - 1;
-        b += lenB - 1;
+        a += lenA;
+        b += lenB;
 
-        while (length < lenA && length < lenB && *a == *b)
-        {
-            --a;
-            --b;
+        while (length < lenA && length < lenB && *--a == *--b)
             ++length;
-        }
 
         indexInA = lenA - length;
         indexInB = lenB - length;

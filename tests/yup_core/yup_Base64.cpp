@@ -243,11 +243,24 @@ TEST_F (Base64Tests, PaddingVariants)
     EXPECT_TRUE (Base64::convertFromBase64 (decoded, "Zg==")); // Single byte with padding
     EXPECT_TRUE (Base64::convertFromBase64 (decoded, "Zm8=")); // Two bytes with padding
     EXPECT_TRUE (Base64::convertFromBase64 (decoded, "Zm9v")); // Three bytes, no padding
-    EXPECT_TRUE (Base64::convertFromBase64 (decoded, "Zg=a")); // Non-padding after padding
 
     // Invalid padding placement
     EXPECT_FALSE (Base64::convertFromBase64 (decoded, "Z=g=")); // Padding in middle
     EXPECT_FALSE (Base64::convertFromBase64 (decoded, "=Zg=")); // Padding at start
+    EXPECT_FALSE (Base64::convertFromBase64 (decoded, "Zg=a"));
+    EXPECT_FALSE (Base64::convertFromBase64 (decoded, "Zg==Zm9v"));
+    EXPECT_FALSE (Base64::convertFromBase64 (decoded, "Zm8=Zm9v"));
+}
+
+TEST_F (Base64Tests, DecodingReportsOutputFailure)
+{
+    char buffer[3];
+    const char* inputs[] = { "Zg==", "Zm8=", "Zm9v", "Zm9vZg==" };
+    for (size_t capacity = 0; capacity < std::size (inputs); ++capacity)
+    {
+        MemoryOutputStream output (buffer, capacity);
+        EXPECT_FALSE (Base64::convertFromBase64 (output, inputs[capacity])) << inputs[capacity];
+    }
 }
 
 TEST_F (Base64Tests, BinaryData)

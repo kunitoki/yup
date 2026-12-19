@@ -71,14 +71,13 @@ namespace SocketHelpers
 static void initSockets()
 {
 #if YUP_WINDOWS
-    static bool socketsStarted = false;
-
-    if (! socketsStarted)
+    static const bool socketsStarted = []
     {
         WSADATA wsaData;
         const WORD wVersionRequested = MAKEWORD (1, 1);
-        socketsStarted = WSAStartup (wVersionRequested, &wsaData) == 0;
-    }
+        return WSAStartup (wVersionRequested, &wsaData) == 0;
+    }();
+    jassert (socketsStarted);
 #endif
 }
 
@@ -141,8 +140,7 @@ static void closeSocket (std::atomic<int>& handle,
                          [[maybe_unused]] int portNumber,
                          std::atomic<bool>& connected) noexcept
 {
-    const auto h = (SocketHandle) handle.load();
-    handle = -1;
+    const auto h = (SocketHandle) handle.exchange (-1);
 
 #if YUP_WINDOWS
     if (h != invalidSocket || connected)
@@ -294,8 +292,11 @@ static int readSocket (SocketHandle handle,
 
                     bytesThisTime = ::recvfrom (handle, buffer, numToRead, 0, (sockaddr*) &client, &clientLen);
 
-                    *senderIP = String::fromUTF8 (inet_ntoa (client.sin_addr), 16);
-                    *senderPort = ntohs (client.sin_port);
+                    if (bytesThisTime >= 0)
+                    {
+                        *senderIP = String::fromUTF8 (inet_ntoa (client.sin_addr));
+                        *senderPort = ntohs (client.sin_port);
+                    }
                 }
             }
         }
@@ -414,20 +415,23 @@ static bool connectSocket (std::atomic<int>& handle,
                            CriticalSection& readLock,
                            const String& hostName,
                            int portNumber,
-                           int timeOutMillisecs,
-                           const SocketOptions& options) noexcept
+                           int timeOutMillisecs) noexcept
 {
     bool success = false;
+    const auto boundHandle = (SocketHandle) handle.load();
 
     if (auto* info = getAddressInfo (false, hostName, portNumber))
     {
         for (auto* i = info; i != nullptr; i = i->ai_next)
         {
-            auto newHandle = socket (i->ai_family, i->ai_socktype, 0);
+            if (boundHandle != invalidSocket && i->ai_family != AF_INET)
+                continue;
+
+            auto newHandle = boundHandle != invalidSocket ? boundHandle : socket (i->ai_family, i->ai_socktype, 0);
 
             if (newHandle != invalidSocket)
             {
-                setSocketBlockingState (newHandle, false);
+                setSocketBlockingState (newHandle, timeOutMillisecs == 0);
                 auto result = ::connect (newHandle, i->ai_addr, (socklen_t) i->ai_addrlen);
                 success = (result >= 0);
 
@@ -446,7 +450,7 @@ static bool connectSocket (std::atomic<int>& handle,
                     }
                 }
 
-                if (success)
+                if (success || boundHandle != invalidSocket)
                 {
                     handle = (int) newHandle;
                     break;
@@ -465,8 +469,7 @@ static bool connectSocket (std::atomic<int>& handle,
         if (success)
         {
             auto h = (SocketHandle) handle.load();
-            setSocketBlockingState (h, true);
-            resetSocketOptions (h, false, false, options);
+            return setSocketBlockingState (h, true);
         }
     }
 
@@ -549,7 +552,15 @@ bool StreamingSocket::bindToPort (int port, const String& addr)
 {
     jassert (SocketHelpers::isValidPortNumber (port));
 
-    return SocketHelpers::bindSocket ((SocketHandle) handle.load(), port, addr);
+    if (handle >= 0)
+        return false;
+
+    handle = (int) socket (AF_INET, SOCK_STREAM, 0);
+    if (SocketHelpers::bindSocket ((SocketHandle) handle.load(), port, addr))
+        return true;
+
+    close();
+    return false;
 }
 
 int StreamingSocket::getBoundPort() const noexcept
@@ -575,12 +586,9 @@ bool StreamingSocket::connect (const String& remoteHostName, int remotePortNumbe
     portNumber = remotePortNumber;
     isListener = false;
 
-    connected = SocketHelpers::connectSocket (handle, readLock, remoteHostName, remotePortNumber, timeOutMillisecs, options);
+    connected = SocketHelpers::connectSocket (handle, readLock, remoteHostName, remotePortNumber, timeOutMillisecs);
 
-    if (! connected)
-        return false;
-
-    if (! SocketHelpers::resetSocketOptions ((SocketHandle) handle.load(), false, false, options))
+    if (! connected || ! SocketHelpers::resetSocketOptions ((SocketHandle) handle.load(), false, false, options))
     {
         close();
         return false;
@@ -605,7 +613,7 @@ bool StreamingSocket::createListener (int newPortNumber, const String& localHost
 {
     jassert (SocketHelpers::isValidPortNumber (newPortNumber));
 
-    if (connected)
+    if (handle >= 0)
         close();
 
     hostName = "listener";
@@ -615,7 +623,10 @@ bool StreamingSocket::createListener (int newPortNumber, const String& localHost
     handle = (int) socket (AF_INET, SOCK_STREAM, 0);
 
     if (handle < 0)
+    {
+        close();
         return false;
+    }
 
 #if ! YUP_WINDOWS // on windows, adding this option produces behaviour different to posix
     SocketHelpers::makeReusable (handle);
@@ -624,6 +635,9 @@ bool StreamingSocket::createListener (int newPortNumber, const String& localHost
     if (SocketHelpers::bindSocket ((SocketHandle) handle.load(), portNumber, localHostName)
         && listen ((SocketHandle) handle.load(), SOMAXCONN) >= 0)
     {
+        if (newPortNumber == 0)
+            portNumber = getBoundPort();
+
         connected = true;
         return true;
     }
@@ -644,11 +658,18 @@ StreamingSocket* StreamingSocket::waitForNextConnection() const
         yup_socklen_t len = sizeof (address);
         auto newSocket = (int) accept ((SocketHandle) handle.load(), (struct sockaddr*) &address, &len);
 
-        if (newSocket >= 0 && connected)
-            return new StreamingSocket (inet_ntoa (((struct sockaddr_in*) &address)->sin_addr),
-                                        portNumber,
-                                        newSocket,
-                                        options);
+        if (newSocket >= 0)
+        {
+            const auto& peer = reinterpret_cast<const sockaddr_in&> (address);
+            if (connected)
+                return new StreamingSocket (inet_ntoa (peer.sin_addr), ntohs (peer.sin_port), newSocket, options);
+
+#if YUP_WINDOWS
+            closesocket ((SocketHandle) newSocket);
+#else
+            ::close (newSocket);
+#endif
+        }
     }
 
     return nullptr;

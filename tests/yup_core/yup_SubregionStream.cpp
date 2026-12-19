@@ -78,6 +78,71 @@ TEST (SubregionInputStreamTests, Read)
     EXPECT_TRUE (readBuffer == memoryBlockToCheck);
 }
 
+TEST (SubregionInputStreamTests, SliceBeyondEndIsEmpty)
+{
+    MemoryInputStream input ("abc", 3, false);
+    SubregionStream stream (&input, 6, 2, false);
+    EXPECT_EQ (stream.getPosition(), 0);
+    EXPECT_EQ (stream.getTotalLength(), 0);
+    EXPECT_EQ (stream.getNumBytesRemaining(), 0);
+    EXPECT_TRUE (stream.isExhausted());
+}
+
+TEST (SubregionInputStreamTests, FailedInitialSeekCannotExposeEarlierBytes)
+{
+    struct NonSeekableStream : MemoryInputStream
+    {
+        using MemoryInputStream::MemoryInputStream;
+        bool setPosition (int64) override { return false; }
+    };
+
+    NonSeekableStream input ("abcdef", 6, false);
+    SubregionStream stream (&input, 4, 2, false);
+    char bytes[2];
+    EXPECT_EQ (stream.read (bytes, 2), 0);
+    EXPECT_TRUE (stream.isExhausted());
+}
+
+TEST (SubregionInputStreamTests, SeekBeyondSliceHasNoRemainingBytes)
+{
+    MemoryInputStream input ("abcdef", 6, false);
+    SubregionStream stream (&input, 1, 2, false);
+    ASSERT_TRUE (stream.setPosition (4));
+    EXPECT_EQ (stream.getNumBytesRemaining(), 0);
+    EXPECT_TRUE (stream.isExhausted());
+}
+
+TEST (SubregionInputStreamTests, NegativeSeekCannotExposeEarlierBytes)
+{
+    MemoryInputStream input ("01234567", 8, false);
+    SubregionStream stream (&input, 4, 2, false);
+    EXPECT_FALSE (stream.setPosition (-1));
+    EXPECT_EQ (stream.getPosition(), 0);
+    char bytes[3] {};
+    ASSERT_EQ (stream.read (bytes, 3), 2);
+    EXPECT_STREQ (bytes, "45");
+}
+
+TEST (SubregionInputStreamTests, SkipStopsWhenReadMakesNoProgress)
+{
+    struct StalledStream : MemoryInputStream
+    {
+        using MemoryInputStream::MemoryInputStream;
+        int read (void* data, int size) override
+        {
+            return ++calls == 1 ? 0 : MemoryInputStream::read (data, size);
+        }
+
+        int calls = 0;
+    };
+
+    StalledStream input ("abcd", 4, false);
+    SubregionStream stream (&input, 0, 4, false);
+    stream.skipNextBytes (2);
+    EXPECT_EQ (input.calls, 1);
+    EXPECT_EQ (stream.getPosition(), 0);
+}
+
 TEST (SubregionInputStreamTests, Skip)
 {
     const MemoryBlock data ("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz", 52);

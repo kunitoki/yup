@@ -242,8 +242,8 @@ bool OutputStream::writeText (const String& text, bool asUTF16, bool writeUTF16B
 
     if (asUTF16)
     {
-        if (writeUTF16ByteOrderMark)
-            write ("\x0ff\x0fe", 2);
+        if (writeUTF16ByteOrderMark && ! write ("\xff\xfe", 2))
+            return false;
 
         auto src = text.getCharPointer();
         bool lastCharWasReturn = false;
@@ -257,8 +257,8 @@ bool OutputStream::writeText (const String& text, bool asUTF16, bool writeUTF16B
 
             if (replaceLineFeedWithWindows)
             {
-                if (c == '\n' && ! lastCharWasReturn)
-                    writeShort ((short) '\r');
+                if (c == '\n' && ! lastCharWasReturn && ! writeShort ((short) '\r'))
+                    return false;
 
                 lastCharWasReturn = (c == L'\r');
             }
@@ -348,10 +348,8 @@ int64 OutputStream::writeFromInputStream (InputStream& source, int64 numBytesToW
         char buffer[8192];
         auto num = source.read (buffer, (int) jmin (numBytesToWrite, (int64) sizeof (buffer)));
 
-        if (num <= 0)
+        if (num <= 0 || ! write (buffer, (size_t) num))
             break;
-
-        write (buffer, (size_t) num);
 
         numBytesToWrite -= num;
         numWritten += num;

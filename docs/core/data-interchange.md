@@ -99,8 +99,10 @@ Related helpers:
   [serialization](#serialization) framework.
 
 ```{note}
-`JSON::parse` accepts only a valid JSON object or array at the top level, and
-rejects documents nested deeper than 256 levels.
+`JSON::parse` requires one complete object or array. It rejects trailing commas,
+extra text, integers outside the signed 64-bit range and nesting beyond 256 levels.
+Use `JSON::fromString` for a standalone primitive. It also accepts a trailing `f`
+on a floating-point value such as `5.0f` for compatibility.
 ```
 
 ## YAML

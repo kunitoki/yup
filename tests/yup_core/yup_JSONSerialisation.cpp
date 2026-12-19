@@ -580,6 +580,23 @@ TEST_F (JSONSerialisationTests, ToVar)
                      JSONUtils::makeObject ({ { "eventId", 404 }, { "payload", payload } }));
 }
 
+TEST_F (JSONSerialisationTests, FixedArrayRequiresExactLength)
+{
+    using Pair = std::array<int, 2>;
+    EXPECT_FALSE (FromVar::convert<Pair> (JSON::fromString ("[1,2,3]")));
+    EXPECT_FALSE (FromVar::convert<Pair> (JSON::fromString ("[1]")));
+    EXPECT_EQ (FromVar::convert<Pair> (JSON::fromString ("[1,2]")), (Pair { 1, 2 }));
+}
+
+TEST_F (JSONSerialisationTests, RawVarElementsReadTheirOwnArrayEntry)
+{
+    const auto values = FromVar::convert<std::vector<var>> (JSON::fromString ("[1,\"two\"]"));
+    ASSERT_TRUE (values.has_value());
+    ASSERT_EQ (values->size(), 2u);
+    EXPECT_EQ (values->at (0), var (1));
+    EXPECT_EQ (values->at (1), var ("two"));
+}
+
 TEST_F (JSONSerialisationTests, FromVar)
 {
     EXPECT_TRUE (FromVar::convert<bool> (JSON::fromString ("false")) == false);

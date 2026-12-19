@@ -10,7 +10,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- Fixed UTF-16 validation reading beyond its byte limit, malformed surrogate decoding and Unicode scalar checks across UTF-8, UTF-16 and UTF-32.
+- Fixed wildcard matching with consecutive stars, negative substring search offsets, backward string reads and integer overflow in trailing numbers, padding and trimming.
+- Fixed Base64 decoding accepting misplaced padding and ignoring write failures, and `TextDiff` reading past string boundaries on large common suffixes.
+- Fixed decimal rounding and underflow, JSON parsing of malformed documents and overflowing numbers, and invalid JSON pointers updating the wrong array element.
+- Fixed pre-epoch timestamps, ISO 8601 date validation and fractional seconds, and the approximate description of exactly one second.
+- Fixed overlapping memory copies, stream truncation from underestimated input lengths, and log trimming at line boundaries.
+- Fixed negative duration labels, empty time-format output and explicit empty translations.
+- Fixed case-sensitive property copies, circular fallbacks, duplicate string-pair comparisons and oversized `StringArray` ranges.
+- Fixed container range overflow, removal by stored reference, ownership errors in `OwnedArray` and `ReferenceCountedArray`, and `NamedValueSet` equality with repeated names.
 - Fixed `SystemStats::setEnvironmentVariable` and `removeEnvironmentVariable` returning `false` on success and `true` on failure on POSIX.
+- Fixed failed stream writes and truncated binary archives reporting success, UTF-8 input truncation, negative subregion seeks and negative `SparseSet` indices.
+- Fixed stalled stream skips, ignored nested binary write failures and stale values when loading optionals, maps and sets.
+- Fixed failed file replacements overwriting existing data, short stream reads, invalid seeks and buffering of non-seekable sources.
+- Fixed `MemoryBlock` moves, range clipping and hex parsing, and corrected fixed-array and JSON `var` deserialization.
 
 ### Graphics
 

@@ -216,6 +216,28 @@ TEST_F (FileLoggerTests, TrimFileSizeTruncatesLargeFile)
     EXPECT_GT (tempFile.getSize(), 0);
 }
 
+TEST_F (FileLoggerTests, TrimKeepsCompleteLinesAtTheCutoff)
+{
+    for (const auto* text : { "old\nkeep", "old\r\nkeep", "old\rkeep" })
+    {
+        ASSERT_TRUE (tempFile.replaceWithData (text, std::strlen (text)));
+        FileLogger::trimFileSize (tempFile, 4);
+        EXPECT_EQ (tempFile.loadFileAsString(), "keep");
+    }
+
+    ASSERT_TRUE (tempFile.replaceWithData ("old\r\nkeep", 9));
+    FileLogger::trimFileSize (tempFile, 5);
+    EXPECT_EQ (tempFile.loadFileAsString(), "keep");
+}
+
+TEST_F (FileLoggerTests, TrimDropsOversizedUnterminatedLine)
+{
+    ASSERT_TRUE (tempFile.replaceWithData ("oversized", 9));
+    FileLogger::trimFileSize (tempFile, 4);
+    EXPECT_TRUE (tempFile.existsAsFile());
+    EXPECT_EQ (tempFile.getSize(), 0);
+}
+
 TEST_F (FileLoggerTests, TrimFileSizeWithZeroDeletesFile)
 {
     {

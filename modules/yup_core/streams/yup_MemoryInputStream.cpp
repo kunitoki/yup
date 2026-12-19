@@ -63,8 +63,12 @@ MemoryInputStream::MemoryInputStream (const MemoryBlock& sourceData, bool keepCo
 }
 
 MemoryInputStream::MemoryInputStream (StringRef stringToTake)
-    : internalCopy (stringToTake.text, stringToTake.length())
 {
+    {
+        MemoryOutputStream output (internalCopy, false);
+        output << stringToTake;
+    }
+
     data = internalCopy.getData();
     dataSize = internalCopy.getSize();
 }
@@ -108,7 +112,10 @@ bool MemoryInputStream::isExhausted()
 
 bool MemoryInputStream::setPosition (const int64 pos)
 {
-    position = (size_t) jlimit ((int64) 0, (int64) dataSize, pos);
+    if (pos < 0 || pos > (int64) dataSize)
+        return false;
+
+    position = (size_t) pos;
     return true;
 }
 
@@ -120,7 +127,7 @@ int64 MemoryInputStream::getPosition()
 void MemoryInputStream::skipNextBytes (int64 numBytesToSkip)
 {
     if (numBytesToSkip > 0)
-        setPosition (getPosition() + numBytesToSkip);
+        position += (size_t) jmin (numBytesToSkip, (int64) (dataSize - position));
 }
 
 } // namespace yup

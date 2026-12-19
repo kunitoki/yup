@@ -56,7 +56,8 @@ struct YUP_API Base64
 
     /** Converts a base-64 string back to its binary representation.
         This will write the decoded binary data to the given stream.
-        If the string is not valid base-64, the method will terminate and return false.
+        Returns false on invalid input or a failed write. Earlier blocks may already
+        have been written to the stream.
     */
     static bool convertFromBase64 (OutputStream& binaryOutput, StringRef base64TextInput);
 

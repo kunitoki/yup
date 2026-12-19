@@ -79,7 +79,7 @@ public:
     MemoryInputStream (const MemoryBlock& data,
                        bool keepInternalCopyOfData);
 
-    /** Creates a stream by a StringRef. */
+    /** Copies the string's UTF-8 bytes, excluding the null terminator. */
     MemoryInputStream (StringRef stringToTake);
 
     /** Creates a stream by moving from a MemoryBlock. */
@@ -96,6 +96,7 @@ public:
 
     //==============================================================================
     int64 getPosition() override;
+    /** Returns false without moving if the position is outside [0, getTotalLength()]. */
     bool setPosition (int64) override;
     int64 getTotalLength() override;
     bool isExhausted() override;

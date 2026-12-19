@@ -808,6 +808,9 @@ Result FileOutputStream::truncate()
         return status;
 
     flush();
+    if (status.failed())
+        return status;
+
     return getResultForReturnValue (ftruncate (getFD (fileHandle), (off_t) currentPosition));
 }
 

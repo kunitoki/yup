@@ -27,6 +27,11 @@
 #include <sys/stat.h>
 #endif
 
+#if (YUP_MAC || YUP_LINUX) && GTEST_HAS_DEATH_TEST
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace yup;
 
 class FileTests : public ::testing::Test
@@ -418,6 +423,33 @@ TEST_F (FileTests, LoadFileAsData)
     EXPECT_EQ (static_cast<char> (mb[9]), '9');
 }
 
+TEST_F (FileTests, FailedStreamRejectsBufferedWritesAndSeeks)
+{
+    FileOutputStream output (tempFolder.getChildFile ("missing/child"));
+    ASSERT_TRUE (output.failedToOpen());
+    EXPECT_FALSE (output.writeRepeatedByte (1, 3));
+    EXPECT_FALSE (output.setPosition (0));
+    EXPECT_EQ (output.getPosition(), 0);
+}
+
+TEST_F (FileTests, NegativeSeekPreservesFilePosition)
+{
+    tempFolder.createDirectory();
+    const auto file = tempFolder.getChildFile ("seek");
+    ASSERT_TRUE (file.replaceWithText ("abc"));
+    {
+        FileOutputStream output (file);
+        ASSERT_TRUE (output.openedOk());
+        EXPECT_FALSE (output.setPosition (-1));
+        EXPECT_EQ (output.getPosition(), 3);
+    }
+    FileInputStream input (file);
+    ASSERT_TRUE (input.openedOk());
+    EXPECT_FALSE (input.setPosition (-1));
+    EXPECT_EQ (input.getPosition(), 0);
+    EXPECT_EQ (input.readByte(), 'a');
+}
+
 TEST_F (FileTests, FileOutputStream)
 {
     tempFolder.createDirectory();
@@ -515,6 +547,53 @@ TEST_F (FileTests, ReplaceData)
     EXPECT_EQ (tempFile.getSize(), 10);
     EXPECT_EQ (tempFile.loadFileAsString(), "abcdefghij");
 }
+
+#if (YUP_MAC || YUP_LINUX) && GTEST_HAS_DEATH_TEST
+TEST_F (FileTests, FailedReplacementPreservesOriginalContents)
+{
+    tempFolder.createDirectory();
+    const auto target = tempFolder.getChildFile ("original");
+    ASSERT_TRUE (target.replaceWithText ("keep"));
+
+    const rlimit limit { 4, 4 };
+    EXPECT_EXIT (
+        {
+            std::signal (SIGXFSZ, SIG_IGN);
+            if (setrlimit (RLIMIT_FSIZE, &limit) != 0)
+                std::_Exit (2);
+
+            if (target.replaceWithData ("abcdef", 6) || target.replaceWithText ("abcdef"))
+                std::_Exit (1);
+
+            std::_Exit (0);
+        },
+        ::testing::ExitedWithCode (0),
+        "");
+    EXPECT_EQ (target.loadFileAsString(), "keep");
+}
+#endif
+
+#if YUP_LINUX && GTEST_HAS_DEATH_TEST
+TEST_F (FileTests, CopyFailsOnShortBufferedWrite)
+{
+    tempFolder.createDirectory();
+    const auto source = tempFolder.getChildFile ("source");
+    const auto dest = tempFolder.getChildFile ("dest");
+    ASSERT_TRUE (source.replaceWithText ("Hello World"));
+
+    // Limit file size only in the child, so the final flush writes a partial buffer.
+    const rlimit limit { 4, 4 };
+    EXPECT_EXIT (
+        {
+            if (setrlimit (RLIMIT_FSIZE, &limit) != 0)
+                std::_Exit (2);
+            std::_Exit (source.copyFileTo (dest) ? 1 : 0);
+        },
+        ::testing::ExitedWithCode (0),
+        "");
+    EXPECT_FALSE (dest.exists());
+}
+#endif
 
 TEST_F (FileTests, CopyFile)
 {
@@ -825,6 +904,9 @@ TEST_F (FileTests, IdenticalContent)
     // Test with non-existent file
     File nonExistent = tempFolder.getChildFile ("nothere.txt");
     EXPECT_FALSE (file1.hasIdenticalContentTo (nonExistent));
+    EXPECT_FALSE (nonExistent.hasIdenticalContentTo (nonExistent));
+    EXPECT_FALSE (tempFolder.hasIdenticalContentTo (tempFolder));
+    EXPECT_TRUE (file1.hasIdenticalContentTo (file1));
 }
 
 TEST_F (FileTests, ReadLines)
@@ -1205,6 +1287,21 @@ TEST_F (FileTests, FileInputStreamPositioning)
     // Test seeking beyond end (should be clamped or return error)
     fis.setPosition (1000);
     EXPECT_TRUE (fis.isExhausted() || fis.getPosition() == 1000);
+}
+
+TEST_F (FileTests, OversizedWritesLeaveBufferedBytesIntact)
+{
+    ASSERT_TRUE (tempFolder.createDirectory());
+    const auto file = tempFolder.getChildFile ("buffered.txt");
+    {
+        FileOutputStream output (file);
+        ASSERT_TRUE (output.openedOk());
+        ASSERT_TRUE (output.writeByte ('x'));
+        EXPECT_FALSE (output.writeRepeatedByte (0, std::numeric_limits<size_t>::max()));
+        EXPECT_FALSE (output.write ("x", std::numeric_limits<size_t>::max()));
+        EXPECT_EQ (output.getPosition(), 1);
+    }
+    EXPECT_EQ (file.loadFileAsString(), "x");
 }
 
 TEST_F (FileTests, FileOutputStreamTruncate)

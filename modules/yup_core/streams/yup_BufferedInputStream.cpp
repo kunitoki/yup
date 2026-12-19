@@ -92,7 +92,21 @@ int64 BufferedInputStream::getPosition()
 
 bool BufferedInputStream::setPosition (int64 newPosition)
 {
-    position = jmax ((int64) 0, newPosition);
+    if (newPosition < 0)
+        return false;
+
+    if (! bufferedRange.contains (newPosition) && newPosition != bufferedRange.getEnd())
+    {
+        if (! source->setPosition (newPosition))
+            return false;
+
+        lastReadPos = source->getPosition();
+        bufferedRange = { lastReadPos, lastReadPos };
+        position = lastReadPos;
+        return position == newPosition;
+    }
+
+    position = newPosition;
     return true;
 }
 
@@ -127,7 +141,7 @@ bool BufferedInputStream::ensureBuffered()
         }
         else
         {
-            if (! source->setPosition (position))
+            if (source->getPosition() != position && ! source->setPosition (position))
                 return false;
 
             bytesRead = (int) source->read (buffer, (size_t) bufferLength);

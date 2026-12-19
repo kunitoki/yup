@@ -110,7 +110,7 @@ public:
     std::array<Range<int>, 2> write (int num)
     {
         const auto startPos = (readPos + numReadable) & (size - 1);
-        const auto maxToWrite = jmin (getRemainingSpace(), num);
+        const auto maxToWrite = jlimit (0, getRemainingSpace(), num);
         const auto firstBlockSize = jmin (maxToWrite, size - startPos);
 
         numReadable += maxToWrite;
@@ -126,7 +126,7 @@ public:
     std::array<Range<int>, 2> read (int num)
     {
         const auto startPos = readPos;
-        const auto maxToRead = jmin (numReadable, num);
+        const auto maxToRead = jlimit (0, numReadable, num);
         const auto firstBlockSize = jmin (maxToRead, size - startPos);
 
         readPos = (startPos + maxToRead) & (size - 1);

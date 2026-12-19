@@ -302,26 +302,21 @@ bool NamedValueSet::operator== (const NamedValueSet& other) const noexcept
 
     for (int i = 0; i < numUsed; ++i)
     {
-        // optimise for the case where the keys are in the same order
-        if (data[i].name == other.data[i].name)
-        {
-            if (data[i].value != other.data[i].value)
-                return false;
-        }
-        else
-        {
-            // if we encounter keys that are in a different order, look the remaining items up by name..
-            for (int j = i; j < numUsed; ++j)
-            {
-                if (auto* otherVal = other.getVarPointer (data[j].name))
-                    if (data[j].value == *otherVal)
-                        continue;
+        if (data[i] == other.data[i])
+            continue;
 
+        for (int j = i; j < numUsed; ++j)
+        {
+            const auto* match = other.findValue (data[j].name);
+            if (match == nullptr)
                 return false;
-            }
 
-            return true;
+            // The name index only finds the first occurrence of a repeated key.
+            if (match->value != data[j].value || indexOf (data[j].name) != j)
+                return std::is_permutation (begin() + i, end(), other.begin() + i);
         }
+
+        return true;
     }
 
     return true;

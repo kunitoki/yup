@@ -66,7 +66,7 @@ uint32 ChildProcess::getExitCode() const
 
 bool ChildProcess::waitForProcessToFinish (const int timeoutMs) const
 {
-    auto timeoutTime = Time::getMillisecondCounter() + (uint32) timeoutMs;
+    const auto start = Time::getMillisecondCounter();
 
     do
     {
@@ -74,7 +74,7 @@ bool ChildProcess::waitForProcessToFinish (const int timeoutMs) const
             return true;
 
         Thread::sleep (2);
-    } while (timeoutMs < 0 || Time::getMillisecondCounter() < timeoutTime);
+    } while (timeoutMs < 0 || Time::getMillisecondCounter() - start < (uint32) timeoutMs);
 
     return false;
 }

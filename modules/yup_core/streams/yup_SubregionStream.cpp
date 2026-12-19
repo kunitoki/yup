@@ -45,7 +45,7 @@ SubregionStream::SubregionStream (InputStream* sourceStream,
                                   int64 length,
                                   bool deleteSourceWhenDestroyed)
     : source (sourceStream, deleteSourceWhenDestroyed)
-    , startPositionInSourceStream (start)
+    , startPositionInSourceStream (jmax ((int64) 0, start))
     , lengthOfSourceStream (length)
 {
     SubregionStream::setPosition (0);
@@ -57,7 +57,11 @@ SubregionStream::~SubregionStream()
 
 int64 SubregionStream::getTotalLength()
 {
-    auto srcLen = source->getTotalLength() - startPositionInSourceStream;
+    const auto total = source->getTotalLength();
+    if (total < 0)
+        return -1;
+
+    const auto srcLen = jmax ((int64) 0, total - startPositionInSourceStream);
 
     return lengthOfSourceStream >= 0 ? jmin (lengthOfSourceStream, srcLen)
                                      : srcLen;
@@ -65,32 +69,38 @@ int64 SubregionStream::getTotalLength()
 
 int64 SubregionStream::getPosition()
 {
-    return source->getPosition() - startPositionInSourceStream;
+    return jmax ((int64) 0, source->getPosition() - startPositionInSourceStream);
 }
 
 bool SubregionStream::setPosition (int64 newPosition)
 {
-    return source->setPosition (jmax ((int64) 0, newPosition + startPositionInSourceStream));
+    if (newPosition < 0 || startPositionInSourceStream > std::numeric_limits<int64>::max() - newPosition)
+        return false;
+
+    return source->setPosition (newPosition + startPositionInSourceStream);
 }
 
 int SubregionStream::read (void* destBuffer, int maxBytesToRead)
 {
     jassert (destBuffer != nullptr && maxBytesToRead >= 0);
 
+    if (source->getPosition() < startPositionInSourceStream)
+        return 0;
+
     if (lengthOfSourceStream < 0)
         return source->read (destBuffer, maxBytesToRead);
 
-    maxBytesToRead = (int) jmin ((int64) maxBytesToRead, lengthOfSourceStream - getPosition());
-
-    if (maxBytesToRead <= 0)
+    const auto remaining = lengthOfSourceStream - getPosition();
+    if (remaining <= 0)
         return 0;
 
-    return source->read (destBuffer, maxBytesToRead);
+    return source->read (destBuffer, (int) jmin ((int64) maxBytesToRead, remaining));
 }
 
 bool SubregionStream::isExhausted()
 {
-    if (lengthOfSourceStream >= 0 && getPosition() >= lengthOfSourceStream)
+    if (source->getPosition() < startPositionInSourceStream
+        || (lengthOfSourceStream >= 0 && getPosition() >= lengthOfSourceStream))
         return true;
 
     return source->isExhausted();

@@ -40,6 +40,9 @@ Component* c = children[0];
 children.remove (0);                  // deletes the object
 ```
 
+If you pass a `std::unique_ptr` to `set()` with a negative index, the array
+stays unchanged, the transferred object is destroyed, and `set()` returns `nullptr`.
+
 ## ReferenceCountedArray
 
 `ReferenceCountedArray<T>` holds `ReferenceCountedObjectPtr<T>` elements, keeping
@@ -90,9 +93,11 @@ process (buffer);                     // implicitly viewed as a Span
   See [Data interchange](data-interchange.md).
 - **`NamedValueSet`** - a set of `Identifier` → `var` pairs kept in the order they
   were added and found by name in constant time, the backing store for object
-  properties.
+  properties. Lookup returns the first value for a repeated name. Equality
+  ignores insertion order but counts every occurrence of each name/value pair.
 - **`PropertySet`** - a string-keyed property store with type conversions and an
-  optional fallback set.
+  optional fallback set. Keep the fallback alive while it is in use. Setting a
+  fallback that leads back to the same set is ignored.
 - **`DynamicObject`** - a `var`-based object with named properties and methods.
 
 ## Lock-free & real-time containers
