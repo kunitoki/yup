@@ -132,6 +132,48 @@ TEST_F (YuiDocumentTests, MapsMachineStatesInBothDirectionsAndRunsHooksOnce)
     EXPECT_EQ (work.getProperty ("phase"), var (0.5));
 }
 
+TEST_F (YuiDocumentTests, ReconcilesQueuedChangesWithTheLiveModelWithoutEchoingWrites)
+{
+    struct Provider final : BindingProvider
+    {
+        std::vector<Property> getProperties() const override { return { { "phase", ComponentProperty::Type::integer } }; }
+        var getValue (const Identifier&) const override { return phase; }
+
+        void setValue (const Identifier& name, const var& value) override
+        {
+            ++writes;
+            phase = value;
+            notifyValueChanged (name);
+        }
+
+        var phase = 0;
+        int writes = 0;
+    } provider;
+
+    YuiDocument document;
+    document.setModel ("work", provider);
+    StringArray calls;
+    document.setFallbackAction ([&] (const String& name, const Array<var>&) { calls.add (name); });
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine job {
+            initial: idle;
+            value <=> work.phase;
+            state idle { value: 0; transition busy { event: go; onTransition: action ("go"); } }
+            state busy { value: 1; onEnter: action ("busy"); }
+            state done { value: 2; onEnter: action ("done"); }
+        }
+        TextButton { id: start; onClick: send ("job", "go"); })yui").wasOk());
+    auto* start = document.findById<TextButton> ("start");
+    ASSERT_NE (start, nullptr);
+    start->onClick();
+    provider.setValue ("phase", 2);
+    document.applyPendingChanges();
+    EXPECT_EQ (calls.joinIntoString (","), "go,busy,done,busy");
+    EXPECT_EQ (provider.writes, 2);
+    EXPECT_EQ (provider.phase, var (1));
+    EXPECT_EQ (document.getRoot()->getProperty ("job").toString(), "busy");
+}
+
 TEST_F (YuiDocumentTests, SettlesGuardsSilentlyAndKeepsThePreviousMachineOnInvalidReload)
 {
     DataTree work ("work", { { "ready", true }, { "active", false } });
@@ -305,6 +347,42 @@ TEST_F (YuiDocumentTests, ResolvesTiesInOrderAndWaitsForAGuardPastItsDeadline)
     ready.setProperty ("checked", true);
     document.applyPendingChanges();
     EXPECT_EQ (root.getProperty ("job").toString(), "first");
+}
+
+TEST_F (YuiDocumentTests, IndependentGuardsDoNotShareTheCycleLimit)
+{
+    String text;
+    for (int i = 0; i < 17; ++i)
+        text << "machine job" << i << " { initial: idle; state idle { transition done { when: true; } } state done {} }\n";
+
+    YuiDocument document;
+    ASSERT_TRUE (document.loadFromString (text + "Row {}").wasOk());
+    EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    EXPECT_EQ (document.getRoot()->getProperty ("job16").toString(), "done");
+}
+
+TEST_F (YuiDocumentTests, StopsCrossMachineFeedbackWithoutDroppingIndependentGuards)
+{
+    YuiDocument document;
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine first {
+            initial: off;
+            state off { transition on { when: root.second == "off"; } }
+            state on { transition off { when: root.second == "on"; } }
+        }
+        machine second {
+            initial: off;
+            state off { transition on { when: root.first == "on"; } }
+            state on { transition off { when: root.first == "off"; } }
+        }
+        machine other {
+            initial: idle;
+            state idle { transition done { when: true; } }
+            state done {}
+        }
+        Row {})yui").wasOk());
+    EXPECT_TRUE (DataTreeDiagnostic::join (document.getDiagnostics()).contains ("cycle"));
+    EXPECT_EQ (document.getRoot()->getProperty ("other").toString(), "done");
 }
 
 TEST_F (YuiDocumentTests, StopsACascadeAndAcceptsAnIndependentEvent)
