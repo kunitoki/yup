@@ -217,9 +217,11 @@ public:
             case '-':
                 isNegative = true;
                 YUP_FALLTHROUGH
+
             case '+':
                 c = *++text;
                 break;
+
             default:
                 break;
         }
@@ -288,9 +290,16 @@ public:
                 text = startOfExponent;
         }
 
-        // Let the C-locale converter round the complete decimal, including subnormals.
-        const auto length = (size_t) (text.getAddress() - start.getAddress());
+        const auto consumed = text.getAddress() - start.getAddress();
+        if (consumed <= 0)
+        {
+            text = start;
+            return 0.0;
+        }
+
         char local[64];
+        const auto length = (size_t) consumed;
+
         std::unique_ptr<char[]> storage;
         if (length >= sizeof (local))
             storage.reset (new char[length + 1]);
