@@ -4,7 +4,8 @@ import * as vscode from "vscode";
 import { YuiAgentBackend } from "./agentBackend";
 import { YuiAgentTools } from "./agentSetup";
 import { SharedDiagnostics } from "./diagnostics";
-import { collectDocumentFiles, DocumentFiles, importPaths, isNamedBy, realPathOf, runUntilFilesAreGiven, setReadableAnywhere, setReadableFolders, setUnsavedTexts, toolPathOf } from "./documentFiles";
+import { collectDocumentFiles, DocumentFiles, importPaths, isNamedBy, lintDocument, realPathOf, setReadableAnywhere, setReadableFolders, setUnsavedTexts } from "./documentFiles";
+import { importSvg } from "./importSvg";
 import { characterIn, registerLanguageFeatures } from "./language";
 import { YuiPreview } from "./preview";
 import { connectedRoots, mergeRoots, Project, readIndex, RootIndex, rootsOf } from "./project";
@@ -25,16 +26,6 @@ function asRecord (value: unknown): Record<string, unknown> {
 
 function asString (value: unknown): string | undefined {
     return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function defaultDrawingName (file: string): string {
-    const parts = path.basename (file, path.extname (file)).split (/[^A-Za-z0-9]+/).filter (part => part.length > 0);
-    const name = parts.map (part => part.charAt (0).toUpperCase () + part.substring (1)).join ("");
-
-    if (name.length === 0 || ! /^[A-Za-z]/.test (name))
-        return `Drawing${name}`;
-
-    return name;
 }
 
 /** Owns the tool and the diagnostics for the session, and asks the tool what the editor features show. */
@@ -316,25 +307,12 @@ class YuiSession {
         const sequence = (this.sequences.get (key) ?? 0) + 1;
         this.sequences.set (key, sequence);
 
-        // The tool is given the document as it is in its editor, with the files it names. It tells those it read
-        // without having been given them, as what a shader is compiled into: with those there are, it checks again
-        const result = await runUntilFilesAreGiven (async () => {
-            const collected = await collectDocumentFiles (document, this.modelsPath (document));
-
+        const result = await lintDocument (document, this.modelsPath (document), async (args, files) => {
             // A check that is not the last one asked for does not run: it would take the place of that one
             if (this.sequences.get (key) !== sequence)
                 return undefined;
 
-            const args = ["lint", "--json"];
-
-            if (collected.models.length > 0)
-                args.push ("--models", collected.models);
-
-            args.push (collected.main);
-
-            const ran = await this.run (args, collected.files, { supersedes: `lint ${key}` });
-
-            return ran === undefined ? undefined : { ...ran, document: document.uri.fsPath, sought: collected.sought, problems: collected.problems };
+            return this.run (args, files, { supersedes: `lint ${key}` });
         });
 
         if (this.sequences.get (key) !== sequence)
@@ -485,80 +463,6 @@ function isYuiDocument (document: vscode.TextDocument): boolean {
     return document.languageId === "yui" && document.uri.scheme === "file";
 }
 
-// Where a drawing is offered to be saved: next to the document being edited, else in the workspace, else next to its image
-function importFolder (image: vscode.Uri): vscode.Uri {
-    const edited = vscode.window.activeTextEditor?.document.uri;
-
-    if (edited !== undefined && edited.scheme === "file")
-        return vscode.Uri.joinPath (edited, "..");
-
-    return vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.joinPath (image, "..");
-}
-
-async function importSvg (session: YuiSession): Promise<void> {
-    if (session.toolScript () === undefined) {
-        void vscode.window.showInformationMessage ("Importing an SVG needs the yup_yui_tool module, which this installation of the extension does not have.");
-        return;
-    }
-
-    const selection = await vscode.window.showOpenDialog ({
-        canSelectMany: false,
-        openLabel: "Import",
-        filters: { "SVG images": ["svg"] }
-    });
-
-    if (selection === undefined || selection.length === 0)
-        return;
-
-    const file = selection[0];
-    const name = await vscode.window.showInputBox ({
-        prompt: "Name of the generated drawing",
-        value: defaultDrawingName (file.fsPath),
-        validateInput: value => /^[A-Za-z][A-Za-z0-9_]*$/.test (value)
-            ? undefined
-            : "The name must start with a letter and contain only letters, digits and underscores."
-    });
-
-    if (name === undefined)
-        return;
-
-    // The drawing is saved before it is opened: a document that is no file is not checked, completed or shown
-    const saved = await vscode.window.showSaveDialog ({
-        defaultUri: vscode.Uri.joinPath (importFolder (file), path.basename (file.fsPath, path.extname (file.fsPath)) + ".yui"),
-        saveLabel: "Import",
-        filters: { "YUI documents": ["yui"] }
-    });
-
-    if (saved === undefined)
-        return;
-
-    const image = toolPathOf (file.fsPath);
-    const result = await session.run (["import-svg", image, "--name", name], [{ path: image, data: await fs.promises.readFile (file.fsPath) }]);
-
-    if (result === undefined) {
-        void vscode.window.showErrorMessage (`Importing ${path.basename (file.fsPath)} failed, see the YUI output channel.`);
-        return;
-    }
-
-    if (result.stderr.trim ().length > 0)
-        session.log (result.stderr.trim ());
-
-    if (result.code !== 0) {
-        void vscode.window.showErrorMessage (`Importing ${path.basename (file.fsPath)} failed, see the YUI output channel.`);
-        return;
-    }
-
-    try {
-        await vscode.workspace.fs.writeFile (saved, Buffer.from (result.stdout.endsWith ("\n") ? result.stdout : result.stdout + "\n", "utf8"));
-    }
-    catch (error) {
-        void vscode.window.showErrorMessage (`${saved.fsPath} could not be written: ${errorMessage (error)}`);
-        return;
-    }
-
-    await vscode.window.showTextDocument (await vscode.workspace.openTextDocument (saved));
-}
-
 export function activate (context: vscode.ExtensionContext): void {
     const output = vscode.window.createOutputChannel ("YUI");
     const diagnostics = vscode.languages.createDiagnosticCollection ("yui");
@@ -627,7 +531,8 @@ export function activate (context: vscode.ExtensionContext): void {
         }),
         ...registerLanguageFeatures (session),
         vscode.commands.registerCommand ("yui.preview", () => preview.open ()),
-        vscode.commands.registerCommand ("yui.importSvg", () => importSvg (session)),
+        vscode.commands.registerCommand ("yui.importSvg", () => importSvg (session, output, "file")),
+        vscode.commands.registerCommand ("yui.pasteSvg", () => importSvg (session, output, "clipboard")),
         vscode.commands.registerCommand ("yui.setUpAgentTools", () => agentTools.setUp ())
     );
 

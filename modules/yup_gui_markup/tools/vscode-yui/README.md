@@ -88,8 +88,8 @@ platform.
   where it answers the mouse and the keyboard and follows what is typed, with a
   toolbar choosing what is shown, its size, its zoom and its theme, guides
   showing the bounds of its components and statistics of how it is drawn
-- **SVG import**: **YUI: Import SVG as Drawing** converts an `.svg` into a
-  `drawing` block, saves it as the `.yui` file you choose and opens it
+- **[SVG import](#svg-import)**: turn an SVG file or copied SVG text into an
+  editable drawing and optional reusable components
 - **Tools for agents**: **YUI: Set Up Agent Tools** gives the coding agents of
   a workspace, such as Claude Code and GitHub Copilot, the problems, the layout
   and an image of the `.yui` documents they write. See
@@ -97,6 +97,47 @@ platform.
 
 Formatting is deliberately not provided: the `.yui` writer does not preserve
 comments, so a formatter would drop them.
+
+## SVG import
+
+Export an SVG from Figma or Illustrator, then run **YUI: Import SVG as
+Drawing**. Alternatively, use **Copy as SVG** in Figma or enable **SVG Code**
+in Illustrator's clipboard preferences and copy the artwork. Run **YUI:
+Paste SVG as Drawing** to read the copied SVG text. Normal paste is unchanged.
+
+Keep groups and layer names in the export: enable **Include "id" attribute**
+in Figma or choose **Layer Names** for **Object IDs** in Illustrator. Leave
+text as text to edit it in YUI, or outline it to preserve letter shapes
+without the original fonts. Flattened layers and outlines cannot be turned
+back into groups and text.
+
+1. Name the full drawing, for example `Panel`. The name also prefixes the
+   generated component types.
+2. If the SVG has groups, search their paths or generated names. Select any
+   groups to export as independent components, or press Enter with none
+   selected for the full drawing alone. Selecting a parent and a child creates
+   two copies. Edits to a copy do not change the full drawing.
+3. If the SVG includes embedded images, choose **Extract Images** (default)
+   to save them beside the destination `.yui` file in a new folder such as
+   `Panel_assets`. If that name is taken, the extension uses `Panel_assets2`,
+   and so on. Keep the folder with the `.yui` file when moving or sharing it.
+   Choose **Embed Images** instead to keep the image data in the `.yui` file.
+4. Save to a new `.yui` file or append to the active YUI file in one undoable
+   edit. Keep the original colors or choose to expose colors as properties.
+   If a name is taken, choose a new prefix. Escape cancels without writing.
+
+The import adds definitions, not a root instance. For example, if you
+selected `PanelPower`, use it twice inside a layout:
+
+```yui
+Row {
+    PanelPower { preferredWidth: 48; preferredHeight: 48; }
+    PanelPower { preferredWidth: 48; preferredHeight: 48; }
+}
+```
+
+Check the preview against the export. Choose **Show YUI Output** on a warning
+to see details about unsupported effects, missing resources or other differences.
 
 ## Working across files
 

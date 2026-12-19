@@ -942,6 +942,60 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("color1", result.stdout)
 
+    def test_import_svg_keeps_the_drawing_and_adds_independent_components(self):
+        self.write("panel.svg", """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40">
+            <defs><linearGradient id="paint"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+            <path id="mark" d="M0 0L10 0L5 10Z"/></defs>
+            <g id="Controls"><g id="Power"><use href="#mark" fill="url(#paint)"/></g>
+            <circle cx="40" cy="20" r="5"/></g></svg>""")
+        args = ("import-svg", "panel.svg", "--name", "Panel")
+        listing = self.invoke(*args, "--list-groups")
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        parent, child = json.loads(listing.stdout)
+        self.assertEqual(child["label"], "Controls / Power")
+        self.assertEqual(child["name"], "PanelPower")
+        result = self.invoke(*args, "--color-properties", "--component-group", parent["key"],
+                             "--component-group", child["key"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith(self.invoke(*args, "--color-properties").stdout))
+        self.assertIn("component PanelControls : Component", result.stdout)
+        self.assertIn("component PanelPower : Component", result.stdout)
+        face = result.stdout.split("drawing PanelPowerFace", 1)[1]
+        self.assertNotIn("circle {", face)
+        self.assertIn("color1", face)
+        self.write("panel.yui", result.stdout + "\nRow { PanelPower {} PanelPower { color1: #ff8800; } }\n")
+        self.assertEqual(self.diagnostics("verify", "panel.yui", code=0), [])
+
+    def test_svg_image_inspection_and_extraction_share_the_original_png(self):
+        data = base64.b64encode(RED_PNG).decode()
+        self.write("cover.svg", f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+            <g id="Cover"><rect width="70" height="70" fill="url(#paint)"/>
+            <rect width="90" height="90" fill="url(#paint)"/></g>
+            <defs><pattern id="paint" patternContentUnits="objectBoundingBox" width="1" height="1">
+              <use href="#art" transform="scale(0.002)"/></pattern>
+            <image id="art" width="500" height="500" href="data:image/png;base64,{data}"/></defs></svg>""")
+        args = ("import-svg", "cover.svg")
+        info = json.loads(self.invoke(*args, "--inspect-svg").stdout)
+        self.assertEqual(info["images"], [{"name": "image1.png", "data": data}])
+        embedded = self.invoke(*args)
+        self.assertEqual(embedded.stdout.count(data), 1)
+        self.write("embedded.yui", embedded.stdout)
+        self.assertEqual(self.diagnostics("verify", "embedded.yui", code=0), [])
+        extracted = self.invoke(*args, "--component-group", info["groups"][0]["key"], "--image-folder", "assets/Cover")
+        self.assertEqual(extracted.returncode, 0, extracted.stderr)
+        self.assertNotIn(data, extracted.stdout)
+        self.assertIn('"assets/Cover/image1.png"', extracted.stdout)
+        self.assertFalse((self.root / "assets").exists())
+        self.assertEqual(self.invoke(*args, "--image-folder", "../outside").returncode, 2)
+
+    def test_invalid_group_does_not_replace_output(self):
+        self.write("logo.svg", SVG)
+        self.write("logo.yui", VALID)
+        result = self.invoke("import-svg", "logo.svg", "--component-group", "missing", "--output", "logo.yui")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual((self.root / "logo.yui").read_text(), VALID)
+
     def test_import_svg_rejects_what_is_not_an_svg(self):
         self.write("notes.svg", "not an svg\n")
         result = self.invoke("import-svg", "notes.svg")

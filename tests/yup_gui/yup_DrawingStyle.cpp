@@ -629,6 +629,19 @@ protected:
     }
 };
 
+TEST_F (DrawingStyleLanguageTest, TextLimitsAreLocalExpressions)
+{
+    EXPECT_EQ (createYuiError (R"yui(
+        drawing {
+            repeat i in 0 .. 2 {
+                text { anchor: bounds.center; text: "abcdef"; maxLength: i + 2; maxWidth: bounds.width; ellipsis: enabled ? start : middle; }
+            }
+        })yui"), String());
+    EXPECT_TRUE (createYuiError (R"(drawing { text { bounds: bounds; text: "a"; ellipsis: left; } })").contains (".ellipsis:"));
+    EXPECT_TRUE (createYuiError (R"(drawing { text { bounds: bounds; text: "a"; maxLength: "3"; } })").contains (".maxLength:"));
+    EXPECT_TRUE (createYuiError (R"(drawing { text { anchor: bounds.center; text: "a"; maxWidth: objectBounds.width; } })").contains (".maxWidth:"));
+}
+
 TEST_F (DrawingStyleLanguageTest, ARepeatHoldsWhatAGroupDoes)
 {
     // Groups, clips, viewports, uses and other repeats, reading the index of the repeats around them
@@ -1737,7 +1750,7 @@ TEST_F (DrawingStyleGpuTest, ATextClipsToItsGlyphsAndPaintsWithItsBounds)
     const auto clipped = renderWide (R"yui(
         drawing {
             clip {
-                clipPath { text { anchor: point (2, 40); text: "abcd"; } }
+                clipPath { text { anchor: point (2, 40); text: "abcdefgh"; maxLength: bounds.width / 16; } }
                 rect { bounds: bounds; fill: #ff0000; }
             }
         })yui");
@@ -1757,7 +1770,7 @@ TEST_F (DrawingStyleGpuTest, ATextClipsToItsGlyphsAndPaintsWithItsBounds)
             let placed: defaultFont.textBounds ("abcd", point (32, 40), textAnchor.middle, 1);
 
             text {
-                anchor: point (32, 40); text: "abcd"; textAnchor: middle; letterSpacing: 1;
+                anchor: point (32, 40); text: "abcdefgh"; maxLength: 4; textAnchor: middle; letterSpacing: 1;
                 fill: objectBounds == placed ? #00ff00 : #0000ff;
             }
         })yui");
@@ -1765,6 +1778,79 @@ TEST_F (DrawingStyleGpuTest, ATextClipsToItsGlyphsAndPaintsWithItsBounds)
 
     EXPECT_GT (countPixels (painted, Color (0xff00ff00)), 20);
     EXPECT_EQ (countPixels (painted, Color (0xff0000ff)), 0);
+}
+
+TEST_F (DrawingStyleGpuTest, TextLimitsMatchLiteralLabels)
+{
+    const auto loaded = Font::loadFontFromFile (File (__FILE__).getParentDirectory().getParentDirectory().getChildFile ("data/fonts/Linefont-VariableFont_wdth,wght.ttf"));
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    const auto font = loaded.getValue().withHeight (24.0f);
+    theme->setDefaultFont (font);
+
+    const auto renderLabel = [] (const String& placement, const String& text, const String& options)
+    {
+        DrawnComponent component (parseYui ("drawing { group { font: defaultFont.withHeight (20); letterSpacing: 2; text { "
+                                           + placement + " text: \"" + text + "\"; " + options + " fill: #ff0000; } } }"));
+        component.setBounds (0.0f, 0.0f, 128.0f, 48.0f);
+        return component.snapshotToImage (*gpuContext);
+    };
+
+    const auto check = [&] (const String& source, const String& options, const String& expected)
+    {
+        SCOPED_TRACE (options.toStdString());
+        for (const auto* placement : { "bounds: bounds;", "anchor: point (2, 30);" })
+        {
+            const auto actual = renderLabel (placement, source, options);
+            const auto reference = renderLabel (placement, expected, {});
+            ASSERT_TRUE (actual.isValid() && reference.isValid());
+            for (int y = 0; y < actual.getHeight(); ++y)
+                for (int x = 0; x < actual.getWidth(); ++x)
+                    ASSERT_EQ (actual.getPixelColor (x, y), reference.getPixelColor (x, y));
+        }
+    };
+
+    const auto marker = String::charToString (0x2026);
+    check ("abcdef", "maxLength: 4.9;", "abcd");
+    check ("abcdef", "maxLength: 4; ellipsis: start;", marker + "def");
+    check ("abcdef", "maxLength: 4; ellipsis: middle;", "ab" + marker + "f");
+    check ("abcdef", "maxLength: 4; ellipsis: end;", "abc" + marker);
+    check ("abcdef", "maxLength: 1; ellipsis: end;", marker);
+    check ("abcdef", "maxLength: 0;", "");
+    check ("abcdef", "maxWidth: -1;", "");
+    check ("abcdef", "maxLength: 6; ellipsis: start;", "abcdef");
+    check ("abcdef", "ellipsis: middle;", "abcdef");
+    check ("abc def ghi jkl mno pqr", "maxLength: 30; ellipsis: end;", "abc def ghi jkl mno pqr");
+    check (marker + "abcdef", "maxLength: 2; ellipsis: none;", marker + "a");
+
+    const auto widthOf = [&] (const String& text)
+    {
+        const AnchoredText measured (text, font.withHeight (20.0f), {}, AnchoredText::Anchor::start, 2.0f);
+        return String (static_cast<int> (std::ceil (measured.getStyledText().getComputedTextBounds().getWidth())));
+    };
+    check ("abcdef", "maxLength: 5; maxWidth: " + widthOf ("abc") + ";", "abc");
+    check ("abcdef", "maxLength: 2; maxWidth: " + widthOf ("abc") + ";", "ab");
+    check ("abcdefghij", "maxWidth: " + widthOf ("a" + marker + "j") + "; ellipsis: middle;", "a" + marker + "j");
+    check ("abcdef", "maxWidth: 1; ellipsis: end;", "");
+
+    DrawnComponent repeated (parseYui (String::fromUTF8 (R"yui(
+        drawing {
+            repeat i in 0 .. 2 {
+                text { anchor: point (2, 20 + i * 24); text: "abcdef"; maxLength: i + 2; ellipsis: i == 0 ? end : start;
+                       fill: objectBounds == defaultFont.textBounds (i == 0 ? "a…" : "…ef", point (2, 20 + i * 24)) ? #00ff00 : #ff0000; }
+            }
+        })yui")));
+    repeated.setBounds (0.0f, 0.0f, 128.0f, 48.0f);
+    const auto image = repeated.snapshotToImage (*gpuContext);
+    ASSERT_TRUE (image.isValid());
+    bool hasInk = false;
+    for (int y = 0; y < image.getHeight(); ++y)
+        for (int x = 0; x < image.getWidth(); ++x)
+        {
+            const auto pixel = image.getPixelColor (x, y);
+            ASSERT_EQ (pixel.getRed(), 0);
+            hasInk = hasInk || pixel.getGreen() > 0;
+        }
+    EXPECT_TRUE (hasInk);
 }
 
 TEST_F (DrawingStyleGpuTest, LayersAreDrawnThroughTheirFilter)
@@ -1996,6 +2082,9 @@ TEST_F (DrawingStyleTest, ListsTheElementsADrawingIsMadeOf)
     // A text is fitted in its bounds or placed at an anchor, with other properties for each
     EXPECT_TRUE (find ("text", "bounds").properties.contains ("justification"));
     EXPECT_TRUE (find ("text", "anchor").properties.contains ("textAnchor"));
+    for (const auto* placement : { "bounds", "anchor" })
+        for (const auto* property : { "maxLength", "maxWidth", "ellipsis" })
+            EXPECT_TRUE (find ("text", placement).properties.contains (property));
 
     EXPECT_EQ (find ("group").role, String ("container"));
     EXPECT_TRUE (find ("group").properties.contains ("transform"));

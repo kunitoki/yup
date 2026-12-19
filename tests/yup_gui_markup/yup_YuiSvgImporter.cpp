@@ -48,6 +48,21 @@ protected:
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" " + attributes + ">" + body + "</svg>";
     }
 
+    static String imagePatternSvg()
+    {
+        return makeSvg (R"svg(
+            <rect x="5" y="5" width="40" height="40" rx="4" fill="url(#cover)"/>
+            <rect x="55" y="10" width="30" height="60" fill="url(#cover)"/>
+            <defs>
+                <pattern id="cover" patternContentUnits="objectBoundingBox" width="1" height="1">
+                    <use xlink:href="#art" transform="scale(0.002)"/>
+                </pattern>
+                <image id="art" width="500" height="500" preserveAspectRatio="none"
+                       xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="/>
+            </defs>)svg",
+                        "xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 100 100\" fill=\"none\"");
+    }
+
     static YuiSvgImporter::ImportResult importBody (const String& body, const String& attributes = "viewBox=\"0 0 100 100\"")
     {
         return YuiSvgImporter::importSvg (StringRef (makeSvg (body, attributes)));
@@ -171,6 +186,52 @@ TEST_F (YuiSvgImporterTests, FailsForTextThatIsNotAnSvg)
     EXPECT_FALSE (imported.wasOk());
     EXPECT_FALSE (imported.drawing.isValid());
     EXPECT_TRUE (imported.toText().isEmpty());
+}
+
+TEST_F (YuiSvgImporterTests, SelectsGroupsByPathAndKeepsInheritedPaintAndTransforms)
+{
+    const auto svg = makeSvg (R"svg(
+        <defs><g id="hidden"><circle r="3"/></g></defs>
+        <g id="Panel" transform="translate(10 20)" fill="#ff0000">
+            <g id="Power" transform="scale(2)"><rect x="1" y="2" width="6" height="4"/></g>
+            <g id="Power"><circle r="5"/></g>
+            <g><path d="M0 0H4V4Z"/></g>
+        </g>)svg");
+    const auto document = SVGParser::parse (StringRef (svg));
+    ASSERT_NE (document, nullptr);
+    const auto original = YuiSvgImporter::importSvg (*document).toText();
+    const auto groups = YuiSvgImporter::getGroups (*document, "Front");
+    ASSERT_EQ (groups.size(), 4u);
+    EXPECT_EQ (groups[1].label, "Panel / Power");
+    EXPECT_EQ (groups[1].name, "FrontPower");
+    EXPECT_EQ (groups[2].name, "FrontPower2");
+    EXPECT_NE (groups[1].key, groups[2].key);
+    EXPECT_TRUE (groups[3].label.startsWith ("Panel / Group"));
+
+    const auto imported = YuiSvgImporter::importGroup (*document, groups[1].key);
+    ASSERT_TRUE (imported.wasOk());
+    EXPECT_EQ (get (imported.drawing, "viewBox"), "rect (12, 24, 12, 8)");
+    EXPECT_TRUE (imported.toText().contains ("#ff0000"));
+    EXPECT_FALSE (find (imported.drawing, "circle").isValid());
+    EXPECT_TRUE (compileError (imported.drawing).isEmpty());
+    EXPECT_EQ (YuiSvgImporter::importSvg (*document).toText(), original);
+    EXPECT_FALSE (YuiSvgImporter::importGroup (*document, "missing").wasOk());
+}
+
+TEST_F (YuiSvgImporterTests, FramesStrokesAndWarnsForUnmeasuredText)
+{
+    const auto svg = makeSvg (R"svg(
+        <g stroke="red" stroke-width="4"><line x1="5" y1="10" x2="25" y2="10"/></g>
+        <g><text x="20" y="20">Label</text></g>)svg");
+    const auto document = SVGParser::parse (StringRef (svg));
+    ASSERT_NE (document, nullptr);
+    const auto groups = YuiSvgImporter::getGroups (*document, "Logo");
+    ASSERT_EQ (groups.size(), 2u);
+    const auto line = YuiSvgImporter::importGroup (*document, groups[0].key);
+    EXPECT_EQ (get (line.drawing, "viewBox"), "rect (3, 8, 24, 4)");
+    const auto text = YuiSvgImporter::importGroup (*document, groups[1].key);
+    EXPECT_EQ (get (text.drawing, "viewBox"), "rect (0, 0, 100, 100)");
+    EXPECT_TRUE (text.warnings.joinIntoString (" ").contains ("viewBox"));
 }
 
 TEST_F (YuiSvgImporterTests, WritesTheViewBoxAndThePaintOfTheRoot)
@@ -756,6 +817,20 @@ TEST_F (YuiSvgImporterTests, FiltersBlendingWithTheBackgroundSetTheBlendOfTheEle
                                                            << imported.toText();
 }
 
+TEST_F (YuiSvgImporterTests, ImagePatternsShareOneEmbeddedSourceAndScaleToEachShape)
+{
+    const auto imported = YuiSvgImporter::importSvg (StringRef (imagePatternSvg()));
+    ASSERT_TRUE (imported.wasOk());
+    ASSERT_TRUE (imported.warnings.isEmpty()) << imported.warnings.joinIntoString ("\n");
+    ASSERT_EQ (count (imported.drawing, "pattern"), 2);
+    ASSERT_EQ (count (imported.drawing, "image"), 2);
+    const auto source = get (find (imported.drawing, "image"), "source");
+    EXPECT_EQ (get (find (imported.drawing, "image", 1), "source"), source);
+    EXPECT_TRUE (get (findLet (imported.drawing, source), "value").startsWith ("\"data:image/png;base64,"));
+    EXPECT_EQ (get (find (imported.drawing, "rect"), "cornerSize"), "size (4, 4)");
+    EXPECT_TRUE (compileError (imported.drawing).isEmpty()) << imported.toText();
+}
+
 TEST_F (YuiSvgImporterTests, WarnsAboutImagesADrawingCanNotLoad)
 {
     const auto href = "https://example.com/pictures/" + String::repeatedString ("a", 80) + ".png";
@@ -1036,11 +1111,14 @@ protected:
     static void expectSamePicture (const String& svgText, const String& name, const File& baseDirectory = {})
     {
         const auto options = makeParseOptions (baseDirectory);
+        const auto imported = YuiSvgImporter::importSvg (StringRef (svgText), {}, options);
+        compareDrawing (svgText, name, options, imported);
+    }
 
+    static void compareDrawing (const String& svgText, const String& name, const SVGDocument::ParseOptions& options, const YuiSvgImporter::ImportResult& imported)
+    {
         PaintedSvg expected;
         ASSERT_TRUE (expected.drawable.parseSVG (StringRef (svgText), options)) << name;
-
-        const auto imported = YuiSvgImporter::importSvg (StringRef (svgText), {}, options);
         ASSERT_TRUE (imported.wasOk()) << name;
 
         PaintedDrawing actual (imported.drawing);
@@ -1087,6 +1165,35 @@ protected:
 };
 
 std::unique_ptr<GraphicsContext> YuiSvgImporterParityTests::gpuContext;
+
+TEST_F (YuiSvgImporterParityTests, SelectedGroupKeepsTheClipAndGradientWithoutItsSiblings)
+{
+    const String definitions = R"svg(<defs>
+        <linearGradient id="paint"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient>
+        <clipPath id="cut"><circle cx="10" cy="10" r="9"/></clipPath>
+    </defs>)svg";
+    const String artwork = R"svg(<g id="Badge"><rect width="20" height="20" fill="url(#paint)"/></g>)svg";
+    const auto source = makeSvg (definitions + R"svg(<g clip-path="url(#cut)" transform="translate(20 30)">)svg"
+                                 + artwork + R"svg(<circle cx="10" cy="10" r="8" fill="green"/></g>)svg");
+    const auto options = makeParseOptions();
+    const auto document = SVGParser::parse (StringRef (source), options);
+    ASSERT_NE (document, nullptr);
+    const auto groups = YuiSvgImporter::getGroups (*document, "Logo");
+    ASSERT_EQ (groups.size(), 2u);
+    const auto imported = YuiSvgImporter::importGroup (*document, groups[1].key);
+    const auto expected = makeSvg (definitions + R"svg(<g clip-path="url(#cut)">)svg" + artwork + "</g>", "viewBox=\"0 0 20 20\"");
+    compareDrawing (expected, "Badge", options, imported);
+}
+
+TEST_F (YuiSvgImporterParityTests, ImagePatternsCoverBothRoundedAndNonSquareShapes)
+{
+    const auto expected = makeSvg (R"svg(
+        <rect x="5" y="5" width="40" height="40" rx="4" fill="#ff0000"/>
+        <rect x="55" y="10" width="30" height="60" fill="#ff0000"/>)svg");
+    const auto options = makeParseOptions();
+    compareDrawing (expected, "Image patterns", options, YuiSvgImporter::importSvg (StringRef (imagePatternSvg()), {}, options));
+    expectSamePicture (imagePatternSvg(), "Image patterns in Drawable");
+}
 
 TEST_F (YuiSvgImporterParityTests, ShapesAndGroupsPaintWhatDrawablePaints)
 {

@@ -5,6 +5,13 @@ Dates for past versions follow the version changes in the repository.
 
 ## [3.0.2] - Unreleased
 
+### Added
+
+- **YUI: Paste SVG as Drawing** imports copied SVG text. Both SVG commands can
+  also turn selected groups into reusable components, expose color properties,
+  extract embedded images to a new folder (default) or keep them inline,
+  and append the result to the active YUI file in one undoable edit.
+
 ### Fixed
 
 - Saving a valid document no longer intermittently clears the preview and its target picker.
