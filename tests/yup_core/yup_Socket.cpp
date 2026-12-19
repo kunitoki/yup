@@ -178,7 +178,8 @@ TEST (StreamingSocketTests, CloseResetsState)
 TEST (StreamingSocketTests, ConnectToInvalidHostFails)
 {
     StreamingSocket socket;
-    EXPECT_FALSE (socket.connect ("invalid.host.local", 12345, 200));
+    // A malformed IPv6 literal fails locally instead of waiting for multicast DNS.
+    EXPECT_FALSE (socket.connect ("::invalid", 12345, 200));
     EXPECT_FALSE (socket.isConnected());
 }
 

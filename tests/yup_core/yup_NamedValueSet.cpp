@@ -37,7 +37,8 @@ protected:
 
     static Identifier makeName (int index)
     {
-        return Identifier ("namedValue" + String (index));
+        // Insert in lexical order so the sorted StringPool doesn't shift thousands of unrelated names.
+        return Identifier ("namedValue" + String (index).paddedLeft ('0', 5));
     }
 
     static std::vector<Identifier> makeNames (int numNames)

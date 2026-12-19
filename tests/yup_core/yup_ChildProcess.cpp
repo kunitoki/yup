@@ -86,14 +86,25 @@ TEST (ChildProcessTests, IsRunning)
 #if YUP_WINDOWS
     EXPECT_TRUE (p.start ("cmd /c timeout /t 1"));
 #else
-    EXPECT_TRUE (p.start ("sleep 1"));
+    // More than a pipe's capacity keeps the child running until the parent drains it.
+    ASSERT_TRUE (p.start ("dd if=/dev/zero bs=65536 count=32", ChildProcess::wantStdOut));
 #endif
 
     // Should be running initially
     EXPECT_TRUE (p.isRunning());
 
-    // Wait for completion
-    p.waitForProcessToFinish (2000);
+#if ! YUP_WINDOWS
+    char buffer[16384];
+    int total = 0;
+    while (const auto bytes = p.readProcessOutput (buffer, sizeof (buffer)))
+    {
+        ASSERT_GT (bytes, 0);
+        total += bytes;
+    }
+    EXPECT_EQ (total, 32 * 65536);
+#endif
+
+    EXPECT_TRUE (p.waitForProcessToFinish (2000));
 
     // Should not be running after completion
     EXPECT_FALSE (p.isRunning());

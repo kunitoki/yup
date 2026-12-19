@@ -159,27 +159,33 @@ static int64 findCentralDirectoryFileHeader (InputStream& input, int& numEntries
 {
     BufferedInputStream in (input, 8192);
 
-    in.setPosition (in.getTotalLength());
-    auto pos = in.getPosition();
-    auto lowestPos = jmax ((int64) 0, pos - 1048576);
+    auto pos = in.getTotalLength();
+    if (pos < 22)
+        return -1;
+
+    const auto lowestPos = jmax ((int64) 0, pos - 1048576);
     char buffer[32] = {};
 
     while (pos > lowestPos)
     {
-        in.setPosition (pos - 22);
-        pos = in.getPosition();
-        memcpy (buffer + 22, buffer, 4);
+        const auto blockSize = (int) jmin<int64> (22, pos - lowestPos);
+        pos -= blockSize;
+        if (! in.setPosition (pos))
+            return -1;
 
-        if (in.read (buffer, 22) != 22)
-            return 0;
+        // Keep the suffix needed for a signature straddling two search blocks.
+        memmove (buffer + blockSize, buffer, 3);
 
-        for (int i = 0; i < 22; ++i)
+        if (in.read (buffer, blockSize) != blockSize)
+            return -1;
+
+        for (int i = 0; i < blockSize; ++i)
         {
             if (readUnalignedLittleEndianInt (buffer + i) != 0x06054b50)
                 continue;
 
-            in.setPosition (pos + i);
-            in.read (buffer, 22);
+            if (! in.setPosition (pos + i) || in.read (buffer, 22) != 22)
+                return -1;
 
             int64 offset = 0;
             auto numEntriesInThisDisk = readUnalignedLittleEndianShort (buffer + 8);
@@ -252,7 +258,7 @@ static int64 findCentralDirectoryFileHeader (InputStream& input, int& numEntries
         }
     }
 
-    return 0;
+    return -1;
 }
 
 static bool hasSymbolicPart (const File& root, const File& f)

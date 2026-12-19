@@ -420,26 +420,18 @@ TEST_F (ThreadPoolTests, MultipleListeners)
 
 TEST_F (ThreadPoolTests, GetCurrentThreadPoolJob)
 {
+    WaitableEvent done;
+    bool hasCurrentJob = false;
     ThreadPool pool (1);
-    ThreadPoolJob* currentJob = nullptr;
-    std::atomic<bool> hasRun { false };
 
-    auto lambda = [&currentJob, &hasRun]()
+    pool.addJob ([&]
     {
-        currentJob = ThreadPoolJob::getCurrentThreadPoolJob();
-        hasRun = true;
-    };
+        hasCurrentJob = ThreadPoolJob::getCurrentThreadPoolJob() != nullptr;
+        done.signal();
+    });
 
-    pool.addJob (lambda);
-
-    // Wait for job to run
-    while (! hasRun.load())
-        Thread::sleep (10);
-
-    // Give it extra time to complete
-    Thread::sleep (100);
-
-    EXPECT_NE (currentJob, nullptr);
+    ASSERT_TRUE (done.wait (2000));
+    EXPECT_TRUE (hasCurrentJob);
 }
 
 TEST_F (ThreadPoolTests, GetCurrentThreadPoolJobFromMainThread)
@@ -451,50 +443,32 @@ TEST_F (ThreadPoolTests, GetCurrentThreadPoolJobFromMainThread)
 
 TEST_F (ThreadPoolTests, AddLambdaJobReturningStatus)
 {
-    ThreadPool pool (2);
+    WaitableEvent done;
     std::atomic<int> runCount { 0 };
-    std::atomic<bool> shouldFinish { false };
+    ThreadPool pool (2);
 
-    auto lambda = [&runCount, &shouldFinish]() -> ThreadPoolJob::JobStatus
+    auto lambda = [&]() -> ThreadPoolJob::JobStatus
     {
-        ++runCount;
-        Thread::sleep (10);
+        if (++runCount < 3)
+            return ThreadPoolJob::jobNeedsRunningAgain;
 
-        if (shouldFinish.load() || runCount >= 3)
-            return ThreadPoolJob::jobHasFinished;
-
-        return ThreadPoolJob::jobNeedsRunningAgain;
+        done.signal();
+        return ThreadPoolJob::jobHasFinished;
     };
 
     pool.addJob (std::function<ThreadPoolJob::JobStatus()> (lambda));
 
-    // Wait for multiple runs
-    while (runCount.load() < 3)
-        Thread::sleep (20);
-
-    // Give it time to finish
-    Thread::sleep (200);
-
-    EXPECT_GE (runCount.load(), 3);
+    ASSERT_TRUE (done.wait (2000));
+    EXPECT_EQ (runCount.load(), 3);
 }
 
 TEST_F (ThreadPoolTests, AddLambdaJobReturningVoid)
 {
+    WaitableEvent done;
     ThreadPool pool (2);
-    std::atomic<bool> hasRun { false };
 
-    auto lambda = [&hasRun]()
-    {
-        hasRun = true;
-    };
-
-    pool.addJob (lambda);
-
-    // Wait for job to run
-    while (! hasRun.load())
-        Thread::sleep (10);
-
-    EXPECT_TRUE (hasRun.load());
+    pool.addJob ([&] { done.signal(); });
+    EXPECT_TRUE (done.wait (2000));
 }
 
 TEST_F (ThreadPoolTests, RepeatingJob)
@@ -512,21 +486,25 @@ TEST_F (ThreadPoolTests, RepeatingJob)
 
 TEST_F (ThreadPoolTests, ConcurrentJobsThreadSafety)
 {
-    ThreadPool pool (4);
+    WaitableEvent done;
     std::atomic<int> counter { 0 };
+    std::atomic<int> remaining { 20 };
+    ThreadPool pool (4);
 
     // Add multiple jobs that increment a shared counter
     for (int i = 0; i < 20; ++i)
     {
-        pool.addJob ([&counter]()
+        pool.addJob ([&]
         {
             for (int j = 0; j < 100; ++j)
                 ++counter;
+
+            if (--remaining == 0)
+                done.signal();
         });
     }
 
-    // Wait for all jobs to complete
-    Thread::sleep (1000);
+    ASSERT_TRUE (done.wait (2000));
 
     // Should have incremented 2000 times total
     EXPECT_EQ (counter.load(), 2000);

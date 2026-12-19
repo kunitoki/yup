@@ -21,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed container range overflow, removal by stored reference, ownership errors in `OwnedArray` and `ReferenceCountedArray`, and `NamedValueSet` equality with repeated names.
 - Fixed `SystemStats::setEnvironmentVariable` and `removeEnvironmentVariable` returning `false` on success and `true` on failure on POSIX.
 - Fixed failed stream writes and truncated binary archives reporting success, UTF-8 input truncation, negative subregion seeks and negative `SparseSet` indices.
-- Fixed stalled stream skips, ignored nested binary write failures and stale values when loading optionals, maps and sets.
+- Fixed stalled stream skips and ZIP searches on non-archive input, ignored nested binary write failures and stale values when loading optionals, maps and sets.
 - Fixed failed file replacements overwriting existing data, short stream reads, invalid seeks and buffering of non-seekable sources.
 - Fixed `MemoryBlock` moves, range clipping and hex parsing, and corrected fixed-array and JSON `var` deserialization.
 

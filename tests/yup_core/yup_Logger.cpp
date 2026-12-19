@@ -131,6 +131,15 @@ TEST_F (LoggerTests, OutputDebugStringDoesNotCrash)
 class FileLoggerTests : public ::testing::Test
 {
 protected:
+    void writeLargeLog()
+    {
+        String lines;
+        for (int i = 0; i < 200; ++i)
+            lines << "line " << i << " some extra padding content to make lines longer" << newLine;
+
+        ASSERT_TRUE (tempFile.replaceWithText (lines));
+    }
+
     void SetUp() override
     {
         Logger::setCurrentLogger (nullptr);
@@ -200,11 +209,7 @@ TEST_F (FileLoggerTests, MultipleMessagesAllWritten)
 
 TEST_F (FileLoggerTests, TrimFileSizeTruncatesLargeFile)
 {
-    {
-        FileLogger logger (tempFile, "start", -1);
-        for (int i = 0; i < 200; ++i)
-            logger.logMessage ("line " + String (i) + " some extra padding content to make lines longer");
-    }
+    writeLargeLog();
 
     auto originalSize = tempFile.getSize();
     ASSERT_GT (originalSize, 0);
@@ -212,8 +217,9 @@ TEST_F (FileLoggerTests, TrimFileSizeTruncatesLargeFile)
     auto trimTarget = originalSize / 2;
     FileLogger::trimFileSize (tempFile, trimTarget);
 
-    EXPECT_LE (tempFile.getSize(), trimTarget + 512);
+    EXPECT_LE (tempFile.getSize(), trimTarget);
     EXPECT_GT (tempFile.getSize(), 0);
+    EXPECT_TRUE (tempFile.loadFileAsString().contains ("line 199 "));
 }
 
 TEST_F (FileLoggerTests, TrimKeepsCompleteLinesAtTheCutoff)
@@ -270,11 +276,7 @@ TEST_F (FileLoggerTests, GetSystemLogFileFolderReturnsNonEmptyPath)
 
 TEST_F (FileLoggerTests, MaxInitialFileSizeTruncatesExistingLargeFile)
 {
-    {
-        FileLogger firstLogger (tempFile, "first session", -1);
-        for (int i = 0; i < 200; ++i)
-            firstLogger.logMessage ("padding line " + String (i) + " with some extra content to grow the file");
-    }
+    writeLargeLog();
 
     auto sizeBeforeSecondOpen = tempFile.getSize();
     ASSERT_GT (sizeBeforeSecondOpen, 1024);
@@ -283,5 +285,9 @@ TEST_F (FileLoggerTests, MaxInitialFileSizeTruncatesExistingLargeFile)
         FileLogger secondLogger (tempFile, "second session", 512);
     }
 
-    EXPECT_LE (tempFile.getSize(), sizeBeforeSecondOpen);
+    EXPECT_LT (tempFile.getSize(), sizeBeforeSecondOpen);
+    const auto content = tempFile.loadFileAsString();
+    EXPECT_FALSE (content.contains ("line 0 "));
+    EXPECT_TRUE (content.contains ("line 199 "));
+    EXPECT_TRUE (content.contains ("second session"));
 }

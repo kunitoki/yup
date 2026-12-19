@@ -136,6 +136,26 @@ protected:
     File zipFile;
 };
 
+TEST_F (ZipFileTests, NonArchiveWithPartialFirstSearchBlockHasNoEntries)
+{
+    for (const auto size : { 21, 22, 44, 45, 65 })
+    {
+        MemoryBlock data ((size_t) size, true);
+        MemoryInputStream input (data, false);
+        EXPECT_EQ (ZipFile (input).getNumEntries(), 0) << size;
+    }
+}
+
+TEST_F (ZipFileTests, FindsEndSignatureAcrossSearchBlocks)
+{
+    auto data = createZipMemoryBlock ({ "entry" });
+    data[data.getSize() - 2] = 1;
+    data.append ("x", 1);
+
+    MemoryInputStream input (data, false);
+    EXPECT_EQ (ZipFile (input).getNumEntries(), 1);
+}
+
 TEST_F (ZipFileTests, BasicZipFileFunctionality)
 {
     StringArray entryNames { "first", "second", "third" };
