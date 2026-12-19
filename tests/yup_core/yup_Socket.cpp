@@ -41,6 +41,10 @@
 
 #include <yup_core/yup_core.h>
 
+#if ! (YUP_WINDOWS || YUP_WASM)
+#include <fcntl.h>
+#endif
+
 using namespace yup;
 
 // =============================================================================
@@ -189,6 +193,28 @@ TEST (StreamingSocketTests, WaitUntilReadyTimesOutOnUnconnectedSocket)
     // Waiting on an unconnected socket should return error or timeout
     int result = socket.waitUntilReady (true, 0);
     EXPECT_NE (result, 1);
+}
+
+TEST (StreamingSocketTests, NonBlockingReadPreservesWriteMode)
+{
+    StreamingSocket listener, client;
+    ASSERT_TRUE (listener.createListener (0, "127.0.0.1"));
+    ASSERT_TRUE (client.connect ("127.0.0.1", listener.getBoundPort(), 3000));
+    std::unique_ptr<StreamingSocket> peer (listener.waitForNextConnection());
+    ASSERT_NE (peer, nullptr);
+
+    char byte = 0;
+    EXPECT_EQ (client.read (&byte, 1, false), 0);
+#if ! (YUP_WINDOWS || YUP_WASM)
+    EXPECT_EQ (fcntl (client.getRawSocketHandle(), F_GETFL) & O_NONBLOCK, 0);
+#endif
+    ASSERT_EQ (client.write ("x", 1), 1);
+    ASSERT_EQ (peer->waitUntilReady (true, 2000), 1);
+    ASSERT_EQ (peer->read (&byte, 1, false), 1);
+    EXPECT_EQ (byte, 'x');
+#if ! (YUP_WINDOWS || YUP_WASM)
+    EXPECT_EQ (fcntl (peer->getRawSocketHandle(), F_GETFL) & O_NONBLOCK, 0);
+#endif
 }
 
 TEST (StreamingSocketTests, ReadAndWriteDataOverConnection)

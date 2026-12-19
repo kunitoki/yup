@@ -78,6 +78,54 @@ TEST (ChildProcessTests, StartWithEnvironment)
 #endif
 }
 
+#if YUP_WINDOWS || YUP_MAC || YUP_LINUX || YUP_BSD
+TEST (ChildProcessTests, LaunchOptionsApplyOnlyToChild)
+{
+    const auto original = File::getCurrentWorkingDirectory();
+    TemporaryFile marker;
+    ASSERT_TRUE (marker.getFile().replaceWithText ("child output"));
+    ChildProcess::Options options;
+    options.workingDirectory = marker.getFile().getParentDirectory();
+    options.priority = ChildProcess::Priority::low;
+    ChildProcess child;
+#if YUP_WINDOWS
+    const StringArray args { "cmd", "/c", "type", marker.getFile().getFileName() };
+#else
+    const StringArray args { "cat", marker.getFile().getFileName() };
+#endif
+    ASSERT_TRUE (child.start (args, options));
+    ASSERT_TRUE (child.waitForProcessToFinish (3000));
+    EXPECT_EQ (File::getCurrentWorkingDirectory(), original);
+    char buffer[32];
+    ASSERT_EQ (child.readAvailableOutput (buffer, 5), 5);
+    EXPECT_EQ (String::fromUTF8 (buffer, 5), "child");
+    EXPECT_EQ (child.readAllProcessOutput(), " output");
+    EXPECT_EQ (child.readAvailableOutput (buffer, sizeof (buffer)), 0);
+
+    options.workingDirectory = marker.getFile();
+    EXPECT_FALSE (child.start (args, options));
+}
+#endif
+
+#if YUP_LINUX
+TEST (ChildProcessTests, LowPriorityIncreasesNiceness)
+{
+    ChildProcess normal, low;
+    ASSERT_TRUE (normal.start ("nice"));
+    const auto inherited = normal.readAllProcessOutput().trim();
+    ASSERT_TRUE (normal.waitForProcessToFinish (3000));
+    ASSERT_EQ (normal.getExitCode(), 0u);
+
+    ChildProcess::Options options;
+    options.priority = ChildProcess::Priority::low;
+    ASSERT_TRUE (low.start ("nice", options));
+    const auto adjusted = low.readAllProcessOutput().trim();
+    ASSERT_TRUE (low.waitForProcessToFinish (3000));
+    ASSERT_EQ (low.getExitCode(), 0u);
+    EXPECT_EQ (adjusted, String (jmin (19, inherited.getIntValue() + 10)));
+}
+#endif
+
 TEST (ChildProcessTests, IsRunning)
 {
 #if YUP_WINDOWS || YUP_MAC || YUP_LINUX || YUP_BSD
@@ -117,12 +165,15 @@ TEST (ChildProcessTests, Kill)
     ChildProcess p;
 
 #if YUP_WINDOWS
-    EXPECT_TRUE (p.start ("cmd /c timeout /t 30"));
+    EXPECT_TRUE (p.start ("cmd /c timeout /t 30", 0));
 #else
     EXPECT_TRUE (p.start ("sleep 30"));
 #endif
 
     EXPECT_TRUE (p.isRunning());
+
+    char byte;
+    EXPECT_EQ (p.readAvailableOutput (&byte, 1), 0);
 
     // Kill the process
     EXPECT_TRUE (p.kill());

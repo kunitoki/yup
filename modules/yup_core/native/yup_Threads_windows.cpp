@@ -461,13 +461,15 @@ void InterProcessLock::exit()
 class ChildProcess::ActiveProcess
 {
 public:
-    ActiveProcess (const String& command, int streamFlags)
+    ActiveProcess (const String& command, const Options& options)
     {
-        startProcess (command, streamFlags);
-    }
+        if (! options.environment)
+        {
+            startProcess (command, options);
+            return;
+        }
 
-    ActiveProcess (const String& command, const StringPairArray& environment, int streamFlags)
-    {
+        const auto& environment = *options.environment;
         StringArray envValues;
 
         for (const auto& key : environment.getAllKeys())
@@ -494,7 +496,7 @@ public:
 
         envString.set (currentIndex++, (TCHAR) 0);
 
-        startProcess (command, streamFlags, envString.getRawDataPointer());
+        startProcess (command, options, envString.getRawDataPointer());
     }
 
     ~ActiveProcess()
@@ -512,7 +514,7 @@ public:
             CloseHandle (writePipe);
     }
 
-    void startProcess (const String& command, int streamFlags, void* environment = nullptr)
+    void startProcess (const String& command, const Options& options, void* environment = nullptr)
     {
         SECURITY_ATTRIBUTES securityAtts = {};
         securityAtts.nLength = sizeof (securityAtts);
@@ -524,11 +526,17 @@ public:
             STARTUPINFOW startupInfo = {};
             startupInfo.cb = sizeof (startupInfo);
 
-            startupInfo.hStdOutput = (streamFlags & wantStdOut) != 0 ? writePipe : nullptr;
-            startupInfo.hStdError = (streamFlags & wantStdErr) != 0 ? writePipe : nullptr;
+            startupInfo.hStdOutput = (options.streamFlags & wantStdOut) != 0 ? writePipe : nullptr;
+            startupInfo.hStdError = (options.streamFlags & wantStdErr) != 0 ? writePipe : nullptr;
             startupInfo.dwFlags = STARTF_USESTDHANDLES;
 
-            ok = CreateProcess (nullptr, const_cast<LPWSTR> (command.toWideCharPointer()), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environment, nullptr, &startupInfo, &processInfo) != FALSE;
+            const auto& directory = options.workingDirectory.getFullPathName();
+            DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
+            if (options.priority == Priority::low)
+                flags |= BELOW_NORMAL_PRIORITY_CLASS;
+
+            ok = CreateProcess (nullptr, const_cast<LPWSTR> (command.toWideCharPointer()), nullptr, nullptr, TRUE, flags, environment,
+                                directory.isEmpty() ? nullptr : directory.toWideCharPointer(), &startupInfo, &processInfo) != FALSE;
         }
     }
 
@@ -537,7 +545,7 @@ public:
         return WaitForSingleObject (processInfo.hProcess, 0) != WAIT_OBJECT_0;
     }
 
-    int read (void* dest, int numNeeded) const noexcept
+    int read (void* dest, int numNeeded, bool block = true) const noexcept
     {
         int total = 0;
 
@@ -546,13 +554,13 @@ public:
             DWORD available = 0;
 
             if (! PeekNamedPipe ((HANDLE) readPipe, nullptr, 0, nullptr, &available, nullptr))
-                break;
+                return block || total > 0 || GetLastError() == ERROR_BROKEN_PIPE ? total : -1;
 
             const int numToDo = jmin ((int) available, numNeeded);
 
             if (available == 0)
             {
-                if (total != 0 || ! isRunning())
+                if (! block || total != 0 || ! isRunning())
                     break;
 
                 Thread::sleep (1);
@@ -560,7 +568,9 @@ public:
             else
             {
                 DWORD numRead = 0;
-                if (! ReadFile ((HANDLE) readPipe, dest, (DWORD) numToDo, &numRead, nullptr) || numRead == 0)
+                if (! ReadFile ((HANDLE) readPipe, dest, (DWORD) numToDo, &numRead, nullptr))
+                    return block || total > 0 || GetLastError() == ERROR_BROKEN_PIPE ? total : -1;
+                if (numRead == 0)
                     break;
 
                 total += (int) numRead;
@@ -593,19 +603,9 @@ private:
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActiveProcess)
 };
 
-bool ChildProcess::start (const String& command, int streamFlags)
+bool ChildProcess::start (const String& command, const Options& options)
 {
-    activeProcess.reset (new ActiveProcess (command, streamFlags));
-
-    if (! activeProcess->ok)
-        activeProcess = nullptr;
-
-    return activeProcess != nullptr;
-}
-
-bool ChildProcess::start (const String& command, const StringPairArray& environment, int streamFlags)
-{
-    activeProcess.reset (new ActiveProcess (command, environment, streamFlags));
+    activeProcess = std::make_unique<ActiveProcess> (command, options);
 
     if (! activeProcess->ok)
         activeProcess = nullptr;
@@ -641,24 +641,14 @@ static String quoteArgumentForCommandLine (const String& arg)
     return quoted;
 }
 
-bool ChildProcess::start (const StringArray& args, int streamFlags)
+bool ChildProcess::start (const StringArray& args, const Options& options)
 {
     String escaped;
 
     for (int i = 0; i < args.size(); ++i)
         escaped << quoteArgumentForCommandLine (args[i]) << ' ';
 
-    return start (escaped.trim(), streamFlags);
-}
-
-bool ChildProcess::start (const StringArray& args, const StringPairArray& environment, int streamFlags)
-{
-    String escaped;
-
-    for (int i = 0; i < args.size(); ++i)
-        escaped << quoteArgumentForCommandLine (args[i]) << ' ';
-
-    return start (escaped.trim(), environment, streamFlags);
+    return start (escaped.trim(), options);
 }
 
 } // namespace yup

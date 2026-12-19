@@ -206,7 +206,7 @@ public:
     */
     int waitUntilReady (bool readyForReading, int timeoutMsecs);
 
-    /** Reads bytes from the socket.
+    /** Reads bytes from the socket without changing the blocking mode of subsequent writes.
 
         If blockUntilSpecifiedAmountHasArrived is true, the method will block until
         maxBytesToRead bytes have been read, (or until an error occurs). If this

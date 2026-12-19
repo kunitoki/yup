@@ -246,13 +246,6 @@ static bool setSocketBlockingState (SocketHandle handle, bool shouldBlock) noexc
 #endif
 }
 
-#if ! YUP_WINDOWS
-static bool getSocketBlockingState (SocketHandle handle)
-{
-    return (fcntl (handle, F_GETFL, 0) & O_NONBLOCK) == 0;
-}
-#endif
-
 static int readSocket (SocketHandle handle,
                        void* destBuffer,
                        int maxBytesToRead,
@@ -262,10 +255,11 @@ static int readSocket (SocketHandle handle,
                        String* senderIP = nullptr,
                        int* senderPort = nullptr) noexcept
 {
-#if ! YUP_WINDOWS
-    if (blockUntilSpecifiedAmountHasArrived != getSocketBlockingState (handle))
+#if YUP_WINDOWS
+    constexpr int flags = 0;
+#else
+    const int flags = blockUntilSpecifiedAmountHasArrived ? 0 : MSG_DONTWAIT;
 #endif
-        setSocketBlockingState (handle, blockUntilSpecifiedAmountHasArrived);
 
     int bytesRead = 0;
 
@@ -281,16 +275,29 @@ static int readSocket (SocketHandle handle,
 
             if (lock.isLocked())
             {
+#if YUP_WINDOWS
+                // Winsock has no per-call MSG_DONTWAIT. Keep the socket blocking for writers.
+                if (! blockUntilSpecifiedAmountHasArrived)
+                {
+                    fd_set readable;
+                    FD_ZERO (&readable);
+                    FD_SET (handle, &readable);
+                    timeval timeout {};
+                    const auto ready = select (0, &readable, nullptr, nullptr, &timeout);
+                    if (ready <= 0)
+                        return ready;
+                }
+#endif
                 if (senderIP == nullptr || senderPort == nullptr)
                 {
-                    bytesThisTime = ::recv (handle, buffer, numToRead, 0);
+                    bytesThisTime = ::recv (handle, buffer, numToRead, flags);
                 }
                 else
                 {
                     sockaddr_in client;
                     socklen_t clientLen = sizeof (sockaddr);
 
-                    bytesThisTime = ::recvfrom (handle, buffer, numToRead, 0, (sockaddr*) &client, &clientLen);
+                    bytesThisTime = ::recvfrom (handle, buffer, numToRead, flags, (sockaddr*) &client, &clientLen);
 
                     if (bytesThisTime >= 0)
                     {

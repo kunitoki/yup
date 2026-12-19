@@ -79,7 +79,8 @@ auto stream = asset.createInputStream();   // works on every platform, incl. And
 ## Directory iteration
 
 Find children with a filter and wildcard, or iterate lazily with the
-range-based iterator.
+range-based iterator. Both default to `File::FollowSymlinks::noCycles` when
+recursing. Pass `File::FollowSymlinks::no` to avoid descending into linked directories.
 
 ```cpp
 // One-shot search

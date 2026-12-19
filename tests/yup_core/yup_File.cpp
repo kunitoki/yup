@@ -1414,6 +1414,19 @@ TEST_F (FileTests, SetReadOnlyFalseOnlyGrantsOwnerWrite)
     EXPECT_EQ (getPermissions (file), (mode_t) 0444);
 }
 
+TEST_F (FileTests, RecursiveSearchSkipsCyclesByDefault)
+{
+    const auto root = tempFolder.getChildFile ("root");
+    const auto nested = root.getChildFile ("nested");
+    ASSERT_TRUE (nested.createDirectory().wasOk());
+    ASSERT_TRUE (nested.getChildFile ("item.txt").replaceWithText ("data"));
+    ASSERT_TRUE (root.createSymbolicLink (nested.getChildFile ("back"), true));
+
+    EXPECT_EQ (root.findChildFiles (File::findFiles, true).size(), 1);
+    Array<File> results;
+    EXPECT_EQ (root.findChildFiles (results, File::findFiles, true), 1);
+}
+
 TEST_F (FileTests, SetReadOnlyRecursiveSkipsSymlinks)
 {
     const auto inside = tempFolder.getChildFile ("inside");

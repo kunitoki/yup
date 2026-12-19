@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- Added `ChildProcess::Options` for low-priority launches and working directories, and `readAvailableOutput()` for non-blocking output polling.
+- Fixed recursive file searches asserting with default symlink handling and non-blocking socket reads changing the behavior of subsequent writes.
 - Fixed UTF-16 validation reading beyond its byte limit, malformed surrogate decoding and Unicode scalar checks across UTF-8, UTF-16 and UTF-32.
 - Fixed wildcard matching with consecutive stars, negative substring search offsets, backward string reads and integer overflow in trailing numbers, padding and trimming.
 - Fixed Base64 decoding accepting misplaced padding and ignoring write failures, and `TextDiff` reading past string boundaries on large common suffixes.

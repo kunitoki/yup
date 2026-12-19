@@ -70,6 +70,28 @@ public:
         wantStdErr = 2
     };
 
+    /** Scheduling policy for a new process. */
+    enum class Priority
+    {
+        normal, /**< Use the platform's default launch priority. */
+        low     /**< Increase niceness by 10 on POSIX or use below-normal priority on Windows. */
+    };
+
+    /** Launch settings. An empty directory and an unset environment inherit the parent's values. */
+    struct Options
+    {
+        File workingDirectory;
+        Priority priority = Priority::normal;
+        int streamFlags = wantStdOut | wantStdErr;
+        std::optional<StringPairArray> environment;
+    };
+
+    /** Launches a command with the given settings, returning false if setup fails. */
+    bool start (const String& command, const Options& options);
+
+    /** Launches an executable and its arguments with the given settings, returning false if setup fails. */
+    bool start (const StringArray& arguments, const Options& options);
+
     /** Attempts to launch a child process command.
 
         The command should be the name of the executable file, followed by any arguments
@@ -106,6 +128,12 @@ public:
         process. It returns the number of bytes that were actually read.
     */
     int readProcessOutput (void* destBuffer, int numBytesToRead);
+
+    /** Reads up to numBytesToRead bytes without waiting for output.
+        Returns the number read, zero if none is available (including EOF), or -1 on error.
+        Use a single reader and drain remaining output after isRunning() becomes false.
+    */
+    int readAvailableOutput (void* destBuffer, int numBytesToRead);
 
     /** Blocks until the process has finished, and then returns its complete output
         as a string.
