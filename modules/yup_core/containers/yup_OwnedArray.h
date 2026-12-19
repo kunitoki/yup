@@ -466,6 +466,9 @@ public:
     */
     ObjectClass* set (int indexToChange, std::unique_ptr<ObjectClass> newObject, bool deleteOldElement = true)
     {
+        if (indexToChange < 0)
+            return nullptr;
+
         return set (indexToChange, newObject.release(), deleteOldElement);
     }
 
@@ -524,10 +527,13 @@ public:
             startIndex = 0;
         }
 
-        if (numElementsToAdd < 0 || startIndex + numElementsToAdd > arrayToAddFrom.size())
-            numElementsToAdd = arrayToAddFrom.size() - startIndex;
+        const auto available = arrayToAddFrom.size() - startIndex;
+        if (available <= 0)
+            return;
 
-        jassert (numElementsToAdd >= 0);
+        if (numElementsToAdd < 0 || numElementsToAdd > available)
+            numElementsToAdd = available;
+
         values.ensureAllocatedSize (values.size() + numElementsToAdd);
 
         while (--numElementsToAdd >= 0)
@@ -662,7 +668,7 @@ public:
     void removeRange (int startIndex, int numberToRemove, bool deleteObjects = true)
     {
         const ScopedLockType lock (getLock());
-        auto endIndex = jlimit (0, values.size(), startIndex + numberToRemove);
+        const auto endIndex = (int) jlimit<int64> (0, values.size(), int64 (startIndex) + numberToRemove);
         startIndex = jlimit (0, values.size(), startIndex);
         numberToRemove = endIndex - startIndex;
 
@@ -692,6 +698,9 @@ public:
     void removeLast (int howManyToRemove = 1,
                      bool deleteObjects = true)
     {
+        if (howManyToRemove <= 0)
+            return;
+
         const ScopedLockType lock (getLock());
 
         if (howManyToRemove >= values.size())

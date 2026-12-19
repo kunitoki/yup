@@ -18,6 +18,7 @@ bool has     = s.contains ("YUP");
 bool starts  = s.startsWith ("Hello");
 bool ends    = s.endsWith ("YUP");
 int  idx     = s.indexOf ("YUP");        // -1 if not found
+bool match   = s.matchesWildcard ("*YUP", false); // '*' matches zero or more characters
 
 String sub   = s.substring (7);           // "YUP"
 String slice = s.substring (0, 5);        // "Hello"
@@ -92,7 +93,9 @@ lines.sort (false);
 ## StringPairArray
 
 An ordered map of string keys to string values - handy for headers, metadata,
-and simple property sets.
+and simple property sets. Lookup ignores case by default. Pass `false` to
+the constructor for case-sensitive keys. Assignment preserves that choice.
+Equality always compares exact key/value pairs, including duplicates, in any order.
 
 ```cpp
 StringPairArray headers;
@@ -117,8 +120,11 @@ if (someId == propertyName)   // O(1) comparison
 ## Base64 & text utilities
 
 - **`Base64`** - encode/decode binary data to and from Base64 text.
+  `convertFromBase64` returns `false` for misplaced padding or a failed write.
+  Discard partial output on failure.
 - **`TextDiff`** - compute the difference between two strings.
-- **`LocalisedStrings`** - translation/localization lookup.
+- **`LocalisedStrings`** - translation/localization lookup. An explicit empty
+  translation (`"label" = ""`) returns an empty string rather than the fallback.
 - **`NewLine`** - the platform newline token for stream output.
 
 ```cpp

@@ -94,6 +94,9 @@ public:
         Transaction (Transaction&&) noexcept;
         Transaction& operator= (Transaction&&) noexcept;
 
+        /** Returns false if BEGIN failed, for example because a transaction was already active. */
+        bool isActive() const noexcept;
+
         /** Marks this transaction to be rolled back on destruction instead of committed. */
         void rollback() noexcept;
 
@@ -305,7 +308,9 @@ public:
 
     //==============================================================================
     /** Begins a new transaction and returns an RAII guard.
-        The guard commits on destruction unless rollback() is called first.
+        Check Transaction::isActive() before writing. A failed BEGIN leaves an
+        inert guard. The guard commits on destruction unless rollback() is called
+        first. A failed commit is logged and rolled back.
     */
     Transaction beginTransaction();
 
@@ -378,10 +383,16 @@ private:
             return stmt.bindNull (column);
         else if constexpr (std::is_same_v<V, bool>)
             return stmt.bindBool (column, value);
-        else if constexpr (std::is_integral_v<V> && sizeof (V) <= 4)
+        else if constexpr (std::is_integral_v<V> && std::numeric_limits<V>::digits <= std::numeric_limits<int>::digits)
             return stmt.bindInt (column, static_cast<int> (value));
         else if constexpr (std::is_integral_v<V>)
-            return stmt.bindInt64 (column, static_cast<int64_t> (value));
+        {
+            if constexpr (std::is_unsigned_v<V>)
+                if (value > (uint64) std::numeric_limits<int64>::max())
+                    return Result::fail ("Integer exceeds SQLite's signed 64-bit range");
+
+            return stmt.bindInt64 (column, static_cast<int64> (value));
+        }
         else if constexpr (std::is_floating_point_v<V>)
             return stmt.bindDouble (column, static_cast<double> (value));
         else if constexpr (std::is_same_v<V, File>)

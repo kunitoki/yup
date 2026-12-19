@@ -94,7 +94,7 @@ public:
         Two sets are considered equal if they both contain the same set of elements.
         @param other    the other set to compare with
     */
-    bool operator== (const SortedSet<ElementType>& other) const noexcept
+    bool operator== (const SortedSet& other) const noexcept
     {
         return data == other.data;
     }
@@ -103,7 +103,7 @@ public:
         Two sets are considered equal if they both contain the same set of elements.
         @param other    the other set to compare with
     */
-    bool operator!= (const SortedSet<ElementType>& other) const noexcept
+    bool operator!= (const SortedSet& other) const noexcept
     {
         return ! operator== (other);
     }
@@ -364,8 +364,9 @@ public:
                 startIndex = 0;
             }
 
-            if (numElementsToAdd < 0 || startIndex + numElementsToAdd > setToAddFrom.size())
-                numElementsToAdd = setToAddFrom.size() - startIndex;
+            const auto available = setToAddFrom.size() - startIndex;
+            if (numElementsToAdd < 0 || numElementsToAdd > available)
+                numElementsToAdd = available;
 
             if (numElementsToAdd > 0)
                 addArray (&setToAddFrom.data.getReference (startIndex), numElementsToAdd);

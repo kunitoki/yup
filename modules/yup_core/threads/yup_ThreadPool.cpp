@@ -258,7 +258,7 @@ bool ThreadPool::waitForJobToFinish (const ThreadPoolJob* job, int timeOutMs) co
 
         while (contains (job))
         {
-            if (timeOutMs >= 0 && Time::getMillisecondCounter() >= start + (uint32) timeOutMs)
+            if (timeOutMs >= 0 && Time::getMillisecondCounter() - start >= (uint32) timeOutMs)
                 return false;
 
             jobFinishedSignal.wait (2);
@@ -338,14 +338,14 @@ bool ThreadPool::removeAllJobs (bool interruptRunningJobs, int timeOutMs, Thread
         {
             auto* job = jobsToWaitFor.getUnchecked (i);
 
-            if (! isJobRunning (job))
+            if (! contains (job))
                 jobsToWaitFor.remove (i);
         }
 
         if (jobsToWaitFor.size() == 0)
             break;
 
-        if (timeOutMs >= 0 && Time::getMillisecondCounter() >= start + (uint32) timeOutMs)
+        if (timeOutMs >= 0 && Time::getMillisecondCounter() - start >= (uint32) timeOutMs)
             return false;
 
         jobFinishedSignal.wait (20);

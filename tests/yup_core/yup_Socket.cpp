@@ -121,6 +121,23 @@ TEST (StreamingSocketTests, CreateListenerAssignsPort)
     EXPECT_NE (server.getBoundPort(), 0);
 }
 
+TEST (StreamingSocketTests, ClientBindingSurvivesConnectAndIdentifiesPeer)
+{
+    StreamingSocket server;
+    ASSERT_TRUE (server.createListener (0, "127.0.0.1"));
+    EXPECT_EQ (server.getPort(), server.getBoundPort());
+    StreamingSocket client;
+    ASSERT_TRUE (client.bindToPort (0, "127.0.0.1"));
+    const auto local = client.getBoundPort();
+    ASSERT_GT (local, 0);
+    ASSERT_TRUE (client.connect ("127.0.0.1", server.getBoundPort(), 1000));
+    EXPECT_EQ (client.getBoundPort(), local);
+    std::unique_ptr<StreamingSocket> peer (server.waitForNextConnection());
+    ASSERT_NE (peer, nullptr);
+    EXPECT_EQ (peer->getPort(), local);
+    EXPECT_EQ (peer->getBoundPort(), server.getBoundPort());
+}
+
 TEST (StreamingSocketTests, ConnectToListener)
 {
     StreamingSocket server;
@@ -283,6 +300,18 @@ TEST (DatagramSocketTests, SendAndReceiveLoopback)
 
     EXPECT_EQ (bytesRead, (int) sizeof (recvData));
     EXPECT_EQ (recvData, (int) 0xdeadbeef);
+}
+
+TEST (DatagramSocketTests, EmptyNonBlockingReadDoesNotInventASender)
+{
+    DatagramSocket receiver;
+    ASSERT_TRUE (receiver.bindToPort (0, "127.0.0.1"));
+    char byte;
+    String address ("unchanged");
+    int port = -1;
+    EXPECT_EQ (receiver.read (&byte, 1, false, address, port), 0);
+    EXPECT_EQ (address, "unchanged");
+    EXPECT_EQ (port, -1);
 }
 
 TEST (DatagramSocketTests, SendAndReceiveWithSenderInfo)

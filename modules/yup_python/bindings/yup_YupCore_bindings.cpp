@@ -1669,6 +1669,7 @@ void registerYupCoreBindings (py::module_& m)
         .export_values();
 
     classGZIPCompressorOutputStream
+        .def ("finish", &GZIPCompressorOutputStream::finish)
         .def (py::init<OutputStream&, int, int>(), "destStream"_a, "compressionLevel"_a = -1, "windowBits"_a = 0, py::keep_alive<1, 2>())
         .def (py::init ([] (OutputStream* destStream, int compressionLevel, bool deleteDestStreamWhenDestroyed, int windowBits)
         {

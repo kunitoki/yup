@@ -48,6 +48,61 @@ TEST (MemoryOutputStreamTests, WriteTextUtf16SupportsFullUnicodeCodepoints)
     }
 }
 
+TEST (MemoryOutputStreamTests, RejectedUtf16HeaderFailsEvenForEmptyText)
+{
+    char buffer[1];
+    MemoryOutputStream output (buffer, sizeof (buffer));
+    EXPECT_FALSE (output.writeText ({}, true, true, nullptr));
+    EXPECT_EQ (output.getDataSize(), 0u);
+}
+
+TEST (MemoryOutputStreamTests, NegativeSeekLeavesWritePositionUnchanged)
+{
+    MemoryOutputStream output;
+    output.writeInt (123);
+    ASSERT_TRUE (output.setPosition (1));
+    EXPECT_FALSE (output.setPosition (-1));
+    EXPECT_EQ (output.getPosition(), 1);
+}
+
+TEST (MemoryOutputStreamTests, CopyStopsAtFirstRejectedChunk)
+{
+    MemoryBlock data (3 * 8192, true);
+    MemoryInputStream input (data, false);
+    char small[4];
+    MemoryOutputStream rejected (small, sizeof (small));
+    EXPECT_EQ (rejected.writeFromInputStream (input, 8), 0);
+    EXPECT_EQ (rejected.getDataSize(), 0u);
+
+    input.setPosition (0);
+    char buffer[8192];
+    MemoryOutputStream partial (buffer, sizeof (buffer));
+    EXPECT_EQ (partial.writeFromInputStream (input, -1), 8192);
+    EXPECT_EQ (partial.getDataSize(), 8192u);
+    EXPECT_EQ (input.getPosition(), 2 * 8192);
+}
+
+TEST (MemoryOutputStreamTests, SelfWritesSurviveGrowthAndOverlap)
+{
+    MemoryOutputStream output (7);
+    ASSERT_TRUE (output.write ("abcdef", 6));
+    output << output;
+    ASSERT_EQ (output.toUTF8(), "abcdefabcdef");
+    ASSERT_TRUE (output.setPosition (1));
+    ASSERT_TRUE (output.write (output.getData(), 5));
+    EXPECT_EQ (output.toUTF8(), "aabcdeabcdef");
+}
+
+TEST (MemoryOutputStreamTests, OversizedWritePreservesExistingData)
+{
+    char bytes[4] {};
+    MemoryOutputStream output (bytes, sizeof (bytes));
+    ASSERT_TRUE (output.writeByte ('x'));
+    EXPECT_FALSE (output.writeRepeatedByte (0, std::numeric_limits<size_t>::max()));
+    EXPECT_EQ (output.getPosition(), 1);
+    EXPECT_EQ (bytes[0], 'x');
+}
+
 TEST (MemoryOutputStreamTests, DefaultConstructedIsEmpty)
 {
     MemoryOutputStream stream;
@@ -154,6 +209,20 @@ protected:
         int remaining = 10;
     };
 };
+
+TEST_F (MemoryOutputStreamDeclaredSizeTests, UnderreportedLengthDoesNotLimitCopy)
+{
+    struct ShortEstimate : DeclaredSizeInputStream
+    {
+        int64 getTotalLength() override { return 2; }
+    };
+
+    ShortEstimate input;
+    MemoryOutputStream out;
+    EXPECT_EQ (out.writeFromInputStream (input, 6), 6);
+    EXPECT_EQ (out.writeFromInputStream (input, -1), 4);
+    EXPECT_EQ (out.getDataSize(), 10u);
+}
 
 TEST_F (MemoryOutputStreamDeclaredSizeTests, WriteFromInputDoesNotPreallocateDeclaredSize)
 {

@@ -44,11 +44,12 @@ class GZIPCompressorOutputStream::GZIPCompressorHelper
 {
 public:
     GZIPCompressorHelper (int compressionLevel, int windowBits)
-        : compLevel ((compressionLevel < 0 || compressionLevel > 9) ? -1 : compressionLevel)
     {
         zerostruct (stream);
 
+        const auto compLevel = (compressionLevel < 0 || compressionLevel > 9) ? -1 : compressionLevel;
         streamIsValid = (deflateInit2 (&stream, compLevel, Z_DEFLATED, windowBits != 0 ? windowBits : MAX_WBITS, 8, strategy) == Z_OK);
+        failed = ! streamIsValid;
     }
 
     ~GZIPCompressorHelper()
@@ -63,20 +64,24 @@ public:
         // no longer continue to write data to it!
         jassert (! finished);
 
-        while (dataSize > 0)
-            if (! doNextBlock (data, dataSize, out, Z_NO_FLUSH))
-                return false;
+        if (finished)
+            return false;
 
-        return true;
+        while (! failed && dataSize > 0)
+            failed = ! doNextBlock (data, dataSize, out, Z_NO_FLUSH);
+
+        return ! failed;
     }
 
-    void finish (OutputStream& out)
+    bool finish (OutputStream& out)
     {
         const uint8* data = nullptr;
         size_t dataSize = 0;
 
-        while (! finished)
-            doNextBlock (data, dataSize, out, Z_FINISH);
+        while (! failed && ! finished)
+            failed = ! doNextBlock (data, dataSize, out, Z_FINISH);
+
+        return ! failed;
     }
 
 private:
@@ -86,42 +91,26 @@ private:
     };
 
     z_stream stream;
-    const int compLevel;
-    bool isFirstDeflate = true, streamIsValid = false, finished = false;
+    bool failed = false, streamIsValid = false, finished = false;
     Bytef buffer[32768];
 
     bool doNextBlock (const uint8*& data, size_t& dataSize, OutputStream& out, const int flushMode)
     {
-        if (streamIsValid)
-        {
-            stream.next_in = const_cast<uint8*> (data);
-            stream.next_out = buffer;
-            stream.avail_in = (z_uInt) dataSize;
-            stream.avail_out = (z_uInt) sizeof (buffer);
+        const auto chunk = (z_uInt) jmin (dataSize, (size_t) std::numeric_limits<z_uInt>::max());
+        stream.next_in = const_cast<uint8*> (data);
+        stream.next_out = buffer;
+        stream.avail_in = chunk;
+        stream.avail_out = (z_uInt) sizeof (buffer);
 
-            auto result = isFirstDeflate ? deflateParams (&stream, compLevel, strategy)
-                                         : deflate (&stream, flushMode);
-            isFirstDeflate = false;
+        const auto result = deflate (&stream, flushMode);
+        finished = result == Z_STREAM_END;
+        if (! finished && result != Z_OK)
+            return false;
 
-            switch (result)
-            {
-                case Z_STREAM_END:
-                    finished = true;
-                    YUP_FALLTHROUGH
-                case Z_OK:
-                {
-                    data += dataSize - stream.avail_in;
-                    dataSize = stream.avail_in;
-                    auto bytesDone = (ssize_t) sizeof (buffer) - (ssize_t) stream.avail_out;
-                    return bytesDone <= 0 || out.write (buffer, (size_t) bytesDone);
-                }
-
-                default:
-                    break;
-            }
-        }
-
-        return false;
+        data = stream.next_in;
+        dataSize -= chunk - stream.avail_in;
+        const auto bytesDone = sizeof (buffer) - stream.avail_out;
+        return bytesDone == 0 || out.write (buffer, bytesDone);
     }
 
     YUP_DECLARE_NON_COPYABLE (GZIPCompressorHelper)
@@ -147,8 +136,14 @@ GZIPCompressorOutputStream::~GZIPCompressorOutputStream()
 
 void GZIPCompressorOutputStream::flush()
 {
-    helper->finish (*destStream);
+    finish();
+}
+
+bool GZIPCompressorOutputStream::finish()
+{
+    const auto ok = helper->finish (*destStream);
     destStream->flush();
+    return ok;
 }
 
 bool GZIPCompressorOutputStream::write (const void* destBuffer, size_t howMany)

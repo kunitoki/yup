@@ -59,11 +59,13 @@ def test_seek_past_subregion_end():
     source_stream = yup.MemoryInputStream(source_data, False)
     subregion_stream = yup.SubregionStream(source_stream, 5, 11, False)
 
-    # Act: Seek past the end of the subregion
-    seek_result = subregion_stream.setPosition(100)  # Far past the subregion
+    # Past the subregion but still within the source.
+    assert subregion_stream.setPosition(12)
+    assert subregion_stream.isExhausted()
 
-    assert seek_result # Assuming setPosition returns success status
-    assert subregion_stream.getPosition() == 16
+    # The source rejects a seek past its own end without moving.
+    assert not subregion_stream.setPosition(100)
+    assert subregion_stream.getPosition() == 12
 
 #==================================================================================================
 

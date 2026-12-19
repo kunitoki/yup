@@ -376,7 +376,7 @@ public:
     /** Returns true if the given unicode character can be represented in this encoding. */
     static bool canRepresent (yup_wchar character) noexcept
     {
-        return ((uint32) character) < (uint32) 0x10ffff;
+        return CharPointer_UTF8::canRepresent (character);
     }
 
     /** Returns true if this data contains a valid string in this encoding. */

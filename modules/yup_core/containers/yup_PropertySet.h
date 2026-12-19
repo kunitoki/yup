@@ -206,6 +206,8 @@ public:
         Make sure that you don't delete the fallback set while it's still being used by
         another set! To remove the fallback set, just call this method with a null pointer.
 
+        A fallback that would form a cycle is ignored.
+
         @see getFallbackPropertySet
     */
     void setFallbackPropertySet (PropertySet* fallbackProperties) noexcept;
@@ -213,13 +215,20 @@ public:
     /** Returns the fallback property set.
         @see setFallbackPropertySet
     */
-    PropertySet* getFallbackPropertySet() const noexcept { return fallbackProperties; }
+    PropertySet* getFallbackPropertySet() const noexcept
+    {
+        const ScopedLock sl (lock);
+        return fallbackProperties;
+    }
 
 protected:
     /** Subclasses can override this to be told when one of the properties has been changed. */
     virtual void propertyChanged();
 
 private:
+    bool wouldCreateCycle (const PropertySet* fallback) const noexcept;
+    PropertySet& assign (PropertySet snapshot);
+
     StringPairArray properties;
     PropertySet* fallbackProperties;
     CriticalSection lock;

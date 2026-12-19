@@ -1148,6 +1148,7 @@ int String::indexOf (int startIndex, StringRef other) const noexcept
     if (other.isEmpty())
         return -1;
 
+    startIndex = jmax (0, startIndex);
     auto t = text;
 
     for (int i = startIndex; --i >= 0;)
@@ -1162,11 +1163,12 @@ int String::indexOf (int startIndex, StringRef other) const noexcept
     return found >= 0 ? found + startIndex : found;
 }
 
-int String::indexOfIgnoreCase (const int startIndex, StringRef other) const noexcept
+int String::indexOfIgnoreCase (int startIndex, StringRef other) const noexcept
 {
     if (other.isEmpty())
         return -1;
 
+    startIndex = jmax (0, startIndex);
     auto t = text;
 
     for (int i = startIndex; --i >= 0;)
@@ -1190,13 +1192,10 @@ int String::lastIndexOf (StringRef other) const noexcept
 
         if (i >= 0)
         {
-            for (auto n = text + i; i >= 0; --i)
-            {
-                if (n.compareUpTo (other.text, len) == 0)
+            auto n = text + (i + 1);
+            for (; i >= 0; --i)
+                if ((--n).compareUpTo (other.text, len) == 0)
                     return i;
-
-                --n;
-            }
         }
     }
 
@@ -1212,13 +1211,10 @@ int String::lastIndexOfIgnoreCase (StringRef other) const noexcept
 
         if (i >= 0)
         {
-            for (auto n = text + i; i >= 0; --i)
-            {
-                if (n.compareIgnoreCaseUpTo (other.text, len) == 0)
+            auto n = text + (i + 1);
+            for (; i >= 0; --i)
+                if ((--n).compareIgnoreCaseUpTo (other.text, len) == 0)
                     return i;
-
-                --n;
-            }
         }
     }
 
@@ -1307,45 +1303,40 @@ bool String::containsWholeWordIgnoreCase (StringRef wordToLookFor) const noexcep
 }
 
 //==============================================================================
-template <typename CharPointer>
-struct WildCardMatcher
-{
-    static bool matches (CharPointer wildcard, CharPointer test, const bool ignoreCase) noexcept
-    {
-        for (;;)
-        {
-            auto wc = wildcard.getAndAdvance();
-
-            if (wc == '*')
-                return wildcard.isEmpty() || matchesAnywhere (wildcard, test, ignoreCase);
-
-            if (! characterMatches (wc, test.getAndAdvance(), ignoreCase))
-                return false;
-
-            if (wc == 0)
-                return true;
-        }
-    }
-
-    static bool characterMatches (const yup_wchar wc, const yup_wchar tc, const bool ignoreCase) noexcept
-    {
-        return (wc == tc) || (wc == '?' && tc != 0)
-            || (ignoreCase && CharacterFunctions::toLowerCase (wc) == CharacterFunctions::toLowerCase (tc));
-    }
-
-    static bool matchesAnywhere (const CharPointer wildcard, CharPointer test, const bool ignoreCase) noexcept
-    {
-        for (; ! test.isEmpty(); ++test)
-            if (matches (wildcard, test, ignoreCase))
-                return true;
-
-        return false;
-    }
-};
-
 bool String::matchesWildcard (StringRef wildcard, const bool ignoreCase) const noexcept
 {
-    return WildCardMatcher<CharPointerType>::matches (wildcard.text, text, ignoreCase);
+    auto pattern = wildcard.text;
+    auto input = text;
+    auto retry = text;
+    CharPointerType afterStar (nullptr);
+
+    while (! input.isEmpty())
+    {
+        const auto c = *pattern;
+        if (c == '*')
+        {
+            afterStar = ++pattern;
+            retry = input;
+        }
+        else if (c == '?' || c == *input || (ignoreCase && pattern.toLowerCase() == input.toLowerCase()))
+        {
+            ++pattern;
+            ++input;
+        }
+        else if (afterStar.getAddress() != nullptr)
+        {
+            // Let the most recent star consume one more character.
+            pattern = afterStar;
+            input = ++retry;
+        }
+        else
+            return false;
+    }
+
+    while (*pattern == '*')
+        ++pattern;
+
+    return pattern.isEmpty();
 }
 
 //==============================================================================
@@ -1370,7 +1361,7 @@ String String::paddedLeft (const yup_wchar padCharacter, int minimumLength) cons
     auto extraChars = minimumLength;
     auto end = text;
 
-    while (! end.isEmpty())
+    while (extraChars > 0 && ! end.isEmpty())
     {
         --extraChars;
         ++end;
@@ -1397,7 +1388,7 @@ String String::paddedRight (const yup_wchar padCharacter, int minimumLength) con
     auto extraChars = minimumLength;
     CharPointerType end (text);
 
-    while (! end.isEmpty())
+    while (extraChars > 0 && ! end.isEmpty())
     {
         --extraChars;
         ++end;
@@ -1762,6 +1753,9 @@ String String::substring (int start) const
 
 String String::dropLastCharacters (const int numberToDrop) const
 {
+    if (numberToDrop <= 0)
+        return *this;
+
     return String (text, (size_t) jmax (0, length() - numberToDrop));
 }
 
@@ -2140,25 +2134,21 @@ double String::getDoubleValue() const noexcept { return text.getDoubleValue(); }
 
 int String::getTrailingIntValue() const noexcept
 {
-    int n = 0;
-    int mult = 1;
+    uint32 n = 0;
+    uint32 mult = 1;
     auto t = text.findTerminatingNull();
 
-    while (--t >= text)
+    while (t > text)
     {
-        if (! t.isDigit())
-        {
-            if (*t == '-')
-                n = -n;
+        const auto c = *--t;
+        if (c < '0' || c > '9')
+            return (int) (c == '-' ? 0u - n : n);
 
-            break;
-        }
-
-        n += (int) (((yup_wchar) mult) * (*t - '0'));
+        n += mult * (uint32) (c - '0');
         mult *= 10;
     }
 
-    return n;
+    return (int) n;
 }
 
 static const char hexDigits[] = "0123456789abcdef";
