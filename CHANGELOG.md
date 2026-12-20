@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### UI
 
+- Fixed `Component` callbacks accessing deleted parents or children, skipping siblings during enablement changes and losing captures in synchronous change notifications.
 - **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
 - YUI state machines drive styles and animations from model values, and `PageSlot` opens runtime `.yui` panels with Back history.
 - YUI drawing `text` supports `maxLength`, `maxWidth` and ellipses at the start, middle or end.

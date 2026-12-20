@@ -2433,18 +2433,17 @@ protected:
         if (notification == dontSendNotification)
             return;
 
-        auto notificationSender = [function = std::forward<F> (function), bailOutChecker = BailOutChecker (this)]
+        if (notification != sendNotificationAsync && MessageManager::getInstance()->isThisTheMessageThread())
         {
-            if (bailOutChecker.shouldBailOut())
-                return;
-
             function();
-        };
+            return;
+        }
 
-        if (notification == sendNotificationAsync || ! MessageManager::getInstance()->isThisTheMessageThread())
-            MessageManager::callAsync (std::move (notificationSender));
-        else
-            function();
+        MessageManager::callAsync ([function = std::forward<F> (function), bailOutChecker = BailOutChecker (this)]
+        {
+            if (! bailOutChecker.shouldBailOut())
+                function();
+        });
     }
 
 private:
