@@ -954,6 +954,10 @@ box with its name when it names none. `placeholder: none;` leaves it unpainted.
 
 ## Repeating components
 
+The `repeat` and `if` headers define their ranges, lists and conditions. Put
+properties on the components inside the block, not on the block itself:
+members such as `from:`, `list:` or `condition:` cannot redefine the header.
+
 `repeat name in from .. to { ... }` makes the components it holds once for
 each integer from `from` to `to - 1`, where it is written among the children
 of its parent:

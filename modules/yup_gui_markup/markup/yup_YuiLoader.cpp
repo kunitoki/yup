@@ -43,7 +43,8 @@ YuiLoader::YuiLoader (YuiDocument& documentToLoad)
 
 YuiLoader::~YuiLoader()
 {
-    document.setAssetReader (nullptr);
+    if (document.assetLoader == this)
+        document.setAssetReader (nullptr);
 }
 
 //==============================================================================
@@ -51,7 +52,7 @@ Result YuiLoader::loadFile (const File& fileToLoad)
 {
     file = fileToLoad;
     resourcePath = {};
-    findResource = nullptr;
+    resourceFinder.reset();
     overrides.clear();
     document.setBaseDirectory (fileToLoad != File() ? fileToLoad.getParentDirectory() : File());
 
@@ -62,7 +63,7 @@ Result YuiLoader::loadResource (const String& path, ResourceFinder finder)
 {
     file = File();
     resourcePath = detail::normalizeYuiPath (path);
-    findResource = std::move (finder);
+    resourceFinder = finder ? std::make_shared<ResourceFinder> (std::move (finder)) : nullptr;
     overrides.clear();
     document.setBaseDirectory ({});
 
@@ -78,17 +79,23 @@ Result YuiLoader::reloadFromString (const String& text)
 
 Result YuiLoader::reload()
 {
+    const WeakReference<YuiLoader> self (this);
+
     // Before the load, so that what it creates reads the assets as they are now and isn't told about them again
     reportChangedAssets();
+    if (self == nullptr)
+        return Result::fail ("Loader destroyed before the document could load");
 
     loadedFiles.clear();
 
     const auto mainPath = getMainPath();
     const auto text = resolve (mainPath);
+    if (self == nullptr)
+        return Result::fail ("Loader destroyed while resolving the document");
 
     const auto resolveImport = [this] (const String& path)
     {
-        if (file == File() && findResource != nullptr)
+        if (resourceFinder != nullptr)
             return resolve (detail::resolveRelativeYuiPath (resourcePath, path));
 
         return resolve (detail::normalizeYuiPath (path));
@@ -103,12 +110,17 @@ Result YuiLoader::reload()
     else
         parsed.diagnostics.push_back ({ .message = "Can't load '" + (file != File() ? file.getFullPathName() : resourcePath) + "'" });
 
+    if (self == nullptr)
+        return Result::fail ("Loader destroyed while resolving imports");
+
     const auto result = document.load (parsed);
+    if (self == nullptr)
+        return result;
 
     watchFiles();
 
-    if (onLoad != nullptr)
-        onLoad (result);
+    if (auto callback = onLoad)
+        callback (result);
 
     return result;
 }
@@ -139,18 +151,23 @@ std::optional<String> YuiLoader::getLoadedText (const String& path) const
 // Loads the source the loader was just given
 Result YuiLoader::loadSource()
 {
-    document.setAssetReader ([this] (const String& assetPath)
+    const WeakReference<YuiLoader> self (this);
+    document.setAssetReader ([self] (const String& assetPath)
     {
-        return readAsset (assetPath);
+        return self != nullptr ? self->readAsset (assetPath) : std::nullopt;
     });
-    document.loaderReadsAssets = true;
+    document.assetLoader = this;
     // Page paths are relative to the main file. findAsset adds the resource directory once.
     document.pagePath = getMainPath().fromLastOccurrenceOf ("/", false, false);
 
     // A load is in place, so what it keeps still has the assets of the source before: it is told about every one that
     // was read, before the load as a reload tells. The ones read again are then remembered for this source
     for (const auto& asset : std::exchange (loadedAssets, {}))
+    {
         document.notifyAssetChanged (asset.path);
+        if (self == nullptr)
+            return Result::fail ("Loader destroyed before the document could load");
+    }
 
     return reload();
 }
@@ -168,7 +185,7 @@ std::optional<String> YuiLoader::resolve (const String& path)
         if (existing.path == normalized)
             return existing.text;
 
-    auto& loaded = loadedFiles.emplace_back();
+    LoadedFile loaded;
     loaded.path = normalized;
 
     if (const auto foundOverride = overrides.find (normalized); foundOverride != overrides.end())
@@ -180,21 +197,24 @@ std::optional<String> YuiLoader::resolve (const String& path)
         loaded.file = file.getParentDirectory().getChildFile (normalized);
         loaded.text = readYuiFile (loaded.file);
     }
-    else if (findResource != nullptr)
+    else if (const auto finder = resourceFinder)
     {
+        const WeakReference<YuiLoader> self (this);
         std::size_t size = 0;
-
-        if (const auto* data = findResource (normalized.toRawUTF8(), size))
+        const auto* data = (*finder) (normalized.toRawUTF8(), size);
+        if (self == nullptr)
+            return std::nullopt;
+        if (data != nullptr)
             loaded.text = String::fromUTF8 (reinterpret_cast<const char*> (data), static_cast<int> (size));
     }
 
-    return loaded.text;
+    return loadedFiles.emplace_back (std::move (loaded)).text;
 }
 
 // The asset as the source has it now: it changed when this isn't what is remembered of it
 YuiLoader::LoadedAsset YuiLoader::findAsset (const String& path) const
 {
-    const auto isResource = file == File() && findResource != nullptr;
+    const auto isResource = resourceFinder != nullptr;
 
     LoadedAsset asset;
     asset.path = path;
@@ -251,11 +271,12 @@ std::optional<MemoryBlock> YuiLoader::readAsset (const String& path)
         return asset.file.loadFileAsData (bytes) ? std::optional<MemoryBlock> (std::move (bytes)) : std::nullopt;
     }
 
-    if (findResource == nullptr)
+    const auto finder = resourceFinder;
+    if (finder == nullptr)
         return std::nullopt;
 
     std::size_t size = 0;
-    const auto* data = findResource (asset.sourcePath.toRawUTF8(), size);
+    const auto* data = (*finder) (asset.sourcePath.toRawUTF8(), size);
 
     return data != nullptr ? std::optional<MemoryBlock> (MemoryBlock (data, size)) : std::nullopt;
 }
@@ -277,8 +298,13 @@ bool YuiLoader::reportChangedAssets()
     }
 
     // Told after the loop: what is told reads assets, and one read for the first time adds to those remembered
+    const WeakReference<YuiLoader> self (this);
     for (const auto& path : changed)
+    {
         document.notifyAssetChanged (path);
+        if (self == nullptr)
+            return false;
+    }
 
     return ! changed.isEmpty();
 }

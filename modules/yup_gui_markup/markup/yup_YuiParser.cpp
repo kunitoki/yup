@@ -249,7 +249,7 @@ private:
         transaction.setProperty ("name", parseIdentifier ("Expected the name of the palette"));
         expect ("{");
 
-        StringArray properties;
+        StringArray properties { "name" };
 
         while (nextMember())
         {
@@ -666,7 +666,7 @@ private:
             else if (label == "to")
                 at = 1.0;
             else if (percentage.containsAnyOf ("0123456789") && percentage.containsOnly ("0123456789.") && percentage.indexOfChar ('.') == percentage.lastIndexOfChar ('.'))
-                at = percentage.getDoubleValue() / 100.0;
+                at = (percentage + "e-2").getDoubleValue();
             else
                 throw Error { start, "Expected 'from', 'to' or a percentage" };
 
@@ -884,8 +884,13 @@ private:
             }
             else
             {
-                if (properties.contains (name))
+                if (element.hasProperty (name) || properties.contains (name))
                     throw Error { start, "The property '" + name + "' is already set" };
+
+                // Even an omitted header field would change how the writer interprets the block.
+                if (((name == "list" || name == "index" || name == "from" || name == "to") && element.getType() == Identifier ("repeat"))
+                    || ((name == "condition" || name == "else") && element.getType() == Identifier ("if")))
+                    throw Error { start, "The property '" + name + "' belongs in the block header" };
 
                 if (match ("<=>"))
                 {

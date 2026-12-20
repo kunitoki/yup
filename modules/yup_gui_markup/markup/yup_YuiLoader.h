@@ -187,7 +187,7 @@ public:
     bool isWatching() const noexcept;
 
     //==============================================================================
-    /** Called after each load, including the reloads started by watching, with its result. */
+    /** Called after each load, including reloads started by watching, if the loader survives the document callbacks. */
     std::function<void (const Result&)> onLoad;
 
 private:
@@ -230,7 +230,7 @@ private:
     YuiDocument& document;
     File file;
     String resourcePath;
-    ResourceFinder findResource;
+    std::shared_ptr<ResourceFinder> resourceFinder;
     std::map<String, String> overrides;
     std::vector<LoadedFile> loadedFiles;
     std::vector<LoadedAsset> loadedAssets;
@@ -239,6 +239,7 @@ private:
     std::shared_ptr<Watchdog> watchdog;
 #endif
 
+    YUP_DECLARE_WEAK_REFERENCEABLE (YuiLoader)
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YuiLoader)
 };
 

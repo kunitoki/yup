@@ -711,6 +711,118 @@ TEST_F (YuiLoaderTests, AnOverrideWinsOverTheAssetOfTheSource)
     EXPECT_EQ (textOf (document.readAsset ("fx/crt.frag")), "unsaved");
 }
 
+TEST_F (YuiLoaderTests, DocumentListenersCanReleaseTheLoaderDuringSuccessfulAndFailedLoads)
+{
+    struct Listener final : YuiDocument::Listener
+    {
+        void documentLoaded (YuiDocument&, const Result&) override { loader.reset(); }
+        std::unique_ptr<YuiLoader> loader;
+    };
+
+    YuiDocument document;
+    Listener listener;
+    document.addListener (&listener);
+    for (const bool valid : { true, false })
+    {
+        listener.loader = std::make_unique<YuiLoader> (document);
+        listener.loader->onLoad = [] (const Result&) { ADD_FAILURE() << "Loader was already released"; };
+        const auto result = listener.loader->reloadFromString (valid ? "Component {}" : "Component {");
+        EXPECT_EQ (result.wasOk(), valid);
+        EXPECT_EQ (listener.loader, nullptr);
+    }
+    document.removeListener (&listener);
+}
+
+TEST_F (YuiLoaderTests, ReleasingTheLoaderDuringAnAssetNotificationStopsTheLoad)
+{
+    struct Listener final : YuiDocument::Listener
+    {
+        void documentLoaded (YuiDocument&, const Result&) override { ADD_FAILURE() << "Load should have stopped"; }
+        void documentAssetChanged (YuiDocument&, const String&) override
+        {
+            ++assets;
+            loader.reset();
+        }
+
+        std::unique_ptr<YuiLoader> loader;
+        int assets = 0;
+    };
+
+    for (const bool switchSource : { false, true })
+    {
+        YuiDocument document;
+        Listener listener;
+        listener.loader = std::make_unique<YuiLoader> (document);
+        ASSERT_TRUE (listener.loader->loadFile (folder.getChildFile ("ui.yui")).wasOk());
+        for (const auto* path : { "one.frag", "two.frag" })
+        {
+            (void) document.readAsset (path);
+            listener.loader->setOverride (path, "changed");
+        }
+
+        document.addListener (&listener);
+        const auto result = switchSource ? listener.loader->loadResource ("ui.yui", &findResource)
+                                         : listener.loader->reload();
+        document.removeListener (&listener);
+        EXPECT_TRUE (result.failed());
+        EXPECT_EQ (listener.assets, 1);
+        EXPECT_EQ (listener.loader, nullptr);
+    }
+}
+
+TEST_F (YuiLoaderTests, ResourceFinderKeepsItsStateAcrossImports)
+{
+    YuiDocument document;
+    YuiLoader loader (document);
+    const auto result = loader.loadResource ("ui.yui", [calls = 0] (const char* path, std::size_t& size) mutable
+    {
+        EXPECT_EQ (String (path), ++calls == 1 ? "ui.yui" : "style.yui");
+        return findResource (path, size);
+    });
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_DOUBLE_EQ (getTrackWidth (document), 3.0);
+}
+
+TEST_F (YuiLoaderTests, ResourceFinderCanReleaseTheLoaderDuringImport)
+{
+    YuiDocument document;
+    auto loader = std::make_unique<YuiLoader> (document);
+    const auto result = loader->loadResource ("ui.yui", [&loader] (const char* path, std::size_t& size)
+    {
+        if (String (path) == "style.yui")
+            loader.reset();
+
+        return findResource (path, size);
+    });
+
+    EXPECT_TRUE (result.failed());
+    EXPECT_EQ (loader, nullptr);
+    EXPECT_EQ (document.getRoot(), nullptr);
+}
+
+TEST_F (YuiLoaderTests, OnlyTheCurrentReaderIsRemovedWithItsLoader)
+{
+    YuiDocument document;
+    const auto custom = [] (const String&) { return MemoryBlock ("custom", 6); };
+    document.setAssetReader (custom);
+    {
+        YuiLoader unused (document);
+    }
+    EXPECT_EQ (textOf (document.readAsset ("custom.frag")), "custom");
+
+    auto first = std::make_unique<YuiLoader> (document);
+    auto second = std::make_unique<YuiLoader> (document);
+    ASSERT_TRUE (first->loadFile (folder.getChildFile ("ui.yui")).wasOk());
+    ASSERT_TRUE (second->loadResource ("ui/panel.yui", &findPanelResource).wasOk());
+    first.reset();
+    EXPECT_EQ (textOf (document.readAsset ("fx/crt.frag")), "void main() {}");
+
+    document.setAssetReader (custom);
+    second.reset();
+    EXPECT_EQ (textOf (document.readAsset ("custom.frag")), "custom");
+}
+
 TEST_F (YuiLoaderTests, ServesTheAssetsOfTheSourceLoadedLastAndNoneOnceDestroyed)
 {
     write ("fx/crt.frag", "from the folder");

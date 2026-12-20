@@ -38,10 +38,19 @@ class SliderTest : public ::testing::Test
 protected:
     void SetUp() override
     {
+        oldTheme = ApplicationTheme::getGlobalTheme();
+        ApplicationTheme::setGlobalTheme (new ApplicationTheme());
         slider = std::make_unique<Slider> (Slider::LinearVertical, "testSlider");
         slider->setBounds (0, 0, 200, 30);
     }
 
+    void TearDown() override
+    {
+        slider.reset();
+        ApplicationTheme::setGlobalTheme (oldTheme);
+    }
+
+    ApplicationTheme::Ptr oldTheme;
     std::unique_ptr<Slider> slider;
 };
 
@@ -87,6 +96,45 @@ TEST_F (SliderTest, SetValueWithNotificationCallback)
     slider->setValue (5.0, sendNotification);
     EXPECT_EQ (1, callCount);
     EXPECT_DOUBLE_EQ (5.0, lastValue);
+}
+
+TEST_F (SliderTest, ValueHooksCanDeleteTheSlider)
+{
+    struct DeletingSlider : Slider
+    {
+        using Slider::Slider;
+        std::unique_ptr<Slider>* owner = nullptr;
+        void valueChanged() override { owner->reset(); }
+        void minValueChanged() override { owner->reset(); }
+        void maxValueChanged() override { owner->reset(); }
+    };
+
+    for (auto notification : { sendNotification, sendNotificationAsync })
+    {
+#if ! YUP_MODAL_LOOPS_PERMITTED
+        if (notification == sendNotificationAsync)
+            continue;
+#endif
+        for (int thumb = 0; thumb < 3; ++thumb)
+        {
+            auto control = std::make_unique<DeletingSlider> (Slider::TwoValueHorizontal);
+            control->owner = &slider;
+            slider = std::move (control);
+            slider->onValueChanged = slider->onMinValueChanged = slider->onMaxValueChanged = [] (double) { ADD_FAILURE(); };
+            if (thumb == 0)
+                slider->setValue (0.5, notification);
+            else if (thumb == 1)
+                slider->setMinValue (0.5, notification);
+            else
+                slider->setMaxValue (0.5, notification);
+
+#if YUP_MODAL_LOOPS_PERMITTED
+            if (notification == sendNotificationAsync)
+                MessageManager::getInstance()->runDispatchLoopUntil (10);
+#endif
+            EXPECT_EQ (slider, nullptr);
+        }
+    }
 }
 
 TEST_F (SliderTest, SetValueWithoutNotification)
@@ -320,19 +368,54 @@ TEST_F (SliderTest, SliderTypeOperations)
 //==============================================================================
 TEST_F (SliderTest, TextBoxStyleOperations)
 {
+    slider->setRange (0, 10, 0.5);
+    slider->setNumDecimalPlacesToDisplay (2);
     slider->setTextBoxStyle (Slider::TextBoxLeft, true, 100, 25);
     EXPECT_EQ (Slider::TextBoxLeft, slider->getTextBoxPosition());
     EXPECT_TRUE (slider->isTextBoxReadOnly());
+    ASSERT_EQ (slider->getNumChildComponents(), 1);
+    auto* editor = dynamic_cast<TextEditor*> (slider->getChildComponent (0));
+    ASSERT_NE (editor, nullptr);
+    EXPECT_TRUE (editor->isReadOnly());
+    EXPECT_FLOAT_EQ (editor->getHeight(), 25.0f);
+    slider->setValue (1.5, dontSendNotification);
+    EXPECT_EQ (editor->getText(), "1.50");
 
     slider->setTextBoxStyle (Slider::TextBoxBelow, false);
     EXPECT_EQ (Slider::TextBoxBelow, slider->getTextBoxPosition());
     EXPECT_FALSE (slider->isTextBoxReadOnly());
+    editor->selectAll();
+    editor->textInput ("3.4");
+    editor->keyDown (KeyPress (KeyPress::enterKey), {});
+    EXPECT_DOUBLE_EQ (slider->getValue(), 3.5);
+    EXPECT_EQ (editor->getText(), "3.50");
+    editor->setText ("9");
+    editor->keyDown (KeyPress (KeyPress::escapeKey), {});
+    EXPECT_EQ (editor->getText(), "3.50");
+    editor->setText ("9oops");
+    editor->focusLost();
+    EXPECT_DOUBLE_EQ (slider->getValue(), 3.5);
+    EXPECT_EQ (editor->getText(), "3.50");
+    slider->setTextBoxStyle (Slider::NoTextBox);
+    EXPECT_EQ (slider->getNumChildComponents(), 0);
 }
 
 TEST_F (SliderTest, TextBoxDefaultValues)
 {
     EXPECT_EQ (Slider::NoTextBox, slider->getTextBoxPosition());
     EXPECT_FALSE (slider->isTextBoxReadOnly());
+}
+
+TEST_F (SliderTest, FocusingTheRoundedDisplayDoesNotRoundTheValue)
+{
+    slider->setNumDecimalPlacesToDisplay (2);
+    slider->setValue (0.12345);
+    slider->setTextBoxStyle (Slider::TextBoxRight);
+    ASSERT_EQ (slider->getNumChildComponents(), 1);
+    auto* editor = dynamic_cast<TextEditor*> (slider->getChildComponent (0));
+    ASSERT_NE (editor, nullptr);
+    editor->focusLost();
+    EXPECT_DOUBLE_EQ (slider->getValue(), 0.12345);
 }
 
 //==============================================================================
@@ -426,14 +509,64 @@ TEST_F (SliderTest, DragEndCallback)
 //==============================================================================
 TEST_F (SliderTest, SetPopupDisplayEnabled)
 {
+    Component panel;
+    panel.setBounds (0, 0, 300, 100);
+    panel.setVisible (true);
+    panel.addAndMakeVisible (*slider);
+    const MouseEvent down (MouseEvent::leftButton, {}, slider->getTrackBounds().getCenter());
+    const MouseEvent up (MouseEvent::noButtons, {}, down.getPosition());
     slider->setPopupDisplayEnabled (true);
-    EXPECT_NO_THROW (slider->setPopupDisplayEnabled (false));
+    slider->mouseDown (down);
+    ASSERT_EQ (panel.getNumChildComponents(), 2);
+    auto* label = dynamic_cast<Label*> (panel.getChildComponent (1));
+    ASSERT_NE (label, nullptr);
+    slider->setValue (0.25);
+    EXPECT_DOUBLE_EQ (label->getText().getDoubleValue(), 0.25);
+    slider->mouseUp (up);
+    EXPECT_EQ (panel.getNumChildComponents(), 1);
+
+    Component bubble;
+    slider->setPopupDisplayEnabled (true, &bubble);
+    slider->mouseDown (down);
+    EXPECT_EQ (bubble.getParentComponent(), &panel);
+    slider->setPopupDisplayEnabled (false, &bubble);
+    EXPECT_EQ (bubble.getParentComponent(), nullptr);
+    slider.reset();
+    EXPECT_FALSE (bubble.isVisible());
+}
+
+TEST_F (SliderTest, DisablingDuringDragStartCancelsThePress)
+{
+    slider->setSliderType (Slider::LinearHorizontal);
+    slider->setValue (0.25);
+    slider->onDragStart = [this] (const MouseEvent&) { slider->setEnabled (false); };
+    slider->mouseDown (MouseEvent (MouseEvent::leftButton, {}, slider->getTrackBounds().getCenter()));
+    EXPECT_FALSE (slider->isCurrentlyBeingDragged());
+    EXPECT_DOUBLE_EQ (slider->getValue(), 0.25);
 }
 
 TEST_F (SliderTest, SetPopupMenuEnabled)
 {
+    slider->setValue (0.75);
+    slider->setDefaultValue (0.25);
     slider->setPopupMenuEnabled (true);
-    EXPECT_NO_THROW (slider->setPopupMenuEnabled (false));
+    slider->mouseDown (MouseEvent (MouseEvent::rightButton, {}, slider->getTrackBounds().getCenter()));
+    ASSERT_EQ (slider->getNumChildComponents(), 1);
+    auto* menu = dynamic_cast<PopupMenu*> (slider->getChildComponent (0));
+    ASSERT_NE (menu, nullptr);
+    EXPECT_TRUE (menu->isBeingShown());
+    EXPECT_FALSE (slider->isCurrentlyBeingDragged());
+    menu->keyDown (KeyPress (KeyPress::downKey), {});
+    menu->keyDown (KeyPress (KeyPress::enterKey), {});
+    EXPECT_DOUBLE_EQ (slider->getValue(), 0.25);
+    EXPECT_FALSE (menu->isBeingShown());
+
+    slider->mouseDown (MouseEvent (MouseEvent::rightButton, {}, slider->getTrackBounds().getCenter()));
+    ASSERT_EQ (slider->getNumChildComponents(), 1);
+    menu = dynamic_cast<PopupMenu*> (slider->getChildComponent (0));
+    ASSERT_NE (menu, nullptr);
+    slider->setPopupMenuEnabled (false);
+    EXPECT_FALSE (menu->isBeingShown());
 }
 
 //==============================================================================
@@ -717,6 +850,32 @@ TEST_F (SliderTwoValueTest, TellsWhereItsValuesAreAndLeavesRoomForItsThumbs)
     const auto track = slider.getTrackBounds();
     EXPECT_FLOAT_EQ (track.getX(), 10.0f);
     EXPECT_FLOAT_EQ (track.getRight(), 210.0f);
+}
+
+TEST_F (SliderTwoValueTest, RangeChangesNotifyEachChangedProjectionOnce)
+{
+    struct Listener : ComponentListener
+    {
+        void componentPropertyChanged (Component&, const Identifier& property) override
+        {
+            if (property == Identifier ("minNormalized"))
+                ++minimum;
+            if (property == Identifier ("maxNormalized"))
+                ++maximum;
+        }
+
+        int minimum = 0;
+        int maximum = 0;
+    } listener;
+
+    slider.addComponentListener (&listener);
+    slider.setRange (0.0, 2.0);
+    EXPECT_EQ (listener.minimum, 1);
+    EXPECT_EQ (listener.maximum, 1);
+    slider.setRange (0.0, 0.5);
+    EXPECT_EQ (listener.minimum, 2);
+    EXPECT_EQ (listener.maximum, 2);
+    slider.removeComponentListener (&listener);
 }
 
 TEST_F (SliderTwoValueTest, EachThumbIsDraggedOnItsOwnAndStopsAtTheOther)

@@ -255,13 +255,47 @@ TEST_F (ComboBoxTest, PlaceholderText)
 
 TEST_F (ComboBoxTest, EditableText)
 {
-    EXPECT_FALSE (comboBox->isTextEditable());
-
+    comboBox->setItems ({ "A", "B" });
     comboBox->setEditableText (true);
-    EXPECT_TRUE (comboBox->isTextEditable());
+    ASSERT_EQ (comboBox->getNumChildComponents(), 1);
+    auto* editor = dynamic_cast<TextEditor*> (comboBox->getChildComponent (0));
+    ASSERT_NE (editor, nullptr);
+    editor->textInput ("B");
+    editor->keyDown (KeyPress (KeyPress::enterKey), {});
+    EXPECT_EQ (comboBox->getSelectedId(), 2);
+    editor->selectAll();
+    editor->textInput ("custom");
+    editor->focusLost();
+    EXPECT_EQ (comboBox->getSelectedItemIndex(), -1);
+    EXPECT_EQ (comboBox->getText(), "custom");
+    editor->textInput ("!");
+    editor->keyDown (KeyPress (KeyPress::escapeKey), {});
+    EXPECT_EQ (editor->getText(), "custom");
 
     comboBox->setEditableText (false);
     EXPECT_FALSE (comboBox->isTextEditable());
+    EXPECT_EQ (comboBox->getNumChildComponents(), 0);
+    EXPECT_EQ (comboBox->getText(), "custom");
+    comboBox->setSelectedId (1);
+    EXPECT_EQ (comboBox->getText(), "A");
+}
+
+TEST_F (ComboBoxTest, SelectionHookCanDeleteTheBox)
+{
+    struct Box : ComboBox
+    {
+        std::unique_ptr<ComboBox>* owner = nullptr;
+        void selectedItemChanged() override { owner->reset(); }
+    };
+
+    auto box = std::make_unique<Box>();
+    box->owner = &comboBox;
+    comboBox = std::move (box);
+    comboBox->setBounds (0, 0, 200, 30);
+    comboBox->addItem ("one", 1);
+    comboBox->onSelectedItemChanged = [] { ADD_FAILURE(); };
+    comboBox->setSelectedId (1);
+    EXPECT_EQ (comboBox, nullptr);
 }
 
 TEST_F (ComboBoxTest, EmptyComboBoxBehavior)
@@ -630,6 +664,20 @@ TEST_F (ComboBoxTest, ReportsSelectionChangesToPropertyListeners)
     EXPECT_TRUE (listener.changed.contains ("selectedId"));
     EXPECT_TRUE (listener.changed.contains ("selectedIndex"));
     EXPECT_TRUE (listener.changed.contains ("text"));
+
+    comboBox->clear();
+    comboBox->addItem ("A", 2);
+    comboBox->addItem ("B", 1);
+    comboBox->setSelectedId (1);
+    listener.changed.clear();
+    comboBox->setItems ({ "B", "A" });
+    EXPECT_EQ (comboBox->getSelectedItemIndex(), 0);
+    EXPECT_EQ (listener.changed, (StringArray { "items", "selectedIndex" }));
+
+    comboBox->addItem ("negative", -1);
+    comboBox->setSelectedId (-1);
+    comboBox->setItems ({ "B" });
+    EXPECT_EQ (comboBox->getSelectedId(), 0);
 
     comboBox->removeComponentListener (&listener);
 }

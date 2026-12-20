@@ -583,6 +583,22 @@ TEST_F (ProgressBarTests, RapidProgressUpdates)
     EXPECT_EQ (1.0, progressBar->getProgress());
 }
 
+TEST_F (ProgressBarTests, ProgressHookCanDeleteTheBar)
+{
+    struct Bar : ProgressBar
+    {
+        std::unique_ptr<ProgressBar>* owner = nullptr;
+        void progressChanged() override { owner->reset(); }
+    };
+
+    auto bar = std::make_unique<Bar>();
+    bar->owner = &progressBar;
+    progressBar = std::move (bar);
+    progressBar->onProgressChanged = [] (double) { ADD_FAILURE(); };
+    progressBar->setProgress (0.5, sendNotification);
+    EXPECT_EQ (progressBar, nullptr);
+}
+
 TEST_F (ProgressBarTests, AlternatingBetweenNormalAndIndeterminate)
 {
     progressBar->setProgress (0.5, dontSendNotification);

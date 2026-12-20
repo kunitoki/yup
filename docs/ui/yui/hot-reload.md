@@ -45,6 +45,12 @@ tells its listeners. A
 [`YuiView`](documents.md#showing-a-document) owns a document and its
 loader, and shows the root after every load.
 
+The document must outlive its loader. A document listener can release the
+loader during a load: no further loader callbacks run, and a load interrupted
+before reaching the document returns a failure. Destroying a loader removes
+only its own asset reader, not a replacement installed by another loader or
+by `setAssetReader()`.
+
 ## Watching for changes
 
 `setWatching (true)` watches the folders of the main file and of every file it
