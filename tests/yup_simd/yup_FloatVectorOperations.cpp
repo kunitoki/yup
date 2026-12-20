@@ -347,6 +347,21 @@ TEST_F (FloatVectorOperationsTests, ComputeCorrelationIdentity)
     EXPECT_NEAR (correlation, 1.0, 1.0e-5);
 }
 
+TEST_F (FloatVectorOperationsTests, CorrelationPreservesExtremeFiniteSignalsAcrossBatchBoundaries)
+{
+    for (const auto value : { 1.0e20f, 1.0e-30f })
+    {
+        const float a[] = { value, value, value, value, value };
+        const float b[] = { -value, -value, -value, -value, -value };
+
+        for (int n : { 3, 4, 5 })
+        {
+            EXPECT_NEAR (1.0, FloatVectorOperations::computeCorrelation (a, a, n), 1.0e-14);
+            EXPECT_NEAR (-1.0, FloatVectorOperations::computeCorrelation (a, b, static_cast<size_t> (n)), 1.0e-14);
+        }
+    }
+}
+
 TEST_F (FloatVectorOperationsTests, ComputeCorrelationZero)
 {
     const int num = 64;
@@ -376,6 +391,20 @@ TEST_F (FloatVectorOperationsTests, ComputeCorrelationMatchesScalar)
     const double reference = computeCorrelationReference (data1, data2, num);
     const double correlation = FloatVectorOperations::computeCorrelation (data1, data2, num);
     EXPECT_NEAR (correlation, reference, 1.0e-5);
+}
+
+TEST_F (FloatVectorOperationsTests, RmsPreservesExtremeFiniteSignals)
+{
+    const auto check = [] (auto value)
+    {
+        const decltype (value) data[] = { value, -value, value, -value, value };
+        EXPECT_NEAR (1.0, FloatVectorOperations::rms (data, 5) / value, 1.0e-6);
+    };
+
+    check (1.0e20f);
+    check (1.0e-30f);
+    check (1.0e200);
+    check (1.0e-200);
 }
 
 TEST_F (FloatVectorOperationsTests, ReductionsMatchScalarReferences)
@@ -508,6 +537,20 @@ TEST_F (FloatVectorOperationsTests, MidSideEncodeDecodeRoundTrip)
             EXPECT_NEAR (rightOut[j], right[j], roundTripTolerance);
         }
     }
+}
+
+TEST_F (FloatVectorOperationsTests, MidSideAvoidsOverflowForFiniteInputs)
+{
+    constexpr auto peak = std::numeric_limits<float>::max();
+    float left[] = { peak, peak, -peak, -peak, peak };
+    float right[] = { peak, -peak, peak, -peak, peak };
+    FloatVectorOperations::encodeMidSide (left, right, left, right, 5);
+
+    EXPECT_EQ (peak, left[0]);
+    EXPECT_EQ (peak, right[1]);
+    EXPECT_EQ (-peak, right[2]);
+    EXPECT_EQ (-peak, left[3]);
+    EXPECT_EQ (peak, left[4]);
 }
 
 TEST_F (FloatVectorOperationsTests, MidSideKnownValues)

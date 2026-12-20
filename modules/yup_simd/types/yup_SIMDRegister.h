@@ -411,11 +411,12 @@ private:
             }
             else
             {
-                alignas (64) T lanes[nativeSize] = {};
+                alignas (64) T lanes[nativeSize];
                 const auto remaining = static_cast<std::size_t> (N) - offset;
 
-                for (std::size_t i = 0; i < remaining && i < nativeSize; ++i)
-                    lanes[i] = ptr[offset + i];
+                // Mirror a real lane so padding cannot introduce a division by zero.
+                std::copy_n (ptr + offset, remaining, lanes);
+                std::fill (lanes + remaining, lanes + nativeSize, lanes[0]);
 
                 data[batchIndex] = Batch::load_unaligned (lanes);
             }
