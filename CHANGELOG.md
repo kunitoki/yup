@@ -45,6 +45,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - YUI drawing `text` supports `maxLength`, `maxWidth` and ellipses at the start, middle or end.
 - The YUI extension imports SVG files or clipboard text as editable drawings and reusable components. Embedded images can stay inline or be saved as assets. SVG image patterns now scale to the shapes they fill.
 
+### Audio
+
+- Fixed lost seeks and loop position overflow in `MemoryAudioSource`, and dropped samples when `ResamplingAudioSource` grows its buffer.
+- Fixed `Synthesiser` dispatching MIDI outside the render region, releasing held notes on sostenuto release and clearing sustain on unrelated channels.
+
 ---
 
 ## [3.0.0] - 2026-12-15

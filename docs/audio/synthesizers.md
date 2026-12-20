@@ -125,10 +125,11 @@ envelopes of `yup_dsp` instead of hand-written loops; see
 
 ## The rendering contract
 
-`Synthesiser::renderNextBlock (buffer, midi, startSample, numSamples)` splits
-the block at each MIDI event, handles the event, and calls every voice's
-`renderNextBlock()` for the samples in between. A voice must follow these
-rules:
+`Synthesiser::renderNextBlock (buffer, midi, startSample, numSamples)` handles
+only events in `[startSample, startSample + numSamples)`. An event at the end
+belongs to the next block, so you can pass the same MIDI buffer to adjacent
+calls. The synthesizer calls each voice's `renderNextBlock()` between events.
+A voice must follow these rules:
 
 - **Add, don't overwrite.** Several voices write into the same buffer, so use
   `addSample()` or `addFrom()`. The synthesizer adds to the buffer too, so

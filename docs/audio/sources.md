@@ -242,7 +242,9 @@ yup::MemoryAudioSource memorySource (sampleBuffer, // AudioBuffer<float>&
 ```
 
 With `copyMemory` false the buffer is referenced, so it must outlive the
-source and must not be resized while it plays.
+source and must not be resized while it plays. You can seek from another
+thread with `setNextReadPosition()`. Negative positions start at zero.
+When looping, `getNextReadPosition()` wraps at the buffer length.
 
 ### ToneGeneratorAudioSource
 
