@@ -119,15 +119,17 @@ bool Base64::convertFromBase64 (OutputStream& binaryOutput, StringRef base64Text
             data[i] = (uint8) c;
         }
 
-        binaryOutput.writeByte ((char) ((data[0] << 2) | (data[1] >> 4)));
+        if ((data[2] == 64 && data[3] != 64) || (data[3] == 64 && ! s.isEmpty()))
+            return false;
 
-        if (data[2] < 64)
-        {
-            binaryOutput.writeByte ((char) ((data[1] << 4) | (data[2] >> 2)));
+        const uint8 bytes[] = {
+            (uint8) ((data[0] << 2) | (data[1] >> 4)),
+            (uint8) ((data[1] << 4) | (data[2] >> 2)),
+            (uint8) ((data[2] << 6) | data[3])
+        };
 
-            if (data[3] < 64)
-                binaryOutput.writeByte ((char) ((data[2] << 6) | data[3]));
-        }
+        if (! binaryOutput.write (bytes, data[2] == 64 ? 1 : data[3] == 64 ? 2 : 3))
+            return false;
     }
 
     return true;

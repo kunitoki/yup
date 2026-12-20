@@ -681,7 +681,7 @@ bool File::loadFileAsData (MemoryBlock& destBlock) const
         return false;
 
     FileInputStream in (*this);
-    return in.openedOk() && getSize() == (int64) in.readIntoMemoryBlock (destBlock);
+    return in.openedOk() && getSize() == (int64) in.readIntoMemoryBlock (destBlock) && in.getStatus().wasOk();
 }
 
 String File::loadFileAsString() const
@@ -910,15 +910,18 @@ bool File::appendData (const void* const dataToAppend,
         return true;
 
     FileOutputStream fout (*this, 8192);
-    return fout.openedOk() && fout.write (dataToAppend, numberOfBytes);
+    if (! fout.write (dataToAppend, numberOfBytes))
+        return false;
+
+    fout.flush();
+    return fout.getStatus().wasOk();
 }
 
 static bool yup_createOwnerOnlyFile (const File& file);
 
-static void createReplacementFile (const File& target, const File& temporary)
+static bool createReplacementFile (const File& target, const File& temporary)
 {
-    if (target.exists())
-        yup_createOwnerOnlyFile (temporary);
+    return ! target.exists() || yup_createOwnerOnlyFile (temporary);
 }
 
 bool File::replaceWithData (const void* const dataToWrite,
@@ -928,34 +931,32 @@ bool File::replaceWithData (const void* const dataToWrite,
         return deleteFile();
 
     TemporaryFile tempFile (*this, TemporaryFile::useHiddenFile);
-    createReplacementFile (*this, tempFile.getFile());
-    tempFile.getFile().appendData (dataToWrite, numberOfBytes);
-    return tempFile.overwriteTargetFileWithTemporary();
+    return createReplacementFile (*this, tempFile.getFile())
+        && tempFile.getFile().appendData (dataToWrite, numberOfBytes)
+        && tempFile.overwriteTargetFileWithTemporary();
 }
 
 bool File::appendText (const String& text, bool asUnicode, bool writeHeaderBytes, const char* lineFeed) const
 {
     FileOutputStream fout (*this);
 
-    if (fout.failedToOpen())
+    if (fout.failedToOpen() || ! fout.writeText (text, asUnicode, writeHeaderBytes, lineFeed))
         return false;
 
-    return fout.writeText (text, asUnicode, writeHeaderBytes, lineFeed);
+    fout.flush();
+    return fout.getStatus().wasOk();
 }
 
 bool File::replaceWithText (const String& textToWrite, bool asUnicode, bool writeHeaderBytes, const char* lineFeed) const
 {
     TemporaryFile tempFile (*this, TemporaryFile::useHiddenFile);
-    createReplacementFile (*this, tempFile.getFile());
-    tempFile.getFile().appendText (textToWrite, asUnicode, writeHeaderBytes, lineFeed);
-    return tempFile.overwriteTargetFileWithTemporary();
+    return createReplacementFile (*this, tempFile.getFile())
+        && tempFile.getFile().appendText (textToWrite, asUnicode, writeHeaderBytes, lineFeed)
+        && tempFile.overwriteTargetFileWithTemporary();
 }
 
 bool File::hasIdenticalContentTo (const File& other) const
 {
-    if (other == *this)
-        return true;
-
     if (getSize() == other.getSize() && existsAsFile() && other.existsAsFile())
     {
         FileInputStream in1 (*this), in2 (other);
@@ -974,7 +975,7 @@ bool File::hasIdenticalContentTo (const File& other) const
                     break;
 
                 if (num1 <= 0)
-                    return true;
+                    return in1.getStatus().wasOk() && in2.getStatus().wasOk();
 
                 if (memcmp (buffer1, buffer2, (size_t) num1) != 0)
                     break;

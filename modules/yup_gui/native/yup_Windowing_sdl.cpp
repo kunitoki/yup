@@ -867,34 +867,37 @@ void SDLComponentNative::setFullScreen (bool shouldBeFullScreen)
 
     YUP_MODULE_DBG (GUI_WINDOWING, "SDL: setFullScreen " << String (shouldBeFullScreen ? "true" : "false") << ", current=" << String (isFullScreen() ? "true" : "false"));
 
+#if YUP_EMSCRIPTEN
     if (shouldBeFullScreen)
-    {
-        lastScreenBounds = getBounds();
-
-#if YUP_EMSCRIPTEN
         emscripten_request_fullscreen (canvasId.toRawUTF8(), false);
-#else
-        SDL_SetWindowFullscreen (window, true);
-#endif
-    }
     else
-    {
-#if YUP_EMSCRIPTEN
         emscripten_exit_fullscreen();
 #else
-        SDL_RestoreWindow (window);
-
-        const auto scale = windowUnitsPerPoint;
-        SDL_SetWindowSize (window,
-                           roundToInt (component.getWidth() * scale),
-                           roundToInt (component.getHeight() * scale));
-        SDL_SetWindowPosition (window,
-                               roundToInt (component.getX() * scale),
-                               roundToInt (component.getY() * scale));
-
-        setBounds (lastScreenBounds);
-#endif
+    if (shouldBeFullScreen && ! isFullScreen())
+    {
+        windowedSizeInWindowUnits.reset();
+        int width = 0, height = 0;
+        if ((SDL_GetWindowFlags (window) & SDL_WINDOW_MAXIMIZED) == 0 && SDL_GetWindowSize (window, &width, &height))
+            windowedSizeInWindowUnits.emplace (width, height);
     }
+
+    if (! SDL_SetWindowFullscreen (window, shouldBeFullScreen))
+    {
+        YUP_MODULE_DBG (GUI_WINDOWING, "SDL: setFullScreen failed: " << SDL_GetError());
+        return;
+    }
+
+    // SDL can restore the 1x1 creation size instead of the last windowed client size.
+    if (! shouldBeFullScreen && windowedSizeInWindowUnits.has_value())
+    {
+        const auto size = *windowedSizeInWindowUnits;
+        windowedSizeInWindowUnits.reset();
+        if (! SDL_SetWindowSize (window, size.getWidth(), size.getHeight()))
+        {
+            YUP_MODULE_DBG (GUI_WINDOWING, "SDL: restoring window size failed: " << SDL_GetError());
+        }
+    }
+#endif
 }
 
 bool SDLComponentNative::isFullScreen() const

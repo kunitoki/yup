@@ -87,6 +87,37 @@ struct DestructorObj final : public ReferenceCountedObject
 };
 } // namespace
 
+TEST (ReferenceCountedArrayTests, CopyRangePreservesNullEntriesAndReferences)
+{
+    ReferenceCountedArray<TestBaseObj> source, copy;
+    auto* object = source.add (new TestBaseObj());
+    source.add (static_cast<TestBaseObj*> (nullptr));
+    source.add (object);
+    copy.addArray (source, 1, std::numeric_limits<int>::max());
+    ASSERT_EQ (copy.size(), 2);
+    EXPECT_EQ (copy.getObjectPointer (0), nullptr);
+    EXPECT_EQ (object->getReferenceCount(), 3);
+    copy.removeRange (1, std::numeric_limits<int>::max());
+    copy.removeLast (std::numeric_limits<int>::min());
+    EXPECT_EQ (copy.size(), 1);
+    EXPECT_EQ (object->getReferenceCount(), 2);
+}
+
+TEST (ReferenceCountedArrayTests, AssignmentRetainsDerivedObjectsAndHandlesSelfAssignment)
+{
+    ReferenceCountedArray<TestDerivedObj> source;
+    auto* object = source.add (new TestDerivedObj());
+    ReferenceCountedArray<TestBaseObj> copy;
+    copy = source;
+    source.clear();
+    auto& alias = copy;
+    copy = alias;
+    ASSERT_EQ (copy.getObjectPointer (0), object);
+    copy = std::move (alias);
+    ASSERT_EQ (copy.getObjectPointer (0), object);
+    EXPECT_EQ (object->getReferenceCount(), 1);
+}
+
 TEST (ReferenceCountedArrayTests, DefaultIsEmpty)
 {
     ReferenceCountedArray<TestBaseObj> arr;

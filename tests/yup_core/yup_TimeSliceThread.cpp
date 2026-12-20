@@ -52,8 +52,6 @@ public:
 
     Time getLastCallTime() const { return lastCallTime; }
 
-    void resetCallCount() { callCount = 0; }
-
 private:
     int returnValueMs;
     std::atomic<int> callCount { 0 };
@@ -88,12 +86,18 @@ private:
 class TimeSliceThreadTests : public ::testing::Test
 {
 protected:
-    void SetUp() override
+    static bool waitUntil (auto condition)
     {
-    }
+        const TimeoutDetector timeout (2.0);
+        while (! condition())
+        {
+            if (timeout.hasTimedOut())
+                return false;
 
-    void TearDown() override
-    {
+            Thread::sleep (1);
+        }
+
+        return true;
     }
 };
 
@@ -227,12 +231,9 @@ TEST_F (TimeSliceThreadTests, ThreadCallsUseTimeSlice)
     thread.addTimeSliceClient (&client);
     thread.startThread();
 
-    // Wait for some calls to happen
-    Thread::sleep (300);
+    EXPECT_TRUE (waitUntil ([&] { return client.getCallCount() > 0; }));
 
     thread.stopThread (1000);
-
-    EXPECT_GT (client.getCallCount(), 0);
 }
 
 TEST_F (TimeSliceThreadTests, ThreadCallsMultipleClients)
@@ -247,14 +248,9 @@ TEST_F (TimeSliceThreadTests, ThreadCallsMultipleClients)
     thread.addTimeSliceClient (&client3);
     thread.startThread();
 
-    // Wait for calls
-    Thread::sleep (300);
+    EXPECT_TRUE (waitUntil ([&] { return client1.getCallCount() > 0 && client2.getCallCount() > 0 && client3.getCallCount() > 0; }));
 
     thread.stopThread (1000);
-
-    EXPECT_GT (client1.getCallCount(), 0);
-    EXPECT_GT (client2.getCallCount(), 0);
-    EXPECT_GT (client3.getCallCount(), 0);
 }
 
 TEST_F (TimeSliceThreadTests, ClientReturningNegativeIsRemoved)
@@ -265,8 +261,7 @@ TEST_F (TimeSliceThreadTests, ClientReturningNegativeIsRemoved)
     thread.addTimeSliceClient (&client);
     thread.startThread();
 
-    // Wait long enough for multiple calls
-    Thread::sleep (500);
+    EXPECT_TRUE (waitUntil ([&] { return ! thread.contains (&client); }));
 
     thread.stopThread (1000);
 
@@ -278,29 +273,21 @@ TEST_F (TimeSliceThreadTests, ClientReturningNegativeIsRemoved)
 TEST_F (TimeSliceThreadTests, MoveToFrontOfQueue)
 {
     TimeSliceThread thread ("TestThread");
-    TestTimeSliceClient client1 (1000); // Long delay
-    TestTimeSliceClient client2 (1000); // Long delay
+    TestTimeSliceClient client1 (1000);
+    TestTimeSliceClient client2 (1000);
 
     thread.addTimeSliceClient (&client1);
-    thread.addTimeSliceClient (&client2);
+    thread.addTimeSliceClient (&client2, 5000);
     thread.startThread();
 
-    // Let first client get called
-    Thread::sleep (50);
-
-    // Reset counts and move client2 to front
-    client1.resetCallCount();
-    client2.resetCallCount();
+    EXPECT_TRUE (waitUntil ([&] { return client1.getCallCount() > 0; }));
+    EXPECT_EQ (client2.getCallCount(), 0);
 
     thread.moveToFrontOfQueue (&client2);
 
-    // Give it time to be called
-    Thread::sleep (100);
+    EXPECT_TRUE (waitUntil ([&] { return client2.getCallCount() > 0; }));
 
     thread.stopThread (1000);
-
-    // Client2 should have been called due to moveToFrontOfQueue
-    EXPECT_GT (client2.getCallCount(), 0);
 }
 
 TEST_F (TimeSliceThreadTests, MoveToFrontOfQueueForNonExistentClient)
@@ -325,7 +312,7 @@ TEST_F (TimeSliceThreadTests, RemoveClientWhileThreadRunning)
     thread.addTimeSliceClient (&client2);
     thread.startThread();
 
-    Thread::sleep (100);
+    EXPECT_TRUE (waitUntil ([&] { return client1.getCallCount() > 0 && client2.getCallCount() > 0; }));
 
     // Remove client while thread is running
     thread.removeTimeSliceClient (&client1);
@@ -340,23 +327,16 @@ TEST_F (TimeSliceThreadTests, RemoveClientWhileThreadRunning)
 TEST_F (TimeSliceThreadTests, AddClientWithDelay)
 {
     TimeSliceThread thread ("TestThread");
-    TestTimeSliceClient client;
+    TestTimeSliceClient client (5000);
 
     thread.startThread();
-    thread.addTimeSliceClient (&client, 200); // 200ms delay
+    const auto earliest = Time::getCurrentTime() + RelativeTime::milliseconds (200);
+    thread.addTimeSliceClient (&client, 200);
 
-    // Check immediately - might not have been called yet
-    Thread::sleep (50);
-    int earlyCount = client.getCallCount();
-
-    // Wait for delay to pass
-    Thread::sleep (200);
-    int laterCount = client.getCallCount();
-
+    EXPECT_TRUE (waitUntil ([&] { return client.getCallCount() > 0; }));
     thread.stopThread (1000);
 
-    // Later count should be higher than early count
-    EXPECT_GE (laterCount, earlyCount);
+    EXPECT_GE (client.getLastCallTime(), earliest);
 }
 
 TEST_F (TimeSliceThreadTests, DestructorStopsThread)
@@ -367,7 +347,7 @@ TEST_F (TimeSliceThreadTests, DestructorStopsThread)
         TimeSliceThread thread ("TestThread");
         thread.addTimeSliceClient (&client);
         thread.startThread();
-        Thread::sleep (50);
+        EXPECT_TRUE (waitUntil ([&] { return client.getCallCount() > 0; }));
         // Thread destructor should stop the thread
     }
 
@@ -385,7 +365,7 @@ TEST_F (TimeSliceThreadTests, ClientsWithDifferentIntervals)
     thread.addTimeSliceClient (&slowClient);
     thread.startThread();
 
-    Thread::sleep (500);
+    EXPECT_TRUE (waitUntil ([&] { return slowClient.getCallCount() >= 2 && fastClient.getCallCount() > slowClient.getCallCount(); }));
 
     thread.stopThread (1000);
 
@@ -405,7 +385,7 @@ TEST_F (TimeSliceThreadTests, RemoveAllClientsWhileRunning)
     thread.addTimeSliceClient (&client3);
     thread.startThread();
 
-    Thread::sleep (100);
+    EXPECT_TRUE (waitUntil ([&] { return client1.getCallCount() > 0 && client2.getCallCount() > 0 && client3.getCallCount() > 0; }));
 
     thread.removeAllClients();
 
@@ -425,9 +405,9 @@ TEST_F (TimeSliceThreadTests, AddAndRemoveClientsConcurrently)
 
     // Add clients while running
     thread.addTimeSliceClient (&client1);
-    Thread::sleep (50);
+    EXPECT_TRUE (waitUntil ([&] { return client1.getCallCount() > 0; }));
     thread.addTimeSliceClient (&client2);
-    Thread::sleep (50);
+    EXPECT_TRUE (waitUntil ([&] { return client2.getCallCount() > 0; }));
     thread.addTimeSliceClient (&client3);
 
     EXPECT_EQ (thread.getNumClients(), 3);
@@ -452,7 +432,7 @@ TEST_F (TimeSliceThreadTests, ClientReturningZeroIsCalledQuickly)
     thread.addTimeSliceClient (&baselineClient);
     thread.startThread();
 
-    Thread::sleep (300);
+    EXPECT_TRUE (waitUntil ([&] { return baselineClient.getCallCount() >= 2 && quickClient.getCallCount() > baselineClient.getCallCount(); }));
 
     thread.stopThread (1000);
 

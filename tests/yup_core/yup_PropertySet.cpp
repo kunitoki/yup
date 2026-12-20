@@ -87,6 +87,41 @@ TEST_F (PropertySetTests, Copy)
     EXPECT_EQ (anotherPropertySet2.getAllProperties(), anotherPropertySet.getAllProperties());
 }
 
+TEST_F (PropertySetTests, CopyKeepsDistinctKeysWhenCaseMatters)
+{
+    yup::PropertySet copy (propertySet);
+    copy.setValue ("STRINGKEY", "upper");
+    EXPECT_EQ (copy.getValue ("stringKey"), "stringValue");
+    EXPECT_EQ (copy.getValue ("STRINGKEY"), "upper");
+}
+
+TEST_F (PropertySetTests, AssignmentDoesNotCreateASelfFallback)
+{
+    propertySet.setFallbackPropertySet (&propertySetInsensitive);
+    propertySetInsensitive = propertySet;
+    EXPECT_EQ (propertySetInsensitive.getFallbackPropertySet(), nullptr);
+}
+
+TEST_F (PropertySetTests, RejectsCircularFallbacks)
+{
+    yup::PropertySet third;
+    propertySet.setFallbackPropertySet (&propertySetInsensitive);
+    propertySetInsensitive.setFallbackPropertySet (&third);
+    third.setFallbackPropertySet (&propertySet);
+    ASSERT_EQ (third.getFallbackPropertySet(), nullptr);
+    EXPECT_EQ (propertySet.getValue ("absent", "default"), "default");
+}
+
+TEST_F (PropertySetTests, MergeUsesTheSourceBeforeChangeCallbacks)
+{
+    yup::PropertySet source;
+    source.setValue ("one", 1);
+    source.setValue ("two", 2);
+    InvocablePropertySet destination ([&] { source.clear(); });
+    destination.addAllPropertiesFrom (source);
+    EXPECT_EQ (destination.getIntValue ("two"), 2);
+}
+
 TEST_F (PropertySetTests, Move)
 {
     auto allProperties = propertySet.getAllProperties();
@@ -183,6 +218,21 @@ TEST_F (PropertySetTests, CreateAndRestoreXml)
     yup::PropertySet restoredSet;
     restoredSet.restoreFromXml (*xml);
     EXPECT_EQ (restoredSet.getValue ("stringKey"), "stringValue");
+}
+
+TEST_F (PropertySetTests, XmlRestoreNotifiesOnlyAfterReplacement)
+{
+    int changes = 0;
+    InvocablePropertySet restored ([&] { ++changes; });
+    restored.setValue ("old", 1);
+    changes = 0;
+    restored.restoreFromXml (*propertySet.createXml ("Properties"));
+    EXPECT_EQ (changes, 1);
+    EXPECT_FALSE (restored.containsKey ("old"));
+    EXPECT_EQ (restored.getIntValue ("intKey"), 123);
+    restored.restoreFromXml (yup::XmlElement ("Properties"));
+    EXPECT_EQ (changes, 2);
+    EXPECT_EQ (restored.getAllProperties().size(), 0);
 }
 
 TEST_F (PropertySetTests, PropertyChanged)

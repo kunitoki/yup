@@ -235,19 +235,23 @@ int64 GZIPDecompressorInputStream::getPosition()
 
 bool GZIPDecompressorInputStream::setPosition (int64 newPos)
 {
+    if (newPos < 0 || (uncompressedStreamLength >= 0 && newPos > uncompressedStreamLength))
+        return false;
+
     if (newPos < currentPos)
     {
+        if (! sourceStream->setPosition (originalSourcePos))
+            return false;
+
         // to go backwards, reset the stream and start again..
         isEof = false;
         activeBufferSize = 0;
         currentPos = 0;
         helper.reset (new GZIPDecompressHelper (format));
-
-        sourceStream->setPosition (originalSourcePos);
     }
 
     skipNextBytes (newPos - currentPos);
-    return true;
+    return currentPos == newPos;
 }
 
 } // namespace yup

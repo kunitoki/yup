@@ -136,6 +136,26 @@ protected:
     File zipFile;
 };
 
+TEST_F (ZipFileTests, NonArchiveWithPartialFirstSearchBlockHasNoEntries)
+{
+    for (const auto size : { 21, 22, 44, 45, 65 })
+    {
+        MemoryBlock data ((size_t) size, true);
+        MemoryInputStream input (data, false);
+        EXPECT_EQ (ZipFile (input).getNumEntries(), 0) << size;
+    }
+}
+
+TEST_F (ZipFileTests, FindsEndSignatureAcrossSearchBlocks)
+{
+    auto data = createZipMemoryBlock ({ "entry" });
+    data[data.getSize() - 2] = 1;
+    data.append ("x", 1);
+
+    MemoryInputStream input (data, false);
+    EXPECT_EQ (ZipFile (input).getNumEntries(), 1);
+}
+
 TEST_F (ZipFileTests, BasicZipFileFunctionality)
 {
     StringArray entryNames { "first", "second", "third" };
@@ -340,6 +360,38 @@ TEST_F (ZipFileTests, BuilderAddEntry)
     auto* memoryStream = new MemoryInputStream ("dummy data", 10, false);
 
     builder.addEntry (memoryStream, 9, "dummy.txt", Time::getCurrentTime());
+}
+
+TEST_F (ZipFileTests, BuilderRejectsShortWritesThroughoutArchive)
+{
+    for (size_t capacity : { 1u, 31u, 40u, 99u })
+    {
+        ZipFile::Builder builder;
+        builder.addEntry (new MemoryInputStream ("abc", 3, false), 0, "x", Time::getCurrentTime());
+        char bytes[100];
+        MemoryOutputStream output (bytes, capacity);
+        double progress = 0;
+        EXPECT_FALSE (builder.writeToStream (output, &progress));
+        EXPECT_LT (progress, 1.0);
+    }
+}
+
+TEST_F (ZipFileTests, BuilderStopsOnStalledInput)
+{
+    struct StalledStream : MemoryInputStream
+    {
+        using MemoryInputStream::MemoryInputStream;
+        int read (void* data, int size) override
+        {
+            return std::exchange (stalled, false) ? 0 : MemoryInputStream::read (data, size);
+        }
+        bool stalled = true;
+    };
+
+    ZipFile::Builder builder;
+    builder.addEntry (new StalledStream ("abc", 3, false), 6, "entry", Time::getCurrentTime());
+    MemoryOutputStream output;
+    EXPECT_FALSE (builder.writeToStream (output, nullptr));
 }
 
 TEST_F (ZipFileTests, BuilderWriteToStream)
@@ -1664,6 +1716,7 @@ TEST_F (ZipFileTests, UncompressRejectsSymlinkEntriesEscapingTarget)
     ASSERT_TRUE (safeTarget.createDirectory());
 
     EXPECT_TRUE (uncompressByName ("file.txt", safeTarget, ZipFile::FollowSymlinks::no).wasOk());
+    ASSERT_TRUE (safeTarget.getChildFile ("inside").replaceWithText ("old"));
     EXPECT_TRUE (uncompressByName ("inside", safeTarget, ZipFile::FollowSymlinks::no).wasOk());
     EXPECT_TRUE (safeTarget.getChildFile ("inside").isSymbolicLink());
 
@@ -1727,11 +1780,16 @@ TEST_F (ZipFileTests, UncompressConfinesSymlinkDotDotComponents)
 }
 #endif
 
-TEST_F (ZipFileTests, UncompressRejectsEntriesLargerThanDeclaredSize)
+class ZipEntrySizeTests : public ZipFileTests,
+                          public testing::WithParamInterface<int>
+{
+};
+
+TEST_P (ZipEntrySizeTests, UncompressRejectsEntriesLargerThanDeclaredSize)
 {
     MemoryBlock content ("hello world", 11);
     ZipFile::Builder builder;
-    builder.addEntry (new MemoryInputStream (content, false), 0, "file.txt", Time::getCurrentTime());
+    builder.addEntry (new MemoryInputStream (content, false), GetParam(), "file.txt", Time::getCurrentTime());
 
     MemoryBlock data;
     {
@@ -1765,4 +1823,21 @@ TEST_F (ZipFileTests, UncompressRejectsEntriesLargerThanDeclaredSize)
 
     EXPECT_TRUE (zip.uncompressTo (target).failed());
     EXPECT_FALSE (target.getChildFile ("file.txt").exists());
+
+    const auto existing = target.getChildFile ("file.txt");
+    ASSERT_TRUE (existing.replaceWithText ("original"));
+    EXPECT_TRUE (zip.uncompressTo (target).failed());
+    EXPECT_EQ (existing.loadFileAsString(), "original");
+    EXPECT_TRUE (existing.deleteFile());
+}
+
+INSTANTIATE_TEST_SUITE_P (StoredAndDeflated, ZipEntrySizeTests, testing::Values (0, 6));
+
+TEST_F (ZipFileTests, InvalidEntryIndexFailsExtraction)
+{
+    MemoryInputStream input ("", 0, false);
+    ZipFile zip (input);
+    TemporaryFile target;
+    EXPECT_TRUE (zip.uncompressEntry (-1, target.getFile()).failed());
+    EXPECT_TRUE (zip.uncompressEntry (zip.getNumEntries(), target.getFile()).failed());
 }

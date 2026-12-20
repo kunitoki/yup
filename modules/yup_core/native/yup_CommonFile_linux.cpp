@@ -44,16 +44,16 @@ bool File::copyInternal (const File& dest) const
 {
     FileInputStream in (*this);
 
-    if (dest.deleteFile())
+    if (in.openedOk() && dest.deleteFile())
     {
         if (yup_createOwnerOnlyFile (dest))
         {
             FileOutputStream out (dest);
 
-            if (out.failedToOpen())
-                return false;
+            const auto copied = out.openedOk() ? out.writeFromInputStream (in, -1) : -1;
+            out.flush();
 
-            if (out.writeFromInputStream (in, -1) == getSize())
+            if (in.getStatus().wasOk() && out.getStatus().wasOk() && copied == getSize())
             {
                 yup_statStruct info;
 

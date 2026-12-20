@@ -95,6 +95,31 @@ struct OwnedArrayTests : public ::testing::Test
     }
 };
 
+TEST_F (OwnedArrayTests, OversizedRangesStopAtTheLastObject)
+{
+    OwnedArray<int> source, copy;
+    source.add (new int (10));
+    source.add (new int (20));
+    copy.addCopiesOf (source, 1, std::numeric_limits<int>::max());
+    copy.addCopiesOf (source, 3);
+    ASSERT_EQ (copy.size(), 1);
+    EXPECT_EQ (*copy[0], 20);
+    source.removeRange (1, std::numeric_limits<int>::max());
+    EXPECT_EQ (source.size(), 1);
+    source.removeLast (std::numeric_limits<int>::min());
+    EXPECT_EQ (source.size(), 1);
+}
+
+TEST_F (OwnedArrayTests, NegativeSetDoesNotLeakTheTransferredObject)
+{
+    auto object = std::make_unique<std::shared_ptr<int>> (std::make_shared<int> (42));
+    std::weak_ptr<int> observer = *object;
+    OwnedArray<std::shared_ptr<int>> array;
+    EXPECT_EQ (array.set (-1, std::move (object)), nullptr);
+    EXPECT_TRUE (observer.expired());
+    EXPECT_TRUE (array.isEmpty());
+}
+
 TEST_F (OwnedArrayTests, DefaultIsEmpty)
 {
     OwnedArray<Base> arr;

@@ -616,21 +616,20 @@ TEST (SyntaxDefinitionTests, LoadFromFileParsesValidFile)
 }
 
 // ==============================================================================
-// Non-object JSON root
+// Empty JSON input
 // ==============================================================================
 
-TEST (SyntaxDefinitionTests, LoadFromDataRejectsEmptyJsonWithSpecificMessage)
+TEST (SyntaxDefinitionTests, LoadFromDataPropagatesEmptyJsonParseError)
 {
-    // JSON::parse's underlying parser only accepts '{' or '[' as the document root: any JSON
-    // array reaches loadFromData's isObject() check as an object-like value (so it fails later,
-    // at the missing-"name" check), and any bare scalar throws a parse error before isObject()
-    // is ever reached. An empty (or whitespace-only) payload is the only input that parses
-    // successfully to a non-object var, so it's the only way to exercise this specific message.
+    var parsed;
+    const auto parseResult = JSON::parse (String(), parsed);
+    ASSERT_TRUE (parseResult.failed());
+
     SyntaxDefinition definition;
-    auto result = definition.loadFromData ("");
+    const auto result = definition.loadFromData ("");
 
     EXPECT_TRUE (result.failed());
-    EXPECT_EQ (String ("Syntax definition JSON must be an object"), result.getErrorMessage());
+    EXPECT_EQ (parseResult.getErrorMessage(), result.getErrorMessage());
 }
 
 // ==============================================================================

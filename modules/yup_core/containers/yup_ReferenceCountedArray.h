@@ -109,9 +109,11 @@ public:
     */
     ReferenceCountedArray& operator= (const ReferenceCountedArray& other) noexcept
     {
-        releaseAllObjects();
-        auto otherCopy = other;
-        swapWith (otherCopy);
+        if (this != &other)
+        {
+            ReferenceCountedArray otherCopy (other);
+            swapWith (otherCopy);
+        }
         return *this;
     }
 
@@ -121,7 +123,7 @@ public:
     template <class OtherObjectClass>
     ReferenceCountedArray& operator= (const ReferenceCountedArray<OtherObjectClass, TypeOfCriticalSectionToUse>& other) noexcept
     {
-        auto otherCopy = other;
+        ReferenceCountedArray otherCopy (other);
         swapWith (otherCopy);
         return *this;
     }
@@ -129,8 +131,11 @@ public:
     /** Moves from another array */
     ReferenceCountedArray& operator= (ReferenceCountedArray&& other) noexcept
     {
-        releaseAllObjects();
-        values = std::move (other.values);
+        if (this != &other)
+        {
+            ReferenceCountedArray moved (std::move (other));
+            swapWith (moved);
+        }
         return *this;
     }
 
@@ -525,7 +530,8 @@ public:
             auto** e = values.end();
 
             for (int i = 0; i < numElementsAdded; ++i)
-                (*(--e))->incReferenceCount();
+                if (auto* object = *--e)
+                    object->incReferenceCount();
         }
     }
 
@@ -683,8 +689,7 @@ public:
     {
         const ScopedLockType lock (getLock());
         startIndex = jlimit (0, values.size(), startIndex);
-        auto endIndex = jlimit (0, values.size(), startIndex + numberToRemove);
-        numberToRemove = endIndex - startIndex;
+        numberToRemove = jmin (numberToRemove, values.size() - startIndex);
 
         if (numberToRemove > 0)
         {
@@ -711,6 +716,9 @@ public:
     */
     void removeLast (int howManyToRemove = 1)
     {
+        if (howManyToRemove <= 0)
+            return;
+
         const ScopedLockType lock (getLock());
 
         if (howManyToRemove > values.size())

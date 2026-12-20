@@ -38,21 +38,28 @@ protected:
         SDL_GL_SetAttribute (SDL_GL_CONTEXT_MINOR_VERSION, YUP_RIVE_OPENGL_MINOR);
         SDL_GL_SetAttribute (SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
 
-        window = SDL_CreateWindow ("yup_3d_gl_test", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        if (window == nullptr)
+            window = SDL_CreateWindow ("yup_3d_gl_test", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+
         if (window == nullptr)
             GTEST_SKIP() << "Cannot create an SDL window: " << SDL_GetError();
 
-        glContext = SDL_GL_CreateContext (window);
+        if (glContext == nullptr)
+            glContext = SDL_GL_CreateContext (window);
+
         if (glContext == nullptr)
             GTEST_SKIP() << "Cannot create an OpenGL context: " << SDL_GetError();
 
-        SDL_GL_MakeCurrent (window, glContext);
+        ASSERT_TRUE (SDL_GL_MakeCurrent (window, glContext)) << SDL_GetError();
 
         GpuDevice::Options options;
         options.loaderFunction = (GpuDevice::LoaderFunction) SDL_GL_GetProcAddress;
         options.readableFramebuffer = true;
 
-        device = GpuDevice::create (GpuPlatform::OpenGL, options);
+        if (suiteDevice == nullptr)
+            suiteDevice = GpuDevice::create (GpuPlatform::OpenGL, options);
+
+        device = suiteDevice;
         if (device == nullptr)
             GTEST_SKIP() << "No OpenGL device available";
 
@@ -61,21 +68,24 @@ protected:
             GTEST_SKIP() << "No OpenGL graphics context available";
     }
 
-    void TearDown() override
+    static void TearDownTestSuite()
     {
-        releaseSharedRenderer();
-        context = nullptr;
-        device = nullptr;
+        if (glContext != nullptr)
+            EXPECT_TRUE (SDL_GL_MakeCurrent (window, glContext)) << SDL_GetError();
+
+        SceneRendererBaselineScenes::TearDownTestSuite();
+        suiteDevice = nullptr;
 
         if (glContext != nullptr)
-            SDL_GL_DestroyContext (glContext);
+            SDL_GL_DestroyContext (std::exchange (glContext, nullptr));
 
         if (window != nullptr)
-            SDL_DestroyWindow (window);
+            SDL_DestroyWindow (std::exchange (window, nullptr));
     }
 
-    SDL_Window* window = nullptr;
-    SDL_GLContext glContext = nullptr;
+    static inline SDL_Window* window = nullptr;
+    static inline SDL_GLContext glContext = nullptr;
+    static inline GpuDevice::Ptr suiteDevice;
 };
 
 TEST_F (SceneRendererGLTests, CapturesBaselineScenes)

@@ -91,6 +91,9 @@ jobs:
         key: linux-coverage
         max-size: 800M
     - name: Configure CMake with Coverage
+      # Avoid atomic gcov updates in vendor and system code discarded by lcov below.
+      env:
+        CXXFLAGS: "'-fprofile-exclude-files=/thirdparty/|^/usr/'"
       run: |
         cmake ${{ github.workspace }} -B ${{ runner.workspace }}/build \
           -G "Ninja Multi-Config" -C ${{ github.workspace }}/.github/ci_settings.cmake \
@@ -106,7 +109,9 @@ jobs:
       working-directory: ${{ runner.workspace }}/build
       run: cmake --build . --target coverage_clean
     - name: Run C++ Tests
-      run: xvfb-run -a ctest --test-dir ${{ runner.workspace }}/build/tests -C Debug --output-on-failure
+      run: >-
+        xvfb-run -a ctest --test-dir ${{ runner.workspace }}/build/tests -C Debug
+        --timeout 300 --output-on-failure --test-output-truncation head
     - name: Generate C++ Coverage Report
       working-directory: ${{ runner.workspace }}/build
       run: |
