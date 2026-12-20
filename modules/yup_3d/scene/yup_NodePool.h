@@ -81,11 +81,11 @@ public:
     //==============================================================================
     /** Detaches the node of an entity and destroys it, now or when the scene stops iterating.
 
-        @return True if the entity had a node in this pool.
+        @return True if the node was detached. A node being attached cannot be detached directly.
     */
     virtual bool remove (EntityHandle entity) = 0;
 
-    /** Destroys the nodes detached while the scene was iterating, called when it stops. */
+    /** Destroys pending nodes no longer in an attach callback when the scene stops iterating. */
     void destroyPending();
 
 protected:
@@ -94,7 +94,7 @@ protected:
 
     uint32 acquireSlot();
     void* getStorage (uint32 slot) const noexcept;
-    void link (uint32 slot, EntityHandle entity, Node& node);
+    bool link (uint32 slot, EntityHandle entity, Node& node);
     uint32 unlink (EntityHandle entity) noexcept;
     Node& getStoredNode (uint32 slot) const noexcept { return *nodes[slot]; }
     void release (uint32 slot);
@@ -148,13 +148,22 @@ public:
     template <class... Args>
     T& attach (EntityHandle entity, Args&&... args)
     {
-        remove (entity);
+        if (auto* current = get (entity))
+        {
+            if (current->Node::attaching)
+                return *current;
+
+            remove (entity);
+            if (auto* replacement = get (entity))
+                return *replacement;
+        }
 
         const auto slot = acquireSlot();
         auto* node = new (getStorage (slot)) T (std::forward<Args> (args)...);
-        link (slot, entity, *node);
+        const ScopedValueSetter<bool> attaching (node->Node::attaching, true);
+        if (link (slot, entity, *node))
+            attachSignal.emit (Entity (&scene, entity), *node);
 
-        attachSignal.emit (Entity (&scene, entity), *node);
         return *node;
     }
 

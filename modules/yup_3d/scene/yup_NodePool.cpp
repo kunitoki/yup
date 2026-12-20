@@ -73,24 +73,37 @@ void* NodePoolBase::getStorage (uint32 slot) const noexcept
     return pages[slot / nodesPerPage] + (slot % nodesPerPage) * stride;
 }
 
-void NodePoolBase::link (uint32 slot, EntityHandle entity, Node& node)
+bool NodePoolBase::link (uint32 slot, EntityHandle entity, Node& node)
 {
+    nodes[slot] = &node;
+
+    // A replacement's detach callback may already have destroyed and recycled the owner.
+    if (const auto* record = scene.store->find (entity); record == nullptr || record->destroying)
+    {
+        pendingSlots.push_back (slot);
+        return false;
+    }
+
     if (entity.index >= sparse.size())
         sparse.resize (static_cast<size_t> (entity.index) + 1, 0);
 
     sparse[entity.index] = slot + 1;
     handles[slot] = entity;
-    nodes[slot] = &node;
     ++numNodes;
 
     node.entity = Entity (&scene, entity);
     node.typeId = typeId;
     node.attachedToEntity();
+    return node.entity.isValid();
 }
 
 uint32 NodePoolBase::unlink (EntityHandle entity) noexcept
 {
-    if (find (entity) == nullptr)
+    auto* node = find (entity);
+    if (node == nullptr)
+        return EntityHandle::nullIndex;
+
+    if (node->attaching && ! scene.store->get (entity.index).destroying)
         return EntityHandle::nullIndex;
 
     const auto slot = sparse[entity.index] - 1;
@@ -106,7 +119,7 @@ void NodePoolBase::release (uint32 slot)
     node->detachedFromEntity();
     node->entity = {};
 
-    if (scene.isIterating())
+    if (scene.isIterating() || node->attaching)
     {
         pendingSlots.push_back (slot);
         return;
@@ -123,6 +136,13 @@ void NodePoolBase::destroyPending()
 
     for (const auto slot : pending)
     {
+        // A listener can run a complete iteration before attach() returns.
+        if (nodes[slot]->attaching)
+        {
+            pendingSlots.push_back (slot);
+            continue;
+        }
+
         auto* node = std::exchange (nodes[slot], nullptr);
         node->~Node();
         freeSlots.push_back (slot);
