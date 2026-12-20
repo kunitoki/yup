@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- Fixed `DataTree` rollback on move assignment after failed validation and undo of overlapping property edits. `UndoManager` now skips failed steps on subsequent undo and redo, and keeps the latest name for an empty step.
 - Added `ChildProcess::Options` for low-priority launches and working directories, and `readAvailableOutput()` for non-blocking output polling.
 - Fixed recursive file searches asserting with default symlink handling and non-blocking socket reads changing the behavior of subsequent writes.
 - Made `StringPool` garbage collection linear to avoid long pauses after large batches of identifiers are released.
