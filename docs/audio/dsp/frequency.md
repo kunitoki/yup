@@ -40,7 +40,9 @@ FFTProcessor<double> fftDouble (512);   // higher precision
 
 ### Supported sizes and layout
 
-FFT sizes are powers of two in `[64, 65536]`. Buffers are **interleaved
+`FFTProcessor` accepts powers of two from 64 to 1,048,576 (2²⁰) samples.
+`SpectrumAnalyzerState` retains its separate 65,536-sample limit.
+Buffers are **interleaved
 complex pairs** — `[re0, im0, re1, im1, ...]` — so an N-point complex spectrum
 occupies `2 * N` sample values. The engine handles backend-specific packed
 layouts (e.g. PFFFT's `[DC, Nyquist, re1, im1, ...]`, Ooura's real-DFT packing)

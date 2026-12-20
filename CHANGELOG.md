@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Fixed `SystemStats::setEnvironmentVariable` and `removeEnvironmentVariable` returning `false` on success and `true` on failure on POSIX.
 
+### DSP
+
+- `FFTProcessor` now supports power-of-two transforms up to 1,048,576 samples.
+
 ### Graphics
 
 - **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.

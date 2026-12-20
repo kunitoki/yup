@@ -1018,7 +1018,14 @@ void FFTProcessor<SampleType>::setScaling (FFTScaling newScaling) noexcept
 template <typename SampleType>
 void FFTProcessor<SampleType>::setSize (int newSize)
 {
-    jassert (isPowerOfTwo (newSize) && newSize >= 64 && newSize <= 65536);
+    if (newSize < minFftSize || newSize > maxFftSize || ! isPowerOfTwo (newSize))
+    {
+        jassertfalse;
+        if (fftSize > 0)
+            return;
+
+        newSize = 512;
+    }
 
     if (newSize != fftSize)
     {

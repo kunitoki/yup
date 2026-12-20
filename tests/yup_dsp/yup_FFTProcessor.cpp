@@ -507,9 +507,24 @@ TEST_F (FFTProcessorValidation, ComplexInverseTransformAccuracy)
         << "Complex inverse FFT roundtrip failed for size " << size;
 }
 
+#if ! YUP_ASSERTIONS_ENABLED_OR_LOGGED
+TEST_F (FFTProcessorValidation, InvalidSizeKeepsTheCurrentTransform)
+{
+    ProcessorType processor (ProcessorType::maxFftSize * 2);
+    EXPECT_EQ (512, processor.getSize());
+
+    processor.setSize (1 << 17);
+    for (const int invalidSize : { 32, 131073, ProcessorType::maxFftSize * 2 })
+    {
+        processor.setSize (invalidSize);
+        EXPECT_EQ (1 << 17, processor.getSize());
+    }
+}
+#endif
+
 TEST_F (FFTProcessorValidation, RealRoundtripConsistency)
 {
-    for (int order = 6; order <= 8; ++order)
+    for (int order : { 6, 7, 8, 17, 20 })
     {
         const int size = 1 << order;
         ProcessorType processor (size);
@@ -532,7 +547,7 @@ TEST_F (FFTProcessorValidation, RealRoundtripConsistency)
 
 TEST_F (FFTProcessorValidation, ComplexRoundtripConsistency)
 {
-    for (int order = 6; order <= 8; ++order)
+    for (int order : { 6, 7, 8, 17, 20 })
     {
         const int size = 1 << order;
         ProcessorType processor (size);
@@ -996,7 +1011,7 @@ TEST_F (FFTProcessorDoubleValidation, RealForwardTransformAccuracy)
 
 TEST_F (FFTProcessorDoubleValidation, RealRoundtripConsistency)
 {
-    for (int order = 6; order <= 9; ++order)
+    for (int order : { 6, 7, 8, 9, 17, 20 })
     {
         const int size = 1 << order;
         ProcessorType processor (size);
@@ -1018,7 +1033,7 @@ TEST_F (FFTProcessorDoubleValidation, RealRoundtripConsistency)
 
 TEST_F (FFTProcessorDoubleValidation, ComplexRoundtripConsistency)
 {
-    for (int order = 6; order <= 9; ++order)
+    for (int order : { 6, 7, 8, 9, 17, 20 })
     {
         const int size = 1 << order;
         ProcessorType processor (size);
