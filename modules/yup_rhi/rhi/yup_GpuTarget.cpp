@@ -37,7 +37,7 @@ int mipExtentOf (int base, uint32_t level) noexcept
 
 GpuTarget::Ptr GpuTarget::create (GpuDevice::Ptr ctx, int width, int height)
 {
-    if (width <= 0 || height <= 0)
+    if (ctx == nullptr || width <= 0 || height <= 0)
         return nullptr;
 
     auto target = ctx->createOffscreenTarget (width, height);
@@ -64,7 +64,7 @@ GpuTarget::Ptr GpuTarget::create (GpuDevice::Ptr ctx, const GpuTextureDesc& desc
 
 GpuTarget::Ptr GpuTarget::createFromTexture (GpuDevice::Ptr ctx, GpuTexture::Ptr texture, const GpuTextureViewDesc& view)
 {
-    if (ctx == nullptr || texture == nullptr)
+    if (ctx == nullptr || texture == nullptr || texture->device != ctx)
         return nullptr;
 
     if (! texture->isRenderTarget())
@@ -96,7 +96,7 @@ GpuTarget::~GpuTarget()
 
 GpuTarget::Ptr GpuTarget::createFromTarget (GpuDevice::Ptr ctx, std::unique_ptr<RenderableTarget> target)
 {
-    if (target == nullptr)
+    if (ctx == nullptr || target == nullptr)
         return nullptr;
 
     GpuTarget::Ptr result = new GpuTarget();
@@ -192,7 +192,8 @@ GpuRenderPass GpuTarget::beginPass (GpuFrame& frame, const GpuRenderOptions& opt
 {
     GpuRenderPass pass;
 
-    if ((offscreenTarget == nullptr && ownedTexture == nullptr) || ! frame.isValid())
+    if ((offscreenTarget == nullptr && ownedTexture == nullptr) || ! frame.isValid()
+        || frame.getImpl()->submitted || frame.getImpl()->device != ctx)
         return pass;
 
     auto tex = asTexture();
@@ -202,8 +203,7 @@ GpuRenderPass GpuTarget::beginPass (GpuFrame& frame, const GpuRenderOptions& opt
     pass.impl = TypeErasedObject (GpuRenderPass::Impl {});
 
     auto* i = pass.getImpl();
-    i->oreCtx = frame.getImpl()->oreCtx;
-    i->framePools = frame.getImpl();
+    i->frameBlock = frame.getImpl()->recordingBlock();
     i->width = getWidth();
     i->height = getHeight();
 

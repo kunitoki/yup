@@ -2,7 +2,7 @@
 
 ## `GpuFrame`
 
-`GpuFrame` is a move-only, stack-allocated RAII scope for a single frame's GPU
+`GpuFrame` is a move-only RAII scope for a single frame's GPU
 work. It wraps the GPU context begin → submit → wait lifecycle and owns the transient
 GPU resources (uniform buffers, texture views, samplers) created while encoding
 its passes.
@@ -52,10 +52,9 @@ this way: its next `render()` starts the accumulation over, still renders, and
 reports the failure through `getLastGpuFailure()`; `SceneRenderer::waitForGPU()`
 waits for them.
 
-```{warning}
-Do not submit a frame while one of its render passes is still open. Finish every
-pass first (explicitly, or by letting it leave scope).
-```
+Moving a frame keeps its render and compute passes attached to the new owner.
+Finish each pass before submitting the frame. Once submitted, the frame no
+longer accepts new passes or draws, even if you still have a pass object.
 
 ### Frame timing
 
@@ -212,6 +211,9 @@ Binding state is mutable between draws: a second `draw()` in the same pass sees
 whatever pipeline, textures and uniforms were set most recently. The attachments
 are cleared before the **first** draw only - every later draw loads them - so
 several draws accumulate into one surface and share one depth buffer.
+With no draws, `finish()` still records clears for each selected color, depth
+or stencil attachment and resolves multisampled colors. It returns `false`
+if the backend cannot open the pass.
 
 ### Per-draw uniforms
 

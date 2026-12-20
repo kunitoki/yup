@@ -682,6 +682,7 @@ protected:
             passDescs.push_back (desc);
 
             auto* renderPass = new NiceMock<MockOreRenderPass>();
+            ON_CALL (*renderPass, finish()).WillByDefault (Invoke ([this] { ++finishes; }));
 
             ON_CALL (*renderPass, drawIndexed (_, _, _, _, _))
                 .WillByDefault (Invoke ([this] (uint32_t indexCount,
@@ -770,6 +771,7 @@ protected:
     std::vector<rive::ore::TextureViewDesc> viewDescs;
     std::vector<rive::ore::RenderPassDesc> passDescs;
     std::vector<IndexedDraw> indexedDraws;
+    int finishes = 0;
 };
 
 // Every draw of a pass encodes into one backend render pass - one command
@@ -813,6 +815,67 @@ TEST_F (GpuAttachmentMockTests, AllDrawsOfAPassShareOneBackendRenderPass)
 
     // One attachment view per attachment, not per draw.
     EXPECT_EQ (viewDescs.size(), 2u);
+}
+
+TEST_F (GpuAttachmentMockTests, LivePassFollowsFrameMovesAndClosesOnce)
+{
+    expectAttachmentCapture();
+    auto target = GpuTarget::createFromTexture (ctx, createTexture (makeRenderTargetDesc (32, 32)));
+    ASSERT_NE (target, nullptr);
+    auto pipeline = makeMockedPipeline();
+    ASSERT_NE (pipeline, nullptr);
+    EXPECT_CALL (*mockOreCtx, endFrame()).Times (1);
+
+    auto frame = beginFrame();
+    auto pass = target->beginRenderPass (frame);
+    pass.setPipeline (pipeline);
+    ASSERT_TRUE (pass.draw (3));
+    auto moved = std::move (frame);
+    EXPECT_FALSE (frame.isValid());
+    ASSERT_TRUE (pass.draw (3));
+    auto assigned = GpuFrame::begin (nullptr);
+    assigned = std::move (moved);
+    EXPECT_FALSE (moved.isValid());
+    EXPECT_TRUE (pass.finish());
+    EXPECT_FALSE (pass.finish());
+    EXPECT_TRUE (assigned.submit());
+    EXPECT_FALSE (assigned.submit());
+    EXPECT_EQ (finishes, 1);
+    EXPECT_EQ (passDescs.size(), 1u);
+}
+
+TEST_F (GpuAttachmentMockTests, SwitchingPassesClosesEachEncoderOnce)
+{
+    expectAttachmentCapture();
+    auto target = GpuTarget::createFromTexture (ctx, createTexture (makeRenderTargetDesc (32, 32)));
+    ASSERT_NE (target, nullptr);
+    auto pipeline = makeMockedPipeline();
+    ASSERT_NE (pipeline, nullptr);
+    auto frame = beginFrame();
+    auto first = target->beginRenderPass (frame);
+    first.setPipeline (pipeline);
+    ASSERT_TRUE (first.draw (3));
+    EXPECT_TRUE (target->beginRenderPass (frame).finish());
+    EXPECT_TRUE (first.finish());
+    EXPECT_TRUE (frame.submit());
+    EXPECT_EQ (finishes, 2);
+    EXPECT_FALSE (target->beginRenderPass (frame).isValid());
+}
+
+TEST_F (GpuAttachmentMockTests, DeferredClearCannotRecordAfterFrameDestruction)
+{
+    expectAttachmentCapture();
+    auto target = GpuTarget::createFromTexture (ctx, createTexture (makeRenderTargetDesc (32, 32)));
+    ASSERT_NE (target, nullptr);
+    auto pass = [&]
+    {
+        auto frame = beginFrame();
+        return target->beginRenderPass (frame);
+    }();
+
+    EXPECT_FALSE (pass.isValid());
+    EXPECT_FALSE (pass.finish());
+    EXPECT_TRUE (passDescs.empty());
 }
 
 TEST_F (GpuAttachmentMockTests, AttachmentViewsAreCreatedOncePerTexture)
@@ -989,6 +1052,94 @@ TEST_F (GpuAttachmentMockTests, ClearOnlyPassCarriesTheLoadOpAndClearColour)
     EXPECT_EQ (passDescs[0].depthStencil.view, nullptr);
 }
 
+TEST_F (GpuAttachmentMockTests, EmptyPassCanClearOnlyTheSecondColor)
+{
+    expectAttachmentCapture();
+    auto target = GpuTarget::createFromTexture (ctx, createTexture (makeRenderTargetDesc (32, 32)));
+    auto second = createTexture (makeRenderTargetDesc (32, 32));
+    ASSERT_NE (target, nullptr);
+    ASSERT_NE (second, nullptr);
+    auto frame = beginFrame();
+    auto pass = target->beginRenderPass (frame, { false, GpuColor::black() });
+    pass.setColorAttachment (1, second, { true, GpuColor (1, 0, 0, 1) });
+    EXPECT_TRUE (pass.finish());
+    ASSERT_EQ (passDescs.size(), 1u);
+    EXPECT_EQ (passDescs[0].colorAttachments[0].loadOp, rive::ore::LoadOp::load);
+    EXPECT_EQ (passDescs[0].colorAttachments[1].loadOp, rive::ore::LoadOp::clear);
+    EXPECT_FLOAT_EQ (passDescs[0].colorAttachments[1].clearColor.r, 1.0f);
+}
+
+TEST_F (GpuAttachmentMockTests, EmptyPassClearsStencilOnlyOnAStencilAttachment)
+{
+    expectAttachmentCapture();
+    auto frame = beginFrame();
+    GpuDepthStencilOptions options;
+    options.depthLoadOp = GpuLoadOp::load;
+    options.stencilClearValue = 7;
+    options.stencilStoreOp = GpuStoreOp::store;
+
+    for (auto format : { GpuTextureFormat::depth32float, GpuTextureFormat::depth24plusStencil8, GpuTextureFormat::depth32floatStencil8 })
+    {
+        auto desc = depthDesc();
+        desc.format = format;
+        auto target = GpuTarget::createFromTexture (ctx, createTexture (desc));
+        ASSERT_NE (target, nullptr);
+        EXPECT_TRUE (target->beginRenderPass (frame, options).finish());
+    }
+
+    ASSERT_EQ (passDescs.size(), 2u);
+    for (const auto& pass : passDescs)
+    {
+        EXPECT_EQ (pass.depthStencil.depthLoadOp, rive::ore::LoadOp::load);
+        EXPECT_EQ (pass.depthStencil.stencilLoadOp, rive::ore::LoadOp::clear);
+        EXPECT_EQ (pass.depthStencil.stencilClearValue, 7u);
+    }
+}
+
+TEST_F (GpuAttachmentMockTests, EmptyLoadPassStillResolvesMultisampledColor)
+{
+    expectAttachmentCapture();
+    auto desc = makeRenderTargetDesc (32, 32);
+    auto resolved = createTexture (desc);
+    desc.sampleCount = 4;
+    auto target = GpuTarget::createFromTexture (ctx, createTexture (desc));
+    ASSERT_NE (target, nullptr);
+    ASSERT_NE (resolved, nullptr);
+
+    auto frame = beginFrame();
+    auto pass = target->beginRenderPass (frame, { false, GpuColor::black() });
+    pass.setResolveTarget (0, resolved);
+    EXPECT_TRUE (pass.finish());
+    ASSERT_EQ (passDescs.size(), 1u);
+    EXPECT_NE (passDescs[0].colorAttachments[0].resolveTarget, nullptr);
+}
+
+TEST_F (GpuAttachmentMockTests, RejectsTargetsAndFramesFromAnotherDevice)
+{
+    auto texture = createTexture (makeRenderTargetDesc (32, 32));
+    auto target = GpuTarget::createFromTexture (ctx, texture);
+    ASSERT_NE (target, nullptr);
+    NiceMock<MockOreContext> otherContext;
+    GpuDevice::Ptr other = new OreInjectedGpuDevice (&otherContext);
+    EXPECT_EQ (GpuTarget::createFromTexture (other, texture), nullptr);
+    auto frame = GpuFrame::begin (other);
+    ASSERT_TRUE (frame.isValid());
+    EXPECT_FALSE (target->beginRenderPass (frame).isValid());
+}
+
+TEST_F (GpuAttachmentMockTests, FailedClearIsReportedOnce)
+{
+    expectAttachmentCapture();
+    auto target = GpuTarget::createFromTexture (ctx, createTexture (makeRenderTargetDesc (32, 32)));
+    ASSERT_NE (target, nullptr);
+    EXPECT_CALL (*mockOreCtx, beginRenderPass (_, _)).WillOnce (Return (nullptr));
+    auto frame = beginFrame();
+    auto pass = target->beginRenderPass (frame);
+    EXPECT_FALSE (pass.finish());
+    EXPECT_FALSE (pass.isValid());
+    EXPECT_FALSE (pass.finish());
+}
+
 TEST_F (GpuAttachmentMockTests, LoadOpLoadEncodesNoPassWhenNothingIsDrawn)
 {
     expectAttachmentCapture();
@@ -1133,6 +1284,7 @@ TEST_F (GpuAttachmentMockTests, DepthOnlyPassThatLoadsEncodesNoPassWhenNothingIs
 
     GpuDepthStencilOptions options;
     options.depthLoadOp = GpuLoadOp::load;
+    options.stencilLoadOp = GpuLoadOp::load;
 
     auto frame = beginFrame();
     auto pass = target->beginRenderPass (frame, options);

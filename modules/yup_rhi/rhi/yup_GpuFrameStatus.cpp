@@ -26,6 +26,9 @@ namespace yup
 
 struct GpuFrameStatus::Block
 {
+    /** Recording thread only. Passes follow the inline frame across moves until submission. */
+    GpuFrame::Impl* recordingFrame = nullptr;
+
     /** Shared with the device that completes the frame, and with every other frame of it. */
     std::shared_ptr<CriticalSection> lock;
 

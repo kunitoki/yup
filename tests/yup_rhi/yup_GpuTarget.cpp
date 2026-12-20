@@ -43,6 +43,12 @@ protected:
 // ---------------------------------------------------------------------------
 // GpuTarget::create — dimension validation
 
+TEST_F (GpuTargetTests, NullDeviceCannotCreateFrameOrTarget)
+{
+    EXPECT_FALSE (GpuFrame::begin (nullptr).isValid());
+    EXPECT_EQ (GpuTarget::create (nullptr, 64, 64), nullptr);
+}
+
 TEST_F (GpuTargetTests, CreateWithZeroWidthReturnsNull)
 {
     EXPECT_EQ (GpuTarget::create (*context, 0, 64), nullptr);

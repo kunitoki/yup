@@ -70,10 +70,10 @@ public:
     static GpuFrame begin (GpuDevice::Ptr ctx);
 
     //==============================================================================
-    /** Move constructor. */
+    /** Transfers the frame, including any passes still recording into it. */
     GpuFrame (GpuFrame&&) noexcept;
 
-    /** Move assignment operator. */
+    /** Submits and retires the old frame, then transfers the source and its live passes. */
     GpuFrame& operator= (GpuFrame&&) noexcept;
 
     /** Destructor. Submits the frame if not already submitted, and retires its
@@ -180,6 +180,7 @@ private:
     friend class GpuTarget;
     friend class GpuRenderPass;
     friend class GpuComputePass;
+    friend struct GpuFrameStatus::Block;
 
     GpuFrame() = default;
 
