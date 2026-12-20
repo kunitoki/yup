@@ -335,6 +335,12 @@ constexpr bool isDepthStencilFormat (GpuTextureFormat format) noexcept
         || format == GpuTextureFormat::depth32floatStencil8;
 }
 
+/** Returns whether the texture format contains a stencil plane. */
+constexpr bool hasStencilPlane (GpuTextureFormat format) noexcept
+{
+    return format == GpuTextureFormat::depth24plusStencil8 || format == GpuTextureFormat::depth32floatStencil8;
+}
+
 /** The shape of a texture's storage. */
 enum class GpuTextureType : uint8_t
 {

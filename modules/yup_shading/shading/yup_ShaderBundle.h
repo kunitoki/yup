@@ -157,7 +157,7 @@ public:
     /** Serialise the bundle to the YSLB RIFF binary format, optionally compressed. */
     Result saveToStream (OutputStream& stream, Compression compression = Compression::high) const;
 
-    /** Serialise the bundle to a file in the YSLB RIFF binary format, optionally compressed. */
+    /** Serialise the bundle to a file, replacing the destination only after a successful write. */
     Result saveToFile (const File& file, Compression compression = Compression::high) const;
 
     /** Serialise the bundle to a MemoryBlock in the YSLB RIFF binary format, optionally compressed. */

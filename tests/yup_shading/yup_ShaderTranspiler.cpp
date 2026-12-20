@@ -2848,6 +2848,20 @@ TEST (TranspileOptionsTests, CacheKeyPayload_DifferentIncludePathsDiffer)
     EXPECT_NE (a.toCacheKeyPayload(), b.toCacheKeyPayload());
 }
 
+TEST (TranspileOptionsTests, CacheKeyPayload_SeparatorsInPathsAndValuesAreData)
+{
+    TranspileOptions a, b;
+    a.includePaths = { "common|inc:lib" };
+    b.includePaths = { "common", "lib" };
+    EXPECT_NE (a.toCacheKeyPayload(), b.toCacheKeyPayload());
+
+    TranspileOptions oneDefine, twoDefines;
+    oneDefine.defines.set ("A", "1 // |d:B=2");
+    twoDefines.defines.set ("A", "1 // ");
+    twoDefines.defines.set ("B", "2");
+    EXPECT_NE (oneDefine.toCacheKeyPayload(), twoDefines.toCacheKeyPayload());
+}
+
 TEST (TranspileOptionsTests, CacheKeyPayload_DefinesAffectKey)
 {
     TranspileOptions a;

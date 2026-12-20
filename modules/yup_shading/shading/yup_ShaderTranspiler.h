@@ -85,8 +85,14 @@ struct TranspileOptions
     [[nodiscard]] String toCacheKeyPayload() const
     {
         String payload;
-        payload << "entry:" << entryPoint
-                << "|glslV:" << glslVersion
+        // Frame arbitrary text by UTF-8 byte count, excluding the terminator.
+        const auto appendField = [&payload] (const char* tag, const String& text)
+        {
+            payload << tag << static_cast<uint64> (text.toUTF8().sizeInBytes() - 1) << ':' << text;
+        };
+
+        appendField ("entry:", entryPoint);
+        payload << "|glslV:" << glslVersion
                 << "|es:" << (es ? '1' : '0')
                 << "|hlslSM:" << hlslShaderModel
                 << "|mslFBF:" << (mslUsesFramebufferFetch ? '1' : '0')
@@ -97,7 +103,7 @@ struct TranspileOptions
                 << "|spvDebug:" << (spirvDebugInfo ? '1' : '0');
 
         for (const auto& p : includePaths)
-            payload << "|inc:" << p;
+            appendField ("|inc:", p);
 
         // Defines sorted for determinism
         std::vector<std::pair<String, String>> sortedDefines;
@@ -114,10 +120,8 @@ struct TranspileOptions
 
         for (const auto& [key, value] : sortedDefines)
         {
-            payload << "|d:" << key;
-
-            if (value.isNotEmpty())
-                payload << '=' << value;
+            appendField ("|d:", key);
+            appendField ("=", value);
         }
 
         return payload;

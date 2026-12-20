@@ -42,9 +42,13 @@ ResultValue<ShaderBundle> ShaderBundleCompiler::compile (const ShaderBundleCompi
     // Compile source → SPIR-V
     std::vector<MemoryBlock> spirvs;
     spirvs.reserve (request.entries.size());
+    std::set<ShaderStage> stages;
 
     for (const auto& entry : request.entries)
     {
+        if (! stages.insert (entry.stage).second)
+            return makeResultValueFail (String ("ShaderBundleCompiler: more than one ") + toString (entry.stage) + " entry");
+
         auto spirvResult = transpiler->compileToSPIRV (sourceOf (entry),
                                                        entry.stage,
                                                        request.sourceLanguage,
@@ -67,18 +71,6 @@ ResultValue<ShaderBundle> ShaderBundleCompiler::compile (const ShaderBundleCompi
 
         return static_cast<size_t> (std::distance (request.entries.begin(), it));
     };
-
-    for (const auto stage : { ShaderStage::vertex, ShaderStage::fragment })
-    {
-        const auto count = std::count_if (request.entries.begin(), request.entries.end(), [stage] (const ShaderBundleEntry& e)
-        {
-            return e.stage == stage;
-        });
-
-        if (count > 1)
-            return makeResultValueFail (String ("ShaderBundleCompiler: a request holds one pipeline, but it has more than one ")
-                                        + toString (stage) + " entry");
-    }
 
     const auto vertexIndex = stageIndex (ShaderStage::vertex);
     const auto fragmentIndex = stageIndex (ShaderStage::fragment);

@@ -593,10 +593,11 @@ TEST_F (ShaderCacheTests, GenerateCacheKey_HexString)
 
 TEST_F (ShaderCacheTests, GenerateCacheKey_DifferentSourceProducesDifferentKey)
 {
+    const auto prefix = "// " + String::repeatedString (String::fromUTF8 ("\xc3\xa9"), 32) + " |stage:0|lang:0|entry:main\n";
     auto key1 = ShaderCache::generateCacheKey (
-        kTestVertex, ShaderStage::vertex, ShaderLanguage::glsl);
+        prefix + kTestFragment, ShaderStage::fragment, ShaderLanguage::glsl);
     auto key2 = ShaderCache::generateCacheKey (
-        kTestFragment, ShaderStage::vertex, ShaderLanguage::glsl);
+        prefix + kAnotherShader, ShaderStage::fragment, ShaderLanguage::glsl);
 
     EXPECT_NE (key1, key2);
 }
