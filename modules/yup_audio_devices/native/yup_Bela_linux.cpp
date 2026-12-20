@@ -332,40 +332,32 @@ public:
         if (! isBelaOpen)
             return;
 
-        if (isRunning)
+        if (! isRunning)
         {
-            if (newCallback != callback)
-            {
-                if (newCallback != nullptr)
-                    newCallback->audioDeviceAboutToStart (this);
-
-                {
-                    ScopedLock lock (callbackLock);
-                    std::swap (callback, newCallback);
-                }
-
-                if (newCallback != nullptr)
-                    newCallback->audioDeviceStopped();
-            }
-        }
-        else
-        {
-            callback = newCallback;
             isRunning = (Bela_startAudio() == 0);
 
-            if (callback != nullptr)
+            if (! isRunning)
             {
-                if (isRunning)
-                {
-                    callback->audioDeviceAboutToStart (this);
-                }
-                else
-                {
-                    lastError = "Bela_StartAudio failed";
-                    callback->audioDeviceError (lastError);
-                }
+                lastError = "Bela_startAudio failed";
+                if (newCallback != nullptr)
+                    newCallback->audioDeviceError (lastError);
+                return;
             }
         }
+
+        if (newCallback == callback)
+            return;
+
+        if (newCallback != nullptr)
+            newCallback->audioDeviceAboutToStart (this);
+
+        {
+            ScopedLock lock (callbackLock);
+            std::swap (callback, newCallback);
+        }
+
+        if (newCallback != nullptr)
+            newCallback->audioDeviceStopped();
     }
 
     void stop() override

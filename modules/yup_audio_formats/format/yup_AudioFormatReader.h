@@ -71,7 +71,8 @@ public:
         of the original format's bit depth or encoding.
 
         @param destChannels             An array of pointers to float arrays, one per channel.
-                                        Each array must have space for at least numSamplesToRead samples.
+                                        Each non-null array must have space for at least numSamplesToRead
+                                        samples. A null entry skips that output without affecting copies.
         @param numDestChannels          The number of channel arrays provided in destChannels.
                                         If this is less than the source channel count, only the first
                                         numDestChannels will be read.

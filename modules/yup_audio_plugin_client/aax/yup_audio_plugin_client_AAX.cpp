@@ -575,7 +575,7 @@ public:
 
         // Pro Tools announces automation ahead of its audio: GenerateCoefficients decides when the value lands
         if (auto* param = result == AAX_SUCCESS ? getParamForID (paramID) : nullptr)
-            automation.stage (param->getIndexInContainer(), static_cast<float> (value));
+            automation.stage (processor->getParameterIndex (*param), static_cast<float> (value));
 
         return result;
     }
@@ -1063,7 +1063,7 @@ public:
     String getAaxParamID (const AudioParameter& parameter) const
     {
         const auto parameters = processor->getParameters();
-        const auto index = parameter.getIndexInContainer();
+        const auto index = processor->getParameterIndex (parameter);
 
         if (! isPositiveAndBelow (index, static_cast<int> (parameters.size())) || parameters[index].get() != &parameter)
             return {};

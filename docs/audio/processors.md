@@ -187,8 +187,11 @@ Never reuse or renumber them in a later release. Give every parameter an explici
 parameters does not shift the IDs of the old ones.
 ```
 
-A parameter object can be added to more than one processor; each owner gets notified with
-its own index. Add parameters only during construction, before any thread writes values.
+A parameter object can be added to more than one processor. Each owner's change queue uses
+its own index. Use `processor.getParameterIndex (*parameter)` and
+`processor.getHostParameterID (*parameter)` for that owner's mappings. The parameter's
+own accessors and listener callbacks use the first registered owner. Add parameters only
+during construction, before any thread writes values.
 
 ## Sample-accurate automation
 
@@ -201,7 +204,7 @@ For changes at their exact sample offset, use `prepareBlock()` with the block's 
 the parameter index, then call `advanceToSample()` while walking the block:
 
 ```cpp
-cutoffHandle.prepareBlock (context.params, cutoff->getIndexInContainer());
+cutoffHandle.prepareBlock (context.params, getParameterIndex (*cutoff));
 
 for (int i = 0; i < numSamples; ++i)
 {
@@ -213,9 +216,11 @@ for (int i = 0; i < numSamples; ++i)
 }
 ```
 
-`context.params` holds `ParameterChange` entries (`parameterIndex`, `normalizedValue`,
-`sampleOffset`). CLAP modulation appears only there, as the modulated value, and is never
-stored in the parameter itself.
+With timed value changes the handle keeps its previous target until the first point.
+Otherwise it picks up untimed edits from the parameter. `context.params` holds
+`ParameterChange` entries (`parameterIndex`, `normalizedValue`, `sampleOffset`,
+`isModulation`). CLAP modulation sets `isModulation` and supplies the effective value
+to DSP without changing the stored parameter.
 
 ## Note expressions
 

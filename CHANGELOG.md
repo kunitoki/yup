@@ -58,6 +58,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Audio
 
+- Fixed early automation, CLAP modulation overwriting stored values and shared parameter routing. `SpectralBridge` now preserves startup audio, respects frame timing and replaces processor controls cleanly.
+- Fixed lost seeks and stale audio on decode failure in `AudioFormatReaderSource`, and corrected single-frame searches and level ranges in `AudioFormatReader`.
+- Fixed premature playback after source changes, truncated resampled tails and incorrect input preparation rates in `AudioTransportSource`.
 - Fixed lost seeks and loop position overflow in `MemoryAudioSource`, and dropped samples when `ResamplingAudioSource` grows its buffer.
 - Fixed `Synthesiser` dispatching MIDI outside the render region, releasing held notes on sostenuto release and clearing sustain on unrelated channels.
 

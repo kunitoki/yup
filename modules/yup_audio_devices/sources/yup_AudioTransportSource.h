@@ -166,7 +166,7 @@ public:
     /** Implements the PositionableAudioSource method. */
     void setNextReadPosition (int64 newPosition) override;
 
-    /** Implements the PositionableAudioSource method. */
+    /** Returns the next output frame, excluding any resampler lookahead. */
     int64 getNextReadPosition() const override;
 
     /** Implements the PositionableAudioSource method. */
@@ -184,13 +184,16 @@ private:
     AudioSource* masterSource = nullptr;
 
     AudioLockType callbackLock;
-    float gain = 1.0f, lastGain = 1.0f;
+    std::atomic<float> gain { 1.0f };
+    float lastGain = 1.0f;
+    double renderedFrames = 0.0;
     std::atomic<bool> playing { false }, stopped { true };
     double sampleRate = 44100.0, sourceSampleRate = 0;
     int blockSize = 128, readAheadBufferSize = 0;
     bool isPrepared = false;
 
     void releaseMasterResources();
+    double resampledLength() const;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioTransportSource)
 };

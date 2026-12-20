@@ -152,10 +152,11 @@ void AudioSourcePlayer::audioDeviceIOCallbackWithContext (const float* const* in
         AudioSourceChannelInfo info (&buffer, 0, numSamples);
         source->getNextAudioBlock (info);
 
+        const auto blockGain = gain.load();
         for (int i = info.buffer->getNumChannels(); --i >= 0;)
-            buffer.applyGainRamp (i, info.startSample, info.numSamples, lastGain, gain);
+            buffer.applyGainRamp (i, info.startSample, info.numSamples, lastGain, blockGain);
 
-        lastGain = gain;
+        lastGain = blockGain;
     }
     else
     {

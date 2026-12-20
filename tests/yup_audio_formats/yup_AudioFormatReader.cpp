@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <thread>
 
 using namespace yup;
 
@@ -50,6 +51,9 @@ public:
                       int64 startSampleInFile,
                       int numSamples) override
     {
+        if (beforeRead && ! beforeRead (startSampleInFile))
+            return false;
+
         if (startSampleInFile < 0 || startSampleInFile + numSamples > lengthInSamples)
             return false;
 
@@ -69,6 +73,7 @@ public:
     }
 
     AudioBuffer<float> buffer;
+    std::function<bool (int64)> beforeRead;
 };
 
 static void fillChannel (AudioBuffer<float>& buffer, int channel, std::initializer_list<float> values)
@@ -80,6 +85,16 @@ static void fillChannel (AudioBuffer<float>& buffer, int channel, std::initializ
         data[index++] = value;
 }
 } // namespace
+
+TEST (AudioFormatReaderTests, CopiesDecodedChannelEvenWhenFirstOutputIsSkipped)
+{
+    MockAudioFormatReader reader (1, 1);
+    reader.buffer.setSample (0, 0, 0.75f);
+    float sample = 0.0f;
+    float* channels[] = { nullptr, &sample };
+    ASSERT_TRUE (reader.read (channels, 2, 0, 1, true));
+    EXPECT_FLOAT_EQ (sample, 0.75f);
+}
 
 TEST (AudioFormatReaderTests, ReadCopiesMonoSourceToAllDestinationChannels)
 {
@@ -192,6 +207,37 @@ TEST (AudioFormatReaderTests, ReadMaxLevelsReturnsChannelExtremes)
     EXPECT_NEAR (0.6f, levels[1].getEnd(), 1.0e-6f);
 }
 
+TEST (AudioFormatReaderTests, LevelsDoNotIncludeSilenceUnlessPresent)
+{
+    MockAudioFormatReader reader (2, 4097);
+    reader.buffer.fill (0.25f);
+    std::fill_n (reader.buffer.getWritePointer (1), 4097, -0.75f);
+    reader.buffer.setSample (0, 4096, 0.75f);
+
+    Range<float> levels[2];
+    reader.readMaxLevels (0, 4097, levels, 2);
+    EXPECT_EQ (levels[0], Range<float> (0.25f, 0.75f));
+    EXPECT_EQ (levels[1], Range<float> (-0.75f, -0.75f));
+
+    float leftMin, leftMax, rightMin, rightMax;
+    reader.readMaxLevels (0, 4097, leftMin, leftMax, rightMin, rightMax);
+    EXPECT_FLOAT_EQ (leftMin, 0.25f);
+    EXPECT_FLOAT_EQ (leftMax, 0.75f);
+    EXPECT_FLOAT_EQ (rightMin, -0.75f);
+    EXPECT_FLOAT_EQ (rightMax, -0.75f);
+}
+
+TEST (AudioFormatReaderTests, LevelSearchCountsSingleHitsAndRunsAcrossChunks)
+{
+    MockAudioFormatReader reader (1, 4100);
+    reader.buffer.clear();
+    reader.buffer.setSample (0, 4095, 0.6f);
+    reader.buffer.setSample (0, 4096, -0.6f);
+    reader.buffer.setSample (0, 4099, 0.8f);
+    EXPECT_EQ (4095, reader.searchForLevel (0, 4100, 0.5, 0.7, 2));
+    EXPECT_EQ (4099, reader.searchForLevel (0, 4100, 0.75, 1.0, 1));
+}
+
 TEST (AudioFormatReaderTests, SearchForLevelFindsFirstMatchingRun)
 {
     MockAudioFormatReader reader (2, 5);
@@ -262,6 +308,62 @@ TEST (AudioFormatReaderTests, ReadOutOfRangeReturnsFalse)
 
     // Request samples beyond length
     EXPECT_FALSE (reader.read (&destination, 0, 4, 2, true, false));
+}
+
+TEST (AudioFormatReaderSourceTests, SeekDuringDecodeAppliesToTheNextBlock)
+{
+    for (const bool looping : { false, true })
+    {
+        MockAudioFormatReader reader (1, 8);
+        fillChannel (reader.buffer, 0, { 0, 1, 2, 3, 4, 5, 6, 7 });
+        AudioFormatReaderSource source (&reader, false);
+        source.setLooping (looping);
+        AudioBuffer<float> output (1, 2);
+        WaitableEvent entered, resume;
+        reader.beforeRead = [&] (int64)
+        {
+            entered.signal();
+            return resume.wait (2000);
+        };
+
+        std::thread render ([&] { source.getNextAudioBlock (AudioSourceChannelInfo (output)); });
+        EXPECT_TRUE (entered.wait (2000));
+        source.setNextReadPosition (5);
+        resume.signal();
+        render.join();
+        EXPECT_FLOAT_EQ (output.getSample (0, 1), 1.0f);
+        EXPECT_EQ (source.getNextReadPosition(), 5);
+
+        reader.beforeRead = nullptr;
+        source.getNextAudioBlock (AudioSourceChannelInfo (output));
+        EXPECT_FLOAT_EQ (output.getSample (0, 0), 5.0f);
+    }
+}
+
+TEST (AudioFormatReaderSourceTests, FailedSpanIsSilentWithoutClearingItsNeighbours)
+{
+    MockAudioFormatReader reader (1, 4);
+    reader.buffer.fill (0.5f);
+    AudioFormatReaderSource source (&reader, false);
+    AudioBuffer<float> output (2, 10);
+    for (const bool looping : { false, true })
+    {
+        output.fill (1.0f);
+        source.setNextReadPosition (2);
+        source.setLooping (looping);
+        reader.beforeRead = [looping] (int64 start) { return looping && start != 0; };
+        source.getNextAudioBlock ({ &output, 1, 6 });
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            EXPECT_FLOAT_EQ (output.getSample (ch, 0), 1.0f);
+            EXPECT_FLOAT_EQ (output.getSample (ch, 1), looping ? 0.5f : 0.0f);
+            EXPECT_FLOAT_EQ (output.getSample (ch, 2), looping ? 0.5f : 0.0f);
+            for (int i = 3; i < 7; ++i)
+                EXPECT_FLOAT_EQ (output.getSample (ch, i), 0.0f);
+            EXPECT_FLOAT_EQ (output.getSample (ch, 7), 1.0f);
+        }
+        EXPECT_EQ (source.getNextReadPosition(), looping ? 0 : 4);
+    }
 }
 
 TEST (AudioFormatReaderSourceTests, LoopingSourceShorterThanBlockWrapsWithinBuffer)

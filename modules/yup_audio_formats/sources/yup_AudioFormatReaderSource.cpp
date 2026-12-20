@@ -92,11 +92,9 @@ void AudioFormatReaderSource::releaseResources()
 
 void AudioFormatReaderSource::getNextAudioBlock (const AudioSourceChannelInfo& bufferToFill)
 {
-    if (reader == nullptr)
-    {
-        bufferToFill.clearActiveBufferRegion();
+    const auto requested = bufferToFill.numSamples;
+    if (requested <= 0)
         return;
-    }
 
     const auto totalLength = getTotalLength();
 
@@ -106,54 +104,36 @@ void AudioFormatReaderSource::getNextAudioBlock (const AudioSourceChannelInfo& b
         return;
     }
 
-    if (looping)
+    const auto loop = isLooping();
+    auto cursor = nextReadPosition.load();
+    int64 position, next;
+
+    // Reserve the block before decoding so a seek during any span wins.
+    do
     {
-        auto position = nextReadPosition % totalLength;
-        int destOffset = 0;
+        position = loop ? cursor % totalLength : jmin (cursor, totalLength);
+        const auto remaining = totalLength - position;
+        next = requested < remaining ? position + requested
+                                     : (loop ? (requested - remaining) % totalLength : totalLength);
+    }
+    while (! nextReadPosition.compare_exchange_weak (cursor, next));
 
-        while (destOffset < bufferToFill.numSamples)
-        {
-            const auto numToRead = static_cast<int> (jmin (static_cast<int64> (bufferToFill.numSamples - destOffset), totalLength - position));
+    int offset = 0;
+    while (offset < requested && position < totalLength)
+    {
+        const auto count = static_cast<int> (jmin<int64> (requested - offset, totalLength - position));
+        const auto start = bufferToFill.startSample + offset;
+        if (! reader->read (bufferToFill.buffer, start, count, position, true, true))
+            bufferToFill.buffer->clear (start, count);
 
-            reader->read (bufferToFill.buffer,
-                          bufferToFill.startSample + destOffset,
-                          numToRead,
-                          position,
-                          true,
-                          true);
-
-            destOffset += numToRead;
-            position += numToRead;
-
-            if (position >= totalLength)
-                position = 0;
-        }
-
-        nextReadPosition = position;
-        return;
+        offset += count;
+        if (! loop)
+            break;
+        position = 0;
     }
 
-    const auto numToRead = static_cast<int> (jlimit (static_cast<int64> (0),
-                                                     static_cast<int64> (bufferToFill.numSamples),
-                                                     totalLength - nextReadPosition));
-
-    if (numToRead > 0)
-    {
-        reader->read (bufferToFill.buffer,
-                      bufferToFill.startSample,
-                      numToRead,
-                      nextReadPosition,
-                      true,
-                      true);
-    }
-
-    if (numToRead < bufferToFill.numSamples)
-    {
-        bufferToFill.buffer->clear (bufferToFill.startSample + numToRead,
-                                    bufferToFill.numSamples - numToRead);
-    }
-
-    nextReadPosition = jmin (nextReadPosition + bufferToFill.numSamples, totalLength);
+    if (offset < requested)
+        bufferToFill.buffer->clear (bufferToFill.startSample + offset, requested - offset);
 }
 
 } // namespace yup
