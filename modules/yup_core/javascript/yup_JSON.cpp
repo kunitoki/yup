@@ -81,7 +81,12 @@ struct JSONParser
         throw e;
     }
 
-    void skipWhitespace() { currentLocation = currentLocation.findEndOfWhitespace(); }
+    void skipWhitespace()
+    {
+        while (matchIf (' ') || matchIf ('\t') || matchIf ('\r') || matchIf ('\n'))
+        {
+        }
+    }
 
     yup_wchar readChar() { return currentLocation.getAndAdvance(); }
 
@@ -108,31 +113,38 @@ struct JSONParser
         return true;
     }
 
-    var parseObjectOrArray()
+    var parseDocument (bool allowPrimitive)
     {
         skipWhitespace();
 
-        if (matchIf ('{'))
-            return parseObject();
-        if (matchIf ('['))
-            return parseArray();
-
-        if (! isEOF())
+        if (! allowPrimitive && peekChar() != '{' && peekChar() != '[')
             throwError ("Expected '{' or '['", currentLocation);
 
-        return {};
+        auto value = parseAny();
+        if (allowPrimitive && value.isDouble())
+            matchIf ('f'); // Legacy fromString ("5.0f") shorthand.
+
+        skipWhitespace();
+        if (! isEOF())
+            throwError ("Unexpected text after JSON value", currentLocation);
+
+        return value;
     }
 
-    String parseString (const yup_wchar quoteChar)
+    String parseString (const yup_wchar quoteChar, bool scriptLiteral = false)
     {
         MemoryOutputStream buffer (256);
 
         for (;;)
         {
+            const auto location = currentLocation;
             auto c = readChar();
 
             if (c == quoteChar)
                 break;
+
+            if (! scriptLiteral && c < 0x20)
+                throwError ("Unescaped control character in string", location);
 
             if (c == '\\')
             {
@@ -142,14 +154,10 @@ struct JSONParser
                 switch (c)
                 {
                     case '"':
-                    case '\'':
                     case '\\':
                     case '/':
                         break;
 
-                    case 'a':
-                        c = '\a';
-                        break;
                     case 'b':
                         c = '\b';
                         break;
@@ -220,6 +228,10 @@ struct JSONParser
                     }
 
                     default:
+                        if (! scriptLiteral)
+                            throwError ("Invalid string escape", errorLocation);
+                        if (c == 'a')
+                            c = '\a';
                         break;
                 }
             }
@@ -246,12 +258,7 @@ struct JSONParser
                 return parseArray();
             case '"':
                 return parseString ('"');
-            case '\'':
-                return parseString ('\'');
-
             case '-':
-                skipWhitespace();
-
                 if (! isPositiveAndBelow ((int) peekChar() - '0', 10))
                     throwError ("Syntax error", originalLocation);
 
@@ -297,44 +304,44 @@ struct JSONParser
 
     var parseNumber (bool isNegative)
     {
-        auto originalPos = currentLocation;
+        const auto start = currentLocation;
+        const auto isDigit = [this] { return peekChar() >= '0' && peekChar() <= '9'; };
+        const auto limit = (uint64) std::numeric_limits<int64>::max() + (isNegative ? 1u : 0u);
+        uint64 magnitude = readChar() - '0';
+        if (magnitude == 0 && isDigit())
+            throwError ("Leading zero in number", start);
 
-        int64 intValue = readChar() - '0';
-        jassert (intValue >= 0 && intValue < 10);
-
-        for (;;)
+        bool overflow = false;
+        while (isDigit())
         {
-            auto lastPos = currentLocation;
-            auto c = readChar();
-            auto digit = ((int) c) - '0';
-
-            if (isPositiveAndBelow (digit, 10))
-            {
-                intValue = intValue * 10 + digit;
-                continue;
-            }
-
-            if (c == 'e' || c == 'E' || c == '.')
-            {
-                currentLocation = originalPos;
-                auto asDouble = CharacterFunctions::readDoubleValue (currentLocation);
-                return var (isNegative ? -asDouble : asDouble);
-            }
-
-            if (CharacterFunctions::isWhitespace (c)
-                || c == ',' || c == '}' || c == ']' || c == 0)
-            {
-                currentLocation = lastPos;
-                break;
-            }
-
-            throwError ("Syntax error in number", lastPos);
+            const auto digit = readChar() - '0';
+            if (magnitude > (limit - digit) / 10)
+                overflow = true;
+            else
+                magnitude = magnitude * 10 + digit;
         }
 
-        auto correctedValue = isNegative ? -intValue : intValue;
+        if (peekChar() == '.' || peekChar() == 'e' || peekChar() == 'E')
+        {
+            if (matchIf ('.') && ! isDigit())
+                throwError ("Expected digit after decimal point", currentLocation);
 
-        return (intValue >> 31) != 0 ? var (correctedValue)
-                                     : var ((int) correctedValue);
+            currentLocation = start;
+            const auto value = CharacterFunctions::readDoubleValue (currentLocation);
+            if (! yup_isfinite (value))
+                throwError ("Number out of range", start);
+
+            return var (isNegative ? -value : value);
+        }
+
+        if (overflow)
+            throwError ("Integer out of range", start);
+
+        if (isNegative && magnitude == limit)
+            return var (std::numeric_limits<int64>::min());
+
+        const auto value = isNegative ? -(int64) magnitude : (int64) magnitude;
+        return magnitude > (uint64) std::numeric_limits<int>::max() ? var (value) : var ((int) value);
     }
 
     var parseObject()
@@ -355,7 +362,7 @@ struct JSONParser
             auto errorLocation = currentLocation;
             auto c = readChar();
 
-            if (c == '}')
+            if (c == '}' && resultProperties.isEmpty())
                 break;
 
             if (c == 0)
@@ -409,7 +416,7 @@ struct JSONParser
         {
             skipWhitespace();
 
-            if (matchIf (']'))
+            if (destArray->isEmpty() && matchIf (']'))
                 break;
 
             if (isEOF())
@@ -454,9 +461,6 @@ struct JSONFormatter
                     break;
                 case '\\':
                     out << "\\\\";
-                    break;
-                case '\a':
-                    out << "\\a";
                     break;
                 case '\b':
                     out << "\\b";
@@ -640,7 +644,7 @@ var JSON::fromString (StringRef text)
 {
     try
     {
-        return JSONParser (text.text).parseAny();
+        return JSONParser (text.text).parseDocument (true);
     }
     catch (const JSONParser::ErrorException&)
     {
@@ -663,7 +667,7 @@ Result JSON::parse (const String& text, var& result)
 {
     try
     {
-        result = JSONParser (text.getCharPointer()).parseObjectOrArray();
+        result = JSONParser (text.getCharPointer()).parseDocument (false);
     }
     catch (const JSONParser::ErrorException& error)
     {
@@ -700,7 +704,7 @@ Result JSON::parseQuotedString (String::CharPointerType& t, var& result)
         if (quote != '"' && quote != '\'')
             return Result::fail ("Not a quoted string!");
 
-        result = parser.parseString (quote);
+        result = parser.parseString (quote, true);
         t = parser.currentLocation;
     }
     catch (const JSONParser::ErrorException& error)

@@ -99,6 +99,11 @@ public:
     */
     void flush() override;
 
+    /** Finishes compression and flushes the destination. Returns false if zlib
+        failed or the destination rejected any compressed data. Repeated calls
+        return the same result without writing another trailer. */
+    bool finish();
+
     int64 getPosition() override;
     bool setPosition (int64) override;
     bool write (const void*, size_t) override;

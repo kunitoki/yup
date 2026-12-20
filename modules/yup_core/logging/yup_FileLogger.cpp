@@ -92,22 +92,36 @@ void FileLogger::trimFileSize (const File& file, int64 maxFileSizeBytes)
                 if (! (out.openedOk() && in.openedOk()))
                     return;
 
-                in.setPosition (fileSize - maxFileSizeBytes);
+                // Start one byte earlier so a line beginning exactly at the cutoff survives.
+                if (! in.setPosition (fileSize - maxFileSizeBytes - 1))
+                    return;
 
-                for (;;)
+                while (in.getPosition() < fileSize)
                 {
-                    const char c = in.readByte();
-                    if (c == 0)
+                    char c;
+                    if (in.read (&c, 1) != 1)
                         return;
 
-                    if (c == '\n' || c == '\r')
+                    if (c == '\n')
+                        break;
+
+                    if (c == '\r')
                     {
-                        out << c;
+                        const auto next = in.getPosition();
+                        if (next < fileSize && (in.read (&c, 1) != 1 || (c != '\n' && ! in.setPosition (next))))
+                            return;
+
                         break;
                     }
                 }
 
-                out.writeFromInputStream (in, -1);
+                const auto remaining = fileSize - in.getPosition();
+                if (out.writeFromInputStream (in, remaining) != remaining)
+                    return;
+
+                out.flush();
+                if (out.getStatus().failed() || in.getStatus().failed() || file.getSize() != fileSize)
+                    return;
             }
 
             tempFile.overwriteTargetFileWithTemporary();

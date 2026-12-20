@@ -277,6 +277,9 @@ protected:
             CHARPTR_DOUBLE_PAIR_COMBOS (1.118),
             CHARPTR_DOUBLE_PAIR_COMBOS (0.9000),
             CHARPTR_DOUBLE_PAIR_COMBOS (0.0000001),
+            CHARPTR_DOUBLE_PAIR_COMBOS (0.000000000000000000012345),
+            CHARPTR_DOUBLE_PAIR_COMBOS (1.00000000000000011102230246251565404236316680908203126),
+            CHARPTR_DOUBLE_PAIR_COMBOS (4.9406564584124654e-324),
             CHARPTR_DOUBLE_PAIR_COMBOS (500.0000001),
             CHARPTR_DOUBLE_PAIR_COMBOS (9862098.2398604),
 
@@ -379,7 +382,7 @@ protected:
         }
 
         {
-            std::vector<const char*> zeroCharPtrs = { "1.0E-400", "1.23456789012345678901234567890e-123456789" };
+            std::vector<const char*> zeroCharPtrs = { "1.0E-400", "1.23456789012345678901234567890e-123456789", "0e9999", "1e-4294967296" };
             auto zeros = asciiToMemoryBlocks (zeroCharPtrs, true);
 
             withAllPrefixesAndSuffixes (prefixes, separators.terminals, zeros, [this] (const MemoryBlock& data, const MemoryBlock& suffix)

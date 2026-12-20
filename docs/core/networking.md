@@ -64,6 +64,10 @@ if (socket.connect ("example.com", 80))
 }
 ```
 
+`read (buffer, size, false)` only polls for available data. It does not make
+future writes non-blocking. A TCP write can still be short: check the returned
+byte count and send any remaining bytes before starting another message.
+
 ## Addresses
 
 - **`IPAddress`** - an IPv4 or IPv6 address with parsing and enumeration.
@@ -88,6 +92,27 @@ if (pipe.createNewPipe ("my-app-pipe"))
     int  read = pipe.read (buffer, sizeof (buffer), /* timeoutMs */ 1000);
 }
 ```
+
+## Child processes
+
+Use `ChildProcess::Options` to run background work without changing the calling
+process's directory or priority. `low` adds 10 to POSIX niceness or selects
+below-normal priority on Windows.
+
+```cpp
+ChildProcess child;
+ChildProcess::Options options;
+options.workingDirectory = outputDirectory;
+options.priority = ChildProcess::Priority::low;
+if (! child.start (StringArray { renderer.getFullPathName(), "take.wav" }, options))
+    return;
+```
+
+On each pool update, call `child.readAvailableOutput (buffer, sizeof (buffer))`
+for each child. A positive count is the number of bytes read, zero means no data
+is ready, and -1 signals an error. Keep draining while the child runs so a full
+pipe cannot stall it. Once `isRunning()` returns false, drain any remaining
+bytes before reading the exit code. Use only one reader per child.
 
 ```{seealso}
 `InterProcessLock` (in the [Multithreading](multithreading/index.md) area)

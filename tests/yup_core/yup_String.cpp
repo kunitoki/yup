@@ -288,6 +288,50 @@ TEST_F (StringTests, Operations)
     }
 }
 
+TEST_F (StringTests, WildcardsCanMatchEmptySuffixesAndRetryAfterPartialMatches)
+{
+    EXPECT_TRUE (String().matchesWildcard ("**", false));
+    EXPECT_TRUE (String ("abc").matchesWildcard ("abc**", false));
+    EXPECT_TRUE (String ("abc").matchesWildcard ("*?**", false));
+    EXPECT_FALSE (String ("abc").matchesWildcard ("abc**?", false));
+    EXPECT_TRUE (String ("abABcd").matchesWildcard ("*ab*cD", true));
+    EXPECT_TRUE (String ("ababcd").matchesWildcard ("*abcd", false));
+    EXPECT_FALSE (String ("ababcd").matchesWildcard ("*ab*ab*e", false));
+}
+
+TEST_F (StringTests, SubstringSearchRespectsStringBounds)
+{
+    const String text ("abcABC");
+    for (const auto start : { -1, std::numeric_limits<int>::min() })
+    {
+        EXPECT_EQ (text.indexOf (start, "abc"), 0);
+        EXPECT_EQ (text.indexOf (start, "ABC"), 3);
+        EXPECT_EQ (text.indexOfIgnoreCase (start, "BC"), 1);
+        EXPECT_EQ (text.indexOf (start, "missing"), -1);
+    }
+
+    EXPECT_EQ (text.lastIndexOf ("abc"), 0);
+    EXPECT_EQ (text.lastIndexOf ("xyz"), -1);
+    EXPECT_EQ (text.lastIndexOfIgnoreCase ("XYZ"), -1);
+}
+
+TEST_F (StringTests, TrailingIntegerAtStringAndNumericBoundaries)
+{
+    EXPECT_EQ (String().getTrailingIntValue(), 0);
+    EXPECT_EQ (String ("2147483647").getTrailingIntValue(), std::numeric_limits<int>::max());
+    EXPECT_EQ (String ("item-2147483648").getTrailingIntValue(), std::numeric_limits<int>::min());
+    EXPECT_EQ (String ("00000000000000000000000123").getTrailingIntValue(), 123);
+}
+
+TEST_F (StringTests, NegativePaddingAndDropCountsLeaveTextUnchanged)
+{
+    const String text ("abc");
+    constexpr int minimum = std::numeric_limits<int>::min();
+    EXPECT_EQ (text.dropLastCharacters (minimum), text);
+    EXPECT_EQ (text.paddedLeft (' ', minimum), text);
+    EXPECT_EQ (text.paddedRight (' ', minimum), text);
+}
+
 TEST_F (StringTests, NumericConversions)
 {
     String s ("012345678");
@@ -473,6 +517,50 @@ TEST_F (StringTests, Subsections)
     EXPECT_TRUE (s6.trimStart() != s6.trimEnd());
     EXPECT_EQ (("\t\r\n " + s6 + "\t\n \r").trim(), s6.trim());
     EXPECT_TRUE (String::repeatedString ("xyz", 3) == L"xyzxyzxyz");
+}
+
+TEST_F (StringTests, UnicodeEncodingsAgreeOnScalarLimits)
+{
+    for (const auto canRepresent : { CharPointer_UTF8::canRepresent, CharPointer_UTF16::canRepresent, CharPointer_UTF32::canRepresent })
+    {
+        EXPECT_TRUE (canRepresent (0x10ffff));
+        EXPECT_FALSE (canRepresent (0x110000));
+        EXPECT_FALSE (canRepresent (0xd800));
+        EXPECT_FALSE (canRepresent (0xdfff));
+    }
+}
+
+TEST_F (StringTests, UTF16ValidationHonorsByteLimitAndSurrogateOrder)
+{
+    using Unit = CharPointer_UTF16::CharType;
+    const Unit pair[] = { (Unit) 0xdbff, (Unit) 0xdfff, (Unit) 0xdc00, 0 };
+    EXPECT_FALSE (CharPointer_UTF16::isValidString (pair, sizeof (Unit)));
+    EXPECT_TRUE (CharPointer_UTF16::isValidString (pair, 2 * sizeof (Unit)));
+    EXPECT_FALSE (CharPointer_UTF16::isValidString (pair, sizeof (pair)));
+
+    const Unit malformed[] = { (Unit) 0xdc00, (Unit) 0xdc00, (Unit) 0xd800, (Unit) 0xe000, 0 };
+    EXPECT_FALSE (CharPointer_UTF16::isValidString (malformed, sizeof (malformed)));
+    CharPointer_UTF16 cursor (malformed);
+    ASSERT_EQ (cursor.length(), 4u);
+    EXPECT_EQ (*cursor, (yup_wchar) 0xfffd);
+    ++cursor;
+    EXPECT_EQ (cursor.getAndAdvance(), (yup_wchar) 0xfffd);
+    EXPECT_EQ (cursor.getAndAdvance(), (yup_wchar) 0xfffd);
+    EXPECT_EQ (*cursor, (yup_wchar) 0xe000);
+}
+
+TEST_F (StringTests, UTF16WritesOneReplacementUnitForInvalidScalars)
+{
+    using Unit = CharPointer_UTF16::CharType;
+    Unit buffer[3] {};
+    for (const yup_wchar value : { 0xd800, 0xdfff, 0x110000 })
+    {
+        CharPointer_UTF16 dest (buffer);
+        dest.write (value);
+        EXPECT_EQ (CharPointer_UTF16::getBytesRequiredFor (value), sizeof (Unit));
+        EXPECT_EQ (dest.getAddress(), buffer + 1);
+        EXPECT_EQ ((uint16) buffer[0], 0xfffd);
+    }
 }
 
 TEST_F (StringTests, UTFConversions)

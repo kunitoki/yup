@@ -177,17 +177,8 @@ void StringArray::addArray (const StringArray& otherArray, int startIndex, int n
 {
     jassert (this != &otherArray); // can't add from our own elements!
 
-    if (startIndex < 0)
-    {
-        jassertfalse;
-        startIndex = 0;
-    }
-
-    if (numElementsToAdd < 0 || startIndex + numElementsToAdd > otherArray.size())
-        numElementsToAdd = otherArray.size() - startIndex;
-
-    while (--numElementsToAdd >= 0)
-        strings.add (otherArray.strings.getReference (startIndex++));
+    if (this != &otherArray)
+        strings.addArray (otherArray.strings, startIndex, numElementsToAdd);
 }
 
 void StringArray::mergeArray (const StringArray& otherArray, bool ignoreCase)
@@ -244,18 +235,11 @@ void StringArray::remove (int index)
 
 void StringArray::removeString (StringRef stringToRemove, bool ignoreCase)
 {
-    if (ignoreCase)
+    const String target (stringToRemove);
+    strings.removeIf ([&] (const String& value)
     {
-        for (int i = size(); --i >= 0;)
-            if (strings.getReference (i).equalsIgnoreCase (stringToRemove))
-                strings.remove (i);
-    }
-    else
-    {
-        for (int i = size(); --i >= 0;)
-            if (stringToRemove == strings.getReference (i))
-                strings.remove (i);
-    }
+        return ignoreCase ? value.equalsIgnoreCase (target) : value == target;
+    });
 }
 
 void StringArray::removeRange (int startIndex, int numberToRemove)
@@ -309,8 +293,8 @@ void StringArray::sortNatural()
 //==============================================================================
 String StringArray::joinIntoString (StringRef separator, int start, int numberToJoin) const
 {
-    auto last = (numberToJoin < 0) ? size()
-                                   : jmin (size(), start + numberToJoin);
+    const auto last = numberToJoin < 0 ? size()
+                                       : (int) jmin<int64> (size(), int64 (start) + numberToJoin);
 
     if (start < 0)
         start = 0;

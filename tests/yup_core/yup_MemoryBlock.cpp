@@ -31,6 +31,69 @@ protected:
     static constexpr uint8 sentinel = 0xEE;
 };
 
+TEST_F (MemoryBlockTests, MovedFromBlocksCanBeReusedAtTheirOriginalSize)
+{
+    MemoryBlock source ("abcd", 4);
+    MemoryBlock moved (std::move (source));
+    source.setSize (4, true);
+    ASSERT_NE (source.getData(), nullptr);
+    EXPECT_EQ (source, MemoryBlock (4, true));
+
+    MemoryBlock dest ("x", 1);
+    dest = std::move (moved);
+    EXPECT_EQ (dest, MemoryBlock ("abcd", 4));
+    moved.setSize (4, true);
+    ASSERT_NE (moved.getData(), nullptr);
+    EXPECT_EQ (moved[3], 0);
+}
+
+TEST_F (MemoryBlockTests, ResizingPreservesSourceBytesFromTheSameBlock)
+{
+    MemoryBlock block ("abcdef", 6);
+    block.insert (block.begin() + 2, 3, 1);
+    ASSERT_TRUE (block.matches ("acdebcdef", 9));
+    block.append (block.begin() + 1, 3);
+    ASSERT_TRUE (block.matches ("acdebcdefcde", 12));
+    block.replaceAll (block.begin() + 7, 5);
+    EXPECT_TRUE (block.matches ("efcde", 5));
+}
+
+TEST_F (MemoryBlockTests, OverlappingCopiesReadBeforePadding)
+{
+    MemoryBlock block ("abcdef", 6);
+    block.copyTo (block.begin(), -2, 6);
+    ASSERT_TRUE (block.matches ("\0\0abcd", 6));
+    block.copyFrom (block.begin() + 2, 1, 4);
+    EXPECT_TRUE (block.matches ("\0abcdd", 6));
+}
+
+TEST_F (MemoryBlockTests, RemovalClipsAtBothEndsWithoutGrowing)
+{
+    MemoryBlock block ("abcd", 4);
+    block.removeSection (6, 1);
+    EXPECT_EQ (block, MemoryBlock ("abcd", 4));
+    block.removeSection (2, std::numeric_limits<size_t>::max());
+    EXPECT_EQ (block, MemoryBlock ("ab", 2));
+}
+
+TEST_F (MemoryBlockTests, BitWritesPreserveAdjacentBits)
+{
+    MemoryBlock block (2, true);
+    block.setBitRange (6, 3, -1);
+    EXPECT_EQ (block.getBitRange (0, 16), 0x1c0);
+    block.setBitRange (7, 0, 0);
+    EXPECT_EQ (block.getBitRange (0, 16), 0x1c0);
+    block.setBitRange (7, 1, 0);
+    EXPECT_EQ (block.getBitRange (0, 16), 0x140);
+}
+
+TEST_F (MemoryBlockTests, HexParsingIgnoresNonHexLettersAndIncompleteBytes)
+{
+    MemoryBlock block;
+    block.loadFromHexString ("G1Z2-abgF");
+    EXPECT_EQ (block, MemoryBlock ("\x12\xab", 2));
+}
+
 TEST_F (MemoryBlockTests, CopyFromClipsOffsetBeyondSize)
 {
     MemoryBlock block (4, true);

@@ -121,6 +121,13 @@ TEST (StringArrayTests, IndexOfIgnoreCaseTrue)
     EXPECT_EQ (sa.indexOf ("CHERRY", true), 2);
 }
 
+TEST (StringArrayTests, RemoveStringAcceptsAReferenceToTheLastMatch)
+{
+    StringArray values { "one", "two", "ONE" };
+    values.removeString (values[2], true);
+    EXPECT_EQ (values.joinIntoString (","), "two");
+}
+
 TEST (StringArrayTests, RemoveStringIgnoreCase)
 {
     StringArray sa;
@@ -211,6 +218,16 @@ TEST (StringArrayTests, JoinIntoStringWithLimitedRange)
 
     String result = sa.joinIntoString (", ", 1, 3);
     EXPECT_EQ (result, "banana, cherry, date");
+}
+
+TEST (StringArrayTests, OversizedRangesStopAtTheEnd)
+{
+    const StringArray source { "a", "b", "c" };
+    const auto count = std::numeric_limits<int>::max();
+    EXPECT_EQ (source.joinIntoString (",", 1, count), "b,c");
+    StringArray copy;
+    copy.addArray (source, 1, count);
+    EXPECT_EQ (copy.joinIntoString (","), "b,c");
 }
 
 TEST (StringArrayTests, JoinIntoStringWithNumberExceedingSize)

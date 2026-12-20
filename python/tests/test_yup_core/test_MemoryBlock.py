@@ -165,9 +165,8 @@ def test_remove_section():
     assert memory_block.getData() == bytes([1, 5])
 
     memory_block.removeSection(10, 2)
-    assert memory_block.getSize() == 10
-    assert memory_block.getData()[0] == 1
-    assert memory_block.getData()[1] == 5
+    assert memory_block.getSize() == 2
+    assert memory_block.getData() == bytes([1, 5])
 
 #==================================================================================================
 

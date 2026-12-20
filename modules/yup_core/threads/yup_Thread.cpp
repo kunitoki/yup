@@ -245,11 +245,11 @@ bool Thread::waitForThreadToExit (const int timeOutMilliseconds) const
     // Doh! So how exactly do you expect this thread to wait for itself to stop??
     jassert (getThreadId() != getCurrentThreadId() || getCurrentThreadId() == ThreadID());
 
-    auto timeoutEnd = Time::getMillisecondCounter() + (uint32) timeOutMilliseconds;
+    const auto start = Time::getMillisecondCounter();
 
     while (isThreadRunning())
     {
-        if (timeOutMilliseconds >= 0 && Time::getMillisecondCounter() > timeoutEnd)
+        if (timeOutMilliseconds >= 0 && Time::getMillisecondCounter() - start >= (uint32) timeOutMilliseconds)
             return false;
 
         sleep (2);

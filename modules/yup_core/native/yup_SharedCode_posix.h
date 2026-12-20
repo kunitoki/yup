@@ -808,6 +808,9 @@ Result FileOutputStream::truncate()
         return status;
 
     flush();
+    if (status.failed())
+        return status;
+
     return getResultForReturnValue (ftruncate (getFD (fileHandle), (off_t) currentPosition));
 }
 
@@ -1388,9 +1391,12 @@ static bool createCloseOnExecPipe (int (&pipeHandles)[2]) noexcept
     if (pipe (pipeHandles) != 0)
         return false;
 
-    fcntl (pipeHandles[0], F_SETFD, FD_CLOEXEC);
-    fcntl (pipeHandles[1], F_SETFD, FD_CLOEXEC);
-    return true;
+    if (fcntl (pipeHandles[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl (pipeHandles[1], F_SETFD, FD_CLOEXEC) == 0)
+        return true;
+
+    close (pipeHandles[0]);
+    close (pipeHandles[1]);
+    return false;
 #endif
 }
 
@@ -1398,16 +1404,15 @@ static bool createCloseOnExecPipe (int (&pipeHandles)[2]) noexcept
 class ChildProcess::ActiveProcess
 {
 public:
-    ActiveProcess (const StringArray& arguments, int streamFlags)
+    ActiveProcess (const StringArray& arguments, const Options& options)
     {
-        startProcess (arguments, streamFlags, {}, [] (const String& exe, const Array<char*>& argv, const Array<char*>&)
+        if (! options.environment)
         {
-            execvp (exe.toRawUTF8(), argv.getRawDataPointer());
-        });
-    }
+            startProcess (arguments, options, nullptr);
+            return;
+        }
 
-    ActiveProcess (const StringArray& arguments, const StringPairArray& environment, int streamFlags)
-    {
+        const auto& environment = *options.environment;
         StringArray envValues;
 
         for (const auto& key : environment.getAllKeys())
@@ -1430,10 +1435,11 @@ public:
 
             const auto name = args[0];
             args.set (0, String());
+            const auto base = options.workingDirectory == File() ? File::getCurrentWorkingDirectory() : options.workingDirectory;
 
             for (const auto& path : pathArray)
             {
-                auto pathFile = File::createFileWithoutCheckingPath (path).getChildFile (name);
+                auto pathFile = base.getChildFile (path).getChildFile (name);
                 if (pathFile.existsAsFile())
                 {
                     args.set (0, pathFile.getFullPathName());
@@ -1442,88 +1448,131 @@ public:
             }
         }
 
-        startProcess (args, streamFlags, env, [] (const String& exe, const Array<char*>& argv, const Array<char*>& env)
-        {
-            execve (exe.toRawUTF8(), argv.getRawDataPointer(), env.getRawDataPointer());
-        });
+        startProcess (args, options, env.getRawDataPointer());
     }
 
     ~ActiveProcess()
     {
-        if (pipeHandle != 0)
+        if (pipeHandle >= 0)
             close (pipeHandle);
 
         if (childPID != 0 && ! reaped)
             waitpid (childPID, nullptr, WNOHANG);
     }
 
-    template <class Exec>
-    void startProcess (const StringArray& arguments, int streamFlags, const Array<char*>& environment, const Exec& execCallback)
+    void startProcess (const StringArray& arguments, const Options& options, char* const* environment)
     {
-        auto exe = arguments[0].unquoted();
+        const auto exe = arguments[0].unquoted();
+        const auto* executable = exe.toRawUTF8();
+        const auto* directory = options.workingDirectory.getFullPathName().toRawUTF8();
+        const auto streamFlags = options.streamFlags;
+        Array<char*> args;
+        for (const auto& arg : arguments)
+            args.add (const_cast<char*> (arg.toRawUTF8()));
+        args.add (nullptr);
+        auto* argv = args.getRawDataPointer();
 
-        // Looks like you're trying to launch a non-existent exe or a folder (perhaps on OSX
-        // you're trying to launch the .app folder rather than the actual binary inside it?)
-        jassert (File::getCurrentWorkingDirectory().getChildFile (exe).existsAsFile()
-                 || ! exe.containsChar (File::getSeparatorChar()));
+        int pipeHandles[2], status[2];
+        if (! createCloseOnExecPipe (pipeHandles))
+            return;
 
-        int pipeHandles[2] = {};
-
-        if (createCloseOnExecPipe (pipeHandles))
+        if (! createCloseOnExecPipe (status))
         {
-            auto result = fork();
-
-            if (result < 0)
-            {
-                close (pipeHandles[0]);
-                close (pipeHandles[1]);
-            }
-            else if (result == 0)
-            {
-                // we're the child process..
-                close (pipeHandles[0]); // close the read handle
-
-                if ((streamFlags & wantStdOut) != 0)
-                    dup2 (pipeHandles[1], STDOUT_FILENO); // turns the pipe into stdout
-                else
-                    dup2 (open ("/dev/null", O_WRONLY), STDOUT_FILENO);
-
-                if ((streamFlags & wantStdErr) != 0)
-                    dup2 (pipeHandles[1], STDERR_FILENO);
-                else
-                    dup2 (open ("/dev/null", O_WRONLY), STDERR_FILENO);
-
-                close (pipeHandles[1]);
-
-                Array<char*> argv;
-
-                for (auto& arg : arguments)
-                    argv.add (const_cast<char*> (arg.toRawUTF8()));
-
-                argv.add (nullptr);
-
-                execCallback (exe.toRawUTF8(), argv, environment);
-                _exit (-1);
-            }
-            else
-            {
-                // we're the parent process..
-                childPID = result;
-                pipeHandle = pipeHandles[0];
-                close (pipeHandles[1]); // close the write handle
-            }
+            close (pipeHandles[0]);
+            close (pipeHandles[1]);
+            return;
         }
+
+        const auto result = fork();
+        if (result == 0)
+        {
+            close (status[0]);
+            close (pipeHandles[0]);
+            const auto fail = [&]
+            {
+                while (::write (status[1], "!", 1) < 0 && errno == EINTR)
+                {
+                }
+                _exit (-1);
+            };
+
+            if (*directory != 0 && chdir (directory) != 0)
+                fail();
+
+            if (options.priority == Priority::low)
+            {
+                errno = 0;
+                if (nice (10) == -1 && errno != 0)
+                    fail();
+            }
+
+            // Keep the source clear of both destinations even if the parent closed a standard descriptor.
+            const int output = pipeHandles[1] > STDERR_FILENO ? pipeHandles[1] : fcntl (pipeHandles[1], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+            const auto redirect = [output, streamFlags] (int flag, int target)
+            {
+                if ((streamFlags & flag) != 0)
+                    return dup2 (output, target) >= 0;
+
+                const int fd = open ("/dev/null", O_WRONLY);
+                if (fd < 0 || fd == target)
+                    return fd == target;
+
+                const bool ok = dup2 (fd, target) >= 0;
+                close (fd);
+                return ok;
+            };
+
+            if (output < 0 || ! redirect (wantStdOut, STDOUT_FILENO) || ! redirect (wantStdErr, STDERR_FILENO))
+                fail();
+
+            close (output);
+            if (environment != nullptr)
+                execve (executable, argv, environment);
+            else
+                execvp (executable, argv);
+
+            fail();
+        }
+
+        close (pipeHandles[1]);
+        close (status[1]);
+
+        // Successful exec closes the status pipe; a byte indicates a setup failure.
+        char error;
+        ssize_t count;
+        do
+        {
+            count = ::read (status[0], &error, 1);
+        } while (count < 0 && errno == EINTR);
+        close (status[0]);
+
+        if (result < 0 || count != 0)
+        {
+            close (pipeHandles[0]);
+            if (result > 0)
+            {
+                if (count < 0)
+                    ::kill (result, SIGKILL);
+                while (waitpid (result, nullptr, 0) < 0 && errno == EINTR)
+                {
+                }
+            }
+            return;
+        }
+
+        childPID = result;
+        pipeHandle = pipeHandles[0];
     }
 
     bool isRunning() noexcept
     {
-        if (childPID == 0)
+        if (childPID == 0 || reaped)
             return false;
 
         int childState = 0;
         auto pid = waitpid (childPID, &childState, WNOHANG);
 
-        if (pid == 0)
+        if (pid == 0 || (pid < 0 && errno == EINTR))
             return true;
 
         reaped = true;
@@ -1537,19 +1586,29 @@ public:
         return ! WIFSIGNALED (childState);
     }
 
-    int read (void* dest, int numBytes) noexcept
+    int read (void* dest, int numBytes, bool block = true) noexcept
     {
         jassert (dest != nullptr && numBytes > 0);
 
-        if (pipeHandle != 0 && childPID != 0)
+        if (pipeHandle >= 0 && childPID != 0)
         {
             for (;;)
             {
+                if (! block)
+                {
+                    int available = 0;
+                    if (ioctl (pipeHandle, FIONREAD, &available) < 0)
+                        return -1;
+                    if (available == 0)
+                        return 0;
+                    numBytes = jmin (numBytes, available);
+                }
+
                 auto numBytesRead = (int) ::read (pipeHandle, dest, (size_t) numBytes);
 
                 if (numBytesRead >= 0)
                 {
-                    if (numBytesRead == 0)
+                    if (block && numBytesRead == 0)
                         Thread::sleep (1);
 
                     return numBytesRead;
@@ -1559,7 +1618,7 @@ public:
                 if (errno == EINTR)
                     continue;
 
-                break;
+                return block ? 0 : -1;
             }
         }
 
@@ -1573,70 +1632,32 @@ public:
 
     uint32 getExitCode() noexcept
     {
-        if (exitCode >= 0)
-            return (uint32) exitCode;
-
-        if (childPID != 0)
-        {
-            int childState = 0;
-            auto pid = waitpid (childPID, &childState, WNOHANG);
-
-            if (pid != 0)
-                reaped = true;
-
-            if (pid >= 0 && WIFEXITED (childState))
-            {
-                exitCode = WEXITSTATUS (childState);
-                return (uint32) exitCode;
-            }
-        }
-
-        return 0;
+        isRunning();
+        return exitCode >= 0 ? (uint32) exitCode : 0;
     }
 
     int childPID = 0;
-    int pipeHandle = 0;
+    int pipeHandle = -1;
     int exitCode = -1;
     bool reaped = false;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActiveProcess)
 };
 
-bool ChildProcess::start (const String& command, int streamFlags)
+bool ChildProcess::start (const String& command, const Options& options)
 {
     auto args = StringArray::fromTokens (command, true);
     args.removeEmptyStrings();
 
-    return start (args, streamFlags);
+    return start (args, options);
 }
 
-bool ChildProcess::start (const StringArray& args, int streamFlags)
+bool ChildProcess::start (const StringArray& args, const Options& options)
 {
     if (args.size() == 0)
         return false;
 
-    activeProcess.reset (new ActiveProcess (args, streamFlags));
-
-    if (activeProcess->childPID == 0)
-        activeProcess.reset();
-
-    return activeProcess != nullptr;
-}
-
-bool ChildProcess::start (const String& command, const StringPairArray& environment, int streamFlags)
-{
-    auto args = StringArray::fromTokens (command, true);
-    args.removeEmptyStrings();
-
-    return start (args, environment, streamFlags);
-}
-
-bool ChildProcess::start (const StringArray& args, const StringPairArray& environment, int streamFlags)
-{
-    if (args.size() == 0)
-        return false;
-
-    activeProcess.reset (new ActiveProcess (args, environment, streamFlags));
+    activeProcess = std::make_unique<ActiveProcess> (args, options);
 
     if (activeProcess->childPID == 0)
         activeProcess.reset();

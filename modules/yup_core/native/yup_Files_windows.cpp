@@ -558,6 +558,9 @@ Result FileOutputStream::truncate()
         return status;
 
     flush();
+    if (status.failed())
+        return status;
+
     return SetEndOfFile ((HANDLE) fileHandle) ? Result::ok()
                                               : WindowsFileHelpers::getResultForLastError();
 }

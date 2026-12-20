@@ -34,6 +34,13 @@ size_t size = block.getSize();
 block.loadFromHexString ("deadbeef");
 ```
 
+`append()`, `insert()` and `replaceAll()` can read from the same block they
+modify. Reacquire pointers after resizing, as the storage may have moved.
+
+`loadFromHexString` ignores non-hex characters and drops an unmatched final
+digit. `removeSection` clips the removal to the block. `getBitRange` and
+`setBitRange` operate on up to 32 bits at a time.
+
 ## Reference counting
 
 ### ReferenceCountedObject

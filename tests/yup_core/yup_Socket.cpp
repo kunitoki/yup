@@ -41,6 +41,10 @@
 
 #include <yup_core/yup_core.h>
 
+#if ! (YUP_WINDOWS || YUP_WASM)
+#include <fcntl.h>
+#endif
+
 using namespace yup;
 
 // =============================================================================
@@ -121,6 +125,23 @@ TEST (StreamingSocketTests, CreateListenerAssignsPort)
     EXPECT_NE (server.getBoundPort(), 0);
 }
 
+TEST (StreamingSocketTests, ClientBindingSurvivesConnectAndIdentifiesPeer)
+{
+    StreamingSocket server;
+    ASSERT_TRUE (server.createListener (0, "127.0.0.1"));
+    EXPECT_EQ (server.getPort(), server.getBoundPort());
+    StreamingSocket client;
+    ASSERT_TRUE (client.bindToPort (0, "127.0.0.1"));
+    const auto local = client.getBoundPort();
+    ASSERT_GT (local, 0);
+    ASSERT_TRUE (client.connect ("127.0.0.1", server.getBoundPort(), 1000));
+    EXPECT_EQ (client.getBoundPort(), local);
+    std::unique_ptr<StreamingSocket> peer (server.waitForNextConnection());
+    ASSERT_NE (peer, nullptr);
+    EXPECT_EQ (peer->getPort(), local);
+    EXPECT_EQ (peer->getBoundPort(), server.getBoundPort());
+}
+
 TEST (StreamingSocketTests, ConnectToListener)
 {
     StreamingSocket server;
@@ -161,7 +182,8 @@ TEST (StreamingSocketTests, CloseResetsState)
 TEST (StreamingSocketTests, ConnectToInvalidHostFails)
 {
     StreamingSocket socket;
-    EXPECT_FALSE (socket.connect ("invalid.host.local", 12345, 200));
+    // A malformed IPv6 literal fails locally instead of waiting for multicast DNS.
+    EXPECT_FALSE (socket.connect ("::invalid", 12345, 200));
     EXPECT_FALSE (socket.isConnected());
 }
 
@@ -171,6 +193,28 @@ TEST (StreamingSocketTests, WaitUntilReadyTimesOutOnUnconnectedSocket)
     // Waiting on an unconnected socket should return error or timeout
     int result = socket.waitUntilReady (true, 0);
     EXPECT_NE (result, 1);
+}
+
+TEST (StreamingSocketTests, NonBlockingReadPreservesWriteMode)
+{
+    StreamingSocket listener, client;
+    ASSERT_TRUE (listener.createListener (0, "127.0.0.1"));
+    ASSERT_TRUE (client.connect ("127.0.0.1", listener.getBoundPort(), 3000));
+    std::unique_ptr<StreamingSocket> peer (listener.waitForNextConnection());
+    ASSERT_NE (peer, nullptr);
+
+    char byte = 0;
+    EXPECT_EQ (client.read (&byte, 1, false), 0);
+#if ! (YUP_WINDOWS || YUP_WASM)
+    EXPECT_EQ (fcntl (client.getRawSocketHandle(), F_GETFL) & O_NONBLOCK, 0);
+#endif
+    ASSERT_EQ (client.write ("x", 1), 1);
+    ASSERT_EQ (peer->waitUntilReady (true, 2000), 1);
+    ASSERT_EQ (peer->read (&byte, 1, false), 1);
+    EXPECT_EQ (byte, 'x');
+#if ! (YUP_WINDOWS || YUP_WASM)
+    EXPECT_EQ (fcntl (peer->getRawSocketHandle(), F_GETFL) & O_NONBLOCK, 0);
+#endif
 }
 
 TEST (StreamingSocketTests, ReadAndWriteDataOverConnection)
@@ -283,6 +327,18 @@ TEST (DatagramSocketTests, SendAndReceiveLoopback)
 
     EXPECT_EQ (bytesRead, (int) sizeof (recvData));
     EXPECT_EQ (recvData, (int) 0xdeadbeef);
+}
+
+TEST (DatagramSocketTests, EmptyNonBlockingReadDoesNotInventASender)
+{
+    DatagramSocket receiver;
+    ASSERT_TRUE (receiver.bindToPort (0, "127.0.0.1"));
+    char byte;
+    String address ("unchanged");
+    int port = -1;
+    EXPECT_EQ (receiver.read (&byte, 1, false, address, port), 0);
+    EXPECT_EQ (address, "unchanged");
+    EXPECT_EQ (port, -1);
 }
 
 TEST (DatagramSocketTests, SendAndReceiveWithSenderInfo)
