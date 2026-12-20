@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Graphics
 
+- Fixed `ShaderCache` reusing the wrong shader when reordering include paths changed which header was selected.
 - Fixed `Graphics::SavedState` losing restores on move assignment or popping an unsaved state when constructed directly. Fixed singular clip queries, empty fitted draws, invalid layer sizes and false success from `commitToImage()`.
 - Fixed recursive `Scene` destruction callbacks releasing entities twice and attachment callbacks invalidating node references.
 - **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.

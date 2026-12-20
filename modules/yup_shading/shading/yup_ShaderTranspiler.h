@@ -72,7 +72,7 @@ struct TranspileOptions
     /** Preprocessor defines (name → value, empty string for no-value defines). */
     HashMap<String, String> defines;
 
-    /** Include search paths for resolving #include directives (-I&lt;dir&gt; style). */
+    /** Include search paths in priority order. The first matching header wins. */
     std::vector<String> includePaths;
 
     //==========================================================================
@@ -96,11 +96,7 @@ struct TranspileOptions
                 << "|spvValidate:" << (spirvValidate ? '1' : '0')
                 << "|spvDebug:" << (spirvDebugInfo ? '1' : '0');
 
-        // Include paths sorted for determinism
-        std::vector<String> sortedPaths (includePaths.begin(), includePaths.end());
-        std::sort (sortedPaths.begin(), sortedPaths.end());
-
-        for (const auto& p : sortedPaths)
+        for (const auto& p : includePaths)
             payload << "|inc:" << p;
 
         // Defines sorted for determinism
