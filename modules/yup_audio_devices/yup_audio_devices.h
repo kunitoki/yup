@@ -129,13 +129,6 @@
 #define YUP_JACK 0
 #endif
 
-/** Config: YUP_BELA
-    Enables Bela audio devices on Bela boards.
-*/
-#ifndef YUP_BELA
-#define YUP_BELA 0
-#endif
-
 /** Config: YUP_USE_ANDROID_OBOE
     Enables Oboe devices (Android only).
 */
