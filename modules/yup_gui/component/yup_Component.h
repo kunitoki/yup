@@ -485,6 +485,7 @@ public:
 
     /**
         Get the bounds of the component, relative to its parent.
+        For a desktop window, this and setBounds() include the native frame.
 
         @return The bounds of the component.
      */
@@ -493,7 +494,7 @@ public:
     /**
         Get the local bounds of the component.
 
-        The local bounds is the same as getBounds() but with the position set to (0, 0).
+        The local bounds start at (0, 0) and exclude any native window frame.
 
         @return The local bounds of the component.
      */
@@ -2469,7 +2470,7 @@ private:
     void repaintEffect();
     void internalPaint (Graphics& g, const RectangleList<float>& repaintRegions, bool renderContinuous, const RectangleList<float>* activeClipRegion = nullptr);
     void internalMouseEnter (const MouseEvent& event);
-    void internalMouseExit (const MouseEvent& event);
+    void internalMouseExit (const MouseEvent& event, bool shouldUpdateCursor = true);
     void internalMouseDown (const MouseEvent& event);
     void internalMouseMove (const MouseEvent& event);
     void internalMouseDrag (const MouseEvent& event);

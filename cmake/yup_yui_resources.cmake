@@ -25,6 +25,7 @@
 #   yup_add_yui_resources (<library_name>
 #       [BASE_DIR         <dir>]        # default: CMAKE_CURRENT_SOURCE_DIR
 #       [NAMESPACE        <namespace>]  # default: yup
+#       [PRECOMPILE]                    # merge imports and embed binary DataTrees
 #       [VERIFY]                        # check FILES when building
 #       [VERIFY_MODELS    <file>]       # with VERIFY, the models FILES bind to
 #       FILES             <file>...     # .yui files
@@ -49,7 +50,13 @@
 # of the files: editing one builds what depends on it again, and configures
 # nothing. Adding or removing a file is what configures again.
 #
-# FILES and ASSETS are embedded at build time, each when it changed. ASSETS are
+# PRECOMPILE runs the host yup_yui_tool at build time. Each FILES entry becomes
+# a self-contained binary tree at its original path. Only other FILES can be
+# imported. Changing a source rebuilds the trees, not the assets. Use VERIFY
+# separately to check bindings, types and assets. Leave PRECOMPILE off to keep
+# source positions, loaded text and overrides of individual imports.
+#
+# FILES and ASSETS are embedded at build time. ASSETS are
 # the files a document reads besides its texts, such as models, textures and
 # compiled shader bundles.
 #
@@ -87,7 +94,7 @@
 # build tree, and returns the path of the executable it produces.
 #
 # Configuring a project never builds the tool: only building a library that
-# verifies its files does.
+# verifies or precompiles its files does.
 
 function (_yup_add_yui_tool_host_target output_executable output_target)
     set (tool_target yup_yui_tool_host)
@@ -187,7 +194,7 @@ function (_yup_add_yui_shader_bundle argument shader_path bundle_path embedded_p
 endfunction()
 
 function (yup_add_yui_resources library_name)
-    set (options VERIFY)
+    set (options VERIFY PRECOMPILE)
     set (one_value_args BASE_DIR NAMESPACE VERIFY_MODELS)
     set (multi_value_args FILES ASSETS SHADERS MATERIAL_SHADERS)
     cmake_parse_arguments (YUP_ARG "${options}" "${one_value_args}" "${multi_value_args}" ${ARGN})
@@ -216,6 +223,12 @@ function (yup_add_yui_resources library_name)
     set (source_files "")
     set (embedded_list "")
     set (yui_files "")
+    set (yui_list "")
+    set (compiled_includes "")
+
+    if (YUP_ARG_VERIFY OR YUP_ARG_PRECOMPILE)
+        _yup_add_yui_tool_host_target (yui_tool yui_tool_target)
+    endif()
 
     foreach (argument IN ITEMS FILES ASSETS SHADERS MATERIAL_SHADERS)
         foreach (file IN LISTS YUP_ARG_${argument})
@@ -248,6 +261,7 @@ function (yup_add_yui_resources library_name)
             set (embedded_paths "${resource_path}")
             if (argument STREQUAL "FILES")
                 list (APPEND yui_files "${file_path}")
+                string (APPEND yui_list "${resource_path}\n")
             elseif (argument STREQUAL "SHADERS")
                 set (embedded_paths "${resource_path}.ysl")
             elseif (argument STREQUAL "MATERIAL_SHADERS")
@@ -276,7 +290,11 @@ function (yup_add_yui_resources library_name)
                 string (APPEND resource_entries "        { \"${escaped_resource_path}\", ${resource_name}_data, ${resource_name}_size },\n")
 
                 # ==== The file as it is, or a bundle built from it: both at build time
-                if (embedded_path STREQUAL resource_path)
+                if (YUP_ARG_PRECOMPILE AND argument STREQUAL "FILES")
+                    set (embed_path "${output_path}/compiled/${resource_name}.inc")
+                    list (APPEND compiled_includes "${embed_path}")
+                    list (APPEND resource_includes "${embed_path}")
+                elseif (embedded_path STREQUAL resource_path)
                     set (embed_path "${output_path}/files/${resource_name}.inc")
                     add_custom_command (
                         OUTPUT "${embed_path}"
@@ -293,6 +311,25 @@ function (yup_add_yui_resources library_name)
             endforeach()
         endforeach()
     endforeach()
+
+    if (YUP_ARG_PRECOMPILE)
+        file (MAKE_DIRECTORY "${output_path}/compiled")
+        set (manifest "${output_path}/compiled/sources.txt")
+        file (CONFIGURE OUTPUT "${manifest}" CONTENT "@yui_list@" @ONLY)
+
+        # An entry can import any of the other sources, including through another import.
+        foreach (source include_path IN ZIP_LISTS yui_files compiled_includes)
+            set (binary_path "${include_path}.bin")
+            add_custom_command (
+                OUTPUT "${include_path}"
+                BYPRODUCTS "${binary_path}"
+                COMMAND "${yui_tool}" precompile "${source}" --embedded-base "${base_dir}" --embedded "${manifest}" --output "${binary_path}"
+                COMMAND "${CMAKE_COMMAND}" "-DINPUT=${binary_path}" "-DOUTPUT=${include_path}" -P "${embed_script}"
+                DEPENDS ${yui_tool_target} "${yui_tool}" ${yui_files} "${manifest}" "${embed_script}"
+                COMMENT "Precompiling ${source}"
+                VERBATIM)
+        endforeach()
+    endif()
 
     yup_add_embedded_binary_resources (${library_name}
         OUT_DIR "${library_name}"
@@ -332,8 +369,6 @@ function (yup_add_yui_resources library_name)
         file (WRITE "${scratch_path}/${embedded_list_name}" "${embedded_list}")
         configure_file ("${scratch_path}/${embedded_list_name}" "${output_path}/${embedded_list_name}" COPYONLY)
         list (APPEND verify_arguments --embedded-base "${base_dir}" --embedded "${output_path}/${embedded_list_name}")
-
-        _yup_add_yui_tool_host_target (yui_tool yui_tool_target)
 
         set (verify_stamp "${output_path}/${library_identifier}_verified.stamp")
         add_custom_command (

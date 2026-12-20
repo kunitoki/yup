@@ -757,14 +757,14 @@ void Component::setBounds (float x, float y, float width, float height)
 
 void Component::setBounds (const Rectangle<float>& newBounds)
 {
-    if (newBounds == boundsInParent)
+    if (newBounds == getBounds())
         return;
 
     const auto oldBounds = boundsInParent;
 
     repaint();
 
-    boundsInParent = newBounds;
+    boundsInParent = flags.onDesktop && native != nullptr ? newBounds.reduced (native->getFrameMargins().to<float>()) : newBounds;
 
     repaint();
 
@@ -797,6 +797,9 @@ void Component::setBounds (const Rectangle<float>& newBounds)
 
 Rectangle<float> Component::getBounds() const
 {
+    if (flags.onDesktop && native != nullptr)
+        return boundsInParent.enlarged (native->getFrameMargins().to<float>());
+
     return boundsInParent;
 }
 
@@ -1209,16 +1212,22 @@ void Component::addToDesktop (const ComponentNative::Options& nativeOptions, voi
         parentComponent = nullptr;
     }
 
+    const auto initialFrame = boundsInParent;
     flags.onDesktop = true;
-
     native = ComponentNative::createFor (*this, nativeOptions, parent);
+
+    if (native != nullptr && ! native->getFrameMargins().isZero())
+    {
+        const BailOutChecker bailOutChecker (this);
+        setBounds (initialFrame);
+        if (bailOutChecker.shouldBailOut() || ! flags.onDesktop)
+            return;
+    }
 
     if (windowAspectRatio.has_value() && native != nullptr)
         native->setAspectRatio (windowAspectRatio);
 
     internalAttachedToNative();
-
-    setBounds (getBounds()); // This is needed to update based on scaleDpi
 }
 
 void Component::removeFromDesktop()
@@ -1228,6 +1237,7 @@ void Component::removeFromDesktop()
     if (! flags.onDesktop)
         return;
 
+    boundsInParent = getBounds();
     flags.onDesktop = false;
 
     // What the subtree keeps of the window is released while its rendering context is there to release it with
@@ -3618,7 +3628,7 @@ void Component::internalMouseEnter (const MouseEvent& event)
 
 //==============================================================================
 
-void Component::internalMouseExit (const MouseEvent& event)
+void Component::internalMouseExit (const MouseEvent& event, bool shouldUpdateCursor)
 {
     if (! isVisible())
         return;
@@ -3628,7 +3638,8 @@ void Component::internalMouseExit (const MouseEvent& event)
     if (parentComponent != nullptr)
         parentComponent->setHoveredChain (false);
 
-    updateMouseCursor();
+    if (shouldUpdateCursor)
+        updateMouseCursor();
 
     auto bailOutChecker = BailOutChecker (this);
 

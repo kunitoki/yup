@@ -48,6 +48,47 @@ YuiLoader::~YuiLoader()
 }
 
 //==============================================================================
+ResultValue<MemoryBlock> YuiLoader::precompileResource (const String& path, const ResourceFinder& finder)
+{
+    const auto main = detail::normalizeYuiPath (path);
+    const auto read = [&] (const String& name) -> std::optional<String>
+    {
+        size_t size = 0;
+        if (const auto* data = finder != nullptr ? finder (name.toRawUTF8(), size) : nullptr)
+            return detail::readYuiResource (data, size, nullptr);
+
+        return std::nullopt;
+    };
+
+    const auto text = read (main);
+    if (! text.has_value())
+        return makeResultValueFail ("Can't read YUI source '" + main + "'");
+
+    const auto parsed = YuiParser::parse (*text, [&] (const String& imported)
+    {
+        return read (detail::resolveRelativeYuiPath (main, imported));
+    }, main.fromLastOccurrenceOf ("/", false, false));
+
+    if (! parsed.wasOk())
+        return makeResultValueFail (parsed.diagnostics.front().toString());
+
+    MemoryOutputStream output;
+    output.write (detail::yuiBinaryMagic, sizeof (detail::yuiBinaryMagic));
+    output.writeInt (detail::yuiBinaryVersion);
+    const auto start = output.getDataSize();
+    parsed.document.writeToBinaryStream (output);
+    const SHA256 digest (static_cast<const char*> (output.getData()) + start, output.getDataSize() - start);
+    output.write (digest.getRawData().data(), digest.getRawData().size());
+
+    // DataTree's binary format cannot represent every var type.
+    YuiParser::ParseResult decoded;
+    detail::readYuiResource (output.getData(), output.getDataSize(), &decoded);
+    if (! decoded.wasOk() || ! decoded.document.isEquivalentTo (parsed.document))
+        return makeResultValueFail ("The YUI document cannot be represented as a binary DataTree");
+
+    return makeResultValueOk (output.getMemoryBlock());
+}
+
 Result YuiLoader::loadFile (const File& fileToLoad)
 {
     file = fileToLoad;
@@ -89,7 +130,8 @@ Result YuiLoader::reload()
     loadedFiles.clear();
 
     const auto mainPath = getMainPath();
-    const auto text = resolve (mainPath);
+    YuiParser::ParseResult parsed;
+    const auto text = resolve (mainPath, &parsed);
     if (self == nullptr)
         return Result::fail ("Loader destroyed while resolving the document");
 
@@ -103,11 +145,9 @@ Result YuiLoader::reload()
 
     // The main file is told by the name the files next to it import it by, for the ones that import it back. A text
     // that can't be read is a problem of the document like the ones of a text that can't be parsed
-    YuiParser::ParseResult parsed;
-
     if (text.has_value())
         parsed = YuiParser::parse (*text, resolveImport, mainPath.fromLastOccurrenceOf ("/", false, false));
-    else
+    else if (! parsed.document.isValid() && parsed.wasOk())
         parsed.diagnostics.push_back ({ .message = "Can't load '" + (file != File() ? file.getFullPathName() : resourcePath) + "'" });
 
     if (self == nullptr)
@@ -177,7 +217,7 @@ String YuiLoader::getMainPath() const
     return file != File() ? detail::normalizeYuiPath (file.getFileName()) : resourcePath;
 }
 
-std::optional<String> YuiLoader::resolve (const String& path)
+std::optional<String> YuiLoader::resolve (const String& path, YuiParser::ParseResult* compiled)
 {
     const auto normalized = detail::normalizeYuiPath (path);
 
@@ -205,7 +245,7 @@ std::optional<String> YuiLoader::resolve (const String& path)
         if (self == nullptr)
             return std::nullopt;
         if (data != nullptr)
-            loaded.text = String::fromUTF8 (reinterpret_cast<const char*> (data), static_cast<int> (size));
+            loaded.text = detail::readYuiResource (data, size, compiled);
     }
 
     return loadedFiles.emplace_back (std::move (loaded)).text;

@@ -42,11 +42,16 @@ namespace yup
 
 //==============================================================================
 FileOutputStream::FileOutputStream (const File& f, const size_t bufferSizeToUse)
+    : FileOutputStream (f, OpenMode::append, bufferSizeToUse)
+{
+}
+
+FileOutputStream::FileOutputStream (const File& f, OpenMode mode, const size_t bufferSizeToUse)
     : file (f)
     , bufferSize (bufferSizeToUse)
     , buffer (jmax (bufferSizeToUse, (size_t) 16))
 {
-    openHandle();
+    openHandle (mode);
 }
 
 FileOutputStream::~FileOutputStream()
