@@ -511,6 +511,10 @@ protected:
     class TouchRecorder final : public Component
     {
     public:
+        void resized() override { layoutBounds = getLocalBounds(); }
+
+        Rectangle<float> layoutBounds;
+
         void paint (Graphics& g) override
         {
             g.setFillColor (Colors::black);
@@ -652,6 +656,7 @@ TEST_F (ComponentNativeFrameBoundsTests, WindowEventsKeepFrameBoundsAndClientLay
 {
     auto* window = SDL_GetWindowFromID (windowId);
     ASSERT_NE (window, nullptr);
+    EXPECT_EQ (recorder.getLocalBounds(), recorder.layoutBounds);
     recorder.setBounds (100, 100, 320, 240);
     SDL_SyncWindow (window);
     ASSERT_TRUE (recorder.getNativeComponent()->isDecorated());
@@ -686,6 +691,24 @@ TEST_F (ComponentNativeFrameBoundsTests, WindowEventsKeepFrameBoundsAndClientLay
     recorder.setBounds (frame.translated (10, 20).to<float>());
     EXPECT_EQ (Point<float> (110, 140), recorder.getPosition());
     EXPECT_EQ (Rectangle<float> (0, 0, 400, 300), recorder.getLocalBounds());
+}
+
+TEST_F (ComponentNativeFrameBoundsTests, LeavingFullscreenRestoresWindowedClientSize)
+{
+    auto* window = SDL_GetWindowFromID (windowId);
+    ASSERT_NE (window, nullptr);
+    ASSERT_TRUE (SDL_SyncWindow (window));
+    auto* native = recorder.getNativeComponent();
+    const auto size = native->getSize();
+
+    recorder.setFullScreen (true);
+    if (! SDL_SyncWindow (window) || ! native->isFullScreen())
+        GTEST_SKIP() << "fullscreen unavailable";
+
+    recorder.setFullScreen (false);
+    ASSERT_TRUE (SDL_SyncWindow (window));
+    EXPECT_FALSE (native->isFullScreen());
+    EXPECT_EQ (size, native->getSize());
 }
 
 TEST_F (ComponentNativeTouchThreadTests, WindowWithoutMouseFocusDoesNotPollHover)

@@ -23,6 +23,7 @@
 #include "yup_YuiToolResources.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <map>
 
@@ -238,8 +239,30 @@ Result precompileYuiToolFile (const File& file, const YuiToolEmbedded& embedded,
     if (const auto reason = files.findWhyNotEmbedded(); reason.isNotEmpty())
         return Result::fail (reason);
 
-    if (embedded.paths.contains (output.getRelativePathFrom (embedded.base).replaceCharacter ('\\', '/')))
-        return Result::fail ("output would overwrite an embedded source");
+    const auto asPath = [] (const File& source)
+    {
+        return std::filesystem::path (reinterpret_cast<const char8_t*> (source.getFullPathName().toRawUTF8()));
+    };
+    const auto target = asPath (output);
+    const auto exists = output.exists();
+    const auto checkOutput = [&] (const File& source) -> Result
+    {
+        std::error_code error;
+        if (output == source || (exists && std::filesystem::equivalent (target, asPath (source), error)))
+            return Result::fail ("output would overwrite '" + source.getFullPathName() + "'");
+
+        if (error && error != std::errc::no_such_file_or_directory)
+            return Result::fail ("can't compare output with '" + source.getFullPathName() + "': " + String (error.message()));
+
+        return Result::ok();
+    };
+
+    if (const auto result = checkOutput (embedded.manifest); result.failed())
+        return result;
+
+    for (const auto& path : embedded.paths)
+        if (const auto result = checkOutput (embedded.base.getChildFile (path)); result.failed())
+            return result;
 
     const auto compiled = YuiLoader::precompileResource (files.getPath(), files.getFinder());
     if (compiled.failed())

@@ -1216,14 +1216,17 @@ void Component::addToDesktop (const ComponentNative::Options& nativeOptions, voi
     native = ComponentNative::createFor (*this, nativeOptions, parent);
 
     if (native != nullptr && ! native->getFrameMargins().isZero())
-        boundsInParent = initialFrame.reduced (native->getFrameMargins().to<float>());
+    {
+        const BailOutChecker bailOutChecker (this);
+        setBounds (initialFrame);
+        if (bailOutChecker.shouldBailOut() || ! flags.onDesktop)
+            return;
+    }
 
     if (windowAspectRatio.has_value() && native != nullptr)
         native->setAspectRatio (windowAspectRatio);
 
     internalAttachedToNative();
-
-    setBounds (getBounds()); // This is needed to update based on scaleDpi
 }
 
 void Component::removeFromDesktop()

@@ -56,12 +56,12 @@ struct EmbeddedOptions
             return Result::fail ("--embedded-base <dir> and --embedded <list file> go together");
 
         const auto workingDirectory = File::getCurrentWorkingDirectory();
-        const auto listFile = workingDirectory.getChildFile (list);
+        embedded.manifest = workingDirectory.getChildFile (list);
         embedded.base = workingDirectory.getChildFile (base);
-        if (! listFile.existsAsFile() || ! embedded.base.isDirectory())
-            return Result::fail ("can't read '" + (listFile.existsAsFile() ? base : list) + "'");
+        if (! embedded.manifest.existsAsFile() || ! embedded.base.isDirectory())
+            return Result::fail ("can't read '" + (embedded.manifest.existsAsFile() ? base : list) + "'");
 
-        embedded.paths = StringArray::fromLines (listFile.loadFileAsString());
+        embedded.paths = StringArray::fromLines (embedded.manifest.loadFileAsString());
         embedded.paths.trim();
         embedded.paths.removeEmptyStrings();
         return Result::ok();

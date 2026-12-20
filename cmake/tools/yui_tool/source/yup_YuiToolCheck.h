@@ -65,6 +65,9 @@ struct YuiToolEmbedded
     /** The folder the paths of the files are relative to. */
     yup::File base;
 
+    /** The manifest that supplied the embedded paths. */
+    yup::File manifest;
+
     /** The paths of the files from that folder, separated by slashes. A shader is listed as the
         source its document names, which stands for the bundles a build compiles from it.
     */

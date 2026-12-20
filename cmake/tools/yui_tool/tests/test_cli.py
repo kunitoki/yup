@@ -774,6 +774,21 @@ class YuiToolCliTests(unittest.TestCase):
                 self.assertEqual(self.invoke(*args, extra).returncode, 2)
         self.assertFalse((self.root / "panel.bin").exists())
 
+    def test_precompile_preserves_manifest_and_sources_through_directory_aliases(self):
+        self.write("ui/main.yui", VALID)
+        style = self.write("ui/style.yui", STYLE_ONLY)
+        listing = self.write("embedded.txt", "main.yui\nstyle.yui\n")
+        args = ("precompile", "ui/main.yui", "--embedded-base", "ui", "--embedded", "embedded.txt", "--output")
+        self.assertNotEqual(self.invoke(*args, "embedded.txt").returncode, 0)
+        self.assertEqual(listing.read_text(), "main.yui\nstyle.yui\n")
+
+        try:
+            (self.root / "alias").symlink_to(self.root / "ui", target_is_directory=True)
+        except OSError as error:
+            self.skipTest(str(error))
+        self.assertNotEqual(self.invoke(*args, "alias/style.yui").returncode, 0)
+        self.assertEqual(style.read_text(), STYLE_ONLY)
+
     def test_precompile_resolves_only_listed_imports_and_rebuilds_the_tree(self):
         self.write("ui/parts/main.yui", 'import "../style.yui"; Slider { class: knob; }')
         style = self.write("ui/style.yui", "style { .knob { trackWidth: 3; } }")

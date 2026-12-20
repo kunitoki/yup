@@ -867,34 +867,18 @@ void SDLComponentNative::setFullScreen (bool shouldBeFullScreen)
 
     YUP_MODULE_DBG (GUI_WINDOWING, "SDL: setFullScreen " << String (shouldBeFullScreen ? "true" : "false") << ", current=" << String (isFullScreen() ? "true" : "false"));
 
+#if YUP_EMSCRIPTEN
     if (shouldBeFullScreen)
-    {
-        lastScreenBounds = getBounds();
-
-#if YUP_EMSCRIPTEN
         emscripten_request_fullscreen (canvasId.toRawUTF8(), false);
-#else
-        SDL_SetWindowFullscreen (window, true);
-#endif
-    }
     else
-    {
-#if YUP_EMSCRIPTEN
         emscripten_exit_fullscreen();
 #else
-        SDL_RestoreWindow (window);
-
-        const auto scale = windowUnitsPerPoint;
-        SDL_SetWindowSize (window,
-                           roundToInt (component.getWidth() * scale),
-                           roundToInt (component.getHeight() * scale));
-        SDL_SetWindowPosition (window,
-                               roundToInt (component.getX() * scale),
-                               roundToInt (component.getY() * scale));
-
-        setBounds (lastScreenBounds);
-#endif
+    // SDL restores the windowed client bounds once the fullscreen transition completes.
+    if (! SDL_SetWindowFullscreen (window, shouldBeFullScreen))
+    {
+        YUP_MODULE_DBG (GUI_WINDOWING, "SDL: setFullScreen failed: " << SDL_GetError());
     }
+#endif
 }
 
 bool SDLComponentNative::isFullScreen() const
