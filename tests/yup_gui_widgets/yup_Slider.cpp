@@ -1648,6 +1648,28 @@ TEST_F (SliderGpuTest, TheValueOfAStepperIsPaintedInItsTextBounds)
 }
 
 //==============================================================================
+TEST_F (SliderStepperTest, WholeStepsPreserveTheFractionalOriginAndLargeValues)
+{
+    auto context = GraphicsContext::createContext (GpuPlatform::Headless, {});
+    auto renderer = context->makeRenderer (200, 120);
+    Graphics g (*context, *renderer);
+    const auto& text = stepper.getTextLayoutCache().text;
+
+    stepper.setRange (0.25, 4.25, 1.0);
+    stepper.setNumDecimalPlacesToDisplay (2);
+    stepper.setValue (1.25);
+    stepper.paint (g);
+    EXPECT_EQ (text, "1.25");
+    pointer.click (stepper.getIncrementBounds().getCenter());
+    stepper.paint (g);
+    EXPECT_EQ (text, "2.25");
+
+    stepper.setRange (0.0, 5000000000.0, 1.0);
+    stepper.setValue (4294967297.0);
+    stepper.paint (g);
+    EXPECT_EQ (text, "4294967297");
+}
+
 TEST_F (SliderStepperTest, ThePainterLaysTheValueOutAgainOnlyForAnotherValueOrOtherBounds)
 {
     auto context = GraphicsContext::createContext (GpuPlatform::Headless, {});

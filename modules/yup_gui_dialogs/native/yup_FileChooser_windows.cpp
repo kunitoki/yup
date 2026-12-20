@@ -186,12 +186,11 @@ public:
                 }
 
                 // Set starting directory
-                if (SHCreateItemFromParsingName_ && fileChooser.startingFile.exists())
+                if (SHCreateItemFromParsingName_ && fileChooser.startingDirectory.isDirectory())
                 {
                     IShellItem* psi = nullptr;
-                    File dirToUse = fileChooser.startingFile.isDirectory() ? fileChooser.startingFile : fileChooser.startingFile.getParentDirectory();
 
-                    hr = SHCreateItemFromParsingName_ (dirToUse.getFullPathName().toWideCharPointer(),
+                    hr = SHCreateItemFromParsingName_ (fileChooser.startingDirectory.getFullPathName().toWideCharPointer(),
                                                        NULL,
                                                        IID_IShellItem,
                                                        reinterpret_cast<void**> (&psi));
@@ -202,8 +201,8 @@ public:
                     }
                 }
 
-                if (fileChooser.startingFile.existsAsFile())
-                    pFileSave->SetFileName (fileChooser.startingFile.getFileName().toWideCharPointer());
+                if (fileChooser.suggestedFileName.isNotEmpty())
+                    pFileSave->SetFileName (fileChooser.suggestedFileName.toWideCharPointer());
 
                 // Set options
                 DWORD options;
@@ -264,10 +263,10 @@ public:
                 }
 
                 // Set starting directory
-                if (SHCreateItemFromParsingName_ && fileChooser.startingFile.exists())
+                if (SHCreateItemFromParsingName_ && fileChooser.startingDirectory.isDirectory())
                 {
                     IShellItem* psi = nullptr;
-                    hr = SHCreateItemFromParsingName_ (fileChooser.startingFile.getFullPathName().toWideCharPointer(),
+                    hr = SHCreateItemFromParsingName_ (fileChooser.startingDirectory.getFullPathName().toWideCharPointer(),
                                                        NULL,
                                                        IID_IShellItem,
                                                        reinterpret_cast<void**> (&psi));

@@ -65,18 +65,17 @@ FileChooser::FileChooser (const String& dialogBoxTitle,
                           bool useOSNativeDialogBox,
                           bool treatFilePackagesAsDirs)
     : title (dialogBoxTitle)
-    , startingFile (initialFileOrDirectory)
     , filters (filePatternsAllowed)
+    , startingDirectory (initialFileOrDirectory)
     , useNativeDialogBox (useOSNativeDialogBox)
     , packageDirsAsFiles (treatFilePackagesAsDirs)
 {
-    if (startingFile == File())
+    if (startingDirectory == File())
+        startingDirectory = File::getSpecialLocation (File::userHomeDirectory);
+    else if (! startingDirectory.isDirectory())
     {
-        startingFile = File::getSpecialLocation (File::userHomeDirectory);
-    }
-    else if (startingFile.existsAsFile())
-    {
-        startingFile = startingFile.getParentDirectory();
+        suggestedFileName = initialFileOrDirectory.getFileName();
+        startingDirectory = initialFileOrDirectory.getParentDirectory();
     }
 }
 
@@ -120,6 +119,12 @@ void FileChooser::browseForDirectory (CompletionCallback callback)
 //==============================================================================
 void FileChooser::showDialog (CompletionCallback callback, int flags)
 {
+    if (! useNativeDialogBox)
+    {
+        invokeCallback (std::move (callback), false, {});
+        return;
+    }
+
     // Set additional flags based on construction parameters
     if (packageDirsAsFiles)
         flags |= treatFilePackagesAsDirs;
@@ -167,6 +172,26 @@ void FileChooser::invokeCallback (CompletionCallback callback, bool success, con
             callback (success, results);
         });
     }
+}
+
+void FileChooser::completeSave (CompletionCallback callback, const File& file, bool confirmOverwrite)
+{
+    if (! confirmOverwrite || ! file.exists())
+    {
+        invokeCallback (std::move (callback), true, { file });
+        return;
+    }
+
+    NativeMessageBox::create (NativeMessageBox::Options()
+                                  .withTitle ("Confirm overwrite")
+                                  .withMessage ("Replace the existing file?\n" + file.getFullPathName())
+                                  .withIcon (DialogWindow::IconType::warning)
+                                  .withButtons (DialogWindow::ButtonSet::yesNo))
+        ->show ([callback = std::move (callback), file] (int answer)
+    {
+        const bool accepted = answer == DialogWindow::okButtonId;
+        callback (accepted, accepted ? Array<File> { file } : Array<File> {});
+    });
 }
 
 FileChooser::CompletionCallback FileChooser::createCapturingCallback (CompletionCallback callback)

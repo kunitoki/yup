@@ -45,6 +45,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### UI
 
+- Fixed stepper readouts for fractional range starts and large whole values.
+- Fixed file chooser save names, overwrite prompts, iOS staging, Android reopening and partial web imports. Requesting the unsupported non-native browser now cancels instead of opening a native dialog.
+- Fixed blocking `NativeMessageBox::show()` calls and Linux dialog failures being reported as OK.
 - Fixed `Slider` value fields, drag bubbles, reset menus and range notifications, `ComboBox` editing and selection updates, and widget callbacks accessing deleted controls.
 - Fixed `YuiLoader` continuing after listeners destroyed it and clearing other asset readers. YUI rejects members that overwrite block headers and preserves precise keyframe positions on save.
 - Fixed `Component` callbacks accessing deleted parents or children, skipping siblings during enablement changes and losing captures in synchronous change notifications.

@@ -1577,13 +1577,14 @@ public:
 
         reaped = true;
 
-        if (WIFEXITED (childState))
-        {
-            exitCode = WEXITSTATUS (childState);
-            return false;
-        }
+        if (pid < 0)
+            exitCode = 1;
+        else if (WIFSIGNALED (childState))
+            exitCode = 128 + WTERMSIG (childState);
+        else
+            exitCode = WIFEXITED (childState) ? WEXITSTATUS (childState) : 1;
 
-        return ! WIFSIGNALED (childState);
+        return false;
     }
 
     int read (void* dest, int numBytes, bool block = true) noexcept

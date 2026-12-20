@@ -47,6 +47,8 @@ as the second argument to `setTextBoxStyle` for a read-only field, or use
 `Slider::NoTextBox` to remove it. The drag bubble shows the active thumb's
 value. A custom bubble stays yours: supply an unparented component and the
 slider attaches it only for the drag. Right-click to reset to the default.
+The default stepper theme omits decimal places for whole values on whole
+steps. A range starting at `0.25` with a step of `1` still shows `1.25`, not `1`.
 
 In a `ComboBox`, an exact match selects the first matching item. Other text
 is available through `getText()` with no item selected. Turning editing off
