@@ -106,7 +106,9 @@ jobs:
       working-directory: ${{ runner.workspace }}/build
       run: cmake --build . --target coverage_clean
     - name: Run C++ Tests
-      run: xvfb-run -a ctest --test-dir ${{ runner.workspace }}/build/tests -C Debug --output-on-failure
+      run: >-
+        xvfb-run -a ctest --test-dir ${{ runner.workspace }}/build/tests -C Debug
+        --timeout 300 --output-on-failure --test-output-truncation head
     - name: Generate C++ Coverage Report
       working-directory: ${{ runner.workspace }}/build
       run: |

@@ -551,47 +551,52 @@ TEST_F (FileTests, ReplaceData)
 #if (YUP_MAC || YUP_LINUX) && GTEST_HAS_DEATH_TEST
 TEST_F (FileTests, FailedReplacementPreservesOriginalContents)
 {
-    tempFolder.createDirectory();
-    const auto target = tempFolder.getChildFile ("original");
-    ASSERT_TRUE (target.replaceWithText ("keep"));
-
+    ::testing::GTEST_FLAG (death_test_style) = "threadsafe";
     const rlimit limit { 4, 4 };
     EXPECT_EXIT (
         {
+            const auto target = tempFolder.getChildFile ("original");
+            if (tempFolder.createDirectory().failed() || ! target.replaceWithText ("keep"))
+                std::_Exit (2);
+
             std::signal (SIGXFSZ, SIG_IGN);
             if (setrlimit (RLIMIT_FSIZE, &limit) != 0)
                 std::_Exit (2);
 
-            if (target.replaceWithData ("abcdef", 6) || target.replaceWithText ("abcdef"))
-                std::_Exit (1);
-
-            std::_Exit (0);
+            const bool preserved = ! target.replaceWithData ("abcdef", 6)
+                                && ! target.replaceWithText ("abcdef")
+                                && target.loadFileAsString() == "keep";
+            tempFolder.deleteRecursively();
+            std::_Exit (preserved ? 0 : 1);
         },
         ::testing::ExitedWithCode (0),
         "");
-    EXPECT_EQ (target.loadFileAsString(), "keep");
 }
 #endif
 
 #if YUP_LINUX && GTEST_HAS_DEATH_TEST
 TEST_F (FileTests, CopyFailsOnShortBufferedWrite)
 {
-    tempFolder.createDirectory();
-    const auto source = tempFolder.getChildFile ("source");
-    const auto dest = tempFolder.getChildFile ("dest");
-    ASSERT_TRUE (source.replaceWithText ("Hello World"));
-
+    ::testing::GTEST_FLAG (death_test_style) = "threadsafe";
     // Limit file size only in the child, so the final flush writes a partial buffer.
     const rlimit limit { 4, 4 };
     EXPECT_EXIT (
         {
+            const auto source = tempFolder.getChildFile ("source");
+            const auto dest = tempFolder.getChildFile ("dest");
+            if (tempFolder.createDirectory().failed() || ! source.replaceWithText ("Hello World"))
+                std::_Exit (2);
+
+            std::signal (SIGXFSZ, SIG_IGN);
             if (setrlimit (RLIMIT_FSIZE, &limit) != 0)
                 std::_Exit (2);
-            std::_Exit (source.copyFileTo (dest) ? 1 : 0);
+
+            const bool failedCleanly = ! source.copyFileTo (dest) && ! dest.exists();
+            tempFolder.deleteRecursively();
+            std::_Exit (failedCleanly ? 0 : 1);
         },
         ::testing::ExitedWithCode (0),
         "");
-    EXPECT_FALSE (dest.exists());
 }
 #endif
 
