@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- Fixed `YAML` converting identifiers such as `_123` to numbers, rejecting flow anchors and misreading comments around nested values and aliases.
 - Fixed `DataTree` rollback on move assignment after failed validation and undo of overlapping property edits. `UndoManager` now skips failed steps on subsequent undo and redo, and keeps the latest name for an empty step.
 - **Behavior change**: Expressions reserve `pi`, `tau`, `inf`, `nan`, `inff` and `nanf`. Use qualified names such as `model.pi` for data with those names.
 - Fixed `Expression::toString()` changing explicit member reads, the minimum integer and non-finite numbers on reparse. Expressions now accept comments before assignment, zero-padded integers and modulo before array literals.

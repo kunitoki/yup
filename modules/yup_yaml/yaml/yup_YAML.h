@@ -38,9 +38,9 @@ namespace yup
     - Comments (anything following a # outside of a quoted scalar)
     - Block scalars using the | (literal) and > (folded) indicators, including
       the +/- chomping indicators and explicit indentation indicators
-    - Core-schema type resolution: null (~, null, Null, NULL and empty scalars),
-      booleans (true/True/TRUE/false/False/FALSE), integers (decimal, 0x and 0o
-      prefixes, and _ digit separators), and floats (decimal, exponents, .inf
+    - Plain scalar resolution: null (~, null, Null, NULL and empty scalars),
+      booleans (true/false, yes/no, on/off and y/n, case-insensitive), integers
+      (decimal, 0x and 0o prefixes, with _ only between digits), and floats (decimal, exponents, .inf
       and .nan variants); everything else is treated as a string
     - Anchors (&name), aliases (*name), and merge keys (<<:), which are resolved
       by copying data into the resulting var tree
@@ -50,7 +50,6 @@ namespace yup
 
     - Custom tags (!tag and !!tag)
     - Multi-document streams (--- and ... document markers)
-    - YAML 1.1 boolean spellings such as yes/no/on/off (these stay strings)
 
     Note that the writer never emits anchors, aliases or merge keys - data is
     always written out expanded and inline.

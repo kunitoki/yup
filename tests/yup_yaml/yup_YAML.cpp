@@ -197,6 +197,39 @@ TEST_F (YAMLTests, TypeResolution)
     EXPECT_EQ ("0x", YAML::fromString ("0x").toString());
 }
 
+TEST_F (YAMLTests, DigitSeparatorsOnlyBetweenDigits)
+{
+    Array<var> strings;
+
+    for (const auto* text : { "_123", "_1.5", "+_42", "1_", "1__2", "1_.5", "1._5", "1_e2", "1e_2", "1e+_2", "0x_F", "0xA__B", "0o7_" })
+    {
+        const auto value = YAML::fromString (text);
+        EXPECT_TRUE (value.isString()) << text;
+        EXPECT_EQ (text, value.toString());
+        strings.add (var (text));
+    }
+
+    for (auto spacing : { YAML::Spacing::multiLine, YAML::Spacing::singleLine, YAML::Spacing::none })
+    {
+        const auto values = YAML::parse (YAML::toString (var (strings), YAML::FormatOptions {}.withSpacing (spacing)));
+        ASSERT_EQ (strings.size(), values.size());
+
+        for (int i = 0; i < strings.size(); ++i)
+        {
+            EXPECT_TRUE (values[i].isString());
+            EXPECT_EQ (strings[i].toString(), values[i].toString());
+        }
+    }
+
+    const auto numbers = YAML::parse ("[1_234, 0xA_B, 0o7_1, 1.2_5e1_0]");
+    ASSERT_EQ (4, numbers.size());
+    EXPECT_TRUE (numbers[0].isInt());
+    EXPECT_EQ (1234, static_cast<int> (numbers[0]));
+    EXPECT_EQ (171, static_cast<int> (numbers[1]));
+    EXPECT_EQ (57, static_cast<int> (numbers[2]));
+    EXPECT_DOUBLE_EQ (1.25e10, static_cast<double> (numbers[3]));
+}
+
 TEST_F (YAMLTests, NestedBlockCollections)
 {
     auto v = YAML::parse (R"(person:
@@ -301,6 +334,43 @@ TEST_F (YAMLTests, FlowComments)
     auto v = YAML::parse ("{a: 1 # comment\n, b: 2} # done");
     EXPECT_EQ (1, static_cast<int> (v["a"]));
     EXPECT_EQ (2, static_cast<int> (v["b"]));
+    EXPECT_EQ (1, YAML::parse ("[1, # trailing comma\n # another comment\n]").size());
+    EXPECT_TRUE (YAML::parse ("{ # empty\n}").isObject());
+}
+
+TEST_F (YAMLTests, FlowAnchorsAndAliases)
+{
+    const auto pair = YAML::parse ("[&a 42, *a]");
+    ASSERT_EQ (2, pair.size());
+    EXPECT_EQ (42, static_cast<int> (pair[0]));
+    EXPECT_EQ (42, static_cast<int> (pair[1]));
+
+    const auto map = YAML::parse ("{first: &a\t{items: [42]},\n second: *a}");
+    ASSERT_TRUE (map["first"].isObject());
+    ASSERT_TRUE (map["second"].isObject());
+    EXPECT_NE (map["first"].getDynamicObject(), map["second"].getDynamicObject());
+    ASSERT_EQ (1, map["second"]["items"].size());
+    EXPECT_EQ (42, static_cast<int> (map["second"]["items"][0]));
+    EXPECT_NE (map["first"]["items"].getArray(), map["second"]["items"].getArray());
+
+    var result;
+    EXPECT_TRUE (YAML::parse ("[*missing]", result).failed());
+    EXPECT_TRUE (YAML::parse ("[& 42]", result).failed());
+    EXPECT_TRUE (YAML::parse ("[&a 1,\n &a 2]", result).failed());
+}
+
+TEST_F (YAMLTests, BlockAnchorAndAliasComments)
+{
+    const auto v = YAML::parse ("base: &a # defaults\n  count: 42\ncopy:\t*a # copy\nlist: # items\n  - *a\t# item\n  - # nested\n    count: 43\n  - plain\t# note: value");
+    EXPECT_EQ (42, static_cast<int> (v["copy"]["count"]));
+    ASSERT_EQ (3, v["list"].size());
+    EXPECT_EQ (42, static_cast<int> (v["list"][0]["count"]));
+    EXPECT_EQ (43, static_cast<int> (v["list"][1]["count"]));
+    EXPECT_EQ ("plain", v["list"][2].toString());
+
+    var result;
+    EXPECT_TRUE (YAML::parse ("- & 42", result).failed());
+    EXPECT_TRUE (YAML::parse ("key: & 42", result).failed());
 }
 
 TEST_F (YAMLTests, FlowQuotedUnpairedHighSurrogateEscape)
@@ -611,6 +681,19 @@ TEST_F (YAMLTests, EscapeStringAndParseQuotedString)
 
 TEST_F (YAMLTests, Yaml11Booleans)
 {
+    for (const auto* input : { "[yes, off, y, n, 'yes', 'off', 'y', 'n']", "- yes\n- off\n- y\n- n\n- 'yes'\n- 'off'\n- 'y'\n- 'n'" })
+    {
+        const auto values = YAML::parse (input);
+        ASSERT_EQ (8, values.size());
+
+        for (int i = 0; i < 4; ++i)
+        {
+            EXPECT_TRUE (values[i].isBool());
+            EXPECT_EQ (i % 2 == 0, static_cast<bool> (values[i]));
+            EXPECT_TRUE (values[i + 4].isString());
+        }
+    }
+
     EXPECT_TRUE (YAML::fromString ("y").isBool());
     EXPECT_TRUE (static_cast<bool> (YAML::fromString ("y")));
     EXPECT_TRUE (YAML::fromString ("Y").isBool());
@@ -850,6 +933,8 @@ TEST_F (YAMLTests, AliasAnchorAsMapKey)
     // Aliases and anchors are not allowed as map keys
     EXPECT_TRUE (YAML::parse ("*alias: value", result).failed());
     EXPECT_TRUE (YAML::parse ("&anchor: value", result).failed());
+    EXPECT_TRUE (YAML::parse ("{*alias: value}", result).failed());
+    EXPECT_TRUE (YAML::parse ("{&anchor: value}", result).failed());
 }
 
 TEST_F (YAMLTests, MultilineFlowSequenceOfManyLines)
