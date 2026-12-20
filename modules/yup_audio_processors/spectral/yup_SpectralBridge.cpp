@@ -210,7 +210,7 @@ void SpectralBridge::resetStream()
 
         ch.samplesWritten = 0;
         // Start with the earliest hop-aligned frame containing sample zero.
-        ch.nextFrameStart = -((fftSize - 1) / hopSize) * hopSize;
+        ch.nextFrameStart = -((static_cast<int64> (fftSize) - 1) / hopSize) * hopSize;
     }
 }
 
