@@ -334,6 +334,7 @@ private:
     WaitableTimer frameTimer;
     Color clearColor;
     Rectangle<int> screenBounds = { 0, 0, 1, 1 };
+    std::optional<Size<int>> windowedSizeInWindowUnits;
     Point<float> lastMouseMovePosition = { -1.0f, -1.0f };
     Point<float> lastPointerLocalPosition;
     Point<float> unboundedMouseAnchor; // where the cursor was hidden, in the coordinates of the component

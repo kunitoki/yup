@@ -873,10 +873,29 @@ void SDLComponentNative::setFullScreen (bool shouldBeFullScreen)
     else
         emscripten_exit_fullscreen();
 #else
-    // SDL restores the windowed client bounds once the fullscreen transition completes.
+    if (shouldBeFullScreen && ! isFullScreen())
+    {
+        windowedSizeInWindowUnits.reset();
+        int width = 0, height = 0;
+        if ((SDL_GetWindowFlags (window) & SDL_WINDOW_MAXIMIZED) == 0 && SDL_GetWindowSize (window, &width, &height))
+            windowedSizeInWindowUnits.emplace (width, height);
+    }
+
     if (! SDL_SetWindowFullscreen (window, shouldBeFullScreen))
     {
         YUP_MODULE_DBG (GUI_WINDOWING, "SDL: setFullScreen failed: " << SDL_GetError());
+        return;
+    }
+
+    // SDL can restore the 1x1 creation size instead of the last windowed client size.
+    if (! shouldBeFullScreen && windowedSizeInWindowUnits.has_value())
+    {
+        const auto size = *windowedSizeInWindowUnits;
+        windowedSizeInWindowUnits.reset();
+        if (! SDL_SetWindowSize (window, size.getWidth(), size.getHeight()))
+        {
+            YUP_MODULE_DBG (GUI_WINDOWING, "SDL: restoring window size failed: " << SDL_GetError());
+        }
     }
 #endif
 }
