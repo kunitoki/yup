@@ -209,6 +209,12 @@ TEST_F (SqliteDatabaseTests, PrepareValidStatementIsValid)
     EXPECT_TRUE (stmt.isValid());
 }
 
+TEST_F (SqliteDatabaseTests, EmptySqlDoesNotCreateAStatement)
+{
+    EXPECT_FALSE (db.prepareStatement ("").isValid());
+    EXPECT_FALSE (db.prepareStatement ("  -- comment only").isValid());
+}
+
 TEST_F (SqliteDatabaseTests, PrepareBadSqlIsNotValid)
 {
     auto stmt = db.prepareStatement ("GARBAGE QUERY !!!");
@@ -493,10 +499,9 @@ TEST_F (SqliteDatabaseTests, BindEmptyBlob)
 
     auto sel = db.prepareStatement ("SELECT v FROM t");
     ASSERT_EQ (SQLITE_ROW, sel.step());
-    // An empty blob may come back as NULL or as a zero-size blob — both are valid.
     const auto type = sel.columnOptionalBlob (0);
-    if (type.has_value())
-        EXPECT_EQ (0u, type->size());
+    ASSERT_TRUE (type.has_value());
+    EXPECT_EQ (0u, type->size());
 }
 
 //==============================================================================
@@ -694,6 +699,51 @@ TEST (SqliteDatabaseStatementInvalidTests, BindOnInvalidStatementReturnsFalse)
 // Transaction — commit
 //==============================================================================
 
+TEST_F (SqliteDatabaseTests, FailedBeginCannotCommitOuterTransaction)
+{
+    ASSERT_TRUE (db.executeQuery ("CREATE TABLE t (v INTEGER)"));
+    {
+        auto outer = db.beginTransaction();
+        ASSERT_TRUE (outer.isActive());
+        ASSERT_TRUE (db.executeQuery ("INSERT INTO t VALUES (1)"));
+        {
+            auto inner = db.beginTransaction();
+            EXPECT_FALSE (inner.isActive());
+        }
+        outer.rollback();
+    }
+
+    auto rows = db.prepareStatement ("SELECT * FROM t");
+    EXPECT_EQ (SQLITE_DONE, rows.step());
+}
+
+TEST_F (SqliteDatabaseTests, TransactionMoveAssignmentFinishesPreviousTransaction)
+{
+    auto other = openMemory();
+    ASSERT_TRUE (db.executeQuery ("CREATE TABLE t (v INTEGER)"));
+    auto first = db.beginTransaction();
+    ASSERT_TRUE (db.executeQuery ("INSERT INTO t VALUES (1)"));
+    first.rollback();
+    first = other.beginTransaction();
+    EXPECT_TRUE (db.beginTransaction().isActive());
+    auto rows = db.prepareStatement ("SELECT * FROM t");
+    EXPECT_EQ (SQLITE_DONE, rows.step());
+}
+
+TEST_F (SqliteDatabaseTests, FailedDeferredCommitDoesNotLeaveTransactionOpen)
+{
+    ASSERT_TRUE (db.executeQuery ("PRAGMA foreign_keys = ON;"
+                                  "CREATE TABLE parent (id INTEGER PRIMARY KEY);"
+                                  "CREATE TABLE child (id REFERENCES parent DEFERRABLE INITIALLY DEFERRED)"));
+    {
+        auto transaction = db.beginTransaction();
+        ASSERT_TRUE (db.executeQuery ("INSERT INTO child VALUES (1)"));
+    }
+    EXPECT_TRUE (db.beginTransaction().isActive());
+    auto rows = db.prepareStatement ("SELECT * FROM child");
+    EXPECT_EQ (SQLITE_DONE, rows.step());
+}
+
 TEST_F (SqliteDatabaseTests, TransactionCommitsOnDestruction)
 {
     db.executeQuery ("CREATE TABLE t (v INTEGER)");
@@ -828,6 +878,15 @@ TEST (SqliteDatabaseReadBlobTests, ReadBlobOnClosedDatabaseReturnsFalse)
         return nullptr;
     }));
     EXPECT_FALSE (called);
+}
+
+TEST_F (SqliteDatabaseTests, ReadBlobRejectsMissingBufferAndReleasesHandle)
+{
+    ASSERT_TRUE (db.executeQuery ("CREATE TABLE blobs (data BLOB); INSERT INTO blobs VALUES (x'12')"));
+    auto stmt = db.prepareStatement ("SELECT data FROM blobs");
+    EXPECT_FALSE (stmt.readBlob ("blobs", "data", 1, {}));
+    EXPECT_FALSE (stmt.readBlob ("blobs", "data", 1, [] (int) -> void* { return nullptr; }));
+    EXPECT_TRUE (db.executeQuery ("DROP TABLE blobs"));
 }
 
 TEST_F (SqliteDatabaseTests, ReadBlobWithWrongTableReturnsFalse)
@@ -1146,6 +1205,16 @@ TEST_F (SqliteDatabaseTests, PrepareWithSmallIntegralTypesWidenedToInt)
     EXPECT_EQ (SQLITE_ROW, result.getReference().step());
 }
 
+TEST_F (SqliteDatabaseTests, UnsignedBindingsPreserveValuesOrRejectOutOfRange)
+{
+    const auto largest = std::numeric_limits<uint32>::max();
+    auto result = db.prepareStatement ("SELECT ?", largest);
+    ASSERT_TRUE (result.wasOk());
+    ASSERT_EQ (SQLITE_ROW, result.getReference().step());
+    EXPECT_EQ (result.getReference().columnInt64 (0), (int64) largest);
+    EXPECT_FALSE (db.prepareStatement ("SELECT ?", std::numeric_limits<uint64>::max()).wasOk());
+}
+
 TEST_F (SqliteDatabaseTests, PrepareWithUnsignedInt)
 {
     db.executeQuery ("CREATE TABLE t (v INTEGER)");
@@ -1322,6 +1391,28 @@ TEST (SqliteDatabaseVacuumTests, VacuumInMemoryDatabaseToFile)
     }
 
     dest.deleteFile();
+}
+
+TEST_F (SqliteDatabaseTests, FailedVacuumPreservesPreviousSnapshot)
+{
+    TemporaryFile dest (".db");
+    ASSERT_TRUE (dest.getFile().replaceWithText ("previous"));
+    auto transaction = db.beginTransaction();
+    ASSERT_TRUE (transaction.isActive());
+    EXPECT_FALSE (db.vacuumToFile (dest.getFile()));
+    EXPECT_EQ (dest.getFile().loadFileAsString(), "previous");
+}
+
+TEST (SqliteDatabaseLifecycleTests, ReopeningOwnPathRetainsDatabaseAndRejectsSelfVacuum)
+{
+    TemporaryFile dest (".db");
+    SqliteDatabase db;
+    ASSERT_TRUE (db.open (dest.getFile()));
+    ASSERT_TRUE (db.executeQuery ("CREATE TABLE t (v INTEGER)"));
+    ASSERT_TRUE (db.open (db.getFile()));
+    EXPECT_EQ (db.getFile(), dest.getFile());
+    EXPECT_FALSE (db.vacuumToFile (dest.getFile()));
+    EXPECT_TRUE (db.executeQuery ("SELECT * FROM t"));
 }
 
 TEST (SqliteDatabaseVacuumTests, VacuumOverwritesExistingFile)

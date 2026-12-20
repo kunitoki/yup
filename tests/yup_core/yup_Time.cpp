@@ -23,6 +23,8 @@
 
 #include <yup_core/yup_core.h>
 
+#include <chrono>
+
 using namespace yup;
 
 TEST (TimeTests, DefaultConstructor)
@@ -38,16 +40,24 @@ TEST (TimeTests, MillisecondsConstructor)
     EXPECT_EQ (time.toMilliseconds(), millis);
 }
 
-TEST (TimeTests, DISABLED_DateComponentsConstructorUTC)
+TEST (TimeTests, DateComponentsConstructorUTC)
 {
     Time time (2022, 11, 1, 19, 50, 50, 111, false);
-    EXPECT_EQ (time.getYear(), 2022);
-    EXPECT_EQ (time.getMonth(), 11);
-    EXPECT_EQ (time.getDayOfMonth(), 1);
-    EXPECT_EQ (time.getHours(), 20);
-    EXPECT_EQ (time.getMinutes(), 50);
-    EXPECT_EQ (time.getSeconds(), 50);
-    EXPECT_EQ (time.getMilliseconds(), 111);
+    EXPECT_EQ (time.toMilliseconds(), 1669924250111);
+}
+
+TEST (TimeTests, UTCMatchesGregorianCalendarAcrossACompleteCycle)
+{
+    using namespace std::chrono;
+
+    const sys_days end = year (400) / January / 1;
+    for (sys_days date = year (0) / January / 1; date < end; date += days (1))
+    {
+        const year_month_day calendar (date);
+        const Time actual (int (calendar.year()), int (unsigned (calendar.month())) - 1,
+                           int (unsigned (calendar.day())), 0, 0, 0, 0, false);
+        ASSERT_EQ (actual.toMilliseconds(), duration_cast<milliseconds> (date.time_since_epoch()).count());
+    }
 }
 
 TEST (TimeTests, DateComponentsConstructorLocalTime)
@@ -144,6 +154,21 @@ TEST (TimeTests, GetSeconds)
     EXPECT_EQ (time.getSeconds(), 20);
 }
 
+TEST (TimeTests, NegativeTimestampsUseThePrecedingWholeSecond)
+{
+    EXPECT_EQ (Time (-1).getSeconds(), 59);
+    EXPECT_EQ (Time (-1).getMilliseconds(), 999);
+    EXPECT_EQ (Time (-1000).getSeconds(), 59);
+    EXPECT_EQ (Time (-1000).getMilliseconds(), 0);
+    EXPECT_EQ (Time (-60000).getSeconds(), 0);
+    EXPECT_EQ (Time (-60001).getSeconds(), 59);
+    EXPECT_EQ (Time (std::numeric_limits<int64>::min()).getMilliseconds(), 192);
+
+    for (const auto ms : { -1, -1000, -60001, -86400001 })
+        for (const auto dividers : { false, true })
+            EXPECT_EQ (Time::fromISO8601 (Time (ms).toISO8601 (dividers)), Time (ms));
+}
+
 TEST (TimeTests, GetMilliseconds)
 {
     Time time (1625000000123);
@@ -181,13 +206,47 @@ TEST (TimeTests, ToString)
     EXPECT_FALSE (time.toString (true, true).isEmpty());
 }
 
-/*
-TEST (TimeTests, DISABLED_Formatted) // WASM undefined symbol: wcsftime
+TEST (RelativeTimeTests, OneSecondIsNotLessThanOneSecond)
 {
-    Time time(1625000000000);
-    EXPECT_EQ(time.formatted("%Y-%m-%d %H:%M:%S"), "2021-06-29 22:53:20");
+    EXPECT_EQ (RelativeTime::seconds (1).getApproximateDescription(), "1 sec");
+    EXPECT_EQ (RelativeTime::seconds (-1).getApproximateDescription(), "-1 sec");
 }
-*/
+
+TEST (RelativeTimeTests, NegativeApproximateDescriptions)
+{
+    EXPECT_EQ (RelativeTime::milliseconds (-500).getApproximateDescription(), "< 1 sec");
+    EXPECT_EQ (RelativeTime::seconds (-140).getApproximateDescription(), "-2 mins");
+    EXPECT_EQ (RelativeTime::hours (-1).getApproximateDescription(), "-1 hr");
+}
+
+#if ! YUP_WASM
+TEST (TimeTests, Formatted)
+{
+    const Time time (2022, 11, 31, 12, 34, 56, 0, true);
+    EXPECT_TRUE (time.formatted ("").isEmpty());
+    EXPECT_EQ (time.formatted (String::repeatedString ("%Y", 100)), String::repeatedString ("2022", 100));
+    EXPECT_EQ (time.formatted ("%p"), time.formatted ("!%p").substring (1));
+}
+#endif
+
+#if YUP_LINUX && defined (__GLIBC__)
+TEST (TimeTests, FormattedEmptyAmPmMarker)
+{
+    auto locale = newlocale (LC_TIME_MASK, "fr_FR.UTF-8", nullptr);
+    if (locale == nullptr)
+        GTEST_SKIP() << "French locale unavailable";
+
+    const ScopeGuard release { [locale] { freelocale (locale); } };
+    const auto previous = uselocale (locale);
+    ASSERT_NE (previous, nullptr);
+    const ScopeGuard restore { [previous] { uselocale (previous); } };
+
+    if (Time {}.formatted ("!%p") != "!")
+        GTEST_SKIP() << "Locale supplies an AM/PM marker";
+
+    EXPECT_TRUE (Time {}.formatted ("%p").isEmpty());
+}
+#endif
 
 TEST (TimeTests, ToISO8601)
 {
@@ -209,6 +268,28 @@ TEST (TimeTests, FromISO8601)
     EXPECT_EQ (time.getDayOfMonth(), 29);
 
     EXPECT_EQ (Time::fromISO8601 (Time (0).toISO8601 (true)), Time (0));
+}
+
+TEST (TimeTests, IsoFractionsAreScaledToMilliseconds)
+{
+    EXPECT_EQ (Time::fromISO8601 ("1970-01-01T00:00:00.1Z"), Time (100));
+    EXPECT_EQ (Time::fromISO8601 ("19700101T000000,02+0000"), Time (20));
+    EXPECT_EQ (Time::fromISO8601 ("1970-01-01T00:30:00.123456+00:30"), Time (123));
+    EXPECT_EQ (Time::fromISO8601 ("1969-12-31T23:29:59.9999-00:30"), Time (-1));
+}
+
+TEST (TimeTests, IsoDatesValidateCalendarAndConsumeTheWholeInput)
+{
+    EXPECT_EQ (Time::fromISO8601 ("2000-02-29"), Time (2000, 1, 29, 0, 0, 0, 0, false));
+    EXPECT_EQ (Time::fromISO8601 ("2024-02-29T24:00:00Z"), Time (2024, 2, 1, 0, 0, 0, 0, false));
+    for (const auto* input : { "1900-02-29", "2023-02-29", "2024-04-31", "2024-00-10",
+                               "2024-13-01", "2024-01-00", "2024-01-01T24:00:01Z",
+                               "2024-01-01T12:60:00Z", "2024-01-01T12:00:61Z",
+                               "2024-01-01T12:00:00.Z", "2024-01-01T12:00:00Zjunk",
+                               "2024-01-01T12:00:00+01:60", "2024-01-01T12:00:00-24:00",
+                               "2024-01-01T12:00:00+0100junk", "2024-0101", "202401-01",
+                               "2024-01-01T12:0000Z", "20240101T1200:00Z" })
+        EXPECT_EQ (Time::fromISO8601 (input), Time()) << input;
 }
 
 TEST (TimeTests, BackAndForthISO8601)

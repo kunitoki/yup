@@ -99,6 +99,21 @@ TEST_F (JSONUtilsTests, MakeObjectFromMap)
     EXPECT_EQ (var ("value"), obj->getProperty ("key2"));
 }
 
+TEST_F (JSONUtilsTests, InvalidPointersCannotSelectAnUnrelatedElement)
+{
+    const auto array = JSON::parse ("[10,20]");
+    for (const auto* path : { "/", "/abc", "/1x", "/+1", "/ 1", "/-0", "/01",
+                              "/4294967296", "/184467440737095516160", "/-/child" })
+        EXPECT_FALSE (JSONUtils::setPointer (array, path, 42).has_value()) << path;
+
+    const auto object = JSON::parse ("{\"~1\":10}");
+    EXPECT_FALSE (JSONUtils::setPointer (object, "/", 42).has_value());
+    EXPECT_FALSE (JSONUtils::setPointer (object, "/~", 42).has_value());
+    EXPECT_FALSE (JSONUtils::setPointer (object, "/~2", 42).has_value());
+    expectDeepEqual (JSONUtils::setPointer (object, "/~01", 42), JSON::parse ("{\"~1\":42}"));
+    expectDeepEqual (JSONUtils::setPointer (array, "/-", 30), JSON::parse ("[10,20,30]"));
+}
+
 TEST_F (JSONUtilsTests, JSONPointers)
 {
     const auto obj = JSON::parse (R"({ "name":           "PIANO 4"

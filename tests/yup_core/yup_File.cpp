@@ -27,6 +27,11 @@
 #include <sys/stat.h>
 #endif
 
+#if (YUP_MAC || YUP_LINUX) && GTEST_HAS_DEATH_TEST
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace yup;
 
 class FileTests : public ::testing::Test
@@ -433,6 +438,33 @@ TEST_F (FileTests, LoadFileAsData)
     EXPECT_EQ (static_cast<char> (mb[9]), '9');
 }
 
+TEST_F (FileTests, FailedStreamRejectsBufferedWritesAndSeeks)
+{
+    FileOutputStream output (tempFolder.getChildFile ("missing/child"));
+    ASSERT_TRUE (output.failedToOpen());
+    EXPECT_FALSE (output.writeRepeatedByte (1, 3));
+    EXPECT_FALSE (output.setPosition (0));
+    EXPECT_EQ (output.getPosition(), 0);
+}
+
+TEST_F (FileTests, NegativeSeekPreservesFilePosition)
+{
+    tempFolder.createDirectory();
+    const auto file = tempFolder.getChildFile ("seek");
+    ASSERT_TRUE (file.replaceWithText ("abc"));
+    {
+        FileOutputStream output (file);
+        ASSERT_TRUE (output.openedOk());
+        EXPECT_FALSE (output.setPosition (-1));
+        EXPECT_EQ (output.getPosition(), 3);
+    }
+    FileInputStream input (file);
+    ASSERT_TRUE (input.openedOk());
+    EXPECT_FALSE (input.setPosition (-1));
+    EXPECT_EQ (input.getPosition(), 0);
+    EXPECT_EQ (input.readByte(), 'a');
+}
+
 TEST_F (FileTests, FileOutputStream)
 {
     tempFolder.createDirectory();
@@ -530,6 +562,58 @@ TEST_F (FileTests, ReplaceData)
     EXPECT_EQ (tempFile.getSize(), 10);
     EXPECT_EQ (tempFile.loadFileAsString(), "abcdefghij");
 }
+
+#if (YUP_MAC || YUP_LINUX) && GTEST_HAS_DEATH_TEST
+TEST_F (FileTests, FailedReplacementPreservesOriginalContents)
+{
+    ::testing::GTEST_FLAG (death_test_style) = "threadsafe";
+    const rlimit limit { 4, 4 };
+    EXPECT_EXIT (
+        {
+            const auto target = tempFolder.getChildFile ("original");
+            if (tempFolder.createDirectory().failed() || ! target.replaceWithText ("keep"))
+                std::_Exit (2);
+
+            std::signal (SIGXFSZ, SIG_IGN);
+            if (setrlimit (RLIMIT_FSIZE, &limit) != 0)
+                std::_Exit (2);
+
+            const bool preserved = ! target.replaceWithData ("abcdef", 6)
+                                && ! target.replaceWithText ("abcdef")
+                                && target.loadFileAsString() == "keep";
+            tempFolder.deleteRecursively();
+            std::_Exit (preserved ? 0 : 1);
+        },
+        ::testing::ExitedWithCode (0),
+        "");
+}
+#endif
+
+#if YUP_LINUX && GTEST_HAS_DEATH_TEST
+TEST_F (FileTests, CopyFailsOnShortBufferedWrite)
+{
+    ::testing::GTEST_FLAG (death_test_style) = "threadsafe";
+    // Limit file size only in the child, so the final flush writes a partial buffer.
+    const rlimit limit { 4, 4 };
+    EXPECT_EXIT (
+        {
+            const auto source = tempFolder.getChildFile ("source");
+            const auto dest = tempFolder.getChildFile ("dest");
+            if (tempFolder.createDirectory().failed() || ! source.replaceWithText ("Hello World"))
+                std::_Exit (2);
+
+            std::signal (SIGXFSZ, SIG_IGN);
+            if (setrlimit (RLIMIT_FSIZE, &limit) != 0)
+                std::_Exit (2);
+
+            const bool failedCleanly = ! source.copyFileTo (dest) && ! dest.exists();
+            tempFolder.deleteRecursively();
+            std::_Exit (failedCleanly ? 0 : 1);
+        },
+        ::testing::ExitedWithCode (0),
+        "");
+}
+#endif
 
 TEST_F (FileTests, CopyFile)
 {
@@ -840,6 +924,9 @@ TEST_F (FileTests, IdenticalContent)
     // Test with non-existent file
     File nonExistent = tempFolder.getChildFile ("nothere.txt");
     EXPECT_FALSE (file1.hasIdenticalContentTo (nonExistent));
+    EXPECT_FALSE (nonExistent.hasIdenticalContentTo (nonExistent));
+    EXPECT_FALSE (tempFolder.hasIdenticalContentTo (tempFolder));
+    EXPECT_TRUE (file1.hasIdenticalContentTo (file1));
 }
 
 TEST_F (FileTests, ReadLines)
@@ -1222,6 +1309,21 @@ TEST_F (FileTests, FileInputStreamPositioning)
     EXPECT_TRUE (fis.isExhausted() || fis.getPosition() == 1000);
 }
 
+TEST_F (FileTests, OversizedWritesLeaveBufferedBytesIntact)
+{
+    ASSERT_TRUE (tempFolder.createDirectory());
+    const auto file = tempFolder.getChildFile ("buffered.txt");
+    {
+        FileOutputStream output (file);
+        ASSERT_TRUE (output.openedOk());
+        ASSERT_TRUE (output.writeByte ('x'));
+        EXPECT_FALSE (output.writeRepeatedByte (0, std::numeric_limits<size_t>::max()));
+        EXPECT_FALSE (output.write ("x", std::numeric_limits<size_t>::max()));
+        EXPECT_EQ (output.getPosition(), 1);
+    }
+    EXPECT_EQ (file.loadFileAsString(), "x");
+}
+
 TEST_F (FileTests, FileOutputStreamTruncate)
 {
     tempFolder.createDirectory();
@@ -1330,6 +1432,19 @@ TEST_F (FileTests, SetReadOnlyFalseOnlyGrantsOwnerWrite)
 
     EXPECT_TRUE (file.setReadOnly (true));
     EXPECT_EQ (getPermissions (file), (mode_t) 0444);
+}
+
+TEST_F (FileTests, RecursiveSearchSkipsCyclesByDefault)
+{
+    const auto root = tempFolder.getChildFile ("root");
+    const auto nested = root.getChildFile ("nested");
+    ASSERT_TRUE (nested.createDirectory().wasOk());
+    ASSERT_TRUE (nested.getChildFile ("item.txt").replaceWithText ("data"));
+    ASSERT_TRUE (root.createSymbolicLink (nested.getChildFile ("back"), true));
+
+    EXPECT_EQ (root.findChildFiles (File::findFiles, true).size(), 1);
+    Array<File> results;
+    EXPECT_EQ (root.findChildFiles (results, File::findFiles, true), 1);
 }
 
 TEST_F (FileTests, SetReadOnlyRecursiveSkipsSymlinks)

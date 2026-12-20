@@ -91,6 +91,17 @@ struct WriteThread : public Thread
 
 } // namespace
 
+TEST (SingleThreadedAbstractFifoTests, NegativeRequestsLeavePendingItemsUnchanged)
+{
+    SingleThreadedAbstractFifo fifo (8);
+    fifo.write (3);
+    EXPECT_TRUE (fifo.write (-1)[0].isEmpty());
+    EXPECT_EQ (fifo.getNumReadable(), 3);
+    EXPECT_TRUE (fifo.read (-1)[0].isEmpty());
+    EXPECT_EQ (fifo.getNumReadable(), 3);
+    EXPECT_EQ (fifo.read (3)[0], Range<int> (0, 3));
+}
+
 TEST (AbstractFifoTests, BasicFunctionality)
 {
     int buffer[5000];

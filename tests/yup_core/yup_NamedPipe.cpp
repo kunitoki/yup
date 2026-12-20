@@ -163,6 +163,19 @@ TEST_F (NamedPipeTests, ExistingPipe)
     EXPECT_TRUE (otherPipe.isOpen());
 }
 
+#if ! YUP_WINDOWS
+TEST_F (NamedPipeTests, ZeroTimeoutAttemptsImmediateWrite)
+{
+    NamedPipe server, client;
+    ASSERT_TRUE (server.createNewPipe (pipeName, true));
+    ASSERT_TRUE (client.openExisting (pipeName));
+    ASSERT_EQ (client.write ("x", 1, 0), 1);
+    char value = 0;
+    EXPECT_EQ (server.read (&value, 1, 0), 1);
+    EXPECT_EQ (value, 'x');
+}
+#endif
+
 TEST_F (NamedPipeTests, ReceiveMessageCreatedPipe)
 {
     NamedPipe pipe;

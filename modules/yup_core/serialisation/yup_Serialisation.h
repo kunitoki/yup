@@ -250,6 +250,22 @@ struct SerialisationTraits<std::pair<Ts...>>
     }
 };
 
+namespace detail
+{
+template <typename Archive, typename T>
+bool loadArchiveValue (Archive& archive, T&& value)
+{
+    if constexpr (std::is_same_v<decltype (archive (std::forward<T> (value))), bool>)
+        return archive (std::forward<T> (value));
+    else
+    {
+        // The JSON visitor tracks errors internally and returns void.
+        archive (std::forward<T> (value));
+        return true;
+    }
+}
+} // namespace detail
+
 template <typename T>
 struct SerialisationTraits<std::optional<T>>
 {
@@ -260,10 +276,14 @@ struct SerialisationTraits<std::optional<T>>
     {
         bool engaged = false;
 
-        archive (named ("engaged", engaged));
+        if (! detail::loadArchiveValue (archive, named ("engaged", engaged)))
+            return;
 
         if (! engaged)
+        {
+            t.reset();
             return;
+        }
 
         t.emplace();
         archive (named ("value", *t));
@@ -308,12 +328,16 @@ struct SerialisationTraits<std::map<Ts...>>
     static void load (Archive& archive, T& t)
     {
         auto size = t.size();
-        archive (serialisationSize (size));
+        if (! detail::loadArchiveValue (archive, serialisationSize (size)))
+            return;
 
+        t.clear();
         for (auto i = (decltype (size)) 0; i < size; ++i)
         {
             std::pair<typename T::key_type, typename T::mapped_type> element;
-            archive (element);
+            if (! detail::loadArchiveValue (archive, element))
+                return;
+
             t.insert (element);
         }
     }
@@ -338,12 +362,16 @@ struct SerialisationTraits<std::set<Ts...>>
     static void load (Archive& archive, T& t)
     {
         auto size = t.size();
-        archive (serialisationSize (size));
+        if (! detail::loadArchiveValue (archive, serialisationSize (size)))
+            return;
 
+        t.clear();
         for (auto i = (decltype (size)) 0; i < size; ++i)
         {
-            typename T::value_type element;
-            archive (element);
+            typename T::value_type element {};
+            if (! detail::loadArchiveValue (archive, element))
+                return;
+
             t.insert (element);
         }
     }
@@ -364,10 +392,22 @@ struct SerialisationTraits<char[N]>
 {
     static constexpr auto marshallingVersion = std::nullopt;
 
-    template <typename Archive, typename T>
-    static void serialise (Archive& archive, T& t)
+    template <typename Archive>
+    static bool load (Archive& archive, char (&t)[N])
     {
-        archive (String (t, N));
+        String text;
+        if (! detail::loadArchiveValue (archive, text) || text.getNumBytesAsUTF8() > N)
+            return false;
+
+        std::memset (t, 0, N);
+        std::memcpy (t, text.toRawUTF8(), text.getNumBytesAsUTF8());
+        return true;
+    }
+
+    template <typename Archive>
+    static void save (Archive& archive, const char (&t)[N])
+    {
+        archive (String::fromUTF8 (t, (int) N));
     }
 };
 
@@ -379,8 +419,7 @@ struct SerialisationTraits<Element[N]>
     template <typename Archive, typename T>
     static void load (Archive& archive, T& t)
     {
-        auto size = N;
-        archive (serialisationSize (size));
+        archive (serialisationSize (N));
 
         for (auto& element : t)
             archive (element);
@@ -405,8 +444,7 @@ struct SerialisationTraits<std::array<Element, N>>
     template <typename Archive, typename T>
     static void load (Archive& archive, T& t)
     {
-        auto size = N;
-        archive (serialisationSize (size));
+        archive (serialisationSize (N));
 
         for (auto& element : t)
             archive (element);

@@ -94,7 +94,7 @@ public:
                                                                                                              bool recursive,
                                                                                                              const String& pattern = "*",
                                                                                                              int type = File::findFiles,
-                                                                                                             File::FollowSymlinks follow = File::FollowSymlinks::yes)
+                                                                                                             File::FollowSymlinks follow = File::FollowSymlinks::noCycles)
         : DirectoryIterator (directory, recursive, pattern, type, follow, nullptr)
     {
         // Following symbolic links can lead to deadlocks. Don't do it.
@@ -162,7 +162,7 @@ private:
         jassert ((whatToLookFor & (File::findFiles | File::findDirectories)) != 0);
         jassert (whatToLookFor > 0 && whatToLookFor <= 7);
 
-        if (followSymlinks == File::FollowSymlinks::noCycles)
+        if (isRecursive && followSymlinks == File::FollowSymlinks::noCycles)
         {
             if (knownPaths == nullptr)
             {

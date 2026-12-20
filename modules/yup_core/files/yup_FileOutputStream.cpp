@@ -67,13 +67,18 @@ int64 FileOutputStream::getPosition()
 
 bool FileOutputStream::setPosition (int64 newPosition)
 {
+    if (newPosition < 0 || ! openedOk())
+        return false;
+
     if (newPosition != currentPosition)
     {
-        flushBuffer();
-        currentPosition = yup_fileSetPosition (fileHandle, newPosition);
+        if (! flushBuffer() || yup_fileSetPosition (fileHandle, newPosition) != newPosition)
+            return false;
+
+        currentPosition = newPosition;
     }
 
-    return newPosition == currentPosition;
+    return true;
 }
 
 bool FileOutputStream::flushBuffer()
@@ -83,6 +88,9 @@ bool FileOutputStream::flushBuffer()
     if (bytesInBuffer > 0)
     {
         ok = (writeInternal (buffer, bytesInBuffer) == (ssize_t) bytesInBuffer);
+        if (! ok && status.wasOk())
+            status = Result::fail ("Incomplete file write");
+
         bytesInBuffer = 0;
     }
 
@@ -97,12 +105,13 @@ void FileOutputStream::flush()
 
 bool FileOutputStream::write (const void* const src, const size_t numBytes)
 {
-    jassert (src != nullptr && ((ssize_t) numBytes) >= 0);
+    jassert (src != nullptr);
 
-    if (! openedOk())
+    if (! openedOk() || numBytes > (size_t) std::numeric_limits<ssize_t>::max()
+        || currentPosition > std::numeric_limits<int64>::max() - (int64) numBytes)
         return false;
 
-    if (bytesInBuffer + numBytes < bufferSize)
+    if (numBytes < bufferSize - bytesInBuffer)
     {
         memcpy (buffer + bytesInBuffer, src, numBytes);
         bytesInBuffer += numBytes;
@@ -127,6 +136,9 @@ bool FileOutputStream::write (const void* const src, const size_t numBytes)
                 return false;
 
             currentPosition += (int64) bytesWritten;
+            if (bytesWritten != (ssize_t) numBytes && status.wasOk())
+                status = Result::fail ("Incomplete file write");
+
             return bytesWritten == (ssize_t) numBytes;
         }
     }
@@ -136,9 +148,11 @@ bool FileOutputStream::write (const void* const src, const size_t numBytes)
 
 bool FileOutputStream::writeRepeatedByte (uint8 byte, size_t numBytes)
 {
-    jassert (((ssize_t) numBytes) >= 0);
+    if (! openedOk() || numBytes > (size_t) std::numeric_limits<ssize_t>::max()
+        || currentPosition > std::numeric_limits<int64>::max() - (int64) numBytes)
+        return false;
 
-    if (bytesInBuffer + numBytes < bufferSize)
+    if (numBytes < bufferSize - bytesInBuffer)
     {
         memset (buffer + bytesInBuffer, byte, numBytes);
         bytesInBuffer += numBytes;

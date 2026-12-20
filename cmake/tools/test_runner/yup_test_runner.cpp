@@ -178,10 +178,11 @@ struct GoogleTestRunnerApplication : yup::YUPApplication
 
         yup::Array<char*> argv;
 
-        auto applicationName = getApplicationName();
+        // GoogleTest re-executes argv[0] for threadsafe death tests.
+        auto applicationName = yup::File::getSpecialLocation (yup::File::currentExecutableFile).getFullPathName();
         argv.add (const_cast<char*> (applicationName.toRawUTF8()));
 
-        auto commandLineArgs = yup::StringArray::fromTokens (commandLineParameters, true);
+        auto commandLineArgs = getCommandLineParameterArray();
         for (auto& arg : commandLineArgs)
         {
             if (arg.isNotEmpty())

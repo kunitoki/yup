@@ -27,8 +27,12 @@ File   child  = parent.getChildFile ("other.txt");
 
 ```cpp
 String text = file.loadFileAsString();
-file.replaceWithText ("new contents");
+if (! file.replaceWithText ("new contents"))
+    return Result::fail ("Could not replace the file");
 ```
+
+`replaceWithText` and `replaceWithData` write to a temporary file first. If
+writing or flushing it fails, the original file stays in place.
 
 ### Creating & deleting
 
@@ -75,7 +79,8 @@ auto stream = asset.createInputStream();   // works on every platform, incl. And
 ## Directory iteration
 
 Find children with a filter and wildcard, or iterate lazily with the
-range-based iterator.
+range-based iterator. Both default to `File::FollowSymlinks::noCycles` when
+recursing. Pass `File::FollowSymlinks::no` to avoid descending into linked directories.
 
 ```cpp
 // One-shot search
@@ -116,14 +121,18 @@ Typed read/write helpers include `readByte`/`writeByte`, `readInt`/`writeInt`
 (and big-endian variants), `readInt64`, `readString`, `readFloat`, plus raw
 `read (buffer, maxBytes)`.
 
+`writeFromInputStream` stops at the first rejected write and counts only
+accepted chunks. The source has already advanced past the rejected chunk.
+For buffered files, call `flush()` and check `getStatus()` before reporting success.
+
 ### Concrete streams
 
 | Stream | Purpose |
 | ------ | ------- |
 | `FileInputStream` / `FileOutputStream` | Read/write a file on disk. |
-| `MemoryInputStream` / `MemoryOutputStream` | Read/write an in-memory buffer. |
-| `BufferedInputStream` | Buffer another stream for many small reads. |
-| `SubregionStream` | Expose a slice of another stream. |
+| `MemoryInputStream` / `MemoryOutputStream` | Read/write an in-memory buffer. String input is UTF-8 without a trailing null byte. |
+| `BufferedInputStream` | Buffer another stream for many small reads. Sequential reads work with non-seekable sources. |
+| `SubregionStream` | Expose a slice of another stream. Negative seeks fail without moving the cursor. |
 
 ```cpp
 MemoryOutputStream mos;
@@ -148,7 +157,13 @@ check `stream.openedOk()`. The check and creation are atomic.
 
 - **`ZipFile`** - read entries from a ZIP archive and open a stream per entry.
 - **`GZIPCompressorOutputStream`** / **`GZIPDecompressorInputStream`** - wrap
-  another stream to (de)compress on the fly.
+  another stream to (de)compress on the fly. Call `finish()` on the compressor
+  to check whether it wrote the final compressed bytes successfully.
+
+Check `ZipFile::Builder::writeToStream()` before using the archive. It returns
+`false` if reading an entry or writing the archive fails. When extracting a
+regular file, YUP replaces an existing file only after the new data has been
+written and flushed.
 
 ```cpp
 ZipFile zip (zipFile);

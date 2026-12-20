@@ -69,6 +69,14 @@ TEST (SparseSetTests, BasicOperations)
     EXPECT_TRUE (! set.contains (10));
 }
 
+TEST (SparseSetTests, NegativeIndexReturnsDefault)
+{
+    SparseSet<int> set;
+    set.addRange ({ 10, 14 });
+    EXPECT_EQ (set[-1], 0);
+    EXPECT_EQ (set[0], 10);
+}
+
 TEST (SparseSetTests, AddingRanges)
 {
     SparseSet<int> set;

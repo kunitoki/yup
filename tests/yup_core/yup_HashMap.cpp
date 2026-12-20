@@ -264,6 +264,91 @@ TEST_F (HashMapTests, Assignment)
     EXPECT_EQ (assignedMap[3], "three");
 }
 
+TEST_F (HashMapTests, SelfAssignmentKeepsEntries)
+{
+    auto& alias = threeMap;
+    threeMap = alias;
+    EXPECT_EQ (threeMap.size(), 3);
+    EXPECT_EQ (threeMap[2], "two");
+}
+
+TEST_F (HashMapTests, StatefulHashTravelsWithBuckets)
+{
+    struct OffsetHash
+    {
+        int offset = 0;
+        int generateHash (int key, int limit) const { return (key + offset) % limit; }
+    };
+    using Map = yup::HashMap<int, int, OffsetHash>;
+    Map original (11, OffsetHash { 3 });
+    original.set (1, 10);
+    Map moved (std::move (original));
+    EXPECT_EQ (moved[1], 10);
+    Map assigned (7, OffsetHash { 2 });
+    assigned = std::move (moved);
+    EXPECT_EQ (assigned[1], 10);
+
+    Map other (7, OffsetHash { 5 });
+    other.set (2, 20);
+    assigned.swapWith (other);
+    EXPECT_EQ (assigned[2], 20);
+    EXPECT_EQ (other[1], 10);
+}
+
+TEST_F (HashMapTests, RemovingByStoredReferenceRemovesAllMatches)
+{
+    const std::string value (256, 'x');
+    threeMap.set (1, value);
+    threeMap.set (3, value);
+    threeMap.removeValue (threeMap.getReference (3));
+    EXPECT_EQ (threeMap.size(), 1);
+    EXPECT_EQ (threeMap[2], "two");
+}
+
+TEST_F (HashMapTests, SlotCountUsesTheMapLock)
+{
+    struct CountingLock
+    {
+        using ScopedLockType = yup::GenericScopedLock<CountingLock>;
+        void enter() const { ++entries; }
+        void exit() const {}
+        mutable int entries = 0;
+    };
+
+    yup::HashMap<int, int, yup::DefaultHashFunctions, CountingLock> map (5);
+    const auto before = map.getLock().entries;
+    EXPECT_EQ (map.getNumSlots(), 5);
+    EXPECT_GT (map.getLock().entries, before);
+}
+
+TEST_F (HashMapTests, NonRecursiveLockSupportsInsertionAndAutomaticGrowth)
+{
+    yup::HashMap<int, int, yup::DefaultHashFunctions, yup::SpinLock> map (1);
+    map.set (1, 10);
+    map.set (2, 20);
+    EXPECT_EQ (map[1], 10);
+    EXPECT_EQ (map[2], 20);
+    const auto copy = map;
+    EXPECT_EQ (copy.getNumSlots(), map.getNumSlots());
+    EXPECT_TRUE (copy.containsValue (20));
+}
+
+TEST_F (HashMapTests, ZeroSlotsStillAllowsLookups)
+{
+    yup::HashMap<int, int> map (0);
+    ASSERT_GT (map.getNumSlots(), 0);
+    map.set (1, 7);
+    map.remapTable (0);
+    EXPECT_EQ (map[1], 7);
+}
+
+TEST_F (HashMapTests, ResetToEndClearsCurrentEntry)
+{
+    auto iterator = threeMap.begin();
+    iterator.resetToEnd();
+    EXPECT_FALSE (iterator != threeMap.end());
+}
+
 TEST_F (HashMapTests, RemapTable)
 {
     // Initial number of slots
@@ -278,6 +363,18 @@ TEST_F (HashMapTests, RemapTable)
     threeMap.remapTable (2 * initialSlots);
     EXPECT_GT (threeMap.getNumSlots(), initialSlots);
     EXPECT_EQ (threeMap[4], "four");
+}
+
+TEST_F (HashMapTests, SwapMapsWithDifferentLockTypes)
+{
+    yup::HashMap<int, std::string, yup::DefaultHashFunctions, yup::CriticalSection> locked;
+    locked.set (10, "ten");
+    threeMap.swapWith (locked);
+    EXPECT_EQ (threeMap[10], "ten");
+    EXPECT_EQ (locked.size(), 3);
+    locked.swapWith (threeMap);
+    EXPECT_EQ (locked[10], "ten");
+    EXPECT_EQ (threeMap.size(), 3);
 }
 
 TEST_F (HashMapTests, SwapMaps)

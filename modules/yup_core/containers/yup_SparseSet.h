@@ -106,6 +106,9 @@ public:
     */
     Type operator[] (Type index) const noexcept
     {
+        if (index < 0)
+            return {};
+
         Type total = {};
 
         for (auto& r : ranges)

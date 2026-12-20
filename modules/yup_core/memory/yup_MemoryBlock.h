@@ -268,12 +268,12 @@ public:
     void loadFromHexString (StringRef sourceHexString);
 
     //==============================================================================
-    /** Sets a number of bits in the memory block, treating it as a long binary sequence. */
+    /** Sets up to 32 bits, leaving bits outside the requested range unchanged. */
     void setBitRange (size_t bitRangeStart,
                       size_t numBits,
                       int binaryNumberToApply) noexcept;
 
-    /** Reads a number of bits from the memory block, treating it as one long binary sequence */
+    /** Reads up to 32 bits. Bits past the end of the block are zero. */
     int getBitRange (size_t bitRangeStart,
                      size_t numBitsToRead) const noexcept;
 

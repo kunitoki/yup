@@ -86,11 +86,14 @@ public:
     /** Returns nullopt - versioning is handled at the file-format level, not per-item. */
     std::optional<int> getVersion() const { return std::nullopt; }
 
-    /** Serialise one or more values. */
+    /** Returns false on a rejected write and on all subsequent calls. */
     template <typename... Ts>
     bool operator() (Ts&&... ts)
     {
-        return (doWrite (std::forward<Ts> (ts)) && ...);
+        if (! failed && ! (doWrite (std::forward<Ts> (ts)) && ...))
+            failed = true;
+
+        return ! failed;
     }
 
 private:
@@ -114,7 +117,7 @@ private:
         else
         {
             detail::doSave (*this, t);
-            return true;
+            return ! failed;
         }
     }
 
@@ -165,6 +168,7 @@ private:
     }
 
     OutputStream& stream_;
+    bool failed = false;
 };
 
 //==============================================================================
@@ -176,7 +180,8 @@ private:
     size reference so that dynamically-sized containers can be resized before
     reading their elements. A size that is negative, does not fit its type, or
     exceeds the remaining input is rejected and the size is set to zero, so
-    containers load empty, since each element needs at least one byte of input.
+    dynamically sized containers can avoid allocating for invalid counts.
+    Fixed arrays require the encoded count to match their extent.
 
     @code
     MemoryInputStream buf (data, size, false);
@@ -198,11 +203,15 @@ public:
     /** Returns nullopt - versioning is handled at the file-format level, not per-item. */
     std::optional<int> getVersion() const { return std::nullopt; }
 
-    /** Deserialise one or more values. */
+    /** Returns false on incomplete or invalid input and on all subsequent calls.
+        Fields read before a failure are not rolled back. */
     template <typename... Ts>
     bool operator() (Ts&&... ts)
     {
-        return (doRead (std::forward<Ts> (ts)) && ...);
+        if (! failed && ! (doRead (std::forward<Ts> (ts)) && ...))
+            failed = true;
+
+        return ! failed;
     }
 
 private:
@@ -217,17 +226,24 @@ private:
         }
         else if constexpr (detail::is_serialisation_size_v<D>)
         {
-            using SizeT = std::remove_cv_t<std::remove_reference_t<decltype (t.size)>>;
-            const auto size = stream_.readInt64();
+            using SizeT = std::remove_reference_t<decltype (t.size)>;
+            int64 size;
 
-            if (size < 0 || (uint64) size > (uint64) std::numeric_limits<SizeT>::max() || ! isWithinInput (size))
+            if constexpr (std::is_const_v<SizeT>)
             {
-                t.size = 0;
-                return false;
+                return readPrimitive (size) && size >= 0 && (uint64) size == (uint64) t.size;
             }
+            else
+            {
+                if (! readPrimitive (size) || size < 0 || (uint64) size > (uint64) std::numeric_limits<SizeT>::max() || ! isWithinInput (size))
+                {
+                    t.size = 0;
+                    return false;
+                }
 
-            t.size = static_cast<SizeT> (size);
-            return true;
+                t.size = static_cast<SizeT> (size);
+                return true;
+            }
         }
         else if constexpr (detail::serialisationKind<D> == detail::SerialisationKind::primitive)
         {
@@ -235,8 +251,13 @@ private:
         }
         else
         {
-            detail::doLoad (*this, t);
-            return true;
+            if constexpr (std::is_same_v<decltype (detail::doLoad (*this, t)), bool>)
+                return detail::doLoad (*this, t) && ! failed;
+            else
+            {
+                detail::doLoad (*this, t);
+                return ! failed;
+            }
         }
     }
 
@@ -246,48 +267,44 @@ private:
         if constexpr (std::is_enum_v<T>)
         {
             std::underlying_type_t<T> underlying {};
-            readPrimitive (underlying);
+            if (! readPrimitive (underlying))
+                return false;
+
             t = static_cast<T> (underlying);
             return true;
         }
         else if constexpr (std::is_same_v<T, bool>)
         {
-            t = stream_.readBool();
+            uint8 byte;
+            if (! readPrimitive (byte))
+                return false;
+
+            t = byte != 0;
             return true;
         }
         else if constexpr (std::is_same_v<T, String>)
         {
-            const auto len = stream_.readInt();
-            if (! isWithinInput (len))
+            int32 len;
+            if (! readPrimitive (len) || ! isWithinInput (len))
                 return false;
+
             MemoryBlock buf (static_cast<size_t> (len), false);
-            if (stream_.read (buf.getData(), len) != len)
+            if (stream_.read (buf.getData(), buf.getSize()) != len)
                 return false;
+
             t = String::fromUTF8 (static_cast<const char*> (buf.getData()), len);
             return true;
         }
-        else if constexpr (std::is_integral_v<T>)
+        else if constexpr (std::is_integral_v<T> || std::is_same_v<T, float> || std::is_same_v<T, double>)
         {
-            if constexpr (sizeof (T) == 1)
-                t = static_cast<T> (stream_.readByte());
-            else if constexpr (sizeof (T) == 2)
-                t = static_cast<T> (stream_.readShort());
-            else if constexpr (sizeof (T) == 4)
-                t = static_cast<T> (stream_.readInt());
-            else if constexpr (sizeof (T) == 8)
-                t = static_cast<T> (stream_.readInt64());
-            else
-                static_assert (detail::delayStaticAssert<T>, "Unsupported integer width in BinaryInputArchive");
-            return true;
-        }
-        else if constexpr (std::is_same_v<T, float>)
-        {
-            t = stream_.readFloat();
-            return true;
-        }
-        else if constexpr (std::is_same_v<T, double>)
-        {
-            t = stream_.readDouble();
+            uint8 bytes[sizeof (T)];
+            if (stream_.read (bytes, sizeof (bytes)) != (ssize_t) sizeof (bytes))
+                return false;
+
+            if constexpr (ByteOrder::isBigEndian())
+                std::reverse (std::begin (bytes), std::end (bytes));
+
+            std::memcpy (&t, bytes, sizeof (T));
             return true;
         }
         else
@@ -305,6 +322,7 @@ private:
     }
 
     InputStream& stream_;
+    bool failed = false;
 };
 
 } // namespace yup

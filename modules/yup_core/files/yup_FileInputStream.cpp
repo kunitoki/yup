@@ -92,23 +92,32 @@ bool FileInputStream::setPosition (int64 pos)
     // You should always check that a stream opened successfully before using it!
     jassert (openedOk());
 
+    if (pos < 0 || ! openedOk())
+        return false;
+
     if (pos != currentPosition)
     {
+        int64 result;
 #if YUP_ANDROID
         if (assetBacked)
         {
-            currentPosition = fileHandle != nullptr
-                                ? AAsset_seek64 (static_cast<AAsset*> (fileHandle), (off64_t) pos, SEEK_SET)
-                                : -1;
+            result = fileHandle != nullptr
+                       ? AAsset_seek64 (static_cast<AAsset*> (fileHandle), (off64_t) pos, SEEK_SET)
+                       : -1;
         }
         else
 #endif
         {
-            currentPosition = yup_fileSetPosition (fileHandle, pos);
+            result = yup_fileSetPosition (fileHandle, pos);
         }
+
+        if (result != pos)
+            return false;
+
+        currentPosition = result;
     }
 
-    return currentPosition == pos;
+    return true;
 }
 
 } // namespace yup

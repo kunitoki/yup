@@ -375,6 +375,24 @@ TEST (ArrayBaseTests, AddArrayFromInitializerList)
     checkEqual (copyableContainer, noncopyableContainer, referenceContainer);
 }
 
+TEST (ArrayBaseTests, RangesAreClippedBeforePointerArithmetic)
+{
+    const Array<int> source { 1, 2, 3 };
+    Array<int> copy;
+    copy.addArray (source, 1, std::numeric_limits<int>::max());
+    copy.addArray (source, 4, -1);
+    EXPECT_EQ (copy, (Array<int> { 2, 3 }));
+    copy.removeRange (1, std::numeric_limits<int>::max());
+    EXPECT_EQ (copy, (Array<int> { 2 }));
+}
+
+TEST (ArrayBaseTests, RemovingByReferenceKeepsTheSearchValueStable)
+{
+    Array<String> values { "match", "keep", "match", "other" };
+    EXPECT_EQ (values.removeAllInstancesOf (values.getReference (2)), 2);
+    EXPECT_EQ (values, (Array<String> { "keep", "other" }));
+}
+
 TEST (ArrayBaseTests, AddArrayFromContainers)
 {
     std::vector<CopyableType> referenceContainer;
