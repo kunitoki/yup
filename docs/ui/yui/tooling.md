@@ -218,6 +218,12 @@ changes.
 
 ## Checking while building
 
+`PRECOMPILE` asks `yup_add_yui_resources` to run `yup_yui_tool precompile`
+for each `.yui` entry. It checks syntax and resolves imports from `FILES`,
+without requiring sample models. Use it together with `VERIFY` to also
+check the interface, bindings and assets. See
+[embedding binary trees](hot-reload.md#embedded-resources) for the runtime trade-offs.
+
 `yup_add_yui_resources` runs `verify` on the files it embeds when given
 `VERIFY`, so an invalid file fails the build instead of shipping:
 

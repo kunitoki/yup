@@ -728,7 +728,7 @@ size_t FileInputStream::readInternal (void* buffer, size_t numBytes)
 }
 
 //==============================================================================
-void FileOutputStream::openHandle()
+void FileOutputStream::openHandle (OpenMode mode)
 {
 #if YUP_ANDROID
     if (isAndroidAssetPath (file.getFullPathName()))
@@ -738,7 +738,7 @@ void FileOutputStream::openHandle()
     }
 #endif
 
-    if (file.exists())
+    if (mode == OpenMode::append && file.exists())
     {
         auto f = open (file.getFullPathName().toUTF8(), O_RDWR | O_CLOEXEC);
 

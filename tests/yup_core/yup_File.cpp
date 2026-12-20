@@ -383,6 +383,21 @@ TEST_F (FileTests, FileWriteAndRead)
     EXPECT_EQ (tempFile.loadFileAsString(), "0123456789");
 }
 
+TEST_F (FileTests, CreateNewStreamRefusesExistingFile)
+{
+    ASSERT_TRUE (tempFolder.createDirectory().wasOk());
+    const auto file = tempFolder.getChildFile ("exclusive.txt");
+
+    {
+        FileOutputStream stream (file, FileOutputStream::OpenMode::createNew);
+        ASSERT_TRUE (stream.openedOk());
+        ASSERT_TRUE (stream.write ("original", 8));
+    }
+
+    EXPECT_TRUE (FileOutputStream (file, FileOutputStream::OpenMode::createNew).failedToOpen());
+    EXPECT_EQ (file.loadFileAsString(), "original");
+}
+
 TEST_F (FileTests, FileTimestamps)
 {
     tempFolder.createDirectory();

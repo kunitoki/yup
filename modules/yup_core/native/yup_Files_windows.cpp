@@ -500,7 +500,7 @@ size_t FileInputStream::readInternal (void* buffer, size_t numBytes)
 }
 
 //==============================================================================
-void FileOutputStream::openHandle()
+void FileOutputStream::openHandle (OpenMode mode)
 {
     using namespace WindowsFileHelpers;
 
@@ -508,7 +508,7 @@ void FileOutputStream::openHandle()
                          GENERIC_WRITE,
                          FILE_SHARE_READ,
                          nullptr,
-                         OPEN_ALWAYS,
+                         mode == OpenMode::createNew ? CREATE_NEW : OPEN_ALWAYS,
                          FILE_ATTRIBUTE_NORMAL,
                          nullptr);
 
@@ -531,7 +531,8 @@ void FileOutputStream::openHandle()
 
 void FileOutputStream::closeHandle()
 {
-    CloseHandle ((HANDLE) fileHandle);
+    if (fileHandle != nullptr)
+        CloseHandle ((HANDLE) fileHandle);
 }
 
 ssize_t FileOutputStream::writeInternal (const void* bufferToWrite, size_t numBytes)

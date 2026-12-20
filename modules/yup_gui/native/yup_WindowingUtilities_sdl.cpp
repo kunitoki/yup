@@ -304,6 +304,28 @@ void* getNativeWindowHandle (SDL_Window* window)
 
 //==============================================================================
 
+#if YUP_DESKTOP && ! YUP_EMSCRIPTEN
+EdgeSpacing<int> getWindowBorders (SDL_Window* window)
+{
+#if YUP_MAC
+    // SDL's Cocoa backend doesn't implement SDL_GetWindowBordersSize.
+    if (NSWindow* nsWindow = (__bridge NSWindow*) getNativeWindowHandle (window))
+    {
+        const auto frame = [nsWindow frame];
+        const auto content = [nsWindow contentRectForFrameRect:frame];
+        return { roundToInt (NSMinX (content) - NSMinX (frame)),
+                 roundToInt (NSMaxY (frame) - NSMaxY (content)),
+                 roundToInt (NSMaxX (frame) - NSMaxX (content)),
+                 roundToInt (NSMinY (content) - NSMinY (frame)) };
+    }
+#endif
+
+    int top = 0, left = 0, bottom = 0, right = 0;
+    SDL_GetWindowBordersSize (window, &top, &left, &bottom, &right);
+    return { left, top, right, bottom };
+}
+#endif
+
 /** Returns the top left of a window's content in global SDL coordinates.
 
     On macOS and Windows this is read from the window itself: SDL caches it from move events, which embedded windows
