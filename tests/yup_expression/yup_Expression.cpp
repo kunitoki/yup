@@ -59,6 +59,8 @@ TEST_F (ExpressionTests, ParsesLiterals)
     EXPECT_EQ (42, (int) integer.getConstantValue());
 
     EXPECT_EQ (255, (int) parse ("0xFF").getConstantValue());
+    EXPECT_EQ (42, (int) parse ("0000000000042").getConstantValue());
+    EXPECT_TRUE (parseError ("0002147483648").contains ("too large"));
     EXPECT_DOUBLE_EQ (1000.0, (double) parse ("1e3").getConstantValue());
     EXPECT_DOUBLE_EQ (0.25, (double) parse (".25").getConstantValue());
     EXPECT_FLOAT_EQ (1.5f, (float) (double) parse ("1.5f").getConstantValue());
@@ -111,6 +113,9 @@ TEST_F (ExpressionTests, ToStringRoundTrips)
                               "a ? b : c ? d : e",
                               "(a ? b : c) ? d : e",
                               "-a.b",
+                              "(a.b).x.y",
+                              "pi + tau",
+                              "0x80000000",
                               "f (x, y).z",
                               "values[i + 1]",
                               "p.distanceTo (q)",
@@ -127,6 +132,15 @@ TEST_F (ExpressionTests, ToStringRoundTrips)
         EXPECT_EQ (String (text), printed);
         EXPECT_EQ (printed, parse (printed).toString());
     }
+}
+
+TEST_F (ExpressionTests, MinimumIntegerRoundTrips)
+{
+    constexpr int minimum = std::numeric_limits<int>::min();
+    const auto value = parse (Expression (minimum).toString()).getConstantValue();
+    EXPECT_TRUE (value.isInt());
+    EXPECT_EQ (minimum, (int) value);
+    EXPECT_TRUE (parseError ("2147483648").contains ("too large"));
 }
 
 TEST_F (ExpressionTests, ToStringWritesTheShortestFloatsReadingBack)
@@ -166,6 +180,7 @@ TEST_F (ExpressionTests, PercentFollowedByAnOperandIsModulo)
     EXPECT_EQ (ExpressionOperator::modulo, parse ("10%3").getOperator());
     EXPECT_EQ (ExpressionOperator::modulo, parse ("10 % 3").getOperator());
     EXPECT_EQ (ExpressionOperator::modulo, parse ("10%(x)").getOperator());
+    EXPECT_EQ (ExpressionOperator::modulo, parse ("10%[3, 4][0]").getOperator());
     EXPECT_DOUBLE_EQ (1.0, evaluate ("10%3"));
     EXPECT_DOUBLE_EQ (1.0, evaluate ("50% * 2"));
     EXPECT_DOUBLE_EQ (0.25, evaluate ("(25%)"));
@@ -265,6 +280,18 @@ TEST_F (ExpressionTests, EmbeddedParseErrorsReportOffsets)
     offset = text.length();
     EXPECT_TRUE (Expression::parseExpression (text, offset).getErrorMessage().contains ("Unexpected end of expression"));
     EXPECT_EQ (text.length(), offset);
+
+    offset = std::numeric_limits<int>::max();
+    EXPECT_TRUE (Expression::parseExpression (text, offset).failed());
+    EXPECT_EQ (text.length(), offset);
+}
+
+TEST_F (ExpressionTests, AssignmentLookaheadSkipsCommentsWithoutMovingTheParser)
+{
+    const auto program = parse ("value /* note\n */ = 3; value // note\n == 3");
+    EXPECT_EQ (Expression::Kind::output, program.getInput (0).getKind());
+    EXPECT_EQ (ExpressionOperator::equal, program.getInput (1).getOperator());
+    EXPECT_EQ (3, program.getInput (1).getPosition().first);
 }
 
 TEST_F (ExpressionTests, ParseErrorsReportPositions)

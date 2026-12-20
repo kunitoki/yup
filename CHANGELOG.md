@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Core
 
 - Fixed `DataTree` rollback on move assignment after failed validation and undo of overlapping property edits. `UndoManager` now skips failed steps on subsequent undo and redo, and keeps the latest name for an empty step.
+- **Behavior change**: Expressions reserve `pi`, `tau`, `inf`, `nan`, `inff` and `nanf`. Use qualified names such as `model.pi` for data with those names.
+- Fixed `Expression::toString()` changing explicit member reads, the minimum integer and non-finite numbers on reparse. Expressions now accept comments before assignment, zero-padded integers and modulo before array literals.
+- Fixed expression interpolation at extreme values, independent row-index bindings and alignment of custom types. `ExpressionProgramBuilder::build()` now rejects open scopes.
 - Added `ChildProcess::Options` for low-priority launches and working directories, and `readAvailableOutput()` for non-blocking output polling.
 - Fixed recursive file searches asserting with default symlink handling and non-blocking socket reads changing the behavior of subsequent writes.
 - Made `StringPool` garbage collection linear to avoid long pauses after large batches of identifiers are released.

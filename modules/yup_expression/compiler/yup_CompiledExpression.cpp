@@ -235,7 +235,7 @@ struct ExpressionCompiler
                 if (findLocal (statement.getName()) != nullptr)
                     fail (statement, "'" + statement.getName() + "' is already defined");
 
-                addLocal (statement.getName(), compile (statement.getInput (0)));
+                addLocal (statement.getName(), compile (statement.getInput (0)), statement);
                 return -1;
 
             case Kind::output:
@@ -286,8 +286,8 @@ struct ExpressionCompiler
 
         value = convertForOutput (name, std::move (value), where);
         value.isAbstract = false;
+        addLocal (name, value, where);
         program.outputs.push_back ({ name, value.type, value.reg });
-        addLocal (name, value);
 
         return static_cast<int> (program.outputs.size()) - 1;
     }
@@ -315,8 +315,11 @@ struct ExpressionCompiler
         scopeOutputsStart = static_cast<std::ptrdiff_t> (program.outputs.size());
     }
 
-    void addLocal (const String& name, Value value)
+    void addLocal (const String& name, Value value, const Expression& where)
     {
+        if (Expression::getReservedConstant (name))
+            fail (where, "'" + name + "' is a reserved constant");
+
         // The ones of a scope are few and go with it: only the others are worth an index
         if (scopeLocalsStart < 0)
             localIndex[name] = locals.size();
@@ -407,8 +410,7 @@ struct ExpressionCompiler
     //==============================================================================
     Value compileSymbol (const String& name, const Expression& e)
     {
-        // The built-in constants come after what the context and its resolver name, so a symbol named `pi` hides the constant
-        for (auto lookup : { &ExpressionCompiler::findSymbol, &ExpressionCompiler::resolveSymbol, &ExpressionCompiler::findBuiltinConstant, &ExpressionCompiler::findEnumValue })
+        for (auto lookup : { &ExpressionCompiler::findSymbol, &ExpressionCompiler::resolveSymbol, &ExpressionCompiler::findEnumValue })
         {
             for (auto length = name.length(); length > 0; length = name.substring (0, length).lastIndexOfChar ('.'))
             {
@@ -481,17 +483,6 @@ struct ExpressionCompiler
                     return compileNamedExpression (symbol->index, e);
             }
         }
-
-        return std::nullopt;
-    }
-
-    std::optional<Value> findBuiltinConstant (const String& name, const Expression&)
-    {
-        if (name == "pi")
-            return makeConstant (MathConstants<double>::pi, true);
-
-        if (name == "tau")
-            return makeConstant (MathConstants<double>::twoPi, true);
 
         return std::nullopt;
     }
@@ -576,7 +567,7 @@ struct ExpressionCompiler
                     fail (e, "The sub-expression '" + name + "' can't assign outputs");
 
                 if (statement.getKind() == Kind::let)
-                    addLocal (statement.getName(), compile (statement.getInput (0)));
+                    addLocal (statement.getName(), compile (statement.getInput (0)), statement);
                 else
                     value = compile (statement);
             }

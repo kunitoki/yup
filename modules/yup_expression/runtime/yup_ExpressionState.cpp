@@ -113,7 +113,7 @@ void ExpressionState::allocateLanes (const std::vector<int>& neededLanes)
 {
     const auto& registers = program.program->registers;
 
-    constexpr size_t baseAlignment = 64;
+    size_t baseAlignment = 64;
     std::vector<size_t> offsets (registers.size());
     std::vector<int> newNumLanes (registers.size());
     size_t totalSize = 0;
@@ -131,6 +131,7 @@ void ExpressionState::allocateLanes (const std::vector<int>& neededLanes)
         hasEveryLane = hasEveryLane && newNumLanes[i] == blockSize;
 
         const auto alignment = jmax ((size_t) 16, reg.type->getAlignment());
+        baseAlignment = jmax (baseAlignment, alignment);
         totalSize = (totalSize + alignment - 1) / alignment * alignment;
         offsets[i] = totalSize;
         totalSize += reg.type->getSize() * (size_t) ((newNumLanes[i] + 1) * reg.count);
@@ -225,13 +226,7 @@ bool ExpressionState::unbindRegister (int reg)
     }),
                         inputColumns.end());
 
-    bool wasBound = inputColumns.size() != numColumns;
-
-    if (rowIndexRegister == reg)
-    {
-        rowIndexRegister = -1;
-        wasBound = true;
-    }
+    const bool wasBound = std::erase (rowIndexRegisters, reg) != 0 || inputColumns.size() != numColumns;
 
     scheduleChanged |= wasBound;
     return wasBound;
@@ -275,7 +270,7 @@ void ExpressionState::bindRowIndex (ExpressionInput<int> input)
 
     unbindRegister (reg);
     scheduleChanged = true;
-    rowIndexRegister = reg;
+    rowIndexRegisters.push_back (reg);
 }
 
 void ExpressionState::bindOutputColumn (int index, std::type_index type, void* firstRow, size_t strideBytes)
@@ -296,7 +291,7 @@ void ExpressionState::clearBindings()
 {
     inputColumns.clear();
     outputColumns.clear();
-    rowIndexRegister = -1;
+    rowIndexRegisters.clear();
     scheduleChanged = true;
 }
 
@@ -310,8 +305,8 @@ void ExpressionState::updateSchedule() noexcept
     for (const auto& column : inputColumns)
         isVarying[(size_t) column.reg] = 1;
 
-    if (rowIndexRegister >= 0)
-        isVarying[(size_t) rowIndexRegister] = 1;
+    for (const auto reg : rowIndexRegisters)
+        isVarying[(size_t) reg] = 1;
 
     classifyCalls();
 
@@ -492,12 +487,12 @@ int ExpressionState::runBlock (int startRow, int numRows) noexcept
         changedAt[(size_t) column.reg] = evaluationSerial;
     }
 
-    if (rowIndexRegister >= 0)
+    for (const auto reg : rowIndexRegisters)
     {
-        auto* rows = reinterpret_cast<int*> (lanes[(size_t) rowIndexRegister]);
+        auto* rows = reinterpret_cast<int*> (lanes[(size_t) reg]);
 
         for (int i = 0; i < numRows; ++i)
-            rows[i] = startRow + i;
+            rows[i] = (int) ((uint32) startRow + (uint32) i);
     }
 
     if (uniformsChanged)

@@ -124,7 +124,7 @@ test ("shared uses appear once but block renames from either root or the fragmen
 test ("rename refuses invalid identifiers, capture, missing declarations and unsafe snapshots", () => {
     const project = fixture ();
     const rename = (name: string) => renameAt (project, "main.yui", at (11), name);
-    for (const name of ["", "2gain", "a.b", "root", "signal"])
+    for (const name of ["", "2gain", "a.b", "root", "signal", "inf", "nan", "inff", "nanf"])
         assert.throws (() => rename (name), /identifier/);
     assert.throws (() => rename ("value"), /already declared/);
     project.symbols[0].kind = "component";
