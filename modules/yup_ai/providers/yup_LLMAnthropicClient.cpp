@@ -52,6 +52,16 @@ String LLMAnthropicClient::buildHeaders() const
 
 String LLMAnthropicClient::buildPayload (const Request& request) const
 {
+    return makePayload (request, false);
+}
+
+String LLMAnthropicClient::buildStreamingPayload (const Request& request) const
+{
+    return makePayload (request, true);
+}
+
+String LLMAnthropicClient::makePayload (const Request& request, bool stream) const
+{
     // Build user messages array (Anthropic excludes system prompt from messages[]).
     var messagesArray;
 
@@ -73,6 +83,8 @@ String LLMAnthropicClient::buildPayload (const Request& request) const
     auto* payloadObj = payload.getDynamicObject();
 
     payloadObj->setProperty ("model", options.model);
+    if (stream)
+        payloadObj->setProperty ("stream", true);
 
     // Anthropic always requires max_tokens; default to 4096 if unset.
     const int effectiveMaxTokens = request.maxTokens.value_or (options.maxTokens > 0 ? options.maxTokens : 4096);
@@ -132,11 +144,14 @@ LLMResponse LLMAnthropicClient::parseResponse (const var& json) const
     {
         if (! contentArray->isEmpty())
         {
-            const auto text = (*contentArray)[0]["text"].toString().trim();
+            String text;
+            for (const auto& block : *contentArray)
+                if (block["type"].toString() == "text")
+                    text += block["text"].toString();
 
             LLMResponse::Choice choice;
             choice.index = 0;
-            choice.message = LLMMessage::assistant (text);
+            choice.message = LLMMessage::assistant (text.trim());
 
             const auto stopReason = json["stop_reason"].toString();
             if (stopReason.isNotEmpty())
@@ -167,6 +182,12 @@ LLMResponse LLMAnthropicClient::parseChunk (const var& json) const
     //   data: {"type":"message_stop"}
 
     const auto type = json["type"].toString();
+    if (type == "error" || json["error"].isObject())
+    {
+        const auto message = json["error"]["message"].toString();
+        return LLMResponse::fromError (message.isNotEmpty() ? message : "Anthropic stream failed");
+    }
+
     if (type != "content_block_delta")
         return LLMResponse {}; // non-content events produce an empty (no-op) chunk
 
@@ -180,6 +201,11 @@ LLMResponse LLMAnthropicClient::parseChunk (const var& json) const
     chunk.choices.push_back (std::move (choice));
 
     return chunk;
+}
+
+bool LLMAnthropicClient::isStreamComplete (const var& event) const
+{
+    return event["type"].toString() == "message_stop";
 }
 
 } // namespace yup

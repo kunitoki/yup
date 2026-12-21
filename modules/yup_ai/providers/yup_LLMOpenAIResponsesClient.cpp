@@ -50,10 +50,22 @@ String LLMOpenAIResponsesClient::buildHeaders() const
 
 String LLMOpenAIResponsesClient::buildPayload (const Request& request) const
 {
+    return makePayload (request, false);
+}
+
+String LLMOpenAIResponsesClient::buildStreamingPayload (const Request& request) const
+{
+    return makePayload (request, true);
+}
+
+String LLMOpenAIResponsesClient::makePayload (const Request& request, bool stream) const
+{
     auto payload = var (std::make_unique<DynamicObject>());
     auto* obj = payload.getDynamicObject();
 
     obj->setProperty ("model", options.model);
+    if (stream)
+        obj->setProperty ("stream", true);
 
     // System prompt → "instructions" field in the Responses API.
     const auto systemText = request.systemPrompt.value_or (String());
@@ -166,14 +178,12 @@ LLMResponse LLMOpenAIResponsesClient::parseResponse (const var& json) const
     if (json.isVoid())
         return LLMResponse::fromError ("Unable to parse OpenAI Responses response JSON");
 
-    if (json["error"].isObject())
-    {
-        auto message = json["error"]["message"].toString();
-        return LLMResponse::fromError (message.isNotEmpty() ? message : "Unknown OpenAI Responses API error");
-    }
+    if (auto error = getOpenAiErrorMessage (json, "Unknown OpenAI Responses API error"); error.isNotEmpty())
+        return LLMResponse::fromError (error);
 
     if (auto* output = json["output"].getArray())
     {
+        String text;
         for (const auto& item : *output)
         {
             const auto type = item["type"].toString();
@@ -201,17 +211,17 @@ LLMResponse LLMOpenAIResponsesClient::parseResponse (const var& json) const
                     for (const auto& c : *content)
                     {
                         if (c["type"].toString() == "output_text")
-                        {
-                            LLMResponse response;
-                            LLMResponse::Choice choice;
-                            choice.index = 0;
-                            choice.message = LLMMessage::assistant (c["text"].toString().trim());
-                            response.choices.push_back (std::move (choice));
-                            return response;
-                        }
+                            text += c["text"].toString();
                     }
                 }
             }
+        }
+
+        if (text.isNotEmpty())
+        {
+            LLMResponse response;
+            response.choices.push_back ({ 0, LLMMessage::assistant (text.trim()), std::nullopt });
+            return response;
         }
     }
 
@@ -224,7 +234,20 @@ LLMResponse LLMOpenAIResponsesClient::parseChunk (const var& json) const
     //   data: {"type":"response.output_text.delta","delta":"token","item_id":"…"}
     //   data: {"type":"response.completed",…}
     const auto type = json["type"].toString();
-    if (type != "response.output_text.delta")
+    if (type == "error" || type == "response.failed" || type == "response.incomplete" || ! json["error"].isVoid())
+    {
+        auto message = getOpenAiErrorMessage (json["response"]);
+        if (message.isEmpty())
+            message = getOpenAiErrorMessage (json);
+        if (message.isEmpty())
+            message = json["message"].toString();
+        if (message.isEmpty())
+            message = json["response"]["incomplete_details"]["reason"].toString();
+
+        return LLMResponse::fromError (message.isNotEmpty() ? message : "OpenAI Responses stream failed");
+    }
+
+    if (type != "response.output_text.delta" && type != "response.custom_tool_call_input.delta")
         return LLMResponse {}; // non-content events
 
     LLMResponse chunk;
@@ -235,6 +258,11 @@ LLMResponse LLMOpenAIResponsesClient::parseChunk (const var& json) const
     chunk.choices.push_back (std::move (choice));
 
     return chunk;
+}
+
+bool LLMOpenAIResponsesClient::isStreamComplete (const var& event) const
+{
+    return event["type"].toString() == "response.completed";
 }
 
 } // namespace yup

@@ -77,7 +77,7 @@ var parseToolResultForGemini (const String& content)
     If any function calls are present they take priority and the choice carries
     them in toolCalls (content is left empty).
 */
-LLMResponse geminiCandidatesToResponse (const var& json)
+LLMResponse geminiCandidatesToResponse (const var& json, bool streaming)
 {
     if (json.isVoid())
         return LLMResponse::fromError ("Unable to parse Gemini response JSON");
@@ -138,7 +138,7 @@ LLMResponse geminiCandidatesToResponse (const var& json)
             }
             else
             {
-                choice.message = LLMMessage::assistant (textContent.trim());
+                choice.message = LLMMessage::assistant (streaming ? textContent : textContent.trim());
             }
 
             const auto finishReason = candidate["finishReason"].toString();
@@ -394,14 +394,24 @@ String LLMGeminiClient::buildStreamingPayload (const Request& request) const
 
 LLMResponse LLMGeminiClient::parseResponse (const var& json) const
 {
-    return geminiCandidatesToResponse (json);
+    return geminiCandidatesToResponse (json, false);
 }
 
 LLMResponse LLMGeminiClient::parseChunk (const var& json) const
 {
     // Gemini SSE chunks use the same candidates/parts structure as full responses,
     // including functionCall parts for tool-calling chunks.
-    return geminiCandidatesToResponse (json);
+    return geminiCandidatesToResponse (json, true);
+}
+
+bool LLMGeminiClient::isStreamComplete (const var& event) const
+{
+    if (auto* candidates = event["candidates"].getArray())
+        for (const auto& candidate : *candidates)
+            if (candidate["finishReason"].toString().isNotEmpty())
+                return true;
+
+    return false;
 }
 
 } // namespace yup

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- Fixed `yup_ai` streaming requests, repeated or missing text, and incomplete streams reporting success. Imported MCP tools now report disconnection after client destruction, and handler exceptions no longer stop the server.
 - Fixed `JavascriptEngine` interruption from another thread, integer overflow, shift and operator precedence, repeated assignment side effects and incorrect array and string method defaults.
 - Fixed `yup_simd` losing precision at affine batch boundaries, raising spurious division exceptions in partial registers and returning incorrect correlation, RMS, magnitude or mid/side values for extreme inputs.
 - Fixed `YAML` converting identifiers such as `_123` to numbers, rejecting flow anchors and misreading comments around nested values and aliases.
