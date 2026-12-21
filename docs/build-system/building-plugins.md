@@ -404,10 +404,10 @@ lets AI assistants design sounds, play the synth and listen to it.
 
 ## Plugins written in Cmajor
 
-The DSP of a plugin can be a [Cmajor](https://cmajor.dev) patch instead of C++:
-`yup_add_cmajor_patch` generates its class when building and a
+Install the [Cmajor marketplace module](https://kunitoki.github.io/yup-marketplace/#/module/cmajor)
+with `yup add cmajor`. Its `cmajor_add_patch` function generates C++ at build time and a
 `CmajorProcessor` runs it, with the parameters, the MIDI and the buses the
-patch declares. See [Cmajor patches](../audio/cmajor.md).
+patch declares.
 
 ## Plugins written in YDSP
 
@@ -484,7 +484,6 @@ compiler is in the plugin. See
 - [CMake API Reference](cmake-api.md) - Full reference of all CMake options and functions
 - [Audio processors](../audio/processors.md) - The processor model in depth: buses, parameters, state and editors
 - [Writing plugins](../audio/plugin-client.md) - How the format wrappers behave in hosts
-- [Cmajor patches](../audio/cmajor.md) - A plugin whose DSP is written in Cmajor
 - [Compiled YDSP patches](../audio/ydsp/generated-c.md) - A plugin whose DSP is written in YDSP
 - [CLAP Documentation](https://cleveraudio.org/)
 - [VST3 Documentation](https://developer.steinberg.help/hub/display/VST)

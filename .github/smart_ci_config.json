@@ -58,7 +58,6 @@
         "graphics": "example_graphics",
         "audiograph": "example_audiograph",
         "plugin": "example_plugin_clap_plugin example_plugin_vst3_plugin example_plugin_standalone_plugin",
-        "cmajor": "example_cmajor_vst3_plugin example_cmajor_standalone_plugin",
         "ydsp": "example_ydsp_vst3_plugin example_ydsp_standalone_plugin"
       }
     },
@@ -98,7 +97,6 @@
         "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_clap_plugin example_plugin_standalone_plugin",
-        "cmajor": "example_cmajor_vst3_plugin example_cmajor_standalone_plugin",
         "ydsp": "example_ydsp_standalone_plugin"
       }
     },
@@ -119,7 +117,6 @@
         "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_clap_plugin example_plugin_standalone_plugin",
-        "cmajor": "example_cmajor_vst3_plugin example_cmajor_standalone_plugin",
         "ydsp": "example_ydsp_vst3_plugin example_ydsp_standalone_plugin"
       }
     },
@@ -141,7 +138,6 @@
         "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_standalone_plugin",
-        "cmajor": "example_cmajor_standalone_plugin",
         "ydsp": "example_ydsp_standalone_plugin"
       }
     },
