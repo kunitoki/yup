@@ -36,6 +36,7 @@ struct SceneNodeComponentIds
     static inline const Identifier travel { "travel" };
     static inline const Identifier turn { "turn" };
     static inline const Identifier value { "value" };
+    static inline const Identifier dragSensitivity { "dragSensitivity" };
     static inline const Identifier fineDragScale { "fineDragScale" };
     static inline const Identifier fineDragModifier { "fineDragModifier" };
     static inline const Identifier unboundedDrag { "unboundedDrag" };
@@ -636,7 +637,7 @@ std::optional<double> SceneNodeComponent::getDraggedValue (Point<float> pointerP
 
     // A node that only turns follows the pointer up and down, as a rotary slider does
     if (readSceneVector (turn).has_value())
-        return jlimit (0.0, 1.0, press->value - press->scale * static_cast<double> (dragged.getY() / sceneTurnDragDistance));
+        return jlimit (0.0, 1.0, press->value - dragSensitivity * press->scale * static_cast<double> (dragged.getY() / sceneTurnDragDistance));
 
     return std::nullopt;
 }
@@ -867,6 +868,7 @@ const ComponentTypeInfo& SceneNodeComponent::getClassTypeInfo()
                                  .addProperty (transformProperty (SceneNodeComponentIds::travel, Type::array, &SceneNodeComponent::travel, var(), "How far the node moves over its range, as [x, y, z] relative to its parent, from where it is without it. Set, the node is dragged along that line as the handle of a slider is."))
                                  .addProperty (transformProperty (SceneNodeComponentIds::turn, Type::array, &SceneNodeComponent::turn, var(), "The Euler angles in radians [x, y, z], as those of the rotation, the node turns by over its range, in its own space. Set without a travel, the node is dragged up and down as a knob is."))
                                  .styleableProperty (SceneNodeComponentIds::value, &SceneNodeComponent::getValue, &SceneNodeComponent::setValue, 0.0, "Where the node is along its travel and its turn, from 0 to 1.")
+                                 .property (SceneNodeComponentIds::dragSensitivity, &SceneNodeComponent::getDragSensitivity, &SceneNodeComponent::setDragSensitivity, 1.0, "The drag speed of a node that only turns. At 1, 200 logical pixels cover the range.")
                                  .property (SceneNodeComponentIds::fineDragScale, &SceneNodeComponent::getFineDragScale, &SceneNodeComponent::setFineDragScale, 0.1, "What the movement of a drag is multiplied by while the fine drag modifier is held.")
                                  .modifier (SceneNodeComponentIds::fineDragModifier, &SceneNodeComponent::getFineDragModifiers, &SceneNodeComponent::setFineDragModifiers, "shift", "The key that makes a drag fine while it is held.")
                                  .property (SceneNodeComponentIds::unboundedDrag, &SceneNodeComponent::isUnboundedDrag, &SceneNodeComponent::setUnboundedDrag, false, "Whether a drag goes on past the edges of the screen, with the cursor hidden until it ends.")

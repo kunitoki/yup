@@ -72,6 +72,7 @@ class SceneSurface;
       its range, in its own space: a knob turns around its own axis, whatever way its rotation
       orients it.
     - `value`: where the node is along its travel and its turn, from 0 to 1.
+    - `dragSensitivity`: the speed of a drag on a node that only turns.
     - `fineDragScale`, `fineDragModifier`: what a drag is multiplied by while a key is held,
       0.1 and `shift` unless set, and that key: `none`, `shift`, `ctrl`, `alt` or `command`.
     - `unboundedDrag`: true for a drag to go on past the edges of the screen, the cursor hidden.
@@ -144,7 +145,7 @@ class SceneSurface;
     bound to, and at 1 it has moved by its travel and turned by its turn. Pressing it and moving
     the pointer changes the value, as the handle of a slider is dragged: along the line the node
     travels on, as the scene shows it, so the node stays under the pointer whatever the camera,
-    or up and down for a node that only turns, the whole range taking 200 units of the pointer.
+    or up and down for a node that only turns, the whole range taking 200 units of the pointer by default.
     The pointer keeps the node until it is released, also when it leaves what the node shows. A
     press that moved the value is not a click. The value tells its changes, so `<=>` links it
     with the value of a Slider, or of a model. The drag is finer while the fine drag modifier is
@@ -259,6 +260,15 @@ public:
     double getValue() const noexcept { return currentValue; }
 
     //==============================================================================
+    /** Sets the drag speed of a node that turns without travelling.
+        At 1 the full range takes 200 logical pixels. At 2 it takes 100.
+        Nodes with travel follow the projected path instead.
+    */
+    void setDragSensitivity (double sensitivity) noexcept { dragSensitivity = jmax (0.001, sensitivity); }
+
+    /** Returns the multiplier for a turn-only drag, 1 by default. */
+    double getDragSensitivity() const noexcept { return dragSensitivity; }
+
     /** Sets how much slower a drag moves the value while the fine drag modifier is held.
 
         The movement of the pointer is multiplied by it, so 0.1, the default, makes the node move
@@ -443,6 +453,7 @@ private:
     var travel;
     var turn;
     double currentValue = 0.0;
+    double dragSensitivity = 1.0;
     double fineDragScale = 0.1;
     KeyModifiers fineDragModifiers { KeyModifiers::shiftMask };
     bool unboundedDrag = false;

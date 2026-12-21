@@ -131,7 +131,7 @@ Scene3D {
         Node3D { node: "FaderA"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> lamp.value; }
         Node3D { node: "FaderB"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> shade.value; }
         Node3D { node: "FaderC"; class: control; enabled: power.checked; travel: [0, 0, -0.78]; value <=> ring.value; }
-        Node3D { node: "KnobA"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; unboundedDrag: true; value <=> orbit.value; }
+        Node3D { node: "KnobA"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; dragSensitivity: 0.5; unboundedDrag: true; value <=> orbit.value; }
         Node3D { node: "KnobB"; class: control; enabled: power.checked; rotation: [0, -30deg, 0]; turn: [0, -300deg, 0]; unboundedDrag: true; value <=> key.value; }
 
         // The eight pads, two rows of four: each gets a material in one of four hues, for the rules to light
