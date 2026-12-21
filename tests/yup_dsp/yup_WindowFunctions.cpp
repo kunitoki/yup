@@ -133,6 +133,30 @@ TEST_F (WindowFunctionsTests, GetValueTukey)
     EXPECT_NEAR (startValue, 0.0f, toleranceF);
 }
 
+TEST_F (WindowFunctionsTests, DispatchUsesEachWindowsDefaultShape)
+{
+    using W = WindowFunctions<double>;
+    std::vector<double> window (9), signal (9, 1.0), result (9);
+    W::generate (WindowType::tukey, window);
+    W::apply (WindowType::tukey, signal.data(), result.data(), result.size());
+    W::apply (WindowType::tukey, signal);
+    for (int n = 0; n < 9; ++n)
+    {
+        const auto expected = W::tukey (n, 9);
+        EXPECT_DOUBLE_EQ (expected, W::getValue (WindowType::tukey, n, 9));
+        EXPECT_DOUBLE_EQ (expected, window[n]);
+        EXPECT_DOUBLE_EQ (expected, signal[n]);
+        EXPECT_DOUBLE_EQ (expected, result[n]);
+        EXPECT_DOUBLE_EQ (window[n], window[8 - n]);
+        EXPECT_DOUBLE_EQ (W::gaussian (n, 9), W::getValue (WindowType::gaussian, n, 9));
+        EXPECT_DOUBLE_EQ (W::rakshitUllah (n, 9), W::getValue (WindowType::rakshitUllah, n, 9));
+        EXPECT_DOUBLE_EQ (W::kaiser (n, 9, 8), W::getValue (WindowType::kaiser, n, 9));
+    }
+    EXPECT_DOUBLE_EQ (0.0, window.front());
+    EXPECT_DOUBLE_EQ (1.0, window[4]);
+    EXPECT_DOUBLE_EQ (1.0, W::getValue (WindowType::tukey, 0, 9, 0.0));
+}
+
 TEST_F (WindowFunctionsTests, AllWindowTypesBasicFunctionality)
 {
     const std::vector<WindowType> allTypes = {
@@ -150,11 +174,22 @@ TEST_F (WindowFunctionsTests, AllWindowTypesBasicFunctionality)
         WindowType::cosine,
         WindowType::lanczos,
         WindowType::nuttall,
-        WindowType::blackmanNuttall
+        WindowType::blackmanNuttall,
+        WindowType::rakshitUllah
     };
 
     for (const auto type : allTypes)
     {
+        EXPECT_EQ (1.0f, WindowFunctions<float>::getValue (type, 0, 1));
+        EXPECT_EQ (1.0, WindowFunctions<double>::getValue (type, 0, 1));
+        double value = 0.0;
+        WindowFunctions<double>::generate (type, &value, 1);
+        EXPECT_EQ (1.0, value);
+        const float input = -0.25f;
+        float output = 0.0f;
+        WindowFunctions<float>::apply (type, &input, &output, 1);
+        EXPECT_EQ (input, output);
+
         for (int n = 0; n < windowSize; ++n)
         {
             auto value = WindowFunctions<float>::getValue (type, n, windowSize);

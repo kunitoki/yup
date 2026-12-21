@@ -143,10 +143,11 @@ window and must be called off the audio thread.
 
 ### LoudnessFilter
 
-`LoudnessFilter` applies ITU-R BS.1770-4 **K-weighting**: two cascaded biquads
-— a high-shelf pre-filter (`+4 dB` above `1681 Hz`) and a second-order
-Butterworth highpass at `38 Hz` (Q `0.5`). The coefficients are the exact
-BS.1770-4 constants (not rounded) and are valid for any sample rate.
+`LoudnessFilter` applies ITU-R BS.1770-4 **K-weighting** with a high shelf
+(`+4 dB` above `1681.97 Hz`) followed by a second-order RLB highpass at
+`38.135 Hz`. Both stages run in double precision. Input and output remain
+`float`. The coefficients match the BS.1770 reference at 48 kHz and are
+recalculated for the sample rate passed to `prepare`.
 
 ```cpp
 yup::LoudnessFilter kf;
@@ -203,7 +204,7 @@ or `−1` for max across channels, dB-calibrated), `getOverCount`,
 
 ```{note}
 Peak and over/clipping are always measured on the **original** samples (never
-K-weighted), and peak is never allowed to fall below RMS. In RMS-flat mode a
+K-weighted). Weighted RMS can therefore exceed the peak. In RMS-flat mode a
 `+3.0103 dB` peak-to-average correction is applied. The FIFO holds 2 seconds
 of audio and processes in 512-sample chunks.
 ```

@@ -332,8 +332,8 @@ void KMeterState::processChannelLevels (int channel, const float* samples, int n
     processor.processRMS (samplesToProcess, numSamples, rms);
     channelState.currentAverage = rms;
 
-    // CRITICAL: Peak must never fall below RMS average (physically impossible)
-    if (ballisticPeak < rms)
+    // K-weighted RMS can exceed the unweighted sample peak.
+    if (! needsKWeighting && ballisticPeak < rms)
         ballisticPeak = rms;
 
     float averageDb = rms > 0.0f ? Decibels::gainToDecibels (rms) : kMeterMinimumDecibel;

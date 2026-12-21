@@ -102,10 +102,10 @@ cases.
   <img class="dark-only rounded" src="../../_static/images/dsp/math_windows_dark.jpg#gh-dark-mode-only" alt="The hann, hamming, blackman, kaiser and flattop windows" width="640">
 </p>
 
-Several windows take a shape parameter — Kaiser `beta`, Gaussian `sigma`,
-Tukey `alpha`, and Rakshit-Ullah `r` — passed as the trailing `parameter`
-argument (default `8` in the dispatch APIs, but each named method has its own
-sensible default such as `sigma = 0.4` or `alpha = 0.5`).
+Omit the trailing shape parameter to use the window's default: Kaiser
+`beta = 8`, Gaussian `sigma = 0.4`, Tukey `alpha = 0.5`, or Rakshit-Ullah
+`r = 1`. `getValue`, `generate`, `apply` and the named methods use the same
+defaults. A one-sample window always has unit gain.
 
 ### Single-sample evaluation
 
@@ -124,7 +124,7 @@ std::vector<float> window (512);
 yup::WindowFunctions<float>::generate (yup::WindowType::kaiser, window, 8.0f); // Span or (ptr, len)
 
 // Apply a window to a signal, in place or out of place
-yup::WindowFunctions<float>::apply (yup::WindowType::blackman, signal.begin(), signal.end());
+yup::WindowFunctions<float>::apply (yup::WindowType::blackman, signal);
 yup::WindowFunctions<float>::apply (yup::WindowType::hann, signal.data(), windowed.data(), windowed.size());
 ```
 

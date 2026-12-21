@@ -519,6 +519,23 @@ TEST_F (FilterDesignerTests, FirBandstopBasicProperties)
     EXPECT_NEAR (sum, 1.0f, 0.15f); // Relaxed tolerance for windowed FIR
 }
 
+TEST_F (FilterDesignerTests, FirDesignUsesWindowDefaultsAndForwardsExplicitParameters)
+{
+    using Designer = FilterDesigner<double>;
+    std::vector<double> taps, reference;
+    Designer::designFIRLowpass (taps, 33, frequency, sampleRate, WindowType::tukey);
+    Designer::designFIRLowpass (reference, 33, frequency, sampleRate, WindowType::tukey, 0.5);
+    EXPECT_EQ (taps, reference);
+
+    Designer::designFIRHighpass (taps, 33, frequency, sampleRate, WindowType::tukey, 0.0);
+    Designer::designFIRHighpass (reference, 33, frequency, sampleRate, WindowType::rectangular);
+    EXPECT_EQ (taps, reference);
+
+    Designer::designFIRBandstop (taps, 33, frequency, 3000.0, sampleRate, WindowType::tukey, 0.0);
+    Designer::designFIRBandstop (reference, 33, frequency, 3000.0, sampleRate, WindowType::rectangular);
+    EXPECT_EQ (taps, reference);
+}
+
 TEST_F (FilterDesignerTests, FirDifferentWindowTypes)
 {
     const int numCoeffs = 33;
