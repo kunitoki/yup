@@ -459,7 +459,8 @@ public:
     /** Returns true if the given unicode character can be represented in this encoding. */
     static bool canRepresent (yup_wchar character) noexcept
     {
-        return ((uint32) character) < (uint32) 0x10ffff;
+        const auto c = (uint32) character;
+        return c <= 0x10ffff && (c < 0xd800 || c > 0xdfff);
     }
 
     /** Returns true if this data contains a valid string in this encoding. */
@@ -520,8 +521,7 @@ private:
     // Surrogates and values above U+10FFFF have no UTF-8 form, so they're written as the replacement character
     static uint32 toEncodableValue (yup_wchar character) noexcept
     {
-        const auto c = (uint32) character;
-        return (c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) ? (uint32) replacementCharacter : c;
+        return canRepresent (character) ? (uint32) character : (uint32) replacementCharacter;
     }
 
     /*  Decodes the character at data, setting numBytes to the bytes it spans. Malformed

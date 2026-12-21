@@ -328,6 +328,35 @@ TEST_F (TextEditorTests, ReadOnlyMode)
     EXPECT_EQ (String (kSingleText), editor->getText());
 }
 
+TEST_F (TextEditorTests, ReplacingASelectionReportsOnlyTheFinalText)
+{
+    struct Listener : ComponentListener
+    {
+        void componentPropertyChanged (Component& component, const Identifier& property) override
+        {
+            if (property == Identifier ("text"))
+                changes.add (static_cast<TextEditor&> (component).getText());
+        }
+
+        StringArray changes;
+    } listener;
+    editor->setText ("old");
+    editor->selectAll();
+    editor->addComponentListener (&listener);
+    editor->textInput ("new");
+    editor->removeComponentListener (&listener);
+    EXPECT_EQ (listener.changes, (StringArray { "new" }));
+}
+
+TEST_F (TextEditorTests, TextChangeCanDeleteTheEditor)
+{
+    editor->setText ("x");
+    editor->selectAll();
+    editor->onTextChange = [this] { editor.reset(); };
+    EXPECT_TRUE (editor->keyDown (KeyPress (KeyPress::backspaceKey), {}));
+    EXPECT_EQ (editor, nullptr);
+}
+
 TEST_F (TextEditorTests, TextInputIgnoredWhenReadOnly)
 {
     editor->setText ("Hello");

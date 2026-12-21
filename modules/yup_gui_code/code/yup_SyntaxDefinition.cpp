@@ -354,7 +354,7 @@ constexpr auto yuiDefinitionJson = R"json({
     "types": ["number", "integer", "boolean", "string", "color", "point", "rectangle", "transform", "font", "any", "bool", "int", "float", "double"],
     "operators": ["<=>", "=>", "..", "&&", "||", "==", "!=", "<=", ">=", "?", ":", ";", ",", ".", "(", ")", "[", "]", "{", "}", "+", "-", "*", "/", "%", "<", ">", "!", "=", "#", "@"],
     "wordSets": {
-        "keyword.constant": ["true", "false", "pi", "tau"],
+        "keyword.constant": ["true", "false", "pi", "tau", "inf", "nan", "inff", "nanf"],
         "type.shape": ["rect", "circle", "ellipse", "arc", "line", "path", "polygon", "star", "vertex", "part", "text", "image", "svg", "layer", "group", "clip", "mask", "viewport", "clipPath", "filter", "blur", "flood", "colorMatrix", "composite", "morphology", "lighting", "displacement", "dropShadow"],
         "identifier.language": ["self", "parent", "root", "theme"],
         "identifier.builtin": ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "pow", "exp", "log", "log2", "log10", "abs", "floor", "ceil", "round", "trunc", "sign", "fmod", "min", "max", "clamp", "lerp", "mix", "map", "smoothstep", "hypot", "deg", "rad", "len", "sample", "sum", "mean", "indexOf", "contains", "join", "upper", "lower", "trim", "startsWith", "endsWith", "replace", "format", "rgb", "rgba", "hsl", "hsla", "polar", "linearGradient", "radialGradient", "angularGradient", "action", "set", "send", "emit", "edit", "take", "pass", "drag", "startDrag"]

@@ -72,7 +72,7 @@ struct TranspileOptions
     /** Preprocessor defines (name → value, empty string for no-value defines). */
     HashMap<String, String> defines;
 
-    /** Include search paths for resolving #include directives (-I&lt;dir&gt; style). */
+    /** Include search paths in priority order. The first matching header wins. */
     std::vector<String> includePaths;
 
     //==========================================================================
@@ -85,8 +85,14 @@ struct TranspileOptions
     [[nodiscard]] String toCacheKeyPayload() const
     {
         String payload;
-        payload << "entry:" << entryPoint
-                << "|glslV:" << glslVersion
+        // Frame arbitrary text by UTF-8 byte count, excluding the terminator.
+        const auto appendField = [&payload] (const char* tag, const String& text)
+        {
+            payload << tag << static_cast<uint64> (text.toUTF8().sizeInBytes() - 1) << ':' << text;
+        };
+
+        appendField ("entry:", entryPoint);
+        payload << "|glslV:" << glslVersion
                 << "|es:" << (es ? '1' : '0')
                 << "|hlslSM:" << hlslShaderModel
                 << "|mslFBF:" << (mslUsesFramebufferFetch ? '1' : '0')
@@ -96,12 +102,8 @@ struct TranspileOptions
                 << "|spvValidate:" << (spirvValidate ? '1' : '0')
                 << "|spvDebug:" << (spirvDebugInfo ? '1' : '0');
 
-        // Include paths sorted for determinism
-        std::vector<String> sortedPaths (includePaths.begin(), includePaths.end());
-        std::sort (sortedPaths.begin(), sortedPaths.end());
-
-        for (const auto& p : sortedPaths)
-            payload << "|inc:" << p;
+        for (const auto& p : includePaths)
+            appendField ("|inc:", p);
 
         // Defines sorted for determinism
         std::vector<std::pair<String, String>> sortedDefines;
@@ -118,10 +120,8 @@ struct TranspileOptions
 
         for (const auto& [key, value] : sortedDefines)
         {
-            payload << "|d:" << key;
-
-            if (value.isNotEmpty())
-                payload << '=' << value;
+            appendField ("|d:", key);
+            appendField ("=", value);
         }
 
         return payload;

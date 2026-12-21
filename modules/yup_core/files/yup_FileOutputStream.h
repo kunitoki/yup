@@ -52,6 +52,14 @@ class YUP_API FileOutputStream : public OutputStream
 {
 public:
     //==============================================================================
+    /** Controls whether the stream may open an existing file. */
+    enum class OpenMode
+    {
+        append,   /**< Open at the end of the file, creating it if missing. */
+        createNew /**< Atomically create a file, failing if the path already exists. */
+    };
+
+    //==============================================================================
     /** Creates a FileOutputStream.
 
         If the file doesn't exist, it will first be created. If the file can't be
@@ -73,14 +81,28 @@ public:
         }
         @endcode
 
-
         Destroying a FileOutputStream object does not force the operating system
         to write the buffered data to disk immediately. If this is required you
         should call flush() before triggering the destructor.
 
+        @param fileToWriteTo     The file to write to.
+        @param bufferSizeToUse   The size of the internal buffer to use for writing.
+
         @see TemporaryFile
     */
     FileOutputStream (const File& fileToWriteTo,
+                      size_t bufferSizeToUse = 16384);
+
+    /** Opens the file in the specified mode. Check openedOk() before writing.
+
+        @param fileToWriteTo     The file to open for writing.
+        @param mode              The mode in which to open the file.
+        @param bufferSizeToUse   The size of the internal buffer to use for writing.
+
+        @see openedOk()
+    */
+    FileOutputStream (const File& fileToWriteTo,
+                      OpenMode mode,
                       size_t bufferSizeToUse = 16384);
 
     /** Destructor. */
@@ -129,7 +151,7 @@ private:
     size_t bufferSize, bytesInBuffer = 0;
     HeapBlock<char> buffer;
 
-    void openHandle();
+    void openHandle (OpenMode mode);
     void closeHandle();
     void flushInternal();
     bool flushBuffer();

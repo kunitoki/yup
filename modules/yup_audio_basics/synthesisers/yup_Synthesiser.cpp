@@ -202,27 +202,13 @@ void Synthesiser::processNextBlock (AudioBuffer<floatType>& outputAudio,
 
     const AudioLockType::ScopedLockType sl (lock);
 
-    for (; numSamples > 0; ++midiIterator)
+    for (; numSamples > 0 && midiIterator != midiData.cend(); ++midiIterator)
     {
-        if (midiIterator == midiData.cend())
-        {
-            if (targetChannels > 0)
-                renderVoices (outputAudio, startSample, numSamples);
-
-            return;
-        }
-
         const auto metadata = *midiIterator;
         const int samplesToNextMidiMessage = metadata.samplePosition - startSample;
 
         if (samplesToNextMidiMessage >= numSamples)
-        {
-            if (targetChannels > 0)
-                renderVoices (outputAudio, startSample, numSamples);
-
-            handleMidiEvent (metadata.getMessage());
             break;
-        }
 
         if (samplesToNextMidiMessage < ((firstEvent && ! subBlockSubdivisionIsStrict) ? 1 : minimumSubBlockSize))
         {
@@ -240,12 +226,8 @@ void Synthesiser::processNextBlock (AudioBuffer<floatType>& outputAudio,
         numSamples -= samplesToNextMidiMessage;
     }
 
-    std::for_each (midiIterator,
-                   midiData.cend(),
-                   [&] (const MidiMessageMetadata& meta)
-    {
-        handleMidiEvent (meta.getMessage());
-    });
+    if (targetChannels > 0 && numSamples > 0)
+        renderVoices (outputAudio, startSample, numSamples);
 }
 
 // explicit template instantiation
@@ -410,7 +392,10 @@ void Synthesiser::allNotesOff (const int midiChannel, const bool allowTailOff)
         if (midiChannel <= 0 || voice->isPlayingChannel (midiChannel))
             voice->stopNote (1.0f, allowTailOff);
 
-    sustainPedalsDown.clear();
+    if (midiChannel <= 0)
+        sustainPedalsDown.clear();
+    else
+        sustainPedalsDown.clearBit (midiChannel);
 }
 
 void Synthesiser::handlePitchWheel (const int midiChannel, const int wheelValue)
@@ -506,10 +491,15 @@ void Synthesiser::handleSostenutoPedal (int midiChannel, bool isDown)
     {
         if (voice->isPlayingChannel (midiChannel))
         {
-            if (isDown)
+            if (isDown && voice->isKeyDown())
                 voice->setSostenutoPedalDown (true);
-            else if (voice->isSostenutoPedalDown())
-                stopVoice (voice, 1.0f, true);
+            else if (! isDown && voice->isSostenutoPedalDown())
+            {
+                voice->setSostenutoPedalDown (false);
+
+                if (! (voice->isKeyDown() || voice->isSustainPedalDown()))
+                    stopVoice (voice, 1.0f, true);
+            }
         }
     }
 }

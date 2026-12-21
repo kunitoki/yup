@@ -120,7 +120,7 @@ public:
     /** Creates a `string` constant. */
     static Expression text (const String& value);
 
-    /** Creates a symbol reference. */
+    /** Creates a symbol reference, or the constant for a reserved name (`pi`, `tau`, `inf`, `nan`, `inff`, `nanf`). */
     static Expression symbol (const String& name);
 
     /** Creates a free function call. */
@@ -184,7 +184,7 @@ public:
     /** Returns the kind of the root node. */
     Kind getKind() const noexcept;
 
-    /** Returns the name of a symbol, call, method, member, let or output node. */
+    /** Returns the name of a named constant, symbol, call, method, member, let or output node. */
     const String& getName() const noexcept;
 
     /** Returns the operator of an unary or binary node, ExpressionOperator::none otherwise. */
@@ -273,6 +273,7 @@ private:
     using Value = std::variant<bool, int, float, double, String>;
 
     explicit Expression (std::shared_ptr<const Node> node);
+    static std::optional<Value> getReservedConstant (const String& name);
     static Expression make (Kind kind, ExpressionOperator op, const String& name, Value value, std::vector<Expression> inputs, int line = 0, int column = 0);
 
     const Value& getValue() const noexcept;

@@ -127,8 +127,10 @@ parent.addAndMakeVisible (child, 0); // 0 = behind all other children
 ```
 
 ```{note}
-`addChildComponent` adds the child in a *hidden* state. `addAndMakeVisible` is
-equivalent to `addChildComponent` followed by `child.setVisible(true)`. Use
+`addChildComponent` preserves the child's visibility flag. New components start
+hidden. `addAndMakeVisible` shows the child only if it still belongs to this
+parent after hierarchy callbacks return. If a callback moves the child to
+another parent, that choice takes precedence. Use
 `addAndMakeVisible` for children you always want to show, and
 `addChildComponent` when you need to control visibility later (e.g. a popup
 overlay).
@@ -238,6 +240,9 @@ virtual void visibilityChanged();
 virtual void enablementChanged();
 ```
 
+Removing a child in `enablementChanged()` does not prevent the remaining
+siblings from receiving their own enablement changes.
+
 ```{tip}
 When creating a component that should start invisible (e.g. a popup menu), use
 `addChildComponent()` rather than calling `addAndMakeVisible` then `setVisible(false)`.
@@ -250,6 +255,11 @@ This avoids an unnecessary repaint and a spurious `visibilityChanged` call.
 
 Every component has bounds relative to its parent. The position (x, y) is the
 top-left corner in the parent's coordinate space.
+
+For a decorated desktop window, save `getBounds()` and restore it with `setBounds()`.
+Both include the native frame, even after the user moves or resizes the window.
+Use `getLocalBounds()` for layout. `getPosition()` and `getSize()` describe the
+client area, and `getNativeComponent()->getFrameMargins()` gives the borders in logical points.
 
 ### Setting bounds
 

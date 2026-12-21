@@ -198,6 +198,18 @@ TEST_F (YuiParserTest, ReportsErrorsWithLineAndColumn)
     EXPECT_EQ (parseError ("drawing { /* }"), "1:11: Unterminated comment");
 }
 
+TEST_F (YuiParserTest, BodyMembersCannotReplaceHeaderProperties)
+{
+    EXPECT_EQ (parseError ("palette Ember { colors: \"#ffffff\";\n  name: \"two words\"; }"), "2:3: The property 'name' is already set");
+    EXPECT_EQ (parseError ("drawing Dot {\n  name: Other; }"), "2:3: The property 'name' is already set");
+    EXPECT_EQ (parseError ("drawing Dot { use Leaf {\n  drawing: Other; } }"), "2:3: The property 'drawing' is already set");
+    EXPECT_EQ (parseError ("Column { repeat i in 0 .. 5 {\n  to: 7; } }"), "2:3: The property 'to' is already set");
+    EXPECT_EQ (parseError ("Column { repeat i in 0 .. 5 {\n  list: model.items; } }"), "2:3: The property 'list' belongs in the block header");
+    EXPECT_EQ (parseError ("Column { if (true) {\n  condition: false; } }"), "2:3: The property 'condition' is already set");
+    EXPECT_EQ (parseError ("Column { if (true) {} else {\n  condition: false; } }"), "2:3: The property 'condition' belongs in the block header");
+    EXPECT_TRUE (parseError ("Component { name: \"Allowed\"; }").isEmpty());
+}
+
 TEST_F (YuiParserTest, ParsesPaletteBlocks)
 {
     const auto result = YuiParser::parse (R"yui(

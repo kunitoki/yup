@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 #include <yup_graphics/yup_graphics.h>
+#include <limits>
 
 using namespace yup;
 
@@ -2495,6 +2496,23 @@ TEST_F (GraphicsDrawCallTests, CommitToImageAdoptsTheTargetTextureWithoutARender
 
     EXPECT_TRUE (g.commitToImage());
     EXPECT_NE (image.getGpuTexture(), nullptr);
+}
+
+TEST_F (GraphicsDrawCallTests, CommitToImageFailsWithoutATextureOrCanvas)
+{
+    device->setNextOffscreenTarget (targetWithoutTexture());
+    Image image (size, size);
+    Graphics g (*context, image);
+    ASSERT_TRUE (g.isOffscreen());
+    EXPECT_FALSE (g.commitToImage());
+}
+
+TEST_F (GraphicsDrawCallTests, InvalidLayerDimensionsDoNotConsumeATarget)
+{
+    device->setNextOffscreenTarget (targetWithTexture());
+    EXPECT_FALSE (graphics->beginTransparencyLayer ({ 0.0f, 0.0f, std::numeric_limits<float>::max(), 32.0f }).isValid());
+    EXPECT_FALSE (graphics->beginTransparencyLayer ({ 0.0f, 0.0f, 32.0f, std::numeric_limits<float>::quiet_NaN() }).isValid());
+    EXPECT_TRUE (graphics->beginTransparencyLayer (area).isValid());
 }
 
 TEST_F (GraphicsDrawCallTests, LayerMasksComeFromTheirTargetTextures)

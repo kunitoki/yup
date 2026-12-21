@@ -17,6 +17,11 @@ Time parsed = Time::fromISO8601 ("2026-01-01T12:00:00Z");
 int64 epoch = Time::currentTimeMillis();        // static, no Time object
 ```
 
+`Time::fromISO8601()` assumes UTC when the offset is omitted. It accepts
+fractional seconds such as `.5` (500 ms) and truncates digits beyond
+milliseconds. Invalid dates and trailing text return `Time()`, which is
+also the value of the Unix epoch.
+
 `Time` supports arithmetic with `RelativeTime`:
 
 ```cpp
@@ -39,6 +44,9 @@ RelativeTime elapsed = laterTime - earlierTime;
 ```
 
 Factory helpers: `milliseconds`, `seconds`, `minutes`, `hours`, `days`, `weeks`.
+
+Use `getApproximateDescription()` for a shorter label. Negative durations
+keep their sign, so `RelativeTime::minutes (-5)` displays as `-5 mins` in English.
 
 ## PerformanceCounter
 

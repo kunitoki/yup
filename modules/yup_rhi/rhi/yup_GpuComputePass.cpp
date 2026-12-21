@@ -54,7 +54,7 @@ struct GpuComputePass::Impl
     bool sampled = false;
 
     /** The frame this pass records into, until either of them finishes it. */
-    GpuFrame::Impl* frame = nullptr;
+    GpuFrameStatus::Block* frameBlock = nullptr;
 
     struct StorageBinding
     {
@@ -113,10 +113,9 @@ void yup_finishComputePass (GpuComputePass::Impl& pass)
     pass.finished = true;
     pass.finish();
 
-    if (pass.frame != nullptr && pass.frame->openComputePass == &pass)
-        pass.frame->openComputePass = nullptr;
-
-    pass.frame = nullptr;
+    if (auto* block = std::exchange (pass.frameBlock, nullptr))
+        if (auto* frame = block->recordingFrame; frame != nullptr && frame->openComputePass == &pass)
+            frame->openComputePass = nullptr;
 }
 
 //==============================================================================
@@ -188,11 +187,7 @@ GpuComputePass GpuComputePass::begin (GpuFrame& frame)
     // Dispatches cannot run inside a render pass, and Metal allows one open encoder at a time
     YUP_AUTORELEASEPOOL
     {
-        if (frameImpl->openPass != nullptr)
-        {
-            frameImpl->openPass->finish();
-            frameImpl->openPass = nullptr;
-        }
+        frameImpl->finishOpenRenderPass();
 
         if (frameImpl->openComputePass != nullptr)
             yup_finishComputePass (*frameImpl->openComputePass);
@@ -252,7 +247,7 @@ GpuComputePass GpuComputePass::begin (GpuFrame& frame)
 
     if (pass.impl != nullptr)
     {
-        pass.impl->frame = frameImpl;
+        pass.impl->frameBlock = frameImpl->recordingBlock().get();
         frameImpl->openComputePass = pass.impl.get();
     }
 

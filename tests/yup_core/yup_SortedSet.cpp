@@ -103,6 +103,18 @@ TEST (SortedSetTests, AddSet)
     EXPECT_EQ (set2.size(), 3); // No duplicates added
 }
 
+TEST (SortedSetTests, LockedSetsCanCompareAndCopyOversizedRanges)
+{
+    SortedSet<int, CriticalSection> source, copy;
+    source.add (1);
+    source.add (2);
+    copy.addSet (source, 1, std::numeric_limits<int>::max());
+    EXPECT_NE (source, copy);
+    EXPECT_EQ (copy.size(), 1);
+    copy.add (1);
+    EXPECT_EQ (source, copy);
+}
+
 TEST (SortedSetTests, RemoveElement)
 {
     SortedSet<int> set;

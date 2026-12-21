@@ -2826,7 +2826,7 @@ TEST (TranspileOptionsTests, CacheKeyPayload_IncludePathsAffectKey)
     EXPECT_NE (a.toCacheKeyPayload(), b.toCacheKeyPayload());
 }
 
-TEST (TranspileOptionsTests, CacheKeyPayload_IncludePathOrderIsDeterministic)
+TEST (TranspileOptionsTests, CacheKeyPayload_PreservesIncludeSearchOrder)
 {
     TranspileOptions a;
     a.includePaths = { "/shaders/common", "/shaders/lib" };
@@ -2834,8 +2834,7 @@ TEST (TranspileOptionsTests, CacheKeyPayload_IncludePathOrderIsDeterministic)
     TranspileOptions b;
     b.includePaths = { "/shaders/lib", "/shaders/common" };
 
-    // Include paths are sorted before hashing, so ordering must not matter.
-    EXPECT_EQ (a.toCacheKeyPayload(), b.toCacheKeyPayload());
+    EXPECT_NE (a.toCacheKeyPayload(), b.toCacheKeyPayload());
 }
 
 TEST (TranspileOptionsTests, CacheKeyPayload_DifferentIncludePathsDiffer)
@@ -2847,6 +2846,20 @@ TEST (TranspileOptionsTests, CacheKeyPayload_DifferentIncludePathsDiffer)
     b.includePaths = { "/shaders/other" };
 
     EXPECT_NE (a.toCacheKeyPayload(), b.toCacheKeyPayload());
+}
+
+TEST (TranspileOptionsTests, CacheKeyPayload_SeparatorsInPathsAndValuesAreData)
+{
+    TranspileOptions a, b;
+    a.includePaths = { "common|inc:lib" };
+    b.includePaths = { "common", "lib" };
+    EXPECT_NE (a.toCacheKeyPayload(), b.toCacheKeyPayload());
+
+    TranspileOptions oneDefine, twoDefines;
+    oneDefine.defines.set ("A", "1 // |d:B=2");
+    twoDefines.defines.set ("A", "1 // ");
+    twoDefines.defines.set ("B", "2");
+    EXPECT_NE (oneDefine.toCacheKeyPayload(), twoDefines.toCacheKeyPayload());
 }
 
 TEST (TranspileOptionsTests, CacheKeyPayload_DefinesAffectKey)

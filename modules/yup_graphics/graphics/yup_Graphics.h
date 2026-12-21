@@ -48,14 +48,16 @@ public:
     class YUP_API SavedState
     {
     public:
-        /** Constructs a SavedState linked to a specific Graphics object.
+        /** Saves the current state, just like Graphics::saveState().
 
             @param g Reference to the Graphics object whose state is to be saved.
         */
         SavedState (Graphics& g);
 
-        /** Move constructor and assignment operator. */
+        /** Takes ownership of the pending restore. */
         SavedState (SavedState&&);
+
+        /** Restores this guard's state before taking ownership of the other guard's restore. */
         SavedState& operator= (SavedState&&);
 
         /** Deleted copy constructor/assignment operators to avoid unintentional copying. */
@@ -65,7 +67,7 @@ public:
         /** Destroys the SavedState, potentially restoring the Graphics state. */
         ~SavedState();
 
-        /** Restore state. */
+        /** Restores the saved state once. Further calls have no effect. */
         void restore();
 
     private:
@@ -913,7 +915,8 @@ public:
 
         After this call, the Image can be passed to drawImage() without any CPU round-trip.
 
-        Returns false if not an offscreen context or already committed.
+        Returns false if there is no target Image, the frame was already committed,
+        or the rendered texture could not be obtained.
     */
     bool commitToImage();
 
@@ -1082,6 +1085,7 @@ private:
 
     void setOffscreenDrawingArea();
 
+    void pushState();
     void restoreState();
 
     void clipPath (rive::RawPath& path);

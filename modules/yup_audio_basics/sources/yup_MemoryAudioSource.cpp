@@ -61,48 +61,71 @@ void MemoryAudioSource::releaseResources() {}
 
 void MemoryAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& bufferToFill)
 {
-    if (buffer.getNumSamples() == 0)
+    const auto length = buffer.getNumSamples();
+    const auto requested = bufferToFill.numSamples;
+
+    if (requested <= 0)
+        return;
+
+    if (length == 0)
     {
         bufferToFill.clearActiveBufferRegion();
         return;
     }
 
-    auto& dst = *bufferToFill.buffer;
-    auto channels = jmin (dst.getNumChannels(), buffer.getNumChannels());
-    int max = 0, pos = 0;
-    auto n = buffer.getNumSamples();
-    auto m = bufferToFill.numSamples;
+    const auto looping = isLooping();
+    auto start = position.load();
+    int64 next;
 
-    int i = position;
-    for (; (i < n || isCurrentlyLooping) && (pos < m); i += max)
+    // Reserve the block before copying so even a seek back to its start takes effect.
+    do
     {
-        max = jmin (m - pos, n - (i % n));
+        if (! looping && start >= length)
+        {
+            bufferToFill.clearActiveBufferRegion();
+            return;
+        }
 
-        int ch = 0;
-        for (; ch < channels; ++ch)
-            dst.copyFrom (ch, bufferToFill.startSample + pos, buffer, ch, i % n, max);
-
-        for (; ch < dst.getNumChannels(); ++ch)
-            dst.clear (ch, bufferToFill.startSample + pos, max);
-
-        pos += max;
+        next = looping ? (start % length + requested) % length
+                       : jmin<int64> (length, start + requested);
     }
+    while (! position.compare_exchange_weak (start, next));
 
-    if (pos < m)
-        dst.clear (bufferToFill.startSample + pos, m - pos);
+    auto& dst = *bufferToFill.buffer;
+    const auto channels = jmin (dst.getNumChannels(), buffer.getNumChannels());
+    auto offset = static_cast<int> (start % length);
+    int copied = 0;
 
-    position = i;
+    do
+    {
+        const auto count = jmin (requested - copied, length - offset);
+
+        for (int ch = 0; ch < channels; ++ch)
+            dst.copyFrom (ch, bufferToFill.startSample + copied, buffer, ch, offset, count);
+
+        copied += count;
+        offset = 0;
+    }
+    while (looping && copied < requested);
+
+    for (int ch = channels; ch < dst.getNumChannels(); ++ch)
+        dst.clear (ch, bufferToFill.startSample, copied);
+
+    if (copied < requested)
+        dst.clear (bufferToFill.startSample + copied, requested - copied);
 }
 
 //==============================================================================
 void MemoryAudioSource::setNextReadPosition (int64 newPosition)
 {
-    position = (int) newPosition;
+    position = jmax<int64> (0, newPosition);
 }
 
 int64 MemoryAudioSource::getNextReadPosition() const
 {
-    return position;
+    const auto start = position.load();
+    const auto length = buffer.getNumSamples();
+    return isLooping() && length > 0 ? start % length : start;
 }
 
 int64 MemoryAudioSource::getTotalLength() const

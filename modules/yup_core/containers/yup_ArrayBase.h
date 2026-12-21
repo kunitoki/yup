@@ -296,6 +296,9 @@ public:
     template <typename Type>
     void addArray (const Type* elementsToAdd, int numElementsToAdd)
     {
+        if (numElementsToAdd <= 0)
+            return;
+
         ensureAllocatedSize (numUsed + numElementsToAdd);
         addArrayInternal (elementsToAdd, numElementsToAdd);
         numUsed += numElementsToAdd;
@@ -334,8 +337,12 @@ public:
             startIndex = 0;
         }
 
-        if (numElementsToAdd < 0 || startIndex + numElementsToAdd > (int) arrayToAddFrom.size())
-            numElementsToAdd = (int) arrayToAddFrom.size() - startIndex;
+        const auto available = (int) arrayToAddFrom.size() - startIndex;
+        if (available <= 0 || numElementsToAdd == 0)
+            return 0;
+
+        if (numElementsToAdd < 0 || numElementsToAdd > available)
+            numElementsToAdd = available;
 
         addArray (arrayToAddFrom.data() + startIndex, numElementsToAdd);
 

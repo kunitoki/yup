@@ -26,7 +26,6 @@ namespace yup
 SpectralBridge::SpectralBridge (StringRef name, AudioBusLayout busLayout)
     : AudioProcessor (name, std::move (busLayout))
 {
-    allocateResources();
     setLatencySamples (fftSize);
 }
 
@@ -35,20 +34,33 @@ SpectralBridge::~SpectralBridge() = default;
 //==============================================================================
 void SpectralBridge::setSpectralProcessor (std::shared_ptr<SpectralProcessor> processor)
 {
-    spectralProcessor = std::move (processor);
-    spectralParameterOffset = static_cast<int> (getParameters().size());
+    if (processor == spectralProcessor)
+        return;
 
-    const auto numSpectralParameters = spectralProcessor != nullptr ? spectralProcessor->getParameters().size() : 0;
-    pendingSpectralValues.assign (numSpectralParameters, std::numeric_limits<float>::quiet_NaN());
+    const ScopedProcessSuspension suspension (*this, isPrepared());
+    const auto offset = spectralProcessor != nullptr ? spectralParameterOffset : static_cast<int> (getParameters().size());
+    const auto replacements = processor != nullptr ? processor->getParameters() : Span<const AudioParameter::Ptr>();
+    if (! replaceParameters (offset, static_cast<int> (pendingSpectralValues.size()), replacements))
+    {
+        jassertfalse;
+        return;
+    }
+
+    if (isPrepared() && spectralProcessor != nullptr)
+        spectralProcessor->releaseResources();
+
+    spectralProcessor = std::move (processor);
+    spectralParameterOffset = offset;
+    pendingSpectralValues.assign (replacements.size(), std::nullopt);
     hasPendingSpectralValues = false;
 
     spectralParams.clear();
-    spectralParams.reserve (static_cast<int> (numSpectralParameters));
+    spectralParams.reserve (static_cast<int> (replacements.size()));
 
-    if (spectralProcessor != nullptr)
+    if (isPrepared())
     {
-        for (auto& param : spectralProcessor->getParameters())
-            addParameter (param);
+        resetStream();
+        prepareSpectralProcessor();
     }
 }
 
@@ -60,9 +72,8 @@ std::shared_ptr<SpectralProcessor> SpectralBridge::getSpectralProcessor() const 
 //==============================================================================
 void SpectralBridge::setFFTSize (int newFFTSize)
 {
-    jassert (newFFTSize > 0 && (newFFTSize & (newFFTSize - 1)) == 0);
-
-    if (newFFTSize == fftSize)
+    if (newFFTSize == fftSize || newFFTSize < 64 || newFFTSize > 65536
+        || ! isPowerOfTwo (newFFTSize) || newFFTSize < overlapFactor)
         return;
 
     auto suspension = ScopedProcessSuspension (*this, false);
@@ -85,9 +96,7 @@ int SpectralBridge::getFFTSize() const noexcept
 //==============================================================================
 void SpectralBridge::setOverlapFactor (int newOverlapFactor)
 {
-    jassert (newOverlapFactor >= 1);
-
-    if (newOverlapFactor == overlapFactor)
+    if (newOverlapFactor == overlapFactor || newOverlapFactor < 1 || newOverlapFactor > fftSize)
         return;
 
     auto suspension = ScopedProcessSuspension (*this, false);
@@ -153,9 +162,14 @@ void SpectralBridge::prepareToPlay (const AudioSpec& spec)
 
     allocateResources();
     setLatencySamples (fftSize);
+    prepareSpectralProcessor();
+}
 
+void SpectralBridge::prepareSpectralProcessor()
+{
     if (spectralProcessor != nullptr)
     {
+        spectralProcessor->AudioProcessorBase::setPlaybackConfiguration (getSampleRate(), getSamplesPerBlock());
         const auto spectralSpec = SpectralSpec (getSampleRate(), getSamplesPerBlock(), static_cast<int> (channelState.size()), fftSize);
         spectralProcessor->prepareToPlay (spectralSpec);
     }
@@ -177,6 +191,17 @@ void SpectralBridge::releaseResources()
 //==============================================================================
 void SpectralBridge::flush()
 {
+    resetStream();
+
+    if (spectralProcessor != nullptr)
+        spectralProcessor->flush();
+}
+
+void SpectralBridge::resetStream()
+{
+    std::fill (pendingSpectralValues.begin(), pendingSpectralValues.end(), std::nullopt);
+    hasPendingSpectralValues = false;
+
     for (auto& ch : channelState)
     {
         std::fill (ch.inputRing.begin(), ch.inputRing.end(), 0.0f);
@@ -184,36 +209,28 @@ void SpectralBridge::flush()
         std::fill (ch.workBuf.begin(), ch.workBuf.end(), 0.0f);
 
         ch.samplesWritten = 0;
-        ch.nextFrameStart = 0;
+        // Start with the earliest hop-aligned frame containing sample zero.
+        ch.nextFrameStart = -((static_cast<int64> (fftSize) - 1) / hopSize) * hopSize;
     }
-
-    if (spectralProcessor != nullptr)
-        spectralProcessor->flush();
 }
 
 //==============================================================================
 void SpectralBridge::processBlock (AudioProcessContext<float>& context)
 {
-    if (fftSize <= 0 || hopSize <= 0 || fft.getSize() != fftSize)
-        return;
-
     auto& audioBuffer = context.audio;
     const int numSamples = audioBuffer.getNumSamples();
     if (numSamples <= 0)
         return;
 
-    jassert (numSamples <= getSamplesPerBlock());
-    if (numSamples > getSamplesPerBlock())
-        return;
-
     const ScopedTryLock lock (getProcessLock());
-    if (! lock.isLocked())
+    if (! lock.isLocked() || isSuspended() || ! isPrepared())
     {
         context.audio.clear();
         return;
     }
 
-    if (isSuspended())
+    jassert (numSamples <= getSamplesPerBlock());
+    if (numSamples > getSamplesPerBlock())
     {
         context.audio.clear();
         return;
@@ -227,9 +244,6 @@ void SpectralBridge::processBlock (AudioProcessContext<float>& context)
     for (size_t ch = 0; ch < channelState.size(); ++ch)
     {
         auto& st = channelState[ch];
-
-        if (st.inputRing.empty())
-            continue;
 
         const int inputRingSize = static_cast<int> (st.inputRing.size());
         const auto* readPtr = ch < static_cast<size_t> (numChannels)
@@ -245,16 +259,12 @@ void SpectralBridge::processBlock (AudioProcessContext<float>& context)
         st.samplesWritten = blockEnd;
     }
 
-    collectSpectralParameterChanges (context.params);
     processAvailableFrames (context);
 
-    for (int ch = 0; ch < numChannels; ++ch)
+    for (size_t ch = 0; ch < channelState.size(); ++ch)
     {
-        auto& st = channelState[static_cast<size_t> (ch)];
-
-        auto* writePtr = audioBuffer.getWritePointer (ch);
-        if (writePtr == nullptr || st.outputRing.empty())
-            continue;
+        auto& st = channelState[ch];
+        auto* writePtr = ch < static_cast<size_t> (numChannels) ? audioBuffer.getWritePointer (static_cast<int> (ch)) : nullptr;
 
         const int outputRingSize = static_cast<int> (st.outputRing.size());
 
@@ -263,7 +273,8 @@ void SpectralBridge::processBlock (AudioProcessContext<float>& context)
             const int64 outputPosition = blockStart + static_cast<int64> (s);
             const size_t outputIndex = wrapIndex (outputPosition, outputRingSize);
 
-            writePtr[s] = st.outputRing[outputIndex];
+            if (writePtr != nullptr)
+                writePtr[s] = st.outputRing[outputIndex];
             st.outputRing[outputIndex] = 0.0f;
         }
     }
@@ -330,21 +341,14 @@ void SpectralBridge::allocateResources()
     channelState.resize (numChannels);
     spectralBuffer.setSize (static_cast<int> (numChannels), numBins, false, false, false);
 
-    for (size_t ch = 0; ch < numChannels; ++ch)
+    for (auto& st : channelState)
     {
-        auto& st = channelState[ch];
-
         st.inputRing.resize (static_cast<size_t> (inputRingSize));
-        std::fill (st.inputRing.begin(), st.inputRing.end(), 0.0f);
-
         st.outputRing.resize (static_cast<size_t> (outputRingSize));
-        std::fill (st.outputRing.begin(), st.outputRing.end(), 0.0f);
-
         st.workBuf.resize (static_cast<size_t> (fftSize * 2));
-
-        st.samplesWritten = 0;
-        st.nextFrameStart = 0;
     }
+
+    resetStream();
 }
 
 void SpectralBridge::buildWindows()
@@ -354,19 +358,18 @@ void SpectralBridge::buildWindows()
 
     WindowFunctions<float>::generate (windowType, window, windowParameter);
 
-    for (int n = 0; n < fftSize; ++n)
+    for (int phase = 0; phase < hopSize; ++phase)
     {
         float overlapSum = 0.0f;
 
-        for (int overlapIndex = n % hopSize; overlapIndex < fftSize; overlapIndex += hopSize)
+        for (int overlapIndex = phase; overlapIndex < fftSize; overlapIndex += hopSize)
         {
             const float w = window[static_cast<size_t> (overlapIndex)];
             overlapSum += w * w;
         }
 
-        colaCompensation[static_cast<size_t> (n)] = overlapSum > 0.0f
-                                                      ? window[static_cast<size_t> (n)] / overlapSum
-                                                      : 0.0f;
+        for (int n = phase; n < fftSize; n += hopSize)
+            colaCompensation[static_cast<size_t> (n)] = overlapSum > 0.0f ? window[static_cast<size_t> (n)] / overlapSum : 0.0f;
     }
 }
 
@@ -380,25 +383,41 @@ void SpectralBridge::reconfigureIfPrepared()
     if (! isPrepared())
         return;
 
-    flush();
-    allocateResources();
-
     if (spectralProcessor != nullptr)
     {
+        spectralProcessor->flush();
         spectralProcessor->releaseResources();
-
-        const auto spectralSpec = SpectralSpec (getSampleRate(), getSamplesPerBlock(), static_cast<int> (channelState.size()), fftSize);
-        spectralProcessor->prepareToPlay (spectralSpec);
     }
+
+    allocateResources();
+    prepareSpectralProcessor();
 }
 
 void SpectralBridge::processAvailableFrames (AudioProcessContext<float>& context)
 {
     ScopedNoDenormals noDenormals;
 
-    const int numChannels = jmin (context.audio.getNumChannels(), static_cast<int> (channelState.size()));
+    const int numChannels = static_cast<int> (channelState.size());
 
     auto& st0 = channelState[0];
+    const int64 blockStart = st0.samplesWritten - context.audio.getNumSamples();
+    auto next = context.params.begin();
+    const auto collectUntil = [&] (int64 end)
+    {
+        while (next != context.params.end() && next->sampleOffset < end - blockStart)
+        {
+            const auto& change = *next++;
+            if (change.parameterIndex < spectralParameterOffset)
+                continue;
+
+            const auto index = static_cast<size_t> (change.parameterIndex - spectralParameterOffset);
+            if (index < pendingSpectralValues.size())
+            {
+                pendingSpectralValues[index] = change;
+                hasPendingSpectralValues = true;
+            }
+        }
+    };
 
     while (st0.nextFrameStart + static_cast<int64> (fftSize) <= st0.samplesWritten)
     {
@@ -412,8 +431,8 @@ void SpectralBridge::processAvailableFrames (AudioProcessContext<float>& context
             for (int n = 0; n < fftSize; ++n)
             {
                 const int64 inputPosition = frameStart + static_cast<int64> (n);
-                st.workBuf[static_cast<size_t> (n)] = st.inputRing[wrapIndex (inputPosition, inputRingSize)]
-                                                    * window[static_cast<size_t> (n)];
+                const auto sample = inputPosition < 0 ? 0.0f : st.inputRing[wrapIndex (inputPosition, inputRingSize)];
+                st.workBuf[static_cast<size_t> (n)] = sample * window[static_cast<size_t> (n)];
             }
 
             fft.performRealFFTForward (st.workBuf.data(), st.workBuf.data());
@@ -426,6 +445,7 @@ void SpectralBridge::processAvailableFrames (AudioProcessContext<float>& context
 
         if (spectralProcessor != nullptr)
         {
+            collectUntil (frameStart + fftSize);
             fillSpectralParameterChanges();
 
             SpectralProcessContext<float> spectralCtx { spectralBuffer, spectralParams };
@@ -449,7 +469,8 @@ void SpectralBridge::processAvailableFrames (AudioProcessContext<float>& context
 
             const int64 outputStart = frameStart + static_cast<int64> (fftSize);
 
-            for (int n = 0; n < fftSize; ++n)
+            const int firstSample = frameStart < 0 ? static_cast<int> (-frameStart) : 0;
+            for (int n = firstSample; n < fftSize; ++n)
             {
                 const int64 outputPosition = outputStart + static_cast<int64> (n);
                 st.outputRing[wrapIndex (outputPosition, outputRingSize)] += st.workBuf[static_cast<size_t> (n)] * colaCompensation[static_cast<size_t> (n)];
@@ -460,21 +481,8 @@ void SpectralBridge::processAvailableFrames (AudioProcessContext<float>& context
         for (auto& st : channelState)
             st.nextFrameStart = nextFrameStart;
     }
-}
 
-void SpectralBridge::collectSpectralParameterChanges (const ParameterChangeBuffer& changes) noexcept
-{
-    const int numSpectralParameters = static_cast<int> (pendingSpectralValues.size());
-
-    for (const auto& change : changes)
-    {
-        const int spectralIndex = change.parameterIndex - spectralParameterOffset;
-        if (spectralIndex < 0 || spectralIndex >= numSpectralParameters)
-            continue;
-
-        pendingSpectralValues[static_cast<size_t> (spectralIndex)] = change.normalizedValue;
-        hasPendingSpectralValues = true;
-    }
+    collectUntil (st0.samplesWritten);
 }
 
 void SpectralBridge::fillSpectralParameterChanges() noexcept
@@ -487,11 +495,11 @@ void SpectralBridge::fillSpectralParameterChanges() noexcept
     for (size_t index = 0; index < pendingSpectralValues.size(); ++index)
     {
         auto& value = pendingSpectralValues[index];
-        if (std::isnan (value))
+        if (! value)
             continue;
 
-        spectralParams.addChange (static_cast<int> (index), value, 0);
-        value = std::numeric_limits<float>::quiet_NaN();
+        spectralParams.addChange (static_cast<int> (index), value->normalizedValue, 0, value->isModulation);
+        value.reset();
     }
 
     hasPendingSpectralValues = false;

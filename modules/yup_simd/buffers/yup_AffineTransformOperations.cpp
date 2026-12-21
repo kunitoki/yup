@@ -38,13 +38,17 @@ void YUP_CALLTYPE AffineTransformOperations::transformPoints (const float* srcXs
     const auto sy4 = Float32x4::broadcast (sy);
     const auto ty4 = Float32x4::broadcast (ty);
 
-    for (; i + Float32x4::size <= numPoints; i += Float32x4::size)
+    const auto transform = [&] (Float32x4 x, Float32x4 y)
+    {
+        return std::pair { (sx4 * x).mulAdd (shx4, y) + tx4,
+                           (shy4 * x).mulAdd (sy4, y) + ty4 };
+    };
+
+    for (; numPoints - i >= Float32x4::size; i += Float32x4::size)
     {
         const auto x = Float32x4::loadUnaligned (srcXs + i);
         const auto y = Float32x4::loadUnaligned (srcYs + i);
-
-        const auto outX = tx4.mulAdd (sx4, x).mulAdd (shx4, y);
-        const auto outY = ty4.mulAdd (shy4, x).mulAdd (sy4, y);
+        const auto [outX, outY] = transform (x, y);
 
         outX.storeUnaligned (dstXs + i);
         outY.storeUnaligned (dstYs + i);
@@ -52,11 +56,9 @@ void YUP_CALLTYPE AffineTransformOperations::transformPoints (const float* srcXs
 
     for (; i < numPoints; ++i)
     {
-        const float x = srcXs[i];
-        const float y = srcYs[i];
-
-        dstXs[i] = sx * x + shx * y + tx;
-        dstYs[i] = shy * x + sy * y + ty;
+        const auto [outX, outY] = transform (Float32x4::broadcast (srcXs[i]), Float32x4::broadcast (srcYs[i]));
+        dstXs[i] = outX[0];
+        dstYs[i] = outY[0];
     }
 }
 

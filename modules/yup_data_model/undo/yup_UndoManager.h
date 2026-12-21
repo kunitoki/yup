@@ -270,15 +270,15 @@ private:
 
         bool perform (UndoableActionState stateToPerform) override
         {
-            if (object.wasObjectDeleted())
+            if (! isValid())
                 return false;
 
-            return function (*object, stateToPerform);
+            return function (object.get(), stateToPerform);
         }
 
         bool isValid() const override
         {
-            return ! object.wasObjectDeleted();
+            return object.get() != nullptr;
         }
 
     private:
@@ -323,7 +323,7 @@ private:
 
     // the position in the timeline for the next actions.
     int nextUndoAction = -1;
-    int nextRedoAction = -1;
+    int nextRedoAction = 0;
 
     bool isUndoEnabled = false;
 

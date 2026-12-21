@@ -82,6 +82,7 @@ StringPairArray& StringPairArray::operator= (const StringPairArray& other)
 {
     keys = other.keys;
     values = other.values;
+    ignoreCase = other.ignoreCase;
     return *this;
 }
 
@@ -89,37 +90,31 @@ StringPairArray& StringPairArray::operator= (StringPairArray&& other)
 {
     keys = std::move (other.keys);
     values = std::move (other.values);
+    ignoreCase = other.ignoreCase;
     return *this;
 }
 
 bool StringPairArray::operator== (const StringPairArray& other) const
 {
-    auto num = size();
+    const auto num = size();
 
     if (num != other.size())
         return false;
 
-    for (int i = 0; i < num; ++i)
-    {
-        if (keys[i] == other.keys[i]) // optimise for the case where the keys are in the same order
-        {
-            if (values[i] != other.values[i])
-                return false;
-        }
-        else
-        {
-            // if we encounter keys that are in a different order, search remaining items by brute force..
-            for (int j = i; j < num; ++j)
-            {
-                auto otherIndex = other.keys.indexOf (keys[j], other.ignoreCase);
+    int first = 0;
+    while (first < num && keys[first] == other.keys[first] && values[first] == other.values[first])
+        ++first;
 
-                if (otherIndex < 0 || values[j] != other.values[otherIndex])
-                    return false;
-            }
+    if (first == num)
+        return true;
 
-            return true;
-        }
-    }
+    std::map<std::pair<String, String>, int> counts;
+    for (int i = first; i < num; ++i)
+        ++counts[{ keys[i], values[i] }];
+
+    for (int i = first; i < num; ++i)
+        if (--counts[{ other.keys[i], other.values[i] }] < 0)
+            return false;
 
     return true;
 }
@@ -159,8 +154,9 @@ void StringPairArray::set (const String& key, const String& value)
     }
     else
     {
+        auto valueCopy = value; // The value may refer to a key invalidated by growth.
         keys.add (key);
-        values.add (value);
+        values.add (std::move (valueCopy));
     }
 }
 
@@ -205,7 +201,7 @@ String StringPairArray::getDescription() const
     {
         s << keys[i] << " = " << values[i];
 
-        if (i < keys.size())
+        if (i + 1 < keys.size())
             s << ", ";
     }
 
@@ -225,30 +221,27 @@ void StringPairArray::addMapImpl (const Map& toAdd)
     // perform badly when adding to large StringPairArrays, as `set`
     // has to loop through the whole container looking for matching keys.
     // Instead, we use a temporary map to give us better lookup performance.
-    std::map<String, int> contents;
-
-    const auto normaliseKey = [this] (const String& key)
+    const auto less = [this] (const String& a, const String& b)
     {
-        return ignoreCase ? key.toLowerCase() : key;
+        return ignoreCase ? a.compareIgnoreCase (b) < 0 : a < b;
     };
+    std::map<String, int, decltype (less)> contents (less);
 
     for (auto i = 0; i != size(); ++i)
-        contents.emplace (normaliseKey (getAllKeys().getReference (i)), i);
+        contents.emplace (keys[i], i);
 
     for (const auto& pair : toAdd)
     {
-        const auto key = normaliseKey (pair.first);
-        const auto it = contents.find (key);
+        const auto [it, inserted] = contents.try_emplace (pair.first, size());
 
-        if (it != contents.cend())
+        if (inserted)
         {
-            values.getReference (it->second) = pair.second;
+            keys.add (pair.first);
+            values.add (pair.second);
         }
         else
         {
-            contents.emplace (key, static_cast<int> (contents.size()));
-            keys.add (pair.first);
-            values.add (pair.second);
+            values.getReference (it->second) = pair.second;
         }
     }
 }

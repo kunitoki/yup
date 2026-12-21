@@ -168,7 +168,7 @@ public:
     HashMap (int numberOfSlots, HashFunctionType hashFunction)
         : hashFunctionToUse (hashFunction)
     {
-        hashSlots.insertMultiple (0, nullptr, numberOfSlots);
+        hashSlots.insertMultiple (0, nullptr, jmax (1, numberOfSlots));
     }
 
     /** Destructor. */
@@ -180,39 +180,25 @@ public:
     //==============================================================================
     /** Copy constructor. */
     HashMap (const HashMap& other)
-        : HashMap()
+        : HashMap (other, ScopedLockType (other.getLock()))
     {
-        const ScopedLockType sl (other.getLock());
-
-        HashMap::Iterator i (other);
-
-        while (i.next())
-            set (i.getKey(), i.getValue());
     }
 
     /** Move constructor. */
     HashMap (HashMap&& other)
-        : HashMap()
+        : HashMap (std::move (other), ScopedLockType (other.getLock()))
     {
-        const ScopedLockType sl (other.getLock());
-
-        hashSlots.swapWith (other.hashSlots);
-        std::swap (totalNumItems, other.totalNumItems);
     }
 
     //==============================================================================
     /** Copy assignment operator. */
     HashMap& operator= (const HashMap& other)
     {
-        const ScopedLockType sl1 (getLock());
-        const ScopedLockType sl2 (other.getLock());
-
-        clear();
-
-        HashMap::Iterator i (other);
-
-        while (i.next())
-            set (i.getKey(), i.getValue());
+        if (this != &other)
+        {
+            HashMap copy (other);
+            swapWith (copy);
+        }
 
         return *this;
     }
@@ -220,13 +206,11 @@ public:
     /** Move assignment operator. */
     HashMap& operator= (HashMap&& other)
     {
-        const ScopedLockType sl1 (getLock());
-        const ScopedLockType sl2 (other.getLock());
-
-        clear();
-
-        hashSlots.swapWith (other.hashSlots);
-        std::swap (totalNumItems, other.totalNumItems);
+        if (this != &other)
+        {
+            HashMap moved (std::move (other));
+            swapWith (moved);
+        }
 
         return *this;
     }
@@ -260,12 +244,13 @@ public:
     /** Returns the current number of items in the map. */
     inline bool isEmpty() const noexcept
     {
-        return totalNumItems == 0;
+        return size() == 0;
     }
 
     /** Returns the current number of items in the map. */
     inline int size() const noexcept
     {
+        const ScopedLockType sl (getLock());
         return totalNumItems;
     }
 
@@ -291,7 +276,14 @@ public:
     inline ValueType& getReference (KeyTypeParameter keyToLookFor)
     {
         const ScopedLockType sl (getLock());
-        auto hashIndex = generateHashFor (keyToLookFor, getNumSlots());
+        return getReferenceUnlocked (keyToLookFor);
+    }
+
+private:
+    ValueType& getReferenceUnlocked (KeyTypeParameter keyToLookFor)
+    {
+        const auto numSlots = hashSlots.size();
+        auto hashIndex = generateHashFor (keyToLookFor, numSlots);
 
         auto* firstEntry = hashSlots.getUnchecked (hashIndex);
 
@@ -302,12 +294,13 @@ public:
         hashSlots.set (hashIndex, entry);
         ++totalNumItems;
 
-        if (totalNumItems > (getNumSlots() * 3) / 2)
-            remapTable (getNumSlots() * 2);
+        if (totalNumItems > (int64 (numSlots) * 3) / 2 && numSlots <= std::numeric_limits<int>::max() / 2)
+            remapTableUnlocked (numSlots * 2);
 
         return entry->value;
     }
 
+public:
     /** Returns a pointer to the value corresponding to a given key, or nullptr if not found. */
     inline ValueType* getPointer (KeyTypeParameter keyToLookFor) const
     {
@@ -333,7 +326,7 @@ public:
     {
         const ScopedLockType sl (getLock());
 
-        for (auto i = getNumSlots(); --i >= 0;)
+        for (auto i = hashSlots.size(); --i >= 0;)
             for (auto* entry = hashSlots.getUnchecked (i); entry != nullptr; entry = entry->nextEntry)
                 if (entry->value == valueToLookFor)
                     return true;
@@ -346,13 +339,17 @@ public:
         If there's already an item with the given key, this will replace its value. Otherwise, a new item
         will be added to the map.
     */
-    void set (KeyTypeParameter newKey, ValueTypeParameter newValue) { getReference (newKey) = newValue; }
+    void set (KeyTypeParameter newKey, ValueTypeParameter newValue)
+    {
+        const ScopedLockType sl (getLock());
+        getReferenceUnlocked (newKey) = newValue;
+    }
 
     /** Removes an item with the given key. */
     void remove (KeyTypeParameter keyToRemove)
     {
         const ScopedLockType sl (getLock());
-        auto hashIndex = generateHashFor (keyToRemove, getNumSlots());
+        auto hashIndex = generateHashFor (keyToRemove, hashSlots.size());
         auto* entry = hashSlots.getUnchecked (hashIndex);
         HashEntry* previous = nullptr;
 
@@ -383,8 +380,9 @@ public:
     void removeValue (ValueTypeParameter valueToRemove)
     {
         const ScopedLockType sl (getLock());
+        std::unique_ptr<HashEntry> referencedEntry;
 
-        for (auto i = getNumSlots(); --i >= 0;)
+        for (auto i = hashSlots.size(); --i >= 0;)
         {
             auto* entry = hashSlots.getUnchecked (i);
             HashEntry* previous = nullptr;
@@ -393,7 +391,9 @@ public:
             {
                 if (entry->value == valueToRemove)
                 {
-                    const std::unique_ptr<HashEntry> deleter (entry);
+                    std::unique_ptr<HashEntry> deleter (entry);
+                    if (std::addressof (entry->value) == std::addressof (valueToRemove))
+                        referencedEntry = std::move (deleter);
 
                     entry = entry->nextEntry;
 
@@ -420,11 +420,16 @@ public:
     void remapTable (int newNumberOfSlots)
     {
         const ScopedLockType sl (getLock());
+        remapTableUnlocked (jmax (1, newNumberOfSlots));
+    }
 
+private:
+    void remapTableUnlocked (int newNumberOfSlots)
+    {
         Array<HashEntry*> newSlots;
         newSlots.insertMultiple (0, nullptr, newNumberOfSlots);
 
-        for (auto i = getNumSlots(); --i >= 0;)
+        for (auto i = hashSlots.size(); --i >= 0;)
         {
             HashEntry* nextEntry = nullptr;
 
@@ -442,12 +447,14 @@ public:
         hashSlots.swapWith (newSlots);
     }
 
+public:
     /** Returns the number of slots which are available for hashing.
         Each slot corresponds to a single hash-code, and each one can contain multiple items.
         @see getNumSlots()
     */
     inline int getNumSlots() const noexcept
     {
+        const ScopedLockType sl (getLock());
         return hashSlots.size();
     }
 
@@ -456,9 +463,16 @@ public:
     template <class OtherHashMapType>
     void swapWith (OtherHashMapType& otherHashMap) noexcept
     {
+        if (static_cast<const void*> (this) == &otherHashMap)
+            return;
+
+        if (std::less<const void*> {} (&otherHashMap, this))
+            return otherHashMap.swapWith (*this);
+
         const ScopedLockType lock1 (getLock());
         const typename OtherHashMapType::ScopedLockType lock2 (otherHashMap.getLock());
 
+        std::swap (hashFunctionToUse, otherHashMap.hashFunctionToUse);
         hashSlots.swapWith (otherHashMap.hashSlots);
         std::swap (totalNumItems, otherHashMap.totalNumItems);
     }
@@ -474,11 +488,28 @@ public:
     using ScopedLockType = typename TypeOfCriticalSectionToUse::ScopedLockType;
 
 private:
-    //==============================================================================
-    class HashEntry
+    HashMap (const HashMap& other, const ScopedLockType&)
+        : HashMap (other.hashSlots.size(), other.hashFunctionToUse)
     {
-    public:
-        HashEntry (KeyTypeParameter k, ValueTypeParameter val, HashEntry* const next)
+        Iterator i (other);
+        while (i.next())
+            set (i.getKey(), i.getValue());
+    }
+
+    HashMap (HashMap&& other, const ScopedLockType&)
+        : HashMap (defaultHashTableSize, other.hashFunctionToUse)
+    {
+        hashSlots.swapWith (other.hashSlots);
+        std::swap (totalNumItems, other.totalNumItems);
+    }
+
+    //==============================================================================
+    template <typename, typename, typename, typename>
+    friend class HashMap;
+
+    struct HashMapEntry
+    {
+        HashMapEntry (const KeyType& k, const ValueType& val, HashMapEntry* next)
             : key (k)
             , value (val)
             , nextEntry (next)
@@ -487,10 +518,13 @@ private:
 
         const KeyType key;
         ValueType value;
-        HashEntry* nextEntry;
+        HashMapEntry* nextEntry;
 
-        YUP_DECLARE_NON_COPYABLE (HashEntry)
+        YUP_DECLARE_NON_COPYABLE (HashMapEntry)
     };
+
+    // Maps with different lock types must share the same entry type for swapWith().
+    using HashEntry = typename HashMap<KeyType, ValueType, HashFunctionType>::HashMapEntry;
 
 public:
     //==============================================================================
@@ -543,7 +577,7 @@ public:
 
             while (entry == nullptr)
             {
-                if (index >= hashMap.getNumSlots())
+                if (index >= hashMap.hashSlots.size())
                     return false;
 
                 entry = hashMap.hashSlots.getUnchecked (index++);
@@ -585,7 +619,11 @@ public:
 
         bool operator!= (const Iterator& other) const noexcept { return entry != other.entry || index != other.index; }
 
-        void resetToEnd() noexcept { index = hashMap.getNumSlots(); }
+        void resetToEnd() noexcept
+        {
+            entry = nullptr;
+            index = hashMap.hashSlots.size();
+        }
 
     private:
         //==============================================================================
@@ -644,7 +682,7 @@ private:
         return nullptr;
     }
 
-    inline HashEntry* getSlot (KeyType key) const noexcept { return hashSlots.getUnchecked (generateHashFor (key, getNumSlots())); }
+    inline HashEntry* getSlot (KeyType key) const noexcept { return hashSlots.getUnchecked (generateHashFor (key, hashSlots.size())); }
 
     YUP_LEAK_DETECTOR (HashMap)
 };

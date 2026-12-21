@@ -88,7 +88,8 @@ public:
     /** Creates a FileChooser.
 
         @param dialogBoxTitle       a text string to display in the dialog box to tell the user what the dialog is for.
-        @param initialFileOrDirectory  the file or directory that should be selected when the dialog opens.
+        @param initialFileOrDirectory  the starting directory or a file whose name to suggest when saving,
+                                      even if the file does not exist yet.
                                       If this is File(), a sensible default location will be used.
         @param filePatternsAllowed  a set of file patterns to specify which files can be
                                    selected - each pattern should be separated by a comma or
@@ -96,11 +97,9 @@ public:
                                    An empty string means that all files are allowed. To specify
                                    that sub-directories can also be selected, add "<Directories>"
                                    to the end of the pattern.
-        @param useOSNativeDialogBox if true, then on platforms that support it, a native
-                                    dialog box will be used; if false, then a YUP-based
-                                    browser dialog box will be displayed. Some platforms may not
-                                    support native dialogs, in which case the YUP dialog will
-                                    be used regardless of this setting.
+        @param useOSNativeDialogBox retained for compatibility. Only platform dialogs are
+                                    supported. Passing false cancels asynchronously without
+                                    opening a dialog.
         @param treatFilePackagesAsDirs  if true, then the file chooser will allow the selection
                                        of files inside packages when they are opened in the OS.
     */
@@ -198,14 +197,15 @@ private:
 
     void showPlatformDialog (CompletionCallback callback, int flags);
     String getFilePatternsForPlatform() const;
-    void invokeCallback (CompletionCallback callback, bool success, const Array<File>& results);
+    static void invokeCallback (CompletionCallback callback, bool success, const Array<File>& results);
+    static void completeSave (CompletionCallback callback, const File& file, bool confirmOverwrite);
     CompletionCallback createCapturingCallback (CompletionCallback callback);
     void addToActiveFileChoosers();
     void removeFromActiveFileChoosers();
     static void releaseAllActiveFileChoosers();
 
-    String title, filters;
-    File startingFile;
+    String title, filters, suggestedFileName;
+    File startingDirectory;
     bool useNativeDialogBox;
     bool packageDirsAsFiles;
 

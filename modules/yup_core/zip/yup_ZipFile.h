@@ -301,6 +301,7 @@ public:
 private:
     //==============================================================================
     struct ZipInputStream;
+    std::unique_ptr<InputStream> openEntryStream (int index, bool forExtraction);
     struct ZipEntryHolder;
 
     OwnedArray<ZipEntryHolder> entries;

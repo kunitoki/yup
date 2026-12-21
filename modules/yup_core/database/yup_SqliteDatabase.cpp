@@ -55,6 +55,7 @@ const File& SqliteDatabase::getFile() const noexcept
 
 Result SqliteDatabase::open (const File& databaseFile, bool readOnly)
 {
+    const auto path = databaseFile;
     close();
 
     const int flags = readOnly
@@ -63,7 +64,7 @@ Result SqliteDatabase::open (const File& databaseFile, bool readOnly)
 
     sqlite3* rawDb = nullptr;
 
-    if (sqlite3_open_v2 (databaseFile.getFullPathName().toRawUTF8(), &rawDb, flags, nullptr) != SQLITE_OK)
+    if (sqlite3_open_v2 (path.getFullPathName().toRawUTF8(), &rawDb, flags, nullptr) != SQLITE_OK)
     {
         auto error = String::fromUTF8 (sqlite3_errmsg (rawDb));
         sqlite3_close (rawDb);
@@ -74,7 +75,7 @@ Result SqliteDatabase::open (const File& databaseFile, bool readOnly)
     {
         sqlite3_close (p);
     });
-    file = databaseFile;
+    file = path;
     return Result::ok();
 }
 
@@ -112,10 +113,11 @@ Result SqliteDatabase::vacuumToFile (const File& destFile) const
     if (db == nullptr)
         return Result::fail ("Database is not open");
 
-    if (destFile.existsAsFile() && ! destFile.deleteFile())
-        return Result::fail ("Can't overwrite already existing file");
+    if (destFile == file || destFile.isDirectory())
+        return Result::fail ("Invalid snapshot destination");
 
-    const String path = destFile.getFullPathName();
+    TemporaryFile snapshot (destFile);
+    const String path = snapshot.getFile().getFullPathName();
     const String sql = "VACUUM INTO '" + path.replace ("'", "''") + "'";
 
     char* errorMessage = nullptr;
@@ -129,7 +131,8 @@ Result SqliteDatabase::vacuumToFile (const File& destFile) const
         return Result::fail (error);
     }
 
-    return Result::ok();
+    return snapshot.overwriteTargetFileWithTemporary() ? Result::ok()
+                                                       : Result::fail ("Could not replace database snapshot");
 }
 
 SqliteDatabase::Transaction SqliteDatabase::beginTransaction()
@@ -191,16 +194,30 @@ int SqliteDatabase::statementParamCount (const Statement& stmt) noexcept
 SqliteDatabase::Transaction::Transaction (std::shared_ptr<sqlite3> database)
     : db (std::move (database))
 {
-    if (db != nullptr)
-        sqlite3_exec (db.get(), "BEGIN;", nullptr, nullptr, nullptr);
+    if (db != nullptr && sqlite3_exec (db.get(), "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK)
+        db.reset();
 }
 
 SqliteDatabase::Transaction::~Transaction()
 {
-    if (db == nullptr)
+    if (! isActive())
         return;
 
-    sqlite3_exec (db.get(), shouldRollback ? "ROLLBACK;" : "COMMIT;", nullptr, nullptr, nullptr);
+    if (! shouldRollback)
+    {
+        if (sqlite3_exec (db.get(), "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK)
+            return;
+
+        Logger::writeToLog ("SQLite commit failed: " + String::fromUTF8 (sqlite3_errmsg (db.get())));
+    }
+
+    if (isActive() && sqlite3_exec (db.get(), "ROLLBACK;", nullptr, nullptr, nullptr) != SQLITE_OK)
+        Logger::writeToLog ("SQLite rollback failed: " + String::fromUTF8 (sqlite3_errmsg (db.get())));
+}
+
+bool SqliteDatabase::Transaction::isActive() const noexcept
+{
+    return db != nullptr && sqlite3_get_autocommit (db.get()) == 0;
 }
 
 SqliteDatabase::Transaction::Transaction (Transaction&& other) noexcept
@@ -213,6 +230,7 @@ SqliteDatabase::Transaction& SqliteDatabase::Transaction::operator= (Transaction
 {
     if (this != &other)
     {
+        Transaction previous (std::move (*this));
         db = std::exchange (other.db, nullptr);
         shouldRollback = other.shouldRollback;
     }
@@ -234,7 +252,7 @@ SqliteDatabase::Statement::Statement (std::shared_ptr<sqlite3> database, StringR
 
     sqlite3_stmt* rawStmt = nullptr;
 
-    if (sqlite3_prepare_v2 (db.get(), static_cast<const char*> (sql), -1, &rawStmt, nullptr) != SQLITE_OK)
+    if (sqlite3_prepare_v2 (db.get(), static_cast<const char*> (sql), -1, &rawStmt, nullptr) != SQLITE_OK || rawStmt == nullptr)
         return;
 
     stmt.reset (rawStmt, [] (sqlite3_stmt* p)
@@ -257,8 +275,8 @@ SqliteDatabase::Statement& SqliteDatabase::Statement::operator= (Statement&& oth
 {
     if (this != &other)
     {
-        db = std::exchange (other.db, nullptr);
         stmt = std::exchange (other.stmt, nullptr);
+        db = std::exchange (other.db, nullptr);
         valid = std::exchange (other.valid, false);
     }
 
@@ -357,7 +375,9 @@ Result SqliteDatabase::Statement::bindBlob (int column, Span<const uint8> value)
     if (stmt == nullptr)
         return Result::fail ("Statement is not valid");
 
-    if (sqlite3_bind_blob (stmt.get(), column, value.data(), static_cast<int> (value.size()), SQLITE_TRANSIENT) != SQLITE_OK)
+    const auto result = value.empty() ? sqlite3_bind_zeroblob (stmt.get(), column, 0)
+                                      : sqlite3_bind_blob64 (stmt.get(), column, value.data(), value.size(), SQLITE_TRANSIENT);
+    if (result != SQLITE_OK)
         return Result::fail (String::fromUTF8 (sqlite3_errmsg (db.get())));
 
     return Result::ok();
@@ -492,6 +512,9 @@ Result SqliteDatabase::Statement::readBlob (StringRef tableName,
     if (db == nullptr)
         return Result::fail ("Statement has no database connection");
 
+    if (! sizeCallback)
+        return Result::fail ("Missing blob buffer callback");
+
     sqlite3_blob* blob = nullptr;
 
     const int openResult = sqlite3_blob_open (
@@ -511,13 +534,17 @@ Result SqliteDatabase::Statement::readBlob (StringRef tableName,
         return Result::fail (error);
     }
 
-    const int numBytes = sqlite3_blob_bytes (blob);
+    const std::unique_ptr<sqlite3_blob, decltype (&sqlite3_blob_close)> handle (blob, sqlite3_blob_close);
+    const int numBytes = sqlite3_blob_bytes (handle.get());
     void* buffer = sizeCallback (numBytes);
 
-    const int readResult = sqlite3_blob_read (blob, buffer, numBytes, 0);
-    sqlite3_blob_close (blob);
+    if (numBytes == 0)
+        return Result::ok();
 
-    if (readResult != SQLITE_OK)
+    if (buffer == nullptr)
+        return Result::fail ("Missing blob buffer");
+
+    if (sqlite3_blob_read (handle.get(), buffer, numBytes, 0) != SQLITE_OK)
         return Result::fail (String::fromUTF8 (sqlite3_errmsg (db.get())));
 
     return Result::ok();

@@ -102,7 +102,8 @@ void ComboBox::addItem (String newItemText, int newItemId)
     const auto previousIndex = getSelectedItemIndex();
 
     items.add ({ newItemText, newItemId, false });
-    updateDisplayText();
+    if (! updateDisplayText())
+        return;
 
     const BailOutChecker bailOutChecker (this);
 
@@ -123,7 +124,8 @@ void ComboBox::addItem (String newItemText, int newItemId)
 
 void ComboBox::addItemList (const StringArray& itemsToAdd, int firstItemId)
 {
-    for (int i = 0; i < itemsToAdd.size(); ++i)
+    const BailOutChecker bailOutChecker (this);
+    for (int i = 0; i < itemsToAdd.size() && ! bailOutChecker.shouldBailOut(); ++i)
         addItem (itemsToAdd[i], firstItemId + i);
 }
 
@@ -135,6 +137,7 @@ void ComboBox::addSeparator()
 void ComboBox::setItems (const StringArray& newItems, NotificationType notification)
 {
     const auto previousId = selectedItemId;
+    const auto previousIndex = getSelectedItemIndex();
     const auto previousText = getText();
 
     items.clear();
@@ -142,10 +145,11 @@ void ComboBox::setItems (const StringArray& newItems, NotificationType notificat
     for (int i = 0; i < newItems.size(); ++i)
         items.add ({ newItems[i], i + 1, false });
 
-    if (previousId > newItems.size())
+    if (previousId < 0 || previousId > newItems.size())
         selectedItemId = 0;
 
-    updateDisplayText();
+    if (! updateDisplayText())
+        return;
 
     const BailOutChecker bailOutChecker (this);
 
@@ -155,11 +159,14 @@ void ComboBox::setItems (const StringArray& newItems, NotificationType notificat
 
     if (selectedItemId != previousId)
         sendSelectionChanged (notification);
-    else if (getText() != previousText)
-        notifyPropertyChanged (ComboBoxIds::text);
+    else
+    {
+        if (getSelectedItemIndex() != previousIndex)
+            notifyPropertyChanged (ComboBoxIds::selectedIndex);
 
-    if (! bailOutChecker.shouldBailOut())
-        repaint();
+        if (! bailOutChecker.shouldBailOut() && getText() != previousText)
+            notifyPropertyChanged (ComboBoxIds::text);
+    }
 }
 
 StringArray ComboBox::getItems() const
@@ -184,7 +191,9 @@ void ComboBox::clear()
 
     items.clear();
     selectedItemId = 0;
-    updateDisplayText();
+    freeText.clear();
+    if (! updateDisplayText())
+        return;
 
     const BailOutChecker bailOutChecker (this);
 
@@ -237,7 +246,8 @@ void ComboBox::changeItemText (int index, String newText)
         const auto previousText = getText();
 
         items.getReference (index).text = newText;
-        updateDisplayText();
+        if (! updateDisplayText())
+            return;
 
         const BailOutChecker bailOutChecker (this);
 
@@ -257,6 +267,9 @@ void ComboBox::changeItemText (int index, String newText)
 
 int ComboBox::getSelectedItemIndex() const noexcept
 {
+    if (freeText.isNotEmpty())
+        return -1;
+
     for (int i = 0; i < items.size(); ++i)
     {
         if (items[i].itemId == selectedItemId && ! items[i].isSeparator)
@@ -272,13 +285,11 @@ int ComboBox::getSelectedId() const noexcept
 
 String ComboBox::getText() const noexcept
 {
-    for (const auto& item : items)
-    {
-        if (item.itemId == selectedItemId && ! item.isSeparator)
-            return item.text;
-    }
+    if (freeText.isNotEmpty())
+        return freeText;
 
-    return textWhenNothingSelected;
+    const auto index = getSelectedItemIndex();
+    return index >= 0 ? items.getReference (index).text : textWhenNothingSelected;
 }
 
 void ComboBox::setSelectedItemIndex (int newItemIndex, NotificationType notification)
@@ -292,7 +303,7 @@ void ComboBox::setSelectedItemIndex (int newItemIndex, NotificationType notifica
 
 void ComboBox::setSelectedId (int newItemId, NotificationType notification)
 {
-    if (selectedItemId != newItemId)
+    if (selectedItemId != newItemId || freeText.isNotEmpty())
     {
         // Validate that the item ID exists (unless it's 0 which means no selection)
         bool isValidId = (newItemId == 0);
@@ -311,11 +322,9 @@ void ComboBox::setSelectedId (int newItemId, NotificationType notification)
         if (isValidId)
         {
             selectedItemId = newItemId;
-            updateDisplayText();
-
-            sendSelectionChanged (notification);
-
-            repaint();
+            freeText.clear();
+            if (updateDisplayText())
+                sendSelectionChanged (notification);
         }
     }
 }
@@ -338,9 +347,10 @@ void ComboBox::sendSelectionChanged (NotificationType notification)
 
     sendChangeNotification (notification, [this]
     {
+        const BailOutChecker innerBailOut (this);
         selectedItemChanged();
 
-        if (onSelectedItemChanged)
+        if (! innerBailOut.shouldBailOut() && onSelectedItemChanged)
             onSelectedItemChanged();
     });
 }
@@ -352,9 +362,7 @@ void ComboBox::setTextWhenNothingSelected (String newPlaceholderText)
         const auto previousText = getText();
         textWhenNothingSelected = newPlaceholderText;
 
-        updateDisplayText();
-
-        if (getText() != previousText)
+        if (updateDisplayText() && getText() != previousText)
             notifyPropertyChanged (ComboBoxIds::text);
     }
 }
@@ -363,14 +371,66 @@ void ComboBox::setTextWhenNothingSelected (String newPlaceholderText)
 
 void ComboBox::setEditableText (bool isEditable)
 {
-    textIsEditable = isEditable;
+    if (isEditable == isTextEditable())
+        return;
+
+    const BailOutChecker bailOutChecker (this);
+    if (isEditable)
+    {
+        textEditor = std::make_unique<TextEditor>();
+        textEditor->setExcludedFromParentLayout (true);
+        textEditor->setColor (TextEditor::Style::backgroundColorId, Colors::transparentBlack);
+        textEditor->setColor (TextEditor::Style::outlineColorId, Colors::transparentBlack);
+        textEditor->onTextChange = [this] { updateStyledText(); };
+        textEditor->onReturnKey = textEditor->onFocusLost = [this] { commitText(); };
+        textEditor->onEscapeKey = [this] { updateDisplayText(); };
+        textEditor->setBounds (getTextBounds());
+        addAndMakeVisible (*textEditor);
+    }
+    else
+    {
+        textEditor->onFocusLost = nullptr;
+        textEditor.reset();
+    }
+
+    if (! bailOutChecker.shouldBailOut() && updateDisplayText() && textEditor != nullptr && hasKeyboardFocus())
+        textEditor->takeKeyboardFocus();
+}
+
+void ComboBox::commitText()
+{
+    const auto text = textEditor->getText();
+    const auto hadSelection = getSelectedItemIndex() >= 0;
+    if (text == (hadSelection ? getText() : freeText))
+        return;
+
+    for (const auto& item : items)
+    {
+        if (! item.isSeparator && item.text == text)
+        {
+            setSelectedId (item.itemId);
+            return;
+        }
+    }
+
+    selectedItemId = 0;
+    freeText = text;
+    if (! updateDisplayText())
+        return;
+
+    if (hadSelection)
+        sendSelectionChanged (sendNotification);
+    else
+        notifyPropertyChanged (ComboBoxIds::text);
 }
 
 //==============================================================================
 
 void ComboBox::resized()
 {
-    updateDisplayText();
+    updateStyledText();
+    if (textEditor != nullptr)
+        textEditor->setBounds (getTextBounds());
 }
 
 Rectangle<float> ComboBox::getTextBounds() const
@@ -395,8 +455,18 @@ Rectangle<float> ComboBox::getArrowBounds() const
 
 void ComboBox::mouseDown (const MouseEvent& event)
 {
+    if (textEditor != nullptr && getTextBounds().contains (event.getPosition()))
+    {
+        textEditor->takeKeyboardFocus();
+        return;
+    }
+
+    const BailOutChecker bailOutChecker (this);
     if (getWantsKeyboardFocus())
         takeKeyboardFocus();
+
+    if (bailOutChecker.shouldBailOut())
+        return;
 
     if (ignoreMouseDownAfterPopupDismissal)
     {
@@ -412,11 +482,14 @@ void ComboBox::mouseDown (const MouseEvent& event)
     }
     else
     {
-        const auto dismissingFromThisMouseDown = ScopedValueSetter<bool> (dismissingPopupFromMouseDown, true);
+        dismissingPopupFromMouseDown = true;
         hidePopup();
+        if (! bailOutChecker.shouldBailOut())
+            dismissingPopupFromMouseDown = false;
     }
 
-    repaint();
+    if (! bailOutChecker.shouldBailOut())
+        repaint();
 }
 
 //==============================================================================
@@ -424,6 +497,8 @@ void ComboBox::mouseDown (const MouseEvent& event)
 void ComboBox::focusGained()
 {
     repaint();
+    if (textEditor != nullptr)
+        textEditor->takeKeyboardFocus();
 }
 
 void ComboBox::focusLost()
@@ -506,22 +581,27 @@ bool ComboBox::isPopupShown() const
 
 //==============================================================================
 
-void ComboBox::updateDisplayText()
+bool ComboBox::updateDisplayText()
 {
-    const auto textBounds = getTextBounds();
-
-    bool foundSelectedItem = false;
-    for (const auto& item : items)
+    if (textEditor != nullptr)
     {
-        if (item.itemId == selectedItemId && ! item.isSeparator)
-        {
-            displayText = item.text;
-            foundSelectedItem = true;
-            break;
-        }
+        const BailOutChecker bailOutChecker (this);
+        textEditor->setText (getSelectedItemIndex() < 0 ? freeText : getText(), dontSendNotification);
+        if (bailOutChecker.shouldBailOut())
+            return false;
     }
 
-    if (! foundSelectedItem)
+    updateStyledText();
+    return true;
+}
+
+void ComboBox::updateStyledText()
+{
+    const auto textBounds = getTextBounds();
+    String displayText;
+    if (textEditor == nullptr)
+        displayText = getText();
+    else if (textEditor->getText().isEmpty())
         displayText = textWhenNothingSelected;
 
     auto font = ApplicationTheme::getGlobalTheme()->getDefaultFont();

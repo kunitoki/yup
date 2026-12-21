@@ -1490,11 +1490,14 @@ TEST_F (ComponentMockTest, AComponentListenerMayDeleteTheComponentItIsToldAbout)
 
     Component parent, child;
 
-    for (int event = 0; event < 3; ++event)
+    for (int event = 0; event < 5; ++event)
     {
+        Component previousParent;
         Listener listener;
         listener.owned = std::make_unique<Component>();
         listener.owned->addChildComponent (child);
+        if (event == 4)
+            previousParent.addChildComponent (*listener.owned);
 
         WeakReference<Component> deleted (listener.owned.get());
         deleted->addComponentListener (&listener);
@@ -1503,12 +1506,64 @@ TEST_F (ComponentMockTest, AComponentListenerMayDeleteTheComponentItIsToldAbout)
             deleted->setVisible (true);
         else if (event == 1)
             deleted->removeChildComponent (child);
-        else
+        else if (event == 2)
             parent.addChildComponent (*deleted);
+        else
+            parent.addAndMakeVisible (*deleted);
 
         EXPECT_EQ (deleted.get(), nullptr) << event;
         EXPECT_EQ (child.getParentComponent(), nullptr) << event;
+        EXPECT_EQ (parent.getNumChildComponents(), 0) << event;
+        EXPECT_EQ (previousParent.getNumChildComponents(), 0) << event;
     }
+}
+
+TEST_F (ComponentTest, VisibilityListenerCanDeleteTheParent)
+{
+    struct Listener : ComponentListener
+    {
+        void componentVisibilityChanged (Component&) override { owner.reset(); }
+
+        std::unique_ptr<Component> owner = std::make_unique<Component>();
+    };
+
+    Listener listener;
+    listener.owner->setVisible (true);
+    listener.owner->addAndMakeVisible (*child);
+    child->addComponentListener (&listener);
+    listener.owner->setVisible (false);
+    child->removeComponentListener (&listener);
+
+    EXPECT_EQ (listener.owner, nullptr);
+    EXPECT_EQ (child->getParentComponent(), nullptr);
+}
+
+TEST_F (ComponentTest, ChangeNotificationsKeepTemporaryCaptures)
+{
+    struct Sender : Component
+    {
+        using Component::sendChangeNotification;
+    };
+
+    Sender sender;
+    auto received = std::make_shared<int> (0);
+    const auto send = [&] (NotificationType type)
+    {
+        sender.sendChangeNotification (type, [received]
+        {
+            ASSERT_NE (received, nullptr);
+            ++*received;
+        });
+    };
+
+    send (sendNotificationSync);
+    EXPECT_EQ (*received, 1);
+#if YUP_MODAL_LOOPS_PERMITTED
+    send (sendNotificationAsync);
+    EXPECT_EQ (*received, 1);
+    MessageManager::getInstance()->runDispatchLoopUntil (20);
+    EXPECT_EQ (*received, 2);
+#endif
 }
 
 TEST_F (ComponentMockTest, RemovedComponentListenerDoesNotReceiveBeingDeletedCallback)
@@ -2492,6 +2547,18 @@ TEST_F (ComponentTest, UnboundedMouseMovementIsAskedOfTheWindowByTheComponentHol
     ASSERT_TRUE (native->unboundedCursorPosition.has_value());
     EXPECT_FLOAT_EQ (85.0f, native->unboundedCursorPosition->getX());
     EXPECT_FLOAT_EQ (85.0f, native->unboundedCursorPosition->getY());
+}
+
+TEST_F (ComponentTest, RemovingAnEnabledChildDuringDisableDoesNotSkipItsSibling)
+{
+    ComponentMock first, second;
+    parent->addChildComponent (first, 0);
+    parent->addChildComponent (second, 1);
+    EXPECT_CALL (first, enablementChanged()).WillOnce ([&] { parent->removeChildComponent (first); });
+    EXPECT_CALL (second, enablementChanged()).Times (1);
+
+    parent->setEnabled (false);
+    EXPECT_FALSE (second.isEnabled());
 }
 
 TEST_F (ComponentTest, SetEnabledNotifiesTheDescendantsWhoseStateChanges)
@@ -4824,6 +4891,52 @@ TEST (ComponentBailOutTests, ReorderingStopsWhenTheHierarchyNotificationDeletesT
 
     EXPECT_EQ (nullptr, parent);
     EXPECT_EQ (nullptr, first.getParentComponent());
+}
+
+TEST (ComponentBailOutTests, ReparentingStopsWhenDetachingDeletesTheDestination)
+{
+    Component previous;
+    NotificationHookComponent child;
+    previous.addChildComponent (child);
+    auto destination = std::make_unique<Component>();
+    child.onParentHierarchyChanged = [&] { destination.reset(); };
+
+    destination->addAndMakeVisible (child);
+    EXPECT_EQ (destination, nullptr);
+    EXPECT_EQ (previous.getNumChildComponents(), 0);
+    EXPECT_EQ (child.getParentComponent(), nullptr);
+    EXPECT_FALSE (child.isVisible());
+}
+
+TEST (ComponentBailOutTests, DescendantHierarchyCallbackCanDeleteTheNewChild)
+{
+    Component parent;
+    auto child = std::make_unique<Component>();
+    NotificationHookComponent descendant;
+    child->addChildComponent (descendant);
+    descendant.onParentHierarchyChanged = [&] { child.reset(); };
+
+    parent.addAndMakeVisible (*child);
+    EXPECT_EQ (child, nullptr);
+    EXPECT_EQ (parent.getNumChildComponents(), 0);
+    EXPECT_EQ (descendant.getParentComponent(), nullptr);
+}
+
+TEST (ComponentBailOutTests, ReparentingRespectsTheParentChosenByTheDetachCallback)
+{
+    Component previous, requested, replacement;
+    NotificationHookComponent child;
+    previous.addChildComponent (child);
+    child.onParentHierarchyChanged = [&]
+    {
+        if (child.getParentComponent() == nullptr)
+            replacement.addChildComponent (child);
+    };
+
+    requested.addAndMakeVisible (child);
+    EXPECT_EQ (child.getParentComponent(), &replacement);
+    EXPECT_EQ (requested.getNumChildComponents(), 0);
+    EXPECT_FALSE (child.isVisible());
 }
 
 TEST (ComponentBailOutTests, AddingStopsWhenTheAttachNotificationDeletesTheParent)

@@ -623,7 +623,7 @@ public:
         @param searchRecursively        if true, all subdirectories will be recursed into to do
                                         an exhaustive search
         @param wildCardPattern          the filename pattern to search for, e.g. "*.txt"
-        @param followSymlinks           the method that should be used to handle symbolic links
+        @param followSymlinks           defaults to following links while avoiding directory cycles
         @returns                        the set of files that were found
 
         @see getNumberOfChildFiles, RangedDirectoryIterator
@@ -631,14 +631,14 @@ public:
     Array<File> findChildFiles (int whatToLookFor,
                                 bool searchRecursively,
                                 const String& wildCardPattern = "*",
-                                FollowSymlinks followSymlinks = FollowSymlinks::yes) const;
+                                FollowSymlinks followSymlinks = FollowSymlinks::noCycles) const;
 
     /** Searches inside a directory for files matching a wildcard pattern.
         Note that there's a newer, better version of this method which returns the results
         array, and in almost all cases, you should use that one instead! This one is kept around
         mainly for legacy code to use.
     */
-    int findChildFiles (Array<File>& results, int whatToLookFor, bool searchRecursively, const String& wildCardPattern = "*", FollowSymlinks followSymlinks = FollowSymlinks::yes) const;
+    int findChildFiles (Array<File>& results, int whatToLookFor, bool searchRecursively, const String& wildCardPattern = "*", FollowSymlinks followSymlinks = FollowSymlinks::noCycles) const;
 
     /** Searches inside a directory and counts how many files match a wildcard pattern.
 

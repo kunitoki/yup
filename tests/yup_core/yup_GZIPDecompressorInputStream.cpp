@@ -79,6 +79,29 @@ TEST (GZIPDecompressorInputStreamTests, Read)
     EXPECT_TRUE (readBuffer == data);
 }
 
+TEST (GZIPDecompressorInputStreamTests, FailedSeekDoesNotResetTheDecoder)
+{
+    struct SequentialStream : MemoryInputStream
+    {
+        using MemoryInputStream::MemoryInputStream;
+        bool setPosition (int64) override { return false; }
+    };
+
+    MemoryOutputStream compressed;
+    GZIPCompressorOutputStream output (compressed);
+    ASSERT_TRUE (output.write ("abcd", 4));
+    output.flush();
+
+    SequentialStream input (compressed.getData(), compressed.getDataSize(), false);
+    GZIPDecompressorInputStream stream (input);
+    ASSERT_EQ (stream.readByte(), 'a');
+    EXPECT_FALSE (stream.setPosition (-1));
+    EXPECT_FALSE (stream.setPosition (0));
+    EXPECT_EQ (stream.readByte(), 'b');
+    EXPECT_FALSE (stream.setPosition (10));
+    EXPECT_EQ (stream.getPosition(), 4);
+}
+
 TEST (GZIPDecompressorInputStreamTests, Skip)
 {
     const MemoryBlock data ("abcdefghijklmnopqrstuvwxyz", 26);

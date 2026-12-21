@@ -130,8 +130,9 @@ struct GpuRenderPass::Impl
         return matches && index == cache.storageHandles.size();
     }
 
-    rive::ore::Context* oreCtx = nullptr;
-    GpuFrame::Impl* framePools = nullptr;
+    std::shared_ptr<GpuFrameStatus::Block> frameBlock;
+
+    GpuFrame::Impl* getFramePools() const noexcept { return frameBlock->recordingFrame; }
 
     // Attachment 0 is the surface the pass was begun on; 1..3 are MRT extras.
     // A pass begun on a depth-only target has no color attachment at all, and
@@ -280,6 +281,8 @@ struct GpuRenderPass::Impl
 
     bool encode (uint32_t count, bool indexed, uint32_t instanceCount, uint32_t first, int32_t baseVertex, uint32_t firstInstance);
 
+    bool needsPassWithoutDraws() const;
+
     /** Opens the backend render pass if it is not already open. */
     bool ensurePassOpen();
 
@@ -297,16 +300,34 @@ struct GpuRenderPass::Impl
 
 //==============================================================================
 
+bool GpuRenderPass::Impl::needsPassWithoutDraws() const
+{
+    for (uint32 index = 0; index < colorCount; ++index)
+    {
+        const auto& attachment = colorAttachments[index];
+        if (attachment.options.loadOp == GpuLoadOp::clear || attachment.resolveTexture != nullptr)
+            return true;
+    }
+
+    if (depthTexture == nullptr)
+        return false;
+
+    return (depthView.aspect != GpuTextureAspect::stencilOnly && depthOptions.depthLoadOp == GpuLoadOp::clear)
+        || (depthView.aspect != GpuTextureAspect::depthOnly && hasStencilPlane (depthTexture->getFormat())
+            && depthOptions.stencilLoadOp == GpuLoadOp::clear);
+}
+
 bool GpuRenderPass::Impl::ensurePassOpen()
 {
-    if (orePass != nullptr && orePass->isFinished())
+    auto* framePools = getFramePools();
+    if (framePools == nullptr)
+        return false;
+
+    if (orePass != nullptr && (framePools->openPass != orePass.get() || orePass->isFinished()))
         closePass();
 
     if (orePass != nullptr)
         return true;
-
-    if (oreCtx == nullptr || framePools == nullptr)
-        return false;
 
     rive::ore::RenderPassDesc rpDesc;
     if (! buildRenderPassDesc (rpDesc))
@@ -314,8 +335,7 @@ bool GpuRenderPass::Impl::ensurePassOpen()
 
     YUP_AUTORELEASEPOOL
     {
-        if (framePools->openPass != nullptr)
-            framePools->openPass->finish();
+        framePools->finishOpenRenderPass();
 
         if (framePools->openComputePass != nullptr)
             yup_finishComputePass (*framePools->openComputePass);
@@ -325,7 +345,7 @@ bool GpuRenderPass::Impl::ensurePassOpen()
         if (sampler != nullptr)
             sampler->beginRenderPass (scopeIndex);
 
-        orePass = oreCtx->beginRenderPass (rpDesc);
+        orePass = framePools->oreCtx->beginRenderPass (rpDesc);
 
         if (sampler != nullptr)
             sampler->endRenderPass();
@@ -352,11 +372,9 @@ void GpuRenderPass::Impl::closePass()
 
     YUP_AUTORELEASEPOOL
     {
-        orePass->finish();
+        if (auto* framePools = getFramePools(); framePools != nullptr && framePools->openPass == orePass.get())
+            framePools->finishOpenRenderPass();
     }
-
-    if (framePools != nullptr && framePools->openPass == orePass.get())
-        framePools->openPass = nullptr;
 
     orePass = nullptr;
 }
@@ -365,11 +383,13 @@ void GpuRenderPass::Impl::closePass()
 
 bool GpuRenderPass::Impl::buildRenderPassDesc (rive::ore::RenderPassDesc& rpDesc)
 {
+    auto* framePools = getFramePools();
     using namespace GpuPipelineHelpers;
 
     // Only the first encoded draw honours a clear; the rest load, so multiple
     // draws accumulate into one surface and share one depth buffer.
     const bool honourClears = encodeCount == 0;
+    auto* oreCtx = framePools->oreCtx;
 
     if (colorCount == 0 && depthTexture == nullptr)
         return false;
@@ -400,11 +420,11 @@ bool GpuRenderPass::Impl::buildRenderPassDesc (rive::ore::RenderPassDesc& rpDesc
         if (attachment.resolveTexture != nullptr)
         {
             auto resolveView = attachment.resolveTexture->getOrCreateAttachmentView (*oreCtx, attachment.resolveView);
-            if (resolveView != nullptr)
-            {
-                ca.resolveTarget = resolveView.get();
-                framePools->liveViews.push_back (std::move (resolveView));
-            }
+            if (resolveView == nullptr)
+                return false;
+
+            ca.resolveTarget = resolveView.get();
+            framePools->liveViews.push_back (std::move (resolveView));
         }
     }
 
@@ -510,6 +530,7 @@ bool GpuRenderPass::Impl::writeDynamicUniforms()
     if (dynamicBindings == nullptr)
         return true;
 
+    auto* framePools = getFramePools();
     auto& ring = framePools->uniformRing;
     const auto isWritten = [&ring] (const UboBinding& ub) { return ub.ringChunk != 0 && ub.ringChunk == ring.chunkId; };
 
@@ -574,8 +595,11 @@ bool GpuRenderPass::Impl::encode (uint32_t count,
                                   int32_t baseVertex,
                                   uint32_t firstInstance)
 {
-    if (oreCtx == nullptr || orePipeline == nullptr || framePools == nullptr || oreLayouts == nullptr)
+    auto* framePools = getFramePools();
+    if (orePipeline == nullptr || framePools == nullptr || oreLayouts == nullptr)
         return false;
+
+    auto* oreCtx = framePools->oreCtx;
 
     if (indexed && indexOreBuffer == nullptr)
         return false;
@@ -938,7 +962,7 @@ GpuRenderPass::~GpuRenderPass()
 bool GpuRenderPass::isValid() const noexcept
 {
     auto* i = getImpl();
-    return i != nullptr && i->oreCtx != nullptr && ! i->finished;
+    return i != nullptr && ! i->finished && i->getFramePools() != nullptr;
 }
 
 //==============================================================================
@@ -1111,7 +1135,8 @@ void GpuRenderPass::setStorageBuffer (int group, int binding, GpuBuffer::Ptr buf
     if (i == nullptr)
         return;
 
-    const bool supported = i->framePools != nullptr && i->framePools->device != nullptr && i->framePools->device->isFragmentStorageBufferAvailable();
+    auto* framePools = i->getFramePools();
+    const bool supported = framePools != nullptr && framePools->device != nullptr && framePools->device->isFragmentStorageBufferAvailable();
     jassert (supported);
     if (! supported)
         return;
@@ -1327,16 +1352,11 @@ bool GpuRenderPass::finish()
     if (i == nullptr || i->finished)
         return false;
 
-    const bool wantsClear = (i->colorCount > 0 && i->colorAttachments[0].options.loadOp == GpuLoadOp::clear)
-                         || (i->depthTexture != nullptr && i->depthOptions.depthLoadOp == GpuLoadOp::clear);
-
-    if (i->encodeCount == 0 && wantsClear)
-        i->ensurePassOpen();
+    const bool succeeded = isValid() && (i->encodeCount != 0 || ! i->needsPassWithoutDraws() || i->ensurePassOpen());
 
     i->closePass();
-
     i->finished = true;
-    return true;
+    return succeeded;
 }
 
 int GpuRenderPass::getTextureViewChecksForTesting() const noexcept

@@ -350,6 +350,7 @@ private:
     //==============================================================================
     friend class Entity;
     friend class IterationGuard;
+    friend class NodePoolBase;
 
     struct SystemEntry
     {

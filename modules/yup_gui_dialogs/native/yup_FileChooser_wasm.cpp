@@ -68,14 +68,14 @@ EM_JS (void, yupFileChooserShow, (int id, int multiple, int directory, const cha
         input.accept = acceptAttribute;
 
     var finished = false;
-    var finish = function()
+    var finish = function (success)
     {
         if (finished)
             return;
 
         finished = true;
         input.remove();
-        Module._yupFileChooserFinished (id);
+        Module._yupFileChooserFinished (id, success ? 1 : 0);
     };
 
     input.onchange = function()
@@ -87,29 +87,37 @@ EM_JS (void, yupFileChooserShow, (int id, int multiple, int directory, const cha
             return previous.then (function() { return file.arrayBuffer(); }).then (function (buffer)
             {
                 var bytes = new Uint8Array (buffer);
+                if (bytes.length > 0x7fffffff)
+                    throw new Error ('File is too large to import');
+
                 var ptr = Module._yupFileChooserAllocate (id, bytes.length);
+
+                if (! ptr && bytes.length)
+                    throw new Error ('Could not allocate the file buffer');
 
                 if (ptr)
                     HEAPU8.set (bytes, ptr);
 
-                Module.ccall ('yupFileChooserAddFile', null, ['number', 'string', 'number'],
-                              [id, file.webkitRelativePath || file.name, bytes.length]);
+                if (! Module.ccall ('yupFileChooserAddFile', 'number', ['number', 'string', 'number'],
+                                    [id, file.webkitRelativePath || file.name, bytes.length]))
+                    throw new Error ('Could not copy the selected file');
             });
-        }, Promise.resolve()).catch (function (error)
+        }, Promise.resolve()).then (function() { finish (true); }, function (error)
         {
             console.warn ('Could not read the chosen files:', error);
-        }).then (finish);
+            finish (false);
+        });
     };
 
-    input.oncancel = finish;
+    input.oncancel = function() { finish (false); };
 
     document.body.appendChild (input);
     input.click();
 });
 
-EM_JS (int, yupFileChooserPromptSaveName, (char* buffer, int size), {
-    var name = prompt ('Enter filename:');
-    return name ? stringToUTF8 (name, buffer, size) : 0;
+EM_JS (int, yupFileChooserPromptSaveName, (char* buffer, int size, const char* suggested), {
+    var name = prompt ('Enter filename:', UTF8ToString (suggested));
+    return name && lengthBytesUTF8 (name) < size ? stringToUTF8 (name, buffer, size) : 0;
 });
 
 // clang-format on
@@ -130,10 +138,11 @@ public:
         return scratch.getData();
     }
 
-    void addFile (const String& relativePath, size_t size)
+    bool addFile (const String& relativePath, size_t size)
     {
-        if (relativePath.isEmpty() || size > scratch.getSize() || (size > 0 && scratch.getData() == nullptr))
-            return;
+        if (relativePath.isEmpty() || relativePath.startsWithChar ('/') || ("/" + relativePath + "/").contains ("/../")
+            || size > scratch.getSize() || (size > 0 && scratch.getData() == nullptr))
+            return false;
 
         if (destination == File())
         {
@@ -142,23 +151,32 @@ public:
                               .getNonexistentChildFile ("pick", {}, false);
         }
 
-        const auto file = destination.getChildFile (relativePath);
+        const auto file = destination.getChildFile ("./" + relativePath);
 
-        if (file.getParentDirectory().createDirectory().failed())
-            return;
+        if (! file.isAChildOf (destination) || file.getParentDirectory().createDirectory().failed())
+            return false;
 
         const bool written = size > 0 ? file.replaceWithData (scratch.getData(), size) : file.create().wasOk();
         if (! written)
-            return;
+            return false;
 
         if (isDirectoryPick)
-            results.addIfNotAlreadyThere (destination.getChildFile (relativePath.upToFirstOccurrenceOf ("/", false, false)));
+            results.addIfNotAlreadyThere (destination.getChildFile ("./" + relativePath.upToFirstOccurrenceOf ("/", false, false)));
         else
             results.add (file);
+
+        return true;
     }
 
-    void finish()
+    void finish (bool success)
     {
+        if (! success)
+        {
+            results.clear();
+            if (destination != File() && ! destination.deleteRecursively())
+                YUP_DBG ("Could not remove incomplete import: " + destination.getFullPathName());
+        }
+
         MessageManager::callAsync ([callback = std::move (callback), results = std::move (results)]
         {
             if (callback)
@@ -199,13 +217,15 @@ extern "C"
         return chooser != nullptr && size >= 0 ? chooser->allocate (static_cast<size_t> (size)) : nullptr;
     }
 
-    void EMSCRIPTEN_KEEPALIVE yupFileChooserAddFile (int id, const char* relativePath, int size)
+    int EMSCRIPTEN_KEEPALIVE yupFileChooserAddFile (int id, const char* relativePath, int size)
     {
         if (auto* chooser = findWebFileChooser (id); chooser != nullptr && relativePath != nullptr && size >= 0)
-            chooser->addFile (String::fromUTF8 (relativePath), static_cast<size_t> (size));
+            return chooser->addFile (String::fromUTF8 (relativePath), static_cast<size_t> (size));
+
+        return 0;
     }
 
-    void EMSCRIPTEN_KEEPALIVE yupFileChooserFinished (int id)
+    void EMSCRIPTEN_KEEPALIVE yupFileChooserFinished (int id, int success)
     {
         auto& choosers = getWebFileChoosers();
         auto it = choosers.find (id);
@@ -214,7 +234,7 @@ extern "C"
 
         auto chooser = std::move (it->second);
         choosers.erase (it);
-        chooser->finish();
+        chooser->finish (success != 0);
     }
 
 } // extern "C"
@@ -225,17 +245,12 @@ void FileChooser::showPlatformDialog (CompletionCallback callback, int flags)
     if ((flags & saveMode) != 0)
     {
         char name[1024] = {};
-        const bool chosen = yupFileChooserPromptSaveName (name, static_cast<int> (sizeof (name))) > 0;
-
-        Array<File> results;
-        if (chosen)
-            results.add (File::getSpecialLocation (File::tempDirectory).getChildFile (String::fromUTF8 (name)));
-
-        MessageManager::callAsync ([callback = std::move (callback), chosen, results]
-        {
-            if (callback)
-                callback (chosen, results);
-        });
+        const auto chosen = yupFileChooserPromptSaveName (name, static_cast<int> (sizeof (name)), suggestedFileName.toRawUTF8());
+        const auto fileName = String::fromUTF8 (name);
+        if (chosen <= 0 || fileName == "." || fileName == ".." || fileName.containsChar ('/'))
+            invokeCallback (std::move (callback), false, {});
+        else
+            completeSave (std::move (callback), File::getSpecialLocation (File::tempDirectory).getChildFile ("./" + fileName), (flags & warnAboutOverwriting) != 0);
 
         return;
     }

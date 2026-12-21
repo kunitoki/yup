@@ -94,12 +94,11 @@ public:
         Prepares this handle for sample-accurate automation in a processing block.
 
         Call once at the start of processBlock() in place of updateNextAudioBlock()
-        when you intend to use advanceToSample(). Syncs the smoother from the
-        parameter's current atomic value and stores a reference to the automation
-        buffer so advanceToSample() can apply changes at exact sample positions.
+        when you intend to use advanceToSample(). With timed automation, keeps the
+        previous target until the first point instead of reading the host's final value.
 
         @param changes   The per-block automation buffer from AudioProcessContext::params.
-        @param paramIdx  Index of this parameter - use AudioParameter::getIndexInContainer().
+        @param paramIdx  Index from the processing owner's getParameterIndex().
     */
     forcedinline void prepareBlock (const ParameterChangeBuffer& changes, int paramIdx) noexcept
     {
@@ -108,6 +107,10 @@ public:
         blockChanges = std::addressof (changes);
         myParamIndex = paramIdx;
         nextChangePtr = changes.begin();
+
+        for (const auto& change : changes)
+            if (change.parameterIndex == paramIdx && ! change.isModulation)
+                return;
 
         smoothed.setTargetValue (parameter->getValue());
     }
@@ -137,8 +140,16 @@ public:
         {
             if (nextChangePtr->parameterIndex == myParamIndex)
             {
-                parameter->setNormalizedValue (nextChangePtr->normalizedValue);
-                smoothed.setTargetValue (parameter->getValue());
+                if (nextChangePtr->isModulation)
+                {
+                    const auto value = parameter->convertToDenormalizedValue (nextChangePtr->normalizedValue);
+                    smoothed.setTargetValue (parameter->getMetadata().valueRange.snapToLegalValue (value));
+                }
+                else
+                {
+                    parameter->setNormalizedValue (nextChangePtr->normalizedValue);
+                    smoothed.setTargetValue (parameter->getValue());
+                }
                 changed = true;
             }
 

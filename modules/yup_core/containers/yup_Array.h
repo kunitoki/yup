@@ -853,15 +853,29 @@ public:
     {
         int numRemoved = 0;
         const ScopedLockType lock (getLock());
+        int deferredIndex = -1;
 
         for (int i = values.size(); --i >= 0;)
         {
-            if (valueToRemove == values[i])
+            const auto& target = deferredIndex < 0 ? valueToRemove : values[deferredIndex];
+            if (target == values[i])
             {
-                values.removeElements (i, 1);
+                // Keep an aliased search value alive until all comparisons are done.
+                if (std::addressof (target) == std::addressof (values[i]))
+                    deferredIndex = i;
+                else
+                {
+                    values.removeElements (i, 1);
+                    if (deferredIndex >= 0)
+                        --deferredIndex;
+                }
+
                 ++numRemoved;
             }
         }
+
+        if (deferredIndex >= 0)
+            values.removeElements (deferredIndex, 1);
 
         return numRemoved;
     }
@@ -911,7 +925,7 @@ public:
     {
         const ScopedLockType lock (getLock());
 
-        auto endIndex = jlimit (0, values.size(), startIndex + numberToRemove);
+        const auto endIndex = (int) jlimit<int64> (0, values.size(), int64 (startIndex) + numberToRemove);
         startIndex = jlimit (0, values.size(), startIndex);
         numberToRemove = endIndex - startIndex;
 

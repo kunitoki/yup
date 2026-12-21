@@ -116,7 +116,7 @@ public:
         When the request holds a vertex and a fragment entry, the MSL, HLSL, GLSL and ESSL
         variants of both get the slots of ShaderTranspiler::assignGraphicsNativeSlots(), so
         several bind groups can reuse binding numbers. Other stages keep their bindings.
-        A request with more than one vertex or fragment entry fails, as does a pipeline
+        A request with more than one entry for any stage fails, as does a pipeline
         whose MSL buffers need a slot at or above 16, where Metal binds vertex buffers.
 
         @returns A ResultValue containing the compiled ShaderBundle on success,

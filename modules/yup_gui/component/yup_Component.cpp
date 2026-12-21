@@ -403,9 +403,10 @@ void Component::sendEnablementChanged()
         return;
 
     // The descendants disabled on their own stay disabled, so they and their subtrees see no change
-    for (int i = 0; i < getNumChildComponents(); ++i)
+    const std::vector<WeakReference<Component>> snapshot (children.begin(), children.end());
+    for (const auto& child : snapshot)
     {
-        if (auto* child = getChildComponent (i); child != nullptr && ! child->flags.isDisabled)
+        if (child != nullptr && child->parentComponent == this && ! child->flags.isDisabled)
             child->sendEnablementChanged();
 
         if (self == nullptr)
@@ -756,14 +757,14 @@ void Component::setBounds (float x, float y, float width, float height)
 
 void Component::setBounds (const Rectangle<float>& newBounds)
 {
-    if (newBounds == boundsInParent)
+    if (newBounds == getBounds())
         return;
 
     const auto oldBounds = boundsInParent;
 
     repaint();
 
-    boundsInParent = newBounds;
+    boundsInParent = flags.onDesktop && native != nullptr ? newBounds.reduced (native->getFrameMargins().to<float>()) : newBounds;
 
     repaint();
 
@@ -796,6 +797,9 @@ void Component::setBounds (const Rectangle<float>& newBounds)
 
 Rectangle<float> Component::getBounds() const
 {
+    if (flags.onDesktop && native != nullptr)
+        return boundsInParent.enlarged (native->getFrameMargins().to<float>());
+
     return boundsInParent;
 }
 
@@ -1208,16 +1212,22 @@ void Component::addToDesktop (const ComponentNative::Options& nativeOptions, voi
         parentComponent = nullptr;
     }
 
+    const auto initialFrame = boundsInParent;
     flags.onDesktop = true;
-
     native = ComponentNative::createFor (*this, nativeOptions, parent);
+
+    if (native != nullptr && ! native->getFrameMargins().isZero())
+    {
+        const BailOutChecker bailOutChecker (this);
+        setBounds (initialFrame);
+        if (bailOutChecker.shouldBailOut() || ! flags.onDesktop)
+            return;
+    }
 
     if (windowAspectRatio.has_value() && native != nullptr)
         native->setAspectRatio (windowAspectRatio);
 
     internalAttachedToNative();
-
-    setBounds (getBounds()); // This is needed to update based on scaleDpi
 }
 
 void Component::removeFromDesktop()
@@ -1227,6 +1237,7 @@ void Component::removeFromDesktop()
     if (! flags.onDesktop)
         return;
 
+    boundsInParent = getBounds();
     flags.onDesktop = false;
 
     // What the subtree keeps of the window is released while its rendering context is there to release it with
@@ -1241,15 +1252,16 @@ void Component::removeFromDesktop()
 
 void Component::toFront (bool shouldGainKeyboardFocus)
 {
+    const BailOutChecker checker (this);
     if (flags.onDesktop && native != nullptr)
         native->toFront();
 
-    if (parentComponent == nullptr)
+    if (checker.shouldBailOut() || parentComponent == nullptr)
         return;
 
     parentComponent->addChildComponent (this, parentComponent->getNumChildComponents());
 
-    if (shouldGainKeyboardFocus && flags.wantsKeyboardFocus)
+    if (shouldGainKeyboardFocus && ! checker.shouldBailOut() && flags.wantsKeyboardFocus)
         takeKeyboardFocus();
 }
 
@@ -1354,9 +1366,17 @@ void Component::addChildComponent (Component& component, int index)
 void Component::addChildComponent (Component* component, int index)
 {
     jassert (component != nullptr);
+    if (component == nullptr)
+        return;
 
+    const WeakReference<Component> self (this), child (component);
     if (auto* previousParent = component->parentComponent; previousParent != nullptr && previousParent != this)
+    {
         previousParent->removeChildComponent (component);
+
+        if (self == nullptr || child == nullptr || child->parentComponent != nullptr)
+            return;
+    }
 
     component->parentComponent = this;
 
@@ -1389,49 +1409,27 @@ void Component::addChildComponent (Component* component, int index)
 
     if (isPositiveAndBelow (currentIndex, children.size()))
     {
-        if (currentIndex != index)
-        {
-            children.move (currentIndex, index);
+        if (currentIndex == index)
+            return;
 
-            auto bailOutChecker = BailOutChecker (this);
-
-            if (const int newIndex = children.indexOf (component); newIndex != currentIndex)
-            {
-                component->indexInParentChildrenChanged (currentIndex, newIndex);
-
-                if (bailOutChecker.shouldBailOut())
-                    return;
-            }
-
-            component->internalHierarchyChanged();
-
-            if (bailOutChecker.shouldBailOut())
-                return;
-
-            sendChildrenChanged();
-        }
+        children.move (currentIndex, index);
+        if (const int newIndex = children.indexOf (component); newIndex != currentIndex)
+            component->indexInParentChildrenChanged (currentIndex, newIndex);
     }
     else
     {
         children.insert (index, component);
 
-        auto bailOutChecker = BailOutChecker (this);
-
         if (getNativeComponent() != nullptr)
-        {
             component->internalAttachedToNative();
-
-            if (bailOutChecker.shouldBailOut())
-                return;
-        }
-
-        component->internalHierarchyChanged();
-
-        if (bailOutChecker.shouldBailOut())
-            return;
-
-        sendChildrenChanged();
     }
+
+    if (self == nullptr || child == nullptr || child->parentComponent != this)
+        return;
+
+    component->internalHierarchyChanged();
+    if (self != nullptr && child != nullptr && child->parentComponent == this)
+        sendChildrenChanged();
 }
 
 void Component::addAndMakeVisible (Component& component, int index)
@@ -1441,9 +1439,11 @@ void Component::addAndMakeVisible (Component& component, int index)
 
 void Component::addAndMakeVisible (Component* component, int index)
 {
+    const WeakReference<Component> self (this), child (component);
     addChildComponent (component, index);
 
-    component->setVisible (true);
+    if (self != nullptr && child != nullptr && child->parentComponent == this)
+        child->setVisible (true);
 }
 
 void Component::removeChildComponent (Component& component)
@@ -1474,6 +1474,7 @@ void Component::removeChildComponent (int index)
     component->parentComponent = nullptr;
 
     auto bailOutChecker = BailOutChecker (this);
+    const WeakReference<Component> child (component);
 
     if (formerContext != nullptr)
     {
@@ -1483,10 +1484,9 @@ void Component::removeChildComponent (int index)
         }
         else
         {
-            auto childBailOutChecker = BailOutChecker (component);
             formerContext->detachComponent (*component);
 
-            if (bailOutChecker.shouldBailOut() || childBailOutChecker.shouldBailOut())
+            if (bailOutChecker.shouldBailOut() || child == nullptr || child->parentComponent != nullptr)
                 return;
         }
     }
@@ -1495,7 +1495,7 @@ void Component::removeChildComponent (int index)
     {
         component->internalDetachedFromNative();
 
-        if (bailOutChecker.shouldBailOut())
+        if (bailOutChecker.shouldBailOut() || child == nullptr || child->parentComponent != nullptr)
             return;
     }
 
@@ -1550,15 +1550,9 @@ void Component::internalHierarchyChanged()
 
     for (int index = children.size(); --index >= 0;)
     {
-        auto child = children.getUnchecked (index);
-
+        children.getUnchecked (index)->internalHierarchyChanged();
         if (bailOutChecker.shouldBailOut())
-        {
-            jassertfalse; // Deleting a parent component when notifying its children!
             return;
-        }
-
-        child->internalHierarchyChanged();
 
         index = jmin (index, children.size());
     }
@@ -3634,7 +3628,7 @@ void Component::internalMouseEnter (const MouseEvent& event)
 
 //==============================================================================
 
-void Component::internalMouseExit (const MouseEvent& event)
+void Component::internalMouseExit (const MouseEvent& event, bool shouldUpdateCursor)
 {
     if (! isVisible())
         return;
@@ -3644,7 +3638,8 @@ void Component::internalMouseExit (const MouseEvent& event)
     if (parentComponent != nullptr)
         parentComponent->setHoveredChain (false);
 
-    updateMouseCursor();
+    if (shouldUpdateCursor)
+        updateMouseCursor();
 
     auto bailOutChecker = BailOutChecker (this);
 
@@ -4173,11 +4168,11 @@ void Component::internalVisibilityChanged()
     {
         auto child = children.getUnchecked (index);
 
-        if (bailOutChecker.shouldBailOut())
-            return;
-
         if (child->isVisible())
             child->internalVisibilityChanged();
+
+        if (bailOutChecker.shouldBailOut())
+            return;
 
         index = jmin (index, children.size());
     }

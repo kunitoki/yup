@@ -84,10 +84,16 @@ std::optional<var> JSONUtils::setPointer (const var& v,
     const String head (pointer.begin() + 1, pointer.begin() + pos);
     const String tail (pointer.begin() + pos, pointer.end());
 
-    const auto unescaped = head.replace ("~1", "/").replace ("~0", "~");
-
     if (auto* object = v.getDynamicObject())
     {
+        if (head.isEmpty())
+            return {};
+
+        for (auto t = head.getCharPointer(); ! t.isEmpty(); ++t)
+            if (*t == '~' && t[1] != '0' && t[1] != '1')
+                return {};
+
+        const auto unescaped = head.replace ("~1", "/").replace ("~0", "~");
         if (const auto newProperty = setPointer (object->getProperty (unescaped), tail, newValue))
         {
             auto cloned = object->clone();
@@ -97,32 +103,42 @@ std::optional<var> JSONUtils::setPointer (const var& v,
     }
     else if (auto* array = v.getArray())
     {
-        const auto index = [&]() -> size_t
+        int index = 0;
+        if (head == "-")
+            index = array->size();
+        else
         {
-            if (unescaped == "-")
-                return (size_t) array->size();
+            if (head.isEmpty() || (head.startsWithChar ('0') && head != "0"))
+                return {};
 
-            if (unescaped == "0")
-                return 0;
+            for (auto c : head)
+            {
+                if (c < '0' || c > '9')
+                    return {};
 
-            if (! unescaped.startsWith ("0"))
-                return (size_t) unescaped.getLargeIntValue();
+                const auto next = int64 (index) * 10 + (c - '0');
+                if (next > array->size())
+                    return {};
 
-            return std::numeric_limits<size_t>::max();
-        }();
+                index = (int) next;
+            }
+        }
 
-        if (const auto newIndex = setPointer ((*array)[(int) index], tail, newValue))
+        if (index == array->size())
+        {
+            if (tail.isNotEmpty())
+                return {};
+
+            auto copied = *array;
+            copied.add (newValue);
+            return var (std::move (copied));
+        }
+
+        if (auto replacement = setPointer (array->getReference (index), tail, newValue))
         {
             auto copied = *array;
-
-            if ((int) index == copied.size())
-                copied.add ({});
-
-            if (isPositiveAndBelow (index, copied.size()))
-            {
-                copied.getReference ((int) index) = *newIndex;
-                return var (copied);
-            }
+            copied.getReference (index) = std::move (*replacement);
+            return var (std::move (copied));
         }
     }
 

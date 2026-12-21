@@ -175,9 +175,12 @@ void StringPool::garbageCollect()
 {
     const ScopedLock sl (lock);
 
-    for (int i = strings.size(); --i >= 0;)
-        if (strings.getReference (i).getReferenceCount() == 1)
-            strings.remove (i);
+    const auto unused = std::remove_if (strings.begin(), strings.end(), [] (const String& value)
+    {
+        return value.getReferenceCount() == 1;
+    });
+
+    strings.removeLast (static_cast<int> (strings.end() - unused));
 
     lastGarbageCollectionTime = Time::getApproximateMillisecondCounter();
 }

@@ -698,16 +698,13 @@ TEST_F (XmlDocumentTests, SelfReferencingEntityIsRejected)
 
 TEST_F (XmlDocumentTests, ExponentialEntityExpansionIsRejected)
 {
-    String xml = "<?xml version=\"1.0\"?>\n<!DOCTYPE root [\n  <!ENTITY l0 \"xxxxxxxxxx\">\n";
+    // Ten levels of doubling account for 11 MiB across the tree, past the 8 MiB limit.
+    String xml = "<?xml version=\"1.0\"?>\n<!DOCTYPE root [\n  <!ENTITY l0 \"";
+    xml << String::repeatedString ("x", 1024) << "\">\n";
 
     for (int i = 1; i <= 10; ++i)
     {
-        xml << "  <!ENTITY l" << String (i) << " \"";
-
-        for (int j = 0; j < 10; ++j)
-            xml << "&l" << String (i - 1) << ";";
-
-        xml << "\">\n";
+        xml << "  <!ENTITY l" << i << " \"&l" << (i - 1) << ";&l" << (i - 1) << ";\">\n";
     }
 
     xml << "]>\n<root>&l10;</root>";

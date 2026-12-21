@@ -823,6 +823,21 @@ TEST_F (ShaderBundleTests, OverwriteExistingFileSucceeds)
     tmpFile.deleteFile();
 }
 
+TEST_F (ShaderBundleTests, FailedSavePreservesExistingBundle)
+{
+    TemporaryFile target (".ysl");
+    ShaderBundle bundle;
+    ASSERT_TRUE (bundle.saveToFile (target.getFile()).wasOk());
+
+    for (int i = 0; i < 257; ++i)
+        bundle.addShader (ShaderInfo {});
+
+    EXPECT_TRUE (bundle.saveToFile (target.getFile()).failed());
+    const auto loaded = ShaderBundle::loadFromFile (target.getFile());
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    EXPECT_TRUE (loaded.getReference().getShaders().empty());
+}
+
 TEST_F (ShaderBundleTests, MultipleRoundtripsProduceSameResult)
 {
     ShaderBundle original;
@@ -862,6 +877,25 @@ TEST_F (ShaderBundleTests, SaveAndLoadViaStreamDirectly)
         EXPECT_EQ (loaded.getReference().getShaders()[0].stage, ShaderStage::vertex);
         EXPECT_EQ (loaded.getReference().getShaders()[0].language, ShaderLanguage::hlsl);
     }
+}
+
+TEST_F (ShaderBundleTests, LoadsBundleAcrossShortReads)
+{
+    struct ChunkedStream : MemoryInputStream
+    {
+        using MemoryInputStream::MemoryInputStream;
+
+        int read (void* dest, int bytes) override
+        {
+            return MemoryInputStream::read (dest, jmin (bytes, 3));
+        }
+    };
+
+    const auto bytes = makeBundleWithEveryChunk();
+    ChunkedStream stream (bytes, false);
+    const auto loaded = ShaderBundle::loadFromStream (stream);
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    EXPECT_NE (loaded.getReference().findShader (ShaderStage::fragment, ShaderLanguage::spirv), nullptr);
 }
 
 TEST_F (ShaderBundleTests, RoundtripEveryCompressionLevel)
@@ -1903,17 +1937,17 @@ TEST_F (ShaderBundleCompilerMultiSetTests, EntrySourceOverridesTheRequestSource)
 
 TEST_F (ShaderBundleCompilerMultiSetTests, RejectsTwoEntriesOfOnePipelineStage)
 {
-    for (const auto stage : { ShaderStage::vertex, ShaderStage::fragment })
+    for (const auto& entry : { makeEntry (ShaderStage::vertex, vertexSource, ShaderLanguage::msl),
+                               makeEntry (ShaderStage::fragment, fragmentSource, ShaderLanguage::msl),
+                               makeEntry (ShaderStage::compute, computeSource, ShaderLanguage::msl) })
     {
         ShaderBundleCompileRequest request;
-        request.entries.push_back (makeEntry (ShaderStage::vertex, vertexSource, ShaderLanguage::msl));
-        request.entries.push_back (makeEntry (ShaderStage::fragment, fragmentSource, ShaderLanguage::msl));
-        request.entries.push_back (makeEntry (stage, stage == ShaderStage::vertex ? vertexSource : fragmentSource, ShaderLanguage::msl));
+        request.entries = { entry, entry };
 
         ShaderBundleCompiler compiler (transpiler);
         auto result = compiler.compile (request);
-        ASSERT_TRUE (result.failed()) << toString (stage);
-        EXPECT_TRUE (result.getErrorMessage().contains (toString (stage))) << result.getErrorMessage();
+        ASSERT_TRUE (result.failed()) << toString (entry.stage);
+        EXPECT_TRUE (result.getErrorMessage().contains (toString (entry.stage))) << result.getErrorMessage();
     }
 }
 

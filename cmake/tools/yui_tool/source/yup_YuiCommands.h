@@ -40,11 +40,14 @@ std::optional<int> checkYuiToolCommand (int argc, char** argv);
 /** Runs the command `argv[1]` names, once the application is set up as one with a theme is. */
 int runYuiToolCommand (int argc, char** argv);
 
-/** Checks `.yui` files: `verify` reports the errors, `lint` the warnings too.
+/** Checks `.yui` files for errors, optionally against the files a build embeds. */
+int runYuiVerifyCommand (int argc, char** argv);
 
-    `verify` also checks them as an application loads them from the files a build embeds, when it is given these.
-*/
-int runYuiVerifyCommand (int argc, char** argv, bool includeWarnings);
+/** Checks files or editor input for errors and warnings. */
+int runYuiLintCommand (int argc, char** argv);
+
+/** Writes one embedded document and its imports as a binary tree without building the UI. */
+int runYuiPrecompileCommand (int argc, char** argv);
 
 /** Writes the registered component types, their properties and signals as JSON. */
 int runYuiSchemaCommand (int argc, char** argv);

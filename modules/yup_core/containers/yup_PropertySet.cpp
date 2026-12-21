@@ -48,50 +48,43 @@ PropertySet::PropertySet (bool ignoreCaseOfKeyNames)
 }
 
 PropertySet::PropertySet (const PropertySet& other)
-    : fallbackProperties (other.fallbackProperties)
-    , ignoreCaseOfKeys (other.ignoreCaseOfKeys)
 {
     const ScopedLock sl (other.lock);
 
     properties = other.properties;
+    fallbackProperties = other.fallbackProperties;
+    ignoreCaseOfKeys = other.ignoreCaseOfKeys;
 }
 
 PropertySet::PropertySet (PropertySet&& other)
-    : fallbackProperties (other.fallbackProperties)
-    , ignoreCaseOfKeys (other.ignoreCaseOfKeys)
 {
     const ScopedLock sl (other.lock);
 
     properties = std::move (other.properties);
+    fallbackProperties = other.fallbackProperties;
+    ignoreCaseOfKeys = other.ignoreCaseOfKeys;
 }
 
 PropertySet& PropertySet::operator= (const PropertySet& other)
 {
-    {
-        const ScopedLock sl1 (lock);
-        const ScopedLock sl2 (other.lock);
-
-        properties = other.properties;
-    }
-
-    fallbackProperties = other.fallbackProperties;
-    ignoreCaseOfKeys = other.ignoreCaseOfKeys;
-
-    propertyChanged();
-    return *this;
+    return this == &other ? *this : assign (other);
 }
 
 PropertySet& PropertySet::operator= (PropertySet&& other)
 {
+    return this == &other ? *this : assign (std::move (other));
+}
+
+PropertySet& PropertySet::assign (PropertySet snapshot)
+{
+    const auto circular = wouldCreateCycle (snapshot.fallbackProperties);
+
     {
-        const ScopedLock sl1 (lock);
-        const ScopedLock sl2 (other.lock);
-
-        properties = std::move (other.properties);
+        const ScopedLock sl (lock);
+        properties = std::move (snapshot.properties);
+        fallbackProperties = circular ? nullptr : snapshot.fallbackProperties;
+        ignoreCaseOfKeys = snapshot.ignoreCaseOfKeys;
     }
-
-    fallbackProperties = other.fallbackProperties;
-    ignoreCaseOfKeys = other.ignoreCaseOfKeys;
 
     propertyChanged();
     return *this;
@@ -212,15 +205,29 @@ bool PropertySet::containsKey (StringRef keyName) const noexcept
 
 void PropertySet::addAllPropertiesFrom (const PropertySet& source)
 {
-    const ScopedLock sl (source.getLock());
+    if (this == &source)
+        return;
 
-    for (int i = 0; i < source.properties.size(); ++i)
-        setValue (source.properties.getAllKeys()[i],
-                  source.properties.getAllValues()[i]);
+    const PropertySet snapshot (source);
+    for (int i = 0; i < snapshot.properties.size(); ++i)
+        setValue (snapshot.properties.getAllKeys()[i],
+                  snapshot.properties.getAllValues()[i]);
+}
+
+bool PropertySet::wouldCreateCycle (const PropertySet* fallback) const noexcept
+{
+    for (auto* current = fallback; current != nullptr; current = current->getFallbackPropertySet())
+        if (current == this)
+            return true;
+
+    return false;
 }
 
 void PropertySet::setFallbackPropertySet (PropertySet* fallbackProperties_) noexcept
 {
+    if (wouldCreateCycle (fallbackProperties_))
+        return;
+
     const ScopedLock sl (lock);
     fallbackProperties = fallbackProperties_;
 }
@@ -244,7 +251,8 @@ std::unique_ptr<XmlElement> PropertySet::createXml (const String& nodeName) cons
 void PropertySet::restoreFromXml (const XmlElement& xml)
 {
     const ScopedLock sl (lock);
-    clear();
+    const bool hadProperties = properties.size() > 0;
+    properties.clear();
 
     for (auto* e : xml.getChildWithTagNameIterator ("VALUE"))
     {
@@ -256,7 +264,7 @@ void PropertySet::restoreFromXml (const XmlElement& xml)
         }
     }
 
-    if (properties.size() > 0)
+    if (hadProperties || properties.size() > 0)
         propertyChanged();
 }
 

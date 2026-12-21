@@ -174,6 +174,14 @@ TEST_F (TextDiffTests, SingleCharacterChanges)
     EXPECT_EQ (diff6.appliedTo ("x"), "xxx");
 }
 
+TEST_F (TextDiffTests, LargeSuffixCanSpanTheEntireShorterString)
+{
+    const auto suffix = String::repeatedString ("abc", 1500);
+    const auto longer = "prefix" + suffix;
+    EXPECT_EQ (TextDiff (longer, suffix).appliedTo (longer), suffix);
+    EXPECT_EQ (TextDiff (suffix, longer).appliedTo (suffix), longer);
+}
+
 TEST_F (TextDiffTests, RandomStringDiffs)
 {
     auto r = Random();

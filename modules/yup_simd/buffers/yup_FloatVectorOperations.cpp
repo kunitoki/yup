@@ -1612,12 +1612,6 @@ Type dotProduct (const Type* src1, const Type* src2, Size num) noexcept
 }
 
 template <typename Type, typename Size>
-Type rms (const Type* src, Size num) noexcept
-{
-    return num > 0 ? static_cast<Type> (std::sqrt (sumSquares (src, num) / static_cast<Type> (num))) : Type {};
-}
-
-template <typename Type, typename Size>
 Type maxAbs (const Type* src, Size num) noexcept
 {
     if (num <= 0)
@@ -1670,6 +1664,34 @@ Type maxAbs (const Type* src, Size num) noexcept
 
     return result;
 #endif
+}
+
+template <typename Type, typename Size>
+Type rms (const Type* src, Size num) noexcept
+{
+    if (num <= 0)
+        return {};
+
+    const auto meanSquare = sumSquares (src, num) / static_cast<Type> (num);
+
+    if (std::isnormal (meanSquare) || std::isnan (meanSquare))
+        return std::sqrt (meanSquare);
+
+    // A representable RMS can have an unrepresentable sum of squares.
+    const auto peak = maxAbs (src, num);
+
+    if (peak == 0 || ! std::isfinite (peak))
+        return peak;
+
+    double sum = 0;
+
+    for (Size i = 0; i < num; ++i)
+    {
+        const auto scaled = static_cast<double> (src[i]) / peak;
+        sum += scaled * scaled;
+    }
+
+    return static_cast<Type> (peak * std::sqrt (sum / static_cast<double> (num)));
 }
 
 template <typename Size>
@@ -1777,29 +1799,21 @@ void encodeMidSide (float* mid, float* side, const float* left, const float* rig
 {
     Size i = 0;
 
-#if YUP_USE_SSE_INTRINSICS
-    const __m128 half = _mm_set1_ps (0.5f);
+#if ! defined(XSIMD_NO_SUPPORTED_ARCHITECTURE)
+    using Batch = xsimd::batch<float>;
+    constexpr auto width = static_cast<Size> (Batch::size);
+    const Batch half (0.5f), one (1.0f);
 
-    for (; i + 4 <= num; i += 4)
+    for (; num - i >= width; i += width)
     {
-        const __m128 l = _mm_loadu_ps (left + i);
-        const __m128 r = _mm_loadu_ps (right + i);
-        const __m128 m = _mm_mul_ps (_mm_add_ps (l, r), half);
-        const __m128 s = _mm_mul_ps (_mm_sub_ps (l, r), half);
-        _mm_storeu_ps (mid + i, m);
-        _mm_storeu_ps (side + i, s);
-    }
-#elif YUP_USE_ARM_NEON
-    const float32x4_t half = vdupq_n_f32 (0.5f);
-
-    for (; i + 4 <= num; i += 4)
-    {
-        const float32x4_t l = vld1q_f32 (left + i);
-        const float32x4_t r = vld1q_f32 (right + i);
-        const float32x4_t m = vmulq_f32 (vaddq_f32 (l, r), half);
-        const float32x4_t s = vmulq_f32 (vsubq_f32 (l, r), half);
-        vst1q_f32 (mid + i, m);
-        vst1q_f32 (side + i, s);
+        const auto l = Batch::load_unaligned (left + i);
+        const auto r = Batch::load_unaligned (right + i);
+        // Halve before combining only where the sum or difference could overflow.
+        const auto large = xsimd::max (xsimd::abs (l), xsimd::abs (r)) > Batch (std::numeric_limits<float>::max() * 0.5f);
+        const auto pre = xsimd::select (large, half, one);
+        const auto post = xsimd::select (large, one, half);
+        ((l * pre + r * pre) * post).store_unaligned (mid + i);
+        ((l * pre - r * pre) * post).store_unaligned (side + i);
     }
 #endif
 
@@ -1807,8 +1821,8 @@ void encodeMidSide (float* mid, float* side, const float* left, const float* rig
     {
         const float l = left[i];
         const float r = right[i];
-        mid[i] = (l + r) * 0.5f;
-        side[i] = (l - r) * 0.5f;
+        mid[i] = std::midpoint (l, r);
+        side[i] = std::midpoint (l, -r);
     }
 }
 
@@ -1844,7 +1858,12 @@ void decodeMidSide (float* left, float* right, const float* mid, const float* si
     }
 }
 
-template <typename Size>
+#if ! defined(XSIMD_NO_SUPPORTED_ARCHITECTURE)
+template <typename Type>
+constexpr bool hasNativeBatch = xsimd::types::has_simd_register<Type, xsimd::default_arch>::value;
+#endif
+
+template <typename Size, typename Accumulator = double>
 double computeCorrelation (const float* a, const float* b, Size num) noexcept
 {
     if (num == 0)
@@ -1855,50 +1874,26 @@ double computeCorrelation (const float* a, const float* b, Size num) noexcept
     double sumAB = 0.0;
     Size i = 0;
 
-#if YUP_USE_SSE_INTRINSICS
-    __m128 sumA = _mm_setzero_ps();
-    __m128 sumB = _mm_setzero_ps();
-    __m128 sumABv = _mm_setzero_ps();
-
-    for (; i + 4 <= num; i += 4)
+#if ! defined(XSIMD_NO_SUPPORTED_ARCHITECTURE)
+    if constexpr (hasNativeBatch<Accumulator>)
     {
-        __m128 av = _mm_loadu_ps (a + i);
-        __m128 bv = _mm_loadu_ps (b + i);
-        sumA = _mm_add_ps (sumA, _mm_mul_ps (av, av));
-        sumB = _mm_add_ps (sumB, _mm_mul_ps (bv, bv));
-        sumABv = _mm_add_ps (sumABv, _mm_mul_ps (av, bv));
+        using Batch = xsimd::batch<Accumulator>;
+        constexpr auto width = static_cast<Size> (Batch::size);
+        Batch aa (0.0), bb (0.0), ab (0.0);
+
+        for (; num - i >= width; i += width)
+        {
+            const auto av = Batch::load_unaligned (a + i);
+            const auto bv = Batch::load_unaligned (b + i);
+            aa += av * av;
+            bb += bv * bv;
+            ab += av * bv;
+        }
+
+        sumA2 = xsimd::reduce_add (aa);
+        sumB2 = xsimd::reduce_add (bb);
+        sumAB = xsimd::reduce_add (ab);
     }
-
-    alignas (16) float temp[4];
-    _mm_store_ps (temp, sumA);
-    sumA2 += temp[0] + temp[1] + temp[2] + temp[3];
-    _mm_store_ps (temp, sumB);
-    sumB2 += temp[0] + temp[1] + temp[2] + temp[3];
-    _mm_store_ps (temp, sumABv);
-    sumAB += temp[0] + temp[1] + temp[2] + temp[3];
-
-#elif YUP_USE_ARM_NEON
-    float32x4_t sumA = vdupq_n_f32 (0.0f);
-    float32x4_t sumB = vdupq_n_f32 (0.0f);
-    float32x4_t sumABv = vdupq_n_f32 (0.0f);
-
-    for (; i + 4 <= num; i += 4)
-    {
-        float32x4_t av = vld1q_f32 (a + i);
-        float32x4_t bv = vld1q_f32 (b + i);
-        sumA = vmlaq_f32 (sumA, av, av);
-        sumB = vmlaq_f32 (sumB, bv, bv);
-        sumABv = vmlaq_f32 (sumABv, av, bv);
-    }
-
-    alignas (16) float temp[4];
-    vst1q_f32 (temp, sumA);
-    sumA2 += temp[0] + temp[1] + temp[2] + temp[3];
-    vst1q_f32 (temp, sumB);
-    sumB2 += temp[0] + temp[1] + temp[2] + temp[3];
-    vst1q_f32 (temp, sumABv);
-    sumAB += temp[0] + temp[1] + temp[2] + temp[3];
-
 #endif
 
     for (; i < num; ++i)
@@ -1915,11 +1910,6 @@ double computeCorrelation (const float* a, const float* b, Size num) noexcept
 
     return sumAB / std::sqrt (sumA2 * sumB2);
 }
-
-#if ! defined(XSIMD_NO_SUPPORTED_ARCHITECTURE)
-template <typename Type>
-constexpr bool hasNativeBatch = xsimd::types::has_simd_register<Type, xsimd::default_arch>::value;
-#endif
 
 // x * y + z, x * y - z and z - x * y: fused on xsimd batches where the hardware has FMA (one rounding instead
 // of two), plain arithmetic on scalars so targets without FMA never fall into a software std::fma.

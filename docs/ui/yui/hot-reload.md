@@ -45,6 +45,12 @@ tells its listeners. A
 [`YuiView`](documents.md#showing-a-document) owns a document and its
 loader, and shows the root after every load.
 
+The document must outlive its loader. A document listener can release the
+loader during a load: no further loader callbacks run, and a load interrupted
+before reaching the document returns a failure. Destroying a loader removes
+only its own asset reader, not a replacement installed by another loader or
+by `setAssetReader()`.
+
 ## Watching for changes
 
 `setWatching (true)` watches the folders of the main file and of every file it
@@ -178,6 +184,17 @@ yup_standalone_app (
 loader.loadResource ("ui.yui", yup::MyAppUi_find);
 ```
 
+For large shipped interfaces, add `PRECOMPILE` before `FILES` in the CMake
+call above. The host tool parses each listed document and merges its imports
+into a binary `DataTree`. The same `loadResource` call skips parsing, but
+still creates components and evaluates bindings. List runtime `PageSlot`
+documents in `FILES` too. They load separately when opened.
+
+Precompiled resources omit the source text and source map. `getLoadedText`
+returns no text for them, diagnostics lack source positions, and overriding
+an already merged import has no effect. Use `loadFile` or leave `PRECOMPILE`
+off while editing. Rebuild the resources when updating YUP.
+
 | Argument | Embeds | Found as |
 | --- | --- | --- |
 | `FILES` | The `.yui` files, the imported ones included. | `ui.yui`, `parts/style.yui` |
@@ -185,8 +202,7 @@ loader.loadResource ("ui.yui", yup::MyAppUi_find);
 | `SHADERS` | The fragment of a `shader` block, compiled when the application is built. | `fx/crt.frag.ysl` |
 | `MATERIAL_SHADERS` | The material of a `shader` block, compiled for both tiers of the renderer. | `fx/hologram.glsl.raster.ysl`, `fx/hologram.glsl.full.ysl` |
 
-- Nothing is followed: every file a document imports or reads has to be
-  listed.
+- List every file a document imports or reads.
 - The GLSL of a shader is not embedded. The document keeps naming the source,
   and finds the compiled bundle first, so the shipped binary compiles nothing
   and needs no shader transpiler.

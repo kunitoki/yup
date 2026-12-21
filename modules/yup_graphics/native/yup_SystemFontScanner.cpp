@@ -85,7 +85,7 @@ const std::vector<SystemFontFace>& getAllSystemFontFaces()
             if (! folder.isDirectory())
                 continue;
 
-            for (const auto& file : folder.findChildFiles (File::findFiles, true, "*.ttf;*.otf;*.ttc;*.otc;*.TTF;*.OTF;*.TTC;*.OTC"))
+            for (const auto& file : folder.findChildFiles (File::findFiles, true, "*.ttf;*.otf;*.ttc;*.otc;*.TTF;*.OTF;*.TTC;*.OTC", File::FollowSymlinks::noCycles))
                 addFacesOfFile (file, faces);
         }
 

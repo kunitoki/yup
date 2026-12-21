@@ -72,7 +72,16 @@ AudioParameter::~AudioParameter()
 
 void AudioParameter::addChangeQueue (ParameterChangeQueue& queue, int index)
 {
-    changeQueues.push_back ({ &queue, index });
+    const auto existing = std::find_if (changeQueues.begin(), changeQueues.end(), [&queue] (const auto& registration)
+    {
+        return registration.queue == &queue;
+    });
+    if (existing == changeQueues.end())
+        changeQueues.push_back ({ &queue, index });
+    else
+        existing->index = index;
+
+    paramIndex = changeQueues.front().index;
 }
 
 void AudioParameter::removeChangeQueue (ParameterChangeQueue& queue)
@@ -81,6 +90,7 @@ void AudioParameter::removeChangeQueue (ParameterChangeQueue& queue)
     {
         return registration.queue == &queue;
     });
+    paramIndex = changeQueues.empty() ? -1 : changeQueues.front().index;
 }
 
 //==============================================================================

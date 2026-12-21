@@ -191,11 +191,6 @@ double plainToVST3NoteExpression (NoteExpression::Type type, float plain)
 
 //==============================================================================
 
-Vst::ParamID getVST3ParameterID (const AudioParameter::Ptr& parameter)
-{
-    return static_cast<Vst::ParamID> (parameter->getHostParameterID());
-}
-
 constexpr int vst3WrapperStateMagic = 0x33535659; // "YVS3"
 constexpr int vst3WrapperStateVersion = 1;
 
@@ -933,7 +928,7 @@ public:
 
         if (const auto parameter = editor->getParameterAt (position - editor->getPosition()))
         {
-            resultTag = getVST3ParameterID (parameter);
+            resultTag = processor->getHostParameterID (*parameter);
             return kResultTrue;
         }
 
@@ -950,7 +945,7 @@ public:
         if (handler == nullptr)
             return false;
 
-        const auto tag = getVST3ParameterID (parameter);
+        const Vst::ParamID tag = processor->getHostParameterID (*parameter);
         IPtr<Vst::IContextMenu> menu (handler->createContextMenu (this, &tag), false);
         if (menu == nullptr)
             return false;
@@ -1474,7 +1469,7 @@ public:
         if (! isPositiveAndBelow (parameterIndex, static_cast<int> (parameters.size())))
             return kResultFalse;
 
-        id = getVST3ParameterID (parameters[parameterIndex]);
+        id = processor->getHostParameterID (*parameters[parameterIndex]);
         return kResultOk;
     }
 
@@ -1763,7 +1758,7 @@ private:
                 parameter->getNumSteps(),        // step count
                 parameter->getNormalizedValue(), // normalized value
                 flags,                           // flags
-                getVST3ParameterID (parameter),  // tag
+                processor->getHostParameterID (*parameter),  // tag
                 Vst::kRootUnitId,                // unit
                 nullptr);                        // short title
 
@@ -1851,12 +1846,12 @@ private:
             processor->removeListener (this);
     }
 
-    void parameterValueChanged (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterValueChanged (const AudioParameter::Ptr& parameter, int) override
     {
-        if (! isValidProcessorParameterIndex (indexInContainer))
+        if (! ownsParameter (*parameter))
             return;
 
-        const auto tag = getVST3ParameterID (parameter);
+        const auto tag = processor->getHostParameterID (*parameter);
         const auto normalizedValue = static_cast<Vst::ParamValue> (parameter->getNormalizedValue());
 
         if (parameter->isReadOnly())
@@ -1868,23 +1863,23 @@ private:
             Vst::EditController::performEdit (tag, normalizedValue);
     }
 
-    void parameterGestureBegin (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterGestureBegin (const AudioParameter::Ptr& parameter, int) override
     {
-        if (isValidProcessorParameterIndex (indexInContainer)
+        if (ownsParameter (*parameter)
             && parameter->isAutomatable()
             && ! parameter->isReadOnly())
         {
-            Vst::EditController::beginEdit (getVST3ParameterID (processor->getParameters()[indexInContainer]));
+            Vst::EditController::beginEdit (processor->getHostParameterID (*parameter));
         }
     }
 
-    void parameterGestureEnd (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterGestureEnd (const AudioParameter::Ptr& parameter, int) override
     {
-        if (isValidProcessorParameterIndex (indexInContainer)
+        if (ownsParameter (*parameter)
             && parameter->isAutomatable()
             && ! parameter->isReadOnly())
         {
-            Vst::EditController::endEdit (getVST3ParameterID (processor->getParameters()[indexInContainer]));
+            Vst::EditController::endEdit (processor->getHostParameterID (*parameter));
         }
     }
 
@@ -1896,7 +1891,7 @@ private:
         for (const auto& parameter : processor->getParameters())
         {
             Vst::EditController::setParamNormalized (
-                getVST3ParameterID (parameter),
+                processor->getHostParameterID (*parameter),
                 static_cast<Vst::ParamValue> (parameter->getNormalizedValue()));
         }
 
@@ -1934,10 +1929,9 @@ private:
             setDirty (true);
     }
 
-    bool isValidProcessorParameterIndex (int indexInContainer) const
+    bool ownsParameter (const AudioParameter& parameter) const
     {
-        return processor != nullptr
-            && isPositiveAndBelow (indexInContainer, static_cast<int> (processor->getParameters().size()));
+        return processor != nullptr && processor->getParameterIndex (parameter) >= 0;
     }
 
     WrapperWindowing windowing;

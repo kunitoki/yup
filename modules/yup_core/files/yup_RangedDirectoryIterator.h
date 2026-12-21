@@ -140,7 +140,7 @@ public:
                              bool isRecursive,
                              const String& wildCard = "*",
                              int whatToLookFor = File::findFiles,
-                             File::FollowSymlinks followSymlinks = File::FollowSymlinks::yes);
+                             File::FollowSymlinks followSymlinks = File::FollowSymlinks::noCycles);
 
     /** Returns true if both iterators are in their end/sentinel state,
         otherwise returns false.

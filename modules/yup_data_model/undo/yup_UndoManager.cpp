@@ -132,7 +132,7 @@ bool UndoManager::perform (UndoableAction::Ptr action)
 {
     jassert (action != nullptr);
 
-    if (! isEnabled())
+    if (action == nullptr || ! isEnabled())
         return false;
 
     // Ensure timer is started if MessageManager is now available and we're enabled
@@ -173,7 +173,7 @@ void UndoManager::beginNewTransaction (StringRef transactionName)
     if (currentTransaction == nullptr)
         currentTransaction = new Transaction (transactionName);
 
-    else if (currentTransaction->isValid())
+    else
         currentTransaction->setTransactionName (transactionName);
 }
 
@@ -242,7 +242,7 @@ bool UndoManager::redo()
 void UndoManager::clear()
 {
     nextUndoAction = -1;
-    nextRedoAction = -1;
+    nextRedoAction = 0;
 
     undoHistory.clearQuick();
     currentTransaction.reset();
@@ -267,9 +267,7 @@ void UndoManager::setEnabled (bool shouldBeEnabled)
             if (actionGroupThreshold > RelativeTime())
                 stopTimer();
 
-            flushCurrentTransaction();
-
-            undoHistory.clear();
+            clear();
         }
     }
 }
@@ -283,7 +281,7 @@ bool UndoManager::isEnabled() const
 
 void UndoManager::timerCallback()
 {
-    beginNewTransaction();
+    flushCurrentTransaction();
 }
 
 //==============================================================================
@@ -292,7 +290,8 @@ bool UndoManager::internalPerform (UndoableActionState stateToPerform)
 {
     flushCurrentTransaction();
 
-    auto actionIndex = (stateToPerform == UndoableActionState::Undo) ? nextUndoAction : nextRedoAction;
+    const bool undoing = stateToPerform == UndoableActionState::Undo;
+    const int actionIndex = undoing ? nextUndoAction : nextRedoAction;
     if (! isPositiveAndBelow (actionIndex, undoHistory.size()))
         return false;
 
@@ -300,13 +299,17 @@ bool UndoManager::internalPerform (UndoableActionState stateToPerform)
     if (current == nullptr)
         return false;
 
-    auto result = current->perform (stateToPerform);
+    const bool result = current->perform (stateToPerform);
+
+    // Keep failed transactions for their names, but skip them in both directions.
     if (result)
-    {
-        const auto delta = (stateToPerform == UndoableActionState::Undo) ? -1 : 1;
-        nextUndoAction += delta;
-        nextRedoAction += delta;
-    }
+        (undoing ? nextRedoAction : nextUndoAction) = actionIndex;
+
+    auto& next = undoing ? nextUndoAction : nextRedoAction;
+    const int step = undoing ? -1 : 1;
+    next = actionIndex + step;
+    while (isPositiveAndBelow (next, undoHistory.size()) && ! undoHistory[next]->isValid())
+        next += step;
 
     return result;
 }

@@ -306,6 +306,74 @@ TEST_F (ResamplingAudioSourceTests, GetNextAudioBlockBufferResize)
     EXPECT_NO_THROW (resampler->getNextAudioBlock (info2));
 }
 
+TEST_F (ResamplingAudioSourceTests, GrowthPreservesWrappedLookahead)
+{
+    AudioBuffer<float> ramp (2, 256);
+
+    for (int i = 0; i < ramp.getNumSamples(); ++i)
+        for (int ch = 0; ch < 2; ++ch)
+            ramp.setSample (ch, i, static_cast<float> (i + ch));
+
+    for (const auto ratio : { 1.0, 2.0 })
+    {
+        MemoryAudioSource input (ramp, false), referenceInput (ramp, false);
+        ResamplingAudioSource growing (&input, false), reference (&referenceInput, false);
+        growing.prepareToPlay (32, 48000.0);
+        reference.prepareToPlay (128, 48000.0);
+
+        const auto compareBlock = [&] (int size)
+        {
+            AudioBuffer<float> actual (2, size), expected (2, size);
+            growing.getNextAudioBlock (AudioSourceChannelInfo (actual));
+            reference.getNextAudioBlock (AudioSourceChannelInfo (expected));
+            EXPECT_TRUE (actual == expected);
+        };
+
+        compareBlock (31);
+        compareBlock (31);
+        growing.setResamplingRatio (ratio);
+        reference.setResamplingRatio (ratio);
+        compareBlock (ratio == 1.0 ? 64 : 32);
+        compareBlock (16);
+    }
+}
+
+TEST_F (ResamplingAudioSourceTests, EmptyBlockDoesNotReadAhead)
+{
+    resampler->prepareToPlay (32, 48000.0);
+    AudioBuffer<float> output (2, 32);
+    resampler->getNextAudioBlock ({ &output, 0, 0 });
+    EXPECT_FALSE (mockSource->getNextAudioBlockCalled);
+}
+
+TEST_F (ResamplingAudioSourceTests, ReprepareKeepsFilterInSyncWithRatio)
+{
+    AudioBuffer<float> expected (2, 32), actual (2, 32);
+    resampler->setResamplingRatio (2.0);
+    resampler->prepareToPlay (32, 48000.0);
+    resampler->getNextAudioBlock (AudioSourceChannelInfo (expected));
+
+    resampler->setResamplingRatio (1.0);
+    resampler->prepareToPlay (32, 48000.0);
+    resampler->setResamplingRatio (2.0);
+    resampler->getNextAudioBlock (AudioSourceChannelInfo (actual));
+    EXPECT_TRUE (actual == expected);
+}
+
+TEST_F (ResamplingAudioSourceTests, ClearsOnlyActiveRegionOfUnusedChannels)
+{
+    resampler->prepareToPlay (32, 48000.0);
+    AudioBuffer<float> output (3, 32);
+
+    for (int i = 0; i < 32; ++i)
+        output.setSample (2, i, 1.0f);
+
+    resampler->getNextAudioBlock ({ &output, 4, 24 });
+
+    for (int i = 0; i < 32; ++i)
+        EXPECT_EQ (i >= 4 && i < 28 ? 0.0f : 1.0f, output.getSample (2, i));
+}
+
 TEST_F (ResamplingAudioSourceTests, GetNextAudioBlockMultipleChannels)
 {
     auto* source = new MockResamplingAudioSource();

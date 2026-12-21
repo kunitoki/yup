@@ -511,6 +511,10 @@ protected:
     class TouchRecorder final : public Component
     {
     public:
+        void resized() override { layoutBounds = getLocalBounds(); }
+
+        Rectangle<float> layoutBounds;
+
         void paint (Graphics& g) override
         {
             g.setFillColor (Colors::black);
@@ -572,11 +576,11 @@ protected:
         recorder.setBounds (0.0f, 0.0f, 200.0f, 200.0f);
         recorder.setVisible (true);
         recorder.addToDesktop (ComponentNative::Options{}
-                                   .withDecoration (false)
+                                   .withDecoration (decorated)
                                    .withResizableWindow (false)
-                                   .withFocusable (false)
+                                   .withFocusable (decorated)
                                    .withAllowedHighDensityDisplay (false)
-                                   .withTemporaryWindow (true));
+                                   .withTemporaryWindow (! decorated));
 
         auto* native = recorder.getNativeComponent();
 
@@ -637,8 +641,102 @@ protected:
     static constexpr SDL_FingerID fingerId = 4242;
 
     TouchRecorder recorder;
+    bool decorated = false;
     SDL_WindowID windowId = 0;
 };
+
+#if YUP_DESKTOP
+class ComponentNativeFrameBoundsTests : public ComponentNativeTouchThreadTests
+{
+protected:
+    ComponentNativeFrameBoundsTests() { decorated = true; }
+};
+
+TEST_F (ComponentNativeFrameBoundsTests, WindowEventsKeepFrameBoundsAndClientLayout)
+{
+    auto* window = SDL_GetWindowFromID (windowId);
+    ASSERT_NE (window, nullptr);
+    EXPECT_EQ (recorder.getLocalBounds(), recorder.layoutBounds);
+    recorder.setBounds (100, 100, 320, 240);
+    SDL_SyncWindow (window);
+    ASSERT_TRUE (recorder.getNativeComponent()->isDecorated());
+    const auto margins = recorder.getNativeComponent()->getFrameMargins();
+#if YUP_MAC
+    ASSERT_GT (margins.getTop(), 0);
+    EXPECT_EQ (0, margins.getLeft());
+#else
+    if (margins.isZero())
+        GTEST_SKIP() << "window manager does not report decorations";
+#endif
+
+    const auto scale = String (SDL_GetCurrentVideoDriver()) == "wayland" ? 1.0f : SDL_GetDisplayContentScale (SDL_GetDisplayForWindow (window));
+    ASSERT_GT (scale, 0.0f);
+
+    SDL_Event event {};
+    event.window.windowID = windowId;
+    event.window.type = SDL_EVENT_WINDOW_MOVED;
+    event.window.data1 = roundToInt (100 * scale);
+    event.window.data2 = roundToInt (120 * scale);
+    ASSERT_TRUE (SDL_PushEvent (&event));
+    event.window.type = SDL_EVENT_WINDOW_RESIZED;
+    event.window.data1 = roundToInt (400 * scale);
+    event.window.data2 = roundToInt (300 * scale);
+    ASSERT_TRUE (SDL_PushEvent (&event));
+
+    const auto frame = Rectangle<int> (100, 120, 400, 300).enlarged (margins);
+    EXPECT_EQ (frame, recorder.getNativeComponent()->getBounds());
+    EXPECT_EQ (frame.to<float>(), recorder.getBounds());
+    EXPECT_EQ (Rectangle<float> (0, 0, 400, 300), recorder.getLocalBounds());
+
+    recorder.setBounds (frame.translated (10, 20).to<float>());
+    EXPECT_EQ (Point<float> (110, 140), recorder.getPosition());
+    EXPECT_EQ (Rectangle<float> (0, 0, 400, 300), recorder.getLocalBounds());
+}
+
+TEST_F (ComponentNativeFrameBoundsTests, LeavingFullscreenRestoresWindowedClientSize)
+{
+    auto* window = SDL_GetWindowFromID (windowId);
+    ASSERT_NE (window, nullptr);
+    ASSERT_TRUE (SDL_SyncWindow (window));
+    auto* native = recorder.getNativeComponent();
+    const auto size = native->getSize();
+
+    recorder.setFullScreen (true);
+    if (! SDL_SyncWindow (window) || ! native->isFullScreen())
+        GTEST_SKIP() << "fullscreen unavailable";
+
+    recorder.setFullScreen (false);
+    ASSERT_TRUE (SDL_SyncWindow (window));
+    EXPECT_FALSE (native->isFullScreen());
+    EXPECT_EQ (size, native->getSize());
+}
+
+TEST_F (ComponentNativeTouchThreadTests, WindowWithoutMouseFocusDoesNotPollHover)
+{
+    struct MoveFilter final : DesktopInputFilter
+    {
+        bool mouseEventFiltered (InputEventType type, Component& root, const MouseEvent&) override
+        {
+            if (type == InputEventType::mouseMove && &root == target)
+                ++moves;
+
+            return false;
+        }
+
+        Component* target = nullptr;
+        int moves = 0;
+    } filter;
+
+    recorder.getNativeComponent()->setVisible (false);
+    ASSERT_NE (SDL_GetMouseFocus(), SDL_GetWindowFromID (windowId));
+    filter.target = &recorder;
+    Desktop::getInstance()->addInputFilter (&filter);
+    recorder.setPosition ({ 300, 300 });
+    runDispatchLoopUntil (50);
+    Desktop::getInstance()->removeInputFilter (&filter);
+    EXPECT_EQ (0, filter.moves);
+}
+#endif
 
 TEST_F (ComponentNativeTouchThreadTests, TouchFromAnotherThreadIsHandledOnTheMessageThread)
 {

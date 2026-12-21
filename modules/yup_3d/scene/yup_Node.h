@@ -105,9 +105,12 @@ public:
 
 private:
     friend class NodePoolBase;
+    template <class>
+    friend class NodePool;
 
     Entity entity;
     uint64 typeId = 0;
+    bool attaching = false;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Node)
 };

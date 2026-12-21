@@ -73,6 +73,11 @@ the binding-map sidecar via reflection, and compiles. It is only available when
 at runtime. All backend targets are supported, including WGSL via the built-in
 GLSL→WGSL direct transpiler.
 
+If you use `ShaderCache` directly, `generateCacheKey()` preserves the order of
+`TranspileOptions::includePaths`: the first matching header wins. The cache
+does not track files on disk. After editing, adding or removing a header, call
+`remove(key)` for each affected shader or `clear()` before recompiling.
+
 ```cpp
 #if YUP_ENABLE_SHADER_TRANSPILER
 auto result = GpuPipeline::compileFromGlsl (ctx, vertexGlsl, fragmentGlsl, options);

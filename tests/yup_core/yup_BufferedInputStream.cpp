@@ -143,6 +143,34 @@ protected:
     }
 };
 
+TEST_F (BufferedInputStreamTests, SequentialReadsDoNotRequireASeekableSource)
+{
+    struct SequentialStream : MemoryInputStream
+    {
+        using MemoryInputStream::MemoryInputStream;
+        bool setPosition (int64) override { return false; }
+    };
+
+    MemoryBlock data (600, true);
+    data[599] = 42;
+    SequentialStream input (data, false);
+    BufferedInputStream stream (input, 256);
+    stream.skipNextBytes (599);
+    EXPECT_EQ (stream.readByte(), 42);
+    EXPECT_FALSE (stream.setPosition (0));
+    EXPECT_EQ (stream.getPosition(), 600);
+}
+
+TEST_F (BufferedInputStreamTests, SeekingToEndImmediatelyReportsExhaustion)
+{
+    MemoryInputStream input ("abcd", 4, false);
+    BufferedInputStream stream (input, 64);
+    ASSERT_TRUE (stream.setPosition (4));
+    EXPECT_TRUE (stream.isExhausted());
+    EXPECT_FALSE (stream.setPosition (-1));
+    EXPECT_EQ (stream.getPosition(), 4);
+}
+
 TEST_F (BufferedInputStreamTests, InitialStateIsAtStart)
 {
     const MemoryBlock data ("hello", 5);

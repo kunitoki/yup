@@ -45,8 +45,7 @@ struct YAMLFormatter
     //==============================================================================
     static bool isYamlReservedWord (const String& s)
     {
-        // Core-schema null/boolean spellings, plus the YAML 1.1 boolean spellings which
-        // we quote defensively so that other tools never misread them.
+        // Quote every spelling that resolveScalar reads as null or a boolean.
         static const char* const reservedWords[] = { "true", "false", "null", "yes", "no", "on", "off", "y", "n", "~" };
 
         for (auto* word : reservedWords)
@@ -663,8 +662,17 @@ struct YAMLParser
 
     static String stripInlineComment (const String& text)
     {
-        const int index = text.indexOf (" #");
-        return index >= 0 ? text.substring (0, index) : text;
+        bool separated = false;
+
+        for (auto p = text.getCharPointer(); ! p.isEmpty(); ++p)
+        {
+            if (separated && *p == '#')
+                return String (text.getCharPointer(), p).trimEnd();
+
+            separated = *p == ' ' || *p == '\t';
+        }
+
+        return text;
     }
 
     static int findKeySeparator (const String& text, bool& wasQuoted)
@@ -710,10 +718,10 @@ struct YAMLParser
         while (i < len)
         {
             // A comment ends the line: a colon inside it separates nothing
-            if (text[i] == '#' && (i == 0 || text[i - 1] == ' '))
+            if (text[i] == '#' && (i == 0 || text[i - 1] == ' ' || text[i - 1] == '\t'))
                 return -1;
 
-            if (text[i] == ':' && (i + 1 >= len || text[i + 1] == ' '))
+            if (text[i] == ':' && (i + 1 >= len || text[i + 1] == ' ' || text[i + 1] == '\t'))
                 return i;
 
             ++i;
@@ -952,21 +960,15 @@ struct YAMLParser
         return keyText;
     }
 
-    static String stripAnchor (String& text)
+    static String stripAnchor (String& text, int lineNumber)
     {
-        const int spaceIndex = text.indexOfChar (' ');
-        String name;
+        const int spaceIndex = text.indexOfAnyOf (" \t");
+        const auto name = text.substring (1, spaceIndex < 0 ? text.length() : spaceIndex);
 
-        if (spaceIndex >= 0)
-        {
-            name = text.substring (1, spaceIndex);
-            text = text.substring (spaceIndex + 1).trimStart();
-        }
-        else
-        {
-            name = text.substring (1);
-            text = {};
-        }
+        if (name.isEmpty())
+            throwErrorStatic ("Missing anchor name", lineNumber);
+
+        text = spaceIndex < 0 ? String() : text.substring (spaceIndex + 1).trimStart();
 
         return name;
     }
@@ -1095,24 +1097,40 @@ struct YAMLParser
             return true;
         }
 
-        if (s.length() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
+        const bool hex = s.startsWithIgnoreCase ("0x");
+        const bool octal = s.startsWithIgnoreCase ("0o");
+
+        if (s.containsChar ('_'))
         {
-            const auto digits = s.substring (2).removeCharacters ("_");
+            const auto isDigit = [hex, octal] (yup_wchar c)
+            {
+                const auto digit = CharacterFunctions::getHexDigitValue (c);
+                return digit >= 0 && digit < (hex ? 16 : octal ? 8 : 10);
+            };
 
-            if (digits.isEmpty() || ! digits.containsOnly ("0123456789abcdefABCDEF"))
-                return false;
+            bool previousWasDigit = false;
 
-            return parseIntFromDigits (digits, 16, negative, result);
+            for (auto p = s.getCharPointer(); ! p.isEmpty();)
+            {
+                const auto c = p.getAndAdvance();
+
+                if (c == '_' && (! previousWasDigit || ! isDigit (*p)))
+                    return false;
+
+                previousWasDigit = isDigit (c);
+            }
+
+            s = s.removeCharacters ("_");
         }
 
-        if (s.length() > 2 && s[0] == '0' && (s[1] == 'o' || s[1] == 'O'))
+        if (hex || octal)
         {
-            const auto digits = s.substring (2).removeCharacters ("_");
+            const auto digits = s.substring (2);
 
-            if (digits.isEmpty() || ! digits.containsOnly ("01234567"))
+            if (digits.isEmpty() || ! digits.containsOnly (hex ? "0123456789abcdefABCDEF" : "01234567"))
                 return false;
 
-            return parseIntFromDigits (digits, 8, negative, result);
+            return parseIntFromDigits (digits, hex ? 16 : 8, negative, result);
         }
 
         bool seenDigit = false;
@@ -1123,9 +1141,6 @@ struct YAMLParser
         for (int i = 0; i < len; ++i)
         {
             const auto c = s[i];
-
-            if (c == '_')
-                continue;
 
             if (c >= '0' && c <= '9')
             {
@@ -1142,6 +1157,7 @@ struct YAMLParser
             if ((c == 'e' || c == 'E') && seenDigit && ! seenExponent)
             {
                 seenExponent = true;
+                seenDigit = false;
 
                 if (i + 1 < len && (s[i + 1] == '+' || s[i + 1] == '-'))
                     ++i;
@@ -1155,26 +1171,13 @@ struct YAMLParser
         if (! seenDigit)
             return false;
 
-        if (seenExponent)
-        {
-            int last = len - 1;
-
-            while (last >= 0 && s[last] == '_')
-                --last;
-
-            if (last < 0 || ! (s[last] >= '0' && s[last] <= '9'))
-                return false;
-        }
-
-        const auto cleaned = s.removeCharacters ("_");
-
         if (seenDot || seenExponent)
         {
-            result = var (negative ? -cleaned.getDoubleValue() : cleaned.getDoubleValue());
+            result = var (negative ? -s.getDoubleValue() : s.getDoubleValue());
             return true;
         }
 
-        return parseIntFromDigits (cleaned, 10, negative, result);
+        return parseIntFromDigits (s, 10, negative, result);
     }
 
     static var resolveScalar (const String& raw)
@@ -1370,13 +1373,7 @@ struct YAMLParser
         if (key.isEmpty())
             throwError ("Invalid map key", lineNumber);
 
-        auto rest = entryText.substring (separatorIndex + 1);
-        int valueIndex = 0;
-
-        while (valueIndex < rest.length() && rest[valueIndex] == ' ')
-            ++valueIndex;
-
-        const auto valueText = rest.substring (valueIndex).trimEnd();
+        const auto valueText = entryText.substring (separatorIndex + 1).trim();
         const bool isMergeKey = (! keyWasQuoted) && (key == "<<");
         const auto value = parseMapValue (valueText, entryIndent, lineNumber, lineIndex);
 
@@ -1429,19 +1426,7 @@ struct YAMLParser
     var parseSequenceItem (const String& itemText, int indent, int lineNumber, int& lineIndex)
     {
         const int itemLine = lineIndex;
-        auto rest = itemText.trimEnd();
-        String anchorName;
-
-        if (rest.startsWithChar ('&'))
-        {
-            anchorName = stripAnchor (rest);
-            rest = rest.trimEnd();
-        }
-
-        const auto item = parseSequenceItemContent (rest, indent, lineNumber, lineIndex);
-
-        if (anchorName.isNotEmpty())
-            addAnchor (anchorName, deepCopy (item, lineNumber), lineNumber);
+        const auto item = parseSequenceItemContent (itemText.trimEnd(), indent, lineNumber, lineIndex);
 
         if (lineIndex == itemLine)
             ++lineIndex;
@@ -1453,31 +1438,22 @@ struct YAMLParser
     {
         const auto rest = itemText;
 
-        if (rest.isEmpty())
+        if (rest.isEmpty() || rest.startsWithChar ('#'))
             return parseNestedBlockValue (indent, lineIndex, lineNumber);
-
-        if (rest.startsWithChar ('#'))
-            return {};
 
         if (rest.startsWithChar ('&'))
         {
             const auto depthScope = enterDepth (lineNumber);
             auto anchoredRest = rest;
-            const auto anchorName = stripAnchor (anchoredRest);
+            const auto anchorName = stripAnchor (anchoredRest, lineNumber);
 
-            var anchored;
-
-            if (anchoredRest.isEmpty())
-                anchored = parseNestedBlockValue (indent, lineIndex, lineNumber);
-            else
-                anchored = parseSequenceItemContent (anchoredRest, indent, lineNumber, lineIndex);
-
+            const auto anchored = parseSequenceItemContent (anchoredRest, indent, lineNumber, lineIndex);
             addAnchor (anchorName, deepCopy (anchored, lineNumber), lineNumber);
             return anchored;
         }
 
         if (rest.startsWithChar ('*'))
-            return getAlias (rest.substring (1).trim(), lineNumber);
+            return getAlias (stripInlineComment (rest).substring (1).trimEnd(), lineNumber);
 
         if (rest.startsWithChar ('{') || rest.startsWithChar ('['))
             return parseFlowValue (rest, lineIndex, lineNumber);
@@ -1656,6 +1632,7 @@ struct YAMLParser
     struct FlowCursor
     {
         Array<yup_wchar> chars;
+        StringArray addedAnchors;
         int index = 0;
 
         explicit FlowCursor (const String& t)
@@ -1676,10 +1653,19 @@ struct YAMLParser
 
         bool eof() const { return index >= chars.size(); }
 
-        void skipSpaces()
+        void skipSeparation()
         {
-            while (peek() == ' ' || peek() == '\t' || peek() == '\n')
-                ++index;
+            for (;;)
+            {
+                while (peek() == ' ' || peek() == '\t' || peek() == '\n')
+                    ++index;
+
+                if (peek() != '#')
+                    return;
+
+                while (! eof() && peek() != '\n')
+                    ++index;
+            }
         }
     };
 
@@ -1688,10 +1674,25 @@ struct YAMLParser
         throw NeedMoreTextException();
     }
 
-    static void skipComment (FlowCursor& cursor)
+    String scanFlowAnchorName (FlowCursor& cursor)
     {
-        while (! cursor.eof() && cursor.peek() != '\n')
-            cursor.get();
+        cursor.get();
+        MemoryOutputStream name;
+
+        while (! cursor.eof())
+        {
+            const auto c = cursor.peek();
+
+            if (CharacterFunctions::isWhitespace (c) || c == ',' || c == '[' || c == ']' || c == '{' || c == '}')
+                break;
+
+            name.appendUTF8Char (cursor.get());
+        }
+
+        if (name.getDataSize() == 0)
+            throwError ("Missing anchor name", flowStartLine);
+
+        return name.toUTF8();
     }
 
     String scanPlainFlowValue (FlowCursor& cursor)
@@ -1728,23 +1729,10 @@ struct YAMLParser
 
     String parseFlowKey (FlowCursor& cursor, bool& wasQuoted)
     {
-        for (;;)
-        {
-            cursor.skipSpaces();
-
-            if (cursor.eof())
-                throwNeedMore();
-
-            if (cursor.peek() == '#')
-            {
-                skipComment (cursor);
-                continue;
-            }
-
-            break;
-        }
-
         const auto c = cursor.peek();
+
+        if (c == '*' || c == '&')
+            throwError ("Aliases and anchors are not supported as map keys", flowStartLine);
 
         if (c == '"' || c == '\'')
         {
@@ -1886,20 +1874,10 @@ struct YAMLParser
 
     var parseFlowValueNode (FlowCursor& cursor)
     {
-        for (;;)
-        {
-            if (cursor.eof())
-                throwNeedMore();
+        cursor.skipSeparation();
 
-            if (cursor.peek() == '#')
-            {
-                skipComment (cursor);
-                cursor.skipSpaces();
-                continue;
-            }
-
-            break;
-        }
+        if (cursor.eof())
+            throwNeedMore();
 
         const auto c = cursor.peek();
 
@@ -1913,21 +1891,15 @@ struct YAMLParser
             return parseFlowQuoted (cursor);
 
         if (c == '*')
-        {
-            cursor.get();
-            return getAlias (scanPlainFlowValue (cursor).trim(), flowStartLine);
-        }
+            return getAlias (scanFlowAnchorName (cursor), flowStartLine);
 
         if (c == '&')
         {
-            cursor.get();
-            const auto name = scanPlainFlowValue (cursor).trim();
-
-            if (name.isEmpty())
-                throwError ("Missing anchor name", flowStartLine);
-
+            const auto depthScope = enterDepth (flowStartLine);
+            const auto name = scanFlowAnchorName (cursor);
             const auto anchored = parseFlowValueNode (cursor);
             addAnchor (name, deepCopy (anchored, flowStartLine), flowStartLine);
+            cursor.addedAnchors.add (name);
             return anchored;
         }
 
@@ -1949,7 +1921,7 @@ struct YAMLParser
 
         for (;;)
         {
-            cursor.skipSpaces();
+            cursor.skipSeparation();
 
             if (cursor.eof())
                 throwNeedMore();
@@ -1966,13 +1938,15 @@ struct YAMLParser
             if (key.isEmpty())
                 throwError ("Invalid map key", flowStartLine);
 
-            cursor.skipSpaces();
+            cursor.skipSeparation();
+
+            if (cursor.eof())
+                throwNeedMore();
 
             if (cursor.peek() != ':')
                 throwError ("Expected ':' in flow mapping", flowStartLine);
 
             cursor.get();
-            cursor.skipSpaces();
 
             const auto value = parseFlowValueNode (cursor);
 
@@ -1981,15 +1955,7 @@ struct YAMLParser
             else
                 resultObject->setProperty (Identifier (key), value);
 
-            cursor.skipSpaces();
-
-            if (cursor.eof())
-                throwNeedMore();
-
-            if (cursor.peek() == '#')
-                skipComment (cursor);
-
-            cursor.skipSpaces();
+            cursor.skipSeparation();
 
             if (cursor.eof())
                 throwNeedMore();
@@ -2020,7 +1986,7 @@ struct YAMLParser
 
         for (;;)
         {
-            cursor.skipSpaces();
+            cursor.skipSeparation();
 
             if (cursor.eof())
                 throwNeedMore();
@@ -2032,15 +1998,7 @@ struct YAMLParser
             }
 
             destArray->add (parseFlowValueNode (cursor));
-            cursor.skipSpaces();
-
-            if (cursor.eof())
-                throwNeedMore();
-
-            if (cursor.peek() == '#')
-                skipComment (cursor);
-
-            cursor.skipSpaces();
+            cursor.skipSeparation();
 
             if (cursor.eof())
                 throwNeedMore();
@@ -2066,6 +2024,7 @@ struct YAMLParser
         flowStartLine = lineNumber;
 
         const int startLineIndex = lineIndex;
+        const int initialCopiedNodes = copiedNodes;
         int linesToAppend = 1;
 
         for (;;)
@@ -2088,6 +2047,12 @@ struct YAMLParser
             {
                 if (lineIndex + 1 >= lines.size())
                     throwError ("Unterminated flow collection", lineNumber);
+
+                // The next attempt replays the entire collection, including aliases.
+                for (const auto& name : cursor.addedAnchors)
+                    anchors.remove (name);
+
+                copiedNodes = initialCopiedNodes;
 
                 // Growing the batch geometrically keeps re-parsing linear in the collection size
                 const int count = jmin (linesToAppend, lines.size() - lineIndex - 1);
@@ -2187,31 +2152,22 @@ struct YAMLParser
     //==============================================================================
     var parseMapValue (const String& valueText, int entryIndent, int lineNumber, int& lineIndex)
     {
-        if (valueText.isEmpty())
+        if (valueText.isEmpty() || valueText.startsWithChar ('#'))
             return parseNestedBlockValue (entryIndent, lineIndex, lineNumber);
-
-        if (valueText.startsWithChar ('#'))
-            return {};
 
         if (valueText.startsWithChar ('&'))
         {
             const auto depthScope = enterDepth (lineNumber);
             auto rest = valueText;
-            const auto anchorName = stripAnchor (rest);
+            const auto anchorName = stripAnchor (rest, lineNumber);
 
-            var anchored;
-
-            if (rest.isEmpty())
-                anchored = parseNestedBlockValue (entryIndent, lineIndex, lineNumber);
-            else
-                anchored = parseMapValue (rest, entryIndent, lineNumber, lineIndex);
-
+            const auto anchored = parseMapValue (rest, entryIndent, lineNumber, lineIndex);
             addAnchor (anchorName, deepCopy (anchored, lineNumber), lineNumber);
             return anchored;
         }
 
         if (valueText.startsWithChar ('*'))
-            return getAlias (valueText.substring (1).trim(), lineNumber);
+            return getAlias (stripInlineComment (valueText).substring (1).trimEnd(), lineNumber);
 
         if (valueText.startsWithChar ('|') || valueText.startsWithChar ('>'))
             return parseBlockScalar (valueText, lineNumber, entryIndent, lineIndex);

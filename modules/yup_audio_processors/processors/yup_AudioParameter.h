@@ -350,8 +350,8 @@ public:
     /**
         Returns the host-facing automation ID for this parameter.
 
-        If no explicit ID was provided, this returns the parameter's index assigned
-        by AudioProcessor::addParameter(), preserving the legacy index-based mapping.
+        Without an explicit ID this uses the first registered owner's index.
+        For shared parameters use AudioProcessorBase::getHostParameterID().
     */
     uint32 getHostParameterID() const noexcept
     {
@@ -362,7 +362,7 @@ public:
 
     //==============================================================================
 
-    /** Returns the index of this parameter in its container. */
+    /** Returns the first registered owner's index. For shared parameters use AudioProcessorBase::getParameterIndex(). */
     int getIndexInContainer() const { return paramIndex; }
 
     /** Sets the index of this parameter in its container. */
