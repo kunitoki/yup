@@ -67,3 +67,26 @@ def test_python_transport_message_handler_can_be_called():
     transport.handler({ "jsonrpc": "2.0", "method": "notifications/test" })
 
     assert received[0]["method"] == "notifications/test"
+
+#==================================================================================================
+
+def test_server_releases_python_transport_and_invalidates_retained_handler():
+    server = yup.ai.MCPServer()
+    first = QueueTransport()
+    second = QueueTransport()
+
+    assert server.start(first).wasOk()
+    assert first.connected
+    assert server.start(second).wasOk()
+    assert not first.connected
+
+    request = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    first.handler(request)
+    assert not second.sent_messages
+    second.handler(request)
+    assert second.sent_messages[0]["id"] == 1
+
+    del server
+    assert not second.connected
+    second.handler(request)
+    assert len(second.sent_messages) == 1

@@ -77,6 +77,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed lost seeks and loop position overflow in `MemoryAudioSource`, and dropped samples when `ResamplingAudioSource` grows its buffer.
 - Fixed `Synthesiser` dispatching MIDI outside the render region, releasing held notes on sostenuto release and clearing sustain on unrelated channels.
 
+### Python Bindings
+
+- Fixed script scopes and tracebacks, failed runtime replacements, lost 64-bit integers and empty arrays, and a deadlock when stopping an MCP server during a Python callback.
+
 ---
 
 ## [3.0.0] - 2026-12-15

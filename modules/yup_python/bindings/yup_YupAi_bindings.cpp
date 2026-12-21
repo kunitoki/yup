@@ -49,7 +49,26 @@ public:
     }
 };
 
-class PyMCPTransport : public MCPTransport
+// Dispatch copies handlers under the server mutex, before the worker can take the GIL.
+std::shared_ptr<py::function> shareAiCallback (py::function function)
+{
+    return { new py::function (std::move (function)), [] (py::function* callback)
+    {
+        py::gil_scoped_acquire gil;
+        delete callback;
+    } };
+}
+
+LLMTool::Handler makePythonToolHandler (py::function function)
+{
+    return [callback = shareAiCallback (std::move (function))] (const var& arguments)
+    {
+        py::gil_scoped_acquire gil;
+        return (*callback) (arguments).cast<var>();
+    };
+}
+
+class PyMCPTransport : public MCPTransport, public py::trampoline_self_life_support
 {
 public:
     Result sendMessage (const var& message) override
@@ -94,7 +113,13 @@ public:
         if (! method)
             py::pybind11_fail ("Tried to call pure virtual function \"MCPTransport.setMessageHandler\"");
 
-        method (std::move (handler));
+        // Python may retain the callable after the server has released this transport.
+        currentHandler = std::make_shared<MessageHandler> (std::move (handler));
+        method (MessageHandler ([weak = std::weak_ptr (currentHandler)] (const var& message)
+        {
+            if (auto callback = weak.lock())
+                (*callback) (message);
+        }));
     }
 
     Result start() override
@@ -119,6 +144,10 @@ public:
     void stop() override
     {
         py::gil_scoped_acquire gil;
+        if (! currentHandler)
+            return;
+
+        currentHandler.reset();
         auto method = py::get_override (this, "stop");
 
         if (! method)
@@ -144,6 +173,81 @@ public:
             return false;
         }
     }
+
+private:
+    std::shared_ptr<MessageHandler> currentHandler;
+};
+
+class PyMCPServer final : public MCPServer
+{
+public:
+    using MCPServer::MCPServer;
+
+    ~PyMCPServer()
+    {
+        try
+        {
+            stop();
+        }
+        catch (py::error_already_set& error)
+        {
+            error.discard_as_unraisable ("MCPTransport.stop");
+        }
+        catch (const std::exception& error)
+        {
+            PyErr_SetString (PyExc_RuntimeError, error.what());
+            PyErr_WriteUnraisable (nullptr);
+        }
+    }
+
+    Result start (std::unique_ptr<MCPTransport> transport)
+    {
+        if (transport == nullptr)
+            return Result::fail ("Cannot start MCP server without a transport");
+
+        stop();
+        const ScopedValueSetter<bool> guard (changingTransport, true);
+        return MCPServer::start (std::move (transport));
+    }
+
+    Result startStdio()
+    {
+        stop();
+        auto result = MCPServer::startStdio();
+        nativeTransport = result.wasOk();
+        return result;
+    }
+
+    Result startHttp (int port)
+    {
+        stop();
+        auto result = MCPServer::startHttp (port);
+        nativeTransport = result.wasOk();
+        return result;
+    }
+
+    void stop()
+    {
+        if (changingTransport)
+            throw std::runtime_error ("MCP server is already changing transports");
+
+        const ScopedValueSetter<bool> guard (changingTransport, true);
+        // Drain native delivery without the GIL, but destroy Python handlers with it.
+        std::optional<py::gil_scoped_release> release;
+        if (std::exchange (nativeTransport, false))
+            release.emplace();
+
+        MCPServer::stop();
+    }
+
+    bool isRunning() const noexcept
+    {
+        return ! changingTransport && MCPServer::isRunning();
+    }
+
+private:
+    bool nativeTransport = false;
+    bool changingTransport = false;
 };
 
 String messageRepr (const LLMMessage& message)
@@ -258,11 +362,7 @@ void registerYupAiBindings (py::module_& m)
         .def ("execute", &LLMTool::execute)
         .def ("setHandler", [] (LLMTool& self, py::function function)
     {
-        self.setHandler ([function = std::move (function)] (const var& arguments) -> var
-        {
-            py::gil_scoped_acquire gil;
-            return function (arguments).cast<var>();
-        });
+        self.setHandler (makePythonToolHandler (std::move (function)));
     });
 
     py::class_<LLMToolRegistry> (ai, "LLMToolRegistry")
@@ -278,11 +378,7 @@ void registerYupAiBindings (py::module_& m)
         LLMTool tool;
         tool.name = name;
         tool.description = description;
-        tool.setHandler ([function = std::move (function)] (const var& arguments) -> var
-        {
-            py::gil_scoped_acquire gil;
-            return function (arguments).cast<var>();
-        });
+        tool.setHandler (makePythonToolHandler (std::move (function)));
 
         self.registerTool (std::move (tool));
     });
@@ -512,7 +608,7 @@ void registerYupAiBindings (py::module_& m)
         return optionalMCPResourceDefinitionToPython (MCPResourceDefinition::fromVar (value));
     });
 
-    py::class_<MCPTransport, PyMCPTransport> (ai, "MCPTransport")
+    py::class_<MCPTransport, PyMCPTransport, py::smart_holder> (ai, "MCPTransport")
         .def (py::init<>())
         .def ("sendMessage", &MCPTransport::sendMessage)
         .def ("receiveMessage", [] (MCPTransport& self, int timeoutMs)
@@ -562,37 +658,33 @@ void registerYupAiBindings (py::module_& m)
         .def_readwrite ("serverVersion", &MCPServer::Options::serverVersion)
         .def_readwrite ("capabilities", &MCPServer::Options::capabilities);
 
-    py::class_<MCPServer> (ai, "MCPServer")
+    py::class_<PyMCPServer> (ai, "MCPServer")
         .def (py::init<>())
         .def (py::init<MCPServer::Options>())
-        .def ("registerTool", [] (MCPServer& self, MCPToolDefinition tool, py::function function)
+        .def ("registerTool", [] (PyMCPServer& self, MCPToolDefinition tool, py::function function)
     {
-        self.registerTool (std::move (tool), [function = std::move (function)] (const var& arguments) -> var
-        {
-            py::gil_scoped_acquire gil;
-            return function (arguments).cast<var>();
-        });
+        self.registerTool (std::move (tool), makePythonToolHandler (std::move (function)));
     },
               "tool"_a,
               "function"_a)
         .def ("registerLLMTool", static_cast<void (MCPServer::*) (LLMTool)> (&MCPServer::registerTool), "tool"_a)
         .def ("unregisterTool", &MCPServer::unregisterTool)
-        .def ("registerResource", [] (MCPServer& self, MCPResourceDefinition resource, py::function function)
+        .def ("registerResource", [] (PyMCPServer& self, MCPResourceDefinition resource, py::function function)
     {
-        self.registerResource (std::move (resource), [function = std::move (function)]() -> String
+        self.registerResource (std::move (resource), [callback = shareAiCallback (std::move (function))]() -> String
         {
             py::gil_scoped_acquire gil;
-            return py::str (function()).cast<String>();
+            return py::str ((*callback)()).cast<String>();
         });
     },
               "resource"_a,
               "function"_a)
         .def ("unregisterResource", &MCPServer::unregisterResource)
-        .def ("start", &MCPServer::start, "transport"_a)
-        .def ("stop", &MCPServer::stop)
-        .def ("isRunning", &MCPServer::isRunning)
-        .def ("startStdio", &MCPServer::startStdio)
-        .def ("startHttp", &MCPServer::startHttp, "port"_a);
+        .def ("start", &PyMCPServer::start, "transport"_a)
+        .def ("stop", &PyMCPServer::stop)
+        .def ("isRunning", &PyMCPServer::isRunning)
+        .def ("startStdio", &PyMCPServer::startStdio)
+        .def ("startHttp", &PyMCPServer::startHttp, "port"_a);
 }
 
 } // namespace yup::Bindings

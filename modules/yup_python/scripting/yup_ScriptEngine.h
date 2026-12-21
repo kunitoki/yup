@@ -79,7 +79,7 @@ public:
 
     /** Run a Python script.
 
-        Executes the given Python code within the Python interpreter.
+        By default, both scopes share the persistent interpreter globals.
 
         @param code The Python code to be executed.
         @param locals A python dictionary containing local variables.
@@ -87,11 +87,11 @@ public:
 
         @return A Result object indicating the success or failure of the script execution.
      */
-    Result runScript (const String& code, pybind11::dict locals = {}, pybind11::dict globals = pybind11::globals());
+    Result runScript (const String& code, pybind11::dict locals = pybind11::globals(), pybind11::dict globals = pybind11::globals());
 
     /** Run a Python script file.
 
-        Executes the given Python file within the Python interpreter.
+        By default, both scopes share the persistent interpreter globals.
 
         @param script The Python file to be executed.
         @param locals A python dictionary containing local variables.
@@ -99,7 +99,7 @@ public:
 
         @return A Result object indicating the success or failure of the script execution.
      */
-    Result runScript (const File& script, pybind11::dict locals = {}, pybind11::dict globals = pybind11::globals());
+    Result runScript (const File& script, pybind11::dict locals = pybind11::globals(), pybind11::dict globals = pybind11::globals());
 
     //==============================================================================
 
@@ -128,7 +128,8 @@ public:
 
         @param destinationFolder The destination folder to use for preparing the home.
         @param standardLibraryCallback The callback to provide the standard library archive.
-        @param forceInstall If true, the home will be fully rebuilt.
+        @param forceInstall If true, reinstall the bundled library even if already present.
+        @returns A configuration for ScriptEngine, or nullptr if installation or configuration failed.
      */
     static std::unique_ptr<PyConfig> prepareScriptingHome (
         const File& destinationFolder,
@@ -136,12 +137,8 @@ public:
         bool forceInstall = false);
 
 private:
-    Result runScriptInternal (const String& code, pybind11::dict locals, pybind11::dict globals);
-
     File scriptingHome;
     StringArray customModules;
-    String currentScriptCode;
-    File currentScriptFile;
 
     YUP_DECLARE_WEAK_REFERENCEABLE (ScriptEngine)
 };
