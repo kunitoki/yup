@@ -306,6 +306,7 @@ palette Ember {
 }
 ```
 
+The header supplies the palette name. A `name:` member is a duplicate.
 `palette: Ember;` scopes it to the matched components and their contents, the
 same as `Component::setPalette` but undone when the rule stops matching. A
 palette set in C++ wins over it. Values reading `palette.<role>` use the
@@ -482,6 +483,14 @@ and their properties.
 
 ## Transitions and animations
 
+An ordinary attribute selector can read a [machine](documents.md#state-machines)
+on the document root, for example `:root[job=busy] #lamp`. A state change
+restyles matching elements without replacing an explicit property value.
+An unchanged winning animation does not restart. `finished: lamp.pulse;`
+fires once per finite run, after the last samples, including with `forwards`
+fill. Cancellation, removal, infinite loops and style transitions do not
+send completions.
+
 A `transition:` declaration animates a property when a restyle changes its
 value, from the value shown before to the new one:
 
@@ -513,6 +522,9 @@ style {
     }
 }
 ```
+
+Keyframes can use decimal percentages such as `33.3333333%`. Saving with
+`YuiWriter` preserves their positions, including those very close to `from` or `to`.
 
 Besides the name, the duration, the easing (applied between each pair of
 keyframes) and the delay, an entry takes an iteration count (a number or

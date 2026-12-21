@@ -62,6 +62,9 @@ const symbolKinds: Record<string, vscode.SymbolKind> = {
     token: vscode.SymbolKind.Constant,
     color: vscode.SymbolKind.Constant,
     keyframes: vscode.SymbolKind.Array,
+    machine: vscode.SymbolKind.Enum,
+    state: vscode.SymbolKind.EnumMember,
+    transition: vscode.SymbolKind.Event,
     pattern: vscode.SymbolKind.Struct,
     marker: vscode.SymbolKind.Struct,
     property: vscode.SymbolKind.Property

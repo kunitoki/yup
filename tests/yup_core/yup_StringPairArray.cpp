@@ -163,6 +163,19 @@ TEST_F (StringPairArrayTests, MoveAssignmentOperator)
     EXPECT_EQ (moved["key3"], "value3");
 }
 
+TEST_F (StringPairArrayTests, AssignmentPreservesCaseSensitiveLookup)
+{
+    StringPairArray original (false);
+    original.set ("Key", "first");
+    StringPairArray copy, moved;
+    copy = original;
+    EXPECT_FALSE (copy.containsKey ("key"));
+    moved = std::move (copy);
+    moved.set ("key", "second");
+    EXPECT_EQ (moved["Key"], "first");
+    EXPECT_EQ (moved["key"], "second");
+}
+
 TEST_F (StringPairArrayTests, SetAndGetValues)
 {
     StringPairArray spa;
@@ -171,6 +184,15 @@ TEST_F (StringPairArrayTests, SetAndGetValues)
     EXPECT_EQ (spa["key2"], "value2");
     EXPECT_EQ (spa["key3"], "value3");
     EXPECT_EQ (spa.size(), 3);
+}
+
+TEST_F (StringPairArrayTests, NewValueCanReferToAnExistingKeyDuringGrowth)
+{
+    StringPairArray pairs;
+    pairs.set ("first", "value");
+    pairs.minimiseStorageOverheads();
+    pairs.set ("second", pairs.getAllKeys()[0]);
+    EXPECT_EQ (pairs["second"], "first");
 }
 
 TEST_F (StringPairArrayTests, ContainsKey)
@@ -236,6 +258,31 @@ TEST_F (StringPairArrayTests, EqualityOperator)
     EXPECT_FALSE (spa1 == spa2);
 }
 
+TEST_F (StringPairArrayTests, EqualityMatchesExactPairsIncludingDuplicates)
+{
+    const StringPairArray original { { "a", "1" }, { "a", "2" } };
+    const StringPairArray reversed { { "a", "2" }, { "a", "1" } };
+    const StringPairArray differentCase (false, { { "A", "1" }, { "a", "2" } });
+    const StringPairArray repeated { { "a", "1" }, { "a", "1" } };
+    const StringPairArray upper { { "A", "1" } };
+    const StringPairArray lower (false, { { "a", "1" } });
+    EXPECT_NE (upper, lower);
+    EXPECT_NE (lower, upper);
+    EXPECT_EQ (original, reversed);
+    EXPECT_NE (original, differentCase);
+    EXPECT_NE (differentCase, original);
+    EXPECT_NE (repeated, original);
+}
+
+TEST_F (StringPairArrayTests, AddMapUsesActualIndicesAfterDuplicateKeys)
+{
+    StringPairArray pairs { { "a", "first" }, { "A", "second" } };
+    pairs.addMap ({ { "B", "before" }, { "b", "after" } });
+    ASSERT_EQ (pairs.size(), 3);
+    EXPECT_EQ (pairs.getAllValues()[1], "second");
+    EXPECT_EQ (pairs["b"], "after");
+}
+
 TEST_F (StringPairArrayTests, AddArray)
 {
     StringPairArray spa1, spa2;
@@ -250,7 +297,7 @@ TEST_F (StringPairArrayTests, DescriptionNotEmpty)
 {
     StringPairArray spa;
     addDefaultPairs (spa);
-    EXPECT_FALSE (spa.getDescription().isEmpty());
+    EXPECT_EQ (spa.getDescription(), "key1 = value1, key2 = value2, key3 = value3");
 }
 
 TEST_F (StringPairArrayTests, MinimiseStorageOverheads)

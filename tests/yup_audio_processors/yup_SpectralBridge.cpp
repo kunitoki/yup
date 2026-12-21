@@ -53,8 +53,12 @@ public:
     void processBlock (SpectralProcessContext<float>& context) override
     {
         for (const auto& change : context.params)
+        {
             receivedChanges.push_back (change);
+            changeFrames.push_back (processCount);
+        }
 
+        rightDC = context.bins.getReadPointer (1)[0];
         ++processCount;
     }
 
@@ -71,7 +75,9 @@ public:
     bool prepareCalled = false;
     bool releaseCalled = false;
     int processCount = 0;
+    float rightDC = 0.0f;
     std::vector<ParameterChange> receivedChanges;
+    std::vector<int> changeFrames;
 };
 
 //==============================================================================
@@ -130,6 +136,30 @@ TEST_F (SpectralBridgeTests, SetOverlapFactorUpdatesHopSize)
     EXPECT_EQ (2, bridge->getOverlapFactor());
 }
 
+TEST_F (SpectralBridgeTests, InvalidConfigurationsLeaveTheLastValidPairPlayable)
+{
+    bridge->setFFTSize (128);
+    bridge->setOverlapFactor (256);
+    EXPECT_EQ (4, bridge->getOverlapFactor());
+    bridge->setOverlapFactor (128);
+    bridge->setFFTSize (64);
+    EXPECT_EQ (128, bridge->getFFTSize());
+    bridge->prepareToPlay (AudioSpec (44100.0f, 128, 2));
+    bridge->setFFTSize (64);
+    bridge->setOverlapFactor (0);
+    bridge->setOverlapFactor (129);
+    bridge->setFFTSize (131072);
+    EXPECT_EQ (128, bridge->getLatencySamples());
+    EXPECT_EQ (128, bridge->getOverlapFactor());
+    AudioBuffer<float> audio (2, 128);
+    audio.clear();
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> context { audio, midi, params };
+    bridge->processBlock (context);
+    EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
+}
+
 TEST_F (SpectralBridgeTests, SetSpectralProcessorRegistersParameters)
 {
     auto proc = std::make_shared<PassthroughSpectralProcessor>();
@@ -145,6 +175,18 @@ TEST_F (SpectralBridgeTests, SharedParametersKeepNotifyingTheSpectralProcessorAf
     bridge->addParameter (AudioParameterBuilder().withID ("bridgeOnly").build());
     bridge->setSpectralProcessor (proc);
 
+    EXPECT_EQ (0, proc->getParameterIndexByHostID (0));
+    EXPECT_EQ (1, bridge->getParameterIndexByHostID (1));
+    EXPECT_EQ (0u, parameter->getHostParameterID());
+    EXPECT_EQ (1u, bridge->getHostParameterID (*parameter));
+    AudioParameterHandle handle (*parameter, 44100.0);
+    ParameterChangeBuffer changes;
+    changes.reserve (1);
+    changes.addChange (0, 0.25f, 0);
+    handle.prepareBlock (changes, parameter->getIndexInContainer());
+    EXPECT_TRUE (handle.advanceToSample (0));
+    EXPECT_FLOAT_EQ (0.25f, handle.getCurrentValue());
+
     parameter->setValue (0.5f);
     std::vector<int> spectralChanges, bridgeChanges;
     proc->getParameterChangeQueue().readChanges ([&spectralChanges] (int index) { spectralChanges.push_back (index); });
@@ -154,11 +196,39 @@ TEST_F (SpectralBridgeTests, SharedParametersKeepNotifyingTheSpectralProcessorAf
     EXPECT_EQ ((std::vector<int> { 1 }), bridgeChanges);
 
     bridge.reset();
+    EXPECT_EQ (0, proc->getParameterIndexByHostID (0));
     parameter->setValue (0.75f);
     spectralChanges.clear();
     proc->getParameterChangeQueue().readChanges ([&spectralChanges] (int index) { spectralChanges.push_back (index); });
 
     EXPECT_EQ ((std::vector<int> { 0 }), spectralChanges);
+}
+
+TEST_F (SpectralBridgeTests, ReplacementKeepsOnlyActiveParametersAndPreparesTheNewProcessor)
+{
+    auto first = std::make_shared<PassthroughSpectralProcessor>();
+    auto second = std::make_shared<PassthroughSpectralProcessor>();
+    auto oldGain = AudioParameterBuilder().withID ("gain").build();
+    auto gain = AudioParameterBuilder().withID ("gain").build();
+    first->addParameter (oldGain);
+    second->addParameter (gain);
+    bridge->setSpectralProcessor (first);
+    bridge->setSpectralProcessor (first);
+    bridge->setSpectralProcessor (second);
+    bridge->addParameter (AudioParameterBuilder().withID ("local").build());
+    EXPECT_EQ (gain.get(), bridge->getParameterByHostID (0).get());
+    bridge->prepareToPlay (AudioSpec (44100.0f, 256, 2));
+    bridge->setSpectralProcessor (first);
+    EXPECT_TRUE (second->releaseCalled);
+    EXPECT_TRUE (first->prepareCalled);
+    EXPECT_FALSE (first->releaseCalled);
+    EXPECT_EQ (oldGain.get(), bridge->getParameterByID ("gain").get());
+    bridge->setSpectralProcessor (nullptr);
+    ASSERT_EQ (1u, bridge->getParameters().size());
+    EXPECT_EQ (bridge->getParameterByID ("local").get(), bridge->getParameterByHostID (0).get());
+    EXPECT_EQ (nullptr, bridge->getParameterByID ("gain"));
+    oldGain->setValue (0.5f);
+    bridge->getParameterChangeQueue().readChanges ([] (int) { ADD_FAILURE(); });
 }
 
 TEST_F (SpectralBridgeTests, SetNullSpectralProcessor)
@@ -305,6 +375,7 @@ TEST_F (SpectralBridgeTests, ProcessBlockForwardsParameterChangesWithSpectralInd
     auto proc = std::make_shared<PassthroughSpectralProcessor>();
     proc->addParameter (AudioParameterBuilder().withID ("amount").withRange (0.0f, 1.0f).build());
     bridge->setSpectralProcessor (proc);
+    bridge->setSpectralProcessor (proc);
     bridge->setFFTSize (128);
     bridge->prepareToPlay (AudioSpec (44100.0f, 128, 2));
 
@@ -336,9 +407,9 @@ TEST_F (SpectralBridgeTests, ParameterChangesBetweenFramesAreCoalescedIntoTheNex
     proc->addParameter (AudioParameterBuilder().withID ("amount").withRange (0.0f, 1.0f).build());
     bridge->setSpectralProcessor (proc);
     bridge->setFFTSize (256);
-    bridge->prepareToPlay (AudioSpec (44100.0f, 64, 2));
+    bridge->prepareToPlay (AudioSpec (44100.0f, 16, 2));
 
-    AudioBuffer<float> audio (2, 64);
+    AudioBuffer<float> audio (2, 16);
     MidiBuffer midi;
     ParameterChangeBuffer params;
     params.reserve (4);
@@ -359,6 +430,69 @@ TEST_F (SpectralBridgeTests, ParameterChangesBetweenFramesAreCoalescedIntoTheNex
     EXPECT_EQ (1, proc->processCount);
     ASSERT_EQ (1u, proc->receivedChanges.size());
     EXPECT_FLOAT_EQ (0.4f, proc->receivedChanges[0].normalizedValue);
+}
+
+TEST_F (SpectralBridgeTests, ChangesFollowFrameBoundariesRegardlessOfBlockSize)
+{
+    for (int size : { 128, 256 })
+    {
+        auto proc = std::make_shared<PassthroughSpectralProcessor>();
+        proc->addParameter (AudioParameterBuilder().withID ("gain").build());
+        bridge->setSpectralProcessor (proc);
+        bridge->setFFTSize (128);
+        bridge->setOverlapFactor (2);
+        bridge->prepareToPlay (AudioSpec (44100.0f, size, 2));
+        AudioBuffer<float> audio (2, size);
+        MidiBuffer midi;
+        ParameterChangeBuffer params;
+        params.reserve (3);
+        for (int start = 0; start < 256; start += size)
+        {
+            audio.clear();
+            params.clear();
+            for (int offset : { 10, 128, 200 })
+                if (offset >= start && offset < start + size)
+                    params.addChange (0, offset / 256.0f, offset - start, offset == 200);
+            AudioProcessContext<float> context { audio, midi, params };
+            bridge->processBlock (context);
+        }
+        ASSERT_EQ ((std::vector<int> { 0, 2, 3 }), proc->changeFrames);
+        EXPECT_TRUE (proc->receivedChanges.back().isModulation);
+    }
+}
+
+TEST_F (SpectralBridgeTests, FlushDropsPendingAutomationAndRestoresStartupSamples)
+{
+    auto proc = std::make_shared<PassthroughSpectralProcessor>();
+    proc->addParameter (AudioParameterBuilder().withID ("gain").build());
+    bridge->setSpectralProcessor (proc);
+    bridge->setFFTSize (128);
+    bridge->prepareToPlay (AudioSpec (44100.0f, 16, 2));
+    AudioBuffer<float> audio (2, 16);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    params.reserve (1);
+    AudioProcessContext<float> context { audio, midi, params };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        audio.clear();
+        audio.setSample (0, 0, 1.0f);
+        audio.setSample (0, 1, -0.5f);
+        bridge->processBlock (context);
+        for (int block = 1; block <= 8; ++block)
+        {
+            audio.clear();
+            bridge->processBlock (context);
+        }
+        EXPECT_NEAR (1.0f, audio.getSample (0, 0), 1e-5f);
+        EXPECT_NEAR (-0.5f, audio.getSample (0, 1), 1e-5f);
+        EXPECT_TRUE (proc->receivedChanges.empty());
+        bridge->flush();
+        params.addChange (0, 0.8f, 0);
+        bridge->processBlock (context);
+        params.clear();
+        bridge->flush();
+    }
 }
 
 TEST_F (SpectralBridgeTests, ProcessBlockPassesAudioThrough)
@@ -492,10 +626,36 @@ TEST_F (SpectralBridgeTests, FFTSizeChangeKeepsStereoChannelsAligned)
 
 TEST_F (SpectralBridgeTests, PrepareToPlayPreservesSampleRate)
 {
+    auto proc = std::make_shared<PassthroughSpectralProcessor>();
+    bridge->setSpectralProcessor (proc);
     bridge->setFFTSize (512);
     bridge->prepareToPlay (AudioSpec (48000.0f, 256, 2));
     EXPECT_FLOAT_EQ (48000.0f, bridge->getSampleRate());
     EXPECT_EQ (256, bridge->getSamplesPerBlock());
+    EXPECT_FLOAT_EQ (48000.0f, proc->getSampleRate());
+    EXPECT_EQ (256, proc->getSamplesPerBlock());
+}
+
+TEST_F (SpectralBridgeTests, MissingChannelsReceiveSilenceInsteadOfStaleBins)
+{
+    auto proc = std::make_shared<PassthroughSpectralProcessor>();
+    bridge->setSpectralProcessor (proc);
+    bridge->setFFTSize (128);
+    bridge->prepareToPlay (AudioSpec (44100.0f, 128, 2));
+    AudioBuffer<float> stereo (2, 128);
+    stereo.clear();
+    stereo.setSample (1, 64, 1.0f);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> first { stereo, midi, params };
+    bridge->processBlock (first);
+    EXPECT_GT (proc->rightDC, 0.0f);
+
+    AudioBuffer<float> mono (1, 128);
+    mono.clear();
+    AudioProcessContext<float> second { mono, midi, params };
+    bridge->processBlock (second);
+    EXPECT_FLOAT_EQ (0.0f, proc->rightDC);
 }
 
 TEST_F (SpectralBridgeTests, FlushResetsOutput)

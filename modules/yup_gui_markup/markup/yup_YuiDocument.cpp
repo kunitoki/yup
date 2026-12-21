@@ -177,7 +177,7 @@ struct GrammarProperty
 // An element of the grammar, which is what a document is written with around its components
 struct GrammarNode
 {
-    static constexpr int maxProperties = 5;
+    static constexpr int maxProperties = 6;
 
     const char* type = nullptr;
     GrammarProperty properties[maxProperties];
@@ -199,7 +199,9 @@ constexpr std::array<const char*, NumFirst + NumSecond> joinGrammarNames (const 
     return names;
 }
 
-constexpr std::array documentChildren { "import", "tokens", "function", "palette", "style", "drawing", "shader", "component" };
+constexpr std::array documentChildren { "import", "tokens", "function", "palette", "style", "drawing", "shader", "component", "machine" };
+constexpr std::array machineChildren { "state" };
+constexpr std::array stateChildren { "transition" };
 constexpr std::array styleChildren { "rule", "palette", "drawing", "keyframes", "property" };
 constexpr std::array ruleChildren { "declaration", "property" };
 constexpr std::array propertyChild { "property" };
@@ -241,6 +243,9 @@ constexpr GrammarNode grammarNodes[] = {
     { "signal", { { "name", true } }, argumentChild },
     { "argument", { { "name", true }, { "type", true } }, {}, 0 },
     { "component", { { "name", true }, { "base", true } } },
+    { "machine", { { "name", true, "Read-only state name on the root." }, { "initial", true }, { "value", false, "Linked model property." } }, machineChildren },
+    { "state", { { "name", true }, { "value" }, { "onEnter" }, { "onExit" } }, stateChildren },
+    { "transition", { { "name", true, "Destination state." }, { "event" }, { "when" }, { "after" }, { "finished" }, { "onTransition" } }, {}, 0 },
     { "drawing", { { "name" } }, drawingChildren },
     { "shader", { { "name", true, "Shader name." }, { "fragment", false, "Path of the fragment shader, GLSL source or a compiled bundle." }, { "material", false, "Path of a material function for 3D meshes." } }, propertyChild },
     { "let", { { "name", true }, { "value", true } }, {}, 0 },
@@ -345,6 +350,19 @@ std::optional<DataTreeDiagnostic> validateGrammarNodes (const DataTreeSchema& sc
     static const Identifier repeatType ("repeat");
     static const Identifier conditionType ("if");
     static const Identifier childrenType ("children");
+
+    if (nodeType == Identifier ("machine") || nodeType == Identifier ("state") || nodeType == Identifier ("transition"))
+    {
+        const auto parent = node.getParent();
+        const auto expected = nodeType == Identifier ("machine") ? "yui" : nodeType == Identifier ("state") ? "machine" : "state";
+        if (! parent.isValid() || parent.getType() != Identifier (expected))
+            return DataTreeDiagnostic { .message = "Expected '" + nodeType.toString() + "' inside '" + expected + "'", .element = node };
+
+        const auto allowed = schema.getPropertyNames (nodeType);
+        for (int i = 0; i < node.getNumProperties(); ++i)
+            if (const auto key = node.getPropertyName (i); ! allowed.contains (key.toString()))
+                return DataTreeDiagnostic { .message = "Unknown " + nodeType.toString() + " member '" + key.toString() + "'", .element = node, .property = key };
+    }
 
     // The place of the children of a declared component is one among the components of its body
     if (nodeType == childrenType && ! isAmongComponents)
@@ -851,10 +869,21 @@ void YuiDocument::attachStyleContext (Component& root)
     // The style problems met later, when a rule starts matching, are reported too
     auto& context = *root.getStyleContext();
     context.setComponentResolver (builder.getComponentResolver());
+    context.onFrame = nullptr;
+    if (builder.machines != nullptr)
+    {
+        context.onFrame = [weak = std::weak_ptr (builder.machines)] (double delta, const auto& completed)
+        {
+            const auto machines = weak.lock();
+            return machines != nullptr && machines->frame (delta, completed);
+        };
+    }
     context.onPaletteChanged = [this]
     {
         builder.refreshThemePalettes();
         builder.getBindings().refreshPaletteBindings();
+        if (builder.machines != nullptr)
+            builder.machines->paletteChanged();
     };
     context.onDiagnostic = [this] (const DataTreeDiagnostic& diagnostic)
     {
@@ -862,6 +891,7 @@ void YuiDocument::attachStyleContext (Component& root)
             report (sourceMap, diagnostic);
     };
 
+    builder.applyPages();
     context.restyleNow();
 }
 
@@ -999,6 +1029,59 @@ void YuiDocument::setFallbackAction (YuiBuilder::FallbackAction action)
 void YuiDocument::applyPendingChanges()
 {
     builder.applyPendingChanges();
+}
+
+ResultValue<DataTree> YuiDocument::parseModels (const var& data)
+{
+    if (data["type"].toString() != "models")
+        return makeResultValueFail ("expected a DataTree with root type 'models'");
+
+    // DataTree::fromJson skips malformed children. A models file must survive saving intact.
+    const auto validNode = [] (const auto& self, const var& node) -> bool
+    {
+        const auto* object = node.getDynamicObject();
+        if (object == nullptr || ! node["type"].isString() || node["type"].toString().isEmpty())
+            return false;
+
+        for (const auto& member : object->getProperties())
+            if (member.name != Identifier ("type") && member.name != Identifier ("properties") && member.name != Identifier ("children"))
+                return false;
+
+        if (object->hasProperty ("properties") && node["properties"].getDynamicObject() == nullptr)
+            return false;
+
+        if (object->hasProperty ("children"))
+        {
+            const auto* children = node["children"].getArray();
+            if (children == nullptr)
+                return false;
+
+            for (const auto& child : *children)
+                if (! self (self, child))
+                    return false;
+        }
+
+        return true;
+    };
+
+    if (! validNode (validNode, data))
+        return makeResultValueFail ("invalid DataTree node: expected type, optional properties object and optional children array");
+
+    auto root = DataTree::fromJson (data);
+    StringArray names;
+    for (const auto& model : root)
+    {
+        const auto name = model.getType().toString();
+        if (CharacterFunctions::isDigit (name[0]) || ! name.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"))
+            return makeResultValueFail ("invalid model name '" + name + "'");
+
+        if (names.contains (name))
+            return makeResultValueFail ("duplicate model '" + name + "'");
+
+        names.add (name);
+    }
+
+    return makeResultValueOk (std::move (root));
 }
 
 void YuiDocument::setModel (const String& name, BindingProvider& provider)

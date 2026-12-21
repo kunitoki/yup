@@ -111,7 +111,7 @@ public:
 
     /** Finishes the program: what no output needs is removed, and the builder takes no more statements.
 
-        @returns The program, or an error when no statement assigned an output.
+        @returns The program, or an error if a scope is open or no statement assigned an output.
     */
     ResultValue<CompiledExpression> build();
 

@@ -124,11 +124,10 @@ var coerceAttributeValue (const Identifier& nodeType,
 class PropertySetAction : public UndoableAction
 {
 public:
-    PropertySetAction (std::shared_ptr<DataTree::DataObject> obj, const Identifier& prop, const var& newVal, const var& oldVal)
+    PropertySetAction (std::shared_ptr<DataTree::DataObject> obj, const Identifier& prop, const var& newVal)
         : dataObject (std::move (obj))
         , property (prop)
         , newValue (newVal)
-        , oldValue (oldVal)
         , wasPropertyPresent (false)
     {
     }
@@ -145,7 +144,9 @@ public:
 
         if (state == UndoableActionState::Redo)
         {
-            wasPropertyPresent = dataObject->properties.contains (property);
+            const auto* previous = dataObject->properties.getVarPointer (property);
+            wasPropertyPresent = previous != nullptr;
+            oldValue = wasPropertyPresent ? *previous : var();
 
             dataObject->properties.set (property, newValue);
         }
@@ -173,10 +174,9 @@ private:
 class PropertyRemoveAction : public UndoableAction
 {
 public:
-    PropertyRemoveAction (std::shared_ptr<DataTree::DataObject> obj, const Identifier& prop, const var& oldVal)
+    PropertyRemoveAction (std::shared_ptr<DataTree::DataObject> obj, const Identifier& prop)
         : dataObject (std::move (obj))
         , property (prop)
-        , oldValue (oldVal)
     {
     }
 
@@ -191,9 +191,23 @@ public:
             return false;
 
         if (state == UndoableActionState::Redo)
+        {
+            const auto* previous = dataObject->properties.getVarPointer (property);
+            removed = previous != nullptr;
+            if (! removed)
+                return false;
+
+            oldValue = *previous;
             dataObject->properties.remove (property);
-        else
+        }
+        else if (removed)
+        {
             dataObject->properties.set (property, oldValue);
+        }
+        else
+        {
+            return false;
+        }
 
         dataObject->sendPropertyChangeMessage (property);
         return true;
@@ -203,6 +217,7 @@ private:
     std::shared_ptr<DataTree::DataObject> dataObject;
     Identifier property;
     var oldValue;
+    bool removed = false;
 };
 
 //==============================================================================
@@ -1293,17 +1308,17 @@ void DataTree::setProperty (const Identifier& name, const var& newValue, UndoMan
 
     if (auto* currentValue = object->properties.getVarPointer (name))
     {
-        if (*currentValue == newValue)
+        if (currentValue->equalsWithSameType (newValue))
             return;
     }
 
     if (undoManager != nullptr)
     {
-        undoManager->perform (new PropertySetAction (object, name, newValue, object->properties[name]));
+        undoManager->perform (new PropertySetAction (object, name, newValue));
     }
     else
     {
-        PropertySetAction (object, name, newValue, object->properties[name]).perform (UndoableActionState::Redo);
+        PropertySetAction (object, name, newValue).perform (UndoableActionState::Redo);
     }
 }
 
@@ -1314,11 +1329,11 @@ void DataTree::removeProperty (const Identifier& name, UndoManager* undoManager)
 
     if (undoManager != nullptr)
     {
-        undoManager->perform (new PropertyRemoveAction (object, name, object->properties[name]));
+        undoManager->perform (new PropertyRemoveAction (object, name));
     }
     else
     {
-        PropertyRemoveAction (object, name, object->properties[name]).perform (UndoableActionState::Redo);
+        PropertyRemoveAction (object, name).perform (UndoableActionState::Redo);
     }
 }
 
@@ -1806,7 +1821,6 @@ struct DataTree::Transaction::PropertyChange
     Type type;
     Identifier name;
     var newValue;
-    var oldValue;
 };
 
 struct DataTree::Transaction::ChildChange
@@ -1923,13 +1937,13 @@ std::vector<UndoableAction::Ptr> DataTree::Transaction::takeActions()
             {
                 case PropertyChange::Set:
                 {
-                    actions.push_back (new PropertySetAction (dataObject, change.name, change.newValue, change.oldValue));
+                    actions.push_back (new PropertySetAction (dataObject, change.name, change.newValue));
                     break;
                 }
 
                 case PropertyChange::Remove:
                 {
-                    actions.push_back (new PropertyRemoveAction (dataObject, change.name, change.oldValue));
+                    actions.push_back (new PropertyRemoveAction (dataObject, change.name));
                     break;
                 }
 
@@ -2147,7 +2161,6 @@ void DataTree::Transaction::setProperty (const Identifier& name, const var& newV
     change.type = PropertyChange::Set;
     change.name = name;
     change.newValue = newValue;
-    change.oldValue = effectiveValue != nullptr ? *effectiveValue : var();
     propertyChanges.push_back (change);
 
     if (hasPropertyIndex)
@@ -2161,17 +2174,12 @@ void DataTree::Transaction::removeProperty (const Identifier& name)
 
     const auto state = findPropertyState (name);
 
-    const var* effectiveValue = state.pendingSet >= 0 ? &propertyChanges[static_cast<std::size_t> (state.pendingSet)].newValue
-                              : state.reset           ? nullptr
-                                                      : dataObject->properties.getVarPointer (name);
-
-    if (effectiveValue == nullptr)
+    if (state.pendingSet < 0 && (state.reset || ! dataObject->properties.contains (name)))
         return;
 
     PropertyChange change;
     change.type = PropertyChange::Remove;
     change.name = name;
-    change.oldValue = *effectiveValue;
     propertyChanges.push_back (change);
 
     if (hasPropertyIndex)
@@ -2495,6 +2503,7 @@ DataTree::ValidatedTransaction& DataTree::ValidatedTransaction::operator= (Valid
 {
     if (this != &other)
     {
+        finish();
         transaction = std::move (other.transaction);
         schema = std::move (other.schema);
         nodeType = other.nodeType;
@@ -2506,11 +2515,18 @@ DataTree::ValidatedTransaction& DataTree::ValidatedTransaction::operator= (Valid
 
 DataTree::ValidatedTransaction::~ValidatedTransaction()
 {
-    // Only auto-commit if there were no validation errors
-    if (transaction && transaction->isActive() && ! hasValidationErrors)
-        transaction->commit();
-    else if (transaction && transaction->isActive())
+    finish();
+}
+
+void DataTree::ValidatedTransaction::finish()
+{
+    if (! isActive())
+        return;
+
+    if (hasValidationErrors)
         transaction->abort();
+    else
+        transaction->commit();
 }
 
 Result DataTree::ValidatedTransaction::setProperty (const Identifier& name, const var& newValue)

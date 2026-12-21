@@ -153,8 +153,11 @@ static String describeSeconds (int n) { return translateTimeField (n, NEEDS_TRAN
 
 String RelativeTime::getApproximateDescription() const
 {
-    if (numSeconds <= 1.0)
+    if (std::abs (numSeconds) < 1.0)
         return "< 1 sec";
+
+    if (numSeconds < 0)
+        return "-" + RelativeTime (-numSeconds).getApproximateDescription();
 
     auto weeks = (int) inWeeks();
 

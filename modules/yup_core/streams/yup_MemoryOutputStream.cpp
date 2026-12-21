@@ -91,8 +91,10 @@ void MemoryOutputStream::reset() noexcept
 
 char* MemoryOutputStream::prepareToWrite (size_t numBytes)
 {
-    jassert ((ssize_t) numBytes >= 0);
-    auto storageNeeded = position + numBytes;
+    if (numBytes > (size_t) std::numeric_limits<ssize_t>::max() - position)
+        return nullptr;
+
+    const auto storageNeeded = position + numBytes;
 
     char* data;
 
@@ -124,9 +126,14 @@ bool MemoryOutputStream::write (const void* const buffer, size_t howMany)
 
     jassert (buffer != nullptr);
 
+    const auto sourceOffset = blockToUse != nullptr
+                                ? reinterpret_cast<uintptr_t> (buffer) - reinterpret_cast<uintptr_t> (blockToUse->getData())
+                                : 0;
+    const auto internalSource = blockToUse != nullptr && sourceOffset < blockToUse->getSize();
+
     if (auto* dest = prepareToWrite (howMany))
     {
-        memcpy (dest, buffer, howMany);
+        memmove (dest, internalSource ? blockToUse->begin() + sourceOffset : buffer, howMany);
         return true;
     }
 
@@ -176,32 +183,27 @@ const void* MemoryOutputStream::getData() const noexcept
 
 bool MemoryOutputStream::setPosition (int64 newPosition)
 {
-    if (newPosition <= (int64) size)
-    {
-        // ok to seek backwards
-        position = jlimit ((size_t) 0, size, (size_t) newPosition);
-        return true;
-    }
+    if (newPosition < 0 || newPosition > (int64) size)
+        return false;
 
-    // can't move beyond the end of the stream..
-    return false;
+    position = (size_t) newPosition;
+    return true;
 }
 
 int64 MemoryOutputStream::writeFromInputStream (InputStream& source, int64 maxNumBytesToWrite)
 {
     // before writing from an input, see if we can preallocate to make it more efficient..
-    const auto availableData = source.getTotalLength() - source.getPosition();
+    const auto availableData = source.getNumBytesRemaining();
 
     if (availableData > 0)
     {
-        if (maxNumBytesToWrite < 0 || availableData < maxNumBytesToWrite)
-            maxNumBytesToWrite = availableData;
+        const auto estimate = maxNumBytesToWrite < 0 ? availableData : jmin (maxNumBytesToWrite, availableData);
 
         // The declared length may be wrong or hostile, so only reserve a bounded amount up front
         constexpr int64 maxPreallocatedBytes = (int64) 64 << 20;
 
-        if (blockToUse != nullptr && maxNumBytesToWrite <= maxPreallocatedBytes)
-            preallocate (position + (size_t) maxNumBytesToWrite);
+        if (blockToUse != nullptr && estimate <= maxPreallocatedBytes)
+            preallocate (position + (size_t) estimate);
     }
 
     return OutputStream::writeFromInputStream (source, maxNumBytesToWrite);

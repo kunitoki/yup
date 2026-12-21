@@ -135,7 +135,7 @@ public:
         bindColumn (input.index, typeid (T), firstRow, strideBytes);
     }
 
-    /** Sets an `int` input to the index of the row being evaluated. */
+    /** Sets an `int` input to the row index without changing bindings on other inputs. */
     void bindRowIndex (ExpressionInput<int> input);
 
     /** Writes an output per row to memory: row r writes `*(firstRow + r * strideBytes)`. */
@@ -342,7 +342,8 @@ private:
     std::vector<Call> calls;
     std::vector<int> uniformCalls, varyingCalls, broadcastRegisters, volatileRegisters;
     std::vector<Column> inputColumns, outputColumns;
-    int rowIndexRegister = -1, numEvaluatedRows = 0;
+    std::vector<int> rowIndexRegisters;
+    int numEvaluatedRows = 0;
     bool scheduleChanged = true, uniformsChanged = true, forceUniformCalls = true;
     bool inputsChanged = true;
     bool hasImpureCalls = false;

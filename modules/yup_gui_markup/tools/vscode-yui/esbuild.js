@@ -18,7 +18,8 @@ const options = {
     platform: "node",
     format: "cjs",
     target: "node20",
-    external: ["vscode"],
+    alias: tests ? { vscode: "./test/vscode.ts" } : {},
+    external: tests ? [] : ["vscode"],
 
     // The script of a page is written in the page by who makes it, which takes it as its text
     loader: { ".page.js": "text" },

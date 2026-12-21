@@ -32,8 +32,15 @@ namespace
 class TestSynthesiser : public Synthesiser
 {
 public:
-    using Synthesiser::handleMidiEvent;
     using Synthesiser::startVoice;
+
+    void handleMidiEvent (const MidiMessage& message) override
+    {
+        ++eventCount;
+        Synthesiser::handleMidiEvent (message);
+    }
+
+    int eventCount = 0;
 };
 
 // Test implementation of SynthesiserSound
@@ -918,7 +925,26 @@ TEST_F (SynthesiserTest, HandleControllerSostenutoPedal)
 
     // Send sostenuto pedal off (controller 0x42, value < 64)
     synth->handleController (1, 0x42, 0);
+    EXPECT_FALSE (voice->isSostenutoPedalDown());
+    EXPECT_FALSE (voice->wasNoteStopped());
+    synth->noteOff (1, 60, 0.5f, true);
     EXPECT_TRUE (voice->wasNoteStopped());
+}
+
+TEST_F (SynthesiserTest, OtherChannelAllNotesOffAndSostenutoReleasePreserveSustain)
+{
+    auto* voice = static_cast<TestVoice*> (synth->addVoice (new TestVoice()));
+    synth->addSound (SynthesiserSound::Ptr (new TestSound()));
+    synth->handleSustainPedal (1, true);
+    synth->allNotesOff (2, false);
+    synth->noteOn (1, 60, 0.8f);
+    EXPECT_TRUE (voice->isSustainPedalDown());
+    synth->handleSostenutoPedal (1, true);
+    synth->noteOff (1, 60, 0.5f, true);
+    synth->handleSostenutoPedal (1, false);
+    EXPECT_FALSE (voice->wasNoteStopped());
+    synth->handleSustainPedal (1, false);
+    EXPECT_EQ (1, voice->getStopCount());
 }
 
 TEST_F (SynthesiserTest, HandleControllerSoftPedal)
@@ -934,23 +960,27 @@ TEST_F (SynthesiserTest, HandleControllerSoftPedal)
 
 TEST_F (SynthesiserTest, ProcessNextBlockWithMidiAtEndOfBuffer)
 {
-    auto* voice = static_cast<TestVoice*> (synth->addVoice (new TestVoice()));
-    auto sound = SynthesiserSound::Ptr (new TestSound());
-    synth->addSound (sound);
-
-    AudioBuffer<float> buffer (2, 64);
-    buffer.clear();
-
     MidiBuffer midiBuffer;
-    // Add MIDI event at the exact end of the buffer
     midiBuffer.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 64);
+    midiBuffer.addEvent (MidiMessage::noteOff (1, 60), 128);
 
-    voice->reset();
+    const auto check = [&] (auto& buffer)
+    {
+        const auto before = synth->eventCount;
+        synth->renderNextBlock (buffer, midiBuffer, 0, 64);
+        EXPECT_EQ (before, synth->eventCount);
+        synth->renderNextBlock (buffer, midiBuffer, 64, 0);
+        EXPECT_EQ (before, synth->eventCount);
+        synth->renderNextBlock (buffer, midiBuffer, 64, 64);
+        EXPECT_EQ (before + 1, synth->eventCount);
+        synth->renderNextBlock (buffer, midiBuffer, 128, 1);
+        EXPECT_EQ (before + 2, synth->eventCount);
+    };
 
-    synth->renderNextBlock (buffer, midiBuffer, 0, 64);
-
-    // The note should be handled but not rendered in this block
-    EXPECT_TRUE (voice->wasNoteStarted());
+    AudioBuffer<float> floats (2, 129);
+    AudioBuffer<double> doubles (2, 129);
+    check (floats);
+    check (doubles);
 }
 
 TEST_F (SynthesiserTest, ProcessNextBlockWithMidiAfterRenderRegion)
@@ -974,8 +1004,13 @@ TEST_F (SynthesiserTest, ProcessNextBlockWithMidiAfterRenderRegion)
     synth->renderNextBlock (buffer, midiBuffer, 0, 64);
 
     EXPECT_TRUE (voice->wasNoteStarted());
+    EXPECT_FALSE (voice->wasControllerMoved());
+    EXPECT_FALSE (voice->wasNoteStopped());
+
+    synth->renderNextBlock (buffer, midiBuffer, 64, 64);
     EXPECT_TRUE (voice->wasControllerMoved());
     EXPECT_TRUE (voice->wasNoteStopped());
+    EXPECT_EQ (3, synth->eventCount);
 }
 
 TEST_F (SynthesiserTest, FindFreeVoiceWithoutStealing)

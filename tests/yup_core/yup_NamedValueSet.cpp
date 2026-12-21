@@ -37,7 +37,8 @@ protected:
 
     static Identifier makeName (int index)
     {
-        return Identifier ("namedValue" + String (index));
+        // Insert in lexical order so the sorted StringPool doesn't shift thousands of unrelated names.
+        return Identifier ("namedValue" + String (index).paddedLeft ('0', 5));
     }
 
     static std::vector<Identifier> makeNames (int numNames)
@@ -404,6 +405,17 @@ TEST_F (NamedValueSetTests, DuplicateNamesKeepEveryEntryAndFindTheFirst)
     expectTheFirstIsFound ({ { "twice", 1 }, { "twice", 2 } });
 
     expectTheFirstIsFound ({ { "twice", 1 }, { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 }, { "e", 0 }, { "f", 0 }, { "g", 0 }, { "h", 0 }, { "i", 0 }, { "j", 0 }, { "k", 0 }, { "twice", 2 } });
+}
+
+TEST_F (NamedValueSetTests, EqualityCountsRepeatedPairsRegardlessOfOrder)
+{
+    const NamedValueSet first { { "a", 1 }, { "b", 2 }, { "a", 3 } };
+    const NamedValueSet reordered { { "a", 3 }, { "a", 1 }, { "b", 2 } };
+    const NamedValueSet repeated { { "b", 2 }, { "a", 1 }, { "a", 1 } };
+    EXPECT_EQ (first, reordered);
+    EXPECT_EQ (reordered, first);
+    EXPECT_NE (repeated, first);
+    EXPECT_NE (first, repeated);
 }
 
 TEST_F (NamedValueSetTests, EqualityIgnoresOrder)

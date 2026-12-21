@@ -98,15 +98,13 @@ MemoryBlock& MemoryBlock::operator= (const MemoryBlock& other)
 }
 
 MemoryBlock::MemoryBlock (MemoryBlock&& other) noexcept
-    : data (std::move (other.data))
-    , size (other.size)
 {
+    swapWith (other);
 }
 
 MemoryBlock& MemoryBlock::operator= (MemoryBlock&& other) noexcept
 {
-    data = std::move (other.data);
-    size = other.size;
+    swapWith (other);
     return *this;
 }
 
@@ -182,13 +180,7 @@ void MemoryBlock::fillWith (uint8 value) noexcept
 
 void MemoryBlock::append (const void* srcData, size_t numBytes)
 {
-    if (numBytes > 0)
-    {
-        jassert (srcData != nullptr); // this must not be null!
-        auto oldSize = size;
-        setSize (size + numBytes);
-        memcpy (data + oldSize, srcData, numBytes);
-    }
+    insert (srcData, numBytes, size);
 }
 
 void MemoryBlock::replaceAll (const void* srcData, size_t numBytes)
@@ -200,31 +192,45 @@ void MemoryBlock::replaceAll (const void* srcData, size_t numBytes)
     }
 
     jassert (srcData != nullptr); // this must not be null!
+    ensureSize (numBytes);
+    memmove (data, srcData, numBytes);
     setSize (numBytes);
-    memcpy (data, srcData, numBytes);
 }
 
 void MemoryBlock::insert (const void* srcData, size_t numBytes, size_t insertPosition)
 {
-    if (numBytes > 0)
+    if (numBytes == 0)
+        return;
+
+    if (srcData == nullptr || numBytes > std::numeric_limits<size_t>::max() - size)
     {
-        jassert (srcData != nullptr); // this must not be null!
-        insertPosition = jmin (size, insertPosition);
-        auto trailingDataSize = size - insertPosition;
-        setSize (size + numBytes, false);
-
-        if (trailingDataSize > 0)
-            memmove (data + insertPosition + numBytes,
-                     data + insertPosition,
-                     trailingDataSize);
-
-        memcpy (data + insertPosition, srcData, numBytes);
+        jassertfalse;
+        return;
     }
+
+    MemoryBlock snapshot;
+    if (reinterpret_cast<uintptr_t> (srcData) - reinterpret_cast<uintptr_t> (begin()) < size)
+    {
+        snapshot.replaceAll (srcData, numBytes);
+        srcData = snapshot.getData();
+    }
+
+    insertPosition = jmin (size, insertPosition);
+    const auto trailingDataSize = size - insertPosition;
+    setSize (size + numBytes, false);
+
+    if (trailingDataSize > 0)
+        memmove (data + insertPosition + numBytes, data + insertPosition, trailingDataSize);
+
+    memcpy (data + insertPosition, srcData, numBytes);
 }
 
 void MemoryBlock::removeSection (size_t startByte, size_t numBytesToRemove)
 {
-    if (startByte + numBytesToRemove >= size)
+    if (startByte >= size)
+        return;
+
+    if (numBytesToRemove >= size - startByte)
     {
         setSize (startByte);
     }
@@ -256,28 +262,27 @@ void MemoryBlock::copyFrom (const void* const src, int offset, size_t num) noexc
     num = jmin (num, size - (size_t) offset);
 
     if (num > 0)
-        memcpy (data + offset, d, num);
+        memmove (data + offset, d, num);
 }
 
 void MemoryBlock::copyTo (void* const dst, int offset, size_t num) const noexcept
 {
     auto* d = static_cast<char*> (dst);
 
-    if (offset < 0)
-    {
-        const auto numToZero = jmin (num, (size_t) -(int64) offset);
-        zeromem (d, numToZero);
-        d += numToZero;
-        num -= numToZero;
-        offset = 0;
-    }
+    const auto leading = offset < 0 ? jmin (num, (size_t) -(int64) offset) : size_t (0);
+    offset = jmax (0, offset);
+    num -= leading;
 
     const auto numFromBlock = (size_t) offset < size ? jmin (num, size - (size_t) offset) : (size_t) 0;
 
     if (numFromBlock > 0)
-        memcpy (d, data + offset, numFromBlock);
+        memmove (d + leading, data + offset, numFromBlock);
 
-    zeromem (d + numFromBlock, num - numFromBlock);
+    if (leading > 0)
+        zeromem (d, leading);
+
+    if (num > numFromBlock)
+        zeromem (d + leading + numFromBlock, num - numFromBlock);
 }
 
 String MemoryBlock::toString() const
@@ -288,7 +293,8 @@ String MemoryBlock::toString() const
 //==============================================================================
 int MemoryBlock::getBitRange (size_t bitRangeStart, size_t numBits) const noexcept
 {
-    int res = 0;
+    uint32 res = 0;
+    numBits = jmin (numBits, (size_t) 32);
 
     auto byte = bitRangeStart >> 3;
     auto offsetInByte = bitRangeStart & 7;
@@ -299,7 +305,7 @@ int MemoryBlock::getBitRange (size_t bitRangeStart, size_t numBits) const noexce
         auto bitsThisTime = jmin (numBits, 8 - offsetInByte);
         const int mask = (0xff >> (8 - bitsThisTime)) << offsetInByte;
 
-        res |= (((data[byte] & mask) >> offsetInByte) << bitsSoFar);
+        res |= (uint32) ((data[byte] & mask) >> offsetInByte) << bitsSoFar;
 
         bitsSoFar += bitsThisTime;
         numBits -= bitsThisTime;
@@ -307,28 +313,26 @@ int MemoryBlock::getBitRange (size_t bitRangeStart, size_t numBits) const noexce
         offsetInByte = 0;
     }
 
-    return res;
+    return (int) res;
 }
 
 void MemoryBlock::setBitRange (const size_t bitRangeStart, size_t numBits, int bitsToSet) noexcept
 {
     auto byte = bitRangeStart >> 3;
     auto offsetInByte = bitRangeStart & 7;
-    uint32 mask = ~((((uint32) 0xffffffff) << (32 - numBits)) >> (32 - numBits));
+    auto bits = (uint32) bitsToSet;
+    numBits = jmin (numBits, (size_t) 32);
 
     while (numBits > 0 && (size_t) byte < size)
     {
         auto bitsThisTime = jmin (numBits, 8 - offsetInByte);
 
-        const uint32 tempMask = (mask << offsetInByte) | ~((((uint32) 0xffffffff) >> offsetInByte) << offsetInByte);
-        const uint32 tempBits = (uint32) bitsToSet << offsetInByte;
-
-        data[byte] = (char) (((uint32) data[byte] & tempMask) | tempBits);
+        const auto mask = ((1u << bitsThisTime) - 1) << offsetInByte;
+        data[byte] = (char) (((uint32) data[byte] & ~mask) | ((bits << offsetInByte) & mask));
 
         ++byte;
         numBits -= bitsThisTime;
-        bitsToSet >>= bitsThisTime;
-        mask >>= bitsThisTime;
+        bits >>= bitsThisTime;
         offsetInByte = 0;
     }
 }
@@ -337,47 +341,26 @@ void MemoryBlock::setBitRange (const size_t bitRangeStart, size_t numBits, int b
 void MemoryBlock::loadFromHexString (StringRef hex)
 {
     ensureSize ((size_t) hex.length() >> 1);
-    char* dest = data;
     auto t = hex.text;
+    size_t written = 0;
+    int high = -1;
 
-    for (;;)
+    while (! t.isEmpty())
     {
-        yup_wchar byte = 0;
+        const auto digit = CharacterFunctions::getHexDigitValue (t.getAndAdvance());
+        if (digit < 0)
+            continue;
 
-        for (int loop = 2; --loop >= 0;)
+        if (high < 0)
+            high = digit;
+        else
         {
-            byte <<= 4;
-
-            for (;;)
-            {
-                auto c = t.getAndAdvance();
-
-                if (c >= '0' && c <= '9')
-                {
-                    byte |= c - '0';
-                    break;
-                }
-                if (c >= 'a' && c <= 'z')
-                {
-                    byte |= c - ('a' - 10);
-                    break;
-                }
-                if (c >= 'A' && c <= 'Z')
-                {
-                    byte |= c - ('A' - 10);
-                    break;
-                }
-
-                if (c == 0)
-                {
-                    setSize (static_cast<size_t> (dest - data));
-                    return;
-                }
-            }
+            data[written++] = (char) ((high << 4) | digit);
+            high = -1;
         }
-
-        *dest++ = (char) byte;
     }
+
+    setSize (written);
 }
 
 //==============================================================================

@@ -71,7 +71,7 @@ std::pair<Identifier, var> fileArgument()
 
 std::pair<Identifier, var> modelsArgument()
 {
-    return { "models", describeText ("Path of the JSON file declaring the models the file binds to, inside the folder of the workspace. Without it, the <name>.models.json next to a <name>.yui file is used when there is one.") };
+    return { "models", describeText ("Path of a native JSON or YAML models DataTree inside the workspace. Without it, the sole <name>.models.json or <name>.models.yaml next to <name>.yui is used, if present.") };
 }
 
 var describeNumber (const char* description)
@@ -210,7 +210,12 @@ Result findFile (const var& arguments, const YuiAgentHost& host, File& file)
 Result loadModels (const var& arguments, const YuiAgentHost& host, const File& file, YuiToolModels& models)
 {
     const auto given = arguments["models"].toString();
-    const auto modelsFile = given.isNotEmpty() ? host.baseFolder.getChildFile (given) : findYuiToolModelsFile (file);
+    File modelsFile;
+    if (given.isNotEmpty())
+        modelsFile = host.baseFolder.getChildFile (given);
+    else if (const auto result = findYuiToolModelsFile (file, modelsFile); result.failed())
+        return result;
+
     const auto* values = arguments["values"].getDynamicObject();
 
     if (! isInsideFolder (modelsFile, host.baseFolder))
@@ -230,10 +235,9 @@ Result loadModels (const var& arguments, const YuiAgentHost& host, const File& f
     if (values == nullptr)
         return arguments["values"].isVoid() ? Result::ok() : Result::fail ("'values' is an object giving each model the values of its properties");
 
-    const auto declared = models.toJson();
-
     for (const auto& model : values->getProperties())
     {
+        const auto declared = models.getRoot().getChildWithName (model.name);
         const auto* properties = model.value.getDynamicObject();
 
         if (properties == nullptr)
@@ -241,7 +245,7 @@ Result loadModels (const var& arguments, const YuiAgentHost& host, const File& f
 
         for (const auto& property : properties->getProperties())
         {
-            if (! declared[model.name].hasProperty (property.name))
+            if (! declared.hasProperty (property.name))
                 return Result::fail ("the models have no '" + model.name.toString() + "." + property.name.toString() + "'");
 
             models.setValue (model.name.toString(), property.name.toString(), property.value);
@@ -791,11 +795,11 @@ YuiAgentResult check (const var& arguments, const YuiAgentHost& host)
                                 { "warnings", static_cast<int> (problems.size()) - numErrors },
                                 { "problems", listProblems (problems) } });
 
-    // What the models lack is told ready to be added to their file, with how many errors that leaves
+    // Report the sample tree separately from live values and existing model data.
     if (const auto missing = numErrors > 0 ? findYuiToolMissingModels (file, models) : YuiToolMissingModels(); ! missing.models.isVoid())
     {
         found.getDynamicObject()->setProperty ("missingModels", missing.models);
-        found.getDynamicObject()->setProperty ("errorsWithMissingModels", missing.numErrorsLeft);
+        found.getDynamicObject()->setProperty ("errorsWithMissingModels", missing.errors.size());
     }
 
     return succeed (found);
@@ -1181,7 +1185,7 @@ var getYuiAgentTools (bool withPreview)
     tools.add (describeTool (checkTool,
                              "Reports the problems of a .yui file and of the files it imports, as an application loading it meets them: "
                              "each with its file, line, column, severity and message. Run it after every edit. When the file binds to models "
-                             "or properties its models file lacks, 'missingModels' lists them with sample values, ready to be added to that file.",
+                             "or properties its models file lacks, 'missingModels' is a native DataTree of samples to merge, not a replacement for existing values.",
                              { fileArgument(), modelsArgument() },
                              { "file" }));
 

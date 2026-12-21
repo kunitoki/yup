@@ -64,13 +64,47 @@ void AudioProcessorBase::addParameter (AudioParameter::Ptr parameter)
         return;
     }
 
-    parameter->setIndexInContainer (static_cast<int> (parameters.size()));
     parameterChangeQueue.ensureSize (static_cast<int> (parameters.size()) + 1);
     parameter->addChangeQueue (parameterChangeQueue, static_cast<int> (parameters.size()));
 
     parameterMap.emplace (parameter->getID(), parameter);
-    parameterHostIDMap.emplace (hostParameterID, parameter);
+    parameterHostIDMap.emplace (hostParameterID, static_cast<int> (parameters.size()));
     parameters.emplace_back (std::move (parameter));
+}
+
+bool AudioProcessorBase::replaceParameters (int offset, int count, Span<const AudioParameter::Ptr> replacements)
+{
+    auto updated = parameters;
+    updated.erase (updated.begin() + offset, updated.begin() + offset + count);
+    if (! replacements.empty())
+        updated.insert (updated.begin() + offset, replacements.begin(), replacements.end());
+
+    decltype (parameterMap) byID;
+    decltype (parameterHostIDMap) byHostID;
+    for (size_t i = 0; i < updated.size(); ++i)
+    {
+        const auto& parameter = updated[i];
+        const auto hostID = parameter->hasExplicitHostParameterID() ? parameter->getHostParameterID() : static_cast<uint32> (i);
+        if (! byID.emplace (parameter->getID(), parameter).second || ! byHostID.emplace (hostID, static_cast<int> (i)).second)
+            return false;
+    }
+
+    std::vector<AudioParameter::Ptr> pending;
+    parameterChangeQueue.readChanges ([&] (int index) { pending.push_back (parameters[static_cast<size_t> (index)]); });
+    for (int i = offset; i < offset + count; ++i)
+        parameters[static_cast<size_t> (i)]->removeChangeQueue (parameterChangeQueue);
+
+    parameters.swap (updated);
+    parameterMap.swap (byID);
+    parameterHostIDMap.swap (byHostID);
+    parameterChangeQueue.resize (static_cast<int> (parameters.size()));
+    for (size_t i = static_cast<size_t> (offset); i < parameters.size(); ++i)
+        parameters[i]->addChangeQueue (parameterChangeQueue, static_cast<int> (i));
+
+    for (const auto& parameter : pending)
+        parameterChangeQueue.markChanged (getParameterIndex (*parameter));
+
+    return true;
 }
 
 AudioParameter::Ptr AudioProcessorBase::getParameterByID (StringRef parameterID) const
@@ -81,16 +115,32 @@ AudioParameter::Ptr AudioProcessorBase::getParameterByID (StringRef parameterID)
 
 AudioParameter::Ptr AudioProcessorBase::getParameterByHostID (uint32 hostParameterID) const
 {
-    const auto iterator = parameterHostIDMap.find (hostParameterID);
-    return iterator != parameterHostIDMap.end() ? iterator->second : nullptr;
+    const auto index = getParameterIndexByHostID (hostParameterID);
+    return index >= 0 ? parameters[static_cast<size_t> (index)] : nullptr;
 }
 
 int AudioProcessorBase::getParameterIndexByHostID (uint32 hostParameterID) const
 {
-    if (auto parameter = getParameterByHostID (hostParameterID))
-        return parameter->getIndexInContainer();
+    const auto iterator = parameterHostIDMap.find (hostParameterID);
+    return iterator != parameterHostIDMap.end() ? iterator->second : -1;
+}
+
+int AudioProcessorBase::getParameterIndex (const AudioParameter& parameter) const noexcept
+{
+    for (const auto& registration : parameter.changeQueues)
+        if (registration.queue == &parameterChangeQueue)
+            return registration.index;
 
     return -1;
+}
+
+uint32 AudioProcessorBase::getHostParameterID (const AudioParameter& parameter) const noexcept
+{
+    const auto index = getParameterIndex (parameter);
+    if (index < 0)
+        return AudioParameter::invalidHostParameterID;
+
+    return parameter.hasExplicitHostParameterID() ? parameter.getHostParameterID() : static_cast<uint32> (index);
 }
 
 AudioParameter::Ptr AudioProcessorBase::getBypassParameter() const

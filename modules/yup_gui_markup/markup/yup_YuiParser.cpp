@@ -113,6 +113,7 @@ public:
             { "style", &YuiTextParser::parseStyle },
             { "tokens", &YuiTextParser::parseTokens },
             { "function", &YuiTextParser::parseFunction },
+            { "machine", &YuiTextParser::parseMachine },
             { "component", &YuiTextParser::parseComponent }
         };
 
@@ -248,7 +249,7 @@ private:
         transaction.setProperty ("name", parseIdentifier ("Expected the name of the palette"));
         expect ("{");
 
-        StringArray properties;
+        StringArray properties { "name" };
 
         while (nextMember())
         {
@@ -397,6 +398,71 @@ private:
 
         expect (";");
         return DataTree ("function", { { "name", name }, { "parameters", parameters.joinIntoString (", ") }, { "value", value } });
+    }
+
+    DataTree parseMachine()
+    {
+        return parseMachineBlock ("machine");
+    }
+
+    DataTree parseMachineBlock (const String& kind)
+    {
+        const auto machine = kind == "machine";
+        const auto state = kind == "state";
+        DataTree block { Identifier (kind) };
+        auto transaction = block.beginTransaction();
+        transaction.setProperty ("name", parseIdentifier ("Expected a name after '" + kind + "'"));
+        expect ("{");
+        StringArray seen;
+
+        while (nextMember())
+        {
+            const auto start = position;
+            const auto name = parseIdentifier ("Expected a member of '" + kind + "'");
+
+            if ((machine && name == "state") || (state && name == "transition"))
+            {
+                transaction.addChild (mark (parseMachineBlock (name), start));
+                continue;
+            }
+
+            if (seen.contains (name))
+                throw Error { start, "The property '" + name + "' is already set" };
+
+            seen.add (name);
+            mark (block, start, name);
+
+            if (machine && name == "value")
+            {
+                expect ("<=>");
+                transaction.setProperty (name, parsePath ("Expected a model property"));
+                expect (";");
+                continue;
+            }
+
+            expect (":");
+            if ((state && (name == "onEnter" || name == "onExit")) || (kind == "transition" && name == "onTransition"))
+            {
+                transaction.setProperty (name, parseValueText());
+                continue;
+            }
+
+            if ((machine && name == "initial") || (kind == "transition" && name == "event"))
+                transaction.setProperty (name, parseIdentifier ("Expected a name"));
+            else if ((state && name == "value") || (kind == "transition" && name == "when"))
+                transaction.setProperty (name, parseExpressionText());
+            else if (kind == "transition" && name == "finished")
+                transaction.setProperty (name, parsePath ("Expected element.animation"));
+            else if (kind == "transition" && name == "after")
+                transaction.setProperty (name, parseRawValue());
+            else
+                throw Error { start, "Unknown " + kind + " member '" + name + "'" };
+
+            expect (";");
+        }
+
+        transaction.commit();
+        return block;
     }
 
     DataTree parseComponent()
@@ -600,7 +666,7 @@ private:
             else if (label == "to")
                 at = 1.0;
             else if (percentage.containsAnyOf ("0123456789") && percentage.containsOnly ("0123456789.") && percentage.indexOfChar ('.') == percentage.lastIndexOfChar ('.'))
-                at = percentage.getDoubleValue() / 100.0;
+                at = (percentage + "e-2").getDoubleValue();
             else
                 throw Error { start, "Expected 'from', 'to' or a percentage" };
 
@@ -818,8 +884,13 @@ private:
             }
             else
             {
-                if (properties.contains (name))
+                if (element.hasProperty (name) || properties.contains (name))
                     throw Error { start, "The property '" + name + "' is already set" };
+
+                // Even an omitted header field would change how the writer interprets the block.
+                if (((name == "list" || name == "index" || name == "from" || name == "to") && element.getType() == Identifier ("repeat"))
+                    || ((name == "condition" || name == "else") && element.getType() == Identifier ("if")))
+                    throw Error { start, "The property '" + name + "' belongs in the block header" };
 
                 if (match ("<=>"))
                 {

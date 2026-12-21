@@ -84,6 +84,16 @@ public:
     /** Finds an embedded file by its path, returning its bytes and size, or nullptr. */
     using ResourceFinder = std::function<const uint8* (const char* path, std::size_t& size)>;
 
+    /** Parses an embedded text and its imports into a versioned binary DataTree.
+
+        The finder must supply the source texts. Embed the result under the original
+        path for @ref loadResource. The tree contains no source map, model values or
+        external assets. Rebuild it with the host tool of the YUP version you ship.
+
+        @returns The binary bytes or the first read, parse or serialization failure.
+    */
+    static ResultValue<MemoryBlock> precompileResource (const String& path, const ResourceFinder& findResource);
+
     //==============================================================================
     /** Creates a loader filling a document, which must outlive it. */
     explicit YuiLoader (YuiDocument& documentToLoad);
@@ -106,6 +116,9 @@ public:
     Result loadFile (const File& file);
 
     /** Loads an embedded `.yui` file, finding it and its imports with a resource finder.
+
+        Also accepts a trusted binary produced by @ref precompileResource. Its imports
+        are already merged, so individual import overrides do not apply.
 
         The assets read from the source loaded before are reported as @ref loadFile reports
         them, for what read them to read them again through the finder.
@@ -156,7 +169,7 @@ public:
     void clearOverrides();
 
     /** Returns the text a file had in the last load, overridden or read, or nullopt when the
-        last load didn't use the file or couldn't read it.
+        last load didn't use the file, couldn't read it or loaded a precompiled tree.
 
         @param path  The path of the file, as for @ref setOverride.
     */
@@ -187,7 +200,7 @@ public:
     bool isWatching() const noexcept;
 
     //==============================================================================
-    /** Called after each load, including the reloads started by watching, with its result. */
+    /** Called after each load, including reloads started by watching, if the loader survives the document callbacks. */
     std::function<void (const Result&)> onLoad;
 
 private:
@@ -220,7 +233,7 @@ private:
 
     Result loadSource();
     String getMainPath() const;
-    std::optional<String> resolve (const String& path);
+    std::optional<String> resolve (const String& path, YuiParser::ParseResult* compiled = nullptr);
     LoadedAsset findAsset (const String& path) const;
     std::optional<MemoryBlock> readAsset (const String& path);
     bool reportChangedAssets();
@@ -230,7 +243,7 @@ private:
     YuiDocument& document;
     File file;
     String resourcePath;
-    ResourceFinder findResource;
+    std::shared_ptr<ResourceFinder> resourceFinder;
     std::map<String, String> overrides;
     std::vector<LoadedFile> loadedFiles;
     std::vector<LoadedAsset> loadedAssets;
@@ -239,6 +252,7 @@ private:
     std::shared_ptr<Watchdog> watchdog;
 #endif
 
+    YUP_DECLARE_WEAK_REFERENCEABLE (YuiLoader)
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YuiLoader)
 };
 

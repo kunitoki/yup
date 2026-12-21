@@ -79,6 +79,16 @@ struct ExpressionBuiltinFunctions
     }
 
     template <class T>
+    static T normalize (T x, T low, T high)
+    {
+        const auto width = high - low;
+        if (std::isinf (width) && std::isfinite (low) && std::isfinite (high))
+            return (x / 2 - low / 2) / (high / 2 - low / 2);
+
+        return (x - low) / width;
+    }
+
+    template <class T>
     void addFloating()
     {
         add (ExpressionOperator::add, [] (T a, T b) { return a + b; });
@@ -114,14 +124,15 @@ struct ExpressionBuiltinFunctions
         add ("min", [] (T a, T b) { return b < a ? b : a; });
         add ("max", [] (T a, T b) { return a < b ? b : a; });
         add ("clamp", [] (T x, T low, T high) { return x < low ? low : (high < x ? high : x); });
-        add ("lerp", [] (T a, T b, T t) { return a + (b - a) * t; });
-        add ("mix", [] (T a, T b, T t) { return a + (b - a) * t; });
+        const auto interpolate = [] (T a, T b, T t) { return std::lerp (a, b, t); };
+        add ("lerp", interpolate);
+        add ("mix", interpolate);
         add ("deg", [] (T x) { return x * (T) (180.0 / MathConstants<double>::pi); });
         add ("rad", [] (T x) { return x * (T) (MathConstants<double>::pi / 180.0); });
 
         add ("map", [] (T x, T inLow, T inHigh, T outLow, T outHigh)
         {
-            return inHigh == inLow ? outLow : outLow + (x - inLow) * (outHigh - outLow) / (inHigh - inLow);
+            return inHigh == inLow ? outLow : std::lerp (outLow, outHigh, normalize (x, inLow, inHigh));
         });
 
         add ("smoothstep", [] (T edge0, T edge1, T x)
@@ -129,7 +140,7 @@ struct ExpressionBuiltinFunctions
             if (edge1 == edge0)
                 return x < edge0 ? (T) 0 : (T) 1;
 
-            const auto t = std::clamp ((x - edge0) / (edge1 - edge0), (T) 0, (T) 1);
+            const auto t = std::clamp (normalize (x, edge0, edge1), (T) 0, (T) 1);
             return t * t * ((T) 3 - (T) 2 * t);
         });
     }

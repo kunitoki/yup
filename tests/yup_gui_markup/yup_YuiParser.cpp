@@ -41,6 +41,15 @@ protected:
     }
 };
 
+TEST_F (YuiParserTest, LocatesMachineGuardsAndRejectsDuplicateTriggers)
+{
+    const auto parsed = YuiParser::parse ("machine mode { initial: a; state a { transition b {\n  when: model.ready; } } state b {} }");
+    ASSERT_TRUE (parsed.wasOk());
+    const auto edge = parsed.document.getChild (0).getChild (0).getChild (0);
+    EXPECT_EQ (locate (parsed, edge, "when"), "2:3: here");
+    EXPECT_TRUE (parseError ("machine mode { state a { transition b { event: go; event: next; } } }").isNotEmpty());
+}
+
 TEST_F (YuiParserTest, ParsesDrawingBlocksIntoTrees)
 {
     const auto result = YuiParser::parse (R"yui(
@@ -182,11 +191,23 @@ TEST_F (YuiParserTest, ReportsErrorsWithLineAndColumn)
     EXPECT_EQ (parseError ("drawing Knob {\n    circle { radius: 4 }\n}"), "2:24: Expected ';'");
     EXPECT_EQ (parseError ("drawing {"), "1:10: Expected '}'");
     EXPECT_EQ (parseError ("drawing { rect { bounds: 1 +* 2; } }"), "1:29: Unexpected character '*'");
-    EXPECT_EQ (parseError ("widget { }"), "1:1: Unknown block 'widget', expected 'import', 'drawing', 'shader', 'palette', 'style', 'tokens', 'function', 'component' or a component instance");
+    EXPECT_EQ (parseError ("widget { }"), "1:1: Unknown block 'widget', expected 'import', 'drawing', 'shader', 'palette', 'style', 'tokens', 'function', 'machine', 'component' or a component instance");
     EXPECT_EQ (parseError ("drawing { rect { fill: a; fill: b; } }"), "1:27: The property 'fill' is already set");
     EXPECT_EQ (parseError ("drawing { repeat i 0 .. 3 { } }"), "1:20: Expected 'in'");
     EXPECT_EQ (parseError ("drawing { let r 4; }"), "1:17: Expected ':'");
     EXPECT_EQ (parseError ("drawing { /* }"), "1:11: Unterminated comment");
+}
+
+TEST_F (YuiParserTest, BodyMembersCannotReplaceHeaderProperties)
+{
+    EXPECT_EQ (parseError ("palette Ember { colors: \"#ffffff\";\n  name: \"two words\"; }"), "2:3: The property 'name' is already set");
+    EXPECT_EQ (parseError ("drawing Dot {\n  name: Other; }"), "2:3: The property 'name' is already set");
+    EXPECT_EQ (parseError ("drawing Dot { use Leaf {\n  drawing: Other; } }"), "2:3: The property 'drawing' is already set");
+    EXPECT_EQ (parseError ("Column { repeat i in 0 .. 5 {\n  to: 7; } }"), "2:3: The property 'to' is already set");
+    EXPECT_EQ (parseError ("Column { repeat i in 0 .. 5 {\n  list: model.items; } }"), "2:3: The property 'list' belongs in the block header");
+    EXPECT_EQ (parseError ("Column { if (true) {\n  condition: false; } }"), "2:3: The property 'condition' is already set");
+    EXPECT_EQ (parseError ("Column { if (true) {} else {\n  condition: false; } }"), "2:3: The property 'condition' belongs in the block header");
+    EXPECT_TRUE (parseError ("Component { name: \"Allowed\"; }").isEmpty());
 }
 
 TEST_F (YuiParserTest, ParsesPaletteBlocks)

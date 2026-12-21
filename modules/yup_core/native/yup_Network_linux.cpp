@@ -344,15 +344,11 @@ private:
                                                       postData,
                                                       addParametersToRequestBody);
 
-        auto timeOutTime = Time::getMillisecondCounter();
-
         if (timeOutMs == 0)
             timeOutMs = 30000;
 
-        if (timeOutMs < 0)
-            timeOutTime = 0xffffffff;
-        else
-            timeOutTime += (uint32) timeOutMs;
+        const auto timeOutTime = timeOutMs < 0 ? std::numeric_limits<double>::infinity()
+                                               : Time::getMillisecondCounterHiRes() + timeOutMs;
 
         String hostName, hostPath;
         int hostPort;
@@ -488,14 +484,14 @@ private:
     }
 
     //==============================================================================
-    String readResponse (uint32 timeOutTime)
+    String readResponse (double timeOutTime)
     {
         int numConsecutiveLFs = 0;
         MemoryOutputStream buffer;
 
         while (numConsecutiveLFs < 2
                && buffer.getDataSize() < 32768
-               && Time::getMillisecondCounter() <= timeOutTime
+               && Time::getMillisecondCounterHiRes() <= timeOutTime
                && ! (finished || isError()))
         {
             char c = 0;
@@ -565,13 +561,13 @@ private:
         return header.getMemoryBlock();
     }
 
-    static bool sendHeader (int socketHandle, const MemoryBlock& requestHeader, uint32 timeOutTime, WebInputStream& pimplOwner, WebInputStream::Listener* listener)
+    static bool sendHeader (int socketHandle, const MemoryBlock& requestHeader, double timeOutTime, WebInputStream& pimplOwner, WebInputStream::Listener* listener)
     {
         size_t totalHeaderSent = 0;
 
         while (totalHeaderSent < requestHeader.getSize())
         {
-            if (Time::getMillisecondCounter() > timeOutTime)
+            if (Time::getMillisecondCounterHiRes() > timeOutTime)
                 return false;
 
             auto numToSend = jmin (1024, (int) (requestHeader.getSize() - totalHeaderSent));

@@ -120,12 +120,8 @@ TEST_F (MACAddressTests, ConstructorFromEmptyString)
 
 TEST_F (MACAddressTests, ConstructorFromInvalidCharacters)
 {
-    // MemoryBlock::loadFromHexString treats invalid hex chars as 0
-    // So "GGHHIIJJKKLL" becomes 12 chars but with invalid hex resulting in non-null
     MACAddress addr ("GGHHIIJJKKLL");
-    // The behavior depends on MemoryBlock implementation, which may parse partial hex
-    // This test verifies the constructor doesn't crash with invalid input
-    EXPECT_NO_THROW (addr.toString());
+    EXPECT_TRUE (addr.isNull());
 }
 
 // =============================================================================

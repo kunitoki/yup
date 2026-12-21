@@ -21,6 +21,9 @@
 
 #include <yup_gui_widgets/yup_gui_widgets.h>
 #include <yup_gui_markup/yup_gui_markup.h>
+#if YUP_MODULE_AVAILABLE_yup_yaml
+#include <yup_yaml/yup_yaml.h>
+#endif
 
 #include <gtest/gtest.h>
 
@@ -79,6 +82,557 @@ protected:
     ApplicationTheme::Ptr oldTheme;
     File folder;
 };
+
+TEST_F (YuiDocumentTests, ParsesNativeModelsWithoutInferringListsFromArrays)
+{
+    const auto parsed = YuiDocument::parseModels (JSON::parse (R"({
+        "type":"models", "children":[{"type":"session", "properties":{"steps":[],"playing":false,"name":"007"},
+        "children":[{"type":"tracks","children":[{"type":"track","children":[{"type":"clips"}]}]}]}]
+    })"));
+    ASSERT_FALSE (parsed.failed()) << parsed.getErrorMessage();
+    const auto session = parsed.getValue().getChildWithName ("session");
+    EXPECT_TRUE (session.getProperty ("steps").isArray());
+    EXPECT_TRUE (session.getProperty ("playing").isBool());
+    EXPECT_TRUE (session.getProperty ("name").isString());
+    EXPECT_TRUE (session.getChildWithName ("tracks").getChildWithName ("track").getChildWithName ("clips").isValid());
+}
+
+#if YUP_MODULE_AVAILABLE_yup_yaml
+TEST_F (YuiDocumentTests, PreservesModelTypesAndEditorMetadataAcrossYamlSaves)
+{
+    const auto parsed = YuiDocument::parseModels (JSON::parse (R"({
+        "type":"models", "properties":{"$ranges":{"params":{"level":[0,1,0.1]}}},
+        "children":[{"type":"params","properties":{"level":0.5,"on":false,"label":"007","steps":[true,false]}},
+                    {"type":"session","children":[{"type":"tracks","children":[{"type":"track"}]}]}]
+    })"));
+    ASSERT_FALSE (parsed.failed()) << parsed.getErrorMessage();
+    auto root = parsed.getValue();
+    root.getChildWithName ("params").beginTransaction().setProperty ("level", 0.75);
+
+    const auto saved = root.createJson();
+    const auto loaded = YuiDocument::parseModels (YAML::parse (YAML::toString (saved)));
+    ASSERT_FALSE (loaded.failed()) << loaded.getErrorMessage();
+    EXPECT_EQ (JSON::toString (saved), JSON::toString (loaded.getValue().createJson()));
+}
+#endif
+
+TEST_F (YuiDocumentTests, RejectsInvalidOrAmbiguousModelsBeforeBinding)
+{
+    for (const auto* input : { R"({"session":{"tempo":120}})",
+                               R"({"type":"other"})",
+                               R"({"type":"models","children":[{"type":"a"},{"type":"a"}]})",
+                               R"({"type":"models","children":[{"type":"a.b"}]})",
+                               R"({"type":"models","children":[{"type":"a","children":[{}]}]})" })
+        EXPECT_TRUE (YuiDocument::parseModels (JSON::parse (String (input))).failed()) << input;
+}
+
+TEST_F (YuiDocumentTests, MapsMachineStatesInBothDirectionsAndRunsHooksOnce)
+{
+    DataTree work ("work", { { "phase", 0 }, { "ready", false }, { "sent", false } });
+    DataTreeBindingProvider provider (work);
+    YuiDocument document;
+    document.setModel ("work", provider);
+    StringArray calls;
+    document.setFallbackAction ([&] (const String& name, const Array<var>&) { calls.add (name); });
+    const String text = R"yui(
+        machine job {
+            initial: idle;
+            value <=> work.phase;
+            state idle {
+                value: 0;
+                onEnter: action ("idle");
+                onExit: action ("exit");
+                transition busy { event: go; when: work.ready; onTransition: { action ("edge"); set (work.sent, true); } }
+            }
+            state busy { value: 1; onEnter: action ("enter"); }
+        }
+        style { :root[job=busy] #lamp { opacity: 0.5; } }
+        Row {
+            Label { id: lamp; text: root.job; }
+            TextButton { id: go; onClick: send ("job", "go"); }
+        })yui";
+    ASSERT_TRUE (document.loadFromString (text).wasOk());
+    ASSERT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    auto* button = document.findById<TextButton> ("go");
+    ASSERT_NE (button, nullptr);
+    button->onClick();
+    document.applyPendingChanges();
+    EXPECT_TRUE (calls.isEmpty());
+    work.beginTransaction().setProperty ("ready", true);
+    button->onClick();
+    document.applyPendingChanges();
+    EXPECT_EQ (calls.joinIntoString (","), "exit,edge,enter");
+    EXPECT_EQ (work.getProperty ("phase"), var (1));
+    EXPECT_TRUE (static_cast<bool> (work.getProperty ("sent")));
+    document.getRoot()->getStyleContext()->restyleNow();
+    EXPECT_EQ (document.findById ("lamp")->getProperty ("text").toString(), "busy");
+    EXPECT_NEAR (document.findById ("lamp")->getOpacity(), 0.5f, 1.0f / 255.0f);
+    ASSERT_TRUE (document.loadFromString (text).wasOk());
+    work.beginTransaction().setProperty ("phase", 0);
+    document.applyPendingChanges();
+    EXPECT_EQ (calls.joinIntoString (","), "exit,edge,enter,idle");
+    work.beginTransaction().setProperty ("phase", 0.5);
+    document.applyPendingChanges();
+    EXPECT_EQ (document.getRoot()->getProperty ("job").toString(), "idle");
+    EXPECT_FALSE (document.getDiagnostics().empty());
+    EXPECT_EQ (work.getProperty ("phase"), var (0.5));
+}
+
+TEST_F (YuiDocumentTests, ReconcilesQueuedChangesWithTheLiveModelWithoutEchoingWrites)
+{
+    struct Provider final : BindingProvider
+    {
+        std::vector<Property> getProperties() const override { return { { "phase", ComponentProperty::Type::integer } }; }
+        var getValue (const Identifier&) const override { return phase; }
+
+        void setValue (const Identifier& name, const var& value) override
+        {
+            ++writes;
+            phase = value;
+            notifyValueChanged (name);
+        }
+
+        var phase = 0;
+        int writes = 0;
+    } provider;
+
+    YuiDocument document;
+    document.setModel ("work", provider);
+    StringArray calls;
+    document.setFallbackAction ([&] (const String& name, const Array<var>&) { calls.add (name); });
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine job {
+            initial: idle;
+            value <=> work.phase;
+            state idle { value: 0; transition busy { event: go; onTransition: action ("go"); } }
+            state busy { value: 1; onEnter: action ("busy"); }
+            state done { value: 2; onEnter: action ("done"); }
+        }
+        TextButton { id: start; onClick: send ("job", "go"); })yui").wasOk());
+    auto* start = document.findById<TextButton> ("start");
+    ASSERT_NE (start, nullptr);
+    start->onClick();
+    provider.setValue ("phase", 2);
+    document.applyPendingChanges();
+    EXPECT_EQ (calls.joinIntoString (","), "go,busy,done,busy");
+    EXPECT_EQ (provider.writes, 2);
+    EXPECT_EQ (provider.phase, var (1));
+    EXPECT_EQ (document.getRoot()->getProperty ("job").toString(), "busy");
+}
+
+TEST_F (YuiDocumentTests, SettlesGuardsSilentlyAndKeepsThePreviousMachineOnInvalidReload)
+{
+    DataTree work ("work", { { "ready", true }, { "active", false } });
+    DataTreeBindingProvider provider (work);
+    YuiDocument document;
+    document.setModel ("work", provider);
+    const String text = R"yui(
+        machine job {
+            initial: idle;
+            value <=> work.active;
+            state idle { value: false; transition busy { when: work.ready; } }
+            state busy { value: true; onEnter: set (work.ready, false); transition idle { when: !work.ready; } }
+        }
+        Component {})yui";
+    ASSERT_TRUE (document.loadFromString (text).wasOk());
+    EXPECT_EQ (document.getRoot()->getProperty ("job").toString(), "busy");
+    EXPECT_FALSE (static_cast<bool> (work.getProperty ("active")));
+    EXPECT_TRUE (static_cast<bool> (work.getProperty ("ready")));
+    EXPECT_TRUE (document.loadFromString (text.replace ("transition busy", "transition missing")).failed());
+    work.beginTransaction().setProperty ("ready", false);
+    document.applyPendingChanges();
+    EXPECT_EQ (document.getRoot()->getProperty ("job").toString(), "idle");
+}
+
+TEST_F (YuiDocumentTests, ReconcilesALazyModelWithoutRunningARejectedEdgeOrReplayingRemovedInputs)
+{
+    struct Provider final : BindingProvider
+    {
+        std::vector<Property> getProperties() const override { return {}; }
+        std::optional<Property> findProperty (const Identifier& name) const override
+        {
+            if (name == Identifier ("mode"))
+                return Property { name, ComponentProperty::Type::string };
+            return std::nullopt;
+        }
+
+        var getValue (const Identifier&) const override { return mode; }
+
+        void setValue (const Identifier& name, const var& value) override
+        {
+            ++writes;
+            mode = value.toString() == "requested" ? "accepted" : value.toString();
+            notifyValueChanged (name);
+        }
+
+        String mode = "idle";
+        int writes = 0;
+    } provider;
+
+    YuiDocument document;
+    document.setModel ("work", provider);
+    StringArray calls;
+    document.setFallbackAction ([&] (const String& name, const Array<var>&) { calls.add (name); });
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine job {
+            initial: idle;
+            value <=> work.mode;
+            state idle { value: "idle"; transition pending { event: go; onTransition: action ("edge"); } }
+            state pending { value: "requested"; }
+            state done { value: "accepted"; onEnter: action ("done"); }
+        }
+        TextButton { onClick: send ("job", "go"); })yui").wasOk());
+    ASSERT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    auto* button = dynamic_cast<TextButton*> (document.getRoot());
+    ASSERT_NE (button, nullptr);
+    button->onClick();
+    document.applyPendingChanges();
+    EXPECT_EQ (provider.writes, 1);
+    EXPECT_EQ (calls.joinIntoString (","), "done");
+    EXPECT_EQ (button->getProperty ("job").toString(), "done");
+    provider.setValue ("mode", "idle");
+    document.removeModel ("work");
+    document.applyPendingChanges();
+    EXPECT_EQ (button->getProperty ("job").toString(), "done");
+}
+
+TEST_F (YuiDocumentTests, FollowsAnimationCompletionAndFrameDeadlines)
+{
+    YuiDocument document;
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine job {
+            initial: running;
+            state running { transition done { finished: lamp.pulse; } }
+            state done { transition idle { after: 500ms; } }
+            state idle {}
+        }
+        style {
+            :root[job=running] #lamp { animation: pulse 1s forwards; }
+            @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+        }
+        Row { Label { id: lamp; } })yui").wasOk());
+    auto& root = *document.getRoot();
+    root.getStyleContext()->refresh (1.0);
+    document.applyPendingChanges();
+    EXPECT_EQ (root.getProperty ("job").toString(), "done");
+    root.getStyleContext()->refresh (0.25);
+    document.applyPendingChanges();
+    EXPECT_EQ (root.getProperty ("job").toString(), "done");
+    root.getStyleContext()->refresh (0.25);
+    document.applyPendingChanges();
+    EXPECT_EQ (root.getProperty ("job").toString(), "idle");
+}
+
+TEST_F (YuiDocumentTests, AnimationOpensAPageWhoseEventClosesItAfterTheHandlerReturns)
+{
+    DataTree data ("work", { { "page", "" } });
+    DataTreeBindingProvider provider (data);
+    YuiDocument document;
+    document.setModel ("work", provider);
+    document.setBaseDirectory (write ("panel.yui", R"yui(
+        TextButton { id: lamp; onClick: { emit ("close", true); action ("returned"); } })yui").getParentDirectory());
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine job {
+            initial: running;
+            value <=> work.page;
+            state running { value: ""; transition done { finished: lamp.pulse; } }
+            state done { value: "panel.yui"; }
+        }
+        style {
+            :root[job=running] #lamp { animation: pulse 1s; }
+            @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+        }
+        Stack {
+            Label { id: lamp; }
+            PageSlot { id: pages; source <=> work.page; onEvent: (e) => if (e.kind == "boolean" && e.boolean) pages.close (); }
+        })yui").wasOk());
+    ASSERT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    auto* slot = document.findById ("pages");
+    ASSERT_NE (slot, nullptr);
+    document.getRoot()->getStyleContext()->refresh (1.0);
+    document.applyPendingChanges();
+    EXPECT_EQ (data.getProperty ("page").toString(), "panel.yui");
+    auto* page = dynamic_cast<YuiView*> (slot->getChildComponent (0));
+    ASSERT_NE (page, nullptr);
+    auto* close = page->getDocument().findById<TextButton> ("lamp");
+    ASSERT_NE (close, nullptr);
+    EXPECT_NE (document.findById ("lamp"), close);
+    bool returned = false;
+    document.setAction ("returned", [&] (const Array<var>&) { returned = slot->getNumChildComponents() == 1; });
+    close->onClick();
+    EXPECT_TRUE (returned);
+    document.applyPendingChanges();
+    EXPECT_EQ (slot->getNumChildComponents(), 0);
+    EXPECT_EQ (document.getRoot()->getProperty ("job").toString(), "running");
+}
+
+TEST_F (YuiDocumentTests, ResolvesTiesInOrderAndWaitsForAGuardPastItsDeadline)
+{
+    YuiDocument document;
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine job {
+            initial: waiting;
+            state waiting {
+                transition first { after: 100ms; when: ready.checked; }
+                transition second { after: 100ms; when: ready.checked; }
+            }
+            state first {}
+            state second {}
+        }
+        Row { ToggleButton { id: ready; } })yui").wasOk());
+    auto& root = *document.getRoot();
+    root.getStyleContext()->refreshPreview (3600.0);
+    auto& ready = *document.findById ("ready");
+    ready.setProperty ("checked", true);
+    document.applyPendingChanges();
+    EXPECT_EQ (root.getProperty ("job").toString(), "waiting");
+    ready.setProperty ("checked", false);
+    root.getStyleContext()->refresh (0.1);
+    document.applyPendingChanges();
+    EXPECT_EQ (root.getProperty ("job").toString(), "waiting");
+    ready.setProperty ("checked", true);
+    document.applyPendingChanges();
+    EXPECT_EQ (root.getProperty ("job").toString(), "first");
+}
+
+TEST_F (YuiDocumentTests, IndependentGuardsDoNotShareTheCycleLimit)
+{
+    String text;
+    for (int i = 0; i < 17; ++i)
+        text << "machine job" << i << " { initial: idle; state idle { transition done { when: true; } } state done {} }\n";
+
+    YuiDocument document;
+    ASSERT_TRUE (document.loadFromString (text + "Row {}").wasOk());
+    EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    EXPECT_EQ (document.getRoot()->getProperty ("job16").toString(), "done");
+}
+
+TEST_F (YuiDocumentTests, StopsCrossMachineFeedbackWithoutDroppingIndependentGuards)
+{
+    YuiDocument document;
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine first {
+            initial: off;
+            state off { transition on { when: root.second == "off"; } }
+            state on { transition off { when: root.second == "on"; } }
+        }
+        machine second {
+            initial: off;
+            state off { transition on { when: root.first == "on"; } }
+            state on { transition off { when: root.first == "off"; } }
+        }
+        machine other {
+            initial: idle;
+            state idle { transition done { when: true; } }
+            state done {}
+        }
+        Row {})yui").wasOk());
+    EXPECT_TRUE (DataTreeDiagnostic::join (document.getDiagnostics()).contains ("cycle"));
+    EXPECT_EQ (document.getRoot()->getProperty ("other").toString(), "done");
+}
+
+TEST_F (YuiDocumentTests, StopsACascadeAndAcceptsAnIndependentEvent)
+{
+    YuiDocument document;
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine job {
+            initial: idle;
+            state idle {
+                transition done { event: stop; }
+                transition busy { event: run; }
+                onEnter: send ("job", "run");
+            }
+            state busy {
+                transition idle { event: run; }
+                onEnter: send ("job", "run");
+            }
+            state done {}
+        }
+        Row {
+            TextButton { id: run; onClick: send ("job", "run"); }
+            TextButton { id: stop; onClick: send ("job", "stop"); }
+        })yui").wasOk());
+    document.findById<TextButton> ("run")->onClick();
+    document.applyPendingChanges();
+    EXPECT_TRUE (DataTreeDiagnostic::join (document.getDiagnostics()).contains ("cycle"));
+    document.findById<TextButton> ("stop")->onClick();
+    document.applyPendingChanges();
+    EXPECT_EQ (document.getRoot()->getProperty ("job").toString(), "done");
+}
+
+TEST_F (YuiDocumentTests, StopsTheOldTransitionWhenAnActionReplacesTheDocument)
+{
+    YuiDocument document;
+    int stale = 0;
+    document.setAction ("reload", [&] (const Array<var>&) { EXPECT_TRUE (document.loadFromString ("Label { id: replacement; }").wasOk()); });
+    document.setAction ("stale", [&] (const Array<var>&) { ++stale; });
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        machine job {
+            initial: idle;
+            state idle { transition busy { event: run; onTransition: action ("reload"); } }
+            state busy { onEnter: action ("stale"); }
+        }
+        TextButton { id: run; onClick: send ("job", "run"); })yui").wasOk());
+    document.findById<TextButton> ("run")->onClick();
+    document.applyPendingChanges();
+    EXPECT_NE (document.findById ("replacement"), nullptr);
+    EXPECT_EQ (stale, 0);
+}
+
+TEST_F (YuiDocumentTests, RejectsInvalidMachineDefinitionsWithoutReplacingTheInterface)
+{
+    YuiDocument document;
+    ASSERT_TRUE (document.loadFromString ("Label { id: kept; }").wasOk());
+    auto* kept = document.getRoot();
+    for (const String invalid : {
+             "machine opacity { initial: a; state a {} }",
+             "machine job { initial: a; state a {} state a {} }",
+             "machine job { initial: a; value <=> job.value; state a { value: 0; } state b { value: false; } }",
+             "machine job { initial: a; value <=> job.value; state a { value: 1; } state b { value: 1; } }",
+             "machine job { initial: a; state a { transition a { after: -1s; } } }",
+             "machine job { initial: a; state a { transition a { after: 1s; event: go; } } }" })
+    {
+        EXPECT_TRUE (document.loadFromString (invalid + " Label {}").failed()) << invalid;
+        EXPECT_EQ (document.getRoot(), kept);
+    }
+}
+
+TEST_F (YuiDocumentTests, NavigatesFreshPagesWithSharedDataAndRetriesAFailedPush)
+{
+    DataTree wizard ("wizard", { { "page", "first.yui" }, { "name", "Ada" } });
+    DataTreeBindingProvider provider (wizard);
+    YuiDocument document;
+    document.setModel ("wizard", provider);
+    auto first = write ("first.yui", R"yui(TextButton { id: next; text: wizard.name; onClick: emit ("next", "second.yui"); })yui");
+    document.setBaseDirectory (first.getParentDirectory());
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        Column {
+            PageSlot { id: pages; source <=> wizard.page; onEvent: (e) => if (e.name == "next") pages.push (e.text); }
+            TextButton { id: back; visible: pages.canGoBack; onClick: pages.pop (); }
+            TextButton { id: retry; visible: pages.canRetry; onClick: pages.retry (); }
+            TextButton { id: close; onClick: pages.close (); }
+        })yui").wasOk());
+    document.applyPendingChanges();
+    ASSERT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    auto* pages = document.findById ("pages");
+    ASSERT_NE (pages, nullptr);
+    auto* back = document.findById<TextButton> ("back");
+    auto* retry = document.findById<TextButton> ("retry");
+    ASSERT_NE (back, nullptr);
+    ASSERT_NE (retry, nullptr);
+    EXPECT_FALSE (back->isVisible());
+    EXPECT_FALSE (retry->isVisible());
+    EXPECT_EQ (document.findById ("next"), nullptr);
+    auto* view = dynamic_cast<YuiView*> (pages->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+    auto* next = view->getDocument().findById<TextButton> ("next");
+    ASSERT_NE (next, nullptr);
+    WeakReference<Component> old (next);
+    next->onClick();
+    document.applyPendingChanges();
+    EXPECT_FALSE (document.getDiagnostics().empty());
+    EXPECT_FALSE (back->isVisible());
+    EXPECT_TRUE (retry->isVisible());
+    EXPECT_EQ (old.get(), next);
+    EXPECT_EQ (wizard.getProperty ("page").toString(), "first.yui");
+    write ("second.yui", "Label { text: wizard.name; }");
+    retry->onClick();
+    document.applyPendingChanges();
+    EXPECT_FALSE (retry->isVisible());
+    EXPECT_EQ (old.get(), nullptr);
+    EXPECT_EQ (wizard.getProperty ("page").toString(), "second.yui");
+    EXPECT_TRUE (back->isVisible());
+    wizard.beginTransaction().setProperty ("name", "Grace");
+    back->onClick();
+    document.applyPendingChanges();
+    EXPECT_EQ (wizard.getProperty ("page").toString(), "first.yui");
+    EXPECT_FALSE (back->isVisible());
+    auto* restored = dynamic_cast<YuiView*> (pages->getChildComponent (0));
+    ASSERT_NE (restored, nullptr);
+    EXPECT_EQ (restored->getDocument().getRoot()->getProperty ("text").toString(), "Grace");
+    document.findById<TextButton> ("close")->onClick();
+    document.applyPendingChanges();
+    EXPECT_EQ (pages->getNumChildComponents(), 0);
+    EXPECT_TRUE (wizard.getProperty ("page").toString().isEmpty());
+}
+
+TEST_F (YuiDocumentTests, AComputedPageKeepsItsBindingAndRejectsCommands)
+{
+    YuiDocument document;
+    document.setBaseDirectory (write ("panel.yui", "Label {}").getParentDirectory());
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        Row {
+            ToggleButton { id: show; checked: true; }
+            PageSlot { id: panel; source: show.checked ? "panel.yui" : ""; }
+            TextButton { id: close; onClick: panel.close (); }
+        })yui").wasOk());
+    auto* panel = document.findById ("panel");
+    ASSERT_NE (panel, nullptr);
+    ASSERT_EQ (panel->getNumChildComponents(), 1);
+    document.findById<TextButton> ("close")->onClick();
+    document.applyPendingChanges();
+    EXPECT_EQ (panel->getNumChildComponents(), 1);
+    EXPECT_TRUE (document.getBindings().hasBinding (*panel, "source"));
+    document.findById ("show")->setProperty ("checked", false);
+    document.applyPendingChanges();
+    EXPECT_EQ (panel->getNumChildComponents(), 0);
+    EXPECT_TRUE (document.getDiagnostics().empty());
+}
+
+TEST_F (YuiDocumentTests, KeepsTheFailedBackRequestAcrossAnEditOfTheDisplayedPage)
+{
+    YuiDocument document;
+    const auto first = write ("first.yui", "Label {}");
+    document.setBaseDirectory (first.getParentDirectory());
+    write ("second.yui", "Label {}");
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        Row {
+            PageSlot { id: pages; source: "first.yui"; }
+            TextButton { id: next; onClick: pages.push ("second.yui"); }
+            TextButton { id: back; onClick: pages.pop (); }
+        })yui").wasOk());
+    auto* pages = document.findById ("pages");
+    ASSERT_NE (pages, nullptr);
+    document.findById<TextButton> ("next")->onClick();
+    document.applyPendingChanges();
+    ASSERT_TRUE (first.deleteFile());
+    document.findById<TextButton> ("back")->onClick();
+    document.applyPendingChanges();
+    EXPECT_EQ (pages->getProperty ("currentSource").toString(), "second.yui");
+    EXPECT_TRUE (static_cast<bool> (pages->getProperty ("canGoBack")));
+    write ("second.yui", "Label { id: edited; }");
+    document.notifyAssetChanged ("second.yui");
+    document.applyPendingChanges();
+    EXPECT_FALSE (document.getDiagnostics().empty());
+    write ("first.yui", "Label {}");
+    document.notifyAssetChanged ("first.yui");
+    document.applyPendingChanges();
+    EXPECT_EQ (pages->getProperty ("currentSource").toString(), "first.yui");
+    EXPECT_FALSE (static_cast<bool> (pages->getProperty ("canGoBack")));
+    EXPECT_TRUE (document.getDiagnostics().empty());
+}
+
+TEST_F (YuiDocumentTests, APageOutsideTheBaseRequiresAnExplicitReader)
+{
+    YuiDocument document;
+    write ("other.yui", "Label {}");
+    const auto base = folder.getChildFile ("ui");
+    base.createDirectory();
+    document.setBaseDirectory (base);
+    ASSERT_TRUE (document.loadFromString (R"yui(PageSlot { id: panel; source: "../other.yui"; })yui").wasOk());
+    EXPECT_EQ (document.getRoot()->getNumChildComponents(), 0);
+    EXPECT_FALSE (document.getDiagnostics().empty());
+    document.setAssetReader ([] (const String& path) -> std::optional<MemoryBlock>
+    {
+        if (path == "../other.yui")
+            return bytesOf ("Label {}");
+        return std::nullopt;
+    });
+    document.notifyAssetChanged ("../other.yui");
+    document.applyPendingChanges();
+    EXPECT_EQ (document.getRoot()->getNumChildComponents(), 1);
+    EXPECT_TRUE (document.getDiagnostics().empty());
+}
 
 TEST_F (YuiDocumentTests, LoadsTheInterfaceAndAttachesItsStyleSheet)
 {
@@ -1919,11 +2473,13 @@ TEST_F (YuiDocumentTests, TheSchemaDescribesTheGrammarAndTheComponentTypes)
     };
 
     // Each element of the grammar once, and each registered type
-    EXPECT_EQ (schema->getNodeTypeNames().size(), 56 + static_cast<int> (ComponentTypeRegistry::getInstance().getRegisteredTypes().size()));
+    EXPECT_EQ (schema->getNodeTypeNames().size(), 59 + static_cast<int> (ComponentTypeRegistry::getInstance().getRegisteredTypes().size()));
 
     // The document holds its blocks, then the components of every type
     const auto inDocument = childrenOf ("yui").allowedTypes;
-    const StringArray blocks ({ "import", "tokens", "function", "palette", "style", "drawing", "shader", "component" });
+    const StringArray blocks ({ "import", "tokens", "function", "palette", "style", "drawing", "shader", "component", "machine" });
+    EXPECT_EQ (childrenOf ("machine").allowedTypes, StringArray ("state"));
+    EXPECT_EQ (childrenOf ("state").allowedTypes, StringArray ("transition"));
     ASSERT_GT (inDocument.size(), blocks.size());
 
     for (int index = 0; index < blocks.size(); ++index)

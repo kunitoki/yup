@@ -108,6 +108,10 @@ def test_operation_get_approximate_description():
     a = yup.RelativeTime.milliseconds(500)
     assert a.getApproximateDescription() == "< 1 sec"
 
+    assert yup.RelativeTime.milliseconds(-500).getApproximateDescription() == "< 1 sec"
+    assert yup.RelativeTime.seconds(-140).getApproximateDescription() == "-2 mins"
+    assert yup.RelativeTime.hours(-1).getApproximateDescription() == "-1 hr"
+
     a = yup.RelativeTime.seconds(140)
     assert a.getApproximateDescription() == "2 mins"
 

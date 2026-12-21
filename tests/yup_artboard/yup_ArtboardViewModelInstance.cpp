@@ -1129,19 +1129,6 @@ constexpr const char* viewModelLabRowSchemaName = "Row";
 constexpr const char* viewModelLabDefaultInstanceName = "Default";
 constexpr const char* viewModelLabPresetInstanceName = "Preset";
 
-// viewmodel-lab.riv ships ScriptAssets, which the Rive runtime can only import when
-// it is compiled with WITH_RIVE_SCRIPTING (the rive module's `defines:`): without it
-// a script's in-band FileAssetContents is routed to the previous asset's importer and
-// trips the assert in FileAssetImporter::onFileAssetContents.
-constexpr bool isViewModelLabInstanceScriptingAvailable() noexcept
-{
-#ifdef WITH_RIVE_SCRIPTING
-    return true;
-#else
-    return false;
-#endif
-}
-
 } // namespace
 
 class ViewModelLabInstanceTests : public ::testing::Test
@@ -1149,12 +1136,6 @@ class ViewModelLabInstanceTests : public ::testing::Test
 protected:
     void SetUp() override
     {
-        if (! isViewModelLabInstanceScriptingAvailable())
-        {
-            GTEST_SKIP() << "tests/data/rive/viewmodel-lab.riv ships ScriptAssets, which needs Rive built with WITH_RIVE_SCRIPTING";
-            return;
-        }
-
         const auto file = findViewModelLabInstanceTestFile();
         if (! file.existsAsFile())
         {
@@ -1397,12 +1378,6 @@ class ViewModelLabBindingTests : public ::testing::Test
 protected:
     void SetUp() override
     {
-        if (! isViewModelLabInstanceScriptingAvailable())
-        {
-            GTEST_SKIP() << "tests/data/rive/viewmodel-lab.riv ships ScriptAssets, which needs Rive built with WITH_RIVE_SCRIPTING";
-            return;
-        }
-
         const auto file = findViewModelLabInstanceTestFile();
         if (! file.existsAsFile())
         {

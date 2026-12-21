@@ -8,7 +8,11 @@ tokens {
     property brand: color = #ff8800;
 }
 
-palette Ember { colors: "#1b1b1e #ff8800 #f2efe9"; accent: #ff9a1f; }
+// The palette name belongs in the header, not in a name: member.
+palette Ember {
+    colors: "#1b1b1e #ff8800 #f2efe9";
+    accent: #ff9a1f;
+}
 
 palette Porcelain {
     mode: light;
@@ -68,6 +72,7 @@ style {
 
     @keyframes breathe {
         from { glow: 0.2; }
+        33.3333333% { glow: 0.5; }
         to { glow: 1.6; }
     }
 

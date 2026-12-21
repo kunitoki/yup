@@ -183,22 +183,11 @@ YUP_END_IGNORE_WARNINGS_GCC_LIKE
 #include "native/yup_ALSA_linux.cpp"
 #endif
 
-#if (YUP_LINUX && YUP_BELA)
-/* Got an include error here? If so, you've either not got the bela headers
-   installed, or you've not got your paths set up correctly to find its header
-   files.
-*/
-#include <Bela.h>
-#include <Midi.h>
-#include "native/yup_Bela_linux.cpp"
-#endif
 // clang-format on
 
 #undef SIZEOF
 
-#if ! YUP_BELA
 #include "native/yup_Midi_linux.cpp"
-#endif
 
 //==============================================================================
 #elif YUP_ANDROID

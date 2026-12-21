@@ -214,7 +214,7 @@ bool addParameterModByCLAPEvent (AudioProcessor& processor,
 
     return changes.addChange (parameterIndex,
                               param->convertToNormalizedValue (modulatedValue),
-                              sampleOffset);
+                              sampleOffset, true);
 }
 
 bool addParameterChangeByCLAPValue (AudioProcessor& processor,
@@ -604,7 +604,7 @@ public:
 private:
     void addParameterListeners();
     void removeParameterListeners();
-    bool isValidProcessorParameterIndex (int indexInContainer) const;
+    bool ownsParameter (const AudioParameter& parameter) const;
 
     void parameterValueChanged (const AudioParameter::Ptr& parameter, int indexInContainer) override;
     void parameterGestureBegin (const AudioParameter::Ptr& parameter, int indexInContainer) override;
@@ -1116,7 +1116,7 @@ bool AudioPluginProcessorCLAP::initialise()
 
         auto& parameter = parameters[index];
 
-        information->id = parameter->getHostParameterID();
+        information->id = wrapper->audioProcessor->getHostParameterID (*parameter);
         information->cookie = parameter.get();
         information->flags = getCLAPParameterFlags (*parameter);
         information->min_value = parameter->getMinimumValue();
@@ -1562,7 +1562,7 @@ bool AudioPluginProcessorCLAP::initialise()
         for (size_t slot = 0; slot < CLAP_REMOTE_CONTROLS_COUNT; ++slot)
         {
             page->param_ids[slot] = first + slot < parameters.size()
-                                      ? static_cast<clap_id> (parameters[first + slot]->getHostParameterID())
+                                      ? getWrapper (plugin)->audioProcessor->getHostParameterID (*parameters[first + slot])
                                       : CLAP_INVALID_ID;
         }
 
@@ -2026,7 +2026,7 @@ bool AudioPluginProcessorCLAP::showHostParameterContextMenu (const AudioParamete
 
     clap_context_menu_target_t target {};
     target.kind = CLAP_CONTEXT_MENU_TARGET_KIND_PARAM;
-    target.id = static_cast<clap_id> (parameter->getHostParameterID());
+    target.id = audioProcessor->getHostParameterID (*parameter);
 
     const auto position = (editorPosition * editorViewScale.get (*audioPluginEditor)).to<int>();
     return hostContextMenu->popup (host, &target, 0, position.getX(), position.getY());
@@ -2146,38 +2146,37 @@ void AudioPluginProcessorCLAP::removeParameterListeners()
     listenedParameters.clear();
 }
 
-bool AudioPluginProcessorCLAP::isValidProcessorParameterIndex (int indexInContainer) const
+bool AudioPluginProcessorCLAP::ownsParameter (const AudioParameter& parameter) const
 {
-    return audioProcessor != nullptr
-        && isPositiveAndBelow (indexInContainer, static_cast<int> (audioProcessor->getParameters().size()));
+    return audioProcessor != nullptr && audioProcessor->getParameterIndex (parameter) >= 0;
 }
 
-void AudioPluginProcessorCLAP::parameterValueChanged (const AudioParameter::Ptr& parameter, int indexInContainer)
+void AudioPluginProcessorCLAP::parameterValueChanged (const AudioParameter::Ptr& parameter, int)
 {
-    if (! isValidProcessorParameterIndex (indexInContainer))
+    if (! ownsParameter (*parameter))
         return;
 
     enqueueParameterEvent (CLAP_EVENT_PARAM_VALUE,
-                           parameter->getHostParameterID(),
+                           audioProcessor->getHostParameterID (*parameter),
                            static_cast<double> (parameter->getValue()));
     requestParameterFlush();
 }
 
-void AudioPluginProcessorCLAP::parameterGestureBegin (const AudioParameter::Ptr& parameter, int indexInContainer)
+void AudioPluginProcessorCLAP::parameterGestureBegin (const AudioParameter::Ptr& parameter, int)
 {
-    if (! isValidProcessorParameterIndex (indexInContainer))
+    if (! ownsParameter (*parameter))
         return;
 
-    enqueueParameterEvent (CLAP_EVENT_PARAM_GESTURE_BEGIN, parameter->getHostParameterID());
+    enqueueParameterEvent (CLAP_EVENT_PARAM_GESTURE_BEGIN, audioProcessor->getHostParameterID (*parameter));
     requestParameterFlush();
 }
 
-void AudioPluginProcessorCLAP::parameterGestureEnd (const AudioParameter::Ptr& parameter, int indexInContainer)
+void AudioPluginProcessorCLAP::parameterGestureEnd (const AudioParameter::Ptr& parameter, int)
 {
-    if (! isValidProcessorParameterIndex (indexInContainer))
+    if (! ownsParameter (*parameter))
         return;
 
-    enqueueParameterEvent (CLAP_EVENT_PARAM_GESTURE_END, parameter->getHostParameterID());
+    enqueueParameterEvent (CLAP_EVENT_PARAM_GESTURE_END, audioProcessor->getHostParameterID (*parameter));
     requestParameterFlush();
 }
 

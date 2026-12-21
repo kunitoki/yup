@@ -56,22 +56,22 @@ SVGPattern::Ptr getPatternById (const SVGData& data, const String& id)
     return data.patternsById[id];
 }
 
-// A <use> without its own paint instantiates the referenced shape with the shape's own styling.
+// Images have no fill or stroke. Shapes use their own styling only when the use supplies no paint.
 const SVGElement* getInstancedShape (const SVGData& data, const SVGElement& element)
 {
     if (! element.reference || element.path)
         return nullptr;
 
+    const auto refElement = data.elementsById[*element.reference];
+    if (refElement == nullptr || ! refElement->children.empty())
+        return nullptr;
+
+    if (refElement->imageBounds)
+        return refElement.get();
+
     const bool useDefinesFill = element.fillColor || element.fillCurrentColor || element.fillUrl || element.noFill;
     const bool useDefinesStroke = element.strokeColor || element.strokeCurrentColor || element.strokeUrl || element.noStroke;
-    if (useDefinesFill || useDefinesStroke)
-        return nullptr;
-
-    const auto refElement = data.elementsById[*element.reference];
-    if (refElement == nullptr || ! refElement->path || ! refElement->children.empty())
-        return nullptr;
-
-    return refElement.get();
+    return refElement->path && ! useDefinesFill && ! useDefinesStroke ? refElement.get() : nullptr;
 }
 
 // The filter of an element: the one its CSS functions make, or the one it refers to.
@@ -685,7 +685,11 @@ void Drawable::paintElementContent (Graphics& g,
         isFillDefined = true;
     }
 
-    if (isFillDefined && ! element.noFill)
+    if (element.imageBounds)
+    {
+        renderImageElement (g, element);
+    }
+    else if (isFillDefined && ! element.noFill)
     {
         if (element.path)
         {
@@ -752,10 +756,6 @@ void Drawable::paintElementContent (Graphics& g,
         else if (element.text && element.textPosition)
         {
             renderTextElement (g, element);
-        }
-        else if ((element.imageHref || element.image) && element.imageBounds)
-        {
-            renderImageElement (g, element);
         }
     }
 
@@ -1126,6 +1126,10 @@ void Drawable::paintPatternFill (Graphics& g,
                 g.setTransform (AffineTransform::scaling (scaleX, scaleY)
                                     .translated (-pattern.viewBox->getX(), -pattern.viewBox->getY())
                                     .followedBy (g.getTransform()));
+            }
+            else if (pattern.patternContentUnits == SVGPattern::ObjectBoundingBox)
+            {
+                g.setTransform (AffineTransform::scaling (shapeBounds.getWidth(), shapeBounds.getHeight()).followedBy (g.getTransform()));
             }
 
             for (const auto& patternElement : pattern.elements)

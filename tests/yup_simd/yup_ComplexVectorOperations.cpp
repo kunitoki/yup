@@ -507,6 +507,26 @@ TEST_F (ComplexVectorOperationsTests, OperationsOnlyTouchTheRequestedPairs)
 // magnitude and phase tests
 // ==============================================================================
 
+TEST_F (ComplexVectorOperationsTests, MagnitudePreservesExtremeFinitePairs)
+{
+    const auto check = [] (auto scale)
+    {
+        using Type = decltype (scale);
+        Type data[] = { 3 * scale, 4 * scale, 0, 0, 3, 4, -scale, 0, 0, scale };
+        ComplexVectorOperations::magnitude (data, data, 5);
+        EXPECT_NEAR (5.0, data[0] / scale, 1.0e-6);
+        EXPECT_EQ (0, data[1]);
+        EXPECT_EQ (5, data[2]);
+        EXPECT_EQ (scale, data[3]);
+        EXPECT_EQ (scale, data[4]);
+    };
+
+    check (1.0e20f);
+    check (1.0e-30f);
+    check (1.0e200);
+    check (1.0e-200);
+}
+
 TEST_F (ComplexVectorOperationsTests, MagnitudeAndPhaseOfKnownPairs)
 {
     const float pi = MathConstants<float>::pi;

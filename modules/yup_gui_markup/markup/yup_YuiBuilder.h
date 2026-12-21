@@ -52,6 +52,8 @@ class YuiHandlerArguments;
 
     The `tokens` block declares typed properties of the root component, which every component
     of the document reads by their bare name unless it declares a property of the same name.
+    A `machine` exposes a read-only state name on the root, optionally mapped to a model
+    property. Use a YuiDocument for animation and time triggers and to host a `PageSlot`.
 
     Building again updates the components in place. A component is kept when its element is
     the same DataTree object as in the previous build, under the same parent and of the same
@@ -194,7 +196,8 @@ public:
         made before that, they lead to one build. A tool or a test with no message loop calls this
         to have it done. It does nothing when nothing changed.
 
-        The changes are not applied as they are made so that a handler or an action can make them:
+        This also processes queued machine inputs and page requests. The changes are not
+        applied as they are made so that a handler or an action can make them:
         the components it runs for are still there when it returns.
     */
     void applyPendingChanges();
@@ -413,6 +416,16 @@ public:
     DrawingScope::ComponentResolver getComponentResolver() const;
 
 private:
+    friend class YuiDocument;
+    friend class YuiPageSlot;
+    struct Machines;
+    std::shared_ptr<Machines> machines;
+    std::vector<WeakReference<Component>> pageSlots;
+    void scheduleUpdate();
+    void applyPages();
+    void invokeAction (const String& name, const Array<var>& arguments);
+    std::function<void (const Array<var>&)> emitToHost;
+
     //==============================================================================
     // The names the expressions of a part of the document read. It is shared so that what reads it past the build
     // it is of, which frees it, can tell

@@ -39,7 +39,9 @@ protected:
 
     static const inline String invalidTranslationFile = String::fromUTF8 (
         "invalid content\n"
-        "\"hello\" different");
+        "\"hello\" different\n"
+        "\"missing\" =\n"
+        "\"unterminated\" = \"partial");
 
     void SetUp() override
     {
@@ -67,6 +69,16 @@ TEST_F (LocalisedStringsTests, ConstructFromFileIgnoresInvalidEntries)
     LocalisedStrings translations (invalidTranslationFile, false);
     EXPECT_EQ (translations.translate ("hello"), "hello"); // Not translated.
     EXPECT_EQ (translations.getMappings().size(), 0);      // No valid mappings.
+}
+
+TEST_F (LocalisedStringsTests, EmptyTranslationOverridesFallback)
+{
+    LocalisedStrings translations ("\"hello\" = \"\"", false);
+    translations.setFallback (new LocalisedStrings (validTranslationFile, false));
+
+    EXPECT_TRUE (translations.getMappings().containsKey ("hello"));
+    EXPECT_TRUE (translations.translate ("hello").isEmpty());
+    EXPECT_TRUE (translations.translate ("hello", "not found").isEmpty());
 }
 
 TEST_F (LocalisedStringsTests, IgnoreCaseOfKeys)

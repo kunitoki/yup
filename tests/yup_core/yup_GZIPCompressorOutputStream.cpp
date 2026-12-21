@@ -60,6 +60,24 @@ TEST (GZIPCompressorOutputStreamTests, EmptyInputProducesDecompressableOutput)
     EXPECT_EQ ((size_t) 0, uncompressed.getDataSize());
 }
 
+TEST (GZIPCompressorOutputStreamTests, FailedInitialisationStopsFinalisation)
+{
+    MemoryOutputStream output;
+    GZIPCompressorOutputStream compressor (output, 6, 100);
+    EXPECT_FALSE (compressor.writeByte ('x'));
+    EXPECT_FALSE (compressor.finish());
+    EXPECT_EQ (output.getDataSize(), 0u);
+}
+
+TEST (GZIPCompressorOutputStreamTests, RejectedTrailerRemainsAFailure)
+{
+    char bytes[2];
+    MemoryOutputStream output (bytes, sizeof (bytes));
+    GZIPCompressorOutputStream compressor (output);
+    EXPECT_FALSE (compressor.finish());
+    EXPECT_FALSE (compressor.finish());
+}
+
 TEST (GZIPCompressorOutputStreamTests, KnownDataRoundTrip)
 {
     const char* originalText = "Hello, GZIP compression test!";

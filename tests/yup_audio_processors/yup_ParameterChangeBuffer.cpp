@@ -146,6 +146,49 @@ TEST (AudioParameterHandleTests, AdvanceToSampleAppliesOnlyMatchingParameterChan
     EXPECT_FALSE (handle.advanceToSample (8));
 }
 
+TEST (AudioParameterHandleTests, PublishedFinalValueDoesNotStartRampEarly)
+{
+    auto parameter = AudioParameterBuilder().withID ("gain").withRange (0.0f, 1.0f).withDefault (0.0f).withSmoothing (10.0f).build();
+    AudioParameterHandle handle (*parameter, 1000.0);
+    ParameterChangeBuffer changes;
+    changes.reserve (2);
+    changes.addChange (0, 0.5f, 32);
+    changes.addChange (0, 1.0f, 48);
+    parameter->setValue (1.0f);
+    handle.prepareBlock (changes, 0);
+    for (int i = 0; i < 32; ++i)
+    {
+        EXPECT_FALSE (handle.advanceToSample (i));
+        EXPECT_FLOAT_EQ (0.0f, handle.getNextValue());
+    }
+    EXPECT_TRUE (handle.advanceToSample (32));
+    EXPECT_FLOAT_EQ (0.05f, handle.getNextValue());
+    EXPECT_TRUE (handle.advanceToSample (48));
+    EXPECT_FLOAT_EQ (1.0f, handle.skip (10));
+}
+
+TEST (AudioParameterHandleTests, ModulationDoesNotAccumulateOrOverwriteBase)
+{
+    auto parameter = AudioParameterBuilder().withID ("gain").withRange (0.0f, 1.0f).withDefault (0.4f).build();
+    AudioParameterHandle handle (*parameter, 48000.0);
+    ParameterChangeBuffer changes;
+    changes.reserve (1);
+    for (int block = 0; block < 2; ++block)
+    {
+        changes.clear();
+        changes.addChange (0, parameter->getValue() + 0.2f, 2, true);
+        handle.prepareBlock (changes, 0);
+        EXPECT_TRUE (handle.advanceToSample (2));
+        EXPECT_FLOAT_EQ (0.6f, handle.getNextValue());
+        EXPECT_FLOAT_EQ (0.4f, parameter->getValue());
+    }
+    changes.clear();
+    changes.addChange (1, 0.9f, 0);
+    parameter->setValue (0.3f);
+    handle.prepareBlock (changes, 0);
+    EXPECT_FLOAT_EQ (0.3f, handle.getNextValue());
+}
+
 TEST (AudioParameterHandleTests, PrepareBlockRestartsAutomationIteration)
 {
     auto parameter = AudioParameterBuilder()

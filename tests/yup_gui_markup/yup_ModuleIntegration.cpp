@@ -340,6 +340,8 @@ protected:
         DataTreeBindingProvider provider { params };
         DataTree session = makeSession();
         DataTreeBindingProvider sessionProvider { session };
+        DataTree demo { "demo", { { "phase", 0 }, { "mode", 0 }, { "page", "" }, { "preset", "Warm pad" } } };
+        DataTreeBindingProvider demoProvider { demo };
         YuiDocument document;
         YuiLoader loader { document };
     };
@@ -383,7 +385,7 @@ protected:
     /** The pages the modules at hand can show: the audio widgets and the compiler of shaders are optional. */
     static StringArray getPages()
     {
-        StringArray pages { "filter/ui.yui", "widgets.yui", "layout.yui", "styles.yui", "animation.yui", "bindings.yui", "lists.yui", "input.yui", "drawing.yui", "series.yui", "skins.yui" };
+        StringArray pages { "filter/ui.yui", "widgets.yui", "layout.yui", "styles.yui", "animation.yui", "machines.yui", "bindings.yui", "lists.yui", "input.yui", "drawing.yui", "series.yui", "skins.yui" };
 
 #if YUP_MODULE_AVAILABLE_yup_audio_gui
         pages.add ("audio.yui");
@@ -401,6 +403,7 @@ protected:
     {
         page.document.setModel ("params", page.provider);
         page.document.setModel ("session", page.sessionProvider);
+        page.document.setModel ("demo", page.demoProvider);
 
         // The pages are loaded as a tool shows them, with none of the components their example creates
         page.document.setShowingPlaceholders (true);
@@ -441,6 +444,89 @@ TEST_F (YuiExamplePagesTests, EveryPageLoadsWithoutAProblem)
 
         EXPECT_TRUE (page.document.getDiagnostics().empty()) << DataTreeDiagnostic::join (page.document.getDiagnostics());
     }
+}
+
+TEST_F (YuiExamplePagesTests, MachinesDriveTheWaveformAndFollowTheModel)
+{
+    if (! getPagesFolder().isDirectory())
+        GTEST_SKIP() << "The pages of the example are not available";
+
+    Page page;
+    ASSERT_NO_FATAL_FAILURE (loadPage (page, "machines.yui"));
+    auto& root = *page.document.getRoot();
+    auto* record = page.document.findById<TextButton> ("record");
+    auto* stop = page.document.findById<TextButton> ("stop");
+    auto* jumpToRecording = page.document.findById<TextButton> ("recording");
+    auto* autoPlay = page.document.findById ("autoPlay");
+    auto* wave = page.document.findById ("wave");
+    ASSERT_NE (record, nullptr);
+    ASSERT_NE (stop, nullptr);
+    ASSERT_NE (jumpToRecording, nullptr);
+    ASSERT_NE (autoPlay, nullptr);
+    ASSERT_NE (wave, nullptr);
+    ASSERT_NE (root.getStyleContext(), nullptr);
+
+    const auto advance = [&] (double seconds)
+    {
+        page.document.applyPendingChanges();
+        root.getStyleContext()->restyleNow();
+        root.getStyleContext()->refresh (seconds);
+        page.document.applyPendingChanges();
+    };
+
+    EXPECT_EQ (root.getProperty ("transport").toString(), "idle");
+    record->onClick();
+    advance (0.5);
+    EXPECT_EQ (root.getProperty ("transport").toString(), "counting");
+    EXPECT_EQ (page.demo.getProperty ("mode"), var (1));
+    EXPECT_NEAR (static_cast<double> (wave->findProperty (Identifier ("beats"))), 2.0, 0.001);
+    advance (1.0);
+    EXPECT_EQ (root.getProperty ("transport").toString(), "recording");
+    advance (2.0);
+    EXPECT_NEAR (static_cast<double> (wave->findProperty (Identifier ("progress"))), 0.5, 0.001);
+    const auto recordingTone = wave->findProperty (Identifier ("tone"));
+    advance (2.0);
+    EXPECT_EQ (root.getProperty ("transport").toString(), "playing");
+    EXPECT_EQ (page.demo.getProperty ("mode"), var (3));
+    advance (5.0);
+    EXPECT_NE (wave->findProperty (Identifier ("tone")), recordingTone);
+    EXPECT_NEAR (static_cast<double> (wave->findProperty (Identifier ("progress"))), 0.25, 0.001);
+
+    stop->onClick();
+    advance (0.0);
+    EXPECT_EQ (page.demo.getProperty ("mode"), var (0));
+    jumpToRecording->onClick();
+    advance (1.0);
+    EXPECT_EQ (page.demo.getProperty ("mode"), var (2));
+    EXPECT_EQ (root.getProperty ("transport").toString(), "recording");
+    autoPlay->setProperty ("checked", false);
+    advance (3.0);
+    EXPECT_EQ (root.getProperty ("transport").toString(), "idle");
+    EXPECT_TRUE (page.document.getDiagnostics().empty()) << DataTreeDiagnostic::join (page.document.getDiagnostics());
+}
+
+TEST_F (YuiExamplePagesTests, BindingsStartsWithEditPresetAndOpensDetailsOnClick)
+{
+    if (! getPagesFolder().isDirectory())
+        GTEST_SKIP() << "The pages of the example are not available";
+
+    Page page;
+    ASSERT_NO_FATAL_FAILURE (loadPage (page, "bindings.yui"));
+    auto* edit = page.document.findById<TextButton> ("editPreset");
+    auto* pages = page.document.findById ("pages");
+    ASSERT_NE (edit, nullptr);
+    ASSERT_NE (pages, nullptr);
+    EXPECT_TRUE (edit->isVisible());
+    EXPECT_EQ (pages->getNumChildComponents(), 0);
+    EXPECT_EQ (page.document.getRoot()->getProperty ("step").toString(), "closed");
+
+    edit->onClick();
+    page.document.applyPendingChanges();
+    EXPECT_TRUE (page.document.getDiagnostics().empty()) << DataTreeDiagnostic::join (page.document.getDiagnostics());
+    EXPECT_FALSE (edit->isVisible());
+    EXPECT_EQ (pages->getProperty ("currentSource").toString(), "details.yui");
+    EXPECT_EQ (page.document.getRoot()->getProperty ("step").toString(), "details");
+    EXPECT_FALSE (static_cast<bool> (pages->getProperty ("canGoBack")));
 }
 
 TEST_F (YuiExamplePagesTests, EveryPagePaintsAPicture)

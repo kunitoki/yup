@@ -2032,6 +2032,8 @@ TEST (SVGDocumentTests, ContentBoundsFollowTheTransformsOfWhatIsInside)
                       "<g id=\"nested\" transform=\"translate(100 100)\"><g transform=\"scale(2)\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" />"
                       "<circle cx=\"10\" cy=\"10\" r=\"2\" transform=\"translate(-20 0)\" /></g><text x=\"500\" y=\"500\">far</text></g>"
                       "<path id=\"own\" d=\"M0 0 L10 0 L10 10 Z\" transform=\"rotate(45)\" />"
+                      "<defs><image id=\"photo\" width=\"500\" height=\"250\" /></defs>"
+                      "<g id=\"tile\"><use href=\"#photo\" transform=\"scale(0.002)\" /></g>"
                       "</svg>");
     ASSERT_NE (nullptr, doc);
 
@@ -2058,6 +2060,10 @@ TEST (SVGDocumentTests, ContentBoundsFollowTheTransformsOfWhatIsInside)
         const auto own = data.elementsById["own"];
         ASSERT_NE (nullptr, own.get());
         expectArea (data.getContentBounds (*own), 0.0f, 0.0f, 10.0f, 10.0f);
+
+        const auto tile = data.elementsById["tile"];
+        ASSERT_NE (nullptr, tile.get());
+        expectArea (data.getContentBounds (*tile), 0.0f, 0.0f, 1.0f, 0.5f);
     });
 }
 

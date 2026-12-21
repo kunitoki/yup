@@ -161,7 +161,8 @@ document or not: `addStyleClass`, `removeStyleClass`, `hasStyleClass`,
   with: the getter and setter of a `ComponentProperty` and the `connect` of a
   `ComponentSignal`. Use `getProperty`, `setProperty` and the callbacks of the
   widgets instead.
-- The `SVGDocument` overload of `YuiSvgImporter.importSvg`. The ones taking the
+- The `SVGDocument` overload of `YuiSvgImporter.importSvg` and the document-based
+  `getGroups` and `importGroup` methods. The `importSvg` overloads taking the
   text of an SVG or a `yup.File` are.
 
 ## See also

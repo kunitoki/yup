@@ -253,6 +253,53 @@ TEST_F (JSONTests, ParseNumberVariants)
     EXPECT_EQ (std::numeric_limits<int64>::max(), static_cast<int64> (large));
 }
 
+TEST_F (JSONTests, RequiresOneCompleteDocument)
+{
+    var result = 42;
+    for (const auto* text : { "", "   ", "[] false", "{}{}", "[1,]", "{\"a\":1,}", "[true]junk", "[\v1]", "[]\f" })
+    {
+        EXPECT_TRUE (JSON::parse (text, result).failed()) << text;
+        EXPECT_EQ ((int) result, 42);
+    }
+
+    EXPECT_TRUE (JSON::parse (" \t[]\r\n", result).wasOk());
+    EXPECT_TRUE (JSON::fromString ("truefalse").isVoid());
+    EXPECT_TRUE (JSON::fromString ("1.2 3").isVoid());
+    EXPECT_TRUE (JSON::fromString ("5.0foo").isVoid());
+    EXPECT_TRUE (JSON::parse ("[5.0f]", result).failed());
+    EXPECT_EQ ((int) JSON::fromString (" 42\n"), 42);
+}
+
+TEST_F (JSONTests, NumbersRespectSignedLimitsAndDecimalSyntax)
+{
+    var result;
+    for (const auto* text : { "[- 1]", "[01]", "[-00]", "[1.]", "[1.e3]", "[1e+]",
+                               "[9223372036854775808]", "[-9223372036854775809]", "[18446744073709551616]",
+                               "[1e99999999999999999999]" })
+        EXPECT_TRUE (JSON::parse (text, result).failed()) << text;
+
+    ASSERT_TRUE (JSON::parse ("[-9223372036854775808,9223372036854775807,100000000000000000000e-20]", result).wasOk());
+    EXPECT_EQ ((int64) result[0], std::numeric_limits<int64>::min());
+    EXPECT_EQ ((int64) result[1], std::numeric_limits<int64>::max());
+    EXPECT_EQ ((double) result[2], 1.0);
+}
+
+TEST_F (JSONTests, StringEscapesAreValidJson)
+{
+    EXPECT_EQ (JSON::escapeString ("\a"), "\\u0007");
+    EXPECT_EQ (JSON::fromString ("\"\\u0007\"").toString(), "\a");
+    var result;
+    EXPECT_TRUE (JSON::parse ("[\"bad\\q\"]", result).failed());
+    EXPECT_TRUE (JSON::parse ("[\"\\a\"]", result).failed());
+    EXPECT_TRUE (JSON::parse ("[\"raw\nnewline\"]", result).failed());
+
+    const String script ("'it\\'s' + 1");
+    auto cursor = script.getCharPointer();
+    ASSERT_TRUE (JSON::parseQuotedString (cursor, result).wasOk());
+    EXPECT_EQ (result.toString(), "it's");
+    EXPECT_EQ (String (cursor), " + 1");
+}
+
 TEST_F (JSONTests, ParseEmptyContainers)
 {
     auto emptyObj = JSON::parse ("{}");
@@ -372,6 +419,13 @@ TEST_F (JSONTests, WriteToStream)
     auto reparsed = JSON::parse (text);
     EXPECT_EQ (1, static_cast<int> (reparsed["a"]));
     EXPECT_EQ (2, static_cast<int> (reparsed["b"]));
+}
+
+TEST_F (JSONTests, NegativeIndentBehavesLikeZero)
+{
+    const auto data = JSON::parse ("[{\"value\":1}]");
+    const JSON::FormatOptions format;
+    EXPECT_EQ (JSON::toString (data, format.withIndentLevel (-1)), JSON::toString (data, format));
 }
 
 TEST_F (JSONTests, ToStringFormatOptions)

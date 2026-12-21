@@ -371,7 +371,11 @@ private:
 
             if (auto* array = input.getArray())
             {
-                t.size = static_cast<T> (array->size());
+                if constexpr (std::is_const_v<T>)
+                    failed = (size_t) array->size() != t.size;
+                else
+                    t.size = static_cast<T> (array->size());
+
                 currentArrayIndex = 0;
             }
             else
@@ -392,7 +396,8 @@ private:
 
         void visit (var& t)
         {
-            t = input;
+            if (auto node = getNodeToRead())
+                t = *node;
         }
 
         static std::optional<double> pullTyped (std::in_place_type_t<double>, const var& source)

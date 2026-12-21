@@ -78,6 +78,8 @@ void registerYupGuiMarkupBindings (py::module_& m)
         .def_readwrite ("name", &YuiSvgImporter::Options::name, "The name of the drawing: letters, digits and _, starting with a letter.")
         .def_readwrite ("fontExpression", &YuiSvgImporter::Options::fontExpression,
                         "Called with the family, size, weight and italic flag of a text, returns the expression giving its font.")
+        .def_readwrite ("imageSource", &YuiSvgImporter::Options::imageSource,
+                        "Maps an embedded image data URI to a file name. Return an empty string to keep it embedded.")
         .def_readwrite ("colorProperties", &YuiSvgImporter::Options::colorProperties,
                         "Declares every color the SVG is painted with as a color property of the drawing.");
 

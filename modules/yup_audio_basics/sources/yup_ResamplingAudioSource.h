@@ -93,12 +93,12 @@ public:
 private:
     //==============================================================================
     OptionalScopedPointer<AudioSource> input;
-    double ratio = 1.0, lastRatio = 1.0;
+    std::atomic<double> ratio { 1.0 };
+    double lastRatio = 1.0;
     AudioBuffer<float> buffer;
     int bufferPos = 0, sampsInBuffer = 0;
     double subSampleOffset = 0.0;
     double coefficients[6];
-    SpinLock ratioLock;
     AudioLockType callbackLock;
     const int numChannels;
     HeapBlock<float*> destBuffers;

@@ -91,7 +91,6 @@ set (target_modules
     libjpeg
     libgif
     libtiff
-    luau
     glslang
     spirv_cross)
 
@@ -226,6 +225,7 @@ if ("yup_gui_markup" IN_LIST target_modules)
             "${yui_resources_dir}/fx/rim.glsl")
 
     yup_add_yui_resources (yui-nested-resources
+        PRECOMPILE
         BASE_DIR "${yui_resources_dir}"
         FILES
             "${yui_resources_dir}/parts/panel.yui"
@@ -447,6 +447,10 @@ foreach (module ${target_test_modules})
             CROSSCOMPILING_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR};--stack-size=4096")
     endif()
 endforeach()
+
+if (TARGET yup_python_tests)
+    target_compile_definitions (yup_python_tests PRIVATE YUP_TEST_PYTHON_EXECUTABLE="$<TARGET_FILE:Python::Interpreter>")
+endif()
 
 if (YUP_PLATFORM_APPLE)
     set_source_files_properties ("${CMAKE_CURRENT_LIST_DIR}/yup_rhi/module.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")

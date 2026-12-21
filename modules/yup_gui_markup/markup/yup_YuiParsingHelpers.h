@@ -28,6 +28,44 @@ namespace yup::detail
 // the stack of any platform
 inline constexpr int maxYuiNestingDepth = 128;
 
+inline constexpr char yuiBinaryMagic[] = { '\0', 'Y', 'U', 'I' };
+inline constexpr int yuiBinaryVersion = 1;
+
+// Binary trees are complete documents, never source text for another document's import.
+inline std::optional<String> readYuiResource (const void* data, size_t size, YuiParser::ParseResult* compiled)
+{
+    const auto* bytes = static_cast<const char*> (data);
+    if (size == 0 || bytes[0] != '\0')
+        return String::fromUTF8 (bytes, static_cast<int> (size));
+
+    if (compiled == nullptr)
+        return std::nullopt;
+
+    constexpr size_t headerSize = sizeof (yuiBinaryMagic) + 4;
+    constexpr size_t digestSize = 32;
+    if (size <= headerSize + digestSize || std::memcmp (bytes, yuiBinaryMagic, sizeof (yuiBinaryMagic)) != 0)
+        compiled->diagnostics.push_back ({ .message = "Invalid precompiled YUI header" });
+    else if (ByteOrder::littleEndianInt (bytes + sizeof (yuiBinaryMagic)) != yuiBinaryVersion)
+        compiled->diagnostics.push_back ({ .message = "Unsupported precompiled YUI version; rebuild the resources" });
+    else
+    {
+        const auto payloadSize = size - headerSize - digestSize;
+        const auto* payload = bytes + headerSize;
+        if (std::memcmp (SHA256 (payload, payloadSize).getRawData().data(), payload + payloadSize, digestSize) != 0)
+        {
+            compiled->diagnostics.push_back ({ .message = "Damaged precompiled YUI document" });
+            return std::nullopt;
+        }
+
+        MemoryInputStream input (payload, payloadSize, false);
+        compiled->document = DataTree::readFromBinaryStream (input);
+        if (compiled->document.getType() != Identifier ("yui") || ! input.isExhausted())
+            compiled->diagnostics.push_back ({ .message = "Invalid precompiled YUI tree" });
+    }
+
+    return std::nullopt;
+}
+
 inline String normalizeYuiPath (const String& rawPath)
 {
     const auto normalizedSeparators = rawPath.trim().replaceCharacter ('\\', '/');

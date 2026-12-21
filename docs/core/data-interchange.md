@@ -99,8 +99,10 @@ Related helpers:
   [serialization](#serialization) framework.
 
 ```{note}
-`JSON::parse` accepts only a valid JSON object or array at the top level, and
-rejects documents nested deeper than 256 levels.
+`JSON::parse` requires one complete object or array. It rejects trailing commas,
+extra text, integers outside the signed 64-bit range and nesting beyond 256 levels.
+Use `JSON::fromString` for a standalone primitive. It also accepts a trailing `f`
+on a floating-point value such as `5.0f` for compatibility.
 ```
 
 ## YAML
@@ -159,9 +161,12 @@ for malformed input. The parser enforces:
 Use `YAML::fromString` to parse plain scalars, booleans, or numbers. Custom
 tags, multi-document streams (`---`/`...`), and the merge key `<<` in a quoted
 context are not supported. The writer never emits anchors, aliases or merge
-keys; YAML 1.1 boolean spellings (`yes`/`no`/`on`/`off`/`y`/`n`) are
-recognised on input but emitted as quoted strings to ensure unambiguous
-interop.
+keys. Plain `yes`/`no`, `on`/`off` and `y`/`n` are booleans regardless of
+case. Quote them to keep them as strings. The writer quotes these strings
+automatically and writes booleans as `true` or `false`.
+
+An underscore separates digits only when both neighbors are digits in the
+number's base. For example, `1_234` is an integer, but `_123` is a string.
 
 ## XML
 

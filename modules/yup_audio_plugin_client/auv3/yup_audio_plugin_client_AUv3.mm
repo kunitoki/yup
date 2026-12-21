@@ -235,7 +235,7 @@ public:
             auto* param = parameters[i].get();
             param->addListener (this);
 
-            const auto address = param->getHostParameterID();
+            const auto address = processor->getHostParameterID (*param);
             addressForIndex[i] = address;
         }
 
@@ -298,7 +298,7 @@ public:
         for (size_t i = 0; i < parameters.size(); ++i)
         {
             auto* param = parameters[i].get();
-            const auto address = param->getHostParameterID();
+            const auto address = processor->getHostParameterID (*param);
             const auto name = yupStringToNS (param->getName());
             const auto identifier = yupStringToNS (param->getID());
 
@@ -1309,7 +1309,7 @@ public:
                         p->setValue (static_cast<float> (paramEvent.value));
 
                         if (isPositiveAndBelow (offset, static_cast<int> (frameCount)))
-                            paramChangeBuffer.addChange (p->getIndexInContainer(), normalised, offset);
+                            paramChangeBuffer.addChange (processor->getParameterIndex (*p), normalised, offset);
 
                         inParameterChangedCallback = true;
                     }
@@ -1332,12 +1332,12 @@ public:
 
                         // Add ramp start event at the ramp's start offset
                         if (isPositiveAndBelow (startOffset, static_cast<int> (frameCount)))
-                            paramChangeBuffer.addChange (p->getIndexInContainer(), startNormalised, startOffset);
+                            paramChangeBuffer.addChange (processor->getParameterIndex (*p), startNormalised, startOffset);
 
                         // Add ramp end event. If the ramp extends past this block, clamp it to the last frame.
                         const int endOffsetClamped = jmin (rampEndOffset, static_cast<int> (frameCount) - 1);
                         if (endOffsetClamped > startOffset)
-                            paramChangeBuffer.addChange (p->getIndexInContainer(), endNormalised, endOffsetClamped);
+                            paramChangeBuffer.addChange (processor->getParameterIndex (*p), endNormalised, endOffsetClamped);
 
                         // Always set the final value so the next block picks up the correct value
                         p->setValue (endValue);
@@ -1687,22 +1687,19 @@ public:
         }
     }
 
-    void parameterValueChanged (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterValueChanged (const AudioParameter::Ptr& parameter, int) override
     {
-        ignoreUnused (parameter);
-        sendParameterEvent (indexInContainer, parameter->getNormalizedValue(), AUParameterAutomationEventTypeValue);
+        sendParameterEvent (processor->getParameterIndex (*parameter), parameter->getNormalizedValue(), AUParameterAutomationEventTypeValue);
     }
 
-    void parameterGestureBegin (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterGestureBegin (const AudioParameter::Ptr& parameter, int) override
     {
-        ignoreUnused (parameter);
-        sendParameterEvent (indexInContainer, parameter->getNormalizedValue(), AUParameterAutomationEventTypeTouch);
+        sendParameterEvent (processor->getParameterIndex (*parameter), parameter->getNormalizedValue(), AUParameterAutomationEventTypeTouch);
     }
 
-    void parameterGestureEnd (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterGestureEnd (const AudioParameter::Ptr& parameter, int) override
     {
-        ignoreUnused (parameter);
-        sendParameterEvent (indexInContainer, parameter->getNormalizedValue(), AUParameterAutomationEventTypeRelease);
+        sendParameterEvent (processor->getParameterIndex (*parameter), parameter->getNormalizedValue(), AUParameterAutomationEventTypeRelease);
     }
 
     //==============================================================================

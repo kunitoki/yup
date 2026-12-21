@@ -1669,6 +1669,7 @@ void registerYupCoreBindings (py::module_& m)
         .export_values();
 
     classGZIPCompressorOutputStream
+        .def ("finish", &GZIPCompressorOutputStream::finish)
         .def (py::init<OutputStream&, int, int>(), "destStream"_a, "compressionLevel"_a = -1, "windowBits"_a = 0, py::keep_alive<1, 2>())
         .def (py::init ([] (OutputStream* destStream, int compressionLevel, bool deleteDestStreamWhenDestroyed, int windowBits)
         {
@@ -1795,8 +1796,8 @@ void registerYupCoreBindings (py::module_& m)
         .def ("copyFileTo", &File::copyFileTo, "targetLocation"_a)
         .def ("replaceFileIn", &File::replaceFileIn, "targetLocation"_a)
         .def ("copyDirectoryTo", &File::copyDirectoryTo, "newDirectory"_a)
-        .def ("findChildFiles", py::overload_cast<int, bool, const String&, File::FollowSymlinks> (&File::findChildFiles, py::const_), "whatToLookFor"_a, "searchRecursively"_a, "wildCardPattern"_a = "*", "followSymlinks"_a = File::FollowSymlinks::yes)
-        .def ("findChildFiles", py::overload_cast<Array<File>&, int, bool, const String&, File::FollowSymlinks> (&File::findChildFiles, py::const_), "results"_a, "whatToLookFor"_a, "searchRecursively"_a, "wildCardPattern"_a = "*", "followSymlinks"_a = File::FollowSymlinks::yes)
+        .def ("findChildFiles", py::overload_cast<int, bool, const String&, File::FollowSymlinks> (&File::findChildFiles, py::const_), "whatToLookFor"_a, "searchRecursively"_a, "wildCardPattern"_a = "*", "followSymlinks"_a = File::FollowSymlinks::noCycles)
+        .def ("findChildFiles", py::overload_cast<Array<File>&, int, bool, const String&, File::FollowSymlinks> (&File::findChildFiles, py::const_), "results"_a, "whatToLookFor"_a, "searchRecursively"_a, "wildCardPattern"_a = "*", "followSymlinks"_a = File::FollowSymlinks::noCycles)
         .def ("getNumberOfChildFiles", &File::getNumberOfChildFiles, "whatToLookFor"_a, "wildCardPattern"_a = "*")
         .def ("containsSubDirectories", &File::containsSubDirectories)
         .def ("createInputStream", &File::createInputStream)
@@ -2005,7 +2006,7 @@ void registerYupCoreBindings (py::module_& m)
               "isRecursive"_a,
               "wildCard"_a = "*",
               "whatToLookFor"_a = File::findFiles,
-              "followSymlinks"_a = File::FollowSymlinks::yes)
+              "followSymlinks"_a = File::FollowSymlinks::noCycles)
         .def (py::self == py::self)
         .def (py::self != py::self)
         .def ("__iter__", [] (const RangedDirectoryIterator& self)
@@ -2320,8 +2321,21 @@ void registerYupCoreBindings (py::module_& m)
         .value ("wantStdOut", ChildProcess::StreamFlags::wantStdOut)
         .value ("wantStdErr", ChildProcess::StreamFlags::wantStdErr);
 
+    py::enum_<ChildProcess::Priority> (classChildProcess, "Priority")
+        .value ("normal", ChildProcess::Priority::normal)
+        .value ("low", ChildProcess::Priority::low);
+
+    py::class_<ChildProcess::Options> (classChildProcess, "Options")
+        .def (py::init<>())
+        .def_readwrite ("workingDirectory", &ChildProcess::Options::workingDirectory)
+        .def_readwrite ("priority", &ChildProcess::Options::priority)
+        .def_readwrite ("streamFlags", &ChildProcess::Options::streamFlags)
+        .def_readwrite ("environment", &ChildProcess::Options::environment);
+
     classChildProcess
         .def (py::init<>())
+        .def ("start", py::overload_cast<const String&, const ChildProcess::Options&> (&ChildProcess::start), "command"_a, "options"_a)
+        .def ("start", py::overload_cast<const StringArray&, const ChildProcess::Options&> (&ChildProcess::start), "command"_a, "options"_a)
         .def ("start", py::overload_cast<const String&, int> (&ChildProcess::start), "command"_a, "streamFlags"_a = ChildProcess::wantStdOut | ChildProcess::wantStdErr)
         .def ("start", py::overload_cast<const StringArray&, int> (&ChildProcess::start), "command"_a, "streamFlags"_a = ChildProcess::wantStdOut | ChildProcess::wantStdErr)
         .def ("start", [] (ChildProcess& self, const String& command, ChildProcess::StreamFlags streamFlags)
@@ -2337,6 +2351,11 @@ void registerYupCoreBindings (py::module_& m)
         {
             auto info = Helpers::requestContiguousBuffer (data, true);
             return self.readProcessOutput (info.ptr, static_cast<int> (info.size));
+        })
+        .def ("readAvailableOutput", [] (ChildProcess& self, py::buffer data)
+        {
+            auto info = Helpers::requestContiguousBuffer (data, true);
+            return self.readAvailableOutput (info.ptr, static_cast<int> (info.size));
         })
         .def ("readAllProcessOutput", &ChildProcess::readAllProcessOutput)
         .def ("waitForProcessToFinish", &ChildProcess::waitForProcessToFinish)

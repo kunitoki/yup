@@ -207,6 +207,13 @@ Slider::Slider (SliderType sliderType)
 {
 }
 
+Slider::~Slider()
+{
+    hideBubble();
+    if (popupMenu != nullptr && popupMenu->isBeingShown())
+        popupMenu->dismiss();
+}
+
 //==============================================================================
 
 void Slider::setValue (double newValue, NotificationType notification)
@@ -218,6 +225,10 @@ void Slider::setValue (double newValue, NotificationType notification)
         currentValue = newValue;
 
         const BailOutChecker bailOutChecker (this);
+
+        updateValueText();
+        if (bailOutChecker.shouldBailOut())
+            return;
 
         notifyPropertyChanged (SliderIds::value);
         if (bailOutChecker.shouldBailOut())
@@ -259,11 +270,18 @@ void Slider::setMinValue (double newMinValue, NotificationType notification, boo
 
     if (allowNudgingOfOtherValues)
     {
+        const BailOutChecker bailOutChecker (this);
         if (newMinValue > maxValue)
             setMaxValue (newMinValue, notification, false);
 
+        if (bailOutChecker.shouldBailOut())
+            return;
+
         if (newMinValue > currentValue)
             setValue (newMinValue, notification);
+
+        if (bailOutChecker.shouldBailOut())
+            return;
     }
 
     if (! approximatelyEqual (minValue, newMinValue))
@@ -271,6 +289,11 @@ void Slider::setMinValue (double newMinValue, NotificationType notification, boo
         minValue = newMinValue;
 
         const BailOutChecker bailOutChecker (this);
+
+        if (dragMode == draggingForMinValue)
+            updateValueText();
+        if (bailOutChecker.shouldBailOut())
+            return;
 
         notifyPropertyChanged (SliderIds::minValue);
         if (bailOutChecker.shouldBailOut())
@@ -303,11 +326,18 @@ void Slider::setMaxValue (double newMaxValue, NotificationType notification, boo
 
     if (allowNudgingOfOtherValues)
     {
+        const BailOutChecker bailOutChecker (this);
         if (newMaxValue < minValue)
             setMinValue (newMaxValue, notification, false);
 
+        if (bailOutChecker.shouldBailOut())
+            return;
+
         if (newMaxValue < currentValue)
             setValue (newMaxValue, notification);
+
+        if (bailOutChecker.shouldBailOut())
+            return;
     }
 
     if (! approximatelyEqual (maxValue, newMaxValue))
@@ -315,6 +345,11 @@ void Slider::setMaxValue (double newMaxValue, NotificationType notification, boo
         maxValue = newMaxValue;
 
         const BailOutChecker bailOutChecker (this);
+
+        if (dragMode == draggingForMaxValue)
+            updateValueText();
+        if (bailOutChecker.shouldBailOut())
+            return;
 
         notifyPropertyChanged (SliderIds::maxValue);
         if (bailOutChecker.shouldBailOut())
@@ -375,23 +410,44 @@ void Slider::setRange (const NormalisableRange<double>& newRange)
 
     const auto previousRange = range;
     const auto previousValue = currentValue;
+    const auto previousMin = minValue;
+    const auto previousMax = maxValue;
+    const BailOutChecker bailOutChecker (this);
 
     range = newRange;
-    setDefaultValue (constrainValue (defaultValue));
-    setValue (constrainValue (currentValue), dontSendNotification);
-    setMinValue (constrainValue (minValue), dontSendNotification);
-    setMaxValue (constrainValue (maxValue), dontSendNotification);
+    repaint();
+    setDefaultValue (defaultValue);
+    if (bailOutChecker.shouldBailOut())
+        return;
 
-    const BailOutChecker bailOutChecker (this);
+    setValue (currentValue, dontSendNotification);
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    setMinValue (minValue, dontSendNotification);
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    setMaxValue (maxValue, dontSendNotification);
+    if (bailOutChecker.shouldBailOut())
+        return;
 
     sendRangeChanged (previousRange);
 
-    if (! bailOutChecker.shouldBailOut()
-        && approximatelyEqual (previousValue, currentValue)
-        && ! approximatelyEqual (previousRange.convertTo0to1 (currentValue), range.convertTo0to1 (currentValue)))
+    // The setters already notified projections whose raw values changed.
+    const auto notifyProjection = [&] (double previous, double current, const Identifier& property)
     {
-        notifyPropertyChanged (SliderIds::normalized);
-    }
+        if (approximatelyEqual (previous, current)
+            && ! approximatelyEqual (previousRange.convertTo0to1 (previous), range.convertTo0to1 (current)))
+            notifyPropertyChanged (property);
+    };
+
+    if (! bailOutChecker.shouldBailOut())
+        notifyProjection (previousValue, currentValue, SliderIds::normalized);
+    if (! bailOutChecker.shouldBailOut())
+        notifyProjection (previousMin, minValue, SliderIds::minNormalized);
+    if (! bailOutChecker.shouldBailOut())
+        notifyProjection (previousMax, maxValue, SliderIds::maxNormalized);
 }
 
 void Slider::setRange (double minValue, double maxValue, double stepSize)
@@ -424,7 +480,6 @@ void Slider::setSkewFactor (double skewFactor)
         auto updatedRange = range;
         updatedRange.skew = skewFactor;
         setRange (updatedRange);
-        repaint();
     }
 }
 
@@ -435,7 +490,6 @@ void Slider::setSkewFactorFromMidpoint (double midpointValue)
     auto updatedRange = range;
     updatedRange.setSkewForCentre (midpointValue);
     setRange (updatedRange);
-    repaint();
 }
 
 double Slider::getSkewFactor() const
@@ -452,7 +506,10 @@ void Slider::setNumDecimalPlacesToDisplay (int decimalPlaces)
 
     numDecimalPlaces = decimalPlaces;
     repaint();
-    notifyPropertyChanged (SliderIds::decimalPlaces);
+    const BailOutChecker bailOutChecker (this);
+    updateValueText();
+    if (! bailOutChecker.shouldBailOut())
+        notifyPropertyChanged (SliderIds::decimalPlaces);
 }
 
 int Slider::getNumDecimalPlacesToDisplay() const
@@ -475,9 +532,10 @@ void Slider::setSliderType (SliderType newType)
             return;
 
         sliderType = newType;
-        notifyPropertyChanged (SliderIds::sliderType);
         repaint();
         resized();
+        if (! bailOutChecker.shouldBailOut())
+            notifyPropertyChanged (SliderIds::sliderType);
     }
 }
 
@@ -488,13 +546,41 @@ Slider::SliderType Slider::getSliderType() const
 
 void Slider::setTextBoxStyle (TextEntryBoxPosition position, bool isReadOnly, int textEntryBoxWidth, int textEntryBoxHeight)
 {
+    const BailOutChecker bailOutChecker (this);
     textBoxPosition = position;
     textBoxIsReadOnly = isReadOnly;
-    textBoxWidth = textEntryBoxWidth;
-    textBoxHeight = textEntryBoxHeight;
+    textBoxWidth = jmax (0, textEntryBoxWidth);
+    textBoxHeight = jmax (0, textEntryBoxHeight);
 
-    resized();
+    if (position == NoTextBox)
+    {
+        textEditor.reset();
+    }
+    else
+    {
+        if (textEditor == nullptr)
+        {
+            textEditor = std::make_unique<TextEditor>();
+            textEditor->setExcludedFromParentLayout (true);
+            textEditor->onReturnKey = textEditor->onFocusLost = [this] { commitText(); };
+            textEditor->onEscapeKey = [this] { updateValueText(); };
+            addAndMakeVisible (*textEditor);
+            if (bailOutChecker.shouldBailOut() || textEditor == nullptr)
+                return;
+        }
+
+        textEditor->setReadOnly (isReadOnly);
+        if (bailOutChecker.shouldBailOut())
+            return;
+
+        updateValueText();
+    }
+
+    if (bailOutChecker.shouldBailOut())
+        return;
+
     repaint();
+    resized();
 }
 
 Slider::TextEntryBoxPosition Slider::getTextBoxPosition() const
@@ -512,14 +598,19 @@ bool Slider::isTextBoxReadOnly() const
 void Slider::setPopupDisplayEnabled (bool shouldShowBubble, Component* bubbleComponent)
 {
     popupDisplayEnabled = shouldShowBubble;
+    popupBubbleComponent = bubbleComponent;
 
-    if (bubbleComponent != nullptr)
-        popupBubbleComponent.reset (bubbleComponent);
+    const BailOutChecker bailOutChecker (this);
+    hideBubble();
+    if (! bailOutChecker.shouldBailOut() && isCurrentlyBeingDragged() && popupDisplayEnabled)
+        showBubble();
 }
 
 void Slider::setPopupMenuEnabled (bool shouldShowMenu)
 {
     popupMenuEnabled = shouldShowMenu;
+    if (! shouldShowMenu && popupMenu != nullptr && popupMenu->isBeingShown())
+        popupMenu->dismiss();
 }
 
 //==============================================================================
@@ -621,15 +712,8 @@ void Slider::setVelocityModeParameters (double sensitivity, double threshold, do
 
 void Slider::resized()
 {
-    auto bounds = getLocalBounds();
-
-    if (textBoxPosition != NoTextBox)
-    {
-        auto textBounds = getTextBoxBounds();
-
-        if (textEditor != nullptr)
-            textEditor->setBounds (textBounds);
-    }
+    if (textEditor != nullptr)
+        textEditor->setBounds (getTextBoxBounds());
 }
 
 //==============================================================================
@@ -659,7 +743,16 @@ void Slider::mouseMove (const MouseEvent& event)
 
 void Slider::mouseDown (const MouseEvent& event)
 {
-    // Check for right-click instead of isPopupTrigger()
+    if (! isEnabled())
+        return;
+
+    const BailOutChecker bailOutChecker (this);
+    if (getClickingGrabFocus())
+        takeKeyboardFocus();
+
+    if (bailOutChecker.shouldBailOut() || ! isEnabled())
+        return;
+
     if (event.isRightButtonDown() && popupMenuEnabled)
     {
         showPopupMenu();
@@ -677,24 +770,18 @@ void Slider::mouseDown (const MouseEvent& event)
         if (! getStepButtonBounds (direction).contains (mouseDownPosition))
             continue;
 
-        const BailOutChecker bailOutChecker (this);
-
         pressedStep = direction;
         stepValue (direction);
 
-        if (bailOutChecker.shouldBailOut())
+        if (bailOutChecker.shouldBailOut() || pressedStep != direction)
             return;
 
         notifyPropertyChanged (SliderIds::pressedStep);
 
-        if (bailOutChecker.shouldBailOut())
+        if (bailOutChecker.shouldBailOut() || pressedStep != direction)
             return;
 
         stepRepeater.startTimer (stepRepeatDelayMs);
-
-        if (getClickingGrabFocus())
-            takeKeyboardFocus();
-
         repaint();
         return;
     }
@@ -702,17 +789,10 @@ void Slider::mouseDown (const MouseEvent& event)
     // A click with the reset modifier brings the default value back, and starts no drag
     if (event.getModifiers().testAllFlags (resetModifiers.getFlags()))
     {
-        const BailOutChecker bailOutChecker (this);
-
         resetToDefaultValue();
 
-        if (bailOutChecker.shouldBailOut())
-            return;
-
-        if (getClickingGrabFocus())
-            takeKeyboardFocus();
-
-        repaint();
+        if (! bailOutChecker.shouldBailOut())
+            repaint();
         return;
     }
 
@@ -722,19 +802,17 @@ void Slider::mouseDown (const MouseEvent& event)
 
     if (dragMode != notDragging)
     {
-        const BailOutChecker bailOutChecker (this);
-
         if (! wasDragging)
         {
             notifyPropertyChanged (SliderIds::dragging);
-            if (bailOutChecker.shouldBailOut())
+            if (bailOutChecker.shouldBailOut() || dragMode == notDragging)
                 return;
         }
 
         if (onDragStart)
         {
             onDragStart (event);
-            if (bailOutChecker.shouldBailOut())
+            if (bailOutChecker.shouldBailOut() || dragMode == notDragging)
                 return;
         }
 
@@ -743,7 +821,7 @@ void Slider::mouseDown (const MouseEvent& event)
         {
             setValueNormalised (getNormalisedValueAt (mouseDownPosition));
 
-            if (bailOutChecker.shouldBailOut())
+            if (bailOutChecker.shouldBailOut() || dragMode == notDragging)
                 return;
 
             // The thumb stops at the ends of the track and on the steps of the range: the drag goes on from where it is
@@ -756,10 +834,14 @@ void Slider::mouseDown (const MouseEvent& event)
 
         if (unboundedDrag)
             enableUnboundedMouseMovement (true);
-    }
 
-    if (getClickingGrabFocus())
-        takeKeyboardFocus();
+        if (popupDisplayEnabled)
+        {
+            showBubble();
+            if (bailOutChecker.shouldBailOut())
+                return;
+        }
+    }
 
     repaint();
 }
@@ -804,8 +886,9 @@ bool Slider::mouseWheel (const MouseEvent& event, const MouseWheelData& data)
     const auto previousValue = getValue();
     const double distance = (data.getDeltaX() + data.getDeltaY()) * 0.01 * getDragScale (event.getModifiers()) * mouseDragSensitivity;
 
+    const BailOutChecker bailOutChecker (this);
     setValueNormalised (getValueNormalised() + distance);
-    return getValue() != previousValue;
+    return bailOutChecker.shouldBailOut() || getValue() != previousValue;
 }
 
 void Slider::mouseDoubleClick (const MouseEvent& event)
@@ -838,7 +921,6 @@ void Slider::focusGained()
 
 void Slider::focusLost()
 {
-    hideTextEditor (false);
     repaint();
 }
 
@@ -860,9 +942,10 @@ void Slider::sendValueChanged (NotificationType notification)
 {
     sendChangeNotification (notification, [this]
     {
+        const BailOutChecker bailOutChecker (this);
         valueChanged();
 
-        if (onValueChanged)
+        if (! bailOutChecker.shouldBailOut() && onValueChanged)
             onValueChanged (getValue());
     });
 }
@@ -871,9 +954,10 @@ void Slider::sendMinValueChanged (NotificationType notification)
 {
     sendChangeNotification (notification, [this]
     {
+        const BailOutChecker bailOutChecker (this);
         minValueChanged();
 
-        if (onMinValueChanged)
+        if (! bailOutChecker.shouldBailOut() && onMinValueChanged)
             onMinValueChanged (getMinValue());
     });
 }
@@ -882,9 +966,10 @@ void Slider::sendMaxValueChanged (NotificationType notification)
 {
     sendChangeNotification (notification, [this]
     {
+        const BailOutChecker bailOutChecker (this);
         maxValueChanged();
 
-        if (onMaxValueChanged)
+        if (! bailOutChecker.shouldBailOut() && onMaxValueChanged)
             onMaxValueChanged (getMaxValue());
     });
 }
@@ -1217,17 +1302,19 @@ Rectangle<float> Slider::getTextBoxBounds() const
         return {};
 
     auto bounds = getLocalBounds();
+    const auto width = jmin (bounds.getWidth(), static_cast<float> (textBoxWidth));
+    const auto height = jmin (bounds.getHeight(), static_cast<float> (textBoxHeight));
 
     switch (textBoxPosition)
     {
         case TextBoxLeft:
-            return bounds.removeFromLeft (textBoxWidth);
+            return bounds.removeFromLeft (width).withSizeKeepingCenter (width, height);
         case TextBoxRight:
-            return bounds.removeFromRight (textBoxWidth);
+            return bounds.removeFromRight (width).withSizeKeepingCenter (width, height);
         case TextBoxAbove:
-            return bounds.removeFromTop (textBoxHeight);
+            return bounds.removeFromTop (height).withSizeKeepingCenter (width, height);
         case TextBoxBelow:
-            return bounds.removeFromBottom (textBoxHeight);
+            return bounds.removeFromBottom (height).withSizeKeepingCenter (width, height);
         default:
             return {};
     }
@@ -1346,6 +1433,10 @@ void Slider::endInteraction (const MouseEvent& event)
     }
 
     dragMode = notDragging;
+    hideBubble();
+    if (bailOutChecker.shouldBailOut())
+        return;
+
     repaint();
 
     notifyPropertyChanged (SliderIds::dragging);
@@ -1359,6 +1450,12 @@ void Slider::endInteraction (const MouseEvent& event)
 
 void Slider::cancelInteraction()
 {
+    const BailOutChecker bailOutChecker (this);
+    if (popupMenu != nullptr && popupMenu->isBeingShown())
+        popupMenu->dismiss();
+    if (bailOutChecker.shouldBailOut())
+        return;
+
     endInteraction (MouseEvent (MouseEvent::noButtons, KeyModifiers(), pointerPosition, this));
 }
 
@@ -1413,25 +1510,100 @@ bool Slider::isMouseOverSliderArea (Point<float> mousePos) const
 
 void Slider::showPopupMenu()
 {
-    // TODO: Implement popup menu with reset to default, etc.
-}
-
-void Slider::createTextEditor()
-{
-    // TODO: Implement text editor creation
-}
-
-void Slider::hideTextEditor (bool discardCurrentEditorContents)
-{
-    if (textEditor != nullptr)
+    popupMenu = PopupMenu::create (PopupMenu::Options {}
+                                       .withParentComponent (getPopupParentComponent())
+                                       .withRelativePosition (this));
+    popupMenu->addItem ("Reset to default", 1);
+    popupMenu->show ([this, self = WeakReference<Component> (this)] (int id)
     {
-        if (! discardCurrentEditorContents)
+        if (self != nullptr && id == 1 && isEnabled())
+            resetToDefaultValue();
+    });
+}
+
+void Slider::showBubble()
+{
+    if (shownBubble != nullptr)
+        return;
+
+    auto* bubble = popupBubbleComponent.get();
+    if (bubble == nullptr)
+    {
+        if (valueBubble == nullptr)
         {
-            // TODO: Parse text and update value
+            valueBubble = std::make_unique<Label>();
+            valueBubble->setJustification (Justification::center);
+            valueBubble->setWantsMouseEvents (false, false);
+            valueBubble->setExcludedFromParentLayout (true);
+            valueBubble->setAlwaysOnTop (true);
         }
 
-        textEditor.reset();
+        valueBubble->setColor (Label::Style::backgroundColorId, ApplicationTheme::getGlobalTheme()->getPalette (*this).getColor (ThemePalette::Role::surfaceRaised));
+        bubble = valueBubble.get();
     }
+
+    auto* parent = getPopupParentComponent();
+    if (bubble == this || bubble == parent || bubble->getParentComponent() != nullptr)
+        return;
+
+    const auto anchor = parent->getLocalArea (this, getLocalBounds());
+    const auto width = jmin (parent->getWidth(), bubble->getWidth() > 0 ? bubble->getWidth() : 96.0f);
+    const auto height = jmin (parent->getHeight(), bubble->getHeight() > 0 ? bubble->getHeight() : 24.0f);
+    const auto x = anchor.getCenterX() - width * 0.5f;
+    const auto y = anchor.getY() >= height + 4.0f ? anchor.getY() - height - 4.0f : anchor.getBottom() + 4.0f;
+    const BailOutChecker bailOutChecker (this);
+    const WeakReference<Component> host (parent);
+    shownBubble = bubble;
+    bubble->setBounds (jlimit (0.0f, parent->getWidth() - width, x), jlimit (0.0f, parent->getHeight() - height, y), width, height);
+    if (bailOutChecker.shouldBailOut() || shownBubble == nullptr)
+        return;
+
+    updateValueText();
+    if (! bailOutChecker.shouldBailOut() && host != nullptr && shownBubble != nullptr)
+        host->addAndMakeVisible (shownBubble.get());
+}
+
+void Slider::hideBubble()
+{
+    auto bubble = std::exchange (shownBubble, nullptr);
+    if (bubble != nullptr)
+    {
+        bubble->setVisible (false);
+        if (bubble != nullptr && bubble->getParentComponent() != nullptr)
+            bubble->getParentComponent()->removeChildComponent (bubble.get());
+    }
+}
+
+void Slider::updateValueText()
+{
+    if (valueBubble != nullptr && shownBubble.get() == valueBubble.get())
+    {
+        const BailOutChecker bailOutChecker (this);
+        const auto value = dragMode == draggingForMinValue ? minValue : dragMode == draggingForMaxValue ? maxValue : currentValue;
+        valueBubble->setText (String (value, numDecimalPlaces), dontSendNotification);
+        if (bailOutChecker.shouldBailOut())
+            return;
+    }
+
+    if (textEditor != nullptr)
+        textEditor->setText (String (currentValue, numDecimalPlaces), dontSendNotification);
+}
+
+void Slider::commitText()
+{
+    if (textBoxIsReadOnly || textEditor == nullptr)
+        return;
+
+    const auto text = textEditor->getText().trim();
+    auto cursor = text.getCharPointer();
+    const auto value = CharacterFunctions::readDoubleValue (cursor);
+
+    // Committing an unchanged, rounded display must not reduce the value's precision.
+    if (text.isNotEmpty() && cursor.isEmpty() && std::isfinite (value)
+        && text != String (currentValue, numDecimalPlaces) && ! approximatelyEqual (constrainValue (value), currentValue))
+        setValue (value);
+    else
+        updateValueText();
 }
 
 } // namespace yup

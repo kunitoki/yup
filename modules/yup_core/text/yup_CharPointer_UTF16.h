@@ -104,22 +104,14 @@ public:
     /** Returns the unicode character that this pointer is pointing to. */
     yup_wchar operator*() const noexcept
     {
-        auto n = (uint32) (uint16) *data;
-
-        if (n >= 0xd800 && n <= 0xdfff && ((uint32) (uint16) data[1]) >= 0xdc00)
-            n = 0x10000 + (((n - 0xd800) << 10) | (((uint32) (uint16) data[1]) - 0xdc00));
-
-        return (yup_wchar) n;
+        auto copy = *this;
+        return copy.getAndAdvance();
     }
 
     /** Moves this pointer along to the next character in the string. */
     CharPointer_UTF16 operator++() noexcept
     {
-        auto n = (uint32) (uint16) *data++;
-
-        if (n >= 0xd800 && n <= 0xdfff && ((uint32) (uint16) *data) >= 0xdc00)
-            ++data;
-
+        getAndAdvance();
         return *this;
     }
 
@@ -138,12 +130,14 @@ public:
         advances the pointer to point to the next character. */
     yup_wchar getAndAdvance() noexcept
     {
-        auto n = (uint32) (uint16) *data++;
+        const auto first = (uint16) *data++;
+        if (first < 0xd800 || first > 0xdfff)
+            return first;
 
-        if (n >= 0xd800 && n <= 0xdfff && ((uint32) (uint16) *data) >= 0xdc00)
-            n = 0x10000 + ((((n - 0xd800) << 10) | (((uint32) (uint16) *data++) - 0xdc00)));
+        if (first >= 0xdc00 || ! isLowSurrogate (*data))
+            return 0xfffd;
 
-        return (yup_wchar) n;
+        return (yup_wchar) (0x10000 + ((first - 0xd800) << 10) + ((uint16) *data++ - 0xdc00));
     }
 
     /** Moves this pointer along to the next character in the string. */
@@ -202,6 +196,9 @@ public:
     /** Writes a unicode character to this string, and advances this pointer to point to the next position. */
     void write (yup_wchar charToWrite) noexcept
     {
+        if (! canRepresent (charToWrite))
+            charToWrite = 0xfffd;
+
         if (charToWrite >= 0x10000)
         {
             charToWrite -= 0x10000;
@@ -223,25 +220,7 @@ public:
     /** Returns the number of characters in this string. */
     size_t length() const noexcept
     {
-        auto* d = data;
-        size_t count = 0;
-
-        for (;;)
-        {
-            auto n = (uint32) (uint16) *d++;
-
-            if (n >= 0xd800 && n <= 0xdfff)
-            {
-                if (*d++ == 0)
-                    break;
-            }
-            else if (n == 0)
-                break;
-
-            ++count;
-        }
-
-        return count;
+        return lengthUpTo (std::numeric_limits<size_t>::max());
     }
 
     /** Returns the number of characters in this string, or the given value, whichever is lower. */
@@ -269,7 +248,7 @@ public:
     */
     static size_t getBytesRequiredFor (yup_wchar charToWrite) noexcept
     {
-        return (charToWrite >= 0x10000) ? (sizeof (CharType) * 2) : sizeof (CharType);
+        return (charToWrite >= 0x10000 && charToWrite <= 0x10ffff) ? (sizeof (CharType) * 2) : sizeof (CharType);
     }
 
     /** Returns the number of bytes that would be needed to represent the given
@@ -460,35 +439,26 @@ public:
     /** Returns true if the given unicode character can be represented in this encoding. */
     static bool canRepresent (yup_wchar character) noexcept
     {
-        auto n = (uint32) character;
-        return n < 0x10ffff && (n < 0xd800 || n > 0xdfff);
+        return CharPointer_UTF8::canRepresent (character);
     }
 
     /** Returns true if this data contains a valid string in this encoding. */
     static bool isValidString (const CharType* dataToTest, int maxBytesToRead)
     {
-        maxBytesToRead /= (int) sizeof (CharType);
-
-        while (--maxBytesToRead >= 0 && *dataToTest != 0)
+        auto remaining = maxBytesToRead / (int) sizeof (CharType);
+        while (remaining > 0 && *dataToTest != 0)
         {
-            auto n = (uint32) (uint16) *dataToTest++;
+            const auto first = (uint16) *dataToTest++;
+            --remaining;
 
-            if (n >= 0xd800)
-            {
-                if (n > 0x10ffff)
-                    return false;
+            if (first < 0xd800 || first > 0xdfff)
+                continue;
 
-                if (n <= 0xdfff)
-                {
-                    if (n > 0xdc00)
-                        return false;
+            if (first >= 0xdc00 || remaining == 0 || ! isLowSurrogate (*dataToTest))
+                return false;
 
-                    auto nextChar = (uint32) (uint16) *dataToTest++;
-
-                    if (nextChar < 0xdc00 || nextChar > 0xdfff)
-                        return false;
-                }
-            }
+            ++dataToTest;
+            --remaining;
         }
 
         return true;
@@ -539,6 +509,11 @@ public:
 
 private:
     CharType* data;
+
+    static bool isLowSurrogate (CharType c) noexcept
+    {
+        return (uint16) c >= 0xdc00 && (uint16) c <= 0xdfff;
+    }
 
     static unsigned int findNullIndex (const CharType* t) noexcept
     {

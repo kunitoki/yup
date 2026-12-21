@@ -3,7 +3,26 @@
 All notable changes to the YUI extension for Visual Studio Code are documented here.
 Dates for past versions follow the version changes in the repository.
 
-## [2.7.0] - Unreleased
+## [3.0.2] - Unreleased
+
+### Added
+
+- **YUI: Initialize Models** creates a JSON or YAML models file from the active document and its imports.
+- **YUI: Paste SVG as Drawing** imports copied SVG text. Both SVG commands can
+  also turn selected groups into reusable components, expose color properties,
+  extract embedded images to a new folder (default) or keep them inline,
+  and append the result to the active YUI file in one undoable edit.
+
+### Changed
+
+- **Breaking:** Models files now use native `DataTree` format instead of compact JSON. See [Models](README.md#models) for migration.
+
+### Fixed
+
+- Saving a valid document no longer intermittently clears the preview and its target picker.
+- The preview keeps the last working interface instead of flashing "Nothing to preview" while typing an incomplete declaration.
+
+## [3.0.0] - 2026-12-15
 
 ### Added
 

@@ -29,17 +29,19 @@
 /** What a document binds to that its models lack. */
 struct YuiToolMissingModels
 {
-    /** The models and properties lacking, in the shape of a models file: each property with a
-        sample value of the type the document reads it as, 0 when nothing tells. Void when
-        nothing lacks.
-    */
+    /** A native models tree in JSON, with sample values for missing properties. Void if complete. */
     yup::var models;
 
-    /** How many errors the document still has once they are added, which are not theirs to fix. */
-    int numErrorsLeft = 0;
+    /** Diagnostics still unresolved after adding the samples. */
+    yup::StringArray errors;
 };
 
 /** Finds what a file binds to that its models lack, by adding what its problems name until
     none names more.
 */
 YuiToolMissingModels findYuiToolMissingModels (const yup::File& file, const YuiToolModels& models);
+
+/** Generates a native JSON or YAML models file from a document without writing it to disk.
+    Fails if any errors remain after supplying the inferred bindings.
+*/
+yup::Result generateYuiModels (const yup::File& document, const yup::String& format, yup::String& text);

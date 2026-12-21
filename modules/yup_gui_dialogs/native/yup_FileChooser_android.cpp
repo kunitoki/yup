@@ -227,8 +227,8 @@ void FileChooser::showPlatformDialog (CompletionCallback callback, int flags)
             env->CallObjectMethod (intent.get(), AndroidIntent.setType, javaString (mimeTypes[0]).get());
 
         // Set initial filename
-        if (startingFile.getFileName().isNotEmpty())
-            env->CallObjectMethod (intent.get(), AndroidIntent.putExtra, javaString ("android.intent.extra.TITLE").get(), javaString (startingFile.getFileName()).get());
+        if (suggestedFileName.isNotEmpty())
+            env->CallObjectMethod (intent.get(), AndroidIntent.putExtra, javaString ("android.intent.extra.TITLE").get(), javaString (suggestedFileName).get());
     }
     else if (canChooseDirectories && ! canChooseFiles)
     {
@@ -269,7 +269,7 @@ void FileChooser::showPlatformDialog (CompletionCallback callback, int flags)
     if (intent.get() != nullptr)
     {
         // Set title if provided
-        if (title.isNotEmpty())
+        if (title.isNotEmpty() && (! isSave || suggestedFileName.isEmpty()))
             env->CallObjectMethod (intent.get(), AndroidIntent.putExtra, javaString ("android.intent.extra.TITLE").get(), javaString (title).get());
 
         // Use YUP's non-blocking activity result handler
@@ -282,22 +282,15 @@ void FileChooser::showPlatformDialog (CompletionCallback callback, int flags)
             {
                 FileChooser::Ptr retainedChooser (chooser);
 
-                if (chooser->impl != nullptr)
-                {
-                    chooser->impl->processActivityResult (activityRequestCode, resultCode, data);
-                    chooser->impl.reset();
-                }
+                if (auto completed = std::move (chooser->impl))
+                    completed->processActivityResult (activityRequestCode, resultCode, data);
             }
         });
     }
     else
     {
-        // Failed to create intent, cleanup and call callback
-        if (impl != nullptr)
-        {
-            impl->invokeCallback (false, {});
-            impl.reset();
-        }
+        if (auto completed = std::move (impl))
+            completed->invokeCallback (false, {});
     }
 }
 

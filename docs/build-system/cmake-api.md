@@ -594,6 +594,7 @@ and embeds it through this function. See
 yup_add_yui_resources(<library_name>
     [BASE_DIR         <dir>]
     [NAMESPACE        <namespace>]
+    [PRECOMPILE]
     [VERIFY [VERIFY_MODELS <file>]]
     FILES             <path>...
     [ASSETS           <path>...]
@@ -629,7 +630,7 @@ What each argument embeds, and under which path the function finds it:
 | `SHADERS` | The GLSL fragment stages that `shader` blocks name with `fragment`. Each is compiled at build time by `yup_shader_bundler`, behind the vertex stage of `GpuImageShader`. | `fx/crt.frag.ysl` |
 | `MATERIAL_SHADERS` | The GLSL materials that `shader` blocks name with `material`. Each is compiled at build time inside the material template of `yup_renderer`, once for each tier of the renderer. | `fx/hologram.glsl.raster.ysl`, `fx/hologram.glsl.full.ysl` |
 
-- Nothing is followed: an imported `.yui` has to be in `FILES`, and a model or
+- List every dependency: an imported `.yui` has to be in `FILES`, and a model or
   a texture a document names in `ASSETS`.
 - The GLSL of a shader is not embedded. A document keeps naming the source and
   reads the compiled bundle first, so the application needs no shader
@@ -648,6 +649,14 @@ What each argument embeds, and under which path the function finds it:
 - Embed a model as a `.glb`: the buffers and the images a `.gltf` keeps in
   other files are not read from embedded resources.
 
+With `PRECOMPILE`, the host `yup_yui_tool` parses each entry in `FILES` and
+merges its imports at build time. The generated finder returns a versioned
+binary `DataTree` instead of text under the same `.yui` path. `YuiLoader`
+and `PageSlot` recognize it automatically. Models, assets and shaders are
+unchanged. A missing import or syntax error fails the build. Changing any
+listed `.yui` regenerates the trees, and shared imports can appear in more
+than one tree. Keep text for source locations or editing individual imports.
+
 With `VERIFY`, the `FILES` are checked with
 [`yup_yui_tool verify`](../ui/yui/tooling.md#checking-while-building) when the
 library is built, and an invalid file fails the build with its errors, so a
@@ -659,8 +668,10 @@ well. All are checked again when a listed file or a models file changed, and
 not otherwise. The tool is built for the host into the build tree by the first
 build that needs it. It links `yup_gui_markup`, `yup_renderer`, `yup_audio_gui`
 and the shader transpiler, so that first build takes as long as building them.
-Files binding to the models of the application (`value <=> params.cutoff`) need
-`VERIFY_MODELS`, the JSON file declaring them.
+For bindings such as `value <=> params.cutoff`, generate a
+[models file](../ui/yui/tooling.md#models) with
+`yup_yui_tool init-models ui/main.yui [--format json|yaml]`. Verification
+tracks the selected file as a dependency.
 
 #### Arguments
 
@@ -669,8 +680,9 @@ Files binding to the models of the application (`value <=> params.cutoff`) need
 | `<library_name>` | string | *(required)* | Name of the generated `OBJECT` library target, also used for the header and function names. |
 | `BASE_DIR` | path | current source dir | Folder the lookup paths are relative to. |
 | `NAMESPACE` | string | `yup` | C++ namespace wrapping the function. |
+| `PRECOMPILE` | flag | off | Embed parsed binary trees instead of source text. Independent of `VERIFY`. |
 | `VERIFY` | flag | off | Check the `FILES` when building, loaded as the library serves them, failing on errors. |
-| `VERIFY_MODELS` | path | *(none)* | With `VERIFY`, the JSON file declaring the models the files bind to. Without it, each file is checked with the `<name>.models.json` next to it, when there is one. |
+| `VERIFY_MODELS` | path | *(none)* | With `VERIFY`, use this JSON or YAML `models` tree for all files. Otherwise each document uses its sibling `<name>.models.json` or `<name>.models.yaml`, if present. Having both without an explicit selection is an error. |
 | `FILES` | list | *(required)* | The `.yui` files, relative to the current source dir or absolute. |
 | `ASSETS` | list | - | Files embedded as they are: models, textures, compiled bundles, anything a document reads. |
 | `SHADERS` | list | - | GLSL 450 fragment stages, the files `shader Name { fragment: "P"; }` names. Embedded as `P.ysl`. |

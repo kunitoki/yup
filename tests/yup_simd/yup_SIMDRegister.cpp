@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 #include <yup_simd/yup_simd.h>
+#include <cfenv>
 
 using namespace yup;
 
@@ -430,6 +431,35 @@ TEST (SIMDRegisterTests, SIMDRegisterFloat5PartialBatch)
     for (int i = 0; i < 5; ++i)
         EXPECT_FLOAT_EQ (stored[i], values[i]);
 }
+
+#if defined(FE_INVALID) && defined(FE_DIVBYZERO) && ! YUP_WASM
+TEST (SIMDRegisterTests, PartialDivisionDoesNotRaiseExceptionsInInactiveLanes)
+{
+    volatile float last = 16.0f;
+    const float values[] = { 1, 2, 4, 8, last };
+    const auto check = [&]<int N>()
+    {
+#if defined(__clang__) && ! defined(__FAST_MATH__) && (YUP_INTEL || defined(__aarch64__))
+        #pragma STDC FENV_ACCESS ON
+#endif
+        using Register = SIMDRegister<float, N>;
+        const auto divisor = Register::loadUnaligned (values);
+        std::fenv_t saved;
+        ASSERT_EQ (0, std::feholdexcept (&saved));
+        float result[N];
+        (divisor / divisor + Register::broadcast (16.0f) / divisor).storeUnaligned (result);
+        const auto flags = std::fetestexcept (FE_INVALID | FE_DIVBYZERO);
+        std::fesetenv (&saved);
+        EXPECT_EQ (0, flags);
+
+        for (int i = 0; i < N; ++i)
+            EXPECT_EQ (1.0f + 16.0f / values[i], result[i]);
+    };
+
+    check.operator()<4>();
+    check.operator()<5>();
+}
+#endif
 
 TEST (SIMDRegisterTests, SIMDRegisterFloat5Sum)
 {

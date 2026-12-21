@@ -92,8 +92,7 @@ public:
                 if (! (error == EWOULDBLOCK || error == EAGAIN) || stopReadOperation.load() || hasExpired (timeoutEnd))
                     return -1;
 
-                const int maxWaitingTime = 30;
-                waitForInput (pipe, timeoutEnd == 0 ? maxWaitingTime : jmin (maxWaitingTime, (int) (timeoutEnd - Time::getMillisecondCounter())));
+                waitForInput (pipe, pollTimeout (timeoutEnd));
                 continue;
             }
 
@@ -115,7 +114,7 @@ public:
 
         int bytesWritten = 0;
 
-        while (bytesWritten < numBytesToWrite && ! hasExpired (timeoutEnd))
+        while (bytesWritten < numBytesToWrite && ! stopReadOperation.load())
         {
             auto bytesThisTime = numBytesToWrite - bytesWritten;
             auto numWritten = (int) ::write (pipe, sourceBuffer, (size_t) bytesThisTime);
@@ -123,18 +122,20 @@ public:
             if (numWritten < 0)
             {
                 const auto error = errno;
-                const int maxWaitingTime = 30;
-
-                if (error == EWOULDBLOCK || error == EAGAIN)
-                    waitToWrite (pipe, timeoutEnd == 0 ? maxWaitingTime : jmin (maxWaitingTime, (int) (timeoutEnd - Time::getMillisecondCounter())));
-                else
+                if (error != EWOULDBLOCK && error != EAGAIN)
                     return -1;
 
+                if (hasExpired (timeoutEnd))
+                    break;
+
+                waitToWrite (pipe, pollTimeout (timeoutEnd));
                 numWritten = 0;
             }
 
             bytesWritten += numWritten;
             sourceBuffer += numWritten;
+            if (hasExpired (timeoutEnd))
+                break;
         }
 
         return bytesWritten;
@@ -207,14 +208,20 @@ public:
 private:
     static void signalHandler (int) {}
 
-    static uint32 getTimeoutEnd (int timeOutMilliseconds)
+    static double getTimeoutEnd (int timeOutMilliseconds)
     {
-        return timeOutMilliseconds >= 0 ? Time::getMillisecondCounter() + (uint32) timeOutMilliseconds : 0;
+        return timeOutMilliseconds >= 0 ? Time::getMillisecondCounterHiRes() + timeOutMilliseconds
+                                        : std::numeric_limits<double>::infinity();
     }
 
-    static bool hasExpired (uint32 timeoutEnd)
+    static bool hasExpired (double timeoutEnd)
     {
-        return timeoutEnd != 0 && Time::getMillisecondCounter() >= timeoutEnd;
+        return Time::getMillisecondCounterHiRes() >= timeoutEnd;
+    }
+
+    static int pollTimeout (double timeoutEnd)
+    {
+        return (int) jlimit (0.0, 30.0, std::ceil (timeoutEnd - Time::getMillisecondCounterHiRes()));
     }
 
     static bool isOwnedFifo (int fd)
@@ -223,7 +230,7 @@ private:
         return fstat (fd, &info) == 0 && S_ISFIFO (info.st_mode) && info.st_uid == geteuid();
     }
 
-    int openPipe (const String& name, int flags, uint32 timeoutEnd)
+    int openPipe (const String& name, int flags, double timeoutEnd)
     {
         for (;;)
         {
@@ -242,7 +249,7 @@ private:
         }
     }
 
-    int openPipe (bool isInput, uint32 timeoutEnd)
+    int openPipe (bool isInput, double timeoutEnd)
     {
         auto& pipe = isInput ? pipeIn : pipeOut;
         const auto flags = (isInput ? O_RDWR : O_WRONLY) | O_NONBLOCK;

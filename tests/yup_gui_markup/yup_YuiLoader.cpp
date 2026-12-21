@@ -465,6 +465,168 @@ TEST_F (YuiLoaderTests, LoadsAStringWithoutASource)
     EXPECT_NE (document.findById ("knob"), nullptr);
 }
 
+TEST_F (YuiLoaderTests, LoadsPrecompiledImportsWithoutLookingUpTheirSources)
+{
+    const auto compiled = YuiLoader::precompileResource ("ui.yui", &YuiLoaderTests::findResource);
+    ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
+    const auto& bytes = compiled.getReference();
+    int reads = 0;
+    YuiDocument document;
+    YuiLoader loader (document);
+    const auto loaded = loader.loadResource ("ui.yui", [&] (const char* name, std::size_t& size)
+    {
+        ++reads;
+        EXPECT_STREQ (name, "ui.yui");
+        size = bytes.getSize();
+        return static_cast<const uint8*> (bytes.getData());
+    });
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    EXPECT_EQ (reads, 1);
+    EXPECT_DOUBLE_EQ (getTrackWidth (document), 3.0);
+    EXPECT_FALSE (loader.getLoadedText ("ui.yui").has_value());
+    ASSERT_TRUE (loader.reloadFromString ("Label { id: edited; }").wasOk());
+    EXPECT_NE (document.findById ("edited"), nullptr);
+    loader.clearOverrides();
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_DOUBLE_EQ (getTrackWidth (document), 3.0);
+}
+
+TEST_F (YuiLoaderTests, RejectsDamagedOrIncompatiblePrecompiledResources)
+{
+    auto compiled = YuiLoader::precompileResource ("ui.yui", &YuiLoaderTests::findResource);
+    ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
+    auto bytes = compiled.getValue();
+    YuiDocument document;
+    YuiLoader loader (document);
+    const auto find = [&] (const char*, std::size_t& size)
+    {
+        size = bytes.getSize();
+        return static_cast<const uint8*> (bytes.getData());
+    };
+    bytes[4] ^= 1;
+    EXPECT_TRUE (loader.loadResource ("ui.yui", find).failed());
+    bytes[4] ^= 1;
+    bytes.setSize (bytes.getSize() - 1);
+    EXPECT_TRUE (loader.reload().failed());
+}
+
+TEST_F (YuiLoaderTests, LoadsPrecompiledPageWithMergedStyles)
+{
+    const auto compiled = YuiLoader::precompileResource ("ui.yui", &YuiLoaderTests::findResource);
+    ASSERT_TRUE (compiled.wasOk()) << compiled.getErrorMessage();
+    const auto& bytes = compiled.getReference();
+    YuiDocument document;
+    YuiLoader loader (document);
+    const auto loaded = loader.loadResource ("ui/panel.yui", [&] (const char* name, std::size_t& size)
+    {
+        if (String (name) != "ui/pages/step.yui")
+            return findPanelResource (name, size);
+        size = bytes.getSize();
+        return static_cast<const uint8*> (bytes.getData());
+    });
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    ASSERT_TRUE (loader.reloadFromString (R"yui(PageSlot { source: "pages/step.yui"; })yui").wasOk());
+    auto* view = dynamic_cast<YuiView*> (document.getRoot()->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+    EXPECT_DOUBLE_EQ (getTrackWidth (view->getDocument()), 3.0);
+    EXPECT_EQ (textOf (view->getDocument().readAsset ("../fx/crt.frag")), "void main() {}");
+}
+
+TEST_F (YuiLoaderTests, ResolvesPageImportsInResourcesAndReloadsOverridesInPlace)
+{
+    YuiDocument document;
+    YuiLoader loader (document);
+    ASSERT_TRUE (loader.loadResource ("ui/panel.yui", &YuiLoaderTests::findPanelResource).wasOk());
+    loader.setOverride ("ui/pages/step.yui", R"yui(import "theme.yui"; Slider { id: knob; class: knob; })yui");
+    loader.setOverride ("ui/pages/theme.yui", "style { .knob { trackWidth: 4; } }");
+    ASSERT_TRUE (loader.reloadFromString (R"yui(PageSlot { source: "pages/step.yui"; })yui").wasOk());
+    ASSERT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+    auto* view = dynamic_cast<YuiView*> (document.getRoot()->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+    auto* knob = view->getDocument().getRoot();
+    EXPECT_EQ (textOf (view->getDocument().readAsset ("../fx/crt.frag")), "void main() {}");
+    EXPECT_DOUBLE_EQ (getTrackWidth (view->getDocument()), 4.0);
+    loader.setOverride ("ui/pages/theme.yui", "style {");
+    ASSERT_TRUE (loader.reload().wasOk());
+    ASSERT_FALSE (document.getDiagnostics().empty());
+    EXPECT_EQ (document.getDiagnostics().front().source, "pages/theme.yui");
+    EXPECT_EQ (view->getDocument().getRoot(), knob);
+    loader.setOverride ("ui/pages/theme.yui", "style { .knob { trackWidth: 9; } }");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_TRUE (document.getDiagnostics().empty());
+    EXPECT_EQ (view->getDocument().getRoot(), knob);
+    EXPECT_DOUBLE_EQ (getTrackWidth (view->getDocument()), 9.0);
+}
+
+TEST_F (YuiLoaderTests, RefreshesTheRetainedPageAfterNoOpAndFailedNavigation)
+{
+    write ("page.yui", "Label { id: original; }");
+    YuiDocument document;
+    document.setBaseDirectory (folder);
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        Row {
+            PageSlot { id: pages; source: "page.yui"; }
+            TextButton { id: back; onClick: pages.pop (); }
+            TextButton { id: next; onClick: pages.push ("missing.yui"); }
+        })yui").wasOk());
+    auto* pages = document.findById ("pages");
+    ASSERT_NE (pages, nullptr);
+    auto* view = dynamic_cast<YuiView*> (pages->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+
+    for (const String command : { "back", "next" })
+    {
+        write ("page.yui", "Label { id: " + command + "; }");
+        document.notifyAssetChanged ("page.yui");
+        auto* button = document.findById<TextButton> (command);
+        ASSERT_NE (button, nullptr);
+        button->onClick();
+        document.applyPendingChanges();
+        ASSERT_EQ (pages->getChildComponent (0), view);
+        EXPECT_NE (view->getDocument().findById (command), nullptr);
+        EXPECT_FALSE (static_cast<bool> (pages->getProperty ("canGoBack")));
+        EXPECT_EQ (static_cast<bool> (pages->getProperty ("canRetry")), command == "next");
+    }
+}
+
+TEST_F (YuiLoaderTests, KeepsTheActivePageWhenAnEditIntroducesABrokenNestedSlot)
+{
+    write ("steps/one.yui", "Label { id: kept; }");
+    YuiDocument document;
+    YuiLoader loader (document);
+    ASSERT_TRUE (loader.loadFile (folder.getChildFile ("ui.yui")).wasOk());
+    ASSERT_TRUE (loader.reloadFromString (R"yui(PageSlot { source: "steps/one.yui"; })yui").wasOk());
+    auto* view = dynamic_cast<YuiView*> (document.getRoot()->getChildComponent (0));
+    ASSERT_NE (view, nullptr);
+    WeakReference<Component> kept (view->getDocument().getRoot());
+    loader.setOverride ("steps/one.yui", R"yui(PageSlot { source: "missing.yui"; })yui");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_FALSE (document.getDiagnostics().empty());
+    EXPECT_NE (kept.get(), nullptr);
+    loader.setOverride ("steps/missing.yui", "Label {}");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_TRUE (document.getDiagnostics().empty());
+    EXPECT_EQ (kept.get(), nullptr);
+}
+
+TEST_F (YuiLoaderTests, RejectsARecursiveCandidateAndRetriesWhenANestedPageIsRepaired)
+{
+    write ("steps/one.yui", R"yui(PageSlot { source: "../ui.yui"; })yui");
+    YuiDocument document;
+    YuiLoader loader (document);
+    ASSERT_TRUE (loader.loadFile (folder.getChildFile ("ui.yui")).wasOk());
+    ASSERT_TRUE (loader.reloadFromString (R"yui(PageSlot { source: "steps/one.yui"; })yui").wasOk());
+    EXPECT_EQ (document.getRoot()->getNumChildComponents(), 0);
+    EXPECT_TRUE (DataTreeDiagnostic::join (document.getDiagnostics()).contains ("Recursive page"));
+    loader.setOverride ("steps/one.yui", R"yui(PageSlot { source: "two.yui"; })yui");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_EQ (document.getRoot()->getNumChildComponents(), 0);
+    loader.setOverride ("steps/two.yui", "Label {}");
+    ASSERT_TRUE (loader.reload().wasOk());
+    EXPECT_EQ (document.getRoot()->getNumChildComponents(), 1);
+    EXPECT_TRUE (document.getDiagnostics().empty());
+}
+
 TEST_F (YuiLoaderTests, LoadsEmbeddedResources)
 {
     YuiDocument document;
@@ -614,6 +776,118 @@ TEST_F (YuiLoaderTests, AnOverrideWinsOverTheAssetOfTheSource)
 
     loader.setOverride ("ui/fx/crt.frag", "unsaved");
     EXPECT_EQ (textOf (document.readAsset ("fx/crt.frag")), "unsaved");
+}
+
+TEST_F (YuiLoaderTests, DocumentListenersCanReleaseTheLoaderDuringSuccessfulAndFailedLoads)
+{
+    struct Listener final : YuiDocument::Listener
+    {
+        void documentLoaded (YuiDocument&, const Result&) override { loader.reset(); }
+        std::unique_ptr<YuiLoader> loader;
+    };
+
+    YuiDocument document;
+    Listener listener;
+    document.addListener (&listener);
+    for (const bool valid : { true, false })
+    {
+        listener.loader = std::make_unique<YuiLoader> (document);
+        listener.loader->onLoad = [] (const Result&) { ADD_FAILURE() << "Loader was already released"; };
+        const auto result = listener.loader->reloadFromString (valid ? "Component {}" : "Component {");
+        EXPECT_EQ (result.wasOk(), valid);
+        EXPECT_EQ (listener.loader, nullptr);
+    }
+    document.removeListener (&listener);
+}
+
+TEST_F (YuiLoaderTests, ReleasingTheLoaderDuringAnAssetNotificationStopsTheLoad)
+{
+    struct Listener final : YuiDocument::Listener
+    {
+        void documentLoaded (YuiDocument&, const Result&) override { ADD_FAILURE() << "Load should have stopped"; }
+        void documentAssetChanged (YuiDocument&, const String&) override
+        {
+            ++assets;
+            loader.reset();
+        }
+
+        std::unique_ptr<YuiLoader> loader;
+        int assets = 0;
+    };
+
+    for (const bool switchSource : { false, true })
+    {
+        YuiDocument document;
+        Listener listener;
+        listener.loader = std::make_unique<YuiLoader> (document);
+        ASSERT_TRUE (listener.loader->loadFile (folder.getChildFile ("ui.yui")).wasOk());
+        for (const auto* path : { "one.frag", "two.frag" })
+        {
+            (void) document.readAsset (path);
+            listener.loader->setOverride (path, "changed");
+        }
+
+        document.addListener (&listener);
+        const auto result = switchSource ? listener.loader->loadResource ("ui.yui", &findResource)
+                                         : listener.loader->reload();
+        document.removeListener (&listener);
+        EXPECT_TRUE (result.failed());
+        EXPECT_EQ (listener.assets, 1);
+        EXPECT_EQ (listener.loader, nullptr);
+    }
+}
+
+TEST_F (YuiLoaderTests, ResourceFinderKeepsItsStateAcrossImports)
+{
+    YuiDocument document;
+    YuiLoader loader (document);
+    const auto result = loader.loadResource ("ui.yui", [calls = 0] (const char* path, std::size_t& size) mutable
+    {
+        EXPECT_EQ (String (path), ++calls == 1 ? "ui.yui" : "style.yui");
+        return findResource (path, size);
+    });
+
+    ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_DOUBLE_EQ (getTrackWidth (document), 3.0);
+}
+
+TEST_F (YuiLoaderTests, ResourceFinderCanReleaseTheLoaderDuringImport)
+{
+    YuiDocument document;
+    auto loader = std::make_unique<YuiLoader> (document);
+    const auto result = loader->loadResource ("ui.yui", [&loader] (const char* path, std::size_t& size)
+    {
+        if (String (path) == "style.yui")
+            loader.reset();
+
+        return findResource (path, size);
+    });
+
+    EXPECT_TRUE (result.failed());
+    EXPECT_EQ (loader, nullptr);
+    EXPECT_EQ (document.getRoot(), nullptr);
+}
+
+TEST_F (YuiLoaderTests, OnlyTheCurrentReaderIsRemovedWithItsLoader)
+{
+    YuiDocument document;
+    const auto custom = [] (const String&) { return MemoryBlock ("custom", 6); };
+    document.setAssetReader (custom);
+    {
+        YuiLoader unused (document);
+    }
+    EXPECT_EQ (textOf (document.readAsset ("custom.frag")), "custom");
+
+    auto first = std::make_unique<YuiLoader> (document);
+    auto second = std::make_unique<YuiLoader> (document);
+    ASSERT_TRUE (first->loadFile (folder.getChildFile ("ui.yui")).wasOk());
+    ASSERT_TRUE (second->loadResource ("ui/panel.yui", &findPanelResource).wasOk());
+    first.reset();
+    EXPECT_EQ (textOf (document.readAsset ("fx/crt.frag")), "void main() {}");
+
+    document.setAssetReader (custom);
+    second.reset();
+    EXPECT_EQ (textOf (document.readAsset ("custom.frag")), "custom");
 }
 
 TEST_F (YuiLoaderTests, ServesTheAssetsOfTheSourceLoadedLastAndNoneOnceDestroyed)
@@ -914,14 +1188,19 @@ TEST_F (YuiLoaderTests, ReportsTheAssetsBeforeLoadingSoWhatALoadCreatesIsNotTold
 }
 
 #if YUP_HAS_YUI_NESTED_RESOURCES
-TEST_F (YuiLoaderTests, LoadsHyphenatedTargetAndNestedResourcesEmbeddedWithCMake)
+TEST_F (YuiLoaderTests, LoadsNestedResourcesPrecompiledWithCMake)
 {
     YuiDocument document;
     YuiLoader loader (document);
 
-    const auto result = loader.loadResource ("parts/panel.yui", yui_nested_resources_find);
+    const auto result = loader.loadResource ("parts/panel.yui", [] (const char* name, std::size_t& size)
+    {
+        EXPECT_STREQ (name, "parts/panel.yui");
+        return yui_nested_resources_find (name, size);
+    });
 
     ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
+    EXPECT_FALSE (loader.getLoadedText ("parts/panel.yui").has_value());
     EXPECT_DOUBLE_EQ (getTrackWidth (document), 4.0);
 }
 #endif

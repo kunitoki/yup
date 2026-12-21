@@ -44,6 +44,26 @@ ChildProcess::ChildProcess() {}
 
 ChildProcess::~ChildProcess() {}
 
+bool ChildProcess::start (const String& command, int streamFlags)
+{
+    return start (command, Options { .streamFlags = streamFlags });
+}
+
+bool ChildProcess::start (const StringArray& args, int streamFlags)
+{
+    return start (args, Options { .streamFlags = streamFlags });
+}
+
+bool ChildProcess::start (const String& command, const StringPairArray& environment, int streamFlags)
+{
+    return start (command, Options { .streamFlags = streamFlags, .environment = environment });
+}
+
+bool ChildProcess::start (const StringArray& args, const StringPairArray& environment, int streamFlags)
+{
+    return start (args, Options { .streamFlags = streamFlags, .environment = environment });
+}
+
 bool ChildProcess::isRunning() const
 {
     return activeProcess != nullptr && activeProcess->isRunning();
@@ -52,6 +72,14 @@ bool ChildProcess::isRunning() const
 int ChildProcess::readProcessOutput (void* dest, int numBytes)
 {
     return activeProcess != nullptr ? activeProcess->read (dest, numBytes) : 0;
+}
+
+int ChildProcess::readAvailableOutput (void* dest, int numBytes)
+{
+    if (numBytes < 0 || (dest == nullptr && numBytes != 0))
+        return -1;
+
+    return activeProcess != nullptr && numBytes > 0 ? activeProcess->read (dest, numBytes, false) : 0;
 }
 
 bool ChildProcess::kill()
@@ -66,7 +94,7 @@ uint32 ChildProcess::getExitCode() const
 
 bool ChildProcess::waitForProcessToFinish (const int timeoutMs) const
 {
-    auto timeoutTime = Time::getMillisecondCounter() + (uint32) timeoutMs;
+    const auto start = Time::getMillisecondCounter();
 
     do
     {
@@ -74,7 +102,7 @@ bool ChildProcess::waitForProcessToFinish (const int timeoutMs) const
             return true;
 
         Thread::sleep (2);
-    } while (timeoutMs < 0 || Time::getMillisecondCounter() < timeoutTime);
+    } while (timeoutMs < 0 || Time::getMillisecondCounter() - start < (uint32) timeoutMs);
 
     return false;
 }

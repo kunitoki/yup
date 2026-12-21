@@ -263,7 +263,9 @@ public:
     */
     String toISO8601 (bool includeDividerCharacters) const;
 
-    /** Parses an ISO-8601 string and returns it as a Time. */
+    /** Parses an ISO-8601 date or timestamp, assuming UTC if no offset is given.
+        Fractional seconds are truncated to milliseconds. Returns Time() for invalid input.
+    */
     static Time fromISO8601 (StringRef iso8601);
 
     //==============================================================================
@@ -334,6 +336,7 @@ public:
 
     /** Waits until the getMillisecondCounter() reaches a given value.
 
+        Targets up to 2^31 - 1 milliseconds ahead are supported across counter wraparound.
         This will make the thread sleep as efficiently as it can while it's waiting.
     */
     static void waitForMillisecondCounter (uint32 targetTime) noexcept;

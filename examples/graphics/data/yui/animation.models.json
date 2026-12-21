@@ -1,0 +1,6 @@
+{
+    "type": "models",
+    "children": [
+        { "type": "demo", "properties": { "phase": 0 } }
+    ]
+}

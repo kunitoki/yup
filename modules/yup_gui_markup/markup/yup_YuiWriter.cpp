@@ -95,10 +95,30 @@ private:
         {
             writeComponent (block);
         }
+        else if (type == "machine")
+        {
+            writeLine (0, "machine " + text (block, "name") + " {");
+            for (int i = 0; i < block.getNumProperties(); ++i)
+            {
+                const auto key = block.getPropertyName (i).toString();
+                if (key != "name")
+                    writeLine (1, key + (key == "value" ? " <=> " : ": ") + text (block, key) + ";");
+            }
+
+            for (const auto& state : block)
+                writeMachineMember (state, 1);
+
+            writeLine (0, "}");
+        }
         else
         {
             writeBodyMember (block, 0);
         }
+    }
+
+    void writeMachineMember (const DataTree& node, int depth)
+    {
+        writeElement (node.getType().toString() + " " + text (node, "name"), node, depth, { "name" }, &YuiTextWriter::writeMachineMember);
     }
 
     void writePalette (const DataTree& palette)
@@ -367,7 +387,20 @@ private:
         if (at >= 1.0)
             return "to";
 
-        return String (at * 100.0, 6).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + "%";
+        // Shift the decimal point in the round-trip text, not the double: scaling it can round twice.
+        char buffer[CharacterFunctions::shortestFloatBufferSize];
+        CharacterFunctions::writeShortestFloat (at, buffer);
+        const String number (buffer);
+        const auto exponent = number.indexOfChar ('e');
+        if (exponent >= 0)
+        {
+            const auto zeros = -number.substring (exponent + 1).getIntValue() - 3;
+            return "0." + String::repeatedString ("0", zeros) + number.substring (0, exponent).removeCharacters (".") + "%";
+        }
+
+        const auto digits = number.substring (2); // 0.ddd
+        const auto whole = digits.substring (0, 2).paddedRight ('0', 2).getIntValue();
+        return String (whole) + (digits.length() > 2 ? "." + digits.substring (2) : String()) + "%";
     }
 
     MemoryOutputStream out;

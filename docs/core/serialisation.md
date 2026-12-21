@@ -134,6 +134,11 @@ common standard and YUP containers, so they work out of the box as members:
 
 `std::vector`, `yup::Array`, `StringArray`, `std::pair`, `std::optional`,
 `std::string`, `std::map`, `std::set`, C arrays (`T[N]`), and `std::array`.
+Loading replaces existing map and set contents. An empty optional clears any
+previously stored value.
+Fixed arrays require an exact element count. The binary archive treats `char[N]`
+as UTF-8 text and rejects values larger than the destination. A value that
+fills all `N` bytes has no trailing null byte.
 
 ## BinaryArchive
 
@@ -171,6 +176,14 @@ single `serialise` function keeps them in sync automatically. Both archives'
 ```cpp
 archive (a, b, c);               // equivalent to three separate calls
 ```
+
+`BinaryOutputArchive` returns `false` if a write fails, even inside a nested
+object. Discard the partial output. Further calls on that archive return `false`.
+
+`BinaryInputArchive` returns `false` on truncated input, including inside a
+nested object. Subsequent reads on that archive also return `false`. Earlier
+fields may already have changed, so load into a temporary object and apply it
+only if the read succeeds.
 
 ```{note}
 `BinaryArchive` versioning is handled at the file-format level, not per item -

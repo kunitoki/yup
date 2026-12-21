@@ -42,35 +42,57 @@ namespace yup
 
 namespace TimeHelpers
 {
+static constexpr int64 floorDivide (int64 value, int divisor) noexcept
+{
+    return value / divisor - (value % divisor < 0 ? 1 : 0);
+}
+
+#if YUP_WINDOWS
+static int daysFromJan1 (int year, int month) noexcept;
+#endif
+
 static std::tm millisToLocal (int64 millis) noexcept
 {
+    std::tm result {};
 #if YUP_WINDOWS
-    std::tm result;
-    millis /= 1000;
+    const auto seconds = floorDivide (millis, 1000);
+    if (seconds >= 0)
+    {
+        if (_localtime64_s (&result, &seconds) != 0)
+            return {};
+    }
+    else
+    {
+        // The Windows CRT rejects negative Unix timestamps.
+        constexpr int64 epochOffsetSeconds = 11644473600;
+        if (seconds < -epochOffsetSeconds)
+            return {};
 
-    if (_localtime64_s (&result, &millis) != 0)
-        zerostruct (result);
+        const auto fileTime = std::bit_cast<FILETIME> ((seconds + epochOffsetSeconds) * 10000000);
+        SYSTEMTIME utc {}, local {};
+        if (! FileTimeToSystemTime (&fileTime, &utc) || ! SystemTimeToTzSpecificLocalTime (nullptr, &utc, &local))
+            return {};
 
-    return result;
-
+        result.tm_year = local.wYear - 1900;
+        result.tm_mon = local.wMonth - 1;
+        result.tm_mday = local.wDay;
+        result.tm_yday = daysFromJan1 (local.wYear, result.tm_mon) + local.wDay - 1;
+        result.tm_wday = local.wDayOfWeek;
+        result.tm_hour = local.wHour;
+        result.tm_min = local.wMinute;
+        result.tm_sec = local.wSecond;
+    }
 #else
-    std::tm result;
-    auto now = (time_t) (millis / 1000);
+    const auto now = (time_t) floorDivide (millis, 1000);
 
     if (localtime_r (&now, &result) == nullptr)
-        zerostruct (result);
+        return {};
+#endif
 
     return result;
-#endif
 }
 
-static int extendedModulo (const int64 value, const int modulo) noexcept
-{
-    return (int) (value >= 0 ? (value % modulo)
-                             : (value - ((value / modulo) + 1) * modulo));
-}
-
-static String formatString (const String& format, const std::tm* const tm)
+static String formatString (const String& userFormat, const std::tm* const tm)
 {
 #if YUP_ANDROID
     using StringType = CharPointer_UTF8;
@@ -85,6 +107,9 @@ static String formatString (const String& format, const std::tm* const tm)
         return {}; // Visual Studio's library can only handle 0 -> 9999 AD
 #endif
 
+    // A literal prefix distinguishes successful empty output from a too-small buffer.
+    const auto format = "!" + userFormat;
+
     for (size_t bufferSize = 256;; bufferSize += 256)
     {
         HeapBlock<StringType::CharType> buffer (bufferSize);
@@ -98,9 +123,8 @@ static String formatString (const String& format, const std::tm* const tm)
             wcsftime (buffer, bufferSize - 1, format.toUTF32(), tm);
 #endif
 
-        if (numChars > 0 || format.isEmpty())
-            return String (StringType (buffer),
-                           StringType (buffer) + (int) numChars);
+        if (numChars > 0)
+            return String (StringType (buffer.getData() + 1));
     }
 }
 
@@ -119,8 +143,8 @@ static int daysFromJan1 (int year, int month) noexcept
 
 static int64 daysFromYear0 (int year) noexcept
 {
-    --year;
-    return 365 * year + (year / 400) - (year / 100) + (year / 4);
+    const auto previous = int64 (year) - 1;
+    return 365 * previous + floorDivide (previous, 400) - floorDivide (previous, 100) + floorDivide (previous, 4);
 }
 
 static int64 daysFrom1970 (int year) noexcept
@@ -172,16 +196,25 @@ static int64 mktime_utc (const std::tm& t) noexcept
 
 static Atomic<uint32> lastMSCounterValue { (uint32) 0 };
 
+static constexpr int32 millisecondsUntil (uint32 target, uint32 now) noexcept
+{
+    return (int32) (target - now);
+}
+
+static_assert (millisecondsUntil (1, 0xffffffffu) == 2);
+static_assert (millisecondsUntil (0xffffffffu, 1) == -2);
+
 static String getUTCOffsetString (int utcOffsetSeconds, bool includeSemiColon)
 {
     if (const auto seconds = utcOffsetSeconds)
     {
-        auto minutes = seconds / 60;
+        const auto minutes = std::abs (seconds / 60);
 
-        return String::formatted (includeSemiColon ? "%+03d:%02d"
-                                                   : "%+03d%02d",
+        return String::formatted (includeSemiColon ? "%c%02d:%02d"
+                                                   : "%c%02d%02d",
+                                  seconds < 0 ? '-' : '+',
                                   minutes / 60,
-                                  abs (minutes) % 60);
+                                  minutes % 60);
     }
 
     return "Z";
@@ -262,12 +295,9 @@ void Time::waitForMillisecondCounter (uint32 targetTime) noexcept
 {
     for (;;)
     {
-        auto now = getMillisecondCounter();
-
-        if (now >= targetTime)
+        const auto toWait = TimeHelpers::millisecondsUntil (targetTime, getMillisecondCounter());
+        if (toWait <= 0)
             break;
-
-        auto toWait = (int) (targetTime - now);
 
         if (toWait > 2)
         {
@@ -353,9 +383,9 @@ int Time::getHours() const noexcept { return TimeHelpers::millisToLocal (millisS
 
 int Time::getMinutes() const noexcept { return TimeHelpers::millisToLocal (millisSinceEpoch).tm_min; }
 
-int Time::getSeconds() const noexcept { return TimeHelpers::extendedModulo (millisSinceEpoch / 1000, 60); }
+int Time::getSeconds() const noexcept { return (int) negativeAwareModulo<int64> (TimeHelpers::floorDivide (millisSinceEpoch, 1000), 60); }
 
-int Time::getMilliseconds() const noexcept { return TimeHelpers::extendedModulo (millisSinceEpoch, 1000); }
+int Time::getMilliseconds() const noexcept { return (int) negativeAwareModulo<int64> (millisSinceEpoch, 1000); }
 
 int Time::getHoursInAmPmFormat() const noexcept
 {
@@ -421,7 +451,7 @@ String Time::getTimeZone() const
 int Time::getUTCOffsetSeconds() const noexcept
 {
     const auto local = TimeHelpers::millisToLocal (millisSinceEpoch);
-    return (int) (TimeHelpers::mktime_utc (local) - (millisSinceEpoch / 1000));
+    return (int) (TimeHelpers::mktime_utc (local) - TimeHelpers::floorDivide (millisSinceEpoch, 1000));
 }
 
 String Time::getUTCOffsetString (bool includeSemiColon) const
@@ -431,18 +461,18 @@ String Time::getUTCOffsetString (bool includeSemiColon) const
 
 String Time::toISO8601 (bool includeDividerCharacters) const
 {
-    return String::formatted (includeDividerCharacters ? "%04d-%02d-%02dT%02d:%02d:%06.03f"
-                                                       : "%04d%02d%02dT%02d%02d%06.03f",
+    return String::formatted (includeDividerCharacters ? "%04d-%02d-%02dT%02d:%02d:%02d.%03d"
+                                                       : "%04d%02d%02dT%02d%02d%02d.%03d",
                               getYear(),
                               getMonth() + 1,
                               getDayOfMonth(),
                               getHours(),
                               getMinutes(),
-                              getSeconds() + getMilliseconds() / 1000.0)
+                              getSeconds(), getMilliseconds())
          + getUTCOffsetString (includeDividerCharacters);
 }
 
-static int parseFixedSizeIntAndSkip (String::CharPointerType& t, int numChars, char charToSkip) noexcept
+static int parseFixedSizeInt (String::CharPointerType& t, int numChars) noexcept
 {
     int n = 0;
 
@@ -457,83 +487,97 @@ static int parseFixedSizeIntAndSkip (String::CharPointerType& t, int numChars, c
         n = n * 10 + digit;
     }
 
-    if (charToSkip != 0 && *t == (yup_wchar) charToSkip)
-        ++t;
-
     return n;
 }
 
 Time Time::fromISO8601 (StringRef iso)
 {
     auto t = iso.text;
-    auto year = parseFixedSizeIntAndSkip (t, 4, '-');
+    const auto consume = [&t] (yup_wchar c)
+    {
+        if (*t != c)
+            return false;
 
+        ++t;
+        return true;
+    };
+
+    const auto year = parseFixedSizeInt (t, 4);
     if (year < 0)
         return {};
 
-    auto month = parseFixedSizeIntAndSkip (t, 2, '-');
-
-    if (month < 0)
+    const auto dateDividers = consume ('-');
+    const auto month = parseFixedSizeInt (t, 2);
+    if (month < 1 || month > 12 || consume ('-') != dateDividers)
         return {};
 
-    auto day = parseFixedSizeIntAndSkip (t, 2, 0);
+    const auto day = parseFixedSizeInt (t, 2);
 
-    if (day < 0)
+    const auto daysInMonth = TimeHelpers::daysFrom1970 (year, month) - TimeHelpers::daysFrom1970 (year, month - 1);
+    if (day < 1 || day > daysInMonth)
         return {};
 
     int hours = 0, minutes = 0, milliseconds = 0;
 
-    if (*t == 'T')
+    if (consume ('T'))
     {
-        ++t;
-        hours = parseFixedSizeIntAndSkip (t, 2, ':');
+        hours = parseFixedSizeInt (t, 2);
 
-        if (hours < 0)
+        if (hours < 0 || hours > 24)
             return {};
 
-        minutes = parseFixedSizeIntAndSkip (t, 2, ':');
-
-        if (minutes < 0)
+        const auto timeDividers = consume (':');
+        minutes = parseFixedSizeInt (t, 2);
+        if (minutes < 0 || minutes >= 60 || consume (':') != timeDividers)
             return {};
 
-        auto seconds = parseFixedSizeIntAndSkip (t, 2, 0);
+        const auto seconds = parseFixedSizeInt (t, 2);
 
-        if (seconds < 0)
+        if (seconds < 0 || seconds > 60 || (hours == 24 && (minutes != 0 || seconds != 0)))
             return {};
 
-        if (*t == '.' || *t == ',')
+        if (consume ('.') || consume (','))
         {
-            ++t;
-            milliseconds = parseFixedSizeIntAndSkip (t, 3, 0);
-
-            if (milliseconds < 0)
+            if (*t < '0' || *t > '9')
                 return {};
+
+            for (int scale = 100; *t >= '0' && *t <= '9'; scale /= 10)
+            {
+                const auto digit = (int) t.getAndAdvance() - '0';
+                if (hours == 24 && digit != 0)
+                    return {};
+
+                milliseconds += digit * scale;
+            }
         }
 
         milliseconds += 1000 * seconds;
     }
 
-    auto nextChar = t.getAndAdvance();
+    const auto nextChar = *t;
 
     if (nextChar == '-' || nextChar == '+')
     {
-        auto offsetHours = parseFixedSizeIntAndSkip (t, 2, ':');
+        ++t;
+        const auto offsetHours = parseFixedSizeInt (t, 2);
 
-        if (offsetHours < 0)
+        if (offsetHours < 0 || offsetHours >= 24)
             return {};
 
-        auto offsetMinutes = parseFixedSizeIntAndSkip (t, 2, 0);
+        consume (':');
+        const auto offsetMinutes = parseFixedSizeInt (t, 2);
 
-        if (offsetMinutes < 0)
+        if (offsetMinutes < 0 || offsetMinutes >= 60)
             return {};
 
         auto offsetMs = (offsetHours * 60 + offsetMinutes) * 60 * 1000;
         milliseconds += nextChar == '-' ? offsetMs : -offsetMs; // NB: this seems backwards but is correct!
     }
-    else if (nextChar != 0 && nextChar != 'Z')
-    {
+    else if (nextChar == 'Z')
+        ++t;
+
+    if (! t.isEmpty())
         return {};
-    }
 
     return Time (year, month - 1, day, hours, minutes, 0, milliseconds, false);
 }

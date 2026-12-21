@@ -45,7 +45,7 @@ int64 InputStream::getNumBytesRemaining()
     auto len = getTotalLength();
 
     if (len >= 0)
-        len -= getPosition();
+        len = jmax ((int64) 0, len - getPosition());
 
     return len;
 }
@@ -88,7 +88,7 @@ short InputStream::readShort()
 {
     char temp[2];
 
-    if (read (temp, 2) == 2)
+    if (read (temp, sizeof (temp)) == 2)
         return (short) ByteOrder::littleEndianShort (temp);
 
     return 0;
@@ -98,7 +98,7 @@ short InputStream::readShortBigEndian()
 {
     char temp[2];
 
-    if (read (temp, 2) == 2)
+    if (read (temp, sizeof (temp)) == 2)
         return (short) ByteOrder::bigEndianShort (temp);
 
     return 0;
@@ -108,7 +108,7 @@ int InputStream::readInt()
 {
     char temp[4];
 
-    if (read (temp, 4) == 4)
+    if (read (temp, sizeof (temp)) == 4)
         return (int) ByteOrder::littleEndianInt (temp);
 
     return 0;
@@ -118,7 +118,7 @@ int InputStream::readIntBigEndian()
 {
     char temp[4];
 
-    if (read (temp, 4) == 4)
+    if (read (temp, sizeof (temp)) == 4)
         return (int) ByteOrder::bigEndianInt (temp);
 
     return 0;
@@ -142,7 +142,7 @@ int InputStream::readCompressedInt()
 
     char bytes[4] = {};
 
-    if (read (bytes, numBytes) != numBytes)
+    if (read (bytes, (size_t) numBytes) != numBytes)
         return 0;
 
     auto num = ByteOrder::littleEndianInt (bytes);
@@ -157,7 +157,7 @@ int64 InputStream::readInt64()
         uint64 asInt64;
     } n;
 
-    if (read (n.asBytes, 8) == 8)
+    if (read (n.asBytes, sizeof (n.asBytes)) == 8)
         return (int64) ByteOrder::swapIfBigEndian (n.asInt64);
 
     return 0;
@@ -171,7 +171,7 @@ int64 InputStream::readInt64BigEndian()
         uint64 asInt64;
     } n;
 
-    if (read (n.asBytes, 8) == 8)
+    if (read (n.asBytes, sizeof (n.asBytes)) == 8)
         return (int64) ByteOrder::swapIfLittleEndian (n.asInt64);
 
     return 0;
@@ -290,7 +290,13 @@ void InputStream::skipNextBytes (int64 numBytesToSkip)
         HeapBlock<char> temp (skipBufferSize);
 
         while (numBytesToSkip > 0 && ! isExhausted())
-            numBytesToSkip -= read (temp, (int) jmin (numBytesToSkip, (int64) skipBufferSize));
+        {
+            const auto numRead = read (temp, (int) jmin (numBytesToSkip, (int64) skipBufferSize));
+            if (numRead <= 0)
+                break;
+
+            numBytesToSkip -= numRead;
+        }
     }
 }
 

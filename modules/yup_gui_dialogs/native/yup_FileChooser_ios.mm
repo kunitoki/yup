@@ -30,7 +30,25 @@ struct FileChooserDelegateClass final : public ObjCClass<NSObject>
     struct State
     {
         FileChooser::CompletionCallback callback;
-        Array<File> results;
+        File stagedFile;
+
+        ~State()
+        {
+            if (stagedFile != File())
+            {
+                if (! stagedFile.deleteFile() || ! stagedFile.getParentDirectory().deleteFile())
+                    YUP_DBG ("Could not remove staged export: " + stagedFile.getFullPathName());
+            }
+        }
+
+        void finish (Array<File> results)
+        {
+            MessageManager::callAsync ([callback = std::move (callback), results = std::move (results)]
+            {
+                if (callback)
+                    callback (! results.isEmpty(), results);
+            });
+        }
     };
 
     FileChooserDelegateClass()
@@ -40,41 +58,28 @@ struct FileChooserDelegateClass final : public ObjCClass<NSObject>
 
         addMethod (@selector (documentPicker:didPickDocumentsAtURLs:), [] (id self, SEL, UIDocumentPickerViewController*, NSArray<NSURL*>* urls)
         {
-            auto* state = getState (self);
+            Array<File> results;
 
             for (NSURL* url in urls)
             {
                 NSString* path = [url path];
                 if (path != nil)
-                    state->results.add (File (String::fromUTF8 ([path UTF8String])));
+                    results.add (File (String::fromUTF8 ([path UTF8String])));
             }
 
-            MessageManager::callAsync ([self]
-            {
-                auto* state = getState (self);
-
-                if (state->callback)
-                    state->callback (true, state->results);
-
-                state->results.clear();
-            });
+            if (auto state = takeState (self))
+                state->finish (std::move (results));
         });
 
         addMethod (@selector (documentPickerWasCancelled:), [] (id self, SEL, UIDocumentPickerViewController*)
         {
-            MessageManager::callAsync ([self]
-            {
-                auto* state = getState (self);
-
-                if (state->callback)
-                    state->callback (false, {});
-            });
+            if (auto state = takeState (self))
+                state->finish ({});
         });
 
         addMethod (sel_registerName ("dealloc"), [] (__unsafe_unretained id self, SEL)
         {
-            delete getState (self);
-            setIvar<State*> (self, "state", nullptr);
+            takeState (self);
 
             sendSuperclassMessage<void> (self, sel_registerName ("dealloc"));
         });
@@ -83,16 +88,23 @@ struct FileChooserDelegateClass final : public ObjCClass<NSObject>
         registerClass();
     }
 
-    static id<UIDocumentPickerDelegate> create (FileChooser::CompletionCallback callback)
+    static void attach (UIDocumentPickerViewController* picker, std::unique_ptr<State> state)
     {
         static FileChooserDelegateClass delegateClass;
 
         id<UIDocumentPickerDelegate> delegate = (id) [delegateClass.createInstance() init];
-        setIvar (delegate, "state", new State { std::move (callback), {} });
-        return delegate;
+        setIvar (delegate, "state", state.release());
+        // UIDocumentPickerViewController holds its delegate weakly.
+        objc_setAssociatedObject (picker, &delegateClass, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        picker.delegate = delegate;
     }
 
-    static State* getState (id self) { return getIvar<State*> (self, "state"); }
+    static std::unique_ptr<State> takeState (id self)
+    {
+        std::unique_ptr<State> state (getIvar<State*> (self, "state"));
+        setIvar<State*> (self, "state", nullptr);
+        return state;
+    }
 };
 
 //==============================================================================
@@ -250,32 +262,44 @@ void FileChooser::showPlatformDialog(CompletionCallback callback, int flags)
         }
 
         UIDocumentPickerViewController* documentPicker = nil;
+        auto state = std::make_unique<FileChooserDelegateClass::State>();
+        state->callback = std::move (callback);
 
         if (isSave)
         {
             // For save operations on iOS 14.0+
             if (@available(iOS 14.0, *))
             {
-                NSURL* tempURL = nil;
+                const auto source = startingDirectory.getChildFile ("./" + suggestedFileName);
+                NSURL* exportURL = nil;
 
-                if (startingFile.exists() && startingFile.existsAsFile())
+                if (suggestedFileName.isNotEmpty() && source.existsAsFile())
                 {
-                    tempURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:startingFile.getFullPathName().toUTF8()]];
+                    exportURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:source.getFullPathName().toUTF8()]];
                 }
                 else
                 {
-                    // Create a temporary file for export
-                    NSString* tempDir = NSTemporaryDirectory();
-                    NSString* fileName = startingFile.getFileName().isEmpty() ? @"untitled" : [NSString stringWithUTF8String:startingFile.getFileName().toUTF8()];
-                    NSString* tempPath = [tempDir stringByAppendingPathComponent:fileName];
-                    tempURL = [NSURL fileURLWithPath:tempPath];
+                    auto* manager = [NSFileManager defaultManager];
+                    auto* directory = [manager.temporaryDirectory URLByAppendingPathComponent:[NSUUID UUID].UUIDString isDirectory:YES];
+                    if (! [manager createDirectoryAtURL:directory withIntermediateDirectories:NO attributes:nil error:nil])
+                    {
+                        state->finish ({});
+                        return;
+                    }
 
-                    // Create empty file
-                    [@"" writeToURL:tempURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                    auto* name = suggestedFileName.isEmpty() ? @"untitled" : [NSString stringWithUTF8String:suggestedFileName.toUTF8()];
+                    exportURL = [directory URLByAppendingPathComponent:name];
+                    if (! [[NSData data] writeToURL:exportURL options:NSDataWritingWithoutOverwriting error:nil])
+                    {
+                        File (String::fromUTF8 (directory.path.UTF8String)).deleteFile();
+                        state->finish ({});
+                        return;
+                    }
+
+                    state->stagedFile = File (String::fromUTF8 (exportURL.path.UTF8String));
                 }
 
-                if (tempURL != nil)
-                    documentPicker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ tempURL ]];
+                documentPicker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ exportURL ] asCopy:YES];
             }
             else
             {
@@ -324,11 +348,11 @@ void FileChooser::showPlatformDialog(CompletionCallback callback, int flags)
 
         if (documentPicker == nil)
         {
-            callback(false, {});
+            state->finish ({});
             return;
         }
 
-        documentPicker.delegate = FileChooserDelegateClass::create (std::move (callback));
+        FileChooserDelegateClass::attach (documentPicker, std::move (state));
         documentPicker.modalPresentationStyle = UIModalPresentationPageSheet;
 
         [rootViewController presentViewController:documentPicker animated:NO completion:nil];

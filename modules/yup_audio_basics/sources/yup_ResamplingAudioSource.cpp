@@ -56,23 +56,21 @@ void ResamplingAudioSource::setResamplingRatio (const double samplesInPerOutputS
 {
     jassert (samplesInPerOutputSample > 0);
 
-    const SpinLock::ScopedLockType sl (ratioLock);
     ratio = jmax (0.0, samplesInPerOutputSample);
 }
 
 void ResamplingAudioSource::prepareToPlay (int samplesPerBlockExpected, double sampleRate)
 {
-    const SpinLock::ScopedLockType sl (ratioLock);
-
-    auto scaledBlockSize = roundToInt (samplesPerBlockExpected * ratio);
-    input->prepareToPlay (scaledBlockSize, sampleRate * ratio);
+    lastRatio = getResamplingRatio();
+    const auto scaledBlockSize = roundToInt (samplesPerBlockExpected * lastRatio);
+    input->prepareToPlay (scaledBlockSize, sampleRate * lastRatio);
 
     buffer.setSize (numChannels, scaledBlockSize + 32);
 
     filterStates.calloc (numChannels);
     srcBuffers.calloc (numChannels);
     destBuffers.calloc (numChannels);
-    createLowPass (ratio);
+    createLowPass (lastRatio);
 
     flushBuffers();
 }
@@ -96,14 +94,12 @@ void ResamplingAudioSource::releaseResources()
 
 void ResamplingAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& info)
 {
+    if (info.numSamples <= 0)
+        return;
+
     const AudioLockType::ScopedLockType sl (callbackLock);
 
-    double localRatio;
-
-    {
-        const SpinLock::ScopedLockType ratioSl (ratioLock);
-        localRatio = ratio;
-    }
+    const auto localRatio = getResamplingRatio();
 
     if (! approximatelyEqual (lastRatio, localRatio))
     {
@@ -117,15 +113,28 @@ void ResamplingAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& inf
 
     if (bufferSize < sampsNeeded + 8)
     {
-        bufferPos %= bufferSize;
+        const auto firstSpan = jmin (sampsInBuffer, bufferSize - bufferPos);
         bufferSize = sampsNeeded + 32;
-        buffer.setSize (buffer.getNumChannels(), bufferSize, true, true);
-    }
+        AudioBuffer<float> grown (numChannels, bufferSize);
 
-    bufferPos %= bufferSize;
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            if (firstSpan > 0)
+                grown.copyFrom (ch, 0, buffer, ch, bufferPos, firstSpan);
+
+            if (firstSpan < sampsInBuffer)
+                grown.copyFrom (ch, firstSpan, buffer, ch, 0, sampsInBuffer - firstSpan);
+        }
+
+        buffer = std::move (grown);
+        bufferPos = 0;
+    }
 
     int endOfBufferPos = bufferPos + sampsInBuffer;
     const int channelsToProcess = jmin (numChannels, info.buffer->getNumChannels());
+
+    for (int ch = channelsToProcess; ch < info.buffer->getNumChannels(); ++ch)
+        info.buffer->clear (ch, info.startSample, info.numSamples);
 
     while (sampsNeeded > sampsInBuffer)
     {

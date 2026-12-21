@@ -131,6 +131,92 @@ void main() { color = vec4 (draw.value.r, draw.value.g, material.value.b, view.v
     }
 };
 
+TEST_P (GpuRenderPassDynamicUniformTests, ClearOnlyPassPreservesPrimaryAndClearsSecondaryColor)
+{
+    if (device->getMaximumColorAttachments() < 2)
+        GTEST_SKIP() << "Multiple color attachments unavailable";
+
+    auto first = GpuTarget::create (device, 1, 1);
+    auto second = GpuTarget::create (device, 1, 1);
+    ASSERT_NE (first, nullptr);
+    ASSERT_NE (second, nullptr);
+
+    auto frame = GpuFrame::begin (device);
+    ASSERT_TRUE (first->beginRenderPass (frame, { true, GpuColor (1, 0, 0) }).finish());
+    ASSERT_TRUE (second->beginRenderPass (frame, { true, GpuColor (0, 0, 1) }).finish());
+    auto pass = first->beginRenderPass (frame, { false, GpuColor::black() });
+    pass.setColorAttachment (1, second->asTexture(), { true, GpuColor (0, 1, 0) });
+    ASSERT_TRUE (pass.finish());
+    ASSERT_TRUE (frame.waitForGPU().wasOk());
+
+    const auto primary = readRow (*first, 1);
+    const auto secondary = readRow (*second, 1);
+    if (! primary.empty() && ! secondary.empty())
+    {
+        expectColumn (primary, 0, { 255, 0, 0 }, "loaded");
+        expectColumn (secondary, 0, { 0, 255, 0 }, "cleared");
+    }
+}
+
+TEST_P (GpuRenderPassDynamicUniformTests, ClearOnlyPassPreservesDepthAndReplacesStencil)
+{
+    constexpr auto format = GpuTextureFormat::depth24plusStencil8;
+    if (! device->isFormatRenderable (format))
+        GTEST_SKIP() << "Combined depth and stencil unavailable";
+
+    auto target = GpuTarget::create (device, 2, 1);
+    auto depth = GpuTexture::create (device, { 2, 1, format, true });
+    ASSERT_NE (target, nullptr);
+    ASSERT_NE (depth, nullptr);
+
+    GpuPipelineOptions pipelineOptions;
+    pipelineOptions.colorTargets.emplace_back().blendEnabled = false;
+    pipelineOptions.depthStencil.enabled = true;
+    pipelineOptions.depthStencil.format = format;
+    pipelineOptions.depthStencil.depthWriteEnabled = false;
+    pipelineOptions.stencilFront.compare = pipelineOptions.stencilBack.compare = GpuCompareFunction::equal;
+    auto pipeline = GpuPipeline::compileFromGlsl (device, fullscreenVertex, R"(#version 450
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 color;
+void main() { color = vec4 (0.0, 1.0, 0.0, 1.0); })", pipelineOptions);
+    ASSERT_TRUE (pipeline.wasOk()) << pipeline.getErrorMessage();
+
+    auto frame = GpuFrame::begin (device);
+    GpuDepthStencilOptions options;
+    options.stencilStoreOp = GpuStoreOp::store;
+    options.stencilClearValue = 3;
+    auto seed = target->beginRenderPass (frame, { true, GpuColor (1, 0, 0) });
+    seed.setDepthStencilAttachment (depth, options);
+    ASSERT_TRUE (seed.finish());
+
+    options.depthLoadOp = GpuLoadOp::load;
+    options.depthClearValue = 0.0f;
+    options.stencilClearValue = 7;
+    auto clear = target->beginRenderPass (frame, { false, GpuColor::black() });
+    clear.setDepthStencilAttachment (depth, options);
+    ASSERT_TRUE (clear.finish());
+
+    options.stencilLoadOp = GpuLoadOp::load;
+    auto draw = target->beginRenderPass (frame, { false, GpuColor::black() });
+    draw.setDepthStencilAttachment (depth, options);
+    draw.setPipeline (pipeline.getValue());
+    for (int column = 0; column < 2; ++column)
+    {
+        draw.setViewport (static_cast<float> (column), 0, 1, 1);
+        draw.setStencilReference (column == 0 ? 3 : 7);
+        ASSERT_TRUE (draw.draw (3));
+    }
+
+    ASSERT_TRUE (draw.finish());
+    ASSERT_TRUE (frame.waitForGPU().wasOk());
+    const auto pixels = readRow (*target, 2);
+    if (! pixels.empty())
+    {
+        expectColumn (pixels, 0, { 255, 0, 0 }, "old stencil rejected");
+        expectColumn (pixels, 1, { 0, 255, 0 }, "new stencil passed");
+    }
+}
+
 TEST_P (GpuRenderPassDynamicUniformTests, ManyDrawsReadBackTheirOwnDynamicUniforms)
 {
     // A 256 byte slot per draw block, and one every third draw for the material: over 64 KB

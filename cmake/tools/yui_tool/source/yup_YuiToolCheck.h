@@ -65,11 +65,17 @@ struct YuiToolEmbedded
     /** The folder the paths of the files are relative to. */
     yup::File base;
 
+    /** The manifest that supplied the embedded paths. */
+    yup::File manifest;
+
     /** The paths of the files from that folder, separated by slashes. A shader is listed as the
         source its document names, which stands for the bundles a build compiles from it.
     */
     yup::StringArray paths;
 };
+
+/** Writes a binary YUI resource, resolving imports only from the listed source files. */
+yup::Result precompileYuiToolFile (const yup::File& file, const YuiToolEmbedded& embedded, const yup::File& output);
 
 /** Returns the problems of a file, checked as `verify` and `lint` check it.
 

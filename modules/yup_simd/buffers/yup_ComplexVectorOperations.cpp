@@ -299,7 +299,37 @@ void magnitude (Type* dest, const Type* src, int complexPairs, ComplexLayout lay
 {
     toReal (dest, src, complexPairs, layout, [] (const auto& real, const auto& imag)
     {
-        return squareRoot (multiplyAdd (real, real, imag * imag));
+        using Value = std::decay_t<decltype (real)>;
+
+        if constexpr (std::is_floating_point_v<Value>)
+        {
+            return std::hypot (real, imag);
+        }
+        else
+        {
+            const auto peak = xsimd::max (xsimd::abs (real), xsimd::abs (imag));
+            const auto small = Value (std::sqrt (std::numeric_limits<Type>::min()));
+            const auto large = Value (std::sqrt (std::numeric_limits<Type>::max() / 2));
+
+            const Value zero (Type {});
+            const auto extreme = (peak >= large) | ((peak > zero) & (peak < small));
+
+            if (xsimd::any (extreme))
+            {
+                const auto x = xsimd::select (extreme, zero, real);
+                const auto y = xsimd::select (extreme, zero, imag);
+                Type lanes[Value::size];
+                squareRoot (multiplyAdd (x, x, y * y)).store_unaligned (lanes);
+
+                for (size_t i = 0; i < Value::size; ++i)
+                    if (extreme.get (i))
+                        lanes[i] = std::hypot (real.get (i), imag.get (i));
+
+                return Value::load_unaligned (lanes);
+            }
+
+            return squareRoot (multiplyAdd (real, real, imag * imag));
+        }
     });
 }
 

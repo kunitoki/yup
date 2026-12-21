@@ -405,6 +405,26 @@ TEST_F (DataTreeSchemaTests, ValidatedTransactionFailures)
     EXPECT_EQ (12, static_cast<int> (settingsTree.getProperty ("fontSize"))); // Default value
 }
 
+TEST_F (DataTreeSchemaTests, MoveAssignmentAbortsRejectedEditsAndKeepsIncomingTransaction)
+{
+    UndoManager history;
+    auto settings = schema->createNode ("Settings");
+    auto transaction = settings.beginValidatedTransaction (schema, &history);
+    ASSERT_TRUE (transaction.setProperty ("theme", "dark").wasOk());
+    ASSERT_TRUE (transaction.setProperty ("fontSize", 150).failed());
+
+    auto incoming = settings.beginValidatedTransaction (schema, &history);
+    ASSERT_TRUE (incoming.setProperty ("fontSize", 16).wasOk());
+    transaction = std::move (incoming);
+
+    EXPECT_EQ ("light", settings.getProperty ("theme").toString());
+    EXPECT_EQ (0, history.getNumTransactions());
+    ASSERT_TRUE (transaction.commit().wasOk());
+    EXPECT_EQ (16, static_cast<int> (settings.getProperty ("fontSize")));
+    EXPECT_TRUE (history.undo());
+    EXPECT_EQ (12, static_cast<int> (settings.getProperty ("fontSize")));
+}
+
 TEST_F (DataTreeSchemaTests, ValidatedTransactionChildOperations)
 {
     auto rootTree = schema->createNode ("Root");

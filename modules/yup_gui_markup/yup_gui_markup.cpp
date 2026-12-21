@@ -37,7 +37,10 @@
 //==============================================================================
 
 #include <chrono>
+#include <charconv>
 #include <cstring>
+#include <deque>
+#include <filesystem>
 
 //==============================================================================
 
@@ -48,6 +51,8 @@
 #include "markup/yup_YuiTreeDiff.cpp"
 #include "markup/yup_YuiHandler.h"
 #include "markup/yup_YuiHandler.cpp"
+#include "markup/yup_YuiStateMachine.cpp"
+#include "markup/yup_YuiPageSlot.cpp"
 #include "markup/yup_YuiBuilder.cpp"
 #include "markup/yup_YuiDocument.cpp"
 #include "markup/yup_YuiLoader.cpp"

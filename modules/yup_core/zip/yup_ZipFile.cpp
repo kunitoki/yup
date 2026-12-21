@@ -159,27 +159,33 @@ static int64 findCentralDirectoryFileHeader (InputStream& input, int& numEntries
 {
     BufferedInputStream in (input, 8192);
 
-    in.setPosition (in.getTotalLength());
-    auto pos = in.getPosition();
-    auto lowestPos = jmax ((int64) 0, pos - 1048576);
+    auto pos = in.getTotalLength();
+    if (pos < 22)
+        return -1;
+
+    const auto lowestPos = jmax ((int64) 0, pos - 1048576);
     char buffer[32] = {};
 
     while (pos > lowestPos)
     {
-        in.setPosition (pos - 22);
-        pos = in.getPosition();
-        memcpy (buffer + 22, buffer, 4);
+        const auto blockSize = (int) jmin<int64> (22, pos - lowestPos);
+        pos -= blockSize;
+        if (! in.setPosition (pos))
+            return -1;
 
-        if (in.read (buffer, 22) != 22)
-            return 0;
+        // Keep the suffix needed for a signature straddling two search blocks.
+        memmove (buffer + blockSize, buffer, 3);
 
-        for (int i = 0; i < 22; ++i)
+        if (in.read (buffer, blockSize) != blockSize)
+            return -1;
+
+        for (int i = 0; i < blockSize; ++i)
         {
             if (readUnalignedLittleEndianInt (buffer + i) != 0x06054b50)
                 continue;
 
-            in.setPosition (pos + i);
-            in.read (buffer, 22);
+            if (! in.setPosition (pos + i) || in.read (buffer, 22) != 22)
+                return -1;
 
             int64 offset = 0;
             auto numEntriesInThisDisk = readUnalignedLittleEndianShort (buffer + 8);
@@ -252,7 +258,7 @@ static int64 findCentralDirectoryFileHeader (InputStream& input, int& numEntries
         }
     }
 
-    return 0;
+    return -1;
 }
 
 static bool hasSymbolicPart (const File& root, const File& f)
@@ -295,7 +301,8 @@ static bool isSymlinkTargetContained (const File& root, const File& link, const 
 
 static Result copyEntryData (InputStream& in, OutputStream& out, int64 declaredSize, const String& entryPath)
 {
-    out.writeFromInputStream (in, declaredSize);
+    if (out.writeFromInputStream (in, declaredSize) != declaredSize)
+        return Result::fail ("Failed to copy all data for entry " + entryPath);
 
     char extra = 0;
 
@@ -490,19 +497,24 @@ const ZipFile::ZipEntry* ZipFile::getEntry (const String& fileName, bool ignoreC
 
 InputStream* ZipFile::createStreamForEntry (const int index)
 {
-    InputStream* stream = nullptr;
+    return openEntryStream (index, false).release();
+}
 
-    if (auto* zei = entries[index])
+std::unique_ptr<InputStream> ZipFile::openEntryStream (int index, bool forExtraction)
+{
+    auto* zei = entries[index];
+    if (zei == nullptr)
+        return nullptr;
+
+    std::unique_ptr<InputStream> stream = std::make_unique<ZipInputStream> (*this, *zei);
+    if (zei->isCompressed)
     {
-        stream = new ZipInputStream (*this, *zei);
+        // Extraction checks for one extra byte itself. Public streams stop at the declared length.
+        const auto length = forExtraction ? int64 (-1) : zei->entry.uncompressedSize;
+        stream = std::make_unique<GZIPDecompressorInputStream> (stream.release(), true, GZIPDecompressorInputStream::deflateFormat, length);
 
-        if (zei->isCompressed)
-        {
-            stream = new GZIPDecompressorInputStream (stream, true, GZIPDecompressorInputStream::deflateFormat, zei->entry.uncompressedSize);
-
-            // (much faster to unzip in big blocks using a buffer..)
-            stream = new BufferedInputStream (stream, 32768, true);
-        }
+        if (! forExtraction)
+            stream = std::make_unique<BufferedInputStream> (stream.release(), 32768, true);
     }
 
     return stream;
@@ -605,7 +617,9 @@ Result ZipFile::uncompressEntry (int index, const File& targetDirectory, bool sh
 
 Result ZipFile::uncompressEntry (int index, const File& targetDirectory, OverwriteFiles overwriteFiles, FollowSymlinks followSymlinks)
 {
-    auto* zei = entries.getUnchecked (index);
+    auto* zei = entries[index];
+    if (zei == nullptr)
+        return Result::fail ("Invalid zip entry index");
 
 #if YUP_WINDOWS
     auto entryPath = zei->entry.filename;
@@ -629,7 +643,7 @@ Result ZipFile::uncompressEntry (int index, const File& targetDirectory, Overwri
     if (entryPath.endsWithChar ('/') || entryPath.endsWithChar ('\\'))
         return targetFile.createDirectory(); // (entry is a directory, not a file)
 
-    std::unique_ptr<InputStream> in (createStreamForEntry (index));
+    auto in = openEntryStream (index, true);
 
     if (in == nullptr)
         return Result::fail ("Failed to open the zip file for reading");
@@ -649,28 +663,23 @@ Result ZipFile::uncompressEntry (int index, const File& targetDirectory, Overwri
             return Result::fail ("Symbolic link " + entryPath + " points outside the target directory: " + linkTargetPath);
     }
 
-    if (targetFile.exists())
-    {
-        if (overwriteFiles == OverwriteFiles::no)
-            return Result::ok();
-
-        if (! targetFile.deleteFile())
-            return Result::fail ("Failed to write to target file: " + targetFile.getFullPathName());
-    }
+    if (overwriteFiles == OverwriteFiles::no && (targetFile.exists() || targetFile.isSymbolicLink()))
+        return Result::ok();
 
     if (! targetFile.getParentDirectory().createDirectory())
         return Result::fail ("Failed to create target folder: " + targetFile.getParentDirectory().getFullPathName());
 
     if (zei->entry.isSymbolicLink)
     {
-        if (! File::createSymbolicLink (targetFile, linkTargetPath, true))
+        if (! targetFile.deleteFile() || ! File::createSymbolicLink (targetFile, linkTargetPath, false))
             return Result::fail ("Failed to create symbolic link: " + linkTargetPath);
     }
     else
     {
+        TemporaryFile replacement (targetFile);
         const auto writeResult = [&]
         {
-            FileOutputStream out (targetFile);
+            FileOutputStream out (replacement.getFile());
 
             if (out.failedToOpen())
                 return Result::fail ("Failed to write to target file: " + targetFile.getFullPathName());
@@ -683,10 +692,10 @@ Result ZipFile::uncompressEntry (int index, const File& targetDirectory, Overwri
         }();
 
         if (writeResult.failed())
-        {
-            targetFile.deleteFile();
             return writeResult;
-        }
+
+        if (! replacement.overwriteTargetFileWithTemporary())
+            return Result::fail ("Failed to replace target file: " + targetFile.getFullPathName());
     }
 
     targetFile.setCreationTime (zei->entry.fileTime);
@@ -711,21 +720,25 @@ struct ZipFile::Builder::Item
 
     bool writeData (OutputStream& target, const int64 overallStartPosition)
     {
-        MemoryOutputStream compressedData ((size_t) file.getSize());
+        if (storedPathname.getNumBytesAsUTF8() > std::numeric_limits<uint16>::max())
+            return false;
+
+        MemoryOutputStream compressedData;
 
         if (symbolicLink)
         {
             auto relativePath = file.getNativeLinkedTarget().replaceCharacter (File::getSeparatorChar(), L'/');
 
-            uncompressedSize = relativePath.length();
+            uncompressedSize = (int64) relativePath.getNumBytesAsUTF8();
 
             checksum = crc32 (0, (uint8_t*) relativePath.toRawUTF8(), (unsigned int) uncompressedSize);
-            compressedData << relativePath;
+            if (! compressedData.write (relativePath.toRawUTF8(), (size_t) uncompressedSize))
+                return false;
         }
         else if (compressionLevel > 0)
         {
             GZIPCompressorOutputStream compressor (compressedData, compressionLevel, GZIPCompressorOutputStream::windowBitsRaw);
-            if (! writeSource (compressor))
+            if (! writeSource (compressor) || ! compressor.finish())
                 return false;
         }
         else
@@ -737,27 +750,25 @@ struct ZipFile::Builder::Item
         compressedSize = (int64) compressedData.getDataSize();
         headerStart = target.getPosition() - overallStartPosition;
 
-        target.writeInt (0x04034b50);
-        writeFlagsAndSizes (target);
-        target << storedPathname
-               << compressedData;
-
-        return true;
+        return compressedSize < std::numeric_limits<uint32>::max()
+            && headerStart < std::numeric_limits<uint32>::max()
+            && target.writeInt (0x04034b50)
+            && writeFlagsAndSizes (target)
+            && target.write (storedPathname.toRawUTF8(), storedPathname.getNumBytesAsUTF8())
+            && (compressedSize == 0 || target.write (compressedData.getData(), compressedData.getDataSize()));
     }
 
     bool writeDirectoryEntry (OutputStream& target)
     {
-        target.writeInt (0x02014b50);
-        target.writeShort (symbolicLink ? 0x0314 : 0x0014);
-        writeFlagsAndSizes (target);
-        target.writeShort (0);                                   // comment length
-        target.writeShort (0);                                   // start disk num
-        target.writeShort (0);                                   // internal attributes
-        target.writeInt ((int) (symbolicLink ? 0xA1ED0000 : 0)); // external attributes
-        target.writeInt ((int) (uint32) headerStart);
-        target << storedPathname;
-
-        return true;
+        return target.writeInt (0x02014b50)
+            && target.writeShort (symbolicLink ? 0x0314 : 0x0014)
+            && writeFlagsAndSizes (target)
+            && target.writeShort (0) // comment length
+            && target.writeShort (0) // start disk num
+            && target.writeShort (0) // internal attributes
+            && target.writeInt ((int) (symbolicLink ? 0xA1ED0000 : 0))
+            && target.writeInt ((int) (uint32) headerStart)
+            && target.write (storedPathname.toRawUTF8(), storedPathname.getNumBytesAsUTF8());
     }
 
 private:
@@ -769,12 +780,6 @@ private:
     int compressionLevel = 0;
     unsigned long checksum = 0;
     bool symbolicLink = false;
-
-    static void writeTimeAndDate (OutputStream& target, Time t)
-    {
-        target.writeShort ((short) ((t.getSeconds() >> 1) + (t.getMinutes() << 5) + (t.getHours() << 11)));
-        target.writeShort ((short) (t.getDayOfMonth() + ((t.getMonth() + 1) << 5) + ((t.getYear() - 1980) << 9)));
-    }
 
     bool writeSource (OutputStream& target)
     {
@@ -795,11 +800,14 @@ private:
         {
             auto bytesRead = stream->read (buffer, bufferSize);
 
-            if (bytesRead < 0)
+            if (bytesRead == 0 && stream->isExhausted())
+                break;
+
+            if (bytesRead <= 0 || uncompressedSize + bytesRead >= std::numeric_limits<uint32>::max()
+                || ! target.write (buffer, (size_t) bytesRead))
                 return false;
 
             checksum = crc32 (checksum, buffer, (unsigned int) bytesRead);
-            target.write (buffer, (size_t) bytesRead);
             uncompressedSize += bytesRead;
         }
 
@@ -807,17 +815,20 @@ private:
         return true;
     }
 
-    void writeFlagsAndSizes (OutputStream& target) const
+    bool writeFlagsAndSizes (OutputStream& target) const
     {
-        target.writeShort (10);                                                               // version needed
-        target.writeShort ((short) (1 << 11));                                                // this flag indicates UTF-8 filename encoding
-        target.writeShort ((! symbolicLink && compressionLevel > 0) ? (short) 8 : (short) 0); //symlink target path is not compressed
-        writeTimeAndDate (target, fileTime);
-        target.writeInt ((int) checksum);
-        target.writeInt ((int) (uint32) compressedSize);
-        target.writeInt ((int) (uint32) uncompressedSize);
-        target.writeShort (static_cast<short> (storedPathname.toUTF8().sizeInBytes() - 1));
-        target.writeShort (0); // extra field length
+        const auto deflated = ! symbolicLink && compressionLevel > 0;
+        const auto& t = fileTime;
+        return target.writeShort (deflated ? 20 : 10)
+            && target.writeShort (1 << 11) // UTF-8 filename
+            && target.writeShort (deflated ? 8 : 0)
+            && target.writeShort ((short) ((t.getSeconds() >> 1) + (t.getMinutes() << 5) + (t.getHours() << 11)))
+            && target.writeShort ((short) (t.getDayOfMonth() + ((t.getMonth() + 1) << 5) + ((t.getYear() - 1980) << 9)))
+            && target.writeInt ((int) checksum)
+            && target.writeInt ((int) (uint32) compressedSize)
+            && target.writeInt ((int) (uint32) uncompressedSize)
+            && target.writeShort ((short) storedPathname.getNumBytesAsUTF8())
+            && target.writeShort (0); // extra field length
     }
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Item)
@@ -842,6 +853,9 @@ void ZipFile::Builder::addEntry (InputStream* stream, int compression, const Str
 
 bool ZipFile::Builder::writeToStream (OutputStream& target, double* const progress) const
 {
+    if (items.size() >= std::numeric_limits<uint16>::max())
+        return false;
+
     auto fileStart = target.getPosition();
 
     for (int i = 0; i < items.size(); ++i)
@@ -861,14 +875,17 @@ bool ZipFile::Builder::writeToStream (OutputStream& target, double* const progre
 
     auto directoryEnd = target.getPosition();
 
-    target.writeInt (0x06054b50);
-    target.writeShort (0);
-    target.writeShort (0);
-    target.writeShort ((short) items.size());
-    target.writeShort ((short) items.size());
-    target.writeInt ((int) (directoryEnd - directoryStart));
-    target.writeInt ((int) (directoryStart - fileStart));
-    target.writeShort (0);
+    if (directoryEnd - directoryStart >= std::numeric_limits<uint32>::max()
+        || directoryStart - fileStart >= std::numeric_limits<uint32>::max()
+        || ! target.writeInt (0x06054b50)
+        || ! target.writeShort (0)
+        || ! target.writeShort (0)
+        || ! target.writeShort ((short) items.size())
+        || ! target.writeShort ((short) items.size())
+        || ! target.writeInt ((int) (directoryEnd - directoryStart))
+        || ! target.writeInt ((int) (directoryStart - fileStart))
+        || ! target.writeShort (0))
+        return false;
 
     if (progress != nullptr)
         *progress = 1.0;

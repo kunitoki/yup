@@ -56,6 +56,12 @@ void AudioTransportSource::setSource (PositionableAudioSource* const newSource,
                                       double sourceSampleRateToCorrectFor,
                                       int maxNumChannels)
 {
+    if (newSource != nullptr && readAheadSize > 0 && readAheadThread == nullptr)
+    {
+        jassertfalse;
+        return;
+    }
+
     if (source == newSource)
     {
         if (source == nullptr)
@@ -79,10 +85,6 @@ void AudioTransportSource::setSource (PositionableAudioSource* const newSource,
 
         if (readAheadSize > 0)
         {
-            // If you want to use a read-ahead buffer, you must also provide a TimeSliceThread
-            // for it to use!
-            jassert (readAheadThread != nullptr);
-
             newPositionableSource = newBufferingSource = new BufferingAudioSource (newPositionableSource, *readAheadThread, false, readAheadSize, maxNumChannels);
         }
 
@@ -112,8 +114,9 @@ void AudioTransportSource::setSource (PositionableAudioSource* const newSource,
         positionableSource = newPositionableSource;
         readAheadBufferSize = readAheadSize;
         sourceSampleRate = sourceSampleRateToCorrectFor;
-
+        renderedFrames = 0;
         playing = false;
+        stopped = true;
     }
 
     if (oldMasterSource != nullptr)
@@ -122,16 +125,16 @@ void AudioTransportSource::setSource (PositionableAudioSource* const newSource,
 
 void AudioTransportSource::start()
 {
-    if ((! playing) && masterSource != nullptr)
     {
-        {
-            const AudioLockType::ScopedLockType sl (callbackLock);
-            playing = true;
-            stopped = false;
-        }
+        const AudioLockType::ScopedLockType sl (callbackLock);
+        if (playing || masterSource == nullptr)
+            return;
 
-        sendChangeMessage();
+        playing = true;
+        stopped = false;
     }
+
+    sendChangeMessage();
 }
 
 void AudioTransportSource::stop()
@@ -150,12 +153,17 @@ void AudioTransportSource::stop()
 
 void AudioTransportSource::setPosition (double newPosition)
 {
-    if (sampleRate > 0.0)
-        setNextReadPosition ((int64) (newPosition * sampleRate));
+    const AudioLockType::ScopedLockType sl (callbackLock);
+    const auto frames = newPosition * sampleRate;
+    if (frames >= 0 && frames < (double) std::numeric_limits<int64>::max())
+        setNextReadPosition ((int64) frames);
+    else
+        setNextReadPosition (frames > 0 ? getTotalLength() : 0);
 }
 
 double AudioTransportSource::getCurrentPosition() const
 {
+    const AudioLockType::ScopedLockType sl (callbackLock);
     if (sampleRate > 0.0)
         return (double) getNextReadPosition() / sampleRate;
 
@@ -164,6 +172,7 @@ double AudioTransportSource::getCurrentPosition() const
 
 double AudioTransportSource::getLengthInSeconds() const
 {
+    const AudioLockType::ScopedLockType sl (callbackLock);
     if (sampleRate > 0.0)
         return (double) getTotalLength() / sampleRate;
 
@@ -172,21 +181,38 @@ double AudioTransportSource::getLengthInSeconds() const
 
 bool AudioTransportSource::hasStreamFinished() const noexcept
 {
+    const AudioLockType::ScopedLockType sl (callbackLock);
     if (positionableSource == nullptr)
         return true;
 
     if (positionableSource->isLooping())
         return false;
 
-    return positionableSource->getNextReadPosition() >= positionableSource->getTotalLength();
+    return resamplerSource != nullptr ? renderedFrames >= resampledLength()
+                                      : positionableSource->getNextReadPosition() >= positionableSource->getTotalLength();
+}
+
+double AudioTransportSource::resampledLength() const
+{
+    return (double) positionableSource->getTotalLength() * sampleRate / sourceSampleRate;
 }
 
 void AudioTransportSource::setNextReadPosition (int64 newPosition)
 {
+    const AudioLockType::ScopedLockType sl (callbackLock);
     if (positionableSource != nullptr)
     {
-        if (sampleRate > 0 && sourceSampleRate > 0)
-            newPosition = (int64) ((double) newPosition * sourceSampleRate / sampleRate);
+        newPosition = jmax<int64> (0, newPosition);
+        if (resamplerSource != nullptr && sampleRate > 0)
+        {
+            const auto length = resampledLength();
+            renderedFrames = length > 0 && positionableSource->isLooping()
+                               ? std::fmod ((double) newPosition, length)
+                               : jmin ((double) newPosition, length);
+            newPosition = renderedFrames >= length ? positionableSource->getTotalLength()
+                                                   : (int64) (renderedFrames * sourceSampleRate / sampleRate);
+            renderedFrames = (double) newPosition * sampleRate / sourceSampleRate;
+        }
 
         positionableSource->setNextReadPosition (newPosition);
 
@@ -201,8 +227,8 @@ int64 AudioTransportSource::getNextReadPosition() const
 
     if (positionableSource != nullptr)
     {
-        const double ratio = (sampleRate > 0 && sourceSampleRate > 0) ? sampleRate / sourceSampleRate : 1.0;
-        return (int64) ((double) positionableSource->getNextReadPosition() * ratio);
+        return resamplerSource != nullptr ? (int64) std::ceil (renderedFrames)
+                                          : positionableSource->getNextReadPosition();
     }
 
     return 0;
@@ -214,8 +240,8 @@ int64 AudioTransportSource::getTotalLength() const
 
     if (positionableSource != nullptr)
     {
-        const double ratio = (sampleRate > 0 && sourceSampleRate > 0) ? sampleRate / sourceSampleRate : 1.0;
-        return (int64) ((double) positionableSource->getTotalLength() * ratio);
+        return resamplerSource != nullptr ? (int64) std::ceil (resampledLength())
+                                          : positionableSource->getTotalLength();
     }
 
     return 0;
@@ -234,16 +260,31 @@ void AudioTransportSource::setGain (const float newGain) noexcept
 
 void AudioTransportSource::prepareToPlay (int samplesPerBlockExpected, double newSampleRate)
 {
+    if (! yup_isfinite (newSampleRate) || newSampleRate <= 0)
+    {
+        jassertfalse;
+        return;
+    }
+
     const AudioLockType::ScopedLockType sl (callbackLock);
 
+    const auto inputPosition = resamplerSource != nullptr && sampleRate > 0
+                                 ? (int64) (renderedFrames * sourceSampleRate / sampleRate)
+                                 : 0;
     sampleRate = newSampleRate;
     blockSize = samplesPerBlockExpected;
+
+    if (resamplerSource != nullptr)
+        resamplerSource->setResamplingRatio (sourceSampleRate / sampleRate);
 
     if (masterSource != nullptr)
         masterSource->prepareToPlay (samplesPerBlockExpected, sampleRate);
 
-    if (resamplerSource != nullptr && sourceSampleRate > 0)
-        resamplerSource->setResamplingRatio (sourceSampleRate / sampleRate);
+    if (resamplerSource != nullptr)
+    {
+        positionableSource->setNextReadPosition (inputPosition);
+        renderedFrames = (double) inputPosition * sampleRate / sourceSampleRate;
+    }
 
     isPrepared = true;
 }
@@ -265,11 +306,24 @@ void AudioTransportSource::releaseResources()
 
 void AudioTransportSource::getNextAudioBlock (const AudioSourceChannelInfo& info)
 {
+    if (info.numSamples <= 0)
+        return;
+
     const AudioLockType::ScopedLockType sl (callbackLock);
+    const auto blockGain = gain.load();
 
     if (masterSource != nullptr && ! stopped)
     {
         masterSource->getNextAudioBlock (info);
+
+        // The resampler's input cursor includes lookahead, even at unity rate.
+        if (resamplerSource != nullptr)
+        {
+            const auto length = resampledLength();
+            renderedFrames += info.numSamples;
+            if (renderedFrames >= length)
+                renderedFrames = length > 0 && positionableSource->isLooping() ? std::fmod (renderedFrames, length) : length;
+        }
 
         if (! playing)
         {
@@ -290,7 +344,7 @@ void AudioTransportSource::getNextAudioBlock (const AudioSourceChannelInfo& info
         stopped = ! playing;
 
         for (int i = info.buffer->getNumChannels(); --i >= 0;)
-            info.buffer->applyGainRamp (i, info.startSample, info.numSamples, lastGain, gain);
+            info.buffer->applyGainRamp (i, info.startSample, info.numSamples, lastGain, blockGain);
     }
     else
     {
@@ -298,7 +352,7 @@ void AudioTransportSource::getNextAudioBlock (const AudioSourceChannelInfo& info
         stopped = true;
     }
 
-    lastGain = gain;
+    lastGain = blockGain;
 }
 
 } // namespace yup

@@ -44,6 +44,47 @@ protected:
         testFolder.deleteRecursively();
     }
 
+    static Watchdog::EventType waitForChange (Watchdog& watchdog, const File& file, int timeoutMs = 2000)
+    {
+        auto change = Watchdog::EventType::undefined;
+        const TimeoutDetector timeout (timeoutMs / 1000.0);
+        while (! timeout.hasTimedOut())
+        {
+            watchdog.dispatchEvents ([&] (const std::vector<Watchdog::Event>& events)
+            {
+                for (const auto& event : events)
+                    if (event.originalFile.getFileName() == file.getFileName())
+                    {
+                        change = event.changeEvent;
+                        break;
+                    }
+            });
+
+            if (change != Watchdog::EventType::undefined)
+                break;
+
+            Thread::sleep (5);
+        }
+
+        return change;
+    }
+
+    bool startWatching (Watchdog& watchdog)
+    {
+        watchdog.watchFolder (testFolder);
+        const auto probe = testFolder.getChildFile ("ready.txt");
+        for (int i = 0; i < 10; ++i)
+        {
+            if (! probe.appendText ("x"))
+                return false;
+
+            if (waitForChange (watchdog, probe, 200) != Watchdog::EventType::undefined)
+                return true;
+        }
+
+        return false;
+    }
+
     File testFolder;
 };
 
@@ -298,36 +339,18 @@ TEST_F (WatchdogTests, KeepsReportingTheChangesOfAWatchedFolder)
     auto watchdog = Watchdog::createInstance (std::chrono::milliseconds (50));
     ASSERT_NE (watchdog, nullptr);
 
-    const auto file = testFolder.getChildFile ("watched.txt");
-    ASSERT_TRUE (file.replaceWithText ("first"));
+    const auto first = testFolder.getChildFile ("first.txt");
+    const auto second = testFolder.getChildFile ("second.txt");
+    ASSERT_TRUE (first.replaceWithText ("original"));
+    ASSERT_TRUE (second.replaceWithText ("original"));
+    ASSERT_TRUE (startWatching (*watchdog));
 
-    watchdog->watchFolder (testFolder);
-
-    // Give the file system watcher time to start
-    Thread::sleep (300);
-
-    const auto waitForEvents = [&]
+    // Alternate paths so a late notification cannot satisfy the next wait.
+    for (const auto& file : { first, second, first })
     {
-        for (int i = 0; i < 100; ++i)
-        {
-            if (watchdog->dispatchEvents (nullptr) > 0)
-                return true;
-
-            Thread::sleep (10);
-        }
-
-        return false;
-    };
-
-    ASSERT_TRUE (file.replaceWithText ("second"));
-    EXPECT_TRUE (waitForEvents());
-
-    // What is left of the first change is not taken for the second one
-    Thread::sleep (300);
-    watchdog->dispatchEvents (nullptr);
-
-    ASSERT_TRUE (file.replaceWithText ("third"));
-    EXPECT_TRUE (waitForEvents());
+        ASSERT_TRUE (file.replaceWithText ("updated"));
+        EXPECT_NE (waitForChange (*watchdog, file), Watchdog::EventType::undefined);
+    }
 }
 
 TEST_F (WatchdogTests, IsLetGoOfWhileTheFolderKeepsChanging)
@@ -377,34 +400,11 @@ TEST_F (WatchdogTests, AFileMovedOutOfTheFolderIsToldAsDeleted)
     auto watchdog = Watchdog::createInstance (std::chrono::milliseconds (50));
     ASSERT_NE (watchdog, nullptr);
 
-    watchdog->watchFolder (testFolder);
-    Thread::sleep (300);
-    watchdog->dispatchEvents (nullptr);
+    ASSERT_TRUE (startWatching (*watchdog));
 
     ASSERT_TRUE (file.moveFileTo (outside));
-
-    // The change is told within a few seconds, as one of the file going away
-    std::vector<Watchdog::Event> told;
-
-    for (int i = 0; i < 100 && told.empty(); ++i)
-    {
-        Thread::sleep (10);
-
-        watchdog->dispatchEvents ([&told] (std::vector<Watchdog::Event> events)
-        {
-            told = std::move (events);
-        });
-    }
-
+    EXPECT_EQ (waitForChange (*watchdog, file), Watchdog::EventType::file_deleted);
     outside.deleteFile();
-
-    const auto moved = std::find_if (told.begin(), told.end(), [&file] (const Watchdog::Event& event)
-    {
-        return event.originalFile.getFileName() == file.getFileName();
-    });
-
-    ASSERT_NE (moved, told.end());
-    EXPECT_EQ (moved->changeEvent, Watchdog::EventType::file_deleted);
 }
 
 TEST_F (WatchdogTests, WatchNonExistentFolder)

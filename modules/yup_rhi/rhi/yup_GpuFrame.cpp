@@ -41,12 +41,20 @@ struct GpuFrame::Impl
     /** The GPU outcome of the frame, completed by the device. */
     GpuFrameStatus status;
 
+    const std::shared_ptr<GpuFrameStatus::Block>& recordingBlock() const noexcept { return status.block; }
+
     /** Marks the outcome as read by its own owner, so the device does not report it. */
     void claimStatus();
 
     /** The ore pass currently open in this frame. Ore no longer finishes a previous pass by
         itself, and Metal and D3D12 allow one open encoder at a time. */
     rive::ore::RenderPass* openPass = nullptr;
+
+    void finishOpenRenderPass()
+    {
+        if (auto* pass = std::exchange (openPass, nullptr); pass != nullptr && ! pass->isFinished())
+            pass->finish();
+    }
 
     /** The compute pass recording into this frame. Dispatches cannot run inside a render
         pass, so beginning one finishes it, and so does submitting the frame. */
@@ -296,7 +304,7 @@ GpuFrame GpuFrame::begin (GpuDevice::Ptr ctx)
 {
     GpuFrame frame;
 
-    auto* oreCtx = ctx->getGpuContext();
+    auto* oreCtx = ctx != nullptr ? ctx->getGpuContext() : nullptr;
     if (oreCtx == nullptr)
         return frame;
 
@@ -337,12 +345,16 @@ GpuFrame GpuFrame::begin (GpuDevice::Ptr ctx)
     }
 
     i->status = ctx->beginFrameStatus (i->generation);
+    i->status.block->recordingFrame = i;
     return frame;
 }
 
 //==============================================================================
 
-GpuFrame::GpuFrame (GpuFrame&&) noexcept = default;
+GpuFrame::GpuFrame (GpuFrame&& other) noexcept
+{
+    *this = std::move (other);
+}
 
 GpuFrame& GpuFrame::operator= (GpuFrame&& other) noexcept
 {
@@ -354,6 +366,9 @@ GpuFrame& GpuFrame::operator= (GpuFrame&& other) noexcept
             i->retire();
 
         impl = std::move (other.impl);
+
+        if (auto* i = getImpl(); i != nullptr && ! i->submitted)
+            i->status.block->recordingFrame = i;
     }
 
     return *this;
@@ -399,8 +414,7 @@ bool GpuFrame::submit()
     // queue and every resource they reference alive until the caller's pool drains
     YUP_AUTORELEASEPOOL
     {
-        if (i->openPass != nullptr)
-            i->openPass->finish();
+        i->finishOpenRenderPass();
 
         if (i->openComputePass != nullptr)
             yup_finishComputePass (*i->openComputePass);
@@ -410,6 +424,7 @@ bool GpuFrame::submit()
     }
 
     i->submitted = true;
+    i->status.block->recordingFrame = nullptr;
 
     if (submitted.failed() || ! i->device->reportsFrameCompletion())
         i->device->completeFrameStatus (i->generation, submitted);
