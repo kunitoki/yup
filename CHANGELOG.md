@@ -36,6 +36,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed failed file replacements overwriting existing data, short stream reads, invalid seeks and buffering of non-seekable sources.
 - Fixed `MemoryBlock` moves, range clipping and hex parsing, and corrected fixed-array and JSON `var` deserialization.
 
+### DSP
+
+- `FFTProcessor` now supports power-of-two transforms up to 1,048,576 samples.
+
 ### Graphics
 
 - Fixed scene asset callbacks continuing after document teardown or model replacement, and reverse looping clips starting on the wrong pose.
@@ -332,6 +336,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `SpectrumAnalyzerState::setFftSize` and `setOverlapFactor` are safe to call while the audio thread pushes samples: the FIFO is allocated once, for the largest FFT size the state takes. That is 65536 (about 1 MB) unless the new constructor `SpectrumAnalyzerState (fftSize, maxFftSizeToAllow)` gives less (32 KB for 2048), see `getMaxFftSize()`; a larger size is ignored. Added `getFFTData (Span<float>)`, which checks the size of its buffer, and `skipSamples`.
 - Fixed `RbjFilter` and `ZoelzerFilter` aborting with a pure virtual call when constructed with a mode other than `lowpass`.
 - Fixed `ZoelzerFilter` and `FilterDesigner::designZoelzer`: a negative gain now cuts instead of boosting in the peaking and shelf modes, and the high shelf changes the high end instead of the low end.
+- Updated PFFFT to 1.3.2: fused multiply-adds and a native double precision path on NEON, and SIMD on WebAssembly. The PFFFT-backed `FFTProcessor` transforms directly the buffers that are SIMD aligned (16 bytes for `float`, 32 for `double`) and only copies the others through its own, where it copied every input and output before.
 
 ### Python Bindings
 

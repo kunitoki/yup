@@ -26,16 +26,17 @@
 
     ID:               pffft_library
     vendor:           Julien Pommier & Others
-    version:          1.2.3
+    version:          1.3.2
     name:             A pretty fast FFT and fast convolution with PFFASTCONV
     description:      A pretty fast FFT and fast convolution with PFFASTCONV.
     website:          https://github.com/marton78/pffft
     repository:       https://github.com/marton78/pffft.git
-    branch:           20a601531c96b736d3e9a5e204eda768f86741d5
+    branch:           74d3570c5f291814454447888ae6bcc4d986b4e3
     submodules:       0
     license:          BSD
 
-    defines:          PFFFT_ENABLE_FLOAT=1 PFFFT_ENABLE_DOUBLE=1 PFFFT_ENABLE_NEON=1 _USE_MATH_DEFINES=1
+    defines:          PFFFT_ENABLE_FLOAT=1 PFFFT_ENABLE_DOUBLE=1 PFFFT_STATIC_DEFINE=1 PFFASTCONV_STATIC_DEFINE=1 _USE_MATH_DEFINES=1
+    searchpaths:      include include/pffft
 
   END_YUP_MODULE_DECLARATION
 
@@ -44,4 +45,5 @@
 
 #pragma once
 
-#include <pffft_library/pffft.h>
+#include <pffft/pffft.h>
+#include <pffft/pffft_double.h>

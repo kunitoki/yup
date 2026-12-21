@@ -4,7 +4,7 @@
 #include "Fourier.h"
 #include "Assert.h"
 
-#include <pffft_library/pffft.h>
+#include <pffft_library/pffft_library.h>
 
 namespace Bungee::Fourier {
 
