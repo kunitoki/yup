@@ -95,6 +95,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Plugins
 
+- Fixed scan cancellation from callbacks, duplicate bridge preparation, stale playback settings, lost sidechains in double precision and VST3 rendering after failed activation.
+- Fixed rendering while suspended, duplicate VST3 preparation, AUv3 short blocks and reset, LV2 hosting, and LV2 MIDI output and automation timing.
 - Added reactive editor updates with `ParameterChangeQueue` and `AudioParameterAttachment`, including shared parameters and multiple editors. The RETRACE example now refreshes parameter-driven panels only when dirty instead of polling them every frame.
 - Added `GenericAudioProcessorEditor` to `yup_audio_gui`: an editor with a row for each parameter of a processor, for processors without one of their own.
 - Fixed embedded plugin editors on macOS ignoring host window resizes, appearing offset until the first resize, covering host UI in CLAP, and leaving an empty window on the desktop when removed: the editor window now follows a placeholder view the host lays out like any embedded plugin view.

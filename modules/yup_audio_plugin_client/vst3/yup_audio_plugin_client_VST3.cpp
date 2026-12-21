@@ -2261,7 +2261,12 @@ public:
             return kResultFalse;
         }
 
-        processor->suspendProcessing (! state);
+        const bool shouldStop = ! state;
+        if (processingStopped != shouldStop)
+        {
+            processingStopped = shouldStop;
+            processor->suspendProcessing (shouldStop);
+        }
 
         if (! state)
             processor->flush();
@@ -2361,8 +2366,11 @@ public:
 
         processSetup = setup;
 
-        processor->setPlaybackConfiguration (setup.sampleRate, setup.maxSamplesPerBlock);
         processor->setOfflineProcessing (setup.processMode == Vst::kOffline);
+        if (isActive)
+            processor->setPlaybackConfiguration (setup.sampleRate, setup.maxSamplesPerBlock);
+        else
+            processor->AudioProcessorBase::setPlaybackConfiguration (setup.sampleRate, setup.maxSamplesPerBlock);
 
         midiBuffer.ensureSize (4096);
         midiBuffer.clear();
@@ -2681,6 +2689,7 @@ private:
 
     WrapperBypass bypass;
     std::atomic<bool> isActive { false };
+    bool processingStopped = false;
     CriticalSection activationLock;
 
     struct ActiveNoteId

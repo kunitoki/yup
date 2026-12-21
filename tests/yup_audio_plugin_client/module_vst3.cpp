@@ -775,9 +775,10 @@ protected:
     }
 
     // Runs one process block without any parameter changes
-    void processBlock()
+    float processBlock()
     {
         float outputData[2][64] = {};
+        outputData[1][63] = 1.0f;
         float* outputChannels[2] = { outputData[0], outputData[1] };
 
         Steinberg::Vst::AudioBusBuffers outputBus {};
@@ -794,6 +795,7 @@ protected:
         data.outputs = outputs;
 
         EXPECT_EQ (Steinberg::kResultOk, audioProcessor->process (data));
+        return outputData[1][63];
     }
 
     Steinberg::IPluginFactory* factory = nullptr;
@@ -801,6 +803,31 @@ protected:
     Steinberg::Vst::IAudioProcessor* audioProcessor = nullptr;
     TestPluginProcessor* processor = nullptr;
 };
+
+TEST_F (VST3BypassTests, SetupAndActivationPrepareOnlyOnce)
+{
+    EXPECT_EQ (1, processor->prepareCallCount);
+    ASSERT_TRUE (processor->lastSpec.has_value());
+    EXPECT_FLOAT_EQ (44100.0f, processor->lastSpec->sampleRate);
+    EXPECT_EQ (512, processor->lastSpec->maxBlockSize);
+}
+
+TEST_F (VST3BypassTests, SuspensionSilencesBypassUntilResumed)
+{
+    ASSERT_EQ (Steinberg::kResultOk, audioProcessor->setProcessing (true));
+    processWithBypassValue (1.0);
+    processor->suspendProcessing (true);
+    ASSERT_EQ (Steinberg::kResultOk, audioProcessor->setProcessing (false));
+    ASSERT_EQ (Steinberg::kResultOk, audioProcessor->setProcessing (true));
+    EXPECT_FLOAT_EQ (0.0f, processBlock());
+    EXPECT_EQ (1, processor->bypassCallCount);
+    EXPECT_EQ (0, processor->processCallCount);
+
+    processor->suspendProcessing (false);
+    processBlock();
+    EXPECT_EQ (2, processor->bypassCallCount);
+    EXPECT_EQ (Steinberg::kResultOk, audioProcessor->setProcessing (false));
+}
 
 TEST_F (VST3BypassTests, BypassChangeRoutesToBypassedPath)
 {

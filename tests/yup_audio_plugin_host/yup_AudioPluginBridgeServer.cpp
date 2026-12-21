@@ -69,7 +69,11 @@ public:
             setLatencySamples (3);
         }
 
-        void prepareToPlay (const AudioSpec&) override {}
+        void prepareToPlay (const AudioSpec& spec) override
+        {
+            ++prepareCount;
+            preparedSpec = spec;
+        }
 
         void releaseResources() override {}
 
@@ -123,6 +127,10 @@ public:
             stream.writeString (getHostInfo().trackName);
             stream.writeInt (static_cast<int> (getHostInfo().trackColor.value_or (0)));
             stream.writeBool (isNonRealtime());
+            stream.writeInt (prepareCount);
+            stream.writeFloat (preparedSpec.sampleRate);
+            stream.writeInt (preparedSpec.maxBlockSize);
+            stream.writeInt (preparedSpec.numChannels);
             return Result::ok();
         }
 
@@ -132,6 +140,8 @@ public:
         AudioPluginHostContext context;
         AudioParameter::Ptr level;
         int currentPreset = 0;
+        int prepareCount = 0;
+        AudioSpec preparedSpec { 0.0f, 0, 0 };
     };
 
     class ProbeFormat : public AudioPluginFormat
@@ -335,6 +345,8 @@ protected:
         String trackName;
         uint32 trackColor = 0;
         bool nonRealtime = false;
+        int prepareCount = 0;
+        AudioSpec preparedSpec { 0.0f, 0, 0 };
     };
 
     ProbeState getProbeState()
@@ -353,6 +365,10 @@ protected:
         probe.trackName = stateInput.readString();
         probe.trackColor = static_cast<uint32> (stateInput.readInt());
         probe.nonRealtime = stateInput.readBool();
+        probe.prepareCount = stateInput.readInt();
+        probe.preparedSpec.sampleRate = stateInput.readFloat();
+        probe.preparedSpec.maxBlockSize = stateInput.readInt();
+        probe.preparedSpec.numChannels = stateInput.readInt();
         return probe;
     }
 
@@ -661,6 +677,11 @@ TEST_F (AudioPluginBridgeServerTests, ProcessesSharedMemoryBlocks)
     prepare.writeInt (layout.numWorkChannels);
     const auto prepared = requestOrFail (MessageType::prepare, prepare.getMemoryBlock());
     ASSERT_TRUE (prepared.ok) << prepared.error;
+    const auto probe = getProbeState();
+    EXPECT_EQ (1, probe.prepareCount);
+    EXPECT_FLOAT_EQ (44100.0f, probe.preparedSpec.sampleRate);
+    EXPECT_EQ (blockSize, probe.preparedSpec.maxBlockSize);
+    EXPECT_EQ (2, probe.preparedSpec.numChannels);
 
     const Protocol::SharedBlock block (memory.getData(), layout);
     auto& header = *block.header;

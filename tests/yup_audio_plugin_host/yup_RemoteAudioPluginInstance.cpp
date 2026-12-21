@@ -217,8 +217,9 @@ protected:
     static void prepare (RemoteAudioPluginInstance& instance)
     {
         instance.setNonRealtime (true);
-        instance.setPlaybackConfiguration (44100.0f, blockSize);
-        instance.prepareToPlay (AudioSpec (44100.0f, blockSize, 2));
+        instance.prepareToPlay (AudioSpec (48000.0f, blockSize, 2));
+        EXPECT_FLOAT_EQ (48000.0f, instance.getSampleRate());
+        EXPECT_EQ (blockSize, instance.getSamplesPerBlock());
     }
 
     /** Processes a block of 0.25 on both channels, returning the first output sample. */
@@ -312,6 +313,34 @@ TEST_F (RemoteAudioPluginInstanceTests, ProcessesAudioMidiAndParameterChanges)
 
     instance->getParameters()[0]->setValue (2.0f);
     EXPECT_FLOAT_EQ (0.5f, process (*instance));
+}
+
+TEST_F (RemoteAudioPluginInstanceTests, SilencesSeparateOutputsAndSkipsInactiveChannels)
+{
+    auto instance = load ("gain");
+    ASSERT_NE (nullptr, instance);
+    audio.setSize (2, blockSize);
+    float output[blockSize] {};
+    float* channels[] { output, nullptr };
+    AudioBusBufferView<float> bus (channels, 2);
+    AudioProcessContext<float> context { audio, midi, params, nullptr, {}, { &bus, 1 } };
+
+    output[0] = 1.0f;
+    instance->processBlock (context);
+    EXPECT_FLOAT_EQ (0.0f, output[0]);
+
+    prepare (*instance);
+    audio.clear();
+    audio.setSample (0, 0, 0.5f);
+    instance->processBlock (context);
+    EXPECT_FLOAT_EQ (0.5f, output[0]);
+
+    audio.setSize (2, blockSize + 1);
+    audio.setSample (0, blockSize, 1.0f);
+    AudioProcessContext<float> oversized { audio, midi, params };
+    instance->processBlock (oversized);
+    EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, blockSize));
+    EXPECT_FALSE (instance->hasCrashed());
 }
 
 TEST_F (RemoteAudioPluginInstanceTests, StateAndPresetsReachThePlugin)
