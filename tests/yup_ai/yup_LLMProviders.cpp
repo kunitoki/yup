@@ -166,7 +166,12 @@ protected:
                 ASSERT_GT (count, 0);
                 request += String::fromUTF8 (bytes, count);
                 if (request.contains ("\r\n\r\n"))
+                {
+                    if (provider == Provider::Gemini)
+                        ASSERT_TRUE (request.startsWith ("POST /v1beta/models/test:streamGenerateContent?alt=sse "));
+
                     body = JSON::parse (request.fromFirstOccurrenceOf ("\r\n\r\n", false, false));
+                }
             }
 
             EXPECT_TRUE (request.containsIgnoreCase ("Accept: text/event-stream"));

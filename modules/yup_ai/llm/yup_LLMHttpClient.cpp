@@ -46,7 +46,7 @@ struct LLMHttpClient::Pimpl
         {
             int statusCode = 0;
             auto url = URL (endpoint).withPOSTData (body);
-            auto options = URL::InputStreamOptions (URL::ParameterHandling::inPostData)
+            auto options = URL::InputStreamOptions (URL::ParameterHandling::inAddress)
                                .withExtraHeaders (headers)
                                .withConnectionTimeoutMs (owner.options.timeoutMs)
                                .withStatusCode (&statusCode)
@@ -99,7 +99,7 @@ struct LLMHttpClient::Pimpl
         {
             int statusCode = 0;
             auto url = URL (endpoint).withPOSTData (body);
-            auto options = URL::InputStreamOptions (URL::ParameterHandling::inPostData)
+            auto options = URL::InputStreamOptions (URL::ParameterHandling::inAddress)
                                .withExtraHeaders (headers)
                                .withConnectionTimeoutMs (owner.options.timeoutMs)
                                .withStatusCode (&statusCode)
