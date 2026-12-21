@@ -1635,14 +1635,13 @@ public:
 
     uint32 getExitCode() noexcept
     {
-        isRunning();
-        return exitCode >= 0 ? (uint32) exitCode : 0;
+        return isRunning() ? 0u : exitCode;
     }
 
     mutable CriticalSection statusLock;
     int childPID = 0;
     int pipeHandle = -1;
-    int exitCode = -1;
+    uint32 exitCode = 0;
     bool reaped = false;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActiveProcess)
