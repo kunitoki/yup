@@ -337,6 +337,36 @@ TEST_F (ConnectedChildProcessTests, WorkerReportsConnectionLostWhenPingTimeoutEx
     }));
 }
 
+#if YUP_LINUX
+TEST_F (ConnectedChildProcessTests, ReleasesAllConcurrentlyLaunchedProcesses)
+{
+    std::array<std::weak_ptr<ChildProcess>, 4> processes;
+    std::vector<std::thread> threads;
+    WaitableEvent start (true);
+
+    for (auto& process : processes)
+    {
+        threads.emplace_back ([&start, &process]
+        {
+            start.wait();
+            process = ChildProcessManager::getInstance()->createAndStartManagedChildProcess (StringArray { "/bin/true" }, 0);
+        });
+    }
+
+    start.signal();
+    for (auto& thread : threads)
+        thread.join();
+
+    for (const auto& process : processes)
+        ASSERT_FALSE (process.expired());
+
+    EXPECT_TRUE (dispatchUntil ([&]
+    {
+        return std::all_of (processes.begin(), processes.end(), [] (const auto& process) { return process.expired(); });
+    }));
+}
+#endif
+
 #if YUP_LINUX || YUP_MAC
 TEST_F (ConnectedChildProcessTests, CoordinatorReportsConnectionLostWhenWorkerNeverResponds)
 {

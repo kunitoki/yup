@@ -1566,6 +1566,7 @@ public:
 
     bool isRunning() noexcept
     {
+        const ScopedLock sl (statusLock);
         if (childPID == 0 || reaped)
             return false;
 
@@ -1628,6 +1629,7 @@ public:
 
     bool killProcess() const noexcept
     {
+        const ScopedLock sl (statusLock);
         return ! reaped && ::kill (childPID, SIGKILL) == 0;
     }
 
@@ -1637,6 +1639,7 @@ public:
         return exitCode >= 0 ? (uint32) exitCode : 0;
     }
 
+    mutable CriticalSection statusLock;
     int childPID = 0;
     int pipeHandle = -1;
     int exitCode = -1;
