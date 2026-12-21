@@ -26,11 +26,7 @@
 #pragma clang diagnostic ignored "-W#pragma-messages"
 #endif
 
-#if _MSC_VER && defined(_USE_MATH_DEFINES)
-#undef _USE_MATH_DEFINES
-#endif
-
-#include <pffft_library/pffft_double.c>
+#include <pffft_library/src/pffft_double.c>
 
 #if __clang__
 #pragma clang diagnostic pop

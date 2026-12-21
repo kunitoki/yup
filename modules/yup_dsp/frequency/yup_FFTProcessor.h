@@ -75,6 +75,12 @@ template <typename SampleType = float>
 class FFTProcessor
 {
 public:
+    /** Smallest supported transform size, in samples. */
+    static constexpr int minFftSize = 64;
+
+    /** Largest supported transform size, in samples. */
+    static constexpr int maxFftSize = 1 << 20;
+
     //==============================================================================
     /** FFT scaling options */
     enum class FFTScaling
@@ -89,7 +95,8 @@ public:
     FFTProcessor();
 
     /** Constructor with specific FFT size
-        @param fftSize  The FFT size (must be power of 2)
+        @param fftSize  A power of two from minFftSize to maxFftSize.
+                        Invalid sizes assert and fall back to 512.
     */
     explicit FFTProcessor (int fftSize);
 
@@ -101,7 +108,9 @@ public:
     FFTProcessor& operator= (FFTProcessor&& other) noexcept;
 
     //==============================================================================
-    /** Sets the FFT size (must be power of 2) */
+    /** Sets the FFT size to a power of two from minFftSize to maxFftSize.
+        Invalid sizes assert and leave the current transform unchanged.
+    */
     void setSize (int newSize);
 
     /** Gets the current FFT size */
