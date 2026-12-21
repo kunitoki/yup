@@ -250,25 +250,113 @@ TEST (JavascriptEngineTests, MaximumExecutionTime)
 TEST (JavascriptEngineTests, StopExecution)
 {
     JavascriptEngine engine;
-    engine.maximumExecutionTime = RelativeTime::seconds (3600);
+    engine.maximumExecutionTime = RelativeTime::seconds (5);
 
     WaitableEvent startEvent;
+    auto result = Result::ok();
+    engine.registerNativeFunction ("started", [&] (const var::NativeFunctionArgs&) -> var
+    {
+        startEvent.signal();
+        return {};
+    });
 
     auto executionThread = std::thread ([&]
     {
-        startEvent.wait();
-        engine.execute ("while (true) {}");
+        result = engine.execute ("while (true) { started(); }");
     });
 
-    startEvent.signal();
-    std::this_thread::sleep_for (std::chrono::milliseconds (100));
-
+    EXPECT_TRUE (startEvent.wait (2000));
     engine.stop();
     executionThread.join();
 
-    SUCCEED();
+    EXPECT_TRUE (result.getErrorMessage().contains ("Interrupted"));
+    EXPECT_TRUE (engine.execute ("while (true) { break; }").wasOk());
 }
 #endif
+
+TEST (JavascriptEngineTests, IntegerOverflowPromotesOnlyOutOfRangeResults)
+{
+    JavascriptEngine engine;
+    EXPECT_DOUBLE_EQ (0x1p63, (double) engine.evaluate ("9223372036854775807 + 1"));
+    EXPECT_DOUBLE_EQ (-0x1p63, (double) engine.evaluate ("-9223372036854775807 - 2"));
+    EXPECT_DOUBLE_EQ (1.6e19, (double) engine.evaluate ("4000000000 * 4000000000"));
+    EXPECT_DOUBLE_EQ (0x1p63, (double) engine.evaluate ("(-9223372036854775807 - 1) * -1"));
+    EXPECT_EQ (std::numeric_limits<int64>::min(), (int64) engine.evaluate ("-4611686018427387904 * 2"));
+    EXPECT_TRUE (engine.execute ("var n = 9223372036854775808;").failed());
+    EXPECT_TRUE (engine.execute ("var n = 0x8000000000000000;").failed());
+    EXPECT_TRUE (engine.execute ("var n = 0x;").failed());
+    EXPECT_TRUE (engine.execute ("var n = 01000000000000000000000;").failed());
+}
+
+TEST (JavascriptEngineTests, ShiftCountsAndCompoundOperators)
+{
+    JavascriptEngine engine;
+    EXPECT_EQ (std::numeric_limits<int>::min(), (int) engine.evaluate ("1 << -1"));
+    EXPECT_EQ (-1, (int) engine.evaluate ("-2 >> 31"));
+    EXPECT_EQ (1, (int) engine.evaluate ("1 << 32"));
+    EXPECT_EQ (4294967295.0, (double) engine.evaluate ("-1 >>> 0"));
+    ASSERT_TRUE (engine.execute ("var x = -1; x >>>= 32;").wasOk());
+    EXPECT_EQ (4294967295.0, (double) engine.evaluate ("x"));
+    ASSERT_TRUE (engine.execute ("x &= 7; x ^= 3; x |= 8; x <<= 32; x >>= 33;").wasOk());
+    EXPECT_EQ (6, (int) engine.evaluate ("x"));
+}
+
+TEST (JavascriptEngineTests, AssignmentsResolveReceiverAndKeyOnceBeforeRightHandSide)
+{
+    JavascriptEngine engine;
+    ASSERT_TRUE (engine.execute ("var a = [10,20]; var i = 0;").wasOk());
+    EXPECT_EQ (11, (int) engine.evaluate ("a[i++] += 1"));
+    EXPECT_EQ (1, (int) engine.evaluate ("i"));
+    EXPECT_EQ ("11,20", engine.evaluate ("a.join(',')").toString());
+    EXPECT_EQ (20, (int) engine.evaluate ("a[i++]++"));
+    EXPECT_EQ (2, (int) engine.evaluate ("i"));
+    EXPECT_EQ ("11,21", engine.evaluate ("a.join(',')").toString());
+    EXPECT_EQ (22, (int) engine.evaluate ("++a[--i]"));
+    ASSERT_TRUE (engine.execute ("a[i] = (i = 0);").wasOk());
+    EXPECT_EQ ("11,0", engine.evaluate ("a.join(',')").toString());
+    ASSERT_TRUE (engine.execute ("var obj = {x: 3}; function receiver() { i++; return obj; }").wasOk());
+    EXPECT_EQ (6, (int) engine.evaluate ("receiver().x *= 2"));
+    EXPECT_EQ (1, (int) engine.evaluate ("i"));
+    EXPECT_EQ (6, (int) engine.evaluate ("obj.x"));
+
+    ASSERT_TRUE (engine.execute ("var b = [11,0]; a = b; b[0] = 42;").wasOk());
+    EXPECT_EQ (42, (int) engine.evaluate ("a[0]"));
+
+    ASSERT_TRUE (engine.execute ("function outer() { var local = 4; function bump() { local++; } bump(); return local; }").wasOk());
+    EXPECT_EQ (5, (int) engine.evaluate ("outer()"));
+    EXPECT_TRUE (engine.evaluate ("local").isUndefined());
+}
+
+TEST (JavascriptEngineTests, MixedOperatorsRespectPrecedenceAndShortCircuit)
+{
+    JavascriptEngine engine;
+    ASSERT_TRUE (engine.execute ("var calls = 0; function hit() { calls++; return false; }").wasOk());
+    EXPECT_TRUE ((bool) engine.evaluate ("true || false && hit()"));
+    EXPECT_EQ (0, (int) engine.evaluate ("calls"));
+    ASSERT_TRUE (engine.execute ("true || false && hit();").wasOk());
+    EXPECT_EQ (0, (int) engine.evaluate ("calls"));
+    EXPECT_EQ (3, (int) engine.evaluate ("1 | 3 ^ 1 & 0"));
+    EXPECT_FALSE ((bool) engine.evaluate ("2 == 1 < 3"));
+    EXPECT_EQ (4, (int) engine.evaluate ("16 >> 1 >> 1"));
+    EXPECT_TRUE ((bool) engine.evaluate ("1 << 2 == 4"));
+}
+
+TEST (JavascriptEngineTests, OmittedBuiltinArgumentsAndStringSeparators)
+{
+    JavascriptEngine engine;
+    ASSERT_TRUE (engine.execute ("var a = [1,2]; var removed = a.splice();").wasOk());
+    EXPECT_TRUE (engine.evaluate ("removed").isArray());
+    EXPECT_EQ (0, (int) engine.evaluate ("removed.length"));
+    EXPECT_EQ ("1,2", engine.evaluate ("a.join()").toString());
+    EXPECT_EQ ("1,2", engine.evaluate ("a.splice(0).join(',')").toString());
+    EXPECT_EQ (0, (int) engine.evaluate ("a.length"));
+    EXPECT_EQ ("bc", engine.evaluate ("'abc'.substring(1)").toString());
+    EXPECT_EQ ("ab", engine.evaluate ("'abc'.substring(2, -1)").toString());
+    EXPECT_EQ ("|a|b||", engine.evaluate ("'::a::b::::'.split('::').join('|')").toString());
+    EXPECT_EQ (1, (int) engine.evaluate ("'abc'.split().length"));
+    EXPECT_TRUE (engine.evaluate ("''.split('')").isArray());
+    EXPECT_EQ ("", engine.evaluate ("'abc'.charAt(2147483647)").toString());
+}
 
 // ============================================================================
 // Arithmetic Operators

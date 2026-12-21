@@ -97,6 +97,11 @@ flowchart LR
 variants and objects. It is opt-in: JSON stays in `yup_core`, and only what
 runs scripts, as the expressions of a Lottie animation, links it.
 
+To interrupt a running script from another thread, call `stop()`. The engine
+checks for interruption at loops and function calls. The next execution starts
+with a fresh timeout. Integer literals must fit in a signed 64-bit integer;
+addition, subtraction and multiplication promote overflowing results to `double`.
+
 ```mermaid
 flowchart LR
     yup_javascript:::self --> yup_core
