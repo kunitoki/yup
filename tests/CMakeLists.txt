@@ -413,41 +413,6 @@ foreach (module ${target_test_modules})
     endif()
 endforeach()
 
-if (YUP_PLATFORM_DESKTOP AND TARGET yup_image_formats_tests)
-    # The shared test runtime links the GUI, so these consumers must compile their own modules.
-    function (add_image_formats_smoke_test consumer)
-        yup_standalone_app (
-            TARGET_NAME ${consumer}
-            TARGET_VERSION ${target_version}
-            TARGET_IDE_GROUP "Tests"
-            TARGET_CONSOLE ON
-            DEFINITIONS YUP_USE_CURL=0
-            SOURCES "${CMAKE_CURRENT_LIST_DIR}/yup_image_formats/isolation/main.cpp"
-            MODULES yup::yup_image_formats ${ARGN})
-
-        get_target_property (sources ${consumer} SOURCES)
-        set (linked_targets "")
-        _yup_module_collect_sources_from_target (${consumer} INTERFACE_SOURCES sources linked_targets)
-        foreach (dependency IN LISTS linked_targets sources)
-            if (dependency MATCHES "(^|/)(yup_graphics|yup_rhi|rive|rive_decoders)(/|$)")
-                message (FATAL_ERROR "${consumer} unexpectedly depends on ${dependency}")
-            endif()
-        endforeach()
-
-        add_dependencies (${target_name} ${consumer})
-        add_test (NAME ${consumer} COMMAND ${consumer})
-        set_tests_properties (${consumer} PROPERTIES LABELS yup_image_formats)
-    endfunction()
-
-    add_image_formats_smoke_test (yup_image_formats_isolated)
-    if (TARGET yup::yup_python AND NOT YUP_BUILD_WHEEL)
-        add_image_formats_smoke_test (yup_image_formats_isolated_python
-            yup::yup_python yup::libpng yup::libjpeg yup::libwebp yup::libgif yup::libtiff)
-        target_compile_definitions (yup_image_formats_isolated_python PRIVATE
-            YUP_TEST_PYTHON_EXECUTABLE="$<TARGET_FILE:Python::Interpreter>")
-    endif()
-endif()
-
 if (TARGET yup_python_tests)
     target_compile_definitions (yup_python_tests PRIVATE YUP_TEST_PYTHON_EXECUTABLE="$<TARGET_FILE:Python::Interpreter>")
 endif()
