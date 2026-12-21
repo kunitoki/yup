@@ -48,6 +48,7 @@ TEST_F (SceneRendererMetalTests, AgxToneMapsTheEnvironment)
     EXPECT_GT (mid.getRed(), dim.getRed());
 }
 
+#if YUP_IMAGE_FORMAT_PNG
 TEST_F (SceneRendererMetalTests, RasterBloomOffStaysOnTheBaseline)
 {
     const std::pair<const char*, void (*) (Scene&)> scenes[] = {
@@ -93,6 +94,7 @@ TEST_F (SceneRendererMetalTests, RasterBloomOffStaysOnTheBaseline)
         EXPECT_EQ (differing, 0) << name;
     }
 }
+#endif
 
 TEST_F (SceneRendererMetalTests, RasterBloomIsUnavailableWhenHalfFloatCannotMultisample)
 {

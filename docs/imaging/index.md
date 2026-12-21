@@ -1,14 +1,12 @@
 # Imaging
 
-Everything about bitmap images in YUP: the `Image` container and its pixel
-storage, loading and saving through the pluggable format codecs, and drawing
-images (CPU- or GPU-backed) into a `Graphics` context.
+Use `yup_image_formats` to read, edit and write pixels without a renderer.
+Add `yup_graphics` to draw those same pixels as an `Image` or work with GPU
+textures. It includes `yup_image_formats` automatically.
 
 <p align="center">
   <img class="rounded" src="../_static/images/yup_image_mesh.jpg" alt="An image warped on a mesh, in the graphics example" width="640">
 </p>
-
-**Module covered:** `yup_graphics` (the `imaging/` and `formats/` groups).
 
 ## In this area
 
@@ -21,23 +19,45 @@ images (CPU- or GPU-backed) into a `Graphics` context.
 - [Drawing images](drawing.md) - `drawImage`, `drawImageAt`, `drawTexture`, and
   the CPU↔GPU texture bridge.
 
-## Quick example
+## Convert an image without graphics
+
+Link only `yup::yup_image_formats` for built-in formats such as BMP and TGA.
+For PNG input and output, also link `libpng` (see [available formats](loading.md#available-formats)).
 
 ```cpp
-// Load
-ImageFormatManager formats;
-formats.registerDefaultFormats();
+#include <yup_image_formats/yup_image_formats.h>
 
-Image image;
-if (auto reader = formats.createReaderFor (File ("/path/photo.png")))
-    image = reader->readImage();
+bool convert (const yup::File& source, const yup::File& destination)
+{
+    yup::ImageFormatManager formats;
+    formats.registerDefaultFormats();
 
-// Draw (inside a Component::paint)
-g.drawImage (image, getLocalBounds().to<float>());
+    auto options = yup::ImageFormat::Options().withMetadata (true).withRawChunks (true);
+    auto reader = formats.createReaderFor (source, options);
+    if (! reader)
+        return false;
 
-// Save
-if (auto writer = formats.createWriterFor (File ("/path/out.jpg")))
-    writer->writeImage (image);
+    auto decoded = reader->readImage();
+    if (! decoded.isValid())
+        return false;
+
+    auto writer = formats.createWriterFor (destination, decoded.pixels->getPixelFormat());
+    return writer && writer->writeImage (*decoded.pixels, decoded.metadata);
+}
+```
+
+Each read returns pixels and optional metadata together. Pass the metadata explicitly to preserve
+fields the destination codec supports. To display the result without copying
+the pixels, see [Wrapping decoded pixels](drawing.md#wrapping-decoded-pixels).
+
+Python builds can include `yup_python` and `yup_image_formats` without
+`yup_graphics`. The types remain under `yup`, including `yup.ImagePixelData`
+and `yup.ImageFormatManager`. `yup.Image` and `yup.Color` require graphics.
+
+```python
+decoded = reader.readImage()
+if decoded is not None:
+    saved = writer.writeImage(decoded.pixels, decoded.metadata)
 ```
 
 ## See also

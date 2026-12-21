@@ -70,11 +70,11 @@ set (target_modules
     yup_audio_formats
     yup_audio_processors
     yup_audio_graph
-    yup_cmajor
     yup_ai
     yup_dsp
     yup_events
     yup_data_model
+    yup_image_formats
     yup_graphics
     yup_animation
     yup_rhi

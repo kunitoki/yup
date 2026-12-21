@@ -162,13 +162,7 @@ YUP_END_IGNORE_WARNINGS_GCC_LIKE
 #include "fonts/yup_Font.cpp"
 #include "fonts/yup_StyledText.cpp"
 #include "fonts/yup_AnchoredText.cpp"
-#include "imaging/yup_ImagePixelData.cpp"
 #include "imaging/yup_Image.cpp"
-#include "imaging/yup_ImageMetadata.cpp"
-#include "imaging/yup_ImageFormat.cpp"
-#include "imaging/yup_ImageFormatReader.cpp"
-#include "imaging/yup_ImageFormatWriter.cpp"
-#include "imaging/yup_ImageFormatManager.cpp"
 #include "graphics/yup_Color.cpp"
 #include "graphics/yup_ColorGradient.cpp"
 #include "graphics/yup_Colors.cpp"
@@ -200,41 +194,4 @@ YUP_END_IGNORE_WARNINGS_GCC_LIKE
 #include "native/yup_SystemFontScanner.cpp"
 #else
 #include "native/yup_Font_wasm.cpp"
-#endif
-
-//==============================================================================
-#if YUP_IMAGE_FORMAT_BMP
-#include "formats/yup_BmpImageFormat.cpp"
-#endif
-
-#if YUP_IMAGE_FORMAT_PPM
-#include "formats/yup_PpmImageFormat.cpp"
-#endif
-
-#if YUP_IMAGE_FORMAT_TGA
-#include "formats/yup_TgaImageFormat.cpp"
-#endif
-
-#if YUP_IMAGE_FORMAT_PNG
-#include <libpng/libpng.h>
-#include "formats/yup_PngImageFormat.cpp"
-#endif
-
-#if YUP_IMAGE_FORMAT_JPEG
-#include <libjpeg/libjpeg.h>
-#include "formats/yup_JpegImageFormat.cpp"
-#endif
-
-#if YUP_IMAGE_FORMAT_WEBP
-#include <libwebp/libwebp.h>
-#include "formats/yup_WebPImageFormat.cpp"
-#endif
-
-#if YUP_IMAGE_FORMAT_GIF
-#include "formats/yup_GifImageFormat.cpp"
-#endif
-
-#if YUP_IMAGE_FORMAT_TIFF
-#include <libtiff/libtiff.h>
-#include "formats/yup_TiffImageFormat.cpp"
 #endif

@@ -2434,11 +2434,12 @@ TEST (SVGParserTests, ParseCyclicFilterHrefsDoesNotRecurseForever)
         "</svg>"));
 }
 
+#if YUP_IMAGE_FORMAT_BMP
 TEST (SVGParserTests, LoadImageFromHrefConfinesLocalImagesToBaseDirectory)
 {
     const auto writeBmp = [] (const File& file)
     {
-        Image img (2, 2, PixelFormat::RGB);
+        ImagePixelData img (2, 2, PixelFormat::RGB);
         img.fill (0xff00ff00u);
 
         auto* rawStream = new MemoryOutputStream();
@@ -2467,3 +2468,4 @@ TEST (SVGParserTests, LoadImageFromHrefConfinesLocalImagesToBaseDirectory)
 
     rootDir.deleteRecursively();
 }
+#endif

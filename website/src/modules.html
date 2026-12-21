@@ -101,11 +101,6 @@
                         <p class="muted">needs yup_audio_processors, yup_data_model</p>
                     </li>
                     <li data-module>
-                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_cmajor" target="_blank" rel="noopener">yup_cmajor</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_cmajor" target="_blank" rel="noopener">source</a></h3>
-                        <p data-filter-text>Runs Cmajor patches as AudioProcessors, from the C++ generated for them at build time.</p>
-                        <p class="muted">needs yup_audio_processors</p>
-                    </li>
-                    <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_audio_plugin_client" target="_blank" rel="noopener">yup_audio_plugin_client</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_audio_plugin_client" target="_blank" rel="noopener">source</a></h3>
                         <p data-filter-text>Wrap your own AudioProcessor as a CLAP, VST3 or AU plugin, or as a standalone app.</p>
                         <p class="muted">needs yup_audio_processors, yup_gui</p>
@@ -116,6 +111,7 @@
                         <p class="muted">needs yup_audio_processors, sqlite3_library</p>
                     </li>
                 </ul>
+                <p class="muted">For Cmajor patches, install <a href="https://kunitoki.github.io/yup-marketplace/#/module/cmajor" target="_blank" rel="noopener">cmajor from the marketplace</a> with <code>yup add cmajor</code>.</p>
             </section>
 
             <section class="part wide" data-group>
@@ -132,9 +128,14 @@
                         <p class="muted">needs yup_core</p>
                     </li>
                     <li data-module>
+                        <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_image_formats" target="_blank" rel="noopener">yup_image_formats</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_image_formats" target="_blank" rel="noopener">source</a></h3>
+                        <p data-filter-text>Read, edit and write CPU pixels and metadata without a renderer. Built-in BMP, PPM/PGM/PBM and TGA, with optional PNG/APNG, JPEG, WebP, GIF and TIFF.</p>
+                        <p class="muted">needs yup_core, yup_simd</p>
+                    </li>
+                    <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_graphics" target="_blank" rel="noopener">yup_graphics</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_graphics" target="_blank" rel="noopener">source</a></h3>
-                        <p data-filter-text>2D drawing and windowed rendering on the RHI and Rive: paths, fonts, SVG, imaging and offscreen GPU canvases.</p>
-                        <p class="muted">needs yup_core, yup_expression, yup_simd, yup_rhi, yup_shading, rive, libclipper2</p>
+                        <p data-filter-text>2D drawing and windowed rendering on the RHI and Rive: paths, fonts, SVG, images and offscreen GPU canvases.</p>
+                        <p class="muted">needs yup_core, yup_expression, yup_image_formats, yup_simd, yup_rhi, yup_shading, rive, libclipper2</p>
                     </li>
                     <li data-module>
                         <h3 class="module-name"><a data-filter-text href="https://yup.readthedocs.io/en/latest/modules.html#yup_animation" target="_blank" rel="noopener">yup_animation</a><a href="https://github.com/kunitoki/yup/tree/main/modules/yup_animation" target="_blank" rel="noopener">source</a></h3>

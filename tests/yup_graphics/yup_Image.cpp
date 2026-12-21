@@ -21,7 +21,7 @@
 
 #include <gtest/gtest.h>
 
-#include "yup_ImageFormatTools.h"
+#include <yup_graphics/yup_graphics.h>
 
 #include <memory>
 #include <stdexcept>
@@ -138,195 +138,13 @@ TEST (ImageTests, ColorCanConvertToExplicitPackedByteOrders)
     EXPECT_EQ (Color::fromBGRA (0x56341280), color);
 }
 
-// ======================================================================
-// ImagePixelData tests
-// ======================================================================
-
-TEST (ImagePixelDataTests, RgbaSetPixelWritesAtCorrectRowOffset)
+TEST (ImageTests, SetPixelColorAndGetPixelColorRoundTrip)
 {
-    ImagePixelData bitmap (2, 2, PixelFormat::RGBA);
-    bitmap.clear();
-
-    bitmap.setPixel (1, 1, 0x80123456);
-
-    const auto raw = bitmap.getRawData();
-
-    ASSERT_EQ (raw.size(), 16u);
-    EXPECT_EQ (raw[12], 0x12);
-    EXPECT_EQ (raw[13], 0x34);
-    EXPECT_EQ (raw[14], 0x56);
-    EXPECT_EQ (raw[15], 0x80);
-    EXPECT_EQ (bitmap.getPixel (1, 1), 0x80123456u);
-}
-
-TEST (ImagePixelDataTests, DefaultConstructorCreatesEmptyBitmap)
-{
-    ImagePixelData bitmap;
-
-    EXPECT_EQ (bitmap.getWidth(), 0);
-    EXPECT_EQ (bitmap.getHeight(), 0);
-    EXPECT_EQ (bitmap.getPixelFormat(), PixelFormat::RGBA);
-    EXPECT_EQ (bitmap.getPixelStride(), 4);
-    EXPECT_TRUE (bitmap.getRawData().empty());
-
-    EXPECT_NO_THROW (bitmap.clear());
-    EXPECT_NO_THROW (bitmap.fill (0xffffffff));
-    EXPECT_THROW (bitmap.getPixel (0, 0), std::out_of_range);
-}
-
-TEST (ImagePixelDataTests, ConstructorAdoptsProvidedPixelData)
-{
-    auto pixels = std::unique_ptr<uint8[]> (new uint8[4] { 0x12, 0x34, 0x56, 0x80 });
-
-    ImagePixelData bitmap (1, 1, PixelFormat::RGBA, std::unique_ptr<const uint8[]> (pixels.release()));
-
-    EXPECT_EQ (bitmap.getRawData().size(), 4u);
-    EXPECT_EQ (bitmap.getPixel (0, 0), 0x80123456u);
-
-    bitmap.setPixel (0, 0, 0xffabcdef);
-    EXPECT_EQ (bitmap.getPixel (0, 0), 0xffabcdefu);
-}
-
-TEST (ImagePixelDataTests, FillWritesExpectedBytesForRGBA)
-{
-    ImagePixelData bitmap (2, 2, PixelFormat::RGBA);
-
-    bitmap.fill (0x80123456);
-
-    const auto raw = bitmap.getRawData();
-
-    ASSERT_EQ (raw.size(), 16u);
-    for (size_t i = 0; i < raw.size(); i += 4)
-    {
-        EXPECT_EQ (raw[i], 0x12);
-        EXPECT_EQ (raw[i + 1], 0x34);
-        EXPECT_EQ (raw[i + 2], 0x56);
-        EXPECT_EQ (raw[i + 3], 0x80);
-    }
-}
-
-TEST (ImagePixelDataTests, FillWritesExpectedBytesForRGB)
-{
-    ImagePixelData bitmap (2, 1, PixelFormat::RGB);
-
-    bitmap.fill (0x80123456);
-
-    const auto raw = bitmap.getRawData();
-
-    ASSERT_EQ (raw.size(), 6u);
-    EXPECT_EQ (raw[0], 0x12);
-    EXPECT_EQ (raw[1], 0x34);
-    EXPECT_EQ (raw[2], 0x56);
-    EXPECT_EQ (raw[3], 0x12);
-    EXPECT_EQ (raw[4], 0x34);
-    EXPECT_EQ (raw[5], 0x56);
-}
-
-TEST (ImagePixelDataTests, FillWritesExpectedBytesForGrayscale)
-{
-    ImagePixelData bitmap (3, 1, PixelFormat::Grayscale);
-
-    bitmap.fillColor (Color (0xff00ff00));
-
-    const auto raw = bitmap.getRawData();
-
-    ASSERT_EQ (raw.size(), 3u);
-    EXPECT_EQ (raw[0], 182);
-    EXPECT_EQ (raw[1], 182);
-    EXPECT_EQ (raw[2], 182);
-    EXPECT_EQ (bitmap.getPixel (2, 0), 0xffb6b6b6u);
-}
-
-TEST (ImagePixelDataTests, SetPixelColorAndGetPixelColorRoundTrip)
-{
-    ImagePixelData bitmap (1, 1, PixelFormat::RGBA);
+    Image bitmap (1, 1, PixelFormat::RGBA);
 
     bitmap.setPixelColor (0, 0, Color (0x80123456));
 
     EXPECT_EQ (bitmap.getPixelColor (0, 0), Color (0x80123456));
-}
-
-TEST (ImagePixelDataTests, MutableRawDataUpdatesPixelValues)
-{
-    ImagePixelData bitmap (1, 1, PixelFormat::RGB);
-
-    auto raw = bitmap.getRawData();
-    ASSERT_EQ (raw.size(), 3u);
-
-    raw[0] = 0x12;
-    raw[1] = 0x34;
-    raw[2] = 0x56;
-
-    EXPECT_EQ (bitmap.getPixel (0, 0), 0xff123456u);
-}
-
-TEST (ImagePixelDataTests, ClearZerosRawData)
-{
-    ImagePixelData bitmap (2, 2, PixelFormat::RGBA);
-
-    bitmap.fill (0xffffffff);
-    bitmap.clear();
-
-    const auto raw = bitmap.getRawData();
-
-    ASSERT_EQ (raw.size(), 16u);
-    for (const auto byte : raw)
-        EXPECT_EQ (byte, 0);
-}
-
-TEST (ImagePixelDataTests, MoveConstructorPreservesPixelDataAndStrides)
-{
-    ImagePixelData original (2, 2, PixelFormat::RGBA);
-    original.setPixel (1, 1, 0x80123456);
-
-    ImagePixelData moved (std::move (original));
-
-    EXPECT_EQ (moved.getWidth(), 2);
-    EXPECT_EQ (moved.getHeight(), 2);
-    EXPECT_EQ (moved.getPixelStride(), 4);
-    EXPECT_EQ (moved.getRawData().size(), 16u);
-    EXPECT_EQ (moved.getPixel (1, 1), 0x80123456u);
-
-    EXPECT_EQ (original.getWidth(), 0);
-    EXPECT_EQ (original.getHeight(), 0);
-    EXPECT_EQ (original.getRawData().size(), 0u);
-}
-
-TEST (ImagePixelDataTests, MoveAssignmentPreservesPixelDataAndStrides)
-{
-    ImagePixelData source (2, 1, PixelFormat::RGB);
-    source.setPixel (1, 0, 0x80123456);
-
-    ImagePixelData target (1, 1, PixelFormat::Grayscale);
-    target = std::move (source);
-
-    EXPECT_EQ (target.getWidth(), 2);
-    EXPECT_EQ (target.getHeight(), 1);
-    EXPECT_EQ (target.getPixelFormat(), PixelFormat::RGB);
-    EXPECT_EQ (target.getPixelStride(), 3);
-    EXPECT_EQ (target.getRawData().size(), 6u);
-    EXPECT_EQ (target.getPixel (1, 0), 0xff123456u);
-}
-
-TEST (ImagePixelDataTests, ConstructorRejectsInvalidDimensions)
-{
-    EXPECT_THROW (ImagePixelData (0, 1, PixelFormat::RGBA), std::invalid_argument);
-    EXPECT_THROW (ImagePixelData (1, 0, PixelFormat::RGBA), std::invalid_argument);
-    EXPECT_THROW (ImagePixelData (-1, 1, PixelFormat::RGBA), std::invalid_argument);
-    EXPECT_THROW (ImagePixelData (1, -1, PixelFormat::RGBA), std::invalid_argument);
-    EXPECT_THROW (ImagePixelData (1, 1, static_cast<PixelFormat> (255)), std::runtime_error);
-}
-
-TEST (ImagePixelDataTests, PixelAccessRejectsOutOfRangeCoordinates)
-{
-    ImagePixelData bitmap (2, 2, PixelFormat::RGBA);
-
-    EXPECT_THROW (bitmap.setPixel (-1, 0, 0xffffffff), std::out_of_range);
-    EXPECT_THROW (bitmap.setPixel (0, -1, 0xffffffff), std::out_of_range);
-    EXPECT_THROW (bitmap.setPixel (2, 0, 0xffffffff), std::out_of_range);
-    EXPECT_THROW (bitmap.setPixel (0, 2, 0xffffffff), std::out_of_range);
-    EXPECT_THROW (bitmap.getPixel (2, 0), std::out_of_range);
-    EXPECT_THROW (bitmap.getPixelColor (0, 2), std::out_of_range);
 }
 
 // ======================================================================
@@ -340,6 +158,38 @@ TEST (ImageTests, DefaultConstructorCreatesInvalidImage)
     EXPECT_FALSE (image.isValid());
     EXPECT_EQ (image.getWidth(), 0);
     EXPECT_EQ (image.getHeight(), 0);
+}
+
+TEST (ImageTests, FromPixelDataRejectsMissingOrEmptyStorage)
+{
+    EXPECT_FALSE (Image::fromPixelData (nullptr).isValid());
+    EXPECT_FALSE (Image::fromPixelData (new ImagePixelData()).isValid());
+    EXPECT_EQ (Image().getPixelDataPtr(), nullptr);
+}
+
+TEST (ImageTests, SharedPixelsKeepSeparateMetadataAndOutliveImages)
+{
+    ImagePixelData::Ptr retained;
+    {
+        ImagePixelData::Ptr pixels = new ImagePixelData (2, 1, PixelFormat::RGBA);
+        auto firstMetadata = ImageMetadata::create();
+        auto secondMetadata = ImageMetadata::create();
+        auto first = Image::fromPixelData (pixels, firstMetadata);
+        const auto second = Image::fromPixelData (pixels, secondMetadata);
+        ASSERT_TRUE (first.isValid());
+        ASSERT_TRUE (second.isValid());
+        EXPECT_EQ (&first.getPixelData(), pixels.get());
+        EXPECT_EQ (second.getRawData().data(), pixels->getRawData().data());
+        EXPECT_EQ (first.getMetadata(), firstMetadata);
+        EXPECT_EQ (second.getMetadata(), secondMetadata);
+        EXPECT_EQ (first.getGpuTexture(), nullptr);
+        first.fillColor (Color (0x80123456));
+        EXPECT_EQ (second.getPixelColor (1, 0), Color (0x80123456));
+        retained = second.getPixelDataPtr();
+    }
+
+    ASSERT_NE (retained, nullptr);
+    EXPECT_EQ (retained->getPixel (1, 0), 0x80123456u);
 }
 
 TEST (ImageTests, ConstructorExposesPixelDataMetadata)
@@ -492,226 +342,6 @@ TEST (ImageTests, DuplicateCreatesIndependentCopy)
 }
 
 // ======================================================================
-// Image::loadFromData tests
-// ======================================================================
-
-TEST (ImageTests, LoadFromDataFailsForEmptyInput)
-{
-    const auto result = Image::loadFromData ({});
-    EXPECT_FALSE (result.wasOk());
-}
-
-TEST (ImageTests, LoadFromDataFailsForGarbageInput)
-{
-    const uint8 garbage[] = { 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05 };
-    const auto result = Image::loadFromData (Span<const uint8> (garbage, std::size (garbage)));
-    EXPECT_FALSE (result.wasOk());
-}
-
-TEST (ImageTests, LoadFromDataRoundTripBmp)
-{
-    const Image source = generateTestImage (8, 6, PixelFormat::RGB);
-
-    auto* rawStream = new MemoryOutputStream();
-    BmpImageFormatWriter writer (rawStream, PixelFormat::RGB);
-    ASSERT_TRUE (writer.writeImage (source));
-
-    const auto* bytes = static_cast<const uint8*> (rawStream->getData());
-    const auto size = rawStream->getDataSize();
-
-    const auto result = Image::loadFromData (Span<const uint8> (bytes, size));
-    ASSERT_TRUE (result.wasOk());
-
-    const Image& decoded = result.getValue();
-    EXPECT_EQ (decoded.getWidth(), source.getWidth());
-    EXPECT_EQ (decoded.getHeight(), source.getHeight());
-    EXPECT_TRUE (imagesAreEqual (source, decoded));
-}
-
-TEST (ImageTests, LoadFromDataRoundTripPpm)
-{
-    const Image source = generateTestImage (8, 6, PixelFormat::RGB);
-
-    auto* rawStream = new MemoryOutputStream();
-    PpmImageFormatWriter writer (rawStream, PixelFormat::RGB);
-    ASSERT_TRUE (writer.writeImage (source));
-
-    const auto* bytes = static_cast<const uint8*> (rawStream->getData());
-    const auto size = rawStream->getDataSize();
-
-    const auto result = Image::loadFromData (Span<const uint8> (bytes, size));
-    ASSERT_TRUE (result.wasOk());
-
-    const Image& decoded = result.getValue();
-    EXPECT_EQ (decoded.getWidth(), source.getWidth());
-    EXPECT_EQ (decoded.getHeight(), source.getHeight());
-    EXPECT_TRUE (imagesAreEqual (source, decoded));
-}
-
-#if YUP_IMAGE_FORMAT_PNG
-TEST (ImageTests, LoadFromDataRoundTripPng)
-{
-    const Image source = generateTestImage (8, 6, PixelFormat::RGB);
-
-    auto* rawStream = new MemoryOutputStream();
-    PngImageFormatWriter writer (rawStream, PixelFormat::RGB);
-    ASSERT_TRUE (writer.writeImage (source));
-
-    const auto* bytes = static_cast<const uint8*> (rawStream->getData());
-    const auto size = rawStream->getDataSize();
-
-    const auto result = Image::loadFromData (Span<const uint8> (bytes, size));
-    ASSERT_TRUE (result.wasOk());
-
-    const Image& decoded = result.getValue();
-    EXPECT_EQ (decoded.getWidth(), source.getWidth());
-    EXPECT_EQ (decoded.getHeight(), source.getHeight());
-    EXPECT_TRUE (imagesAreEqual (source, decoded));
-}
-#endif
-
-#if YUP_IMAGE_FORMAT_WEBP
-TEST (ImageTests, LoadFromDataRoundTripWebP)
-{
-    const Image source = generateTestImage (8, 6, PixelFormat::RGB);
-
-    auto* rawStream = new MemoryOutputStream();
-    WebPImageFormatWriter writer (rawStream, PixelFormat::RGB, 0);
-    ASSERT_TRUE (writer.writeImage (source));
-
-    const auto* bytes = static_cast<const uint8*> (rawStream->getData());
-    const auto size = rawStream->getDataSize();
-
-    const auto result = Image::loadFromData (Span<const uint8> (bytes, size));
-    ASSERT_TRUE (result.wasOk());
-
-    const Image& decoded = result.getValue();
-    EXPECT_EQ (decoded.getWidth(), source.getWidth());
-    EXPECT_EQ (decoded.getHeight(), source.getHeight());
-    EXPECT_TRUE (imagesAreEqual (source, decoded));
-}
-#endif
-
-#if YUP_IMAGE_FORMAT_JPEG
-TEST (ImageTests, LoadFromDataRoundTripJpeg)
-{
-    Image source (8, 6, PixelFormat::RGB);
-    source.fill (0xFF445566u);
-
-    auto* rawStream = new MemoryOutputStream();
-    JpegImageFormatWriter writer (rawStream, PixelFormat::RGB, 0);
-    ASSERT_TRUE (writer.writeImage (source));
-
-    const auto* bytes = static_cast<const uint8*> (rawStream->getData());
-    const auto size = rawStream->getDataSize();
-
-    const auto result = Image::loadFromData (Span<const uint8> (bytes, size));
-    ASSERT_TRUE (result.wasOk());
-
-    const Image& decoded = result.getValue();
-    EXPECT_EQ (decoded.getWidth(), source.getWidth());
-    EXPECT_EQ (decoded.getHeight(), source.getHeight());
-    EXPECT_TRUE (imagesAreEqual (source, decoded, 3));
-}
-#endif
-
-#if YUP_IMAGE_FORMAT_GIF
-TEST (ImageTests, LoadFromDataRoundTripGif)
-{
-    Image source (8, 6, PixelFormat::RGBA);
-    source.fill (0xFFAA7744u);
-
-    auto* rawStream = new MemoryOutputStream();
-    GifImageFormatWriter writer (rawStream, PixelFormat::RGBA);
-    ASSERT_TRUE (writer.writeImage (source));
-
-    const auto* bytes = static_cast<const uint8*> (rawStream->getData());
-    const auto size = rawStream->getDataSize();
-
-    const auto result = Image::loadFromData (Span<const uint8> (bytes, size));
-    ASSERT_TRUE (result.wasOk());
-
-    const Image& decoded = result.getValue();
-    EXPECT_EQ (decoded.getWidth(), source.getWidth());
-    EXPECT_EQ (decoded.getHeight(), source.getHeight());
-    EXPECT_TRUE (imagesAreEqual (source, decoded, 8));
-}
-#endif
-
-// ======================================================================
-// Generated test image helpers
-// ======================================================================
-
-TEST (ImageTests, GenerateTestImageCreatesValidCheckerboard)
-{
-    auto img = generateTestImage (8, 8, PixelFormat::RGB);
-
-    EXPECT_TRUE (img.isValid());
-    EXPECT_EQ (img.getWidth(), 8);
-    EXPECT_EQ (img.getHeight(), 8);
-    EXPECT_EQ (img.getPixelFormat(), PixelFormat::RGB);
-
-    EXPECT_EQ (img.getPixel (0, 0), 0xFFFF0000u);
-    EXPECT_EQ (img.getPixel (4, 0), 0xFF0000FFu);
-}
-
-TEST (ImageTests, GenerateTestImageRgbaHasAlphaValues)
-{
-    auto img = generateTestImage (8, 8, PixelFormat::RGBA);
-
-    EXPECT_EQ (img.getPixel (0, 0), 0x80FF0000u);
-    EXPECT_EQ (img.getPixel (4, 0), 0x800000FFu);
-}
-
-TEST (ImageTests, GenerateSolidImageCreatesUniformImage)
-{
-    auto img = generateSolidImage (4, 4, PixelFormat::RGBA, 0xCC998877u);
-
-    EXPECT_TRUE (img.isValid());
-    for (int y = 0; y < 4; ++y)
-    {
-        for (int x = 0; x < 4; ++x)
-            EXPECT_EQ (img.getPixel (x, y), 0xCC998877u);
-    }
-}
-
-TEST (ImageTests, ImagesAreEqualDetectsDifferences)
-{
-    auto a = generateSolidImage (4, 4, PixelFormat::RGB, 0xFFFF0000u);
-    auto b = generateSolidImage (4, 4, PixelFormat::RGB, 0xFFFF0000u);
-
-    EXPECT_TRUE (imagesAreEqual (a, b, 0));
-
-    b.setPixel (0, 0, 0xFF0000FFu);
-    EXPECT_FALSE (imagesAreEqual (a, b, 0));
-}
-
-TEST (ImageTests, ImagesAreEqualRejectsDifferentSizes)
-{
-    auto a = generateSolidImage (4, 4, PixelFormat::RGB);
-    auto b = generateSolidImage (8, 8, PixelFormat::RGB);
-
-    EXPECT_FALSE (imagesAreEqual (a, b));
-}
-
-TEST (ImageTests, ImagesAreEqualRejectsDifferentFormats)
-{
-    auto a = generateSolidImage (4, 4, PixelFormat::RGB);
-    auto b = generateSolidImage (4, 4, PixelFormat::RGBA);
-
-    EXPECT_FALSE (imagesAreEqual (a, b));
-}
-
-TEST (ImageTests, ImagesAreEqualWithTolerance)
-{
-    auto a = generateSolidImage (4, 4, PixelFormat::RGB, 0xFF102030u);
-    auto b = generateSolidImage (4, 4, PixelFormat::RGB, 0xFF132433u);
-
-    EXPECT_FALSE (imagesAreEqual (a, b, 0));
-    EXPECT_TRUE (imagesAreEqual (a, b, 5));
-}
-
-// ======================================================================
 // Image invalidation tests
 // ======================================================================
 
@@ -812,88 +442,6 @@ TEST (ImageTests, CopyAssignmentClearsTextureMeta)
 }
 
 // ======================================================================
-// Image::toRGBA (via ImagePixelData) tests
-// ======================================================================
-
-TEST (ImagePixelDataTests, ToRGBAOnGrayscaleImageReturnsFourBytesPerPixel)
-{
-    ImagePixelData bitmap (4, 1, PixelFormat::Grayscale);
-    auto raw = bitmap.getRawData();
-    raw[0] = 0;
-    raw[1] = 128;
-    raw[2] = 255;
-    raw[3] = 64;
-
-    auto result = bitmap.toRGBA (false);
-
-    ASSERT_EQ (result.size(), 16u);
-    EXPECT_EQ (result[0], 0);
-    EXPECT_EQ (result[1], 0);
-    EXPECT_EQ (result[2], 0);
-    EXPECT_EQ (result[3], 255);
-}
-
-TEST (ImagePixelDataTests, ToRGBAOnRGBImageReturnsFourBytesPerPixel)
-{
-    ImagePixelData bitmap (2, 1, PixelFormat::RGB);
-    auto raw = bitmap.getRawData();
-    raw[0] = 10;
-    raw[1] = 20;
-    raw[2] = 30;
-    raw[3] = 40;
-    raw[4] = 50;
-    raw[5] = 60;
-
-    auto result = bitmap.toRGBA (false);
-
-    ASSERT_EQ (result.size(), 8u);
-    EXPECT_EQ (result[0], 10);
-    EXPECT_EQ (result[1], 20);
-    EXPECT_EQ (result[2], 30);
-    EXPECT_EQ (result[3], 255);
-    EXPECT_EQ (result[4], 40);
-    EXPECT_EQ (result[5], 50);
-    EXPECT_EQ (result[6], 60);
-    EXPECT_EQ (result[7], 255);
-}
-
-TEST (ImagePixelDataTests, ToRGBAOnRGBAImagePreservesChannels)
-{
-    ImagePixelData bitmap (1, 1, PixelFormat::RGBA);
-    auto raw = bitmap.getRawData();
-    raw[0] = 0x12;
-    raw[1] = 0x34;
-    raw[2] = 0x56;
-    raw[3] = 0x80;
-
-    auto result = bitmap.toRGBA (false);
-
-    ASSERT_EQ (result.size(), 4u);
-    EXPECT_EQ (result[0], 0x12);
-    EXPECT_EQ (result[1], 0x34);
-    EXPECT_EQ (result[2], 0x56);
-    EXPECT_EQ (result[3], 0x80);
-}
-
-TEST (ImagePixelDataTests, ToRGBAOnRGBAWithPremultiplyAlpha)
-{
-    ImagePixelData bitmap (1, 1, PixelFormat::RGBA);
-    auto raw = bitmap.getRawData();
-    raw[0] = 128; // R
-    raw[1] = 64;  // G
-    raw[2] = 192; // B
-    raw[3] = 128; // A (50%)
-
-    auto result = bitmap.toRGBA (true);
-
-    ASSERT_EQ (result.size(), 4u);
-    EXPECT_EQ (result[0], 64);
-    EXPECT_EQ (result[1], 32);
-    EXPECT_EQ (result[2], 96);
-    EXPECT_EQ (result[3], 128);
-}
-
-// ======================================================================
 // Image::getRawData const version
 // ======================================================================
 
@@ -972,18 +520,81 @@ TEST (ImageTests, ConstGetPixelDataOnEmptyImageThrowsOrReturnsEmpty)
     EXPECT_FALSE (image.isValid());
 }
 
-// ======================================================================
-// ImagePixelData move assignment from empty
-// ======================================================================
-
-TEST (ImagePixelDataTests, MoveAssignmentFromEmpty)
+TEST (ImageMetadataIntegrationTest, DefaultImageHasNoMetadata)
 {
-    ImagePixelData source; // Default-constructed, empty.
-    ImagePixelData target (2, 2, PixelFormat::RGBA);
-    target.fill (0xFF0000AAu);
+    Image img;
+    EXPECT_FALSE (img.hasMetadata());
+    EXPECT_EQ (nullptr, img.getMetadata());
+}
 
-    target = std::move (source);
+TEST (ImageMetadataIntegrationTest, ConstructedImageHasNoMetadata)
+{
+    Image img (16, 16, PixelFormat::RGBA);
+    EXPECT_TRUE (img.isValid());
+    EXPECT_FALSE (img.hasMetadata());
+}
 
-    EXPECT_EQ (target.getWidth(), 0);
-    EXPECT_EQ (target.getHeight(), 0);
+TEST (ImageMetadataIntegrationTest, SetAndGetMetadata)
+{
+    Image img (8, 8, PixelFormat::RGBA);
+    auto meta = ImageMetadata::create();
+    meta->dpiX = 300.0;
+    meta->textEntries.set ("Key", "Value");
+    img.setMetadata (meta);
+
+    ASSERT_TRUE (img.hasMetadata());
+    EXPECT_DOUBLE_EQ (300.0, img.getMetadata()->dpiX);
+    EXPECT_EQ ("Value", img.getMetadata()->textEntries.getValue ("Key", {}));
+}
+
+TEST (ImageMetadataIntegrationTest, CopySharesMetadata)
+{
+    Image img (8, 8, PixelFormat::RGBA);
+    auto meta = ImageMetadata::create();
+    meta->dpiX = 150.0;
+    img.setMetadata (meta);
+
+    Image copy = img;
+    ASSERT_TRUE (copy.hasMetadata());
+    EXPECT_EQ (img.getMetadata().get(), copy.getMetadata().get());
+    EXPECT_DOUBLE_EQ (150.0, copy.getMetadata()->dpiX);
+}
+
+TEST (ImageMetadataIntegrationTest, MoveTransfersMetadata)
+{
+    Image img (8, 8, PixelFormat::RGBA);
+    auto meta = ImageMetadata::create();
+    meta->dpiX = 150.0;
+    img.setMetadata (meta);
+
+    Image moved = std::move (img);
+    EXPECT_TRUE (moved.hasMetadata());
+    EXPECT_FALSE (img.hasMetadata());
+    EXPECT_DOUBLE_EQ (150.0, moved.getMetadata()->dpiX);
+}
+
+TEST (ImageMetadataIntegrationTest, DuplicateSharesMetadata)
+{
+    Image img (8, 8, PixelFormat::RGBA);
+    auto meta = ImageMetadata::create();
+    meta->dpiX = 72.0;
+    meta->textEntries.set ("Title", "Original");
+    img.setMetadata (meta);
+
+    Image dup = img.duplicate();
+    ASSERT_TRUE (dup.hasMetadata());
+    EXPECT_DOUBLE_EQ (72.0, dup.getMetadata()->dpiX);
+    EXPECT_EQ ("Original", dup.getMetadata()->textEntries.getValue ("Title", {}));
+    // Pixel data should be different buffers
+    EXPECT_NE (img.getPixelData().getRawData().data(), dup.getPixelData().getRawData().data());
+}
+
+TEST (ImageMetadataIntegrationTest, SetMetadataToNullptrRemovesMetadata)
+{
+    Image img (8, 8, PixelFormat::RGBA);
+    img.setMetadata (ImageMetadata::create());
+    EXPECT_TRUE (img.hasMetadata());
+
+    img.setMetadata (nullptr);
+    EXPECT_FALSE (img.hasMetadata());
 }

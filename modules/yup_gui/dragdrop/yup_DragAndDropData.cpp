@@ -99,7 +99,7 @@ DragAndDropData DragAndDropData::withImage (const Image& image) const
         auto* stream = new MemoryOutputStream();
         PngImageFormatWriter writer (stream, PixelFormat::RGBA);
 
-        if (! writer.writeImage (image))
+        if (! writer.writeImage (image.getPixelData(), image.getMetadata()))
             return *this;
 
         return withMimeData (mimeTypePng, stream->getMemoryBlock());
