@@ -31,7 +31,7 @@ foreach (required_variable PATCH OUTPUT DEPFILE CACHE_DIR)
     endif()
 endforeach()
 
-set (cmajor_version "1.0.3372")
+set (cmajor_version "1.0.3415")
 set (cmajor_url "https://github.com/cmajor-lang/cmajor/releases/download/${cmajor_version}")
 set (cmajor_extension_url "https://CmajorSoftware.gallery.vsassets.io/_apis/public/gallery/publisher/CmajorSoftware/extension/cmajor-tools/${cmajor_version}/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage")
 
