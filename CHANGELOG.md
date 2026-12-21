@@ -75,6 +75,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed stuck MPE notes after zone changes and controller resets, overlapping pedal holds, expression on sustained notes and incorrect zone boundaries.
 - Fixed rejected `ThreadedWriter` blocks queuing stale samples, invalid offline write ranges, and signed 32-bit PCM conversion. Audio reads now reject overruns consistently and level scans stop at the known file end.
 - Fixed minimum and resized fractional delays, single-sample windows, window defaults and ignored FIR shape parameters. Corrected BS.1770 K-weighting and kept weighted RMS from inflating sample peaks.
+- Moved `yup_cmajor` to the [marketplace](https://kunitoki.github.io/yup-marketplace/#/module/cmajor) as `cmajor`. Use `yup add cmajor`, `<cmajor/cmajor.h>` and `cmajor_add_patch`.
 - Removed the Bela audio and MIDI backend and its device factory.
 - Fixed early automation, CLAP modulation overwriting stored values and shared parameter routing. `SpectralBridge` now preserves startup audio, respects frame timing and replaces processor controls cleanly.
 - Fixed lost seeks and stale audio on decode failure in `AudioFormatReaderSource`, and corrected single-frame searches and level ranges in `AudioFormatReader`.
