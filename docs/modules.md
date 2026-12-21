@@ -29,7 +29,7 @@ Modules have two kinds of dependency:
 Optional dependencies are how you unlock extra features: link the optional
 library into your target's `MODULES` and the guarded code activates
 automatically. For example, adding `libpng` enables PNG support in
-`yup_graphics` (see [Imaging](imaging/index.md)).
+`yup_image_formats` (see [Imaging](imaging/index.md)).
 ```
 
 Beyond the ones shown, some base modules also *soft-detect* higher-level modules
@@ -199,32 +199,45 @@ flowchart LR
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
 ```
 
+### yup_image_formats
+
+CPU pixel buffers, metadata and [image codecs](imaging/loading.md#available-formats)
+without graphics, RHI or Rive. BMP, PPM/PGM/PBM and TGA are built in. Link
+the optional libraries below for PNG/APNG, JPEG, WebP, GIF and TIFF.
+
+```mermaid
+flowchart LR
+    yup_image_formats:::self --> yup_core
+    yup_image_formats --> yup_simd
+    yup_image_formats -. optional .-> libpng:::opt
+    yup_image_formats -. optional .-> libjpeg:::opt
+    yup_image_formats -. optional .-> libwebp:::opt
+    yup_image_formats -. optional .-> libgif:::opt
+    yup_image_formats -. optional .-> libtiff:::opt
+    classDef self fill:#005aff,color:#fff,stroke:#003db3;
+    classDef opt fill:#fff7ed,color:#9a3412,stroke:#fb923c,stroke-dasharray:2 2;
+```
+
 ### yup_graphics
 
 The 2D drawing stack and windowed rendering, layered on `yup_rhi` and the Rive
 renderer. Covers the `GraphicsContext` (window + swapchain), `Graphics` (2D
-drawing API), primitives, paths, fonts, SVG, imaging, and `GpuCanvas` (offscreen
-2D surfaces). Image-codec support is optional: link `libpng`, `libjpeg`,
-`libwebp`, `libgif`, and/or `libtiff` to enable the corresponding
-[image formats](imaging/loading.md#available-formats).
+drawing API), primitives, paths, fonts, SVG, `Image` and `GpuCanvas` (offscreen
+2D surfaces). `Image` can [wrap decoded pixels](imaging/drawing.md#wrapping-decoded-pixels)
+from `yup_image_formats` without copying them.
 
 ```mermaid
 flowchart LR
     yup_graphics:::self --> yup_core
     yup_graphics --> yup_expression
+    yup_graphics --> yup_image_formats
     yup_graphics --> yup_simd
     yup_graphics --> yup_rhi
     yup_graphics --> yup_shading
     yup_graphics --> rive:::ext
     yup_graphics --> libclipper2:::ext
-    yup_graphics -. optional .-> libpng:::opt
-    yup_graphics -. optional .-> libjpeg:::opt
-    yup_graphics -. optional .-> libwebp:::opt
-    yup_graphics -. optional .-> libgif:::opt
-    yup_graphics -. optional .-> libtiff:::opt
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
-    classDef opt fill:#fff7ed,color:#9a3412,stroke:#fb923c,stroke-dasharray:2 2;
 ```
 
 ### yup_animation
@@ -415,7 +428,7 @@ Scenes as a small entity-component system: entity trees with attached nodes
 (transforms, meshes, cameras, lights, material overrides), views, collections,
 signals and ordered systems, plus resources, animation (clips, CPU skinning
 and morph targets) and glTF 2.0 loading through `tinygltf`. glTF textures are decoded
-with the image formats `yup_graphics` has: link `libpng`, `libjpeg` and/or
+by `yup_image_formats`: link `libpng`, `libjpeg` and/or
 `libwebp` for the textures your assets use.
 
 ```mermaid
@@ -647,7 +660,7 @@ Bindings for driving YUP from scripts. See the [Scripting](scripting/index.md) a
 
 Python bindings for creating and driving YUP applications from scripts. Its only
 hard dependency is `yup_core`; it additionally generates bindings for
-`yup_yaml`, `yup_events`, `yup_expression`, `yup_data_model`, `yup_graphics`, `yup_gui`, `yup_gui_widgets`,
+`yup_yaml`, `yup_events`, `yup_expression`, `yup_data_model`, `yup_image_formats`, `yup_graphics`, `yup_gui`, `yup_gui_widgets`,
 `yup_gui_markup`, `yup_ai`, `yup_audio_basics`, `yup_audio_devices`, and `yup_audio_processors` when those
 modules are present in the build.
 
@@ -667,6 +680,7 @@ flowchart LR
     yup_python -. optional .-> yup_gui_markup:::opt
     yup_python -. optional .-> yup_gui_theme:::opt
     yup_python -. optional .-> yup_gui_widgets:::opt
+    yup_python -. optional .-> yup_image_formats:::opt
     yup_python -. optional .-> yup_yaml:::opt
     classDef self fill:#005aff,color:#fff,stroke:#003db3;
     classDef ext fill:#f3f4f6,color:#374151,stroke:#9ca3af,stroke-dasharray:4 3;
@@ -692,8 +706,11 @@ flowchart TD
     ai[yup_ai] --> core
     ai --> events
 
+    images[yup_image_formats] --> core
+    images --> simd
     graphics[yup_graphics] --> core
     graphics --> expression
+    graphics --> images
     graphics --> simd
     graphics --> rhi
     graphics --> shading

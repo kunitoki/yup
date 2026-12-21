@@ -6,7 +6,8 @@ registry for files and streams (with metadata and multi-frame support).
 
 ## From a memory buffer
 
-The quickest path decodes encoded bytes (PNG, JPEG, …) directly. It returns a
+With `yup_graphics`, `Image::loadFromData` decodes encoded bytes directly and
+attaches any requested metadata to the image. It returns a
 `ResultValue<Image>` so you can inspect the error on failure:
 
 ```cpp
@@ -42,7 +43,7 @@ formats.registerDefaultFormats();   // all built-ins
 ```
 
 Register a subset with the `ImageFormatType` bitmask when you want to limit
-which codecs are linked/used:
+which of the linked codecs the manager uses:
 
 ```cpp
 formats.registerDefaultFormats (ImageFormatType::png | ImageFormatType::jpeg);
@@ -56,15 +57,15 @@ with `registerFormat (std::move (myFormat))`.
 Support for each compressed format is enabled simply by **linking its
 third-party module** into your target (see [Modules](../modules.md) and the
 [CMake API](../build-system/cmake-api.md)). There is no build flag to set - YUP
-detects the linked library and turns the format on automatically. BMP and
-PPM/PGM/PBM have no dependency and are always available.
+detects the linked library and turns the format on automatically. BMP,
+PPM/PGM/PBM and TGA need no external library and are enabled by default.
 
 | Format      | `ImageFormatType` | Module to link |
 | ----------- | ----------------- | -------------- |
 | BMP         | `bmp`             | *(built in)*   |
 | PPM/PGM/PBM | `ppm`             | *(built in)*   |
 | TGA         | `tga`             | *(built in)*   |
-| PNG         | `png`             | `libpng`       |
+| PNG/APNG    | `png`             | `libpng`       |
 | JPEG        | `jpeg`            | `libjpeg`      |
 | WebP        | `webp`            | `libwebp`      |
 | GIF         | `gif`             | `libgif`       |
@@ -74,14 +75,14 @@ PPM/PGM/PBM have no dependency and are always available.
 yup_standalone_app(
     # ...
     MODULES
-        yup::yup_graphics
+        yup::yup_image_formats
         libpng      # enables PNG
         libjpeg     # enables JPEG
         libwebp)    # enables WebP
 ```
 
 ```{note}
-The corresponding `YUP_IMAGE_FORMAT_PNG` / `_JPEG` / `_WEBP` / `_GIF` config
+The corresponding `YUP_IMAGE_FORMAT_PNG` / `_JPEG` / `_WEBP` / `_GIF` / `_TIFF` config
 macros default to on and follow the linked libraries automatically. You only
 need to touch them in the rare case where a library is linked (for some other
 reason) but you want to *exclude* its image format - set the macro to `0`.
@@ -90,12 +91,15 @@ reason) but you want to *exclude* its image format - set the macro to `0`.
 
 ## From a file
 
-`createReaderFor(File)` picks the codec by file extension:
+`createReaderFor(File)` picks the codec by file extension. `readImage()`
+returns an `ImageFormatReader::ReadResult` containing `ImagePixelData::Ptr pixels`
+and `ImageMetadata::Ptr metadata`. Check `isValid()` before accessing the pixels:
 
 ```cpp
 if (auto reader = formats.createReaderFor (File ("/path/photo.png")))
 {
-    Image image = reader->readImage();   // invalid Image on failure
+    if (auto decoded = reader->readImage(); decoded.isValid())
+        processPixels (*decoded.pixels);
 }
 ```
 
@@ -110,7 +114,7 @@ reader owns it; on failure it is deleted:
 std::unique_ptr<InputStream> stream = someFile.createInputStream();
 if (auto reader = formats.createReaderFor (stream.release()))
 {
-    Image image = reader->readImage();
+    auto decoded = reader->readImage();
 }
 ```
 
@@ -125,16 +129,20 @@ int    h   = reader->height;
 auto   fmt = reader->pixelFormat;
 ```
 
-By default metadata extraction is **disabled** — the `metadata` field is
+By default metadata extraction is **disabled** - the result's `metadata` is
 `nullptr`. To opt in, pass `ImageFormat::Options` when creating the reader:
 
 ```cpp
-// Request text metadata and DPI
-auto reader = formats.createReaderFor (stream.release(),
-                                       ImageFormat::Options().withMetadata (true));
+auto options = ImageFormat::Options().withMetadata (true).withRawChunks (true);
+auto reader = formats.createReaderFor (stream.release(), options);
 
-if (auto metadata = reader->metadata)
+if (! reader)
+    return;
+
+auto decoded = reader->readImage();
+if (decoded.isValid() && decoded.metadata)
 {
+    auto metadata = decoded.metadata;
     double dx = metadata->dpiX;   // 0.0 if not present
     double dy = metadata->dpiY;
 
@@ -159,7 +167,7 @@ auto result = Image::loadFromData (bytes,
 
 ## Animated images
 
-Formats that support animation — GIF, WebP, and PNG (APNG) — expose multiple
+GIF, WebP and PNG (APNG) expose multiple
 frames through the same reader API. Non-animated readers report a single frame,
 so the same code works for both:
 
@@ -173,30 +181,46 @@ if (auto reader = formats.createReaderFor (File ("/path/anim.gif")))
 
         for (int i = 0; i < frames; ++i)
         {
-            Image frame = reader->readFrame (i);
-            int   delay = reader->getFrameDelayMs (i);  // display duration
+            if (auto frame = reader->readFrame (i); frame.isValid())
+                present (*frame.pixels, reader->getFrameDelayMs (i));
         }
     }
     else
     {
-        Image image = reader->readImage();
+        auto decoded = reader->readImage();
     }
 }
 ```
 
-### Zero-allocation frame decoding
+### Reusing a frame buffer
 
-For playback loops, decode into an existing `Image` to reuse its buffer. If the
-destination already has the right width, height, and `PixelFormat::RGBA`, no
-allocation occurs:
+The animated readers reuse `frame.pixels` if it has matching dimensions and
+RGBA layout. They replace null or incompatible storage. Use the updated result
+on success:
 
 ```cpp
-Image frame { reader->width, reader->height, PixelFormat::RGBA };
+ImageFormatReader::ReadResult frame;
 for (int i = 0; i < reader->getFrameCount(); ++i)
 {
-    if (reader->readFrame (i, frame))   // writes into frame's buffer
-        present (frame);
+    if (reader->readFrame (i, frame))
+        present (*frame.pixels, reader->getFrameDelayMs (i));
 }
+```
+
+To retain pixels across reads, use `frame.pixels->duplicate()` or the single-argument
+`readFrame (i)`. Copying the result alone shares the buffer that the next read
+may overwrite.
+
+In Python, pass the previous `ReadResult` or `None` to `readFrame(index, dest)`.
+It returns the updated result or `None` on failure:
+
+```python
+frame = None
+for index in range(reader.getFrameCount()):
+    frame = reader.readFrame(index, frame)
+    if frame is None:
+        break
+    present(frame.pixels, reader.getFrameDelayMs(index))
 ```
 
 ## Custom formats
@@ -215,8 +239,38 @@ factories:
 formats.registerFormat (std::make_unique<MyImageFormat>());
 ```
 
+### Migrating custom codecs
+
+**Breaking change:** readers return `ReadResult` and writers take
+`ImagePixelData` instead of `Image`.
+Keep your factories and stream ownership unchanged. Update C++ overrides on
+`ImageFormatReader` and `ImageFormatWriter` as applicable:
+
+```cpp
+// Reader
+ReadResult readImage() override;
+ReadResult readFrame (int frameIndex) override;
+bool readFrame (int frameIndex, ReadResult& dest) override;
+
+// Writer
+bool writeImage (const ImagePixelData& pixels, ImageMetadata::Ptr metadata = {}) override;
+bool writeFrame (const ImagePixelData& frame, int delayMs) override;
+```
+
+Return `{ pixels, metadata }` on success, `{}` for failed reads and `false`
+for failed writes or destination reads. Still readers only need `readImage()` -
+frame zero delegates to it. Metadata is part of the result, not a reader field.
+[Forward it explicitly](saving.md) when writing.
+
+In Python, wrap `yup.ImagePixelData(width, height)` (RGBA by default) in
+`yup.ImageFormatReader.ReadResult(pixels, metadata=None)`. Return that result
+or `None` from `readImage(self)` and `readFrame(self, frameIndex)`. The base
+class handles the C++ destination overload. Implement `writeImage(self, pixels,
+metadata=None)` and `writeFrame(self, frame, delayMs)` with `yup.ImagePixelData`
+arguments and return a boolean. Use packed ARGB instead of `yup.Color` on pixels.
+
 ## See also
 
 - [Saving images](saving.md) - the encode side of the same codec layer.
-- [Images & pixels](pixels.md) - what a decoded `Image` contains.
+- [Images & pixels](pixels.md) - working with decoded pixels.
 - [Drawing images](drawing.md) - display a loaded image.

@@ -160,7 +160,7 @@ Result AnimationFrameExporter::exportToGif (const std::vector<Image>& frames,
     {
         const auto ticks = static_cast<int> (std::round (delay + remainder));
         remainder += delay - ticks;
-        if (! writer->writeFrame (frame, ticks * 10))
+        if (! writer->writeFrame (frame.getPixelData(), ticks * 10))
             return Result::fail ("Failed to write GIF frame");
     }
 

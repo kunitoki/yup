@@ -2,7 +2,7 @@
 
 Encoding uses the same `ImageFormatManager` registry as [loading](loading.md).
 Create a writer for the destination - the file extension selects the codec -
-then hand it an `Image`.
+then hand it an `ImagePixelData` buffer.
 
 ## To a file
 
@@ -10,8 +10,10 @@ then hand it an `Image`.
 ImageFormatManager formats;
 formats.registerDefaultFormats();
 
-if (auto writer = formats.createWriterFor (File ("/path/out.png")))
-    writer->writeImage (image);           // returns true on success
+ImagePixelData pixels { 256, 256, PixelFormat::RGBA };
+pixels.fill (0xff0080ff);
+if (auto writer = formats.createWriterFor (File ("/path/out.bmp")))
+    writer->writeImage (pixels);  // returns true on success
 ```
 
 `createWriterFor` returns `nullptr` if no registered format handles the
@@ -19,8 +21,25 @@ extension, so always null-check it.
 
 ## Pixel format, metadata & quality
 
-The full `createWriterFor` signature lets you choose the encoded pixel layout,
-embed metadata, and pick a quality level for compressed formats:
+`writeImage (pixels)` omits metadata. PNG, JPEG and TIFF writers accept an
+optional `ImageMetadata::Ptr` for supported fields such as DPI, text and raw
+chunks. The factory's `StringPairArray` is not a substitute for that object.
+For example, to save a decoded image with its metadata:
+
+```cpp
+if (auto decoded = reader->readImage(); decoded.isValid())
+    writer->writeImage (*decoded.pixels, decoded.metadata);
+```
+
+With `yup_graphics`, check for CPU pixels before saving an `Image`. A valid
+GPU-only image must first be read back:
+
+```cpp
+if (auto pixels = image.getPixelDataPtr())
+    writer->writeImage (*pixels, image.getMetadata());
+```
+
+The factory still lets you choose the pixel layout and compression quality:
 
 ```cpp
 std::unique_ptr<ImageFormatWriter> createWriterFor (
@@ -31,22 +50,15 @@ std::unique_ptr<ImageFormatWriter> createWriterFor (
 ```
 
 ```cpp
-StringPairArray metadata;
-metadata.set ("title", "Sunset");
-metadata.set ("software", "YUP");
-
 if (auto writer = formats.createWriterFor (File ("/path/out.jpg"),
                                            PixelFormat::RGB,
-                                           metadata,
+                                           {},
                                            /* qualityOptionIndex */ 2))
 {
-    writer->writeImage (image);
+    writer->writeImage (pixels);
     writer->flush();   // usually optional; forces buffered data out
 }
 ```
-
-Standard metadata keys mirror the reader side: `"dpiX"`, `"dpiY"`,
-`"colorSpace"`, `"title"`, `"software"`, `"comment"`.
 
 ### Quality options
 
@@ -79,7 +91,7 @@ if (auto writer = pngFormat.createWriterFor (outStream.release(),
                                              PixelFormat::RGBA,
                                              {}, 0))
 {
-    writer->writeImage (image);
+    writer->writeImage (pixels);
 }
 ```
 
@@ -98,8 +110,8 @@ if (auto writer = formats.createWriterFor (File ("/path/anim.webp")))
     {
         writer->beginAnimation (/* loopCount */ 0);   // 0 = loop forever
 
-        for (auto& [frame, delayMs] : frames)
-            writer->writeFrame (frame, delayMs);        // RGBA expected
+        for (const auto& [frame, delayMs] : frames)
+            writer->writeFrame (*frame, delayMs);  // frame is an RGBA ImagePixelData::Ptr
 
         writer->endAnimation();
     }

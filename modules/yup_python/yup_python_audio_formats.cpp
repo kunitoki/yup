@@ -19,4 +19,6 @@
   ==============================================================================
 */
 
+#if YUP_MODULE_AVAILABLE_yup_audio_formats
 #include "bindings/yup_YupAudioFormats_bindings.cpp"
+#endif

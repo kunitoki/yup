@@ -32,13 +32,14 @@ using namespace yup;
 class Scene3DTests : public SceneDocumentTests
 {
 protected:
+#if YUP_IMAGE_FORMAT_PNG
     /** A PNG panorama two pixels wide and high: white above the horizon, black below it. */
     static MemoryBlock skyPng()
     {
-        Image panorama (2, 2, PixelFormat::RGBA);
-        panorama.fillColor (Colors::black);
-        panorama.setPixelColor (0, 0, Colors::white);
-        panorama.setPixelColor (1, 0, Colors::white);
+        ImagePixelData panorama (2, 2, PixelFormat::RGBA);
+        panorama.fill (0xff000000u);
+        panorama.setPixel (0, 0, 0xffffffffu);
+        panorama.setPixel (1, 0, 0xffffffffu);
 
         MemoryBlock bytes;
 
@@ -50,6 +51,7 @@ protected:
 
         return bytes;
     }
+#endif
 
     /** The environment the root of the scene of a component is given, or nullptr. */
     static EnvironmentMap::Ptr environmentOf (const SceneComponent& view)
@@ -755,6 +757,7 @@ TEST_F (Scene3DTests, ATierTheRendererDoesNotHaveIsReportedAndNotKept)
 
 //==============================================================================
 
+#if YUP_IMAGE_FORMAT_PNG
 TEST_F (Scene3DTests, AnEnvironmentLightsTheSceneFromTheNodeOfItsRoot)
 {
     files["sky.png"] = skyPng();
@@ -919,3 +922,4 @@ TEST_F (Scene3DTests, AnEnvironmentThatCanNotBeLoadedIsReported)
     EXPECT_NE (environmentOf (*view), nullptr);
     EXPECT_EQ (Internals::getNumProblems (*view), 0u);
 }
+#endif

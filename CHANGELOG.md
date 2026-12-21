@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Fixed scene asset callbacks continuing after document teardown or model replacement, and reverse looping clips starting on the wrong pose.
 - Fixed animation exports ignoring the in-point, GIF timing and replacement, missed loop callbacks, ping-pong overshoot and completion, and progress exceeding 100%.
+- **Breaking**: `yup_image_formats` provides image I/O without graphics. C++ and Python readers return `ReadResult` with pixels and optional metadata instead of `Image`. Pass these separately to `writeImage()` or `Image::fromPixelData()`.
 - Fixed live render and compute passes losing their frame on moves. Passes without draws now honor secondary color clears, stencil clears and multisample resolves.
 - Fixed shader cache keys confusing separators in paths and defines with option boundaries. Shader bundles now reject duplicate stages at compile time, handle short reads and preserve existing files on failed saves.
 - Fixed `ShaderCache` reusing the wrong shader when reordering include paths changed which header was selected.

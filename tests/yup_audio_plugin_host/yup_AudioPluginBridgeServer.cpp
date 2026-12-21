@@ -647,7 +647,7 @@ TEST_F (AudioPluginBridgeServerTests, PrepareFailsWithoutSharedMemory)
     MemoryOutputStream prepare;
     prepare.writeFloat (44100.0f);
     prepare.writeInt (32);
-    prepare.writeString (SharedMemory::createUniqueName ("yupbsmissing"));
+    prepare.writeString (SharedMemory::createUniqueName ("yupbs"));
     prepare.writeInt (2);
     prepare.writeInt (2);
 

@@ -56,7 +56,7 @@ The `yup_graphics` and `yup_rhi` modules provide:
   gradients, text, images, textures).
 - **Primitives** - points, rectangles, sizes, affine transforms, and colors.
   Geometry primitives use the templated `.to<float>()` conversion, not `toFloat`.
-- **Drawables, fonts, SVG, and image formats** for higher-level content.
+- **Drawables, fonts, SVG and images** for higher-level content, with codecs from `yup_image_formats`.
 
 ```{note}
 YUP uses American English: it is `Color` (not `Colour`) and `center` (not `centre`).

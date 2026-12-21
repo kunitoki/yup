@@ -106,9 +106,7 @@ void Image::setPixel (int x, int y, uint32 color)
 
 void Image::setPixelColor (int x, int y, Color color)
 {
-    jassert (pixelData != nullptr);
-
-    pixelData->setPixelColor (x, y, color);
+    setPixel (x, y, color.getARGB());
 }
 
 uint32 Image::getPixel (int x, int y) const
@@ -120,9 +118,7 @@ uint32 Image::getPixel (int x, int y) const
 
 Color Image::getPixelColor (int x, int y) const
 {
-    jassert (pixelData != nullptr);
-
-    return pixelData->getPixelColor (x, y);
+    return Color (getPixel (x, y));
 }
 
 void Image::fill (uint32 color)
@@ -132,7 +128,7 @@ void Image::fill (uint32 color)
 
 void Image::fillColor (Color color)
 {
-    pixelData->fillColor (color);
+    fill (color.getARGB());
 }
 
 void Image::clear()
@@ -174,19 +170,24 @@ Image Image::duplicate() const
     Image result;
 
     if (pixelData != nullptr)
-    {
-        result.pixelData = new ImagePixelData (
-            pixelData->getWidth(),
-            pixelData->getHeight(),
-            pixelData->getPixelFormat(),
-            pixelData->getRawData());
-    }
+        result.pixelData = pixelData->duplicate();
 
     result.metadata = metadata;
     return result;
 }
 
 //==============================================================================
+
+Image Image::fromPixelData (ImagePixelData::Ptr pixels, ImageMetadata::Ptr metadata)
+{
+    if (pixels == nullptr || ! pixels->isValid())
+        return {};
+
+    Image image;
+    image.pixelData = std::move (pixels);
+    image.metadata = std::move (metadata);
+    return image;
+}
 
 Image Image::fromTexture (GpuTexture::Ptr tex)
 {
@@ -225,12 +226,11 @@ ResultValue<Image> Image::loadFromData (Span<const uint8> imageData,
     if (reader == nullptr || reader->width <= 0 || reader->height <= 0)
         return makeResultValueFail ("Unable to decode image");
 
-    auto image = reader->readImage();
-    if (! image.isValid())
+    auto decoded = reader->readImage();
+    if (! decoded.isValid())
         return makeResultValueFail ("Unable to decode image");
 
-    image.metadata = reader->metadata;
-    return makeResultValueOk (image);
+    return makeResultValueOk (fromPixelData (std::move (decoded.pixels), std::move (decoded.metadata)));
 }
 
 //==============================================================================

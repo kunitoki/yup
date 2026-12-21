@@ -71,11 +71,28 @@ def test_get_pixel_data():
     image.fill(0xFF123456)
 
     pixelData = image.getPixelData()
+    del image
     assert pixelData.getWidth() == 4
     assert pixelData.getHeight() == 4
     assert pixelData.getPixelFormat() == yup.PixelFormat.RGBA
     assert pixelData.getPixelStride() == 4
     assert pixelData.getPixel(0, 0) == 0xFF123456
+
+def test_null_pixel_bridge():
+    assert yup.Image().getPixelData() is None
+    assert not yup.Image.fromPixelData(None).isValid()
+
+def test_shared_pixels_have_independent_metadata():
+    pixels = yup.ImagePixelData(2, 2)
+    first = yup.Image.fromPixelData(pixels, yup.ImageMetadata.create())
+    second = yup.Image.fromPixelData(pixels, yup.ImageMetadata.create())
+    first.getMetadata().dpiX = 72.0
+    second.getMetadata().dpiX = 150.0
+    first.fillColor(yup.Color(255, 17, 34, 51))
+    assert second.getPixel(0, 0) == 0xFF112233
+    assert second.getPixelData() is pixels
+    assert first.getMetadata().dpiX == 72.0
+    assert second.getMetadata().dpiX == 150.0
 
 def test_get_pixel_data_mutates_image():
     image = yup.Image(2, 2)
@@ -129,6 +146,7 @@ def test_load_from_data_empty_raises():
 #==================================================================================================
 
 def test_repr():
+    assert "Image" in repr(yup.Image(4, 4))
     assert "3x2" in repr(yup.Image(3, 2))
     assert "null" in repr(yup.Image())
     assert "valid" in repr(yup.Image(3, 2))

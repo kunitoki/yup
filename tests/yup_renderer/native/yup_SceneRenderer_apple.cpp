@@ -30,10 +30,12 @@ TEST_F (SceneRendererMetalTests, CapturesBaselineScenes)
     captureBaselineScenes ("metal");
 }
 
+#if YUP_IMAGE_FORMAT_PNG
 TEST_F (SceneRendererMetalTests, MatchesPhaseZeroBaselineOnRaster)
 {
     checkMatchesPhaseZeroBaseline ("metal");
 }
+#endif
 
 TEST_F (SceneRendererMetalTests, RendersWithoutMultisamplingIntoTheReturnedTexture)
 {

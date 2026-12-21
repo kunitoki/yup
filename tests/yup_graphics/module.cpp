@@ -49,16 +49,8 @@
 #include "yup_GraphicsOffscreen.cpp"
 #include "yup_GpuCanvas.cpp"
 #include "yup_Image.cpp"
+#include "yup_ImageLoading.cpp"
 #include "yup_ImageMesh.cpp"
-#include "yup_ImageFormatManager.cpp"
-#include "yup_ImageFormatMetadataExtended.cpp"
-#include "yup_ImageFormatReader.cpp"
-#include "yup_ImageFormatWriter.cpp"
-#include "yup_ImageFileIO.cpp"
-#include "yup_ImageDataFiles.cpp"
-#include "yup_ImageFormats.cpp"
-#include "yup_ImageMetadata.cpp"
-#include "yup_ImageFormatMetadata.cpp"
 #include "yup_Line.cpp"
 #include "yup_Matrix4.cpp"
 #include "yup_MeshSurfaceMapper.cpp"
@@ -81,29 +73,4 @@
 #if YUP_MAC
 #include "native/yup_GpuCanvas_mac.cpp"
 #include "native/yup_GraphicsContext_mac.cpp"
-#endif
-
-#if YUP_IMAGE_FORMAT_BMP
-#include "yup_BmpImageFormat.cpp"
-#endif
-#if YUP_IMAGE_FORMAT_PPM
-#include "yup_PpmImageFormat.cpp"
-#endif
-#if YUP_IMAGE_FORMAT_TGA
-#include "yup_TgaImageFormat.cpp"
-#endif
-#if YUP_MODULE_AVAILABLE_libpng && YUP_IMAGE_FORMAT_PNG
-#include "yup_PngImageFormat.cpp"
-#endif
-#if YUP_MODULE_AVAILABLE_libjpeg && YUP_IMAGE_FORMAT_JPEG
-#include "yup_JpegImageFormat.cpp"
-#endif
-#if YUP_MODULE_AVAILABLE_libwebp && YUP_IMAGE_FORMAT_WEBP
-#include "yup_WebPImageFormat.cpp"
-#endif
-#if YUP_MODULE_AVAILABLE_libgif && YUP_IMAGE_FORMAT_GIF
-#include "yup_GifImageFormat.cpp"
-#endif
-#if YUP_MODULE_AVAILABLE_libtiff && YUP_IMAGE_FORMAT_TIFF
-#include "yup_TiffImageFormat.cpp"
 #endif
