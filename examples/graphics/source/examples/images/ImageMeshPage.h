@@ -55,6 +55,7 @@ public:
         addAndMakeVisible (gridLabel);
 
         gridSlider.setRange (1.0, 8.0, 1.0);
+        gridSlider.setNumDecimalPlacesToDisplay (0);
         gridSlider.setValue (static_cast<double> (gridCells), yup::dontSendNotification);
         gridSlider.setTextBoxStyle (yup::Slider::TextBoxRight, false, 56, 20);
         gridSlider.onValueChanged = [this] (double value)
@@ -68,6 +69,7 @@ public:
         addAndMakeVisible (countLabel);
 
         countSlider.setRange (1.0, 5000.0, 1.0);
+        countSlider.setNumDecimalPlacesToDisplay (0);
         countSlider.setValue (1000.0, yup::dontSendNotification);
         countSlider.setTextBoxStyle (yup::Slider::TextBoxRight, false, 56, 20);
         countSlider.onValueChanged = [this] (double value)
@@ -83,6 +85,7 @@ public:
         addAndMakeVisible (alphaLabel);
 
         alphaSlider.setRange (0.0, 1.0, 0.01);
+        alphaSlider.setNumDecimalPlacesToDisplay (2);
         alphaSlider.setValue (static_cast<double> (spriteOpacity), yup::dontSendNotification);
         alphaSlider.setTextBoxStyle (yup::Slider::TextBoxRight, false, 56, 20);
         alphaSlider.onValueChanged = [this] (double value)

@@ -1,9 +1,18 @@
 # Images & Pixels
 
-`Image` is YUP's bitmap type. It owns a reference-counted `ImagePixelData` buffer
-on the CPU and can optionally carry a GPU texture for hardware-accelerated
-drawing. This page covers the pixel model, creating images, and direct pixel
-access.
+`ImagePixelData` in `yup_image_formats` stores pixels on the CPU. Use it
+directly for processing or encoding without graphics:
+
+```cpp
+ImagePixelData pixels { 256, 256, PixelFormat::RGBA };
+pixels.fill (0xff000000);
+pixels.setPixel (10, 20, 0xffff0000);
+auto argb = pixels.getPixel (10, 20);
+auto snapshot = pixels.duplicate();  // independent ImagePixelData::Ptr
+```
+
+`pixels.toRGBA()` returns RGBA bytes with premultiplied alpha. Pass `false`
+for straight alpha.
 
 ## Pixel formats
 
@@ -18,11 +27,14 @@ access.
 ```{important}
 Storage layout and color values are separate concerns. Whatever the storage
 `PixelFormat`, the color values passed to and returned from `setPixel` /
-`getPixel` are always packed as **ARGB** (`0xAARRGGBB`). The `Color` overloads
-(`setPixelColor` / `getPixelColor`) hide the packing entirely.
+`getPixel` are always packed as **ARGB** (`0xAARRGGBB`). The `Color` helpers
+`setPixelColor`, `getPixelColor` and `fillColor` are available only on `Image`.
 ```
 
 ## Creating an image
+
+`Image` in `yup_graphics` can [share existing pixels](drawing.md#wrapping-decoded-pixels)
+or allocate its own buffer:
 
 ```cpp
 Image image { 256, 256, PixelFormat::RGBA };  // width, height, format
@@ -83,16 +95,14 @@ For bulk processing, get a `Span` over the raw bytes. Rows are laid out top to
 bottom with `getPixelStride()` bytes per pixel:
 
 ```cpp
-Span<const uint8> bytes = image.getRawData();  // read-only
-Span<uint8> writable    = image.getRawData();  // mutable
-
-// Direct access to the underlying pixel data object
-ImagePixelData& data = image.getPixelData();
-size_t rowBytes = (size_t) data.getWidth() * data.getPixelFormat() ... // via stride
+Span<uint8> writable = pixels.getRawData();
+size_t rowBytes = static_cast<size_t> (pixels.getWidth()) * pixels.getPixelStride();
 ```
 
-`ImagePixelData` is move-only and reference-counted; an `Image` shares it via a
-`Ptr`. To get an independent CPU copy, use `duplicate()`:
+For a CPU-backed `Image`, C++ `getPixelData()` borrows a reference, while
+`getPixelDataPtr()` returns an owning handle that can outlive the image.
+The handle is null for an empty or GPU-only image. Python `image.getPixelData()`
+returns an owning handle. To copy rather than share an image's pixels:
 
 ```cpp
 Image copy = image.duplicate();  // deep CPU copy (does NOT copy any GPU texture)

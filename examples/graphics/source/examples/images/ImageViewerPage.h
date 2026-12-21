@@ -255,11 +255,20 @@ private:
         bool infinite = reader->getLoopCount() == 0;
         bool hasAnimation = animationIsAnimated && animationFrameCount > 1;
 
+        auto result = hasAnimation ? reader->readFrame (0) : reader->readImage();
+        currentImage = yup::Image::fromPixelData (std::move (result.pixels), std::move (result.metadata));
+        if (! currentImage.isValid())
+        {
+            animationIsAnimated = false;
+            animationFrameCount = 0;
+            updateStatus ("Failed to decode: " + file.getFileName());
+            updateAnimationControls();
+            repaint();
+            return;
+        }
+
         if (hasAnimation)
         {
-            // Animated: keep the reader, decode frames on-demand into a reusable buffer.
-            currentImage = yup::Image (w, h, reader->pixelFormat);
-
             animationFrameDelays.clear();
             for (int fi = 0; fi < animationFrameCount; ++fi)
                 animationFrameDelays.push_back (reader->getFrameDelayMs (fi));
@@ -271,11 +280,6 @@ private:
 
             imageFormatReader = std::move (reader);
 
-            // Decode frame 0 directly into currentImage's buffer.
-            bool ok = imageFormatReader->readFrame (0, currentImage);
-            if (ok)
-                currentImage.invalidateTexture();
-
             updateStatus (yup::String ("Loaded ") + format + ": "
                           + yup::String (animationFrameCount) + " frames, "
                           + yup::String (w) + "x" + yup::String (h)
@@ -283,9 +287,6 @@ private:
         }
         else
         {
-            // Still image: use readImage() directly — no reader kept.
-            currentImage = reader->readImage();
-
             animationIsAnimated = false;
             animationFrameCount = 1;
             animationPlaying = false;
@@ -304,6 +305,9 @@ private:
 
     void saveImageToFile (const yup::File& file)
     {
+        if (! currentImage.isValid())
+            return;
+
         auto writer = formatManager.createWriterFor (file, yup::PixelFormat::RGBA);
         if (writer == nullptr)
         {
@@ -331,7 +335,7 @@ private:
                     return;
                 }
 
-                if (! writer->writeFrame (frame, animationFrameDelays[static_cast<size_t> (fi)]))
+                if (! writer->writeFrame (frame.getPixelData(), animationFrameDelays[static_cast<size_t> (fi)]))
                 {
                     updateStatus ("Failed to write frame " + yup::String (fi) + " for " + format);
                     return;
@@ -350,7 +354,7 @@ private:
         }
         else
         {
-            if (! writer->writeImage (currentImage))
+            if (! writer->writeImage (currentImage.getPixelData(), currentImage.getMetadata()))
             {
                 updateStatus ("Failed to write " + format);
                 return;
@@ -379,7 +383,14 @@ private:
     bool renderFrameInto (int frameIndex, yup::Image& dest)
     {
         if (imageFormatReader != nullptr)
-            return imageFormatReader->readFrame (frameIndex, dest);
+        {
+            yup::ImageFormatReader::ReadResult result { dest.getPixelDataPtr(), {} };
+            if (! imageFormatReader->readFrame (frameIndex, result))
+                return false;
+
+            dest = yup::Image::fromPixelData (std::move (result.pixels), std::move (result.metadata));
+            return dest.isValid();
+        }
 
         if (isDefaultAnimation)
             return renderDefaultFrame (frameIndex, dest);

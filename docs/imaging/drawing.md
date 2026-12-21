@@ -3,6 +3,34 @@
 Once you have an `Image`, drawing it is a single `Graphics` call. Images can be
 CPU-backed, GPU-backed, or both - YUP uploads and caches a GPU texture as needed.
 
+## Wrapping decoded pixels
+
+In `yup_graphics`, `Image::fromPixelData` shares an `ImagePixelData::Ptr`
+without copying pixels or uploading a texture. Null or empty storage produces
+an invalid image. Metadata is optional and can differ between images sharing
+the same pixels:
+
+```cpp
+auto decoded = reader->readImage();
+auto image = Image::fromPixelData (decoded.pixels, decoded.metadata);
+if (image.isValid())
+    g.drawImage (image, targetArea);
+```
+
+In Python, after checking that `decoded` is not `None`, use
+`image = yup.Image.fromPixelData(decoded.pixels, decoded.metadata)`.
+`image.getPixelData()` returns the shared pixels, not a copy.
+
+For playback, keep a `ReadResult` and rewrap it after a successful read.
+This picks up a replacement buffer and drops the previous texture even when
+the reader reused the same pixels:
+
+```cpp
+ImageFormatReader::ReadResult frame { image.getPixelDataPtr(), image.getMetadata() };
+if (reader->readFrame (frameIndex, frame))
+    image = Image::fromPixelData (frame.pixels, frame.metadata);
+```
+
 ## Basic drawing
 
 Inside a `Component::paint` (or any `Graphics` scope):

@@ -40,6 +40,10 @@
 #include "../bindings/yup_YupDataModel_bindings.h"
 #endif
 
+#if YUP_MODULE_AVAILABLE_yup_image_formats
+#include "../bindings/yup_YupImage_bindings.h"
+#endif
+
 #if YUP_MODULE_AVAILABLE_yup_graphics
 #include "../bindings/yup_YupGraphics_bindings.h"
 #endif
@@ -118,6 +122,10 @@ PYBIND11_MODULE (YUP_PYTHON_MODULE_NAME, m)
 
 #if YUP_MODULE_AVAILABLE_yup_data_model
     yup::Bindings::registerYupDataModelBindings (m);
+#endif
+
+#if YUP_MODULE_AVAILABLE_yup_image_formats
+    yup::Bindings::registerYupImageBindings (m);
 #endif
 
 #if YUP_MODULE_AVAILABLE_yup_graphics

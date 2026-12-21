@@ -19,4 +19,6 @@
   ==============================================================================
 */
 
+#if YUP_MODULE_AVAILABLE_yup_audio_devices
 #include "bindings/yup_YupAudioDevices_bindings.cpp"
+#endif

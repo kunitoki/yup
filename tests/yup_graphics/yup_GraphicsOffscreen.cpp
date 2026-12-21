@@ -2498,6 +2498,24 @@ TEST_F (GraphicsDrawCallTests, CommitToImageAdoptsTheTargetTextureWithoutARender
     EXPECT_NE (image.getGpuTexture(), nullptr);
 }
 
+TEST_F (GraphicsDrawCallTests, RebindingSharedPixelsDropsThePreviousTexture)
+{
+    device->setNextOffscreenTarget (targetWithTexture());
+    Image image (size, size);
+    {
+        Graphics g (*context, image);
+        ASSERT_TRUE (g.commitToImage());
+    }
+    ASSERT_NE (image.getGpuTexture(), nullptr);
+
+    auto pixels = image.getPixelDataPtr();
+    ASSERT_NE (pixels, nullptr);
+    pixels->fill (0xffabc123u);
+    image = Image::fromPixelData (pixels);
+    EXPECT_EQ (image.getGpuTexture(), nullptr);
+    EXPECT_EQ (image.getPixel (0, 0), 0xffabc123u);
+}
+
 TEST_F (GraphicsDrawCallTests, CommitToImageFailsWithoutATextureOrCanvas)
 {
     device->setNextOffscreenTarget (targetWithoutTexture());

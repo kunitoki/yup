@@ -161,7 +161,7 @@ Result AnimationFrameExporter::exportToGif (const std::vector<Image>& frames,
         if (! frame.isValid())
             continue;
 
-        if (! gifWriter->writeFrame (frame, frameDelayMs))
+        if (! gifWriter->writeFrame (frame.getPixelData(), frameDelayMs))
             return Result::fail ("Failed to write GIF frame");
     }
 

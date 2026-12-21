@@ -305,7 +305,7 @@ generated code itself.
 - [Compiler and player](command-line.md) - the `generate` mode of the tool.
 - [Bundles](bundle-format.md) - the other way to ship a patch: precompiled
   machine code, loaded while running.
-- [Cmajor patches](../cmajor.md) - the same workflow for a patch written in
+- [Cmajor patches](https://kunitoki.github.io/yup-marketplace/#/module/cmajor) - the same workflow for a patch written in
   Cmajor.
 - [ydsp example](https://github.com/kunitoki/yup/tree/main/examples/ydsp) - a
   small synth as a plugin and a standalone application, the same patch as the

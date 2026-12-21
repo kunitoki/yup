@@ -160,7 +160,7 @@ support fail to load. Files that only use one load without what it changes,
 with a warning naming the extension.
 
 ```{note}
-Images are decoded with the image formats of `yup_graphics`. Link `libpng`,
+Images are decoded by `yup_image_formats`. Link `libpng`,
 `libjpeg` and/or `libwebp` into your target for the textures your assets use;
 a texture whose image can't be decoded is left out with a warning. An
 `EXT_texture_webp` texture falls back to its regular source when WebP isn't

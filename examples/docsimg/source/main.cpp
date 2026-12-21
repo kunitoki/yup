@@ -333,7 +333,7 @@ private:
             return fail (job, "cannot be written to " + file.getFullPathName());
 
         yup::JpegImageFormatWriter writer (stream.release(), image.getPixelFormat(), 0);
-        if (! writer.writeImage (image))
+        if (! writer.writeImage (image.getPixelData(), image.getMetadata()))
             return fail (job, "cannot be encoded");
 
         std::cout << file.getFullPathName() << " " << image.getWidth() << "x" << image.getHeight() << std::endl;

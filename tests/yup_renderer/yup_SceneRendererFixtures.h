@@ -405,20 +405,28 @@ protected:
     /** Loads a baseline image, or returns an invalid image if it is missing. */
     static Image loadBaseline (const String& fileName)
     {
+#if YUP_IMAGE_FORMAT_PNG
         auto stream = getBaselineDirectory().getChildFile (fileName).createInputStream();
         if (stream == nullptr)
             return {};
 
         PngImageFormatReader reader (stream.release());
-        return reader.readImage();
+        auto result = reader.readImage();
+        return Image::fromPixelData (result.pixels, result.metadata);
+#else
+        ignoreUnused (fileName);
+        return {};
+#endif
     }
 
     /** Writes the image when YUP_3D_WRITE_BASELINE=1, into tests/data/yup_3d/baseline. */
     static void writeBaselineIfRequested (const Image& image, const String& platform, const String& sceneName)
     {
+#if YUP_IMAGE_FORMAT_PNG
         if (SystemStats::getEnvironmentVariable ("YUP_3D_WRITE_BASELINE", {}) != "1")
             return;
 
+        ASSERT_TRUE (image.isValid());
         const auto file = getBaselineDirectory().getChildFile (platform + "_" + sceneName + ".png");
         file.getParentDirectory().createDirectory();
         file.deleteFile();
@@ -427,7 +435,10 @@ protected:
         ASSERT_TRUE (stream->openedOk()) << file.getFullPathName();
 
         PngImageFormatWriter writer (stream.release(), PixelFormat::RGBA);
-        ASSERT_TRUE (writer.writeImage (image)) << file.getFullPathName();
+        ASSERT_TRUE (writer.writeImage (image.getPixelData(), image.getMetadata())) << file.getFullPathName();
+#else
+        ignoreUnused (image, platform, sceneName);
+#endif
     }
 
     /** The region beside the small plate, where its shadow falls, is clearly darker than the lit big plate. */

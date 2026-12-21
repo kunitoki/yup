@@ -240,7 +240,7 @@ declared for clarity and tooling via the `optionalDeps:` field.
 | Scope | Declaration field | Runtime mechanism | Example |
 | ----- | ----------------- | ----------------- | ------- |
 | Required | `dependencies:` | always linked | `yup_graphics` always depends on `yup_core` |
-| Optional | `optionalDeps:` | `#if YUP_MODULE_AVAILABLE_<name>` | `yup_graphics` gains PNG support when `libpng` is linked |
+| Optional | `optionalDeps:` | `#if YUP_MODULE_AVAILABLE_<name>` | `yup_image_formats` gains PNG support when `libpng` is linked |
 
 ```{note}
 `optionalDeps:` is advisory: the build system parses it but does **not** link
