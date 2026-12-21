@@ -220,7 +220,11 @@ public:
 
             auto reader = formatManager.createReaderFor (file);
 
-            return reader != nullptr ? reader->readImage() : yup::Image();
+            if (reader == nullptr)
+                return {};
+
+            auto result = reader->readImage();
+            return yup::Image::fromPixelData (std::move (result.pixels), std::move (result.metadata));
         }
 
         yup::Image logo;

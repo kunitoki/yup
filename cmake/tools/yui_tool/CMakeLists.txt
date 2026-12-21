@@ -42,6 +42,7 @@ set (yup_modules
     yup_simd
     yup_shading
     yup_rhi
+    yup_image_formats
     yup_graphics
     yup_gui
     yup_gui_theme
