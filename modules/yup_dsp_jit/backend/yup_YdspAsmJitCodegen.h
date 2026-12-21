@@ -302,7 +302,6 @@ protected:
 
     /** Adds a compile-time byte offset to a 64-bit GP pointer: dst = src + imm. */
     virtual void emitAddPointerImm (const YdspGp& dst, const YdspGp& src, int32_t imm) = 0;
-    virtual void roundFloat (const YdspFp& reg, int mode) = 0;
     virtual void intBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) = 0;
     virtual void emitSaturatingIntBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) = 0;
     YdspGp integerSaturationLimit (const YdspGp& a, const YdspGp& b, bool multiply);

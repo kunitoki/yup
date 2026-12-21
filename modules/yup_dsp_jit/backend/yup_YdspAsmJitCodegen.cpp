@@ -3211,15 +3211,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitFloatArithmetic (const YdspIrFunction&, 
 
             return true;
 
-        case YdspIrOp::modF:
-        {
-            floatBinary (YdspIrOp::divF, fp (inst.result), fp (inst.a), fp (inst.b));
-            roundFloat (fp (inst.result), 3);
-            floatBinary (YdspIrOp::mulF, fp (inst.result), fp (inst.result), fp (inst.b));
-            floatBinary (YdspIrOp::subF, fp (inst.result), fp (inst.a), fp (inst.result));
-            return true;
-        }
-
         case YdspIrOp::negF:
         case YdspIrOp::absF:
         case YdspIrOp::sqrtF:

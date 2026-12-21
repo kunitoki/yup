@@ -62,7 +62,6 @@ int scheduleLatencyOf (YdspIrOp op) noexcept
         case YdspIrOp::sqrtF:
             return 10;
 
-        case YdspIrOp::modF:
         case YdspIrOp::divI:
         case YdspIrOp::modI:
             return 12;

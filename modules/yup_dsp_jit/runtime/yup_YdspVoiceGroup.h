@@ -119,6 +119,9 @@ public:
     /** Forgets a key of mono mode. Returns false when it was not held down. */
     bool removeHeldNote (NoteKey noteId, int eventInputIndex) noexcept;
 
+    /** Updates the bend for a later mono fallback. Returns false for an unknown key. */
+    bool updateHeldBend (NoteKey noteId, int eventInputIndex, float bend) noexcept;
+
     /** Returns the index of the held key that sounds in mono mode, or -1 without one. */
     int chooseHeldNote() const noexcept;
 
@@ -141,6 +144,8 @@ public:
     std::vector<int> members; // runtime node indices sharing these voices
 
 private:
+    int findHeldNote (NoteKey noteId, int eventInputIndex) const noexcept;
+
     static constexpr int maxHeldNotes = 16;
 
     std::vector<Voice> voices;

@@ -1070,27 +1070,6 @@ void YdspAsmJitCodegenARM64::emitAddPointerImm (const YdspGp& dst, const YdspGp&
     cc->add (dst, src, tmp);
 }
 
-void YdspAsmJitCodegenARM64::roundFloat (const YdspFp& reg, int mode)
-{
-    switch (mode)
-    {
-        case 0:
-            cc->frintn (reg, reg);
-            break; // nearest
-        case 1:
-            cc->frintm (reg, reg);
-            break; // floor
-        case 2:
-            cc->frintp (reg, reg);
-            break; // ceil
-        case 3:
-            cc->frintz (reg, reg);
-            break; // trunc
-        default:
-            break;
-    }
-}
-
 void YdspAsmJitCodegenARM64::emitSaturatingIntBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB)
 {
     jassert (op == YdspIrOp::addI || op == YdspIrOp::subI || op == YdspIrOp::mulI);

@@ -538,6 +538,9 @@ void YdspEventRouter::dispatchEvent (const Node::RoutedEventEdge& route, YdspEve
         case YdspEventShape::pressure:
         case YdspEventShape::slide:
         {
+            const bool bendStored = shape == YdspEventShape::pitchBend && group.voiceMode == YdspVoiceMode::mono
+                                 && group.updateHeldBend (noteId, eventInputIndex, payload.bend);
+
             if (! handlesShape (node, eventInputIndex, shape))
                 break;
 
@@ -545,7 +548,8 @@ void YdspEventRouter::dispatchEvent (const Node::RoutedEventEdge& route, YdspEve
 
             if (voice < 0)
             {
-                droppedEventCount.fetch_add (1, std::memory_order_relaxed);
+                if (! bendStored)
+                    droppedEventCount.fetch_add (1, std::memory_order_relaxed);
                 break;
             }
 

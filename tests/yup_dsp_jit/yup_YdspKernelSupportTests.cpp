@@ -210,8 +210,8 @@ TEST_F (YdspKernelSupportTests, FusedMultiplyAddPreservesMidpointResidual)
 TEST_F (YdspKernelSupportTests, FmodPreservesWrapBoundariesAndFallbacks)
 {
     const auto inf = std::numeric_limits<float>::infinity();
-    for (const auto x : { -6.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, 5.0f, std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, inf, std::numeric_limits<float>::quiet_NaN() })
-        for (const auto y : { 3.25f, -3.25f, 0.0f, inf })
+    for (const auto x : { -6.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, 5.0f, std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, 67108864.0f, inf, std::numeric_limits<float>::quiet_NaN() })
+        for (const auto y : { 3.0f, 3.25f, -3.25f, 0.0f, inf })
             for (const auto fast : { 0, 1 })
             {
                 const auto expected = std::fmod (x, y);
@@ -225,8 +225,6 @@ TEST_F (YdspKernelSupportTests, FmodPreservesWrapBoundariesAndFallbacks)
 
 TEST_F (YdspKernelSupportTests, FloatHelpersFollowTheLanguage)
 {
-    EXPECT_EQ (1.5f, ydsp_mod_f32 (7.5f, 2.0f));
-    EXPECT_EQ (-1.5f, ydsp_mod_f32 (-7.5f, 2.0f));
     EXPECT_EQ (1.0f, ydsp_sign_f32 (3.0f));
     EXPECT_EQ (-1.0f, ydsp_sign_f32 (-3.0f));
     EXPECT_EQ (0.0f, ydsp_sign_f32 (0.0f));

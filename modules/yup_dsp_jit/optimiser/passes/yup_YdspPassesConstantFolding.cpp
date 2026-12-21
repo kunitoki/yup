@@ -253,6 +253,14 @@ private:
         return id >= 0 && static_cast<size_t> (id) < constants.size() ? constants[static_cast<size_t> (id)] : unknown;
     }
 
+    double roundToStorage (int id, double value) const
+    {
+        if (static_cast<size_t> (id) < fn.valueTypes.size() && fn.valueTypes[static_cast<size_t> (id)] == YdspValueType::float32Type)
+            return static_cast<float> (value);
+
+        return value;
+    }
+
     void fold (YdspIrInst& inst)
     {
         if (isConstantOp (inst.op) && inst.result >= 0)
@@ -266,7 +274,7 @@ private:
 
             if (inst.op == YdspIrOp::constF)
             {
-                entry = { true, true, false, inst.fvalue, 0, false };
+                entry = { true, true, false, roundToStorage (inst.result, inst.fvalue), 0, false };
             }
             else if (inst.op == YdspIrOp::constI)
             {
@@ -347,14 +355,7 @@ private:
             result.i = static_cast<int64_t> (result.b);
 
         if (result.isFloat)
-        {
-            // A folded float32 value rounds once to float32 so folded
-            // and unfolded code agree; keeping the double intermediate
-            // would hand the folded build extra precision.
-            if (static_cast<size_t> (inst.result) < fn.valueTypes.size()
-                && fn.valueTypes[static_cast<size_t> (inst.result)] == YdspValueType::float32Type)
-                result.f = static_cast<float> (result.f);
-        }
+            result.f = roundToStorage (inst.result, result.f);
         else if (! result.isBool && isInt32)
         {
             // Consumers must see the same signed value as a 32-bit register.
@@ -498,9 +499,6 @@ private:
             case YdspIrOp::divF:
                 result = { true, true, false, a.f / b.f };
                 break;
-            case YdspIrOp::modF:
-                result = { true, true, false, std::fmod (a.f, b.f) };
-                break;
             case YdspIrOp::negF:
                 result = { true, true, false, -a.f };
                 break;
@@ -640,7 +638,7 @@ private:
                 break;
             case YdspIrOp::ftoi:
             {
-                const double value = fn.valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float32Type ? static_cast<float> (a.f) : a.f;
+                const double value = a.f;
                 const auto truncated = std::trunc (value);
                 const auto converted = std::isnan (value) ? int64_t { 0 }
                                      : truncated >= -static_cast<double> (intMin) ? intMax
@@ -695,8 +693,11 @@ private:
                 result = { true, true, false, std::fmin (std::fmax (a.f, b.f), c.f) };
                 break;
             case YdspIrOp::lerpF:
-                result = { true, true, false, a.f + (b.f - a.f) * c.f };
+            {
+                const auto delta = roundToStorage (inst.result, b.f - a.f);
+                result = { true, true, false, a.f + roundToStorage (inst.result, delta * c.f) };
                 break;
+            }
             case YdspIrOp::fmaF:
                 result = { true, true, false, std::fma (static_cast<float> (a.f), static_cast<float> (b.f), static_cast<float> (c.f)) };
                 break;

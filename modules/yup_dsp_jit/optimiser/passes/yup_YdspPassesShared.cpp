@@ -53,7 +53,6 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::subF:
         case YdspIrOp::mulF:
         case YdspIrOp::divF:
-        case YdspIrOp::modF:
         case YdspIrOp::negF:
         case YdspIrOp::addI:
         case YdspIrOp::subI:

@@ -134,21 +134,22 @@ bool YdspVoiceGroup::addHeldNote (const HeldNote& note) noexcept
     return true;
 }
 
-bool YdspVoiceGroup::removeHeldNote (NoteKey noteId, int eventInputIndex) noexcept
+int YdspVoiceGroup::findHeldNote (NoteKey noteId, int eventInputIndex) const noexcept
 {
-    int found = -1;
-
     for (int index = 0; index < numHeldNotes; ++index)
     {
         const auto& note = getHeldNote (index);
 
         if (note.noteId == noteId && note.eventInputIndex == eventInputIndex)
-        {
-            found = index;
-            break;
-        }
+            return index;
     }
 
+    return -1;
+}
+
+bool YdspVoiceGroup::removeHeldNote (NoteKey noteId, int eventInputIndex) noexcept
+{
+    const auto found = findHeldNote (noteId, eventInputIndex);
     if (found < 0)
         return false;
 
@@ -156,6 +157,16 @@ bool YdspVoiceGroup::removeHeldNote (NoteKey noteId, int eventInputIndex) noexce
         heldNotes[static_cast<size_t> (index)] = heldNotes[static_cast<size_t> (index + 1)];
 
     --numHeldNotes;
+    return true;
+}
+
+bool YdspVoiceGroup::updateHeldBend (NoteKey noteId, int eventInputIndex, float bend) noexcept
+{
+    const auto found = findHeldNote (noteId, eventInputIndex);
+    if (found < 0)
+        return false;
+
+    heldNotes[static_cast<size_t> (found)].bend = bend;
     return true;
 }
 

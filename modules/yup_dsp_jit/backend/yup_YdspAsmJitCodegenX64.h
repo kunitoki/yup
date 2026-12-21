@@ -94,7 +94,7 @@ protected:
     void emitBitcastIntToFloat (const YdspFp& dst, const YdspGp& src) override;
     void emitAddPointerImm (const YdspGp& dst, const YdspGp& src, int32_t imm) override;
 
-    void roundFloat (const YdspFp& reg, int mode) override;
+    void roundFloat (const YdspFp& reg, int mode);
     void intBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) override;
     void emitSaturatingIntBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) override;
     void intUnaryNeg (const YdspGp& dst, const YdspGp& src) override;

@@ -1262,7 +1262,9 @@ or AVX2 with FMA). A target without it retains the packed multiply and add,
 because the scalar exact fallback cannot preserve the vector loop shape.
 
 In v1 the arithmetic intrinsics (`sqrt`, `abs`, `min`, `max`, `floor`,
-`ceil`) lower to native instructions. For scalar `float32` phasors, the JIT
+`ceil`) lower to native instructions. Floating `x % y` is equivalent to
+`fmod (x, y)`: the remainder has the sign of `x`, including for zero.
+For scalar `float32` phasors, the JIT
 and generated C11 evaluate `fmod (x, y)` as an exact subtraction when
 `0 < y <= x < 2*y`. Other scalar cases use `libm`. This shortcut works in
 both strict and fast math. Transcendentals (`sin`, `tanh`, `pow`, ...) use
@@ -1542,7 +1544,8 @@ voice at the bend already in effect: for a host note it is the note's total
 pitch-bend at trigger time (in legacy mode the last wheel position on the
 channel, in MPE mode the per-note bend), so a key pressed while the wheel is
 held up starts bent instead of resetting to center. Mono legato continuations
-carry the bend of the note that is now sounding; a note `emit`ted from another
+carry the latest bend of the note that is now sounding, including changes
+while another key had priority. A note `emit`ted from another
 node carries `.bendSemitones == 0` unless the emitter wrote one.
 
 Polyphonic aftertouch is *not* a separate shape: it folds into the affected

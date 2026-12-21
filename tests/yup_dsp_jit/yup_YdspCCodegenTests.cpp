@@ -203,7 +203,6 @@ TEST_F (YdspCCodegenTests, FloatArithmeticIsWrittenForTheWidthOfTheResult)
         { inst (YdspIrOp::divF, 2, 0, 1), { f64, f64, f64 }, "v2 = v0 / v1;" },
         { inst (YdspIrOp::minF, 2, 0, 1), { f32, f32, f32 }, "v2 = ydsp_min_f32 (v0, v1);" },
         { inst (YdspIrOp::maxF, 2, 0, 1), { f64, f64, f64 }, "v2 = ydsp_max_f64 (v0, v1);" },
-        { inst (YdspIrOp::modF, 2, 0, 1), { f32, f32, f32 }, "v2 = ydsp_mod_f32 (v0, v1);" },
         { inst (YdspIrOp::negF, 1, 0), { f32, f32 }, "v1 = -v0;" },
         { inst (YdspIrOp::absF, 1, 0), { f32, f32 }, "v1 = fabsf (v0);" },
         { inst (YdspIrOp::absF, 1, 0), { f64, f64 }, "v1 = fabs (v0);" },

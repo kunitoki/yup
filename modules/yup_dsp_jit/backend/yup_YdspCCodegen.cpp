@@ -895,10 +895,6 @@ private:
                 return true;
             }
 
-            case YdspIrOp::modF:
-                assign (inst, call ("ydsp_mod_" + String (suffix (resultType)), a, b));
-                return true;
-
             case YdspIrOp::negF:
                 assign (inst, lanes ? call (f32x (inst.result) + "_neg", a) : "-" + a);
                 return true;

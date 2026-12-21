@@ -99,7 +99,6 @@ enum class YdspIrOp
     subF,
     mulF,
     divF,
-    modF,
     negF,
 
     // Int arithmetic
@@ -252,7 +251,6 @@ inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
         case YdspIrOp::subF:
         case YdspIrOp::mulF:
         case YdspIrOp::divF:
-        case YdspIrOp::modF:
         case YdspIrOp::negF:
         case YdspIrOp::itof:
         case YdspIrOp::absF:

@@ -1982,6 +1982,68 @@ TEST (YdspJitGraphTests, CopySignPreservesPayloadAndReadsTheSignOfNaNsAndZeros)
     }
 }
 
+TEST (YdspJitGraphTests, FloatingRemainderMatchesFoldedAndLiveOperands)
+{
+    for (bool fastMath : { false, true })
+    {
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        YdspCompiler compiler;
+        auto graph = compilePatch (R"YDSP(
+            processor P {
+                input stream x;
+                input stream float64 d;
+                output stream live, positive, negative;
+                output stream float64 wide;
+                process {
+                    live = x % 3.0;
+                    positive = 67108864.0 % 3.0;
+                    negative = -67108864.0 % 3.0;
+                    wide = d % 3.0;
+                }
+            }
+            graph G { node p = P; input p.x; input p.d; output p.live; output p.positive; output p.negative; output p.wide; }
+        )YDSP", compiler, options);
+        ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+        const float x[] { 67108864.0f, -67108864.0f, -6.0f, 0.0f };
+        const double d[] { 0x1p56, -0x1p56, -6.0, 0.0 };
+        float live[4] {}, positive[4] {}, negative[4] {};
+        double wide[4] {};
+        const YdspInputBuffer inputs[] { Span<const float> (x), Span<const double> (d) };
+        YdspOutputBuffer outputs[] { Span<float> (live), Span<float> (positive), Span<float> (negative), Span<double> (wide) };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 4 }));
+        EXPECT_EQ (1.0f, positive[0]);
+        EXPECT_EQ (-1.0f, negative[0]);
+        for (int i = 0; i < 4; ++i)
+        {
+            EXPECT_EQ (std::fmod (x[i], 3.0f), live[i]);
+            EXPECT_EQ (std::fmod (d[i], 3.0), wide[i]);
+        }
+        EXPECT_TRUE (std::signbit (live[2]));
+        EXPECT_TRUE (std::signbit (wide[2]));
+    }
+}
+
+TEST (YdspJitGraphTests, RoundDistinguishesHalfFromItsFloat64Neighbor)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P { input stream float64 x; output stream float64 y; process { y = round (x); } }
+        graph G { node p = P; input p.x; output p.y; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 5).wasOk());
+    const auto below = std::nextafter (0.5, 0.0);
+    const double x[] { below, -below, 0.5, -0.5, 0x1p52 + 1.0 };
+    double y[5] {};
+    const YdspInputBuffer inputs[] { Span<const double> (x) };
+    YdspOutputBuffer outputs[] { Span<double> (y) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 5 }));
+    for (int i = 0; i < 5; ++i)
+        EXPECT_EQ (std::bit_cast<uint64> (std::round (x[i])), std::bit_cast<uint64> (y[i]));
+}
+
 TEST (YdspJitGraphTests, StrictMulByZeroPreservesTheProductsSignedZero)
 {
     // x * 0.0 is -0.0 for a negative x and NaN for inf/NaN inputs. Under strict
@@ -2977,7 +3039,8 @@ TEST (YdspJitGraphTests, MonoNoteOffOnOneEventInputDoesNotRemoveTheOtherInputsHe
             input event inA;
             input event inB;
             state float pitch;
-            event inA (e: noteOn) { pitch = e.pitch; }
+            state float onsets;
+            event inA (e: noteOn) { pitch = e.pitch + onsets; onsets = onsets + 1.0; }
             event inA (e: noteOff) { pitch = 0.0; }
             event inB (e: noteOn) { pitch = e.pitch + 100.0; }
             event inB (e: noteOff) { pitch = 0.0; }
@@ -3034,8 +3097,20 @@ TEST (YdspJitGraphTests, MonoNoteOffOnOneEventInputDoesNotRemoveTheOtherInputsHe
 
         EXPECT_EQ (yup::YdspProcessResult::ok, runBlock (&inA, nullptr));
 
+        for (int i = 0; i < 10; ++i)
+            EXPECT_FLOAT_EQ (60.0f, output[static_cast<size_t> (i)]) << "A takes priority at " << i;
+
         for (int i = 10; i < 512; ++i)
             EXPECT_FLOAT_EQ (160.0f, output[static_cast<size_t> (i)]) << "B's note survives A's release at " << i;
+    }
+
+    {
+        MidiBuffer inA, inB;
+        inA.addEvent (MidiMessage::noteOn (1, 60, static_cast<uint8> (100)), 0);
+        inB.addEvent (MidiMessage::noteOff (1, 60), 10);
+        EXPECT_EQ (YdspProcessResult::ok, runBlock (&inA, &inB));
+        EXPECT_FLOAT_EQ (61.0f, output[0]);
+        EXPECT_FLOAT_EQ (61.0f, output[10]) << "Releasing B must not retrigger A";
     }
 
     dumpAsmOnFailure (graph);
@@ -8885,6 +8960,38 @@ TEST (YdspJitGraphTests, NoteOnCarriesCurrentPitchBend)
     dumpAsmOnFailure (graph);
 }
 
+TEST (YdspJitGraphTests, MonoFallbackRestoresOnlyTheHeldNotesBend)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Voice {
+            input event notes;
+            output stream out;
+            state float bend;
+            event notes (e: noteOn) { bend = e.bendSemitones; }
+            event notes (e: pitchBend) { bend = e.bendSemitones; }
+            process { out = bend; }
+        }
+        graph G { node v = Voice [[ mode: mono ]]; input v.notes; output v.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 5).wasOk());
+    const YdspNoteEvent notes[] {
+        { YdspEventShape::noteOn, 0, 0, 1, 0, 60.0f, 1.0f },
+        { YdspEventShape::noteOn, 0, 1, 2, 0, 62.0f, 1.0f },
+        { YdspEventShape::pitchBend, 0, 2, 1, 0, 0, 0, -1.0f },
+        { YdspEventShape::pitchBend, 0, 3, 2, 0, 0, 0, 2.0f },
+        { YdspEventShape::noteOff, 0, 4, 2, 0, 62.0f }
+    };
+    std::array<float, 5> samples {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, 5 };
+    request.noteEvents = notes;
+    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_EQ ((std::array<float, 5> { 0.0f, 0.0f, 0.0f, 2.0f, -1.0f }), samples);
+    EXPECT_EQ (0u, graph->getDroppedEventCount());
+}
+
 TEST (YdspJitGraphTests, MonoNoteOnCarriesCurrentPitchBend)
 {
     YdspCompiler compiler;
@@ -8919,12 +9026,13 @@ TEST (YdspJitGraphTests, MonoNoteOnCarriesCurrentPitchBend)
     bentMidi.addEvent (yup::MidiMessage::pitchWheel (1, 16383), 0);
     bentMidi.addEvent (yup::MidiMessage::noteOn (1, 60, static_cast<uint8> (100)), 1);
     bentMidi.addEvent (yup::MidiMessage::noteOn (1, 62, static_cast<uint8> (100)), 50); // legato retrigger
+    bentMidi.addEvent (yup::MidiMessage::pitchWheel (1, 8192), 60);
     bentMidi.addEvent (yup::MidiMessage::noteOff (1, 62, static_cast<uint8> (64)), 80); // falls back to the held 60
 
     runProcess (graph, nullptr, 0, outPtrs, 1, blockSize, &bentMidi);
 
     for (int i = 1; i < blockSize; ++i)
-        EXPECT_FLOAT_EQ (2.0f, output[static_cast<size_t> (i)]) << "mono bent noteOn at " << i;
+        EXPECT_FLOAT_EQ (i < 80 ? 2.0f : 0.0f, output[static_cast<size_t> (i)]) << "mono bent noteOn at " << i;
 
     dumpAsmOnFailure (graph);
 }

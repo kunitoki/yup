@@ -32,7 +32,7 @@ extern "C" void EMSCRIPTEN_KEEPALIVE ydspTransformWasm (YdspKernelContext* ctx, 
 EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes, int numBytes, char* errorBuffer, int errorBufferSize), {
     function roundHalfAwayFromZero (x)
     {
-        return Math.sign (x) * Math.floor (Math.abs (x) + 0.5);
+        return Math.sign (x) * Math.round (Math.abs (x));
     }
 
     function jsFmod (a, b)

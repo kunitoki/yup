@@ -704,7 +704,7 @@ int YdspIrBuilder::lowerBinary (const YdspExpr& expr)
         case YdspOperator::div:
             return emitBinary (isFloat ? YdspIrOp::divF : YdspIrOp::divI, resultType, lhsU, rhsU);
         case YdspOperator::mod:
-            return emitBinary (isFloat ? YdspIrOp::modF : YdspIrOp::modI, resultType, lhsU, rhsU);
+            return emitBinary (isFloat ? YdspIrOp::fmodF : YdspIrOp::modI, resultType, lhsU, rhsU);
 
         case YdspOperator::eq:
             return emitBinary (isFloat ? YdspIrOp::eqF : YdspIrOp::eqI, YdspValueType::boolType, lhsU, rhsU);

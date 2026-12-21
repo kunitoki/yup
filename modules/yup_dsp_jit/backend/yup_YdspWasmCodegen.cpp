@@ -298,12 +298,6 @@ uint32_t packedIntCompareSimdOp (YdspIrOp op) noexcept
 
 #endif
 
-// Round-toward-zero (used by the modF lowering; there is no IR op for it).
-uint8_t floatTruncOpcode (bool is64) noexcept
-{
-    return is64 ? YdspWasmEmitter::opF64Trunc : YdspWasmEmitter::opF32Trunc;
-}
-
 uint8_t intBinaryOpcode (YdspIrOp op, bool is64) noexcept
 {
     switch (op)
@@ -2465,9 +2459,6 @@ private:
 
                 return { inst.a, inst.b, false, true, true };
 
-            case YdspIrOp::modF:
-                return { inst.a, inst.b, false, true, true };
-
             case YdspIrOp::lerpF:
                 return { inst.b, inst.a, false, false, true };
 
@@ -2919,24 +2910,6 @@ private:
                 pushValue (lhs);
                 pushValue (rhs);
                 emitter.op (floatBinaryOpcode (inst.op, is64BitValueType (type)));
-                return true;
-            }
-
-            case YdspIrOp::modF:
-            {
-                const auto type = valueType (inst.result);
-                const bool is64 = is64BitValueType (type);
-
-                // a % b = a + (-trunc(a / b)) * b
-                pushValue (inst.a);
-                pushValue (inst.b);
-                emitter.op (floatBinaryOpcode (YdspIrOp::divF, is64));
-                emitter.op (floatTruncOpcode (is64));
-                emitter.op (floatUnaryOpcode (YdspIrOp::negF, is64));
-                pushValue (inst.b);
-                emitter.op (floatBinaryOpcode (YdspIrOp::mulF, is64));
-                pushValue (inst.a);
-                emitter.op (floatBinaryOpcode (YdspIrOp::addF, is64));
                 return true;
             }
 

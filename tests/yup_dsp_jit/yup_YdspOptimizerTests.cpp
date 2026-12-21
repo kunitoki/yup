@@ -5075,6 +5075,7 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesFloatFunctionsOfSeveralConstan
         double c;
         int numOperands;
         double expected;
+        YdspValueType type = YdspValueType::float64Type;
     };
 
     const Case cases[] {
@@ -5082,9 +5083,12 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesFloatFunctionsOfSeveralConstan
         { YdspIrOp::minF, 3.0, -1.0, 0.0, 2, -1.0 },
         { YdspIrOp::maxF, 3.0, -1.0, 0.0, 2, 3.0 },
         { YdspIrOp::fmodF, 7.5, 2.0, 0.0, 2, 1.5 },
+        { YdspIrOp::fmodF, 16777217.0, 3.0, 0.0, 2, 1.0, YdspValueType::float32Type },
+        { YdspIrOp::fmodF, 16777217.0, 3.0, 0.0, 2, 2.0 },
         { YdspIrOp::atan2F, 1.0, 1.0, 0.0, 2, 0.7853981633974483 },
         { YdspIrOp::clampF, 5.0, 0.0, 2.0, 3, 2.0 },
         { YdspIrOp::lerpF, 2.0, 6.0, 0.25, 3, 3.0 },
+        { YdspIrOp::lerpF, 67108864.0, 1.0, 1.0, 3, 0.0, YdspValueType::float32Type },
         { YdspIrOp::fmaF, 2.0, 3.0, 4.0, 3, 10.0 },
     };
 
@@ -5093,7 +5097,7 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesFloatFunctionsOfSeveralConstan
         YdspDiagnostics diagnostics;
         YdspOptimizer optimizer (diagnostics);
         YdspIrFunction fn;
-        fn.valueTypes = { YdspValueType::float64Type, YdspValueType::float64Type, YdspValueType::float64Type, YdspValueType::float64Type };
+        fn.valueTypes.assign (4, item.type);
         YdspIrBlock block;
         block.insts = {
             ydspInst (YdspIrOp::constF, 0),
@@ -7313,7 +7317,7 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesRemainderClampAndSign)
     instructions = {
         ydspInst (YdspIrOp::constF, 0),
         ydspInst (YdspIrOp::constF, 1),
-        ydspInst (YdspIrOp::modF, 2, 0, 1),
+        ydspInst (YdspIrOp::fmodF, 2, 0, 1),
         ydspInst (YdspIrOp::constI, 3),
         ydspInst (YdspIrOp::constI, 4),
         ydspInst (YdspIrOp::constI, 5),
@@ -7322,8 +7326,8 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesRemainderClampAndSign)
         ydspInst (YdspIrOp::signI, 8, 4),
         ydspInst (YdspIrOp::signI, 9, 5)
     };
-    instructions[0].fvalue = 7.5;
-    instructions[1].fvalue = 2.0;
+    instructions[0].fvalue = -0x1p56;
+    instructions[1].fvalue = 3.0;
     instructions[3].ivalue = -15;
     instructions[4].ivalue = 0;
     instructions[5].ivalue = 10;
@@ -7331,7 +7335,7 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesRemainderClampAndSign)
     ASSERT_TRUE (optimizer.constantFolding (fn));
 
     EXPECT_EQ (YdspIrOp::constF, instructions[2].op);
-    EXPECT_EQ (1.5, instructions[2].fvalue);
+    EXPECT_EQ (-1.0, instructions[2].fvalue);
     EXPECT_EQ (YdspIrOp::constI, instructions[6].op);
     EXPECT_EQ (-15, instructions[6].ivalue);
     EXPECT_EQ (YdspIrOp::constI, instructions[7].op);

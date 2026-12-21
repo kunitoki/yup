@@ -351,8 +351,6 @@ static inline float ydsp_fmod_f32 (float x, float y, int fastMath)
     return fastMath ? fmodf (x, y) : (float) fmod ((double) x, (double) y);
 }
 
-static inline float ydsp_mod_f32 (float a, float b) { return a - truncf (a / b) * b; }
-static inline double ydsp_mod_f64 (double a, double b) { return a - trunc (a / b) * b; }
 static inline float ydsp_sign_f32 (float x) { return (float) ((x > 0.0f) - (x < 0.0f)); }
 static inline double ydsp_sign_f64 (double x) { return (double) ((x > 0.0) - (x < 0.0)); }
 
