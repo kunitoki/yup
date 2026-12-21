@@ -26,9 +26,9 @@
 #pragma clang diagnostic ignored "-W#pragma-messages"
 #endif
 
-#include <pffft_library/pffft.c>
-#include <pffft_library/pffft_common.c>
-#include <pffft_library/pffastconv.c>
+#include <pffft_library/src/pffft.c>
+#include <pffft_library/src/pffft_common.c>
+#include <pffft_library/src/pffastconv.c>
 
 #if __clang__
 #pragma clang diagnostic pop

@@ -259,6 +259,73 @@ protected:
         return true;
     }
 
+    // A pointer into storage at the given offset, in values, from a 64 byte boundary:
+    // 0 is SIMD aligned, 1 is not
+    static SampleType* atAlignmentOffset (std::vector<SampleType>& storage, int offset)
+    {
+        return snapPointerToAlignment (storage.data(), 64) + offset;
+    }
+
+    // Runs every transform with each mix of aligned and unaligned buffers, which a backend
+    // may use in place or stage through its own: the values must not depend on it
+    void expectTransformsToIgnoreBufferAlignment (int size)
+    {
+        ProcessorType processor (size);
+        processor.setScaling (ProcessorType::FFTScaling::asymmetric);
+
+        const int numValues = size * 2;
+
+        std::vector<SampleType> signal (numValues);
+        std::vector<SampleType> realSpectrum (numValues);
+        std::vector<SampleType> packedSpectrum (size);
+        std::vector<SampleType> complexSpectrum (numValues);
+
+        generateRandomComplex (signal.data(), size);
+        computeReferenceRealDFT (signal.data(), realSpectrum.data(), size);
+        computeReferenceComplexDFT (signal.data(), complexSpectrum.data(), size);
+
+        // Asymmetric scaling applies 1/N to the forward transform
+        for (auto* spectrum : { &realSpectrum, &complexSpectrum })
+            for (auto& value : *spectrum)
+                value /= static_cast<SampleType> (size);
+
+        toPacked (realSpectrum.data(), packedSpectrum.data(), size);
+
+        for (const int inputOffset : { 0, 1 })
+        {
+            for (const int outputOffset : { 0, 1 })
+            {
+                std::vector<SampleType> inputStorage (numValues + 32);
+                std::vector<SampleType> outputStorage (numValues + 32);
+
+                SampleType* input = atAlignmentOffset (inputStorage, inputOffset);
+                SampleType* output = atAlignmentOffset (outputStorage, outputOffset);
+
+                SCOPED_TRACE (testing::Message() << "size " << size << ", input offset " << inputOffset << ", output offset " << outputOffset);
+
+                std::copy_n (signal.data(), size, input);
+                processor.performRealFFTForward (input, output);
+                EXPECT_TRUE (areArraysClose (output, realSpectrum.data(), size + 2, tightTolerance)) << "Real forward FFT failed";
+
+                processor.performRealFFTInverse (output, input);
+                EXPECT_TRUE (areArraysClose (input, signal.data(), size, tightTolerance)) << "Real inverse FFT failed";
+
+                processor.performRealFFTForwardPacked (input, output);
+                EXPECT_TRUE (areArraysClose (output, packedSpectrum.data(), size, tightTolerance)) << "Real packed forward FFT failed";
+
+                processor.performRealFFTInversePacked (output, input);
+                EXPECT_TRUE (areArraysClose (input, signal.data(), size, tightTolerance)) << "Real packed inverse FFT failed";
+
+                std::copy_n (signal.data(), numValues, input);
+                processor.performComplexFFTForward (input, output);
+                EXPECT_TRUE (areArraysClose (output, complexSpectrum.data(), numValues, tightTolerance)) << "Complex forward FFT failed";
+
+                processor.performComplexFFTInverse (output, input);
+                EXPECT_TRUE (areArraysClose (input, signal.data(), numValues, tightTolerance)) << "Complex inverse FFT failed";
+            }
+        }
+    }
+
     std::mt19937 generator;
     static constexpr SampleType defaultTolerance = SampleType (1e-3);
     static constexpr SampleType tightTolerance = std::is_same_v<SampleType, double> ? SampleType (1e-9) : SampleType (1e-4);
@@ -440,9 +507,24 @@ TEST_F (FFTProcessorValidation, ComplexInverseTransformAccuracy)
         << "Complex inverse FFT roundtrip failed for size " << size;
 }
 
+#if ! YUP_ASSERTIONS_ENABLED_OR_LOGGED
+TEST_F (FFTProcessorValidation, InvalidSizeKeepsTheCurrentTransform)
+{
+    ProcessorType processor (ProcessorType::maxFftSize * 2);
+    EXPECT_EQ (512, processor.getSize());
+
+    processor.setSize (1 << 17);
+    for (const int invalidSize : { 32, 131073, ProcessorType::maxFftSize * 2 })
+    {
+        processor.setSize (invalidSize);
+        EXPECT_EQ (1 << 17, processor.getSize());
+    }
+}
+#endif
+
 TEST_F (FFTProcessorValidation, RealRoundtripConsistency)
 {
-    for (int order = 6; order <= 8; ++order)
+    for (int order : { 6, 7, 8, 17, 20 })
     {
         const int size = 1 << order;
         ProcessorType processor (size);
@@ -465,7 +547,7 @@ TEST_F (FFTProcessorValidation, RealRoundtripConsistency)
 
 TEST_F (FFTProcessorValidation, ComplexRoundtripConsistency)
 {
-    for (int order = 6; order <= 8; ++order)
+    for (int order : { 6, 7, 8, 17, 20 })
     {
         const int size = 1 << order;
         ProcessorType processor (size);
@@ -791,6 +873,12 @@ TEST_F (FFTProcessorValidation, RealPackedTransformsWorkInPlace)
     }
 }
 
+TEST_F (FFTProcessorValidation, TransformsIgnoreBufferAlignment)
+{
+    for (int size : { 64, 512 })
+        expectTransformsToIgnoreBufferAlignment (size);
+}
+
 TEST_F (FFTProcessorValidation, PackedMultiplyIsCircularConvolution)
 {
     for (int size : { 64, 256 })
@@ -923,7 +1011,7 @@ TEST_F (FFTProcessorDoubleValidation, RealForwardTransformAccuracy)
 
 TEST_F (FFTProcessorDoubleValidation, RealRoundtripConsistency)
 {
-    for (int order = 6; order <= 9; ++order)
+    for (int order : { 6, 7, 8, 9, 17, 20 })
     {
         const int size = 1 << order;
         ProcessorType processor (size);
@@ -945,7 +1033,7 @@ TEST_F (FFTProcessorDoubleValidation, RealRoundtripConsistency)
 
 TEST_F (FFTProcessorDoubleValidation, ComplexRoundtripConsistency)
 {
-    for (int order = 6; order <= 9; ++order)
+    for (int order : { 6, 7, 8, 9, 17, 20 })
     {
         const int size = 1 << order;
         ProcessorType processor (size);
@@ -1133,6 +1221,12 @@ TEST_F (FFTProcessorDoubleValidation, RealPackedHandlesUnalignedBuffers)
         EXPECT_TRUE (areArraysClose (restored, input, size, tightTolerance))
             << "Unaligned double real packed inverse FFT failed for size " << size;
     }
+}
+
+TEST_F (FFTProcessorDoubleValidation, TransformsIgnoreBufferAlignment)
+{
+    for (int size : { 64, 512 })
+        expectTransformsToIgnoreBufferAlignment (size);
 }
 
 TEST_F (FFTProcessorDoubleValidation, PackedMultiplyIsCircularConvolution)
