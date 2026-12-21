@@ -86,6 +86,13 @@ PFFTAlignedBuffer<SampleType> makePFFTAlignedBuffer (size_t numElements)
     return PFFTAlignedBuffer<SampleType> (static_cast<SampleType*> (pffft_aligned_malloc (numBytes)));
 }
 
+/** @internal Returns true if PFFFT can operate on the buffer directly: all its backends accept one aligned to a SIMD vector of four values. */
+template <typename SampleType>
+bool isPFFTAligned (const SampleType* buffer) noexcept
+{
+    return (reinterpret_cast<pointer_sized_uint> (buffer) & (4 * sizeof (SampleType) - 1)) == 0;
+}
+
 } // namespace detail
 
 template <typename SampleType>
@@ -111,8 +118,8 @@ public:
             complexSetup = pffft_new_setup (this->fftSize, PFFFT_COMPLEX);
         }
 
-        // PFFFT only accepts SIMD aligned buffers, so every transform is staged through
-        // buffers owned by this engine instead of touching the caller's memory directly.
+        // PFFFT only accepts SIMD aligned buffers, so the caller's ones that are not
+        // are staged through buffers owned by this engine.
         const auto bufferSize = static_cast<size_t> (this->fftSize) * 2;
 
         inputBuffer = detail::makePFFTAlignedBuffer<SampleType> (bufferSize);
@@ -153,15 +160,11 @@ public:
 
     void performRealFFTForward (const SampleType* realInput, SampleType* complexOutput) override
     {
-        std::copy_n (realInput, this->fftSize, inputBuffer.get());
-
-        performTransform<TransformKind::real> (PFFFT_FORWARD);
+        performTransform<TransformKind::real> (realInput, complexOutput, PFFFT_FORWARD);
 
         // PFFFT packed: [DC_real, Nyquist_real, bin1_real, bin1_imag, bin2_real, bin2_imag, ...]
         // Standard:     [DC_real, DC_imag, bin1_real, bin1_imag, ..., Nyquist_real, Nyquist_imag]
-        std::copy_n (outputBuffer.get(), this->fftSize, complexOutput);
-
-        complexOutput[this->fftSize] = outputBuffer[1];    // Nyquist real (from packed[1])
+        complexOutput[this->fftSize] = complexOutput[1];   // Nyquist real (from packed[1])
         complexOutput[this->fftSize + 1] = SampleType (0); // Nyquist imaginary (always 0)
         complexOutput[1] = SampleType (0);                 // DC imaginary (always 0)
     }
@@ -174,45 +177,27 @@ public:
         inputBuffer[1] = complexInput[this->fftSize]; // Nyquist real (to packed[1])
         std::memcpy (inputBuffer.get() + 2, complexInput + 2, static_cast<size_t> (this->fftSize - 2) * sizeof (SampleType));
 
-        performTransform<TransformKind::real> (PFFFT_BACKWARD);
-
-        std::copy_n (outputBuffer.get(), this->fftSize, realOutput);
+        performTransform<TransformKind::real> (inputBuffer.get(), realOutput, PFFFT_BACKWARD);
     }
 
     void performRealFFTForwardPacked (const SampleType* realInput, SampleType* packedOutput) override
     {
-        std::copy_n (realInput, this->fftSize, inputBuffer.get());
-
-        performTransform<TransformKind::real> (PFFFT_FORWARD);
-
-        std::copy_n (outputBuffer.get(), this->fftSize, packedOutput);
+        performTransform<TransformKind::real> (realInput, packedOutput, PFFFT_FORWARD);
     }
 
     void performRealFFTInversePacked (const SampleType* packedInput, SampleType* realOutput) override
     {
-        std::copy_n (packedInput, this->fftSize, inputBuffer.get());
-
-        performTransform<TransformKind::real> (PFFFT_BACKWARD);
-
-        std::copy_n (outputBuffer.get(), this->fftSize, realOutput);
+        performTransform<TransformKind::real> (packedInput, realOutput, PFFFT_BACKWARD);
     }
 
     void performComplexFFTForward (const SampleType* complexInput, SampleType* complexOutput) override
     {
-        std::copy_n (complexInput, this->fftSize * 2, inputBuffer.get());
-
-        performTransform<TransformKind::complex> (PFFFT_FORWARD);
-
-        std::copy_n (outputBuffer.get(), this->fftSize * 2, complexOutput);
+        performTransform<TransformKind::complex> (complexInput, complexOutput, PFFFT_FORWARD);
     }
 
     void performComplexFFTInverse (const SampleType* complexInput, SampleType* complexOutput) override
     {
-        std::copy_n (complexInput, this->fftSize * 2, inputBuffer.get());
-
-        performTransform<TransformKind::complex> (PFFFT_BACKWARD);
-
-        std::copy_n (outputBuffer.get(), this->fftSize * 2, complexOutput);
+        performTransform<TransformKind::complex> (complexInput, complexOutput, PFFFT_BACKWARD);
     }
 
     String getBackendName() const override { return "PFFFT"; }
@@ -224,16 +209,30 @@ private:
         complex
     };
 
-    // Runs a transform using the aligned buffers owned by this engine
+    // Runs a transform directly on the buffers that are SIMD aligned, staging the others
+    // through the aligned buffers owned by this engine
     template <TransformKind kind>
-    void performTransform (pffft_direction_t direction)
+    void performTransform (const SampleType* input, SampleType* output, pffft_direction_t direction)
     {
+        const auto numValues = kind == TransformKind::real ? this->fftSize : this->fftSize * 2;
+
+        if (! detail::isPFFTAligned (input))
+        {
+            std::copy_n (input, numValues, inputBuffer.get());
+            input = inputBuffer.get();
+        }
+
+        auto* const alignedOutput = detail::isPFFTAligned (output) ? output : outputBuffer.get();
+
         if constexpr (std::is_same_v<SampleType, double>)
             pffftd_transform_ordered (kind == TransformKind::real ? realSetupD : complexSetupD,
-                                      inputBuffer.get(), outputBuffer.get(), workBuffer.get(), direction);
+                                      input, alignedOutput, workBuffer.get(), direction);
         else
             pffft_transform_ordered (kind == TransformKind::real ? realSetup : complexSetup,
-                                     inputBuffer.get(), outputBuffer.get(), workBuffer.get(), direction);
+                                     input, alignedOutput, workBuffer.get(), direction);
+
+        if (alignedOutput != output)
+            std::copy_n (alignedOutput, numValues, output);
     }
 
     PFFFT_Setup* realSetup = nullptr;
@@ -1019,7 +1018,14 @@ void FFTProcessor<SampleType>::setScaling (FFTScaling newScaling) noexcept
 template <typename SampleType>
 void FFTProcessor<SampleType>::setSize (int newSize)
 {
-    jassert (isPowerOfTwo (newSize) && newSize >= 64 && newSize <= 65536);
+    if (newSize < minFftSize || newSize > maxFftSize || ! isPowerOfTwo (newSize))
+    {
+        jassertfalse;
+        if (fftSize > 0)
+            return;
+
+        newSize = 512;
+    }
 
     if (newSize != fftSize)
     {
