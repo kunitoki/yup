@@ -130,6 +130,17 @@ public:
     /** Returns a mutable reference to ImagePixelData. */
     ImagePixelData& getPixelData() noexcept;
 
+    /** Returns an owning handle to the shared pixels, or nullptr for an invalid image.
+        After editing shared pixels, call invalidateTexture() on images that display them.
+    */
+    ImagePixelData::Ptr getPixelDataPtr() const noexcept { return pixelData; }
+
+    /** Shares CPU pixels and optional metadata without copying or uploading them.
+        Null or empty pixels produce an invalid image. Metadata belongs to the image,
+        so different images can share pixels but have different metadata.
+    */
+    static Image fromPixelData (ImagePixelData::Ptr pixels, ImageMetadata::Ptr metadata = {});
+
     /** Returns a pointer to the raw pixel data. */
     Span<const uint8> getRawData() const noexcept;
 

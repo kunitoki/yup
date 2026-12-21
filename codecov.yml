@@ -42,6 +42,7 @@ coverage:
           - yup_gui_markup
           - yup_gui_theme
           - yup_gui_widgets
+          - yup_image_formats
           - yup_javascript
           - yup_python
           - yup_renderer
@@ -83,6 +84,7 @@ flags:
   yup_gui_markup:            { paths: [modules/yup_gui_markup/], carryforward: true }
   yup_gui_theme:             { paths: [modules/yup_gui_theme/], carryforward: true }
   yup_gui_widgets:           { paths: [modules/yup_gui_widgets/], carryforward: true }
+  yup_image_formats:         { paths: [modules/yup_image_formats/], carryforward: true }
   yup_javascript:            { paths: [modules/yup_javascript/], carryforward: true }
   yup_python:                { paths: [modules/yup_python/], carryforward: true }
   yup_renderer:              { paths: [modules/yup_renderer/], carryforward: true }

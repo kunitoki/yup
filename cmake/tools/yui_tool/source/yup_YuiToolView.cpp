@@ -543,5 +543,5 @@ bool encodeYuiToolPng (const Image& image, MemoryBlock& data)
 
     // The writer owns the stream, which trims the block to what was written when it goes
     PngImageFormatWriter writer (new MemoryOutputStream (data, false), image.getPixelFormat());
-    return writer.writeImage (image);
+    return writer.writeImage (image.getPixelData(), image.getMetadata());
 }
