@@ -38,7 +38,7 @@ public:
 
     JobStatus runJob() override
     {
-        ++runCount;
+        started.signal();
 
         while (! shouldExit() && ! shouldFinish.load())
             Thread::sleep (10);
@@ -51,10 +51,10 @@ public:
         shouldFinish = true;
     }
 
-    int getRunCount() const { return runCount.load(); }
+    bool waitForStart() const { return started.wait (2000); }
 
 private:
-    std::atomic<int> runCount { 0 };
+    WaitableEvent started;
     std::atomic<bool> shouldFinish { false };
 };
 
@@ -512,14 +512,12 @@ TEST_F (ThreadPoolTests, ConcurrentJobsThreadSafety)
 
 TEST_F (ThreadPoolTests, RemoveJobWhileRunning)
 {
-    ThreadPool pool (1);
     TestJob job ("LongRunningJob");
+    ThreadPool pool (1);
 
     pool.addJob (&job, false);
 
-    // Give job time to start running
-    Thread::sleep (100);
-
+    ASSERT_TRUE (job.waitForStart());
     EXPECT_TRUE (job.isRunning());
 
     // Remove with interrupt and reasonable timeout
