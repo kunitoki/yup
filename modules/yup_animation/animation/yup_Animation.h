@@ -137,7 +137,7 @@ public:
     Result saveToFile (const File& destination, bool prettyPrint = true) const;
 
 private:
-    AnimationComposition::Ptr composition_;
+    AnimationComposition::Ptr composition;
 };
 
 } // namespace yup

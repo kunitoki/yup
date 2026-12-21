@@ -541,7 +541,8 @@ Column {
   end.
 - **`speed`** and **`loop`** are applied before `playing`, whatever the order
   they are written in: a model asked to play backwards from its start plays
-  from the end of its clip.
+  from the end of its clip, even when looping. Selecting another clip while
+  playing backwards shows its last pose immediately.
 - **`duration`** and **`clips`** are read: `maximum: lamp.duration`,
   `ComboBox { items: lamp.clips; }`. A model has no clip while its file is
   [being loaded](#assets-and-hot-reload): `clips` is empty and `duration` and

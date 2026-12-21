@@ -143,7 +143,7 @@ private:
     LottieLoadOptions options;
     String errorMessage;
     HashMap<String, Easing> interpolatorCache;
-    float frameRate_ = 60.0f;
+    float frameRate = 60.0f;
 };
 
 } // namespace yup

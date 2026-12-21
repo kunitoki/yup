@@ -59,7 +59,8 @@ Image AnimationFrameExporter::renderFrame (const Animation& anim,
     {
         Graphics g (context, img, 0x00000000u);
         anim.renderFrame (g, frameNo, { 0.0f, 0.0f, (float) sz.getWidth(), (float) sz.getHeight() }, Fitting::scaleToFit, Justification::center, &renderResources);
-        g.readPixelsToImage();
+        if (! g.readPixelsToImage() && context.isGpuAvailable())
+            return {};
     }
 
     return img;
@@ -72,18 +73,26 @@ ResultValue<std::vector<Image>> AnimationFrameExporter::renderAllFrames (const A
         return makeResultValueFail ("Animation is not valid");
 
     const float totalFrames = anim.totalFrames();
-    if (totalFrames <= 0.0f)
+    if (! std::isfinite (totalFrames) || totalFrames <= 0.0f)
         return makeResultValueFail ("Animation has no frames");
+    if (totalFrames >= static_cast<float> (std::numeric_limits<int>::max()))
+        return makeResultValueFail ("Animation has too many frames");
 
     const Size<int> sz = resolveTargetSize (anim, targetSize);
     if (sz.getWidth() <= 0 || sz.getHeight() <= 0)
         return makeResultValueFail ("Invalid target size");
 
+    const auto firstFrame = anim.getComposition()->startFrame;
+    const auto frameCount = static_cast<int> (std::ceil (totalFrames));
     std::vector<Image> frames;
-    frames.reserve ((size_t) totalFrames);
+    frames.reserve (static_cast<size_t> (frameCount));
 
-    for (float f = 0.0f; f < totalFrames; f += 1.0f)
-        frames.push_back (renderFrame (anim, f, sz));
+    for (int i = 0; i < frameCount; ++i)
+    {
+        frames.push_back (renderFrame (anim, firstFrame + static_cast<float> (i), sz));
+        if (! frames.back().isValid())
+            return makeResultValueFail ("Failed to render animation frame");
+    }
 
     return makeResultValueOk (std::move (frames));
 }
@@ -98,24 +107,15 @@ Result AnimationFrameExporter::exportToGif (const Animation& anim,
     if (! anim.isValid())
         return Result::fail ("Animation is not valid");
 
-    const float totalFrames = anim.totalFrames();
-    if (totalFrames <= 0.0f)
-        return Result::fail ("Animation has no frames");
-
     const float fps = anim.frameRate();
-    if (fps <= 0.0f)
+    if (! std::isfinite (fps) || fps <= 0.0f)
         return Result::fail ("Animation has invalid frame rate");
 
-    const Size<int> sz = resolveTargetSize (anim, targetSize);
-    if (sz.getWidth() <= 0 || sz.getHeight() <= 0)
-        return Result::fail ("Invalid target size");
+    const auto frames = renderAllFrames (anim, targetSize);
+    if (frames.failed())
+        return Result::fail (frames.getErrorMessage());
 
-    std::vector<Image> frames;
-    frames.reserve ((size_t) totalFrames);
-    for (float f = 0.0f; f < totalFrames; f += 1.0f)
-        frames.push_back (renderFrame (anim, f, sz));
-
-    return exportToGif (frames, fps, destination, qualityLevel);
+    return exportToGif (frames.getReference(), fps, destination, qualityLevel);
 }
 
 Result AnimationFrameExporter::exportToGif (const std::vector<Image>& frames,
@@ -126,49 +126,54 @@ Result AnimationFrameExporter::exportToGif (const std::vector<Image>& frames,
     if (frames.empty())
         return Result::fail ("No frames to export");
 
-    if (frameRate <= 0.0f)
+    if (! std::isfinite (frameRate) || frameRate <= 0.0f)
         return Result::fail ("Invalid frame rate");
 
-    if (! destination.getParentDirectory().exists())
-        destination.getParentDirectory().createDirectory();
+    for (const auto& frame : frames)
+        if (! frame.isValid())
+            return Result::fail ("Invalid GIF frame");
 
-    auto* outStream = new FileOutputStream (destination);
-    if (outStream->failedToOpen())
-    {
-        delete outStream;
+    if (const auto result = destination.getParentDirectory().createDirectory(); result.failed())
+        return result;
+
+    TemporaryFile replacement (destination);
+    auto output = replacement.getFile().createOutputStream();
+    if (output == nullptr)
         return Result::fail ("Cannot open output file: " + destination.getFullPathName());
-    }
 
+    auto* stream = output.get();
     GifImageFormat gifFormat;
-    auto writer = gifFormat.createWriterFor (outStream,
+    auto writer = gifFormat.createWriterFor (output.release(),
                                              PixelFormat::RGBA,
                                              StringPairArray {},
                                              qualityLevel);
     if (writer == nullptr)
         return Result::fail ("Failed to create GIF writer");
 
-    auto* gifWriter = dynamic_cast<GifImageFormatWriter*> (writer.get());
-    if (gifWriter == nullptr)
-        return Result::fail ("GIF writer does not support animation");
-
-    const int frameDelayMs = jmax (1, (int) (1000.0f / frameRate));
-
-    if (! gifWriter->beginAnimation (0)) // 0 = loop infinitely
+    if (! writer->beginAnimation (0)) // 0 = loop infinitely
         return Result::fail ("Failed to begin GIF animation");
 
+    // GIF stores whole centiseconds. Carry the rounding error into the next frame.
+    const double delay = jlimit (1.0, 65535.0, 100.0 / frameRate);
+    double remainder = 0.0;
     for (const auto& frame : frames)
     {
-        if (! frame.isValid())
-            continue;
-
-        if (! gifWriter->writeFrame (frame, frameDelayMs))
+        const auto ticks = static_cast<int> (std::round (delay + remainder));
+        remainder += delay - ticks;
+        if (! writer->writeFrame (frame, ticks * 10))
             return Result::fail ("Failed to write GIF frame");
     }
 
-    if (! gifWriter->endAnimation())
+    if (! writer->endAnimation())
         return Result::fail ("Failed to finalise GIF animation");
 
-    return Result::ok();
+    stream->flush();
+    if (stream->getStatus().failed())
+        return stream->getStatus();
+
+    writer.reset();
+    return replacement.overwriteTargetFileWithTemporary() ? Result::ok()
+                                                         : Result::fail ("Cannot replace GIF: " + destination.getFullPathName());
 }
 #endif
 

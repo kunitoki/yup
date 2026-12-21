@@ -857,6 +857,22 @@ TEST_F (Scene3DTests, AnEnvironmentIsLoadedAgainWhenItsFileChanges)
     EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
 }
 
+TEST_F (Scene3DTests, AnEnvironmentReaderMayClearTheDocument)
+{
+    YuiDocument document;
+    serve (document);
+    load (document, "Scene3D { id: view; }");
+    auto* view = document.findById<SceneComponent> ("view");
+    ASSERT_NE (view, nullptr);
+    document.setAssetReader ([&] (const String&) -> std::optional<MemoryBlock>
+    {
+        document.clear();
+        return std::nullopt;
+    });
+    view->setEnvironment ("sky.png");
+    EXPECT_EQ (document.getRoot(), nullptr);
+}
+
 TEST_F (Scene3DTests, AnEnvironmentThatCanNotBeLoadedIsReported)
 {
     files["notes.png"] = bytesOf ("this is not an image");

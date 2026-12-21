@@ -133,6 +133,11 @@ player.onLoopCompleted = [] { /* ... */ };
 player.onPlaybackEnded = [] { /* ... */ };  // non-looping playback reached the end
 ```
 
+`PingPong` plays to the last frame and back to the first. Without looping it
+stops there and calls `onPlaybackEnded` once. With looping, `onLoopCompleted`
+fires at each turn. Forward and reverse playback report each wrap, even if one
+tick crosses several. `onFrameChanged` reports the final position of the tick.
+
 Swapping the content keeps the player and its settings:
 
 ```cpp
@@ -252,6 +257,11 @@ for (const auto& id : yup::LottieReader::listAnimationIds (bundle))
 
 `LottieWriter::toJson` and `LottieWriter::toFile` write a composition back out
 as JSON. They do not produce the zipped `.lottie` container.
+
+For image sequences, `AnimationFrameExporter::renderAllFrames()` starts at the
+composition's in-point and stops before its out-point. `renderFrame()` takes
+an absolute frame number. With GIF support enabled, `exportToGif()` uses the
+same interval and replaces the destination only after encoding succeeds.
 
 ## Limitations
 

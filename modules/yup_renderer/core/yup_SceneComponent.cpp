@@ -671,7 +671,8 @@ void SceneComponent::reloadAsset (std::map<Key, std::optional<ResultValue<Value>
 {
     auto previous = kept.extract (key);
 
-    if (previous.empty() || load().has_value())
+    const BailOutChecker checker (this);
+    if (previous.empty() || load().has_value() || checker.shouldBailOut())
         return;
 
     // Read again at once, and shown as it was until the thread has loaded it: nothing goes missing meanwhile
@@ -687,7 +688,11 @@ std::optional<ResultValue<Value>> SceneComponent::loadImage (std::map<Key, std::
 
     // Followed before reading, to be told when the file changes
     findDocument();
+    const BailOutChecker checker (this);
     auto bytes = ComponentDocument::readAssetFor (this, path);
+
+    if (checker.shouldBailOut())
+        return std::nullopt;
 
     if (! bytes.has_value())
         return kept.insert_or_assign (key, ResultValue<Value>::fail ("the file '" + path + "' can't be read")).first->second;
@@ -712,7 +717,11 @@ std::optional<ResultValue<GltfModel>> SceneComponent::loadModel (const String& p
 
     // Followed before reading, to be told when the file changes
     findDocument();
+    const BailOutChecker checker (this);
     auto bytes = ComponentDocument::readAssetFor (this, path);
+
+    if (checker.shouldBailOut())
+        return std::nullopt;
 
     if (! bytes.has_value())
         return models.insert_or_assign (path, ResultValue<GltfModel>::fail ("the file '" + path + "' can't be read")).first->second;
@@ -808,13 +817,14 @@ void SceneComponent::updateEnvironment()
 
     if (environment.isNotEmpty())
     {
-        const auto loaded = loadImage (environments, environment, environment, [] (Image panorama)
+        const auto path = environment;
+        const auto loaded = loadImage (environments, path, path, [] (Image panorama)
         {
             return makeSceneEnvironment (panorama);
         });
 
         // Being loaded: the scene keeps the environment it has, and is told when the image is there
-        if (! loaded.has_value())
+        if (! loaded.has_value() || path != environment)
             return;
 
         if (loaded->wasOk())
@@ -1014,12 +1024,18 @@ void SceneComponent::assetChanged (const String& path)
         return loadModel (path);
     });
 
+    if (checker.shouldBailOut())
+        return;
+
     for (const auto isSrgb : { true, false })
     {
         reloadAsset (textures, std::make_pair (path, isSrgb), [&]
         {
             return loadTexture (path, isSrgb);
         });
+
+        if (checker.shouldBailOut())
+            return;
     }
 
     // Forgotten before anything asks for it again: the scene keeps the environment it has until it has asked, and got it

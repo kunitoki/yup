@@ -183,6 +183,39 @@ TEST_F (AnimationFrameExporterTests, RenderAllFrames_ReturnsOneImagePerFrame)
     EXPECT_EQ ((int) result.getValue().size(), expectedFrames);
 }
 
+TEST_F (AnimationFrameExporterTests, BatchExportsSampleAbsoluteCompositionFrames)
+{
+    // Headless contexts do not read back pixels. Record the frames evaluated by the renderer.
+    struct RecordingShape : RectShape
+    {
+        Path buildPath (float frame) const override
+        {
+            samples.push_back (frame);
+            return RectShape::buildPath (frame);
+        }
+
+        mutable std::vector<float> samples;
+    };
+
+    auto composition = AnimationComposition::create ({ 20.0f, 20.0f }, 25.0f);
+    composition->startFrame = 10.0f;
+    composition->endFrame = 13.0f;
+    auto* group = composition->addShapeLayer ("Shifted")->addGroup();
+    auto* shape = group->addShape<RecordingShape>();
+    group->addFill();
+    const auto shifted = Animation::fromComposition (composition);
+    const std::vector<float> expected { 10.0f, 11.0f, 12.0f };
+    ASSERT_TRUE (exporter->renderAllFrames (shifted).wasOk());
+    EXPECT_EQ (expected, shape->samples);
+
+#if YUP_MODULE_AVAILABLE_libgif && YUP_IMAGE_FORMAT_GIF
+    shape->samples.clear();
+    TemporaryFile file;
+    EXPECT_TRUE (exporter->exportToGif (shifted, file.getFile()).wasOk());
+    EXPECT_EQ (expected, shape->samples);
+#endif
+}
+
 TEST_F (AnimationFrameExporterTests, RenderAllFrames_AllImagesAreValid)
 {
     const auto result = exporter->renderAllFrames (anim);
@@ -220,6 +253,7 @@ TEST_F (AnimationFrameExporterTests, RenderAllFrames_RespectsRequestedSize)
 // exportToGif (Animation overload)
 // =============================================================================
 
+#if YUP_IMAGE_FORMAT_GIF
 TEST_F (AnimationFrameExporterTests, ExportToGif_FailsForInvalidAnimation)
 {
     Animation invalid;
@@ -230,6 +264,7 @@ TEST_F (AnimationFrameExporterTests, ExportToGif_FailsForInvalidAnimation)
 
     dest.deleteFile();
 }
+#endif
 
 #if YUP_MODULE_AVAILABLE_libgif && YUP_IMAGE_FORMAT_GIF
 
@@ -279,6 +314,36 @@ TEST_F (AnimationFrameExporterTests, ExportToGifFromFrames_FailsWithInvalidFrame
     EXPECT_FALSE (result.wasOk());
 
     dest.deleteFile();
+}
+
+TEST_F (AnimationFrameExporterTests, GifExportReplacesExistingFileOnlyOnSuccess)
+{
+    TemporaryFile file;
+    const auto& dest = file.getFile();
+    ASSERT_TRUE (dest.replaceWithText ("original"));
+    Image frame (8, 8, PixelFormat::RGBA);
+    frame.fill (0xff3399ffu);
+    EXPECT_TRUE (AnimationFrameExporter::exportToGif ({ frame, Image() }, 25.0f, dest).failed());
+    EXPECT_EQ ("original", dest.loadFileAsString());
+
+    ASSERT_TRUE (AnimationFrameExporter::exportToGif ({ frame }, 25.0f, dest).wasOk());
+    const auto size = dest.getSize();
+    EXPECT_GT (size, 0);
+    ASSERT_TRUE (AnimationFrameExporter::exportToGif ({ frame }, 25.0f, dest).wasOk());
+    EXPECT_EQ (size, dest.getSize());
+}
+
+TEST_F (AnimationFrameExporterTests, GifFrameDelaysPreserveTotalDuration)
+{
+    TemporaryFile file;
+    Image frame (8, 8, PixelFormat::RGBA);
+    frame.fill (0xff3399ffu);
+    ASSERT_TRUE (AnimationFrameExporter::exportToGif ({ frame, frame, frame }, 60.0f, file.getFile()).wasOk());
+    auto stream = file.getFile().createInputStream();
+    ASSERT_NE (stream, nullptr);
+    GifImageFormatReader reader (stream.release());
+    ASSERT_EQ (3, reader.getFrameCount());
+    EXPECT_EQ (50, reader.getFrameDelayMs (0) + reader.getFrameDelayMs (1) + reader.getFrameDelayMs (2));
 }
 
 TEST_F (AnimationFrameExporterTests, ExportToGifFromFrames_SucceedsWithValidFrames)
