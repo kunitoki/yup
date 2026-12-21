@@ -181,6 +181,9 @@ TEST (ChildProcessTests, Kill)
     // Should stop running after kill
     EXPECT_TRUE (p.waitForProcessToFinish (10000));
     EXPECT_FALSE (p.isRunning());
+#if ! YUP_WINDOWS
+    EXPECT_NE (p.getExitCode(), 0u);
+#endif
 #endif
 }
 

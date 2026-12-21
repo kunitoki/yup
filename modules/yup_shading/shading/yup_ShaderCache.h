@@ -144,7 +144,10 @@ public:
         Generates a deterministic cache key from source + compile parameters.
 
         Uses SHA1 internally. The key includes the source code, shader stage,
-        source language, and all transpile options.
+        source language, and all transpile options, including the order of
+        include paths. It does not read included files. If an include changes
+        or resolves to a different file, call remove() for affected keys or
+        clear() before the next lookup.
 
         @param source       The shader source code.
         @param stage        Pipeline stage.

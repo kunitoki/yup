@@ -33,7 +33,9 @@ g.strokeRect (bounds);            // draw with new state
 Use `saveState()` to snapshot the full state and restore it automatically. It
 returns a `SavedState` RAII guard: when it leaves scope (or you call
 `restore()`), the previous state is reinstated. This is the safe way to apply a
-temporary transform, clip, or color.
+temporary transform, clip, or color. Constructing `Graphics::SavedState saved (g);`
+does the same thing. Restore nested guards in reverse order. Move assignment
+restores the destination first, then transfers the pending restore.
 
 ```cpp
 {
@@ -241,7 +243,8 @@ g.fillPath (shadowOutline);
   (`setClipPath` / `getClipPath`). It is given in the current local coordinates,
   like any draw call, and is fixed when set: changing the transform or drawing
   area afterwards does not move it. Each clip intersects with the ones already in
-  effect until the state is restored.
+  effect until the state is restored. `getClipPath()` returns the last clip in
+  current local coordinates, or an empty path if the transform is singular.
 
 ```cpp
 g.addTransform (AffineTransform::translation (10.0f, 10.0f));
@@ -316,6 +319,10 @@ g.drawImage (image, targetRect);          // scale into a rectangle
 g.drawFittedImage (image, area, Fitting::scaleToFit); // fit, crop or tile in an area
 g.drawTexture (gpuTexture, targetRect);   // draw a GPU texture directly
 ```
+
+`drawFittedImage` leaves the state unchanged for an empty image or area. For
+valid inputs, use `saveState()` to scope the clip used for cropping or the fill
+and feather used for tiling.
 
 `drawTexture` composites a [`GpuTexture`](rhi/buffers-and-textures.md#gputexture)
 straight from the RHI (e.g. `GpuCanvas::asTexture()`) without allocating a
@@ -450,7 +457,8 @@ Image target { 512, 512, PixelFormat::RGBA };
 
 Related methods: `isOffscreen()`, `commitOffscreenTarget()`, `commitToImage()`
 (sets the rendered GPU texture on the Image for later `drawImage` without a CPU
-round-trip), and `readPixelsToImage()`.
+round-trip), and `readPixelsToImage()`. `commitToImage()` returns `false` if
+the frame finishes but the backend cannot provide a texture.
 
 ```{tip}
 For richer GPU work - custom pipelines, render passes, and post-processing -

@@ -198,6 +198,9 @@ const MemoryBlock* ShaderBundle::getSPIRV (ShaderStage stage) const
 
 Result ShaderBundle::saveToStream (OutputStream& stream, Compression compression) const
 {
+    if (shaders.size() > kMaxVariants)
+        return Result::fail ("ShaderBundle: too many shader variants");
+
     MemoryOutputStream buf;
 
     // Writes [fourcc][size][body()][pad] - size is back-patched after body() returns.
@@ -350,12 +353,14 @@ Result ShaderBundle::saveToStream (OutputStream& stream, Compression compression
 
 Result ShaderBundle::saveToFile (const File& file, Compression compression) const
 {
-    FileOutputStream fos (file);
-    if (fos.failedToOpen())
-        return Result::fail ("ShaderBundle: failed to open file for writing: " + file.getFullPathName());
-    fos.setPosition (0);
-    fos.truncate();
-    return saveToStream (fos, compression);
+    MemoryBlock data;
+    if (auto result = saveToMemoryBlock (data, compression); result.failed())
+        return result;
+
+    if (! file.replaceWithData (data.getData(), data.getSize()))
+        return Result::fail ("ShaderBundle: failed to write file: " + file.getFullPathName());
+
+    return Result::ok();
 }
 
 Result ShaderBundle::saveToMemoryBlock (MemoryBlock& block, Compression compression) const
@@ -396,7 +401,7 @@ ResultValue<ShaderBundle> ShaderBundle::loadFromStream (InputStream& stream)
         return makeResultValueFail ("ShaderBundle: bundle too large");
 
     MemoryBlock riffData (dataLen, false);
-    if (dataLen > 0 && stream.read (riffData.getData(), static_cast<int> (dataLen)) != static_cast<int> (dataLen))
+    if (dataLen > 0 && stream.read (riffData.getData(), dataLen) != static_cast<ssize_t> (dataLen))
         return makeResultValueFail ("ShaderBundle: truncated RIFF data");
 
     if (formType == kFourCC_YSLZ)

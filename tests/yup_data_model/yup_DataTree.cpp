@@ -645,6 +645,50 @@ public:
     }
 };
 
+TEST_F (DataTreeTests, BinaryReaderKeepsLastPropertyTypeForEqualNumbers)
+{
+    MemoryOutputStream output;
+    output.writeString ("Root");
+    output.writeCompressedInt (2);
+    output.writeString ("a");
+    var (1).writeToStream (output);
+    output.writeString ("a");
+    var (1.0).writeToStream (output);
+    output.writeCompressedInt (0);
+
+    MemoryInputStream input (output.getData(), output.getDataSize(), false);
+    EXPECT_TRUE (DataTree::readFromBinaryStream (input).getProperty ("a").isDouble());
+}
+
+TEST_F (DataTreeTests, UndoRestoresPropertiesAsTheyWereAtCommit)
+{
+    UndoManager history;
+    {
+        auto initial = tree.beginTransaction();
+        initial.setProperty ("a", 1);
+        initial.setProperty ("b", 1);
+        initial.setProperty ("c", 1);
+    }
+
+    auto transaction = tree.beginTransaction (&history);
+    transaction.setProperty ("a", 3);
+    transaction.removeProperty ("b");
+    transaction.removeProperty ("c");
+
+    {
+        auto intervening = tree.beginTransaction();
+        intervening.setProperty ("a", 2);
+        intervening.setProperty ("b", 2);
+        intervening.removeProperty ("c");
+    }
+
+    transaction.commit();
+    ASSERT_TRUE (history.undo());
+    EXPECT_EQ (2, static_cast<int> (tree.getProperty ("a")));
+    EXPECT_EQ (2, static_cast<int> (tree.getProperty ("b")));
+    EXPECT_FALSE (tree.hasProperty ("c"));
+}
+
 TEST_F (DataTreeTests, PropertyChangeNotifications)
 {
     TestListener listener;

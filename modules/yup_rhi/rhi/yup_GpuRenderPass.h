@@ -324,11 +324,12 @@ public:
                       uint32_t firstInstance = 0);
 
     //==============================================================================
-    /** Encodes all recorded draws and closes the render pass.
+    /** Closes the render pass, encoding requested clears and resolves even without a draw.
 
         Idempotent: a second call is a no-op and returns false.
 
-        @returns true on success; false if invalid or already finished.
+        @returns false for an invalid, submitted or finished pass, or if the backend
+                 could not open the pass for a clear or resolve.
     */
     bool finish();
 

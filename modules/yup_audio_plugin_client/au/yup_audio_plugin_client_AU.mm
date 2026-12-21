@@ -248,7 +248,7 @@ public:
         if (outParameterList != nullptr)
         {
             for (size_t i = 0; i < parameters.size(); ++i)
-                outParameterList[i] = static_cast<AudioUnitParameterID> (parameters[i]->getHostParameterID());
+                outParameterList[i] = static_cast<AudioUnitParameterID> (processor->getHostParameterID (*parameters[i]));
         }
 
         outNumParameters = static_cast<UInt32> (parameters.size());
@@ -1224,18 +1224,17 @@ private:
         listenedParameters.clear();
     }
 
-    bool isValidProcessorParameterIndex (int indexInContainer) const
+    bool ownsParameter (const AudioParameter& parameter) const
     {
-        return processor != nullptr
-            && isPositiveAndBelow (indexInContainer, static_cast<int> (processor->getParameters().size()));
+        return processor != nullptr && processor->getParameterIndex (parameter) >= 0;
     }
 
-    void parameterValueChanged (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterValueChanged (const AudioParameter::Ptr& parameter, int) override
     {
-        if (! isValidProcessorParameterIndex (indexInContainer) || parameter->isReadOnly())
+        if (! ownsParameter (*parameter) || parameter->isReadOnly())
             return;
 
-        AudioPluginAUBase::SetParameter (static_cast<AudioUnitParameterID> (parameter->getHostParameterID()),
+        AudioPluginAUBase::SetParameter (static_cast<AudioUnitParameterID> (processor->getHostParameterID (*parameter)),
                                          kAudioUnitScope_Global,
                                          0,
                                          static_cast<AudioUnitParameterValue> (parameter->getValue()),
@@ -1247,15 +1246,15 @@ private:
             PropertyChanged (kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
     }
 
-    void parameterGestureBegin (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterGestureBegin (const AudioParameter::Ptr& parameter, int) override
     {
-        if (isValidProcessorParameterIndex (indexInContainer))
+        if (ownsParameter (*parameter))
             notifyHostParameterEvent (kAudioUnitEvent_BeginParameterChangeGesture, *parameter);
     }
 
-    void parameterGestureEnd (const AudioParameter::Ptr& parameter, int indexInContainer) override
+    void parameterGestureEnd (const AudioParameter::Ptr& parameter, int) override
     {
-        if (isValidProcessorParameterIndex (indexInContainer))
+        if (ownsParameter (*parameter))
             notifyHostParameterEvent (kAudioUnitEvent_EndParameterChangeGesture, *parameter);
     }
 
@@ -1264,7 +1263,7 @@ private:
         AudioUnitEvent event {};
         event.mEventType = type;
         event.mArgument.mParameter.mAudioUnit = componentInstance;
-        event.mArgument.mParameter.mParameterID = static_cast<AudioUnitParameterID> (parameter.getHostParameterID());
+        event.mArgument.mParameter.mParameterID = static_cast<AudioUnitParameterID> (processor->getHostParameterID (parameter));
         event.mArgument.mParameter.mScope = kAudioUnitScope_Global;
         event.mArgument.mParameter.mElement = 0;
 

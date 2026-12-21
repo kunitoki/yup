@@ -66,6 +66,8 @@ public:
         spectral processor are registered on the bridge so they are visible to hosts,
         and their automation events are forwarded to the spectral processor with the
         latest value of each parameter delivered to the next spectral frame.
+        Replacement removes the previous controls. Conflicting IDs leave the old
+        processor in place. Call with no concurrent parameter writers or readers.
 
         @param processor  The spectral processor, or nullptr to disable processing.
     */
@@ -75,7 +77,8 @@ public:
     std::shared_ptr<SpectralProcessor> getSpectralProcessor() const noexcept;
 
     //==============================================================================
-    /** Sets the FFT size (must be a power of two).
+    /** Sets the FFT size. Values outside 64..65536, non-powers of two and sizes
+        smaller than the overlap factor are ignored.
 
         If the bridge is prepared, processing is suspended while the buffers are
         reallocated and the spectral processor is prepared again, so call it from the
@@ -97,7 +100,7 @@ public:
 
         If the bridge is prepared, it is reconfigured immediately like setFFTSize().
 
-        @param overlapFactor  The overlap factor (must be >= 1).
+        @param overlapFactor  Values outside 1..getFFTSize() are ignored.
     */
     void setOverlapFactor (int overlapFactor);
 
@@ -147,9 +150,6 @@ public:
     void flush() override;
 
     /** @internal */
-    int getLatencySamples() override { return fftSize; }
-
-    /** @internal */
     bool hasEditor() const override;
     /** @internal */
     int getCurrentPreset() const noexcept override;
@@ -191,11 +191,12 @@ private:
 
     //==============================================================================
     void allocateResources();
+    void resetStream();
+    void prepareSpectralProcessor();
     void buildWindows();
     bool isPrepared() const;
     void reconfigureIfPrepared();
     void processAvailableFrames (AudioProcessContext<float>& context);
-    void collectSpectralParameterChanges (const ParameterChangeBuffer& changes) noexcept;
     void fillSpectralParameterChanges() noexcept;
 
     //==============================================================================
@@ -216,7 +217,7 @@ private:
     std::vector<ChannelState> channelState;
 
     ParameterChangeBuffer spectralParams;
-    std::vector<float> pendingSpectralValues;
+    std::vector<std::optional<ParameterChange>> pendingSpectralValues;
     bool hasPendingSpectralValues = false;
     int spectralParameterOffset = 0;
 

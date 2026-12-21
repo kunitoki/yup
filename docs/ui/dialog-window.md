@@ -209,12 +209,13 @@ NativeMessageBox::create (NativeMessageBox::Options()
 });
 ```
 
-`show()` returns at once and can be called from any thread; the callback runs
-on the message thread.
+`show()` returns at once and can be called from any thread. Presentation is
+queued on the message thread, where the callback also runs. If the box cannot
+be shown, the callback receives `DialogWindow::cancelButtonId`.
 
 | Platform | Backend |
 | -------- | ------- |
-| macOS | `NSAlert`, as a sheet of the key window |
+| macOS | `NSAlert`, as a sheet of the key window or an application-modal alert without one |
 | iOS | `UIAlertController` |
 | Windows | `MessageBoxW`, owned by the active window |
 | Linux | `zenity`, falling back to `kdialog` |

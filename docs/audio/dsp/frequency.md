@@ -114,6 +114,10 @@ treated as two reals. Counts are in pairs (N / 2 for a full spectrum).
 | `magnitude`, `powerSpectrum`, `phase` | one value per pair, `dest[0]` from DC |
 | `deinterleave`, `interleave` | to and from separate real and imaginary arrays |
 
+Use `magnitude` directly when you need amplitudes. Taking the square root of
+`powerSpectrum` can lose very small bins or overflow for large ones, even
+when the amplitude itself fits in the sample type.
+
 Every operation has `float` and `double` overloads and may write over its inputs.
 
 ```cpp

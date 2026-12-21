@@ -186,11 +186,25 @@ TEST_F (YuiWriterTests, RoundTripsPalettesAndStyles)
             .empty {}
             @keyframes pulse {
                 from { opacity: 0; }
-                12.5% { opacity: 0.2; }
+                0.0000001% { opacity: 0.1; }
+                12.3456789% { opacity: 0.2; }
+                12.5% { opacity: 0.3; }
                 30% { opacity: 0.6; }
                 to { opacity: 1; }
             }
         })yui");
+}
+
+TEST_F (YuiWriterTests, KeyframePositionsKeepDistinctDecimalValues)
+{
+    const auto tree = parse ("style { @keyframes pulse { from {} 0.0000001% {} 12.3456789% {} 99.99999999% {} to {} } }");
+    const auto written = YuiWriter::write (tree);
+    const auto frames = parse (written).getChild (0).getChild (0);
+    ASSERT_EQ (frames.getNumChildren(), 5);
+    EXPECT_EQ (static_cast<double> (frames.getChild (1).getProperty ("at")), 1.0e-9);
+    EXPECT_EQ (static_cast<double> (frames.getChild (2).getProperty ("at")), 0.123456789);
+    EXPECT_EQ (static_cast<double> (frames.getChild (3).getProperty ("at")), 0.9999999999);
+    EXPECT_EQ (YuiWriter::write (parse (written)), written);
 }
 
 TEST_F (YuiWriterTests, RoundTripsShaders)

@@ -178,6 +178,19 @@ TEST_F (ExpressionProgramBuilderTests, ADiscardedScopeAssignsNothing)
     EXPECT_LE (program.getNumInstructions(), 2);
 }
 
+TEST_F (ExpressionProgramBuilderTests, CannotPublishOutputsWhileTheyCanStillBeDiscarded)
+{
+    ExpressionProgramBuilder builder (context);
+    ASSERT_EQ (added (builder, "width = x"), 0);
+    builder.beginScope();
+    ASSERT_EQ (added (builder, "height = x + 1"), 1);
+    EXPECT_TRUE (builder.build().failed());
+    builder.discardScope();
+    const auto built = builder.build();
+    ASSERT_TRUE (built.wasOk());
+    EXPECT_EQ (1, built.getReference().getNumOutputs());
+}
+
 TEST_F (ExpressionProgramBuilderTests, ComputesOnceWhatStatementsShare)
 {
     ExpressionProgramBuilder builder (context);

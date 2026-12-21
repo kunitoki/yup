@@ -136,15 +136,6 @@ AudioIODeviceType* AudioIODeviceType::createAudioIODeviceType_JACK()
 #endif
 }
 
-AudioIODeviceType* AudioIODeviceType::createAudioIODeviceType_Bela()
-{
-#if YUP_LINUX && YUP_BELA
-    return new BelaAudioIODeviceType();
-#else
-    return nullptr;
-#endif
-}
-
 //==============================================================================
 AudioIODeviceType* AudioIODeviceType::createAudioIODeviceType_Android()
 {

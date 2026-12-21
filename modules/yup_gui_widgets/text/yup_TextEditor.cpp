@@ -129,9 +129,6 @@ void TextEditor::setText (String newText, NotificationType notification)
         needsUpdate = true;
 
         sendTextChanged (notification);
-
-        updateCaretPosition();
-        repaint();
     }
 }
 
@@ -139,6 +136,11 @@ void TextEditor::sendTextChanged (NotificationType notification)
 {
     const BailOutChecker bailOutChecker (this);
 
+    updateCaretPosition();
+    if (bailOutChecker.shouldBailOut())
+        return;
+
+    repaint();
     notifyPropertyChanged (TextEditorIds::text);
     if (bailOutChecker.shouldBailOut())
         return;
@@ -157,21 +159,18 @@ void TextEditor::insertText (const String& textToInsert, NotificationType notifi
     if (readOnly)
         return;
 
-    deleteSelectedText (dontSendNotification);
-
     String filteredText = textToInsert.removeCharacters ("\r");
     if (! multiLine)
         filteredText = filteredText.replaceCharacters ("\n", " ");
 
-    text = text.substring (0, caretPosition) + filteredText + text.substring (caretPosition);
-    caretPosition += filteredText.length();
+    const auto start = hasSelection() ? jmin (selectionStart, selectionEnd) : caretPosition;
+    const auto end = hasSelection() ? jmax (selectionStart, selectionEnd) : caretPosition;
+    text = text.substring (0, start) + filteredText + text.substring (end);
+    caretPosition = start + filteredText.length();
     selectionStart = selectionEnd = caretPosition;
     needsUpdate = true;
 
     sendTextChanged (notification);
-
-    updateCaretPosition();
-    repaint();
 }
 
 //==============================================================================
@@ -301,9 +300,6 @@ void TextEditor::deleteSelectedText (NotificationType notification)
     needsUpdate = true;
 
     sendTextChanged (notification);
-
-    updateCaretPosition();
-    repaint();
 }
 
 std::vector<Rectangle<float>> TextEditor::getSelectedTextAreas() const
@@ -562,6 +558,7 @@ bool TextEditor::keyDown (const KeyPress& key, const Point<float>& position)
     if (! isEnabled())
         return false;
 
+    const BailOutChecker bailOutChecker (this);
     bool shiftDown = key.getModifiers().isShiftDown();
     bool ctrlDown = key.getModifiers().isControlDown() || key.getModifiers().isCommandDown();
 
@@ -680,6 +677,9 @@ bool TextEditor::keyDown (const KeyPress& key, const Point<float>& position)
     }
 
     // Typed characters arrive through textInput(), so their presses belong here too.
+    if (bailOutChecker.shouldBailOut())
+        return true;
+
     updateCaretPosition();
     repaint();
     return true;
@@ -972,9 +972,6 @@ void TextEditor::handleBackspace()
         needsUpdate = true;
 
         sendTextChanged (sendNotification);
-
-        updateCaretPosition();
-        repaint();
     }
 }
 
@@ -993,9 +990,6 @@ void TextEditor::handleDelete()
         needsUpdate = true;
 
         sendTextChanged (sendNotification);
-
-        updateCaretPosition();
-        repaint();
     }
 }
 
@@ -1259,9 +1253,6 @@ void TextEditor::deleteWordBackward()
             needsUpdate = true;
 
             sendTextChanged (sendNotification);
-
-            updateCaretPosition();
-            repaint();
         }
     }
 }
@@ -1287,9 +1278,6 @@ void TextEditor::deleteWordForward()
             needsUpdate = true;
 
             sendTextChanged (sendNotification);
-
-            updateCaretPosition();
-            repaint();
         }
     }
 }

@@ -35,6 +35,7 @@ class AudioProcessorEditor;
 
     Threading: besides processBlock(), the audio thread may call what never locks or
     allocates here: getParameters(), getParameterByHostID(), getParameterIndexByHostID(),
+    getParameterIndex(), getHostParameterID(),
     getLatencySamples(), getTailSamples(), isSuspended(), isOfflineProcessing(),
     getSampleRate() and getSamplesPerBlock(), plus the realtime-safe calls of AudioParameter.
 
@@ -173,6 +174,12 @@ public:
 
     /** Returns a parameter index by host-facing automation ID, or -1 when no such parameter exists. */
     int getParameterIndexByHostID (uint32 hostParameterID) const;
+
+    /** Returns this owner's index for a possibly shared parameter, or -1 if absent. */
+    int getParameterIndex (const AudioParameter& parameter) const noexcept;
+
+    /** Returns the explicit host ID or this owner's index, or invalidHostParameterID if absent. */
+    uint32 getHostParameterID (const AudioParameter& parameter) const noexcept;
 
     /** Adds a parameter.
 
@@ -426,6 +433,9 @@ public:
 
 private:
     friend class AudioProcessorEditor;
+    friend class SpectralBridge;
+
+    bool replaceParameters (int offset, int count, Span<const AudioParameter::Ptr> replacements);
 
 #if YUP_MODULE_AVAILABLE_yup_gui
     void dispatchParameterChanges();
@@ -437,7 +447,7 @@ private:
 
     std::vector<AudioParameter::Ptr> parameters;
     std::unordered_map<String, AudioParameter::Ptr> parameterMap;
-    std::unordered_map<uint32, AudioParameter::Ptr> parameterHostIDMap;
+    std::unordered_map<uint32, int> parameterHostIDMap;
     ListenerList<Listener, Array<Listener*, CriticalSection>> listeners;
     HostInfo hostInfo;
 

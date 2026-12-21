@@ -170,8 +170,15 @@ lightAdded = scene->onAttach<yup::LightNode>().connect ([] (yup::Entity entity, 
 });
 ```
 
-**Changes while iterating.** Inside a view, a collection's `forEach()`,
-`Scene::update()` or a signal callback, attaching, detaching and destroying are
+**Changes in callbacks.** Calling `destroy()` on an entity already being destroyed
+does nothing. During `attachedToEntity()` and `onAttach<T>()`, `detach<T>()` on
+the same entity returns `false` and `attach<T>()` returns the node being attached.
+If a callback destroys the owner during attachment or replacement, `attach<T>()`
+returns an unattached node. Check `node.getEntity().isValid()` before using it.
+The node lives until the next outermost iteration ends or the scene is destroyed.
+
+**Changes while iterating.** Inside a view, a collection's `forEach()` or
+`Scene::update()`, attaching, detaching and destroying are
 allowed. A detached node or destroyed entity disappears from the iteration at
 once, but its memory is released only when the outermost iteration ends; a node
 attached meanwhile is visited from the next iteration.

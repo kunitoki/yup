@@ -205,6 +205,72 @@ TEST_F (MemoryAudioSourceTests, SetNextReadPositionAffectsReadback)
     EXPECT_EQ (source.getNextReadPosition(), seekPos);
 }
 
+TEST_F (MemoryAudioSourceTests, LargeLoopSeeksWrapAcrossBlocks)
+{
+    auto buffer = getTestBuffer (7);
+    MemoryAudioSource source (buffer, false, true);
+    source.prepareToPlay (blockSize, 48000.0);
+
+    for (const int64 start : { static_cast<int64> (std::numeric_limits<int>::max()) - 2, std::numeric_limits<int64>::max() })
+    {
+        source.setNextReadPosition (start);
+        auto expected = static_cast<int> (start % 7);
+
+        for (int block = 0; block < 3; ++block)
+        {
+            EXPECT_EQ (expected, source.getNextReadPosition());
+            play (source, *channelInfo);
+
+            for (int i = 0; i < blockSize; ++i)
+            {
+                EXPECT_EQ (buffer.getSample (0, expected), bufferToFill.getSample (0, i));
+                expected = (expected + 1) % 7;
+            }
+        }
+
+        EXPECT_EQ (expected, source.getNextReadPosition());
+    }
+}
+
+TEST_F (MemoryAudioSourceTests, OutOfRangeSeeksDoNotReadOutsideBuffer)
+{
+    auto buffer = getShortBuffer();
+    MemoryAudioSource source (buffer, false);
+    source.prepareToPlay (blockSize, 48000.0);
+    source.setNextReadPosition (-1);
+    ASSERT_EQ (0, source.getNextReadPosition());
+    play (source, *channelInfo);
+    EXPECT_EQ (buffer.getSample (0, 0), bufferToFill.getSample (0, 0));
+
+    const auto pastEnd = int64 { 1 } << 32;
+    source.setNextReadPosition (pastEnd);
+    play (source, *channelInfo);
+    EXPECT_TRUE (isSilent (bufferToFill));
+    EXPECT_EQ (pastEnd, source.getNextReadPosition());
+}
+
+#if ! YUP_WASM
+TEST_F (MemoryAudioSourceTests, ConcurrentSeeksAreNotOverwrittenByPlayback)
+{
+    auto buffer = getTestBuffer (blockSize);
+    MemoryAudioSource source (buffer, false, true);
+    source.prepareToPlay (blockSize, 48000.0);
+
+    std::thread seeker ([&]
+    {
+        for (int i = 0; i < 1000; ++i)
+            source.setNextReadPosition (i % blockSize);
+    });
+
+    for (int i = 0; i < 1000; ++i)
+        play (source, *channelInfo);
+
+    seeker.join();
+    play (source, *channelInfo);
+    EXPECT_EQ (buffer.getSample (0, 999 % blockSize), bufferToFill.getSample (0, 0));
+}
+#endif
+
 TEST_F (MemoryAudioSourceTests, IsLoopingReflectsSetLooping)
 {
     auto buffer = getShortBuffer();

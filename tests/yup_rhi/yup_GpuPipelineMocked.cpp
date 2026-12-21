@@ -2744,6 +2744,13 @@ TEST_F (GpuRenderPassMockTests, FinishOnValidPassReturnsTrueAndIsIdempotent)
     auto canvas = GpuTarget::create (ctx, 256, 128);
     ASSERT_NE (canvas, nullptr);
 
+    auto encoder = std::make_unique<NiceMock<MockOreRenderPass>>();
+    EXPECT_CALL (*encoder, finish());
+    EXPECT_CALL (*mockOreCtx, wrapRiveTexture (_, _, _))
+        .WillOnce (Return (rive::make_rcp<TestOreTextureView>()));
+    EXPECT_CALL (*mockOreCtx, beginRenderPass (_, _))
+        .WillOnce (Return (std::move (encoder)));
+
     auto valid = makeValidFrame();
     auto pass = canvas->beginRenderPass (valid);
     ASSERT_TRUE (pass.isValid());

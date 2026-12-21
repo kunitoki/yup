@@ -103,6 +103,41 @@ TEST_F (CompiledExpressionTests, IntegerArithmetic)
     EXPECT_EQ (&ExpressionType::intType(), resultType ("n * 2 + 1"));
 }
 
+TEST_F (CompiledExpressionTests, NonFiniteValuesRoundTripAsBuiltinSymbols)
+{
+    context.addInput<int> ("inf");
+    context.addInput<int> ("nan");
+    context.setSymbolResolver ([this] (const String&) { return context.getType<int>(); });
+
+    const auto check = [this]<class T> (T value, const char* name)
+    {
+        const auto text = Expression (value).toString();
+        EXPECT_EQ (String (name), text);
+        const auto program = compile (text);
+        EXPECT_EQ (context.getType<T>(), program.getOutputType (0));
+        EXPECT_EQ (context.getNumInputs(), program.getNumInputs());
+        ExpressionState state (program);
+        state.evaluate();
+        const auto actual = (double) state.getVar (0);
+        if (std::isnan (value))
+            EXPECT_TRUE (std::isnan (actual));
+        else
+            EXPECT_EQ (value, actual);
+    };
+
+    check (std::numeric_limits<float>::infinity(), "inff");
+    check (-std::numeric_limits<float>::infinity(), "-inff");
+    check (std::numeric_limits<float>::quiet_NaN(), "nanf");
+    check (std::numeric_limits<double>::infinity(), "inf");
+    check (-std::numeric_limits<double>::infinity(), "-inf");
+    check (std::numeric_limits<double>::quiet_NaN(), "nan");
+
+    EXPECT_TRUE (Expression::symbol ("inf").getReferencedSymbols().isEmpty());
+    EXPECT_TRUE (compileError ("let nanf = 1; nanf").contains ("reserved"));
+    EXPECT_TRUE (compileError ("inff = 2").contains ("reserved"));
+    EXPECT_EQ (&ExpressionType::intType(), resultType ("model.inf"));
+}
+
 TEST_F (CompiledExpressionTests, CastsSaturate)
 {
     EXPECT_EQ (std::numeric_limits<int>::max(), (int) evaluate ("int (1e20)"));
@@ -538,28 +573,28 @@ TEST_F (CompiledExpressionTests, ResolvesUnknownSymbolsLazily)
     EXPECT_EQ (String ("other"), asked[0]);
 }
 
-TEST_F (CompiledExpressionTests, ResolvedSymbolsHideBuiltinConstants)
+TEST_F (CompiledExpressionTests, BuiltinConstantsCannotBeShadowed)
 {
+    context.addInput<int> ("tau");
     context.setSymbolResolver ([this] (const String& name) -> const ExpressionType*
     {
         return name == "pi" || name == "pi.right" ? context.getType<float>() : nullptr;
     });
 
     const auto program = compile ("pi + pi.right + tau");
-    const auto plain = program.getInput<float> ("pi");
+    EXPECT_TRUE (program.getInput<float> ("pi").failed());
     const auto dotted = program.getInput<float> ("pi.right");
-    ASSERT_TRUE (plain.wasOk());
     ASSERT_TRUE (dotted.wasOk());
 
     ExpressionState state (program);
-    state.set (plain.getValue(), 1.0f);
     state.set (dotted.getValue(), 2.0f);
     state.evaluate();
-    EXPECT_FLOAT_EQ (3.0f + MathConstants<float>::twoPi, (float) state.getVar (0));
+    EXPECT_FLOAT_EQ (MathConstants<float>::pi + 2.0f + MathConstants<float>::twoPi, (float) state.getVar (0));
 
-    // Named by nothing, the constants are what they were
-    context.setSymbolResolver (nullptr);
+    EXPECT_TRUE (compileError ("let tau = 1; tau").contains ("reserved"));
+    EXPECT_TRUE (compileError ("pi = 1").contains ("reserved"));
     EXPECT_DOUBLE_EQ (MathConstants<double>::pi, (double) evaluate ("pi"));
+    EXPECT_DOUBLE_EQ (MathConstants<double>::twoPi, (double) evaluate ("tau"));
 
     // Euler's number is no constant: `e` is a name as any other, the one handlers give an event
     EXPECT_TRUE (compileError ("e + 1").contains ("Unknown symbol 'e'"));
@@ -637,6 +672,22 @@ TEST_F (CompiledExpressionTests, Arrays)
     state.evaluate();
     EXPECT_DOUBLE_EQ (0.0, (double) state.getVar (1));
     EXPECT_EQ (0, (int) state.getVar (2));
+}
+
+TEST_F (CompiledExpressionTests, InterpolationAvoidsIntermediateOverflow)
+{
+    EXPECT_DOUBLE_EQ (0.0, (double) evaluate ("lerp (-1e308, 1e308, 0.5)"));
+    EXPECT_DOUBLE_EQ (0.0, (double) evaluate ("mix (-3e38f, 3e38f, 0.5f)"));
+    EXPECT_DOUBLE_EQ (1.0, (double) evaluate ("lerp (1e30, 1.0, 1.0)"));
+    EXPECT_DOUBLE_EQ (50.0, (double) evaluate ("map (0.0, -1e308, 1e308, 0.0, 100.0)"));
+    EXPECT_DOUBLE_EQ (0.5, (double) evaluate ("smoothstep (-1e308, 1e308, 0.0)"));
+}
+
+TEST_F (CompiledExpressionTests, SamplingExactValuesDoesNotMixInAdjacentNonFiniteValues)
+{
+    EXPECT_FLOAT_EQ (7.0f, (float) evaluate ("sample ([7, nan], 0)"));
+    EXPECT_FLOAT_EQ (std::numeric_limits<float>::infinity(), (float) evaluate ("sample ([0, inf], 1)"));
+    EXPECT_FLOAT_EQ (0.0f, (float) evaluate ("sample ([-3e38f, 3e38f], 0.5)"));
 }
 
 TEST_F (CompiledExpressionTests, SamplesArraysBetweenTheirValues)

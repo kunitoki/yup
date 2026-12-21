@@ -413,15 +413,15 @@ TEST_F (PropertyExpressionTests, ATextIsCompiledAgainForAComponentThatReadsItsNa
     ToggleButton toggle;
     Label label;
 
-    // A name one component has and another has not: the constant for the one, the property for the other, in
-    // whichever order they are compiled
+    // A property with the same name cannot change the meaning of the constant.
     auto constant = PropertyExpression::compile (plain, "pi * 2", ComponentProperty::Type::number);
     auto property = PropertyExpression::compile (named, "pi * 2", ComponentProperty::Type::number);
     ASSERT_TRUE (constant.wasOk()) << constant.getErrorMessage();
     ASSERT_TRUE (property.wasOk()) << property.getErrorMessage();
 
     EXPECT_NEAR (static_cast<double> (constant.getReference()->evaluate()), MathConstants<double>::twoPi, 1.0e-6);
-    EXPECT_DOUBLE_EQ (static_cast<double> (property.getReference()->evaluate()), 20.0);
+    EXPECT_NEAR (static_cast<double> (property.getReference()->evaluate()), MathConstants<double>::twoPi, 1.0e-6);
+    EXPECT_FALSE (property.getReference()->hasInputs());
     EXPECT_NEAR (static_cast<double> (evaluate (plain, "pi * 2", ComponentProperty::Type::number)), MathConstants<double>::twoPi, 1.0e-6);
 
     // A name a component lacks is still unknown for it while another expression of the text is alive

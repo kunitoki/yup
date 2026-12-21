@@ -259,7 +259,7 @@ public:
 
         for (std::size_t i = 0; i < params.size(); ++i)
         {
-            const auto hostId = params[i]->getHostParameterID();
+            const auto hostId = processor->getHostParameterID (*params[i]);
             const auto uri = String (YupPlugin_LV2URI) + ":param_" + String (static_cast<int> (hostId));
             const auto urid = urids.mapUri (uri.toRawUTF8());
             paramUridToIndex[urid] = i;

@@ -64,6 +64,25 @@ TEST_F (AffineTransformOpsTests, TransformPointsMatchesScalarReference)
     }
 }
 
+TEST_F (AffineTransformOpsTests, TranslationSurvivesCancellationInBatchesAndTail)
+{
+    constexpr float large = 33554432.0f;
+    float xs[] = { large, large, large, large, large };
+    float ys[] = { -large, -large, -large, -large, -large };
+    float outX[5], outY[5];
+
+    AffineTransformOperations::transformPoints (xs, ys, outX, outY, 5, 1, 1, 1, 1, 1, -1);
+    AffineTransformOperations::transformPoints (xs, ys, 5, 1, 1, 1, 1, 1, -1);
+
+    for (int i = 0; i < 5; ++i)
+    {
+        EXPECT_EQ (1.0f, outX[i]);
+        EXPECT_EQ (-1.0f, outY[i]);
+        EXPECT_EQ (outX[i], xs[i]);
+        EXPECT_EQ (outY[i], ys[i]);
+    }
+}
+
 TEST_F (AffineTransformOpsTests, TransformPointsInPlace)
 {
     constexpr int numPoints = 5;

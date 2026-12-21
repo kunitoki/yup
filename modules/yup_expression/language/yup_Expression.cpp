@@ -83,10 +83,16 @@ int getBinaryPrecedence (ExpressionOperator op) noexcept
 template <class T>
 String formatExpressionFloat (T value)
 {
+    if (std::isnan (value))
+        return "nan";
+
+    if (std::isinf (value))
+        return value < 0 ? "-inf" : "inf";
+
     char text[CharacterFunctions::shortestFloatBufferSize + 2];
     auto length = CharacterFunctions::writeShortestFloat (value, text);
 
-    if (std::strpbrk (text, ".en") == nullptr)
+    if (std::strpbrk (text, ".e") == nullptr)
     {
         text[length++] = '.';
         text[length++] = '0';
@@ -127,7 +133,7 @@ struct Expression::Parser
         , position (text)
         , lineStart (text)
     {
-        for (const auto* end = text + std::max (0, startOffset); position < end && *position != 0; ++position)
+        for (; startOffset > 0 && *position != 0; --startOffset, ++position)
         {
             if (*position == '\n')
             {
@@ -442,7 +448,8 @@ private:
                 ++position;
         }
 
-        const auto literal = String (begin, (size_t) (position - begin));
+        const auto* end = position;
+        const auto literal = String (begin, (size_t) (end - begin));
         const bool isFloatSuffix = *position == 'f' && ! isIdentifierPart (position[1]);
 
         if (isFloatSuffix)
@@ -465,10 +472,13 @@ private:
         if (isFloating)
             return make (Kind::constant, ExpressionOperator::none, {}, literal.getDoubleValue(), {}, start);
 
-        const auto value = literal.getLargeIntValue();
-
-        if (literal.length() > 10 || value > std::numeric_limits<int>::max())
-            fail ("Integer literal is too large", start);
+        int64 value = 0;
+        for (const auto* digit = begin; digit < end; ++digit)
+        {
+            value = value * 10 + (*digit - '0');
+            if (value > std::numeric_limits<int>::max())
+                fail ("Integer literal is too large", start);
+        }
 
         return make (Kind::constant, ExpressionOperator::none, {}, (int) value, {}, start);
     }
@@ -480,7 +490,7 @@ private:
         {
             const auto next = position[1];
 
-            if (isIdentifierPart (next) || (next != 0 && std::strchr ("(.-+!\"#", next) != nullptr))
+            if (isIdentifierPart (next) || (next != 0 && std::strchr ("([.-+!\"#", next) != nullptr))
                 return {};
 
             ++position;
@@ -645,15 +655,12 @@ private:
         if (! isIdentifierStart (*position))
             return false;
 
-        const auto* p = position;
+        auto lookahead = *this;
+        while (isIdentifierPart (*lookahead.position))
+            ++lookahead.position;
 
-        while (isIdentifierPart (*p))
-            ++p;
-
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
-            ++p;
-
-        return p[0] == '=' && p[1] != '=';
+        lookahead.skipWhitespace();
+        return lookahead.position[0] == '=' && lookahead.position[1] != '=';
     }
 
     bool match (const char* token)
@@ -834,8 +841,35 @@ Expression::Expression (std::shared_ptr<const Node> n)
 {
 }
 
+std::optional<Expression::Value> Expression::getReservedConstant (const String& name)
+{
+    if (name == "pi")
+        return MathConstants<double>::pi;
+
+    if (name == "tau")
+        return MathConstants<double>::twoPi;
+
+    if (name == "inf")
+        return std::numeric_limits<double>::infinity();
+
+    if (name == "nan")
+        return std::numeric_limits<double>::quiet_NaN();
+
+    if (name == "inff")
+        return std::numeric_limits<float>::infinity();
+
+    if (name == "nanf")
+        return std::numeric_limits<float>::quiet_NaN();
+
+    return std::nullopt;
+}
+
 Expression Expression::make (Kind kind, ExpressionOperator op, const String& name, Value value, std::vector<Expression> inputs, int line, int column)
 {
+    if (kind == Kind::symbol)
+        if (auto constant = getReservedConstant (name))
+            return make (Kind::constant, ExpressionOperator::none, name, *constant, {}, line, column);
+
     auto n = std::make_shared<Node>();
     n->kind = kind;
     n->op = op;
@@ -1048,10 +1082,12 @@ void Expression::write (String& out, int parentPrecedence) const
         {
             String literal;
 
-            if (const auto* b = std::get_if<bool> (&n.value))
+            if (n.name.isNotEmpty())
+                literal = n.name;
+            else if (const auto* b = std::get_if<bool> (&n.value))
                 literal = *b ? "true" : "false";
             else if (const auto* i = std::get_if<int> (&n.value))
-                literal = String (*i);
+                literal = *i == std::numeric_limits<int>::min() ? String ("0x80000000") : String (*i);
             else if (const auto* f = std::get_if<float> (&n.value))
                 literal = formatExpressionFloat (*f) + "f";
             else if (const auto* d = std::get_if<double> (&n.value))
@@ -1130,7 +1166,10 @@ void Expression::write (String& out, int parentPrecedence) const
             break;
 
         case Kind::member:
-            n.inputs[0].write (out, precedencePostfix);
+            if (n.inputs[0].getKind() == Kind::symbol)
+                out << "(" << n.inputs[0].getName() << ")";
+            else
+                n.inputs[0].write (out, precedencePostfix);
             out << "." << n.name;
             break;
 

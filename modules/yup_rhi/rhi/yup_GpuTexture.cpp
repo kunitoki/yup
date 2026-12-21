@@ -182,8 +182,7 @@ rive::rcp<rive::ore::TextureView> GpuTexture::getOrCreateView (rive::ore::Contex
             desc.dimension = GpuPipelineHelpers::toOreViewDimension (viewDesc.dimension);
             desc.aspect = GpuPipelineHelpers::toOreTextureAspect (viewDesc.aspect);
 
-            const bool hasStencil = format == GpuTextureFormat::depth24plusStencil8 || format == GpuTextureFormat::depth32floatStencil8;
-            if (! forRenderTarget && hasStencil && viewDesc.aspect == GpuTextureAspect::all)
+            if (! forRenderTarget && hasStencilPlane (format) && viewDesc.aspect == GpuTextureAspect::all)
                 desc.aspect = rive::ore::TextureAspect::depthOnly;
 
             desc.baseMipLevel = viewDesc.baseMipLevel;

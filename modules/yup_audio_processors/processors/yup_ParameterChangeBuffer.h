@@ -39,6 +39,9 @@ struct ParameterChange
 
     /** Sample position within the current processing block, in [0, blockSize). */
     int sampleOffset = 0;
+
+    /** True for a transient effective value that must not replace the stored value. */
+    bool isModulation = false;
 };
 
 //==============================================================================
@@ -119,9 +122,10 @@ public:
         @param parameterIndex   Index into AudioProcessor::getParameters().
         @param normalizedValue  Value in [0, 1].
         @param sampleOffset     Sample position within the current block.
+        @param isModulation     Whether this value applies only to DSP.
         @return true if the event was added, false if it was dropped.
     */
-    bool addChange (int parameterIndex, float normalizedValue, int sampleOffset) noexcept
+    bool addChange (int parameterIndex, float normalizedValue, int sampleOffset, bool isModulation = false) noexcept
     {
         if (changes.size() >= changes.capacity())
         {
@@ -129,7 +133,7 @@ public:
             return false;
         }
 
-        changes.push_back ({ parameterIndex, normalizedValue, sampleOffset });
+        changes.push_back ({ parameterIndex, normalizedValue, sampleOffset, isModulation });
         return true;
     }
 

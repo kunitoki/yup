@@ -178,6 +178,42 @@ TEST_F (ExpressionStateTests, EvaluatesBlocksIntoLanes)
     EXPECT_EQ (70, state.get (y, 2));
 }
 
+TEST_F (ExpressionStateTests, RowIndexBindingsAreIndependent)
+{
+    const auto other = context.addInput<int> ("other");
+    const auto program = compile ("i * 10 + other");
+    ExpressionState state (program, 4);
+    state.bindRowIndex (row);
+    state.bindRowIndex (other);
+    state.evaluateBlock (3, 2);
+    EXPECT_EQ (33, (int) state.getVar (0));
+    EXPECT_EQ (44, (int) state.getVar (0, 1));
+
+    state.set (other, 7);
+    state.evaluate (5);
+    EXPECT_EQ (57, (int) state.getVar (0));
+}
+
+TEST_F (ExpressionStateTests, LaneStorageRespectsOverAlignedTypes)
+{
+    struct alignas (128) Sample
+    {
+        int number = 0;
+    };
+
+    context.addType<Sample> ("sampleValue");
+    const auto input = context.addInput<Sample> ("item");
+    const auto program = compile ("item");
+    const auto result = output<Sample> (program, "result");
+    ExpressionState state (program, 4);
+    state.set (input, Sample { 42 });
+    state.evaluateBlock (0, 4);
+    const auto lanes = state.getLanes (result);
+    ASSERT_EQ (4u, lanes.size());
+    EXPECT_EQ (0u, reinterpret_cast<uintptr_t> (lanes.data()) % alignof (Sample));
+    EXPECT_EQ (42, lanes[3].number);
+}
+
 TEST_F (ExpressionStateTests, UniformInputsChangeBetweenRuns)
 {
     const auto data = makeValues (100);

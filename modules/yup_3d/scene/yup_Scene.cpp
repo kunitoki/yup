@@ -113,17 +113,22 @@ void Scene::destroyEntity (EntityHandle entity)
         return;
     }
 
-    if (store->find (entity) == nullptr)
+    auto* record = store->find (entity);
+    if (record == nullptr || record->destroying)
         return;
 
+    record->destroying = true;
     destroySignal.emit (Entity (this, entity));
 
-    // The signal handlers may have destroyed it already
-    if (store->find (entity) == nullptr)
-        return;
-
     while (! store->get (entity.index).children.empty())
-        destroyEntity (store->getHandle (store->get (entity.index).children.back()));
+    {
+        const auto child = store->get (entity.index).children.back();
+        // A child's callback may be destroying this ancestor. Its outer call owns the release.
+        if (store->get (child).destroying)
+            store->unlink (child);
+        else
+            destroyEntity (store->getHandle (child));
+    }
 
     for (size_t i = 0; i < pools.size(); ++i)
     {

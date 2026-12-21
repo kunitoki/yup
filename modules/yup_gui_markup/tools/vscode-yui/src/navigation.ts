@@ -61,7 +61,7 @@ export function referencesOf (symbols: Declaration[], includeDeclaration: boolea
 }
 
 const reserved = new Set (("import repeat in changed from to if else children tokens function style component machine state transition send emit drawing shader palette pattern marker use part "
-    + "property alias signal let id true false pi tau self parent root theme event model number integer boolean string color point rectangle transform font any bool int float double").split (" "));
+    + "property alias signal let id true false pi tau inf nan inff nanf self parent root theme event model number integer boolean string color point rectangle transform font any bool int float double").split (" "));
 
 /** Checks both the requested position and every use before preparing or applying a rename. */
 export function renameAt (project: Project, file: string, position: Position, newName?: string) {

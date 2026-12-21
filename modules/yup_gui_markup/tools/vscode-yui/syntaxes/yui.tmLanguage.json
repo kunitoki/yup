@@ -166,7 +166,7 @@
         { "name": "keyword.control.yui", "match": "\\b(?:children)(?=\\s*;)" },
         { "name": "storage.type.yui", "match": "\\b(?:tokens|function|style|component|drawing|shader|palette|pattern|marker|use|part|property|alias|signal|let)\\b" },
         { "name": "storage.type.primitive.yui", "match": "\\b(?:number|integer|boolean|string|color|point|rectangle|transform|font|any|bool|int|float|double)\\b" },
-        { "name": "constant.language.yui", "match": "\\b(?:true|false|pi|tau)\\b" },
+        { "name": "constant.language.yui", "match": "\\b(?:true|false|pi|tau|inf|nan|inff|nanf)\\b" },
         { "name": "variable.language.yui", "match": "\\b(?:self|parent|root|theme)\\b" },
         { "name": "constant.other.yui", "match": "\\b[A-Z][A-Z0-9_]+\\b" },
         { "name": "entity.name.type.yui", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }

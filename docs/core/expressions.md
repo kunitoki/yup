@@ -143,7 +143,8 @@ state.bindOutputColumn (height, heights.data());
 state.evaluateRows ((int) samples.size());
 ```
 
-Inputs not bound to a column keep the value given with `set` for all rows.
+You can bind several inputs to the row index. Calling `set` on one input
+removes only its binding and gives it the same value for all rows.
 
 A state keeps a value per row of a block for everything its program computes.
 Told which inputs are read per row, it keeps a single one for what does not
@@ -174,6 +175,9 @@ area * 2                      // trailing expression: output named 'result'
 - **Literals**: `42`, `0xFF`, `1.5`, `1e-3`, `2.5f`, `true`, `false`, `"text"`.
   An unsuffixed `1.5` adopts the precision of the value it is combined with, so
   `w * 0.5` stays `float` when `w` is a `float`.
+  The minimum `int` is written `0x80000000`.
+- **Member access**: `p.x` looks for a symbol named `p.x` first. Write `(p).x`
+  to read the member `x` of `p` even when that dotted symbol exists.
 - **Units**: numbers accept `px`, `s` and `rad` (unchanged), `deg` (converted to
   radians), `ms` (converted to seconds) and `%` (divided by 100), so `90deg`,
   `250ms` and `50%` are `pi / 2`, `0.25` and `0.5`. A `%` directly followed by
@@ -200,7 +204,8 @@ area * 2                      // trailing expression: output named 'result'
 - **Arrays of numbers** (`float[]`, `int[]`) are also read a range at a time,
   which is how many values become the few a drawing has room for:
   `sample (values, t)` is the value at `t`, from 0 at the first one to 1 at
-  the last, interpolated between the two around it. `min (values, from, to)`
+  the last, interpolated between the two around it. An exact sample reads
+  just that element, even if its neighbor is `nan`. `min (values, from, to)`
   and `max (values, from, to)` are the extremes of the values from the index
   `from` up to `to`, which is left out: a range holds at least the value it
   starts at, so one narrower than a value still reads it. Positions and
@@ -220,9 +225,10 @@ area * 2                      // trailing expression: output named 'result'
   wraps. `?:`, `&&` and `||` evaluate both sides, so functions should be pure.
 - **Built-in functions**: `sin cos tan asin acos atan atan2 sqrt pow exp log log2
   log10 abs floor ceil round trunc sign fmod min max clamp lerp mix map smoothstep
-  hypot deg rad len`, and the constants `pi` and `tau`, which a symbol of the
-  same name hides, declared in the context or told by its resolver. Euler's
-  number is `exp (1)`.
+  hypot deg rad len`. Euler's number is `exp (1)`.
+- **Reserved constants**: `pi`, `tau`, `inf` (infinity), `nan` (not a number) and their
+  `float` versions `inff` and `nanf` cannot be overridden. Qualified names
+  such as `model.inf` still refer to data.
 - **Formatting**: `format ("%s: %.1f dB", name, gain)` formats up to three
   values, numbers and texts, with a printf subset (flags `-+ #0`, width,
   precision and `d i e E f F g G` for a number, `s` for a text); `%%` prints a
@@ -314,6 +320,8 @@ for (const auto& element : elements)
 auto program = builder.build();     // one program, one ExpressionState for all the elements
 ```
 
+Call `endScope()` or `discardScope()` before `build()`. Building with an
+open scope returns an error and leaves the builder available for further edits.
 `discardScope()` ends a scope and takes back what it assigned: it is how
 statements are compiled only for the problems they have, or for the type of
 an output, read from `getProgram()` while the scope is open.

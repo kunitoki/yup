@@ -72,32 +72,19 @@ TEST_F (StringPoolTests, DifferentStringsDifferentInstances)
     EXPECT_NE (pooled1.getCharPointer().getAddress(), pooled2.getCharPointer().getAddress());
 }
 
-/*
 TEST_F (StringPoolTests, GarbageCollectFreesUnreferencedStrings)
 {
-    std::string b{ "temp2" }, c{ "temp3" };
-
-    addStringsToPool ({ String (b), String (c) });
-
-    String::CharPointerType::CharType *address1, *address2;
-
-    {
-        auto str = std::string { "sufficiently_long_string_to_defeat_small_string_optimization" };
-        auto pooled1 = pool.getPooledString (str);
-        address1 = pooled1.getCharPointer().getAddress();
-    }
+    const auto first = pool.getPooledString ("b");
+    const auto second = pool.getPooledString ("d");
+    addStringsToPool ({ "a", "c", "e" });
 
     pool.garbageCollect();
-    addStringsToPool({ String (b), String (c) });
 
-    {
-        auto pooled2 = pool.getPooledString ("sufficiently_long_string_to_defeat_small_string_optimization");
-        address2 = pooled2.getCharPointer().getAddress();
-    }
-
-    EXPECT_NE (address1, address2);
+    const String replacement ("c");
+    EXPECT_EQ (pool.getPooledString (replacement).getCharPointer().getAddress(), replacement.getCharPointer().getAddress());
+    EXPECT_EQ (pool.getPooledString ("b").getCharPointer().getAddress(), first.getCharPointer().getAddress());
+    EXPECT_EQ (pool.getPooledString ("d").getCharPointer().getAddress(), second.getCharPointer().getAddress());
 }
-*/
 
 TEST_F (StringPoolTests, DifferentPoolDifferentStrings)
 {

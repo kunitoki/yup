@@ -446,12 +446,11 @@ private:
                 }
 
                 // A position that is not a number reads the first value
-                const auto position = positions[i] > 0.0f ? jmin (positions[i], 1.0f) * static_cast<float> (array.size - 1) : 0.0f;
-                const auto lower = jmin (static_cast<int> (position), array.size - 1);
-                const auto upper = jmin (lower + 1, array.size - 1);
+                const auto position = positions[i] > 0.0f ? jmin (positions[i], 1.0f) * static_cast<double> (array.size - 1) : 0.0;
+                const auto lower = static_cast<int> (position);
                 const auto lowerValue = static_cast<float> (array.data[lower]);
-
-                result[i] = lowerValue + (static_cast<float> (array.data[upper]) - lowerValue) * (position - static_cast<float> (lower));
+                const auto fraction = static_cast<float> (position - lower);
+                result[i] = fraction == 0.0f ? lowerValue : std::lerp (lowerValue, static_cast<float> (array.data[lower + 1]), fraction);
             }
         }
 

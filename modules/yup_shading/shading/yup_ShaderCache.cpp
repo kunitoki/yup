@@ -160,14 +160,13 @@ String ShaderCache::generateCacheKey (const String& source,
                                       ShaderLanguage sourceLang,
                                       const TranspileOptions& options)
 {
-    String payload;
-    payload << source
-            << "|stage:" << static_cast<int> (stage)
+    // Keep the source out of the options buffer, regardless of shader size.
+    auto payload = SHA1 (source.toUTF8()).toHexString();
+    payload << "|stage:" << static_cast<int> (stage)
             << "|lang:" << static_cast<int> (sourceLang)
             << '|' << options.toCacheKeyPayload();
 
-    SHA1 sha1 (payload.toRawUTF8(), payload.getNumBytesAsUTF8());
-    return sha1.toHexString();
+    return SHA1 (payload.toUTF8()).toHexString();
 }
 
 //==============================================================================

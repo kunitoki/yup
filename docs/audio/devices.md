@@ -269,7 +269,6 @@ type that finds a device becomes the current one.
 | iOS | "iOS Audio" | always on |
 | Linux, BSD | "ALSA" (needs the ALSA development package) | `YUP_ALSA` (1) |
 | Linux, macOS, Windows, BSD | "JACK" | `YUP_JACK` (0) |
-| Linux (Bela boards) | "Bela" | `YUP_BELA` (0) |
 | Android | "Android Oboe" | `YUP_USE_ANDROID_OBOE` (1) |
 | Android | "Android OpenSL" | `YUP_USE_ANDROID_OPENSLES` (1 only when Oboe is off) |
 | Android | "Android Audio" (Java fallback, when neither Oboe nor OpenSL is enabled) | - |

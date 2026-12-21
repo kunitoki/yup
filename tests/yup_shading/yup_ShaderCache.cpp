@@ -364,20 +364,53 @@ TEST_F (ShaderCacheTests, GenerateCacheKey_IncludePathsChangeKey)
     EXPECT_NE (keyBase, keyInc);
 }
 
-TEST_F (ShaderCacheTests, GenerateCacheKey_IncludePathOrderIsDeterministic)
+TEST_F (ShaderCacheTests, ShadowedIncludesMatchFreshCompilationsInBothSearchOrders)
 {
-    TranspileOptions a;
-    a.includePaths = { "/shaders/common", "/shaders/lib" };
+    TemporaryFile root;
+    const auto a = root.getFile().getChildFile ("a");
+    const auto b = root.getFile().getChildFile ("b");
+    ASSERT_TRUE (a.createDirectory().wasOk());
+    ASSERT_TRUE (b.createDirectory().wasOk());
+    const auto header = a.getChildFile ("color.glsl");
+    ASSERT_TRUE (header.replaceWithText ("const float color = 0.25;\n"));
+    ASSERT_TRUE (b.getChildFile ("color.glsl").replaceWithText ("const float color = 0.75;\n"));
 
-    TranspileOptions b;
-    b.includePaths = { "/shaders/lib", "/shaders/common" };
+    const String source = R"glsl(
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include <color.glsl>
+layout(location = 0) out vec4 outColor;
+void main() { outColor = vec4(color); }
+)glsl";
+    constexpr auto stage = ShaderStage::fragment;
+    constexpr auto language = ShaderLanguage::glsl;
+    TranspileOptions ab, ba;
+    ab.includePaths = { a.getFullPathName(), b.getFullPathName() };
+    ba.includePaths = { b.getFullPathName(), a.getFullPathName() };
 
-    auto keyA = ShaderCache::generateCacheKey (
-        kTestVertex, ShaderStage::vertex, ShaderLanguage::glsl, a);
-    auto keyB = ShaderCache::generateCacheKey (
-        kTestVertex, ShaderStage::vertex, ShaderLanguage::glsl, b);
+    const auto freshA = transpiler->compileToSPIRV (source, stage, language, ab);
+    const auto freshB = transpiler->compileToSPIRV (source, stage, language, ba);
+    ASSERT_TRUE (freshA.wasOk()) << freshA.getErrorMessage();
+    ASSERT_TRUE (freshB.wasOk()) << freshB.getErrorMessage();
+    ASSERT_NE (freshA.getValue(), freshB.getValue());
 
-    EXPECT_EQ (keyA, keyB);
+    const auto keyA = ShaderCache::generateCacheKey (source, stage, language, ab);
+    const auto keyB = ShaderCache::generateCacheKey (source, stage, language, ba);
+    const auto cachedA = cache->getOrCompile (keyA, source, stage, language, ab);
+    const auto cachedB = cache->getOrCompile (keyB, source, stage, language, ba);
+    ASSERT_TRUE (cachedA.wasOk()) << cachedA.getErrorMessage();
+    ASSERT_TRUE (cachedB.wasOk()) << cachedB.getErrorMessage();
+    EXPECT_EQ (cachedA.getValue(), freshA.getValue());
+    EXPECT_EQ (cachedB.getValue(), freshB.getValue());
+
+    ASSERT_TRUE (header.replaceWithText ("const float color = 0.5;\n"));
+    const auto edited = transpiler->compileToSPIRV (source, stage, language, ab);
+    ASSERT_TRUE (edited.wasOk()) << edited.getErrorMessage();
+    ASSERT_NE (edited.getValue(), cachedA.getValue());
+    cache->remove (keyA);
+    const auto refreshed = cache->getOrCompile (keyA, source, stage, language, ab);
+    ASSERT_TRUE (refreshed.wasOk()) << refreshed.getErrorMessage();
+    EXPECT_EQ (refreshed.getValue(), edited.getValue());
 }
 
 //==============================================================================
@@ -560,10 +593,11 @@ TEST_F (ShaderCacheTests, GenerateCacheKey_HexString)
 
 TEST_F (ShaderCacheTests, GenerateCacheKey_DifferentSourceProducesDifferentKey)
 {
+    const auto prefix = "// " + String::repeatedString (String::fromUTF8 ("\xc3\xa9"), 32) + " |stage:0|lang:0|entry:main\n";
     auto key1 = ShaderCache::generateCacheKey (
-        kTestVertex, ShaderStage::vertex, ShaderLanguage::glsl);
+        prefix + kTestFragment, ShaderStage::fragment, ShaderLanguage::glsl);
     auto key2 = ShaderCache::generateCacheKey (
-        kTestFragment, ShaderStage::vertex, ShaderLanguage::glsl);
+        prefix + kAnotherShader, ShaderStage::fragment, ShaderLanguage::glsl);
 
     EXPECT_NE (key1, key2);
 }

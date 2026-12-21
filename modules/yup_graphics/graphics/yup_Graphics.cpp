@@ -328,13 +328,14 @@ float getLayerDensity (Graphics& parent, const Rectangle<float>& targetArea)
 // An offscreen Graphics covering a transparency layer's area, in layer-local coordinates.
 std::unique_ptr<Graphics> createLayerGraphics (Graphics& parent, Rectangle<float> targetArea, float density, bool forceDepthStencil = false)
 {
-    const int width = static_cast<int> (std::ceil (targetArea.getWidth() * density));
-    const int height = static_cast<int> (std::ceil (targetArea.getHeight() * density));
+    const double width = std::ceil (targetArea.getWidth() * density);
+    const double height = std::ceil (targetArea.getHeight() * density);
+    constexpr auto maxDimension = std::numeric_limits<int>::max();
 
-    if (width <= 0 || height <= 0)
+    if (! (width > 0 && width <= maxDimension && height > 0 && height <= maxDimension))
         return nullptr;
 
-    auto target = parent.getGraphicsContext().getGpuDevice()->createRenderableTarget (width, height);
+    auto target = parent.getGraphicsContext().getGpuDevice()->createRenderableTarget (static_cast<int> (width), static_cast<int> (height));
     if (target == nullptr)
         return nullptr;
 
@@ -370,6 +371,7 @@ std::unique_ptr<Graphics> createLayerGraphics (Graphics& parent, Rectangle<float
 Graphics::SavedState::SavedState (Graphics& g)
     : g (std::addressof (g))
 {
+    g.pushState();
 }
 
 Graphics::SavedState::SavedState (SavedState&& other)
@@ -379,7 +381,12 @@ Graphics::SavedState::SavedState (SavedState&& other)
 
 Graphics::SavedState& Graphics::SavedState::operator= (SavedState&& other)
 {
-    g = std::exchange (other.g, nullptr);
+    if (this != std::addressof (other))
+    {
+        restore();
+        g = std::exchange (other.g, nullptr);
+    }
+
     return *this;
 }
 
@@ -508,11 +515,16 @@ bool Graphics::commitToImage()
     if (offscreenTargetImage == nullptr || ! commitOffscreenTarget())
         return false;
 
+    GpuTexture::Ptr texture;
     if (auto canvas = offscreenTarget->getRenderCanvas())
-        offscreenTargetImage->setGpuTexture (GpuTexture::fromRenderCanvas (context.getGpuDevice(), std::move (canvas), offscreenTargetImage->getWidth(), offscreenTargetImage->getHeight()));
+        texture = GpuTexture::fromRenderCanvas (context.getGpuDevice(), std::move (canvas), offscreenTargetImage->getWidth(), offscreenTargetImage->getHeight());
     else if (auto tex = offscreenTarget->adoptAsTexture())
-        offscreenTargetImage->setGpuTexture (GpuTexture::fromGpuTexture (context.getGpuDevice(), std::move (tex), offscreenTargetImage->getWidth(), offscreenTargetImage->getHeight()));
+        texture = GpuTexture::fromGpuTexture (context.getGpuDevice(), std::move (tex), offscreenTargetImage->getWidth(), offscreenTargetImage->getHeight());
 
+    if (texture == nullptr)
+        return false;
+
+    offscreenTargetImage->setGpuTexture (std::move (texture));
     return true;
 }
 
@@ -580,6 +592,11 @@ const Graphics::RenderOptions& Graphics::currentRenderOptions() const
 //==============================================================================
 Graphics::SavedState Graphics::saveState()
 {
+    return { *this };
+}
+
+void Graphics::pushState()
+{
     jassert (renderOptionsDepth > 0 && renderOptionsDepth <= renderOptions.size());
 
     if (renderOptionsDepth < renderOptions.size())
@@ -590,8 +607,6 @@ Graphics::SavedState Graphics::saveState()
     ++renderOptionsDepth;
 
     renderer.save();
-
-    return { *this };
 }
 
 void Graphics::restoreState()
@@ -1077,20 +1092,16 @@ void Graphics::setClipStroke (const Path& path)
 Path Graphics::getClipPath() const
 {
     const auto& options = currentRenderOptions();
+    const auto transform = options.getTransform();
 
-    if (options.clipPath.isEmpty())
+    if (options.clipPath.isEmpty() || transform.getDeterminant() == 0.0f)
         return {};
 
     const auto clipPath = options.clipStroke.has_value() ? createStrokeClipOutline (options.clipPath, *options.clipStroke)
                                                          : options.clipPath;
 
-    const auto transform = options.getTransform();
-
     if (transform == options.clipTransform)
         return clipPath;
-
-    if (transform.getDeterminant() == 0.0f)
-        return {};
 
     return clipPath.transformed (options.clipTransform.followedBy (transform.inverted()));
 }
@@ -1372,6 +1383,9 @@ void Graphics::drawImage (const Image& image, const Rectangle<float>& targetArea
 
 void Graphics::drawFittedImage (const Image& image, const Rectangle<float>& area, Fitting fitting, Justification justification)
 {
+    if (image.getWidth() <= 0 || image.getHeight() <= 0 || ! (area.getWidth() > 0.0f && area.getHeight() > 0.0f))
+        return;
+
     if (fitting == Fitting::tile)
     {
         setFillImage (image, AffineTransform::translation (area.getX(), area.getY()), { ImageWrap::Repeat, ImageWrap::Repeat, ImageFilter::Linear });

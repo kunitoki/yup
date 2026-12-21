@@ -201,9 +201,10 @@ void ProgressBar::sendProgressChanged (NotificationType notification)
 {
     sendChangeNotification (notification, [this]
     {
+        const BailOutChecker bailOutChecker (this);
         progressChanged();
 
-        if (onProgressChanged)
+        if (! bailOutChecker.shouldBailOut() && onProgressChanged)
             onProgressChanged (currentProgress.get());
     });
 }

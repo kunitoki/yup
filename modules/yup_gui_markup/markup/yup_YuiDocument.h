@@ -24,6 +24,8 @@
 namespace yup
 {
 
+class YuiLoader;
+
 //==============================================================================
 /**
     A user interface loaded from `.yui` text.
@@ -139,8 +141,9 @@ public:
         These are the files read with @ref readAsset, such as the source of a shader or a model. A
         reader serves them from somewhere else than a folder: a YuiLoader sets its own on the document
         it fills, to read embedded resources and the unsaved texts of an editor, and removes it when
-        it is destroyed. Runtime PageSlot documents and their imports must be within the base
-        directory or supplied by the reader. A reader accepting an external path should check
+        it is destroyed unless another reader has replaced it. Runtime PageSlot documents and
+        their imports must be within the base directory or supplied by the reader.
+        A reader accepting an external path should check
         it against the application's allowed sources before returning its bytes.
 
         @param newReader  Receives the path given to @ref readAsset, and returns nothing for a path
@@ -149,7 +152,7 @@ public:
     void setAssetReader (AssetReader newReader)
     {
         assetReader = std::move (newReader);
-        loaderReadsAssets = false;
+        assetLoader = nullptr;
     }
 
     /** Returns the bytes of a file the document refers to, or nothing when it can't be read.
@@ -474,7 +477,7 @@ private:
     WeakReference<YuiDocument> parentDocument;
     String pagePath;
     std::map<String, String> pageAssets;
-    bool loaderReadsAssets = false;
+    YuiLoader* assetLoader = nullptr;
     UndoManager* undoManager = nullptr;
     bool isLoading = false;
     bool lastLoadSucceeded = false;

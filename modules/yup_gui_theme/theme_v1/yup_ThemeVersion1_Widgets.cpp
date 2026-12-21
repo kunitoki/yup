@@ -249,10 +249,11 @@ void paintStepperSlider (Graphics& g, const ApplicationTheme& theme, const Slide
     if (valueBounds.isEmpty())
         return;
 
-    // A range of whole steps is told in whole numbers
+    // Whole steps can start at a fractional offset.
     const auto interval = slider.getInterval();
-    const auto isWhole = interval > 0.0 && approximatelyEqual (interval, std::round (interval));
-    const auto text = isWhole ? String (roundToInt (slider.getValue())) : String (slider.getValue(), jlimit (0, 3, slider.getNumDecimalPlacesToDisplay()));
+    const auto value = slider.getValue();
+    const auto isWhole = interval > 0.0 && approximatelyEqual (interval, std::round (interval)) && exactlyEqual (value, std::round (value));
+    const auto text = isWhole ? String::formatted ("%.0f", value) : String (value, jlimit (0, 3, slider.getNumDecimalPlacesToDisplay()));
     const auto font = theme.getDefaultFont().withHeight (jmin (14.0f, valueBounds.getHeight() * 0.6f));
 
     g.setFillColor (colors.text);

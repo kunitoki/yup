@@ -121,10 +121,7 @@ public:
     */
     int getSelectedId() const noexcept;
 
-    /** Returns the text of the currently selected item.
-
-        @returns    The text of the selected item, or an empty string if nothing is selected
-    */
+    /** Returns the selected item text, committed free text or the placeholder. */
     String getText() const noexcept;
 
     /** Selects one of the items.
@@ -153,12 +150,16 @@ public:
     //==============================================================================
     /** Sets whether the text can be edited.
 
+        Return or focus loss commits the edit. An exact match selects the first
+        matching item. Other text has no selection and survives disabling editing.
+        Escape discards the edit. The arrow still opens the list.
+
         @param isEditable    True to allow text editing
     */
     void setEditableText (bool isEditable);
 
     /** Returns true if the text can be edited. */
-    bool isTextEditable() const noexcept { return textIsEditable; }
+    bool isTextEditable() const noexcept { return textEditor != nullptr; }
 
     //==============================================================================
     /** Called when the selected item changes.
@@ -233,16 +234,18 @@ private:
 
     void showPopup();
     void hidePopup();
-    void updateDisplayText();
+    bool updateDisplayText();
+    void updateStyledText();
+    void commitText();
     void sendSelectionChanged (NotificationType notification);
 
     Array<ComboBoxItem> items;
     int selectedItemId = 0;
     String textWhenNothingSelected;
-    String displayText;
+    String freeText;
     StyledText styledText;
     PopupMenu::Ptr popupMenu;
-    bool textIsEditable = false;
+    std::unique_ptr<TextEditor> textEditor;
     bool ignoreMouseDownAfterPopupDismissal = false;
     bool dismissingPopupFromMouseDown = false;
 

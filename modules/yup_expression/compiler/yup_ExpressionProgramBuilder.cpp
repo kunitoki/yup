@@ -98,6 +98,9 @@ void ExpressionProgramBuilder::discardScope()
 
 ResultValue<CompiledExpression> ExpressionProgramBuilder::build()
 {
+    if (compiler->scopeLocalsStart >= 0)
+        return makeResultValueFail ("End or discard the open scope before building");
+
     if (building->outputs.empty())
         return makeResultValueFail ("The expression has no outputs");
 

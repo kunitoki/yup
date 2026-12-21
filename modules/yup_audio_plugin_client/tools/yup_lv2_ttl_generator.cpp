@@ -311,7 +311,7 @@ static bool writePluginTTL (const Options& opts, yup::AudioProcessor& processor)
         f << "    patch:writable\n";
         for (std::size_t i = 0; i < writableParams.size(); ++i)
         {
-            const int hostId = static_cast<int> (writableParams[i]->getHostParameterID());
+            const int hostId = static_cast<int> (processor.getHostParameterID (*writableParams[i]));
             f << "        <" << opts.uri << ":param_" << hostId << ">";
             f << (i + 1 < writableParams.size() ? " ,\n" : " ;\n");
         }
@@ -323,7 +323,7 @@ static bool writePluginTTL (const Options& opts, yup::AudioProcessor& processor)
         f << "    patch:readable\n";
         for (std::size_t i = 0; i < params.size(); ++i)
         {
-            const int hostId = static_cast<int> (params[i]->getHostParameterID());
+            const int hostId = static_cast<int> (processor.getHostParameterID (*params[i]));
             f << "        <" << opts.uri << ":param_" << hostId << ">";
             f << (i + 1 < params.size() ? " ,\n" : " ;\n");
         }
@@ -425,7 +425,7 @@ static bool writePluginTTL (const Options& opts, yup::AudioProcessor& processor)
 
     for (const auto& param : params)
     {
-        const int hostId = static_cast<int> (param->getHostParameterID());
+        const int hostId = static_cast<int> (processor.getHostParameterID (*param));
         const std::string label = param->getName().toRawUTF8();
         const float defVal = param->getDefaultValue();
         const float minVal = param->getMinimumValue();
