@@ -39,18 +39,19 @@ Result AudioPeakProfile::buildFromBuffer (const AudioBuffer<float>& buffer,
 {
     clear();
 
-    if (buffer.getNumSamples() == 0 || buffer.getNumChannels() == 0)
+    if (buffer.getNumSamples() <= 0 || buffer.getNumChannels() <= 0)
         return Result::fail ("Buffer is empty");
 
     if (baseRes < 1)
         return Result::fail ("Base resolution must be >= 1");
 
+    const int numPeaks = 1 + (buffer.getNumSamples() - 1) / baseRes;
+    if (buffer.getNumChannels() > maxChannels || numPeaks > maxPeaks)
+        return Result::fail ("Peak data exceeds the profile format limits");
+
     numSamples = buffer.getNumSamples();
     numChannels = buffer.getNumChannels();
     baseResolution = baseRes;
-
-    // Calculate number of peaks needed
-    const int numPeaks = (numSamples + baseResolution - 1) / baseResolution;
 
     // Build base level (level 0)
     Level baseLevel;
@@ -68,7 +69,7 @@ Result AudioPeakProfile::buildFromBuffer (const AudioBuffer<float>& buffer,
         for (int peakIndex = 0; peakIndex < numPeaks; ++peakIndex)
         {
             const int startSample = peakIndex * baseResolution;
-            const int endSample = jmin (numSamples, startSample + baseResolution);
+            const int endSample = startSample + jmin (numSamples - startSample, baseResolution);
 
             if (startSample >= endSample)
                 continue;
@@ -96,22 +97,7 @@ Result AudioPeakProfile::buildFromBuffer (const AudioBuffer<float>& buffer,
         }
     }
 
-    levels.push_back (std::move (baseLevel));
-
-    // Build aggregated levels (always aggregate from base level)
-    for (size_t i = 0; i < aggregationFactors.size(); ++i)
-    {
-        computeAggregatedLevel (0, aggregationFactors[i]);
-
-        if (progressCallback)
-        {
-            const double progress = (numChannels + (i + 1.0) * numChannels) / (numChannels * (1.0 + aggregationFactors.size()));
-            if (! progressCallback (progress))
-                return Result::fail ("Cancelled by user");
-        }
-    }
-
-    return Result::ok();
+    return finishBuild (std::move (baseLevel), aggregationFactors, progressCallback);
 }
 
 Result AudioPeakProfile::buildFromReader (AudioFormatReader& reader,
@@ -121,18 +107,22 @@ Result AudioPeakProfile::buildFromReader (AudioFormatReader& reader,
 {
     clear();
 
-    if (reader.lengthInSamples == 0 || reader.numChannels == 0)
+    if (reader.lengthInSamples <= 0 || reader.numChannels <= 0)
         return Result::fail ("Reader has no audio data");
 
     if (baseRes < 1)
         return Result::fail ("Base resolution must be >= 1");
 
-    numSamples = static_cast<int> (reader.lengthInSamples);
-    numChannels = static_cast<int> (reader.numChannels);
-    baseResolution = baseRes;
+    if (reader.lengthInSamples > std::numeric_limits<int>::max())
+        return Result::fail ("Reader length exceeds the profile sample limit");
 
-    // Calculate number of peaks needed
-    const int numPeaks = (numSamples + baseResolution - 1) / baseResolution;
+    const int numPeaks = static_cast<int> (1 + (reader.lengthInSamples - 1) / baseRes);
+    if (reader.numChannels > maxChannels || numPeaks > maxPeaks)
+        return Result::fail ("Peak data exceeds the profile format limits");
+
+    numSamples = static_cast<int> (reader.lengthInSamples);
+    numChannels = reader.numChannels;
+    baseResolution = baseRes;
 
     // Build base level using reader's readMaxLevels for efficiency
     Level baseLevel;
@@ -200,18 +190,30 @@ Result AudioPeakProfile::buildFromReader (AudioFormatReader& reader,
         }
     }
 
+    return finishBuild (std::move (baseLevel), aggregationFactors, progressCallback);
+}
+
+Result AudioPeakProfile::finishBuild (Level baseLevel, const std::vector<int>& factors, const std::function<bool (double)>& progress)
+{
     levels.push_back (std::move (baseLevel));
 
-    // Build aggregated levels (always aggregate from base level)
-    for (size_t i = 0; i < aggregationFactors.size(); ++i)
+    for (size_t i = 0; i < factors.size(); ++i)
     {
-        computeAggregatedLevel (0, aggregationFactors[i]);
-
-        if (progressCallback)
+        if (factors[i] > 1)
         {
-            const double progress = (1.0 + i + 1.0) / (1.0 + aggregationFactors.size());
-            if (! progressCallback (progress))
-                return Result::fail ("Cancelled by user");
+            if (levels.size() >= maxLevels || factors[i] > std::numeric_limits<int>::max() / baseResolution)
+            {
+                clear();
+                return Result::fail ("Aggregation exceeds the profile format limits");
+            }
+
+            computeAggregatedLevel (factors[i]);
+        }
+
+        if (progress && ! progress ((i + 2.0) / (1.0 + factors.size())))
+        {
+            clear();
+            return Result::fail ("Cancelled by user");
         }
     }
 
@@ -221,20 +223,17 @@ Result AudioPeakProfile::buildFromReader (AudioFormatReader& reader,
 //==============================================================================
 const AudioPeakProfile::ChannelPeaks& AudioPeakProfile::getChannelPeaks (int channel, int aggregationLevel) const
 {
-    jassert (isValid());
-    jassert (channel >= 0 && channel < numChannels);
-    jassert (aggregationLevel >= 0 && aggregationLevel < static_cast<int> (levels.size()));
-
-    aggregationLevel = jlimit (0, static_cast<int> (levels.size()) - 1, aggregationLevel);
-    channel = jlimit (0, numChannels - 1, channel);
+    if (! isPositiveAndBelow (channel, numChannels) || ! isPositiveAndBelow (aggregationLevel, getNumAggregationLevels()))
+    {
+        static const ChannelPeaks empty;
+        return empty;
+    }
 
     return levels[aggregationLevel].channelPeaks[channel];
 }
 
 int AudioPeakProfile::getAggregationFactor (int level) const
 {
-    jassert (level >= 0 && level < static_cast<int> (levels.size()));
-
     if (level < 0 || level >= static_cast<int> (levels.size()))
         return 1;
 
@@ -243,15 +242,13 @@ int AudioPeakProfile::getAggregationFactor (int level) const
 
 Range<int> AudioPeakProfile::getPeakRangeForSamples (Range<int> sampleRange, int aggregationLevel) const
 {
-    jassert (isValid());
-    jassert (aggregationLevel >= 0 && aggregationLevel < static_cast<int> (levels.size()));
-
-    if (! isValid() || aggregationLevel < 0 || aggregationLevel >= static_cast<int> (levels.size()))
+    sampleRange = sampleRange.getIntersectionWith ({ 0, numSamples });
+    if (sampleRange.isEmpty() || ! isPositiveAndBelow (aggregationLevel, getNumAggregationLevels()))
         return Range<int>();
 
     const int effectiveResolution = baseResolution * levels[aggregationLevel].aggregationFactor;
     const int startPeak = sampleRange.getStart() / effectiveResolution;
-    const int endPeak = (sampleRange.getEnd() + effectiveResolution - 1) / effectiveResolution;
+    const int endPeak = 1 + (sampleRange.getEnd() - 1) / effectiveResolution;
 
     return Range<int> (startPeak, endPeak);
 }
@@ -356,9 +353,6 @@ void AudioPeakProfile::writeToStream (OutputStream& stream) const
 
 Result AudioPeakProfile::readFromStream (InputStream& stream)
 {
-    constexpr int maxChannels = 1024;
-    constexpr int maxLevels = 64;
-
     const auto fail = [this] (const char* message)
     {
         clear();
@@ -459,14 +453,13 @@ std::vector<int> AudioPeakProfile::getDefaultAggregationFactors()
 }
 
 //==============================================================================
-void AudioPeakProfile::computeAggregatedLevel (int sourceLevelIndex, int aggregationFactor)
+void AudioPeakProfile::computeAggregatedLevel (int aggregationFactor)
 {
-    jassert (sourceLevelIndex >= 0 && sourceLevelIndex < static_cast<int> (levels.size()));
     jassert (aggregationFactor > 1);
 
-    const auto& sourceLevel = levels[sourceLevelIndex];
+    const auto& sourceLevel = levels.front();
     const int sourcePeakCount = static_cast<int> (sourceLevel.channelPeaks[0].minValues.size());
-    const int aggregatedPeakCount = (sourcePeakCount + aggregationFactor - 1) / aggregationFactor;
+    const int aggregatedPeakCount = 1 + (sourcePeakCount - 1) / aggregationFactor;
 
     Level aggregatedLevel;
     aggregatedLevel.aggregationFactor = sourceLevel.aggregationFactor * aggregationFactor;
@@ -483,7 +476,7 @@ void AudioPeakProfile::computeAggregatedLevel (int sourceLevelIndex, int aggrega
         for (int aggIndex = 0; aggIndex < aggregatedPeakCount; ++aggIndex)
         {
             const int startPeak = aggIndex * aggregationFactor;
-            const int endPeak = jmin (sourcePeakCount, startPeak + aggregationFactor);
+            const int endPeak = startPeak + jmin (sourcePeakCount - startPeak, aggregationFactor);
 
             if (startPeak >= endPeak)
                 continue;

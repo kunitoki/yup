@@ -24,8 +24,8 @@ addAndMakeVisible (keyboard);
 
 Every pointer plays its own note: the mouse and each finger press, slide and
 release independently, so chords can be held with several fingers and lifting
-one finger leaves the others sounding. A note held by two fingers sounds once
-and stops when the last one lets go.
+one finger leaves the others sounding. A note shared by fingers, the mouse
+and computer keys sounds once and stops when the last input lets go.
 
 The velocity grows from the back edge of the key (quiet) to its front edge
 (loud), scaled by `setVelocity()`. Call `setMidiVelocitySensitive (false)` to
@@ -36,7 +36,8 @@ Subclasses can intercept presses by overriding `mouseDownOnKey()`,
 `mouseUpOnKey()`.
 
 Disabling or hiding the keyboard, itself or through one of its parents, releases
-every note held on it, so a key pressed at that moment never stays stuck.
+every note held on it. Destroying it does the same. An external `MidiKeyboardState`
+must outlive the keyboard unless you detach it first with `setState (nullptr)`.
 
 ## Available and visible range
 
@@ -58,7 +59,8 @@ white keys and Ctrl/Cmd + wheel zooms, both kept inside the available range.
 With keyboard focus, the keys `zsxdcvgbhnjmq2w3er5t6y7ui9o0p` play consecutive
 semitones from the octave set by `setKeyPressBaseOctave()` (3 by default, so
 `z` plays note 36). `setKeyboardKeys()` changes the mapping. Keys pressed with
-Cmd or Ctrl are shortcuts and play nothing.
+Cmd or Ctrl are shortcuts and play nothing. A disabled keyboard ignores presses,
+including those passed to `handleNoteKey()`.
 
 The keyboard doesn't need the focus to be played. Keys a focused component
 doesn't use go up to its parents, so a parent can pass the rest to
@@ -78,7 +80,8 @@ bool MyEditor::keyUp (const KeyPress& key, const Point<float>&) override
 ```
 
 When the key releases can no longer arrive, for instance after the window lost
-the focus, `releaseKeyPressNotes()` lets every held note go.
+the focus, `releaseKeyPressNotes()` releases the computer keys without
+interrupting notes still held by a pointer.
 
 ## Appearance
 

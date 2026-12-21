@@ -47,9 +47,8 @@ MPEZoneLayout::MPEZoneLayout (MPEZone lower, MPEZone upper)
 }
 
 MPEZoneLayout::MPEZoneLayout (MPEZone zone)
-    : lowerZone (zone.isLowerZone() ? zone : MPEZone())
-    , upperZone (! zone.isLowerZone() ? zone : MPEZone())
 {
+    (zone.isLowerZone() ? lowerZone : upperZone) = zone;
 }
 
 MPEZoneLayout::MPEZoneLayout (const MPEZoneLayout& other)
@@ -90,15 +89,8 @@ void MPEZoneLayout::setZone (bool isLower, int numMemberChannels, int perNotePit
 
     if (numMemberChannels > 0)
     {
-        auto totalChannels = lowerZone.numMemberChannels + upperZone.numMemberChannels;
-
-        if (totalChannels >= 15)
-        {
-            if (isLower)
-                upperZone.numMemberChannels = 14 - numMemberChannels;
-            else
-                lowerZone.numMemberChannels = 14 - numMemberChannels;
-        }
+        auto& other = isLower ? upperZone : lowerZone;
+        other.numMemberChannels = jmin (other.numMemberChannels, jmax (0, 14 - numMemberChannels));
     }
 
     sendLayoutChangeMessage();
@@ -138,6 +130,10 @@ void MPEZoneLayout::processNextMidiEvent (const MidiMessage& message)
 
 void MPEZoneLayout::processRpnMessage (MidiRPNMessage rpn)
 {
+    // The detector already delivered the MSB. Neither setting uses the fine value.
+    if (rpn.isNRPN || rpn.is14BitValue)
+        return;
+
     if (rpn.parameterNumber == MPEMessages::zoneLayoutMessagesRpnNumber)
         processZoneLayoutRpnMessage (rpn);
     else if (rpn.parameterNumber == 0)
@@ -159,7 +155,6 @@ void MPEZoneLayout::updateMasterPitchbend (MPEZone& zone, int value)
 {
     if (zone.masterPitchbendRange != value)
     {
-        checkAndLimitZoneParameters (0, 96, zone.masterPitchbendRange);
         zone.masterPitchbendRange = value;
         sendLayoutChangeMessage();
     }
@@ -169,7 +164,6 @@ void MPEZoneLayout::updatePerNotePitchbendRange (MPEZone& zone, int value)
 {
     if (zone.perNotePitchbendRange != value)
     {
-        checkAndLimitZoneParameters (0, 96, zone.perNotePitchbendRange);
         zone.perNotePitchbendRange = value;
         sendLayoutChangeMessage();
     }
@@ -177,21 +171,15 @@ void MPEZoneLayout::updatePerNotePitchbendRange (MPEZone& zone, int value)
 
 void MPEZoneLayout::processPitchbendRangeRpnMessage (MidiRPNMessage rpn)
 {
-    if (rpn.channel == 1)
-    {
-        updateMasterPitchbend (lowerZone, rpn.value);
-    }
+    const auto range = jlimit (0, 96, rpn.value);
+    if (lowerZone.isUsingChannelAsMemberChannel (rpn.channel))
+        updatePerNotePitchbendRange (lowerZone, range);
+    else if (upperZone.isUsingChannelAsMemberChannel (rpn.channel))
+        updatePerNotePitchbendRange (upperZone, range);
+    else if (rpn.channel == 1)
+        updateMasterPitchbend (lowerZone, range);
     else if (rpn.channel == 16)
-    {
-        updateMasterPitchbend (upperZone, rpn.value);
-    }
-    else
-    {
-        if (lowerZone.isUsingChannelAsMemberChannel (rpn.channel))
-            updatePerNotePitchbendRange (lowerZone, rpn.value);
-        else if (upperZone.isUsingChannelAsMemberChannel (rpn.channel))
-            updatePerNotePitchbendRange (upperZone, rpn.value);
-    }
+        updateMasterPitchbend (upperZone, range);
 }
 
 void MPEZoneLayout::processNextMidiBuffer (const MidiBuffer& buffer)

@@ -45,25 +45,24 @@ namespace
 const uint8 noLSBValueReceived = 0xff;
 const Range<int> allChannels { 1, 17 };
 
-template <typename Range, typename Value>
-void mpeInstrumentFill (Range& range, const Value& value)
+int masterForChannel (const MPEZone& lower, const MPEZone& upper, int channel)
 {
-    std::fill (std::begin (range), std::end (range), value);
+    if (lower.isUsing (channel))
+        return lower.getMasterChannel();
+
+    return upper.isUsing (channel) ? upper.getMasterChannel() : 0;
 }
 } // namespace
 
 //==============================================================================
 MPEInstrument::MPEInstrument() noexcept
 {
-    mpeInstrumentFill (lastPressureLowerBitReceivedOnChannel, noLSBValueReceived);
-    mpeInstrumentFill (lastTimbreLowerBitReceivedOnChannel, noLSBValueReceived);
-    mpeInstrumentFill (isMemberChannelSustained, false);
-
     pitchbendDimension.value = &MPENote::pitchbend;
     pressureDimension.value = &MPENote::pressure;
     timbreDimension.value = &MPENote::timbre;
 
-    resetLastReceivedValues();
+    for (int channel = 1; channel <= 16; ++channel)
+        resetChannel (channel);
 
     legacyMode.channelRange = allChannels;
 }
@@ -82,21 +81,15 @@ MPEZoneLayout MPEInstrument::getZoneLayout() const noexcept
     return zoneLayout;
 }
 
-void MPEInstrument::resetLastReceivedValues()
+void MPEInstrument::resetChannel (int midiChannel)
 {
-    struct Defaults
-    {
-        MPEDimension& dimension;
-        MPEValue defaultValue;
-    };
-
-    // The default value for pressure is 0, for all other dimensions it is centre
-    for (const auto& pair : { Defaults { pressureDimension, MPEValue::minValue() },
-                              Defaults { pitchbendDimension, MPEValue::centreValue() },
-                              Defaults { timbreDimension, MPEValue::centreValue() } })
-    {
-        mpeInstrumentFill (pair.dimension.lastValueReceivedOnChannel, pair.defaultValue);
-    }
+    const auto index = midiChannel - 1;
+    pedals[index] = {};
+    lastPressureLowerBitReceivedOnChannel[index] = noLSBValueReceived;
+    lastTimbreLowerBitReceivedOnChannel[index] = noLSBValueReceived;
+    pressureDimension.lastValueReceivedOnChannel[index] = MPEValue::minValue();
+    pitchbendDimension.lastValueReceivedOnChannel[index] = MPEValue::centreValue();
+    timbreDimension.lastValueReceivedOnChannel[index] = MPEValue::centreValue();
 }
 
 void MPEInstrument::setZoneLayout (MPEZoneLayout newLayout)
@@ -104,10 +97,12 @@ void MPEInstrument::setZoneLayout (MPEZoneLayout newLayout)
     releaseAllNotes();
 
     const AudioLockType::ScopedLockType sl (lock);
-    legacyMode.isEnabled = false;
-
-    if (zoneLayout != newLayout)
+    if (legacyMode.isEnabled || zoneLayout != newLayout)
     {
+        legacyMode.isEnabled = false;
+        for (int channel = 1; channel <= 16; ++channel)
+            resetChannel (channel);
+
         zoneLayout = newLayout;
         listeners.call ([=] (Listener& l)
         {
@@ -129,6 +124,9 @@ void MPEInstrument::enableLegacyMode (int pitchbendRange, Range<int> channelRang
     legacyMode.isEnabled = true;
     legacyMode.pitchbendRange = pitchbendRange;
     legacyMode.channelRange = channelRange;
+
+    for (int channel = 1; channel <= 16; ++channel)
+        resetChannel (channel);
 
     zoneLayout.clearAllZones();
     listeners.call ([=] (Listener& l)
@@ -156,6 +154,10 @@ void MPEInstrument::setLegacyModeChannelRange (Range<int> channelRange)
 
     if (legacyMode.channelRange != channelRange)
     {
+        for (int channel = 1; channel <= 16; ++channel)
+            if (legacyMode.isEnabled && legacyMode.channelRange.contains (channel) != channelRange.contains (channel))
+                resetChannel (channel);
+
         legacyMode.channelRange = channelRange;
         listeners.call ([=] (Listener& l)
         {
@@ -216,7 +218,8 @@ void MPEInstrument::removeListener (Listener* listenerToRemove)
 //==============================================================================
 void MPEInstrument::processNextMidiEvent (const MidiMessage& message)
 {
-    zoneLayout.processNextMidiEvent (message);
+    if (message.isController() && ! legacyMode.isEnabled)
+        processZoneLayoutMessage (message);
 
     if (message.isNoteOn (true))
         processMidiNoteOnMessage (message);
@@ -233,6 +236,45 @@ void MPEInstrument::processNextMidiEvent (const MidiMessage& message)
         processMidiControllerMessage (message);
     else if (message.isAftertouch())
         processMidiAfterTouchMessage (message);
+}
+
+void MPEInstrument::processZoneLayoutMessage (const MidiMessage& message)
+{
+    const AudioLockType::ScopedLockType sl (lock);
+    const auto oldLower = zoneLayout.getLowerZone();
+    const auto oldUpper = zoneLayout.getUpperZone();
+    zoneLayout.processNextMidiEvent (message);
+    const auto lower = zoneLayout.getLowerZone();
+    const auto upper = zoneLayout.getUpperZone();
+
+    if (oldLower == lower && oldUpper == upper)
+        return;
+
+    const auto changedZone = [&] (int channel)
+    {
+        return masterForChannel (oldLower, oldUpper, channel) != masterForChannel (lower, upper, channel);
+    };
+
+    for (int channel = 1; channel <= 16; ++channel)
+        if (changedZone (channel))
+            resetChannel (channel);
+
+    for (int i = notes.size(); --i >= 0;)
+    {
+        auto& note = notes.getReference (i);
+        if (changedZone (note.midiChannel))
+        {
+            releaseNote (note);
+            continue;
+        }
+
+        const auto previousBend = note.totalPitchbendInSemitones;
+        updateNoteTotalPitchbend (note);
+        if (previousBend != note.totalPitchbendInSemitones)
+            callListenersDimensionChanged (note, pitchbendDimension);
+    }
+
+    listeners.call ([] (Listener& l) { l.zoneLayoutChanged(); });
 }
 
 //==============================================================================
@@ -309,53 +351,30 @@ void MPEInstrument::processMidiControllerMessage (const MidiMessage& message)
 //==============================================================================
 void MPEInstrument::processMidiResetAllControllersMessage (const MidiMessage& message)
 {
-    // in MPE mode, "reset all controllers" is per-zone and expected on the master channel;
-    // in legacy mode, it is per MIDI channel (within the channel range used).
+    const AudioLockType::ScopedLockType sl (lock);
+    const auto channel = message.getChannel();
+    if (legacyMode.isEnabled ? ! legacyMode.channelRange.contains (channel) : ! isMasterChannel (channel))
+        return;
 
-    if (legacyMode.isEnabled && legacyMode.channelRange.contains (message.getChannel()))
+    const auto zone = channel == 1 ? zoneLayout.getLowerZone() : zoneLayout.getUpperZone();
+    const auto appliesTo = [&] (int target)
     {
-        for (int i = notes.size(); --i >= 0;)
-        {
-            auto& note = notes.getReference (i);
+        return legacyMode.isEnabled ? target == channel : zone.isUsing (target);
+    };
 
-            if (note.midiChannel == message.getChannel())
-            {
-                note.keyState = MPENote::off;
-                note.noteOffVelocity = MPEValue::from7BitInt (64); // some reasonable number
-                listeners.call ([&] (Listener& l)
-                {
-                    l.noteReleased (note);
-                });
-                notes.remove (i);
-            }
-        }
-    }
-    else if (isMasterChannel (message.getChannel()))
-    {
-        auto zone = (message.getChannel() == 1 ? zoneLayout.getLowerZone()
-                                               : zoneLayout.getUpperZone());
+    if (message.isResetAllControllers())
+        for (int target = 1; target <= 16; ++target)
+            if (appliesTo (target))
+                resetChannel (target);
 
-        for (int i = notes.size(); --i >= 0;)
-        {
-            auto& note = notes.getReference (i);
-
-            if (zone.isUsing (note.midiChannel))
-            {
-                note.keyState = MPENote::off;
-                note.noteOffVelocity = MPEValue::from7BitInt (64); // some reasonable number
-                listeners.call ([&] (Listener& l)
-                {
-                    l.noteReleased (note);
-                });
-                notes.remove (i);
-            }
-        }
-    }
+    for (int i = notes.size(); --i >= 0;)
+        if (appliesTo (notes.getReference (i).midiChannel))
+            releaseNote (notes.getReference (i));
 }
 
 void MPEInstrument::processMidiAfterTouchMessage (const MidiMessage& message)
 {
-    if (! isMasterChannel (message.getChannel()))
+    if (! legacyMode.isEnabled && ! isMasterChannel (message.getChannel()))
         return;
 
     polyAftertouch (message.getChannel(), message.getNoteNumber(), MPEValue::from7BitInt (message.getAfterTouchValue()));
@@ -391,31 +410,23 @@ void MPEInstrument::noteOn (int midiChannel,
                             int midiNoteNumber,
                             MPEValue midiNoteOnVelocity)
 {
+    const AudioLockType::ScopedLockType sl (lock);
     if (! isUsingChannel (midiChannel))
         return;
 
-    MPENote newNote (midiChannel,
-                     midiNoteNumber,
-                     midiNoteOnVelocity,
-                     getInitialValueForNewNote (midiChannel, pitchbendDimension),
-                     getInitialValueForNewNote (midiChannel, pressureDimension),
-                     getInitialValueForNewNote (midiChannel, timbreDimension),
-                     isMemberChannelSustained[midiChannel - 1] ? MPENote::keyDownAndSustained : MPENote::keyDown);
+    const auto pedalChannel = legacyMode.isEnabled ? midiChannel : masterForChannel (zoneLayout.getLowerZone(), zoneLayout.getUpperZone(), midiChannel);
+    PlayingNote newNote (midiChannel,
+                         midiNoteNumber,
+                         midiNoteOnVelocity,
+                         getInitialValueForNewNote (midiChannel, pitchbendDimension),
+                         getInitialValueForNewNote (midiChannel, pressureDimension),
+                         getInitialValueForNewNote (midiChannel, timbreDimension),
+                         pedals[pedalChannel - 1].sustain ? MPENote::keyDownAndSustained : MPENote::keyDown);
 
-    const AudioLockType::ScopedLockType sl (lock);
     updateNoteTotalPitchbend (newNote);
 
     if (auto* alreadyPlayingNote = getNotePtr (midiChannel, midiNoteNumber))
-    {
-        // pathological case: second note-on received for same note -> retrigger it
-        alreadyPlayingNote->keyState = MPENote::off;
-        alreadyPlayingNote->noteOffVelocity = MPEValue::from7BitInt (64); // some reasonable number
-        listeners.call ([=] (Listener& l)
-        {
-            l.noteReleased (*alreadyPlayingNote);
-        });
-        notes.remove (alreadyPlayingNote);
-    }
+        releaseNote (*alreadyPlayingNote);
 
     notes.add (newNote);
     listeners.call ([&] (Listener& l)
@@ -436,8 +447,10 @@ void MPEInstrument::noteOff (int midiChannel,
 
     if (auto* note = getNotePtr (midiChannel, midiNoteNumber))
     {
+        if (note->keyState == MPENote::sustained)
+            return;
+
         note->keyState = (note->keyState == MPENote::keyDownAndSustained) ? MPENote::sustained : MPENote::off;
-        note->noteOffVelocity = midiNoteOffVelocity;
 
         // If no more notes are playing on this channel in mpe mode, reset the dimension values
         if (! legacyMode.isEnabled && getLastNotePlayedPtr (midiChannel) == nullptr)
@@ -448,15 +461,10 @@ void MPEInstrument::noteOff (int midiChannel,
         }
 
         if (note->keyState == MPENote::off)
-        {
-            listeners.call ([=] (Listener& l)
-            {
-                l.noteReleased (*note);
-            });
-            notes.remove (note);
-        }
+            releaseNote (*note, midiNoteOffVelocity);
         else
         {
+            note->noteOffVelocity = midiNoteOffVelocity;
             listeners.call ([=] (Listener& l)
             {
                 l.noteKeyStateChanged (*note);
@@ -513,6 +521,9 @@ MPEValue MPEInstrument::getInitialValueForNewNote (int midiChannel, MPEDimension
 //==============================================================================
 void MPEInstrument::updateDimension (int midiChannel, MPEDimension& dimension, MPEValue value)
 {
+    if (! isUsingChannel (midiChannel))
+        return;
+
     dimension.lastValueReceivedOnChannel[midiChannel - 1] = value;
 
     if (notes.isEmpty())
@@ -681,57 +692,36 @@ void MPEInstrument::handleSustainOrSostenuto (int midiChannel, bool isDown, bool
     if (legacyMode.isEnabled ? (! legacyMode.channelRange.contains (midiChannel)) : (! isMasterChannel (midiChannel)))
         return;
 
-    auto zone = (midiChannel == 1 ? zoneLayout.getLowerZone()
-                                  : zoneLayout.getUpperZone());
+    auto& state = pedals[midiChannel - 1];
+    auto& pedal = isSostenuto ? state.sostenuto : state.sustain;
+    if (pedal == isDown)
+        return;
+
+    pedal = isDown;
+    const auto zone = midiChannel == 1 ? zoneLayout.getLowerZone() : zoneLayout.getUpperZone();
 
     for (int i = notes.size(); --i >= 0;)
     {
         auto& note = notes.getReference (i);
 
-        if (legacyMode.isEnabled ? (note.midiChannel == midiChannel) : zone.isUsing (note.midiChannel))
-        {
-            if (note.keyState == MPENote::keyDown && isDown)
-                note.keyState = MPENote::keyDownAndSustained;
-            else if (note.keyState == MPENote::sustained && ! isDown)
-                note.keyState = MPENote::off;
-            else if (note.keyState == MPENote::keyDownAndSustained && ! isDown)
-                note.keyState = MPENote::keyDown;
+        if (legacyMode.isEnabled ? note.midiChannel != midiChannel : ! zone.isUsing (note.midiChannel))
+            continue;
 
-            if (note.keyState == MPENote::off)
-            {
-                listeners.call ([&] (Listener& l)
-                {
-                    l.noteReleased (note);
-                });
-                notes.remove (i);
-            }
-            else
-            {
-                listeners.call ([&] (Listener& l)
-                {
-                    l.noteKeyStateChanged (note);
-                });
-            }
-        }
-    }
+        const bool keyDown = note.keyState == MPENote::keyDown || note.keyState == MPENote::keyDownAndSustained;
+        if (isSostenuto)
+            note.heldBySostenuto = isDown && keyDown;
 
-    if (! isSostenuto)
-    {
-        isMemberChannelSustained[midiChannel - 1] = isDown;
+        const bool held = state.sustain || note.heldBySostenuto;
+        const auto next = keyDown ? (held ? MPENote::keyDownAndSustained : MPENote::keyDown)
+                                  : (held ? MPENote::sustained : MPENote::off);
+        if (note.keyState == next)
+            continue;
 
-        if (! legacyMode.isEnabled)
-        {
-            if (zone.isLowerZone())
-            {
-                for (int i = zone.getFirstMemberChannel(); i <= zone.getLastMemberChannel(); ++i)
-                    isMemberChannelSustained[i - 1] = isDown;
-            }
-            else
-            {
-                for (int i = zone.getFirstMemberChannel(); i >= zone.getLastMemberChannel(); --i)
-                    isMemberChannelSustained[i - 1] = isDown;
-            }
-        }
+        note.keyState = next;
+        if (next == MPENote::off)
+            releaseNote (note, note.noteOffVelocity);
+        else
+            listeners.call ([&] (Listener& l) { l.noteKeyStateChanged (note); });
     }
 }
 
@@ -819,7 +809,7 @@ MPENote MPEInstrument::getMostRecentNoteOtherThan (MPENote otherThanThisNote) co
 }
 
 //==============================================================================
-const MPENote* MPEInstrument::getNotePtr (int midiChannel, int midiNoteNumber) const noexcept
+const MPEInstrument::PlayingNote* MPEInstrument::getNotePtr (int midiChannel, int midiNoteNumber) const noexcept
 {
     for (int i = 0; i < notes.size(); ++i)
     {
@@ -832,9 +822,9 @@ const MPENote* MPEInstrument::getNotePtr (int midiChannel, int midiNoteNumber) c
     return nullptr;
 }
 
-MPENote* MPEInstrument::getNotePtr (int midiChannel, int midiNoteNumber) noexcept
+MPEInstrument::PlayingNote* MPEInstrument::getNotePtr (int midiChannel, int midiNoteNumber) noexcept
 {
-    return const_cast<MPENote*> (static_cast<const MPEInstrument&> (*this).getNotePtr (midiChannel, midiNoteNumber));
+    return const_cast<PlayingNote*> (static_cast<const MPEInstrument&> (*this).getNotePtr (midiChannel, midiNoteNumber));
 }
 
 //==============================================================================
@@ -845,7 +835,7 @@ const MPENote* MPEInstrument::getNotePtr (int midiChannel, TrackingMode mode) co
     jassert (mode != allNotesOnChannel);
 
     if (mode == lastNotePlayedOnChannel)
-        return getLastNotePlayedPtr (midiChannel);
+        return getLastNotePlayedPtr (midiChannel, true);
     if (mode == lowestNoteOnChannel)
         return getLowestNotePtr (midiChannel);
     if (mode == highestNoteOnChannel)
@@ -860,7 +850,7 @@ MPENote* MPEInstrument::getNotePtr (int midiChannel, TrackingMode mode) noexcept
 }
 
 //==============================================================================
-const MPENote* MPEInstrument::getLastNotePlayedPtr (int midiChannel) const noexcept
+const MPENote* MPEInstrument::getLastNotePlayedPtr (int midiChannel, bool includeSustained) const noexcept
 {
     const AudioLockType::ScopedLockType sl (lock);
 
@@ -869,16 +859,12 @@ const MPENote* MPEInstrument::getLastNotePlayedPtr (int midiChannel) const noexc
         auto& note = notes.getReference (i);
 
         if (note.midiChannel == midiChannel
-            && (note.keyState == MPENote::keyDown || note.keyState == MPENote::keyDownAndSustained))
+            && (note.keyState == MPENote::keyDown || note.keyState == MPENote::keyDownAndSustained
+                || (includeSustained && note.keyState == MPENote::sustained)))
             return &note;
     }
 
     return nullptr;
-}
-
-MPENote* MPEInstrument::getLastNotePlayedPtr (int midiChannel) noexcept
-{
-    return const_cast<MPENote*> (static_cast<const MPEInstrument&> (*this).getLastNotePlayedPtr (midiChannel));
 }
 
 //==============================================================================
@@ -935,22 +921,20 @@ MPENote* MPEInstrument::getLowestNotePtr (int midiChannel) noexcept
 }
 
 //==============================================================================
+void MPEInstrument::releaseNote (PlayingNote& note, MPEValue velocity)
+{
+    note.keyState = MPENote::off;
+    note.noteOffVelocity = velocity;
+    listeners.call ([&] (Listener& l) { l.noteReleased (note); });
+    notes.remove (&note);
+}
+
 void MPEInstrument::releaseAllNotes()
 {
     const AudioLockType::ScopedLockType sl (lock);
 
     for (auto i = notes.size(); --i >= 0;)
-    {
-        auto& note = notes.getReference (i);
-        note.keyState = MPENote::off;
-        note.noteOffVelocity = MPEValue::from7BitInt (64); // some reasonable number
-        listeners.call ([&] (Listener& l)
-        {
-            l.noteReleased (note);
-        });
-    }
-
-    notes.clearQuick();
+        releaseNote (notes.getReference (i));
 }
 
 void MPEInstrument::reserveNotes (int numNotes)

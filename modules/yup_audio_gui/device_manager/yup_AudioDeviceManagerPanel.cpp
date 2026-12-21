@@ -22,7 +22,7 @@
 namespace yup
 {
 
-AudioDeviceManagerPanel::AudioDeviceManagerPanel (AudioDeviceManager& m)
+AudioDeviceManagerPanel::AudioDeviceManagerPanel (AudioDeviceManager& m, bool showMidiSection)
     : manager (m)
 {
     outputChannelSection.setText ("Active output channels:", dontSendNotification);
@@ -33,7 +33,22 @@ AudioDeviceManagerPanel::AudioDeviceManagerPanel (AudioDeviceManager& m)
     addAndMakeVisible (outputChannelSection);
     addAndMakeVisible (inputChannelSection);
     addAndMakeVisible (rateBufferSelector);
-    addAndMakeVisible (midiSection);
+
+    if (showMidiSection)
+    {
+        addAndMakeVisible (midiSection.emplace());
+        midiSection->onInputsChanged = [this] (const StringArray& ids)
+        {
+            stagedMidiInputIds = ids;
+            triggerAsyncUpdate();
+        };
+
+        midiSection->onOutputChanged = [this] (const String& id)
+        {
+            stagedMidiOutputId = id;
+            applyToManager();
+        };
+    }
 
     closeButton.setButtonText ("Close");
     closeButton.onClick = [this]
@@ -83,18 +98,6 @@ AudioDeviceManagerPanel::AudioDeviceManagerPanel (AudioDeviceManager& m)
         applyToManager();
     };
 
-    midiSection.onInputsChanged = [this] (const StringArray& ids)
-    {
-        stagedMidiInputIds = ids;
-        triggerAsyncUpdate();
-    };
-
-    midiSection.onOutputChanged = [this] (const String& id)
-    {
-        stagedMidiOutputId = id;
-        applyToManager();
-    };
-
     populateFromManager();
 }
 
@@ -119,6 +122,9 @@ void AudioDeviceManagerPanel::populateFromManager()
 
     repopulateDeviceDependent();
 
+    if (! midiSection)
+        return;
+
     const auto midiInputDevices = MidiInput::getAvailableDevices();
     stagedMidiInputIds.clear();
     for (const auto& dev : midiInputDevices)
@@ -126,10 +132,9 @@ void AudioDeviceManagerPanel::populateFromManager()
         if (manager.isMidiInputDeviceEnabled (dev.identifier))
             stagedMidiInputIds.add (dev.identifier);
     }
-    midiSection.populateInputs (midiInputDevices, stagedMidiInputIds);
-    midiSection.populateOutput (MidiOutput::getAvailableDevices(),
-                                manager.getDefaultMidiOutputIdentifier());
     stagedMidiOutputId = manager.getDefaultMidiOutputIdentifier();
+    midiSection->populateInputs (midiInputDevices, stagedMidiInputIds);
+    midiSection->populateOutput (MidiOutput::getAvailableDevices(), stagedMidiOutputId);
 
     listsChanged();
 }
@@ -186,12 +191,13 @@ void AudioDeviceManagerPanel::applyToManager()
 {
     manager.setAudioDeviceSetup (stagedSetup, true);
 
-    const auto midiInputDevices = MidiInput::getAvailableDevices();
-    for (const auto& dev : midiInputDevices)
-        manager.setMidiInputDeviceEnabled (dev.identifier,
-                                           stagedMidiInputIds.contains (dev.identifier));
+    if (midiSection)
+    {
+        for (const auto& dev : MidiInput::getAvailableDevices())
+            manager.setMidiInputDeviceEnabled (dev.identifier, stagedMidiInputIds.contains (dev.identifier));
 
-    manager.setDefaultMidiOutputDevice (stagedMidiOutputId);
+        manager.setDefaultMidiOutputDevice (stagedMidiOutputId);
+    }
 
     // Refresh: the device may have clamped sample rate or buffer size
     populateFromManager();
@@ -204,6 +210,9 @@ void AudioDeviceManagerPanel::handleAsyncUpdate()
 
 MidiDeviceListConnection AudioDeviceManagerPanel::makeMidiDeviceListConnection()
 {
+    if (! midiSection)
+        return {};
+
     return MidiDeviceListConnection::make ([this]
     {
         populateFromManager();
@@ -264,12 +273,15 @@ void AudioDeviceManagerPanel::resized()
     place (outputChannelSection, itemHeight * static_cast<float> (1 + listRows[0]));
     place (inputChannelSection, itemHeight * static_cast<float> (1 + listRows[1]));
     place (rateBufferSelector, itemHeight * 2.0f + itemGap);
-    place (midiSection, itemHeight * static_cast<float> (2 + listRows[2]) + itemGap);
+
+    if (midiSection)
+        place (*midiSection, itemHeight * static_cast<float> (2 + listRows[2]) + itemGap);
 }
 
 void AudioDeviceManagerPanel::parentHierarchyChanged()
 {
     setOpaque (! hasShadow());
+    resized();
     repaint();
 }
 
@@ -293,7 +305,7 @@ std::array<int, 3> AudioDeviceManagerPanel::getNaturalListRows() const
 {
     return { jmax (1, outputChannelSection.getNumChannels()),
              jmax (1, inputChannelSection.getNumChannels()),
-             jmax (1, midiSection.getNumInputDevices()) };
+             midiSection ? jmax (1, midiSection->getNumInputDevices()) : 0 };
 }
 
 std::array<int, 3> AudioDeviceManagerPanel::fitListRows (float height) const
@@ -315,9 +327,11 @@ std::array<int, 3> AudioDeviceManagerPanel::fitListRows (float height) const
 
 float AudioDeviceManagerPanel::getFixedHeight() const noexcept
 {
+    const auto audioRows = 7.0f * itemHeight + 6.0f * itemGap;
+    const auto midiRows = midiSection ? 2.0f * (itemHeight + itemGap) : 0.0f;
     const auto closeRow = onClose != nullptr ? itemHeight + itemGap : 0.0f;
 
-    return margin * 2.0f + itemHeight * static_cast<float> (numFixedItems) + itemGap * static_cast<float> (numGaps) + closeRow;
+    return margin * 2.0f + audioRows + midiRows + closeRow;
 }
 
 bool AudioDeviceManagerPanel::hasShadow() const noexcept

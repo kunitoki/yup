@@ -63,6 +63,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Audio
 
+- Fixed waveform cache cancellation, stale thumbnails, failed builds and peak sizing for long recordings. Fixed MIDI keyboard channel filtering and held notes across input changes and destruction. `AudioDeviceManagerPanel` and `AudioDeviceManagerWindow` can now hide the MIDI section.
+- Fixed `AudioGraphProcessor` losing sidechains, publishing staged edits on latency changes, flushing stale plans and rendering released, suspended or busy nodes. Fixed compensation across missing output channels and rejected overflowing delays.
+- Fixed stuck MPE notes after zone changes and controller resets, overlapping pedal holds, expression on sustained notes and incorrect zone boundaries.
 - Fixed rejected `ThreadedWriter` blocks queuing stale samples, invalid offline write ranges, and signed 32-bit PCM conversion. Audio reads now reject overruns consistently and level scans stop at the known file end.
 - Fixed minimum and resized fractional delays, single-sample windows, window defaults and ignored FIR shape parameters. Corrected BS.1770 K-weighting and kept weighted RMS from inflating sample peaks.
 - Removed the Bela audio and MIDI backend and its device factory.

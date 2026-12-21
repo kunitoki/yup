@@ -81,6 +81,32 @@ public:
 class AudioThumbnailTests : public ::testing::Test
 {
 protected:
+    struct ConstantReader : AudioFormatReader
+    {
+        explicit ConstantReader (float value, bool fail = false)
+            : AudioFormatReader (nullptr, "Constant")
+            , value (value)
+            , fail (fail)
+        {
+            sampleRate = kThumbnailSampleRate;
+            numChannels = 1;
+            lengthInSamples = 32;
+            usesFloatingPointData = true;
+        }
+
+        bool readSamples (float* const* dest, int, int offset, int64, int count) override
+        {
+            if (fail)
+                return false;
+
+            std::fill_n (dest[0] + offset, count, value);
+            return true;
+        }
+
+        float value;
+        bool fail;
+    };
+
     void SetUp() override
     {
         mm = MessageManager::getInstance();
@@ -339,6 +365,105 @@ TEST_F (AudioThumbnailTests, SetSourceWithNullBufferClears)
 
     EXPECT_EQ (0, thumbnail->getTotalSamples());
     EXPECT_EQ (nullptr, thumbnail->getPeakProfile());
+}
+
+TEST_F (AudioThumbnailTests, ReadersWithIdenticalMetadataHaveIndependentPeaksAndRecoverAfterFailure)
+{
+    thumbnail->setSource (std::make_unique<ConstantReader> (0.5f));
+    ASSERT_NE (nullptr, thumbnail->getPeakProfile());
+    EXPECT_FLOAT_EQ (0.5f, thumbnail->getPeakProfile()->getChannelPeaks (0).maxValues.front());
+    thumbnail->setSource (std::make_unique<ConstantReader> (-0.25f));
+    ASSERT_NE (nullptr, thumbnail->getPeakProfile());
+    EXPECT_FLOAT_EQ (-0.25f, thumbnail->getPeakProfile()->getChannelPeaks (0).maxValues.front());
+
+    thumbnail->setSource (std::make_unique<ConstantReader> (0.0f, true));
+    EXPECT_EQ (nullptr, thumbnail->getPeakProfile());
+    EXPECT_FALSE (thumbnail->isProgressVisible());
+    EXPECT_EQ (0.0, thumbnail->getProgress());
+
+    thumbnail->setSource (std::make_unique<ConstantReader> (1.0f));
+    ASSERT_NE (nullptr, thumbnail->getPeakProfile());
+    EXPECT_FLOAT_EQ (1.0f, thumbnail->getPeakProfile()->getChannelPeaks (0).maxValues.front());
+
+    auto oversized = std::make_unique<ConstantReader> (1.0f);
+    oversized->lengthInSamples = static_cast<int64> (std::numeric_limits<int>::max()) + 1;
+    thumbnail->setSource (std::move (oversized));
+    EXPECT_EQ (0, thumbnail->getTotalSamples());
+    EXPECT_EQ (nullptr, thumbnail->getPeakProfile());
+    EXPECT_FALSE (thumbnail->isProgressVisible());
+}
+
+TEST_F (AudioThumbnailTests, QueuedBuffersKeepTheirOwnSamplesAfterReplacementAndDestruction)
+{
+    WaitableEvent release, drained;
+    ThreadPool pool (1);
+    pool.addJob ([&] { release.wait (5000); });
+    cache->setThreadPool (&pool);
+    String silentKey, impulseKey;
+    {
+        AudioThumbnail temporary (cache);
+        AudioBuffer<float> buffer (1, 2048);
+        buffer.clear();
+        silentKey = AudioPeakProfileCache::generateCacheKey (buffer, kThumbnailSampleRate);
+        temporary.setSource (&buffer, kThumbnailSampleRate);
+        temporary.clear();
+        buffer.getWritePointer (0)[1500] = -1.0f;
+        impulseKey = AudioPeakProfileCache::generateCacheKey (buffer, kThumbnailSampleRate);
+        EXPECT_NE (silentKey, impulseKey);
+        temporary.setSource (buffer, kThumbnailSampleRate);
+        thumbnail->setSource (&buffer, kThumbnailSampleRate);
+    }
+
+    release.signal();
+    pool.addJob ([&] { drained.signal(); });
+    ASSERT_TRUE (drained.wait (5000));
+    cache->setThreadPool (nullptr);
+    runDispatchLoopUntil();
+    const auto silent = cache->getProfile (silentKey);
+    const auto impulse = cache->getProfile (impulseKey);
+    ASSERT_NE (nullptr, silent);
+    ASSERT_NE (nullptr, impulse);
+    EXPECT_FLOAT_EQ (0.0f, silent->getChannelPeaks (0).minValues[1500]);
+    EXPECT_FLOAT_EQ (-1.0f, impulse->getChannelPeaks (0).minValues[1500]);
+    EXPECT_EQ (impulse, thumbnail->getPeakProfile());
+    EXPECT_FALSE (thumbnail->isProgressVisible());
+}
+
+TEST_F (AudioThumbnailTests, QueuedReaderFailureClearsOldProfileAndStopsProgress)
+{
+    thumbnail->setSource (std::make_unique<ConstantReader> (0.5f));
+    ASSERT_NE (nullptr, thumbnail->getPeakProfile());
+    WaitableEvent drained;
+    ThreadPool pool (1);
+    cache->setThreadPool (&pool);
+    thumbnail->setSource (std::make_unique<ConstantReader> (0.0f, true));
+    EXPECT_EQ (nullptr, thumbnail->getPeakProfile());
+    pool.addJob ([&] { drained.signal(); });
+    ASSERT_TRUE (drained.wait (5000));
+    cache->setThreadPool (nullptr);
+    runDispatchLoopUntil();
+    EXPECT_FALSE (thumbnail->isProgressVisible());
+    EXPECT_EQ (0.0, thumbnail->getProgress());
+    EXPECT_EQ (nullptr, thumbnail->getPeakProfile());
+}
+
+TEST_F (AudioThumbnailTests, MovedExternalBufferDoesNotBorrowSamplesForQueuedBuild)
+{
+    WaitableEvent release, drained;
+    float samples[] = { 0.25f, -0.75f };
+    float* channels[] = { samples };
+    ThreadPool pool (1);
+    pool.addJob ([&] { release.wait (5000); });
+    cache->setThreadPool (&pool);
+    thumbnail->setSource (AudioBuffer<float> (channels, 1, 2), kThumbnailSampleRate);
+    samples[1] = 0.0f;
+    release.signal();
+    pool.addJob ([&] { drained.signal(); });
+    ASSERT_TRUE (drained.wait (5000));
+    cache->setThreadPool (nullptr);
+    runDispatchLoopUntil();
+    ASSERT_NE (nullptr, thumbnail->getPeakProfile());
+    EXPECT_FLOAT_EQ (-0.75f, thumbnail->getPeakProfile()->getChannelPeaks (0).minValues[1]);
 }
 
 TEST_F (AudioThumbnailTests, MultipleSetSourceCallsHandledCorrectly)

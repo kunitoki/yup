@@ -23,6 +23,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <thread>
 
 #include <yup_audio_graph/yup_audio_graph.h>
@@ -53,8 +54,8 @@ AudioBusLayout midiLayout()
 class TestProcessor : public AudioProcessor
 {
 public:
-    explicit TestProcessor (float gainToUse = 1.0f, int latencyToUse = 0)
-        : AudioProcessor ("Test", stereoLayout())
+    explicit TestProcessor (float gainToUse = 1.0f, int latencyToUse = 0, AudioBusLayout layout = stereoLayout())
+        : AudioProcessor ("Test", std::move (layout))
         , gain (gainToUse)
         , latency (latencyToUse)
     {
@@ -69,8 +70,11 @@ public:
 
     void releaseResources() override { prepared = false; }
 
+    void flush() override { ++flushCount; }
+
     void processBlock (AudioProcessContext<float>& context) override
     {
+        ++processCount;
         auto& audioBuffer = context.audio;
         for (int channel = 0; channel < audioBuffer.getNumChannels(); ++channel)
             audioBuffer.applyGain (channel, 0, audioBuffer.getNumSamples(), gain);
@@ -97,6 +101,8 @@ public:
     float preparedSampleRate = 0.0f;
     int preparedBlockSize = 0;
     bool prepared = false;
+    int flushCount = 0;
+    int processCount = 0;
 
 private:
     float gain = 1.0f;
@@ -1269,6 +1275,59 @@ TEST (AudioGraphProcessorTests, FailedCommitReleasesNewlyPreparedNodes)
     EXPECT_FALSE (processorPtr->prepared);
 }
 
+TEST (AudioGraphProcessorTests, FailedReprepareSilencesReleasedNodesUntilRepair)
+{
+    auto model = std::make_shared<AudioGraphModel>();
+    AudioGraphProcessor graph (model);
+    auto processor = std::make_unique<TestProcessor>();
+    auto* child = processor.get();
+    const auto node = model->addNode (std::move (processor));
+    ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::graphInput (0), AudioGraphEndpoint::nodeInput (node, 0) }).wasOk());
+    ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::nodeOutput (node, 0), AudioGraphEndpoint::graphOutput (0) }).wasOk());
+    graph.setPlaybackConfiguration (44100.0f, 16);
+
+    AudioBuffer<float> audio (2, 16);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> ctx { audio, midi, params };
+    fillImpulse (audio);
+    graph.processBlock (ctx);
+    EXPECT_EQ (1, child->processCount);
+
+    const AudioGraphConnection invalid { AudioGraphEndpoint::graphInput (99), AudioGraphEndpoint::nodeInput (node, 0) };
+    ASSERT_TRUE (model->addConnection (invalid).wasOk());
+    graph.setPlaybackConfiguration (48000.0f, 16);
+    EXPECT_FALSE (child->prepared);
+    graph.processBlock (ctx);
+    EXPECT_EQ (1, child->processCount);
+    EXPECT_FLOAT_EQ (0.0f, audio.getReadPointer (0)[0]);
+
+    ASSERT_TRUE (model->removeConnection (invalid));
+    ASSERT_TRUE (graph.commitChanges().wasOk());
+    fillImpulse (audio);
+    graph.processBlock (ctx);
+    EXPECT_EQ (2, child->processCount);
+    EXPECT_FLOAT_EQ (48000.0f, child->preparedSampleRate);
+    EXPECT_FLOAT_EQ (1.0f, audio.getReadPointer (0)[0]);
+}
+
+TEST (AudioGraphProcessorTests, FlushUsesLatestCommitBeforeItsFirstBlock)
+{
+    auto model = std::make_shared<AudioGraphModel>();
+    AudioGraphProcessor graph (model);
+    const auto node = model->addNode (std::make_unique<TestProcessor>());
+    const auto first = std::static_pointer_cast<TestProcessor> (model->createSnapshot().nodes.back().processor);
+    ASSERT_TRUE (graph.commitChanges().wasOk());
+    graph.flush();
+    EXPECT_EQ (1, first->flushCount);
+
+    ASSERT_TRUE (model->replaceNode (node, std::make_unique<TestProcessor>(), {}).wasOk());
+    ASSERT_TRUE (graph.commitChanges().wasOk());
+    graph.flush();
+    EXPECT_EQ (1, first->flushCount);
+    EXPECT_EQ (1, static_cast<TestProcessor*> (model->getNodeProcessor (node))->flushCount);
+}
+
 TEST (AudioGraphProcessorTests, MissingCommitKeepsPreviousPlan)
 {
     auto model = std::make_shared<AudioGraphModel>();
@@ -1337,6 +1396,23 @@ TEST (AudioGraphProcessorTests, ExternalTopologyEditsDriveDirtyRevision)
     EXPECT_FALSE (graph.hasUncommittedChanges());
     EXPECT_EQ (16, graph.getLatencySamples());
     EXPECT_GT (latencyQueryCount.load(), latencyQueriesAfterCommit);
+
+    ASSERT_TRUE (model->removeConnection ({ AudioGraphEndpoint::nodeOutput (node, 0), AudioGraphEndpoint::graphOutput (0) }));
+    processor->setLatencySamplesForTest (32);
+    EXPECT_TRUE (graph.hasUncommittedChanges());
+    EXPECT_EQ (32, graph.getLatencySamples());
+
+    AudioBuffer<float> audio (2, 16);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> ctx { audio, midi, params };
+    fillImpulse (audio);
+    graph.processBlock (ctx);
+    EXPECT_FLOAT_EQ (1.0f, audio.getReadPointer (0)[0]);
+    ASSERT_TRUE (graph.commitChanges().wasOk());
+    graph.processBlock (ctx);
+    EXPECT_FLOAT_EQ (0.0f, audio.getReadPointer (0)[0]);
+    EXPECT_FALSE (graph.hasUncommittedChanges());
 }
 
 #if ! defined(YUP_WASM)
@@ -2163,9 +2239,114 @@ TEST (AudioGraphProcessorTests, ReleaseResourcesMarksPreparedNodesUnprepared)
     graph.prepareToPlay (AudioSpec (44100.0f, 64));
     EXPECT_TRUE (processorPtr->prepared);
 
+    const auto retained = model->createSnapshot().nodes.back().processor;
+    ASSERT_EQ (processorPtr, retained.get());
+    ASSERT_TRUE (model->removeNode (node));
     graph.releaseResources();
 
     EXPECT_FALSE (processorPtr->prepared);
+}
+
+TEST (AudioGraphProcessorTests, RoutesSeparateInputBusesThroughChunkedBlocks)
+{
+    const AudioBusLayout layout ({ AudioBus ("Main", AudioBus::Type::Audio, AudioBus::Direction::Input, 2),
+                                   AudioBus ("MIDI", AudioBus::Type::Midi, AudioBus::Direction::Input, 0),
+                                   AudioBus ("Sidechain", AudioBus::Type::Audio, AudioBus::Direction::Input, 2, AudioBus::Role::Auxiliary) },
+                                 { AudioBus ("Main", AudioBus::Type::Audio, AudioBus::Direction::Output, 2) });
+    struct SidechainProcessor : TestProcessor
+    {
+        using TestProcessor::TestProcessor;
+
+        void processBlock (AudioProcessContext<float>& ctx) override
+        {
+            const auto& main = ctx.getMainInput();
+            const auto& aux = ctx.getAuxiliaryInput (0);
+            auto& output = ctx.getMainOutput();
+            ASSERT_EQ (2, main.getNumChannels());
+            ASSERT_EQ (2, aux.getNumChannels());
+            ASSERT_EQ (2, output.getNumChannels());
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < ctx.audio.getNumSamples(); ++i)
+                    output.getWritePointer (ch)[i] = main.getReadPointer (ch)[i] + aux.getReadPointer (ch)[i];
+        }
+    };
+
+    for (const auto workers : { 0, 2 })
+    {
+        auto model = std::make_shared<AudioGraphModel>();
+        AudioGraphProcessor graph (model, layout);
+        graph.setNumWorkerThreads (workers);
+        const auto node = model->addNode (std::make_unique<SidechainProcessor> (1.0f, 0, layout));
+        for (const auto bus : { 0, 2 })
+            ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::graphInput (bus), AudioGraphEndpoint::nodeInput (node, bus) }).wasOk());
+        ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::nodeOutput (node, 0), AudioGraphEndpoint::graphOutput (0) }).wasOk());
+        ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::graphInput (2), AudioGraphEndpoint::graphOutput (0) }).wasOk());
+        graph.prepareToPlay (AudioSpec (48000.0f, 8));
+
+        AudioBuffer<float> audio (2, 13), inputs (4, 13);
+        audio.clear();
+        for (int ch = 0; ch < 4; ++ch)
+            for (int i = 0; i < 13; ++i)
+                inputs.getWritePointer (ch)[i] = static_cast<float> (ch + i + 1);
+        const AudioBusBufferView<const float> views[] {
+            { inputs.getArrayOfReadPointers(), 2 },
+            { inputs.getArrayOfReadPointers() + 2, 2, AudioBus::Role::Auxiliary }
+        };
+        MidiBuffer midi;
+        ParameterChangeBuffer params;
+        AudioProcessContext<float> ctx { audio, midi, params, nullptr, views };
+        graph.processBlock (ctx);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 13; ++i)
+                EXPECT_FLOAT_EQ (inputs.getReadPointer (ch)[i] + 2 * inputs.getReadPointer (ch + 2)[i], audio.getReadPointer (ch)[i]);
+    }
+}
+
+TEST (AudioGraphProcessorTests, SuspendedOrBusyChildSilencesAudioAndMidi)
+{
+    auto model = std::make_shared<AudioGraphModel>();
+    AudioGraphProcessor graph (model, mixedLayout());
+    const auto node = model->addNode (std::make_unique<TestProcessor> (1.0f, 0, mixedLayout()));
+    auto& child = *static_cast<TestProcessor*> (model->getNodeProcessor (node));
+    for (int bus = 0; bus < 2; ++bus)
+    {
+        ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::graphInput (bus), AudioGraphEndpoint::nodeInput (node, bus) }).wasOk());
+        ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::nodeOutput (node, bus), AudioGraphEndpoint::graphOutput (bus) }).wasOk());
+    }
+    ASSERT_TRUE (graph.commitChanges().wasOk());
+    AudioBuffer<float> audio (2, 16);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> ctx { audio, midi, params };
+    const auto render = [&] (bool audible)
+    {
+        fillImpulse (audio);
+        const uint8 noteOn[] = { 0x90, 60, 100 };
+        midi.addEvent (noteOn, 3, 5);
+        graph.processBlock (ctx);
+        EXPECT_FLOAT_EQ (audible ? 1.0f : 0.0f, audio.getReadPointer (0)[0]);
+        EXPECT_EQ (audible ? 1 : 0, countMidiEvents (midi));
+    };
+    {
+        AudioProcessorBase::ScopedProcessSuspension suspension (child);
+        render (false);
+    }
+#if ! defined(YUP_WASM)
+    WaitableEvent locked, resume;
+    std::thread holder ([&]
+    {
+        const CriticalSection::ScopedLockType lock (child.getProcessLock());
+        locked.signal();
+        resume.wait (2000);
+    });
+    EXPECT_TRUE (locked.wait (2000));
+    render (false);
+    resume.signal();
+    holder.join();
+#endif
+    EXPECT_EQ (0, child.processCount);
+    render (true);
+    EXPECT_EQ (1, child.processCount);
 }
 
 TEST (AudioGraphProcessorTests, ReportsAllocationStats)
@@ -2511,6 +2692,41 @@ TEST (AudioGraphProcessorTests, MidiCompensationCanSpillIntoNextBlock)
     }
 
     EXPECT_EQ (1, countMidiEventsAt (midi, 3));
+}
+
+TEST (AudioGraphProcessorTests, RejectsOverflowingSerialLatency)
+{
+    auto model = std::make_shared<AudioGraphModel>();
+    AudioGraphProcessor graph (model);
+    const auto first = model->addNode (std::make_unique<TestProcessor> (1.0f, std::numeric_limits<int>::max()));
+    const auto second = model->addNode (std::make_unique<TestProcessor> (1.0f, 1));
+    ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::nodeOutput (first, 0), AudioGraphEndpoint::nodeInput (second, 0) }).wasOk());
+    ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::nodeOutput (second, 0), AudioGraphEndpoint::graphOutput (0) }).wasOk());
+    EXPECT_TRUE (graph.commitChanges().failed());
+    EXPECT_EQ (0, graph.getLatencySamples());
+}
+
+TEST (AudioGraphProcessorTests, DelayedInputsAdvanceWhileAnOutputChannelIsMissing)
+{
+    auto model = std::make_shared<AudioGraphModel>();
+    AudioGraphProcessor graph (model);
+    const auto node = model->addNode (std::make_unique<TestProcessor> (0.0f, 4));
+    ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::nodeOutput (node, 0), AudioGraphEndpoint::graphOutput (0) }).wasOk());
+    ASSERT_TRUE (model->addConnection ({ AudioGraphEndpoint::graphInput (0), AudioGraphEndpoint::graphOutput (0) }).wasOk());
+    ASSERT_TRUE (graph.commitChanges().wasOk());
+
+    AudioBuffer<float> input (2, 4), audio (1, 4);
+    fillImpulse (input);
+    const AudioBusBufferView<const float> view (input.getArrayOfReadPointers(), 2);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> ctx { audio, midi, params, nullptr, { &view, 1 } };
+    graph.processBlock (ctx);
+    input.clear();
+    audio.setSize (2, 4);
+    graph.processBlock (ctx);
+    EXPECT_FLOAT_EQ (1.0f, audio.getReadPointer (0)[0]);
+    EXPECT_FLOAT_EQ (1.0f, audio.getReadPointer (1)[0]);
 }
 
 TEST (AudioGraphProcessorTests, PdcAccumulatesSerialPathLatencyAtGraphOutput)

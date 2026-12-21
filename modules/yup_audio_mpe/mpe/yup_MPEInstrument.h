@@ -188,8 +188,8 @@ public:
 
     /** Request a pressure change on the given channel with the given value.
 
-        This will modify the pressure dimension of the note currently held down
-        on this channel (if any). If the channel is a zone master channel,
+        This uses the pressure tracking mode to select notes on this channel.
+        If the channel is a zone master channel,
         the pressure change will be broadcast to all notes in this zone.
     */
     virtual void pressure (int midiChannel, MPEValue value);
@@ -197,8 +197,8 @@ public:
     /** Request a third dimension (timbre) change on the given channel with the
         given value.
 
-        This will modify the timbre dimension of the note currently held down
-        on this channel (if any). If the channel is a zone master channel,
+        This uses the timbre tracking mode to select notes on this channel.
+        If the channel is a zone master channel,
         the timbre change will be broadcast to all notes in this zone.
     */
     virtual void timbre (int midiChannel, MPEValue value);
@@ -212,15 +212,14 @@ public:
 
     /** Request a sustain pedal press or release.
 
-        If midiChannel is a zone's master channel, this will act on all notes in
-        that zone; otherwise, nothing will happen.
+        Applies to the master channel's zone or to one channel in legacy mode.
     */
     virtual void sustainPedal (int midiChannel, bool isDown);
 
     /** Request a sostenuto pedal press or release.
 
-        If midiChannel is a zone's master channel, this will act on all notes in
-        that zone; otherwise, nothing will happen.
+        Captures keys down at the time of the press, in the master channel's
+        zone or on one channel in legacy mode. Sustain operates independently.
     */
     virtual void sostenutoPedal (int midiChannel, bool isDown);
 
@@ -387,13 +386,25 @@ protected:
 
 private:
     //==============================================================================
-    Array<MPENote> notes;
+    struct PlayingNote : MPENote
+    {
+        using MPENote::MPENote;
+        bool heldBySostenuto = false;
+    };
+
+    struct Pedals
+    {
+        bool sustain = false;
+        bool sostenuto = false;
+    };
+
+    Array<PlayingNote> notes;
     MPEZoneLayout zoneLayout;
     ListenerList<Listener> listeners;
 
     uint8 lastPressureLowerBitReceivedOnChannel[16];
     uint8 lastTimbreLowerBitReceivedOnChannel[16];
-    bool isMemberChannelSustained[16];
+    Pedals pedals[16];
 
     struct LegacyMode
     {
@@ -414,7 +425,9 @@ private:
     LegacyMode legacyMode;
     MPEDimension pitchbendDimension, pressureDimension, timbreDimension;
 
-    void resetLastReceivedValues();
+    void resetChannel (int midiChannel);
+    void processZoneLayoutMessage (const MidiMessage&);
+    void releaseNote (PlayingNote&, MPEValue velocity = MPEValue::from7BitInt (64));
 
     void updateDimension (int midiChannel, MPEDimension&, MPEValue);
     void updateDimensionMaster (bool, MPEDimension&, MPEValue);
@@ -435,12 +448,11 @@ private:
     void handleTimbreLSB (int midiChannel, int value) noexcept;
     void handleSustainOrSostenuto (int midiChannel, bool isDown, bool isSostenuto);
 
-    const MPENote* getNotePtr (int midiChannel, int midiNoteNumber) const noexcept;
-    MPENote* getNotePtr (int midiChannel, int midiNoteNumber) noexcept;
+    const PlayingNote* getNotePtr (int midiChannel, int midiNoteNumber) const noexcept;
+    PlayingNote* getNotePtr (int midiChannel, int midiNoteNumber) noexcept;
     const MPENote* getNotePtr (int midiChannel, TrackingMode) const noexcept;
     MPENote* getNotePtr (int midiChannel, TrackingMode) noexcept;
-    const MPENote* getLastNotePlayedPtr (int midiChannel) const noexcept;
-    MPENote* getLastNotePlayedPtr (int midiChannel) noexcept;
+    const MPENote* getLastNotePlayedPtr (int midiChannel, bool includeSustained = false) const noexcept;
     const MPENote* getHighestNotePtr (int midiChannel) const noexcept;
     MPENote* getHighestNotePtr (int midiChannel) noexcept;
     const MPENote* getLowestNotePtr (int midiChannel) const noexcept;

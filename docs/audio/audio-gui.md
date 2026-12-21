@@ -60,6 +60,16 @@ settingsWindow = std::make_unique<yup::AudioDeviceManagerWindow> (deviceManager)
 settingsWindow->setVisible (true);
 ```
 
+If your application manages MIDI devices itself, pass `false` for
+`showMidiSection`. The panel omits both MIDI inputs and output, leaves the
+manager's MIDI settings unchanged and needs no MIDI device list connection.
+
+```cpp
+yup::AudioDeviceManagerPanel panel (deviceManager, false);
+// Or, with default window options:
+yup::AudioDeviceManagerWindow window (deviceManager, {}, false);
+```
+
 The selectors the panel is made of (`DeviceTypeSelector`, `DeviceIOSelector`,
 `RateBufferSelector`, `ChannelSection` and `MidiSection`) are public too, for a
 custom layout. They report the user's choices through callbacks such as
@@ -119,7 +129,7 @@ The waveform classes are compiled when `yup_audio_formats` is linked too: list
 it in the `MODULES` of your target next to `yup_audio_gui`.
 
 `AudioViewComponent` draws a zoomable, scrollable multi-channel waveform. Give it
-a buffer that outlives the view, or a reader it takes ownership of:
+a buffer it snapshots, or a reader it takes ownership of:
 
 ```cpp
 // Members
@@ -160,8 +170,10 @@ at several levels (16, 256 and 4096 by default), so any zoom level draws quickly
 
 ### Peak caching
 
-`AudioPeakProfileCache` stores the peak profiles, so a file opened twice is only
-analyzed once, and one cache can be shared by every view of the application:
+`AudioPeakProfileCache` can be shared by every view. Buffer keys include the
+sample rate and every sample in every channel. A reader alone has no stable
+recording identifier, so thumbnails analyze each assigned reader separately.
+For file-based reuse, use `generateCacheKey (file)` with `requestProfile()`:
 
 - With `setThreadPool()`, profiles are computed in the background and the view
   shows a progress bar meanwhile. Without a pool they are computed synchronously.
@@ -170,22 +182,27 @@ analyzed once, and one cache can be shared by every view of the application:
 - `getProfile (key)` looks a profile up in memory, and `requestProfile (key,
   buildFunction)` computes one when it's missing. `generateCacheKey()` makes the
   key of a file or a buffer.
-- Cache listeners (`profileReady()` and `profileProgress()`) are always called on
-  the message thread.
+- Cache listeners receive `profileProgress()`, `profileReady()` or
+  `profileFailed()` on the message thread when a message manager is running.
+  A failed request can be retried immediately.
 
-Remove the pending jobs of the pool (`threadPool.removeAllJobs (true, -1)`) before
-destroying the cache. `AudioPeakProfile` can also be used on its own: build it
-from a buffer or a reader, then save it with `saveToFile()` or `serialize()`.
+Keep the pool alive while submitting requests. Cancelling a key or destroying
+the cache suppresses late results, but a running builder can still finish.
+Capture its inputs by value or shared ownership. `AudioPeakProfile` can also
+be used on its own: build it from a buffer or a reader, then save it with
+`saveToFile()` or `serialize()`. Profiles support up to `INT_MAX` samples;
+`buildFromReader()` rejects longer recordings before allocating peaks.
 
 ### Thumbnails
 
-`AudioThumbnail` holds the source and peak profile without being a component, to
+`AudioThumbnail` holds the source metadata and peak profile without being a component, to
 share them between views or draw them in your own `paint()`. It accepts the same
 sources as the view, plus buffers it copies or takes over, and its listeners hear
 about `thumbnailChanged()` and `thumbnailProgressChanged()`. Override
 `paintChannel()` or `getChannelColor()` to change the drawing, and pass the
 thumbnail to `AudioViewComponent (thumbnail)` to show it with zooming and
-scrolling.
+scrolling. Assigning another source clears the old peaks immediately. If the
+build fails, progress stops and `getPeakProfile()` returns `nullptr`.
 
 ## Spectrum analyzer
 
