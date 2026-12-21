@@ -37,7 +37,8 @@ namespace yup
 
     The ECMAScript grammar supports lookahead and backreferences, but not lookbehind,
     named groups or possessive quantifiers. `\w`, `\d` and `.` operate on bytes, so
-    non-ASCII text needs explicit character classes.
+    match and capture boundaries inside a UTF-8 character round up to the next
+    character boundary. Capture text uses the same rounded range.
 
     @code
     auto regex = CodeRegex::compile ("[A-Za-z_]\\w*");

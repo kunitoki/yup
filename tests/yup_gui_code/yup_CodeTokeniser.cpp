@@ -965,7 +965,7 @@ TEST (CodeTokeniserTests, InvalidateLinesWithInvertedRangeIsHarmless)
 TEST (CodeTokeniserTests, SwitchingDocumentsDetachesFromPrevious)
 {
     CodeDocument first;
-    first.setText ("int a;");
+    first.setText ("// a much longer comment");
     CodeDocument second;
     second.setText ("int b;");
 
@@ -973,7 +973,7 @@ TEST (CodeTokeniserTests, SwitchingDocumentsDetachesFromPrevious)
     tokeniser.setSyntaxDefinition (SyntaxDefinition::getBuiltIn ("cpp"));
 
     ASSERT_FALSE (tokeniser.getTokens (first, 0).empty());
-    ASSERT_FALSE (tokeniser.getTokens (second, 0).empty());
+    ASSERT_NE (nullptr, findTokenOfType (tokeniser.getTokens (second, 0), SyntaxDefinition::TokenType::identifier));
 
     // Editing the first document must not crash (the tokeniser no longer listens to it)
     // and must not disturb the second document's cache.
@@ -982,6 +982,21 @@ TEST (CodeTokeniserTests, SwitchingDocumentsDetachesFromPrevious)
     const auto tokens = tokeniser.getTokens (second, 0);
     ASSERT_NE (nullptr, findTokenOfType (tokens, SyntaxDefinition::TokenType::identifier));
     EXPECT_EQ (String ("b"), tokenText (second, 0, *findTokenOfType (tokens, SyntaxDefinition::TokenType::identifier)));
+}
+
+TEST (CodeTokeniserTests, TokeniserOutlivesSuccessiveDocuments)
+{
+    CodeTokeniser tokeniser;
+    tokeniser.setSyntaxDefinition (SyntaxDefinition::getBuiltIn ("cpp"));
+    {
+        CodeDocument document;
+        document.setText ("// comment");
+        ASSERT_FALSE (tokeniser.getTokens (document, 0).empty());
+    }
+
+    CodeDocument next;
+    next.setText ("int x;");
+    EXPECT_NE (nullptr, findTokenOfType (tokeniser.getTokens (next, 0), SyntaxDefinition::TokenType::identifier));
 }
 
 TEST (CodeTokeniserTests, TokeniserDestructionRemovesListener)
@@ -1087,6 +1102,18 @@ TEST (CodeTokeniserTests, EditOpeningRawStringRipplesToFollowingLines)
     ASSERT_EQ (1u, line1.size());
     EXPECT_EQ (SyntaxDefinition::TokenType::string, line1[0].type);
     EXPECT_EQ (String ("int x;"), tokenText (document, 1, line1[0]));
+}
+
+TEST (CodeTokeniserTests, ChangingRawDelimiterMovesClosingTokenWithinSameLine)
+{
+    CodeDocument document;
+    document.setText ("R\"a(\n)a\"; int x; // )b\"");
+    CodeTokeniser tokeniser;
+    tokeniser.setSyntaxDefinition (SyntaxDefinition::getBuiltIn ("cpp"));
+    ASSERT_NE (nullptr, findTokenOfType (tokeniser.getTokens (document, 1), SyntaxDefinition::TokenType::identifier));
+
+    document.replaceRange (document.indexToPosition (2), document.indexToPosition (3), "b");
+    EXPECT_EQ (nullptr, findTokenOfType (tokeniser.getTokens (document, 1), SyntaxDefinition::TokenType::identifier));
 }
 
 TEST (CodeTokeniserTests, RawStringWithMismatchedCloseDelimiterStaysOpen)

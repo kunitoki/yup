@@ -83,7 +83,7 @@ struct CodeRegex::Impl
 CodeRegex::Subject::Subject (const String& text)
     : utf8 (text.toStdString())
 {
-    auto p = text.getCharPointer();
+    CharPointer_UTF8 p (utf8.c_str());
     const auto* const begin = p.getAddress();
 
     while (! p.isEmpty())
@@ -226,7 +226,9 @@ std::optional<CodeRegex::Match> CodeRegex::find (const Subject& subject, int pos
         const auto groupEnd = subject.byteToCharacter (static_cast<int> (group.second - begin));
 
         match.groups.push_back ({ groupStart, groupEnd });
-        match.texts.add (group.length() > 0 ? String::fromUTF8 (&*group.first, static_cast<int> (group.length())) : String());
+        const int firstByte = subject.characterToByte (groupStart);
+        const int endByte = subject.characterToByte (groupEnd);
+        match.texts.add (String::fromUTF8 (subject.utf8.data() + firstByte, endByte - firstByte));
     }
 
     return match;

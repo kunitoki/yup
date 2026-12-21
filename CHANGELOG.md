@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### UI
 
+- Fixed dangling `CodeDocument` references in shared undo history and tokenizers, stale editor state after switching documents, read-only undo shortcuts and partial UTF-8 regex captures.
 - Fixed stepper readouts for fractional range starts and large whole values.
 - Fixed file chooser save names, overwrite prompts, iOS staging, Android reopening and partial web imports. Requesting the unsupported non-native browser now cancels instead of opening a native dialog.
 - Fixed blocking `NativeMessageBox::show()` calls and Linux dialog failures being reported as OK.
