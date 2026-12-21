@@ -259,6 +259,124 @@ TEST_F (SceneTests, OnDestroyIsEmittedParentFirst)
     EXPECT_EQ (names, StringArray ({ "parent", "child" }));
 }
 
+TEST_F (SceneTests, DestroyCallbacksCannotReleaseTheSameEntityTwice)
+{
+    auto entity = scene->createEntity();
+    entity.attach<CountingNode>();
+    int notifications = 0;
+    int detachments = 0;
+    const auto destroy = scene->onDestroy().connect ([&] (Entity owner)
+    {
+        if (++notifications == 1)
+            owner.destroy();
+    });
+    const auto detach = scene->onDetach<CountingNode>().connect ([&] (Entity owner, CountingNode&)
+    {
+        ++detachments;
+        owner.destroy();
+    });
+
+    entity.destroy();
+    EXPECT_EQ (1, notifications);
+    EXPECT_EQ (1, detachments);
+    EXPECT_FALSE (entity.isValid());
+    EXPECT_EQ (1, scene->getNumEntities());
+
+    const auto first = scene->createEntity();
+    const auto second = scene->createEntity();
+    EXPECT_NE (first, second);
+    EXPECT_TRUE (first.isValid());
+    EXPECT_TRUE (second.isValid());
+    EXPECT_EQ (3, scene->getNumEntities());
+}
+
+TEST_F (SceneTests, ChildDestroyCallbackCanDestroyItsAncestor)
+{
+    auto parent = scene->createEntity ("parent");
+    auto child = parent.createChild ("child");
+    parent.createChild ("sibling");
+    StringArray names;
+    const auto connection = scene->onDestroy().connect ([&] (Entity owner)
+    {
+        names.add (owner.getName());
+        if (owner == child)
+            parent.destroy();
+    });
+
+    child.destroy();
+    EXPECT_EQ (names, StringArray ({ "child", "parent", "sibling" }));
+    EXPECT_EQ (1, scene->getNumEntities());
+    EXPECT_EQ (0, scene->getRoot().getNumChildren());
+}
+
+TEST_F (SceneTests, AttachListenersCannotDetachOrReplaceTheNodeBeingDelivered)
+{
+    bool destroyed = false;
+    auto entity = scene->createEntity();
+    DestructionTracker* observed = nullptr;
+    const auto first = scene->onAttach<DestructionTracker>().connect ([&] (Entity owner, DestructionTracker& node)
+    {
+        ASSERT_FALSE (owner.detach<DestructionTracker>());
+        EXPECT_EQ (&node, &owner.attach<DestructionTracker> (destroyed));
+    });
+    const auto second = scene->onAttach<DestructionTracker>().connect ([&] (Entity owner, DestructionTracker& node)
+    {
+        ASSERT_FALSE (destroyed);
+        EXPECT_EQ (node.getEntity(), owner);
+        observed = &node;
+    });
+
+    auto& attached = entity.attach<DestructionTracker> (destroyed);
+    ASSERT_FALSE (destroyed);
+    EXPECT_EQ (&attached, observed);
+    EXPECT_EQ (attached.getEntity(), entity);
+    EXPECT_TRUE (entity.detach<DestructionTracker>());
+    EXPECT_TRUE (destroyed);
+}
+
+TEST_F (SceneTests, DestroyDuringAttachKeepsTheReturnedNodeAliveUntilTheNextIterationEnds)
+{
+    bool destroyed = false;
+    auto entity = scene->createEntity();
+    const auto first = scene->onAttach<DestructionTracker>().connect ([] (Entity owner, DestructionTracker&)
+    {
+        owner.destroy();
+    });
+    const auto second = scene->onAttach<DestructionTracker>().connect ([&] (Entity, DestructionTracker& node)
+    {
+        scene->update (0.0);
+        ASSERT_FALSE (destroyed);
+        EXPECT_FALSE (node.getEntity().isValid());
+    });
+
+    auto& attached = entity.attach<DestructionTracker> (destroyed);
+    ASSERT_FALSE (destroyed);
+    EXPECT_FALSE (entity.isValid());
+    EXPECT_FALSE (attached.getEntity().isValid());
+    scene->update (0.0);
+    EXPECT_TRUE (destroyed);
+}
+
+TEST_F (SceneTests, ReplacementCannotOverwriteANewGenerationCreatedByDetach)
+{
+    auto entity = scene->createEntity();
+    entity.attach<CountingNode>();
+    Entity next;
+    const auto connection = scene->onDetach<CountingNode>().connect ([&] (Entity owner, CountingNode&)
+    {
+        owner.destroy();
+        next = scene->createEntity();
+        next.attach<CountingNode>().updates = 42;
+    });
+
+    auto& replacement = entity.attach<CountingNode>();
+    EXPECT_FALSE (replacement.getEntity().isValid());
+    EXPECT_FALSE (entity.isValid());
+    ASSERT_NE (next.get<CountingNode>(), nullptr);
+    EXPECT_EQ (42, next.get<CountingNode>()->updates);
+    EXPECT_EQ (1, scene->getPool<CountingNode>().size());
+}
+
 TEST_F (SceneTests, AttachAndDetachSignalsCarryTheEntityAndTheNode)
 {
     auto entity = scene->createEntity();

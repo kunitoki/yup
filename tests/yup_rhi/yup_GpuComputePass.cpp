@@ -529,6 +529,25 @@ INSTANTIATE_TEST_SUITE_P (GpuComputePass,
                           ::testing::ValuesIn (GpuComputePassBackendTests::getCompiledPlatforms()),
                           GpuComputePassBackendTests::getTestNameSuffix);
 
+TEST_P (GpuComputePassBackendTests, JoinedComputePassFollowsFrameMoves)
+{
+    auto frame = GpuFrame::begin (device);
+    ASSERT_TRUE (frame.isValid());
+    auto pass = GpuComputePass::begin (frame);
+    ASSERT_TRUE (pass.isValid());
+
+    auto moved = std::move (frame);
+    EXPECT_FALSE (frame.isValid());
+    auto assigned = GpuFrame::begin (nullptr);
+    assigned = std::move (moved);
+    EXPECT_FALSE (moved.isValid());
+    EXPECT_TRUE (pass.finish());
+    EXPECT_FALSE (pass.finish());
+    EXPECT_TRUE (assigned.submit());
+    EXPECT_FALSE (assigned.submit());
+    EXPECT_TRUE (assigned.waitForGPU().wasOk());
+}
+
 TEST_P (GpuComputePassBackendTests, ReportsStorageTextureSupport)
 {
     EXPECT_TRUE (device->isStorageTextureAvailable());

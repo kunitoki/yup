@@ -387,6 +387,11 @@ Every save function takes an optional `ShaderBundle::Compression`: `high` (the
 default, smallest output), `fast` (quicker to save) or `none` (a plain `YSLB`
 file). Both compressed levels decompress at the same speed.
 
+Use one `ShaderBundleEntry` per stage and list its targets in `targetLanguages`.
+The compiler rejects duplicate stages. Saving and loading both enforce a limit
+of 256 variants. `saveToFile()` writes a temporary file before replacing an
+existing bundle, so a serialization error leaves the previous file intact.
+
 ### Version rejection
 
 The loader performs an **exact** version check: if `VERS != kCurrentVersion` (2),

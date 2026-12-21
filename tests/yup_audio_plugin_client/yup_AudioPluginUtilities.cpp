@@ -610,6 +610,7 @@ TEST_F (ApplyParameterChangesTests, AppliesChangesToParameters)
     changes.reserve (getDefaultParameterChangeCapacity (processor));
     changes.addChange (0, 0.25f, 0); // Gain
     changes.addChange (1, 0.75f, 0); // Mode
+    changes.addChange (0, 0.8f, 1, true);
 
     applyParameterChangesToProcessor (processor, changes);
 

@@ -10,8 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- Fixed `yup_simd` losing precision at affine batch boundaries, raising spurious division exceptions in partial registers and returning incorrect correlation, RMS, magnitude or mid/side values for extreme inputs.
+- Fixed `YAML` converting identifiers such as `_123` to numbers, rejecting flow anchors and misreading comments around nested values and aliases.
+- Fixed `DataTree` rollback on move assignment after failed validation and undo of overlapping property edits. `UndoManager` now skips failed steps on subsequent undo and redo, and keeps the latest name for an empty step.
+- **Behavior change**: Expressions reserve `pi`, `tau`, `inf`, `nan`, `inff` and `nanf`. Use qualified names such as `model.pi` for data with those names.
+- Fixed `Expression::toString()` changing explicit member reads, the minimum integer and non-finite numbers on reparse. Expressions now accept comments before assignment, zero-padded integers and modulo before array literals.
+- Fixed expression interpolation at extreme values, independent row-index bindings and alignment of custom types. `ExpressionProgramBuilder::build()` now rejects open scopes.
 - Added `ChildProcess::Options` for low-priority launches and working directories, and `readAvailableOutput()` for non-blocking output polling.
 - Fixed recursive file searches asserting with default symlink handling and non-blocking socket reads changing the behavior of subsequent writes.
+- Made `StringPool` garbage collection linear to avoid long pauses after large batches of identifiers are released.
 - Fixed UTF-16 validation reading beyond its byte limit, malformed surrogate decoding and Unicode scalar checks across UTF-8, UTF-16 and UTF-32.
 - Fixed wildcard matching with consecutive stars, negative substring search offsets, backward string reads and integer overflow in trailing numbers, padding and trimming.
 - Fixed Base64 decoding accepting misplaced padding and ignoring write failures, and `TextDiff` reading past string boundaries on large common suffixes.
@@ -29,16 +36,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Graphics
 
+- Fixed live render and compute passes losing their frame on moves. Passes without draws now honor secondary color clears, stencil clears and multisample resolves.
+- Fixed shader cache keys confusing separators in paths and defines with option boundaries. Shader bundles now reject duplicate stages at compile time, handle short reads and preserve existing files on failed saves.
+- Fixed `ShaderCache` reusing the wrong shader when reordering include paths changed which header was selected.
+- Fixed `Graphics::SavedState` losing restores on move assignment or popping an unsaved state when constructed directly. Fixed singular clip queries, empty fitted draws, invalid layer sizes and false success from `commitToImage()`.
+- Fixed recursive `Scene` destruction callbacks releasing entities twice and attachment callbacks invalidating node references.
 - **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.
 
 ### UI
 
+- Fixed stepper readouts for fractional range starts and large whole values.
+- Fixed file chooser save names, overwrite prompts, iOS staging, Android reopening and partial web imports. Requesting the unsupported non-native browser now cancels instead of opening a native dialog.
+- Fixed blocking `NativeMessageBox::show()` calls and Linux dialog failures being reported as OK.
+- Fixed `Slider` value fields, drag bubbles, reset menus and range notifications, `ComboBox` editing and selection updates, and widget callbacks accessing deleted controls.
+- Fixed `YuiLoader` continuing after listeners destroyed it and clearing other asset readers. YUI rejects members that overwrite block headers and preserves precise keyframe positions on save.
+- Fixed `Component` callbacks accessing deleted parents or children, skipping siblings during enablement changes and losing captures in synchronous change notifications.
 - Fixed decorated windows drifting on bounds restore and overlapping desktop windows competing for the mouse cursor.
 - `yup_add_yui_resources` can `PRECOMPILE` `.yui` files and their imports into binary DataTrees for faster loading.
 - **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
 - YUI state machines drive styles and animations from model values, and `PageSlot` opens runtime `.yui` panels with Back history.
 - YUI drawing `text` supports `maxLength`, `maxWidth` and ellipses at the start, middle or end.
 - The YUI extension imports SVG files or clipboard text as editable drawings and reusable components. Embedded images can stay inline or be saved as assets. SVG image patterns now scale to the shapes they fill.
+
+### Audio
+
+- Removed the Bela audio and MIDI backend and its device factory.
+- Fixed early automation, CLAP modulation overwriting stored values and shared parameter routing. `SpectralBridge` now preserves startup audio, respects frame timing and replaces processor controls cleanly.
+- Fixed lost seeks and stale audio on decode failure in `AudioFormatReaderSource`, and corrected single-frame searches and level ranges in `AudioFormatReader`.
+- Fixed premature playback after source changes, truncated resampled tails and incorrect input preparation rates in `AudioTransportSource`.
+- Fixed lost seeks and loop position overflow in `MemoryAudioSource`, and dropped samples when `ResamplingAudioSource` grows its buffer.
+- Fixed `Synthesiser` dispatching MIDI outside the render region, releasing held notes on sostenuto release and clearing sustain on unrelated channels.
 
 ---
 

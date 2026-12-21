@@ -143,7 +143,8 @@ transportSource.setSource (readerSource.get(), 32768, &readAheadThread, fileSamp
 `AudioFormatReaderSource` is a `PositionableAudioSource`. The constructor
 taking a `std::unique_ptr` owns the reader; the one taking a raw pointer owns
 it only when its second argument is true. `getAudioFormatReader()` returns the
-reader.
+reader. A seek during decoding takes effect on the next block. If decoding
+fails, the source silences just the failed span and continues playback.
 
 A reader reads from disk and may allocate, so never call it on the audio
 thread directly. Read-ahead (through `AudioTransportSource` or

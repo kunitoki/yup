@@ -403,9 +403,10 @@ void Component::sendEnablementChanged()
         return;
 
     // The descendants disabled on their own stay disabled, so they and their subtrees see no change
-    for (int i = 0; i < getNumChildComponents(); ++i)
+    const std::vector<WeakReference<Component>> snapshot (children.begin(), children.end());
+    for (const auto& child : snapshot)
     {
-        if (auto* child = getChildComponent (i); child != nullptr && ! child->flags.isDisabled)
+        if (child != nullptr && child->parentComponent == this && ! child->flags.isDisabled)
             child->sendEnablementChanged();
 
         if (self == nullptr)
@@ -1251,15 +1252,16 @@ void Component::removeFromDesktop()
 
 void Component::toFront (bool shouldGainKeyboardFocus)
 {
+    const BailOutChecker checker (this);
     if (flags.onDesktop && native != nullptr)
         native->toFront();
 
-    if (parentComponent == nullptr)
+    if (checker.shouldBailOut() || parentComponent == nullptr)
         return;
 
     parentComponent->addChildComponent (this, parentComponent->getNumChildComponents());
 
-    if (shouldGainKeyboardFocus && flags.wantsKeyboardFocus)
+    if (shouldGainKeyboardFocus && ! checker.shouldBailOut() && flags.wantsKeyboardFocus)
         takeKeyboardFocus();
 }
 
@@ -1364,9 +1366,17 @@ void Component::addChildComponent (Component& component, int index)
 void Component::addChildComponent (Component* component, int index)
 {
     jassert (component != nullptr);
+    if (component == nullptr)
+        return;
 
+    const WeakReference<Component> self (this), child (component);
     if (auto* previousParent = component->parentComponent; previousParent != nullptr && previousParent != this)
+    {
         previousParent->removeChildComponent (component);
+
+        if (self == nullptr || child == nullptr || child->parentComponent != nullptr)
+            return;
+    }
 
     component->parentComponent = this;
 
@@ -1399,49 +1409,27 @@ void Component::addChildComponent (Component* component, int index)
 
     if (isPositiveAndBelow (currentIndex, children.size()))
     {
-        if (currentIndex != index)
-        {
-            children.move (currentIndex, index);
+        if (currentIndex == index)
+            return;
 
-            auto bailOutChecker = BailOutChecker (this);
-
-            if (const int newIndex = children.indexOf (component); newIndex != currentIndex)
-            {
-                component->indexInParentChildrenChanged (currentIndex, newIndex);
-
-                if (bailOutChecker.shouldBailOut())
-                    return;
-            }
-
-            component->internalHierarchyChanged();
-
-            if (bailOutChecker.shouldBailOut())
-                return;
-
-            sendChildrenChanged();
-        }
+        children.move (currentIndex, index);
+        if (const int newIndex = children.indexOf (component); newIndex != currentIndex)
+            component->indexInParentChildrenChanged (currentIndex, newIndex);
     }
     else
     {
         children.insert (index, component);
 
-        auto bailOutChecker = BailOutChecker (this);
-
         if (getNativeComponent() != nullptr)
-        {
             component->internalAttachedToNative();
-
-            if (bailOutChecker.shouldBailOut())
-                return;
-        }
-
-        component->internalHierarchyChanged();
-
-        if (bailOutChecker.shouldBailOut())
-            return;
-
-        sendChildrenChanged();
     }
+
+    if (self == nullptr || child == nullptr || child->parentComponent != this)
+        return;
+
+    component->internalHierarchyChanged();
+    if (self != nullptr && child != nullptr && child->parentComponent == this)
+        sendChildrenChanged();
 }
 
 void Component::addAndMakeVisible (Component& component, int index)
@@ -1451,9 +1439,11 @@ void Component::addAndMakeVisible (Component& component, int index)
 
 void Component::addAndMakeVisible (Component* component, int index)
 {
+    const WeakReference<Component> self (this), child (component);
     addChildComponent (component, index);
 
-    component->setVisible (true);
+    if (self != nullptr && child != nullptr && child->parentComponent == this)
+        child->setVisible (true);
 }
 
 void Component::removeChildComponent (Component& component)
@@ -1484,6 +1474,7 @@ void Component::removeChildComponent (int index)
     component->parentComponent = nullptr;
 
     auto bailOutChecker = BailOutChecker (this);
+    const WeakReference<Component> child (component);
 
     if (formerContext != nullptr)
     {
@@ -1493,10 +1484,9 @@ void Component::removeChildComponent (int index)
         }
         else
         {
-            auto childBailOutChecker = BailOutChecker (component);
             formerContext->detachComponent (*component);
 
-            if (bailOutChecker.shouldBailOut() || childBailOutChecker.shouldBailOut())
+            if (bailOutChecker.shouldBailOut() || child == nullptr || child->parentComponent != nullptr)
                 return;
         }
     }
@@ -1505,7 +1495,7 @@ void Component::removeChildComponent (int index)
     {
         component->internalDetachedFromNative();
 
-        if (bailOutChecker.shouldBailOut())
+        if (bailOutChecker.shouldBailOut() || child == nullptr || child->parentComponent != nullptr)
             return;
     }
 
@@ -1560,15 +1550,9 @@ void Component::internalHierarchyChanged()
 
     for (int index = children.size(); --index >= 0;)
     {
-        auto child = children.getUnchecked (index);
-
+        children.getUnchecked (index)->internalHierarchyChanged();
         if (bailOutChecker.shouldBailOut())
-        {
-            jassertfalse; // Deleting a parent component when notifying its children!
             return;
-        }
-
-        child->internalHierarchyChanged();
 
         index = jmin (index, children.size());
     }
@@ -4184,11 +4168,11 @@ void Component::internalVisibilityChanged()
     {
         auto child = children.getUnchecked (index);
 
-        if (bailOutChecker.shouldBailOut())
-            return;
-
         if (child->isVisible())
             child->internalVisibilityChanged();
+
+        if (bailOutChecker.shouldBailOut())
+            return;
 
         index = jmin (index, children.size());
     }

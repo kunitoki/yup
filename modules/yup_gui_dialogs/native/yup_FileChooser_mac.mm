@@ -98,18 +98,10 @@ void FileChooser::showPlatformDialog(CompletionCallback callback, int flags)
             [panel setAllowsOtherFileTypes:NO];
         }
 
-        if (startingFile.exists())
-        {
-            if (startingFile.isDirectory())
-            {
-                [panel setDirectoryURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:startingFile.getFullPathName().toUTF8()]]];
-            }
-            else
-            {
-                [panel setDirectoryURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:startingFile.getParentDirectory().getFullPathName().toUTF8()]]];
-                [panel setNameFieldStringValue:[NSString stringWithUTF8String:startingFile.getFileName().toUTF8()]];
-            }
-        }
+        if (startingDirectory.isDirectory())
+            [panel setDirectoryURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:startingDirectory.getFullPathName().toUTF8()]]];
+        if (suggestedFileName.isNotEmpty())
+            [panel setNameFieldStringValue:[NSString stringWithUTF8String:suggestedFileName.toUTF8()]];
 
         [panel beginWithCompletionHandler:^(NSModalResponse result) {
           Array<File> results;
@@ -147,8 +139,8 @@ void FileChooser::showPlatformDialog(CompletionCallback callback, int flags)
             [panel setAllowsOtherFileTypes:NO];
         }
 
-        if (startingFile.exists())
-            [panel setDirectoryURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:startingFile.getFullPathName().toUTF8()]]];
+        if (startingDirectory.isDirectory())
+            [panel setDirectoryURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:startingDirectory.getFullPathName().toUTF8()]]];
 
         [panel beginWithCompletionHandler:^(NSModalResponse result) {
           Array<File> results;

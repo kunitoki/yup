@@ -70,10 +70,10 @@ public:
     void getNextAudioBlock (const AudioSourceChannelInfo& bufferToFill) override;
 
     //==============================================================================
-    /** Implementation of the PositionableAudioSource method. */
+    /** Seeks to a sample for the next block. Negative positions are clamped to zero. */
     void setNextReadPosition (int64 newPosition) override;
 
-    /** Implementation of the PositionableAudioSource method. */
+    /** Returns the next sample position, wrapped to the buffer length when looping. */
     int64 getNextReadPosition() const override;
 
     /** Implementation of the PositionableAudioSource method. */
@@ -89,7 +89,7 @@ public:
 private:
     //==============================================================================
     AudioBuffer<float> buffer;
-    int position = 0;
+    std::atomic<int64> position { 0 };
     std::atomic<bool> isCurrentlyLooping;
 
     //==============================================================================

@@ -26,12 +26,13 @@ namespace yup
 class FileChooser::FileChooserImpl : public Thread
 {
 public:
-    FileChooserImpl (CompletionCallback callback, StringArray arguments, bool allowsMultiple, bool isSave)
+    FileChooserImpl (CompletionCallback callback, StringArray arguments, bool allowsMultiple, bool isSave, bool confirmOverwrite)
         : Thread ("FileChooser")
         , callback (std::move (callback))
         , arguments (std::move (arguments))
         , allowsMultiple (allowsMultiple)
         , isSave (isSave)
+        , confirmOverwrite (confirmOverwrite)
     {
     }
 
@@ -43,6 +44,20 @@ public:
     void run() override
     {
         int result = 1;
+
+        if (confirmOverwrite)
+        {
+            ChildProcess help;
+            if (help.start (StringArray { "zenity", "--help-file-selection" }, ChildProcess::wantStdOut | ChildProcess::wantStdErr))
+            {
+                const auto options = help.readAllProcessOutput();
+                if (help.waitForProcessToFinish (5000) && help.getExitCode() == 0 && options.contains ("--confirm-overwrite"))
+                {
+                    arguments.add ("--confirm-overwrite");
+                    confirmOverwrite = false;
+                }
+            }
+        }
 
         ChildProcess process;
         if (process.start (arguments, ChildProcess::wantStdOut))
@@ -71,7 +86,7 @@ public:
 
                 if (result == 0 && output.isNotEmpty())
                 {
-                    output = output.trim();
+                    output = output.trimCharactersAtEnd ("\r\n");
 
                     if (allowsMultiple && ! isSave)
                     {
@@ -82,7 +97,7 @@ public:
                                 results.add (File (path));
                         }
                     }
-                    else
+                    else if (output.isNotEmpty())
                     {
                         results.add (File (output));
                     }
@@ -90,10 +105,11 @@ public:
             }
         }
 
-        MessageManager::callAsync ([callback = std::move (callback), result, results = std::move (results)]
-        {
-            callback (result == 0 && results.size() > 0, results);
-        });
+        const bool success = result == 0 && ! results.isEmpty();
+        if (isSave && success)
+            completeSave (std::move (callback), results.getFirst(), confirmOverwrite);
+        else
+            invokeCallback (std::move (callback), success, results);
     }
 
 private:
@@ -101,6 +117,7 @@ private:
     StringArray arguments;
     bool allowsMultiple;
     bool isSave;
+    bool confirmOverwrite;
     Array<File> results;
 };
 
@@ -108,7 +125,6 @@ private:
 void FileChooser::showPlatformDialog (CompletionCallback callback, int flags)
 {
     const bool isSave = (flags & saveMode) != 0;
-    const bool canChooseFiles = (flags & canSelectFiles) != 0;
     const bool canChooseDirectories = (flags & canSelectDirectories) != 0;
     const bool allowsMultiple = (flags & canSelectMultipleItems) != 0;
 
@@ -127,10 +143,10 @@ void FileChooser::showPlatformDialog (CompletionCallback callback, int flags)
         arguments.add ("--title=" + title);
 
     // A trailing separator makes zenity open inside a directory instead of selecting it in its parent
-    if (auto path = startingFile.isDirectory() ? File::addTrailingSeparator (startingFile.getFullPathName())
-                                               : startingFile.getFullPathName();
-        path.isNotEmpty())
-        arguments.add ("--filename=" + path);
+    auto path = File::addTrailingSeparator (startingDirectory.getFullPathName());
+    if (isSave)
+        path += suggestedFileName;
+    arguments.add ("--filename=" + path);
 
     if (filters.isNotEmpty() && ! canChooseDirectories)
     {
@@ -148,8 +164,13 @@ void FileChooser::showPlatformDialog (CompletionCallback callback, int flags)
         }
     }
 
-    impl = std::make_unique<FileChooserImpl> (std::move (callback), std::move (arguments), allowsMultiple, isSave);
-    impl->startThread();
+    const bool confirmOverwrite = isSave && (flags & warnAboutOverwriting) != 0;
+    impl = std::make_unique<FileChooserImpl> (callback, std::move (arguments), allowsMultiple, isSave, confirmOverwrite);
+    if (! impl->startThread())
+    {
+        impl.reset();
+        invokeCallback (std::move (callback), false, {});
+    }
 }
 
 } // namespace yup

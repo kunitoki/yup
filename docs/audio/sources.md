@@ -136,7 +136,8 @@ transportSource.start();
   already in memory. The thread must outlive the transport's source.
 - **Sample rate conversion.** When the source's rate differs from the device
   rate, pass it as `sourceSampleRateToCorrectFor` and the transport resamples
-  to the device rate.
+  to the device rate. Position and end-of-stream notifications follow the
+  audio rendered to the device, not the samples fetched ahead for conversion.
 - **Stopping.** `stop()` fades out the last block and waits (up to about a
   second) for the audio thread to acknowledge it. Call it from the message
   thread, never from the audio thread.
@@ -242,7 +243,9 @@ yup::MemoryAudioSource memorySource (sampleBuffer, // AudioBuffer<float>&
 ```
 
 With `copyMemory` false the buffer is referenced, so it must outlive the
-source and must not be resized while it plays.
+source and must not be resized while it plays. You can seek from another
+thread with `setNextReadPosition()`. Negative positions start at zero.
+When looping, `getNextReadPosition()` wraps at the buffer length.
 
 ### ToneGeneratorAudioSource
 

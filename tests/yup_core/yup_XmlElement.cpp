@@ -914,13 +914,14 @@ TEST_F (XmlDocumentTest, PerformanceTest)
 
     String largeXml = xmlStream.toString();
 
-    // Test parsing performance
+    // Don't charge the parser for collecting identifiers left by earlier suites.
+    StringPool::getGlobalPool().garbageCollect();
     XmlDocument doc (largeXml);
     auto startTime = Time::getMillisecondCounter();
     auto element = doc.getDocumentElement();
     auto endTime = Time::getMillisecondCounter();
 
-    EXPECT_NE (element, nullptr);
+    ASSERT_NE (element, nullptr);
     EXPECT_EQ (element->getTagName(), "root");
     EXPECT_EQ (element->getNumChildElements(), 1000);
 

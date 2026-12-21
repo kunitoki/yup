@@ -1230,7 +1230,7 @@ public:
         ValidatedTransaction (ValidatedTransaction&& other) noexcept;
 
         /**
-            Move assignment - transfers ownership of the transaction.
+            Commits the current transaction or aborts it on validation errors, then takes ownership.
         */
         ValidatedTransaction& operator= (ValidatedTransaction&& other) noexcept;
 
@@ -1331,6 +1331,8 @@ public:
         ValidatedTransaction (std::shared_ptr<DataObject> dataObject,
                               ReferenceCountedObjectPtr<DataTreeSchema> schema,
                               UndoManager* undoManager = nullptr);
+
+        void finish();
 
         std::unique_ptr<Transaction> transaction;
         ReferenceCountedObjectPtr<DataTreeSchema> schema;

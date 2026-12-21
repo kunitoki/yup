@@ -161,9 +161,12 @@ for malformed input. The parser enforces:
 Use `YAML::fromString` to parse plain scalars, booleans, or numbers. Custom
 tags, multi-document streams (`---`/`...`), and the merge key `<<` in a quoted
 context are not supported. The writer never emits anchors, aliases or merge
-keys; YAML 1.1 boolean spellings (`yes`/`no`/`on`/`off`/`y`/`n`) are
-recognised on input but emitted as quoted strings to ensure unambiguous
-interop.
+keys. Plain `yes`/`no`, `on`/`off` and `y`/`n` are booleans regardless of
+case. Quote them to keep them as strings. The writer quotes these strings
+automatically and writes booleans as `true` or `false`.
+
+An underscore separates digits only when both neighbors are digits in the
+number's base. For example, `1_234` is an integer, but `_123` is a string.
 
 ## XML
 

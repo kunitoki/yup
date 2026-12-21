@@ -73,7 +73,7 @@ public:
     void getNextAudioBlock (const AudioSourceChannelInfo& bufferToFill) override;
 
     //==============================================================================
-    /** @internal */
+    /** Seeks for the next block, even if the current block is still decoding. */
     void setNextReadPosition (int64 newPosition) override;
     /** @internal */
     int64 getNextReadPosition() const override;
@@ -89,8 +89,8 @@ private:
     std::unique_ptr<AudioFormatReader> ownedReader;
     AudioFormatReader* reader = nullptr;
     bool deleteReader = false;
-    int64 nextReadPosition = 0;
-    bool looping = false;
+    std::atomic<int64> nextReadPosition { 0 };
+    std::atomic<bool> looping { false };
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioFormatReaderSource)
 };

@@ -32,6 +32,28 @@ ones you use.
 
 ## Typing the value of a control
 
+Use a built-in editor for a persistent value field:
+
+```cpp
+slider.setTextBoxStyle (Slider::TextBoxRight, false, 80, 24);
+slider.setPopupDisplayEnabled (true);
+slider.setPopupMenuEnabled (true);
+comboBox.setEditableText (true);
+```
+
+Return or focus loss commits the edit. Escape restores the previous text.
+The slider snaps numbers to its range and rejects invalid input. Pass `true`
+as the second argument to `setTextBoxStyle` for a read-only field, or use
+`Slider::NoTextBox` to remove it. The drag bubble shows the active thumb's
+value. A custom bubble stays yours: supply an unparented component and the
+slider attaches it only for the drag. Right-click to reset to the default.
+The default stepper theme omits decimal places for whole values on whole
+steps. A range starting at `0.25` with a step of `1` still shows `1.25`, not `1`.
+
+In a `ComboBox`, an exact match selects the first matching item. Other text
+is available through `getText()` with no item selected. Turning editing off
+keeps the committed text. The arrow still opens the list.
+
 A `Slider` drags finer while a modifier key is held, can drag past the edges
 of the screen with its cursor hidden (see
 [Unbounded mouse movement](component-basics.md#unbounded-mouse-movement)), and

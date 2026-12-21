@@ -76,12 +76,7 @@ void NativeMessageBox::show (Callback callback)
             });
     };
 
-    if (MessageManager::existsAndIsCurrentThread())
-    {
-        showPlatformDialog (std::move (completion));
-        return;
-    }
-
+    // The browser and a macOS alert without a key window can block during presentation.
     MessageManager::callAsync ([box = Ptr (this), completion = std::move (completion)]() mutable
     {
         box->showPlatformDialog (std::move (completion));

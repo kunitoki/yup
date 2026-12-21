@@ -85,6 +85,8 @@ public:
     */
     explicit Slider (SliderType sliderType);
 
+    ~Slider() override;
+
     //==============================================================================
     /** Sets the slider's current value.
 
@@ -295,6 +297,9 @@ public:
 
     /** Sets the text entry box position and size.
 
+        Return and focus loss commit a number, clamped and snapped to the range.
+        Escape or invalid input restores the displayed value. NoTextBox removes the editor.
+
         @param position Where to position the text box
         @param isReadOnly Whether the text box should be read-only
         @param textEntryBoxWidth Width of the text box
@@ -315,11 +320,12 @@ public:
     /** Sets whether the slider should pop up a bubble when dragged.
 
         @param shouldShowBubble Whether to show the bubble
-        @param bubbleComponent Optional custom bubble component
+        @param bubbleComponent Optional caller-owned, unparented component to show
+                               during the drag. Pass nullptr for the built-in value label.
     */
     void setPopupDisplayEnabled (bool shouldShowBubble, Component* bubbleComponent = nullptr);
 
-    /** Sets the menu items that appear when right-clicking the slider. */
+    /** Enables a right-click menu for resetting the slider to its default value. */
     void setPopupMenuEnabled (bool shouldShowMenu);
 
     //==============================================================================
@@ -525,8 +531,10 @@ private:
     void repeatStep();
 
     void showPopupMenu();
-    void createTextEditor();
-    void hideTextEditor (bool discardCurrentEditorContents);
+    void showBubble();
+    void hideBubble();
+    void updateValueText();
+    void commitText();
 
     //==============================================================================
     SliderType sliderType = LinearHorizontal;
@@ -569,7 +577,10 @@ private:
     TimedCallback stepRepeater;
     mutable TextLayoutCache textLayoutCache;
 
-    std::unique_ptr<Component> popupBubbleComponent;
+    PopupMenu::Ptr popupMenu;
+    WeakReference<Component> popupBubbleComponent;
+    std::unique_ptr<Label> valueBubble;
+    WeakReference<Component> shownBubble;
     std::unique_ptr<TextEditor> textEditor;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Slider)

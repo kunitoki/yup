@@ -48,26 +48,15 @@ bool AudioFormatReader::read (float* const* destChannels, int numDestChannels, i
     if (! readSamples (floatChans.getData(), numChannelsToRead, 0, startSampleInSource, numSamplesToRead))
         return false;
 
-    for (int i = 0; i < numChannelsToRead; ++i)
-        if (destChannels[i] != nullptr)
-            FloatVectorOperations::copy (destChannels[i], floatChans[i], numSamplesToRead);
-
-    if (numChannelsToRead < numDestChannels)
+    for (int i = 0; i < numDestChannels; ++i)
     {
-        if (fillLeftoverChannelsWithCopies && numChannelsToRead > 0)
-        {
-            // Duplicate the existing channels to fill the rest
-            for (int i = numChannelsToRead; i < numDestChannels; ++i)
-                if (destChannels[i] != nullptr)
-                    memcpy (destChannels[i], destChannels[i % numChannelsToRead], sizeof (int) * (size_t) numSamplesToRead);
-        }
+        if (destChannels[i] == nullptr)
+            continue;
+
+        if (i < numChannelsToRead || fillLeftoverChannelsWithCopies)
+            FloatVectorOperations::copy (destChannels[i], floatChans[i % numChannelsToRead], numSamplesToRead);
         else
-        {
-            // Clear the remaining channels
-            for (int i = numChannelsToRead; i < numDestChannels; ++i)
-                if (destChannels[i] != nullptr)
-                    zeromem (destChannels[i], sizeof (int) * (size_t) numSamplesToRead);
-        }
+            FloatVectorOperations::clear (destChannels[i], numSamplesToRead);
     }
 
     return true;
@@ -117,7 +106,7 @@ bool AudioFormatReader::read (AudioBuffer<float>* buffer,
 
     // Allocate temporary float buffer on heap to avoid stack overflow
     const int numChannelsToRead = (canReadLeft ? 1 : 0) + (canReadRight ? 1 : 0);
-    HeapBlock<float> tempBuffer ((size_t) (numSamples * numChannelsToRead), true);
+    HeapBlock<float> tempBuffer ((size_t) numSamples * (size_t) numChannelsToRead, true);
 
     // Set up channel pointers for readSamples
     float* chans[2] = { nullptr, nullptr };
@@ -201,6 +190,7 @@ void AudioFormatReader::readMaxLevels (int64 startSample, int64 numSamples, Rang
         results[i] = Range<float>();
     }
 
+    bool firstChunk = true;
     while (numSamples > 0)
     {
         const auto numThisTime = jmin (numSamples, (int64) 4096);
@@ -210,19 +200,11 @@ void AudioFormatReader::readMaxLevels (int64 startSample, int64 numSamples, Rang
 
         for (int i = 0; i < numChannelsToRead; ++i)
         {
-            Range<float> r;
-            r.setStart (chans[i][0]);
-            r.setEnd (chans[i][0]);
-
-            for (int j = 1; j < (int) numThisTime; ++j)
-            {
-                const auto sample = chans[i][j];
-                r = r.getUnionWith (sample);
-            }
-
-            results[i] = results[i].getUnionWith (r);
+            const auto range = FloatVectorOperations::findMinAndMax (chans[i], (int) numThisTime);
+            results[i] = firstChunk ? range : results[i].getUnionWith (range);
         }
 
+        firstChunk = false;
         startSample += numThisTime;
         numSamples -= numThisTime;
     }
@@ -260,7 +242,6 @@ int64 AudioFormatReader::searchForLevel (int64 startSample,
         chans[ch] = tempBuffer.getData() + (size_t) ch * (size_t) bufferSize;
 
     int consecutiveSamples = 0;
-    bool lastSampleWasInRange = false;
 
     while (numSamplesToSearch > 0)
     {
@@ -283,24 +264,10 @@ int64 AudioFormatReader::searchForLevel (int64 startSample,
                 }
             }
 
-            if (isInRange)
-            {
-                if (lastSampleWasInRange)
-                {
-                    if (++consecutiveSamples >= minimumConsecutiveSamples)
-                        return startSample + i - (consecutiveSamples - 1);
-                }
-                else
-                {
-                    consecutiveSamples = 1;
-                    lastSampleWasInRange = true;
-                }
-            }
-            else
-            {
+            if (! isInRange)
                 consecutiveSamples = 0;
-                lastSampleWasInRange = false;
-            }
+            else if (++consecutiveSamples >= minimumConsecutiveSamples)
+                return startSample + i - (consecutiveSamples - 1);
         }
 
         startSample += numThisTime;

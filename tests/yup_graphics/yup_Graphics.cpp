@@ -862,6 +862,20 @@ TEST_F (GraphicsTest, DrawFittedImage_ClipsToTheAreaOnlyWhenTheImageOverflowsIt)
     expectBoundsNear (graphics->getClipPath(), area);
 }
 
+TEST_F (GraphicsTest, DrawFittedImage_EmptyInputsLeaveStateAlone)
+{
+    const Image image (16, 16);
+    const Rectangle<float> clip (1.0f, 2.0f, 20.0f, 30.0f);
+    graphics->setClipPath (clip);
+    graphics->setFeather (2.0f);
+
+    graphics->drawFittedImage (image, {}, Fitting::scaleToFill);
+    expectBoundsNear (graphics->getClipPath(), clip);
+    graphics->drawFittedImage (image, { 0.0f, 0.0f, 0.0f, 20.0f }, Fitting::tile);
+    graphics->drawFittedImage (Image(), clip, Fitting::tile);
+    EXPECT_FLOAT_EQ (graphics->getFeather(), 2.0f);
+}
+
 TEST_F (GraphicsTest, DrawFittedImage_TilesWithOneFillAndNoClip)
 {
     Image testImage (16, 16, PixelFormat::RGBA);
@@ -1005,6 +1019,9 @@ TEST_F (GraphicsTest, GetClipPath_SingularTransformReturnsEmpty)
     graphics->setTransform (AffineTransform::scaling (0.0f, 1.0f));
 
     EXPECT_TRUE (graphics->getClipPath().isEmpty());
+
+    graphics->setClipPath (Rectangle<float> (0.0f, 0.0f, 50.0f, 50.0f));
+    EXPECT_TRUE (graphics->getClipPath().isEmpty());
 }
 
 // =============================================================================
@@ -1111,12 +1128,47 @@ TEST_F (GraphicsTest, SetMiterLimit_DoesNotCrash)
 // SavedState move semantics
 // =============================================================================
 
-TEST_F (GraphicsTest, SavedState_MoveAssignmentDoesNotCrash)
+TEST_F (GraphicsTest, SavedState_DirectConstructionRestoresState)
 {
-    auto state1 = graphics->saveState();
-    auto state2 = graphics->saveState();
-    state2 = std::move (state1);
-    // state1.g is now nullptr, restore does nothing.
+    {
+        Graphics::SavedState state (*graphics);
+        graphics->setTransform (AffineTransform::translation (10.0f, 20.0f));
+    }
+
+    EXPECT_TRUE (graphics->getTransform().isIdentity());
+    graphics->fillRect (0.0f, 0.0f, 10.0f, 10.0f);
+}
+
+TEST_F (GraphicsTest, SavedState_MoveAssignmentRestoresBothFrames)
+{
+    const auto translation = AffineTransform::translation (10.0f, 20.0f);
+    {
+        auto outer = graphics->saveState();
+        graphics->setTransform (translation);
+        auto inner = graphics->saveState();
+        graphics->setTransform (AffineTransform::scaling (2.0f));
+        inner = std::move (outer);
+        EXPECT_EQ (graphics->getTransform(), translation);
+    }
+
+    EXPECT_TRUE (graphics->getTransform().isIdentity());
+}
+
+TEST_F (GraphicsTest, SavedState_MoveAssignmentRestoresPreviousGraphicsImmediately)
+{
+    auto otherRenderer = context->makeRenderer (200, 200);
+    ASSERT_NE (otherRenderer, nullptr);
+    Graphics other (*context, *otherRenderer);
+    auto source = graphics->saveState();
+    auto destination = other.saveState();
+    graphics->setOpacity (0.5f);
+    other.setOpacity (0.25f);
+
+    destination = std::move (source);
+    EXPECT_FLOAT_EQ (other.getOpacity(), 1.0f);
+    EXPECT_FLOAT_EQ (graphics->getOpacity(), 0.5f);
+    destination.restore();
+    EXPECT_FLOAT_EQ (graphics->getOpacity(), 1.0f);
 }
 
 TEST_F (GraphicsTest, SavedState_MoveConstructorDoesNotCrash)

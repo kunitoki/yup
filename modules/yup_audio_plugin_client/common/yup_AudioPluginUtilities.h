@@ -325,7 +325,7 @@ public:
     void attach (const AudioProcessor& processor)
     {
         parameter = processor.getBypassParameter();
-        hostParameterID = parameter != nullptr ? parameter->getHostParameterID() : getBypassHostParameterID (processor);
+        hostParameterID = parameter != nullptr ? processor.getHostParameterID (*parameter) : getBypassHostParameterID (processor);
     }
 
     /** Returns true when the processor owns the bypass parameter. */
@@ -684,7 +684,7 @@ inline void applyParameterChangesToProcessor (AudioProcessor& processor, const P
 
     for (const auto& change : changes)
     {
-        if (isPositiveAndBelow (change.parameterIndex, static_cast<int> (parameters.size())))
+        if (! change.isModulation && isPositiveAndBelow (change.parameterIndex, static_cast<int> (parameters.size())))
             parameters[change.parameterIndex]->setNormalizedValue (change.normalizedValue);
     }
 }

@@ -38,6 +38,7 @@ public:
     {
         uint32 generation = 0;
         bool alive = false;
+        bool destroying = false;
 
         String name;
         Uuid uuid = Uuid::null();

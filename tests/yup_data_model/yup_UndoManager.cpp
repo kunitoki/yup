@@ -560,13 +560,18 @@ TEST_F (UndoManagerTest, NewEditAfterUndoInvalidatesRedo)
 
 TEST_F (UndoManagerTest, EmptyTransactionsAreNotAddedToHistory)
 {
-    undoManager->beginNewTransaction();
-    undoManager->beginNewTransaction();
+    undoManager->beginNewTransaction ("A");
+    undoManager->beginNewTransaction ("B");
 
     EXPECT_EQ (undoManager->getNumTransactions(), 1);
+    EXPECT_EQ (String ("B"), undoManager->getCurrentTransactionName());
 
     EXPECT_FALSE (undoManager->undo());
     EXPECT_FALSE (undoManager->canUndo());
+
+    undoManager->perform (new ToggleAction (counter));
+    EXPECT_TRUE (undoManager->undo());
+    EXPECT_EQ (String ("B"), undoManager->getTransactionName (0));
 }
 
 TEST_F (UndoManagerTest, UndoFlushesPendingTransactionBeforeUndoing)
@@ -614,6 +619,7 @@ TEST_F (UndoManagerTest, DisablingClearsHistory)
 {
     undoManager->beginNewTransaction();
     undoManager->perform (new ToggleAction (counter));
+    undoManager->beginNewTransaction ("unused");
 
     undoManager->setEnabled (false);
     EXPECT_FALSE (undoManager->isEnabled());
@@ -680,6 +686,42 @@ TEST_F (UndoManagerTest, FailedActionInTransactionIsDroppedButOthersUndo)
     EXPECT_EQ (counter, 1);
 }
 
+TEST_F (UndoManagerTest, FailedUndoDoesNotBlockEarlierActionsOrReappearOnRedo)
+{
+    undoManager->perform (new ToggleAction (counter));
+    undoManager->beginNewTransaction ("failed");
+    undoManager->perform (new FailingAction (actionFlag, UndoableActionState::Undo));
+
+    EXPECT_FALSE (undoManager->undo());
+    EXPECT_TRUE (undoManager->canUndo());
+    EXPECT_FALSE (undoManager->canRedo());
+    EXPECT_TRUE (undoManager->undo());
+    EXPECT_EQ (0, counter);
+    EXPECT_TRUE (undoManager->redo());
+    EXPECT_EQ (1, counter);
+    EXPECT_FALSE (undoManager->canRedo());
+    EXPECT_EQ (String ("failed"), undoManager->getTransactionName (1));
+}
+
+TEST_F (UndoManagerTest, FailedRedoDoesNotBlockLaterActions)
+{
+    auto target = UndoManager::Ptr (new UndoManager());
+    ASSERT_TRUE (undoManager->perform (target, [] (UndoManager::Ptr, UndoableActionState) { return true; }));
+    undoManager->beginNewTransaction();
+    undoManager->perform (new ToggleAction (counter));
+    ASSERT_TRUE (undoManager->undo());
+    ASSERT_TRUE (undoManager->undo());
+    target = nullptr;
+
+    EXPECT_FALSE (undoManager->redo());
+    EXPECT_FALSE (undoManager->canUndo());
+    EXPECT_TRUE (undoManager->canRedo());
+    EXPECT_TRUE (undoManager->redo());
+    EXPECT_EQ (1, counter);
+    EXPECT_TRUE (undoManager->undo());
+    EXPECT_FALSE (undoManager->canUndo());
+}
+
 TEST_F (UndoManagerTest, DeletedObjectLambdaActionCannotBeUndone)
 {
     struct Object : ReferenceCountedObject
@@ -707,6 +749,9 @@ TEST_F (UndoManagerTest, DeletedObjectLambdaActionCannotBeUndone)
 
     EXPECT_FALSE (undoManager->undo());
     EXPECT_EQ (undoManager->getNumTransactions(), 1);
+    EXPECT_FALSE (undoManager->canUndo());
+    EXPECT_FALSE (undoManager->canRedo());
+    EXPECT_FALSE (undoManager->perform (x, lambdaAction));
 }
 
 TEST_F (UndoManagerTest, MaxHistorySizeOfZeroKeepsNoHistory)

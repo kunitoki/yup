@@ -19,6 +19,14 @@ quits while it is shown: the callback reaches the component through a
 `Component::SafePointer`, which is null once the component is deleted.
 
 Patterns are separated by `;` or `,`; an empty string allows every file.
+Pass a directory to set the starting location, or a file to suggest its name
+when saving, even if it doesn't exist yet. Pass `true` as the second argument
+to `browseForFileToSave` to request overwrite confirmation. Declining returns
+`false` and no files.
+
+Only platform dialogs are available. The legacy `useOSNativeDialogBox` argument
+to `create` defaults to `true`. Passing `false` reports cancellation asynchronously
+without opening a dialog.
 
 | Method | Picks |
 | ------ | ----- |
@@ -38,7 +46,8 @@ the in-memory filesystem under the temporary directory (a new
 `yup_file_chooser/pick` folder for every pick). When the callback runs, every
 returned `File` is fully written and can be read with the usual `File` and
 stream APIs. A directory pick returns the copied directory, with its whole
-tree inside.
+tree inside. If any file fails to read or copy, the chooser discards the partial
+import and reports failure with no files.
 
 Limits:
 
@@ -58,5 +67,5 @@ fileChooser->browseForFileToSave ([] (bool success, const Array<File>& results)
 {
     if (success && results.getFirst().replaceWithText ("hello"))
         results.getFirst().startAsProcess();
-});
+}, true);
 ```

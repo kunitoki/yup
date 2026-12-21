@@ -455,6 +455,25 @@ TEST_F (ExpressionTypeBuilderTests, ConstructorsAndMembers)
     EXPECT_FLOAT_EQ (5.0f, evaluate<float> ("vec2 (3, 4).length"));
 }
 
+TEST_F (ExpressionTypeBuilderTests, ExplicitMemberSurvivesRoundTripWithDottedInput)
+{
+    const auto dotted = context.addInput<float> ("a.x");
+    const auto read = [&] (StringRef source)
+    {
+        ExpressionState state (compile (source));
+        state.set (input, Vec2 { 2.0f, 3.0f });
+        state.set (dotted, 9.0f);
+        state.evaluate();
+        return (float) state.getVar (0);
+    };
+
+    const auto expression = Expression::parse ("(a).x");
+    ASSERT_TRUE (expression.wasOk());
+    EXPECT_FLOAT_EQ (2.0f, read ("(a).x"));
+    EXPECT_FLOAT_EQ (2.0f, read (expression.getReference().toString()));
+    EXPECT_FLOAT_EQ (9.0f, read ("a.x"));
+}
+
 TEST_F (ExpressionTypeBuilderTests, MethodsAndOperators)
 {
     EXPECT_EQ ((Vec2 { 6.0f, 8.0f }), evaluate<Vec2> ("(a + vec2 (1, 1)) * 2"));

@@ -221,7 +221,7 @@ public:
         Scene::onDestroy() is emitted for each entity before its children are destroyed. While
         the scene is iterating (a view, a collection, Scene::update()) the entities are gone at
         once, but the node objects are destroyed when the iteration ends. The root of the scene
-        can't be destroyed.
+        can't be destroyed. Calling destroy() again while this entity is being destroyed has no effect.
     */
     void destroy();
 
@@ -229,7 +229,11 @@ public:
     /** Attaches a node, replacing the node of the same type if there is one.
 
         The entity must be valid. Node::attachedToEntity() is called and Scene::onAttach() is
-        emitted once the node is attached.
+        emitted once the node is attached. During these callbacks, attaching the same type to
+        this entity returns the current node and detaching it returns false.
+
+        If a callback destroys the owner during attachment or replacement, the returned node
+        is unattached and lives until the next outermost scene iteration ends or the scene is destroyed.
 
         @tparam T     The node type, a Node subclass.
         @param args   The arguments forwarded to the constructor of T.
@@ -271,7 +275,7 @@ public:
 
     /** Detaches and destroys the node of type T.
 
-        @return True if there was a node to detach.
+        @return True if a node was detached, false if absent or still being attached.
 
         @see destroy
     */

@@ -65,8 +65,7 @@ int showZenityMessageBox (const NativeMessageBox::Options& options)
         else
             arguments.add ("--info");
 
-        runMessageBoxTool (arguments, output);
-        return buttons.front().buttonId;
+        return runMessageBoxTool (arguments, output) == 0 ? buttons.front().buttonId : DialogWindow::cancelButtonId;
     }
 
     // The last button is the one closing the window answers as, and a button between the two is an extra one,
@@ -102,8 +101,7 @@ int showKDialogMessageBox (const NativeMessageBox::Options& options)
 
         arguments.add (options.message);
 
-        runMessageBoxTool (arguments, output);
-        return buttons.front().buttonId;
+        return runMessageBoxTool (arguments, output) == 0 ? buttons.front().buttonId : DialogWindow::cancelButtonId;
     }
 
     arguments.add (buttons.size() > 2 ? "--yesnocancel" : "--yesno");

@@ -40,6 +40,10 @@ else
 
 ## Property edits
 
+Changing a property's type counts as an edit even if the numbers compare equal
+(for example, `1` and `1.0`). Undo restores the value and type present when
+the edit was applied, not when it was staged.
+
 ```cpp
 {
     auto tx = settings.beginTransaction();
@@ -148,14 +152,22 @@ undoManager.redo();   // re-apply them
 
 Group several transactions into one undoable step by calling
 `beginNewTransaction()` once before them; every transaction passed the same
-`UndoManager` between named steps is coalesced.
+`UndoManager` between named steps is coalesced unless the grouping timer
+flushes the step first. If you name a step twice before adding any actions,
+the last name wins.
+
+If every action in a step fails (for example, its target was deleted), `undo()`
+or `redo()` returns `false`. The step keeps its name in the history, but later
+calls skip it. Use `canUndo()` and `canRedo()` to check for remaining steps.
 
 ## Schema-validated transactions
 
 When you have a [`DataTreeSchema`](schema.md), use `beginValidatedTransaction()`
 to reject invalid edits. Each operation returns a
 [`Result`](../core/results-and-errors.md), and the transaction only commits if
-all operations succeeded - see [Schema & validation](schema.md#validated-transactions).
+validation succeeds. Replacing a transaction by move assignment follows the
+same rule as leaving scope: a validation error discards all staged edits.
+See [Schema & validation](schema.md#validated-transactions).
 
 ```cpp
 auto tx = settings.beginValidatedTransaction (schema);

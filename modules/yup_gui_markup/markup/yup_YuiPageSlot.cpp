@@ -239,7 +239,7 @@ private:
             external = error || relative.empty() || *relative.begin() == "..";
         }
 
-        const auto loader = source.loaderReadsAssets;
+        const bool loader = source.assetLoader != nullptr;
         if (source.assetReader != nullptr && (! external || ! loader))
         {
             const auto read = source.assetReader;
