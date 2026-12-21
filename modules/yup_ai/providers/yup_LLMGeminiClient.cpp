@@ -176,7 +176,9 @@ String LLMGeminiClient::getStreamingEndpointUrl() const
 String LLMGeminiClient::buildHeaders() const
 {
     String headers = "Content-Type: application/json\r\nAccept: application/json\r\n";
-    headers += "x-goog-api-key: " + options.apiKey + "\r\n";
+
+    if (options.apiKey.isNotEmpty())
+        headers += "x-goog-api-key: " + options.apiKey + "\r\n";
 
     if (options.userAgent.isNotEmpty())
         headers += "User-Agent: " + options.userAgent + "\r\n";

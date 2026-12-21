@@ -196,7 +196,7 @@ protected:
                 text += chunk.choices.front().message.content;
         });
         server.join();
-        EXPECT_EQ (expectedSuccess, success);
+        EXPECT_EQ (expectedSuccess, success) << error.toStdString();
         EXPECT_EQ (expectedText, text);
         if (expectedError.isNotEmpty())
             EXPECT_EQ (expectedError, error);
@@ -734,6 +734,15 @@ TEST (GeminiClient, BuildHeaders_IncludesGoogApiKey)
                                               "gemini-key"));
 
     EXPECT_TRUE (client.headers().contains ("x-goog-api-key: gemini-key"));
+}
+
+TEST (GeminiClient, BuildHeaders_OmitsApiKeyWhenEmpty)
+{
+    TestableGeminiClient client (makeOptions (LLMClient::Provider::Gemini,
+                                              "gemini-2.5-flash",
+                                              "http://127.0.0.1"));
+
+    EXPECT_FALSE (client.headers().contains ("x-goog-api-key:"));
 }
 
 TEST (GeminiClient, BuildPayload_MapsAssistantRoleToModel)
