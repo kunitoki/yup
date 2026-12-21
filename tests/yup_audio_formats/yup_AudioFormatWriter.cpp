@@ -191,6 +191,28 @@ TEST (AudioFormatWriterTests, WriteFromAudioSampleBufferCopiesAvailableChannels)
     expectFloatArrayEquals (writer.writtenSamples[2], { 0.0f, 0.0f, 0.0f });
 }
 
+TEST (AudioFormatWriterTests, InvalidWriteRangesLeaveOutputUntouched)
+{
+    MockAudioFormatWriter writer (1, 16);
+    AudioBuffer<float> buffer (1, 4);
+    buffer.fill (0.5f);
+    MemoryAudioSource source (buffer, false);
+    WriterTestAudioFormatReader reader (1, 16384);
+    reader.buffer.clear();
+
+    EXPECT_FALSE (writer.writeFromAudioSource (source, 4, 0));
+    EXPECT_FALSE (writer.writeFromAudioSource (source, 4, -1));
+    EXPECT_FALSE (writer.writeFromAudioSampleBuffer (buffer, -1, 2));
+    EXPECT_FALSE (writer.writeFromFloatArrays (buffer.getArrayOfReadPointers(), -1, 2));
+    EXPECT_FALSE (writer.writeFromFloatArrays (nullptr, 1, 2));
+    EXPECT_FALSE (writer.writeFromAudioReader (reader, 0, 16385));
+    EXPECT_EQ (0, writer.writeCalls);
+
+    ASSERT_TRUE (writer.writeFromAudioSource (source, 4, 3));
+    EXPECT_EQ (2, writer.writeCalls);
+    expectFloatArrayEquals (writer.writtenSamples[0], { 0.5f, 0.5f, 0.5f, 0.5f });
+}
+
 TEST (AudioFormatWriterTests, WriteFromAudioReaderUsesReaderSamples)
 {
     WriterTestAudioFormatReader reader (2, 5);
@@ -262,12 +284,17 @@ TEST (AudioFormatWriterTests, WriteHelperEncodesIntegerAndFloatFormats)
     }
 
     {
-        std::array<uint32, 1> destination {};
-        const std::array<float, 1> values { 0.25f };
+        std::array<uint32, 5> destination {};
+        const std::array<float, 5> values { -1.0f, -0.5f, 0.25f, 1.0f, 1.5f };
+        const std::array<uint32, 5> expected { 0x80000001u, 0xc0000000u, 0x20000000u, 0x7fffffffu, 0x7fffffffu };
 
-        AudioFormatWriter::WriteHelper::writeInt32 (destination.data(), values.data(), static_cast<int> (values.size()), true);
+        for (const bool littleEndian : { true, false })
+        {
+            AudioFormatWriter::WriteHelper::writeInt32 (destination.data(), values.data(), static_cast<int> (values.size()), littleEndian);
 
-        EXPECT_EQ (ByteOrder::swapIfBigEndian (static_cast<uint32> (static_cast<int> (values[0] * 2147483647.0f))), destination[0]);
+            for (size_t i = 0; i < expected.size(); ++i)
+                EXPECT_EQ (littleEndian ? ByteOrder::swapIfBigEndian (expected[i]) : ByteOrder::swapIfLittleEndian (expected[i]), destination[i]);
+        }
     }
 
     {
@@ -290,6 +317,25 @@ TEST (AudioFormatWriterTests, WriteHelperEncodesIntegerAndFloatFormats)
         EXPECT_EQ (std::bit_cast<uint64> (ByteOrder::swapIfBigEndian (values[1])), std::bit_cast<uint64> (destination[1]));
     }
 }
+
+TEST (AudioFormatWriterTests, RejectedBlockDoesNotConsumeFifoSpaceOrWriteStaleSamples)
+{
+    std::atomic<int> samplesWritten { 0 };
+    TimeSliceThread thread ("ThreadedWriterTest");
+    AudioBuffer<float> buffer (2, 8);
+    buffer.fill (0.5f);
+    {
+        AudioFormatWriter::ThreadedWriter writer (std::make_unique<CountingAudioFormatWriter> (samplesWritten), thread, 8);
+        ASSERT_TRUE (writer.write (buffer.getArrayOfReadPointers(), 4));
+        const float* missingChannel[] = { buffer.getReadPointer (0), nullptr };
+        EXPECT_FALSE (writer.write (missingChannel, 2));
+        EXPECT_FALSE (writer.write (buffer.getArrayOfReadPointers(), 5));
+        EXPECT_TRUE (writer.write (buffer.getArrayOfReadPointers(), 2));
+    }
+
+    EXPECT_EQ (6, samplesWritten.load());
+}
+
 TEST (AudioFormatWriterTests, ThreadedWriterWritesThroughRunningThread)
 {
     std::atomic<int> samplesWritten { 0 };

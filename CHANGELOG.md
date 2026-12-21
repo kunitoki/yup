@@ -63,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Audio
 
+- Fixed rejected `ThreadedWriter` blocks queuing stale samples, invalid offline write ranges, and signed 32-bit PCM conversion. Audio reads now reject overruns consistently and level scans stop at the known file end.
 - Fixed minimum and resized fractional delays, single-sample windows, window defaults and ignored FIR shape parameters. Corrected BS.1770 K-weighting and kept weighted RMS from inflating sample peaks.
 - Removed the Bela audio and MIDI backend and its device factory.
 - Fixed early automation, CLAP modulation overwriting stored values and shared parameter routing. `SpectralBridge` now preserves startup audio, respects frame timing and replaces processor controls cleanly.
