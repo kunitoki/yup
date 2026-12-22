@@ -230,6 +230,8 @@ public:
         int outputLatencySamples = 0;
         std::vector<int> incomingConnections;
         AudioBuffer<float> audioBuffer;
+        std::vector<AudioBusBufferView<const float>> inputs;
+        std::vector<AudioBusBufferView<float>> outputs;
         MidiBuffer midiBuffer;
     };
 
@@ -255,8 +257,7 @@ public:
         int graphLatencySamples = 0;
         int graphInputChannels = 0;
         int graphOutputChannels = 0;
-        std::vector<int> graphInputBusOffsets;
-        std::vector<int> graphOutputBusOffsets;
+        std::vector<int> inputBusChannels;
         std::vector<NodeRuntime> nodes;
         std::vector<int> topologicalOrder;
         std::vector<std::vector<int>> executionLevels;
@@ -289,14 +290,16 @@ public:
         Pimpl& owner;
     };
 
-    Result commitChanges()
+    Result commitChanges (bool refreshLatency = false)
     {
         const AudioLockType::ScopedLockType sl (commitLock);
         const ScopedCommitFlag scopedCommitFlag (commitInProgress);
 
-        std::vector<ModelNode> nodesSnapshot;
-        std::vector<AudioGraphConnection> connectionsSnapshot;
-        const auto snapshot = model->createSnapshot();
+        if (refreshLatency && ! hasCompiledPlan())
+            return Result::ok();
+
+        auto edits = refreshLatency ? AudioGraphModel::Snapshot() : model->createSnapshot();
+        const auto& snapshot = refreshLatency ? committedSnapshot : edits;
         const auto snapshotTopologyRevision = snapshot.topologyRevision;
         const auto snapshotLatencyChangeCounter = latencyChangeCounter.load();
 
@@ -309,12 +312,12 @@ public:
             return Result::ok();
         }
 
+        std::vector<ModelNode> nodesSnapshot;
         nodesSnapshot.reserve (snapshot.nodes.size());
         for (const auto& node : snapshot.nodes)
             if (node.kind == AudioGraphModel::NodeKind::processor)
                 nodesSnapshot.push_back ({ node.id, node.processor, node.properties });
 
-        connectionsSnapshot = snapshot.connections;
         std::vector<std::shared_ptr<AudioProcessor>> newlyPreparedNodes;
 
         for (auto& node : nodesSnapshot)
@@ -337,7 +340,7 @@ public:
         }
 
         auto compiled = std::make_unique<CompiledGraph>();
-        const auto result = compileGraph (*compiled, nodesSnapshot, connectionsSnapshot);
+        const auto result = compileGraph (*compiled, nodesSnapshot, snapshot.connections);
 
         if (! result)
         {
@@ -360,6 +363,8 @@ public:
         lastCompiledSampleRate = sampleRate;
         lastCompiledMaxBlockSize = maxBlockSize;
         synchronizeNodeListeners (nodesSnapshot);
+        if (! refreshLatency)
+            committedSnapshot = std::move (edits);
 
         delete pendingPlan.exchange (compiled.release());
         hasPublishedPlan.store (true);
@@ -424,32 +429,31 @@ public:
 
     void prepareToPlay (const AudioSpec& spec)
     {
+        if (hasCompiledPlan() && (sampleRate != spec.sampleRate || maxBlockSize != jmax (1, spec.maxBlockSize)))
+            releaseResources();
+
         sampleRate = spec.sampleRate;
         maxBlockSize = jmax (1, spec.maxBlockSize);
 
-        const auto result = commitChanges();
-        jassert (result.wasOk());
+        if (const auto result = commitChanges(); result.failed())
+            Logger::writeToLog ("Audio graph preparation failed: " + result.getErrorMessage());
     }
 
     void releaseResources()
     {
-        const auto snapshot = model->createSnapshot();
+        const AudioLockType::ScopedLockType sl (commitLock);
+        hasPublishedPlan.store (false);
+        removeNodeListeners();
 
-        for (const auto& node : snapshot.nodes)
-        {
-            if (node.kind != AudioGraphModel::NodeKind::processor)
-                continue;
-
-            const auto stateIterator = preparedNodes.find (node.id.getRawID());
-            const bool isPrepared = stateIterator != preparedNodes.end()
-                                 && stateIterator->second.prepared
-                                 && stateIterator->second.processor.lock() == node.processor;
-
-            if (node.processor != nullptr && isPrepared)
-                node.processor->releaseResources();
-        }
+        for (const auto& [id, state] : preparedNodes)
+            if (auto processor = state.processor.lock())
+                processor->releaseResources();
 
         preparedNodes.clear();
+        delete pendingPlan.exchange (nullptr);
+        delete std::exchange (currentPlan, nullptr);
+        deleteRetiredPlans();
+        committedSnapshot = {};
         lastCompiledSampleRate = 0.0f;
         lastCompiledMaxBlockSize = 0;
     }
@@ -462,7 +466,8 @@ public:
 
             if (! commitInProgress.load())
             {
-                ignoreUnused (commitChanges());
+                if (const auto result = commitChanges (true); result.failed())
+                    Logger::writeToLog ("Audio graph latency update failed: " + result.getErrorMessage());
             }
         }
 
@@ -501,7 +506,7 @@ public:
         {
             const int numSamples = jmin (graph->maxBlockSize, totalSamples - startSample);
 
-            captureGraphInput (*graph, audioBuffer, midiBuffer, startSample, numSamples);
+            captureGraphInput (*graph, context, startSample, numSamples);
             audioBuffer.clear (startSample, numSamples);
 
             if (desiredWorkerThreads.load() > 0)
@@ -532,6 +537,7 @@ public:
 
     void flush()
     {
+        swapPendingPlan();
         if (auto* graph = currentPlan)
         {
             for (auto& node : graph->nodes)
@@ -635,8 +641,9 @@ public:
         graph.maxBlockSize = maxBlockSize;
         graph.graphInputChannels = getTotalAudioChannels (owner.getBusLayout().getInputBuses());
         graph.graphOutputChannels = getTotalAudioChannels (owner.getBusLayout().getOutputBuses());
-        graph.graphInputBusOffsets = getAudioBusOffsets (owner.getBusLayout().getInputBuses());
-        graph.graphOutputBusOffsets = getAudioBusOffsets (owner.getBusLayout().getOutputBuses());
+        for (const auto& bus : owner.getBusLayout().getInputBuses())
+            if (bus.getType() == AudioBus::Type::Audio)
+                graph.inputBusChannels.push_back (bus.getNumChannels());
         graph.graphInputAudio.setSize (graph.graphInputChannels, maxBlockSize, false, true, false);
         graph.graphInputAudio.clear();
 
@@ -728,14 +735,32 @@ public:
         graph.graphOutputMidi.ensureSize (midiReserveBytes);
 
         for (auto& node : graph.nodes)
+        {
             node.midiBuffer.ensureSize (midiReserveBytes);
+            const auto addViews = [] (auto& views, Span<const AudioBus> buses, auto channels)
+            {
+                for (const auto& bus : buses)
+                {
+                    if (bus.getType() != AudioBus::Type::Audio)
+                        continue;
+
+                    views.emplace_back (channels, bus.getNumChannels(), bus.getRole());
+                    channels += bus.getNumChannels();
+                }
+            };
+            const auto& layout = node.processor->getBusLayout();
+            addViews (node.inputs, layout.getInputBuses(), node.audioBuffer.getArrayOfReadPointers());
+            addViews (node.outputs, layout.getOutputBuses(), node.audioBuffer.getArrayOfWritePointers());
+        }
 
         auto topologicalResult = buildTopologicalOrder (graph, adjacency, indegrees);
         if (! topologicalResult)
             return topologicalResult;
 
         buildExecutionLevels (graph);
-        computeLatenciesAndDelays (graph, midiReserveBytes);
+        if (const auto result = computeLatenciesAndDelays (graph, midiReserveBytes); result.failed())
+            return result;
+
         fillStats (graph);
 
         return Result::ok();
@@ -862,7 +887,7 @@ public:
         return graph.nodes[static_cast<size_t> (connection.sourceNodeIndex)].outputLatencySamples;
     }
 
-    void computeLatenciesAndDelays (CompiledGraph& graph, size_t midiReserveBytes)
+    Result computeLatenciesAndDelays (CompiledGraph& graph, size_t midiReserveBytes)
     {
         for (const auto nodeIndex : graph.topologicalOrder)
         {
@@ -873,6 +898,9 @@ public:
                                                  getSourceLatency (graph, graph.connections[static_cast<size_t> (connectionIndex)]));
 
             const auto nodeLatencySamples = jmax (0, node.processor->getLatencySamples());
+            if (nodeLatencySamples > std::numeric_limits<int>::max() - node.inputLatencySamples)
+                return Result::fail ("Audio graph path latency exceeds the sample range");
+
             node.outputLatencySamples = node.inputLatencySamples + nodeLatencySamples;
         }
 
@@ -890,12 +918,17 @@ public:
 
             if (connection.delaySamples > 0)
             {
+                if (connection.delaySamples >= std::numeric_limits<int>::max() - graph.maxBlockSize)
+                    return Result::fail ("Audio graph compensation delay exceeds the sample range");
+
                 DelayLine delayLine;
                 delayLine.initialise (connection.type, connection.channels, connection.delaySamples, graph.maxBlockSize, midiReserveBytes);
                 connection.delayLineIndex = static_cast<int> (graph.delayLines.size());
                 graph.delayLines.push_back (std::move (delayLine));
             }
         }
+
+        return Result::ok();
     }
 
     static TailTopology createTailTopology (const CompiledGraph& graph)
@@ -988,19 +1021,29 @@ public:
     }
 
     void captureGraphInput (CompiledGraph& graph,
-                            AudioBuffer<float>& audioBuffer,
-                            MidiBuffer& midiBuffer,
+                            const AudioProcessContext<float>& context,
                             int startSample,
                             int numSamples)
     {
         graph.graphInputAudio.clear (0, numSamples);
 
-        const int numChannels = jmin (graph.graphInputChannels, audioBuffer.getNumChannels());
-        for (int channel = 0; channel < numChannels; ++channel)
-            graph.graphInputAudio.copyFrom (channel, 0, audioBuffer, channel, startSample, numSamples);
+        int offset = 0;
+        for (size_t bus = 0; bus < graph.inputBusChannels.size(); ++bus)
+        {
+            for (int channel = 0; channel < graph.inputBusChannels[bus]; ++channel, ++offset)
+            {
+                if (bus < context.inputs.size())
+                {
+                    if (const auto* source = context.inputs[bus].getReadPointer (channel))
+                        graph.graphInputAudio.copyFrom (offset, 0, source + startSample, numSamples);
+                }
+                else if (offset < context.audio.getNumChannels())
+                    graph.graphInputAudio.copyFrom (offset, 0, context.audio, offset, startSample, numSamples);
+            }
+        }
 
         graph.graphInputMidi.clear();
-        graph.graphInputMidi.addEvents (midiBuffer, startSample, numSamples, -startSample);
+        graph.graphInputMidi.addEvents (context.midi, startSample, numSamples, -startSample);
     }
 
     void processNode (CompiledGraph& graph,
@@ -1017,9 +1060,20 @@ public:
         for (const auto connectionIndex : node.incomingConnections)
             routeConnection (graph, graph.connections[static_cast<size_t> (connectionIndex)], node.audioBuffer, node.midiBuffer, numSamples);
 
+        const CriticalSection::ScopedTryLockType lock (node.processor->getProcessLock());
+        if (! lock.isLocked() || node.processor->isSuspended())
+        {
+            node.audioBuffer.clear();
+            node.midiBuffer.clear();
+            return;
+        }
+
         ParameterChangeBuffer emptyParams;
-        AudioProcessContext<float> nodeCtx { node.audioBuffer, node.midiBuffer, emptyParams, playHead };
+        AudioProcessContext<float> nodeCtx { node.audioBuffer, node.midiBuffer, emptyParams, playHead, node.inputs, node.outputs };
         node.processor->processBlock (nodeCtx);
+
+        // A processor may clear the buffer and then write through the output views.
+        node.audioBuffer.setNotClear();
     }
 
     void processLevels (CompiledGraph& graph, int numSamples, AudioPlayHead* playHead)
@@ -1170,23 +1224,25 @@ public:
             return;
         }
 
-        const int channels = jmin (connection.channels,
-                                   jmax (0, sourceAudio.getNumChannels() - connection.sourceOffset),
-                                   jmax (0, destinationAudio.getNumChannels() - connection.destinationOffset),
-                                   delayLine.audio.getNumChannels());
+        const int inputChannels = sourceAudio.getNumChannels() - connection.sourceOffset;
+        const int outputChannels = destinationAudio.getNumChannels() - connection.destinationOffset;
         const int ringSize = delayLine.audio.getNumSamples();
 
         for (int sample = 0; sample < numSamples; ++sample)
         {
-            const int readPosition = (delayLine.writePosition + ringSize - delayLine.delaySamples) % ringSize;
+            const int position = delayLine.writePosition - delayLine.delaySamples;
+            const int readPosition = position < 0 ? position + ringSize : position;
 
-            for (int channel = 0; channel < channels; ++channel)
+            for (int channel = 0; channel < connection.channels; ++channel)
             {
-                const float delayedSample = delayLine.audio.getReadPointer (channel)[readPosition];
-                destinationAudio.addFrom (connection.destinationOffset + channel, destinationStartSample + sample, &delayedSample, 1);
+                if (channel < outputChannels)
+                {
+                    const float delayedSample = delayLine.audio.getReadPointer (channel)[readPosition];
+                    destinationAudio.addFrom (connection.destinationOffset + channel, destinationStartSample + sample, &delayedSample, 1);
+                }
 
                 delayLine.audio.getWritePointer (channel)[delayLine.writePosition] =
-                    sourceAudio.getReadPointer (connection.sourceOffset + channel)[sample];
+                    channel < inputChannels ? sourceAudio.getReadPointer (connection.sourceOffset + channel)[sample] : 0.0f;
             }
 
             delayLine.writePosition = (delayLine.writePosition + 1) % ringSize;
@@ -1337,6 +1393,7 @@ public:
 
     AudioGraphProcessor& owner;
     std::shared_ptr<AudioGraphModel> model;
+    AudioGraphModel::Snapshot committedSnapshot;
     AudioLockType commitLock;
     AudioLockType workgroupLock;
     AudioLockType tailLock;

@@ -435,7 +435,9 @@ class AUInstance : public AudioPluginInstance, private AudioParameter::Listener
 
     void prepareToPlay(const AudioSpec& spec) override
     {
+        const ScopedLock lock (getProcessLock());
         releaseResources();
+        preparePlugin (spec);
 
         renderSampleTime = 0.0;
         updateOfflineRenderMode();
@@ -464,7 +466,7 @@ class AUInstance : public AudioPluginInstance, private AudioParameter::Listener
 
         if (![NSThread isMainThread])
         {
-            AudioUnitInitialize(audioUnit);
+            processingPrepared = AudioUnitInitialize (audioUnit) == noErr;
             return;
         }
 
@@ -474,24 +476,31 @@ class AUInstance : public AudioPluginInstance, private AudioParameter::Listener
         // it waiting on the main run loop. Dispatching to a background thread
         // and pumping the run loop breaks the cycle.
         AudioUnit capturedUnit = audioUnit;
-        __block bool initialized = false;
+        __block bool finished = false;
+        __block OSStatus status = noErr;
 
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-          AudioUnitInitialize(capturedUnit);
+          status = AudioUnitInitialize (capturedUnit);
           dispatch_async(dispatch_get_main_queue(), ^{
-            initialized = true;
+            finished = true;
           });
         });
 
-        while (!initialized)
+        while (!finished)
             [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
                                   beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+
+        processingPrepared = status == noErr;
     }
 
     void releaseResources() override
     {
-        if (audioUnit != nullptr)
+        const ScopedLock lock (getProcessLock());
+        if (processingPrepared)
+        {
             AudioUnitUninitialize(audioUnit);
+            processingPrepared = false;
+        }
     }
 
     void nonRealtimeStateChanged() override
@@ -505,6 +514,10 @@ class AUInstance : public AudioPluginInstance, private AudioParameter::Listener
         auto& midiBuffer = context.midi;
 
         ScopedNoDenormals noDenormals;
+
+        const ScopedTryLock lock (getProcessLock());
+        if (! lock.isLocked() || ! processingPrepared || isSuspended())
+            return clearPluginBlock (context);
 
         if (isBypassed())
         {
@@ -521,7 +534,7 @@ class AUInstance : public AudioPluginInstance, private AudioParameter::Listener
         if (numChannels > preparedNumChannels || numSamples > preparedMaxBlockSize)
         {
             jassertfalse;
-            return;
+            return clearPluginBlock (context);
         }
 
         outputMidiBuffer.clear();
@@ -1730,6 +1743,7 @@ class AUInstance : public AudioPluginInstance, private AudioParameter::Listener
     }
 
     AudioUnit audioUnit = nullptr;
+    bool processingPrepared = false;
     AUEventListenerRef eventListener = nullptr;
     int currentPreset = 0;
     double renderSampleTime = 0.0;

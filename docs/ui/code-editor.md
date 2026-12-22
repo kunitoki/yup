@@ -41,7 +41,8 @@ document.undo();                                 // back to the original text
 Edits (`replaceRange`, `insertText`, `removeRange`) are recorded in an
 `UndoManager`. By default the document creates its own manager; pass an
 `UndoManager::Ptr` to the constructor to share one across documents (the shared
-manager is not cleared when the document is destroyed — the caller owns it).
+manager is not cleared when the document is destroyed). Undo and redo discard
+edits to destroyed documents but still replay other edits in the same step.
 Listeners receive a `CodeDocument::Change` describing which lines were
 replaced (see CodeTokeniser below):
 
@@ -171,8 +172,9 @@ express (decorators, tag names, nested states, heredocs):
   can reference its opening delimiter.
 - Patterns use the `std::regex` ECMAScript grammar through `CodeRegex`:
   lookahead and backreferences work, lookbehind and named groups do not.
-  Matching runs on the UTF-8 bytes of a line, so `\w` and `.` do not cover
-  non-ASCII characters. `^` matches only at the start of a line.
+  Matching runs on UTF-8 bytes. Match and capture boundaries inside a character
+  round up to the next character boundary, so `(.)` on `é` captures the whole
+  character for `$1`. `^` matches only at the start of a line.
 - Invalid patterns make `loadFromData` / `addState` fail. Lines longer than
   10000 characters skip the rules. On Emscripten builds without exception
   support an invalid pattern aborts, so validate definitions on desktop first.
@@ -233,7 +235,8 @@ for (auto& token : tokeniser.getTokens (document, 0))
 ```
 
 The tokenizer subscribes itself to the document on first use, so edits
-invalidate the right lines automatically.
+invalidate the right lines automatically. It can outlive the document and
+discards cached tokens when you query a different document.
 
 Custom `CodeDocument::Listener`s receive a `CodeDocument::Change` for every
 edit: `numLinesRemoved` lines starting at `firstLine` were replaced by
@@ -328,7 +331,8 @@ Highlights:
   or scheme changes.
 - **Gutter** — optional line numbers. Clicking the gutter toggles a
   breakpoint marker once `setGutterBreakpointsEnabled (true)` is called (off
-  by default); `setBreakpoint` works either way.
+  by default); `setBreakpoint` works either way. Switching documents clears
+  breakpoints and refreshes search highlights for the new text.
 - **Error lines** - `setErrorLine` highlights whole lines with the scheme's
   `errorLine` color, for example to show compiler errors; `clearErrorLines`
   removes them, and so does switching documents with `setDocument`.

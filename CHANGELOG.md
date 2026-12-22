@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- Fixed `yup_ai` streaming requests, repeated or missing text, and incomplete streams reporting success. Imported MCP tools now report disconnection after client destruction, and handler exceptions no longer stop the server.
+- Fixed `JavascriptEngine` interruption from another thread, integer overflow, shift and operator precedence, repeated assignment side effects and incorrect array and string method defaults.
 - Fixed `yup_simd` losing precision at affine batch boundaries, raising spurious division exceptions in partial registers and returning incorrect correlation, RMS, magnitude or mid/side values for extreme inputs.
 - Fixed `YAML` converting identifiers such as `_123` to numbers, rejecting flow anchors and misreading comments around nested values and aliases.
 - Fixed `DataTree` rollback on move assignment after failed validation and undo of overlapping property edits. `UndoManager` now skips failed steps on subsequent undo and redo, and keeps the latest name for an empty step.
@@ -40,6 +42,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Graphics
 
+- Fixed scene asset callbacks continuing after document teardown or model replacement, and reverse looping clips starting on the wrong pose.
+- Fixed animation exports ignoring the in-point, GIF timing and replacement, missed loop callbacks, ping-pong overshoot and completion, and progress exceeding 100%.
 - **Breaking**: `yup_image_formats` provides image I/O without graphics. C++ and Python readers return `ReadResult` with pixels and optional metadata instead of `Image`. Pass these separately to `writeImage()` or `Image::fromPixelData()`.
 - Fixed live render and compute passes losing their frame on moves. Passes without draws now honor secondary color clears, stencil clears and multisample resolves.
 - Fixed shader cache keys confusing separators in paths and defines with option boundaries. Shader bundles now reject duplicate stages at compile time, handle short reads and preserve existing files on failed saves.
@@ -51,6 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### UI
 
 - Tab and Shift+Tab navigate controls in visual or explicit order. C++ and `.yui` support nested focus groups and optional arrow navigation. A focused `ComboBox` accepts Up and Down to select items and Space or Return to open its menu.
+- Fixed dangling `CodeDocument` references in shared undo history and tokenizers, stale editor state after switching documents, read-only undo shortcuts and partial UTF-8 regex captures.
 - Fixed stepper readouts for fractional range starts and large whole values.
 - Fixed file chooser save names, overwrite prompts, iOS staging, Android reopening and partial web imports. Requesting the unsupported non-native browser now cancels instead of opening a native dialog.
 - Fixed blocking `NativeMessageBox::show()` calls and Linux dialog failures being reported as OK.
@@ -66,6 +71,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Audio
 
+- Fixed waveform cache cancellation, stale thumbnails, failed builds and peak sizing for long recordings. Fixed MIDI keyboard channel filtering and held notes across input changes and destruction. `AudioDeviceManagerPanel` and `AudioDeviceManagerWindow` can now hide the MIDI section.
+- Fixed `AudioGraphProcessor` losing sidechains, publishing staged edits on latency changes, flushing stale plans and rendering released, suspended or busy nodes. Fixed compensation across missing output channels and rejected overflowing delays.
+- Fixed stuck MPE notes after zone changes and controller resets, overlapping pedal holds, expression on sustained notes and incorrect zone boundaries.
+- Fixed rejected `ThreadedWriter` blocks queuing stale samples, invalid offline write ranges, and signed 32-bit PCM conversion. Audio reads now reject overruns consistently and level scans stop at the known file end.
+- Fixed minimum and resized fractional delays, single-sample windows, window defaults and ignored FIR shape parameters. Corrected BS.1770 K-weighting and kept weighted RMS from inflating sample peaks.
 - Moved `yup_cmajor` to the [marketplace](https://kunitoki.github.io/yup-marketplace/#/module/cmajor) as `cmajor`. Use `yup add cmajor`, `<cmajor/cmajor.h>` and `cmajor_add_patch`.
 - Removed the Bela audio and MIDI backend and its device factory.
 - Fixed early automation, CLAP modulation overwriting stored values and shared parameter routing. `SpectralBridge` now preserves startup audio, respects frame timing and replaces processor controls cleanly.
@@ -73,6 +83,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed premature playback after source changes, truncated resampled tails and incorrect input preparation rates in `AudioTransportSource`.
 - Fixed lost seeks and loop position overflow in `MemoryAudioSource`, and dropped samples when `ResamplingAudioSource` grows its buffer.
 - Fixed `Synthesiser` dispatching MIDI outside the render region, releasing held notes on sostenuto release and clearing sustain on unrelated channels.
+
+### Python Bindings
+
+- Fixed script scopes and tracebacks, failed runtime replacements, lost 64-bit integers and empty arrays, and a deadlock when stopping an MCP server during a Python callback.
 
 ---
 
@@ -88,6 +102,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Plugins
 
+- Fixed scan cancellation from callbacks, duplicate bridge preparation, stale playback settings, lost sidechains in double precision and VST3 rendering after failed activation.
+- Fixed rendering while suspended, duplicate VST3 preparation, AUv3 short blocks and reset, LV2 hosting, and LV2 MIDI output and automation timing.
 - Added reactive editor updates with `ParameterChangeQueue` and `AudioParameterAttachment`, including shared parameters and multiple editors. The RETRACE example now refreshes parameter-driven panels only when dirty instead of polling them every frame.
 - Added `GenericAudioProcessorEditor` to `yup_audio_gui`: an editor with a row for each parameter of a processor, for processors without one of their own.
 - Fixed embedded plugin editors on macOS ignoring host window resizes, appearing offset until the first resize, covering host UI in CLAP, and leaving an empty window on the desktop when removed: the editor window now follows a placeholder view the host lays out like any embedded plugin view.

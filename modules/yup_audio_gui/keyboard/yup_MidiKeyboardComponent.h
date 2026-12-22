@@ -145,7 +145,7 @@ public:
     */
     MidiKeyboardComponent (MidiKeyboardState& state, Orientation orientation);
 
-    /** Destructor. */
+    /** Releases the notes held by this keyboard before destruction. */
     ~MidiKeyboardComponent() override;
 
     //==============================================================================
@@ -268,7 +268,8 @@ public:
         Keys a focused component does not handle go up to its parents, so a parent can pass
         the keyboard the keys nothing else took, and the computer keyboard keeps playing
         whichever control has the focus. A press held with command or control is a shortcut
-        and plays nothing; a release always lets its note go.
+        and plays nothing. A disabled keyboard ignores presses. Releasing a key
+        leaves its note sounding if a pointer still holds it.
 
         @param key    the key pressed or released
         @param isDown true for a press, false for a release
@@ -557,7 +558,7 @@ private:
     void sendNoteOff (int midiNoteNumber, float noteVelocity);
     void updateNoteUnderMouse (Point<float> pos, bool isDown, int pointerSlot);
     void updateNoteUnderMouse (const MouseEvent& e, bool isDown);
-    bool isNoteHeldByPointer (int midiNoteNumber) const;
+    bool isNoteHeld (int midiNoteNumber) const;
     void resetAnyKeysInUse();
     void updateShadowNoteUnderMouse (const MouseEvent& e);
     void updateScrollButtons();
@@ -576,7 +577,7 @@ private:
     MidiKeyboardState* state = nullptr;
 
     int midiChannel = 1;
-    int midiInChannelMask = 0xffff;
+    std::atomic<int> midiInChannelMask { 0xffff };
     float velocity = 1.0f;
     bool useMousePositionForVelocity = true;
 

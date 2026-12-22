@@ -415,6 +415,36 @@ TEST (CodeDocumentTests, ExternalUndoManagerIsNotClearedOnDestruction)
     // The externally owned manager keeps its history (not cleared by the document).
     EXPECT_TRUE (sharedManager->canUndo());
     EXPECT_FALSE (sharedManager->canRedo());
+    EXPECT_FALSE (sharedManager->undo());
+    EXPECT_FALSE (sharedManager->canUndo());
+    EXPECT_FALSE (sharedManager->canRedo());
+}
+
+TEST (CodeDocumentTests, SharedTransactionKeepsLiveEditsWhenAnotherDocumentExpires)
+{
+    UndoManager::Ptr manager (new UndoManager());
+    CodeDocument survivor (manager);
+    {
+        CodeDocument temporary (manager);
+        survivor.insertText (survivor.indexToPosition (0), "a");
+        temporary.insertText (temporary.indexToPosition (0), "b");
+    }
+
+    ASSERT_TRUE (survivor.undo());
+    EXPECT_TRUE (survivor.getText().isEmpty());
+    ASSERT_TRUE (survivor.redo());
+    EXPECT_EQ (String ("a"), survivor.getText());
+
+    manager->beginNewTransaction();
+    {
+        CodeDocument temporary (manager);
+        temporary.insertText (temporary.indexToPosition (0), "c");
+        survivor.insertText (survivor.indexToPosition (1), "d");
+        ASSERT_TRUE (survivor.undo());
+    }
+
+    ASSERT_TRUE (survivor.redo());
+    EXPECT_EQ (String ("ad"), survivor.getText());
 }
 
 // ==============================================================================

@@ -607,6 +607,89 @@ TEST_F (SceneModelComponentTests, AFileThatCanNotBeLoadedIsReported)
     EXPECT_TRUE (missing->getInstance().isValid());
 }
 
+TEST_F (SceneModelComponentTests, AModelWarningMayClearTheDocumentOrReplaceTheSource)
+{
+    files["lines.gltf"] = bytesOf (modelFile().toString().replace ("\"attributes\"", "\"mode\": 1, \"attributes\""));
+
+    for (const auto clear : { false, true })
+    {
+        YuiDocument document;
+        serve (document);
+        load (document, robotWith (""));
+
+        auto* model = document.findById<SceneModelComponent> ("robot");
+        ASSERT_NE (model, nullptr);
+
+        int warnings = 0;
+        const DiagnosticListener listener (document, [&] (const DataTreeDiagnostic& diagnostic)
+        {
+            ASSERT_EQ (diagnostic.severity, DataTreeDiagnostic::Severity::warning);
+            ++warnings;
+            if (clear)
+                document.clear();
+            else
+                model->setSource ("robot.gltf");
+        });
+
+        model->setSource ("lines.gltf");
+        finishLoading (document);
+
+        ASSERT_EQ (warnings, 1);
+        if (clear)
+        {
+            EXPECT_EQ (document.getRoot(), nullptr);
+        }
+        else
+        {
+            EXPECT_EQ (model->getEntity().getNumChildren(), 1);
+            EXPECT_TRUE (model->getInstance().findChild ("Face").isValid());
+        }
+    }
+}
+
+TEST_F (SceneModelComponentTests, ReplacingTheSourceInsideTheAssetReaderKeepsTheReplacement)
+{
+    YuiDocument document;
+    serve (document);
+    load (document, robotWith (""));
+
+    auto* model = document.findById<SceneModelComponent> ("robot");
+    ASSERT_NE (model, nullptr);
+    document.setAssetReader ([&] (const String& path) -> std::optional<MemoryBlock>
+    {
+        const auto bytes = files.at (path);
+        if (path == "device.gltf")
+            model->setSource ("robot.gltf");
+
+        return bytes;
+    });
+
+    model->setSource ("device.gltf");
+    finishLoading (document);
+
+    EXPECT_EQ (model->getSource(), "robot.gltf");
+    EXPECT_TRUE (model->getInstance().findChild ("Face").isValid());
+    EXPECT_EQ (model->getEntity().getNumChildren(), 1);
+}
+
+TEST_F (SceneModelComponentTests, AModelReaderMayClearTheDocument)
+{
+    YuiDocument document;
+    serve (document);
+    load (document, robotWith (""));
+
+    auto* model = document.findById<SceneModelComponent> ("robot");
+    ASSERT_NE (model, nullptr);
+    document.setAssetReader ([&] (const String&) -> std::optional<MemoryBlock>
+    {
+        document.clear();
+        return std::nullopt;
+    });
+
+    model->setSource ("device.gltf");
+    EXPECT_EQ (document.getRoot(), nullptr);
+}
+
 TEST_F (SceneModelComponentTests, ChangingTheSourceOrTheSceneInstantiatesAgain)
 {
     files["other.gltf"] = modelFile ("7, 8, 9");
@@ -1803,6 +1886,51 @@ TEST_F (SceneModelComponentTests, AClipNamedWhileTheModelPlaysBackwardsStartsAtI
     EXPECT_DOUBLE_EQ (robot.model->getTime(), 1.5);
     expectWeights (*robot.model, { 0.75f, 0.375f });
     EXPECT_EQ (numEnded, 0);
+}
+
+TEST_F (SceneModelComponentTests, ReverseLoopingStartsAtTheEndButKeepsAnExplicitZeroOnResumeAndReload)
+{
+    YuiDocument document;
+    serve (document);
+    load (document, robotWith ("speed: -1; loop: true; playing: true;"));
+
+    const Robot robot (document);
+    ASSERT_TRUE (robot.isValid());
+    EXPECT_DOUBLE_EQ (robot.model->getTime(), 1.0);
+    expectVector (vertexOf (*robot.model, "Strip", 2), 0.0f, 1.0f, 1.0f);
+
+    robot.model->setClip ("Smile");
+    EXPECT_DOUBLE_EQ (robot.model->getTime(), 2.0);
+    expectWeights (*robot.model, { 1.0f, 0.5f });
+    robot.view->refreshDisplay (0.25);
+    EXPECT_DOUBLE_EQ (robot.model->getTime(), 1.75);
+
+    robot.model->setPlaying (false);
+    robot.model->setClip ("Bend");
+    robot.model->setClip ("Smile");
+    robot.model->setTime (0.0);
+    robot.model->setPlaying (true);
+    EXPECT_DOUBLE_EQ (robot.model->getTime(), 0.0);
+
+    document.notifyAssetChanged ("robot.gltf");
+    finishLoading (document);
+    EXPECT_DOUBLE_EQ (robot.model->getTime(), 0.0);
+    expectWeights (*robot.model, { 0.0f, 0.0f });
+}
+
+TEST_F (SceneModelComponentTests, SelectingAnotherClipWhileLoadingDiscardsThePreviousSeek)
+{
+    YuiDocument document;
+    serve (document);
+    ASSERT_TRUE (document.loadFromString (robotWith ("clip: \"Bend\"; time: 0.5;")).wasOk());
+
+    auto* model = document.findById<SceneModelComponent> ("robot");
+    ASSERT_NE (model, nullptr);
+    model->setClip ("Smile");
+    finishLoading (document);
+
+    EXPECT_DOUBLE_EQ (model->getTime(), 0.0);
+    expectWeights (*model, { 0.0f, 0.0f });
 }
 
 TEST_F (SceneModelComponentTests, ASliderLimitedToTheDurationFollowsTheClipThatIsNamed)

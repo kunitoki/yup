@@ -83,7 +83,10 @@ public:
 
     using ChunkCallback = std::function<void (const LLMResponse& chunk)>;
 
-    /** Performs a streaming completion request and invokes onChunk for deltas. */
+    /** Invokes onChunk with individual deltas, not accumulated text.
+        Returns false on error or premature end of stream, even after partial output.
+        Use LLMResponse::appendStreamChunk() to assemble the full response.
+    */
     virtual bool completeStreaming (const Request& request, ChunkCallback onChunk) = 0;
 
     /** Convenience helper for a single user message. */

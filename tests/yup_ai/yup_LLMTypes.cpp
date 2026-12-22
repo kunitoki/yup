@@ -506,8 +506,8 @@ TEST (LLMResponse, ParsesOpenAiErrorObjectWithoutMessage)
 
     auto response = LLMResponse::fromOpenAiJson (json);
 
-    EXPECT_FALSE (response.failed());
-    EXPECT_FALSE (response.errorMessage.has_value());
+    EXPECT_TRUE (response.failed());
+    EXPECT_TRUE (LLMResponse::fromStreamChunk (json).failed());
 }
 
 TEST (LLMResponse, ParsesVoidJsonReturnsError)
@@ -884,6 +884,10 @@ TEST (EmbeddingModel, CosineSimilarity_DifferentSizes_UsesMinimum)
     b.values = { 0.0f, 1.0f };
 
     EXPECT_FLOAT_EQ (0.0f, EmbeddingModel::cosineSimilarity (a, b));
+
+    a.values = { 1.0f, 100.0f };
+    b.values = { 1.0f };
+    EXPECT_FLOAT_EQ (1.0f, EmbeddingModel::cosineSimilarity (a, b));
 }
 
 TEST (EmbeddingModel, CosineSimilarity_NegativeCorrelation)

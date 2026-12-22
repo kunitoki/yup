@@ -23,9 +23,10 @@ namespace yup
 {
 
 AudioDeviceManagerWindow::AudioDeviceManagerWindow (AudioDeviceManager& manager,
-                                                    const ComponentNative::Options& options)
+                                                    const ComponentNative::Options& options,
+                                                    bool showMidiSection)
     : DocumentWindow (ComponentNative::Options (options).withResizableWindow (true))
-    , panel (std::make_unique<AudioDeviceManagerPanel> (manager))
+    , panel (std::make_unique<AudioDeviceManagerPanel> (manager, showMidiSection))
 {
     setTitle ("Audio Device Settings");
     panel->onClose = [this]
@@ -34,7 +35,8 @@ AudioDeviceManagerWindow::AudioDeviceManagerWindow (AudioDeviceManager& manager,
     };
     addAndMakeVisible (*panel);
     midiDeviceListConnection = panel->makeMidiDeviceListConnection();
-    centreWithSize ({ 520, 680 });
+    const auto height = showMidiSection ? 680 : jmin (680, static_cast<int> (panel->getPreferredHeight()));
+    centreWithSize ({ 520, height });
 }
 
 void AudioDeviceManagerWindow::resized()

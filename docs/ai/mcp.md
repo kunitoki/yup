@@ -166,6 +166,8 @@ streams in place of the standard ones. Clients configure it as a command:
 ## MCPClient
 
 A synchronous client that connects to an MCP server through a transport.
+Concurrent requests on the same client run one at a time, including calls
+through imported tools.
 It handles the `initialize` handshake and exposes common MCP methods:
 
 ```cpp
@@ -198,7 +200,10 @@ auto content = client.readResource ("file:///tmp/data.json");
 
 ### Bridge to LLM tools
 
-`registerToolsWith()` imports remote MCP tools into a local `LLMToolRegistry`:
+`registerToolsWith()` imports remote MCP tools into a local `LLMToolRegistry`.
+Imported tools do not keep the client alive. If the client has been destroyed
+or the remote call fails, the tool returns an object with `error: true` and a
+`message` instead of a successful text result.
 
 ```cpp
 yup::LLMToolRegistry registry;
@@ -210,8 +215,10 @@ auto response = llmClient->chatWithTools ("What's the weather?", registry);
 
 ## MCPServer
 
-Expose local YUP tools and resources to MCP clients. Register handlers, then
-start serving on a transport:
+Expose local YUP tools and resources to MCP clients. A throwing tool handler
+returns a failed tool result; a throwing resource reader returns a JSON-RPC
+internal error. The server continues handling requests in both cases.
+Register handlers, then start serving on a transport:
 
 ```cpp
 yup::MCPServer::Options opts;

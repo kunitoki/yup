@@ -1566,6 +1566,7 @@ public:
 
     bool isRunning() noexcept
     {
+        const ScopedLock sl (statusLock);
         if (childPID == 0 || reaped)
             return false;
 
@@ -1628,18 +1629,19 @@ public:
 
     bool killProcess() const noexcept
     {
+        const ScopedLock sl (statusLock);
         return ! reaped && ::kill (childPID, SIGKILL) == 0;
     }
 
     uint32 getExitCode() noexcept
     {
-        isRunning();
-        return exitCode >= 0 ? (uint32) exitCode : 0;
+        return isRunning() ? 0u : exitCode;
     }
 
+    mutable CriticalSection statusLock;
     int childPID = 0;
     int pipeHandle = -1;
-    int exitCode = -1;
+    uint32 exitCode = 0;
     bool reaped = false;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ActiveProcess)

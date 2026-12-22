@@ -622,6 +622,25 @@ TEST (CodeEditorTest, ControlZUndoes)
 // Read-only
 // ==============================================================================
 
+TEST (CodeEditorTest, ReadOnlyShortcutsLeaveUndoAndRedoIntact)
+{
+    CodeEditor editor;
+    editor.insertText ("a");
+    editor.insertText ("bc");
+    ASSERT_TRUE (editor.undo());
+    editor.setReadOnly (true);
+
+    const KeyModifiers control (KeyModifiers::controlMask);
+    editor.keyDown (KeyPress (KeyPress::textZKey, control), {});
+    EXPECT_EQ (String ("a"), editor.getText());
+    editor.keyDown (KeyPress (KeyPress::textZKey, KeyModifiers (KeyModifiers::controlMask | KeyModifiers::shiftMask)), {});
+    EXPECT_EQ (String ("a"), editor.getText());
+    editor.keyDown (KeyPress (KeyPress::textYKey, control), {});
+    EXPECT_EQ (String ("a"), editor.getText());
+    EXPECT_TRUE (editor.getDocument()->canUndo());
+    EXPECT_TRUE (editor.getDocument()->canRedo());
+}
+
 TEST (CodeEditorTest, ReadOnlyPreventsEditing)
 {
     CodeDocument document;
@@ -1690,8 +1709,12 @@ TEST (CodeEditorTest, CompletionClosesOnEscapeCaretMovesAndBackspacePastWordStar
 TEST (CodeEditorTest, CompletionIsNotShownWhenReadOnly)
 {
     CodeEditor editor;
+    editor.setSize (400, 200);
     editor.setCompletionProvider (makeTestCompletionProvider());
+    editor.showCompletions();
+    ASSERT_TRUE (editor.isCompletionVisible());
     editor.setReadOnly (true);
+    EXPECT_FALSE (editor.isCompletionVisible());
 
     editor.showCompletions();
     EXPECT_FALSE (editor.isCompletionVisible());
@@ -1755,6 +1778,7 @@ TEST (CodeEditorTest, SemanticTokensSplitSyntaxTokens)
 
 TEST (CodeEditorTest, SemanticTokensFollowLineEditsAndDropEditedLines)
 {
+    CodeDocument other;
     CodeEditor editor;
     editor.setText ("aaa\nbbb\nccc");
     editor.setSemanticTokens ({
@@ -1774,7 +1798,6 @@ TEST (CodeEditorTest, SemanticTokensFollowLineEditsAndDropEditedLines)
     EXPECT_TRUE (editor.getSemanticTokens().empty());
 
     editor.setSemanticTokens ({ { 0, 0, 3, Identifier ("variable") } });
-    CodeDocument other;
     editor.setDocument (other);
     EXPECT_TRUE (editor.getSemanticTokens().empty());
 }
@@ -2075,6 +2098,17 @@ TEST (CodeEditorTest, RegexWholeWordUsesWordBoundaries)
     EXPECT_EQ (Range<int> (0, 3), matches[0]);
 }
 
+TEST (CodeEditorTest, RegexReplacementPreservesMultibyteCharacters)
+{
+    CodeEditor editor;
+    const auto text = String::fromUTF8 ("\xc3\xa9");
+    editor.setText (text);
+    CodeEditor::SearchOptions options;
+    options.regex = true;
+    EXPECT_EQ (1, editor.replaceAll ("(.)", "$1", options));
+    EXPECT_EQ (text, editor.getText());
+}
+
 TEST (CodeEditorTest, RegexReplaceAllExpandsCaptureGroups)
 {
     CodeDocument document;
@@ -2188,6 +2222,50 @@ TEST (CodeEditorTest, BracketMatchCacheIsInvalidatedByEdits)
 // ==============================================================================
 // Document binding and scroll
 // ==============================================================================
+
+TEST (CodeEditorTest, SetDocumentRefreshesHighlightsAndDropsLocalState)
+{
+    CodeDocument first, second, third;
+    first.setText ("foo");
+    second.setText ("x");
+    third.setText ("x foo");
+    CodeEditor editor (first);
+    editor.setSize (400, 200);
+    editor.highlightSearchMatches ("foo");
+    ASSERT_EQ (1u, editor.getSearchMatches().size());
+    editor.setBreakpoint (0, true);
+    editor.setCompletionProvider (makeTestCompletionProvider());
+    editor.showCompletions();
+    ASSERT_TRUE (editor.isCompletionVisible());
+
+    editor.setDocument (second);
+    EXPECT_TRUE (editor.getSearchMatches().empty());
+    EXPECT_FALSE (editor.getBreakpoint (0));
+    EXPECT_FALSE (editor.isCompletionVisible());
+    editor.setDocument (third);
+    ASSERT_EQ (1u, editor.getSearchMatches().size());
+    EXPECT_EQ (Range<int> (2, 5), editor.getSearchMatches().front());
+
+    editor.highlightSearchMatches ("");
+    editor.insertText ("a");
+    EXPECT_TRUE (editor.getSearchMatches().empty());
+}
+
+TEST (CodeEditorTest, SharedUndoDoesNotRestoreAnotherDocumentsSelection)
+{
+    UndoManager::Ptr manager (new UndoManager());
+    CodeDocument first (manager), second (manager);
+    first.setText ("foo");
+    second.setText ("bar");
+    CodeEditor editor (first);
+    editor.setSelection ({ 1, 3 });
+    editor.insertText ("x");
+    editor.setDocument (second);
+    ASSERT_TRUE (editor.undo());
+    EXPECT_EQ (String ("foo"), first.getText());
+    EXPECT_FALSE (editor.hasSelection());
+    EXPECT_EQ (0, editor.getCaretPosition());
+}
 
 TEST (CodeEditorTest, SetDocumentResetsCaretSelectionAndScroll)
 {

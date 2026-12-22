@@ -26,18 +26,18 @@ namespace yup
 // Animation
 
 Animation::Animation (AnimationComposition::Ptr comp)
-    : composition_ (std::move (comp))
+    : composition (std::move (comp))
 {
 }
 
 bool Animation::isValid() const noexcept
 {
-    return composition_ != nullptr;
+    return composition != nullptr;
 }
 
 AnimationComposition* Animation::getComposition() const noexcept
 {
-    return composition_.get();
+    return composition.get();
 }
 
 //==============================================================================
@@ -87,30 +87,30 @@ Animation Animation::fromComposition (AnimationComposition::Ptr comp)
 
 float Animation::totalFrames() const noexcept
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return 0.0f;
-    return composition_->totalFrames();
+    return composition->totalFrames();
 }
 
 float Animation::frameRate() const noexcept
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return 0.0f;
-    return composition_->frameRate;
+    return composition->frameRate;
 }
 
 float Animation::duration() const noexcept
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return 0.0f;
-    return composition_->duration();
+    return composition->duration();
 }
 
 Size<float> Animation::size() const noexcept
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return {};
-    return composition_->size;
+    return composition->size;
 }
 
 //==============================================================================
@@ -122,10 +122,10 @@ void Animation::renderFrame (Graphics& g,
                              Justification justification,
                              AnimationRenderResources* renderResources) const
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return;
 
-    AnimationRenderer::renderComposition (g, *composition_, frameNo, bounds, fitting, justification, renderResources);
+    AnimationRenderer::renderComposition (g, *composition, frameNo, bounds, fitting, justification, renderResources);
 }
 
 void Animation::renderAtTime (Graphics& g,
@@ -135,11 +135,11 @@ void Animation::renderAtTime (Graphics& g,
                               Justification justification,
                               AnimationRenderResources* renderResources) const
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return;
 
-    const float frame = composition_->frameAtTime (timeInSeconds);
-    AnimationRenderer::renderComposition (g, *composition_, frame, bounds, fitting, justification, renderResources);
+    const float frame = composition->frameAtTime (timeInSeconds);
+    AnimationRenderer::renderComposition (g, *composition, frame, bounds, fitting, justification, renderResources);
 }
 
 void Animation::renderAtProgress (Graphics& g,
@@ -149,27 +149,27 @@ void Animation::renderAtProgress (Graphics& g,
                                   Justification justification,
                                   AnimationRenderResources* renderResources) const
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return;
 
-    const float frame = composition_->frameAtProgress (progress);
-    AnimationRenderer::renderComposition (g, *composition_, frame, bounds, fitting, justification, renderResources);
+    const float frame = composition->frameAtProgress (progress);
+    AnimationRenderer::renderComposition (g, *composition, frame, bounds, fitting, justification, renderResources);
 }
 
 //==============================================================================
 
 String Animation::toJson (bool prettyPrint) const
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return {};
-    return LottieWriter::toJson (*composition_, prettyPrint);
+    return LottieWriter::toJson (*composition, prettyPrint);
 }
 
 Result Animation::saveToFile (const File& destination, bool prettyPrint) const
 {
-    if (composition_ == nullptr)
+    if (composition == nullptr)
         return Result::fail ("No composition loaded");
-    return LottieWriter::toFile (*composition_, destination, prettyPrint);
+    return LottieWriter::toFile (*composition, destination, prettyPrint);
 }
 
 } // namespace yup

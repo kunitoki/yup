@@ -900,6 +900,9 @@ public:
 
     void reset()
     {
+        if (allocated && processor != nullptr)
+            processor->flush();
+
         midiMessages.clear();
         noteExpressions.reset();
         umpConverter.reset();
@@ -929,7 +932,8 @@ public:
 
         const int numFrames = static_cast<int> (frameCount);
 
-        if (! approximatelyEqual (lastTimeStamp.mSampleTime, timestamp->mSampleTime))
+        if (! approximatelyEqual (lastTimeStamp.mSampleTime, timestamp->mSampleTime)
+            || scratchOutputBuffer.getNumSamples() != numFrames)
         {
             midiMessages.clear();
 
@@ -938,7 +942,8 @@ public:
 
             lastTimeStamp = *timestamp;
 
-            // Clear scratch buffers (already sized in allocateRenderResources)
+            // Remap the preallocated storage without allocating a channel table for wide layouts.
+            scratchOutputBuffer.setSize (scratchOutputBuffer.getNumChannels(), numFrames, false, false, true);
             scratchBuffer.clear();
             scratchOutputBuffer.clear();
 

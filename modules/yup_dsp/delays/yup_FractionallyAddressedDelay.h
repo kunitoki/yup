@@ -59,17 +59,17 @@ namespace yup
     @code
     fph       = floor(phase)
     output    = lerp(buf[fph], buf[(fph+1) & mask], frac(phase))    // linear read
-    numWrites = (fph - phaseOldInt + B) & mask
+    numWrites = fph - phaseOldInt
     for i in 0..numWrites-1:
         buf[(phaseOldInt+1+i) & mask] = lerp(prevInput, input, (i+1)/numWrites)
     phaseOldInt = fph
-    phase      += I;  if phase >= B then phase -= B
+    phase      += I
+    if phase >= B: phase -= B; phaseOldInt -= B
     @endcode
 
     Read uses linear interpolation between adjacent cells. Write uses linear
     interpolation between the previous and current input to fill the gap when
-    `I > 1`. When `I < 1` no write is performed and the pointer re-reads existing
-    buffer content, naturally implementing delays longer than the buffer size.
+    `I > 1`. When `I < 1` a write occurs only when crossing a cell boundary.
 
     @note `setMaxDelaySamples()` must be called before any processing.
 
@@ -88,7 +88,7 @@ public:
     /** Allocates the internal buffer to hold at least @p maxDelaySamples cells.
 
         The actual buffer size is rounded up to the next power of two for
-        efficient modular addressing. Resets all internal state.
+        efficient modular addressing. Clears the buffer and preserves the delay in samples.
 
         @param maxDelaySamples  Maximum number of delay samples required (>= 1).
     */
@@ -96,9 +96,12 @@ public:
     {
         jassert (maxDelaySamples >= 1);
 
+        const auto delay = getDelaySamples();
         bufferSize = nextPowerOfTwo (jmax (2, maxDelaySamples));
         bufferMask = bufferSize - 1;
         delayBuffer.assign (static_cast<std::size_t> (bufferSize), SampleType {});
+        if (delay > CoeffType (0))
+            setDelaySamples (delay);
 
         reset();
     }
@@ -139,7 +142,7 @@ public:
     {
         std::fill (delayBuffer.begin(), delayBuffer.end(), SampleType {});
         phase = CoeffType (0);
-        phaseOldInt = bufferSize > 0 ? bufferSize - 1 : 0;
+        phaseOldInt = -1;
         prevInput = SampleType {};
     }
 
@@ -164,7 +167,7 @@ public:
         const SampleType output = static_cast<SampleType> (y0 + frac * (y1 - y0));
 
         // Fill buffer cells between the previous and current phase floor
-        const int numWrites = (fph - phaseOldInt + bufferSize) & bufferMask;
+        const int numWrites = fph - phaseOldInt;
 
         if (numWrites > 0)
         {
@@ -185,7 +188,10 @@ public:
         phase += increment;
 
         if (phase >= static_cast<CoeffType> (bufferSize))
+        {
             phase -= static_cast<CoeffType> (bufferSize);
+            phaseOldInt -= bufferSize;
+        }
 
         return output;
     }

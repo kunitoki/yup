@@ -289,9 +289,10 @@ protected:
     }
 
     /** Runs one buffer through the algorithm, with the sequence the host delivers along with it. */
-    void render (int64 deliveredSequence)
+    float render (int64 deliveredSequence)
     {
         float left[bufferSize] {}, right[bufferSize] {};
+        right[bufferSize - 1] = 1.0f;
         float* channels[] = { left, right };
         int32_t numSamples = bufferSize;
         int32_t bypass = 0;
@@ -306,6 +307,7 @@ protected:
 
         YupAlgorithmContext* instances[] = { &context };
         yupAAXAlgorithmCallback (reinterpret_cast<void* const*> (instances), instances + 1);
+        return right[bufferSize - 1];
     }
 
     static MouseEvent makePress (MouseEvent::Buttons button)
@@ -324,6 +326,19 @@ protected:
 };
 
 // =============================================================================
+TEST_F (AAXWrapperTests, SuspensionSilencesInPlaceAudioUntilResumed)
+{
+    auto& processor = getProcessor();
+    processor.suspendProcessing (true);
+    EXPECT_FLOAT_EQ (0.0f, render (0));
+    EXPECT_EQ (0, processor.processCallCount);
+
+    processor.suspendProcessing (false);
+    processor.outputFillValue = 0.5f;
+    EXPECT_FLOAT_EQ (0.5f, render (0));
+    EXPECT_EQ (1, processor.processCallCount);
+}
+
 TEST_F (AAXWrapperTests, AutomationWaitsForTheBufferItBelongsTo)
 {
     sendHostValue (gainParamID, 0.25, 1000);

@@ -478,15 +478,16 @@ TEST_F (SceneDraggablePartTests, TheFineDragModifierSlowsTheDragAndGoesOnFromThe
     EXPECT_NEAR (dragTo (0.0f, none), 0.71, 1.0e-4);
     knob->mouseUp (MouseEvent (MouseEvent::noButtons, none, { 100.0f, 0.0f }));
 
-    // The key and the scale are the ones the node is given
+    // The sensitivity scales both normal and fine drags.
+    knob->setProperty ("dragSensitivity", 0.5);
     knob->setProperty ("fineDragScale", 0.5);
     knob->setProperty ("fineDragModifier", "alt");
     EXPECT_EQ (knob->getFineDragModifiers(), alt);
 
     knob->mouseDown (MouseEvent (MouseEvent::leftButton, alt, { 100.0f, 100.0f }));
-    EXPECT_NEAR (dragTo (80.0f, alt), 0.76, 1.0e-4);
-    EXPECT_NEAR (dragTo (60.0f, shift), 0.76, 1.0e-4);
-    EXPECT_NEAR (dragTo (40.0f, shift), 0.86, 1.0e-4);
+    EXPECT_NEAR (dragTo (80.0f, alt), 0.735, 1.0e-4);
+    EXPECT_NEAR (dragTo (60.0f, shift), 0.735, 1.0e-4);
+    EXPECT_NEAR (dragTo (40.0f, shift), 0.785, 1.0e-4);
 }
 
 TEST_F (SceneDraggablePartTests, AnUnboundedDragHidesTheCursorAndLeavesAnEndOfTheRangeAsSoonAsItTurnsBack)

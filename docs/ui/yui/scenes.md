@@ -541,7 +541,8 @@ Column {
   end.
 - **`speed`** and **`loop`** are applied before `playing`, whatever the order
   they are written in: a model asked to play backwards from its start plays
-  from the end of its clip.
+  from the end of its clip, even when looping. Selecting another clip while
+  playing backwards shows its last pose immediately.
 - **`duration`** and **`clips`** are read: `maximum: lamp.duration`,
   `ComboBox { items: lamp.clips; }`. A model has no clip while its file is
   [being loaded](#assets-and-hot-reload): `clips` is empty and `duration` and
@@ -674,6 +675,7 @@ Column {
 | `travel` | number[3] | How far the node moves over its range, in the space of its parent. Set, the node is a slider. |
 | `turn` | number[3] | The Euler angles the node turns by over its range, in its own space. Set without `travel`, the node is a knob. |
 | `value` | number | Where the node is along both, from 0 to 1. It tells its changes, so it links with `<=>`. |
+| `dragSensitivity` | number | Speed multiplier for a node with `turn` but no `travel`. Defaults to `1`. |
 | `fineDragScale` | number | What a drag is multiplied by while the fine drag modifier is held, `0.1` unless set. |
 | `fineDragModifier` | `none`, `shift`, `ctrl`, `alt`, `command` | The key that makes a drag fine while it is held, `shift` unless set. |
 | `unboundedDrag` | boolean | `true` hides the cursor while the node is dragged, and the drag goes on past the edges of the screen. |
@@ -697,7 +699,8 @@ How it is dragged:
   on, as the scene shows it, whatever the camera. Moving the pointer across
   that line does nothing, and a travel pointing at the camera can't be dragged.
 - **With a `turn` alone**, the pointer moves the value up and down: up for
-  more, 200 logical pixels for the whole range.
+  more, 200 logical pixels for the whole range by default. Set `dragSensitivity: 0.5;`
+  for 400 pixels or `dragSensitivity: 2;` for 100. The fine modifier scales this speed.
 - The node pressed is the node dragged, and it keeps the pointer until the
   release, also when the pointer leaves what the node shows. `:pressed` holds
   meanwhile.

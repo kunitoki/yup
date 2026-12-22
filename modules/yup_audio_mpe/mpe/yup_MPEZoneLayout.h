@@ -94,7 +94,7 @@ struct MPEZone
 
     bool isUsing (int channel) const noexcept
     {
-        return isUsingChannelAsMemberChannel (channel) || channel == getMasterChannel();
+        return isActive() && (isUsingChannelAsMemberChannel (channel) || channel == getMasterChannel());
     }
 
     static auto tie (const MPEZone& z)
@@ -154,7 +154,7 @@ public:
     /** Creates a layout with the given upper and lower zones. */
     MPEZoneLayout (MPEZone lower, MPEZone upper);
 
-    /** Creates a layout with a single upper or lower zone, leaving the other zone uninitialised. */
+    /** Creates a layout with a single upper or lower zone, leaving the other zone inactive. */
     MPEZoneLayout (MPEZone singleZone);
 
     MPEZoneLayout (const MPEZoneLayout& other);

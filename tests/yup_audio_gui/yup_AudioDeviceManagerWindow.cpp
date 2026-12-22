@@ -51,6 +51,24 @@ TEST_F (AudioDeviceManagerWindowTests, ResizedDoesNotCrash)
     EXPECT_NO_THROW (window.resized());
 }
 
+TEST_F (AudioDeviceManagerWindowTests, AudioOnlyWindowOmitsMidiSection)
+{
+    AudioDeviceManagerWindow window (*manager, {}, false);
+    for (int i = 0; i < window.getNumChildComponents(); ++i)
+    {
+        if (auto* panel = dynamic_cast<AudioDeviceManagerPanel*> (window.getChildComponent (i)))
+        {
+            for (int j = 0; j < panel->getNumChildComponents(); ++j)
+                EXPECT_EQ (nullptr, dynamic_cast<MidiSection*> (panel->getChildComponent (j)));
+
+            EXPECT_LE (window.getHeight(), panel->getPreferredHeight());
+            return;
+        }
+    }
+
+    FAIL() << "Missing audio settings panel";
+}
+
 TEST_F (AudioDeviceManagerWindowTests, UserTriedToCloseWindowHidesWindow)
 {
     AudioDeviceManagerWindow window (*manager);

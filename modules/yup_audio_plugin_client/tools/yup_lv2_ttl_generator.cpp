@@ -236,16 +236,8 @@ static bool writeManifest (const Options& opts, bool hasEditor)
 
 //==============================================================================
 
-static bool writePluginTTL (const Options& opts, yup::AudioProcessor& processor)
+static bool writePluginTTL (std::ostream& f, const Options& opts, yup::AudioProcessor& processor)
 {
-    const std::string path = opts.outputDir + "/" + opts.ttlName;
-    std::ofstream f (path);
-    if (! f.is_open())
-    {
-        std::cerr << "lv2_ttl_generator: cannot open " << path << "\n";
-        return false;
-    }
-
     const auto& layout = processor.getBusLayout();
     const int numInputs = layout.getNumAudioInputChannels();
     const int numOutputs = layout.getNumAudioOutputChannels();
@@ -374,7 +366,7 @@ static bool writePluginTTL (const Options& opts, yup::AudioProcessor& processor)
         << "        lv2:symbol \"seq_in\" ;\n"
         << "        lv2:name \"Control Input\" ;\n"
         << "        atom:bufferType atom:Sequence ;\n"
-        << "        atom:supports midi:MidiEvent, patch:Message, time:Position ;\n";
+        << "        atom:supports " << (processor.acceptsMidi() ? "midi:MidiEvent, " : "") << "patch:Message, time:Position ;\n";
 
     beginPort()
         << "        a atom:AtomPort, lv2:OutputPort ;\n"
@@ -382,7 +374,7 @@ static bool writePluginTTL (const Options& opts, yup::AudioProcessor& processor)
         << "        lv2:symbol \"seq_out\" ;\n"
         << "        lv2:name \"Control Output\" ;\n"
         << "        atom:bufferType atom:Sequence ;\n"
-        << "        atom:supports patch:Message ;\n";
+        << "        atom:supports " << (processor.producesMidi() ? "midi:MidiEvent, " : "") << "patch:Message ;\n";
 
     beginPort()
         << "        a lv2:ControlPort, lv2:OutputPort ;\n"
@@ -442,7 +434,7 @@ static bool writePluginTTL (const Options& opts, yup::AudioProcessor& processor)
           << "    lv2:maximum " << fmtFloat (maxVal) << " .\n\n";
     }
 
-    return true;
+    return f.good();
 }
 
 //==============================================================================
@@ -501,8 +493,13 @@ int main (int argc, char** argv)
     if (! writeManifest (opts, processor->hasEditor()))
         return 1;
 
-    if (! writePluginTTL (opts, *processor))
+    const auto path = opts.outputDir + "/" + opts.ttlName;
+    std::ofstream pluginFile (path);
+    if (! pluginFile || ! writePluginTTL (pluginFile, opts, *processor))
+    {
+        std::cerr << "lv2_ttl_generator: cannot write " << path << "\n";
         return 1;
+    }
 
     std::cout << "lv2_ttl_generator: wrote "
               << opts.outputDir << "/manifest.ttl and "

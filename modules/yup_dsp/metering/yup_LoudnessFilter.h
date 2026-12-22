@@ -31,13 +31,14 @@ namespace yup
     head-related transfer function and removes low-frequency content.
 
     The K-weighting consists of two cascaded biquad filters:
-    1. **Pre-filter (High-shelf)**: +4dB gain above 1681 Hz
+    1. **Pre-filter (High-shelf)**: +4 dB gain above 1681.97 Hz
        - Approximates head-related transfer function
        - Emphasizes high frequencies
 
-    2. **Highpass filter**: 38 Hz cutoff, 2nd order Butterworth
+    2. **Highpass filter**: second-order RLB weighting at 38.135 Hz
        - Removes DC offset and low-frequency rumble
-       - Q = 0.5 (Butterworth characteristic)
+
+    Both stages run in double precision, with float input and output.
 
     After K-weighting is applied, the mean square of the filtered signal is computed
     and converted to LUFS (Loudness Units Full Scale) using:
@@ -89,7 +90,7 @@ public:
 
         The samples are filtered in-place - the input buffer is modified.
 
-        @param samples      pointer to the audio samples (modified in-place)
+        @param samples      pointer to the audio samples (may be null for an empty block)
         @param numSamples   number of samples to process
     */
     void processBlock (float* samples, int numSamples) noexcept;
@@ -100,7 +101,7 @@ public:
     //==============================================================================
     /** Calculates the pre-filter (high-shelf) coefficients for ITU BS.1770-4.
 
-        The pre-filter is a high-shelf filter with +4dB gain above 1681 Hz.
+        The pre-filter is a high-shelf filter with +4 dB gain above 1681.97 Hz.
         Uses bilinear transform to convert from analog to digital domain.
 
         @param sampleRate  sample rate in Hz
@@ -121,7 +122,7 @@ public:
 
     /** Calculates the highpass filter coefficients for ITU BS.1770-4.
 
-        The highpass filter is a 2nd order Butterworth with 38 Hz cutoff and Q = 0.5.
+        The second-order RLB filter uses a fixed numerator of [1, -2, 1].
         Uses bilinear transform to convert from analog to digital domain.
 
         @param sampleRate  sample rate in Hz
@@ -147,9 +148,8 @@ private:
     //==============================================================================
     double sampleRate = 48000.0;
 
-    // Two-stage filter cascade
-    Biquad<float, double> preFilter;      // Stage 1: High-shelf (+4dB above 1681 Hz)
-    Biquad<float, double> highpassFilter; // Stage 2: Highpass (38 Hz, Q=0.5)
+    Biquad<double> preFilter;
+    Biquad<double> highpassFilter;
 
     //==============================================================================
     YUP_LEAK_DETECTOR (LoudnessFilter)

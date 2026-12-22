@@ -23,6 +23,7 @@
 
 #include <yup_audio_processors/yup_audio_processors.h>
 #include <yup_audio_plugin_client/yup_audio_plugin_client.h>
+#include <thread>
 
 using namespace yup;
 
@@ -717,6 +718,39 @@ TEST_F (ProcessAudioBlockTests, RoutesToBypassedWhenBypassed)
 }
 
 #if ! defined(YUP_WASM)
+TEST_F (ProcessAudioBlockTests, ContentionSilencesNormalAndBypassUntilLockIsReleased)
+{
+    AudioBuffer<double> audio (2, 64);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<double> ctx { audio, midi, params };
+
+    WaitableEvent rendered;
+    std::thread render;
+    {
+        const CriticalSection::ScopedLockType lock (processor.getProcessLock());
+        render = std::thread ([&]
+        {
+            for (bool bypassed : { false, true })
+            {
+                audio.setSample (1, 63, 1.0);
+                midi.addEvent (MidiMessage::noteOn (1, 60, 1.0f), 0);
+                processAudioBlock (processor, ctx, bypassed);
+                EXPECT_DOUBLE_EQ (0.0, audio.getSample (1, 63));
+                EXPECT_TRUE (midi.isEmpty());
+            }
+            rendered.signal();
+        });
+        EXPECT_TRUE (rendered.wait (2000));
+    }
+    render.join();
+
+    EXPECT_EQ (0, processor.doubleProcessCallCount);
+    EXPECT_EQ (0, processor.doubleBypassCallCount);
+    processAudioBlock (processor, ctx, false);
+    EXPECT_EQ (1, processor.doubleProcessCallCount);
+}
+
 TEST_F (ProcessAudioBlockTests, DisablesDenormalsOnlyWhileProcessing)
 {
     const bool wereDisabled = FloatVectorOperations::areDenormalsDisabled();

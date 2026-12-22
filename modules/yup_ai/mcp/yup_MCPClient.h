@@ -27,6 +27,7 @@ namespace yup
 
     The client performs JSON-RPC request/response correlation and exposes common
     MCP methods for initialization, tool discovery, tool calls, and resources.
+    Concurrent calls are serialized on the transport.
 
     @tags{AI}
 */
@@ -56,7 +57,9 @@ public:
     /** Reads a resource by URI, returning text content when available. */
     ResultValue<String> readResource (const String& uri);
 
-    /** Imports remote MCP tools into an LLM tool registry. */
+    /** Imports remote MCP tools into an LLM tool registry.
+        Retained tools return an error object after this client is destroyed.
+    */
     void registerToolsWith (LLMToolRegistry& registry);
 
     /** Returns the underlying transport. */
@@ -64,7 +67,9 @@ public:
 
 private:
     struct Pimpl;
-    std::unique_ptr<Pimpl> pimpl;
+    std::shared_ptr<Pimpl> pimpl;
+
+    YUP_DECLARE_NON_COPYABLE (MCPClient)
 };
 
 } // namespace yup

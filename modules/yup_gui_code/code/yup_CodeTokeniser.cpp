@@ -1044,6 +1044,8 @@ void CodeTokeniser::codeDocumentChanged (CodeDocument& document, const CodeDocum
                               && cache[i]->rawStringDelimiter == scratchDelimiter
                               && cache[i]->stackAfter == stack;
 
+        // A different incoming delimiter or rule stack can change tokens even if the line ends in the same state.
+        dirty[i] = true;
         if (stateStable)
             break;
 
@@ -1054,7 +1056,6 @@ void CodeTokeniser::codeDocumentChanged (CodeDocument& document, const CodeDocum
         cache[i]->stateAfter = stateAfter;
         cache[i]->rawStringDelimiter = std::move (scratchDelimiter);
         cache[i]->stackAfter = std::move (stack);
-        dirty[i] = true;
     }
 }
 
@@ -1112,6 +1113,7 @@ void CodeTokeniser::attachToDocument (const CodeDocument& document)
     if (attachedDocument != nullptr)
         attachedDocument->removeListener (this);
 
+    clear();
     attachedDocument = const_cast<CodeDocument*> (&document);
     attachedDocument->addListener (this);
 }

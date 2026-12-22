@@ -256,15 +256,32 @@ void runFileScanTask (FileScanTask& task)
 } // namespace
 
 AudioPluginScanner::AudioPluginScanner()
-    : backgroundScanPool (ThreadPool::Options {}
-                              .withThreadName ("YUP Plugin Scanner")
-                              .withNumberOfThreads (2))
+    : backgroundScanPool (std::make_unique<ThreadPool> (ThreadPool::Options {}
+                                                           .withThreadName ("YUP Plugin Scanner")
+                                                           .withNumberOfThreads (2)))
 {
 }
 
 AudioPluginScanner::~AudioPluginScanner()
 {
-    cancelPendingScans();
+    struct OtherJobs final : ThreadPool::JobSelector
+    {
+        bool isJobSuitable (ThreadPoolJob* job) override { return job != current; }
+
+        ThreadPoolJob* current = ThreadPoolJob::getCurrentThreadPoolJob();
+    } others;
+
+    backgroundScanPool->removeAllJobs (true, -1, &others);
+
+    if (backgroundScanPool->contains (others.current))
+    {
+        // The last owner may be released inside the callback. Join its worker elsewhere.
+        static ThreadPool cleanup (1);
+        cleanup.addJob ([pool = std::shared_ptr<ThreadPool> (std::move (backgroundScanPool))]
+        {
+            pool->removeAllJobs (true, -1);
+        });
+    }
 }
 
 void AudioPluginScanner::addFormat (std::unique_ptr<AudioPluginFormat> format)
@@ -483,29 +500,31 @@ AudioPluginScanner::ScanResult AudioPluginScanner::scanDefaults()
 
 void AudioPluginScanner::scanAsync (const FileSearchPath& searchPath, ScanCallback callback)
 {
-    backgroundScanPool.addJob ([this, searchPath, callback = std::move (callback)]() mutable
-    {
-        auto result = scan (searchPath);
-
-        if (callback)
-            callback (std::move (result));
-    });
+    enqueueScan (searchPath, std::move (callback));
 }
 
 void AudioPluginScanner::scanDefaultsAsync (ScanCallback callback)
 {
-    backgroundScanPool.addJob ([this, callback = std::move (callback)]() mutable
-    {
-        auto result = scanDefaults();
+    enqueueScan (std::nullopt, std::move (callback));
+}
 
-        if (callback)
-            callback (std::move (result));
+void AudioPluginScanner::enqueueScan (std::optional<FileSearchPath> searchPath, ScanCallback callback)
+{
+    backgroundScanPool->addJob ([this, path = std::move (searchPath), callback = std::move (callback)]() mutable
+    {
+        // Release captures while the pool still identifies this job as the caller.
+        auto completion = std::move (callback);
+        auto result = path ? scan (*path) : scanDefaults();
+
+        if (completion && ! ThreadPoolJob::getCurrentThreadPoolJob()->shouldExit())
+            completion (std::move (result));
     });
 }
 
 void AudioPluginScanner::cancelPendingScans()
 {
-    backgroundScanPool.removeAllJobs (true, -1);
+    const auto fromCallback = backgroundScanPool->contains (ThreadPoolJob::getCurrentThreadPoolJob());
+    backgroundScanPool->removeAllJobs (true, fromCallback ? 0 : -1);
 }
 
 } // namespace yup

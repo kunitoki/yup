@@ -58,16 +58,15 @@ void LoudnessFilter::reset() noexcept
 //==============================================================================
 float LoudnessFilter::processSample (float sample) noexcept
 {
-    // Cascade: pre-filter -> highpass
-    float output = preFilter.processSample (sample);
-    output = highpassFilter.processSample (output);
-    return output;
+    return static_cast<float> (highpassFilter.processSample (preFilter.processSample (sample)));
 }
 
 void LoudnessFilter::processBlock (float* samples, int numSamples) noexcept
 {
-    jassert (samples != nullptr);
+    jassert (samples != nullptr || numSamples == 0);
     jassert (numSamples >= 0);
+    if (samples == nullptr)
+        return;
 
     // Process through filter cascade
     for (int i = 0; i < numSamples; ++i)
@@ -83,25 +82,20 @@ void LoudnessFilter::calculatePreFilterCoefficients (double sampleRate,
                                                      double& a1,
                                                      double& a2)
 {
-    // ITU-R BS.1770-4 Stage 1: High-shelf filter
-    // Center frequency: 1681 Hz
-    // Gain: +4 dB above fc
-    //
-    // This approximates the head-related transfer function, emphasizing
-    // high frequencies similar to how the ear perceives loudness.
-
-    constexpr double fc = 1681.0;                // Center frequency (Hz)
-    constexpr double gainDb = 3.999843853973347; // Exact gain from ITU spec
-    constexpr double Q = 0.7071752369554193;     // Q factor from ITU spec
+    // Prototype fitted to the BS.1770 reference biquad at 48 kHz.
+    constexpr double fc = 1681.974450955533;
+    constexpr double gainDb = 3.999843853973347;
+    constexpr double Q = 0.7071752369554196;
 
     const double K = std::tan (MathConstants<double>::pi * fc / sampleRate);
-    const double V = std::pow (10.0, gainDb / 20.0); // Linear gain
+    const double V = std::pow (10.0, gainDb / 20.0);
+    const double midGain = std::pow (V, 0.4996667741545416);
     const double norm = 1.0 / (1.0 + K / Q + K * K);
 
     // High-shelf biquad coefficients
-    b0 = (V + std::sqrt (V) * K / Q + K * K) * norm;
+    b0 = (V + midGain * K / Q + K * K) * norm;
     b1 = 2.0 * (K * K - V) * norm;
-    b2 = (V - std::sqrt (V) * K / Q + K * K) * norm;
+    b2 = (V - midGain * K / Q + K * K) * norm;
     a0 = 1.0;
     a1 = 2.0 * (K * K - 1.0) * norm;
     a2 = (1.0 - K / Q + K * K) * norm;
@@ -115,24 +109,16 @@ void LoudnessFilter::calculateHighpassCoefficients (double sampleRate,
                                                     double& a1,
                                                     double& a2)
 {
-    // ITU-R BS.1770-4 Stage 2: Highpass filter
-    // Cutoff frequency: 38 Hz
-    // Order: 2nd (Butterworth)
-    // Q: 0.5 (Butterworth characteristic)
-    //
-    // This removes DC offset and low-frequency rumble that should not
-    // contribute to perceived loudness.
-
-    constexpr double fc = 38.13547087613982; // Cutoff frequency from ITU spec (Hz)
-    constexpr double Q = 0.5003270373253953; // Q factor from ITU spec
+    constexpr double fc = 38.13547087602444;
+    constexpr double Q = 0.5003270373238773;
 
     const double K = std::tan (MathConstants<double>::pi * fc / sampleRate);
     const double norm = 1.0 / (1.0 + K / Q + K * K);
 
-    // 2nd order highpass biquad coefficients
-    b0 = 1.0 * norm;
-    b1 = -2.0 * norm;
-    b2 = 1.0 * norm;
+    // BS.1770 keeps the RLB numerator unscaled at every sample rate.
+    b0 = 1.0;
+    b1 = -2.0;
+    b2 = 1.0;
     a0 = 1.0;
     a1 = 2.0 * (K * K - 1.0) * norm;
     a2 = (1.0 - K / Q + K * K) * norm;

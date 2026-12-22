@@ -86,11 +86,19 @@ public:
 
     void prepareToPlay (const yup::AudioSpec& spec) override
     {
+        ++prepareCallCount;
         prepared = true;
         lastSpec = spec;
     }
 
     void releaseResources() override { prepared = false; }
+
+    void flush() override
+    {
+        ++flushCallCount;
+        if (onFlush)
+            onFlush();
+    }
 
     void processBlock (yup::AudioProcessContext<float>& context) override
     {
@@ -98,6 +106,8 @@ public:
         denormalsWereDisabled = yup::FloatVectorOperations::areDenormalsDisabled();
         captureInputBusChannels (context);
         captureBlock (context);
+        if (onProcess)
+            onProcess (context.audio);
     }
 
     void processBlockBypassed (yup::AudioProcessContext<float>& context) override
@@ -198,10 +208,14 @@ public:
         return layoutSupported != nullptr ? layoutSupported (layout) : AudioProcessor::isBusLayoutSupported (layout);
     }
 
+    int prepareCallCount = 0;
     bool prepared = false;
     bool supportsDouble = false;
     int processCallCount = 0;
     int bypassCallCount = 0;
+    int flushCallCount = 0;
+    std::function<void()> onFlush;
+    std::function<void (yup::AudioBuffer<float>&)> onProcess;
 
     /** Whether denormals were disabled while the last block was in processBlock. */
     bool denormalsWereDisabled = false;

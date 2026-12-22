@@ -100,10 +100,7 @@ void SceneModelComponent::setSource (const String& newSource)
 
     source = newSource;
 
-    // Another model starts over: where the clip of the one before was, or that it had ended, says nothing of its own
-    hasEnded = false;
-    time = 0.0;
-
+    resetPlayback();
     reload ({ SceneModelComponentIds::source, SceneModelComponentIds::clips });
 }
 
@@ -114,10 +111,7 @@ void SceneModelComponent::setSceneIndex (int newSceneIndex)
 
     sceneIndex = newSceneIndex;
 
-    // As another source does
-    hasEnded = false;
-    time = 0.0;
-
+    resetPlayback();
     reload ({ SceneModelComponentIds::scene, SceneModelComponentIds::clips });
 }
 
@@ -145,8 +139,7 @@ void SceneModelComponent::setClip (const String& newClip)
 
     clip = newClip;
 
-    // Another clip plays, also when the one before had stopped at its end
-    hasEnded = false;
+    resetPlayback();
 
     if (auto* animation = findAnimation())
     {
@@ -172,8 +165,12 @@ void SceneModelComponent::setPlaying (bool shouldPlay)
     // Asked again, a clip that had stopped at its end starts over
     hasEnded = false;
 
+    const auto previousTime = time;
     updatePlayback();
-    repaintScene();
+    if (time != previousTime)
+        showPose();
+    else
+        repaintScene();
 
     notifyChanged ({ SceneModelComponentIds::playing, SceneModelComponentIds::time });
 }
@@ -216,6 +213,8 @@ void SceneModelComponent::setTime (double newTime)
     // Limited to the clip, as its animation limits it
     if (animation != nullptr)
         newTime = jlimit (0.0, animation->getDuration(), newTime);
+
+    isFreshClip = false;
 
     if ((animation != nullptr ? animation->getTime() : time) == newTime)
         return;
@@ -310,8 +309,15 @@ void SceneModelComponent::updateAnimation()
 
     updatePlayback();
 
-    if (clip.isNotEmpty() || position != 0.0)
+    if (clip.isNotEmpty() || position != 0.0 || time != 0.0)
         showPose();
+}
+
+void SceneModelComponent::resetPlayback()
+{
+    time = 0.0;
+    hasEnded = false;
+    isFreshClip = true;
 }
 
 void SceneModelComponent::updatePlayback()
@@ -321,7 +327,17 @@ void SceneModelComponent::updatePlayback()
         return;
 
     // A clip that reached its end stays there until the model is asked to play again: playing then starts it over
-    animation->setPlaying (playing && ! hasEnded && animation->getCurrentClip() >= 0);
+    const auto shouldPlay = playing && ! hasEnded && animation->getCurrentClip() >= 0;
+
+    // AnimationNode leaves looping clips at their current time. Only a fresh start, not a seek or resume, needs positioning.
+    if (shouldPlay && isFreshClip)
+    {
+        isFreshClip = false;
+        if (looping && speed < 0.0f)
+            animation->setTime (animation->getDuration());
+    }
+
+    animation->setPlaying (shouldPlay);
     time = animation->getTime();
 
     if (animation->isPlaying())
@@ -425,14 +441,10 @@ void SceneModelComponent::notifyChanged (std::initializer_list<Identifier> prope
 
 void SceneModelComponent::entityChanged()
 {
-    const BailOutChecker checker (this);
-
     // The instance went with the entity it was under
     instance = {};
-    instantiate();
 
-    // What is reported about the file can reach a listener that deletes the component
-    if (checker.shouldBailOut())
+    if (! instantiate())
         return;
 
     // The new instance plays as the model was asked. A clip it does not have is told last: what gave the node its entity
@@ -447,10 +459,7 @@ void SceneModelComponent::reload (std::initializer_list<Identifier> properties)
     const BailOutChecker checker (this);
     const auto previousDuration = getDuration();
 
-    instantiate();
-
-    // What is reported about the file can reach a listener that deletes the component
-    if (checker.shouldBailOut())
+    if (! instantiate())
         return;
 
     updateAnimation();
@@ -465,8 +474,9 @@ void SceneModelComponent::reload (std::initializer_list<Identifier> properties)
     tellAnimationChanged (properties, previousDuration);
 }
 
-void SceneModelComponent::instantiate()
+bool SceneModelComponent::instantiate()
 {
+    const auto generation = ++instanceGeneration;
     auto entity = getEntity();
     auto* view = SceneComponent::findFor (*this);
 
@@ -477,35 +487,56 @@ void SceneModelComponent::instantiate()
     isModelLoading = false;
 
     if (view == nullptr || ! entity.isValid())
-        return;
+        return true;
 
     view->clearProblems (*this, SceneModelComponentIds::source);
     view->clearProblems (*this, SceneModelComponentIds::scene);
 
     if (source.isEmpty())
-        return;
+        return true;
 
-    const auto model = view->loadModel (source);
+    // A diagnostic can destroy the scene or start another load, even of the same file.
+    const BailOutChecker checker (this), viewChecker (view);
+    const auto isCurrent = [&]
+    {
+        return ! checker.shouldBailOut() && ! viewChecker.shouldBailOut()
+            && generation == instanceGeneration && getEntity() == entity && SceneComponent::findFor (*this) == view;
+    };
+
+    const auto path = source;
+    const auto model = view->loadModel (path);
+    if (! isCurrent())
+        return false;
 
     // Being loaded: the scene tells when the model is there
     isModelLoading = ! model.has_value();
 
     if (isModelLoading)
-        return;
+        return true;
 
     if (model->failed())
     {
         view->reportProblem (*this, SceneModelComponentIds::source, model->getErrorMessage());
-        return;
+        return isCurrent();
     }
 
     for (const auto& warning : model->getReference().getWarnings())
+    {
         view->reportProblem (*this, SceneModelComponentIds::source, warning, DataTreeDiagnostic::Severity::warning);
+
+        if (! isCurrent())
+            return false;
+    }
 
     instance = model->getReference().instantiate (*entity.getScene(), entity, sceneIndex);
 
     if (! instance.isValid())
+    {
         view->reportProblem (*this, SceneModelComponentIds::scene, "the model has no scene " + String (sceneIndex));
+        return isCurrent();
+    }
+
+    return true;
 }
 
 //==============================================================================

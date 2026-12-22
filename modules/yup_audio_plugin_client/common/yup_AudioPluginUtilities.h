@@ -565,12 +565,21 @@ inline int getDefaultParameterChangeCapacity (const AudioProcessor& processor)
 
 /** Calls the processor's normal or bypass processing path for a prepared context.
 
-    The processor runs with denormals disabled, and the floating point mode of the calling
-    thread is restored afterwards.
+    Silences audio and MIDI instead of waiting if the processor is suspended or locked
+    by another thread. Processing runs with denormals disabled, restoring the calling
+    thread's floating point mode afterwards.
 */
 template <typename Context>
 void processAudioBlock (AudioProcessor& processor, Context& context, bool isBypassed)
 {
+    const CriticalSection::ScopedTryLockType lock (processor.getProcessLock());
+    if (! lock.isLocked() || processor.isSuspended())
+    {
+        context.audio.clear();
+        context.midi.clear();
+        return;
+    }
+
     ScopedNoDenormals noDenormals;
 
     if (isBypassed)

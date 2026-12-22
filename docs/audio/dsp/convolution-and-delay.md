@@ -80,14 +80,14 @@ float out = fad.processSample (in);
 ```
 
 - `setMaxDelaySamples` rounds the buffer up to the next power of two (min 2)
-  for cheap masking.
+  for cheap masking. Resizing clears the history but keeps the delay in samples.
 - `setDelaySamples` accepts fractional delays and is clamped to ≥ 1 sample;
   internally the increment is `bufferSize / delaySamples`.
 - Reading is linear interpolation between two cells; writing is gap-filling
   interpolation between previous and current input.
-- When the delay exceeds the buffer size (`increment < 1`) no write happens —
-  the pointer re-reads existing content, giving "delays longer than the
-  buffer" for free.
+- At one sample the pointer advances a full turn per input. When the delay
+  exceeds the buffer size (`increment < 1`), it writes only when crossing
+  a cell boundary.
 - `prepare` is a no-op (no sample-rate-dependent state); `processBlock`
   requires output to not alias input; `processInPlace` is provided.
 

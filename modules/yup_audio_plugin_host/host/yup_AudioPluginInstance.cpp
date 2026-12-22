@@ -26,26 +26,53 @@ namespace
 {
 
 template <typename FloatType>
-void processPluginBypassedBlock (const AudioPluginDescription& description,
-                                 AudioBuffer<FloatType>& audioBuffer) noexcept
+void processPluginBypassedBlock (const AudioBusLayout& layout, AudioProcessContext<FloatType>& context) noexcept
 {
-    const int numSamples = audioBuffer.getNumSamples();
-    const int numBufferChannels = audioBuffer.getNumChannels();
-    const int numInputs = jmin (description.numInputChannels, numBufferChannels);
-    const int numOutputs = jmin (description.numOutputChannels, numBufferChannels);
-    const int numChannelsToCopy = jmin (numInputs, numOutputs);
-
-    for (int channel = 0; channel < numChannelsToCopy; ++channel)
+    auto& audio = context.audio;
+    if (context.inputs.empty() && context.outputs.empty())
     {
-        const auto* source = audioBuffer.getReadPointer (channel);
-        auto* destination = audioBuffer.getWritePointer (channel);
-
-        if (source != destination)
-            FloatVectorOperations::copy (destination, source, numSamples);
+        const int outputs = jmin (audio.getNumChannels(), layout.getNumAudioOutputChannels());
+        for (int channel = layout.getNumAudioInputChannels(); channel < outputs; ++channel)
+            audio.clear (channel, 0, audio.getNumSamples());
+        return;
     }
 
-    for (int channel = numChannelsToCopy; channel < numOutputs; ++channel)
-        audioBuffer.clear (channel, 0, numSamples);
+    audio.setNotClear();
+    int inputOffset = 0, outputOffset = 0;
+    const int numBuses = layout.getNumAudioBuses (false);
+    for (int bus = 0; bus < numBuses; ++bus)
+    {
+        const auto index = static_cast<std::size_t> (bus);
+        const int numInputs = layout.getAudioBusNumChannels (bus, true);
+        const int numOutputs = layout.getAudioBusNumChannels (bus, false);
+        for (int channel = 0; channel < numOutputs; ++channel)
+        {
+            FloatType* dest = nullptr;
+            if (index < context.outputs.size())
+                dest = context.outputs[index].getWritePointer (channel);
+            else if (context.outputs.empty() && outputOffset + channel < audio.getNumChannels())
+                dest = audio.getWritePointer (outputOffset + channel);
+
+            if (dest == nullptr)
+                continue;
+
+            const FloatType* source = nullptr;
+            if (channel < numInputs)
+            {
+                if (index < context.inputs.size())
+                    source = context.inputs[index].getReadPointer (channel);
+                else if (context.inputs.empty() && inputOffset + channel < audio.getNumChannels())
+                    source = audio.getReadPointer (inputOffset + channel);
+            }
+
+            if (source == nullptr)
+                FloatVectorOperations::clear (dest, audio.getNumSamples());
+            else if (source != dest)
+                FloatVectorOperations::copy (dest, source, audio.getNumSamples());
+        }
+        inputOffset += numInputs;
+        outputOffset += numOutputs;
+    }
 }
 
 } // namespace
@@ -58,6 +85,87 @@ AudioPluginInstance::AudioPluginInstance (const AudioPluginDescription& descript
 }
 
 AudioPluginInstance::~AudioPluginInstance() = default;
+
+void AudioPluginInstance::preparePlugin (const AudioSpec& spec, bool preferDoublePrecision)
+{
+    AudioProcessorBase::setPlaybackConfiguration (spec.sampleRate, spec.maxBlockSize);
+    setProcessingPrecision (preferDoublePrecision && supportsDoublePrecisionProcessing()
+                                ? ProcessingPrecision::doublePrecision
+                                : ProcessingPrecision::singlePrecision);
+}
+
+void AudioPluginInstance::DoublePrecisionBuffer::prepare (const AudioBusLayout& layout, int maxBlockSize)
+{
+    maxInputs = layout.getNumAudioInputChannels();
+    const int numOutputs = layout.getNumAudioOutputChannels();
+    maxChannels = jmax (1, maxInputs, numOutputs);
+    audio.setSize (maxChannels, maxBlockSize);
+    buses.setSize (jmax (1, maxInputs + numOutputs), maxBlockSize);
+    inputs.resize (static_cast<std::size_t> (layout.getNumAudioBuses (true)));
+    outputs.resize (static_cast<std::size_t> (layout.getNumAudioBuses (false)));
+}
+
+bool AudioPluginInstance::DoublePrecisionBuffer::convert (AudioProcessContext<float>& context, AudioProcessContext<double>& converted)
+{
+    const int samples = context.audio.getNumSamples();
+    if (samples > buses.getNumSamples() || context.inputs.size() > inputs.size() || context.outputs.size() > outputs.size())
+        return false;
+
+    const int channels = jmin (context.audio.getNumChannels(), maxChannels);
+    audio.setSize (channels, samples, false, false, true);
+    for (int channel = 0; channel < channels; ++channel)
+    {
+        if (context.inputs.empty() && channel < maxInputs)
+            FloatVectorOperations::convertFloatToDouble (audio.getWritePointer (channel), context.audio.getReadPointer (channel), samples);
+        else
+            FloatVectorOperations::clear (audio.getWritePointer (channel), samples);
+    }
+
+    int offset = 0;
+    auto convertBuses = [&] (auto source, auto& destination, bool isInput)
+    {
+        for (std::size_t i = 0; i < source.size(); ++i)
+        {
+            const auto& bus = source[i];
+            const int count = bus.getNumChannels();
+            if (count < 0 || count > buses.getNumChannels() - offset)
+                return false;
+
+            destination[i] = { buses.getArrayOfWritePointers() + offset, count, bus.getRole() };
+            for (int channel = 0; channel < count; ++channel)
+            {
+                auto* dest = buses.getWritePointer (offset++);
+                if (const auto* data = isInput ? bus.getReadPointer (channel) : nullptr)
+                    FloatVectorOperations::convertFloatToDouble (dest, data, samples);
+                else
+                    FloatVectorOperations::clear (dest, samples);
+            }
+        }
+        return true;
+    };
+
+    converted.noteExpressions = context.noteExpressions;
+    converted.inputs = { inputs.data(), context.inputs.size() };
+    converted.outputs = { outputs.data(), context.outputs.size() };
+    return convertBuses (context.inputs, inputs, true) && convertBuses (context.outputs, outputs, false);
+}
+
+void AudioPluginInstance::DoublePrecisionBuffer::copyOutputs (AudioProcessContext<float>& context) const
+{
+    const int samples = audio.getNumSamples();
+    if (context.outputs.empty())
+    {
+        for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+            FloatVectorOperations::convertDoubleToFloat (context.audio.getWritePointer (channel), audio.getReadPointer (channel), samples);
+        return;
+    }
+
+    context.audio.setNotClear();
+    for (std::size_t i = 0; i < context.outputs.size(); ++i)
+        for (int channel = 0; channel < context.outputs[i].getNumChannels(); ++channel)
+            if (auto* dest = context.outputs[i].getWritePointer (channel))
+                FloatVectorOperations::convertDoubleToFloat (dest, outputs[i].getReadPointer (channel), samples);
+}
 
 const AudioPluginDescription& AudioPluginInstance::getDescription() const noexcept
 {
@@ -98,12 +206,12 @@ bool AudioPluginInstance::isBypassed() const noexcept
 
 void AudioPluginInstance::processBlockBypassed (AudioProcessContext<float>& context)
 {
-    processPluginBypassedBlock (pluginDescription, context.audio);
+    processPluginBypassedBlock (getBusLayout(), context);
 }
 
 void AudioPluginInstance::processBlockBypassed (AudioProcessContext<double>& context)
 {
-    processPluginBypassedBlock (pluginDescription, context.audio);
+    processPluginBypassedBlock (getBusLayout(), context);
 }
 
 //==============================================================================

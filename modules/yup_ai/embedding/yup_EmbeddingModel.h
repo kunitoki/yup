@@ -56,7 +56,9 @@ public:
     /** Embeds a batch of text inputs. */
     std::vector<Embedding> embedBatch (const std::vector<String>& texts);
 
-    /** Returns cosine similarity in the range [-1, 1] for non-zero vectors. */
+    /** Returns cosine similarity over the common prefix of both vectors.
+        Returns zero if either prefix has zero magnitude.
+    */
     static float cosineSimilarity (const Embedding& a, const Embedding& b);
 
 private:

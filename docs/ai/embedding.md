@@ -65,8 +65,9 @@ float scoreAIvsCooking = yup::EmbeddingModel::cosineSimilarity (e1, e3);  // ~0.
 ```
 
 ```{note}
-`cosineSimilarity()` returns `0.0f` for zero vectors and handles
-floating-point rounding at the [-1, 1] boundaries.
+`cosineSimilarity()` compares only the common prefix when dimensions differ.
+It returns `0.0f` if either prefix is empty or has zero magnitude. For semantic
+search, use embeddings from the same model with matching dimensions.
 ```
 
 ## Semantic search example

@@ -24,7 +24,8 @@
 #include "yup_ScriptException.h"
 #include "yup_ScriptUtilities.h"
 
-#include <regex>
+#include <charconv>
+#include <string_view>
 
 namespace yup
 {
@@ -36,35 +37,116 @@ namespace
 
 //==============================================================================
 
-[[maybe_unused]] String replaceBrokenLineNumbers (const String& input, const String& code)
+[[maybe_unused]] String replaceBrokenLineNumbers (std::string_view input, const String& code)
 {
-    static const std::regex pattern ("<string>\\((\\d+)\\)");
+    constexpr std::string_view marker = "\n  <string>(";
+    auto pos = input.rfind ("\n\nAt:\n");
+    if (pos == std::string_view::npos)
+        return String::fromUTF8 (input.data());
 
     const auto codeLines = StringArray::fromLines (code);
-
-    String output;
-    std::string result = input.toStdString();
-    std::ptrdiff_t startPos = 0;
-
-    std::smatch match;
-    while (std::regex_search (result, match, pattern))
+    std::string output;
+    while ((pos = input.find (marker, pos)) != std::string_view::npos)
     {
-        if (match.size() > 1)
-        {
-            const int matchLine = std::stoi (match[1]) - 1;
+        pos += marker.size();
+        int line = 0;
+        const auto [end, error] = std::from_chars (input.data() + pos, input.data() + input.size(), line);
+        // pybind11 prefixes the script with a UTF-8 encoding declaration.
+        if (error != std::errc() || line < 2 || line - 2 >= codeLines.size() || ! input.substr (end - input.data()).starts_with ("): "))
+            continue;
 
-            output
-                << input.substring (static_cast<int> (startPos), static_cast<int> (match.position() - startPos))
-                << "<string>(" << matchLine << "): \'" << codeLines[matchLine - 1] << "\'";
-
-            startPos = match.position() + match.length();
-        }
-
-        result = match.suffix();
+        output += input.substr (0, pos);
+        output += std::to_string (line - 1) + "): '" + codeLines[line - 2].toStdString() + "'";
+        input.remove_prefix (end - input.data() + 1);
+        pos = 0;
     }
 
-    output << result;
-    return output;
+    output += input;
+    return String (output);
+}
+
+bool hasPythonLibrary (const File& home, const String& libraryPath)
+{
+    const auto marker = home.getChildFile (libraryPath + "encodings/__init__.py");
+    return marker.existsAsFile() && marker.getSize() > 0;
+}
+
+bool installScriptingHome (const File& home, const String& libraryPath, const MemoryBlock& archive, bool forceInstall)
+{
+    if (archive.getSize() == 0 || home.createDirectory().failed())
+        return false;
+
+    MemoryInputStream stream (archive, false);
+    ZipFile zip (stream);
+    for (int i = 0; i < zip.getNumEntries(); ++i)
+        if (zip.getEntry (i)->isSymbolicLink)
+            return false;
+
+    const auto staging = home.getChildFile (".python-" + Uuid().toString());
+    const auto unpacked = staging.getChildFile ("new");
+    const auto backup = staging.getChildFile ("old");
+    bool keepBackup = false;
+    const ScopeGuard cleanup { [&]
+    {
+        if (! keepBackup && ! staging.deleteRecursively())
+            YUP_DBG ("Failed to remove Python staging directory: " << staging.getFullPathName());
+    } };
+
+    if (zip.uncompressTo (unpacked).failed() || ! hasPythonLibrary (unpacked, libraryPath))
+        return false;
+
+    // The home may be shared. Replace the versioned library as a unit, but merge bin, include and other shared directories.
+    const auto replaceDirectory = forceInstall && libraryPath.isNotEmpty() ? home.getChildFile (libraryPath) : File();
+    std::vector<std::pair<File, File>> moves;
+    const auto move = [&] (const File& from, const File& to)
+    {
+        if (to.getParentDirectory().createDirectory().failed() || ! from.moveFileTo (to))
+            return false;
+        moves.emplace_back (from, to);
+        return true;
+    };
+
+    const auto install = [&] (auto& self, const File& directory) -> bool
+    {
+        for (const auto& item : directory.findChildFiles (File::findFilesAndDirectories, false))
+        {
+            const auto path = item.getRelativePathFrom (unpacked);
+            const auto target = home.getChildFile (path);
+            if (target.isSymbolicLink() || target == staging)
+                return false;
+
+            if (target.exists())
+            {
+                if (target.isDirectory() != item.isDirectory())
+                    return false;
+
+                if (target.isDirectory() && target != replaceDirectory)
+                {
+                    if (! self (self, item))
+                        return false;
+                    continue;
+                }
+
+                if (! move (target, backup.getChildFile (path)))
+                    return false;
+            }
+
+            if (! move (item, target))
+                return false;
+        }
+        return true;
+    };
+
+    if (install (install, unpacked) && hasPythonLibrary (home, libraryPath))
+        return true;
+
+    for (auto it = moves.rbegin(); it != moves.rend(); ++it)
+        if (! it->second.moveFileTo (it->first))
+            keepBackup = true;
+
+    if (keepBackup)
+        Logger::writeToLog ("Failed to restore Python home, retained backup at " + staging.getFullPathName());
+    return false;
 }
 
 } // namespace
@@ -76,46 +158,18 @@ std::unique_ptr<PyConfig> ScriptEngine::prepareScriptingHome (
     std::function<MemoryBlock (const char*)> standardLibraryCallback,
     bool forceInstall)
 {
-    String pythonFolderName, pythonArchiveName;
-    pythonFolderName << "python" << PY_MAJOR_VERSION << "." << PY_MINOR_VERSION;
-    pythonArchiveName << "python" << PY_MAJOR_VERSION << PY_MINOR_VERSION << "_zip";
-
-    File applicationFile = File::getSpecialLocation (File::currentApplicationFile);
-
-    if (! destinationFolder.isDirectory())
-        destinationFolder.createDirectory();
-
-    auto libFolder = destinationFolder;
-
+    String libraryPath;
 #if ! YUP_WINDOWS
-    libFolder = libFolder.getChildFile ("lib");
-    if (! libFolder.isDirectory())
-        libFolder.createDirectory();
-
-    libFolder = libFolder.getChildFile (pythonFolderName);
+    libraryPath << "lib/python" << PY_MAJOR_VERSION << "." << PY_MINOR_VERSION << "/";
 #endif
 
-    if (! libFolder.isDirectory())
-        libFolder.createDirectory();
-
-    if (forceInstall && libFolder.getNumberOfChildFiles (File::findFilesAndDirectories) > 0)
+    if (forceInstall || ! hasPythonLibrary (destinationFolder, libraryPath))
     {
-        libFolder.deleteRecursively();
-        libFolder.createDirectory();
+        String archiveName;
+        archiveName << "python" << PY_MAJOR_VERSION << PY_MINOR_VERSION << "_zip";
+        if (! standardLibraryCallback || ! installScriptingHome (destinationFolder, libraryPath, standardLibraryCallback (archiveName.toRawUTF8()), forceInstall))
+            return nullptr;
     }
-
-    if (! libFolder.getChildFile ("encodings").isDirectory())
-    {
-        MemoryBlock mb = standardLibraryCallback (pythonArchiveName.toRawUTF8());
-
-        auto mis = MemoryInputStream (mb.getData(), mb.getSize(), false);
-
-        auto zip = ZipFile (mis);
-        zip.uncompressTo (destinationFolder);
-    }
-
-    //for (auto entry : RangedDirectoryIterator (destinationFolder, true, "*", File::findFiles, File::FollowSymlinks::no))
-    //    YUP_DBG (entry.getFile().getFullPathName());
 
     PyPreConfig preconfig;
     PyPreConfig_InitIsolatedConfig (&preconfig);
@@ -130,22 +184,26 @@ std::unique_ptr<PyConfig> ScriptEngine::prepareScriptingHome (
     auto config = std::make_unique<PyConfig>();
 
     PyConfig_InitIsolatedConfig (config.get());
+    const auto applicationFile = File::getSpecialLocation (File::currentApplicationFile);
 
     if (auto status = PyConfig_Read (config.get()); PyStatus_Exception (status))
     {
         YUP_DBG ("Failed PyConfig_Read");
+        PyConfig_Clear (config.get());
         return nullptr;
     }
 
     if (auto status = PyConfig_SetBytesString (config.get(), &config->program_name, applicationFile.getFullPathName().toRawUTF8()); PyStatus_Exception (status))
     {
         YUP_DBG ("Failed config->program_name");
+        PyConfig_Clear (config.get());
         return nullptr;
     }
 
     if (auto status = PyConfig_SetBytesString (config.get(), &config->home, destinationFolder.getFullPathName().toRawUTF8()); PyStatus_Exception (status))
     {
         YUP_DBG ("Failed config->home");
+        PyConfig_Clear (config.get());
         return nullptr;
     }
 
@@ -203,39 +261,28 @@ File ScriptEngine::getScriptingHome() const
 
 //==============================================================================
 
-Result ScriptEngine::runScript (const String& code, py::dict locals, py::dict globals)
-{
-    currentScriptCode = code;
-    currentScriptFile = File();
-
-    return runScriptInternal (currentScriptCode, std::move (globals), std::move (locals));
-}
-
 Result ScriptEngine::runScript (const File& script, py::dict locals, py::dict globals)
 {
-    {
-        auto is = script.createInputStream();
-        if (is == nullptr)
-            return Result::fail ("Unable to open the requested script file");
+    auto is = script.createInputStream();
+    if (is == nullptr)
+        return Result::fail ("Unable to open the requested script file");
 
-        currentScriptCode = is->readEntireStreamAsString();
-        currentScriptFile = script;
-    }
-
-    return runScriptInternal (currentScriptCode, std::move (globals), std::move (locals));
+    auto code = is->readEntireStreamAsString();
+    is.reset();
+    return runScript (code, std::move (locals), std::move (globals));
 }
 
 //==============================================================================
 
-Result ScriptEngine::runScriptInternal (const String& code, py::dict locals, py::dict globals)
+Result ScriptEngine::runScript (const String& code, py::dict locals, py::dict globals)
 {
+    py::gil_scoped_acquire acquire;
+
 #if YUP_PYTHON_SCRIPT_CATCH_EXCEPTION
     try
 #endif
 
     {
-        py::gil_scoped_acquire acquire;
-
         [[maybe_unused]] const auto redirectStreamsUntilExit = ScriptStreamRedirection();
 
         for (const auto& m : customModules)

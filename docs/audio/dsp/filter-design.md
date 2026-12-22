@@ -122,7 +122,9 @@ FilterDesigner<double>::designFIRLowpass (taps, 65, 5000.0, 48000.0);
 ```
 
 Highpass and bandstop are built by spectral inversion of the complementary
-design; bandpass is the difference of two sincs.
+design; bandpass is the difference of two sincs. All four accept a final
+shape parameter and use the [window's default](math.md#window-functions)
+when it is omitted.
 
 ## AnalogFilterDesigner
 

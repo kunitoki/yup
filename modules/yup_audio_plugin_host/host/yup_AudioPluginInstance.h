@@ -84,6 +84,50 @@ public:
 protected:
     AudioPluginDescription pluginDescription;
 
+    /** Records a native preparation without re-entering prepareToPlay(). */
+    void preparePlugin (const AudioSpec& spec, bool preferDoublePrecision = false);
+
+    /** Silences both flat and separate outputs when native processing fails. */
+    template <typename Sample>
+    static void clearPluginBlock (AudioProcessContext<Sample>& context) noexcept
+    {
+        context.audio.clear();
+        for (auto& bus : context.outputs)
+            for (int channel = 0; channel < bus.getNumChannels(); ++channel)
+                if (auto* output = bus.getWritePointer (channel))
+                    FloatVectorOperations::clear (output, context.audio.getNumSamples());
+
+        context.midi.clear();
+    }
+
+    /** Preallocated conversion storage for plugins running in double precision. */
+    class DoublePrecisionBuffer
+    {
+    public:
+        void prepare (const AudioBusLayout& layout, int maxBlockSize);
+
+        template <typename Render>
+        void process (AudioProcessContext<float>& context, Render render)
+        {
+            AudioProcessContext<double> converted { audio, context.midi, context.params, context.playHead };
+            if (! convert (context, converted))
+                return clearPluginBlock (context);
+
+            render (converted);
+            copyOutputs (context);
+        }
+
+    private:
+        bool convert (AudioProcessContext<float>& context, AudioProcessContext<double>& converted);
+        void copyOutputs (AudioProcessContext<float>& context) const;
+
+        AudioBuffer<double> audio, buses;
+        std::vector<AudioBusBufferView<const double>> inputs;
+        std::vector<AudioBusBufferView<double>> outputs;
+        int maxInputs = 0;
+        int maxChannels = 0;
+    };
+
     /** Called after setNonRealtime() changes state. */
     virtual void nonRealtimeStateChanged() {}
 

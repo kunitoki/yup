@@ -21,28 +21,6 @@
 
 namespace yup
 {
-namespace
-{
-var makeToolRegistryObject()
-{
-    return var (std::make_unique<DynamicObject>());
-}
-
-void setToolRegistryProperty (var& object, const Identifier& name, const var& value)
-{
-    if (auto* dynamicObject = object.getDynamicObject())
-        dynamicObject->setProperty (name, value);
-}
-
-var makeToolRegistryErrorObject (const String& message)
-{
-    auto object = makeToolRegistryObject();
-    setToolRegistryProperty (object, "error", true);
-    setToolRegistryProperty (object, "message", message);
-    return object;
-}
-} // namespace
-
 void LLMToolRegistry::registerTool (LLMTool tool)
 {
     const ScopedLock lock (mutex);
@@ -112,7 +90,7 @@ var LLMToolRegistry::dispatchToolCall (const String& name, const var& arguments)
     }
 
     if (! tool.has_value())
-        return makeToolRegistryErrorObject ("Unknown tool '" + name + "'");
+        return makeLLMToolError ("Unknown tool '" + name + "'");
 
     return tool->execute (arguments);
 }

@@ -99,7 +99,10 @@ struct MCPServer::Pimpl
 
         auto result = makeMCPServerObject();
         setMCPServerProperty (result, "protocolVersion", isSupportedProtocolVersion (requestedVersion) ? requestedVersion : String ("2025-06-18"));
-        setMCPServerProperty (result, "capabilities", options.capabilities.toVar());
+        {
+            const ScopedLock lock (mutex);
+            setMCPServerProperty (result, "capabilities", options.capabilities.toVar());
+        }
 
         auto serverInfo = makeMCPServerObject();
         setMCPServerProperty (serverInfo, "name", options.serverName);
@@ -143,7 +146,18 @@ struct MCPServer::Pimpl
         if (! handler)
             return MCPToolResult::fromError ("Unknown MCP tool '" + toolName + "'").toVar();
 
-        return handler (params["arguments"]).toVar();
+        try
+        {
+            return handler (params["arguments"]).toVar();
+        }
+        catch (const std::exception& error)
+        {
+            return MCPToolResult::fromError ("MCP tool '" + toolName + "' failed: " + String (error.what())).toVar();
+        }
+        catch (...)
+        {
+            return MCPToolResult::fromError ("MCP tool '" + toolName + "' threw an exception").toVar();
+        }
     }
 
     var makeResourcesListResult() const
@@ -208,11 +222,18 @@ struct MCPServer::Pimpl
             response.result = makeResourcesListResult();
         else if (request.method == "resources/read")
         {
-            auto result = readResource (request.params.value_or (var()));
-            if (result.failed())
-                return makeMCPErrorResponse (*request.id, MCPErrorCodes::invalidParams, result.getErrorMessage());
+            try
+            {
+                auto result = readResource (request.params.value_or (var()));
+                if (result.failed())
+                    return makeMCPErrorResponse (*request.id, MCPErrorCodes::invalidParams, result.getErrorMessage());
 
-            response.result = result.getValue();
+                response.result = result.getValue();
+            }
+            catch (...)
+            {
+                return makeMCPErrorResponse (*request.id, MCPErrorCodes::internalError, "MCP resource reader threw an exception");
+            }
         }
         else
         {

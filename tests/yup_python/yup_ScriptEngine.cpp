@@ -30,19 +30,30 @@
 
 using namespace yup;
 
-namespace
-{
-} // namespace
-
 class ScriptEngineTest : public ::testing::Test
 {
 protected:
-    void SetUp() override
+    static String encodingsPath()
     {
+#if YUP_WINDOWS
+        return "encodings/__init__.py";
+#else
+        return "lib/python" + String (PY_MAJOR_VERSION) + "." + String (PY_MINOR_VERSION) + "/encodings/__init__.py";
+#endif
     }
 
-    void TearDown() override
+    static MemoryBlock archiveWithEntry (const String& path)
     {
+        ZipFile::Builder builder;
+        builder.addEntry (new MemoryInputStream ("# library", 9, false), 0, path, Time::getCurrentTime());
+        MemoryOutputStream output;
+        EXPECT_TRUE (builder.writeToStream (output, nullptr));
+        return output.getMemoryBlock();
+    }
+
+    static MemoryBlock libraryArchive (const char*)
+    {
+        return archiveWithEntry (encodingsPath());
     }
 };
 
@@ -130,7 +141,7 @@ TEST_F (ScriptEngineTest, RunVariableTestScriptWorks)
     EXPECT_TRUE (result.wasOk());
 }
 
-TEST_F (ScriptEngineTest, DISABLED_RunComplexScriptWorks)
+TEST_F (ScriptEngineTest, RunComplexScriptWorks)
 {
     ScriptEngine engine;
     auto result = engine.runScript (String (R"(
@@ -187,7 +198,45 @@ TEST_F (ScriptEngineTest, RunScriptWithLocalVariables)
     locals["test_var"] = 42;
 
     auto result = engine.runScript ("result = test_var * 2", locals);
-    EXPECT_TRUE (result.wasOk());
+    ASSERT_TRUE (result.wasOk());
+    EXPECT_EQ (84, locals["result"].cast<int>());
+    EXPECT_FALSE (pybind11::globals().contains ("result"));
+}
+
+TEST_F (ScriptEngineTest, ExplicitScopesWorkForStringsAndFiles)
+{
+    ScriptEngine engine (StringArray { "math" });
+    const String code = "answer = value\nglobal published\npublished = math.sqrt(answer)";
+    TemporaryFile script (".py");
+    ASSERT_TRUE (script.getFile().replaceWithText (code));
+
+    for (bool fromFile : { false, true })
+    {
+        pybind11::dict locals, globals;
+        locals["value"] = 81;
+        globals["value"] = 16;
+        auto result = fromFile ? engine.runScript (script.getFile(), locals, globals)
+                               : engine.runScript (code, locals, globals);
+        ASSERT_TRUE (result.wasOk()) << result.getErrorMessage().toStdString();
+        EXPECT_EQ (81, locals["answer"].cast<int>());
+        EXPECT_EQ (9.0, globals["published"].cast<double>());
+        EXPECT_TRUE (globals.contains ("math"));
+        EXPECT_FALSE (globals.contains ("answer"));
+        EXPECT_FALSE (locals.contains ("published"));
+        EXPECT_FALSE (locals.contains ("math"));
+    }
+}
+
+TEST_F (ScriptEngineTest, TracebackPreservesMessageAndNestedFrames)
+{
+    ScriptEngine engine;
+    const String message (L"caf\u00e9 <string>(2) <string>(999999999999999999999)");
+    auto result = engine.runScript ("def fail():\n    raise ValueError('" + message + "')\nfail()");
+    ASSERT_TRUE (result.failed());
+    const auto error = result.getErrorMessage();
+    EXPECT_TRUE (error.contains ("ValueError: " + message));
+    EXPECT_TRUE (error.contains ("<string>(2): '    raise ValueError('" + message + "')': fail"));
+    EXPECT_TRUE (error.contains ("<string>(3): 'fail()': <module>"));
 }
 
 TEST_F (ScriptEngineTest, RunScriptWithGlobalVariables)
@@ -288,58 +337,41 @@ TEST_F (ScriptEngineTest, RunScriptWithLongStringWorks)
     EXPECT_TRUE (result.wasOk());
 }
 
-TEST_F (ScriptEngineTest, PrepareScriptingHomeWithValidParameters)
+TEST_F (ScriptEngineTest, PrepareScriptingHomeRejectsMissingLibrary)
 {
-    auto tempDir = File::createTempFile ("test_home");
-    tempDir.deleteFile();
-
-    auto standardLibraryCallback = [] (const char* name) -> MemoryBlock
-    {
-        return MemoryBlock();
-    };
-
-    auto config = ScriptEngine::prepareScriptingHome (
-        tempDir,
-        standardLibraryCallback,
-        false);
-
-    EXPECT_NE (nullptr, config);
-    EXPECT_TRUE (tempDir.isDirectory());
-
-    // Clean up
-    tempDir.deleteRecursively();
+    const auto home = File::createTempFile ("test_home");
+    const ScopeGuard cleanup { [&] { home.deleteRecursively(); } };
+    EXPECT_EQ (nullptr, ScriptEngine::prepareScriptingHome (home, [] (const char*) { return MemoryBlock(); }));
+    ASSERT_TRUE (home.createDirectory().wasOk());
+    const auto blocked = home.getChildFile ("file");
+    ASSERT_TRUE (blocked.replaceWithText ("keep"));
+    EXPECT_EQ (nullptr, ScriptEngine::prepareScriptingHome (blocked, libraryArchive));
+    EXPECT_EQ ("keep", blocked.loadFileAsString());
 }
 
 TEST_F (ScriptEngineTest, PrepareScriptingHomeWithForceInstall)
 {
-    auto tempDir = File::createTempFile ("test_home_force");
-    tempDir.deleteFile();
-
-    auto standardLibraryCallback = [] (const char* name) -> MemoryBlock
-    {
-        return MemoryBlock();
-    };
-
-    // First call without force install
-    auto config1 = ScriptEngine::prepareScriptingHome (
-        tempDir,
-        standardLibraryCallback,
-        false);
-
-    EXPECT_NE (nullptr, config1);
-    EXPECT_TRUE (tempDir.isDirectory());
-
-    // Second call with force install (should recreate)
-    auto config2 = ScriptEngine::prepareScriptingHome (
-        tempDir,
-        standardLibraryCallback,
-        true);
-
-    EXPECT_NE (nullptr, config2);
-    EXPECT_TRUE (tempDir.isDirectory());
-
-    // Clean up
-    tempDir.deleteRecursively();
+    const auto home = File::createTempFile ("test_home_force");
+    const ScopeGuard cleanup { [&] { home.deleteRecursively(); } };
+    auto config = ScriptEngine::prepareScriptingHome (home, libraryArchive);
+    ASSERT_NE (nullptr, config);
+    PyConfig_Clear (config.get());
+    const auto marker = home.getChildFile (encodingsPath());
+    ASSERT_TRUE (marker.replaceWithText ("# previous"));
+    const auto unrelated = home.getChildFile ("keep.txt");
+    ASSERT_TRUE (unrelated.replaceWithText ("keep"));
+    EXPECT_EQ (nullptr, ScriptEngine::prepareScriptingHome (home, [] (const char*) { return MemoryBlock ("bad", 3); }, true));
+    EXPECT_EQ (nullptr, ScriptEngine::prepareScriptingHome (home, [] (const char*) { return archiveWithEntry ("keep.txt"); }, true));
+    EXPECT_EQ ("# previous", marker.loadFileAsString());
+    config = ScriptEngine::prepareScriptingHome (home, {}, false);
+    ASSERT_NE (nullptr, config);
+    PyConfig_Clear (config.get());
+    EXPECT_EQ ("# previous", marker.loadFileAsString());
+    config = ScriptEngine::prepareScriptingHome (home, libraryArchive, true);
+    ASSERT_NE (nullptr, config);
+    PyConfig_Clear (config.get());
+    EXPECT_EQ ("# library", marker.loadFileAsString());
+    EXPECT_EQ ("keep", unrelated.loadFileAsString());
 }
 
 TEST_F (ScriptEngineTest, RunScriptWithExceptionHandling)
@@ -458,12 +490,14 @@ TEST_F (ScriptEngineTest, RunScriptWithLambdaFunctions)
 #if YUP_HAS_EMBEDDED_PYTHON_STANDARD_LIBRARY
 TEST_F (ScriptEngineTest, RunScriptWithStdLibImports)
 {
-    ScriptEngine engine (ScriptEngine::prepareScriptingHome (
-        File::getSpecialLocation (File::tempDirectory),
+    auto config = ScriptEngine::prepareScriptingHome (
+        File::getSpecialLocation (File::tempDirectory).getChildFile ("yup_python_tests"),
         [] (const char*) -> MemoryBlock
     {
         return { PythonStandardLibrary_data, PythonStandardLibrary_size };
-    }));
+    });
+    ASSERT_NE (nullptr, config);
+    ScriptEngine engine (std::move (config));
 
     auto result = engine.runScript ("import argparse");
     EXPECT_TRUE (result.wasOk());

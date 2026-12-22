@@ -170,6 +170,10 @@ struct MCPClient::Pimpl
 
     ResultValue<JsonRpcResponse> sendRequest (const String& method, std::optional<var> params)
     {
+        const ScopedLock lock (transaction);
+        if (disconnected)
+            return makeResultValueFail ("MCP client disconnected");
+
         if (transport == nullptr)
             return makeResultValueFail ("MCP client has no transport");
 
@@ -180,7 +184,7 @@ struct MCPClient::Pimpl
         }
 
         JsonRpcRequest request;
-        request.id = static_cast<int> (nextRequestId++);
+        request.id = nextRequestId++;
         request.method = method;
         request.params = std::move (params);
 
@@ -214,19 +218,40 @@ struct MCPClient::Pimpl
         return transport->sendMessage (notification.toVar());
     }
 
+    ResultValue<var> callTool (const String& toolName, const var& arguments)
+    {
+        auto response = sendRequest ("tools/call", makeRequestParamsWithNameAndArguments (toolName, arguments));
+        if (response.failed())
+            return makeResultValueFail (response.getErrorMessage());
+
+        if (response.getReference().isError())
+            return makeResultValueFail (response.getReference().error->message);
+
+        if (! response.getReference().result.has_value())
+            return makeResultValueFail ("MCP tool call response did not contain a result");
+
+        return unwrapToolCallResult (*response.getReference().result);
+    }
+
+    CriticalSection transaction;
+    std::atomic<bool> disconnected { false };
     std::unique_ptr<MCPTransport> transport;
     int64 nextRequestId = 1;
 };
 
 MCPClient::MCPClient (std::unique_ptr<MCPTransport> transport)
-    : pimpl (std::make_unique<Pimpl> (std::move (transport)))
+    : pimpl (std::make_shared<Pimpl> (std::move (transport)))
 {
 }
 
-MCPClient::~MCPClient() = default;
+MCPClient::~MCPClient()
+{
+    pimpl->disconnected = true;
+}
 
 Result MCPClient::initialize (MCPCapabilities clientCapabilities)
 {
+    const ScopedLock lock (pimpl->transaction);
     auto response = pimpl->sendRequest ("initialize", makeInitializeParams (clientCapabilities));
     if (response.failed())
         return Result::fail (response.getErrorMessage());
@@ -255,17 +280,7 @@ std::vector<MCPToolDefinition> MCPClient::listTools()
 
 ResultValue<var> MCPClient::callTool (const String& toolName, const var& arguments)
 {
-    auto response = pimpl->sendRequest ("tools/call", makeRequestParamsWithNameAndArguments (toolName, arguments));
-    if (response.failed())
-        return makeResultValueFail (response.getErrorMessage());
-
-    if (response.getReference().isError())
-        return makeResultValueFail (response.getReference().error->message);
-
-    if (! response.getReference().result.has_value())
-        return makeResultValueFail ("MCP tool call response did not contain a result");
-
-    return unwrapToolCallResult (*response.getReference().result);
+    return pimpl->callTool (toolName, arguments);
 }
 
 std::vector<MCPResourceDefinition> MCPClient::listResources()
@@ -310,11 +325,15 @@ void MCPClient::registerToolsWith (LLMToolRegistry& registry)
         if (auto parameters = schemaPropertiesToParameters (toolDefinition.inputSchema))
             tool.parameters = std::move (*parameters);
 
-        tool.setHandler ([this, toolName = tool.name] (const var& arguments)
+        tool.setHandler ([client = std::weak_ptr (pimpl), toolName = tool.name] (const var& arguments)
         {
-            auto callResult = callTool (toolName, arguments);
+            auto state = client.lock();
+            if (state == nullptr)
+                return makeLLMToolError ("MCP client disconnected");
+
+            auto callResult = state->callTool (toolName, arguments);
             return callResult.wasOk() ? callResult.getValue()
-                                      : var (callResult.getErrorMessage());
+                                      : makeLLMToolError (callResult.getErrorMessage());
         });
 
         registry.registerTool (std::move (tool));

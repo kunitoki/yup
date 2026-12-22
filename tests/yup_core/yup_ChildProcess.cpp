@@ -168,6 +168,7 @@ TEST (ChildProcessTests, Kill)
     EXPECT_TRUE (p.start ("cmd /c timeout /t 30", 0));
 #else
     EXPECT_TRUE (p.start ("sleep 30"));
+    EXPECT_EQ (p.getExitCode(), 0u);
 #endif
 
     EXPECT_TRUE (p.isRunning());

@@ -56,11 +56,11 @@ public:
     };
 
     //==============================================================================
-    explicit AnimationPlayer (Animation animation = {});
+    explicit AnimationPlayer (Animation animationToPlay = {});
 
     //==============================================================================
     /** Replaces the current animation. Resets playback state. */
-    void setAnimation (Animation animation);
+    void setAnimation (Animation newAnimation);
 
     /** Returns the current animation. */
     [[nodiscard]] const Animation& getAnimation() const noexcept;
@@ -94,13 +94,13 @@ public:
 
     //==============================================================================
     /** Sets the playback speed multiplier (1.0 = normal, 2.0 = double speed). */
-    void setSpeed (float speed);
+    void setSpeed (float newSpeed);
 
     /** Returns the current speed multiplier. */
     [[nodiscard]] float getSpeed() const noexcept;
 
     //==============================================================================
-    /** Sets whether playback loops when it reaches the end. */
+    /** Sets whether playback repeats. Non-looping ping-pong returns to the start once. */
     void setLooping (bool shouldLoop);
 
     /** Returns true if looping is enabled. */
@@ -108,7 +108,7 @@ public:
 
     //==============================================================================
     /** Sets the playback direction. */
-    void setDirection (Direction direction);
+    void setDirection (Direction newDirection);
 
     /** Returns the current playback direction. */
     [[nodiscard]] Direction getDirection() const noexcept;
@@ -132,11 +132,10 @@ public:
                  Justification justification = Justification::center) const;
 
     //==============================================================================
-    /** Called when the displayed frame changes (may be called multiple times per tick
-        if frames are skipped at low frame rates). */
+    /** Called with the final frame when a tick changes the displayed frame. */
     std::function<void (float frameNo)> onFrameChanged;
 
-    /** Called each time the animation loops. */
+    /** Called for each wrap, or each turn of looping ping-pong playback. */
     std::function<void()> onLoopCompleted;
 
     /** Called when playback reaches the end and looping is disabled. */
@@ -147,19 +146,22 @@ private:
     float rangeStart() const noexcept;
     float rangeEnd() const noexcept;
 
-    Animation animation_;
-    float currentFrame_ = 0.0f;
-    float speed_ = 1.0f;
-    float rangeStart_ = 0.0f;
-    float rangeEnd_ = 0.0f; ///< 0.0 means "use composition total"
-    Direction direction_ = Direction::Forward;
-    bool playing_ = false;
-    bool looping_ = false;
-    bool pingPongForward_ = true; ///< Internal state for ping-pong
+    Animation animation;
+    float framePosition = 0.0f;
+    float speed = 1.0f;
+    float firstFrame = 0.0f;
+    float lastFrame = 0.0f;
+    Direction direction = Direction::Forward;
+    bool playing = false;
+    bool looping = false;
+    bool pingPongForward = true; ///< Internal state for ping-pong
+    uint64 playbackRevision = 0;
 
     // Persistent GPU resources (matte pipeline) reused across frames so the
     // matte-composite shader is compiled once, not per rendered frame.
-    mutable AnimationRenderResources renderResources_;
+    mutable AnimationRenderResources renderResources;
+
+    YUP_DECLARE_WEAK_REFERENCEABLE (AnimationPlayer)
 };
 
 } // namespace yup
