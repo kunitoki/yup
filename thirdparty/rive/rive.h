@@ -154,6 +154,7 @@
 #if __GNUC__
  #pragma GCC diagnostic push
  #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+ #pragma GCC diagnostic ignored "-Wattributes"
 #elif __clang__
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Wattributes"
