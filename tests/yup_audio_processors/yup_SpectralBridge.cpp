@@ -117,6 +117,17 @@ TEST_F (SpectralBridgeTests, ConstructsWithDefaultValues)
     EXPECT_FALSE (bridge->hasEditor());
 }
 
+TEST_F (SpectralBridgeTests, WindowParameterFollowsWindowTypeUntilExplicitlySet)
+{
+    bridge->setWindowType (WindowType::gaussian);
+    EXPECT_FLOAT_EQ (0.4f, bridge->getWindowParameter());
+    bridge->setWindowType (WindowType::tukey);
+    EXPECT_FLOAT_EQ (0.5f, bridge->getWindowParameter());
+    bridge->setWindowParameter (0.25f);
+    bridge->setWindowType (WindowType::gaussian);
+    EXPECT_FLOAT_EQ (0.25f, bridge->getWindowParameter());
+}
+
 TEST_F (SpectralBridgeTests, SetFFTSizeUpdatesLatency)
 {
     bridge->setFFTSize (2048);

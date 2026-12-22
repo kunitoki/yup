@@ -182,10 +182,12 @@ void SceneMaterialComponent::updateTexture (size_t slot)
     if (texturePaths[slot].isEmpty())
         return;
 
-    const auto loaded = view->loadTexture (texturePaths[slot], texture.isSrgb);
+    const BailOutChecker checker (this);
+    const auto path = texturePaths[slot];
+    const auto loaded = view->loadTexture (path, texture.isSrgb);
 
     // Being loaded: the scene tells when the texture is there
-    if (! loaded.has_value())
+    if (! loaded.has_value() || checker.shouldBailOut() || texturePaths[slot] != path || SceneComponent::findFor (*this) != view)
         return;
 
     if (loaded->wasOk())
@@ -205,6 +207,7 @@ bool SceneMaterialComponent::isUsingAsset (const String& path) const
 
 void SceneMaterialComponent::assetChanged (const String& path)
 {
+    const BailOutChecker checker (this);
     if (shaderSheet != nullptr)
     {
         const auto source = shaderSheet->findShader (shaderName).getProperty ("material").toString();
@@ -217,6 +220,9 @@ void SceneMaterialComponent::assetChanged (const String& path)
     {
         if (texturePaths[slot] == path)
             updateTexture (slot);
+
+        if (checker.shouldBailOut())
+            return;
     }
 
     repaintScene();
@@ -232,6 +238,7 @@ void SceneMaterialComponent::repaintScene()
 
 void SceneMaterialComponent::updateHost (Component& hostToUpdate)
 {
+    const BailOutChecker checker (&hostToUpdate);
     const SceneMaterialComponent* first = nullptr;
 
     for (int i = 0; i < hostToUpdate.getNumChildComponents(); ++i)
@@ -245,6 +252,8 @@ void SceneMaterialComponent::updateHost (Component& hostToUpdate)
             first = child;
 
         child->attachTo (child == first ? findSceneMaterialEntity (hostToUpdate) : Entity(), child == first);
+        if (checker.shouldBailOut())
+            return;
     }
 
     auto* view = dynamic_cast<SceneComponent*> (&hostToUpdate);
@@ -258,6 +267,7 @@ void SceneMaterialComponent::updateHost (Component& hostToUpdate)
 
 void SceneMaterialComponent::attachTo (Entity newTarget, bool isUsed)
 {
+    const BailOutChecker checker (this);
     auto* view = SceneComponent::findFor (*this);
 
     if (view != nullptr)
@@ -266,6 +276,9 @@ void SceneMaterialComponent::attachTo (Entity newTarget, bool isUsed)
 
         if (! isUsed)
             view->reportProblem (*this, {}, "the parent already has a Material3D, this one is not used");
+
+        if (checker.shouldBailOut())
+            return;
     }
 
     // What is left of an entity that went with its node
@@ -285,7 +298,11 @@ void SceneMaterialComponent::attachTo (Entity newTarget, bool isUsed)
         updateShaderLink();
 
         for (size_t slot = 0; slot < texturePaths.size(); ++slot)
+        {
             updateTexture (slot);
+            if (checker.shouldBailOut())
+                return;
+        }
     }
 }
 

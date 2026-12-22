@@ -149,7 +149,7 @@ void SpectralBridge::setWindowParameter (float parameter)
 
 float SpectralBridge::getWindowParameter() const noexcept
 {
-    return windowParameter;
+    return windowParameter.value_or (WindowFunctions<float>::getDefaultParameter (windowType));
 }
 
 //==============================================================================
@@ -356,7 +356,7 @@ void SpectralBridge::buildWindows()
     window.resize (static_cast<size_t> (fftSize));
     colaCompensation.resize (static_cast<size_t> (fftSize));
 
-    WindowFunctions<float>::generate (windowType, window, windowParameter);
+    WindowFunctions<float>::generate (windowType, window, getWindowParameter());
 
     for (int phase = 0; phase < hopSize; ++phase)
     {

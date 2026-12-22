@@ -691,6 +691,17 @@ TEST_F (SceneMaterialComponentTests, TexturesAreReadThroughTheDocumentAndShared)
     EXPECT_EQ (material->normalTexture, nullptr);
 }
 
+TEST_F (SceneMaterialComponentTests, ATextureReloadDiagnosticMayClearTheDocument)
+{
+    YuiDocument document;
+    serve (document);
+    load (document, R"(Scene3D { Node3D { Material3D { baseColorTexture: "wood.png"; } } })");
+    files.erase ("wood.png");
+    const DiagnosticListener listener (document, [&] (const DataTreeDiagnostic&) { document.clear(); });
+    document.notifyAssetChanged ("wood.png");
+    EXPECT_EQ (document.getRoot(), nullptr);
+}
+
 TEST_F (SceneMaterialComponentTests, ATextureThatCanNotBeLoadedIsReported)
 {
     files["notes.png"] = bytesOf ("this is not an image");

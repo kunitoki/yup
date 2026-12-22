@@ -111,6 +111,21 @@ TEST_F (CodeRegexTests, PositionsAreCharacterIndicesWithNonAsciiText)
     EXPECT_EQ (String ("abc"), match->texts[0]);
 }
 
+TEST_F (CodeRegexTests, PartialByteCapturesUseReportedCharacterRanges)
+{
+    const auto text = String::fromUTF8 ("\xc3\xa9");
+    const CodeRegex::Subject subject (text);
+    for (const auto* pattern : { ".", "(.)", "(.)(.)" })
+    {
+        const auto match = compile (pattern).findNext (subject, 0);
+        ASSERT_TRUE (match.has_value());
+        EXPECT_EQ (Range<int> (0, 1), match->groups.front());
+        EXPECT_EQ (text, match->texts[0]);
+        for (size_t i = 1; i < match->groups.size(); ++i)
+            EXPECT_EQ (text.substring (match->groups[i].getStart(), match->groups[i].getEnd()), match->texts[static_cast<int> (i)]);
+    }
+}
+
 TEST_F (CodeRegexTests, LineStartAndWordBoundaryRespectPrecedingText)
 {
     const auto lineStart = compile ("^b");

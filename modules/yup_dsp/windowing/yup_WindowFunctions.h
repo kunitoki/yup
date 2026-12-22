@@ -75,7 +75,7 @@ enum class WindowType
     WindowFunctions<float>::generate(WindowType::kaiser, window, 8.0f);
 
     // Apply window to signal (in-place)
-    WindowFunctions<float>::apply(WindowType::blackman, signal.begin(), signal.end());
+    WindowFunctions<float>::apply(WindowType::blackman, signal);
 
     // Apply window to signal (out-of-place)
     std::vector<float> windowed(512);
@@ -86,6 +86,24 @@ template <typename FloatType = double>
 class WindowFunctions
 {
 public:
+    /** Returns the default shape parameter. Windows without a shape parameter ignore it. */
+    static constexpr FloatType getDefaultParameter (WindowType type) noexcept
+    {
+        switch (type)
+        {
+            case WindowType::gaussian: return FloatType (0.4);
+            case WindowType::tukey: return FloatType (0.5);
+            case WindowType::rakshitUllah: return FloatType (1);
+            default: return FloatType (8);
+        }
+    }
+
+    /** Evaluates the default shape. All single-sample windows have unit gain. */
+    static FloatType getValue (WindowType type, int n, int N) noexcept
+    {
+        return getValue (type, n, N, getDefaultParameter (type));
+    }
+
     //==============================================================================
     /**
         Calculates a single window function value.
@@ -97,7 +115,7 @@ public:
 
         @return          The window value at sample n
     */
-    static FloatType getValue (WindowType type, int n, int N, FloatType parameter = FloatType (8)) noexcept
+    static FloatType getValue (WindowType type, int n, int N, FloatType parameter) noexcept
     {
         jassert (n >= 0 && n < N && N > 0);
 
@@ -148,12 +166,21 @@ public:
         @param output    The output buffer to fill
         @param parameter Optional parameter for parameterizable windows
     */
-    static void generate (WindowType type, Span<FloatType> output, FloatType parameter = FloatType (8)) noexcept
+    static void generate (WindowType type, Span<FloatType> output, FloatType parameter) noexcept
     {
-        const auto N = static_cast<int> (output.size());
+        generate (type, output.data(), output.size(), parameter);
+    }
 
-        for (int n = 0; n < N; ++n)
-            output[static_cast<std::size_t> (n)] = getValue (type, n, N, parameter);
+    /** Generates a window with its default shape. */
+    static void generate (WindowType type, Span<FloatType> output) noexcept
+    {
+        generate (type, output, getDefaultParameter (type));
+    }
+
+    /** Generates a window with its default shape into a raw buffer. */
+    static void generate (WindowType type, FloatType* output, std::size_t length) noexcept
+    {
+        generate (type, output, length, getDefaultParameter (type));
     }
 
     /**
@@ -163,7 +190,7 @@ public:
         @param output    The output buffer to fill
         @param parameter Optional parameter for parameterizable windows
     */
-    static void generate (WindowType type, FloatType* output, std::size_t length, FloatType parameter = FloatType (8)) noexcept
+    static void generate (WindowType type, FloatType* output, std::size_t length, FloatType parameter) noexcept
     {
         const auto N = static_cast<int> (length);
 
@@ -176,17 +203,30 @@ public:
         Applies a window function to a signal buffer (in-place).
 
         @param type      The window type to apply
-        @param buffer    The signal buffer to window (modified in-place)
+        @param input     The signal buffer to window (modified in-place)
         @param parameter Optional parameter for parameterizable windows
     */
-    static void apply (WindowType type, Span<FloatType> input, FloatType param = FloatType (8))
+    static void apply (WindowType type, Span<FloatType> input, FloatType parameter) noexcept
     {
-        const int N = static_cast<int> (input.size());
+        apply (type, input.data(), input.data(), input.size(), parameter);
+    }
 
-        FloatType* inputData = input.data();
+    /** Applies the default shape in place. */
+    static void apply (WindowType type, Span<FloatType> input) noexcept
+    {
+        apply (type, input, getDefaultParameter (type));
+    }
 
-        for (int n = 0; n < N; ++n)
-            *inputData++ *= getValue (type, n, N, param);
+    /** Applies the default shape to a separate output span. */
+    static void apply (WindowType type, Span<const FloatType> input, Span<FloatType> output) noexcept
+    {
+        apply (type, input, output, getDefaultParameter (type));
+    }
+
+    /** Applies the default shape to a separate output buffer. */
+    static void apply (WindowType type, const FloatType* input, FloatType* output, std::size_t length) noexcept
+    {
+        apply (type, input, output, length, getDefaultParameter (type));
     }
 
     /**
@@ -195,20 +235,12 @@ public:
         @param type      The window type to apply
         @param input     The input signal buffer
         @param output    The output windowed buffer
-        @param length    The buffer length
         @param parameter Optional parameter for parameterizable windows
     */
-    static void apply (WindowType type, Span<const FloatType> input, Span<FloatType> output, FloatType parameter = FloatType (8)) noexcept
+    static void apply (WindowType type, Span<const FloatType> input, Span<FloatType> output, FloatType parameter) noexcept
     {
         jassert (input.size() == output.size());
-
-        const int N = static_cast<int> (jmin (input.size(), output.size()));
-
-        const FloatType* inputData = input.data();
-        FloatType* outputData = output.data();
-
-        for (int n = 0; n < N; ++n)
-            *outputData++ = *inputData++ * getValue (type, n, N, parameter);
+        apply (type, input.data(), output.data(), jmin (input.size(), output.size()), parameter);
     }
 
     /**
@@ -220,8 +252,11 @@ public:
         @param length    The buffer length
         @param parameter Optional parameter for parameterizable windows
     */
-    static void apply (WindowType type, const FloatType* input, FloatType* output, std::size_t length, FloatType parameter = FloatType (8)) noexcept
+    static void apply (WindowType type, const FloatType* input, FloatType* output, std::size_t length, FloatType parameter) noexcept
     {
+        if (length == 0)
+            return;
+
         jassert (input != nullptr && output != nullptr);
 
         const int N = static_cast<int> (length);
@@ -255,6 +290,9 @@ public:
      */
     static FloatType hann (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         return FloatType (0.5) * (FloatType (1) - std::cos (MathConstants<FloatType>::twoPi * n / (N - 1)));
     }
 
@@ -267,6 +305,9 @@ public:
      */
     static FloatType hamming (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         return FloatType (0.54) - FloatType (0.46) * std::cos (MathConstants<FloatType>::twoPi * n / (N - 1));
     }
 
@@ -279,6 +320,9 @@ public:
      */
     static FloatType blackman (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto a0 = FloatType (0.42);
         const auto a1 = FloatType (0.5);
         const auto a2 = FloatType (0.08);
@@ -296,6 +340,9 @@ public:
      */
     static FloatType blackmanHarris (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto a0 = FloatType (0.35875);
         const auto a1 = FloatType (0.48829);
         const auto a2 = FloatType (0.14128);
@@ -313,8 +360,11 @@ public:
 
         @return The window value at sample n
      */
-    static FloatType kaiser (int n, int N, FloatType beta) noexcept
+    static FloatType kaiser (int n, int N, FloatType beta = getDefaultParameter (WindowType::kaiser)) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto arg = FloatType (2) * n / (N - 1) - FloatType (1);
         const auto x = beta * std::sqrt (FloatType (1) - arg * arg);
 
@@ -329,8 +379,11 @@ public:
 
         @return The window value at sample n
      */
-    static FloatType gaussian (int n, int N, FloatType sigma = FloatType (0.4)) noexcept
+    static FloatType gaussian (int n, int N, FloatType sigma = getDefaultParameter (WindowType::gaussian)) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto arg = (n - (N - 1) / FloatType (2)) / (sigma * (N - 1) / FloatType (2));
         return std::exp (FloatType (-0.5) * arg * arg);
     }
@@ -343,7 +396,7 @@ public:
 
         @return The window value at sample n
      */
-    static FloatType tukey (int n, int N, FloatType alpha = FloatType (0.5)) noexcept
+    static FloatType tukey (int n, int N, FloatType alpha = getDefaultParameter (WindowType::tukey)) noexcept
     {
         const auto halfAlphaN = alpha * (N - 1) / FloatType (2);
 
@@ -367,7 +420,7 @@ public:
                       near 0 approach a rectangular window
         @return     Window amplitude in [0, 1]
     */
-    static FloatType tukeyFromPhase (FloatType phi, FloatType alpha = FloatType (0.5)) noexcept
+    static FloatType tukeyFromPhase (FloatType phi, FloatType alpha = getDefaultParameter (WindowType::tukey)) noexcept
     {
         const FloatType halfAlpha = alpha / FloatType (2);
 
@@ -392,6 +445,9 @@ public:
      */
     static FloatType bartlett (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         return FloatType (1) - FloatType (2) * std::abs (n - (N - 1) / FloatType (2)) / (N - 1);
     }
 
@@ -404,6 +460,9 @@ public:
      */
     static FloatType welch (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto arg = (n - (N - 1) / FloatType (2)) / ((N - 1) / FloatType (2));
         return FloatType (1) - arg * arg;
     }
@@ -417,6 +476,9 @@ public:
      */
     static FloatType flattop (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto a0 = FloatType (0.21557895);
         const auto a1 = FloatType (0.41663158);
         const auto a2 = FloatType (0.277263158);
@@ -437,6 +499,9 @@ public:
     */
     static FloatType cosine (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         return std::sin (MathConstants<FloatType>::pi * n / (N - 1));
     }
 
@@ -449,6 +514,9 @@ public:
     */
     static FloatType lanczos (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto x = FloatType (2) * n / (N - 1) - FloatType (1);
         if (std::abs (x) < FloatType (1e-10))
             return FloatType (1);
@@ -466,6 +534,9 @@ public:
     */
     static FloatType nuttall (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto a0 = FloatType (0.355768);
         const auto a1 = FloatType (0.487396);
         const auto a2 = FloatType (0.144232);
@@ -484,6 +555,9 @@ public:
     */
     static FloatType blackmanNuttall (int n, int N) noexcept
     {
+        if (N <= 1)
+            return FloatType (1);
+
         const auto a0 = FloatType (0.3635819);
         const auto a1 = FloatType (0.4891775);
         const auto a2 = FloatType (0.1365995);
@@ -509,7 +583,7 @@ public:
         @note Reference: "FIR Filter Design Using An Adjustable Novel Window and Its Applications"
               International Journal of Engineering and Technology (IJET), 2015
     */
-    static FloatType rakshitUllah (int n, int N, FloatType r = FloatType (1)) noexcept
+    static FloatType rakshitUllah (int n, int N, FloatType r = getDefaultParameter (WindowType::rakshitUllah)) noexcept
     {
         if (N <= 1)
             return FloatType (1);

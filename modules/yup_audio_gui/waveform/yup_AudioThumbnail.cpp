@@ -32,7 +32,8 @@ AudioThumbnail::AudioThumbnail (std::shared_ptr<AudioPeakProfileCache> cacheToUs
 AudioThumbnail::~AudioThumbnail()
 {
     cache->removeListener (this);
-    cache->cancelPendingRequests (currentCacheKey);
+    retireSource();
+    listeners.clear();
     masterReference.clear();
 }
 
@@ -50,117 +51,57 @@ void AudioThumbnail::removeListener (Listener* listener)
 //==============================================================================
 void AudioThumbnail::setSource (const AudioBuffer<float>* buffer, double newSampleRate)
 {
-    audioBufferPtr = buffer;
-    ownedAudioBuffer.reset();
-    ownedReader.reset();
-    sampleRate = newSampleRate;
-    totalSamples = buffer ? buffer->getNumSamples() : 0;
-    numChannels = buffer ? buffer->getNumChannels() : 0;
-
-    if (buffer && totalSamples > 0)
-    {
-        currentCacheKey = AudioPeakProfileCache::generateCacheKey (*buffer, sampleRate);
-        requestPeakProfile();
-    }
+    if (buffer != nullptr)
+        setSource (*buffer, newSampleRate);
     else
-    {
-        currentProfile.reset();
-        currentCacheKey.clear();
-    }
-
-    notifyThumbnailChanged();
+        clear();
 }
 
 void AudioThumbnail::setSource (const AudioBuffer<float>& buffer, double newSampleRate)
 {
-    audioBufferPtr = nullptr;
-    ownedAudioBuffer = std::make_unique<AudioBuffer<float>> (buffer);
-    ownedReader.reset();
-    sampleRate = newSampleRate;
-    totalSamples = ownedAudioBuffer->getNumSamples();
-    numChannels = ownedAudioBuffer->getNumChannels();
-
-    if (totalSamples > 0)
-    {
-        currentCacheKey = AudioPeakProfileCache::generateCacheKey (*ownedAudioBuffer, sampleRate);
-        requestPeakProfile();
-    }
-    else
-    {
-        currentProfile.reset();
-        currentCacheKey.clear();
-    }
-
-    notifyThumbnailChanged();
+    auto snapshot = std::make_shared<AudioBuffer<float>>();
+    snapshot->makeCopyOf (buffer);
+    requestPeakProfile (std::move (snapshot), nullptr, newSampleRate);
 }
 
 void AudioThumbnail::setSource (AudioBuffer<float>&& buffer, double newSampleRate)
 {
-    audioBufferPtr = nullptr;
-    ownedAudioBuffer = std::make_unique<AudioBuffer<float>> (std::move (buffer));
-    ownedReader.reset();
-    sampleRate = newSampleRate;
-    totalSamples = ownedAudioBuffer->getNumSamples();
-    numChannels = ownedAudioBuffer->getNumChannels();
+    if (! buffer.ownsSampleData())
+        return setSource (buffer, newSampleRate);
 
-    if (totalSamples > 0)
-    {
-        currentCacheKey = AudioPeakProfileCache::generateCacheKey (*ownedAudioBuffer, sampleRate);
-        requestPeakProfile();
-    }
-    else
-    {
-        currentProfile.reset();
-        currentCacheKey.clear();
-    }
-
-    notifyThumbnailChanged();
+    requestPeakProfile (std::make_shared<AudioBuffer<float>> (std::move (buffer)), nullptr, newSampleRate);
 }
 
 void AudioThumbnail::setSource (std::unique_ptr<AudioFormatReader> reader, double newSampleRate)
 {
-    if (reader == nullptr)
-    {
-        clear();
-        return;
-    }
+    if (! reader || reader->numChannels <= 0 || reader->lengthInSamples <= 0 || reader->lengthInSamples > std::numeric_limits<int>::max())
+        return clear();
 
-    audioBufferPtr = nullptr;
-    ownedAudioBuffer.reset();
-    ownedReader = std::move (reader);
+    requestPeakProfile (nullptr, std::move (reader), newSampleRate);
+}
 
-    sampleRate = newSampleRate > 0.0 ? newSampleRate : ownedReader->sampleRate;
-    totalSamples = static_cast<int> (ownedReader->lengthInSamples);
-    numChannels = static_cast<int> (ownedReader->numChannels);
+void AudioThumbnail::retireSource()
+{
+    if (privateRequest)
+        cache->cancelPendingRequests (currentCacheKey);
 
-    // Generate cache key based on reader properties
-    // For readers, we use a hash of length and channel count as identifier
-    int64 hash = ownedReader->lengthInSamples;
-    hash = hash * 31 + ownedReader->numChannels;
-    hash = hash * 31 + static_cast<int64> (ownedReader->sampleRate);
-
-    currentCacheKey = String::toHexString (hash);
-    requestPeakProfile();
-    notifyThumbnailChanged();
+    privateRequest = false;
+    currentProfile.reset();
+    currentCacheKey.clear();
 }
 
 void AudioThumbnail::clear()
 {
-    cache->cancelPendingRequests (currentCacheKey);
-
-    audioBufferPtr = nullptr;
-    ownedAudioBuffer.reset();
-    ownedReader.reset();
-    currentProfile.reset();
-    currentCacheKey.clear();
-
+    retireSource();
     sampleRate = 0.0;
     totalSamples = 0;
     numChannels = 0;
 
+    const WeakReference<AudioThumbnail> self (this);
     setProgressValue (0.0);
     setProgressVisible (false);
-    notifyThumbnailChanged();
+    if (self != nullptr)
+        notifyThumbnailChanged();
 }
 
 //==============================================================================
@@ -305,7 +246,7 @@ Color AudioThumbnail::getChannelColor (int channelIndex) const
         0xFF2ECC71, // Green
     };
 
-    return Color (colors[std::abs (channelIndex) % 6]);
+    return Color (colors[std::abs (channelIndex % 6)]);
 }
 
 //==============================================================================
@@ -313,11 +254,18 @@ void AudioThumbnail::profileReady (const String& cacheKey, std::shared_ptr<Audio
 {
     if (cacheKey == currentCacheKey)
     {
-        currentProfile = profile;
-        setProgressValue (1.0);
+        const WeakReference<AudioThumbnail> self (this);
+        currentProfile = std::move (profile);
+        setProgressValue (currentProfile ? 1.0 : 0.0);
         setProgressVisible (false);
-        notifyThumbnailChanged();
+        if (self != nullptr)
+            notifyThumbnailChanged();
     }
+}
+
+void AudioThumbnail::profileFailed (const String& cacheKey)
+{
+    profileReady (cacheKey, nullptr);
 }
 
 void AudioThumbnail::profileProgress (const String& cacheKey, double progress)
@@ -330,63 +278,38 @@ void AudioThumbnail::profileProgress (const String& cacheKey, double progress)
 }
 
 //==============================================================================
-void AudioThumbnail::requestPeakProfile()
+void AudioThumbnail::requestPeakProfile (std::shared_ptr<AudioBuffer<float>> buffer, std::shared_ptr<AudioFormatReader> reader, double newSampleRate)
 {
-    auto buildFunction = [this]() -> std::shared_ptr<AudioPeakProfile>
+    if (buffer && (buffer->getNumSamples() <= 0 || buffer->getNumChannels() <= 0))
+        return clear();
+
+    retireSource();
+    sampleRate = reader && newSampleRate <= 0.0 ? reader->sampleRate : newSampleRate;
+    totalSamples = reader ? static_cast<int> (reader->lengthInSamples) : buffer->getNumSamples();
+    numChannels = reader ? reader->numChannels : buffer->getNumChannels();
+    privateRequest = reader != nullptr;
+    currentCacheKey = reader ? Uuid().toString() : AudioPeakProfileCache::generateCacheKey (*buffer, sampleRate);
+
+    const auto baseRes = AudioPeakProfile::calculateOptimalBaseResolution (totalSamples);
+    const auto build = [buffer, reader, baseRes] (const std::function<bool (double)>& progress)
     {
         auto profile = std::make_shared<AudioPeakProfile>();
-
-        // Determine optimal base resolution
-        int baseRes = AudioPeakProfile::calculateOptimalBaseResolution (totalSamples);
-        auto factors = AudioPeakProfile::getDefaultAggregationFactors();
-
-        // Progress callback
-        auto progressCallback = [this] (double progress) -> bool
-        {
-            setProgressValue (progress);
-            setProgressVisible (true);
-            notifyThumbnailProgress();
-            return true; // Continue
-        };
-
-        Result result = Result::ok();
-
-        if (ownedReader)
-        {
-            // Build from reader
-            result = profile->buildFromReader (*ownedReader, baseRes, factors, progressCallback);
-        }
-        else
-        {
-            // Build from buffer
-            const auto* buffer = getActiveBuffer();
-            if (buffer == nullptr)
-                return nullptr;
-
-            result = profile->buildFromBuffer (*buffer, baseRes, factors, progressCallback);
-        }
-
-        if (result.wasOk() && profile->isValid())
-            return profile;
-
-        return nullptr;
+        const auto factors = AudioPeakProfile::getDefaultAggregationFactors();
+        const auto result = reader ? profile->buildFromReader (*reader, baseRes, factors, progress)
+                                   : profile->buildFromBuffer (*buffer, baseRes, factors, progress);
+        return result.wasOk() ? profile : nullptr;
     };
 
-    setProgressVisible (true);
+    const WeakReference<AudioThumbnail> self (this);
+    const auto key = currentCacheKey;
     setProgressValue (0.0);
+    setProgressVisible (true);
+    if (self == nullptr || currentCacheKey != key)
+        return;
 
-    // Always request background calculation - the cache decides based on thread pool availability
-    cache->requestProfile (currentCacheKey, buildFunction, true);
-}
-
-String AudioThumbnail::getCurrentCacheKey() const
-{
-    return currentCacheKey;
-}
-
-const AudioBuffer<float>* AudioThumbnail::getActiveBuffer() const
-{
-    return ownedAudioBuffer ? ownedAudioBuffer.get() : audioBufferPtr;
+    cache->request (key, build, true, ! privateRequest);
+    if (self != nullptr && currentCacheKey == key)
+        notifyThumbnailChanged();
 }
 
 void AudioThumbnail::setProgressVisible (bool shouldShow)

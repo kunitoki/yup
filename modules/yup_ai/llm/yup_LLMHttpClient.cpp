@@ -46,7 +46,7 @@ struct LLMHttpClient::Pimpl
         {
             int statusCode = 0;
             auto url = URL (endpoint).withPOSTData (body);
-            auto options = URL::InputStreamOptions (URL::ParameterHandling::inPostData)
+            auto options = URL::InputStreamOptions (URL::ParameterHandling::inAddress)
                                .withExtraHeaders (headers)
                                .withConnectionTimeoutMs (owner.options.timeoutMs)
                                .withStatusCode (&statusCode)
@@ -93,13 +93,13 @@ struct LLMHttpClient::Pimpl
 
         const auto body = owner.buildStreamingPayload (request);
         const auto endpoint = owner.getStreamingEndpointUrl();
-        const auto headers = owner.buildHeaders();
+        const auto headers = owner.buildHeaders().replace ("Accept: application/json\r\n", "Accept: text/event-stream\r\n");
 
         for (int attempt = 0; attempt <= owner.options.maxRetries; ++attempt)
         {
             int statusCode = 0;
             auto url = URL (endpoint).withPOSTData (body);
-            auto options = URL::InputStreamOptions (URL::ParameterHandling::inPostData)
+            auto options = URL::InputStreamOptions (URL::ParameterHandling::inAddress)
                                .withExtraHeaders (headers)
                                .withConnectionTimeoutMs (owner.options.timeoutMs)
                                .withStatusCode (&statusCode)
@@ -109,30 +109,34 @@ struct LLMHttpClient::Pimpl
 
             if (stream != nullptr && statusCode >= 200 && statusCode < 300)
             {
-                LLMResponse accumulatedResponse;
-
                 while (! stream->isExhausted())
                 {
-                    auto line = stream->readNextLine().trim();
+                    const auto line = stream->readNextLine();
 
                     if (! line.startsWith ("data:"))
                         continue;
 
-                    auto payload = line.substring (5).trim();
+                    const auto payload = line.substring (5).trim();
                     if (payload == "[DONE]")
-                        return true;
+                        return owner.isStreamComplete (payload);
 
-                    auto parsed = JSON::parse (payload);
-                    auto chunk = owner.parseChunk (parsed);
+                    const auto parsed = JSON::parse (payload);
+                    if (parsed.getDynamicObject() == nullptr)
+                    {
+                        onChunk (LLMResponse::fromError ("Invalid JSON in AI stream"));
+                        return false;
+                    }
 
-                    accumulatedResponse.appendStreamChunk (chunk);
-                    onChunk (accumulatedResponse);
-
+                    const auto chunk = owner.parseChunk (parsed);
+                    onChunk (chunk);
                     if (chunk.failed())
                         return false;
+
+                    if (owner.isStreamComplete (parsed))
+                        return true;
                 }
 
-                return true;
+                return false;
             }
 
             if (! shouldRetryAiStatus (statusCode) || attempt == owner.options.maxRetries)
@@ -184,6 +188,11 @@ String LLMHttpClient::buildStreamingPayload (const Request& request) const
 LLMResponse LLMHttpClient::parseChunk (const var& /*json*/) const
 {
     return LLMResponse {};
+}
+
+bool LLMHttpClient::isStreamComplete (const var& event) const
+{
+    return event.isString() && event.toString() == "[DONE]";
 }
 
 } // namespace yup

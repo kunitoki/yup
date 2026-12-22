@@ -331,6 +331,10 @@ endif()
 #      so every test runner only links the objects its tests actually reference.
 set (runtime_target_name ${target_name}_runtime)
 
+if (YUP_PLATFORM_DESKTOP AND YUP_AUDIO_PLUGIN_HOST_ENABLE_LV2 AND "yup_audio_plugin_host" IN_LIST target_modules)
+    set (lv2_test_definition YUP_AUDIO_PLUGIN_HOST_ENABLE_LV2=1)
+endif()
+
 yup_standalone_app (
     TARGET_NAME ${runtime_target_name}
     TARGET_VERSION ${target_version}
@@ -338,6 +342,7 @@ yup_standalone_app (
     TARGET_CONSOLE ${target_console}
     TARGET_STATIC_LIBRARY ON
     DEFINITIONS
+        ${lv2_test_definition}
         YUP_ENABLE_ALLOCATION_HOOKS=$<BOOL:${YUP_TEST_ALLOCATION_HOOKS}>
         YUP_USE_CURL=0
         YUP_MODAL_LOOPS_PERMITTED=$<NOT:$<BOOL:${YUP_PLATFORM_ANDROID}>>
@@ -457,8 +462,29 @@ if (YUP_PLATFORM_APPLE)
 endif()
 
 # ==== Plugin wrapper standalone test TUs (compiled directly, not HEADER_FILE_ONLY)
+if (lv2_test_definition AND TARGET yup_audio_plugin_host_tests)
+    add_library (lv2_test_plugin MODULE yup_audio_plugin_host/lv2/plugin.cpp)
+    target_link_libraries (lv2_test_plugin PRIVATE lv2-headers)
+    set_target_properties (lv2_test_plugin PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/Test Plugin.lv2")
+    file (GENERATE OUTPUT "$<TARGET_FILE_DIR:lv2_test_plugin>/manifest.ttl"
+        INPUT "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_host/lv2/manifest.ttl.in")
+    add_dependencies (yup_audio_plugin_host_tests lv2_test_plugin)
+    target_compile_definitions (yup_audio_plugin_host_tests PRIVATE
+        YUP_LV2_TEST_BUNDLE="$<TARGET_FILE_DIR:lv2_test_plugin>")
+endif()
+
 set (plugin_client_target_name yup_audio_plugin_client_tests)
 if (YUP_PLATFORM_DESKTOP AND TARGET ${plugin_client_target_name})
+    if (TARGET lv2-headers)
+        target_link_libraries (${plugin_client_target_name} PRIVATE lv2-headers)
+        target_sources (${plugin_client_target_name} PRIVATE
+            "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_lv2.cpp")
+        set_source_files_properties (
+            "${CMAKE_CURRENT_LIST_DIR}/yup_audio_plugin_client/module_lv2.cpp"
+            PROPERTIES HEADER_FILE_ONLY FALSE)
+    endif()
+
     if (TARGET clap)
         target_link_libraries (${plugin_client_target_name} PRIVATE clap)
         target_sources (${plugin_client_target_name} PRIVATE

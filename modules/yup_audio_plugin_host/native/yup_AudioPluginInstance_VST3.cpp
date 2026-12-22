@@ -1372,9 +1372,7 @@ public:
 
         lastSpec = spec;
 
-        setProcessingPrecision (hostContext.preferDoublePrecision && supportsDoublePrecisionProcessing()
-                                    ? ProcessingPrecision::doublePrecision
-                                    : ProcessingPrecision::singlePrecision);
+        preparePlugin (spec, hostContext.preferDoublePrecision);
 
         applyBusArrangements (getBusLayout());
 
@@ -1383,7 +1381,8 @@ public:
         setup.symbolicSampleSize = isUsingDoublePrecision() ? Vst::kSample64 : Vst::kSample32;
         setup.maxSamplesPerBlock = spec.maxBlockSize;
         setup.sampleRate = spec.sampleRate;
-        vst3Processor->setupProcessing (setup);
+        if (vst3Processor->setupProcessing (setup) != kResultOk)
+            return;
 
         prepareAudioBusBuffers (spec.maxBlockSize);
 
@@ -1404,14 +1403,18 @@ public:
         }
 
         if (isUsingDoublePrecision())
+            doublePrecisionBuffer.prepare (getBusLayout(), spec.maxBlockSize);
+
+        if (vst3Component->setActive (true) != kResultOk)
+            return;
+
+        const auto result = vst3Processor->setProcessing (true);
+        if (result != kResultOk && result != kNotImplemented)
         {
-            const auto& layout = getBusLayout();
-            const int numChannels = jmax (1, layout.getNumAudioInputChannels(), layout.getNumAudioOutputChannels());
-            doublePrecisionBuffer.setSize (numChannels, spec.maxBlockSize, false, true, false);
+            vst3Component->setActive (false);
+            return;
         }
 
-        vst3Component->setActive (true);
-        vst3Processor->setProcessing (true);
         processingPrepared = true;
     }
 
@@ -1438,8 +1441,7 @@ public:
         const ScopedTryLock lock (getProcessLock());
         if (! lock.isLocked() || isSuspended() || ! processingPrepared)
         {
-            context.audio.clear();
-            context.midi.clear();
+            clearPluginBlock (context);
             return;
         }
 
@@ -1455,18 +1457,7 @@ public:
             return;
         }
 
-        auto& audioBuffer = context.audio;
-        doublePrecisionBuffer.makeCopyOf (audioBuffer, true);
-
-        AudioProcessContext<double> doubleContext { doublePrecisionBuffer, context.midi, context.params, context.playHead };
-        doubleContext.noteExpressions = context.noteExpressions;
-        processWithPlugin (doubleContext, Vst::kSample64);
-
-        const int numChannels = jmin (audioBuffer.getNumChannels(), doublePrecisionBuffer.getNumChannels());
-        const int numSamples = jmin (audioBuffer.getNumSamples(), doublePrecisionBuffer.getNumSamples());
-
-        for (int channel = 0; channel < numChannels; ++channel)
-            FloatVectorOperations::convertDoubleToFloat (audioBuffer.getWritePointer (channel), doublePrecisionBuffer.getReadPointer (channel), numSamples);
+        doublePrecisionBuffer.process (context, [this] (auto& converted) { processWithPlugin (converted, Vst::kSample64); });
     }
 
     void processBlock (AudioProcessContext<double>& context) override
@@ -1476,9 +1467,8 @@ public:
         const ScopedTryLock lock (getProcessLock());
         if (! lock.isLocked() || isSuspended() || ! processingPrepared || ! isUsingDoublePrecision())
         {
-            jassert (! processingPrepared || isUsingDoublePrecision());
-            context.audio.clear();
-            context.midi.clear();
+            jassert (! lock.isLocked() || ! processingPrepared || isUsingDoublePrecision());
+            clearPluginBlock (context);
             return;
         }
 
@@ -1922,8 +1912,7 @@ private:
         if (numSamples > scratch.getNumSamples())
         {
             jassertfalse;
-            audio.clear();
-            context.midi.clear();
+            clearPluginBlock (context);
             return;
         }
 
@@ -1946,8 +1935,8 @@ private:
 
                     if (! views.empty())
                     {
-                        if (busIndex < views.size() && channel < views[busIndex].getNumChannels())
-                            pointer = const_cast<FloatType*> (views[busIndex].getChannels()[channel]);
+                        if (busIndex < views.size())
+                            pointer = const_cast<FloatType*> (views[busIndex].getWritePointer (channel));
                     }
                     else if (flatChannel < audio.getNumChannels())
                     {
@@ -1974,6 +1963,8 @@ private:
 
         mapBuses (vst3InputBuses, context.inputs, true);
         mapBuses (vst3OutputBuses, context.outputs, false);
+        if (! context.outputs.empty())
+            audio.setNotClear();
 
         Vst::ProcessData data {};
         prepareProcessData (data, numSamples, symbolicSampleSize, context.params, context.playHead);
@@ -1984,7 +1975,8 @@ private:
         data.numOutputs = static_cast<int32> (vst3OutputBuses.size());
         data.outputs = vst3OutputBuses.empty() ? nullptr : vst3OutputBuses.data();
 
-        vst3Processor->process (data);
+        if (vst3Processor->process (data) != kResultOk)
+            return clearPluginBlock (context);
 
         collectOutputParameterChanges();
         collectOutputEvents (context.midi);
@@ -2663,15 +2655,9 @@ private:
 
     void nonRealtimeStateChanged() override
     {
-        if (! processingPrepared || vst3Processor == nullptr || getSampleRate() <= 0.0f || getSamplesPerBlock() <= 0)
-            return;
-
-        Vst::ProcessSetup setup;
-        setup.processMode = isNonRealtime() ? Vst::kOffline : Vst::kRealtime;
-        setup.symbolicSampleSize = isUsingDoublePrecision() ? Vst::kSample64 : Vst::kSample32;
-        setup.maxSamplesPerBlock = getSamplesPerBlock();
-        setup.sampleRate = getSampleRate();
-        vst3Processor->setupProcessing (setup);
+        const ScopedLock lock (getProcessLock());
+        if (processingPrepared && lastSpec.has_value())
+            prepareToPlay (*lastSpec);
     }
 
     //==============================================================================
@@ -2701,7 +2687,7 @@ private:
     std::vector<double*> channelPointers64;
     AudioBuffer<float> scratchBuffer32;
     AudioBuffer<double> scratchBuffer64;
-    AudioBuffer<double> doublePrecisionBuffer;
+    DoublePrecisionBuffer doublePrecisionBuffer;
     std::optional<AudioSpec> lastSpec;
 
     std::vector<Vst::ParamID> vst3ParameterIds;

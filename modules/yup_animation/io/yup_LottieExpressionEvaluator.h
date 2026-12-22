@@ -117,28 +117,28 @@ public:
 
     //==============================================================================
     /** @internal */
-    void setLastLayerName (const String& s) { lastLayerName_ = s; }
+    void setLastLayerName (const String& s) { lastLayerName = s; }
 
     /** @internal */
-    void setLastLayerId (int id) { lastLayerId_ = id; }
+    void setLastLayerId (int id) { lastLayerId = id; }
 
     /** @internal */
-    void setLastContentGroup (const String& s) { lastContentGroup_ = s; }
+    void setLastContentGroup (const String& s) { lastContentGroup = s; }
 
     /** @internal */
-    void setLastContentItem (const String& s) { lastContentItem_ = s; }
+    void setLastContentItem (const String& s) { lastContentItem = s; }
 
     /** @internal */
-    void setLastProperty (const String& s) { lastProperty_ = s; }
+    void setLastProperty (const String& s) { lastProperty = s; }
 
     /** @internal */
-    String getLastContentGroup() const { return lastContentGroup_; }
+    String getLastContentGroup() const { return lastContentGroup; }
 
     /** @internal */
-    String getLastContentItem() const { return lastContentItem_; }
+    String getLastContentItem() const { return lastContentItem; }
 
     /** @internal */
-    String& getLastPropertyRef() { return lastProperty_; }
+    String& getLastPropertyRef() { return lastProperty; }
 
 private:
     //==============================================================================
@@ -147,11 +147,11 @@ private:
     JavascriptEngine engine;
 
     // Written by proxy objects during evaluate(); cleared before each call.
-    String lastLayerName_;
-    int lastLayerId_ = -1;
-    String lastContentGroup_;
-    String lastContentItem_;
-    String lastProperty_;
+    String lastLayerName;
+    int lastLayerId = -1;
+    String lastContentGroup;
+    String lastContentItem;
+    String lastProperty;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LottieExpressionEvaluator)
 };

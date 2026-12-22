@@ -148,7 +148,7 @@ private:
     void attachToDocument (const CodeDocument& document);
 
     const SyntaxDefinition* definition = nullptr;
-    CodeDocument* attachedDocument = nullptr;
+    WeakReference<CodeDocument> attachedDocument;
 
     std::vector<std::optional<TokenCache>> cache;
     std::vector<bool> dirty;

@@ -23,6 +23,8 @@
 
 #include <yup_ai/yup_ai.h>
 
+#include <thread>
+
 using namespace yup;
 
 namespace
@@ -141,6 +143,9 @@ public:
 
     ResultValue<var> receiveMessage (int) override
     {
+        if (beforeReceive)
+            beforeReceive();
+
         if (queuedMessages.empty())
             return makeResultValueFail ("No queued MCP messages");
 
@@ -171,6 +176,7 @@ public:
     }
 
     bool connected = false;
+    std::function<void()> beforeReceive;
     std::vector<var> sentMessages;
     std::vector<var> queuedMessages;
     MessageHandler messageHandler;
@@ -652,6 +658,68 @@ TEST (MCPClient, RegistersRemoteToolsWithLLMRegistry)
     auto result = registry.dispatchToolCall ("echo", JSON::parse (R"({"value":"from registry"})"));
     EXPECT_EQ ("from registry", result.toString());
 }
+
+TEST (MCPClient, ImportedToolsReportDisconnectionAfterClientDestruction)
+{
+    LLMToolRegistry registry;
+    LLMTool retained;
+    {
+        MCPClient client (std::make_unique<MockMCPTransport>());
+        client.registerToolsWith (registry);
+        const auto* tool = registry.findTool ("echo");
+        ASSERT_NE (nullptr, tool);
+        retained = *tool;
+    }
+
+    for (const auto& result : { registry.dispatchToolCall ("echo", {}), retained.execute ({}) })
+    {
+        EXPECT_TRUE (static_cast<bool> (result["error"]));
+        EXPECT_TRUE (result["message"].toString().contains ("disconnected"));
+    }
+}
+
+#if ! YUP_WASM
+TEST (MCPClient, ImportedAndDirectCallsShareOneTransactionAtATime)
+{
+    auto transport = std::make_unique<MockMCPTransport>();
+    auto* mock = transport.get();
+    MCPClient client (std::move (transport));
+    LLMToolRegistry registry;
+    client.registerToolsWith (registry);
+
+    WaitableEvent receiving, release, secondStarted, secondFinished;
+    std::atomic<bool> first { true };
+    mock->beforeReceive = [&]
+    {
+        if (first.exchange (false))
+        {
+            receiving.signal();
+            EXPECT_TRUE (release.wait (3000));
+        }
+    };
+
+    std::thread direct ([&]
+    {
+        const auto result = client.callTool ("echo", JSON::parse (R"({"value":"first"})"));
+        ASSERT_TRUE (result.wasOk());
+        EXPECT_EQ ("first", result.getReference().toString());
+    });
+    EXPECT_TRUE (receiving.wait (2000));
+    std::thread imported ([&]
+    {
+        secondStarted.signal();
+        const auto result = registry.dispatchToolCall ("echo", JSON::parse (R"({"value":"second"})"));
+        secondFinished.signal();
+        EXPECT_EQ ("second", result.toString());
+    });
+
+    EXPECT_TRUE (secondStarted.wait (2000));
+    EXPECT_FALSE (secondFinished.wait (100));
+    release.signal();
+    direct.join();
+    imported.join();
+}
+#endif
 
 TEST (MCPServer, StartsAndHandlesInitialize)
 {

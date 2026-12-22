@@ -149,9 +149,9 @@ public:
     //==============================================================================
     /** Chooses the clip the model plays, the `clip` of a `Model3D`.
 
-        The clip is selected where it starts, its start or its end when it plays backwards,
-        where the model is posed at once, and plays from there when the model is playing: also
-        one that had stopped at its end.
+        The model is posed immediately at the start, or at the end when playing backwards,
+        even when looping. If asked to play, it plays from there even if the previous clip
+        had ended. Selecting a different clip discards any pending seek while loading.
 
         @param newClip The name of the clip. When no clip has that name and it is a number, it
                        is the index of the clip among those of the file, from 0. An empty string
@@ -253,7 +253,8 @@ private:
     struct Playback;
 
     void reload (std::initializer_list<Identifier> properties);
-    void instantiate();
+    bool instantiate();
+    void resetPlayback();
     AnimationNode* findAnimation() const noexcept;
     void updateAnimation();
     void updatePlayback();
@@ -267,12 +268,14 @@ private:
     String source;
     int sceneIndex = -1;
     Entity instance;
+    uint64 instanceGeneration = 0;
     bool isModelLoading = false; // The file is being loaded: the model has no instance yet
     String clip;
     double time = 0.0;
     float speed = 1.0f; // As an AnimationNode starts: at the speed of the clip, without looping
     bool looping = false;
     bool playing = false;
+    bool isFreshClip = true;
     bool hasEnded = false;
     SignalConnection clipEndedConnection;
 

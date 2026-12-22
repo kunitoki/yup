@@ -99,7 +99,8 @@ yup::AudioBuffer<float> loadFile (yup::AudioFormatManager& formatManager, const 
     const auto numSamples = static_cast<int> (reader->lengthInSamples);
 
     yup::AudioBuffer<float> buffer (reader->numChannels, numSamples);
-    reader->read (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), 0, numSamples);
+    if (! reader->read (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), 0, numSamples))
+        return {};
 
     sampleRate = reader->sampleRate;
     return buffer;
@@ -109,7 +110,8 @@ yup::AudioBuffer<float> loadFile (yup::AudioFormatManager& formatManager, const 
 `read (destChannels, numDestChannels, startSampleInSource, numSamplesToRead, fillLeftoverChannelsWithCopies)`
 reads any number of channels. Destination channels beyond the file's channel
 count are cleared, or filled with copies of the file channels when the last
-argument is true.
+argument is true. Both `read` overloads reject requests past a known file end.
+For the last block, request only the remaining frames.
 
 The `AudioBuffer` overload is convenient for mono and stereo:
 
@@ -200,7 +202,8 @@ const auto peak = yup::jmax (std::abs (levels[0].getStart()), std::abs (levels[0
 const auto firstSound = reader->searchForLevel (0, reader->lengthInSamples, 0.001, 1.0, 10);
 ```
 
-`searchForLevel` returns -1 when nothing matches. For waveform displays and
+Both scans stop at the known end of the file, without counting padding as
+silence. `searchForLevel` returns -1 when nothing matches. For waveform displays and
 loudness meters see [Audio GUI](audio-gui.md).
 
 ## Writing a file
@@ -351,8 +354,8 @@ The recorder is swapped under the device manager's callback lock (see
 [Audio devices](devices.md)), so the audio thread never sees it half
 constructed or half destroyed, and destroyed outside the lock.
 
-`write` copies into the FIFO under a short lock and returns false when the
-FIFO is full and the block is dropped; size the FIFO for a few hundred
+`write` copies into the FIFO under a short lock. If the whole block won't fit,
+it returns false without queuing any part of it. Size the FIFO for a few hundred
 milliseconds. Destroying the recorder writes whatever is still queued, even
 when the `TimeSliceThread` has stopped, then finalizes the file. The FIFO lock is
 a `CriticalSection`, which the audio thread must not wait on in the browser

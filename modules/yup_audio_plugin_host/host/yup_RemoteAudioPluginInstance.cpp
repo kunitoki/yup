@@ -297,10 +297,10 @@ public:
         if (! waitingForLateBlock)
             return true;
 
-        if (block.header->doneSequence.load() != sequence)
+        // The server publishes the sequence before signalling. Consume both before reuse.
+        if (block.header->doneSequence.load() != sequence || ! doneSemaphore.wait (0))
             return false;
 
-        doneSemaphore.wait (0);
         waitingForLateBlock = false;
         return true;
     }
@@ -444,6 +444,7 @@ private:
             return;
         }
 
+        context.audio.setNotClear();
         int channel = 0;
 
         for (std::size_t bus = 0; bus < context.outputs.size(); ++bus)
@@ -453,12 +454,15 @@ private:
 
             for (int busChannel = 0; busChannel < view.getNumChannels(); ++busChannel)
             {
-                const auto sourceChannel = channel + busChannel;
+                auto* destination = view.getWritePointer (busChannel);
+                if (destination == nullptr)
+                    continue;
 
+                const auto sourceChannel = channel + busChannel;
                 if (busChannel < numBusChannels && sourceChannel < layout.numWorkChannels)
-                    FloatVectorOperations::copy (view.getWritePointer (busChannel), block.workChannels[static_cast<std::size_t> (sourceChannel)], numSamples);
+                    FloatVectorOperations::copy (destination, block.workChannels[static_cast<std::size_t> (sourceChannel)], numSamples);
                 else
-                    FloatVectorOperations::clear (view.getWritePointer (busChannel), numSamples);
+                    FloatVectorOperations::clear (destination, numSamples);
             }
 
             channel += numBusChannels;
@@ -737,6 +741,7 @@ Result RemoteAudioPluginInstance::reload()
 void RemoteAudioPluginInstance::prepareToPlay (const AudioSpec& spec)
 {
     releaseResources();
+    preparePlugin (spec);
     preparedSpec = spec;
 
     if (crashed.load())
@@ -781,10 +786,9 @@ void RemoteAudioPluginInstance::processBlock (AudioProcessContext<float>& contex
     ScopedNoDenormals noDenormals;
 
     const ScopedTryLock lock (getProcessLock());
-    if (! lock.isLocked() || isSuspended() || crashed.load() || audioChannel == nullptr)
+    if (! lock.isLocked() || isSuspended() || crashed.load() || audioChannel == nullptr || context.audio.getNumSamples() > getSamplesPerBlock())
     {
-        context.audio.clear();
-        context.midi.clear();
+        clearPluginBlock (context);
         return;
     }
 
@@ -826,8 +830,7 @@ void RemoteAudioPluginInstance::processBlock (AudioProcessContext<float>& contex
         return;
     }
 
-    context.audio.clear();
-    context.midi.clear();
+    clearPluginBlock (context);
 
     // A server stuck for longer than a control request is considered hung
     const auto now = Time::getMillisecondCounter();

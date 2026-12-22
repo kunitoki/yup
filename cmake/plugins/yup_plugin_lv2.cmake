@@ -55,20 +55,15 @@ function (_yup_fetch_serd)
 
         add_library (serd-static STATIC)
 
-        file (GLOB_RECURSE serd_sources "${serd_SOURCE_DIR}/src/*.c")
-        list (FILTER serd_sources EXCLUDE REGEX ".*/test/.*|.*_test\\.c$")
+        file (GLOB serd_sources "${serd_SOURCE_DIR}/src/*.c")
+        list (REMOVE_ITEM serd_sources "${serd_SOURCE_DIR}/src/serdi.c")
         target_sources (serd-static PRIVATE ${serd_sources})
 
         target_include_directories (serd-static PUBLIC
             "$<BUILD_INTERFACE:${serd_SOURCE_DIR}/include>"
             "$<BUILD_INTERFACE:${serd_BINARY_DIR}>")
 
-        target_compile_definitions (serd-static PRIVATE
-            SERD_INTERNAL
-            SERD_STATIC)
-
-        configure_file ("${serd_SOURCE_DIR}/include/serd/serd_config.h.in"
-                        "${serd_BINARY_DIR}/serd/serd_config.h" @ONLY)
+        target_compile_definitions (serd-static PRIVATE SERD_INTERNAL PUBLIC SERD_STATIC)
 
         set_target_properties (serd-static PROPERTIES
             POSITION_INDEPENDENT_CODE ON
@@ -88,6 +83,7 @@ function (_yup_fetch_sord)
         _yup_message (STATUS "Fetching sord")
 
         _yup_fetch_serd()
+        _yup_fetch_zix()
 
         _yup_fetchcontent_declare (sord
             GIT_REPOSITORY https://github.com/drobilla/sord.git
@@ -97,22 +93,14 @@ function (_yup_fetch_sord)
 
         add_library (sord-static STATIC)
 
-        file (GLOB_RECURSE sord_sources "${sord_SOURCE_DIR}/src/*.c")
-        list (FILTER sord_sources EXCLUDE REGEX ".*/test/.*|.*_test\\.c$")
-        target_sources (sord-static PRIVATE ${sord_sources})
+        target_sources (sord-static PRIVATE "${sord_SOURCE_DIR}/src/sord.c" "${sord_SOURCE_DIR}/src/syntax.c")
 
         target_include_directories (sord-static PUBLIC
             "$<BUILD_INTERFACE:${sord_SOURCE_DIR}/include>"
             "$<BUILD_INTERFACE:${sord_BINARY_DIR}>")
 
-        target_link_libraries (sord-static PUBLIC serd-static)
-
-        target_compile_definitions (sord-static PRIVATE
-            SORD_INTERNAL
-            SORD_STATIC)
-
-        configure_file ("${sord_SOURCE_DIR}/include/sord/sord_config.h.in"
-                        "${sord_BINARY_DIR}/sord/sord_config.h" @ONLY)
+        target_link_libraries (sord-static PUBLIC serd-static zix-static)
+        target_compile_definitions (sord-static PRIVATE SORD_INTERNAL PUBLIC SORD_STATIC)
 
         set_target_properties (sord-static PROPERTIES
             POSITION_INDEPENDENT_CODE ON
@@ -139,18 +127,25 @@ function (_yup_fetch_zix)
 
         add_library (zix-static STATIC)
 
-        file (GLOB_RECURSE zix_sources "${zix_SOURCE_DIR}/src/*.c")
-        list (FILTER zix_sources EXCLUDE REGEX ".*/test/.*|.*_test\\.c$")
-        target_sources (zix-static PRIVATE ${zix_sources})
+        file (GLOB zix_sources "${zix_SOURCE_DIR}/src/*.c")
+        if (WIN32)
+            file (GLOB zix_platform_sources "${zix_SOURCE_DIR}/src/win32/*.c")
+        else()
+            file (GLOB zix_platform_sources "${zix_SOURCE_DIR}/src/posix/*.c")
+            if (APPLE)
+                list (REMOVE_ITEM zix_platform_sources "${zix_SOURCE_DIR}/src/posix/sem_posix.c")
+                list (APPEND zix_platform_sources "${zix_SOURCE_DIR}/src/darwin/sem_darwin.c")
+            else()
+                target_compile_definitions (zix-static PRIVATE _GNU_SOURCE)
+            endif()
+        endif()
+        target_sources (zix-static PRIVATE ${zix_sources} ${zix_platform_sources})
 
         target_include_directories (zix-static PUBLIC
             "$<BUILD_INTERFACE:${zix_SOURCE_DIR}/include>"
             "$<BUILD_INTERFACE:${zix_BINARY_DIR}>")
 
-        target_compile_definitions (zix-static PRIVATE ZIX_STATIC)
-
-        configure_file ("${zix_SOURCE_DIR}/include/zix/config.h.in"
-                        "${zix_BINARY_DIR}/zix/config.h" @ONLY)
+        target_compile_definitions (zix-static PRIVATE ZIX_INTERNAL PUBLIC ZIX_STATIC)
 
         set_target_properties (zix-static PROPERTIES
             POSITION_INDEPENDENT_CODE ON
@@ -170,9 +165,12 @@ function (_yup_fetch_lilv)
         _yup_message (STATUS "Fetching lilv")
 
         _yup_fetch_lv2_sdk()
-        _yup_fetch_zix()
-        _yup_fetch_serd()
         _yup_fetch_sord()
+
+        _yup_fetchcontent_declare (sratom
+            GIT_REPOSITORY https://github.com/drobilla/sratom.git
+            GIT_TAG v0.6.16)
+        FetchContent_MakeAvailable (sratom)
 
         _yup_fetchcontent_declare (lilv
             GIT_REPOSITORY https://github.com/drobilla/lilv.git
@@ -182,9 +180,9 @@ function (_yup_fetch_lilv)
 
         add_library (lilv-static STATIC)
 
-        file (GLOB_RECURSE lilv_sources "${lilv_SOURCE_DIR}/src/*.c")
-        list (FILTER lilv_sources EXCLUDE REGEX ".*/test/.*|.*_test\\.c$")
-        target_sources (lilv-static PRIVATE ${lilv_sources})
+        file (GLOB lilv_sources "${lilv_SOURCE_DIR}/src/*.c")
+        target_sources (lilv-static PRIVATE ${lilv_sources} "${sratom_SOURCE_DIR}/src/sratom.c")
+        target_include_directories (lilv-static PRIVATE "${sratom_SOURCE_DIR}/include")
 
         target_include_directories (lilv-static PUBLIC
             "$<BUILD_INTERFACE:${lilv_SOURCE_DIR}/include>"
@@ -192,20 +190,13 @@ function (_yup_fetch_lilv)
 
         target_link_libraries (lilv-static PUBLIC
             lv2-headers
-            zix-static
-            serd-static
             sord-static)
 
         if (YUP_PLATFORM_POSIX)
             target_link_libraries (lilv-static PUBLIC ${CMAKE_DL_LIBS})
         endif()
 
-        target_compile_definitions (lilv-static PRIVATE
-            LILV_INTERNAL
-            LILV_STATIC)
-
-        configure_file ("${lilv_SOURCE_DIR}/include/lilv/config.h.in"
-                        "${lilv_BINARY_DIR}/lilv/config.h" @ONLY)
+        target_compile_definitions (lilv-static PRIVATE LILV_INTERNAL SRATOM_STATIC PUBLIC LILV_STATIC)
 
         set_target_properties (lilv-static PROPERTIES
             POSITION_INDEPENDENT_CODE ON

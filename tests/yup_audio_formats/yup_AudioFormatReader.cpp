@@ -62,7 +62,7 @@ public:
         for (int ch = 0; ch < channelsToCopy; ++ch)
         {
             if (destChannels[ch] == nullptr)
-                continue;
+                return false;
 
             const auto* source = buffer.getReadPointer (ch) + startSampleInFile;
             auto* destination = destChannels[ch] + startOffsetInDestBuffer;
@@ -227,6 +227,21 @@ TEST (AudioFormatReaderTests, LevelsDoNotIncludeSilenceUnlessPresent)
     EXPECT_FLOAT_EQ (rightMax, -0.75f);
 }
 
+TEST (AudioFormatReaderTests, LevelScansStopAtTheLastAvailableFrame)
+{
+    MockAudioFormatReader reader (1, 4097);
+    reader.buffer.fill (0.25f);
+    reader.buffer.setSample (0, 4096, -0.75f);
+
+    Range<float> levels[] { { 1.0f, 2.0f }, { 1.0f, 2.0f } };
+    reader.readMaxLevels (0, 5000, levels, 2);
+    EXPECT_EQ (levels[0], Range<float> (-0.75f, 0.25f));
+    EXPECT_EQ (levels[1], Range<float>());
+    EXPECT_EQ (4096, reader.searchForLevel (0, 5000, 0.7, 0.8, 1));
+    EXPECT_EQ (-1, reader.searchForLevel (4096, 32, 0.0, 0.0, 1));
+    EXPECT_EQ (-1, reader.searchForLevel (0, 1, 0.0, 1.0, 0));
+}
+
 TEST (AudioFormatReaderTests, LevelSearchCountsSingleHitsAndRunsAcrossChunks)
 {
     MockAudioFormatReader reader (1, 4100);
@@ -296,6 +311,28 @@ TEST (AudioFormatReaderTests, ReadWithStartOffsetInDestinationBuffer)
     EXPECT_FLOAT_EQ (destination.getSample (0, 3), 0.2f);
     EXPECT_FLOAT_EQ (destination.getSample (0, 4), 0.3f);
     EXPECT_FLOAT_EQ (destination.getSample (0, 5), 0.0f);
+}
+
+TEST (AudioFormatReaderTests, SelectsRightChannelWithoutPassingNullStorageToDecoder)
+{
+    MockAudioFormatReader reader (2, 2);
+    fillChannel (reader.buffer, 0, { 0.1f, 0.2f });
+    fillChannel (reader.buffer, 1, { -0.5f, -0.75f });
+    AudioBuffer<float> destination (2, 4);
+    destination.fill (1.0f);
+    ASSERT_TRUE (reader.read (&destination, 1, 2, 0, false, true));
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        EXPECT_FLOAT_EQ (1.0f, destination.getSample (ch, 0));
+        EXPECT_FLOAT_EQ (-0.5f, destination.getSample (ch, 1));
+        EXPECT_FLOAT_EQ (-0.75f, destination.getSample (ch, 2));
+        EXPECT_FLOAT_EQ (1.0f, destination.getSample (ch, 3));
+    }
+
+    AudioBuffer<float> mono (1, 2);
+    ASSERT_TRUE (reader.read (&mono, 0, 2, 0, true, true));
+    EXPECT_FLOAT_EQ (-0.2f, mono.getSample (0, 0));
+    EXPECT_FLOAT_EQ (-0.275f, mono.getSample (0, 1));
 }
 
 TEST (AudioFormatReaderTests, ReadOutOfRangeReturnsFalse)

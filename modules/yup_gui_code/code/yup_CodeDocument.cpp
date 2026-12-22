@@ -253,7 +253,7 @@ public:
         if (document != nullptr)
             return position (newEndLine, newEndIndex);
 
-        return position (startLine, startIndex);
+        return {};
     }
 
 private:
@@ -262,7 +262,7 @@ private:
         return CodeDocument::Position (*document, line, column);
     }
 
-    CodeDocument* document;
+    WeakReference<CodeDocument> document;
     int startLine = 0;
     int startIndex = 0;
     int endLine = 0;

@@ -110,10 +110,14 @@ public:
         buildBusViews();
 
         instance->setPlaybackConfiguration (sampleRate, layout.blockSize);
-        instance->prepareToPlay (AudioSpec (sampleRate, layout.blockSize, jmax (numInputChannels, numWorkChannels)));
         prepared = true;
 
-        startThread (Priority::highest);
+        if (! startThread (Priority::highest))
+        {
+            release();
+            return Result::fail ("Unable to start the plugin bridge audio thread");
+        }
+
         return Result::ok();
     }
 

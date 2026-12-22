@@ -65,6 +65,13 @@ public:
         progressCallCount++;
     }
 
+    void profileFailed (const String& key) override
+    {
+        lastCacheKey = key;
+        ++failureCount;
+    }
+
+    int failureCount = 0;
     String lastCacheKey;
     std::shared_ptr<AudioPeakProfile> lastProfile;
     double lastProgress = 0.0;
@@ -76,6 +83,13 @@ public:
 class AudioPeakProfileCacheTests : public ::testing::Test
 {
 protected:
+    static std::shared_ptr<AudioPeakProfile> makeProfile (int length = 32)
+    {
+        auto profile = std::make_shared<AudioPeakProfile>();
+        EXPECT_TRUE (profile->buildFromBuffer (createCacheTestBuffer (1, length), 1, {}).wasOk());
+        return profile;
+    }
+
     void SetUp() override
     {
         mm = MessageManager::getInstance();
@@ -218,6 +232,84 @@ TEST_F (AudioPeakProfileCacheTests, RequestProfileAsynchronously)
 
     // Give any remaining jobs time to fully complete
     Thread::sleep (50);
+}
+
+TEST_F (AudioPeakProfileCacheTests, DestructionInvalidatesQueuedRunningAndPostedWork)
+{
+    WaitableEvent started, release, drained;
+    std::atomic<bool> queuedBuilderRan { false };
+    ThreadPool pool (1);
+    auto other = std::make_unique<AudioPeakProfileCache>();
+    other->setThreadPool (&pool);
+    other->addListener (listener.get());
+    other->requestProfile ("posted", [] { return makeProfile(); });
+    other->requestProfile ("running", [&]
+    {
+        started.signal();
+        release.wait (5000);
+        return makeProfile();
+    });
+    other->requestProfile ("queued", [&]
+    {
+        queuedBuilderRan = true;
+        return makeProfile();
+    });
+    EXPECT_TRUE (started.wait (5000));
+    EXPECT_NE (nullptr, other->getProfile ("posted"));
+    other.reset();
+    release.signal();
+    pool.addJob ([&] { drained.signal(); });
+    ASSERT_TRUE (drained.wait (5000));
+    runDispatchLoopUntil();
+    EXPECT_FALSE (queuedBuilderRan.load());
+    EXPECT_EQ (0, listener->readyCallCount);
+    EXPECT_EQ (0, listener->failureCount);
+}
+
+TEST_F (AudioPeakProfileCacheTests, CancelledBuildCannotPublishOrRetireItsReplacement)
+{
+    for (const bool succeeds : { false, true })
+    {
+        WaitableEvent started, release, drained;
+        ThreadPool pool (1);
+        cache->setThreadPool (&pool);
+        const String key = succeeds ? "valid" : "failed";
+        cache->requestProfile (key, [&]
+        {
+            started.signal();
+            release.wait (5000);
+            return succeeds ? makeProfile() : nullptr;
+        });
+        EXPECT_TRUE (started.wait (5000));
+        cache->cancelPendingRequests (key);
+        const auto replacement = makeProfile (64);
+        cache->requestProfile (key, [replacement] { return replacement; });
+        release.signal();
+        pool.addJob ([&] { drained.signal(); });
+        ASSERT_TRUE (drained.wait (5000));
+        cache->setThreadPool (nullptr);
+        runDispatchLoopUntil();
+        EXPECT_EQ (replacement, cache->getProfile (key));
+        EXPECT_EQ (replacement, listener->lastProfile);
+    }
+
+    EXPECT_EQ (2, listener->readyCallCount);
+    EXPECT_EQ (0, listener->failureCount);
+}
+
+TEST_F (AudioPeakProfileCacheTests, CancellationInvalidatesAlreadyPostedDelivery)
+{
+    WaitableEvent drained;
+    ThreadPool pool (1);
+    cache->setThreadPool (&pool);
+    cache->requestProfile ("posted", [] { return makeProfile(); });
+    pool.addJob ([&] { drained.signal(); });
+    ASSERT_TRUE (drained.wait (5000));
+    cache->setThreadPool (nullptr);
+    ASSERT_NE (nullptr, cache->getProfile ("posted"));
+    cache->cancelPendingRequests ("posted");
+    runDispatchLoopUntil();
+    EXPECT_EQ (0, listener->readyCallCount);
 }
 
 TEST_F (AudioPeakProfileCacheTests, MemoryCacheHit)
@@ -638,6 +730,7 @@ TEST_F (AudioPeakProfileCacheTests, BuildFunctionReturningNull)
 
     auto retrieved = cache->getProfile (cacheKey);
     EXPECT_EQ (nullptr, retrieved);
+    EXPECT_EQ (1, listener->failureCount);
 }
 
 TEST_F (AudioPeakProfileCacheTests, BuildFunctionThrowing)
@@ -650,17 +743,9 @@ TEST_F (AudioPeakProfileCacheTests, BuildFunctionThrowing)
         return nullptr;
     };
 
-    // Should not crash
-    try
-    {
-        cache->requestProfile (cacheKey, buildFunction, false);
-    }
-    catch (...)
-    {
-        // Expected
-    }
-
-    EXPECT_TRUE (true);
+    EXPECT_THROW (cache->requestProfile (cacheKey, buildFunction, false), std::runtime_error);
+    cache->requestProfile (cacheKey, [] { return makeProfile(); }, false);
+    EXPECT_NE (nullptr, cache->getProfile (cacheKey));
 }
 
 TEST_F (AudioPeakProfileCacheTests, SameCacheKeyDifferentBuildFunctions)

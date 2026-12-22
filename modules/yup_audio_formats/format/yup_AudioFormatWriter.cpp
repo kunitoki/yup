@@ -49,7 +49,7 @@ bool AudioFormatWriter::writeFromAudioReader (AudioFormatReader& reader,
                                               int64 startSample,
                                               int64 numSamplesToRead)
 {
-    if (numChannels <= 0)
+    if (numChannels <= 0 || numSamplesToRead < 0 || numSamplesToRead > readableSamplesFrom (reader, startSample))
         return false;
 
     // The writer consumes numChannels pointers, so channels missing from the reader are cleared
@@ -84,7 +84,13 @@ bool AudioFormatWriter::writeFromAudioSource (AudioSource& source,
                                               int numSamplesToRead,
                                               int samplesPerBlock)
 {
-    AudioBuffer<float> tempBuffer (numChannels, samplesPerBlock);
+    if (numSamplesToRead == 0)
+        return true;
+
+    if (numChannels <= 0 || numSamplesToRead < 0 || samplesPerBlock <= 0)
+        return false;
+
+    AudioBuffer<float> tempBuffer (numChannels, jmin (samplesPerBlock, numSamplesToRead));
 
     while (numSamplesToRead > 0)
     {
@@ -110,6 +116,9 @@ bool AudioFormatWriter::writeFromAudioSampleBuffer (const AudioBuffer<float>& so
                                                     int startSample,
                                                     int numSamples)
 {
+    if (numChannels <= 0 || startSample < 0 || numSamples < 0)
+        return false;
+
     const auto numSourceChannels = source.getNumChannels();
     const auto numSamplesClamped = jmin (numSamples, source.getNumSamples() - startSample);
 
@@ -134,10 +143,10 @@ bool AudioFormatWriter::writeFromFloatArrays (const float* const* channels,
                                               int numChannelsToWrite,
                                               int numSamples)
 {
-    if (numSamples <= 0)
+    if (numSamples == 0)
         return true;
 
-    if (numChannels <= 0)
+    if (numSamples < 0 || numChannels <= 0 || numChannelsToWrite < 0 || (channels == nullptr && numChannelsToWrite > 0))
         return false;
 
     numChannelsToWrite = jmin (numChannelsToWrite, (int) numChannels);
@@ -192,17 +201,19 @@ public:
     {
         const ScopedLock sl (lock);
 
-        if (hasFinished || failed || ! writer)
-            return false;
-
-        const auto scope = fifo.write (numSamples);
-
-        if (scope.blockSize1 + scope.blockSize2 < numSamples)
+        if (hasFinished || failed || ! writer || numSamples < 0 || numSamples > fifo.getFreeSpace())
             return false;
 
         const int numChannels = tempBuffer.getNumChannels();
-        const int bufferSize = (int) fifoBuffer.size() / numChannels;
+        if (numSamples == 0)
+            return true;
 
+        if (numChannels <= 0 || data == nullptr || std::find (data, data + numChannels, nullptr) != data + numChannels)
+            return false;
+
+        // A scoped write commits its entire reservation, even on early return.
+        const auto scope = fifo.write (numSamples);
+        const int bufferSize = tempBuffer.getNumSamples();
         int offset = 0;
 
         if (scope.blockSize1 > 0)
@@ -248,8 +259,9 @@ public:
         if (failed)
             return -1;
 
+        const auto finished = hasFinished.load();
         if (fifo.getNumReady() == 0)
-            return hasFinished ? -1 : 10;
+            return finished ? -1 : 10;
 
         writeNextChunk();
         return failed ? -1 : 0;
@@ -264,7 +276,7 @@ private:
         const auto scope = fifo.read (numToWrite);
 
         const int numChannels = tempBuffer.getNumChannels();
-        const int bufferSize = (int) fifoBuffer.size() / numChannels;
+        const int bufferSize = tempBuffer.getNumSamples();
 
         int offset = 0;
 
@@ -457,27 +469,14 @@ void AudioFormatWriter::WriteHelper::writeInt24 (void* dest, const void* src, in
 
 void AudioFormatWriter::WriteHelper::writeInt32 (void* dest, const void* src, int numSamples, bool littleEndian) noexcept
 {
-    const auto* source = static_cast<const float*> (src);
-    auto* destination = static_cast<uint32*> (dest);
+    using Source = AudioData::Pointer<AudioData::Float32, AudioData::NativeEndian, AudioData::NonInterleaved, AudioData::Const>;
+    using Little = AudioData::Pointer<AudioData::Int32, AudioData::LittleEndian, AudioData::NonInterleaved, AudioData::NonConst>;
+    using Big = AudioData::Pointer<AudioData::Int32, AudioData::BigEndian, AudioData::NonInterleaved, AudioData::NonConst>;
 
     if (littleEndian)
-    {
-        for (int i = 0; i < numSamples; ++i)
-        {
-            const auto clampedValue = jlimit (-1.0f, 1.0f, source[i]);
-            const auto intValue = static_cast<uint32> (clampedValue * 2147483647.0f);
-            destination[i] = ByteOrder::swapIfBigEndian (intValue);
-        }
-    }
+        Little (dest).convertSamples (Source (src), numSamples);
     else
-    {
-        for (int i = 0; i < numSamples; ++i)
-        {
-            const auto clampedValue = jlimit (-1.0f, 1.0f, source[i]);
-            const auto intValue = static_cast<uint32> (clampedValue * 2147483647.0f);
-            destination[i] = ByteOrder::swapIfLittleEndian (intValue);
-        }
-    }
+        Big (dest).convertSamples (Source (src), numSamples);
 }
 
 void AudioFormatWriter::WriteHelper::writeFloat32 (void* dest, const void* src, int numSamples, bool littleEndian) noexcept

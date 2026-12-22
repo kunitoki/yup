@@ -695,7 +695,7 @@ void FilterDesigner<CoeffType>::designFIRHighpass (
 
     // Generate lowpass first
     numCoefficients = nextOdd (numCoefficients);
-    designFIRLowpass (coefficients, numCoefficients, cutoffFreq, sampleRate, windowType);
+    designFIRLowpass (coefficients, numCoefficients, cutoffFreq, sampleRate, windowType, windowParameter);
 
     // Convert to highpass using spectral inversion
     const int center = (numCoefficients - 1) / 2;
@@ -783,7 +783,7 @@ void FilterDesigner<CoeffType>::designFIRBandstop (
 
     // Generate bandpass first
     numCoefficients = nextOdd (numCoefficients);
-    designFIRBandpass (coefficients, numCoefficients, lowCutoffFreq, highCutoffFreq, sampleRate, windowType);
+    designFIRBandpass (coefficients, numCoefficients, lowCutoffFreq, highCutoffFreq, sampleRate, windowType, windowParameter);
 
     // Convert to bandstop using spectral inversion
     const int center = (numCoefficients - 1) / 2;

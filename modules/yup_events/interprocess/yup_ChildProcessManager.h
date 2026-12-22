@@ -62,7 +62,7 @@ class YUP_API ChildProcessManager final : private DeletedAtShutdown
 {
 public:
 #ifndef DOXYGEN
-    YUP_DECLARE_SINGLETON_SINGLETHREADED_MINIMAL (ChildProcessManager)
+    YUP_DECLARE_SINGLETON (ChildProcessManager, false)
 #endif
 
     /** Creates a new ChildProcess and starts it with the provided arguments.
@@ -81,8 +81,10 @@ public:
         if (! p->start (std::forward<Args> (args)...))
             return nullptr;
 
+        const ScopedLock sl (processLock);
         processes.insert (p);
-        timer.startTimer (1000);
+        if (processes.size() == 1)
+            timer.startTimer (1000);
 
         return p;
     }
@@ -111,6 +113,7 @@ private:
 
     void checkProcesses();
 
+    CriticalSection processLock;
     std::set<std::shared_ptr<ChildProcess>> processes;
     detail::CallbackListenerList<ChildProcess*> listeners;
     TimedCallback timer { [this]

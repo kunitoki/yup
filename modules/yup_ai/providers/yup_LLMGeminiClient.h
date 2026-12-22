@@ -56,6 +56,7 @@ protected:
     String buildStreamingPayload (const Request& request) const override;
     LLMResponse parseResponse (const var& json) const override;
     LLMResponse parseChunk (const var& json) const override;
+    bool isStreamComplete (const var& event) const override;
 };
 
 } // namespace yup

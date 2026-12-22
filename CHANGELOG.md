@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- Fixed `yup_ai` streaming requests, repeated or missing text, and incomplete streams reporting success. Imported MCP tools now report disconnection after client destruction, and handler exceptions no longer stop the server.
+- Fixed `JavascriptEngine` interruption from another thread, integer overflow, shift and operator precedence, repeated assignment side effects and incorrect array and string method defaults.
 - Fixed `yup_simd` losing precision at affine batch boundaries, raising spurious division exceptions in partial registers and returning incorrect correlation, RMS, magnitude or mid/side values for extreme inputs.
 - Fixed `YAML` converting identifiers such as `_123` to numbers, rejecting flow anchors and misreading comments around nested values and aliases.
 - Fixed `DataTree` rollback on move assignment after failed validation and undo of overlapping property edits. `UndoManager` now skips failed steps on subsequent undo and redo, and keeps the latest name for an empty step.
@@ -35,12 +37,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed failed file replacements overwriting existing data, short stream reads, invalid seeks and buffering of non-seekable sources.
 - Fixed `MemoryBlock` moves, range clipping and hex parsing, and corrected fixed-array and JSON `var` deserialization.
 
-### DSP
-
-- `FFTProcessor` now supports power-of-two transforms up to 1,048,576 samples.
-
 ### Graphics
 
+- Fixed scene asset callbacks continuing after document teardown or model replacement, and reverse looping clips starting on the wrong pose.
+- Fixed animation exports ignoring the in-point, GIF timing and replacement, missed loop callbacks, ping-pong overshoot and completion, and progress exceeding 100%.
 - **Breaking**: `yup_image_formats` provides image I/O without graphics. C++ and Python readers return `ReadResult` with pixels and optional metadata instead of `Image`. Pass these separately to `writeImage()` or `Image::fromPixelData()`.
 - Fixed live render and compute passes losing their frame on moves. Passes without draws now honor secondary color clears, stencil clears and multisample resolves.
 - Fixed shader cache keys confusing separators in paths and defines with option boundaries. Shader bundles now reject duplicate stages at compile time, handle short reads and preserve existing files on failed saves.
@@ -48,9 +48,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed `Graphics::SavedState` losing restores on move assignment or popping an unsaved state when constructed directly. Fixed singular clip queries, empty fitted draws, invalid layer sizes and false success from `commitToImage()`.
 - Fixed recursive `Scene` destruction callbacks releasing entities twice and attachment callbacks invalidating node references.
 - **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.
+- The YDSP demo pairs 13 instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
 
 ### UI
 
+- Fixed dangling `CodeDocument` references in shared undo history and tokenizers, stale editor state after switching documents, read-only undo shortcuts and partial UTF-8 regex captures.
 - Fixed stepper readouts for fractional range starts and large whole values.
 - Fixed file chooser save names, overwrite prompts, iOS staging, Android reopening and partial web imports. Requesting the unsupported non-native browser now cancels instead of opening a native dialog.
 - Fixed blocking `NativeMessageBox::show()` calls and Linux dialog failures being reported as OK.
@@ -66,6 +68,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Audio
 
+- Fixed waveform cache cancellation, stale thumbnails, failed builds and peak sizing for long recordings. Fixed MIDI keyboard channel filtering and held notes across input changes and destruction. `AudioDeviceManagerPanel` and `AudioDeviceManagerWindow` can now hide the MIDI section.
+- Fixed `AudioGraphProcessor` losing sidechains, publishing staged edits on latency changes, flushing stale plans and rendering released, suspended or busy nodes. Fixed compensation across missing output channels and rejected overflowing delays.
+- Fixed stuck MPE notes after zone changes and controller resets, overlapping pedal holds, expression on sustained notes and incorrect zone boundaries.
+- Fixed rejected `ThreadedWriter` blocks queuing stale samples, invalid offline write ranges, and signed 32-bit PCM conversion. Audio reads now reject overruns consistently and level scans stop at the known file end.
+- Fixed minimum and resized fractional delays, single-sample windows, window defaults and ignored FIR shape parameters. Corrected BS.1770 K-weighting and kept weighted RMS from inflating sample peaks.
 - Moved `yup_cmajor` to the [marketplace](https://kunitoki.github.io/yup-marketplace/#/module/cmajor) as `cmajor`. Use `yup add cmajor`, `<cmajor/cmajor.h>` and `cmajor_add_patch`.
 - Removed the Bela audio and MIDI backend and its device factory.
 - Fixed early automation, CLAP modulation overwriting stored values and shared parameter routing. `SpectralBridge` now preserves startup audio, respects frame timing and replaces processor controls cleanly.
@@ -74,12 +81,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed lost seeks and loop position overflow in `MemoryAudioSource`, and dropped samples when `ResamplingAudioSource` grows its buffer.
 - Fixed `Synthesiser` dispatching MIDI outside the render region, releasing held notes on sostenuto release and clearing sustain on unrelated channels.
 
-### Graphics
-
-- The YDSP demo pairs 13 instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
-
 ### DSP
 
+- `FFTProcessor` now supports power-of-two transforms up to 1,048,576 samples.
 - YDSP: import built-in `std.*` modules for math, synthesis, MIDI and convolution without copying example files or editing project manifests.
 - YDSP: retain explicitly marked scalar and array state across compatible hot reloads in the player, graphics editor and embedded hosts.
 - YDSP: regenerate bundles and C11 patches for language 5, runtime and native ABI 3, kernel ABI 2 and codegen revision 15. Check compatibility with `yup_dsp_compiler --version` and `--inspect`. Saving to the same path now replaces the previous bundle.
@@ -89,6 +93,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - YDSP: schedule and cancel events from patches and hosts, handle bounded SysEx and UMP packets, target overlapping notes by `noteId`, change transport mid-block and use mixed-rate voice banks and feedback. Automate oversampled nodes at host-frame offsets, package project samples in version 4 bundles, apply short FIR responses, inspect graphs and C11 generation reports, replay offline renders with transport and use definitions, references and signature help in the editor. Browser hosts must prepare kernels in the rendering realm before playback.
 - YDSP: corrected explicit `fma` rounding without hardware FMA, fixed processor selection in imported graph algebra, and initialized every repeated processor instance. Corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power.
 - YDSP: opt into eight-lane C11 kernels with `C11_TARGET avx2` on AVX2 deployments. Native and Wasm kernels inline `copysign`. Faster strict SIMD `sin` and `cos` for wrapped phases and paired scalar calls in the native JIT. Both math modes skip per-sample updates for settled crossfade controls, including on Wasm. With `fastMath`, JIT and generated C11 use a faster bounded sine, reuse interleaved scalar and SIMD `sin`/`cos` pairs, and preserve rounding through scaled delay calculations feeding `floor`. Fixed imported constants and block-dependent feedback rounding.
+
+### Python Bindings
+
+- Fixed script scopes and tracebacks, failed runtime replacements, lost 64-bit integers and empty arrays, and a deadlock when stopping an MCP server during a Python callback.
 
 ---
 
@@ -104,6 +112,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Plugins
 
+- Fixed scan cancellation from callbacks, duplicate bridge preparation, stale playback settings, lost sidechains in double precision and VST3 rendering after failed activation.
+- Fixed rendering while suspended, duplicate VST3 preparation, AUv3 short blocks and reset, LV2 hosting, and LV2 MIDI output and automation timing.
 - Added reactive editor updates with `ParameterChangeQueue` and `AudioParameterAttachment`, including shared parameters and multiple editors. The RETRACE example now refreshes parameter-driven panels only when dirty instead of polling them every frame.
 - Added `GenericAudioProcessorEditor` to `yup_audio_gui`: an editor with a row for each parameter of a processor, for processors without one of their own.
 - Fixed embedded plugin editors on macOS ignoring host window resizes, appearing offset until the first resize, covering host UI in CLAP, and leaving an empty window on the desktop when removed: the editor window now follows a placeholder view the host lays out like any embedded plugin view.

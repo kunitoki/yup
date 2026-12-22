@@ -172,6 +172,7 @@ MidiKeyboardComponent::MidiKeyboardComponent (MidiKeyboardState& stateToUse, Ori
 MidiKeyboardComponent::~MidiKeyboardComponent()
 {
     getActiveState().removeListener (this);
+    resetAnyKeysInUse();
 }
 
 //==============================================================================
@@ -209,11 +210,8 @@ void MidiKeyboardComponent::setMidiChannel (int midiChannelNumber)
 
 void MidiKeyboardComponent::setMidiChannelsToDisplay (int midiChannelMask)
 {
-    if (midiInChannelMask != midiChannelMask)
-    {
-        midiInChannelMask = midiChannelMask;
+    if (midiInChannelMask.exchange (midiChannelMask) != midiChannelMask)
         repaint();
-    }
 }
 
 void MidiKeyboardComponent::setOctaveForMiddleC (int octaveNumber)
@@ -550,7 +548,7 @@ bool MidiKeyboardComponent::keyUp (const KeyPress& key, const Point<float>&)
 
 bool MidiKeyboardComponent::handleNoteKey (const KeyPress& key, bool isDown)
 {
-    if (const auto modifiers = key.getModifiers(); isDown && (modifiers.isCommandDown() || modifiers.isControlDown()))
+    if (const auto modifiers = key.getModifiers(); isDown && (! isEnabled() || modifiers.isCommandDown() || modifiers.isControlDown()))
         return false;
 
     auto midiNote = getMidiNoteForKey (key);
@@ -839,12 +837,14 @@ void MidiKeyboardComponent::repaintNote (int midiNoteNumber)
 
 void MidiKeyboardComponent::sendNoteOn (int midiNoteNumber, float noteVelocity)
 {
-    getActiveState().noteOn (midiChannel, midiNoteNumber, noteVelocity);
+    if (! isNoteHeld (midiNoteNumber))
+        getActiveState().noteOn (midiChannel, midiNoteNumber, noteVelocity);
 }
 
 void MidiKeyboardComponent::sendNoteOff (int midiNoteNumber, float noteVelocity)
 {
-    getActiveState().noteOff (midiChannel, midiNoteNumber, noteVelocity);
+    if (! isNoteHeld (midiNoteNumber))
+        getActiveState().noteOff (midiChannel, midiNoteNumber, noteVelocity);
 }
 
 void MidiKeyboardComponent::updateNoteUnderMouse (Point<float> pos, bool isDown, int pointerSlot)
@@ -867,13 +867,13 @@ void MidiKeyboardComponent::updateNoteUnderMouse (Point<float> pos, bool isDown,
     if (oldNoteDown == newNoteDown)
         return;
 
-    // A note shared by several pointers sounds once, and stops when the last one leaves it
+    // Exclude this pointer while checking whether another input holds either note.
     pointerDownNotes[(size_t) pointerSlot] = -1;
 
-    if (oldNoteDown >= 0 && ! isNoteHeldByPointer (oldNoteDown))
+    if (oldNoteDown >= 0)
         sendNoteOff (oldNoteDown, eventVelocity);
 
-    if (newNoteDown >= 0 && ! isNoteHeldByPointer (newNoteDown))
+    if (newNoteDown >= 0)
         sendNoteOn (newNoteDown, eventVelocity);
 
     pointerDownNotes[(size_t) pointerSlot] = newNoteDown;
@@ -893,9 +893,10 @@ void MidiKeyboardComponent::updateNoteUnderMouse (const MouseEvent& e, bool isDo
     updateNoteUnderMouse (e.getPosition(), isDown, pointerSlot);
 }
 
-bool MidiKeyboardComponent::isNoteHeldByPointer (int midiNoteNumber) const
+bool MidiKeyboardComponent::isNoteHeld (int midiNoteNumber) const
 {
-    return std::find (pointerDownNotes.begin(), pointerDownNotes.end(), midiNoteNumber) != pointerDownNotes.end();
+    return keyDownNotes.contains (midiNoteNumber)
+        || std::find (pointerDownNotes.begin(), pointerDownNotes.end(), midiNoteNumber) != pointerDownNotes.end();
 }
 
 void MidiKeyboardComponent::resetAnyKeysInUse()
@@ -904,7 +905,7 @@ void MidiKeyboardComponent::resetAnyKeysInUse()
     {
         const auto note = std::exchange (noteDown, -1);
 
-        if (note >= 0 && ! isNoteHeldByPointer (note))
+        if (note >= 0)
             sendNoteOff (note, velocity);
     }
 
@@ -916,10 +917,8 @@ void MidiKeyboardComponent::resetAnyKeysInUse()
 
 void MidiKeyboardComponent::releaseKeyPressNotes()
 {
-    for (auto noteDown : keyDownNotes)
+    for (auto noteDown : std::exchange (keyDownNotes, {}))
         sendNoteOff (noteDown, 0.0f);
-
-    keyDownNotes.clear();
 }
 
 void MidiKeyboardComponent::updateShadowNoteUnderMouse (const MouseEvent& e)

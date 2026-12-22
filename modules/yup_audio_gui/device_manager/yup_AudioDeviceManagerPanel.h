@@ -37,7 +37,9 @@ class YUP_API AudioDeviceManagerPanel : public Component
 {
 public:
     //==============================================================================
-    explicit AudioDeviceManagerPanel (AudioDeviceManager& manager);
+    /** Pass false for showMidiSection to omit MIDI controls and leave the
+        manager's MIDI inputs and default output untouched. */
+    explicit AudioDeviceManagerPanel (AudioDeviceManager& manager, bool showMidiSection = true);
 
     //==============================================================================
     /** Creates a MidiDeviceListConnection that keeps the MIDI device list in sync.
@@ -45,7 +47,8 @@ public:
         The caller must hold the returned connection for as long as automatic
         refresh is desired. Destroying the connection stops notifications.
         AudioDeviceManagerWindow does this automatically; call it yourself when
-        embedding the panel directly.
+        embedding the panel directly. Returns an inactive connection if the
+        MIDI section is hidden.
     */
     MidiDeviceListConnection makeMidiDeviceListConnection();
 
@@ -90,8 +93,6 @@ private:
     Rectangle<float> getCardBounds() const;
 
     static constexpr float margin = 8.0f;
-    static constexpr int numFixedItems = 9;
-    static constexpr int numGaps = 8;
     static constexpr float cornerRadius = 10.0f;
     static constexpr float shadowInsetSides = 24.0f;
     static constexpr float shadowInsetTop = 16.0f;
@@ -110,7 +111,7 @@ private:
     ChannelSection outputChannelSection;
     ChannelSection inputChannelSection;
     RateBufferSelector rateBufferSelector;
-    MidiSection midiSection;
+    std::optional<MidiSection> midiSection;
     TextButton closeButton;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioDeviceManagerPanel)

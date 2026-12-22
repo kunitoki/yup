@@ -167,16 +167,19 @@ public:
     void scanDefaultsAsync (ScanCallback callback);
 
     /**
-        Attempts to stop queued or running asynchronous scans.
+        Cancels queued scans and waits for running scans to finish. From a scan
+        callback, requests cancellation without waiting for other callbacks.
     */
     void cancelPendingScans();
 
 private:
+    void enqueueScan (std::optional<FileSearchPath> searchPath, ScanCallback callback);
+
     std::vector<std::unique_ptr<AudioPluginFormat>> formats;
     std::shared_ptr<AudioPluginDatabase> database;
     std::optional<OutOfProcessOptions> outOfProcessOptions;
     CriticalSection inProcessScanLock;
-    ThreadPool backgroundScanPool;
+    std::unique_ptr<ThreadPool> backgroundScanPool;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioPluginScanner)
 };

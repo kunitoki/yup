@@ -38,6 +38,8 @@ namespace yup
     - Files > 1B samples: 1024 samples per peak
 
     Aggregation levels (16x, 256x, 4096x) are pre-computed for optimal zoomed-out performance.
+    Factors below two are ignored. Each level must fit the profile format's signed
+    32-bit sample indices and byte count per channel array.
 
     @see AudioPeakProfileCache, AudioThumbnail
 */
@@ -76,7 +78,7 @@ public:
     /** Builds a peak profile from an audio format reader.
 
         This method is more efficient for large files as it doesn't require loading
-        the entire audio into memory.
+        the entire audio into memory. Readers longer than INT_MAX samples are rejected.
 
         @param reader               The audio format reader
         @param baseResolution       Number of samples per base-level peak
@@ -107,7 +109,7 @@ public:
 
         @param channel           The channel index (0-based)
         @param aggregationLevel  The aggregation level (0 = base, 1+ = aggregated)
-        @returns                 Reference to the ChannelPeaks for the specified channel/level
+        @returns                 The requested peaks or an empty set for an invalid channel or level
     */
     const ChannelPeaks& getChannelPeaks (int channel, int aggregationLevel = 0) const;
 
@@ -125,7 +127,7 @@ public:
 
         @param sampleRange       The range of samples
         @param aggregationLevel  The aggregation level
-        @returns                 The corresponding range of peak indices
+        @returns                 The corresponding peak indices clipped to the available samples
     */
     Range<int> getPeakRangeForSamples (Range<int> sampleRange, int aggregationLevel) const;
 
@@ -184,13 +186,18 @@ public:
 
 private:
     //==============================================================================
+    static constexpr int maxChannels = 1024;
+    static constexpr int maxLevels = 64;
+    static constexpr int maxPeaks = std::numeric_limits<int>::max() / static_cast<int> (sizeof (float));
+
     struct Level
     {
         int aggregationFactor = 1;
         std::vector<ChannelPeaks> channelPeaks;
     };
 
-    void computeAggregatedLevel (int sourceLevelIndex, int aggregationFactor);
+    Result finishBuild (Level baseLevel, const std::vector<int>& factors, const std::function<bool (double)>& progress);
+    void computeAggregatedLevel (int aggregationFactor);
     void writeToStream (OutputStream& stream) const;
     Result readFromStream (InputStream& stream);
     void clear();

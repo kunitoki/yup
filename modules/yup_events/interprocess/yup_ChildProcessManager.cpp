@@ -41,23 +41,29 @@ namespace yup
 
 void ChildProcessManager::checkProcesses()
 {
-    for (auto it = processes.begin(); it != processes.end();)
-    {
-        auto processPtr = *it;
+    std::vector<std::shared_ptr<ChildProcess>> exited;
 
-        if (! processPtr->isRunning())
+    {
+        const ScopedLock sl (processLock);
+
+        for (auto it = processes.begin(); it != processes.end();)
         {
-            listeners.call (processPtr.get());
+            if ((*it)->isRunning())
+            {
+                ++it;
+                continue;
+            }
+
+            exited.push_back (*it);
             it = processes.erase (it);
         }
-        else
-        {
-            ++it;
-        }
+
+        if (processes.empty())
+            timer.stopTimer();
     }
 
-    if (processes.empty())
-        timer.stopTimer();
+    for (const auto& process : exited)
+        listeners.call (process.get());
 }
 
 YUP_IMPLEMENT_SINGLETON (ChildProcessManager)

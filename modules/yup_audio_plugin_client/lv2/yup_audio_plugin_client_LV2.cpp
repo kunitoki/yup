@@ -140,6 +140,7 @@ public:
 
     URID (atom_Float, LV2_ATOM__Float);
     URID (atom_Int, LV2_ATOM__Int);
+    URID (atom_URID, LV2_ATOM__URID);
     URID (atom_Long, LV2_ATOM__Long);
     URID (atom_Double, LV2_ATOM__Double);
     URID (atom_Bool, LV2_ATOM__Bool);
@@ -205,13 +206,13 @@ static void midiBufferToAtomSequence (const MidiBuffer& midi, LV2_Atom_Forge* fo
 {
     for (const auto& meta : midi)
     {
-        const auto& msg = meta.getMessage();
-        const auto data = msg.getRawData();
-        const auto size = msg.getRawDataSize();
+        const auto size = static_cast<uint32_t> (meta.numBytes);
+        if (sizeof (LV2_Atom_Event) + lv2_atom_pad_size (size) > forge->size - forge->offset)
+            break;
 
         lv2_atom_forge_frame_time (forge, static_cast<int64_t> (meta.samplePosition));
-        lv2_atom_forge_atom (forge, static_cast<uint32_t> (size), midiEventUrid);
-        lv2_atom_forge_write (forge, data, static_cast<uint32_t> (size));
+        lv2_atom_forge_atom (forge, size, midiEventUrid);
+        lv2_atom_forge_write (forge, meta.data, size);
     }
 }
 
@@ -231,6 +232,7 @@ public:
         YUP_MODULE_DBG (PLUGIN_CLIENT_LV2, "instantiate requested: sampleRate=" << String (sampleRate) << ", bundlePath=" << String (bundlePath != nullptr ? bundlePath : "<null>"));
 
         processFeatures (features);
+        lv2_atom_forge_init (&outputForge, &urids.map);
 
         processor.reset (yup::createPluginProcessorForWrapper (yup::AudioPluginWrapperType::lv2, ::YUP_AUDIO_PLUGIN_CREATE_FUNCTION));
         jassert (processor != nullptr);
@@ -386,15 +388,7 @@ public:
                                              { inputBusViews.data(), inputBusViews.size() },
                                              { outputBusViews.data(), outputBusViews.size() } };
 
-        {
-            const CriticalSection::ScopedTryLockType lock (processor->getProcessLock());
-
-            // The outputs are copied from the processing buffer below, so silence has to be written there
-            if (lock.isLocked() && ! processor->isSuspended())
-                processAudioBlock (*processor, context, isBypassed || processorBypass.isBypassed());
-            else
-                audioBuffer.clear();
-        }
+        processAudioBlock (*processor, context, isBypassed || processorBypass.isBypassed());
 
         // Copy audio outputs
         for (int ch = 0; ch < numOutputChannels; ++ch)
@@ -408,7 +402,7 @@ public:
         }
 
         // Write output atom sequence
-        writeOutputSequence (numSamples);
+        writeOutputSequence();
 
         // Write latency
         if (latencyPort != nullptr)
@@ -560,15 +554,10 @@ private:
                     };
                     lv2_atom_object_query (obj, query);
 
-                    if (propertyAtom != nullptr && propertyAtom->type == urids.atom_Int)
+                    if (propertyAtom != nullptr && propertyAtom->size == sizeof (LV2_URID)
+                        && (propertyAtom->type == urids.atom_URID || propertyAtom->type == urids.atom_Int))
                     {
-                        // Deprecated patch:Set with URID
-                        const auto urid = reinterpret_cast<const LV2_Atom_Int*> (propertyAtom)->body;
-                        handleParameterSet (urid, valueAtom, 0);
-                    }
-                    else if (propertyAtom != nullptr && propertyAtom->type == urids.mapUri (LV2_ATOM__URID))
-                    {
-                        const auto urid = reinterpret_cast<const LV2_Atom_Int*> (propertyAtom)->body;
+                        const auto urid = reinterpret_cast<const LV2_Atom_URID*> (propertyAtom)->body;
                         handleParameterSet (urid, valueAtom, sampleOffset);
                     }
                 }
@@ -598,8 +587,12 @@ private:
         if (params[paramIndex]->isReadOnly())
             return;
 
-        if (const auto value = readAtomNumber (valueAtom))
-            params[paramIndex]->setValue (static_cast<float> (*value));
+        if (const auto value = readAtomNumber (valueAtom); value && std::isfinite (static_cast<float> (*value)))
+        {
+            const auto& param = params[paramIndex];
+            param->setValue (static_cast<float> (*value));
+            parameterChanges.addChange (paramIndex, param->getNormalizedValue(), sampleOffset);
+        }
     }
 
     std::optional<double> readAtomNumber (const LV2_Atom* atom) const
@@ -669,19 +662,19 @@ private:
         playHead.setPosition (lastPosition);
     }
 
-    void writeOutputSequence (uint32_t numSamples)
+    void writeOutputSequence()
     {
         if (outputSequence == nullptr)
             return;
 
-        LV2_Atom_Forge forge;
-        lv2_atom_forge_init (&forge, &urids.map);
+        auto& forge = outputForge;
         lv2_atom_forge_set_buffer (&forge,
                                    reinterpret_cast<uint8_t*> (outputSequence),
-                                   outputSequence->atom.size);
+                                   sizeof (LV2_Atom) + outputSequence->atom.size);
 
         LV2_Atom_Forge_Frame seqFrame;
-        lv2_atom_forge_sequence_head (&forge, &seqFrame, 0);
+        if (! lv2_atom_forge_sequence_head (&forge, &seqFrame, 0))
+            return;
 
         // Write parameter change events
         const auto& params = processor->getParameters();
@@ -692,6 +685,11 @@ private:
 
             if (currentValue != lastSentValues[static_cast<int> (i)])
             {
+                constexpr auto patchSize = sizeof (LV2_Atom_Event) + sizeof (LV2_Atom_Object_Body)
+                                         + 2 * (sizeof (LV2_Atom_Property_Body) + 8);
+                if (forge.size - forge.offset < patchSize)
+                    break;
+
                 lastSentValues[static_cast<int> (i)] = currentValue;
 
                 lv2_atom_forge_frame_time (&forge, 0);
@@ -700,7 +698,7 @@ private:
                 lv2_atom_forge_object (&forge, &objFrame, 0, urids.patch_Set);
 
                 lv2_atom_forge_key (&forge, urids.patch_property);
-                lv2_atom_forge_int (&forge, indexToParamUrid[static_cast<int> (i)]);
+                lv2_atom_forge_urid (&forge, indexToParamUrid[static_cast<int> (i)]);
 
                 lv2_atom_forge_key (&forge, urids.patch_value);
                 lv2_atom_forge_float (&forge, currentValue);
@@ -709,11 +707,9 @@ private:
             }
         }
 
-        // Write MIDI output events
-        midiBufferToAtomSequence (midiOutputEvents, &forge, urids.midi_MidiEvent);
-
         // Write state change notification
-        if (shouldSendStateChange.exchange (false))
+        if (forge.size - forge.offset >= sizeof (LV2_Atom_Event) + sizeof (LV2_Atom_Object_Body)
+            && shouldSendStateChange.exchange (false))
         {
             lv2_atom_forge_frame_time (&forge, 0);
 
@@ -721,6 +717,9 @@ private:
             lv2_atom_forge_object (&forge, &objFrame, 0, urids.state_StateChanged);
             lv2_atom_forge_pop (&forge, &objFrame);
         }
+
+        if (processor->producesMidi())
+            midiBufferToAtomSequence (midiEvents, &forge, urids.midi_MidiEvent);
 
         lv2_atom_forge_pop (&forge, &seqFrame);
     }
@@ -742,7 +741,7 @@ public:
 
     std::unique_ptr<AudioProcessor> processor;
     MidiBuffer midiEvents;
-    MidiBuffer midiOutputEvents;
+    LV2_Atom_Forge outputForge {};
     AudioBuffer<float> audioBuffer { 0, 0 };
     ParameterChangeBuffer parameterChanges;
 
@@ -828,16 +827,16 @@ public:
 
         const auto base64 = data.toBase64Encoding();
 
-        store (handle,
-               self->stateUrid,
-               base64.toRawUTF8(),
-               base64.getNumBytesAsUTF8() + 1,
-               self->urids.atom_String,
-               LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
+        const auto status = store (handle,
+                                   self->stateUrid,
+                                   base64.toRawUTF8(),
+                                   base64.getNumBytesAsUTF8() + 1,
+                                   self->urids.atom_String,
+                                   LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
 
         YUP_MODULE_DBG (PLUGIN_CLIENT_LV2, "state save completed: processorBytes=" << String (static_cast<int64> (processorState.getSize())) << ", wrapperBytes=" << String (static_cast<int64> (data.getSize())) << ", bypassed=" << String (self->isBypassed ? "true" : "false"));
 
-        return LV2_STATE_SUCCESS;
+        return status;
     }
 
     static LV2_State_Status stateRestore (LV2_State_Handle instance,

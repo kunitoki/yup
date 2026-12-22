@@ -156,8 +156,8 @@ public:
     /** Creates an empty document that uses an externally provided undo manager.
 
         The passed-in manager is shared and its history is NOT cleared when this
-        document is destroyed — the caller owns its lifetime and is responsible
-        for clearing it once no live document (or pending action) references it.
+        document is destroyed. Undo and redo discard edits to destroyed documents
+        while preserving other edits in the same transaction.
 
         @param undoManagerToUse The undo manager to use.
     */
@@ -321,6 +321,7 @@ private:
     UndoManager::Ptr undoManager;
     bool ownsUndoManager = true;
 
+    YUP_DECLARE_WEAK_REFERENCEABLE (CodeDocument)
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CodeDocument)
 };
 

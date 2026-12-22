@@ -68,8 +68,7 @@ struct YUP_API MPENote
     //==============================================================================
     /** Constructor.
 
-        @param midiChannel    The MIDI channel of the note, between 2 and 15.
-                              (Channel 1 and channel 16 can never be note channels in MPE).
+        @param midiChannel    The MIDI channel of the note, between 1 and 16.
 
         @param initialNote    The MIDI note number, between 0 and 127.
 
@@ -178,7 +177,7 @@ struct YUP_API MPENote
 
         @see getFrequencyInHertz
     */
-    double totalPitchbendInSemitones;
+    double totalPitchbendInSemitones = 0.0;
 
     /** Current key state. Indicates whether the note key is currently down (pressed)
         and/or the note is sustained (by a sustain or sostenuto pedal).

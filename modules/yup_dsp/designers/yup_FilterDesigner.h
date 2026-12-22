@@ -640,8 +640,13 @@ public:
         int numCoefficients,
         CoeffType cutoffFreq,
         double sampleRate,
-        WindowType windowType = WindowType::hann,
-        CoeffType windowParameter = CoeffType (8)) noexcept;
+        WindowType windowType = WindowType::hann) noexcept
+    {
+        designFIRLowpass (coefficients, numCoefficients, cutoffFreq, sampleRate, windowType, WindowFunctions<CoeffType>::getDefaultParameter (windowType));
+    }
+
+    /** Designs a lowpass with an explicit window shape parameter. */
+    static void designFIRLowpass (std::vector<CoeffType>& coefficients, int numCoefficients, CoeffType cutoffFreq, double sampleRate, WindowType windowType, CoeffType windowParameter) noexcept;
 
     /**
         Designs FIR highpass filter coefficients using windowed sinc method.
@@ -658,8 +663,13 @@ public:
         int numCoefficients,
         CoeffType cutoffFreq,
         double sampleRate,
-        WindowType windowType = WindowType::hann,
-        CoeffType windowParameter = CoeffType (8)) noexcept;
+        WindowType windowType = WindowType::hann) noexcept
+    {
+        designFIRHighpass (coefficients, numCoefficients, cutoffFreq, sampleRate, windowType, WindowFunctions<CoeffType>::getDefaultParameter (windowType));
+    }
+
+    /** Designs a highpass with an explicit window shape parameter. */
+    static void designFIRHighpass (std::vector<CoeffType>& coefficients, int numCoefficients, CoeffType cutoffFreq, double sampleRate, WindowType windowType, CoeffType windowParameter) noexcept;
 
     /**
         Designs FIR bandpass filter coefficients using windowed sinc method.
@@ -678,8 +688,13 @@ public:
         CoeffType lowCutoffFreq,
         CoeffType highCutoffFreq,
         double sampleRate,
-        WindowType windowType = WindowType::hann,
-        CoeffType windowParameter = CoeffType (8)) noexcept;
+        WindowType windowType = WindowType::hann) noexcept
+    {
+        designFIRBandpass (coefficients, numCoefficients, lowCutoffFreq, highCutoffFreq, sampleRate, windowType, WindowFunctions<CoeffType>::getDefaultParameter (windowType));
+    }
+
+    /** Designs a bandpass with an explicit window shape parameter. */
+    static void designFIRBandpass (std::vector<CoeffType>& coefficients, int numCoefficients, CoeffType lowCutoffFreq, CoeffType highCutoffFreq, double sampleRate, WindowType windowType, CoeffType windowParameter) noexcept;
 
     /**
         Designs FIR bandstop filter coefficients using windowed sinc method.
@@ -698,8 +713,13 @@ public:
         CoeffType lowCutoffFreq,
         CoeffType highCutoffFreq,
         double sampleRate,
-        WindowType windowType = WindowType::hann,
-        CoeffType windowParameter = CoeffType (8)) noexcept;
+        WindowType windowType = WindowType::hann) noexcept
+    {
+        designFIRBandstop (coefficients, numCoefficients, lowCutoffFreq, highCutoffFreq, sampleRate, windowType, WindowFunctions<CoeffType>::getDefaultParameter (windowType));
+    }
+
+    /** Designs a bandstop with an explicit window shape parameter. */
+    static void designFIRBandstop (std::vector<CoeffType>& coefficients, int numCoefficients, CoeffType lowCutoffFreq, CoeffType highCutoffFreq, double sampleRate, WindowType windowType, CoeffType windowParameter) noexcept;
 };
 
 } // namespace yup

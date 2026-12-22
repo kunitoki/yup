@@ -1048,6 +1048,8 @@ protected:
         cpp = AUAudioUnitSubclass::_this (audioUnit);
         ASSERT_NE (nullptr, cpp);
         ASSERT_TRUE (cpp->allocateRenderResourcesAndReturnError (nullptr));
+        proc = static_cast<TestPluginProcessor*> (cpp->getProcessor());
+        ASSERT_NE (nullptr, proc);
     }
 
     void TearDown() override
@@ -1065,71 +1067,101 @@ protected:
         audioUnit = nil;
     }
 
+    void render (Float64 sampleTime, AUAudioFrameCount frameCount = 64)
+    {
+        auto block = cpp->getInternalRenderBlock();
+        ASSERT_NE (nil, block);
+        AudioUnitRenderActionFlags flags = 0;
+        AudioTimeStamp timestamp {};
+        timestamp.mSampleTime = sampleTime;
+        timestamp.mFlags = kAudioTimeStampSampleTimeValid;
+
+        TestAudioBufferList buffers (2);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            buffers->mBuffers[ch].mNumberChannels = 1;
+            buffers->mBuffers[ch].mData = output[ch];
+            buffers->mBuffers[ch].mDataByteSize = sizeof (output[ch]);
+        }
+
+        EXPECT_EQ (noErr, block (&flags, &timestamp, frameCount, 0, buffers.get(), nullptr, nullptr));
+    }
+
     AUAudioUnit* audioUnit = nil;
     AudioPluginProcessorAUv3* cpp = nullptr;
+    TestPluginProcessor* proc = nullptr;
+    float output[2][64] {};
 };
 
 TEST_F (AUv3BypassRenderTests, RenderRoutesToBypassedPathWhenBypassed)
 {
-    auto* proc = static_cast<TestPluginProcessor*> (cpp->getProcessor());
-    ASSERT_NE (nullptr, proc);
-
     cpp->setShouldBypassEffect (true);
-
-    auto block = cpp->getInternalRenderBlock();
-    ASSERT_NE (nil, block);
-
-    AudioUnitRenderActionFlags flags = 0;
-    AudioTimeStamp timestamp {};
-    timestamp.mSampleTime = 0;
-
-    constexpr AUAudioFrameCount frameCount = 64;
-    float ch0[64] = {};
-    float ch1[64] = {};
-
-    TestAudioBufferList outputBufferList (2);
-    outputBufferList->mBuffers[0].mNumberChannels = 1;
-    outputBufferList->mBuffers[0].mData = ch0;
-    outputBufferList->mBuffers[0].mDataByteSize = sizeof (ch0);
-    outputBufferList->mBuffers[1].mNumberChannels = 1;
-    outputBufferList->mBuffers[1].mData = ch1;
-    outputBufferList->mBuffers[1].mDataByteSize = sizeof (ch1);
-
-    const AUAudioUnitStatus status = block (&flags, &timestamp, frameCount, 0, outputBufferList.get(), nullptr, nullptr);
-    EXPECT_EQ (noErr, status);
+    render (0);
 
     EXPECT_EQ (1, proc->bypassCallCount);
     EXPECT_EQ (0, proc->processCallCount);
 }
 
-TEST_F (AUv3BypassRenderTests, RenderRoutesToProcessPathWhenNotBypassed)
+TEST_F (AUv3BypassRenderTests, ShortBlocksAdvanceOnlyByRequestedFrames)
 {
-    auto* proc = static_cast<TestPluginProcessor*> (cpp->getProcessor());
-    ASSERT_NE (nullptr, proc);
+    int counter = 0;
+    proc->onProcess = [&] (yup::AudioBuffer<float>& audio)
+    {
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+            audio.setSample (0, i, static_cast<float> (counter++));
+    };
 
-    auto block = cpp->getInternalRenderBlock();
-    ASSERT_NE (nil, block);
+    for (int start : { 0, 64 })
+    {
+        render (start);
+        for (int i = 0; i < 64; ++i)
+            EXPECT_FLOAT_EQ (static_cast<float> (start + i), output[0][i]);
+    }
 
-    AudioUnitRenderActionFlags flags = 0;
-    AudioTimeStamp timestamp {};
-    timestamp.mSampleTime = 0;
-
-    constexpr AUAudioFrameCount frameCount = 64;
-    float ch0[64] = {};
-    float ch1[64] = {};
-
-    TestAudioBufferList outputBufferList (2);
-    outputBufferList->mBuffers[0].mNumberChannels = 1;
-    outputBufferList->mBuffers[0].mData = ch0;
-    outputBufferList->mBuffers[0].mDataByteSize = sizeof (ch0);
-    outputBufferList->mBuffers[1].mNumberChannels = 1;
-    outputBufferList->mBuffers[1].mData = ch1;
-    outputBufferList->mBuffers[1].mDataByteSize = sizeof (ch1);
-
-    const AUAudioUnitStatus status = block (&flags, &timestamp, frameCount, 0, outputBufferList.get(), nullptr, nullptr);
-    EXPECT_EQ (noErr, status);
-
+    EXPECT_EQ ((std::vector<int> { 64, 64 }), proc->processedBlockSizes);
     EXPECT_EQ (0, proc->bypassCallCount);
+}
+
+TEST_F (AUv3BypassRenderTests, CachedRenderRequiresMatchingFrameCount)
+{
+    render (0, 32);
+    render (0, 32);
+    render (0, 64);
+    EXPECT_EQ ((std::vector<int> { 32, 64 }), proc->processedBlockSizes);
+}
+
+TEST_F (AUv3BypassRenderTests, ResetFlushesPendingImpulseAndInvalidatesCachedRender)
+{
+    float delayed = 0.0f;
+    proc->onProcess = [&] (yup::AudioBuffer<float>& audio)
+    {
+        audio.setSample (0, 0, delayed);
+        delayed = 1.0f;
+    };
+    proc->onFlush = [&] { delayed = 0.0f; };
+    render (0);
+    render (64);
+    EXPECT_FLOAT_EQ (1.0f, output[0][0]);
+
+    [audioUnit reset];
+    render (64);
+    EXPECT_EQ (1, proc->flushCallCount);
+    EXPECT_EQ (3, proc->processCallCount);
+    EXPECT_FLOAT_EQ (0.0f, output[0][0]);
+}
+
+TEST_F (AUv3BypassRenderTests, SuspensionSilencesOutputUntilResumed)
+{
+    proc->outputFillValue = 1.0f;
+    proc->suspendProcessing (true);
+    output[1][63] = 2.0f;
+    render (0);
+    EXPECT_FLOAT_EQ (0.0f, output[1][63]);
+    EXPECT_EQ (0, proc->processCallCount);
+
+    proc->suspendProcessing (false);
+    render (64);
+    EXPECT_FLOAT_EQ (1.0f, output[1][63]);
     EXPECT_EQ (1, proc->processCallCount);
 }
 

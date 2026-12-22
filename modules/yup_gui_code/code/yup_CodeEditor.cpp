@@ -315,7 +315,7 @@ public:
 
         ++editor.documentChangeCount;
         editor.needsStyledTextUpdate = true;
-        editor.searchMatchesNeedUpdate = editor.searchText.isNotEmpty();
+        editor.searchMatchesNeedUpdate = true;
         editor.hideHover();
         editor.notifyPropertyChanged (CodeEditorIds::text);
         editor.repaint();
@@ -336,6 +336,7 @@ class CodeEditor::SelectionAction : public UndoableAction
 public:
     SelectionAction (CodeEditor& editor, int caretBefore, Range<int> selectionBefore, int caretAfter, Range<int> selectionAfter)
         : editor (&editor)
+        , document (editor.getDocument())
         , before (caretBefore, selectionBefore)
         , after (caretAfter, selectionAfter)
     {
@@ -343,21 +344,24 @@ public:
 
     bool isValid() const override
     {
-        return editor != nullptr;
+        return editor != nullptr && document != nullptr;
     }
 
     bool perform (UndoableActionState stateToPerform) override
     {
         auto* codeEditor = static_cast<CodeEditor*> (editor.get());
-        if (codeEditor == nullptr)
+        if (! isValid())
             return false;
 
-        codeEditor->pendingSelectionRestore = (stateToPerform == UndoableActionState::Undo) ? before : after;
+        if (codeEditor->getDocument() == document.get())
+            codeEditor->pendingSelectionRestore = (stateToPerform == UndoableActionState::Undo) ? before : after;
+
         return true;
     }
 
 private:
     WeakReference<Component> editor;
+    WeakReference<CodeDocument> document;
     std::pair<int, Range<int>> before;
     std::pair<int, Range<int>> after;
 };
@@ -712,13 +716,20 @@ void CodeEditor::setDocument (CodeDocument& newDocument)
     document = &newDocument;
     document->addListener (documentListener.get());
 
+    hideHover();
+    hideCompletions();
+    preferredColumn.reset();
+    lastEditKind = EditKind::command;
     caretPosition = 0;
     selection = {};
     scrollOffset = {};
+    breakpointLines.clear();
     diagnostics.clear();
     semanticTokens.clear();
+    searchMatchesNeedUpdate = true;
     needsStyledTextUpdate = true;
 
+    notifyPropertyChanged (CodeEditorIds::text);
     repaint();
 }
 
@@ -833,6 +844,9 @@ void CodeEditor::setReadOnly (bool shouldBeReadOnly)
     if (readOnly != shouldBeReadOnly)
     {
         readOnly = shouldBeReadOnly;
+        if (readOnly)
+            hideCompletions();
+
         notifyPropertyChanged (CodeEditorIds::readOnly);
         repaint();
     }
@@ -2669,16 +2683,15 @@ bool CodeEditor::keyDown (const KeyPress& key, const Point<float>&)
         {
             paste();
         }
-        else if (key.getKey() == KeyPress::textZKey)
+        else if (key.getKey() == KeyPress::textZKey || key.getKey() == KeyPress::textYKey)
         {
-            if (shiftDown)
+            if (! canEdit())
+                return true;
+
+            if (shiftDown || key.getKey() == KeyPress::textYKey)
                 redo();
             else
                 undo();
-        }
-        else if (key.getKey() == KeyPress::textYKey)
-        {
-            redo();
         }
         else
         {

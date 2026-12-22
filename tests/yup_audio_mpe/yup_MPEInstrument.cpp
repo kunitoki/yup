@@ -81,9 +81,12 @@ public:
         noteReleasedCallCounter++;
     }
 
+    void zoneLayoutChanged() override { ++layoutChanges; }
+
     MPENote lastNoteAdded, lastNotePressureChanged, lastNotePitchbendChanged,
         lastNoteTimbreChanged, lastNoteKeyStateChanged, lastNoteReleased;
     int noteAddedCallCounter = 0, noteReleasedCallCounter = 0;
+    int layoutChanges = 0;
 };
 
 void expectNote (MPENote note, int initialNote, int totalPitchbendInSemitones, int pitchbendInMPEUnits, int timbre, MPENote::KeyState keyState)
@@ -123,6 +126,12 @@ protected:
     };
 #endif
 
+    static void send (MPEInstrument& instrument, const MidiBuffer& buffer)
+    {
+        for (const auto metadata : buffer)
+            instrument.processNextMidiEvent (metadata.getMessage());
+    }
+
     MPEZoneLayout testLayout;
 };
 
@@ -151,6 +160,170 @@ TEST_F (MPEInstrumentTest, InitialZoneLayout)
     MPEInstrument test;
     EXPECT_FALSE (test.getZoneLayout().getLowerZone().isActive());
     EXPECT_FALSE (test.getZoneLayout().getUpperZone().isActive());
+}
+
+TEST_F (MPEInstrumentTest, InactiveMastersOnlyPlayAsMembersOfFullWidthZones)
+{
+    MPEInstrument test;
+    for (const auto channel : { 1, 16 })
+    {
+        test.noteOn (channel, 60, MPEValue::maxValue());
+        EXPECT_FALSE (test.isUsingChannel (channel));
+    }
+    EXPECT_EQ (test.getNumPlayingNotes(), 0);
+
+    testLayout.setLowerZone (15);
+    test.setZoneLayout (testLayout);
+    test.noteOn (16, 60, MPEValue::maxValue());
+    EXPECT_TRUE (test.getNote (16, 60).isValid());
+}
+
+TEST_F (MPEInstrumentTest, MidiLayoutChangesReleaseOnlyNotesLeavingTheirZone)
+{
+    InstrumentListener listener;
+    MPEInstrument test (testLayout);
+    test.addListener (&listener);
+    for (const auto channel : { 2, 6, 15 })
+        test.noteOn (channel, 60, MPEValue::maxValue());
+
+    test.sustainPedal (1, true);
+    test.noteOff (6, 60, MPEValue::minValue());
+    send (test, MPEMessages::setLowerZone (2));
+    EXPECT_EQ (listener.lastNoteReleased.midiChannel, 6);
+    EXPECT_EQ (listener.noteReleasedCallCounter, 1);
+    EXPECT_EQ (test.getNumPlayingNotes(), 2);
+    send (test, MPEMessages::clearLowerZone());
+    test.noteOff (2, 60, MPEValue::minValue());
+    EXPECT_EQ (listener.noteReleasedCallCounter, 2);
+    EXPECT_EQ (listener.layoutChanges, 2);
+    EXPECT_EQ (test.getNumPlayingNotes(), 1);
+    EXPECT_TRUE (test.getNote (15, 60).isValid());
+
+    send (test, MPEMessages::setLowerZone (15));
+    EXPECT_EQ (listener.noteReleasedCallCounter, 3);
+    test.noteOn (15, 60, MPEValue::maxValue());
+    EXPECT_EQ (test.getNote (15, 60).keyState, MPENote::keyDown);
+}
+
+TEST_F (MPEInstrumentTest, MidiPitchRangeChangesRetunePlayingNotes)
+{
+    InstrumentListener listener;
+    MPEInstrument test (testLayout);
+    test.noteOn (2, 60, MPEValue::maxValue());
+    test.pitchbend (2, MPEValue::maxValue());
+    test.addListener (&listener);
+    send (test, MPEMessages::setLowerZonePerNotePitchbendRange (12));
+    EXPECT_EQ (listener.lastNotePitchbendChanged.totalPitchbendInSemitones, 12);
+    EXPECT_EQ (test.getNote (2, 60).totalPitchbendInSemitones, 12);
+}
+
+TEST_F (MPEInstrumentTest, ResetControllersButNotAllNotesOffClearsPedalsLocally)
+{
+    for (const bool legacy : { false, true })
+    {
+        MPEInstrument test (testLayout);
+        if (legacy)
+            test.enableLegacyMode();
+
+        const int channel = legacy ? 2 : 1;
+        test.sustainPedal (channel, true);
+        test.sustainPedal (legacy ? 15 : 16, true);
+        test.processNextMidiEvent (MidiMessage::allNotesOff (channel));
+        test.noteOn (2, 60, MPEValue::maxValue());
+        EXPECT_EQ (test.getNote (2, 60).keyState, MPENote::keyDownAndSustained);
+        test.sostenutoPedal (channel, true);
+        test.pitchbend (channel, MPEValue::maxValue());
+        test.processNextMidiEvent (MidiMessage::controllerEvent (2, 102, 17));
+        test.processNextMidiEvent (MidiMessage::controllerEvent (channel, 121, 0));
+        test.noteOn (2, 61, MPEValue::maxValue());
+        EXPECT_EQ (test.getNote (2, 61).totalPitchbendInSemitones, 0);
+        test.processNextMidiEvent (MidiMessage::controllerEvent (2, 70, 32));
+        EXPECT_EQ (test.getNote (2, 61).pressure, MPEValue::from7BitInt (32));
+        test.noteOff (2, 61, MPEValue::minValue());
+        EXPECT_EQ (test.getNumPlayingNotes(), 0);
+        test.noteOn (15, 60, MPEValue::maxValue());
+        EXPECT_EQ (test.getNote (15, 60).keyState, MPENote::keyDownAndSustained);
+    }
+}
+
+TEST_F (MPEInstrumentTest, LegacySostenutoPreservesReleaseVelocityAndDoesNotRecapture)
+{
+    InstrumentListener listener;
+    MPEInstrument test;
+    test.enableLegacyMode();
+    test.addListener (&listener);
+    test.sustainPedal (2, true);
+    test.noteOn (2, 60, MPEValue::maxValue());
+    test.noteOn (2, 61, MPEValue::maxValue());
+    test.noteOff (2, 60, MPEValue::minValue());
+    test.sostenutoPedal (2, true);
+    test.sustainPedal (2, false);
+    EXPECT_EQ (listener.lastNoteReleased.initialNote, 60);
+    test.noteOff (2, 61, MPEValue::maxValue());
+    test.noteOff (2, 61, MPEValue::minValue());
+    EXPECT_EQ (listener.noteReleasedCallCounter, 1);
+    test.processNextMidiEvent (MidiMessage::aftertouchChange (2, 61, 48));
+    EXPECT_EQ (test.getNote (2, 61).pressure, MPEValue::from7BitInt (48));
+    test.sostenutoPedal (2, false);
+    EXPECT_EQ (listener.noteReleasedCallCounter, 2);
+    EXPECT_EQ (listener.lastNoteReleased.noteOffVelocity, MPEValue::maxValue());
+}
+
+TEST_F (MPEInstrumentTest, OnlyTheFinalPedalReleasesCapturedKeys)
+{
+    for (const bool sustainFirst : { false, true })
+    {
+        InstrumentListener listener;
+        MPEInstrument test (testLayout);
+        test.addListener (&listener);
+        test.noteOn (2, 60, MPEValue::maxValue());
+        test.sostenutoPedal (1, true);
+        test.sustainPedal (1, true);
+        test.noteOn (2, 61, MPEValue::maxValue());
+        test.sostenutoPedal (1, true);
+        test.noteOff (2, 60, MPEValue::minValue());
+        test.noteOff (2, 61, MPEValue::minValue());
+
+        if (sustainFirst)
+            test.sustainPedal (1, false);
+        else
+            test.sostenutoPedal (1, false);
+
+        EXPECT_EQ (test.getNote (2, 60).keyState, MPENote::sustained);
+        EXPECT_EQ (listener.noteReleasedCallCounter, sustainFirst ? 1 : 0);
+        test.sustainPedal (1, false);
+        test.sostenutoPedal (1, false);
+        EXPECT_EQ (listener.noteReleasedCallCounter, 2);
+        EXPECT_EQ (test.getNumPlayingNotes(), 0);
+    }
+}
+
+TEST_F (MPEInstrumentTest, DefaultExpressionTracksSustainedNotesUntilRelease)
+{
+    InstrumentListener listener;
+    MPEInstrument test (testLayout);
+    test.addListener (&listener);
+    test.sustainPedal (1, true);
+    test.noteOn (2, 60, MPEValue::maxValue());
+    test.noteOff (2, 60, MPEValue::minValue());
+    EXPECT_FALSE (test.getMostRecentNote (2).isValid());
+
+    const auto change = [&] (MPEValue value)
+    {
+        test.pressure (2, value);
+        test.pitchbend (2, value);
+        test.timbre (2, value);
+    };
+    change (MPEValue::maxValue());
+    EXPECT_EQ (listener.lastNotePressureChanged.keyState, MPENote::sustained);
+    EXPECT_EQ (listener.lastNotePitchbendChanged.keyState, MPENote::sustained);
+    EXPECT_EQ (listener.lastNoteTimbreChanged.keyState, MPENote::sustained);
+
+    test.sustainPedal (1, false);
+    change (MPEValue::minValue());
+    EXPECT_EQ (listener.lastNotePressureChanged.pressure, MPEValue::maxValue());
+    EXPECT_EQ (listener.lastNotePitchbendChanged.pitchbend, MPEValue::maxValue());
+    EXPECT_EQ (listener.lastNoteTimbreChanged.timbre, MPEValue::maxValue());
 }
 
 TEST_F (MPEInstrumentTest, GetSetZoneLayout)

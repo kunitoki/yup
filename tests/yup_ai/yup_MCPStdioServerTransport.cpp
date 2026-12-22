@@ -24,6 +24,7 @@
 #include <yup_ai/yup_ai.h>
 
 #include <sstream>
+#include <stdexcept>
 
 using namespace yup;
 
@@ -119,6 +120,45 @@ TEST_F (MCPStdioServerTransportTests, ReportsWhatIsNotAMessageAndKeepsServing)
     EXPECT_EQ (MCPErrorCodes::parseError, static_cast<int> (answers[0]["error"]["code"]));
     EXPECT_EQ (MCPErrorCodes::invalidRequest, static_cast<int> (answers[1]["error"]["code"]));
     EXPECT_EQ (4, static_cast<int> (answers[2]["id"]));
+}
+
+TEST_F (MCPStdioServerTransportTests, ReportsThrowingHandlersAndContinuesServing)
+{
+    MCPToolDefinition tool;
+    tool.name = "broken";
+    server.registerTool (tool, [] (const var&) -> var { throw std::runtime_error ("tool failed"); });
+
+    MCPResourceDefinition resource;
+    resource.uri = "test://broken";
+    server.registerResource (resource, []() -> String { throw String ("reader failed"); });
+
+    const auto check = [&]
+    {
+        const auto answers = serve (R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"broken"}})"
+                                    "\n"
+                                    R"({"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"test://broken"}})"
+                                    "\n"
+                                    R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"value":"still here"}}})");
+
+        ASSERT_EQ (3u, answers.size());
+        EXPECT_TRUE (static_cast<bool> (answers[0]["result"]["isError"]));
+        EXPECT_TRUE (answers[0]["result"]["content"][0]["text"].toString().isNotEmpty());
+        EXPECT_EQ (MCPErrorCodes::internalError, static_cast<int> (answers[1]["error"]["code"]));
+        EXPECT_EQ ("still here", answers[2]["result"]["content"][0]["text"].toString());
+    };
+
+#if GTEST_HAS_DEATH_TEST
+    ::testing::GTEST_FLAG (death_test_style) = "threadsafe";
+    EXPECT_EXIT (
+        {
+            check();
+            std::_Exit (HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode (0),
+        "");
+#else
+    check();
+#endif
 }
 
 TEST_F (MCPStdioServerTransportTests, StartsOnlyOnce)

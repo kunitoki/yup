@@ -58,6 +58,42 @@ TEST_F (MPEZoneLayoutTest, Initialisation)
     EXPECT_FALSE (layout.getUpperZone().isActive());
 }
 
+TEST_F (MPEZoneLayoutTest, SingleZonePreservesInactiveMasterIdentity)
+{
+    MPEZoneLayout lower, upper;
+    lower.setLowerZone (3);
+    upper.setUpperZone (4);
+    EXPECT_EQ (MPEZoneLayout (lower.getLowerZone()), lower);
+    EXPECT_EQ (MPEZoneLayout (upper.getUpperZone()), upper);
+}
+
+TEST_F (MPEZoneLayoutTest, FullWidthZonesUseTheOppositeMasterAsAMember)
+{
+    MPEZoneLayout layout;
+    layout.setUpperZone (4);
+    layout.setLowerZone (15);
+    EXPECT_EQ (layout.getUpperZone().numMemberChannels, 0);
+    layout.processNextMidiBuffer (MidiRPNGenerator::generate (16, 0, 12, false, false));
+    EXPECT_EQ (layout.getLowerZone().perNotePitchbendRange, 12);
+
+    layout.setUpperZone (15);
+    EXPECT_EQ (layout.getLowerZone().numMemberChannels, 0);
+    layout.processNextMidiBuffer (MidiRPNGenerator::generate (1, 0, 24, false, false));
+    EXPECT_EQ (layout.getUpperZone().perNotePitchbendRange, 24);
+}
+
+TEST_F (MPEZoneLayoutTest, OnlyRegisteredParametersConfigureZonesAndBendUsesWholeSemitones)
+{
+    MPEZoneLayout layout;
+    layout.setLowerZone (3);
+    layout.processNextMidiBuffer (MidiRPNGenerator::generate (1, 6, 0, true, false));
+    EXPECT_EQ (layout.getLowerZone().numMemberChannels, 3);
+    layout.processNextMidiBuffer (MidiRPNGenerator::generate (1, 0, (12 << 7) + 50, false, true));
+    EXPECT_EQ (layout.getLowerZone().masterPitchbendRange, 12);
+    layout.processNextMidiBuffer (MidiRPNGenerator::generate (2, 0, 127, false, false));
+    EXPECT_EQ (layout.getLowerZone().perNotePitchbendRange, 96);
+}
+
 TEST_F (MPEZoneLayoutTest, AddingZones)
 {
     MPEZoneLayout layout;

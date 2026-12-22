@@ -63,13 +63,47 @@ TYPED_TEST (FractionallyAddressedDelayTests, SetDelaySamplesRoundtrip)
     EXPECT_NEAR (fad.getDelaySamples(), TypeParam (64), TypeParam (0.5));
 }
 
-TYPED_TEST (FractionallyAddressedDelayTests, SetDelaySamplesClampsToMinimum)
+TYPED_TEST (FractionallyAddressedDelayTests, MinimumDelayAdvancesOnEverySample)
 {
     using FAD = yup::FractionallyAddressedDelay<TypeParam>;
     FAD fad;
+    fad.setMaxDelaySamples (8);
+    for (const auto delay : { 0.0, 1.0 })
+    {
+        fad.setDelaySamples (delay);
+        fad.reset();
+        EXPECT_EQ (fad.processSample (1), 0);
+        EXPECT_EQ (fad.processSample (0), 1);
+        EXPECT_EQ (fad.processSample (0), 0);
+        for (int i = 1; i <= 16; ++i)
+            EXPECT_EQ (fad.processSample (TypeParam (i)), i - 1);
+    }
+}
+
+TYPED_TEST (FractionallyAddressedDelayTests, NearMinimumDelayDoesNotFreezeAcrossFullTurns)
+{
+    typename TestFixture::FAD fad;
+    fad.setMaxDelaySamples (8);
+    fad.setDelaySamples (1.01);
+    EXPECT_EQ (fad.processSample (1), 0);
+    EXPECT_GT (fad.processSample (0), 0);
+    fad.processSample (0);
+    EXPECT_EQ (fad.processSample (0), 0);
+    fad.reset();
+    for (int i = 1; i <= 8; ++i)
+        EXPECT_NEAR (fad.processSample (TypeParam (i)), i - 1, 1.0);
+}
+
+TYPED_TEST (FractionallyAddressedDelayTests, ResizingPreservesDelayInSamples)
+{
+    typename TestFixture::FAD fad;
     fad.setMaxDelaySamples (128);
-    fad.setDelaySamples (TypeParam (0));
-    EXPECT_GT (fad.getDelaySamples(), TypeParam (0));
+    fad.setDelaySamples (2);
+    fad.setMaxDelaySamples (8);
+    EXPECT_EQ (fad.getDelaySamples(), 2);
+    EXPECT_EQ (fad.processSample (1), 0);
+    EXPECT_EQ (fad.processSample (0), 0);
+    EXPECT_EQ (fad.processSample (0), 1);
 }
 
 // --- Silence on empty buffer ---
