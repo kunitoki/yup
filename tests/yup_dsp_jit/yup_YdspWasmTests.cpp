@@ -1104,7 +1104,7 @@ TEST (YdspWasmTests, IntegerDivisionGuardsZeroDivisor)
     EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::opI32DivS }));
 }
 
-TEST (YdspWasmTests, FloatModuloUsesTruncOpcode)
+TEST (YdspWasmTests, FloatModuloCallsImportedFmodf)
 {
     YdspDiagnostics diagnostics;
     auto bytes = compileWasm (modSource, "P", diagnostics);
@@ -1113,7 +1113,12 @@ TEST (YdspWasmTests, FloatModuloUsesTruncOpcode)
     const auto sections = parseSections (bytes);
     const auto code = collectCodeInstructions (sections[4]);
 
-    EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::opF32Trunc }));
+    const auto imports = parseImports (sections[1]);
+    ASSERT_EQ (2u, imports.size());
+    EXPECT_EQ ("env", imports[1].moduleName);
+    EXPECT_EQ ("fmodf", imports[1].name);
+    EXPECT_EQ (YdspWasmEmitter::importKindFunc, imports[1].kind);
+    EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::opCall, 0x00 }));
 }
 
 TEST (YdspWasmTests, StateAccessLoadsTheStatePointerFromCtx)
