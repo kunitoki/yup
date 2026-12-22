@@ -679,6 +679,7 @@ private:
 
     WrapperBypass bypass;
     std::atomic<bool> isActive { false };
+    bool processingStopped = false;
 
     std::atomic<bool> isInsideProcessBlock { false };
     std::atomic<bool> callLatencyChangeOnNextActivate { false };
@@ -770,7 +771,21 @@ AudioPluginProcessorCLAP::AudioPluginProcessorCLAP (const clap_host_t* host)
 
         auto lock = CriticalSection::ScopedTryLockType (audioProcessor.getProcessLock());
         if (! lock.isLocked() || audioProcessor.isSuspended())
+        {
+            for (uint32 bus = 0; bus < process->audio_outputs_count; ++bus)
+            {
+                const auto& output = process->audio_outputs[bus];
+                for (uint32 ch = 0; ch < output.channel_count; ++ch)
+                {
+                    if (output.data32 != nullptr)
+                        std::fill_n (output.data32[ch], process->frames_count, 0.0f);
+                    else if (output.data64 != nullptr)
+                        std::fill_n (output.data64[ch], process->frames_count, 0.0);
+                }
+            }
+
             return CLAP_PROCESS_CONTINUE;
+        }
 
         jassert (process->audio_outputs_count == audioProcessor.getNumAudioOutputs());
         jassert (process->audio_inputs_count == audioProcessor.getNumAudioInputs());
@@ -1957,7 +1972,8 @@ bool AudioPluginProcessorCLAP::startProcessing()
 {
     YUP_MODULE_DBG (PLUGIN_CLIENT_CLAP, "start_processing requested");
 
-    audioProcessor->suspendProcessing (false);
+    if (std::exchange (processingStopped, false))
+        audioProcessor->suspendProcessing (false);
     return true;
 }
 
@@ -1967,7 +1983,8 @@ void AudioPluginProcessorCLAP::stopProcessing()
 {
     YUP_MODULE_DBG (PLUGIN_CLIENT_CLAP, "stop_processing requested");
 
-    audioProcessor->suspendProcessing (true);
+    if (! std::exchange (processingStopped, true))
+        audioProcessor->suspendProcessing (true);
 }
 
 //==============================================================================

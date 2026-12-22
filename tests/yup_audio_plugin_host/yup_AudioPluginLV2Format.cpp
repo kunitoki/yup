@@ -100,4 +100,50 @@ TEST_F (LV2FormatTests, FailsLoadUnknownPlugin)
     EXPECT_FALSE (result.wasOk());
 }
 
+#ifdef YUP_LV2_TEST_BUNDLE
+TEST_F (LV2FormatTests, LoadsByBundleRendersAndRestoresStateAfterReprepare)
+{
+    const auto scan = format->scanFile (File { YUP_LV2_TEST_BUNDLE });
+    ASSERT_TRUE (scan.wasOk());
+    const auto descriptions = scan.getValue();
+    ASSERT_EQ (1u, descriptions.size());
+    EXPECT_EQ (1, descriptions.front().numInputChannels);
+    EXPECT_EQ (1, descriptions.front().numOutputChannels);
+
+    auto loaded = LV2Format().loadPlugin (descriptions.front(), {});
+    ASSERT_TRUE (loaded.wasOk());
+    auto instance = std::move (loaded).getValue();
+    instance->prepareToPlay (AudioSpec (44100.0f, 512));
+    AudioBuffer<float> audio (1, 64);
+    MidiBuffer midi;
+    ParameterChangeBuffer changes;
+    AudioProcessContext<float> context { audio, midi, changes };
+    audio.clear();
+    audio.setSample (0, 0, 0.25f);
+    instance->processBlock (context);
+    EXPECT_FLOAT_EQ (0.5f, audio.getSample (0, 0));
+
+    MemoryBlock state;
+    ASSERT_TRUE (instance->saveStateIntoMemory (state).wasOk());
+    instance->prepareToPlay (AudioSpec (48000.0f, 1024));
+    EXPECT_EQ (1024, instance->getSamplesPerBlock());
+    ASSERT_EQ (1u, instance->getParameters().size());
+    instance->getParameters()[0]->setValue (3.0f);
+    instance->processBlock (context);
+    EXPECT_FLOAT_EQ (2.5f, audio.getSample (0, 0));
+    ASSERT_TRUE (instance->loadStateFromMemory (state).wasOk());
+    EXPECT_FLOAT_EQ (2.0f, instance->getParameters()[0]->getValue());
+    instance->suspendProcessing (true);
+    instance->processBlock (context);
+    EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
+    instance->suspendProcessing (false);
+    instance->processBlock (context);
+    EXPECT_FLOAT_EQ (1.0f, audio.getSample (0, 0));
+
+    instance->releaseResources();
+    instance->processBlock (context);
+    EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
+}
+#endif
+
 #endif // YUP_AUDIO_PLUGIN_HOST_ENABLE_LV2

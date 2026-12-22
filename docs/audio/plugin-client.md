@@ -89,6 +89,11 @@ in the parameter before the call, and every change is listed with its sample off
 automation is stored in the parameter at the start of the block it belongs to, and `context.params`
 stays empty. See [Sample-accurate automation](processors.md#sample-accurate-automation).
 
+LV2 delivers timed `patch:Set` messages through `context.params`. Its generated
+metadata advertises MIDI input and output according to `acceptsMidi()` and
+`producesMidi()`. Only processors that produce MIDI send the resulting
+`context.midi` events to the host.
+
 ## State compatibility
 
 Every format saves the processor state through `saveStateIntoMemory()` and restores it with

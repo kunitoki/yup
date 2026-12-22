@@ -107,7 +107,7 @@ public:
 
         @param source               the source to read from
         @param numSamplesToRead     the number of samples to read and write
-        @param samplesPerBlock      the maximum number of samples to process in each block
+        @param samplesPerBlock      the maximum number of samples to process in each block, must be positive
 
         @returns true if the operation succeeded
     */
@@ -174,9 +174,10 @@ public:
         /** Returns true until writing finished and all queued data has been written. */
         bool isThreadRunning() const;
 
-        /** Writes some samples to the FIFO.
+        /** Queues a complete block, with one non-null array per writer channel.
 
-            @returns false if the FIFO is full, writing finished or the writer failed.
+            @returns false without queuing any samples if there is insufficient space,
+                     the input is invalid, writing finished or the writer failed.
         */
         bool write (const float* const* data, int numSamples);
 

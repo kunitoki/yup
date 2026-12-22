@@ -378,6 +378,25 @@ TEST_F (AudioDeviceManagerPanelTests, HasExpectedChildComponentCount)
     EXPECT_EQ (panel.getNumChildComponents(), 7);
 }
 
+TEST_F (AudioDeviceManagerPanelTests, AudioOnlyPanelFitsCloseButtonImmediatelyAfterBufferSelector)
+{
+    AudioDeviceManager manager;
+    AudioDeviceManagerPanel panel (manager, false);
+    panel.onClose = [] {};
+    panel.setBounds (0.0f, 0.0f, 470.0f, panel.getPreferredHeight());
+
+    ASSERT_EQ (6, panel.getNumChildComponents());
+    auto* selector = dynamic_cast<RateBufferSelector*> (panel.getChildComponent (4));
+    auto* close = dynamic_cast<TextButton*> (panel.getChildComponent (5));
+    ASSERT_NE (nullptr, selector);
+    ASSERT_NE (nullptr, close);
+    EXPECT_FLOAT_EQ (selector->getBottom() + AudioDeviceManagerPanel::itemGap, close->getY());
+
+    panel.setSize (470, 100);
+    EXPECT_FLOAT_EQ (2.0f * AudioDeviceManagerPanel::itemHeight, panel.getChildComponent (2)->getHeight());
+    EXPECT_FLOAT_EQ (2.0f * AudioDeviceManagerPanel::itemHeight, panel.getChildComponent (3)->getHeight());
+}
+
 TEST_F (AudioDeviceManagerPanelTests, ResizedDoesNotCrash)
 {
     AudioDeviceManager manager;
@@ -476,15 +495,19 @@ TEST_F (AudioDeviceManagerPanelTests, ParentedPanelReservesMarginForItsShadow)
     EXPECT_TRUE (panel.isOpaque());
 
     const auto detachedHeight = panel.getPreferredHeight();
+    panel.setBounds (0.0f, 0.0f, 470.0f, detachedHeight);
+    const auto detachedTop = panel.getChildComponent (0)->getY();
 
     Component parent;
     parent.addAndMakeVisible (panel);
 
     EXPECT_FALSE (panel.isOpaque());
     EXPECT_GT (panel.getPreferredHeight(), detachedHeight);
+    EXPECT_GT (panel.getChildComponent (0)->getY(), detachedTop);
 
     parent.removeChildComponent (panel);
 
     EXPECT_TRUE (panel.isOpaque());
     EXPECT_FLOAT_EQ (detachedHeight, panel.getPreferredHeight());
+    EXPECT_FLOAT_EQ (detachedTop, panel.getChildComponent (0)->getY());
 }

@@ -23,6 +23,8 @@
 
 #include <yup_ai/yup_ai.h>
 
+#include <thread>
+
 using namespace yup;
 
 namespace
@@ -130,6 +132,97 @@ LLMClient::Options makeOptions (LLMClient::Provider provider,
 }
 
 } // namespace
+
+#if ! YUP_WASM
+class LLMStreamingTests : public ::testing::Test
+{
+protected:
+    using Provider = LLMClient::Provider;
+
+    void replay (Provider provider, const String& events, bool expectedSuccess, const String& expectedText,
+                 const String& expectedError = {})
+    {
+        StreamingSocket listener;
+        ASSERT_TRUE (listener.createListener (0, "127.0.0.1"));
+        auto options = makeOptions (provider, "test", "http://127.0.0.1:" + String (listener.getBoundPort()));
+        options.maxRetries = 0;
+        options.timeoutMs = 3000;
+        auto client = LLMClientFactory::create (options);
+        ASSERT_NE (nullptr, client);
+
+        std::thread server ([&]
+        {
+            ASSERT_GT (listener.waitUntilReady (true, 3000), 0);
+            std::unique_ptr<StreamingSocket> peer (listener.waitForNextConnection());
+            ASSERT_NE (nullptr, peer);
+
+            String request;
+            var body;
+            while (! body.isObject())
+            {
+                ASSERT_GT (peer->waitUntilReady (true, 3000), 0);
+                char bytes[2048];
+                const int count = peer->read (bytes, sizeof (bytes), false);
+                ASSERT_GT (count, 0);
+                request += String::fromUTF8 (bytes, count);
+                if (request.contains ("\r\n\r\n"))
+                {
+                    if (provider == Provider::Gemini)
+                        ASSERT_TRUE (request.startsWith ("POST /v1beta/models/test:streamGenerateContent?alt=sse "));
+
+                    body = JSON::parse (request.fromFirstOccurrenceOf ("\r\n\r\n", false, false));
+                }
+            }
+
+            EXPECT_TRUE (request.containsIgnoreCase ("Accept: text/event-stream"));
+            if (provider != Provider::Gemini)
+                EXPECT_TRUE (static_cast<bool> (body["stream"]));
+
+            String response;
+            response << "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: "
+                     << static_cast<int> (events.getNumBytesAsUTF8()) << "\r\n\r\n" << events;
+            const auto size = static_cast<int> (response.getNumBytesAsUTF8());
+            EXPECT_EQ (size, peer->write (response.toRawUTF8(), size));
+        });
+
+        LLMClient::Request request;
+        request.messages.push_back (LLMMessage::user ("hello"));
+        String text, error;
+        const auto success = client->completeStreaming (request, [&] (const LLMResponse& chunk)
+        {
+            if (chunk.failed())
+                error = *chunk.errorMessage;
+            if (! chunk.choices.empty())
+                text += chunk.choices.front().message.content;
+        });
+        server.join();
+        EXPECT_EQ (expectedSuccess, success) << error.toStdString();
+        EXPECT_EQ (expectedText, text);
+        if (expectedError.isNotEmpty())
+            EXPECT_EQ (expectedError, error);
+    }
+};
+
+TEST_F (LLMStreamingTests, DeliversOnlyDeltasAndRequiresProviderCompletion)
+{
+    const String anthropic = "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"A\"}}\n\n"
+                             "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"B\"}}\n\n";
+    replay (Provider::Anthropic, anthropic + "data: {\"type\":\"message_stop\"}\n\n", true, "AB");
+    replay (Provider::Anthropic, anthropic, false, "AB");
+    replay (Provider::Anthropic, anthropic + "data: {\"type\":\"error\",\"error\":{\"message\":\"busy\"}}\n\n", false, "AB", "busy");
+
+    const String responses = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"A\"}\n\n";
+    replay (Provider::OpenAIResponses, responses + "data: {\"type\":\"response.completed\"}\n\n", true, "A");
+    replay (Provider::OpenAIResponses, responses + "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"failed\"}}}\n\n", false, "A", "failed");
+    replay (Provider::OpenAIResponses, responses + "data: [DONE]\n\n", false, "A");
+
+    replay (Provider::OpenAIChat, {}, false, {});
+    replay (Provider::OpenAIChat, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n", true, "ok");
+    replay (Provider::Gemini, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"A \"}]}}]}\n\n"
+                              "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"B\"}]}}]}\n\n"
+                              "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n", true, "A B");
+}
+#endif
 
 //==============================================================================
 // LLMOpenAIChatClient
@@ -450,6 +543,19 @@ TEST (AnthropicClient, ParseResponse_ExtractsContentArrayText)
     EXPECT_EQ (8, response.usage->totalTokens);
 }
 
+TEST (AnthropicClient, CombinesTextBlocksAndKeepsStopReason)
+{
+    TestableAnthropicClient client (LLMClient::Options {});
+    EXPECT_FALSE (JSON::parse (client.payload ({})).hasProperty ("stream"));
+    const auto response = client.response (JSON::parse (R"({
+        "content":[{"type":"thinking"},{"type":"text","text":"one "},{"type":"text","text":"two"}],
+        "stop_reason":"end_turn"
+    })"));
+    ASSERT_EQ (1u, response.choices.size());
+    EXPECT_EQ ("one two", response.choices.front().message.content);
+    EXPECT_EQ ("end_turn", response.choices.front().finishReason.value_or (""));
+}
+
 TEST (AnthropicClient, ParseResponse_ReportsApiError)
 {
     TestableAnthropicClient client (makeOptions (LLMClient::Provider::Anthropic,
@@ -628,6 +734,15 @@ TEST (GeminiClient, BuildHeaders_IncludesGoogApiKey)
                                               "gemini-key"));
 
     EXPECT_TRUE (client.headers().contains ("x-goog-api-key: gemini-key"));
+}
+
+TEST (GeminiClient, BuildHeaders_OmitsApiKeyWhenEmpty)
+{
+    TestableGeminiClient client (makeOptions (LLMClient::Provider::Gemini,
+                                              "gemini-2.5-flash",
+                                              "http://127.0.0.1"));
+
+    EXPECT_FALSE (client.headers().contains ("x-goog-api-key:"));
 }
 
 TEST (GeminiClient, BuildPayload_MapsAssistantRoleToModel)
@@ -1344,6 +1459,18 @@ TEST (OpenAIResponsesClient, ParseResponse_ExtractsOutputTextFromMessageItem)
     const auto response = client.response (json);
     ASSERT_EQ (1u, response.choices.size());
     EXPECT_EQ ("result", response.choices.front().message.content);
+}
+
+TEST (OpenAIResponsesClient, CombinesOutputTextAcrossMessages)
+{
+    TestableResponsesClient client (LLMClient::Options {});
+    EXPECT_FALSE (JSON::parse (client.payload ({})).hasProperty ("stream"));
+    const auto response = client.response (JSON::parse (R"({"output":[
+        {"type":"message","content":[{"type":"output_text","text":"one "},{"type":"output_text","text":"two"}]},
+        {"type":"message","content":[{"type":"output_text","text":" three"}]}
+    ]})"));
+    ASSERT_EQ (1u, response.choices.size());
+    EXPECT_EQ ("one two three", response.choices.front().message.content);
 }
 
 TEST (OpenAIResponsesClient, ParseResponse_ExtractsGrammarToolCallInput)

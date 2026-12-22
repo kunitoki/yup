@@ -128,14 +128,14 @@ public:
     /** Constructs a static property with the given value. */
     explicit AnimationProperty (T value)
         : staticVal (std::move (value))
-        , animated_ (false)
+        , usesKeyframes (false)
     {
     }
 
     /** Constructs an animated property with the given keyframe list. */
-    explicit AnimationProperty (KeyframeList keyframes)
-        : keyframes_ (std::move (keyframes))
-        , animated_ (true)
+    explicit AnimationProperty (KeyframeList initialKeyframes)
+        : keyframes (std::move (initialKeyframes))
+        , usesKeyframes (true)
     {
         sortKeyframes();
     }
@@ -147,10 +147,10 @@ public:
 
     //==============================================================================
     /** Returns true when this property has a single constant value. */
-    [[nodiscard]] bool isStatic() const noexcept { return ! animated_; }
+    [[nodiscard]] bool isStatic() const noexcept { return ! usesKeyframes; }
 
     /** Returns true when this property has keyframe animation. */
-    [[nodiscard]] bool isAnimated() const noexcept { return animated_; }
+    [[nodiscard]] bool isAnimated() const noexcept { return usesKeyframes; }
 
     /** Returns the static value. Only valid when isStatic() is true. */
     [[nodiscard]] const T& getStaticValue() const
@@ -163,7 +163,7 @@ public:
     [[nodiscard]] const KeyframeList& getKeyframes() const
     {
         jassert (isAnimated());
-        return keyframes_;
+        return keyframes;
     }
 
     //==============================================================================
@@ -173,42 +173,42 @@ public:
         if (isStatic())
             return staticVal;
 
-        if (keyframes_.empty())
+        if (keyframes.empty())
             return T {};
 
-        if (! (frameNo > keyframes_.front().frame))
-            return keyframes_.front().value;
+        if (! (frameNo > keyframes.front().frame))
+            return keyframes.front().value;
 
         // Apply loopOut('cycle') by wrapping frames past the last keyframe back
         // into the keyframe range, so the animation repeats indefinitely.
-        if (loopMode_ == LoopMode::cycle
-            && keyframes_.size() >= 2
-            && frameNo > keyframes_.back().frame)
+        if (loopMode == LoopMode::cycle
+            && keyframes.size() >= 2
+            && frameNo > keyframes.back().frame)
         {
-            const float first = keyframes_.front().frame;
-            const float period = keyframes_.back().frame - first;
+            const float first = keyframes.front().frame;
+            const float period = keyframes.back().frame - first;
             if (period > 1e-6f)
                 frameNo = first + std::fmod (frameNo - first, period);
         }
 
-        if (frameNo >= keyframes_.back().frame || keyframes_.size() < 2)
-            return keyframes_.back().endValue.value_or (keyframes_.back().value);
+        if (frameNo >= keyframes.back().frame || keyframes.size() < 2)
+            return keyframes.back().endValue.value_or (keyframes.back().value);
 
         // Binary search for the active keyframe interval
         int lo = 0;
-        int hi = static_cast<int> (keyframes_.size()) - 2;
+        int hi = static_cast<int> (keyframes.size()) - 2;
 
         while (lo < hi)
         {
             const int mid = (lo + hi + 1) / 2;
-            if (keyframes_[mid].frame <= frameNo)
+            if (keyframes[mid].frame <= frameNo)
                 lo = mid;
             else
                 hi = mid - 1;
         }
 
-        const Keyframe& k0 = keyframes_[lo];
-        const Keyframe& k1 = keyframes_[lo + 1];
+        const Keyframe& k0 = keyframes[lo];
+        const Keyframe& k1 = keyframes[lo + 1];
 
         if (k0.easing.isHold())
             return k0.value;
@@ -226,16 +226,16 @@ public:
     AnimationProperty& withStaticValue (T value)
     {
         staticVal = std::move (value);
-        keyframes_.clear();
-        animated_ = false;
+        keyframes.clear();
+        usesKeyframes = false;
         return *this;
     }
 
     /** Adds a keyframe. Switches to animated mode if not already. */
     AnimationProperty& addKeyframe (float frame, T value, Easing easing = Easing::linear())
     {
-        animated_ = true;
-        keyframes_.push_back ({ frame, std::move (value), std::nullopt, easing });
+        usesKeyframes = true;
+        keyframes.push_back ({ frame, std::move (value), std::nullopt, easing });
         sortKeyframes();
         return *this;
     }
@@ -243,8 +243,8 @@ public:
     /** Adds a keyframe with an explicit interval end value. */
     AnimationProperty& addKeyframe (float frame, T value, T endValue, Easing easing = Easing::linear())
     {
-        animated_ = true;
-        keyframes_.push_back ({ frame, std::move (value), std::move (endValue), easing });
+        usesKeyframes = true;
+        keyframes.push_back ({ frame, std::move (value), std::move (endValue), easing });
         sortKeyframes();
         return *this;
     }
@@ -263,23 +263,23 @@ public:
     public:
         Builder& keyframe (float frame, T value, Easing easing = Easing::linear())
         {
-            keyframes_.push_back ({ frame, std::move (value), std::nullopt, std::move (easing) });
+            keyframes.push_back ({ frame, std::move (value), std::nullopt, std::move (easing) });
             return *this;
         }
 
         Builder& keyframe (float frame, T value, T endValue, Easing easing = Easing::linear())
         {
-            keyframes_.push_back ({ frame, std::move (value), std::move (endValue), std::move (easing) });
+            keyframes.push_back ({ frame, std::move (value), std::move (endValue), std::move (easing) });
             return *this;
         }
 
         [[nodiscard]] AnimationProperty<T> build()
         {
-            return AnimationProperty<T> (std::move (keyframes_));
+            return AnimationProperty<T> (std::move (keyframes));
         }
 
     private:
-        KeyframeList keyframes_;
+        KeyframeList keyframes;
     };
 
     /** Returns a Builder to construct an animated property. */
@@ -289,12 +289,12 @@ public:
     /** Sets the post-keyframe loop behaviour (from loopOut() expressions). */
     AnimationProperty& setLoopMode (LoopMode mode) noexcept
     {
-        loopMode_ = mode;
+        loopMode = mode;
         return *this;
     }
 
     /** Returns the post-keyframe loop behaviour. */
-    [[nodiscard]] LoopMode getLoopMode() const noexcept { return loopMode_; }
+    [[nodiscard]] LoopMode getLoopMode() const noexcept { return loopMode; }
 
     //==============================================================================
     /** Returns true when any keyframe is active in the frame range [prevFrame, curFrame).
@@ -305,11 +305,11 @@ public:
         if (isStatic())
             return false;
 
-        if (keyframes_.empty())
+        if (keyframes.empty())
             return false;
 
-        const float first = keyframes_.front().frame;
-        const float last = keyframes_.back().frame;
+        const float first = keyframes.front().frame;
+        const float last = keyframes.back().frame;
 
         return ! ((first > prevFrame && first > curFrame)
                   || (last < prevFrame && last < curFrame));
@@ -318,21 +318,21 @@ public:
 private:
     void sortKeyframes()
     {
-        std::erase_if (keyframes_, [] (const Keyframe& k)
+        std::erase_if (keyframes, [] (const Keyframe& k)
         {
             return ! std::isfinite (k.frame);
         });
 
-        std::sort (keyframes_.begin(), keyframes_.end(), [] (const Keyframe& a, const Keyframe& b)
+        std::sort (keyframes.begin(), keyframes.end(), [] (const Keyframe& a, const Keyframe& b)
         {
             return a.frame < b.frame;
         });
     }
 
     T staticVal {};
-    KeyframeList keyframes_;
-    bool animated_ = false;
-    LoopMode loopMode_ = LoopMode::none;
+    KeyframeList keyframes;
+    bool usesKeyframes = false;
+    LoopMode loopMode = LoopMode::none;
 };
 
 //==============================================================================

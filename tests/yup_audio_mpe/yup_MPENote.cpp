@@ -77,9 +77,8 @@ TEST (MPENoteTests, DefaultKeyStateIsOff)
 
 TEST (MPENoteTests, NoteA4FrequencyWithNoPitchbend)
 {
-    MPENote note;
-    note.initialNote = 69; // A4
-    note.totalPitchbendInSemitones = 0.0;
+    const MPENote note (2, 69, MPEValue::maxValue(), MPEValue::centreValue(),
+                        MPEValue::minValue(), MPEValue::centreValue());
     expectEqualsWithinOneCent (note.getFrequencyInHertz(), 440.0);
 }
 

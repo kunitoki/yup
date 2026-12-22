@@ -381,6 +381,41 @@ TEST_F (AudioPluginScannerTests, AsyncScansDeliverResultsToTheCallback)
     tmpDir.deleteRecursively();
 }
 
+TEST_F (AudioPluginScannerTests, CallbackCanCancelAndReuseScanner)
+{
+    auto owner = std::make_shared<AudioPluginScanner>();
+    auto finished = std::make_shared<WaitableEvent>();
+    owner->scanAsync ({}, [owner, finished] (AudioPluginScanner::ScanResult)
+    {
+        owner->cancelPendingScans();
+        owner->scanDefaultsAsync ([finished] (AudioPluginScanner::ScanResult)
+        {
+            finished->signal();
+        });
+    });
+
+    ASSERT_TRUE (finished->wait (5000));
+    owner->cancelPendingScans();
+}
+
+TEST_F (AudioPluginScannerTests, CallbackCanDestroyScanner)
+{
+    auto owner = std::make_shared<AudioPluginScanner>();
+    auto finished = std::make_shared<WaitableEvent>();
+    auto ready = std::make_shared<WaitableEvent>();
+    owner->scanDefaultsAsync ([owner, ready, finished] (AudioPluginScanner::ScanResult) mutable
+    {
+        if (ready->wait (5000))
+        {
+            owner.reset();
+            finished->signal();
+        }
+    });
+    owner.reset();
+    ready->signal();
+    EXPECT_TRUE (finished->wait (5000));
+}
+
 TEST_F (AudioPluginScannerTests, MissingWorkerExecutableScansManyFilesInProcess)
 {
     File tmpDir = File::getSpecialLocation (File::tempDirectory).getChildFile ("yup_scanner_missing_worker");

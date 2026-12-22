@@ -34,8 +34,8 @@ Editing the model never touches the audio thread. When you call
 `AudioGraphProcessor::commitChanges()`, the processor validates the model, prepares
 any new node, builds a new plan with all its buffers preallocated, and publishes it.
 The audio thread swaps to the new plan at the start of its next block, and the old
-plan is released by a later commit, never on the audio thread. If the commit fails, the previous plan
-keeps playing.
+plan is released by a later commit, never on the audio thread. If an edit fails
+to compile, the previous plan keeps playing at the same playback settings.
 
 Because commits are explicit, you can batch many edits and pay for a single
 recompile. `hasUncommittedChanges()` tells whether the model has topology edits
@@ -89,6 +89,12 @@ The bus index refers to the `AudioBusLayout` of the node processor, or of the gr
 for the graph endpoints. Audio and MIDI buses are indexed together, in the order
 of the layout. There is no separate sidechain concept: a sidechain is just another
 input bus of the processor.
+
+When the host supplies `AudioProcessContext::inputs`, the graph reads those
+views in audio-bus order, skipping MIDI buses. An inactive view supplies silence.
+For buses without a view it reads the corresponding channels of the flat audio
+buffer. Nodes can use `getMainInput()`, `getAuxiliaryInput()` and `getMainOutput()`
+to access their routed buses.
 
 The default graph layout, `AudioGraphProcessor::createDefaultBusLayout()`, has:
 
@@ -195,7 +201,8 @@ all paths reaching an input or the graph outputs stay aligned. The graph reports
 the resulting latency through its own `getLatencySamples()`.
 
 When a node changes its latency with `setLatencySamples()`, the graph recompiles
-itself and notifies its listeners with `updateHostDisplay()`, so a host above it
+the last committed topology without publishing staged edits. It notifies its
+listeners with `updateHostDisplay()`, so a host above it
 learns the new value. The recompile runs on the thread that reported the change,
 so change latency from the message thread, not from `processBlock()`.
 
@@ -268,8 +275,14 @@ public:
 ```
 
 `prepareToPlay()` stores the sample rate and block size and commits the model.
-Blocks larger than the prepared size are split, and a suspended graph outputs
-silence. `flush()` resets every node and clears the delay lines.
+After `releaseResources()` or a playback configuration change, the old plan
+cannot run. If preparation fails, the graph outputs silence until you fix the
+model and call `commitChanges()` successfully.
+
+Blocks larger than the prepared size are split. A suspended graph outputs
+silence. A suspended node or one whose process lock is busy emits neither audio
+nor MIDI for that chunk; other branches keep playing. `flush()` resets the
+latest committed nodes and clears the delay lines, even before the first block.
 
 Nodes receive the play head of the incoming context, but not its parameter
 changes: change node parameters through their own `AudioParameter` objects. See
@@ -368,6 +381,7 @@ plugin again from it. See [Plugin hosting](plugin-hosting.md).
 | `commitChanges()`, `validateConnection()`, `setNumWorkerThreads()`, `setAudioWorkgroup()` | Message thread |
 | `createXml()`, `restoreFromXml()`, `saveStateIntoMemory()`, `loadStateFromMemory()` | Message thread |
 | `prepareToPlay()`, `releaseResources()` | Device start and stop callbacks |
+| `flush()` | Between blocks, never concurrently with `processBlock()` |
 | `processBlock()` | Audio thread, realtime-safe |
 
 See [the audio thread](../core/multithreading/index.md#the-audio-thread) for the

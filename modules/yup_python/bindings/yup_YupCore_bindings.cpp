@@ -29,6 +29,7 @@
 
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace PYBIND11_NAMESPACE
 {
@@ -63,7 +64,7 @@ handle type_caster<yup::StringRef>::cast (const yup::StringRef& src, return_valu
 {
     yup::ignoreUnused (policy, parent);
 
-    return PyUnicode_FromStringAndSize (static_cast<const char*> (src.text), static_cast<Py_ssize_t> (src.length()));
+    return PyUnicode_FromString (static_cast<const char*> (src.text));
 }
 
 bool type_caster<yup::StringRef>::load_raw (handle src)
@@ -209,6 +210,8 @@ bool type_caster<yup::Identifier>::load_raw (handle src)
 bool type_caster<yup::var>::load (handle src, bool convert)
 {
     PyObject* source = src.ptr();
+    if (source == nullptr)
+        return false;
 
     if (PyNone_Check (source))
         value = yup::var::undefined();
@@ -217,7 +220,16 @@ bool type_caster<yup::var>::load (handle src, bool convert)
         value = PyObject_IsTrue (source) ? true : false;
 
     else if (PyLong_Check (source))
-        value = static_cast<int> (PyLong_AsLong (source));
+    {
+        const yup::int64 number = PyLong_AsLongLong (source);
+        if (number == -1 && PyErr_Occurred())
+            throw error_already_set();
+
+        if (std::in_range<int> (number))
+            value = static_cast<int> (number);
+        else
+            value = number;
+    }
 
     else if (PyFloat_Check (source))
         value = PyFloat_AsDouble (source);
@@ -250,40 +262,29 @@ bool type_caster<yup::var>::load (handle src, bool convert)
         value = yup::var (bytearray, static_cast<size_t> (PyByteArray_Size (source)));
     }
 
-    else if (PyTuple_Check (source))
+    else if (PyTuple_Check (source) || PyList_Check (source) || PyDict_Check (source))
     {
-        value = yup::var();
+        if (Py_EnterRecursiveCall (" while converting a Python container to yup.var"))
+            throw error_already_set();
+        const yup::ScopeGuard leave { [] { Py_LeaveRecursiveCall(); } };
 
-        const auto tupleSize = PyTuple_Size (source);
-        for (Py_ssize_t i = 0; i < tupleSize; ++i)
+        if (! PyDict_Check (source))
         {
-            make_caster<yup::var> conv;
+            value = yup::Array<yup::var>();
+            const auto size = PySequence_Fast_GET_SIZE (source);
+            for (Py_ssize_t i = 0; i < size; ++i)
+            {
+                make_caster<yup::var> conv;
 
-            if (! conv.load (PyTuple_GetItem (source, i), convert))
-                return false;
+                if (! conv.load (PySequence_Fast_GET_ITEM (source, i), convert))
+                    return false;
 
-            value.append (cast_op<yup::var&&> (std::move (conv)));
+                value.append (cast_op<yup::var&&> (std::move (conv)));
+            }
+
+            return ! PyErr_Occurred();
         }
-    }
 
-    else if (PyList_Check (source))
-    {
-        value = yup::var();
-
-        const auto tupleSize = PyList_Size (source);
-        for (Py_ssize_t i = 0; i < tupleSize; ++i)
-        {
-            make_caster<yup::var> conv;
-
-            if (! conv.load (PyList_GetItem (source, i), convert))
-                return false;
-
-            value.append (cast_op<yup::var&&> (std::move (conv)));
-        }
-    }
-
-    else if (PyDict_Check (source))
-    {
         yup::DynamicObject::Ptr obj = new yup::DynamicObject;
 
         value = yup::var (obj.get());
@@ -324,7 +325,7 @@ bool type_caster<yup::var>::load (handle src, bool convert)
 handle type_caster<yup::var>::cast (const yup::var& src, return_value_policy policy, handle parent)
 {
     if (src.isVoid() || src.isUndefined())
-        return Py_None;
+        return none().release();
 
     if (src.isBool())
         return PyBool_FromLong (static_cast<bool> (src));
@@ -360,7 +361,7 @@ handle type_caster<yup::var>::cast (const yup::var& src, return_value_policy pol
         dict result;
 
         for (const auto& props : dynamicObject->getProperties())
-            result[make_caster<yup::String>::cast (props.name.toString(), policy, parent)] = props.value;
+            result[pybind11::cast (props.name.toString())] = props.value;
 
         return result.release();
     }
@@ -375,12 +376,11 @@ handle type_caster<yup::var>::cast (const yup::var& src, return_value_policy pol
     {
         return cpp_function ([src]
         {
-            yup::var::NativeFunctionArgs args (yup::var(), nullptr, 0);
-            return src.getNativeFunction() (args);
+            return src.getNativeFunction() ({ yup::var(), nullptr, 0 });
         }).release();
     }
 
-    return Py_None;
+    return none().release();
 }
 
 } // namespace detail

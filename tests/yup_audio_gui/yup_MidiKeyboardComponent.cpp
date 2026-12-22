@@ -789,6 +789,55 @@ TEST_F (MidiKeyboardComponentTests, SameNoteHeldByTwoTouchesIsReleasedAfterLastL
     EXPECT_FALSE (keyboard->isNoteOn (60));
 }
 
+TEST_F (MidiKeyboardComponentTests, TouchKeepsSharedNoteAfterKeyUpAndFocusLoss)
+{
+    keyboard->setKeyPressBaseOctave (5);
+    press (60, 0);
+    keyboard->keyDown (KeyPress ('z'), {});
+    keyboard->keyUp (KeyPress ('z'), {});
+    EXPECT_TRUE (keyboard->isNoteOn (60));
+
+    keyboard->keyDown (KeyPress ('z'), {});
+    keyboard->focusLost();
+    EXPECT_TRUE (keyboard->isNoteOn (60));
+    EXPECT_EQ (1u, listener->noteOnCalls.size());
+    EXPECT_TRUE (listener->noteOffCalls.empty());
+
+    release (60, 0);
+    EXPECT_FALSE (keyboard->isNoteOn (60));
+    EXPECT_EQ (1u, listener->noteOffCalls.size());
+}
+
+TEST_F (MidiKeyboardComponentTests, ComputerKeyKeepsSharedNoteAfterTouchRelease)
+{
+    keyboard->setKeyPressBaseOctave (5);
+    keyboard->keyDown (KeyPress ('z'), {});
+    press (60, 0);
+    release (60, 0);
+    EXPECT_EQ (1u, listener->noteOnCalls.size());
+    EXPECT_TRUE (listener->noteOffCalls.empty());
+    EXPECT_TRUE (keyboard->isNoteOn (60));
+
+    keyboard->keyUp (KeyPress ('z'), {});
+    EXPECT_FALSE (keyboard->isNoteOn (60));
+    EXPECT_EQ (1u, listener->noteOffCalls.size());
+}
+
+TEST_F (MidiKeyboardComponentTests, DestructionReleasesOnlyNotesPlayedByTheComponent)
+{
+    state->noteOn (1, 64, 1.0f);
+    state->noteOn (2, 60, 1.0f);
+    press (60, 0);
+    keyboard->keyDown (KeyPress ('z'), {});
+    keyboard.reset();
+
+    EXPECT_FALSE (state->isNoteOn (1, 60));
+    EXPECT_FALSE (state->isNoteOn (1, kDefaultOctaveOffset));
+    EXPECT_TRUE (state->isNoteOn (1, 64));
+    EXPECT_TRUE (state->isNoteOn (2, 60));
+    EXPECT_EQ (2u, listener->noteOffCalls.size());
+}
+
 TEST_F (MidiKeyboardComponentTests, MouseAndTouchAreIndependent)
 {
     press (60);
@@ -858,6 +907,7 @@ TEST_F (MidiKeyboardComponentTests, DisablingReleasesTheNotesHeld)
 
     keyboard->setEnabled (false);
 
+    EXPECT_FALSE (keyboard->handleNoteKey (KeyPress ('z'), true));
     EXPECT_EQ (3, (int) listener->noteOffCalls.size());
     EXPECT_FALSE (state->isNoteOn (1, 60));
     EXPECT_FALSE (state->isNoteOn (1, 64));
@@ -1557,6 +1607,28 @@ protected:
     std::unique_ptr<MidiKeyboardState> state;
     std::unique_ptr<ObservableKeyboard> keyboard;
 };
+
+TEST_F (MidiKeyboardComponentAsyncTests, ChannelFilterCanChangeWhileFeedingNotes)
+{
+    std::thread feeder ([this]
+    {
+        for (int i = 0; i < 1000; ++i)
+        {
+            state->processNextMidiEvent (MidiMessage::noteOn (1, 60, 0.5f));
+            state->processNextMidiEvent (MidiMessage::noteOff (1, 60));
+        }
+
+        state->processNextMidiEvent (MidiMessage::noteOn (1, 60, 0.5f));
+        state->processNextMidiEvent (MidiMessage::noteOn (2, 62, 0.5f));
+    });
+
+    for (int i = 0; i < 1000; ++i)
+        keyboard->setMidiChannelsToDisplay (1 << (i % 2));
+
+    feeder.join();
+    EXPECT_FALSE (keyboard->isNoteOn (60));
+    EXPECT_TRUE (keyboard->isNoteOn (62));
+}
 
 TEST_F (MidiKeyboardComponentAsyncTests, NotesFedFromAnotherThreadRepaintOnTheMessageThread)
 {

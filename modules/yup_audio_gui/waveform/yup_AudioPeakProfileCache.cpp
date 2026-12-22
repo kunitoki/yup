@@ -23,220 +23,256 @@ namespace yup
 {
 
 //==============================================================================
-AudioPeakProfileCache::PendingJob::PendingJob (AudioPeakProfileCache& owner,
-                                               const String& key,
-                                               std::function<std::shared_ptr<AudioPeakProfile>()> buildFn,
-                                               int id)
-    : ThreadPoolJob ("PeakProfileGeneration")
-    , cache (owner)
-    , cacheKey (key)
-    , buildFunction (std::move (buildFn))
-    , jobId (id)
+struct AudioPeakProfileCache::State
 {
-}
+    CriticalSection lock;
+    std::map<String, std::weak_ptr<Request>> requests;
+    std::map<String, std::shared_ptr<AudioPeakProfile>> profiles;
+    ListenerList<Listener> listeners;
+    ThreadPool* threadPool = nullptr;
+    bool diskCacheEnabled = false;
+    File cacheDirectory;
 
-ThreadPoolJob::JobStatus AudioPeakProfileCache::PendingJob::runJob()
+    File getCacheFilePath (const String& cacheKey) const;
+    std::shared_ptr<AudioPeakProfile> loadFromDisk (const String& cacheKey);
+    void saveToDisk (const String& cacheKey, const AudioPeakProfile& profile);
+    bool prepareCacheDirectory() const;
+};
+
+struct AudioPeakProfileCache::Request : std::enable_shared_from_this<Request>
 {
-    // Check if this job has been cancelled
+    Request (std::shared_ptr<State> state, String key)
+        : state (std::move (state))
+        , key (std::move (key))
     {
-        const ScopedLock lock (cache.jobsLock);
-        auto it = cache.pendingJobs.find (cacheKey);
-        if (it == cache.pendingJobs.end() || it->second != jobId)
-            return jobHasFinished; // Job was cancelled or superseded
     }
 
-    // Build the profile
-    auto profile = buildFunction();
-
-    if (shouldExit())
-        return jobHasFinished;
-
-    if (profile && profile->isValid())
+    ~Request()
     {
-        // Save to disk cache if enabled
-        if (cache.diskCacheEnabled)
-            cache.saveToDisk (cacheKey, *profile);
+        // A builder can throw, or the pool can discard a job before it runs.
+        const ScopedLock guard (state->lock);
+        const auto it = state->requests.find (key);
+        if (it != state->requests.end() && it->second.expired())
+            state->requests.erase (it);
+    }
 
-        // Add to memory cache
+    bool isCurrent() const
+    {
+        const ScopedLock guard (state->lock);
+        const auto it = state->requests.find (key);
+        return it != state->requests.end() && it->second.lock().get() == this;
+    }
+
+    void notify (std::function<void (Listener&)> callback, bool terminal)
+    {
+        auto deliver = [self = shared_from_this(), callback = std::move (callback), terminal]
         {
-            const ScopedLock lock (cache.cacheLock);
-            cache.memoryCache[cacheKey] = { profile, cacheKey, Time::currentTimeMillis() };
-        }
+            const ScopedLock guard (self->state->lock);
+            if (! self->isCurrent())
+                return;
 
-        // Remove from pending jobs
-        {
-            const ScopedLock lock (cache.jobsLock);
-            cache.pendingJobs.erase (cacheKey);
-        }
+            if (terminal)
+                self->state->requests.erase (self->key);
 
-        // Notify listeners
-        cache.notifyProfileReady (cacheKey, profile);
+            self->state->listeners.call (callback);
+        };
+
+        if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm != nullptr && ! mm->isThisTheMessageThread())
+            MessageManager::callAsync (std::move (deliver));
+        else
+            deliver();
     }
-    else
+
+    void finish (std::shared_ptr<AudioPeakProfile> profile, bool store)
     {
-        // Remove from pending jobs
-        const ScopedLock lock (cache.jobsLock);
-        cache.pendingJobs.erase (cacheKey);
+        const ScopedLock guard (state->lock);
+        if (! isCurrent())
+            return;
+
+        completed = true;
+        if (profile && profile->isValid())
+        {
+            if (store)
+            {
+                state->saveToDisk (key, *profile);
+                state->profiles[key] = profile;
+            }
+
+            notify ([key = key, profile] (Listener& l) { l.profileReady (key, profile); }, true);
+        }
+        else
+        {
+            notify ([key = key] (Listener& l) { l.profileFailed (key); }, true);
+        }
     }
 
-    return jobHasFinished;
-}
+    std::shared_ptr<State> state;
+    String key;
+    bool completed = false;
+};
 
 //==============================================================================
 AudioPeakProfileCache::AudioPeakProfileCache()
+    : state (std::make_shared<State>())
 {
-    cacheDirectory = File::getSpecialLocation (File::tempDirectory)
-                         .getChildFile (File::createLegalFileName ("YUP_PeakCache_" + SystemStats::getLogonName()));
+    state->cacheDirectory = File::getSpecialLocation (File::tempDirectory)
+                                .getChildFile (File::createLegalFileName ("YUP_PeakCache_" + SystemStats::getLogonName()));
 }
 
 AudioPeakProfileCache::~AudioPeakProfileCache()
 {
-    // Cancel all pending jobs
-    if (threadPool != nullptr)
-    {
-        const ScopedLock lock (jobsLock);
-        for (auto& [key, jobId] : pendingJobs)
-        {
-            ignoreUnused (jobId);
-            // Jobs will check pendingJobs map and exit gracefully
-        }
-        pendingJobs.clear();
-    }
+    const ScopedLock guard (state->lock);
+    state->requests.clear();
+    state->listeners.clear();
+    state->profiles.clear();
 }
 
 //==============================================================================
 void AudioPeakProfileCache::setDiskCacheEnabled (bool enabled) noexcept
 {
-    diskCacheEnabled = enabled;
+    const ScopedLock guard (state->lock);
+    state->diskCacheEnabled = enabled;
 
     if (enabled)
-        prepareCacheDirectory();
+        state->prepareCacheDirectory();
+}
+
+bool AudioPeakProfileCache::isDiskCacheEnabled() const noexcept
+{
+    const ScopedLock guard (state->lock);
+    return state->diskCacheEnabled;
 }
 
 void AudioPeakProfileCache::setCacheDirectory (const File& directory)
 {
-    cacheDirectory = directory;
+    const ScopedLock guard (state->lock);
+    state->cacheDirectory = directory;
 
-    if (diskCacheEnabled)
-        prepareCacheDirectory();
+    if (state->diskCacheEnabled)
+        state->prepareCacheDirectory();
+}
+
+File AudioPeakProfileCache::getCacheDirectory() const noexcept
+{
+    const ScopedLock guard (state->lock);
+    return state->cacheDirectory;
 }
 
 void AudioPeakProfileCache::setThreadPool (ThreadPool* pool) noexcept
 {
-    threadPool = pool;
+    const ScopedLock guard (state->lock);
+    state->threadPool = pool;
 }
 
 //==============================================================================
 std::shared_ptr<AudioPeakProfile> AudioPeakProfileCache::getProfile (const String& cacheKey)
 {
-    const ScopedLock lock (cacheLock);
-
-    auto it = memoryCache.find (cacheKey);
-    if (it != memoryCache.end())
-    {
-        it->second.lastAccessTime = Time::currentTimeMillis();
-        return it->second.profile;
-    }
-
-    return nullptr;
+    const ScopedLock guard (state->lock);
+    const auto it = state->profiles.find (cacheKey);
+    return it != state->profiles.end() ? it->second : nullptr;
 }
 
 void AudioPeakProfileCache::requestProfile (const String& cacheKey,
                                             std::function<std::shared_ptr<AudioPeakProfile>()> buildFunction,
                                             bool useBackground)
 {
-    // Check memory cache
+    request (cacheKey, [build = std::move (buildFunction)] (const auto&) { return build(); }, useBackground, true);
+}
+
+void AudioPeakProfileCache::request (const String& key, Builder build, bool background, bool cacheResult)
+{
+    auto job = std::make_shared<Request> (state, key);
+    ThreadPool* pool = nullptr;
     {
-        const ScopedLock lock (cacheLock);
-        auto it = memoryCache.find (cacheKey);
-        if (it != memoryCache.end())
-        {
-            it->second.lastAccessTime = Time::currentTimeMillis();
-            notifyProfileReady (cacheKey, it->second.profile);
+        const ScopedLock guard (state->lock);
+        auto& pending = state->requests[key];
+        const auto current = pending.lock();
+        if (current && ! current->completed)
             return;
-        }
-    }
 
-    // Check if already pending
-    {
-        const ScopedLock lock (jobsLock);
-        if (pendingJobs.find (cacheKey) != pendingJobs.end())
-            return; // Already being computed
-    }
-
-    // Check disk cache
-    if (diskCacheEnabled)
-    {
-        auto profile = loadFromDisk (cacheKey);
-        if (profile)
+        pending = job;
+        if (cacheResult)
         {
-            const ScopedLock lock (cacheLock);
-            memoryCache[cacheKey] = { profile, cacheKey, Time::currentTimeMillis() };
-            notifyProfileReady (cacheKey, profile);
-            return;
-        }
-    }
-
-    // Build new profile
-    const int newJobId = ++jobCounter;
-
-    {
-        const ScopedLock lock (jobsLock);
-        pendingJobs[cacheKey] = newJobId;
-    }
-
-    if (useBackground && threadPool != nullptr)
-    {
-        // Compute in background
-        auto* job = new PendingJob (*this, cacheKey, buildFunction, newJobId);
-        threadPool->addJob (job, true);
-    }
-    else
-    {
-        // Compute synchronously
-        auto profile = buildFunction();
-
-        if (profile && profile->isValid())
-        {
-            if (diskCacheEnabled)
-                saveToDisk (cacheKey, *profile);
-
+            auto profile = getProfile (key);
+            if (! profile && state->diskCacheEnabled)
             {
-                const ScopedLock lock (cacheLock);
-                memoryCache[cacheKey] = { profile, cacheKey, Time::currentTimeMillis() };
+                profile = state->loadFromDisk (key);
+                if (profile)
+                    state->profiles[key] = profile;
             }
 
-            notifyProfileReady (cacheKey, profile);
+            if (profile)
+            {
+                job->finish (profile, false);
+                return;
+            }
         }
 
-        {
-            const ScopedLock lock (jobsLock);
-            pendingJobs.erase (cacheKey);
-        }
+        if (background)
+            pool = state->threadPool;
     }
+
+    auto run = [job, build = std::move (build), cacheResult, pooled = pool != nullptr]
+    {
+        if (! job->isCurrent())
+            return;
+
+        auto* worker = pooled ? ThreadPoolJob::getCurrentThreadPoolJob() : nullptr;
+        const auto progress = [job, worker] (double value)
+        {
+            if ((worker != nullptr && worker->shouldExit()) || ! job->isCurrent())
+                return false;
+
+            job->notify ([key = job->key, value] (Listener& l) { l.profileProgress (key, value); }, false);
+            return true;
+        };
+
+        std::shared_ptr<AudioPeakProfile> profile;
+        try
+        {
+            profile = build (progress);
+        }
+        catch (const std::exception&)
+        {
+            job->finish (nullptr, false);
+            if (! pooled)
+                throw;
+            return;
+        }
+
+        if (worker == nullptr || ! worker->shouldExit())
+            job->finish (std::move (profile), cacheResult);
+    };
+
+    if (pool != nullptr)
+        pool->addJob (std::move (run));
+    else
+        run();
 }
 
 void AudioPeakProfileCache::cancelPendingRequests (const String& cacheKey)
 {
-    const ScopedLock lock (jobsLock);
-    pendingJobs.erase (cacheKey);
+    const ScopedLock guard (state->lock);
+    state->requests.erase (cacheKey);
 }
 
 void AudioPeakProfileCache::clearMemoryCache()
 {
-    const ScopedLock lock (cacheLock);
-    memoryCache.clear();
+    const ScopedLock guard (state->lock);
+    state->profiles.clear();
 }
 
 //==============================================================================
 void AudioPeakProfileCache::addListener (Listener* listener)
 {
-    listeners.add (listener);
+    const ScopedLock guard (state->lock);
+    state->listeners.add (listener);
 }
 
 void AudioPeakProfileCache::removeListener (Listener* listener)
 {
-    listeners.remove (listener);
+    const ScopedLock guard (state->lock);
+    state->listeners.remove (listener);
 }
 
 //==============================================================================
@@ -253,29 +289,34 @@ String AudioPeakProfileCache::generateCacheKey (const File& audioFile)
 
 String AudioPeakProfileCache::generateCacheKey (const AudioBuffer<float>& buffer, double sampleRate)
 {
-    uint64 hash = static_cast<uint64> (buffer.getNumSamples());
-    hash = hash * 31 + static_cast<uint64> (buffer.getNumChannels());
-    hash = hash * 31 + static_cast<uint64> (std::abs (sampleRate) * 1000.0);
+    uint64 hash = std::bit_cast<uint64> (sampleRate);
+    const auto mix = [&hash] (uint32 word)
+    {
+        hash = (hash ^ word) * 1099511628211ULL;
+    };
+    mix (static_cast<uint32> (buffer.getNumSamples()));
+    mix (static_cast<uint32> (buffer.getNumChannels()));
 
     for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
     {
         const float* data = buffer.getReadPointer (channel);
         const int numSamples = buffer.getNumSamples();
 
-        for (int i = 0; i < jmin (1000, numSamples); i += 100)
-            hash = hash * 31 + static_cast<uint64> (std::abs (data[i]) * 1000000.0f);
+        for (int i = 0; i < numSamples; ++i)
+            mix (std::bit_cast<uint32> (data[i]));
     }
 
-    return String::toHexString (hash);
+    return "buffer_" + String::toHexString (hash);
 }
 
 int64 AudioPeakProfileCache::getDiskCacheSize() const
 {
-    if (! diskCacheEnabled || ! cacheDirectory.exists())
+    const ScopedLock guard (state->lock);
+    if (! state->diskCacheEnabled || ! state->cacheDirectory.exists())
         return 0;
 
     int64 totalSize = 0;
-    for (const auto& entry : RangedDirectoryIterator (cacheDirectory, false, "*.yuppeaks"))
+    for (const auto& entry : RangedDirectoryIterator (state->cacheDirectory, false, "*.yuppeaks"))
         totalSize += entry.getFile().getSize();
 
     return totalSize;
@@ -283,22 +324,23 @@ int64 AudioPeakProfileCache::getDiskCacheSize() const
 
 void AudioPeakProfileCache::clearDiskCache()
 {
-    if (! cacheDirectory.exists())
+    const ScopedLock guard (state->lock);
+    if (! state->cacheDirectory.exists())
         return;
 
-    for (const auto& entry : RangedDirectoryIterator (cacheDirectory, false, "*.yuppeaks"))
+    for (const auto& entry : RangedDirectoryIterator (state->cacheDirectory, false, "*.yuppeaks"))
     {
         entry.getFile().deleteFile();
     }
 }
 
 //==============================================================================
-File AudioPeakProfileCache::getCacheFilePath (const String& cacheKey) const
+File AudioPeakProfileCache::State::getCacheFilePath (const String& cacheKey) const
 {
     return cacheDirectory.getChildFile (cacheKey + ".yuppeaks");
 }
 
-std::shared_ptr<AudioPeakProfile> AudioPeakProfileCache::loadFromDisk (const String& cacheKey)
+std::shared_ptr<AudioPeakProfile> AudioPeakProfileCache::State::loadFromDisk (const String& cacheKey)
 {
     if (! prepareCacheDirectory())
         return nullptr;
@@ -317,7 +359,7 @@ std::shared_ptr<AudioPeakProfile> AudioPeakProfileCache::loadFromDisk (const Str
     return nullptr;
 }
 
-void AudioPeakProfileCache::saveToDisk (const String& cacheKey, const AudioPeakProfile& profile)
+void AudioPeakProfileCache::State::saveToDisk (const String& cacheKey, const AudioPeakProfile& profile)
 {
     if (! diskCacheEnabled || ! prepareCacheDirectory())
         return;
@@ -326,7 +368,7 @@ void AudioPeakProfileCache::saveToDisk (const String& cacheKey, const AudioPeakP
     profile.saveToFile (cacheFile);
 }
 
-bool AudioPeakProfileCache::prepareCacheDirectory() const
+bool AudioPeakProfileCache::State::prepareCacheDirectory() const
 {
     if (cacheDirectory == File())
         return false;
@@ -351,56 +393,6 @@ bool AudioPeakProfileCache::prepareCacheDirectory() const
 #endif
 
     return true;
-}
-
-void AudioPeakProfileCache::notifyProfileReady (const String& cacheKey, std::shared_ptr<AudioPeakProfile> profile)
-{
-    auto notify = [this, cacheKey, profile]
-    {
-        listeners.call ([&] (Listener& l)
-        {
-            l.profileReady (cacheKey, profile);
-        });
-    };
-
-    if (auto* mm = MessageManager::getInstanceWithoutCreating())
-    {
-        if (mm->isThisTheMessageThread())
-        {
-            notify();
-            return;
-        }
-
-        MessageManager::callAsync (notify);
-        return;
-    }
-
-    notify();
-}
-
-void AudioPeakProfileCache::notifyProfileProgress (const String& cacheKey, double progress)
-{
-    auto notify = [this, cacheKey, progress]
-    {
-        listeners.call ([&] (Listener& l)
-        {
-            l.profileProgress (cacheKey, progress);
-        });
-    };
-
-    if (auto* mm = MessageManager::getInstanceWithoutCreating())
-    {
-        if (mm->isThisTheMessageThread())
-        {
-            notify();
-            return;
-        }
-
-        MessageManager::callAsync (notify);
-        return;
-    }
-
-    notify();
 }
 
 } // namespace yup

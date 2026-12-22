@@ -33,12 +33,13 @@ namespace yup
     - buildPayload()         — JSON request body (non-streaming)
     - parseResponse()        — parse full JSON response → LLMResponse
 
-    Three more methods have working defaults and may be overridden when the
+    These methods have working defaults and may be overridden when the
     streaming request differs from the non-streaming one:
 
     - getStreamingEndpointUrl()  → getEndpointUrl()
     - buildStreamingPayload()    → buildPayload(request)
     - parseChunk()               → LLMResponse{} (empty / no-op chunk)
+    - isStreamComplete()         → recognises the [DONE] marker
 
     Use LLMClientFactory::create() to obtain the correct concrete subclass
     for a given Provider enum value.
@@ -88,6 +89,11 @@ protected:
         Default: returns LLMResponse{} (empty chunk, safe no-op in accumulation).
     */
     virtual LLMResponse parseChunk (const var& json) const;
+
+    /** Returns true for the provider's final SSE event.
+        The event is a parsed JSON object or the literal string "[DONE]".
+    */
+    virtual bool isStreamComplete (const var& event) const;
 
     //==============================================================================
     /** Normalises baseUrl + path, stripping a trailing slash from the base. */

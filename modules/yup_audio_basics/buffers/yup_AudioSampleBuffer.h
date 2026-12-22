@@ -262,6 +262,9 @@ public:
     */
     int getNumSamples() const noexcept { return size; }
 
+    /** Returns true if the sample storage belongs to this buffer rather than an external owner. */
+    bool ownsSampleData() const noexcept { return allocatedBytes != 0; }
+
     /** Returns a pointer to an array of read-only samples in one of the buffer's channels.
 
         For speed, this doesn't check whether the channel number is out of range,

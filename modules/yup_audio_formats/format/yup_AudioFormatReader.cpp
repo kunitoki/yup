@@ -21,6 +21,15 @@
 
 namespace yup
 {
+namespace
+{
+int64 readableSamplesFrom (const AudioFormatReader& reader, int64 start)
+{
+    // Some stream decoders report zero when the length is unknown.
+    const auto end = reader.lengthInSamples > 0 ? reader.lengthInSamples : (std::numeric_limits<int64>::max)();
+    return start >= 0 && start < end ? end - start : 0;
+}
+} // namespace
 
 AudioFormatReader::AudioFormatReader (InputStream* sourceStream, const String& formatName_)
     : formatName (formatName_)
@@ -30,13 +39,14 @@ AudioFormatReader::AudioFormatReader (InputStream* sourceStream, const String& f
 
 bool AudioFormatReader::read (float* const* destChannels, int numDestChannels, int64 startSampleInSource, int numSamplesToRead, bool fillLeftoverChannelsWithCopies)
 {
-    if (numSamplesToRead <= 0)
+    if (numSamplesToRead == 0 || numDestChannels == 0)
         return true;
 
-    const auto numChannelsToRead = jmin (numDestChannels, (int) numChannels);
+    if (destChannels == nullptr || numDestChannels < 0 || numChannels <= 0
+        || numSamplesToRead < 0 || numSamplesToRead > readableSamplesFrom (*this, startSampleInSource))
+        return false;
 
-    if (numChannelsToRead <= 0)
-        return true;
+    const auto numChannelsToRead = jmin (numDestChannels, numChannels);
 
     // Create temporary float buffers and read into them
     HeapBlock<float> tempBuffer ((size_t) numChannelsToRead * (size_t) numSamplesToRead, true);
@@ -69,12 +79,12 @@ bool AudioFormatReader::read (AudioBuffer<float>* buffer,
                               bool useReaderLeftChan,
                               bool useReaderRightChan)
 {
-    if (buffer == nullptr)
+    if (buffer == nullptr || numSamples < 0)
         return false;
 
     const auto numCh = buffer->getNumChannels();
 
-    if (numSamples <= 0 || numCh == 0)
+    if (numSamples == 0 || numCh == 0)
         return true;
 
     if (startSampleInDestBuffer < 0 || numSamples > buffer->getNumSamples() - startSampleInDestBuffer)
@@ -104,71 +114,28 @@ bool AudioFormatReader::read (AudioBuffer<float>* buffer,
         return true;
     }
 
-    // Allocate temporary float buffer on heap to avoid stack overflow
-    const int numChannelsToRead = (canReadLeft ? 1 : 0) + (canReadRight ? 1 : 0);
-    HeapBlock<float> tempBuffer ((size_t) numSamples * (size_t) numChannelsToRead, true);
-
-    // Set up channel pointers for readSamples
-    float* chans[2] = { nullptr, nullptr };
-
-    if (canReadLeft && canReadRight)
-    {
-        chans[0] = tempBuffer.getData();
-        chans[1] = tempBuffer.getData() + numSamples;
-    }
-    else if (canReadLeft)
-    {
-        chans[0] = tempBuffer.getData();
-    }
-    else // canReadRight only
-    {
-        chans[1] = tempBuffer.getData();
-    }
-
-    // Read the raw samples
-    if (! readSamples (chans, 2, 0, readerStartSample, numSamples))
+    if (numChannels <= 0 || numSamples > readableSamplesFrom (*this, readerStartSample))
         return false;
 
-    // Distribute to output channels (no conversion needed, already float)
-    if (canReadLeft && canReadRight && numCh >= 2)
-    {
-        // Stereo in, stereo out - direct mapping
-        if (chans[0] != nullptr)
-            FloatVectorOperations::copy (buffer->getWritePointer (0, startSampleInDestBuffer), chans[0], numSamples);
-        if (chans[1] != nullptr)
-            FloatVectorOperations::copy (buffer->getWritePointer (1, startSampleInDestBuffer), chans[1], numSamples);
+    // Decoders need a valid destination for every channel up to the last selected one.
+    const int numChannelsToRead = canReadRight ? 2 : 1;
+    HeapBlock<float> tempBuffer ((size_t) numSamples * (size_t) numChannelsToRead, true);
+    float* chans[] = { tempBuffer.getData(), tempBuffer.getData() + numSamples };
+    if (! readSamples (chans, numChannelsToRead, 0, readerStartSample, numSamples))
+        return false;
 
-        // Copy pattern to any additional output channels
-        for (int ch = 2; ch < numCh; ++ch)
-            buffer->copyFrom (ch, startSampleInDestBuffer, *buffer, ch % 2, startSampleInDestBuffer, numSamples);
-    }
-    else if (canReadLeft && canReadRight && numCh == 1)
+    if (canReadLeft && canReadRight && numCh == 1)
     {
-        // Stereo in, mono out - mix both channels
         auto* dest = buffer->getWritePointer (0, startSampleInDestBuffer);
-        if (chans[0] != nullptr && chans[1] != nullptr)
-        {
-            FloatVectorOperations::copyWithMultiply (dest, chans[0], 0.5f, numSamples);
-            FloatVectorOperations::addWithMultiply (dest, chans[1], 0.5f, numSamples);
-        }
-        else if (chans[0] != nullptr)
-        {
-            FloatVectorOperations::copy (dest, chans[0], numSamples);
-        }
-        else if (chans[1] != nullptr)
-        {
-            FloatVectorOperations::copy (dest, chans[1], numSamples);
-        }
+        FloatVectorOperations::copyWithMultiply (dest, chans[0], 0.5f, numSamples);
+        FloatVectorOperations::addWithMultiply (dest, chans[1], 0.5f, numSamples);
+        return true;
     }
-    else
+
+    for (int ch = 0; ch < numCh; ++ch)
     {
-        // Single channel to all outputs
-        const float* sourceData = canReadLeft ? chans[0] : chans[1];
-        if (sourceData != nullptr)
-        {
-            for (int ch = 0; ch < numCh; ++ch)
-                FloatVectorOperations::copy (buffer->getWritePointer (ch, startSampleInDestBuffer), sourceData, numSamples);
-        }
+        const auto source = canReadLeft ? ch % numChannelsToRead : 1;
+        FloatVectorOperations::copy (buffer->getWritePointer (ch, startSampleInDestBuffer), chans[source], numSamples);
     }
 
     return true;
@@ -176,19 +143,21 @@ bool AudioFormatReader::read (AudioBuffer<float>* buffer,
 
 void AudioFormatReader::readMaxLevels (int64 startSample, int64 numSamples, Range<float>* results, int numChannelsToRead)
 {
-    numChannelsToRead = jmin (numChannelsToRead, (int) numChannels);
+    if (results == nullptr || numChannelsToRead <= 0)
+        return;
 
-    if (numChannelsToRead <= 0)
+    std::fill_n (results, numChannelsToRead, Range<float>());
+    numChannelsToRead = jmin (numChannelsToRead, (int) numChannels);
+    numSamples = jmin (numSamples, readableSamplesFrom (*this, startSample));
+
+    if (numChannelsToRead <= 0 || numSamples <= 0)
         return;
 
     HeapBlock<float> tempBuffer ((size_t) numChannelsToRead * 4096, true);
     HeapBlock<float*> chans (numChannelsToRead, false);
 
     for (int i = 0; i < numChannelsToRead; ++i)
-    {
         chans[i] = tempBuffer + (size_t) i * 4096;
-        results[i] = Range<float>();
-    }
 
     bool firstChunk = true;
     while (numSamples > 0)
@@ -208,8 +177,6 @@ void AudioFormatReader::readMaxLevels (int64 startSample, int64 numSamples, Rang
         startSample += numThisTime;
         numSamples -= numThisTime;
     }
-
-    // Results are already in float format [-1.0, 1.0], no conversion needed
 }
 
 void AudioFormatReader::readMaxLevels (int64 startSample, int64 numSamples, float& lowestLeft, float& highestLeft, float& lowestRight, float& highestRight)
@@ -229,7 +196,8 @@ int64 AudioFormatReader::searchForLevel (int64 startSample,
                                          double magnitudeRangeMaximum,
                                          int minimumConsecutiveSamples)
 {
-    if (numSamplesToSearch <= 0 || numChannels <= 0)
+    numSamplesToSearch = jmin (numSamplesToSearch, readableSamplesFrom (*this, startSample));
+    if (numSamplesToSearch <= 0 || numChannels <= 0 || minimumConsecutiveSamples <= 0 || minimumConsecutiveSamples > numSamplesToSearch)
         return -1;
 
     const auto magnitudeRangeMin = (float) magnitudeRangeMinimum;

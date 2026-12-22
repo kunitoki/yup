@@ -1157,9 +1157,7 @@ public:
         releaseResources();
         lastSpec = spec;
 
-        setProcessingPrecision (hostContext.preferDoublePrecision && supportsDoublePrecisionProcessing()
-                                    ? ProcessingPrecision::doublePrecision
-                                    : ProcessingPrecision::singlePrecision);
+        preparePlugin (spec, hostContext.preferDoublePrecision);
 
         updateRenderMode();
         prepareAudioPorts (spec.maxBlockSize);
@@ -1206,8 +1204,7 @@ public:
         const ScopedTryLock lock (getProcessLock());
         if (! lock.isLocked() || isSuspended() || ! activated)
         {
-            context.audio.clear();
-            context.midi.clear();
+            clearPluginBlock (context);
             return;
         }
 
@@ -1223,18 +1220,7 @@ public:
             return;
         }
 
-        auto& audioBuffer = context.audio;
-        doublePrecisionBuffer.makeCopyOf (audioBuffer, true);
-
-        AudioProcessContext<double> doubleContext { doublePrecisionBuffer, context.midi, context.params, context.playHead };
-        doubleContext.noteExpressions = context.noteExpressions;
-        processWithPlugin (doubleContext);
-
-        const int numChannels = jmin (audioBuffer.getNumChannels(), doublePrecisionBuffer.getNumChannels());
-        const int numSamples = jmin (audioBuffer.getNumSamples(), doublePrecisionBuffer.getNumSamples());
-
-        for (int channel = 0; channel < numChannels; ++channel)
-            FloatVectorOperations::convertDoubleToFloat (audioBuffer.getWritePointer (channel), doublePrecisionBuffer.getReadPointer (channel), numSamples);
+        doublePrecisionBuffer.process (context, [this] (auto& converted) { processWithPlugin (converted); });
     }
 
     void processBlock (AudioProcessContext<double>& context) override
@@ -1244,9 +1230,8 @@ public:
         const ScopedTryLock lock (getProcessLock());
         if (! lock.isLocked() || isSuspended() || ! activated || ! isUsingDoublePrecision())
         {
-            jassert (! activated || isUsingDoublePrecision());
-            context.audio.clear();
-            context.midi.clear();
+            jassert (! lock.isLocked() || ! activated || isUsingDoublePrecision());
+            clearPluginBlock (context);
             return;
         }
 
@@ -1525,8 +1510,7 @@ private:
         if (numSamples > scratch.getNumSamples())
         {
             jassertfalse;
-            audio.clear();
-            context.midi.clear();
+            clearPluginBlock (context);
             return;
         }
 
@@ -1535,8 +1519,7 @@ private:
 
         if (! processingStarted)
         {
-            audio.clear();
-            context.midi.clear();
+            clearPluginBlock (context);
             return;
         }
 
@@ -1559,8 +1542,8 @@ private:
 
                     if (! views.empty())
                     {
-                        if (portIndex < views.size() && static_cast<int> (channel) < views[portIndex].getNumChannels())
-                            source = views[portIndex].getChannels()[channel];
+                        if (portIndex < views.size())
+                            source = views[portIndex].getReadPointer (static_cast<int> (channel));
                     }
                     else if (flatChannel < audio.getNumChannels())
                     {
@@ -1596,6 +1579,8 @@ private:
 
         mapPorts (inputPorts, context.inputs, true);
         mapPorts (outputPorts, context.outputs, false);
+        if (! context.outputs.empty())
+            audio.setNotClear();
 
         prepareInputEvents (context.params, context.midi, context.noteExpressions);
 
@@ -1621,13 +1606,7 @@ private:
         steadyTime += numSamples;
 
         if (status == CLAP_PROCESS_ERROR)
-        {
-            for (auto& port : outputPorts)
-            {
-                for (uint32_t channel = 0; channel < port.channel_count; ++channel)
-                    FloatVectorOperations::clear (getPortChannel<FloatType> (port, channel), numSamples);
-            }
-        }
+            return clearPluginBlock (context);
 
         context.midi.swapWith (outputMidiBuffer);
     }
@@ -1746,8 +1725,7 @@ private:
             scratchBuffer64.setSize (jmax (1, totalChannels), maxBlockSize, false, true, false);
             scratchBuffer32.setSize (0, 0);
 
-            const auto& layout = getBusLayout();
-            doublePrecisionBuffer.setSize (jmax (1, layout.getNumAudioInputChannels(), layout.getNumAudioOutputChannels()), maxBlockSize, false, true, false);
+            doublePrecisionBuffer.prepare (getBusLayout(), maxBlockSize);
         }
         else
         {
@@ -1772,15 +1750,6 @@ private:
             return channelPointers32;
         else
             return channelPointers64;
-    }
-
-    template <typename FloatType>
-    static FloatType* getPortChannel (const clap_audio_buffer_t& port, uint32_t channel) noexcept
-    {
-        if constexpr (std::is_same_v<FloatType, float>)
-            return port.data32[channel];
-        else
-            return port.data64[channel];
     }
 
     //==============================================================================
@@ -1996,7 +1965,8 @@ private:
             {
                 clap_audio_port_info_t info {};
                 portsExt->get (plugin, i, true, &info);
-                inputs.emplace_back (String (info.name), AudioBus::Type::Audio, AudioBus::Direction::Input, static_cast<int> (info.channel_count));
+                inputs.emplace_back (String (info.name), AudioBus::Type::Audio, AudioBus::Direction::Input, static_cast<int> (info.channel_count),
+                                     (info.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0 ? AudioBus::Role::Main : AudioBus::Role::Auxiliary);
             }
 
             const uint32_t numOutputs = portsExt->count (plugin, false);
@@ -2004,7 +1974,8 @@ private:
             {
                 clap_audio_port_info_t info {};
                 portsExt->get (plugin, i, false, &info);
-                outputs.emplace_back (String (info.name), AudioBus::Type::Audio, AudioBus::Direction::Output, static_cast<int> (info.channel_count));
+                outputs.emplace_back (String (info.name), AudioBus::Type::Audio, AudioBus::Direction::Output, static_cast<int> (info.channel_count),
+                                      (info.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0 ? AudioBus::Role::Main : AudioBus::Role::Auxiliary);
             }
         }
 
@@ -2160,7 +2131,7 @@ private:
     std::vector<double*> channelPointers64;
     AudioBuffer<float> scratchBuffer32;
     AudioBuffer<double> scratchBuffer64;
-    AudioBuffer<double> doublePrecisionBuffer;
+    DoublePrecisionBuffer doublePrecisionBuffer;
 
     std::vector<clap_id> clapParameterIds;
     std::vector<void*> clapParameterCookies;

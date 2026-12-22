@@ -33,8 +33,11 @@ class YUP_API AudioDeviceManagerWindow : public DocumentWindow
 {
 public:
     //==============================================================================
+    /** Pass false for showMidiSection if the application manages MIDI itself.
+        The window then shows only audio settings and skips MIDI notifications. */
     explicit AudioDeviceManagerWindow (AudioDeviceManager& manager,
-                                       const ComponentNative::Options& options = {});
+                                       const ComponentNative::Options& options = {},
+                                       bool showMidiSection = true);
 
     //==============================================================================
     /** @internal */

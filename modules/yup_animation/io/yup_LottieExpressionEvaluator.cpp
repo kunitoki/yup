@@ -29,8 +29,8 @@ namespace
 // Records which transform property was accessed and returns the stored value.
 struct TransformProxy final : public DynamicObject
 {
-    TransformProxy (String& lastProperty, const AnimationTransform& t)
-        : lastProperty_ (lastProperty)
+    TransformProxy (String& propertyToTrack, const AnimationTransform& t)
+        : lastProperty (propertyToTrack)
     {
         const Point<float> pos = t.positionAt (0.0f);
         Array<var> posArr;
@@ -56,11 +56,11 @@ struct TransformProxy final : public DynamicObject
 
     const var& getProperty (const Identifier& name) const override
     {
-        lastProperty_ = "transform." + name.toString();
+        lastProperty = "transform." + name.toString();
         return DynamicObject::getProperty (name);
     }
 
-    String& lastProperty_;
+    String& lastProperty;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransformProxy)
 };
@@ -88,46 +88,46 @@ struct ContentItemProxy final : public DynamicObject
     struct TransformRotationPlaceholder final : public DynamicObject
     {
         explicit TransformRotationPlaceholder (LottieExpressionEvaluator* owner)
-            : owner_ (owner)
+            : evaluator (owner)
         {
             setProperty ("rotation", 0.0);
         }
 
         const var& getProperty (const Identifier& name) const override
         {
-            owner_->setLastProperty ("transform." + name.toString());
+            evaluator->setLastProperty ("transform." + name.toString());
             return DynamicObject::getProperty (name);
         }
 
-        LottieExpressionEvaluator* owner_;
+        LottieExpressionEvaluator* evaluator;
         YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransformRotationPlaceholder)
     };
 
-    ContentItemProxy (LottieExpressionEvaluator* owner, String itemName)
-        : owner_ (owner)
-        , itemName_ (std::move (itemName))
+    ContentItemProxy (LottieExpressionEvaluator* owner, String nameOfItem)
+        : evaluator (owner)
+        , itemName (std::move (nameOfItem))
     {
         setMethod ("content", [this] (const var::NativeFunctionArgs& args) -> var
         {
             if (args.numArguments >= 1)
-                owner_->setLastContentItem (args.arguments[0].toString());
-            return var (new ContentItemProxy (owner_, owner_->getLastContentItem()));
+                evaluator->setLastContentItem (args.arguments[0].toString());
+            return var (new ContentItemProxy (evaluator, evaluator->getLastContentItem()));
         });
 
         Array<var> pathPlaceholder;
         setProperty ("path", pathPlaceholder);
-        setProperty ("transform", new TransformRotationPlaceholder (owner_));
+        setProperty ("transform", new TransformRotationPlaceholder (evaluator));
     }
 
     const var& getProperty (const Identifier& name) const override
     {
         if (name.toString() == "path")
-            owner_->setLastProperty ("path");
+            evaluator->setLastProperty ("path");
         return DynamicObject::getProperty (name);
     }
 
-    LottieExpressionEvaluator* owner_;
-    String itemName_;
+    LottieExpressionEvaluator* evaluator;
+    String itemName;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ContentItemProxy)
 };
@@ -138,8 +138,8 @@ struct ThisCompObject final : public DynamicObject
 {
     ThisCompObject (LottieExpressionEvaluator* owner,
                     const LottieExpressionEvaluator::CompositionContext& ctx)
-        : owner_ (owner)
-        , ctx_ (ctx)
+        : evaluator (owner)
+        , context (ctx)
     {
         setProperty ("width", ctx.size.getWidth());
         setProperty ("height", ctx.size.getHeight());
@@ -153,26 +153,26 @@ struct ThisCompObject final : public DynamicObject
             if (args.arguments[0].isString())
             {
                 const String layerName = args.arguments[0].toString();
-                for (const auto& lc : ctx_.layers)
+                for (const auto& lc : context.layers)
                 {
                     if (lc.name == layerName)
                     {
-                        owner_->setLastLayerName (layerName);
-                        owner_->setLastLayerId (-1);
-                        return var (new LayerProxy (lc, owner_->getLastPropertyRef()));
+                        evaluator->setLastLayerName (layerName);
+                        evaluator->setLastLayerId (-1);
+                        return var (new LayerProxy (lc, evaluator->getLastPropertyRef()));
                     }
                 }
             }
             else
             {
                 const int idx = static_cast<int> (args.arguments[0]);
-                for (const auto& lc : ctx_.layers)
+                for (const auto& lc : context.layers)
                 {
                     if (lc.id == idx)
                     {
-                        owner_->setLastLayerName ({});
-                        owner_->setLastLayerId (idx);
-                        return var (new LayerProxy (lc, owner_->getLastPropertyRef()));
+                        evaluator->setLastLayerName ({});
+                        evaluator->setLastLayerId (idx);
+                        return var (new LayerProxy (lc, evaluator->getLastPropertyRef()));
                     }
                 }
             }
@@ -181,8 +181,8 @@ struct ThisCompObject final : public DynamicObject
         });
     }
 
-    LottieExpressionEvaluator* owner_;
-    LottieExpressionEvaluator::CompositionContext ctx_; // value copy for lifetime
+    LottieExpressionEvaluator* evaluator;
+    LottieExpressionEvaluator::CompositionContext context; // value copy for lifetime
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThisCompObject)
 };
@@ -192,20 +192,20 @@ struct ThisCompObject final : public DynamicObject
 struct ContentRootObject final : public DynamicObject
 {
     explicit ContentRootObject (LottieExpressionEvaluator* owner)
-        : owner_ (owner)
+        : evaluator (owner)
     {
         setMethod ("__content__", [this] (const var::NativeFunctionArgs& args) -> var
         {
             if (args.numArguments >= 1)
             {
-                owner_->setLastContentGroup (args.arguments[0].toString());
-                owner_->setLastContentItem ({});
+                evaluator->setLastContentGroup (args.arguments[0].toString());
+                evaluator->setLastContentItem ({});
             }
-            return var (new ContentItemProxy (owner_, owner_->getLastContentGroup()));
+            return var (new ContentItemProxy (evaluator, evaluator->getLastContentGroup()));
         });
     }
 
-    LottieExpressionEvaluator* owner_;
+    LottieExpressionEvaluator* evaluator;
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ContentRootObject)
 };
 
@@ -505,11 +505,11 @@ LottieExpressionEvaluator::EvalResult LottieExpressionEvaluator::evaluate (const
     if (expression.isEmpty())
         return {};
 
-    lastLayerName_ = {};
-    lastLayerId_ = -1;
-    lastContentGroup_ = {};
-    lastContentItem_ = {};
-    lastProperty_ = {};
+    lastLayerName = {};
+    lastLayerId = -1;
+    lastContentGroup = {};
+    lastContentItem = {};
+    lastProperty = {};
 
     engine.execute ("$bm_rt = undefined; value = undefined;");
 
@@ -524,20 +524,20 @@ LottieExpressionEvaluator::EvalResult LottieExpressionEvaluator::evaluate (const
 
     EvalResult out;
 
-    if (lastContentGroup_.isNotEmpty())
+    if (lastContentGroup.isNotEmpty())
     {
         out.kind = EvalResult::Kind::ShapeContentRef;
-        out.contentGroupName = lastContentGroup_;
-        out.contentItemName = lastContentItem_;
-        out.contentProperty = lastProperty_;
+        out.contentGroupName = lastContentGroup;
+        out.contentItemName = lastContentItem;
+        out.contentProperty = lastProperty;
         out.value = result;
     }
-    else if (lastLayerName_.isNotEmpty() || lastLayerId_ >= 0)
+    else if (lastLayerName.isNotEmpty() || lastLayerId >= 0)
     {
         out.kind = EvalResult::Kind::LayerPropertyRef;
-        out.referencedLayerName = lastLayerName_;
-        out.referencedLayerId = lastLayerId_;
-        out.referencedProperty = lastProperty_;
+        out.referencedLayerName = lastLayerName;
+        out.referencedLayerId = lastLayerId;
+        out.referencedProperty = lastProperty;
         out.value = result;
     }
     else

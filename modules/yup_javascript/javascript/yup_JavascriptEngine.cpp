@@ -55,7 +55,8 @@ namespace yup
     X(andEquals,     "&=")       X(logicalAnd,   "&&")      X(bitwiseAnd,   "&") \
     X(orEquals,      "|=")       X(logicalOr,    "||")      X(bitwiseOr,    "|") \
     X(leftShiftEquals,    "<<=") X(lessThanOrEqual,  "<=")  X(leftShift,    "<<")   X(lessThan,   "<") \
-    X(rightShiftUnsigned, ">>>") X(rightShiftEquals, ">>=") X(rightShift,   ">>")   X(greaterThanOrEqual, ">=")  X(greaterThan,  ">")
+    X(rightShiftUnsignedEquals, ">>>=") X(rightShiftUnsigned, ">>>") \
+    X(rightShiftEquals, ">>=") X(rightShift,   ">>")   X(greaterThanOrEqual, ">=")  X(greaterThan,  ">")
 
 #define YUP_JS_KEYWORDS(X) \
     X(var,      "var")      X(if_,     "if")     X(else_,  "else")   X(do_,       "do")       X(null_,     "null") \
@@ -92,6 +93,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
     }
 
     Time timeout;
+    std::atomic<bool> interrupted { false };
     int callDepth = 0;
 
     static constexpr int maxNestingDepth = 256;
@@ -190,7 +192,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         {
         }
 
-        void throwError (const String& message) const
+        [[noreturn]] void throwError (const String& message) const
         {
             int col = 1, line = 1;
 
@@ -302,13 +304,13 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             return nullptr;
         }
 
-        var findSymbolInParentScopes (const Identifier& name) const
+        std::pair<DynamicObject*, const var*> findSymbol (const Identifier& name) const
         {
-            if (auto v = getPropertyPointer (*scope, name))
-                return *v;
+            for (auto* current = this; current != nullptr; current = current->parent)
+                if (auto* value = getPropertyPointer (*current->scope, name))
+                    return { current->scope.get(), value };
 
-            return parent != nullptr ? parent->findSymbolInParentScopes (name)
-                                     : var::undefined();
+            return { root.get(), nullptr };
         }
 
         bool findAndInvokeMethod (const Identifier& function, const var::NativeFunctionArgs& args, var& result) const
@@ -360,8 +362,11 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         void checkTimeOut (const CodeLocation& location) const
         {
+            if (root->interrupted.load (std::memory_order_relaxed))
+                location.throwError ("Interrupted");
+
             if (Time::getCurrentTime() > root->timeout)
-                location.throwError (root->timeout == Time() ? "Interrupted" : "Execution timed-out");
+                location.throwError ("Execution timed-out");
         }
 
         YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Scope)
@@ -391,6 +396,48 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Statement)
     };
 
+    struct AssignmentTarget
+    {
+        var receiver;
+        Identifier property;
+        int index = -1;
+        bool isBinding = false;
+
+        var read() const
+        {
+            if (auto* array = receiver.getArray())
+                return (*array)[index];
+
+            auto& object = *receiver.getDynamicObject();
+            return isBinding ? object.getProperty (property, var::undefined()) : object.getProperty (property);
+        }
+
+        void write (const var& value) const
+        {
+            if (auto* array = receiver.getArray())
+            {
+                while (array->size() < index)
+                    array->add (var::undefined());
+
+                array->set (index, value);
+                return;
+            }
+
+            auto& object = *receiver.getDynamicObject();
+            if (isBinding)
+            {
+                // setProperty can discard a distinct array with equal contents.
+                if (auto* binding = getPropertyPointer (object, property))
+                {
+                    *binding = value;
+                    return;
+                }
+            }
+
+            object.setProperty (property, value);
+        }
+    };
+
     struct Expression : public Statement
     {
         Expression (const CodeLocation& l) noexcept
@@ -400,7 +447,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         virtual var getResult (const Scope&) const { return var::undefined(); }
 
-        virtual void assign (const Scope&, const var&) const { location.throwError ("Cannot assign to this expression!"); }
+        virtual AssignmentTarget resolveTarget (const Scope&) const { location.throwError ("Cannot assign to this expression!"); }
 
         ResultCode perform (const Scope& s, var*) const override
         {
@@ -579,14 +626,17 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         {
         }
 
-        var getResult (const Scope& s) const override { return s.findSymbolInParentScopes (name); }
-
-        void assign (const Scope& s, const var& newValue) const override
+        var getResult (const Scope& s) const override
         {
-            if (auto* v = getPropertyPointer (*s.scope, name))
-                *v = newValue;
-            else
-                s.root->setProperty (name, newValue);
+            if (auto* value = s.findSymbol (name).second)
+                return *value;
+
+            return var::undefined();
+        }
+
+        AssignmentTarget resolveTarget (const Scope& s) const override
+        {
+            return { s.findSymbol (name).first, name, -1, true };
         }
 
         Identifier name;
@@ -620,14 +670,14 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             return var::undefined();
         }
 
-        void assign (const Scope& s, const var& newValue) const override
+        AssignmentTarget resolveTarget (const Scope& s) const override
         {
             auto object = parent->getResult (s);
 
-            if (auto* o = object.getDynamicObject())
-                o->setProperty (child, newValue);
-            else
-                Expression::assign (s, newValue);
+            if (object.getDynamicObject() != nullptr)
+                return { object, child };
+
+            return Expression::resolveTarget (s);
         }
 
         ExpPtr parent;
@@ -660,37 +710,24 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             return var::undefined();
         }
 
-        void assign (const Scope& s, const var& newValue) const override
+        AssignmentTarget resolveTarget (const Scope& s) const override
         {
-            auto arrayVar = object->getResult (s); // must stay alive for the scope of this method
+            auto arrayVar = object->getResult (s);
             auto key = index->getResult (s);
 
-            if (auto* array = arrayVar.getArray())
+            if (arrayVar.isArray() && (key.isInt() || key.isInt64() || key.isDouble()))
             {
-                if (key.isInt() || key.isInt64() || key.isDouble())
-                {
-                    int i = 0;
-                    if (! toArrayIndex (key, i))
-                        location.throwError ("Array index is out of range");
+                int i = 0;
+                if (! toArrayIndex (key, i))
+                    location.throwError ("Array index is out of range");
 
-                    while (array->size() < i)
-                        array->add (var::undefined());
-
-                    array->set (i, newValue);
-                    return;
-                }
+                return { arrayVar, {}, i };
             }
 
-            if (auto* o = arrayVar.getDynamicObject())
-            {
-                if (key.isString())
-                {
-                    o->setProperty (Identifier (key), newValue);
-                    return;
-                }
-            }
+            if (arrayVar.getDynamicObject() != nullptr && key.isString())
+                return { arrayVar, Identifier (key) };
 
-            Expression::assign (s, newValue);
+            return Expression::resolveTarget (s);
         }
 
         ExpPtr object, index;
@@ -712,6 +749,9 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
     struct BinaryOperator : public BinaryOperatorBase
     {
+        static constexpr auto minInt = std::numeric_limits<int64>::min();
+        static constexpr auto maxInt = std::numeric_limits<int64>::max();
+
         BinaryOperator (const CodeLocation& l, ExpPtr& a, ExpPtr& b, TokenType op) noexcept
             : BinaryOperatorBase (l, a, b, op)
         {
@@ -729,7 +769,12 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         var getResult (const Scope& s) const override
         {
-            var a (lhs->getResult (s)), b (rhs->getResult (s));
+            return apply (lhs->getResult (s), s);
+        }
+
+        var apply (const var& a, const Scope& s) const
+        {
+            const auto b = rhs->getResult (s);
 
             if ((a.isUndefined() || a.isVoid()) && (b.isUndefined() || b.isVoid()))
                 return getWithUndefinedArg();
@@ -861,7 +906,13 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         var getWithDoubles (double a, double b) const override { return a + b; }
 
-        var getWithInts (int64 a, int64 b) const override { return a + b; }
+        var getWithInts (int64 a, int64 b) const override
+        {
+            if ((b > 0 && a > maxInt - b) || (b < 0 && a < minInt - b))
+                return getWithDoubles ((double) a, (double) b);
+
+            return a + b;
+        }
 
         var getWithStrings (const String& a, const String& b) const override { return a + b; }
     };
@@ -875,7 +926,13 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         var getWithDoubles (double a, double b) const override { return a - b; }
 
-        var getWithInts (int64 a, int64 b) const override { return a - b; }
+        var getWithInts (int64 a, int64 b) const override
+        {
+            if ((b > 0 && a < minInt + b) || (b < 0 && a > maxInt + b))
+                return getWithDoubles ((double) a, (double) b);
+
+            return a - b;
+        }
     };
 
     struct MultiplyOp final : public BinaryOperator
@@ -887,7 +944,14 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         var getWithDoubles (double a, double b) const override { return a * b; }
 
-        var getWithInts (int64 a, int64 b) const override { return a * b; }
+        var getWithInts (int64 a, int64 b) const override
+        {
+            if ((a > 0 && (b > maxInt / a || b < minInt / a))
+                || (a < 0 && (b < maxInt / a || (a != -1 && b > minInt / a))))
+                return getWithDoubles ((double) a, (double) b);
+
+            return a * b;
+        }
     };
 
     struct DivideOp final : public BinaryOperator
@@ -957,7 +1021,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         {
         }
 
-        var getWithInts (int64 a, int64 b) const override { return ((int) a) << (int) b; }
+        var getWithInts (int64 a, int64 b) const override { return (int) ((uint32) a << (b & 31)); }
     };
 
     struct RightShiftOp final : public BinaryOperator
@@ -967,7 +1031,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         {
         }
 
-        var getWithInts (int64 a, int64 b) const override { return ((int) a) >> (int) b; }
+        var getWithInts (int64 a, int64 b) const override { return (int) a >> (b & 31); }
     };
 
     struct RightShiftUnsignedOp final : public BinaryOperator
@@ -977,7 +1041,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         {
         }
 
-        var getWithInts (int64 a, int64 b) const override { return (int) (((uint32) a) >> (int) b); }
+        var getWithInts (int64 a, int64 b) const override { return (int64) ((uint32) a >> (b & 31)); }
     };
 
     struct LogicalAndOp final : public BinaryOperatorBase
@@ -1029,7 +1093,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         var getResult (const Scope& s) const override { return (condition->getResult (s) ? trueBranch : falseBranch)->getResult (s); }
 
-        void assign (const Scope& s, const var& v) const override { (condition->getResult (s) ? trueBranch : falseBranch)->assign (s, v); }
+        AssignmentTarget resolveTarget (const Scope& s) const override { return (condition->getResult (s) ? trueBranch : falseBranch)->resolveTarget (s); }
 
         ExpPtr condition, trueBranch, falseBranch;
     };
@@ -1045,48 +1109,35 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         var getResult (const Scope& s) const override
         {
+            const auto destination = target->resolveTarget (s);
             auto value = newValue->getResult (s);
-            target->assign (s, value);
+            destination.write (value);
             return value;
         }
 
         ExpPtr target, newValue;
     };
 
-    struct SelfAssignment : public Expression
+    struct SelfAssignment final : public Expression
     {
-        SelfAssignment (const CodeLocation& l, Expression* dest, Expression* source) noexcept
+        SelfAssignment (const CodeLocation& l, BinaryOperator* op, bool isPostfix = false) noexcept
             : Expression (l)
-            , target (dest)
-            , newValue (source)
+            , operation (op)
+            , postfix (isPostfix)
         {
         }
 
         var getResult (const Scope& s) const override
         {
-            auto value = newValue->getResult (s);
-            target->assign (s, value);
-            return value;
+            const auto destination = operation->lhs->resolveTarget (s);
+            const auto previous = destination.read();
+            const auto value = operation->apply (previous, s);
+            destination.write (value);
+            return postfix ? previous : value;
         }
 
-        Expression* target; // Careful! this pointer aliases a sub-term of newValue!
-        ExpPtr newValue;
-        TokenType op;
-    };
-
-    struct PostAssignment final : public SelfAssignment
-    {
-        PostAssignment (const CodeLocation& l, Expression* dest, Expression* source) noexcept
-            : SelfAssignment (l, dest, source)
-        {
-        }
-
-        var getResult (const Scope& s) const override
-        {
-            auto oldValue = target->getResult (s);
-            target->assign (s, newValue->getResult (s));
-            return oldValue;
-        }
+        std::unique_ptr<BinaryOperator> operation;
+        bool postfix;
     };
 
     struct FunctionCall : public Expression
@@ -1285,10 +1336,6 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             return false;
         }
 
-        bool matchesAny (TokenType t1, TokenType t2) const { return currentType == t1 || currentType == t2; }
-
-        bool matchesAny (TokenType t1, TokenType t2, TokenType t3) const { return matchesAny (t1, t2) || currentType == t3; }
-
         CodeLocation location;
         TokenType currentType;
         var currentValue;
@@ -1398,6 +1445,14 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             return true;
         }
 
+        int64 appendDigit (int64 value, int base, int digit) const
+        {
+            if (value > (std::numeric_limits<int64>::max() - digit) / base)
+                location.throwError ("Integer literal is out of range");
+
+            return value * base + digit;
+        }
+
         bool parseHexLiteral()
         {
             if (*p != '0' || (p[1] != 'x' && p[1] != 'X'))
@@ -1406,14 +1461,14 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             auto t = ++p;
             int64 v = CharacterFunctions::getHexDigitValue (*++t);
             if (v < 0)
-                return false;
+                location.throwError ("Expected hexadecimal digit");
 
             for (;;)
             {
                 auto digit = CharacterFunctions::getHexDigitValue (*++t);
                 if (digit < 0)
                     break;
-                v = v * 16 + digit;
+                v = appendDigit (v, 16, digit);
             }
 
             currentValue = v;
@@ -1474,7 +1529,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             {
                 auto digit = (int) (*++t - '0');
                 if (isPositiveAndBelow (digit, 8))
-                    v = v * 8 + digit;
+                    v = appendDigit (v, 8, digit);
                 else if (isPositiveAndBelow (digit, 10))
                     location.throwError ("Decimal digit in octal constant");
                 else
@@ -1494,7 +1549,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             {
                 auto digit = (int) (*p - '0');
                 if (isPositiveAndBelow (digit, 10))
-                    v = v * 10 + digit;
+                    v = appendDigit (v, 10, digit);
                 else
                     break;
             }
@@ -1572,6 +1627,14 @@ struct JavascriptEngine::RootObject final : public DynamicObject
                 return parseInPlaceOpExpression<LeftShiftOp> (lhs);
             if (matchIf (TokenTypes::rightShiftEquals))
                 return parseInPlaceOpExpression<RightShiftOp> (lhs);
+            if (matchIf (TokenTypes::rightShiftUnsignedEquals))
+                return parseInPlaceOpExpression<RightShiftUnsignedOp> (lhs);
+            if (matchIf (TokenTypes::andEquals))
+                return parseInPlaceOpExpression<BitwiseAndOp> (lhs);
+            if (matchIf (TokenTypes::orEquals))
+                return parseInPlaceOpExpression<BitwiseOrOp> (lhs);
+            if (matchIf (TokenTypes::xorEquals))
+                return parseInPlaceOpExpression<BitwiseXorOp> (lhs);
 
             return lhs.release();
         }
@@ -1585,8 +1648,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         Expression* parseInPlaceOpExpression (ExpPtr& lhs)
         {
             ExpPtr rhs (parseExpression());
-            Expression* bareLHS = lhs.get(); // careful - bare pointer is deliberately aliased
-            return new SelfAssignment (location, bareLHS, new OpType (location, lhs, rhs));
+            return new SelfAssignment (location, new OpType (location, lhs, rhs));
         }
 
         BlockStatement* parseBlock()
@@ -1625,19 +1687,8 @@ struct JavascriptEngine::RootObject final : public DynamicObject
                 return parseFunction();
             if (matchIf (TokenTypes::semicolon))
                 return new Statement (location);
-            if (matchIf (TokenTypes::plusplus))
-                return parsePreIncDec<AdditionOp>();
-            if (matchIf (TokenTypes::minusminus))
-                return parsePreIncDec<SubtractionOp>();
 
-            if (matchesAny (TokenTypes::openParen, TokenTypes::openBracket))
-                return matchEndOfStatement (parseFactor());
-
-            if (matchesAny (TokenTypes::identifier, TokenTypes::literal, TokenTypes::minus))
-                return matchEndOfStatement (parseExpression());
-
-            throwError ("Found " + getTokenName (currentType) + " when expecting a statement");
-            return nullptr;
+            return matchEndOfStatement (parseExpression());
         }
 
         Expression* matchEndOfStatement (Expression* ex)
@@ -1925,17 +1976,15 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         template <typename OpType>
         Expression* parsePreIncDec()
         {
-            Expression* e = parseFactor(); // careful - bare pointer is deliberately aliased
-            ExpPtr lhs (e), one (new LiteralValue (location, (int) 1));
-            return new SelfAssignment (location, e, new OpType (location, lhs, one));
+            ExpPtr lhs (parseFactor()), one (new LiteralValue (location, 1));
+            return new SelfAssignment (location, new OpType (location, lhs, one));
         }
 
         template <typename OpType>
         Expression* parsePostIncDec (ExpPtr& lhs)
         {
-            Expression* e = lhs.release(); // careful - bare pointer is deliberately aliased
-            ExpPtr lhs2 (e), one (new LiteralValue (location, (int) 1));
-            return new PostAssignment (location, e, new OpType (location, lhs2, one));
+            ExpPtr one (new LiteralValue (location, 1));
+            return new SelfAssignment (location, new OpType (location, lhs, one), true);
         }
 
         Expression* parseTypeof()
@@ -2038,20 +2087,58 @@ struct JavascriptEngine::RootObject final : public DynamicObject
                 if (matchIf (TokenTypes::leftShift))
                 {
                     chain.add();
-                    ExpPtr b (parseExpression());
+                    ExpPtr b (parseAdditionSubtraction());
                     a.reset (new LeftShiftOp (location, a, b));
                 }
                 else if (matchIf (TokenTypes::rightShift))
                 {
                     chain.add();
-                    ExpPtr b (parseExpression());
+                    ExpPtr b (parseAdditionSubtraction());
                     a.reset (new RightShiftOp (location, a, b));
                 }
                 else if (matchIf (TokenTypes::rightShiftUnsigned))
                 {
                     chain.add();
-                    ExpPtr b (parseExpression());
+                    ExpPtr b (parseAdditionSubtraction());
                     a.reset (new RightShiftUnsignedOp (location, a, b));
+                }
+                else
+                    break;
+            }
+
+            return a.release();
+        }
+
+        Expression* parseEquality()
+        {
+            ExpPtr a (parseComparator());
+            NestingGuard chain (nestingDepth, location, 0);
+
+            for (;;)
+            {
+                if (matchIf (TokenTypes::equals))
+                {
+                    chain.add();
+                    ExpPtr b (parseComparator());
+                    a.reset (new EqualsOp (location, a, b));
+                }
+                else if (matchIf (TokenTypes::notEquals))
+                {
+                    chain.add();
+                    ExpPtr b (parseComparator());
+                    a.reset (new NotEqualsOp (location, a, b));
+                }
+                else if (matchIf (TokenTypes::typeEquals))
+                {
+                    chain.add();
+                    ExpPtr b (parseComparator());
+                    a.reset (new TypeEqualsOp (location, a, b));
+                }
+                else if (matchIf (TokenTypes::typeNotEquals))
+                {
+                    chain.add();
+                    ExpPtr b (parseComparator());
+                    a.reset (new TypeNotEqualsOp (location, a, b));
                 }
                 else
                     break;
@@ -2067,31 +2154,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
             for (;;)
             {
-                if (matchIf (TokenTypes::equals))
-                {
-                    chain.add();
-                    ExpPtr b (parseShiftOperator());
-                    a.reset (new EqualsOp (location, a, b));
-                }
-                else if (matchIf (TokenTypes::notEquals))
-                {
-                    chain.add();
-                    ExpPtr b (parseShiftOperator());
-                    a.reset (new NotEqualsOp (location, a, b));
-                }
-                else if (matchIf (TokenTypes::typeEquals))
-                {
-                    chain.add();
-                    ExpPtr b (parseShiftOperator());
-                    a.reset (new TypeEqualsOp (location, a, b));
-                }
-                else if (matchIf (TokenTypes::typeNotEquals))
-                {
-                    chain.add();
-                    ExpPtr b (parseShiftOperator());
-                    a.reset (new TypeNotEqualsOp (location, a, b));
-                }
-                else if (matchIf (TokenTypes::lessThan))
+                if (matchIf (TokenTypes::lessThan))
                 {
                     chain.add();
                     ExpPtr b (parseShiftOperator());
@@ -2122,45 +2185,43 @@ struct JavascriptEngine::RootObject final : public DynamicObject
             return a.release();
         }
 
-        Expression* parseLogicOperator()
+        static int logicPrecedence (TokenType token)
         {
-            ExpPtr a (parseComparator());
+            if (token == TokenTypes::logicalOr)
+                return 1;
+            if (token == TokenTypes::logicalAnd)
+                return 2;
+            if (token == TokenTypes::bitwiseOr)
+                return 3;
+            if (token == TokenTypes::bitwiseXor)
+                return 4;
+            if (token == TokenTypes::bitwiseAnd)
+                return 5;
+            return 0;
+        }
+
+        Expression* parseLogicOperator (int minimumPrecedence = 1)
+        {
+            ExpPtr a (parseEquality());
             NestingGuard chain (nestingDepth, location, 0);
 
-            for (;;)
+            while (logicPrecedence (currentType) >= minimumPrecedence)
             {
-                if (matchIf (TokenTypes::logicalAnd))
-                {
-                    chain.add();
-                    ExpPtr b (parseComparator());
+                chain.add();
+                const auto op = currentType;
+                skip();
+                ExpPtr b (parseLogicOperator (logicPrecedence (op) + 1));
+
+                if (op == TokenTypes::logicalAnd)
                     a.reset (new LogicalAndOp (location, a, b));
-                }
-                else if (matchIf (TokenTypes::logicalOr))
-                {
-                    chain.add();
-                    ExpPtr b (parseComparator());
+                else if (op == TokenTypes::logicalOr)
                     a.reset (new LogicalOrOp (location, a, b));
-                }
-                else if (matchIf (TokenTypes::bitwiseAnd))
-                {
-                    chain.add();
-                    ExpPtr b (parseComparator());
+                else if (op == TokenTypes::bitwiseAnd)
                     a.reset (new BitwiseAndOp (location, a, b));
-                }
-                else if (matchIf (TokenTypes::bitwiseOr))
-                {
-                    chain.add();
-                    ExpPtr b (parseComparator());
+                else if (op == TokenTypes::bitwiseOr)
                     a.reset (new BitwiseOrOp (location, a, b));
-                }
-                else if (matchIf (TokenTypes::bitwiseXor))
-                {
-                    chain.add();
-                    ExpPtr b (parseComparator());
-                    a.reset (new BitwiseXorOp (location, a, b));
-                }
                 else
-                    break;
+                    a.reset (new BitwiseXorOp (location, a, b));
             }
 
             return a.release();
@@ -2262,7 +2323,7 @@ struct JavascriptEngine::RootObject final : public DynamicObject
                 for (auto& v : *array)
                     strings.add (v.toString());
 
-            return strings.joinIntoString (getString (a, 0));
+            return strings.joinIntoString (a.numArguments == 0 || get (a, 0).isUndefined() ? String (",") : getString (a, 0));
         }
 
         static var push (Args a)
@@ -2282,6 +2343,9 @@ struct JavascriptEngine::RootObject final : public DynamicObject
         {
             if (auto* array = a.thisObject.getArray())
             {
+                if (a.numArguments == 0)
+                    return Array<var>();
+
                 auto arraySize = array->size();
                 int start = get (a, 0);
 
@@ -2360,7 +2424,16 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         static var fromCharCode (Args a) { return String::charToString (static_cast<yup_wchar> (getInt (a, 0))); }
 
-        static var substring (Args a) { return a.thisObject.toString().substring (getInt (a, 0), getInt (a, 1)); }
+        static var substring (Args a)
+        {
+            const auto text = a.thisObject.toString();
+            const auto start = jmax (0, getInt (a, 0));
+            if (a.numArguments < 2 || get (a, 1).isUndefined())
+                return text.substring (start);
+
+            const auto end = jmax (0, getInt (a, 1));
+            return text.substring (jmin (start, end), jmax (start, end));
+        }
 
         static var replace (Args a) { return a.thisObject.toString().replace (getString (a, 0), getString (a, 1), getInt (a, 2)); }
 
@@ -2395,8 +2468,9 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         static var charAt (Args a)
         {
-            int p = getInt (a, 0);
-            return a.thisObject.toString().substring (p, p + 1);
+            const auto text = a.thisObject.toString();
+            const auto index = getInt (a, 0);
+            return isPositiveAndBelow (index, text.length()) ? String::charToString (text[index]) : String();
         }
 
         static var getFloatValue (Args a) { return a.thisObject.toString().getFloatValue(); }
@@ -2405,22 +2479,31 @@ struct JavascriptEngine::RootObject final : public DynamicObject
 
         static var split (Args a)
         {
-            auto str = a.thisObject.toString();
-            auto sep = getString (a, 0);
-            StringArray strings;
+            const auto str = a.thisObject.toString();
+            const auto sep = getString (a, 0);
+            Array<var> parts;
+            auto pos = str.getCharPointer();
 
-            if (sep.isNotEmpty())
-                strings.addTokens (str, sep.substring (0, 1), {});
-            else // special-case for empty separator: split all chars separately
-                for (auto pos = str.getCharPointer(); ! pos.isEmpty(); ++pos)
-                    strings.add (String::charToString (*pos));
+            if (a.numArguments == 0 || get (a, 0).isUndefined())
+                parts.add (str);
+            else if (sep.isEmpty())
+                for (; ! pos.isEmpty(); ++pos)
+                    parts.add (String::charToString (*pos));
+            else
+            {
+                const auto length = sep.length();
+                for (;;)
+                {
+                    const auto end = CharacterFunctions::find (pos, sep.getCharPointer());
+                    parts.add (String (pos, end));
+                    if (end.isEmpty())
+                        break;
 
-            var array;
+                    pos = end + length;
+                }
+            }
 
-            for (auto& s : strings)
-                array.append (s);
-
-            return array;
+            return parts;
         }
     };
 
@@ -2633,9 +2716,13 @@ JavascriptEngine::JavascriptEngine()
 
 JavascriptEngine::~JavascriptEngine() {}
 
-void JavascriptEngine::prepareTimeout() const noexcept { root->timeout = Time::getCurrentTime() + maximumExecutionTime; }
+void JavascriptEngine::prepareTimeout() const noexcept
+{
+    root->interrupted.store (false, std::memory_order_relaxed);
+    root->timeout = Time::getCurrentTime() + maximumExecutionTime;
+}
 
-void JavascriptEngine::stop() noexcept { root->timeout = {}; }
+void JavascriptEngine::stop() noexcept { root->interrupted.store (true, std::memory_order_relaxed); }
 
 void JavascriptEngine::registerNativeObject (const Identifier& name, DynamicObject* object)
 {

@@ -124,7 +124,7 @@ public:
     //==============================================================================
     /** Sets an optional parameter used by parameterizable window types.
 
-        Relevant windows:
+        Until explicitly set, the parameter follows the window type:
         - Kaiser: beta (default 8.0, higher = more sidelobe attenuation)
         - Gaussian: sigma (default 0.4, controls width)
         - Tukey: alpha (default 0.5, taper ratio 0..1)
@@ -212,7 +212,7 @@ private:
     int overlapFactor = 4;
     int numBins = 0;
     WindowType windowType = WindowType::hann;
-    float windowParameter = 8.0f;
+    std::optional<float> windowParameter;
 
     std::vector<ChannelState> channelState;
 

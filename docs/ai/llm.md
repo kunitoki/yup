@@ -94,12 +94,21 @@ else
 yup::LLMClient::Request request;
 request.messages.push_back (yup::LLMMessage::user ("Write a haiku about C++."));
 
-client->completeStreaming (request, [](const yup::LLMResponse& chunk)
+const bool complete = client->completeStreaming (request, [] (const yup::LLMResponse& chunk)
 {
-    if (! chunk.choices.empty())
+    if (chunk.failed())
+        YUP_DBG (*chunk.errorMessage);
+    else if (! chunk.choices.empty())
         std::cout << chunk.choices.front().message.content << std::flush;
 });
+
+if (! complete)
+    YUP_DBG ("Stream failed or ended early");
 ```
+
+Each callback receives a delta, not the full answer so far. To keep the whole
+answer, call `response.appendStreamChunk (chunk)` on an `LLMResponse` you own.
+Treat any output as partial if `completeStreaming()` returns `false`.
 
 ### Convenience helpers
 

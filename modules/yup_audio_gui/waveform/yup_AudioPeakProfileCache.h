@@ -54,6 +54,9 @@ public:
         */
         virtual void profileReady (const String& cacheKey, std::shared_ptr<AudioPeakProfile> profile) = 0;
 
+        /** Called when the builder returns no valid profile. The key may be retried immediately. */
+        virtual void profileFailed (const String& cacheKey) { ignoreUnused (cacheKey); }
+
         /** Called periodically during profile generation to report progress.
 
             @param cacheKey  The cache key identifying the profile
@@ -66,7 +69,7 @@ public:
     /** Creates an empty cache. */
     AudioPeakProfileCache();
 
-    /** Destructor. Cancels any pending background jobs. */
+    /** Cancels queued work and notifications. Already running builders may finish independently. */
     ~AudioPeakProfileCache();
 
     //==============================================================================
@@ -80,7 +83,7 @@ public:
     void setDiskCacheEnabled (bool enabled) noexcept;
 
     /** Returns true if disk caching is enabled. */
-    bool isDiskCacheEnabled() const noexcept { return diskCacheEnabled; }
+    bool isDiskCacheEnabled() const noexcept;
 
     /** Sets the directory where disk cache files are stored.
 
@@ -94,7 +97,7 @@ public:
     void setCacheDirectory (const File& directory);
 
     /** Returns the current cache directory. */
-    File getCacheDirectory() const noexcept { return cacheDirectory; }
+    File getCacheDirectory() const noexcept;
 
     /** Sets the thread pool to use for background profile computation.
 
@@ -121,7 +124,8 @@ public:
         and finally calls the buildFunction to generate a new profile if needed.
 
         @param cacheKey       The cache key identifying the profile
-        @param buildFunction  Function that builds the profile if needed
+        @param buildFunction  Function that builds the profile if needed. Background builders
+                              must own their inputs until they return, even after cancellation.
         @param useBackground  True to compute in background thread (if ThreadPool is set)
     */
     void requestProfile (const String& cacheKey,
@@ -157,7 +161,7 @@ public:
 
     /** Generates a cache key from an audio buffer and sample rate.
 
-        The key is based on a hash of the buffer metadata and sampled content.
+        The key includes the metadata and every sample of every channel.
 
         @param buffer      The audio buffer
         @param sampleRate  The sample rate
@@ -176,46 +180,14 @@ public:
 
 private:
     //==============================================================================
-    struct CacheEntry
-    {
-        std::shared_ptr<AudioPeakProfile> profile;
-        String cacheKey;
-        int64 lastAccessTime = 0;
-    };
+    friend class AudioThumbnail;
+    struct State;
+    struct Request;
+    using Builder = std::function<std::shared_ptr<AudioPeakProfile> (const std::function<bool (double)>&)>;
 
-    struct PendingJob : public ThreadPoolJob
-    {
-        PendingJob (AudioPeakProfileCache& owner,
-                    const String& key,
-                    std::function<std::shared_ptr<AudioPeakProfile>()> buildFn,
-                    int jobId);
+    void request (const String& key, Builder build, bool background, bool cacheResult);
 
-        JobStatus runJob() override;
-
-        AudioPeakProfileCache& cache;
-        String cacheKey;
-        std::function<std::shared_ptr<AudioPeakProfile>()> buildFunction;
-        int jobId;
-    };
-
-    File getCacheFilePath (const String& cacheKey) const;
-    std::shared_ptr<AudioPeakProfile> loadFromDisk (const String& cacheKey);
-    void saveToDisk (const String& cacheKey, const AudioPeakProfile& profile);
-    bool prepareCacheDirectory() const;
-    void notifyProfileReady (const String& cacheKey, std::shared_ptr<AudioPeakProfile> profile);
-    void notifyProfileProgress (const String& cacheKey, double progress);
-
-    bool diskCacheEnabled = false;
-    File cacheDirectory;
-    ThreadPool* threadPool = nullptr;
-
-    std::map<String, CacheEntry> memoryCache;
-    CriticalSection cacheLock;
-
-    ListenerList<Listener> listeners;
-    std::atomic<int> jobCounter { 0 };
-    std::map<String, int> pendingJobs; // cacheKey -> jobId
-    CriticalSection jobsLock;
+    std::shared_ptr<State> state;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioPeakProfileCache)
 };

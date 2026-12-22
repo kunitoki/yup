@@ -344,6 +344,7 @@ TEST_F (AudioPeakProfileTests, ProgressCallbackCanCancelBuild)
 
     EXPECT_FALSE (result.wasOk());
     EXPECT_GE (callCount, 1);
+    EXPECT_FALSE (profile->isValid());
 }
 
 TEST_F (AudioPeakProfileTests, ProgressCallbackWithImmediateCancellation)
@@ -363,7 +364,7 @@ TEST_F (AudioPeakProfileTests, ProgressCallbackWithImmediateCancellation)
 // Error Handling Tests
 //==============================================================================
 
-TEST_F (AudioPeakProfileTests, DISABLED_InvalidChannelIndexReturnsEmptyPeaks)
+TEST_F (AudioPeakProfileTests, InvalidChannelIndexReturnsEmptyPeaks)
 {
     auto buffer = createTestBuffer (2, kSmallBufferSize);
     auto result = profile->buildFromBuffer (buffer, 1, {});
@@ -375,7 +376,7 @@ TEST_F (AudioPeakProfileTests, DISABLED_InvalidChannelIndexReturnsEmptyPeaks)
     EXPECT_EQ (0, peaks.maxValues.size());
 }
 
-TEST_F (AudioPeakProfileTests, DISABLED_InvalidLevelIndexReturnsEmptyPeaks)
+TEST_F (AudioPeakProfileTests, InvalidLevelIndexReturnsEmptyPeaks)
 {
     auto buffer = createTestBuffer (1, kSmallBufferSize);
     auto result = profile->buildFromBuffer (buffer, 1, { 16 });
@@ -387,7 +388,7 @@ TEST_F (AudioPeakProfileTests, DISABLED_InvalidLevelIndexReturnsEmptyPeaks)
     EXPECT_EQ (0, peaks.maxValues.size());
 }
 
-TEST_F (AudioPeakProfileTests, DISABLED_NegativeChannelIndexReturnsEmptyPeaks)
+TEST_F (AudioPeakProfileTests, NegativeChannelIndexReturnsEmptyPeaks)
 {
     auto buffer = createTestBuffer (1, kSmallBufferSize);
     auto result = profile->buildFromBuffer (buffer, 1, {});
@@ -398,7 +399,7 @@ TEST_F (AudioPeakProfileTests, DISABLED_NegativeChannelIndexReturnsEmptyPeaks)
     EXPECT_EQ (0, peaks.maxValues.size());
 }
 
-TEST_F (AudioPeakProfileTests, DISABLED_NegativeLevelIndexReturnsEmptyPeaks)
+TEST_F (AudioPeakProfileTests, NegativeLevelIndexReturnsEmptyPeaks)
 {
     auto buffer = createTestBuffer (1, kSmallBufferSize);
     auto result = profile->buildFromBuffer (buffer, 1, {});
@@ -563,23 +564,23 @@ TEST_F (AudioPeakProfileTests, SaveToInvalidPathReturnsError)
 // Aggregation Factor Edge Cases
 //==============================================================================
 
-TEST_F (AudioPeakProfileTests, DISABLED_ZeroAggregationFactorIgnored)
+TEST_F (AudioPeakProfileTests, ZeroAggregationFactorIgnored)
 {
     auto buffer = createTestBuffer (1, 1000);
     auto result = profile->buildFromBuffer (buffer, 1, { 0, 10 });
 
     EXPECT_TRUE (result.wasOk());
     // Should have base level + valid factors (0 should be ignored)
-    EXPECT_GE (profile->getNumAggregationLevels(), 1);
+    EXPECT_EQ (2, profile->getNumAggregationLevels());
 }
 
-TEST_F (AudioPeakProfileTests, DISABLED_NegativeAggregationFactorIgnored)
+TEST_F (AudioPeakProfileTests, NegativeAggregationFactorIgnored)
 {
     auto buffer = createTestBuffer (1, 1000);
     auto result = profile->buildFromBuffer (buffer, 1, { -10, 10 });
 
     EXPECT_TRUE (result.wasOk());
-    EXPECT_GE (profile->getNumAggregationLevels(), 1);
+    EXPECT_EQ (2, profile->getNumAggregationLevels());
 }
 
 TEST_F (AudioPeakProfileTests, EmptyAggregationFactorsArray)
@@ -628,17 +629,18 @@ TEST_F (AudioPeakProfileTests, NegativeBaseResolutionReturnsError)
 TEST_F (AudioPeakProfileTests, VeryLargeBaseResolution)
 {
     auto buffer = createTestBuffer (1, 1000);
-    auto result = profile->buildFromBuffer (buffer, 5000, {});
-
-    // Should handle gracefully (will result in very few peaks)
-    EXPECT_TRUE (result.wasOk() || ! result.wasOk()); // May succeed or fail
+    ASSERT_TRUE (profile->buildFromBuffer (buffer, std::numeric_limits<int>::max(), {}).wasOk());
+    EXPECT_EQ (1u, profile->getChannelPeaks (0).minValues.size());
+    EXPECT_EQ (Range<int> (0, 1), profile->getPeakRangeForSamples ({ 1, 1000 }, 0));
+    EXPECT_TRUE (profile->buildFromBuffer (buffer, std::numeric_limits<int>::max(), { 2 }).failed());
+    EXPECT_FALSE (profile->isValid());
 }
 
 //==============================================================================
 // GetAggregationFactor Edge Cases
 //==============================================================================
 
-TEST_F (AudioPeakProfileTests, DISABLED_GetAggregationFactorForInvalidLevel)
+TEST_F (AudioPeakProfileTests, GetAggregationFactorForInvalidLevel)
 {
     auto buffer = createTestBuffer (1, 1000);
     auto result = profile->buildFromBuffer (buffer, 1, { 10 });
@@ -648,7 +650,7 @@ TEST_F (AudioPeakProfileTests, DISABLED_GetAggregationFactorForInvalidLevel)
     EXPECT_EQ (1, factor); // Should return default value
 }
 
-TEST_F (AudioPeakProfileTests, DISABLED_GetAggregationFactorForNegativeLevel)
+TEST_F (AudioPeakProfileTests, GetAggregationFactorForNegativeLevel)
 {
     auto buffer = createTestBuffer (1, 1000);
     auto result = profile->buildFromBuffer (buffer, 1, { 10 });
@@ -670,9 +672,7 @@ TEST_F (AudioPeakProfileTests, GetPeakRangeForNegativeSamples)
 
     auto range = profile->getPeakRangeForSamples (Range<int> (-100, -50), 0);
 
-    // The implementation returns the range as-is without clamping
-    // Just verify it doesn't crash
-    EXPECT_TRUE (true);
+    EXPECT_TRUE (range.isEmpty());
 }
 
 TEST_F (AudioPeakProfileTests, GetPeakRangeForOutOfBoundsSamples)
@@ -683,8 +683,8 @@ TEST_F (AudioPeakProfileTests, GetPeakRangeForOutOfBoundsSamples)
 
     auto range = profile->getPeakRangeForSamples (Range<int> (2000, 3000), 0);
 
-    // Should handle gracefully, clamped to valid range
-    EXPECT_TRUE (true);
+    EXPECT_TRUE (range.isEmpty());
+    EXPECT_EQ (Range<int> (99, 100), profile->getPeakRangeForSamples ({ 995, 3000 }, 0));
 }
 
 TEST_F (AudioPeakProfileTests, GetPeakRangeForEmptyRange)
@@ -693,21 +693,17 @@ TEST_F (AudioPeakProfileTests, GetPeakRangeForEmptyRange)
     auto result = profile->buildFromBuffer (buffer, 10, {});
     EXPECT_TRUE (result.wasOk());
 
-    auto range = profile->getPeakRangeForSamples (Range<int> (100, 100), 0);
-
-    EXPECT_TRUE (range.isEmpty() || ! range.isEmpty());
+    EXPECT_TRUE (profile->getPeakRangeForSamples ({ 101, 101 }, 0).isEmpty());
 }
 
-TEST_F (AudioPeakProfileTests, DISABLED_GetPeakRangeForInvalidLevel)
+TEST_F (AudioPeakProfileTests, GetPeakRangeForInvalidLevel)
 {
     auto buffer = createTestBuffer (1, 1000);
     auto result = profile->buildFromBuffer (buffer, 10, {});
     EXPECT_TRUE (result.wasOk());
 
     auto range = profile->getPeakRangeForSamples (Range<int> (0, 100), 100);
-
-    // Should handle gracefully
-    EXPECT_TRUE (true);
+    EXPECT_TRUE (range.isEmpty());
 }
 
 //==============================================================================
@@ -864,6 +860,21 @@ private:
     bool shouldFail;
 };
 } // namespace
+
+TEST_F (AudioPeakProfileTests, ReaderLengthIsCheckedBeforeAllocatingPeaks)
+{
+    MockAudioFormatReader reader (1, 1, 44100.0, true);
+    constexpr int64 limit = std::numeric_limits<int>::max();
+    for (const auto length : { limit - 1, limit, limit + 1 })
+    {
+        reader.lengthInSamples = length;
+        EXPECT_TRUE (profile->buildFromReader (reader, 1, {}).failed());
+        EXPECT_FALSE (profile->isValid());
+        const auto result = profile->buildFromReader (reader, std::numeric_limits<int>::max(), {});
+        EXPECT_TRUE (result.failed());
+        EXPECT_EQ (length <= limit, result.getErrorMessage().contains ("read from audio file"));
+    }
+}
 
 TEST_F (AudioPeakProfileTests, BuildFromReaderWithSmallFile)
 {

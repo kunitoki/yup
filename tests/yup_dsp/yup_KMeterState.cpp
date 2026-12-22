@@ -137,6 +137,23 @@ TEST_F (KMeterStateTests, PushSamplesDetectsPeaks)
     EXPECT_NEAR (expectedPeak, meter->getPeakLevel(), tolerance);
 }
 
+TEST_F (KMeterStateTests, KWeightingDoesNotBoostSamplePeaks)
+{
+    meter->setIntegrationTime (0.005);
+    meter->setMeteringStandard (KMeterState::MeteringStandard::ituBS1770_4);
+    std::vector<float> samples (512);
+    for (int i = 0; i < 512; ++i)
+        samples[i] = (i & 1) ? 0.5f : -0.5f;
+
+    const float* channels[] = { samples.data(), samples.data() };
+    meter->pushSamples (channels, 2, 512);
+    meter->processPendingAudio();
+
+    const auto peak = Decibels::gainToDecibels (0.5f) + 20.0f;
+    EXPECT_NEAR (peak, meter->getPeakLevel(), tolerance);
+    EXPECT_NEAR (peak, meter->getPeakHoldLevel(), tolerance);
+}
+
 TEST_F (KMeterStateTests, PushSamplesCalculatesRMS)
 {
     // Generate sine wave

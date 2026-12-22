@@ -302,7 +302,7 @@ ResultValue<AnimationComposition::Ptr> LottieReader::parseRoot (const var& root)
     comp->startFrame = varFloat (root["ip"]);
     comp->endFrame = varFloat (root["op"], 60.0f);
 
-    frameRate_ = comp->frameRate > 0.0f ? comp->frameRate : 60.0f;
+    frameRate = comp->frameRate > 0.0f ? comp->frameRate : 60.0f;
 
     parseAssets (root["assets"], *comp);
 
@@ -1609,7 +1609,7 @@ void LottieReader::parsePositionBounce (const var& positionObj, AnimationTransfo
     params.frequency = extractConstant ("freq", 2.0f);
     params.decay = extractConstant ("decay", 2.0f);
     params.timeMax = 2.0f;
-    params.frameRate = frameRate_;
+    params.frameRate = frameRate;
 
     if (! params.isActive())
         return;
@@ -1645,7 +1645,7 @@ void LottieReader::parsePositionBounce (const var& positionObj, AnimationTransfo
     if (spanFrames <= 1e-5f)
         return;
 
-    params.velocity = (endValue - startValue) * (frameRate_ / spanFrames);
+    params.velocity = (endValue - startValue) * (frameRate / spanFrames);
     transform.positionBounce = params;
 }
 

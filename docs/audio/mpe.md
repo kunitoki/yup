@@ -109,9 +109,16 @@ for (int i = 0; i < instrument.getNumPlayingNotes(); ++i)
 }
 ```
 
-The default constructor creates an instrument with no active zone, which
-ignores MPE messages until `setZoneLayout()` or `enableLegacyMode()` is
-called. Changing the layout releases all notes.
+The default constructor creates an instrument with no active zone.
+`setZoneLayout()` releases all notes. Incoming MPE configuration messages
+can also set up zones. They release only notes whose channels leave their
+zone, and pitch bend range changes retune notes still playing.
+
+Send sustain (CC64) and sostenuto (CC66) on the zone master, or on each
+channel in legacy mode. Sostenuto captures only keys down when pressed.
+If both pedals hold a note, it sounds until both are lifted. Reset All
+Controllers (CC121) releases notes and resets pedals and expression for the
+addressed zone or channel. All Notes Off (CC123) leaves the pedals alone.
 
 Notes are looked up with `getNote (index)`, `getNote (channel, note)`,
 `getNoteWithID()` and `getMostRecentNote (channel)`, and stopped with
@@ -126,8 +133,9 @@ instrument.setPitchbendTrackingMode (yup::MPEInstrument::lastNotePlayedOnChannel
 instrument.setPressureTrackingMode (yup::MPEInstrument::allNotesOnChannel);
 ```
 
-The other modes are `lowestNoteOnChannel` and `highestNoteOnChannel`, and
-`setTimbreTrackingMode()` completes the set.
+Both modes above include pedal-held notes. `lowestNoteOnChannel` and
+`highestNoteOnChannel` consider only keys still down. Use
+`setTimbreTrackingMode()` to choose the mode for timbre.
 
 An `MPEInstrument::Listener` is told about each change. All methods have
 empty defaults, so override only what you need:

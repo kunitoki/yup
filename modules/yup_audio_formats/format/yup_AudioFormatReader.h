@@ -114,7 +114,9 @@ public:
                bool useReaderLeftChan,
                bool useReaderRightChan);
 
-    /** Finds the highest and lowest sample levels from a section of the audio stream. */
+    /** Finds the highest and lowest sample levels up to the known end of the stream.
+        Supply numChannelsToRead ranges. Missing channels receive empty ranges.
+    */
     virtual void readMaxLevels (int64 startSample, int64 numSamples, Range<float>* results, int numChannelsToRead);
 
     /** Finds the highest and lowest sample levels from a section of the audio stream. */
@@ -123,10 +125,10 @@ public:
     /** Scans the source looking for a sample whose magnitude is in a specified range.
 
         @param startSample              the first sample to check
-        @param numSamplesToSearch       the number of samples to scan
+        @param numSamplesToSearch       the maximum number of samples to scan, stopping at the known end
         @param magnitudeRangeMinimum    the lowest magnitude (absolute) that is considered a match
         @param magnitudeRangeMaximum    the highest magnitude (absolute) that is considered a match
-        @param minimumConsecutiveSamples the minimum number of consecutive samples that must be in
+        @param minimumConsecutiveSamples the positive number of consecutive samples that must be in
                                          the magnitude range for a match to be registered
 
         @returns the index of the first matching sample, or -1 if none were found
@@ -168,7 +170,7 @@ protected:
 
     /** Subclasses must implement this method to perform the low-level read operation.
 
-        @param destChannels                     the destination arrays for each channel's samples
+        @param destChannels                     non-null destination arrays for each requested channel
         @param numDestChannels                  the number of destination channels
         @param startOffsetInDestBuffer          the offset in the destination buffer to start writing
         @param startSampleInFile                the position to start reading from in the audio file

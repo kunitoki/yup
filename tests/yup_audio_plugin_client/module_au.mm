@@ -456,6 +456,7 @@ protected:
 
         const auto status = AudioUnitRender (audioUnit, &actionFlags, &timeStamp, 0, numFrames, output.get());
 
+        lastSample = data.back();
         currentSampleTime += static_cast<Float64> (numFrames);
 
         return status;
@@ -502,7 +503,22 @@ protected:
     yup::AudioPluginProcessorAU* wrapper = nullptr;
     TestPluginProcessor* processor = nullptr;
     Float64 currentSampleTime = 0.0;
+    float lastSample = 0.0f;
 };
+
+TEST_F (AUSidechainViewTests, SuspensionSilencesOutputUntilResumed)
+{
+    processor->outputFillValue = 1.0f;
+    processor->suspendProcessing (true);
+    ASSERT_EQ (noErr, render());
+    EXPECT_EQ (0, processor->processCallCount);
+    EXPECT_FLOAT_EQ (0.0f, lastSample);
+
+    processor->suspendProcessing (false);
+    ASSERT_EQ (noErr, render());
+    EXPECT_EQ (1, processor->processCallCount);
+    EXPECT_FLOAT_EQ (1.0f, lastSample);
+}
 
 TEST_F (AUSidechainViewTests, BusCountsIncludeSidechain)
 {

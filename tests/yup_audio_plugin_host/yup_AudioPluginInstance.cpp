@@ -31,6 +31,8 @@ namespace
 class FakePluginInstance : public AudioPluginInstance
 {
 public:
+    using AudioPluginInstance::DoublePrecisionBuffer;
+
     explicit FakePluginInstance (bool supportsDoublePrecision = false)
         : AudioPluginInstance (makeDescription(),
                                AudioBusLayout ({ AudioBus ("Input", AudioBus::Type::Audio, AudioBus::Direction::Input, 2) },
@@ -39,7 +41,11 @@ public:
     {
     }
 
-    void prepareToPlay (const AudioSpec&) override { prepared = true; }
+    void prepareToPlay (const AudioSpec& spec) override
+    {
+        preparePlugin (spec, isUsingDoublePrecision());
+        prepared = true;
+    }
 
     void releaseResources() override { prepared = false; }
 
@@ -245,6 +251,79 @@ TEST_F (AudioPluginInstanceTests, ReleaseResourcesClearsPreparedFlag)
     EXPECT_FALSE (instance.prepared);
 }
 
+TEST_F (AudioPluginInstanceTests, DirectPreparationTracksTheLatestPlaybackConfiguration)
+{
+    instance.prepareToPlay (AudioSpec (48000.0f, 256));
+    EXPECT_FLOAT_EQ (48000.0f, instance.getSampleRate());
+    EXPECT_EQ (256, instance.getSamplesPerBlock());
+
+    instance.prepareToPlay (AudioSpec (96000.0f, 64));
+    EXPECT_FLOAT_EQ (96000.0f, instance.getSampleRate());
+    EXPECT_EQ (64, instance.getSamplesPerBlock());
+}
+
+TEST_F (AudioPluginInstanceTests, DoubleConversionPreservesSeparateBusesAndFallsBackToFlatAudio)
+{
+    AudioBusLayout layout ({ AudioBus ("Main", AudioBus::Type::Audio, AudioBus::Direction::Input, 2),
+                             AudioBus ("Sidechain", AudioBus::Type::Audio, AudioBus::Direction::Input, 1, AudioBus::Role::Auxiliary) },
+                           { AudioBus ("Output", AudioBus::Type::Audio, AudioBus::Direction::Output, 2) });
+    FakePluginInstance::DoublePrecisionBuffer buffer;
+    buffer.prepare (layout, 16);
+
+    AudioBuffer<float> audio (2, 8), input (3, 8), output (2, 8);
+    audio.clear();
+    input.clear();
+    output.clear();
+    audio.setSample (0, 0, 0.125f);
+    input.setSample (0, 0, 0.25f);
+    input.setSample (2, 0, 0.75f);
+    AudioBusBufferView<const float> inputs[] { { input.getArrayOfReadPointers(), 2 },
+                                              { input.getArrayOfReadPointers() + 2, 1, AudioBus::Role::Auxiliary } };
+    AudioBusBufferView<float> outputs[] { { output.getArrayOfWritePointers(), 2 } };
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> context { audio, midi, params, nullptr, inputs, outputs };
+    buffer.process (context, [] (AudioProcessContext<double>& converted)
+    {
+        ASSERT_EQ (1, converted.getAuxiliaryInput (0).getNumChannels());
+        ASSERT_EQ (2, converted.getMainInput().getNumChannels());
+        ASSERT_EQ (2, converted.getMainOutput().getNumChannels());
+        converted.getMainOutput().getWritePointer (0)[0] = converted.getAuxiliaryInput (0).getReadPointer (0)[0];
+        converted.getMainOutput().getWritePointer (1)[0] = converted.getMainInput().getReadPointer (0)[0];
+    });
+
+    EXPECT_FLOAT_EQ (0.75f, output.getSample (0, 0));
+    EXPECT_FLOAT_EQ (0.25f, output.getSample (1, 0));
+    EXPECT_FLOAT_EQ (0.125f, audio.getSample (0, 0));
+
+    AudioProcessContext<float> flat { audio, midi, params };
+    buffer.process (flat, [] (AudioProcessContext<double>& converted)
+    {
+        EXPECT_TRUE (converted.inputs.empty());
+        EXPECT_TRUE (converted.outputs.empty());
+        converted.audio.applyGain (2.0);
+    });
+    EXPECT_FLOAT_EQ (0.25f, audio.getSample (0, 0));
+}
+
+TEST_F (AudioPluginInstanceTests, OversizedConvertedBlockSilencesSeparateOutputsWithoutRendering)
+{
+    FakePluginInstance::DoublePrecisionBuffer buffer;
+    buffer.prepare (instance.getBusLayout(), 4);
+    AudioBuffer<float> audio (2, 8), output (2, 8);
+    audio.setSample (0, 0, 1.0f);
+    output.setSample (1, 0, 1.0f);
+    AudioBusBufferView<float> outputs[] { { output.getArrayOfWritePointers(), 2 } };
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    midi.addEvent (MidiMessage::noteOn (1, 60, 1.0f), 0);
+    AudioProcessContext<float> context { audio, midi, params, nullptr, {}, outputs };
+    buffer.process (context, [] (auto&) { FAIL() << "Unexpected render"; });
+    EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
+    EXPECT_FLOAT_EQ (0.0f, output.getSample (1, 0));
+    EXPECT_TRUE (midi.isEmpty());
+}
+
 TEST_F (AudioPluginInstanceTests, ProcessBlockIncrementsCounter)
 {
     AudioBuffer<float> audio (2, 512);
@@ -389,6 +468,27 @@ TEST (AudioPluginInstanceBypassTests, ClearsInstrumentOutputsWithoutInputs)
 
     EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
     EXPECT_FLOAT_EQ (0.0f, audio.getSample (1, 0));
+}
+
+TEST (AudioPluginInstanceBypassTests, CopiesSeparateBusInputsAndSilencesUnmatchedOutputs)
+{
+    BypassPluginInstance plugin (1, 2);
+    AudioBuffer<float> audio (2, 8), input (1, 8), output (2, 8);
+    input.clear();
+    input.setSample (0, 0, 0.75f);
+    output.setSample (1, 0, 1.0f);
+    AudioBusBufferView<const float> inputs[] { { input.getArrayOfReadPointers(), 1 } };
+    AudioBusBufferView<float> outputs[] { { output.getArrayOfWritePointers(), 2 } };
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> context { audio, midi, params, nullptr, inputs, outputs };
+    plugin.processBlockBypassed (context);
+    EXPECT_FLOAT_EQ (0.75f, output.getSample (0, 0));
+    EXPECT_FLOAT_EQ (0.0f, output.getSample (1, 0));
+
+    inputs[0] = { nullptr, 1 };
+    plugin.processBlockBypassed (context);
+    EXPECT_FLOAT_EQ (0.0f, output.getSample (0, 0));
 }
 
 TEST (AudioPluginInstanceBypassTests, SupportsDoublePrecisionBypass)

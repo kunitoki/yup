@@ -415,13 +415,14 @@ protected:
 
     // Runs the plugin's process function with valid audio buffers so the wrapper
     // reaches processAudioBlock. Optionally delivers a bypass parameter change.
-    void runProcess (const clap_event_header_t* event = nullptr)
+    float runProcess (const clap_event_header_t* event = nullptr)
     {
         SingleInputEventList inputEvents (event);
 
         float mainInputData[2][64] = {};
         float sidechainInputData[1][64] = {};
         float mainOutputData[2][64] = {};
+        mainOutputData[1][63] = 1.0f;
 
         float* mainInputChannels[2] = { mainInputData[0], mainInputData[1] };
         float* sidechainInputChannels[1] = { sidechainInputData[0] };
@@ -451,6 +452,7 @@ protected:
         process.audio_outputs_count = 1;
 
         EXPECT_NE (CLAP_PROCESS_ERROR, plugin->process (plugin, &process));
+        return mainOutputData[1][63];
     }
 
     clap_event_param_value_t makeBypassEvent (double value) const
@@ -484,6 +486,24 @@ protected:
     TestPluginProcessor* processor = nullptr;
     clap_id bypassParameterID = CLAP_INVALID_ID;
 };
+
+TEST_F (CLAPBypassTests, SuspensionSilencesOutputUntilResumed)
+{
+    ASSERT_TRUE (plugin->activate (plugin, 48000.0, 1, 64));
+    ASSERT_TRUE (plugin->start_processing (plugin));
+    processor->suspendProcessing (true);
+    plugin->stop_processing (plugin);
+    ASSERT_TRUE (plugin->start_processing (plugin));
+    EXPECT_FLOAT_EQ (0.0f, runProcess());
+    EXPECT_EQ (0, processor->processCallCount);
+
+    processor->suspendProcessing (false);
+    processor->outputFillValue = 0.5f;
+    EXPECT_FLOAT_EQ (0.5f, runProcess());
+    EXPECT_EQ (1, processor->processCallCount);
+    plugin->stop_processing (plugin);
+    plugin->deactivate (plugin);
+}
 
 TEST_F (CLAPBypassTests, DefaultsToNotBypassed)
 {

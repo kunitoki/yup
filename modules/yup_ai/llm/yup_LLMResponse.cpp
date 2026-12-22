@@ -23,19 +23,14 @@ namespace yup
 {
 namespace
 {
-String getOpenAiErrorMessage (const var& json)
+String getOpenAiErrorMessage (const var& json, const char* fallback = "Unknown OpenAI API error")
 {
-    if (json["error"].isString())
-        return json["error"].toString();
+    const auto& error = json["error"];
+    if (error.isVoid())
+        return {};
 
-    if (json["error"].isObject())
-    {
-        auto message = json["error"]["message"].toString();
-        if (message.isNotEmpty())
-            return message;
-    }
-
-    return {};
+    const auto message = error.isString() ? error.toString() : error["message"].toString();
+    return message.isNotEmpty() ? message : fallback;
 }
 
 var parseStreamArguments (const String& arguments)

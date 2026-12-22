@@ -148,6 +148,137 @@ TEST_F (AnimationPlayerTests, LoopingDoesNotSkipLastFrame)
     EXPECT_EQ (loops, 1);
 }
 
+TEST_F (AnimationPlayerTests, CountsEveryWrapAndKeepsTheRemainder)
+{
+    for (auto direction : { AnimationPlayer::Direction::Forward, AnimationPlayer::Direction::Reverse })
+    {
+        AnimationPlayer player (anim);
+        player.setDirection (direction);
+        player.setLooping (true);
+        player.seekToFrame (10.0f);
+        int loops = 0;
+        player.onLoopCompleted = [&] { ++loops; };
+        player.play();
+        EXPECT_FALSE (player.advanceTime (4.0f));
+        EXPECT_EQ (2, loops);
+        player.advanceTime (5.0f);
+        EXPECT_EQ (direction == AnimationPlayer::Direction::Forward ? 4 : 5, loops);
+        EXPECT_FLOAT_EQ (35.0f, player.currentFrame());
+    }
+}
+
+TEST_F (AnimationPlayerTests, RestartInCallbackCancelsRemainingNotifications)
+{
+    AnimationPlayer player (anim);
+    player.setLooping (true);
+    int loops = 0;
+    player.onLoopCompleted = [&]
+    {
+        ++loops;
+        player.stop();
+        player.play();
+    };
+    player.play();
+    player.advanceTime (5.0f);
+    EXPECT_EQ (1, loops);
+    EXPECT_TRUE (player.isPlaying());
+    EXPECT_FLOAT_EQ (0.0f, player.currentFrame());
+}
+
+TEST_F (AnimationPlayerTests, LoopCallbackCanDestroyPlayer)
+{
+    auto player = std::make_unique<AnimationPlayer> (anim);
+    player->setLooping (true);
+    player->onLoopCompleted = [&] { player.reset(); };
+    player->play();
+    player->advanceTime (5.0f);
+    EXPECT_EQ (nullptr, player);
+}
+
+TEST_F (AnimationPlayerTests, PingPongReflectsOvershootAcrossMultipleTurns)
+{
+    for (const bool split : { false, true })
+    {
+        AnimationPlayer player (anim);
+        player.setFrameRange (5.0f, 15.0f);
+        player.setDirection (AnimationPlayer::Direction::PingPong);
+        player.setLooping (true);
+        int turns = 0;
+        player.onLoopCompleted = [&] { ++turns; };
+        player.play();
+        if (split)
+            for (int i = 0; i < 32; ++i)
+                player.advanceTime (1.0f / 25.0f);
+        else
+            player.advanceTime (32.0f / 25.0f);
+        EXPECT_EQ (3, turns);
+        EXPECT_FLOAT_EQ (13.0f, player.currentFrame());
+        player.advanceTime (1.0f / 25.0f);
+        EXPECT_FLOAT_EQ (12.0f, player.currentFrame());
+    }
+}
+
+TEST_F (AnimationPlayerTests, NonLoopingPingPongEndsOnceAfterReturn)
+{
+    AnimationPlayer player (anim);
+    player.setFrameRange (0.0f, 10.0f);
+    player.setDirection (AnimationPlayer::Direction::PingPong);
+    int ends = 0;
+    player.onPlaybackEnded = [&] { ++ends; };
+    player.onLoopCompleted = [] { ADD_FAILURE(); };
+    player.play();
+    player.advanceTime (12.0f / 25.0f);
+    EXPECT_FLOAT_EQ (8.0f, player.currentFrame());
+    EXPECT_TRUE (player.isPlaying());
+    player.advanceTime (8.0f / 25.0f);
+    EXPECT_FALSE (player.isPlaying());
+    EXPECT_FLOAT_EQ (0.0f, player.currentFrame());
+    player.advanceTime (5.0f);
+    EXPECT_EQ (1, ends);
+}
+
+TEST_F (AnimationPlayerTests, ProgressStaysNormalizedDuringFinalFrame)
+{
+    AnimationPlayer player (anim);
+    player.setLooping (true);
+    player.seekToProgress (1.0f);
+    player.play();
+    player.advanceTime (0.5f / 25.0f);
+    EXPECT_FLOAT_EQ (49.5f, player.currentFrame());
+    EXPECT_FLOAT_EQ (1.0f, player.currentProgress());
+    player.advanceTime (0.5f / 25.0f);
+    EXPECT_FLOAT_EQ (0.0f, player.currentFrame());
+    player.setDirection (AnimationPlayer::Direction::Reverse);
+    player.advanceTime (0.5f / 25.0f);
+    EXPECT_FLOAT_EQ (49.5f, player.currentFrame());
+    EXPECT_FLOAT_EQ (1.0f, player.currentProgress());
+}
+
+TEST_F (AnimationPlayerTests, SingleFramePingPongEndsWithoutDividingByZero)
+{
+    AnimationPlayer player (anim);
+    player.setFrameRange (4.0f, 4.0f);
+    player.setDirection (AnimationPlayer::Direction::PingPong);
+    player.play();
+    player.advanceTime (1.0f);
+    EXPECT_FALSE (player.isPlaying());
+    EXPECT_FLOAT_EQ (4.0f, player.currentFrame());
+}
+
+TEST_F (AnimationPlayerTests, NegativeRangeEndingAtZeroIsNotTheFullComposition)
+{
+    anim.getComposition()->startFrame = -10.0f;
+    AnimationPlayer player (anim);
+    player.setFrameRange (-4.0f, 0.0f);
+    player.seekToProgress (1.0f);
+    EXPECT_FLOAT_EQ (0.0f, player.currentFrame());
+    player.stop();
+    EXPECT_FLOAT_EQ (-4.0f, player.currentFrame());
+    player.setFrameRange (0.0f, 0.0f);
+    player.stop();
+    EXPECT_FLOAT_EQ (-10.0f, player.currentFrame());
+}
+
 TEST_F (AnimationPlayerTests, NoLoopingStopsAtEnd)
 {
     AnimationPlayer player (anim);

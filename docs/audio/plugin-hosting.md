@@ -112,8 +112,9 @@ always scanned, whatever the path. The `ScanResult` holds:
 
 Scanning can take a while. `scanAsync()` and `scanDefaultsAsync()` run it on a
 background thread and call you back from that thread, so post the result to the
-message thread before touching the UI. `cancelPendingScans()` stops queued and
-running scans.
+message thread before touching the UI. `cancelPendingScans()` drops queued work
+and waits for running scans to finish. You can also call it from a completion
+callback: in that case it requests cancellation without waiting for the workers.
 
 ```cpp
 // alive is a std::shared_ptr<std::atomic<bool>> set to false in the destructor
@@ -283,6 +284,10 @@ instance->processBlock (processContext);
 // When done
 instance->releaseResources();
 ```
+
+Direct preparation updates `getSampleRate()` and `getSamplesPerBlock()`.
+Alternatively, `setPlaybackConfiguration()` releases and prepares the instance
+using its bus layout. Use one entry point, not both.
 
 The instance adds a few host controls:
 

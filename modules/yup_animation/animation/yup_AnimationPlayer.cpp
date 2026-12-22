@@ -25,66 +25,68 @@ namespace yup
 //==============================================================================
 // AnimationPlayer
 
-AnimationPlayer::AnimationPlayer (Animation animation)
-    : animation_ (std::move (animation))
+AnimationPlayer::AnimationPlayer (Animation animationToPlay)
+    : animation (std::move (animationToPlay))
 {
-    currentFrame_ = rangeStart();
+    framePosition = rangeStart();
 }
 
-void AnimationPlayer::setAnimation (Animation animation)
+void AnimationPlayer::setAnimation (Animation newAnimation)
 {
-    animation_ = std::move (animation);
+    animation = std::move (newAnimation);
     stop();
 }
 
 const Animation& AnimationPlayer::getAnimation() const noexcept
 {
-    return animation_;
+    return animation;
 }
 
 //==============================================================================
 
 void AnimationPlayer::play()
 {
-    playing_ = true;
+    playing = true;
 }
 
 void AnimationPlayer::pause()
 {
-    playing_ = false;
+    ++playbackRevision;
+    playing = false;
 }
 
 void AnimationPlayer::stop()
 {
-    playing_ = false;
-    currentFrame_ = rangeStart();
-    pingPongForward_ = true;
+    pause();
+    framePosition = rangeStart();
+    pingPongForward = true;
 }
 
 bool AnimationPlayer::isPlaying() const noexcept
 {
-    return playing_;
+    return playing;
 }
 
 //==============================================================================
 
 void AnimationPlayer::seekToFrame (float frameNo)
 {
-    currentFrame_ = jlimit (rangeStart(), rangeEnd(), frameNo);
+    ++playbackRevision;
+    framePosition = jlimit (rangeStart(), rangeEnd(), frameNo);
 }
 
 void AnimationPlayer::seekToProgress (float progress)
 {
     const float start = rangeStart();
     const float end = rangeEnd();
-    currentFrame_ = start + jlimit (0.0f, 1.0f, progress) * (end - start);
+    seekToFrame (start + jlimit (0.0f, 1.0f, progress) * (end - start));
 }
 
 //==============================================================================
 
 float AnimationPlayer::currentFrame() const noexcept
 {
-    return currentFrame_;
+    return framePosition;
 }
 
 float AnimationPlayer::currentProgress() const noexcept
@@ -93,45 +95,53 @@ float AnimationPlayer::currentProgress() const noexcept
     const float end = rangeEnd();
     if (end <= start)
         return 0.0f;
-    return (currentFrame_ - start) / (end - start);
+    return jlimit (0.0f, 1.0f, (framePosition - start) / (end - start));
 }
 
 //==============================================================================
 
-void AnimationPlayer::setSpeed (float speed)
+void AnimationPlayer::setSpeed (float newSpeed)
 {
-    speed_ = jmax (0.0001f, speed);
+    speed = jmax (0.0001f, newSpeed);
 }
 
 float AnimationPlayer::getSpeed() const noexcept
 {
-    return speed_;
+    return speed;
 }
 
 void AnimationPlayer::setLooping (bool shouldLoop)
 {
-    looping_ = shouldLoop;
+    looping = shouldLoop;
 }
 
 bool AnimationPlayer::isLooping() const noexcept
 {
-    return looping_;
+    return looping;
 }
 
-void AnimationPlayer::setDirection (Direction direction)
+void AnimationPlayer::setDirection (Direction newDirection)
 {
-    direction_ = direction;
+    if (newDirection != direction)
+    {
+        ++playbackRevision;
+        pingPongForward = true;
+        if (newDirection == Direction::PingPong)
+            clampFrame();
+    }
+    direction = newDirection;
 }
 
 AnimationPlayer::Direction AnimationPlayer::getDirection() const noexcept
 {
-    return direction_;
+    return direction;
 }
 
 void AnimationPlayer::setFrameRange (float startFrame, float endFrame)
 {
-    rangeStart_ = startFrame;
-    rangeEnd_ = endFrame;
+    ++playbackRevision;
+    firstFrame = jmin (startFrame, endFrame);
+    lastFrame = jmax (startFrame, endFrame);
     clampFrame();
 }
 
@@ -139,135 +149,102 @@ void AnimationPlayer::setFrameRange (float startFrame, float endFrame)
 
 bool AnimationPlayer::advanceTime (float deltaSeconds)
 {
-    if (! playing_ || ! animation_.isValid())
+    if (! playing || ! animation.isValid())
         return false;
 
-    const float fps = animation_.frameRate();
-    const float frameDelta = deltaSeconds * fps * speed_;
-    const float start = rangeStart();
-    const float end = rangeEnd();
-    const float endExclusive = end + 1.0f;
-    const float prevFrame = currentFrame_;
-    const float duration = endExclusive - start;
+    const double delta = deltaSeconds * animation.frameRate() * speed;
+    if (! std::isfinite (delta) || delta <= 0.0)
+        return false;
 
-    auto wrapFrame = [start, duration] (float frame) noexcept
+    const double start = rangeStart();
+    const double end = rangeEnd();
+    const double span = end - start;
+    const float prevFrame = framePosition;
+    double crossings = 0.0;
+    bool ended = false;
+
+    if (direction == Direction::PingPong && span > 0.0)
     {
-        if (duration <= 1.0e-6f)
-            return start;
-
-        const float wrapped = std::fmod (frame - start, duration);
-        return start + (wrapped < 0.0f ? wrapped + duration : wrapped);
-    };
-
-    auto advanceForward = [&]()
+        // Unfold the return leg onto the second half of a round trip.
+        const double phase = pingPongForward ? framePosition - start : span + end - framePosition;
+        const double next = phase + delta;
+        ended = ! looping && next >= 2.0 * span;
+        const double position = ended ? 0.0 : std::fmod (next, 2.0 * span);
+        if (looping)
+            crossings = std::floor (next / span) - (pingPongForward ? 0.0 : 1.0);
+        pingPongForward = position < span;
+        framePosition = static_cast<float> (pingPongForward ? start + position : end - (position - span));
+    }
+    else
     {
-        currentFrame_ += frameDelta;
-        if (currentFrame_ > end)
+        const double duration = span + 1.0;
+        const double offset = framePosition - start + (direction == Direction::Reverse ? -delta : delta);
+        if (looping)
         {
-            if (looping_)
-            {
-                if (duration > 1.0e-6f && currentFrame_ >= endExclusive)
-                {
-                    currentFrame_ = wrapFrame (currentFrame_);
-                    if (onLoopCompleted)
-                        onLoopCompleted();
-                }
-            }
-            else
-            {
-                currentFrame_ = end;
-                playing_ = false;
-                if (onPlaybackEnded)
-                    onPlaybackEnded();
-            }
+            crossings = std::abs (std::floor (offset / duration));
+            const double wrapped = std::fmod (offset, duration);
+            framePosition = static_cast<float> (start + (wrapped < 0.0 ? wrapped + duration : wrapped));
         }
-    };
-
-    auto advanceReverse = [&]()
-    {
-        currentFrame_ -= frameDelta;
-        if (currentFrame_ < start)
+        else
         {
-            if (looping_)
-            {
-                currentFrame_ = wrapFrame (currentFrame_);
-                if (onLoopCompleted)
-                    onLoopCompleted();
-            }
-            else
-            {
-                currentFrame_ = start;
-                playing_ = false;
-                if (onPlaybackEnded)
-                    onPlaybackEnded();
-            }
+            ended = offset < 0.0 || offset >= duration;
+            framePosition = static_cast<float> (ended ? (offset < 0.0 ? start : end) : start + offset);
         }
-    };
-
-    switch (direction_)
-    {
-        case Direction::Forward:
-            advanceForward();
-            break;
-
-        case Direction::Reverse:
-            advanceReverse();
-            break;
-
-        case Direction::PingPong:
-            if (pingPongForward_)
-            {
-                currentFrame_ += frameDelta;
-                if (currentFrame_ > end)
-                {
-                    currentFrame_ = end;
-                    pingPongForward_ = false;
-                    if (onLoopCompleted)
-                        onLoopCompleted();
-                }
-            }
-            else
-            {
-                currentFrame_ -= frameDelta;
-                if (currentFrame_ < start)
-                {
-                    currentFrame_ = start;
-                    pingPongForward_ = true;
-                    if (onLoopCompleted)
-                        onLoopCompleted();
-                }
-            }
-            break;
     }
 
-    const bool frameChanged = (currentFrame_ != prevFrame);
+    if (ended)
+        playing = false;
+
+    if ((ended && onPlaybackEnded) || (crossings > 0.0 && onLoopCompleted))
+    {
+        const WeakReference<AnimationPlayer> self (this);
+        const auto revision = playbackRevision;
+        auto& callback = ended ? onPlaybackEnded : onLoopCompleted;
+        const double count = ended ? 1.0 : crossings;
+        if (count >= static_cast<double> (std::numeric_limits<uint64>::max()))
+        {
+            jassertfalse;
+            return false;
+        }
+
+        for (auto remaining = static_cast<uint64> (count); remaining > 0 && callback; --remaining)
+        {
+            callback();
+            if (self == nullptr)
+                return false;
+            if (revision != playbackRevision || ! looping)
+                break;
+        }
+    }
+
+    const bool frameChanged = (framePosition != prevFrame);
     if (frameChanged && onFrameChanged)
-        onFrameChanged (currentFrame_);
+        onFrameChanged (framePosition);
 
     return frameChanged;
 }
 
 void AnimationPlayer::render (Graphics& g, Rectangle<float> bounds, Fitting fitting, Justification justification) const
 {
-    animation_.renderFrame (g, currentFrame_, bounds, fitting, justification, &renderResources_);
+    animation.renderFrame (g, framePosition, bounds, fitting, justification, &renderResources);
 }
 
 //==============================================================================
 
 void AnimationPlayer::clampFrame()
 {
-    currentFrame_ = jlimit (rangeStart(), rangeEnd(), currentFrame_);
+    framePosition = jlimit (rangeStart(), rangeEnd(), framePosition);
 }
 
 float AnimationPlayer::rangeStart() const noexcept
 {
-    if (! animation_.isValid())
+    if (! animation.isValid())
         return 0.0f;
 
-    if (rangeStart_ > 0.0f || rangeEnd_ > 0.0f)
-        return rangeStart_;
+    if (firstFrame != 0.0f || lastFrame != 0.0f)
+        return firstFrame;
 
-    if (const auto* comp = animation_.getComposition())
+    if (const auto* comp = animation.getComposition())
         return comp->startFrame;
 
     return 0.0f;
@@ -275,17 +252,16 @@ float AnimationPlayer::rangeStart() const noexcept
 
 float AnimationPlayer::rangeEnd() const noexcept
 {
-    if (! animation_.isValid())
+    if (! animation.isValid())
         return 0.0f;
 
-    if (rangeEnd_ > 0.0f)
-        return rangeEnd_;
+    if (firstFrame != 0.0f || lastFrame != 0.0f)
+        return lastFrame;
 
-    if (const auto* comp = animation_.getComposition())
-        return comp->endFrame > comp->startFrame ? comp->endFrame - 1.0f
-                                                 : comp->endFrame;
+    if (const auto* comp = animation.getComposition())
+        return jmax (comp->startFrame, comp->endFrame - 1.0f);
 
-    return animation_.totalFrames();
+    return animation.totalFrames();
 }
 
 } // namespace yup

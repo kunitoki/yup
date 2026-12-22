@@ -85,8 +85,7 @@ public:
     //==============================================================================
     /** Sets an audio source from a buffer pointer.
 
-        The buffer must remain valid for the lifetime of the thumbnail or until
-        another source is assigned.
+        The samples are copied before this method returns. Pass nullptr to clear.
 
         @param buffer      Pointer to the audio buffer (not owned)
         @param sampleRate  The sample rate of the audio
@@ -104,7 +103,8 @@ public:
 
     /** Sets an audio source by moving a buffer.
 
-        Takes ownership of the buffer via move semantics.
+        Takes ownership of the buffer via move semantics. Externally backed
+        buffers are copied so the build never depends on borrowed storage.
 
         @param buffer      The audio buffer to move
         @param sampleRate  The sample rate of the audio
@@ -113,14 +113,15 @@ public:
 
     /** Sets an audio source from an AudioFormatReader.
 
-        Takes ownership of the reader.
+        Takes ownership of the reader. Readers have no stable content identity
+        and are not reused across requests. Lengths beyond INT_MAX clear the thumbnail.
 
         @param reader      The audio format reader (ownership transferred)
         @param sampleRate  Optional override for sample rate (uses reader's if 0)
     */
     void setSource (std::unique_ptr<AudioFormatReader> reader, double sampleRate = 0.0);
 
-    /** Clears the waveform display and cache. */
+    /** Clears the waveform without cancelling shared buffer requests for other views. */
     void clear();
 
     //==============================================================================
@@ -176,21 +177,16 @@ private:
     //==============================================================================
     // AudioPeakProfileCache::Listener implementation
     void profileReady (const String& cacheKey, std::shared_ptr<AudioPeakProfile> profile) override;
+    void profileFailed (const String& cacheKey) override;
     void profileProgress (const String& cacheKey, double progress) override;
 
     // Helper methods
-    void requestPeakProfile();
-    String getCurrentCacheKey() const;
-    const AudioBuffer<float>* getActiveBuffer() const;
+    void requestPeakProfile (std::shared_ptr<AudioBuffer<float>> buffer, std::shared_ptr<AudioFormatReader> reader, double newSampleRate);
+    void retireSource();
     void setProgressVisible (bool shouldShow);
     void setProgressValue (double newProgress);
     void notifyThumbnailChanged();
     void notifyThumbnailProgress();
-
-    // Audio source storage
-    const AudioBuffer<float>* audioBufferPtr = nullptr;
-    std::unique_ptr<AudioBuffer<float>> ownedAudioBuffer;
-    std::unique_ptr<AudioFormatReader> ownedReader;
 
     // Metadata
     double sampleRate = 0.0;
@@ -199,6 +195,7 @@ private:
 
     // Peak profile management
     String currentCacheKey;
+    bool privateRequest = false;
     std::shared_ptr<AudioPeakProfile> currentProfile;
     std::shared_ptr<AudioPeakProfileCache> cache;
 

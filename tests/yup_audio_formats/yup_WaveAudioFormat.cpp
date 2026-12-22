@@ -228,6 +228,18 @@ TEST_F (WaveAudioFormatTests, CreateReaderForValidMinimalFileSucceeds)
     EXPECT_TRUE (reader->read (buffer.getArrayOfWritePointers(), 2, 0, 4));
 }
 
+TEST_F (WaveAudioFormatTests, PartialReadPastEndFailsWithoutChangingDestination)
+{
+    auto reader = createReaderForData (createWaveFile (1, 2, 16, 4, {}, 16));
+    ASSERT_NE (nullptr, reader);
+    AudioBuffer<float> buffer (2, 2);
+    buffer.fill (0.5f);
+    EXPECT_FALSE (reader->read (buffer.getArrayOfWritePointers(), 2, 3, 2));
+    EXPECT_FALSE (reader->read (&buffer, 0, 2, 3, true, true));
+    EXPECT_FLOAT_EQ (0.5f, buffer.getSample (0, 0));
+    EXPECT_FLOAT_EQ (0.5f, buffer.getSample (1, 1));
+}
+
 TEST_F (WaveAudioFormatTests, InfoTextWithoutNullTerminatorIsBounded)
 {
     MemoryOutputStream list;

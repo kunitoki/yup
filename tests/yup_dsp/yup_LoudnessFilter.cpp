@@ -155,10 +155,12 @@ TEST_F (LoudnessFilterTests, PreFilterCoefficientsMatchITUSpec)
     double b0, b1, b2, a0, a1, a2;
     LoudnessFilter::calculatePreFilterCoefficients (48000.0, b0, b1, b2, a0, a1, a2);
 
-    // These are reference values from ITU spec
-    // (exact values depend on implementation, but should be close)
-    EXPECT_GT (b0, 1.0);          // High-shelf with gain should have b0 > 1
-    EXPECT_NEAR (1.0, a0, 1e-10); // Normalized
+    EXPECT_NEAR (b0, 1.53512485958697, 1e-12);
+    EXPECT_NEAR (b1, -2.69169618940638, 1e-12);
+    EXPECT_NEAR (b2, 1.19839281085285, 1e-12);
+    EXPECT_DOUBLE_EQ (a0, 1.0);
+    EXPECT_NEAR (a1, -1.69065929318241, 1e-12);
+    EXPECT_NEAR (a2, 0.73248077421585, 1e-12);
 }
 
 TEST_F (LoudnessFilterTests, HighpassCoefficientsMatch38HzCutoff)
@@ -167,10 +169,12 @@ TEST_F (LoudnessFilterTests, HighpassCoefficientsMatch38HzCutoff)
     double b0, b1, b2, a0, a1, a2;
     LoudnessFilter::calculateHighpassCoefficients (48000.0, b0, b1, b2, a0, a1, a2);
 
-    // Highpass coefficients should satisfy certain properties
-    EXPECT_GT (b0, 0.0);
-    EXPECT_LT (b1, 0.0); // b1 is negative for highpass
-    EXPECT_GT (b2, 0.0);
+    EXPECT_DOUBLE_EQ (b0, 1.0);
+    EXPECT_DOUBLE_EQ (b1, -2.0);
+    EXPECT_DOUBLE_EQ (b2, 1.0);
+    EXPECT_DOUBLE_EQ (a0, 1.0);
+    EXPECT_NEAR (a1, -1.99004745483398, 1e-12);
+    EXPECT_NEAR (a2, 0.99007225036621, 1e-12);
 }
 
 //==============================================================================
@@ -309,12 +313,31 @@ TEST_F (LoudnessFilterTests, ConsistentAtDifferentSampleRates)
 }
 
 //==============================================================================
-TEST_F (LoudnessFilterTests, DISABLED_ProcessBlockHandlesEmptyBuffer)
+TEST_F (LoudnessFilterTests, ProcessBlockHandlesEmptyBuffer)
 {
-    std::vector<float> samples;
-    filter->processBlock (samples.data(), 0);
-    // Should not crash
-    SUCCEED();
+    LoudnessFilter reference;
+    filter->processSample (1.0f);
+    reference.processSample (1.0f);
+    filter->processBlock (nullptr, 0);
+    EXPECT_FLOAT_EQ (reference.processSample (0.0f), filter->processSample (0.0f));
+}
+
+TEST_F (LoudnessFilterTests, FullScaleMonoSineHasReferenceLoudness)
+{
+    for (const auto rate : { 44100, 48000, 96000 })
+    {
+        filter->prepare (rate, 512);
+        double energy = 0.0;
+        for (int i = 0; i < 2 * rate; ++i)
+        {
+            const auto input = static_cast<float> (std::sin (MathConstants<double>::twoPi * 1000.0 * i / rate));
+            const double sample = filter->processSample (input);
+            if (i >= rate)
+                energy += sample * sample;
+        }
+
+        EXPECT_NEAR (-3.0, -0.691 + 10.0 * std::log10 (energy / rate), 0.05);
+    }
 }
 
 TEST_F (LoudnessFilterTests, MultiplePassesMaintainState)

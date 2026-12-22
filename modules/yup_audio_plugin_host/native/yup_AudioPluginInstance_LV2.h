@@ -32,9 +32,6 @@ namespace yup
 class LV2Format : public AudioPluginFormat
 {
 public:
-    LV2Format();
-    ~LV2Format() override;
-
     AudioPluginFormatType getFormatType() const override;
     String getFormatName() const override;
     StringArray getFileExtensions() const override;
@@ -46,10 +43,6 @@ public:
     ResultValue<std::unique_ptr<AudioPluginInstance>> loadPlugin (
         const AudioPluginDescription& description,
         const AudioPluginHostContext& context) override;
-
-private:
-    struct Pimpl;
-    std::unique_ptr<Pimpl> pimpl;
 };
 
 } // namespace yup

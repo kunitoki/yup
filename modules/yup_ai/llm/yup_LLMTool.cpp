@@ -34,7 +34,7 @@ void setLLMToolProperty (var& object, const Identifier& name, const var& value)
         dynamicObject->setProperty (name, value);
 }
 
-var makeErrorObject (const String& message)
+var makeLLMToolError (const String& message)
 {
     auto object = makeLLMToolObject();
     setLLMToolProperty (object, "error", true);
@@ -114,7 +114,7 @@ var LLMTool::toJsonSchema() const
 var LLMTool::execute (const var& arguments) const
 {
     if (! handler)
-        return makeErrorObject ("No handler registered for tool '" + name + "'");
+        return makeLLMToolError ("No handler registered for tool '" + name + "'");
 
     return handler (arguments);
 }

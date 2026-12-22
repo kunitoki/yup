@@ -46,12 +46,14 @@ protected:
     void SetUp() override
     {
 #if YUP_HAS_EMBEDDED_PYTHON_STANDARD_LIBRARY
-        engine = std::make_unique<ScriptEngine> (ScriptEngine::prepareScriptingHome (
-            File::getSpecialLocation (File::tempDirectory),
+        auto config = ScriptEngine::prepareScriptingHome (
+            File::getSpecialLocation (File::tempDirectory).getChildFile ("yup_python_tests"),
             [] (const char*) -> MemoryBlock
         {
             return { PythonStandardLibrary_data, PythonStandardLibrary_size };
-        }));
+        });
+        ASSERT_NE (nullptr, config);
+        engine = std::make_unique<ScriptEngine> (std::move (config));
 #else
         engine = std::make_unique<ScriptEngine>();
 #endif
