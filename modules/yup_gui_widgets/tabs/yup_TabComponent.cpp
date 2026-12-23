@@ -270,6 +270,18 @@ void TabComponent::tabRemoved (TabBar& bar, const Identifier& tabId)
     pages.erase (it);
 }
 
+void TabComponent::componentBeingDeleted (Component& component)
+{
+    for (const auto& page : pages)
+    {
+        if (page.content == &component)
+        {
+            removeTab (page.tabId);
+            return;
+        }
+    }
+}
+
 void TabComponent::componentPropertyChanged (Component& component, const Identifier& name)
 {
     if (name != TabComponentIds::title)
