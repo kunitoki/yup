@@ -60,6 +60,7 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::divI:
         case YdspIrOp::modI:
         case YdspIrOp::negI:
+        case YdspIrOp::wrapI:
         case YdspIrOp::minI:
         case YdspIrOp::maxI:
         case YdspIrOp::absI:
@@ -89,6 +90,9 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::itof:
         case YdspIrOp::ftoi:
         case YdspIrOp::extI:
+        case YdspIrOp::truncI:
+        case YdspIrOp::extF:
+        case YdspIrOp::truncF:
         case YdspIrOp::absF:
         case YdspIrOp::sqrtF:
         case YdspIrOp::floorF:
@@ -120,6 +124,7 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::acoshF:
         case YdspIrOp::atanhF:
         case YdspIrOp::roundF:
+        case YdspIrOp::copysignF:
         case YdspIrOp::selectB:
         case YdspIrOp::movF:
         case YdspIrOp::movI:

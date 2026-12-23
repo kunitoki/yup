@@ -156,7 +156,7 @@ public:
         if (specializeSettledControls (origLoop))
             return true;
 
-        if (bodyIndex != 2 || readsAfterOutput || ! partitionStages())
+        if (bodyIndex != 2 || readsAfterOutput || accessesNonFloat32Stream || ! partitionStages())
             return false;
 
         rewrite (origLoop, blockSizeVal);
@@ -166,6 +166,7 @@ public:
 private:
     int bodyIndex = 2;
     bool readsAfterOutput = false;
+    bool accessesNonFloat32Stream = false;
     int chunkSize = 64;
     static constexpr int minVectorizableFloatOps = 4;
     static constexpr size_t maxBoundaryScalarsPerStage = 2;
@@ -603,6 +604,10 @@ private:
             }
 
             classifyVectorizability (node, induction);
+
+            // The stage loops only re-index the float32 streams.
+            if (isValueIdOperand (node.inst.op, 0) && node.inst.a == induction && ! node.isLoadInput && ! node.isStoreOutput)
+                accessesNonFloat32Stream = true;
 
             const bool isMemoryStateful = node.inst.op == YdspIrOp::loadStateF
                                        || node.inst.op == YdspIrOp::storeStateF
@@ -1704,10 +1709,38 @@ private:
                 for (const int impIdx : stage2Imports)
                     loadScratch (static_cast<size_t> (impIdx));
 
+            const auto reloadInput = [&] (size_t index)
+            {
+                auto load = nodes[index].inst;
+                load.a = streamIdx;
+                load.result = newValue (YdspValueType::float32Type);
+                insts.push_back (load);
+                valMap[index] = load.result;
+            };
+
+            // The host may pass one buffer for an input and the output of the
+            // same index, so the reads left in this stage go before the write.
+            const auto reloadInputsBeforeStore = [&] (size_t store)
+            {
+                for (size_t i = store + 1; i < n; ++i)
+                {
+                    if (! inStage (i))
+                        continue;
+
+                    for (const int dep : nodes[i].opNode)
+                        if (dep >= 0 && valMap[static_cast<size_t> (dep)] < 0 && needsInputReload (static_cast<size_t> (dep))
+                            && nodes[static_cast<size_t> (dep)].inst.memIndex == nodes[store].inst.memIndex)
+                            reloadInput (static_cast<size_t> (dep));
+                }
+            };
+
             for (size_t i = 0; i < n; ++i)
             {
                 if (! inStage (i))
                     continue;
+
+                if (nodes[i].isStoreOutput)
+                    reloadInputsBeforeStore (i);
 
                 auto copy = nodes[i].inst;
                 copy.distributedStage = stage;
@@ -1733,17 +1766,9 @@ private:
                         if (valMap[depIdx] < 0)
                         {
                             if (needsInputReload (depIdx))
-                            {
-                                auto loadCopy = nodes[depIdx].inst;
-                                loadCopy.a = streamIdx;
-                                loadCopy.result = newValue (YdspValueType::float32Type);
-                                insts.push_back (loadCopy);
-                                valMap[depIdx] = loadCopy.result;
-                            }
+                                reloadInput (depIdx);
                             else
-                            {
                                 cloneConstantNode (dep, insts, valMap);
-                            }
                         }
 
                         setOperand (copy, operand, valMap[depIdx]);

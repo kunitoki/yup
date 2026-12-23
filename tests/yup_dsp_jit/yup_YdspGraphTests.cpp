@@ -334,6 +334,245 @@ TEST (YdspJitGraphTests, ArrayReadBackAfterWriteMatchesMemory)
     dumpAsmOnFailure (graph);
 }
 
+TEST (YdspJitGraphTests, OutputsReadBackAfterBranchesAndLoopsAreCurrent)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream branched;
+            output stream branchedCopy;
+            output stream looped;
+            output stream loopedCopy;
+            output stream early;
+            output stream earlyCopy;
+            state float z = 3.0;
+            func leave (x: float): float {
+                if (x > 0.0) { early = 0.0; return 1.0; }
+                early = z;
+                return 2.0;
+            }
+            process {
+                branched = 1.0;
+                if (in > 0.0) { branched = 2.0; } else { branched = branched + 4.0; }
+                branchedCopy = branched;
+
+                looped = 1.0;
+                let start = in > 0.0 ? 0 : 3;
+                for i in start..3 { looped = looped + in; }
+                loopedCopy = looped;
+
+                early = z;
+                let result = leave (in);
+                earlyCopy = early + result;
+            }
+        }
+        graph G {
+            node p = P;
+            input p.in;
+            output p.branched;
+            output p.branchedCopy;
+            output p.looped;
+            output p.loopedCopy;
+            output p.early;
+            output p.earlyCopy;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+
+    const float input[] { 1.0f, -1.0f };
+    const float expected[6][2] { { 2.0f, 5.0f }, { 2.0f, 5.0f }, { 4.0f, 1.0f }, { 4.0f, 1.0f }, { 0.0f, 3.0f }, { 1.0f, 5.0f } };
+    float output[6][2] {};
+    const float* inputs[] { input };
+    float* outputs[] { output[0], output[1], output[2], output[3], output[4], output[5] };
+    runProcess32 (*graph, inputs, outputs, 2);
+    for (int stream = 0; stream < 6; ++stream)
+        for (int i = 0; i < 2; ++i)
+            EXPECT_FLOAT_EQ (expected[stream][i], output[stream][i]) << stream << " " << i;
+}
+
+TEST (YdspJitGraphTests, OutputsReadBackKeepTheirValueWhenItsSourceChanges)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream a;
+            output stream aCopy;
+            output stream b;
+            output stream bCopy;
+            output stream c;
+            output stream cDelayed;
+            state float z = 3.0;
+            process {
+                a = z;
+                z = in;
+                aCopy = a;
+
+                float t = in;
+                b = t;
+                t += 1.0;
+                bCopy = b;
+
+                c = t';
+                cDelayed = c';
+            }
+        }
+        graph G {
+            node p = P;
+            input p.in;
+            output p.a;
+            output p.aCopy;
+            output p.b;
+            output p.bCopy;
+            output p.c;
+            output p.cDelayed;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 3).wasOk());
+
+    const float input[] { 1.0f, 2.0f, 4.0f };
+    const float expected[6][3] { { 3.0f, 1.0f, 2.0f }, { 3.0f, 1.0f, 2.0f }, { 1.0f, 2.0f, 4.0f }, { 1.0f, 2.0f, 4.0f }, { 0.0f, 2.0f, 3.0f }, { 0.0f, 0.0f, 2.0f } };
+    float output[6][3] {};
+    const float* inputs[] { input };
+    float* outputs[] { output[0], output[1], output[2], output[3], output[4], output[5] };
+    runProcess32 (*graph, inputs, outputs, 3);
+    for (int stream = 0; stream < 6; ++stream)
+        for (int i = 0; i < 3; ++i)
+            EXPECT_FLOAT_EQ (expected[stream][i], output[stream][i]) << stream << " " << i;
+}
+
+TEST (YdspJitGraphTests, OperandsKeepTheirValueAcrossCallsThatWriteState)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            output stream difference;
+            output stream total;
+            state float counter;
+            func advance (): float { counter += 1.0; return counter; }
+            process {
+                difference = advance() - advance();
+                total = counter + advance();
+            }
+        }
+        graph G { node p = P; output p.difference; output p.total; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+
+    float difference[2] {};
+    float total[2] {};
+    float* outputs[] { difference, total };
+    runProcess32 (*graph, nullptr, outputs, 2);
+    EXPECT_EQ (-1.0f, difference[0]);
+    EXPECT_EQ (-1.0f, difference[1]);
+    EXPECT_EQ (5.0f, total[0]);
+    EXPECT_EQ (11.0f, total[1]);
+}
+
+TEST (YdspJitGraphTests, LocalsReadByPrevAreZeroWhenTheirBlockIsSkipped)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            process { if (in > 0.0) { let x = in * 2.0; out = x - x'; } else { out = 0.0; } }
+        }
+        graph G { node p = P; input p.in; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+
+    const float input[] { 1.0f, 3.0f, -1.0f, 1.0f };
+    const float expected[] { 2.0f, 4.0f, 0.0f, 2.0f };
+    float output[4] {};
+    const float* inputs[] { input };
+    float* outputs[] { output };
+    runProcess32 (*graph, inputs, outputs, 4);
+    for (int i = 0; i < 4; ++i)
+        EXPECT_FLOAT_EQ (expected[i], output[i]) << i;
+}
+
+TEST (YdspJitGraphTests, SharedDelayTapsInABranchTrackEverySample)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            process { out = in > 0.0 ? (in @ 1) : (in @ 2); }
+        }
+        graph G { node p = P; input p.in; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+
+    const float input[] { 1.0f, -1.0f, 2.0f, -2.0f };
+    const float expected[] { 0.0f, 0.0f, -1.0f, -1.0f };
+    float output[4] {};
+    const float* inputs[] { input };
+    float* outputs[] { output };
+    runProcess32 (*graph, inputs, outputs, 4);
+    for (int i = 0; i < 4; ++i)
+        EXPECT_FLOAT_EQ (expected[i], output[i]) << i;
+}
+
+TEST (YdspJitGraphTests, BoundsChecksStayWhereTheIndexIsNotProvenWhenItIsUsed)
+{
+    struct Case
+    {
+        const char* expression;
+        bool checked;
+    };
+
+    // select() computes both arguments, and the operand of a delay runs at the
+    // end of the sample, after `j` has changed.
+    for (const auto& [expression, checked] : { Case { "i < 4 ? a[i] : 0.0", false },
+                                               Case { "select (i < 4, a[i], 0.0)", true },
+                                               Case { "a[j]'", true },
+                                               Case { "mem (a[j])", true } })
+    {
+        SCOPED_TRACE (expression);
+        const auto source = String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state float a[4];
+                process {
+                    let i = int (in) & 7;
+                    int j = 2;
+                    a[0] = in;
+                    out = EXPRESSION;
+                    j = 9 + int (in);
+                }
+            }
+            graph G { node p = P; input p.in; output p.out; }
+        )YDSP").replace ("EXPRESSION", expression);
+
+        YdspDiagnostics diagnostics;
+        YdspLexer lexer (source, diagnostics);
+        YdspParser parser (lexer.tokenize(), diagnostics);
+        auto program = parser.parseProgram();
+        ASSERT_NE (nullptr, program) << diagnostics.toString();
+        YdspSemanticAnalyzer analyzer (diagnostics);
+        const auto analyzed = analyzer.analyze (std::move (program));
+        ASSERT_NE (nullptr, analyzed) << diagnostics.toString();
+        YdspOptimizer optimizer (diagnostics);
+        const auto ir = optimizer.build (*analyzed);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+
+        const auto& blocks = ir->kernels.front()->blocks;
+        EXPECT_EQ (checked, std::any_of (blocks.begin(), blocks.end(), [] (const YdspIrBlock& block)
+        {
+            return std::any_of (block.insts.begin(), block.insts.end(), [] (const YdspIrInst& inst) { return inst.op == YdspIrOp::ltUI; });
+        }));
+    }
+}
+
 TEST (YdspJitGraphTests, SelectsSharingAndReusingComparisons)
 {
     YdspCompiler compiler;
@@ -1949,6 +2188,38 @@ TEST (YdspJitGraphTests, FusedAdjacentLoopsComputeTheUnfusedResult)
 
     dumpAsmOnFailure (fused);
     dumpAsmOnFailure (unfused);
+}
+
+TEST (YdspJitGraphTests, AdjacentLoopsRespectARuntimeStart)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            output stream out;
+            state int start = 2;
+            state float hits[4], bank[4];
+            process block {
+                for i in start..4 { hits[wrapIndex (i, 4)] += 1.0; }
+                for j in 0..4 { bank[j] += 1.0; }
+                for k in 0..4 { out[k] = hits[k] + 10.0 * bank[k]; }
+                start -= 4;
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+
+    // The second block starts at -2.
+    const float expected[2][4] { { 10, 10, 11, 11 }, { 21, 21, 23, 23 } };
+    for (const auto& block : expected)
+    {
+        float output[4] {};
+        float* outputs[] { output };
+        runProcess32 (*graph, nullptr, outputs, 4);
+        for (int i = 0; i < 4; ++i)
+            EXPECT_EQ (block[i], output[i]) << i;
+    }
 }
 
 TEST (YdspJitGraphTests, CopySignPreservesPayloadAndReadsTheSignOfNaNsAndZeros)
@@ -5191,6 +5462,59 @@ TEST (YdspJitGraphTests, ReturnsScalarStructsThroughNestedCallsAndEarlyReturns)
         EXPECT_FLOAT_EQ (input[i] < 0.0f ? 7.0f : 8.0f + 2.0f * input[i], output[i]);
 }
 
+TEST (YdspJitGraphTests, ScalarReturnsConvertToTheDeclaredType)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            output stream out;
+            func one (): float { return 1; }
+            func pick (x: float): float { if (x > 0.5) { return 3; } return 1; }
+            process { out = one() / 2 + pick (1.0) / 2; }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 1).wasOk());
+    float output[1] {};
+    float* outputs[] { output };
+    runProcess32 (*graph, nullptr, outputs, 1);
+    EXPECT_EQ (2.0f, output[0]);
+}
+
+TEST (YdspJitGraphTests, EarlyReturnsRunOnlyTheTakenSideEffects)
+{
+    for (const auto* returnType : { "", ": float" })
+    {
+        SCOPED_TRACE (returnType);
+        YdspCompiler compiler;
+        auto graph = compilePatch (String (R"YDSP(
+            processor P {
+                output stream out;
+                state int n, low, high;
+                func countLow (): float { low += 1; out = 5.0; return 1.0; }
+                func countHigh (): float { high += 1; out = 7.0; return 2.0; }
+                func pick (x: int) RETURN_TYPE { if (x < 3) { return countLow(); } return countHigh(); }
+                process {
+                    let value = pick (n);
+                    n += 1;
+                    out = 1000.0 * out + value + 10.0 * float (low) + 100.0 * float (high);
+                }
+            }
+            graph G { node p = P; output p.out; }
+        )YDSP").replace ("RETURN_TYPE", returnType), compiler);
+        ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+        float output[4] {};
+        float* outputs[] { output };
+        runProcess32 (*graph, nullptr, outputs, 4);
+        EXPECT_EQ (5011.0f, output[0]);
+        EXPECT_EQ (5021.0f, output[1]);
+        EXPECT_EQ (5031.0f, output[2]);
+        EXPECT_EQ (7132.0f, output[3]);
+    }
+}
+
 TEST (YdspJitGraphTests, CopiesNestedStructFieldsAndProjectsHelperResults)
 {
     YdspCompiler compiler;
@@ -7810,6 +8134,51 @@ TEST (YdspJitGraphTests, VoiceBankedSubgraphAllSoundOffSilencesEveryMember)
 
     // The shared slot table was cleared, so no voice reports active.
     EXPECT_EQ (0, graph.getActiveVoiceCount ("v"));
+
+    // The delays between the members are emptied too, whether they are mixed or feed an input alone.
+    auto delayedOwner = compilePatch (std::string (voicePairFixture) + R"YDSP(
+        graph DelayedPair {
+            input event midi;
+            output stream out;
+            node p = PitchVoice;
+            node l = PitchVoice;
+            node m = Mul;
+            connection {
+                midi -> p.midi; midi -> l.midi;
+                p.out -> [20] -> m.a; l.out -> [20] -> m.a;
+                l.out -> [20] -> m.b;
+                m.out -> out;
+            }
+        }
+        graph G [[ main ]] {
+            input event midi;
+            output stream y;
+            node v = DelayedPair[2];
+            connection { midi -> v.midi; v.out -> y; }
+        }
+    )YDSP",
+                                      compiler);
+
+    ASSERT_TRUE (delayedOwner != nullptr);
+    delayedOwner->prepare (44100.0, 64);
+
+    midi.clear();
+    midi.addEvent (yup::MidiMessage::noteOn (1, 60, static_cast<uint8> (127)), 0);
+    midi.addEvent (yup::MidiMessage::noteOn (1, 62, static_cast<uint8> (127)), 0);
+    midi.addEvent (yup::MidiMessage::controllerEvent (1, 120, 0), 60);
+
+    // Each voice gives twice its pitch times its pitch.
+    const auto silenced = renderOneBlock (*delayedOwner, &midi, 64);
+
+    for (int i = 0; i < 64; ++i)
+        EXPECT_FLOAT_EQ (i >= 20 && i < 60 ? 14888.0f : 0.0f, silenced[static_cast<size_t> (i)]) << "with delays at " << i;
+
+    // Only the new note is left to hear.
+    const auto newNote = makeNoteBuffer ({ { 10, 60, 1.0f } });
+    const auto restarted = renderOneBlock (*delayedOwner, &newNote, 64);
+
+    for (int i = 0; i < 64; ++i)
+        EXPECT_FLOAT_EQ (i >= 30 ? 7200.0f : 0.0f, restarted[static_cast<size_t> (i)]) << "in the next block at " << i;
 }
 
 TEST (YdspJitGraphTests, PerVoiceChainEffectDiffersFromThePostMixEffect)
@@ -10816,6 +11185,48 @@ TEST (YdspJitGraphTests, RoutedNoteOnSoundsTheDestinationVoiceAtTheRoutedPitch)
     dumpAsmOnFailure (graph);
 }
 
+TEST (YdspJitGraphTests, EmitFieldsCanCallFunctionsThatEmit)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor Source {
+            input stream trig;
+            output event inner;
+            output event outer;
+            state float level = 0.5;
+            func echo (): float { level += 0.25; emit noteOn (pitch: 72, velocity: 0.125) -> inner; return 2.0; }
+            process { if (trig > 0.5) { emit noteOn (pitch: 60, velocity: level, bendSemitones: echo()) -> outer; } }
+        }
+        processor Sink {
+            input event notes;
+            output stream out;
+            state float sum;
+            event notes (e: noteOn) { sum = e.pitch + e.velocity + 100.0 * e.bendSemitones; }
+            process { out = sum; }
+        }
+        graph G {
+            input stream trig;
+            output stream innerNote;
+            output stream outerNote;
+            node source = Source;
+            node a = Sink;
+            node b = Sink;
+            connection { trig -> source.trig; source.inner -> a.notes; source.outer -> b.notes; a.out -> innerNote; b.out -> outerNote; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 1).wasOk());
+
+    const float trig[] { 1.0f };
+    float innerNote[1] {};
+    float outerNote[1] {};
+    const float* inputs[] { trig };
+    float* outputs[] { innerNote, outerNote };
+    runProcess32 (*graph, inputs, outputs, 1);
+    EXPECT_FLOAT_EQ (72.125f, innerNote[0]);
+    EXPECT_FLOAT_EQ (260.5f, outerNote[0]);
+}
+
 TEST (YdspJitGraphTests, AnImportedProcessorsEmitStatementSurvivesTheImportClone)
 {
     const auto tempDir = File::getSpecialLocation (File::tempDirectory)
@@ -12805,6 +13216,71 @@ TEST (YdspJitGraphTests, InPlaceBufferSeesItsOwnWritesAtAFixedIndex)
     runProcess32 (graph, inputs, outputs, 37);
 
     EXPECT_EQ (expected, buffer);
+}
+
+TEST (YdspJitGraphTests, InPlaceBuffersMatchSeparateBuffersForOneKernel)
+{
+    // Each of these writes an output before it is done with the inputs.
+    const char* patches[] {
+        "import std.math.FFT as fft;"
+        "graph G { node p = fft.STFT64; input p.in; output p.out; }",
+
+        "import std.math.FFT as fft;"
+        "graph G { node p = fft.FFT64; input p.in; output p.re; output p.im; }",
+
+        "processor P { input stream l; input stream r; output stream outL; output stream outR; process { outL = r; outR = l; } }"
+        "graph G { node p = P; input p.l; input p.r; output p.outL; output p.outR; }",
+
+        "processor P { input stream in; output stream out; state float held; process { out = held; if (held < 0.5) { held = in; } else { held = in * 0.5; } } }"
+        "graph G { node p = P; input p.in; output p.out; }",
+
+        // Only the second turn of the inner loop reads after a write.
+        "processor P { input stream in; output stream out; process { float y = 0.0; for i in 0..3 { y = y * 0.5 + in; out = y; } } }"
+        "graph G { node p = P; input p.in; output p.out; }",
+
+        // Split into a filter loop and an output loop, which loads the input again.
+        "processor P { input stream in; output stream outL; output stream outR; state float s;"
+        " process { let x = in; s = s * 0.9 + x * 0.1; outL = tanh (s * 2.0); outR = tanh (s + x); } }"
+        "graph G { node p = P; input p.in; output p.outL; output p.outR; }"
+    };
+
+    std::vector<std::vector<float>> input (2, std::vector<float> (230));
+    for (size_t channel = 0; channel < input.size(); ++channel)
+        for (size_t i = 0; i < input[channel].size(); ++i)
+            input[channel][i] = std::sin (0.37f * static_cast<float> (i) + static_cast<float> (channel));
+
+    for (const auto* patch : patches)
+    {
+        SCOPED_TRACE (patch);
+
+        YdspCompiler compiler;
+        auto graph = compilePatch (patch, compiler);
+        ASSERT_NE (nullptr, graph);
+        ASSERT_TRUE (graph->prepare (44100.0, 128).wasOk());
+
+        const auto render = [&] (const std::vector<std::vector<float>>& from, std::vector<std::vector<float>>& to)
+        {
+            graph->reset();
+            size_t start = 0;
+
+            for (const int frames : { 1, 37, 128, 64 })
+            {
+                const float* inputs[] { from[0].data() + start, from[1].data() + start };
+                float* outputs[] { to[0].data() + start, to[1].data() + start };
+                runProcess32 (*graph, inputs, outputs, frames);
+                start += static_cast<size_t> (frames);
+            }
+        };
+
+        auto separate = input;
+        auto shared = input;
+        render (input, separate);
+        render (shared, shared);
+
+        for (int o = 0; o < graph->getOutputStreamCount(); ++o)
+            for (size_t i = 0; i < input[0].size(); ++i)
+                EXPECT_NEAR (separate[static_cast<size_t> (o)][i], shared[static_cast<size_t> (o)][i], 1.0e-5f) << o << " " << i;
+    }
 }
 
 //==============================================================================

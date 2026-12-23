@@ -42,6 +42,21 @@ static const YdspEndpointDecl* graphStreamEndpoint (const YdspAnalyzedGraph& gra
     return nullptr;
 }
 
+// The declared latency in graph samples, plus the delay of the instance's resampling filters.
+static int64 graphRateLatency (const YdspAnalyzedProcessor& processor, const YdspAnalyzedNode& node)
+{
+    auto latency = static_cast<int64> (processor.declaredLatencySamples) * node.rateDivider / node.rateMultiplier;
+    const auto hasInputs = ! processor.inputStreams.empty();
+    const auto hasOutputs = ! processor.outputStreams.empty();
+    if ((hasInputs || hasOutputs) && (node.rateDivider > 1 || node.rateMultiplier > 1))
+    {
+        const auto filterDelay = hasInputs && hasOutputs ? ydspOversamplerLatencySamples : ydspOversamplerSincRadius;
+        latency += filterDelay * node.rateDivider + (node.rateDivider - 1);
+    }
+
+    return latency;
+}
+
 void YdspSemanticAnalyzer::analyzeNodeAnnotations (const YdspNodeDecl& decl, YdspAnalyzedNode& node)
 {
     for (const auto& [key, value] : decl.annotations)
@@ -408,14 +423,7 @@ std::unique_ptr<YdspAnalyzedGraph> YdspSemanticAnalyzer::analyzeGraph (YdspGraph
                                + " ]]' in its own sample domain, which is not divisible by this instance's oversampling factor of "
                                + String (node.rateMultiplier));
 
-                auto latency = static_cast<int64_t> (declared) * node.rateDivider / node.rateMultiplier;
-                const auto hasInputs = ! processor->inputStreams.empty();
-                const auto hasOutputs = ! processor->outputStreams.empty();
-                if ((hasInputs || hasOutputs) && (node.rateDivider > 1 || node.rateMultiplier > 1))
-                {
-                    const auto filterDelay = hasInputs && hasOutputs ? ydspOversamplerLatencySamples : ydspOversamplerSincRadius;
-                    latency += filterDelay * node.rateDivider + (node.rateDivider - 1);
-                }
+                const auto latency = graphRateLatency (*processor, node);
 
                 if (latency < 0 || latency > std::numeric_limits<int>::max())
                     error (nodeDecl.location, "Node '" + nodeDecl.instanceName + "' exceeds the graph-rate latency range");
@@ -981,14 +989,12 @@ void YdspSemanticAnalyzer::validateConnectivity (const YdspGraphDecl& decl, Ydsp
     std::vector<int> nodeInputCounts;
     std::vector<int> nodeOutputCounts;
     std::vector<int> nodeParamCounts;
-    std::vector<int> nodeMeterCounts;
 
     for (const auto& node : graph.nodes)
     {
         int inCount = 0;
         int outCount = 0;
         int paramCount = 0;
-        int meterCount = 0;
 
         for (const auto& endpoint : node.endpoints())
         {
@@ -998,14 +1004,11 @@ void YdspSemanticAnalyzer::validateConnectivity (const YdspGraphDecl& decl, Ydsp
                 ++outCount;
             if (endpoint.kind == YdspEndpointKind::inputParameter)
                 ++paramCount;
-            if (endpoint.kind == YdspEndpointKind::outputParameter)
-                ++meterCount;
         }
 
         nodeInputCounts.push_back (inCount);
         nodeOutputCounts.push_back (outCount);
         nodeParamCounts.push_back (paramCount);
-        nodeMeterCounts.push_back (meterCount);
     }
 
     // Exclusive prefix sums over each node's endpoint counts, so any
@@ -1023,12 +1026,10 @@ void YdspSemanticAnalyzer::validateConnectivity (const YdspGraphDecl& decl, Ydsp
     const auto nodeInputStart = prefix (nodeInputCounts);
     const auto nodeOutputStart = prefix (nodeOutputCounts);
     const auto nodeParamStart = prefix (nodeParamCounts);
-    const auto nodeMeterStart = prefix (nodeMeterCounts);
 
     const int totalNodeInputs = nodeInputStart.back();
     const int totalNodeOutputs = nodeOutputStart.back();
     const int totalNodeParams = nodeParamStart.back();
-    const int totalNodeMeters = nodeMeterStart.back();
 
     std::vector<int> graphInputUses (static_cast<size_t> (numGraphInputs), 0);
     std::vector<int> graphOutputUses (static_cast<size_t> (numGraphOutputs), 0);
@@ -1215,26 +1216,18 @@ void YdspSemanticAnalyzer::validateConnectivity (const YdspGraphDecl& decl, Ydsp
     }
 
     std::vector<int> nodeParamUses (static_cast<size_t> (totalNodeParams), 0);
-    std::vector<int> nodeMeterUses (static_cast<size_t> (totalNodeMeters), 0);
     std::vector<int> graphMeterUses (static_cast<size_t> (graph.outputValues.size()), 0);
 
     auto paramSlot = [&] (int node, int param)
     {
         return nodeParamStart[static_cast<size_t> (node)] + param;
     };
-    auto meterSlot = [&] (int node, int meter)
-    {
-        return nodeMeterStart[static_cast<size_t> (node)] + meter;
-    };
 
     for (const auto& edge : graph.valueEdges)
         ++nodeParamUses[static_cast<size_t> (paramSlot (edge.dstNode, edge.dstParam))];
 
     for (const auto& edge : graph.meterEdges)
-    {
-        ++nodeMeterUses[static_cast<size_t> (meterSlot (edge.srcNode, edge.srcMeter))];
         ++graphMeterUses[static_cast<size_t> (edge.dstMeter)];
-    }
 
     for (size_t n = 0; n < graph.nodes.size(); ++n)
     {
@@ -1247,18 +1240,6 @@ void YdspSemanticAnalyzer::validateConnectivity (const YdspGraphDecl& decl, Ydsp
                     error (endpoint.location, "Node '" + graph.nodes[n].instanceName + "' parameter '" + endpoint.name + "' can be connected at most once");
 
                 ++paramCount;
-            }
-        }
-
-        int meterCount = 0;
-        for (const auto& endpoint : graph.nodes[n].endpoints())
-        {
-            if (endpoint.kind == YdspEndpointKind::outputParameter)
-            {
-                if (nodeMeterUses[static_cast<size_t> (meterSlot (static_cast<int> (n), meterCount))] > 1)
-                    error (endpoint.location, "Node '" + graph.nodes[n].instanceName + "' meter '" + endpoint.name + "' can be connected at most once");
-
-                ++meterCount;
             }
         }
     }

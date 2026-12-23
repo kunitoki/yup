@@ -1336,10 +1336,9 @@ void YdspAsmJitCodegenARM64::branchIfNotZero (const YdspGp& cond, const asmjit::
 
 void YdspAsmJitCodegenARM64::branchOnFlags (YdspCond cond, bool branchWhenTrue, const asmjit::Label& target)
 {
-    if (! branchWhenTrue)
-        cond = static_cast<YdspCond> (static_cast<uint8_t> (cond) ^ uint8_t (1));
-
-    cc->b (cond, target);
+    // Inverted after the mapping, so the branch of a failed float comparison is taken for NaN
+    const auto condition = toArmCondition (cond);
+    cc->b (branchWhenTrue ? condition : asmjit::arm::negate_cond (condition), target);
 }
 
 } // namespace yup

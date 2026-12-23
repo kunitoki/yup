@@ -61,6 +61,12 @@ public:
     */
     Result validate (StringRef source, const YdspCompileOptions& options = {}, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
 
+    /** Checks a project without generating code, and reports what compileProject()
+        reports about its sources. Unsaved files, the manifest included, may be
+        supplied through options.sourceOverrides.
+    */
+    Result validateProject (const File& projectFile, const YdspCompileOptions& options = {});
+
     //==============================================================================
     /** Compiles YDSP source text into a runnable graph.
 
@@ -157,6 +163,8 @@ public:
 
 private:
     friend class YdspBundle;
+
+    ResultValue<std::unique_ptr<YdspAudioGraph>> compileProjectInternal (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool, bool validationOnly);
 
     ResultValue<std::unique_ptr<YdspAudioGraph>> compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project = nullptr, StringRef mainOverride = {}, bool validationOnly = false, YdspGeneratedSource* generatedOutput = nullptr, const YdspGenerateOptions* generateOptions = nullptr);
 

@@ -231,7 +231,8 @@ YdspSemanticAnalyzer::YdspSemanticAnalyzer (YdspDiagnostics& diagnostics)
 
 void YdspSemanticAnalyzer::error (const YdspLocation& location, StringRef message)
 {
-    diagnostics.addError (location, message);
+    // A function that replaces an intrinsic is renamed with a trailing '$'.
+    diagnostics.addError (location, String (message).replace ("$'", "'"));
 }
 
 bool YdspSemanticAnalyzer::canCoerce (YdspValueType from, YdspValueType to) const
@@ -440,19 +441,17 @@ bool YdspSemanticAnalyzer::tryConstantFold (const YdspExpr& expr, double& out) c
                 out = 0.0;
             else
             {
-                const auto it = programConstants.find (expr.text);
+                const auto* constant = findConstant (expr.text, expr.location);
 
-                if (it == programConstants.end())
+                if (constant == nullptr)
                     return false;
 
-                const auto& constant = it->second;
-
-                if (isFloatValueType (constant.type))
-                    out = constant.asDouble;
-                else if (isIntValueType (constant.type))
-                    out = static_cast<double> (constant.asInt);
+                if (isFloatValueType (constant->type))
+                    out = constant->asDouble;
+                else if (isIntValueType (constant->type))
+                    out = static_cast<double> (constant->asInt);
                 else
-                    out = constant.asBool ? 1.0 : 0.0;
+                    out = constant->asBool ? 1.0 : 0.0;
             }
 
             return true;

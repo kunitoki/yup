@@ -419,6 +419,11 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
             if (exceedsConnectionLimit (splicedEdges.size() + static_cast<uint64> (sources.size()) * dests.size()))
                 return;
 
+            // A processor bank connected to itself reads its sum, and must keep doing so once its voices join a group.
+            const bool readsBankSum = banked && edge.srcNode >= 0 && edge.dstNode >= 0
+                                   && sub.nodes[static_cast<size_t> (edge.srcNode)].voiceCount > 1
+                                   && sub.nodes[static_cast<size_t> (edge.srcNode)].voiceGroupIndex < 0;
+
             for (const auto& source : sources)
             {
                 for (const auto& dest : dests)
@@ -428,8 +433,9 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
                     spliced.srcStream = source.stream;
                     spliced.dstNode = dest.node;
                     spliced.dstStream = dest.stream;
-                    spliced.fromVoiceMix = edge.fromVoiceMix || (edge.srcNode < 0 && source.node >= base
-                                                               && graph.nodes[static_cast<size_t> (source.node)].voiceGroupIndex >= 0);
+                    spliced.fromVoiceMix = edge.fromVoiceMix || readsBankSum
+                                        || (edge.srcNode < 0 && source.node >= base
+                                            && graph.nodes[static_cast<size_t> (source.node)].voiceGroupIndex >= 0);
                     const auto delay = edge.delaySamples + source.delay + dest.delay;
                     if (delay > std::numeric_limits<int>::max())
                         return error (decl.location, "Combined stream delay exceeds the supported range");
@@ -507,11 +513,11 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
         graph.valueEdges = std::move (valueEdges);
 
         // ---- Meters ----
-        std::vector<int> meterAlias (sub.outputValues.size(), -1);
+        std::vector<std::vector<int>> meterAliases (sub.outputValues.size());
 
         for (const auto& meterEdge : graph.meterEdges)
-            if (meterEdge.srcNode == placeholder && static_cast<size_t> (meterEdge.srcMeter) < meterAlias.size())
-                meterAlias[static_cast<size_t> (meterEdge.srcMeter)] = meterEdge.dstMeter;
+            if (meterEdge.srcNode == placeholder && static_cast<size_t> (meterEdge.srcMeter) < meterAliases.size())
+                meterAliases[static_cast<size_t> (meterEdge.srcMeter)].push_back (meterEdge.dstMeter);
 
         std::vector<YdspAnalyzedMeterEdge> meterEdges;
 
@@ -521,17 +527,17 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
 
         for (const auto& meterEdge : sub.meterEdges)
         {
-            if (meterEdge.dstMeter < 0 || static_cast<size_t> (meterEdge.dstMeter) >= meterAlias.size())
+            if (meterEdge.dstMeter < 0 || static_cast<size_t> (meterEdge.dstMeter) >= meterAliases.size())
                 continue;
 
-            if (meterAlias[static_cast<size_t> (meterEdge.dstMeter)] < 0)
-                continue;
-
-            YdspAnalyzedMeterEdge spliced;
-            spliced.srcNode = meterEdge.srcNode + base;
-            spliced.srcMeter = meterEdge.srcMeter;
-            spliced.dstMeter = meterAlias[static_cast<size_t> (meterEdge.dstMeter)];
-            meterEdges.push_back (spliced);
+            for (const auto dstMeter : meterAliases[static_cast<size_t> (meterEdge.dstMeter)])
+            {
+                YdspAnalyzedMeterEdge spliced;
+                spliced.srcNode = meterEdge.srcNode + base;
+                spliced.srcMeter = meterEdge.srcMeter;
+                spliced.dstMeter = dstMeter;
+                meterEdges.push_back (spliced);
+            }
         }
 
         graph.meterEdges = std::move (meterEdges);
@@ -574,6 +580,10 @@ void YdspSemanticAnalyzer::inlineSubgraphs (YdspAnalyzedGraph& graph,
 
         for (const auto& edge : sub.eventEdges)
         {
+            // A bank delivers its events once every member has rendered, too late for a member to handle them.
+            if (banked && edge.srcNode >= 0 && edge.dstNode >= 0)
+                return error (decl.location, "Node '" + graph.nodes[k].instanceName + "': an event connection between nodes inside a graph used as a voice bank ([N]) is not supported in this version");
+
             eventSources.clear();
             eventDests.clear();
 

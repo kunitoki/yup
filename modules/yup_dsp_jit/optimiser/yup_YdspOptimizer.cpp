@@ -644,6 +644,52 @@ bool packFirTaps (YdspIrFunction& fn)
     return false;
 }
 
+// True when some path through one sample writes an output and then reads the
+// input of the same index, which a shared host buffer would have replaced.
+bool readsInputAfterOutput (const YdspIrFunction& fn)
+{
+    int sampleHeader = std::numeric_limits<int>::max();
+    for (const auto& loop : fn.loops)
+        sampleHeader = jmin (sampleHeader, loop.headerBlock);
+
+    std::vector<std::vector<bool>> writtenOnEntry (fn.blocks.size(), std::vector<bool> (static_cast<size_t> (fn.numOutputs)));
+    std::vector<int> successors;
+
+    for (bool changed = true; changed;)
+    {
+        changed = false;
+
+        for (size_t b = 0; b < fn.blocks.size(); ++b)
+        {
+            auto written = writtenOnEntry[b];
+
+            for (const auto& inst : fn.blocks[b].insts)
+            {
+                if (inst.op == YdspIrOp::storeOutput)
+                    written[static_cast<size_t> (inst.memIndex)] = true;
+                else if (inst.op == YdspIrOp::loadInput && inst.memIndex < fn.numOutputs && written[static_cast<size_t> (inst.memIndex)])
+                    return true;
+            }
+
+            detail::collectCfgSuccessors (fn, static_cast<int> (b), successors);
+
+            for (const int successor : successors)
+            {
+                if (successor == sampleHeader)
+                    continue;
+
+                auto& reached = writtenOnEntry[static_cast<size_t> (successor)];
+
+                for (size_t o = 0; o < written.size(); ++o)
+                    if (written[o] && ! reached[o])
+                        reached[o] = changed = true;
+            }
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 //==============================================================================
@@ -725,7 +771,14 @@ void YdspOptimizer::runScalarPasses (YdspIrFunction& fn)
 
 void YdspOptimizer::runPasses (YdspIrFunction& fn)
 {
+    // build() drops the program, and a rejected kernel can be huge.
+    if (diagnostics.hasErrors())
+        return;
+
     runScalarPasses (fn);
+
+    // Repeated reads are gone and the sample loop is still one loop.
+    fn.readsOverwrittenInputs = fn.isSampleMode && readsInputAfterOutput (fn);
 
     // Fuse adjacent same-bound loops before the vectorizer so the merged loop
     // is widened and unrolled as one (the per-loop overhead it removes only

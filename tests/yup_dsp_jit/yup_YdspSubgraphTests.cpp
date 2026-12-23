@@ -375,6 +375,53 @@ TEST (YdspSubgraphTests, MeterAliasesOutThroughASubgraph)
     EXPECT_NEAR (4.0f, graph.getOutputValue ("meter"), 1e-5f);
 }
 
+TEST (YdspSubgraphTests, AMeterCanFeedSeveralGraphOutputs)
+{
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
+        processor Last {
+            input stream in;
+            output stream out;
+            output parameter float64 level;
+            process { out = in * 2.0; level = float64 (in); }
+        }
+        graph Sub {
+            input stream in;
+            output stream out;
+            output parameter float64 level;
+            node p = Last;
+            connection { in -> p.in; p.out -> out; p.level -> level; }
+        }
+        graph Main [[ main ]] {
+            input stream x;
+            output stream y;
+            output parameter float64 plainA;
+            output parameter float64 plainB;
+            output parameter float64 nestedA;
+            output parameter float64 nestedB;
+            node n = Last;
+            node s = Sub;
+            connection {
+                x -> n.in; n.out -> s.in; s.out -> y;
+                n.level -> plainA; n.level -> plainB;
+                s.level -> nestedA; s.level -> nestedB;
+            }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 8).wasOk());
+    subgraphRun (*graph, subgraphInput);
+
+    EXPECT_EQ (4, graph->getOutputValueCount());
+
+    for (const auto* name : { "plainA", "plainB", "nestedA", "nestedB" })
+    {
+        const auto slot = graph->getOutputValueSlot (name);
+        EXPECT_EQ (String (name), graph->getOutputValueName (slot));
+        EXPECT_DOUBLE_EQ (String (name).startsWith ("plain") ? 1.5 : 3.0, graph->getDoubleOutputValueBySlot (slot)) << name;
+    }
+}
+
 TEST (YdspSubgraphTests, NestsTwoLevelsDeep)
 {
     YdspCompiler compiler;
@@ -476,6 +523,41 @@ TEST (YdspSubgraphTests, ResolvesAGraphLeafInTheAlgebraForm)
 
     for (size_t i = 0; i < subgraphInput.size(); ++i)
         EXPECT_NEAR (subgraphInput[i] * 15.0f, output[i], 1e-4f);
+}
+
+TEST (YdspSubgraphTests, RejectsAnInlineDelayOnAParameterConnection)
+{
+    const String source = R"YDSP(
+        processor Meter {
+            input stream in; output stream out; output parameter float level;
+            process { out = in; level = in; }
+        }
+        graph G {
+            input stream x; output stream y;
+            input parameter float amount = 1.0; output parameter float level;
+            node a = Gain; node m = Meter;
+            connection { x -> a.in; a.out -> m.in; m.out -> y; amount -> a.g; m.level -> level; }
+        }
+    )YDSP";
+
+    for (const auto* connection : { "amount -> a.g", "m.level -> level" })
+    {
+        const auto delayed = source.replace (connection, String (connection).replace ("->", "-> [4] ->"));
+        EXPECT_TRUE (subgraphCompileError (delayed).contains ("delay is not supported on a parameter connection")) << connection;
+    }
+}
+
+TEST (YdspSubgraphTests, RejectsOverridesOnDeclaredNodesAndStreamsInAGraphExpression)
+{
+    EXPECT_TRUE (subgraphCompileError ("graph G { input stream x; output stream y; node a = Gain; process = x : a (g = 4.0) : y; }")
+                     .contains ("Node 'a' is already declared"));
+    EXPECT_TRUE (subgraphCompileError ("graph G { input stream x; output stream y; node a = Gain; process = x (g = 4.0) : a : y; }")
+                     .contains ("Stream 'x' has no parameters"));
+}
+
+TEST (YdspSubgraphTests, RejectsMismatchedStreamTypesInAnIdentityExpression)
+{
+    EXPECT_TRUE (subgraphCompileError ("graph G { input stream x; output stream float64 y; process = _; }").contains ("types must match"));
 }
 
 TEST (YdspSubgraphTests, ReportsAGraphInstantiationCycle)
@@ -874,23 +956,6 @@ TEST (YdspSubgraphTests, AccumulatesInlineDelaysAcrossAFannedBoundary)
 
 //==============================================================================
 // Event edges across a subgraph boundary
-//
-// There is no dedicated test here for an event wire with both ends fully
-// inside a subgraph that is itself used as a node ("no boundary crossing"):
-// it cannot be expressed in valid YDSP. Any processor declaring `input event
-// X` unconditionally requires its *direct* containing graph to also declare
-// a matching `input event X` (yup_YdspSemanticGraph.cpp, the node-event-input
-// resolution loop guarded by `if (processor != nullptr)`), and separately,
-// any graph that declares an `input event` is unconditionally rejected the
-// moment it is used as a node (the same pre-existing check this task's brief
-// says not to touch). A subgraph housing both ends of an internal event wire
-// would need the first rule to force it into declaring an `input event`, and
-// the second rule then forbids that same subgraph from ever being
-// instantiated as a node - so the scenario is unreachable through the
-// compiler's public surface. The splice code's `edge.dstNode >= 0` branch
-// (copy + remap both ends by `+base`) is exercised structurally by the same
-// mechanism the streams/meters splices already rely on, but has no reachable
-// integration-test surface of its own given these two independent rules.
 
 TEST (YdspSubgraphTests, RoutesASubgraphsOutputEventOntoAParentNodeAfterCompaction)
 {
@@ -1263,6 +1328,65 @@ TEST (YdspSubgraphTests, AReturnAcrossTheSameBankBoundaryReadsTheSumNotAPrivateL
     EXPECT_EQ ((std::vector<float> { 0, 1, 3, 7 }), out);
 }
 
+TEST (YdspSubgraphTests, AllSoundOffEmptiesTheSharedReturnOfABank)
+{
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
+        processor Note {
+            input event midi; input stream previous; output stream out; state float level;
+            event midi (e: noteOn) { level = 1.0; }
+            process { out = level + previous * 0.25; }
+        }
+        graph Voice {
+            node n = Note; node gain = Gain (g = 1.0);
+            input n.midi; input n.previous; output gain.out;
+            connection { n.out -> gain.in; }
+        }
+        graph Main [[ main ]] {
+            node v = Voice[2];
+            input v.midi; output v.out;
+            connection { v.out -> [2] -> v.previous; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 8).wasOk());
+    MidiBuffer events;
+    events.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 0);
+    events.addEvent (MidiMessage::allSoundOff (1), 4);
+    std::vector<float> out;
+    runMidiMonoBlock (*graph, &events, out, 8);
+    EXPECT_EQ ((std::vector<float> { 1, 1, 1.5f, 1.5f, 0, 0, 0, 0 }), out);
+}
+
+TEST (YdspSubgraphTests, AProcessorBankInsideABankedWrapperStillReadsItsSum)
+{
+    YdspCompiler compiler;
+    auto graph = subgraphCompile (R"YDSP(
+        processor Note {
+            input event midi; input stream previous; output stream out; state float level;
+            event midi (e: noteOn) { level = 1.0; }
+            process { out = level + previous * 0.25; }
+        }
+        graph Layer {
+            node n = Note[2];
+            input n.midi; output n.out;
+            connection { n.out -> [1] -> n.previous; }
+        }
+        graph Main [[ main ]] {
+            node l = Layer[2];
+            input l.midi; output l.out;
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    MidiBuffer events;
+    events.addEvent (MidiMessage::noteOn (1, 60, 0.8f), 0);
+    std::vector<float> out;
+    runMidiMonoBlock (*graph, &events, out, 4);
+    // All four voices of the pool add a quarter of the previous sum.
+    EXPECT_EQ ((std::vector<float> { 1, 2, 3, 4 }), out);
+}
+
 TEST (YdspSubgraphTests, NestedVoiceBanksMultiplyCapacityAndKeepSiblingGroupsIndependent)
 {
     YdspCompiler compiler;
@@ -1322,6 +1446,31 @@ TEST (YdspSubgraphTests, RejectsExcessiveNestedVoiceProductsAndConflictingPolici
     )YDSP";
     EXPECT_TRUE (subgraphCompileError (source).contains ("must not exceed 256"));
     EXPECT_TRUE (subgraphCompileError (source.replace ("Layer[17]", "Layer[2] [[ stealing: newest ]]")).contains ("same stealing policy"));
+}
+
+TEST (YdspSubgraphTests, RejectsAnEventConnectionBetweenMembersOfAVoiceBank)
+{
+    const auto message = subgraphCompileError (R"YDSP(
+        processor Relay {
+            input event midi; output event notes; output stream out;
+            event midi (e: noteOn) { emit noteOn (pitch: e.pitch, velocity: e.velocity) -> notes; }
+            process { out = 0.0; }
+        }
+        processor Voice {
+            input event midi; output stream out; state float level;
+            event midi (e: noteOn) { level = 1.0; }
+            process { out = level; }
+        }
+        graph Chain {
+            input event midi; output stream out; node relay = Relay; node voice = Voice;
+            connection { midi -> relay.midi; relay.notes -> voice.midi; relay.out -> out; voice.out -> out; }
+        }
+        graph Main [[ main ]] {
+            input event midi; output stream out; node v = Chain[2];
+            connection { midi -> v.midi; v.out -> out; }
+        }
+    )YDSP");
+    EXPECT_TRUE (message.contains ("an event connection between nodes inside a graph used as a voice bank")) << message;
 }
 
 TEST (YdspSubgraphTests, CrossVoiceSimdPolySynthMatchesScalarBaselineAcrossVoiceCountsAndEvents)

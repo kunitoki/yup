@@ -276,6 +276,11 @@ int64_t YdspAudioGraph::getIntOutputValue (StringRef qualifiedName) const noexce
 
 int64_t YdspAudioGraph::getIntOutputValueBySlot (int slot) const noexcept
 {
+    // A meter is of one type, and reads as zero as any other
+    if (const auto value = parameterBank.readMeter<int32> (slot, YdspValueType::int32Type); value != 0)
+        return value;
+    if (parameterBank.readMeter<int32> (slot, YdspValueType::boolType) != 0)
+        return 1;
     return parameterBank.readMeter<int64_t> (slot, YdspValueType::int64Type);
 }
 

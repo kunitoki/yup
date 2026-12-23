@@ -79,7 +79,12 @@ struct YdspAnalyzedFunc
     const YdspFuncDecl* decl = nullptr;
     YdspPrimitiveType returnType = YdspPrimitiveType::float32Type;
     bool hasReturnType = false;
+
+    // Each one includes the functions it calls.
     bool accessesStreams = false;
+    bool usesHiddenState = false; // mem, ', @ or smooth
+    bool loopsOverBlock = false;  // a loop bounded by blockSize
+    bool hasSideEffects = false;  // assigns a non-local, emits or cancels events
 };
 
 /** Returns true when `name` is a built-in YDSP intrinsic (abs, sin, ...).

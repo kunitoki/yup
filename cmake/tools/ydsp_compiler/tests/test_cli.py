@@ -42,7 +42,8 @@ class CompilerCliTests(unittest.TestCase):
         while data:
             header, data = data.split(b"\r\n\r\n", 1)
             length = int(header.split(b":", 1)[1])
-            responses.append(json.loads(data[:length]))
+            # The server escapes the colon of a Windows drive, as_uri() does not.
+            responses.append(json.loads(data[:length].replace(b"%3A", b":")))
             data = data[length:]
         return responses
 
@@ -550,6 +551,20 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(item["range"]["end"]["character"], expected_column + len("missing"))
         self.assertTrue(any(d["uri"] == library_uri and not d["diagnostics"] for d in diagnostics))
 
+    def test_lsp_reports_project_errors_found_after_the_analysis(self):
+        uri = (self.root / "lib/Gain.ydsp").as_uri()
+        source = ("func first (a: float[]) : float { return a[0]; }\n"
+                  "func read (a: float[]) : float { return first (slice (a, 1, 2)); }\n"
+                  "processor Gain { input stream in; output stream out; state float table[2]; process { out = in * read (table); } }")
+        responses = self.lsp([
+            {"method": "initialize", "id": 1, "params": {}},
+            {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "version": 1, "text": source}}},
+            {"method": "exit"},
+        ])
+        errors = [(d["params"]["uri"], item["range"]["start"]["line"], item["message"]) for d in responses
+                  if d.get("method") == "textDocument/publishDiagnostics" for item in d["params"]["diagnostics"]]
+        self.assertIn((uri, 1, "Slice range is out of bounds for view of length 2"), errors)
+
     def test_lsp_symbols_follow_unsaved_edits_and_utf16_positions(self):
         uri = (self.root / "Functions.ydsp").as_uri()
         document = {"uri": uri}
@@ -697,6 +712,34 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(results[3]["range"]["start"], {"line": 2, "character": 8})
         self.assertIsNone(results[4])
         self.assertIsNone(results[5])
+
+    def test_lsp_definition_of_tuple_and_vector_locals_and_scheduled_events(self):
+        uri = (self.root / "Keys.ydsp").as_uri()
+        source = ("func split (x: float) : (float, float) { return (x, x * 0.5); }\n"
+                  "processor Keys {\n"
+                  "    input event midi; input stream in; output stream out; output event gate;\n"
+                  "    state int hold = 4;\n"
+                  "    event midi (e: noteOn) {\n"
+                  "        cancel gate;\n"
+                  "        emit controlChange (control: 64, value: 1.0) -> gate after hold;\n"
+                  "    }\n"
+                  "    process {\n"
+                  "        let (a, b) = split (in);\n"
+                  "        float<4> v = float<4>(a);\n"
+                  "        out = b + v[0];\n"
+                  "    }\n}")
+        lines = source.splitlines()
+        uses = [(2, 5, "gate", 2, "gate"), (3, 6, "gate", 2, "gate"), (4, 6, "hold", 3, "hold"),
+                (5, 10, "a)", 9, "a,"), (6, 11, "b +", 9, "b)"), (7, 11, "v[", 10, "v =")]
+        messages = [{"method": "initialize", "id": 1, "params": {}},
+                    {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "version": 1, "text": source}}}]
+        for request, line, use, _, _ in uses:
+            messages.append({"id": request, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri}, "position": {"line": line, "character": lines[line].index(use)}}})
+        results = {r["id"]: r["result"] for r in self.lsp(messages + [{"method": "exit"}]) if "id" in r}
+        for request, use_line, use, line, declaration in uses:
+            with self.subTest(line=use_line, use=use):
+                self.assertEqual(results[request]["range"]["start"], {"line": line, "character": lines[line].index(declaration)})
 
     def test_lsp_transform_help_tracks_unsaved_statements(self):
         document = {"uri": (self.root / "Transforms.ydsp").as_uri()}

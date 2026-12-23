@@ -86,9 +86,9 @@ the tool finds no problem in what each snippet writes. A snippet that is no
 document by itself is given the place it is written in there, in
 `snippetPlaces`.
 
-The `YUI Tooling` workflow (`.github/workflows/yui_tooling.yml`) runs them, and
-the tests of the tool, on every push that changes the tooling or the modules
-it tells about.
+Continuous Integration calls the `YUI Tooling` workflow
+(`.github/workflows/yui_tooling.yml`), which runs them and the tests of the
+tool, on every push that changes the tooling or the modules it tells about.
 
 ## Publishing
 

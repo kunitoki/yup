@@ -214,6 +214,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             const bool hasElse = (stmt.elseStmt != nullptr);
             const int condBlock = currentBlock;
             const int thenBlock = newBlock();
+            auto otherOutputs = lastOutputValue;
 
             currentBlock = thenBlock;
             lowerStatement (*stmt.thenStmt);
@@ -228,6 +229,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                 elseBlock = newBlock();
 
                 currentBlock = elseBlock;
+                std::swap (lastOutputValue, otherOutputs);
                 lowerStatement (*stmt.elseStmt);
 
                 elseTail = currentBlock;
@@ -258,6 +260,13 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             }
 
             currentBlock = join;
+
+            // Only the outputs that hold the same value on both paths are still known.
+            std::erase_if (lastOutputValue, [&] (const auto& entry)
+            {
+                const auto other = otherOutputs.find (entry.first);
+                return other == otherOutputs.end() || other->second != entry.second;
+            });
 
             break;
         }
@@ -293,7 +302,9 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                                                   ? blockSizeValue
                                                   : boundValue;
 
+            forgetOutputsWrittenBy (*stmt.body);
             lowerStatement (*stmt.body);
+            forgetOutputsWrittenBy (*stmt.body);
             indexUpperBounds.erase (induction);
 
             const auto one = emitConstI (1);
@@ -356,8 +367,10 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                 break;
             }
 
-            const auto delay = stmt.value != nullptr ? lowerExpr (*stmt.value) : -1;
+            auto delay = stmt.value != nullptr ? lowerExpr (*stmt.value) : -1;
 
+            // A field can call a function that emits too, so none is staged until all of them are known.
+            std::vector<std::pair<const YdspEventFieldDesc*, int>> values;
             for (const auto& [fieldName, valueExpr] : stmt.emitFields)
             {
                 const auto* field = findEventField (*shape, fieldName);
@@ -368,15 +381,20 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                     continue;
                 }
 
-                const auto value = coerceTo (lowerExpr (*valueExpr), field->type);
+                delay = holdAcross (delay, *valueExpr);
+                for (auto& earlier : values)
+                    earlier.second = holdAcross (earlier.second, *valueExpr);
 
+                values.emplace_back (field, coerceTo (lowerExpr (*valueExpr), field->type));
+            }
+
+            for (const auto& [field, value] : values)
                 emitInst ({ isFloatValueType (field->type) ? YdspIrOp::storeEventFieldF : YdspIrOp::storeEventFieldI,
                             -1,
                             value,
                             -1,
                             -1,
                             field->byteOffset });
-            }
 
             for (const auto& field : shape->fields)
             {
@@ -687,6 +705,37 @@ void YdspIrBuilder::assignLocal (int slot, int value)
     intConstPayloads.erase (slot);
     floatConstPayloads.erase (slot);
     indexUpperBounds.erase (slot);
+    forgetOutputsHeldIn (slot);
+}
+
+void YdspIrBuilder::forgetOutputsHeldIn (int reg)
+{
+    std::erase_if (lastOutputValue, [reg] (const auto& entry) { return entry.second == reg; });
+}
+
+void YdspIrBuilder::forgetOutputsWrittenBy (const YdspStmt& stmt)
+{
+    const auto writes = [&] (const String& name)
+    {
+        std::unordered_set<int> visited;
+        return detail::stmtWritesArrayThroughCalls (stmt, name, processor.decl->functions, visited);
+    };
+
+    std::erase_if (lastOutputValue, [&] (const auto& output)
+    {
+        if (writes (processor.outputStreams[output.first]->name))
+            return true;
+
+        for (const auto& [name, reg] : locals)
+            if (reg == output.second && writes (name.upToFirstOccurrenceOf (".", false, false)))
+                return true;
+
+        for (const auto& [state, reg] : stateRegs)
+            if (reg == output.second && writes (state->name))
+                return true;
+
+        return false;
+    });
 }
 
 void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
@@ -710,7 +759,7 @@ void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
             assignLocal (lowerIdentifier (path + "." + leaves[i].name, target.location), fields[i]);
         return;
     }
-    const auto value = lowerExpr (*stmt.value);
+    const auto value = holdAcross (lowerExpr (*stmt.value), target);
 
     if (target.kind == YdspExprKind::index && target.children[0]->vectorWidth != 0)
     {
@@ -773,7 +822,7 @@ void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
     if (target.kind == YdspExprKind::index)
     {
         const auto& base = *target.children[0];
-        const auto index = lowerExpr (*target.children[1]);
+        const auto index = holdAcross (lowerExpr (*target.children[1]), base);
 
         if (base.kind == YdspExprKind::member)
         {

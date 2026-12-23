@@ -1836,3 +1836,50 @@ TEST (YdspLoopDistributionTests, DistributesFourAccumulatorFmPadWhenStatelessHas
             EXPECT_NEAR (expected[static_cast<size_t> (i)], actual[static_cast<size_t> (i)], 1.0e-4f) << "sample=" << i;
     }
 }
+
+TEST (YdspLoopDistributionTests, Float64StreamAdvancesWithTheSamples)
+{
+    const auto source = R"YDSP(
+        processor P {
+            input stream a;
+            input stream float64 x;
+            output stream s;
+            state float z;
+            process {
+                z = z * 0.5 + tanh (a * 1.5);
+                s = tanh (z * 0.7) + float32 (x);
+            }
+        }
+        graph G { node p = P; input p.a; input p.x; output p.s; }
+    )YDSP";
+
+    for (const int blockSize : { 63, 64, 65, 129 })
+    {
+        SCOPED_TRACE (blockSize);
+
+        YdspCompiler compiler;
+        auto graphOwner = loopDistCompileGraph (source, compiler);
+        ASSERT_TRUE (graphOwner != nullptr);
+        auto& graph = *graphOwner;
+        ASSERT_TRUE (graph.prepare (48000.0, blockSize).wasOk());
+
+        const auto a = loopDistMakeSignal (blockSize);
+        std::vector<double> x (a.size());
+        std::vector<float> s (a.size());
+
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] = 0.01 * static_cast<double> (i);
+
+        const YdspInputBuffer inputs[] { Span<const float> (a), Span<const double> (x) };
+        YdspOutputBuffer outputs[] { Span<float> (s) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, blockSize }));
+
+        float z = 0.0f;
+
+        for (size_t i = 0; i < s.size(); ++i)
+        {
+            z = z * 0.5f + std::tanh (a[i] * 1.5f);
+            EXPECT_NEAR (std::tanh (z * 0.7f) + static_cast<float> (x[i]), s[i], 1.0e-4f) << "sample " << i;
+        }
+    }
+}

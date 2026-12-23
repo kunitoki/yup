@@ -62,7 +62,7 @@ void YdspParameterBank::Table::publish() noexcept
 {
     static_assert (std::atomic<uint64>::is_always_lock_free, "Value snapshots require lock-free 64-bit atomics");
 
-    if (bytes.size() == types.size() * sizeof (uint32))
+    if (! hasAliases && bytes.size() == types.size() * sizeof (uint32))
     {
         for (size_t slot = 0; slot < types.size(); ++slot)
         {
@@ -148,6 +148,15 @@ void YdspParameterBank::setMeterName (const String& name, int slot)
 {
     meters.slotsByName[name] = slot;
     meterNames[static_cast<size_t> (slot)] = name;
+}
+
+void YdspParameterBank::addMeterAlias (const String& name, int slot)
+{
+    meters.slotsByName[name] = static_cast<int> (meters.types.size());
+    meters.offsets.push_back (meters.offsets[static_cast<size_t> (slot)]);
+    meters.types.push_back (meters.types[static_cast<size_t> (slot)]);
+    meters.hasAliases = true;
+    meterNames.push_back (name);
 }
 
 void YdspParameterBank::finishBuilding()

@@ -19,6 +19,9 @@
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -62,6 +65,61 @@ protected:
         inst.ivalue = ivalue;
         fn.blocks[static_cast<size_t> (blockIdx)].insts.push_back (inst);
         return result;
+    }
+
+    static void prepareScaledArray (YdspIrFunction& fn)
+    {
+        fn.float32Scalars = 4;
+        fn.float32ArrayElements = 4;
+        fn.stateArrays.push_back ({ YdspValueType::float32Type, 0, 4, {} });
+        fn.blocks.resize (1);
+    }
+
+    static void scaleElement (YdspIrFunction& fn, int element, int factor)
+    {
+        const int index = emitInst (fn, 0, YdspIrOp::constI, newValue (fn, YdspValueType::int32Type), -1, -1, -1, -1, 0.0, element);
+        const int held = emitInst (fn, 0, YdspIrOp::loadStateArrayF, newValue (fn, YdspValueType::float32Type), index, -1, -1, 0);
+        const int scaled = emitInst (fn, 0, YdspIrOp::mulF, newValue (fn, YdspValueType::float32Type), held, factor);
+        emitInst (fn, 0, YdspIrOp::storeStateArrayF, -1, index, scaled, -1, 0);
+    }
+
+    // The state slots whose values are packed into vectors, found by following each scalar back through its copies.
+    static std::vector<int> slotsPackedBySlp (YdspIrFunction& fn)
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        optimizer.setVectorWidth (4);
+
+        std::vector<int> slots;
+
+        if (! optimizer.slpVectorize (fn))
+            return slots;
+
+        const auto& insts = fn.blocks[0].insts;
+
+        for (size_t i = 0; i < insts.size(); ++i)
+        {
+            if (insts[i].op != YdspIrOp::vsplat && insts[i].op != YdspIrOp::vinsertF)
+                continue;
+
+            int value = insts[i].op == YdspIrOp::vsplat ? insts[i].a : insts[i].b;
+
+            for (size_t d = i; d-- > 0;)
+            {
+                if (insts[d].result != value)
+                    continue;
+
+                if (insts[d].op != YdspIrOp::movF)
+                {
+                    slots.push_back (insts[d].op == YdspIrOp::loadStateF ? insts[d].a : -1);
+                    break;
+                }
+
+                value = insts[d].a;
+            }
+        }
+
+        return slots;
     }
 
     static int countOp (const YdspIrFunction& fn, YdspIrOp op)
@@ -117,6 +175,26 @@ protected:
         optimizer.setVectorizationEnabled (false);
         optimizer.setUnrollingEnabled (true);
         return optimizer.build (*analyzed);
+    }
+
+    static void render (StringRef source, bool fastMath, std::array<float, 64>& input, std::array<float, 64>& output)
+    {
+        for (size_t i = 0; i < input.size(); ++i)
+            input[i] = 0.6f * std::sin (0.13f * static_cast<float> (i)) + 0.3f * std::cos (0.37f * static_cast<float> (i));
+
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source, options);
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+
+        auto& graph = *compiled.getReference();
+        ASSERT_TRUE (graph.prepare (48000.0, 64).wasOk());
+
+        const YdspInputBuffer inputs[] { Span<const float> (input) };
+        YdspOutputBuffer outputs[] { Span<float> (output) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 64 }));
     }
 };
 
@@ -921,4 +999,195 @@ TEST_F (YdspSlpVectorizerTests, SkipsPureLoadStoreCopyWhenScalarUsesExistInSameB
 
     EXPECT_FALSE (optimizer.slpVectorize (fn));
     EXPECT_FALSE (fn.vectorized);
+}
+
+//==============================================================================
+
+TEST_F (YdspSlpVectorizerTests, KeepsPackedScalarsThatAGatherStillReads)
+{
+    constexpr auto source = R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float z[4] = { 0.1, -0.2, 0.3, -0.4 };
+            process {
+                let a = z[0] * 0.5 + in;
+                let b = z[1] * 0.5 + in;
+                let c = z[2] * 0.5 + in;
+                let d = z[3] * 0.5 + in;
+                z[0] = a * 0.7 + b * 0.3;
+                z[1] = b * 0.7 + c * 0.3;
+                z[2] = c * 0.7 + d * 0.3;
+                z[3] = d * 0.7 + a * 0.3;
+                out = z[0];
+            }
+        }
+        graph G {
+            input stream x;
+            output stream y;
+            node p = P;
+            connection { x -> p.in; p.out -> y; }
+        }
+    )YDSP";
+
+    for (const bool fastMath : { false, true })
+    {
+        std::array<float, 64> input {}, output {};
+        ASSERT_NO_FATAL_FAILURE (render (source, fastMath, input, output));
+
+        float z[4] = { 0.1f, -0.2f, 0.3f, -0.4f };
+
+        for (size_t i = 0; i < input.size(); ++i)
+        {
+            const float a = z[0] * 0.5f + input[i];
+            const float b = z[1] * 0.5f + input[i];
+            const float c = z[2] * 0.5f + input[i];
+            const float d = z[3] * 0.5f + input[i];
+            z[0] = a * 0.7f + b * 0.3f;
+            z[1] = b * 0.7f + c * 0.3f;
+            z[2] = c * 0.7f + d * 0.3f;
+            z[3] = d * 0.7f + a * 0.3f;
+            EXPECT_NEAR (z[0], output[i], 1e-5f) << i;
+        }
+    }
+}
+
+//==============================================================================
+
+TEST_F (YdspSlpVectorizerTests, SchedulesAReusedSplatBeforeItsUsers)
+{
+    // The stores of a are packed first and splat x late in the block, where the stores of b then find it.
+    constexpr auto source = R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float a[32], b[32];
+            process {
+                let x = in;
+                if (x > 0.0) {
+                    b[0] = b[0] * 0.5 + x;
+                    b[1] = b[1] * 0.5 + x;
+                    b[2] = b[2] * 0.5 + x;
+                    b[3] = b[3] * 0.5 + x;
+                    a[0] = a[0] * 0.25 + x;
+                    a[1] = a[1] * 0.25 + x;
+                    a[2] = a[2] * 0.25 + x;
+                    a[3] = a[3] * 0.25 + x;
+                }
+                out = a[0] + b[0];
+            }
+        }
+        graph G {
+            input stream x;
+            output stream y;
+            node p = P;
+            connection { x -> p.in; p.out -> y; }
+        }
+    )YDSP";
+
+    std::array<float, 64> input {}, output {};
+    ASSERT_NO_FATAL_FAILURE (render (source, false, input, output));
+
+    float a = 0.0f, b = 0.0f;
+
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        if (input[i] > 0.0f)
+        {
+            b = b * 0.5f + input[i];
+            a = a * 0.25f + input[i];
+        }
+
+        EXPECT_NEAR (a + b, output[i], 1e-5f) << i;
+    }
+}
+
+//==============================================================================
+
+TEST_F (YdspSlpVectorizerTests, KeepsInputReadsBeforeTheOutputWriteOfTheSameSlot)
+{
+    // The host may pass one buffer for input 0 and output 0, but not for input 1 and output 0.
+    for (const int inputSlot : { 0, 1 })
+    {
+        YdspIrFunction fn;
+        fn.numInputs = 2;
+        fn.numOutputs = 1;
+        fn.inputTypes.resize (2, YdspValueType::float32Type);
+        fn.outputTypes.push_back (YdspValueType::float32Type);
+        fn.float32Scalars = 4;
+        fn.float32ArrayElements = 4;
+        fn.stateArrays.push_back ({ YdspValueType::float32Type, 0, 4, {} });
+        fn.blocks.resize (1);
+
+        const int gain = emitInst (fn, 0, YdspIrOp::constF, newValue (fn, YdspValueType::float32Type), -1, -1, -1, -1, 0.5);
+        int index[4] {};
+
+        for (int k = 0; k < 4; ++k)
+            index[k] = emitInst (fn, 0, YdspIrOp::constI, newValue (fn, YdspValueType::int32Type), -1, -1, -1, -1, 0.0, k);
+
+        for (int k = 0; k < 4; ++k)
+        {
+            const int held = emitInst (fn, 0, YdspIrOp::loadStateArrayF, newValue (fn, YdspValueType::float32Type), index[k], -1, -1, 0);
+            const int scaled = emitInst (fn, 0, YdspIrOp::mulF, newValue (fn, YdspValueType::float32Type), held, gain);
+            const int in = emitInst (fn, 0, YdspIrOp::loadInput, newValue (fn, YdspValueType::float32Type), index[k], -1, -1, inputSlot);
+            emitInst (fn, 0, YdspIrOp::storeOutput, -1, index[k], scaled, -1, 0);
+            emitInst (fn, 0, YdspIrOp::storeStateF, -1, in, -1, -1, k);
+        }
+
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        optimizer.setVectorWidth (4);
+
+        ASSERT_TRUE (optimizer.slpVectorize (fn));
+        EXPECT_EQ (1, countWidenedOp (fn, YdspIrOp::storeOutput, 4));
+
+        const auto& insts = fn.blocks[0].insts;
+        const auto store = std::find_if (insts.begin(), insts.end(), [] (const auto& inst) { return inst.op == YdspIrOp::storeOutput; });
+        const bool readsAfterStore = std::any_of (store, insts.end(), [] (const auto& inst) { return inst.op == YdspIrOp::loadInput; });
+        EXPECT_EQ (inputSlot != 0, readsAfterStore);
+    }
+}
+
+//==============================================================================
+
+TEST_F (YdspSlpVectorizerTests, SplatsACopyWhoseSourceIsOverwritten)
+{
+    YdspIrFunction fn;
+    prepareScaledArray (fn);
+
+    const int a = newValue (fn, YdspValueType::float32Type);
+    const int b = newValue (fn, YdspValueType::float32Type);
+    const int held = newValue (fn, YdspValueType::float32Type);
+
+    // a and b trade places, so b has the value of slot 0.
+    emitInst (fn, 0, YdspIrOp::loadStateF, a, 0);
+    emitInst (fn, 0, YdspIrOp::loadStateF, b, 1);
+    emitInst (fn, 0, YdspIrOp::movF, held, a);
+    emitInst (fn, 0, YdspIrOp::movF, a, b);
+    emitInst (fn, 0, YdspIrOp::movF, b, held);
+
+    for (int k = 0; k < 4; ++k)
+        scaleElement (fn, k, b);
+
+    EXPECT_EQ ((std::vector<int> { 0 }), slotsPackedBySlp (fn));
+}
+
+TEST_F (YdspSlpVectorizerTests, GathersACopyWhoseSourceIsOverwrittenByALaterLane)
+{
+    YdspIrFunction fn;
+    prepareScaledArray (fn);
+
+    const int a = newValue (fn, YdspValueType::float32Type);
+    const int held = newValue (fn, YdspValueType::float32Type);
+
+    emitInst (fn, 0, YdspIrOp::loadStateF, a, 0);
+    emitInst (fn, 0, YdspIrOp::movF, held, a);
+    scaleElement (fn, 0, held);
+    emitInst (fn, 0, YdspIrOp::loadStateF, a, 1);
+    scaleElement (fn, 1, a);
+
+    for (int k = 2; k < 4; ++k)
+        scaleElement (fn, k, emitInst (fn, 0, YdspIrOp::loadStateF, newValue (fn, YdspValueType::float32Type), k));
+
+    EXPECT_EQ ((std::vector<int> { 0, 1, 2, 3 }), slotsPackedBySlp (fn));
 }

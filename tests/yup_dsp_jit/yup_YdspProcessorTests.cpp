@@ -444,6 +444,31 @@ TEST_F (YdspProcessorTests, MeterHostIDWrapsWhenItCollidesWithAnInput)
     EXPECT_EQ (0u, meter->getHostParameterID());
 }
 
+TEST_F (YdspProcessorTests, ShowsIntegerAndBooleanMeters)
+{
+    YdspCompiler compiler;
+    auto graph = compiler.compile (R"YDSP(
+        processor P {
+            output parameter int32 count, below;
+            output parameter bool active;
+            output stream out;
+            process { count = 1; below = -7; active = true; out = 0.0; }
+        }
+        graph G { node n = P; output n.count; output n.below; output n.active; output n.out; }
+    )YDSP");
+    ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
+    processor = std::make_unique<YdspProcessor> (std::move (graph).getValue());
+    processor->prepareToPlay (AudioSpec (48000.0f, blockSize, numChannels));
+    process();
+
+    EXPECT_FLOAT_EQ (1.0f, getParameter ("count")->getValue());
+    EXPECT_FLOAT_EQ (1.0f, getParameter ("active")->getValue());
+
+    // The host parameter of a meter goes from 0 to 1, the graph gives the value itself
+    EXPECT_EQ (-7, processor->getGraph()->getIntOutputValue ("below"));
+    EXPECT_EQ (1, processor->getGraph()->getIntOutputValue ("active"));
+}
+
 TEST_F (YdspProcessorTests, ContinuousAutomationDoesNotStarveLaterParameters)
 {
     String source = "processor P { output stream out;";

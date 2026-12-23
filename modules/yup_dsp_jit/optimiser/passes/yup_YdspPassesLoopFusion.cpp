@@ -188,7 +188,7 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
         const auto b2 = h2 + 1;
         const auto e2 = h2 + 2;
 
-        if (h2 != e1 + 1 || b1 >= static_cast<int> (blocks.size()) || e2 >= static_cast<int> (blocks.size()))
+        if (h1 < 1 || h2 != e1 + 1 || b1 >= static_cast<int> (blocks.size()) || e2 >= static_cast<int> (blocks.size()))
         {
             ++loopIndex;
             continue;
@@ -303,18 +303,28 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
             return sawDefinition && isZero;
         };
 
+        // The merged body runs over the range of the first loop, so both have to start at zero.
+        const auto startsAtZero = [&definesLiteralZero] (const YdspIrBlock& preheader, int induction)
+        {
+            for (auto inst = preheader.insts.rbegin(); inst != preheader.insts.rend(); ++inst)
+                if (inst->result == induction)
+                    return inst->op == YdspIrOp::movI ? definesLiteralZero (inst->a)
+                                                      : (inst->op == YdspIrOp::constI && inst->ivalue == 0);
+
+            return false;
+        };
+
+        if (! startsAtZero (blocks[static_cast<size_t> (h1 - 1)], first.induction)
+            || ! startsAtZero (exit1, second.induction))
+        {
+            ++loopIndex;
+            continue;
+        }
+
         for (const auto& inst : exit1.insts)
         {
-            if (inst.op == YdspIrOp::movI && inst.result == second.induction)
-            {
-                if (! definesLiteralZero (inst.a))
-                {
-                    exitOk = false;
-                    break;
-                }
-
+            if (inst.result == second.induction)
                 continue;
-            }
 
             if (! isPureValueOp (inst.op))
             {
@@ -405,6 +415,33 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
             continue;
         }
 
+        // Registers carry values across too. The second body may only read what
+        // exit1 prepares for it: the first body would hand over intermediate
+        // values, and the second header goes away.
+        const auto readsFrom = [] (const std::vector<YdspIrInst>& readers, const std::vector<YdspIrInst>& writers)
+        {
+            std::unordered_set<int> written;
+
+            for (const auto& inst : writers)
+                if (inst.result >= 0)
+                    written.insert (inst.result);
+
+            return std::any_of (readers.begin(), readers.end(), [&written] (const YdspIrInst& inst)
+            {
+                return (isValueIdOperand (inst.op, 0) && written.count (inst.a) != 0)
+                    || (isValueIdOperand (inst.op, 1) && written.count (inst.b) != 0)
+                    || (isValueIdOperand (inst.op, 2) && written.count (inst.c) != 0);
+            });
+        };
+
+        if (readsFrom (body2.insts, body1.insts) || readsFrom (body2.insts, header2.insts)
+            || readsFrom (hoisted, body1.insts) || readsFrom (hoisted, body2.insts)
+            || readsFrom (body1.insts, body2.insts) || readsFrom (body1.insts, hoisted))
+        {
+            ++loopIndex;
+            continue;
+        }
+
         // Nothing kept after fusion may reference the second loop's induction
         // once its definitions vanish (all other values are moved or dropped
         // with their blocks).
@@ -423,7 +460,15 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
             return false;
         };
 
-        if (referencedElsewhere (second.induction))
+        // What was computed between the loops would be missing after a merged loop that never ran.
+        const bool mayNotRun = first.bound.kind == YdspLoopBoundKind::blockSizeMinusConst
+                            || (first.bound.kind == YdspLoopBoundKind::constant && first.bound.constant < 1);
+
+        if (referencedElsewhere (second.induction)
+            || (mayNotRun && std::any_of (hoisted.begin(), hoisted.end(), [&] (const YdspIrInst& inst)
+        {
+            return referencedElsewhere (inst.result);
+        })))
         {
             ++loopIndex;
             continue;
@@ -442,7 +487,7 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
         {
             auto inst = body2.insts[i];
 
-            if (inst.a == second.induction)
+            if (inst.a == second.induction && isValueIdOperand (inst.op, 0))
                 inst.a = first.induction;
 
             if (inst.b == second.induction)

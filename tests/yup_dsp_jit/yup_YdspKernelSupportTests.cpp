@@ -407,4 +407,18 @@ TEST_F (YdspKernelSupportTests, Avx2MathKeepsLaneOrderAndExplicitFmaRoundsOnce)
         EXPECT_EQ (lane < 4 ? 0x1.800002p0f : 0x1.800004p0f, fused[lane]);
     }
 }
+
+#if defined(__FMA__) || defined(_MSC_VER)
+TEST_F (YdspKernelSupportTests, Avx2ContractionsRoundOnceWithFma)
+{
+    // The product ends halfway between two floats, and float64 loses the addend that breaks the tie.
+    const float a = 1.5f, b = 0x1.000002p0f, c = -1.0e-30f;
+    std::array<float, 8> lanes {};
+    ydsp_f32x8_store (lanes.data(), ydsp_f32x8_contract_fma (ydsp_f32x8_splat (a), ydsp_f32x8_splat (b), ydsp_f32x8_splat (c)));
+
+    EXPECT_EQ (0x1.800002p0f, ydsp_contract_fma_f32 (a, b, c));
+    for (const auto lane : lanes)
+        EXPECT_EQ (0x1.800002p0f, lane);
+}
+#endif
 #endif

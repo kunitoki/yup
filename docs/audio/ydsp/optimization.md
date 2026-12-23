@@ -370,9 +370,10 @@ A few consequences are worth knowing when you write a patch:
   a vector. On ARM64, a bounded conversion such as `int (clamp (x, 0.0, 127.0))`
   can fold the NaN guard into the conversion. Ring counters can test the last
   position before incrementing, without changing the wrap point.
-- **A kernel calling vectorized transcendentals may be capped to four lanes**,
-  because the SLEEF routines come in four-lane form. A patch full of `sin` and
-  `exp` will not reach AVX-512 width; one made of multiplies and adds will.
+- **A kernel calling SLEEF widens its loops to four lanes at most**, because the
+  SLEEF routines come in four-lane form. On AVX2, one using `asin`, `sinh` or
+  `fmod`, or any transcendental with `fastMath` off, gets four lanes instead of
+  eight. With fast math, `sin` and `exp` are inline and keep the full width.
 
 ## Making a patch faster
 

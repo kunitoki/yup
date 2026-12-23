@@ -33,6 +33,11 @@ protected:
         return String (R"YDSP(
             processor Sum { input stream x, z; output stream y; process { y = x + z; } }
             processor Half { input stream x; output stream y; process { y = x * 0.5; } }
+            processor Damp {
+                input stream x, z; output stream y;
+                func damped (gain: float) : float { return x + z * gain; }
+                process { y = damped (0.5); }
+            }
             graph Stage {
                 node s = Sum;
                 input s.x;
@@ -107,6 +112,13 @@ TEST_F (YdspGraphFeedbackTests, ResolvesFeedbackAfterInliningNestedPorts)
     checkEcho ("node s = Wrapper; node h = Scale; connection { x -> s.x; s.y -> h.x; h.y -> s.z; s.y -> y; }", 2, 0.5f);
     checkEcho ("node s = Wrapper; node h = Scale; process = x : s ~ h : y;", 3, 0.5f);
     checkEcho ("node s = Routed; connection { x -> s.x; s.y -> s.send; s.back -> [1] -> s.z; s.y -> y; }", 3, 1.0f);
+}
+
+TEST_F (YdspGraphFeedbackTests, CyclesThatCannotFuseStillRun)
+{
+    // A helper that reads the returned stream itself keeps the cycle out of a single kernel.
+    checkEcho ("node d = Damp; connection { x -> d.x; d.y -> [1] -> d.z; d.y -> y; }", 1, 0.5f);
+    checkEcho ("node d = Damp; node h = Half; connection { x -> d.x; d.y -> h.x; h.y -> [3] -> d.z; d.y -> y; }", 3, 0.25f);
 }
 
 TEST_F (YdspGraphFeedbackTests, RejectsWireOnlyLoopsAndOverflowingSplicedDelays)

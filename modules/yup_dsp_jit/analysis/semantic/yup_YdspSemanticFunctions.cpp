@@ -24,6 +24,13 @@ namespace yup
 
 //==============================================================================
 
+static String hiddenStateCallError (const YdspAnalyzedFunc& func)
+{
+    return "Function '" + func.decl->name + "' uses hidden state (mem, ', @ or smooth), which is only allowed in the per-sample body, outside loops";
+}
+
+//==============================================================================
+
 void YdspSemanticAnalyzer::registerFunctions (const std::vector<YdspFuncDecl>& declarations, std::vector<YdspAnalyzedFunc>& functions)
 {
     functions.reserve (declarations.size());
@@ -99,12 +106,15 @@ void YdspSemanticAnalyzer::validateFunctionBodies (std::vector<YdspAnalyzedFunc>
         }
         currentCallees = &callees[i];
         functionAccessesStreams = false;
+        functionUsesHiddenState = false;
+        functionLoopsOverBlock = false;
+        functionHasSideEffects = false;
         currentFunction = function.decl;
         if (currentFunction->returnStruct.isNotEmpty())
             valueStruct (currentFunction->returnStruct, currentFunction->location);
         for (const auto& statement : function.decl->body)
             analyzeStatement (*statement, proc);
-        if (! currentFunction->tupleTypes.empty() || currentFunction->returnWidth != 0 || currentFunction->returnStruct.isNotEmpty())
+        if (! currentFunction->tupleTypes.empty() || currentFunction->hasReturnType)
         {
             const auto returns = [] (auto&& self, const YdspStmt& stmt) -> bool
             {
@@ -116,9 +126,12 @@ void YdspSemanticAnalyzer::validateFunctionBodies (std::vector<YdspAnalyzedFunc>
             };
             const auto& body = currentFunction->body;
             if (! std::any_of (body.begin(), body.end(), [&] (const auto& stmt) { return returns (returns, *stmt); }))
-                error (currentFunction->location, "Function '" + currentFunction->name + "' must return all results on every path");
+                error (currentFunction->location, "Function '" + currentFunction->name + "' must return " + (currentFunction->tupleTypes.empty() ? "a value" : "all results") + " on every path");
         }
         functions[i].accessesStreams = functionAccessesStreams;
+        functions[i].usesHiddenState = functionUsesHiddenState;
+        functions[i].loopsOverBlock = functionLoopsOverBlock;
+        functions[i].hasSideEffects = functionHasSideEffects;
         currentFunction = nullptr;
         currentCallees = nullptr;
         popLocalScope();
@@ -157,6 +170,9 @@ void YdspSemanticAnalyzer::validateFunctionBodies (std::vector<YdspAnalyzedFunc>
             }
             callees[caller].pop_back();
             functions[caller].accessesStreams |= functions[target].accessesStreams;
+            functions[caller].usesHiddenState |= functions[target].usesHiddenState;
+            functions[caller].loopsOverBlock |= functions[target].loopsOverBlock;
+            functions[caller].hasSideEffects |= functions[target].hasSideEffects;
             if (state[target] == State::active)
             {
                 const auto& decl = *functions[target].decl;
@@ -165,6 +181,12 @@ void YdspSemanticAnalyzer::validateFunctionBodies (std::vector<YdspAnalyzedFunc>
             }
         }
     }
+
+    // A callee can be declared after its caller, so its flags are complete only now.
+    for (const auto& [callee, location] : callsInLoops)
+        if (callee->usesHiddenState)
+            error (location, hiddenStateCallError (*callee));
+    callsInLoops.clear();
 }
 
 //==============================================================================
@@ -344,6 +366,21 @@ bool YdspSemanticAnalyzer::resolveFunctionCall (YdspExpr& call, const std::vecto
         error (call.location, "Streams are not accessible during init");
     if (isEventHandlerMode && func.accessesStreams)
         error (call.location, "Streams are not accessible inside event handlers");
+    if (isEventHandlerMode && func.loopsOverBlock)
+        error (call.location, "Function '" + name + "' loops over blockSize, but loop bounds in an event handler must be compile-time constants");
+    if (currentCallees == nullptr)
+    {
+        if (func.usesHiddenState && (isBlockMode || isInitMode || isEventHandlerMode || loopDepth > 0))
+            error (call.location, hiddenStateCallError (func));
+    }
+    else
+    {
+        // The walk over currentCallees does not reach program functions.
+        functionUsesHiddenState |= func.usesHiddenState;
+        functionLoopsOverBlock |= func.loopsOverBlock;
+        if (loopDepth > 0)
+            callsInLoops.emplace_back (&func, call.location);
+    }
     call.vectorWidth = func.decl->returnWidth;
     call.structName = func.decl->returnStruct;
     if (tuple != nullptr)

@@ -35,6 +35,9 @@ struct ConstEntry
     double f = 0.0;
     int64_t i = 0;
     bool b = false;
+
+    // A bool variable is stored as an int32, so its constant is an integer one.
+    bool isTrue() const noexcept { return isBool ? b : i != 0; }
 };
 
 double computeUnaryFloat (YdspIrOp op, double x)
@@ -621,13 +624,13 @@ private:
                 break;
 
             case YdspIrOp::andB:
-                result = { true, false, true, 0.0, 0, a.b && b.b };
+                result = { true, false, true, 0.0, 0, a.isTrue() && b.isTrue() };
                 break;
             case YdspIrOp::orB:
-                result = { true, false, true, 0.0, 0, a.b || b.b };
+                result = { true, false, true, 0.0, 0, a.isTrue() || b.isTrue() };
                 break;
             case YdspIrOp::notB:
-                result = { true, false, true, 0.0, 0, ! a.b };
+                result = { true, false, true, 0.0, 0, ! a.isTrue() };
                 break;
 
             case YdspIrOp::extI:
@@ -702,7 +705,7 @@ private:
                 result = { true, true, false, std::fma (static_cast<float> (a.f), static_cast<float> (b.f), static_cast<float> (c.f)) };
                 break;
             case YdspIrOp::selectB:
-                result = a.b ? b : c;
+                result = a.isTrue() ? b : c;
                 break;
 
             case YdspIrOp::movF:

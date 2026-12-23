@@ -291,14 +291,13 @@ processor TXVoice {
             if (algorithm < 1.5) { return oscPrev[2]; }
             if (algorithm < 2.5) { return oscPrev[2] + oscPrev[3]; }
             if (algorithm < 3.5) { return oscPrev[2]; }
+            if (algorithm < 5.5) { return 0.0; }
             if (algorithm < 6.5) { return oscPrev[3]; }
             return 0.0;
         }
         if (op == 2) {
             if (algorithm < 1.5) { return oscPrev[3]; }
-            if (algorithm < 4.5) { return oscPrev[3]; }
-            if (algorithm < 5.5) { return 0.0; }
-            if (algorithm < 6.5) { return oscPrev[3]; }
+            if (algorithm < 3.5) { return 0.0; }
             if (algorithm < 7.5) { return oscPrev[3]; }
             return 0.0;
         }

@@ -133,6 +133,7 @@ private:
     YdspStmtPtr parseLocalDeclaration();
     int parseVectorWidth (const YdspToken& type);
     YdspStmtPtr parseEmitStatement();
+    [[nodiscard]] bool callsFunction (const YdspExpr& expr) const;
     YdspStmtPtr parseAssignment();
     YdspStmtPtr parseReturnStatement();
 
@@ -158,6 +159,7 @@ private:
 
     String declarationTypeName;
     String functionTypeName;
+    std::unordered_set<String> functionNames; // all that the source declares, wherever it does
     bool parsingTupleFunction = false;
     std::vector<YdspToken> tokens;
     YdspDiagnostics& diagnostics;

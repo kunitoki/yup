@@ -208,7 +208,6 @@ struct SlpMemAddr
 
     Kind kind = Kind::none;
     bool isStore = false;
-    bool isInput = false;
     YdspValueType elemType = YdspValueType::float32Type;
     int memIndex = -1;
     int baseReg = -1;
@@ -252,9 +251,7 @@ bool mayAliasMemory (const YdspIrFunction& fn, const SlpMemAddr& a, const SlpMem
 
     if (a.kind == SlpMemAddr::Kind::stream)
     {
-        if (a.isInput || b.isInput)
-            return false;
-
+        // The host may pass one buffer for input k and output k.
         if (a.memIndex != b.memIndex)
             return false;
 
@@ -388,7 +385,7 @@ struct SlpBlockContext
     std::vector<std::vector<uint64_t>> reach;
 
     std::vector<ExistingGather> existingGathers;
-    std::vector<std::pair<int, int>> existingSplats; // (scalarValue, vectorValue) when globalDefCount == 1
+    std::vector<std::pair<int, int>> existingSplats; // (scalarValue, vsplat instruction index) when globalDefCount == 1
     std::unordered_map<int, int> preheaderSplats;
 
     SlpBlockContext (YdspIrFunction& function, const SlpFunctionInfo& info, int bIdx, int width)
@@ -587,7 +584,6 @@ struct SlpBlockContext
 
             value = src;
             rDef = srcDef;
-            atInst = rDef >= 0 ? rDef : atInst;
         }
 
         return { value, rDef };
@@ -720,7 +716,6 @@ struct SlpBlockContext
         {
             addr.kind = SlpMemAddr::Kind::stream;
             addr.isStore = inst.op == YdspIrOp::storeOutput;
-            addr.isInput = inst.op == YdspIrOp::loadInput;
             const int valId = addr.isStore ? inst.b : inst.result;
             addr.elemType = (valId >= 0 && valId < numValues) ? fn.valueTypes[static_cast<size_t> (valId)] : YdspValueType::float32Type;
             addr.memIndex = inst.memIndex;
@@ -788,7 +783,7 @@ struct SlpBlockContext
             if (inst.op == YdspIrOp::vsplat && inst.result >= 0 && fn.laneCountOf (inst.result) == lanes
                 && inst.a >= 0 && inst.a < numValues && fnInfo.globalDefCount[static_cast<size_t> (inst.a)] == 1)
             {
-                existingSplats.emplace_back (inst.a, inst.result);
+                existingSplats.emplace_back (inst.a, i);
             }
 
             if (inst.op == YdspIrOp::vinsertF && inst.memIndex == lanes - 1 && inst.result >= 0
@@ -1238,8 +1233,8 @@ private:
         for (int k = 0; k < W; ++k)
         {
             const int d = defs[static_cast<size_t> (k)];
-            const auto [ua, da] = ctx.unwrapCopy (insts[static_cast<size_t> (d)].a, ctx.reachingDef[static_cast<size_t> (d)][0], d);
-            const auto [ub, db] = ctx.unwrapCopy (insts[static_cast<size_t> (d)].b, ctx.reachingDef[static_cast<size_t> (d)][1], d);
+            const auto [ua, da] = ctx.unwrapCopy (insts[static_cast<size_t> (d)].a, ctx.reachingDef[static_cast<size_t> (d)][0], ctx.numInsts);
+            const auto [ub, db] = ctx.unwrapCopy (insts[static_cast<size_t> (d)].b, ctx.reachingDef[static_cast<size_t> (d)][1], ctx.numInsts);
             opA[static_cast<size_t> (k)] = ua;
             defA[static_cast<size_t> (k)] = da;
             opB[static_cast<size_t> (k)] = ub;
@@ -1595,6 +1590,20 @@ private:
         std::set<std::pair<int, int>> hoistedSplats;
         std::unordered_set<int> absorbedMovInsts;
 
+        // Gathers, splats and leftover reduction leaves still read these scalars, listed by defining instruction.
+        std::unordered_set<int> scalarReads;
+
+        for (const auto& node : tree.nodes)
+        {
+            if (node.kind == SlpNodeKind::gather)
+                scalarReads.insert (node.gatherReachingDefs.begin(), node.gatherReachingDefs.end());
+            else if (node.kind == SlpNodeKind::splat)
+                scalarReads.insert (node.splatReachingDef);
+
+            for (const auto& leaf : node.remainingReduceLeaves)
+                scalarReads.insert (leaf.second);
+        }
+
         for (auto& node : tree.nodes)
         {
             if (node.kind == SlpNodeKind::splat)
@@ -1612,7 +1621,7 @@ private:
 
                     if (node.splatReachingDef < 0 && ctx.fnInfo.globalDefCount[static_cast<size_t> (node.splatScalar)] == 1)
                     {
-                        for (const auto& [sv, vv] : ctx.existingSplats)
+                        for (const auto& [sv, splatInst] : ctx.existingSplats)
                         {
                             if (sv == node.splatScalar)
                             {
@@ -1649,7 +1658,7 @@ private:
                             extUses.push_back (useInst);
                     }
 
-                    const bool liveOut = ctx.isLiveOutAfter (u);
+                    const bool liveOut = ctx.isLiveOutAfter (u) || scalarReads.count (u) != 0;
 
                     if (extUses.empty() && ! liveOut)
                         continue;
@@ -1933,10 +1942,11 @@ bool scheduleAndEmitTree (YdspIrFunction& fn,
 
             if (node.splatReachingDef < 0 && fnInfo.globalDefCount[static_cast<size_t> (node.splatScalar)] == 1)
             {
-                for (const auto& [sv, vv] : ctx.existingSplats)
+                for (const auto& [sv, splatInst] : ctx.existingSplats)
                 {
                     if (sv == node.splatScalar)
                     {
+                        nodeToQ[ni] = instToQ[static_cast<size_t> (splatInst)];
                         alreadyInBlock = true;
                         break;
                     }
@@ -2161,11 +2171,11 @@ bool scheduleAndEmitTree (YdspIrFunction& fn,
 
             if (node.splatReachingDef < 0 && fnInfo.globalDefCount[static_cast<size_t> (node.splatScalar)] == 1)
             {
-                for (const auto& [sv, vv] : ctx.existingSplats)
+                for (const auto& [sv, splatInst] : ctx.existingSplats)
                 {
                     if (sv == node.splatScalar)
                     {
-                        nodeVecId[ni] = vv;
+                        nodeVecId[ni] = blockInsts[static_cast<size_t> (splatInst)].result;
                         break;
                     }
                 }

@@ -40,6 +40,12 @@ bool constantExprMentionsFloat (const YdspExpr& expr)
     return false;
 }
 
+/** The key of a constant in programConstants: an unqualified name belongs to the source that declares it. */
+String constantKey (const String& name, const YdspLocation& location)
+{
+    return name.containsChar ('.') ? name : location.sourceId + ":" + name;
+}
+
 template <typename Decl>
 const String* findAnnotation (const Decl& decl, StringRef key)
 {
@@ -71,6 +77,69 @@ void renameIdentifier (YdspStmt& stmt, const String& from, const String& to)
     for (auto& child : stmt.children)
         if (child != nullptr)
             renameIdentifier (*child, from, to);
+}
+
+void renameCalls (YdspExpr& expr, const std::unordered_set<String>& names)
+{
+    if (expr.kind == YdspExprKind::call && names.contains (expr.text))
+        expr.text += "$";
+
+    ydspForEachSubExpr (expr, [&] (YdspExpr& child) { renameCalls (child, names); });
+}
+
+void renameCalls (YdspStmt& stmt, const std::unordered_set<String>& names)
+{
+    ydspForEachSubExpr (stmt, [&] (YdspExpr& expr) { renameCalls (expr, names); });
+    ydspForEachSubStmt (stmt, [&] (YdspStmt& child) { renameCalls (child, names); });
+}
+
+void renameCalls (const std::vector<YdspStmtPtr>& body, const std::unordered_set<String>& names)
+{
+    for (const auto& stmt : body)
+        if (stmt != nullptr)
+            renameCalls (*stmt, names);
+}
+
+/** Renames the functions named like an intrinsic with their calls: they replace the intrinsic where they
+    are visible, and every later stage takes the name of an intrinsic for the intrinsic. */
+void renameIntrinsicOverrides (YdspProgram& program)
+{
+    const auto renameDeclarations = [] (std::vector<YdspFuncDecl>& functions, std::unordered_set<String>& names)
+    {
+        for (auto& function : functions)
+            if (isIntrinsicName (function.name))
+            {
+                names.insert (function.name);
+                function.name += "$";
+            }
+    };
+
+    // The declarations of imported files are qualified, those of the main one are not.
+    std::unordered_set<String> mainNames;
+    renameDeclarations (program.functions, mainNames);
+    for (auto& function : program.functions)
+        if (! function.name.containsChar ('.'))
+            renameCalls (function.body, mainNames);
+
+    for (auto& processor : program.processors)
+    {
+        auto names = processor.name.containsChar ('.') ? std::unordered_set<String>() : mainNames;
+        renameDeclarations (processor.functions, names);
+        if (names.empty())
+            continue;
+
+        for (auto& function : processor.functions)
+            renameCalls (function.body, names);
+        for (auto& state : processor.states)
+            for (auto& initializer : state.initializers)
+                renameCalls (*initializer, names);
+        if (processor.process != nullptr)
+            renameCalls (processor.process->body, names);
+        if (processor.init != nullptr)
+            renameCalls (processor.init->body, names);
+        for (auto& handler : processor.eventHandlers)
+            renameCalls (handler.body, names);
+    }
 }
 
 void validateDiscreteValuesAnnotation (const YdspEndpointDecl& endpoint, YdspDiagnostics& diagnostics)
@@ -201,6 +270,9 @@ void validateEndpointAnnotationKeys (const YdspEndpointDecl& endpoint, YdspDiagn
 
 void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
 {
+    if (! program.imports.empty())
+        mainSourceId = program.imports.front().location.sourceId;
+
     resolveProgramConstants (program);
 
     if (diagnostics.hasErrors())
@@ -219,7 +291,7 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
     {
         for (const auto& [name, value] : processor.constants)
         {
-            const auto [it, inserted] = programConstants.try_emplace (name);
+            const auto [it, inserted] = programConstants.try_emplace (constantKey (name, processor.location));
             if (! inserted)
             {
                 error (processor.location, "Processor parameter '" + name + "' redeclares the program constant '" + name + "'");
@@ -279,13 +351,15 @@ void YdspSemanticAnalyzer::preprocessProgram (YdspProgram& program)
 
         resolveStateArraySizes (processor);
         for (const auto& constant : processor.constants)
-            programConstants.erase (constant.first);
+            programConstants.erase (constantKey (constant.first, processor.location));
         substituteArraySizeCalls (processor);
     }
 
     resolveStaticStatementsAndCheckShadowing (program);
     if (diagnostics.hasErrors())
         return;
+
+    renameIntrinsicOverrides (program);
 
     for (auto& processor : program.processors)
     {
@@ -333,13 +407,13 @@ std::optional<int64_t> YdspSemanticAnalyzer::evaluateRoutingExpression (const Yd
 
     if (const auto name = dottedPathOf (expr); name.isNotEmpty())
     {
-        const auto it = programConstants.find (name);
-        if (it == programConstants.end())
+        const auto* constant = findConstant (name, expr.location);
+        if (constant == nullptr)
             error (expr.location, "Unknown program constant or graph parameter '" + name + "' used for " + String (what).toLowerCase());
-        else if (! isIntValueType (it->second.type))
+        else if (! isIntValueType (constant->type))
             error (expr.location, String (what) + " '" + name + "' requires an integer program constant or graph parameter");
         else
-            return it->second.asInt;
+            return constant->asInt;
         return {};
     }
 
@@ -497,7 +571,7 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
     {
         for (const auto& [name, value] : graph.constants)
         {
-            const auto [it, inserted] = programConstants.try_emplace (name);
+            const auto [it, inserted] = programConstants.try_emplace (constantKey (name, graph.location));
             if (! inserted)
             {
                 error (graph.location, "Duplicate or conflicting graph parameter '" + name + "'");
@@ -566,7 +640,7 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
                 substituteConstants (*graph.algebraRoot);
         }
         for (const auto& constant : graph.constants)
-            programConstants.erase (constant.first);
+            programConstants.erase (constantKey (constant.first, graph.location));
     };
 
     if (graphTemplates.empty() || std::none_of (program.graphs.begin(), program.graphs.end(), [] (const auto& graph) { return ! graph.isImported; }))
@@ -626,7 +700,7 @@ void YdspSemanticAnalyzer::specializeDeclarations (YdspProgram& program)
 
 void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
 {
-    std::unordered_set<String> enumNames;
+    std::unordered_set<String> enumNames, memberNames;
     for (const auto& decl : program.enums)
     {
         if (! enumNames.insert (decl.name).second)
@@ -636,10 +710,11 @@ void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
         for (const auto& member : decl.members)
         {
             const auto name = decl.name + "." + member.name;
+            memberNames.insert (name);
             YdspConstValue value;
             value.type = YdspValueType::int32Type;
             value.asInt = member.value;
-            if (! programConstants.emplace (name, value).second)
+            if (! programConstants.emplace (constantKey (decl.name, decl.location) + "." + member.name, value).second)
                 error (member.location, "Duplicate enum member '" + name + "'");
             if (! values.insert (member.value).second)
                 error (member.location, "Duplicate value in enum '" + decl.name + "'");
@@ -648,7 +723,8 @@ void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
 
     for (auto& constant : program.constants)
     {
-        if (enumNames.contains (constant.name) || programConstants.find (constant.name) != programConstants.end())
+        const auto key = constantKey (constant.name, constant.location);
+        if (enumNames.contains (constant.name) || memberNames.contains (constant.name) || programConstants.find (key) != programConstants.end())
         {
             error (constant.location, "Duplicate program constant '" + constant.name + "'");
             continue;
@@ -666,7 +742,7 @@ void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
             value.type = integer >= std::numeric_limits<int32_t>::min() && integer <= std::numeric_limits<int32_t>::max()
                              ? YdspValueType::int32Type : YdspValueType::int64Type;
             value.asInt = integer;
-            programConstants[constant.name] = value;
+            programConstants[key] = value;
             continue;
         }
 
@@ -695,7 +771,7 @@ void YdspSemanticAnalyzer::resolveProgramConstants (YdspProgram& program)
             value.asDouble = folded;
         }
 
-        programConstants[constant.name] = value;
+        programConstants[key] = value;
     }
 }
 
@@ -720,15 +796,16 @@ void YdspSemanticAnalyzer::resolveStaticStatementsAndCheckShadowing (YdspProgram
 
     std::unordered_set<String> enumNames;
     for (const auto& decl : program.enums)
-        enumNames.insert (decl.name);
+        enumNames.insert (constantKey (decl.name, decl.location));
 
     std::unordered_set<String> localConstants;
     String parameterKind = "processor";
     const auto check = [&] (const String& name, const YdspLocation& location, StringRef what)
     {
-        if (programConstants.find (name) != programConstants.end())
+        const auto key = constantKey (name, location);
+        if (programConstants.find (key) != programConstants.end())
             error (location, String (what) + " '" + name + "' redeclares the program constant '" + name + "'");
-        if (enumNames.contains (name))
+        if (enumNames.contains (key))
             error (location, String (what) + " '" + name + "' redeclares an enum");
         if (localConstants.contains (name))
             error (location, String (what) + " '" + name + "' redeclares a " + parameterKind + " constant");
@@ -812,7 +889,8 @@ void YdspSemanticAnalyzer::resolveStaticStatementsAndCheckShadowing (YdspProgram
 
         YdspStmt block;
         block.location = stmt.location;
-        auto& index = programConstants[stmt.name];
+        const auto key = constantKey (stmt.name, stmt.location);
+        auto& index = programConstants[key];
         index.type = YdspValueType::int32Type;
         for (size_t i = 0; i < iterations; ++i)
         {
@@ -824,7 +902,7 @@ void YdspSemanticAnalyzer::resolveStaticStatementsAndCheckShadowing (YdspProgram
                 break;
             block.children.push_back (std::move (copy));
         }
-        programConstants.erase (stmt.name);
+        programConstants.erase (key);
         stmt = std::move (block);
     };
 
@@ -843,12 +921,16 @@ void YdspSemanticAnalyzer::resolveStaticStatementsAndCheckShadowing (YdspProgram
         checkBody (function.body);
     }
 
-    const auto registerParameter = [&] (const String& name, const YdspLocation& location)
+    const auto checkSymbol = [&] (const String& name, const YdspLocation& location, StringRef what)
     {
-        const auto what = parameterKind == "processor" ? "Processor parameter" : "Graph parameter";
         check (name, location, what);
         if (std::any_of (builtinConstants.begin(), builtinConstants.end(), [&] (const auto& item) { return name == item.first; }))
             error (location, String (what) + " '" + name + "' conflicts with a built-in constant");
+    };
+
+    const auto registerParameter = [&] (const String& name, const YdspLocation& location)
+    {
+        checkSymbol (name, location, parameterKind == "processor" ? "Processor parameter" : "Graph parameter");
         localConstants.insert (name);
     };
 
@@ -865,10 +947,16 @@ void YdspSemanticAnalyzer::resolveStaticStatementsAndCheckShadowing (YdspProgram
             registerParameter (name, processor.location);
 
         for (const auto& endpoint : processor.endpoints)
-            check (endpoint.name, endpoint.location, "Endpoint");
+        {
+            // Event names are looked up apart, no built-in constant hides them.
+            if (endpoint.kind == YdspEndpointKind::inputEvent || endpoint.kind == YdspEndpointKind::outputEvent)
+                check (endpoint.name, endpoint.location, "Endpoint");
+            else
+                checkSymbol (endpoint.name, endpoint.location, "Endpoint");
+        }
 
         for (const auto& state : processor.states)
-            check (state.name, state.location, "State");
+            checkSymbol (state.name, state.location, "State");
 
         for (const auto& function : processor.functions)
         {
@@ -913,26 +1001,35 @@ void YdspSemanticAnalyzer::resolveStaticStatementsAndCheckShadowing (YdspProgram
 
 //==============================================================================
 
+const YdspConstValue* YdspSemanticAnalyzer::findConstant (const String& name, const YdspLocation& location) const
+{
+    auto it = programConstants.find (location.sourceId + ":" + name);
+    if (it == programConstants.end())
+        it = programConstants.find (name);
+
+    return it != programConstants.end() ? &it->second : nullptr;
+}
+
 void YdspSemanticAnalyzer::substituteConstants (YdspExpr& expr) const
 {
     if (typeScope != nullptr && expr.kind == YdspExprKind::call && expr.text == typeScope->typeParameter)
         expr.text = toString (typeScope->typeArgument);
 
-    if (expr.kind == YdspExprKind::identifier || expr.kind == YdspExprKind::member)
+    // An imported source has its constants and enums qualified as one identifier: its other members are fields.
+    const bool isImportedField = expr.kind == YdspExprKind::member && mainSourceId.isNotEmpty()
+                              && expr.location.sourceId != mainSourceId && ! expr.children.front()->text.containsChar ('.');
+
+    if ((expr.kind == YdspExprKind::identifier || expr.kind == YdspExprKind::member) && ! isImportedField)
     {
         const auto name = dottedPathOf (expr);
 
         if (name.isNotEmpty())
         {
-            const auto it = programConstants.find (name);
-
-            if (it != programConstants.end())
+            if (const auto* value = findConstant (name, expr.location))
             {
-                const auto& value = it->second;
-
-                expr.kind = isIntValueType (value.type) ? YdspExprKind::intLiteral : YdspExprKind::floatLiteral;
-                expr.integer = value.asInt;
-                expr.number = value.asDouble;
+                expr.kind = isIntValueType (value->type) ? YdspExprKind::intLiteral : YdspExprKind::floatLiteral;
+                expr.integer = value->asInt;
+                expr.number = value->asDouble;
                 expr.text.clear();
                 expr.op = YdspOperator::none;
                 expr.children.clear();
@@ -979,15 +1076,15 @@ void YdspSemanticAnalyzer::resolveStateArraySizes (YdspProcessorDecl& processor)
     {
         if (state.arraySizeName.isNotEmpty())
         {
-            const auto it = programConstants.find (state.arraySizeName);
+            const auto* found = findConstant (state.arraySizeName, state.location);
 
-            if (it == programConstants.end())
+            if (found == nullptr)
             {
                 error (state.location, "Unknown program constant '" + state.arraySizeName + "' used as the size of state '" + state.name + "'");
                 continue;
             }
 
-            const auto& constant = it->second;
+            const auto& constant = *found;
             if (! isIntValueType (constant.type)
                 && (! std::isfinite (constant.asDouble) || constant.asDouble < 1.0
                     || constant.asDouble > 1'000'000.0 || constant.asDouble != std::floor (constant.asDouble)))

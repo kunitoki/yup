@@ -137,7 +137,7 @@ struct YdspOptimizationReport
 enum class YdspGenerateTarget
 {
     portable, /**< Four lanes using the C compiler's platform SIMD support. */
-    avx2      /**< Up to eight lanes. Requires x86-64 with AVX2, not FMA. */
+    avx2      /**< Up to eight lanes. Requires x86-64 with AVX2, and FMA when built with -mfma or by MSVC. */
 };
 
 /** Options controlling one YdspCompiler::generateSource() call. */

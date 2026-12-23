@@ -93,6 +93,7 @@ struct YdspGraphDescription
         int batchInt32Scalars = 0;
         bool isInit = false;
         bool overwritesOutputs = false;
+        bool readsOverwrittenInputs = false; /**< A sample reads an input after writing the output of the same index. */
         int numInputs = 0;
         int numOutputs = 0;
         int numParams = 0;

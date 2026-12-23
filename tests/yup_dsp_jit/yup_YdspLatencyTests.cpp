@@ -344,6 +344,39 @@ TEST (YdspLatencyTests, ReportsADeclaredProcessorLatency)
     EXPECT_EQ (64, graph.getLatencySamples());
 }
 
+TEST (YdspLatencyTests, CompensatesAnInlineProcessorInTheAlgebraForm)
+{
+    YdspCompiler compiler;
+
+    auto graphOwner = latencyCompile (R"YDSP(
+        processor Look [[ latency: 8 ]] {
+            input stream in;
+            output stream out;
+            process { out = in @ 8; }
+        }
+        graph G {
+            input stream x;
+            output stream y;
+            process = x <: (Look, _) :> y;
+        }
+    )YDSP",
+                                 compiler);
+
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
+    EXPECT_EQ (8, graph.getLatencySamples());
+
+    graph.prepare (48000.0, 16);
+
+    std::vector<float> impulse (16, 0.0f);
+    impulse[0] = 1.0f;
+
+    const auto out = latencyRunOnce (graph, impulse, 1);
+
+    for (size_t i = 0; i < impulse.size(); ++i)
+        EXPECT_EQ (i == 8 ? 2.0f : 0.0f, out[0][i]) << "sample " << i;
+}
+
 TEST (YdspLatencyTests, DividesADeclaredLatencyByTheOversamplingFactor)
 {
     YdspCompiler compiler;

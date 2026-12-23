@@ -432,7 +432,7 @@ public:
         Invalid or mismatched slots return zero. No name lookup or allocation. */
     double getDoubleOutputValueBySlot (int slot) const noexcept;
 
-    /** Returns the last published int64 meter snapshot, or 0 when missing. */
+    /** Returns the last published integer or boolean meter snapshot, or 0 when missing. */
     int64_t getIntOutputValue (StringRef qualifiedName) const noexcept;
 
     /** Slot-based getIntOutputValue(), returning the last published value.
@@ -597,7 +597,7 @@ private:
     void resolveGroupMemberInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize, int voice);
     void mixGraphOutputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize);
 
-    bool outputsOverlapInputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept;
+    bool needsOutputIsolation (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept;
     void copyOutputs (Span<YdspOutputBuffer> destination, Span<YdspOutputBuffer> source, int blockSize) const noexcept;
 
     //==============================================================================
@@ -654,15 +654,15 @@ private:
     std::vector<int> graphOutputSourceStart;
     std::vector<bool> graphOutputDirect;
     bool hasMixedGraphOutputs = false; // some output is not written straight by one node
-    bool directStreamOrder = false;
+    bool isSingleKernel = false;       // the whole graph is one kernel call on the host buffers
+    bool directStreamOrder = false;    // ...whose streams are the graph's, in the same order
 
     detail::YdspAlignedBytes state;
     std::vector<YdspPersistentState> persistentSlots;
     detail::YdspAlignedBytes scratch;
 
     // Stand-ins for the host output buffers, used for a block whose outputs
-    // overlap its inputs. Empty when the graph is one kernel, which keeps the
-    // scalar read/write order on its own.
+    // would overwrite inputs that are still to be read.
     detail::YdspAlignedBytes isolatedOutputData;
     std::vector<YdspOutputBuffer> isolatedOutputs;
 

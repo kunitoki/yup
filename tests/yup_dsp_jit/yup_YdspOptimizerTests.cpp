@@ -792,6 +792,96 @@ TEST (YdspOptimizerTests, LoopFusionSkipsALoopWhoseInductionDoesNotStartAtZero)
     EXPECT_EQ (2u, fn.loops.size()) << "a non-zero second start must block fusion";
 }
 
+TEST (YdspOptimizerTests, LoopFusionKeepsStateSlotsAndTheValuesReadAfterTheLoops)
+{
+    for (const auto kind : { YdspLoopBoundKind::blockSize, YdspLoopBoundKind::blockSizeMinusConst })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+
+        YdspIrFunction fn;
+        fn.isSampleMode = false;
+        fn.valueTypes = {
+            YdspValueType::int32Type,   // 0: zero
+            YdspValueType::int32Type,   // 1: the bound of both loops
+            YdspValueType::int32Type,   // 2: one
+            YdspValueType::int32Type,   // 3: the first induction, its test and its next value
+            YdspValueType::boolType,    // 4
+            YdspValueType::int32Type,   // 5
+            YdspValueType::int32Type,   // 6: the second induction, its test and its next value
+            YdspValueType::boolType,    // 7
+            YdspValueType::int32Type,   // 8
+            YdspValueType::float32Type, // 9: the level, computed between the loops
+            YdspValueType::float32Type, // 10: what the first loop stores
+            YdspValueType::float32Type, // 11: the state the second loop reads
+            YdspValueType::float32Type  // 12: and writes back
+        };
+
+        // The state slot has the number of the second induction
+        constexpr int slot = 6;
+
+        // Entry, then header, body and exit of each loop
+        fn.blocks.resize (7);
+        fn.blocks[0].insts = {
+            { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+            { YdspIrOp::constI, 1, -1, -1, -1, -1, 0.0, 8 },
+            { YdspIrOp::constI, 2, -1, -1, -1, -1, 0.0, 1 },
+            { YdspIrOp::movI, 3, 0 }
+        };
+        fn.blocks[1].insts = { { YdspIrOp::ltI, 4, 3, 1 } };
+        fn.blocks[2].insts = {
+            { YdspIrOp::itof, 10, 3 },
+            { YdspIrOp::storeStateArrayF, -1, 3, 10, -1, 0 },
+            { YdspIrOp::addI, 5, 3, 2 },
+            { YdspIrOp::movI, 3, 5 }
+        };
+        fn.blocks[3].insts = {
+            { YdspIrOp::constF, 9, -1, -1, -1, -1, 0.5 },
+            { YdspIrOp::movI, 6, 0 }
+        };
+        fn.blocks[4].insts = { { YdspIrOp::ltI, 7, 6, 1 } };
+        fn.blocks[5].insts = {
+            { YdspIrOp::loadStateF, 11, slot },
+            { YdspIrOp::addF, 12, 11, 9 },
+            { YdspIrOp::storeStateF, -1, 12, -1, -1, slot },
+            { YdspIrOp::addI, 8, 6, 2 },
+            { YdspIrOp::movI, 6, 8 }
+        };
+        fn.blocks[6].insts = { { YdspIrOp::storeOutput, -1, 0, 9, -1, 0 } };
+
+        for (const int header : { 1, 4 })
+        {
+            auto& test = fn.blocks[static_cast<size_t> (header)];
+            test.term = YdspIrTerm::branchIf;
+            test.termCond = test.insts[0].result;
+            test.termTarget = header + 1;
+            test.termTarget2 = header + 2;
+
+            auto& body = fn.blocks[static_cast<size_t> (header + 1)];
+            body.term = YdspIrTerm::branch;
+            body.termTarget = header;
+
+            YdspIrLoop loop;
+            loop.id = static_cast<int> (fn.loops.size());
+            loop.headerBlock = header;
+            loop.exitBlock = header + 2;
+            loop.induction = test.insts[0].a;
+            loop.bound = { kind, kind == YdspLoopBoundKind::blockSize ? 0 : 4 };
+            fn.loops.push_back (loop);
+        }
+
+        optimizer.loopFusion (fn);
+
+        // `blockSize - 4` iterations may be none, and the exit still reads the level
+        EXPECT_EQ (kind == YdspLoopBoundKind::blockSize ? 1u : 2u, fn.loops.size());
+
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
+                if (inst.op == YdspIrOp::loadStateF)
+                    EXPECT_EQ (slot, inst.a);
+    }
+}
+
 //==============================================================================
 // Algebraic simplification
 //==============================================================================
@@ -2491,6 +2581,39 @@ TEST (YdspOptimizerTests, DoesNotIfConvertABodyThatTouchesMemory)
 
     // The sample-loop header and source condition remain branchy.
     EXPECT_EQ (2, branches);
+}
+
+TEST (YdspOptimizerTests, DoesNotIfConvertABodyThatOverwritesItsConditionFirst)
+{
+    // `if (gate) { gate = false; level = 1.0; }`, and the same with the two assignments swapped
+    for (const bool clearsFirst : { true, false })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+
+        YdspIrFunction fn;
+        fn.valueTypes = {
+            YdspValueType::boolType,    // 0: the gate, which is the condition too
+            YdspValueType::float32Type, // 1: the level
+            YdspValueType::boolType,    // 2: false
+            YdspValueType::float32Type  // 3: one
+        };
+
+        fn.blocks.resize (3);
+        fn.blocks[0].term = YdspIrTerm::branchIf;
+        fn.blocks[0].termCond = 0;
+        fn.blocks[0].termTarget = 1;
+        fn.blocks[0].termTarget2 = 2;
+
+        fn.blocks[1].insts = { { YdspIrOp::movB, 0, 2 }, { YdspIrOp::movF, 1, 3 } };
+        if (! clearsFirst)
+            std::swap (fn.blocks[1].insts[0], fn.blocks[1].insts[1]);
+
+        // The level's select would read the gate that the body has just cleared
+        EXPECT_EQ (! clearsFirst, optimizer.ifConversion (fn));
+        EXPECT_EQ (clearsFirst ? YdspIrTerm::branchIf : YdspIrTerm::fallthrough, fn.blocks[0].term);
+        EXPECT_EQ (clearsFirst ? 2u : 0u, fn.blocks[1].insts.size());
+    }
 }
 
 TEST (YdspOptimizerTests, HoistsInnerLoopInvariantWorkIntoItsOwnPreheader)
@@ -5190,6 +5313,35 @@ TEST (YdspOptimizerTests, DeadCodeEliminationRemovesUnusedRoundingAndInverseHype
     }
 }
 
+TEST (YdspOptimizerTests, DeadCodeEliminationRemovesUnusedConversionsSignCopiesAndWraps)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    YdspIrFunction fn;
+    fn.valueTypes = {
+        YdspValueType::float32Type, // 0 to 3: what the instructions read
+        YdspValueType::float64Type,
+        YdspValueType::int32Type,
+        YdspValueType::int64Type,
+        YdspValueType::float64Type, // 4 to 8: their unused results
+        YdspValueType::float32Type,
+        YdspValueType::int32Type,
+        YdspValueType::float32Type,
+        YdspValueType::int32Type
+    };
+    fn.blocks.resize (1);
+    fn.blocks[0].insts = {
+        ydspInst (YdspIrOp::extF, 4, 0),
+        ydspInst (YdspIrOp::truncF, 5, 1),
+        ydspInst (YdspIrOp::truncI, 6, 3),
+        ydspInst (YdspIrOp::copysignF, 7, 0, 0),
+        ydspInst (YdspIrOp::wrapI, 8, 2, 2)
+    };
+
+    EXPECT_TRUE (optimizer.deadCodeElimination (fn));
+    EXPECT_TRUE (fn.blocks[0].insts.empty());
+}
+
 TEST (YdspOptimizerTests, DeadCodeWorklistPreservesAllDefinitionsOfATerminatorCondition)
 {
     YdspDiagnostics diagnostics;
@@ -7304,6 +7456,85 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesComparisonsAndLogic)
     }
 }
 
+TEST (YdspOptimizerTests, ConstantFoldingReadsBoolsStoredAsIntegers)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    YdspIrFunction fn;
+    fn.valueTypes = {
+        YdspValueType::boolType,    // 0: true
+        YdspValueType::boolType,    // 1: false
+        YdspValueType::int32Type,   // 2: the variable holding true
+        YdspValueType::int32Type,   // 3: the variable holding false
+        YdspValueType::boolType,    // 4: ! true
+        YdspValueType::boolType,    // 5: true && true
+        YdspValueType::boolType,    // 6: false || true
+        YdspValueType::float32Type, // 7: 1.0
+        YdspValueType::float32Type, // 8: 2.0
+        YdspValueType::float32Type  // 9: true ? 1.0 : 2.0
+    };
+    fn.blocks.resize (1);
+
+    auto& instructions = fn.blocks[0].insts;
+    instructions = {
+        ydspInst (YdspIrOp::constB, 0),
+        ydspInst (YdspIrOp::constB, 1),
+        ydspInst (YdspIrOp::movI, 2, 0),
+        ydspInst (YdspIrOp::movI, 3, 1),
+        ydspInst (YdspIrOp::notB, 4, 2),
+        ydspInst (YdspIrOp::andB, 5, 2, 2),
+        ydspInst (YdspIrOp::orB, 6, 3, 2),
+        ydspInst (YdspIrOp::constF, 7),
+        ydspInst (YdspIrOp::constF, 8),
+        ydspInst (YdspIrOp::selectB, 9, 2, 7, 8)
+    };
+    instructions[0].bvalue = true;
+    instructions[7].fvalue = 1.0;
+    instructions[8].fvalue = 2.0;
+
+    ASSERT_TRUE (optimizer.constantFolding (fn));
+    EXPECT_EQ (YdspIrOp::constB, instructions[4].op);
+    EXPECT_FALSE (instructions[4].bvalue);
+    EXPECT_EQ (YdspIrOp::constB, instructions[5].op);
+    EXPECT_TRUE (instructions[5].bvalue);
+    EXPECT_EQ (YdspIrOp::constB, instructions[6].op);
+    EXPECT_TRUE (instructions[6].bvalue);
+    EXPECT_EQ (YdspIrOp::constF, instructions[9].op);
+    EXPECT_EQ (1.0, instructions[9].fvalue);
+}
+
+TEST (YdspOptimizerTests, AlgebraicSimplificationReadsBoolsStoredAsIntegers)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    YdspIrFunction fn;
+    fn.valueTypes.assign (8, YdspValueType::boolType);
+    fn.blocks.resize (1);
+
+    // 0 is unknown, 1 and 2 are variables holding true and false.
+    auto& instructions = fn.blocks[0].insts;
+    instructions = {
+        ydspInst (YdspIrOp::loadParam, 0, 0),
+        ydspInst (YdspIrOp::constI, 1),
+        ydspInst (YdspIrOp::constI, 2),
+        ydspInst (YdspIrOp::andB, 3, 0, 1),
+        ydspInst (YdspIrOp::andB, 4, 0, 2),
+        ydspInst (YdspIrOp::orB, 5, 0, 1),
+        ydspInst (YdspIrOp::orB, 6, 0, 2),
+        ydspInst (YdspIrOp::orB, 7, 1, 0)
+    };
+    instructions[1].ivalue = 1;
+
+    ASSERT_TRUE (optimizer.algebraicSimplification (fn));
+    EXPECT_EQ (YdspIrOp::movB, instructions[3].op);
+    EXPECT_EQ (YdspIrOp::constB, instructions[4].op);
+    EXPECT_FALSE (instructions[4].bvalue);
+    EXPECT_EQ (YdspIrOp::constB, instructions[5].op);
+    EXPECT_TRUE (instructions[5].bvalue);
+    EXPECT_EQ (YdspIrOp::movB, instructions[6].op);
+    EXPECT_EQ (YdspIrOp::orB, instructions[7].op);
+}
+
 TEST (YdspOptimizerTests, ConstantFoldingEvaluatesRemainderClampAndSign)
 {
     YdspDiagnostics diagnostics;
@@ -7673,6 +7904,103 @@ TEST (YdspOptimizerTests, StateArraysOfABlockKernelArePromotedPastTheBlocksNothi
     EXPECT_EQ (YdspIrOp::storeStateArrayF, fn.blocks[6].insts[0].op);
     EXPECT_TRUE (fn.blocks[1].insts.empty());
     EXPECT_TRUE (fn.blocks[5].insts.empty());
+}
+
+TEST (YdspOptimizerTests, MergesHistoriesFedByMergedHistories)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+
+    YdspIrFunction fn;
+    fn.isSampleMode = false;
+
+    // Two histories of two samples, private to the process and starting cleared
+    for (const int base : { 0, 2 })
+        fn.stateArrays.push_back ({ YdspValueType::float32Type, base, 2, {}, {}, false, false, true, true });
+
+    fn.valueTypes = {
+        YdspValueType::int32Type,   // 0: the index of the last sample
+        YdspValueType::int32Type,   // 1: the index of the one before
+        YdspValueType::float32Type, // 2: the input
+        YdspValueType::float32Type, // 3: the last sample of the first history
+        YdspValueType::float32Type, // 4: and the one before
+        YdspValueType::float32Type, // 5: the last sample of the second history
+        YdspValueType::float32Type  // 6: and the one before
+    };
+
+    // Entry, header, body and exit
+    fn.blocks.resize (4);
+    fn.blocks[0].insts = {
+        { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+        { YdspIrOp::constI, 1, -1, -1, -1, -1, 0.0, 1 }
+    };
+    fn.blocks[2].insts = {
+        { YdspIrOp::loadInput, 2, 0, -1, -1, 0 },
+        { YdspIrOp::loadStateArrayF, 3, 0, -1, -1, 0 },
+        { YdspIrOp::loadStateArrayF, 4, 1, -1, -1, 0 },
+        { YdspIrOp::storeStateArrayF, -1, 0, 2, -1, 0 },
+        { YdspIrOp::storeStateArrayF, -1, 1, 3, -1, 0 },
+        { YdspIrOp::loadStateArrayF, 5, 0, -1, -1, 2 },
+        { YdspIrOp::loadStateArrayF, 6, 1, -1, -1, 2 },
+        { YdspIrOp::storeStateArrayF, -1, 0, 2, -1, 2 },
+        { YdspIrOp::storeStateArrayF, -1, 1, 5, -1, 2 }
+    };
+
+    YdspIrLoop loop;
+    loop.id = 0;
+    loop.headerBlock = 1;
+    loop.exitBlock = 3;
+    loop.bound = { YdspLoopBoundKind::blockSize, 0 };
+    fn.loops.push_back (loop);
+
+    optimizer.mergePrivateHistories (fn);
+
+    // The older samples are known to be the same only once the last ones are shared
+    EXPECT_EQ (2, countInst (fn, YdspIrOp::loadStateArrayF));
+    EXPECT_EQ (2, countInst (fn, YdspIrOp::storeStateArrayF));
+}
+
+TEST (YdspOptimizerTests, KeepsHistoriesOfOtherElementTypesSeparate)
+{
+    // Both types number their elements from 0, but only the float32 arrays are private and start cleared
+    for (const auto type : { YdspValueType::float32Type, YdspValueType::float64Type })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+
+        YdspIrFunction fn;
+        fn.isSampleMode = false;
+
+        for (const int base : { 0, 1 })
+        {
+            fn.stateArrays.push_back ({ YdspValueType::float32Type, base, 1, {}, {}, false, false, true, true });
+            fn.stateArrays.push_back ({ YdspValueType::float64Type, base, 1, {} });
+        }
+
+        fn.valueTypes = { YdspValueType::int32Type, type, type, type };
+
+        // Entry, header, body and exit: the body writes the same value to both elements of the type
+        fn.blocks.resize (4);
+        fn.blocks[0].insts = { { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 } };
+        fn.blocks[2].insts = {
+            { YdspIrOp::constF, 1, -1, -1, -1, -1, 1.0 },
+            { YdspIrOp::loadStateArrayF, 2, 0, -1, -1, 0 },
+            { YdspIrOp::storeStateArrayF, -1, 0, 1, -1, 0 },
+            { YdspIrOp::loadStateArrayF, 3, 0, -1, -1, 1 },
+            { YdspIrOp::storeStateArrayF, -1, 0, 1, -1, 1 }
+        };
+
+        YdspIrLoop loop;
+        loop.id = 0;
+        loop.headerBlock = 1;
+        loop.exitBlock = 3;
+        loop.bound = { YdspLoopBoundKind::blockSize, 0 };
+        fn.loops.push_back (loop);
+
+        optimizer.mergePrivateHistories (fn);
+
+        EXPECT_EQ (type == YdspValueType::float32Type ? 1 : 2, countInst (fn, YdspIrOp::storeStateArrayF));
+    }
 }
 
 TEST (YdspOptimizerTests, PromotesIntegerStateArraysAndTheMostAccessedArrayFirst)

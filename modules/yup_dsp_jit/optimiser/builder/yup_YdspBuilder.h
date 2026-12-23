@@ -245,14 +245,31 @@ private:
     void bindStruct (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value);
     void assignLocal (int slot, int value);
 
+    /** Makes the outputs held in `reg`, which is about to change, be read back from their buffer. */
+    void forgetOutputsHeldIn (int reg);
+
+    /** Does the same for every output that `stmt` writes or whose held value it changes. */
+    void forgetOutputsWrittenBy (const YdspStmt& stmt);
+
     //==============================================================================
     // Expressions
 
     int captureValue (const YdspExpr& expr);
     int deferPrevious (const YdspExpr& operand);
-    void flushPreviousStores();
+    void flushPreviousStores (int bodyStart);
+
+    /** Zeroes at the top of the sample body the locals `operand` reads from a block a sample can skip. */
+    void zeroSkippedLocals (const YdspExpr& operand, int bodyStart);
+    bool canSkipBlock (int index, int bodyStart) const;
 
     int lowerExpr (const YdspExpr& expr);
+
+    /** Lowers `expr.children[index]` for use after the children that follow it. */
+    int lowerOperand (const YdspExpr& expr, size_t index);
+
+    /** Returns `value`, or a copy when it is a state register that a function called by `later` writes. */
+    int holdAcross (int value, const YdspExpr& later);
+
     int lowerIdentifier (const String& name, const YdspLocation& location);
     int lowerContext (int offset, YdspValueType type);
     int lowerSampleField (const String& name, int slot);
@@ -495,7 +512,7 @@ private:
 
     struct PreviousStore
     {
-        int slot, reg;
+        int slot, reg, block;
         const YdspExpr* operand;
         decltype (arrayViews) views;
         std::optional<decltype (locals)> scopedLocals;
@@ -510,6 +527,7 @@ private:
         int size = 0;
         int ringBase = -1;
         int writePosition = -1;
+        const YdspExpr* conditionalTap = nullptr; // the first tap, when a sample can skip it
     };
 
     std::vector<SharedInputDelay> sharedInputDelays;

@@ -534,7 +534,7 @@ TEST_F (YdspGeneratedProgramTests, KeepsGainEventsAndMetersAlignedAcrossIrregula
 {
     checkGeneratedGain (YdspPatch::fromGenerated<YdspTestPatch>());
 #if __has_include("YdspAvx2Gain.h")
-    if (asmjit::CpuInfo::host().features().x86().has_avx2())
+    if (const auto& features = asmjit::CpuInfo::host().features().x86(); features.has_avx2() && features.has_fma())
         checkGeneratedGain (YdspPatch::fromGenerated<YdspAvx2Gain>());
 #endif
 }
@@ -813,7 +813,7 @@ TEST_F (YdspGeneratedProgramTests, PackedVoiceStepsRespectSharedInputReleaseAndC
 #if __has_include("YdspAvx2Voices.h")
     const auto wide = YdspPatch::fromGenerated<YdspAvx2Voices>();
     ASSERT_EQ (8, wide.description.kernels.front().batchVoiceWidth);
-    if (asmjit::CpuInfo::host().features().x86().has_avx2())
+    if (const auto& features = asmjit::CpuInfo::host().features().x86(); features.has_avx2() && features.has_fma())
         check (wide.instantiate());
 #endif
 #if YUP_EMSCRIPTEN
@@ -841,6 +841,13 @@ TEST_F (YdspGeneratedProgramTests, FourierTransformOfAnImpulseStartsAfterOneFram
         EXPECT_EQ (i < 64 ? 0.0f : 1.0f, real[i]) << i;
         EXPECT_EQ (0.0f, imaginary[i]) << i;
     }
+
+    // The bins are written before the input is read, also in its own buffer.
+    graph.reset();
+    YdspOutputBuffer shared[] { Span<float> (input), Span<float> (imaginary) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ in, shared, 128 }));
+    for (int i = 0; i < 128; ++i)
+        EXPECT_EQ (i < 64 ? 0.0f : 1.0f, input[i]) << i;
 }
 
 TEST_F (YdspGeneratedProgramTests, InverseFftRemovesFrameMeanAcrossIrregularBlocksAndReset)

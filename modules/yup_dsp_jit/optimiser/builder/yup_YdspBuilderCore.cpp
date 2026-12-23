@@ -261,6 +261,19 @@ bool assignsElementOf (const YdspStmt& stmt, const String& array)
         && stmt.target->children[0]->kind == YdspExprKind::identifier && stmt.target->children[0]->text == array;
 }
 
+// The whole variable, one of its elements or one of its fields.
+bool assignsVariable (const YdspStmt& stmt, const String& name)
+{
+    if (stmt.kind != YdspStmtKind::assign || stmt.target == nullptr)
+        return false;
+
+    const auto* root = stmt.target.get();
+    while (! root->children.empty())
+        root = root->children.front().get();
+
+    return root->text == name;
+}
+
 bool writesArray (const YdspStmt& stmt, const String& array)
 {
     if (stmt.kind == YdspStmtKind::fftStmt || stmt.kind == YdspStmtKind::ifftStmt)
@@ -316,7 +329,7 @@ bool stmtWritesArrayThroughCalls (const YdspStmt& stmt,
                                   const std::vector<YdspFuncDecl>& functions,
                                   std::unordered_set<int>& visited)
 {
-    if (assignsElementOf (stmt, array))
+    if (assignsVariable (stmt, array))
         return true;
 
     bool found = false;
@@ -538,7 +551,7 @@ void YdspIrBuilder::build()
         loadScalarStateRegisters();
         lowerStatements (processor.decl->process->body);
 
-        flushPreviousStores();
+        flushPreviousStores (0);
 
         storeScalarStateRegisters();
     }
@@ -720,9 +733,14 @@ void YdspIrBuilder::buildSampleLoop()
     setTerminator (YdspIrTerm::branchIf, cond, bodyStart, -1);
     currentBlock = bodyStart;
 
+    // The first tap stores the input: one in a branch would miss samples, so lower it up front. Its read is dead code.
+    for (const auto& history : sharedInputDelays)
+        if (history.conditionalTap != nullptr)
+            lowerExpr (*history.conditionalTap);
+
     lowerStatements (processor.decl->process->body);
 
-    flushPreviousStores();
+    flushPreviousStores (bodyStart);
 
     for (const auto& history : sharedInputDelays)
     {
@@ -771,6 +789,7 @@ void YdspIrBuilder::collectSharedInputDelays()
     for (const auto* input : processor.inputStreams)
     {
         std::vector<const YdspExpr*> taps;
+        const YdspExpr* conditionalTap = nullptr;
         int maxDelay = 0;
 
         for (const auto& statement : processor.decl->process->body)
@@ -781,13 +800,13 @@ void YdspIrBuilder::collectSharedInputDelays()
             if (statement->kind == YdspStmtKind::localDecl && statement->name == input->name)
                 break;
 
-            std::vector<const YdspExpr*> pending;
+            std::vector<std::pair<const YdspExpr*, bool>> pending;
             if (statement->value != nullptr)
-                pending.push_back (statement->value.get());
+                pending.emplace_back (statement->value.get(), false);
 
             while (! pending.empty())
             {
-                const auto* expr = pending.back();
+                const auto [expr, conditional] = pending.back();
                 pending.pop_back();
 
                 if (expr->kind != YdspExprKind::unary && expr->kind != YdspExprKind::binary
@@ -801,13 +820,17 @@ void YdspIrBuilder::collectSharedInputDelays()
                     const auto amount = expr->children[1]->integer;
                     if (amount > 0 && amount <= 65536)
                     {
+                        if (taps.empty() && conditional)
+                            conditionalTap = expr;
                         taps.push_back (expr);
                         maxDelay = std::max (maxDelay, static_cast<int> (amount));
                     }
                 }
 
-                for (const auto& child : expr->children)
-                    pending.push_back (child.get());
+                // In the order they are lowered, since the first tap is the one that stores the input.
+                const bool branches = expr->kind == YdspExprKind::ternary || expr->op == YdspOperator::andL || expr->op == YdspOperator::orL;
+                for (size_t i = expr->children.size(); i-- > 0;)
+                    pending.emplace_back (expr->children[i].get(), conditional || (branches && i > 0));
             }
         }
 
@@ -815,7 +838,7 @@ void YdspIrBuilder::collectSharedInputDelays()
             continue;
 
         const auto index = sharedInputDelays.size();
-        sharedInputDelays.push_back ({ static_cast<int> (std::bit_ceil (static_cast<unsigned> (maxDelay + 1))) });
+        sharedInputDelays.push_back ({ static_cast<int> (std::bit_ceil (static_cast<unsigned> (maxDelay + 1))), -1, -1, conditionalTap });
         for (const auto* tap : taps)
             sharedInputDelayTaps.emplace (tap, index);
     }
@@ -905,6 +928,7 @@ void YdspIrBuilder::writeHiddenSlot (int slot, int reg, int value, YdspValueType
     if (fn.isSampleMode)
     {
         emitInst ({ moveOpcodeFor (type), reg, value });
+        forgetOutputsHeldIn (reg);
         return;
     }
 

@@ -487,8 +487,9 @@ graph Instrument {
 Each note-on fills a 2048-sample ring with velocity-scaled noise. The
 Karplus-Strong loop reads a fractional delay and feeds a low-pass filtered
 copy back at less than unity gain. Higher `damping` (0 to 0.9) darkens the
-tone. `decay` (0.1 to 8 seconds) sets the nominal time to lose 60 dB;
-`mute` (0.02 to 1 second) applies an additional fade on note-off.
+tone without changing the pitch. `decay` (0.1 to 8 seconds) sets the nominal
+time to lose 60 dB; `mute` (0.02 to 1 second) applies an additional fade on
+note-off.
 
 Pitch bend and mod-wheel vibrato move the read tap. The delay saturates
 at 2 and 2040 samples, so very low notes stop tracking below roughly

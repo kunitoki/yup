@@ -61,6 +61,9 @@ public:
     /** Makes a name resolve to a meter, which a host then sees under that name. */
     void setMeterName (const String& name, int slot);
 
+    /** Adds a meter that reads the bytes of another one, for a host to see under a second name. */
+    void addMeterAlias (const String& name, int slot);
+
     /** Creates the snapshots, once every parameter and meter is added. */
     void finishBuilding();
 
@@ -179,6 +182,7 @@ private:
         std::vector<YdspValueType> types;
         std::unordered_map<String, int> slotsByName;
         std::unique_ptr<std::atomic<uint64>[]> snapshots;
+        bool hasAliases = false;
     };
 
     struct Update

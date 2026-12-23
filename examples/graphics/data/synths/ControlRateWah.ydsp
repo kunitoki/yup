@@ -47,7 +47,8 @@ processor Wah {
 
         float k = 1.0 - exp (-6.283185307 * cutoff / sampleRate);
 
-        float driven = in + resonance * z2;
+        // Feeding back the band between the two poles resonates at the cutoff, with Q = 0.5 / (1 - resonance).
+        float driven = in + 2.0 * resonance * (z1 - z2);
         z1 = z1 + k * (driven - z1);
         z2 = z2 + k * (z1 - z2);
 

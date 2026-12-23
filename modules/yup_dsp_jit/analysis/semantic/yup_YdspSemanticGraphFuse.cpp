@@ -94,16 +94,17 @@ bool buildRenameMap (FusionMember& member,
         || outputNames.size() != member.analyzed->outputStreams.size())
         return false;
 
+    auto& [values, callees] = member.renames;
     bool ok = true;
 
-    const auto add = [&member, &ok] (const String& from, const String& to)
+    const auto add = [&ok] (YdspRenameMap::Names& names, const String& from, const String& to)
     {
         if (from.isEmpty())
             return;
 
-        const auto existing = member.renames.find (from);
+        const auto existing = names.find (from);
 
-        if (existing != member.renames.end())
+        if (existing != names.end())
         {
             if (existing->second != to)
                 ok = false;
@@ -111,29 +112,29 @@ bool buildRenameMap (FusionMember& member,
             return;
         }
 
-        member.renames[from] = to;
+        names[from] = to;
     };
 
     for (size_t s = 0; s < member.analyzed->inputStreams.size(); ++s)
-        add (member.analyzed->inputStreams[s]->name, inputNames[s]);
+        add (values, member.analyzed->inputStreams[s]->name, inputNames[s]);
 
     for (size_t s = 0; s < member.analyzed->outputStreams.size(); ++s)
-        add (member.analyzed->outputStreams[s]->name, outputNames[s]);
+        add (values, member.analyzed->outputStreams[s]->name, outputNames[s]);
 
     for (const auto* param : member.analyzed->inputValues)
-        add (param->name, member.prefix + "v_" + param->name);
+        add (values, param->name, member.prefix + "v_" + param->name);
 
     for (const auto* meter : member.analyzed->outputValues)
-        add (meter->name, member.prefix + "m_" + meter->name);
+        add (values, meter->name, member.prefix + "m_" + meter->name);
 
     for (const auto* state : member.analyzed->states)
-        add (state->name, member.prefix + "s_" + state->name);
+        add (values, state->name, member.prefix + "s_" + state->name);
 
     for (const auto& function : member.decl->functions)
-        add (function.name, member.prefix + "f_" + function.name);
+        add (callees, function.name, member.prefix + "f_" + function.name);
 
     for (const auto& structDecl : member.decl->structs)
-        add (structDecl.name, member.prefix + "t_" + structDecl.name);
+        add (callees, structDecl.name, member.prefix + "t_" + structDecl.name);
 
     std::vector<String> locals;
 
@@ -150,7 +151,7 @@ bool buildRenameMap (FusionMember& member,
             collectDeclaredNames (*statement, locals);
 
     for (const auto& local : locals)
-        add (local, member.prefix + "l_" + local);
+        add (values, local, member.prefix + "l_" + local);
 
     return ok;
 }
@@ -935,15 +936,10 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
             renamesOk = buildRenameMap (members[m], inNames, outNames);
         }
 
+        // Nothing is spliced yet, so the members stay separate nodes and a cycle
+        // of them runs one frame at a time.
         if (! inputsValid || ! renamesOk)
-        {
-            if (inFeedback (component.front()))
-            {
-                error (members.front().decl->location, "Cannot fuse the inputs or local names in this feedback cycle");
-                return;
-            }
             continue;
-        }
 
         // ---- Synthesize the fused processor ----
         auto fused = std::make_unique<YdspProcessorDecl>();
@@ -1000,7 +996,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
                 YdspEndpointDecl endpoint;
                 endpoint.kind = YdspEndpointKind::inputParameter;
                 endpoint.type = source->type;
-                endpoint.name = ydspRenamedTo (member.renames, source->name);
+                endpoint.name = ydspRenamedTo (member.renames.values, source->name);
                 endpoint.location = source->location;
                 endpoint.annotations = source->annotations;
 
@@ -1021,7 +1017,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
                 YdspEndpointDecl endpoint;
                 endpoint.kind = YdspEndpointKind::outputParameter;
                 endpoint.type = source->type;
-                endpoint.name = ydspRenamedTo (member.renames, source->name);
+                endpoint.name = ydspRenamedTo (member.renames.values, source->name);
                 endpoint.location = source->location;
                 endpoint.annotations = source->annotations;
 
@@ -1037,12 +1033,12 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
             for (const auto& structDecl : member.decl->structs)
             {
                 YdspStructDecl copy;
-                copy.name = ydspRenamedTo (member.renames, structDecl.name);
+                copy.name = ydspRenamedTo (member.renames.callees, structDecl.name);
                 copy.location = structDecl.location;
                 copy.fields = structDecl.fields; // field names belong to the type
                 for (auto& field : copy.fields)
                     if (field.structName.isNotEmpty())
-                        field.structName = ydspRenamedTo (member.renames, field.structName);
+                        field.structName = ydspRenamedTo (member.renames.callees, field.structName);
                 fused->structs.push_back (std::move (copy));
             }
 
@@ -1050,11 +1046,11 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
             {
                 YdspStateDecl copy;
                 copy.type = state->type;
-                copy.name = ydspRenamedTo (member.renames, state->name);
+                copy.name = ydspRenamedTo (member.renames.values, state->name);
                 copy.vectorWidth = state->vectorWidth;
                 copy.arraySize = state->arraySize;
                 copy.arraySizeName = state->arraySizeName; // a program constant, not ours
-                copy.structName = ydspRenamedTo (member.renames, state->structName);
+                copy.structName = ydspRenamedTo (member.renames.callees, state->structName);
                 copy.location = state->location;
                 copy.annotations = state->annotations;
 
@@ -1165,18 +1161,12 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fu
         }
 
         // ---- Analyze it, and back out cleanly if it does not hold up ----
+        // A helper that reads a stream directly fails here once the stream is a local.
         const auto marker = diagnostics.mark();
         auto analyzedFused = analyzeProcessor (*fused);
 
         if (analyzedFused == nullptr || diagnostics.hasErrors())
         {
-            if (inFeedback (component.front()))
-            {
-                error (members.front().decl->location, "Cannot synthesize a sample kernel for this feedback cycle");
-                return;
-            }
-
-            jassertfalse;
             diagnostics.rollbackTo (marker);
             continue;
         }

@@ -513,6 +513,13 @@ void YdspSemanticAnalyzer::analyzeConnectionsForm (const YdspGraphDecl& decl, Yd
             continue;
         }
 
+        // Every stream connection is handled above.
+        if (connection.delaySamples > 0 && sourceKind == destKind)
+        {
+            error (connection.location, "An inline delay is not supported on a parameter connection");
+            continue;
+        }
+
         if (sourceKind == YdspEndpointKind::inputParameter && destKind == YdspEndpointKind::inputParameter)
         {
             YdspAnalyzedValueEdge edge;
@@ -686,6 +693,9 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
         // 1. declared node instance or parallel array
         if (const auto it = nodeIndexByName.find (expr.text); it != nodeIndexByName.end())
         {
+            if (! expr.overrides.empty())
+                error (expr.location, "Node '" + expr.text + "' is already declared: set its parameters in its declaration");
+
             const auto array = arraySizes.find (expr.text);
             const int count = array == arraySizes.end() ? 1 : array->second;
             for (int i = 0; i < count; ++i)
@@ -723,6 +733,7 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
             node.processor = processor.decl;
             node.rateMultiplier = 1;
             node.rateDivider = 1;
+            node.latencySamples = static_cast<int> (graphRateLatency (processor, node));
 
             for (const auto* paramEndpoint : processor.inputValues)
             {
@@ -758,6 +769,9 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
         const auto bus = decl.streamWidths.find (expr.text);
         const int channels = bus == decl.streamWidths.end() ? 1 : bus->second;
         const auto first = channels == 1 ? expr.text : expr.text + "[0]";
+
+        if (! expr.overrides.empty() && (graphInputByName.contains (first) || graphOutputByName.contains (first)))
+            error (expr.location, "Stream '" + expr.text + "' has no parameters to set");
 
         // 3. graph input stream
         if (const auto it = graphInputByName.find (first); it != graphInputByName.end())
@@ -1188,17 +1202,7 @@ void YdspSemanticAnalyzer::analyzeAlgebraForm (const YdspGraphDecl& decl,
         }
 
         for (const auto& [input, output] : root.identityRoutes)
-        {
-            YdspAnalyzedEdge edge;
-            edge.srcNode = -1;
-            edge.srcStream = input;
-            edge.dstNode = -1;
-            edge.dstStream = output;
-            graph.edges.push_back (edge);
-        }
-
-        validateConnectivity (decl, graph);
-        return;
+            root.wires.push_back ({ makeGraphInputTerminal (input), makeGraphOutputTerminal (output), 0 });
     }
 
     for (const auto& wire : root.wires)

@@ -187,7 +187,7 @@ own sample rate and 1..16 equal channels of 1..65536 frames:
 Limits: 4 MiB request, integer sample rate 1..384000 Hz, 1..4096 frames
 per block, 65536 frames total, 4096 events subject to runtime queue limits,
 and up to 16 streams per direction and 16 event inputs. Only float32 audio
-is returned. This command does not supply transport snapshots.
+is returned.
 
 ## Generated C
 
@@ -207,7 +207,7 @@ runs them; `yup_add_ydsp_patch` invokes this mode when building.
 | Option | Effect |
 | --- | --- |
 | `--main NAME` | Of a project: the processor or graph to generate, in the place of its `main`. |
-| `--c11-target portable\|avx2` | Four lanes by default. `avx2` allows eight lanes and requires compiling the C file for x86-64 with `-mavx2` or `/arch:AVX2`. No runtime CPU detection. |
+| `--c11-target portable\|avx2` | Four lanes by default. `avx2` allows eight lanes and requires compiling the C file for x86-64 with `-mavx2 -mfma` (`-mavx2` alone for CPUs without FMA) or `/arch:AVX2`. No runtime CPU detection. |
 | `--no-fast-math` | Strict numerics, as `fastMath = false` for the JIT. Fast math is on by default, as it is for playback. |
 | `--trace` | Keeps `trace` statements recording. |
 | `--no-vector-math` | Keeps loops calling a transcendental scalar, for targets built without `sleef_library` (WebAssembly, iOS). |
@@ -353,8 +353,9 @@ when they contain errors. Standalone processor and function libraries receive
 semantic validation without requiring a graph or generating executable code.
 Bundle compilation and playback still require an executable entry point.
 
-Library clients can supply unsaved file contents using
-`YdspCompileOptions::sourceOverrides`, keyed by absolute paths.
+Library clients get the same checks from `YdspCompiler::validate()` for a source
+and `validateProject()` for a project. They can supply unsaved file contents
+using `YdspCompileOptions::sourceOverrides`, keyed by absolute paths.
 
 ## VS Code playback workflow
 
@@ -411,7 +412,8 @@ then run:
   JIT, the generated text, and what the kernels are written with.
 - `python3 cmake/tools/ydsp_compiler/tests/test_cli.py /absolute/path/to/yup_dsp_compiler`
   for bundle CLI, `graph`, `generate`, invalid arguments, standalone `--hotreload`, and
-  LSP framing, ranges, unsaved imports, semantic tokens and signature help.
+  LSP framing, ranges, unsaved imports, semantic tokens and signature help. CI
+  also runs it on macOS, Linux and Windows.
 - The VS Code extension's TypeScript build, then open a source and manifest,
   introduce an imported-file error, and verify Problems and its caret range.
 - On hardware: enumerate devices, play a generator and an audio-input effect,

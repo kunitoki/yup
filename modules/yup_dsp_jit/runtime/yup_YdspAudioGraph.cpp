@@ -492,7 +492,11 @@ Result YdspAudioGraph::prepare (double sampleRate, int maxBlockSize, int maxEven
 
     hasMixedGraphOutputs = std::find (graphOutputDirect.begin(), graphOutputDirect.end(), false) != graphOutputDirect.end();
 
-    directStreamOrder = nodes.size() == 1 && nodes.front().voiceCount == 1 && ! hasMixedGraphOutputs && isolatedOutputs.empty();
+    // One single-voice node that writes every output itself is one kernel
+    // call. Any other shape reads an input after some output was written.
+    isSingleKernel = nodes.size() == 1 && nodes.front().voiceCount == 1 && nodes.front().feedbackRegion < 0 && ! hasMixedGraphOutputs;
+
+    directStreamOrder = isSingleKernel;
     if (directStreamOrder)
     {
         const auto& node = nodes.front();
@@ -962,11 +966,15 @@ YdspProcessResult YdspAudioGraph::processInternal (const YdspProcessRequest& req
         return YdspProcessResult::notPrepared;
 #endif
 
-    const bool isolateOutputs = ! isolatedOutputs.empty() && outputsOverlapInputs (inputs, outputs, blockSize);
+    const bool isolateOutputs = ! isolatedOutputs.empty() && needsOutputIsolation (inputs, outputs, blockSize);
     if (isolateOutputs)
     {
         copyOutputs (isolatedOutputs, outputs, blockSize);
         outputs = isolatedOutputs;
+
+        if (directStreamOrder)
+            for (size_t o = 0; o < outputs.size(); ++o)
+                nodes.front().runtimeOutputs[o] = const_cast<void*> (detail::getStreamBufferView (outputs[o]).data);
     }
 
     const ScopedValueSetter packetOutput (eventRouter.umpOut, request.umpOut);

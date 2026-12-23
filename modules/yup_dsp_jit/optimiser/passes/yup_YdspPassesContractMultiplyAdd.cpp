@@ -383,6 +383,7 @@ void YdspOptimizer::parallelizeEnvelope (YdspIrFunction& fn)
                 parallel[offset] = { Op::subF, sub, complement.a, coefficient };
                 parallel[offset + 1] = { Op::mulF, mul, first.a, inputFirst ? sub : coefficient };
                 parallel[offset + 2] = { second.op, fused ? result : product, second.a, inputFirst ? coefficient : sub, fused ? mul : -1 };
+                parallel[offset + 2].isContraction = second.isContraction;
                 if (! fused)
                     parallel[offset + 3] = { Op::addF, result, mul, product };
             };

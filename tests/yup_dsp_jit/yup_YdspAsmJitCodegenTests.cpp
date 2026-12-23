@@ -1705,6 +1705,76 @@ TEST (YdspAsmJitCodegenTests, FloatSelectsFusedWithFloatComparisonsKeepTheirResu
             }
 }
 
+TEST (YdspAsmJitCodegenTests, FloatBranchesFusedWithComparisonsKeepTheirResult)
+{
+    const auto run = [] (YdspIrOp op, int whenTrue, auto a, auto b)
+    {
+        const auto type = std::is_same_v<decltype (a), double> ? YdspValueType::float64Type : YdspValueType::float32Type;
+
+        YdspIrFunction fn;
+        fn.name = "FloatBranch";
+        (type == YdspValueType::float64Type ? fn.float64ArrayElements : fn.float32ArrayElements) = 3;
+        fn.valueTypes = { YdspValueType::int32Type, type, type, YdspValueType::boolType, type, type };
+        fn.blocks.resize (4);
+        fn.blocks[0].insts = {
+            { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+            { YdspIrOp::loadStateArrayF, 1, 0, -1, -1, 0 },
+            { YdspIrOp::loadStateArrayF, 2, 0, -1, -1, 1 },
+            { op, 3, 1, 2 },
+        };
+        fn.blocks[0].term = YdspIrTerm::branchIf;
+        fn.blocks[0].termCond = 3;
+        fn.blocks[0].termTarget = whenTrue;
+        fn.blocks[0].termTarget2 = 3 - whenTrue;
+
+        // Blocks 1 and 2 store their own index
+        fn.blocks[1].insts = {
+            { YdspIrOp::constF, 4, -1, -1, -1, -1, 1.0 },
+            { YdspIrOp::storeStateArrayF, -1, 0, 4, -1, 2 },
+        };
+        fn.blocks[1].term = YdspIrTerm::branch;
+        fn.blocks[1].termTarget = 3;
+        fn.blocks[2].insts = {
+            { YdspIrOp::constF, 5, -1, -1, -1, -1, 2.0 },
+            { YdspIrOp::storeStateArrayF, -1, 0, 5, -1, 2 },
+        };
+
+        YdspDiagnostics diagnostics;
+        asmjit::JitRuntime runtime;
+        const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
+        EXPECT_NE (nullptr, compiled) << diagnostics.toString();
+
+        std::vector<decltype (a)> state { a, b, 0 };
+        if (compiled != nullptr)
+        {
+            YdspKernelContext ctx;
+            ctx.numSamples = 1;
+            ctx.state = state.data();
+            ctx.stateArrays = state.data();
+            compiled (&ctx);
+        }
+
+        return static_cast<int> (state[2]) == whenTrue;
+    };
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const auto op : { YdspIrOp::ltF, YdspIrOp::leF, YdspIrOp::gtF, YdspIrOp::geF, YdspIrOp::eqF, YdspIrOp::neF })
+        for (const auto [a, b] : { std::pair { 1.0f, 2.0f }, { 2.0f, 1.0f }, { 1.0f, 1.0f }, { nan, 1.0f }, { 1.0f, nan }, { nan, nan } })
+        {
+            const bool expected = (op == YdspIrOp::ltF && a < b) || (op == YdspIrOp::leF && a <= b)
+                               || (op == YdspIrOp::gtF && a > b) || (op == YdspIrOp::geF && a >= b)
+                               || (op == YdspIrOp::eqF && a == b) || (op == YdspIrOp::neF && a != b);
+
+            // The branch is inverted when the block of a true comparison comes next
+            for (const int whenTrue : { 1, 2 })
+            {
+                SCOPED_TRACE (String (static_cast<int> (op)) + ": " + String (a) + " ? " + String (b) + " to " + String (whenTrue));
+                EXPECT_EQ (expected, run (op, whenTrue, a, b));
+                EXPECT_EQ (expected, run (op, whenTrue, static_cast<double> (a), static_cast<double> (b)));
+            }
+        }
+}
+
 TEST (YdspAsmJitCodegenTests, FloatSelectsOnIntegerConditionsKeepTheirResult)
 {
     bool hostAvx = false;

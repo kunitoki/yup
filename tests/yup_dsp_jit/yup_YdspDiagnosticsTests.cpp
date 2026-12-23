@@ -351,6 +351,23 @@ TEST (YdspJitDiagnosticsTests, ClearingSourceThenToString)
     EXPECT_TRUE (s2.contains ("error"));
 }
 
+TEST (YdspJitDiagnosticsTests, ReportsEndpointsAndStatesNamedLikeBuiltInConstants)
+{
+    YdspCompiler compiler;
+    EXPECT_TRUE (compiler.compile (R"YDSP(
+        processor P {
+            input stream pi; output stream out;
+            state float e;
+            process { e = pi; out = e; }
+        }
+        graph G { input stream in; output stream out; node p = P; connection { in -> p.pi; p.out -> out; } }
+    )YDSP").failed());
+
+    const auto errors = compiler.getDiagnostics().toString();
+    EXPECT_TRUE (errors.contains ("Endpoint 'pi' conflicts with a built-in constant")) << errors;
+    EXPECT_TRUE (errors.contains ("State 'e' conflicts with a built-in constant")) << errors;
+}
+
 //==============================================================================
 // YdspExecutionReportTests
 //==============================================================================

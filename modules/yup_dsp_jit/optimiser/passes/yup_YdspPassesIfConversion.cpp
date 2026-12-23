@@ -409,6 +409,13 @@ bool YdspOptimizer::ifConversion (YdspIrFunction& fn, bool speculateLoopInvarian
         if (body.insts.empty() || body.insts.size() > maxSpeculatedInstructions)
             continue;
 
+        // Every select reads the condition again, so only the last instruction may overwrite it.
+        if (std::any_of (body.insts.begin(), body.insts.end() - 1, [&fn, c] (const YdspIrInst& inst)
+        {
+            return inst.result == fn.blocks[c].termCond;
+        }))
+            continue;
+
         if (! std::all_of (body.insts.begin(), body.insts.end(), [&fn, thenIndex] (const YdspIrInst& inst)
         {
             return isSpeculatable (inst.op)

@@ -340,6 +340,13 @@ class YdspRingBoundsProof
                 collectAssigned (*child, names);
     }
 
+    /** Records that a call always returns one of its arguments. */
+    void selectArgument (const YdspExpr& call, int argument)
+    {
+        if (recordsProofs)
+            selectedArgument[&call] = argument;
+    }
+
     Range evaluate (const YdspExpr& expr, const Environment& env)
     {
         if (expr.kind == YdspExprKind::ternary && expr.children.size() == 3)
@@ -352,12 +359,22 @@ class YdspRingBoundsProof
         }
         if (expr.kind == YdspExprKind::call && expr.text == "select" && expr.children.size() == 3)
         {
-            evaluate (*expr.children[0], env);
+            // Both arguments are computed whatever the condition says: it only
+            // bounds the one that becomes the result.
+            if (recordsProofs)
+                for (const auto& child : expr.children)
+                    evaluate (*child, env);
+
+            const ScopedValueSetter resultOnly (recordsProofs, false);
             auto yes = env, no = env;
             refine (yes, *expr.children[0], true);
             refine (no, *expr.children[0], false);
             return mergeRanges (evaluate (*expr.children[1], yes), evaluate (*expr.children[2], no));
         }
+
+        // The operand runs at the end of the sample, when its variables may have changed.
+        if (expr.kind == YdspExprKind::prev || (expr.kind == YdspExprKind::call && expr.text == "mem"))
+            return {};
 
         std::vector<Range> args;
         for (const auto& child : expr.children)
@@ -383,7 +400,7 @@ class YdspRingBoundsProof
         if (expr.kind == YdspExprKind::index && args.size() == 2 && expr.children[0]->kind == YdspExprKind::identifier)
         {
             const auto array = arrays.find (expr.children[0]->text);
-            if (array != arrays.end() && args[1].integer && args[1].iLower >= 0 && args[1].iUpper < array->second)
+            if (recordsProofs && array != arrays.end() && args[1].integer && args[1].iLower >= 0 && args[1].iUpper < array->second)
                 accesses.insert (&expr);
 
             const auto elemRange = arrayElementRanges.find (expr.children[0]->text);
@@ -466,7 +483,8 @@ class YdspRingBoundsProof
 
                     if (ok && resLo >= typeMin && resHi <= typeMax)
                     {
-                        arithmetic.insert (&expr);
+                        if (recordsProofs)
+                            arithmetic.insert (&expr);
                         return intRange (resLo, resHi, isWide);
                     }
 
@@ -523,7 +541,7 @@ class YdspRingBoundsProof
         {
             if (args[0].integer && args[0].iLower >= 0 && args[0].iUpper < length)
             {
-                selectedArgument[&expr] = 0;
+                selectArgument (expr, 0);
                 return intRange (args[0].iLower, args[0].iUpper);
             }
             return intRange (0, length - 1);
@@ -534,9 +552,9 @@ class YdspRingBoundsProof
             {
                 const bool isWide = args[0].wide || args[1].wide;
                 if (args[0].iUpper <= args[1].iLower)
-                    selectedArgument[&expr] = expr.text == "min" ? 0 : 1;
+                    selectArgument (expr, expr.text == "min" ? 0 : 1);
                 else if (args[1].iUpper <= args[0].iLower)
-                    selectedArgument[&expr] = expr.text == "min" ? 1 : 0;
+                    selectArgument (expr, expr.text == "min" ? 1 : 0);
                 return expr.text == "min"
                            ? intRange (std::min (args[0].iLower, args[1].iLower), std::min (args[0].iUpper, args[1].iUpper), isWide)
                            : intRange (std::max (args[0].iLower, args[1].iLower), std::max (args[0].iUpper, args[1].iUpper), isWide);
@@ -558,7 +576,7 @@ class YdspRingBoundsProof
             {
                 const bool isWide = args[0].wide || args[1].wide || args[2].wide;
                 if (args[1].iUpper <= args[0].iLower && args[0].iUpper <= args[2].iLower)
-                    selectedArgument[&expr] = 0;
+                    selectArgument (expr, 0);
                 return intRange (std::min (std::max (args[0].iLower, args[1].iLower), args[2].iLower),
                                  std::min (std::max (args[0].iUpper, args[1].iUpper), args[2].iUpper),
                                  isWide);
@@ -661,7 +679,8 @@ class YdspRingBoundsProof
                 // can safely use `boundedFloatToInt`.
                 if (args[0].fLower >= 0.0 && args[0].fUpper <= maxSafe)
                 {
-                    casts.insert (&expr);
+                    if (recordsProofs)
+                        casts.insert (&expr);
                     return intRange (0, static_cast<int64_t> (std::trunc (args[0].fUpper)), false);
                 }
 
@@ -1132,6 +1151,7 @@ private:
     Environment stateRanges;
     std::unordered_map<String, int> arrays;
     std::unordered_map<String, Range> arrayElementRanges;
+    bool recordsProofs = true;
 };
 
 } // namespace detail

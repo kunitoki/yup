@@ -131,6 +131,7 @@ private:
 
     [[nodiscard]] bool resolveStructField (const YdspExpr& base, const String& fieldName, const YdspStateDecl*& outState, const YdspStructField*& outField);
     [[nodiscard]] bool resolveLoopBound (const YdspExpr& expr, YdspLoopBound& out) const;
+    [[nodiscard]] const YdspConstValue* findConstant (const String& name, const YdspLocation& location) const;
     [[nodiscard]] double constantValue (const YdspExpr& expr) const;
     [[nodiscard]] bool tryConstantFold (const YdspExpr& expr, double& out) const;
     [[nodiscard]] bool tryIntegerLiteral (const YdspExpr& expr, int64_t& out) const;
@@ -152,7 +153,9 @@ private:
 
     YdspDiagnostics& diagnostics;
 
+    // Keyed 'alias.name' when imported, 'source:name' when declared by the source that uses it.
     std::unordered_map<String, YdspConstValue> programConstants;
+    String mainSourceId; // Empty when nothing is imported.
     const YdspProcessorDecl* typeScope = nullptr;
     std::unordered_map<String, YdspSymbolInfo> symbols;
     std::vector<std::vector<String>> localScopes;
@@ -169,6 +172,10 @@ private:
     std::vector<int>* currentCallees = nullptr;
     const YdspFuncDecl* currentFunction = nullptr;
     bool functionAccessesStreams = false;
+    bool functionUsesHiddenState = false;
+    bool functionLoopsOverBlock = false;
+    bool functionHasSideEffects = false;
+    std::vector<std::pair<const YdspAnalyzedFunc*, YdspLocation>> callsInLoops;
 
     const YdspEventShapeDesc* currentEventShape = nullptr;
 

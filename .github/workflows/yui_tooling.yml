@@ -2,27 +2,13 @@
 # tool of cmake/tools/yui_tool, natively and built for the web, and the VSCode extension of
 # modules/yup_gui_markup/tools/vscode-yui that runs it.
 #
-# It runs when the tooling changes, or one of the modules whose types, properties and documents it tells about.
-# deploy_vscode.yml calls it to package the extension it publishes, so that what is published was tested.
+# ci.yml calls it when the tooling changes, or one of the modules whose types, properties and documents it tells
+# about: the "paths" of "yui_tooling" in .github/smart_ci_config.json. deploy_vscode.yml calls it to package the
+# extension it publishes, so that what is published was tested.
 
 name: YUI Tooling
 
 on:
-  push:
-    branches-ignore:
-      - gh-pages
-    paths:
-      - .github/workflows/yui_tooling.yml
-      - cmake/tools/yui_tool/**
-      - modules/yup_data_model/**
-      - modules/yup_gui/**
-      - modules/yup_gui_theme/**
-      - modules/yup_gui_widgets/**
-      - modules/yup_gui_code/**
-      - modules/yup_gui_dialogs/**
-      - modules/yup_gui_markup/**
-      - modules/yup_audio_gui/**
-      - modules/yup_renderer/**
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -33,10 +19,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-yui-tooling-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   INSTALL_DEPS: >-

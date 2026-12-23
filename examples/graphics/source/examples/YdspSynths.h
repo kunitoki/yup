@@ -1739,13 +1739,27 @@ private:
     }
 
     //==============================================================================
-    // Prints the asmjit assembly listing of every compiled kernel of the current patch to the console
+    // Prints the assembly listing of every compiled kernel of the current patch to the console. The patch is
+    // compiled again for this, as writing the listing would slow down every normal compilation.
 
     void dumpGeneratedAssembly()
     {
-        auto graph = getCurrentGraph();
-        if (graph == nullptr)
+        if (activeSynthIndex < 0)
             return;
+
+        const auto& source = synthSources[static_cast<size_t> (activeSynthIndex)];
+        yup::YdspCompileOptions options;
+        options.fastMath = source.fastMath;
+        options.emitAssemblyListing = true;
+
+        yup::YdspCompiler compiler;
+        const auto result = compiler.compile (yup::String (source.source), options, source.path);
+        const auto& diagnostics = compiler.getDiagnostics();
+        if (! result.wasOk())
+        {
+            showCompileError (source.displayName() + ": " + diagnostics.toString());
+            return;
+        }
 
         yup::String asmType =
 #if YUP_WASM
@@ -1755,8 +1769,6 @@ private:
 #endif
 
         yup::Logger::outputDebugString ("--- YDSP generated " + asmType + ": " + activeSynthStem() + " ---");
-
-        const auto& diagnostics = graph->getDiagnostics();
 
         for (int i = 0; i < diagnostics.getCount(); ++i)
         {

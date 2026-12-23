@@ -162,8 +162,18 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     }
     returnBlocks.clear();
 
-    // Select chains evaluate both return expressions, including any traced calls.
-    if (hasTerminatingReturns && results == nullptr && traceSites == nullptr)
+    // Functions that call the next one twice double the kernel at every level.
+    const bool tooLarge = valueTypes.size() > YdspInputLimits::maxKernelInstructions;
+    if (tooLarge && ! diagnostics.hasErrors())
+        diagnostics.addError (expr.location, "Inlining the function calls exceeds the maximum of " + String (static_cast<int> (YdspInputLimits::maxKernelInstructions)) + " instructions in processor '" + processor.decl->name + "'");
+
+    const auto coerceReturn = [&] (int value)
+    {
+        return func.returnType == YdspPrimitiveType::boolType ? value : coerceTo (value, toStorageType (func.returnType));
+    };
+
+    // Select chains evaluate both return expressions, including any traced calls or side effects.
+    if (! tooLarge && hasTerminatingReturns && results == nullptr && traceSites == nullptr && ! func.usesHiddenState && ! func.hasSideEffects)
     {
         // A body that is only a chain of `if (c) { return A; } ... return Z;`
         // statements is lowered into nested selects: straight-line IR with no
@@ -181,7 +191,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
                 if (stmt->returnExpr == nullptr)
                     return -1;
 
-                return lowerExpr (*stmt->returnExpr);
+                return coerceReturn (lowerExpr (*stmt->returnExpr));
             }
 
             if (stmt->kind != YdspStmtKind::ifStmt || stmt->elseStmt != nullptr)
@@ -195,7 +205,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
 
             const auto& thenBody = *thenBodyPtr;
             const auto cond = lowerExpr (*stmt->cond);
-            const auto thenValue = lowerExpr (*thenBody[0]->returnExpr);
+            const auto thenValue = coerceReturn (lowerExpr (*thenBody[0]->returnExpr));
             const auto elseValue = self (self, index + 1);
 
             if (elseValue < 0)
@@ -226,12 +236,13 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
         }
     }
 
-    if (! hasTerminatingReturns)
+    if (tooLarge || ! hasTerminatingReturns)
     {
         returnValue = -1;
-        lowerFunctionBody (decl.body);
+        if (! tooLarge)
+            lowerFunctionBody (decl.body);
 
-        const int result = results != nullptr ? results->front() : returnValue >= 0 ? returnValue : emitConstF (0.0);
+        const int result = results != nullptr ? results->front() : returnValue >= 0 ? coerceReturn (returnValue) : emitConstF (0.0);
 
         locals = savedLocals;
         lowerFunctionReturns = savedLowerFunctionReturns;
@@ -244,7 +255,7 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
     }
 
     lowerFunctionReturns = true;
-    returnSlot = func.hasReturnType && results == nullptr ? newValue (toStorageType (func.returnType)) : -1;
+    returnSlot = results == nullptr ? newValue (toStorageType (func.returnType)) : -1;
     returnValue = -1;
     returnBlocks.clear();
 
@@ -289,10 +300,12 @@ int YdspIrBuilder::lowerFunctionCall (const YdspExpr& expr, std::vector<int>* re
 
     currentBlock = functionJoin;
 
-    const int result = results != nullptr ? results->front()
-                     : returnSlot >= 0 ? returnSlot
-                     : returnValue >= 0 ? returnValue
-                                        : emitConstF (0.0);
+    // An early return skips the output writes after it.
+    for (const auto& stmt : decl.body)
+        if (stmt != nullptr)
+            forgetOutputsWrittenBy (*stmt);
+
+    const int result = results != nullptr ? results->front() : returnSlot;
 
     locals = savedLocals;
     lowerFunctionReturns = savedLowerFunctionReturns;

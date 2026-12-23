@@ -568,6 +568,175 @@ TEST_F (YdspProjectTests, NestedLibraryFunctionsGainOuterPrefixWithoutCapturingL
     expectOutput (*direct.getReference(), 1.25f);
 }
 
+TEST_F (YdspProjectTests, FunctionsNamedLikeIntrinsicsReplaceThemInTheirOwnFile)
+{
+    project ("Main", "[Main.ydsp, lib/Math.ydsp]");
+    write ("lib/Math.ydsp", "func clamp (x: float, lo: float, hi: float) : float { return x + lo + hi; } "
+                          "func apply (x: float) : float { return clamp (x, 1.0, 2.0); } "
+                          "func mid (x: float) : float { return lerp (0.0, x, 0.5); }");
+    write ("Main.ydsp", R"YDSP(
+        import lib.Math as math;
+        func lerp (a: float, b: float, t: float) : float { return b; }
+        processor Main {
+            input stream in; output stream out;
+            func floor (x: float) : float { return x * 3.0; }
+            process { out = math.apply (in) + clamp (in, 1.0, 2.0) + lerp (0.0, 4.0, 0.5) + math.mid (in) + floor (in); }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), 3.25f + 1.0f + 4.0f + 0.125f + 0.75f);
+}
+
+TEST_F (YdspProjectTests, ConstantsMayUseThoseOfAnImport)
+{
+    project ("Main", "[Main.ydsp, lib/Outer.ydsp, lib/Inner.ydsp]");
+    write ("lib/Inner.ydsp", "let size = 4;");
+    write ("lib/Outer.ydsp", R"YDSP(
+        import Inner as inner;
+        let half = inner.size / 2;
+        let quarter = half / 2;
+        processor Gain { input stream x; output stream y; process { y = x * float (half * quarter); } }
+    )YDSP");
+    write ("Main.ydsp", R"YDSP(
+        import lib.Outer as lib;
+        let scale = lib.half + lib.inner.size;
+        processor Scale { input stream x; output stream y; process { y = x * float (scale); } }
+        graph Main {
+            input stream x; output stream y;
+            node a = lib.Gain;
+            node b = Scale;
+            connection { x -> a.x; a.y -> b.x; b.y -> y; }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), 0.25f * 2.0f * 6.0f);
+}
+
+TEST_F (YdspProjectTests, ConstantsOfAFileDoNotReachItsImports)
+{
+    project ("Main", "[Main.ydsp, lib/Outer.ydsp, lib/Inner.ydsp]");
+    write ("lib/Inner.ydsp", R"YDSP(
+        processor Voice (count: int = 2) {
+            input stream x; output stream y;
+            input parameter float level = 0.5;
+            state float size = 3.0;
+            process {
+                float step = 0.0;
+                static for i in 0..count { step += float (i + 1); }
+                y = x * level * size + step;
+            }
+        }
+    )YDSP");
+    write ("lib/Outer.ydsp", R"YDSP(
+        import Inner as inner;
+        let size = 100; let level = 101; let step = 102; let count = 103; let i = 104;
+        processor Add { input stream x; output stream y; process { y = x + float (size); } }
+        graph Chain {
+            input stream x; output stream y;
+            node a = inner.Voice;
+            node b = Add;
+            connection { x -> a.x; a.y -> b.x; b.y -> y; }
+        }
+    )YDSP");
+    write ("Main.ydsp", R"YDSP(
+        import lib.Outer as lib;
+        let size = 4; let step = 5; let count = 6; let i = 7;
+        enum level { low, high }
+        processor Scale { input stream x; output stream y; process { y = x * float (size + level.high); } }
+        graph Main {
+            input stream x; output stream y;
+            node a = lib.Chain;
+            node b = Scale;
+            connection { x -> a.x; a.y -> b.x; b.y -> y; }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), (0.25f * 0.5f * 3.0f + 3.0f + 100.0f) * 5.0f);
+}
+
+TEST_F (YdspProjectTests, ImportedConstantsDoNotReplaceTheFieldsOfOtherImports)
+{
+    project ("Main", "[Main.ydsp, lib/Note.ydsp, lib/Voice.ydsp, lib/Outer.ydsp]");
+    write ("lib/Note.ydsp", "let velocity = 100.0; enum level { low, high }");
+    write ("lib/Voice.ydsp", R"YDSP(
+        enum Shape { flat, steep }
+        processor Voice {
+            input stream x; output stream y;
+            struct Level { float high; }
+            struct Note { float velocity; Level level; }
+            func loudness (note: Note): float { return note.velocity + note.level.high; }
+            process { y = loudness (Note (x, Level (x * 2.0))) + float (Shape.steep); }
+        }
+    )YDSP");
+    write ("lib/Outer.ydsp", R"YDSP(
+        import Note as note;
+        import Voice as voice;
+        processor Add { input stream x; output stream y; process { y = x * float (note.level.high) + note.velocity; } }
+        graph Chain {
+            input stream x; output stream y;
+            node a = voice.Voice;
+            node b = Add;
+            connection { x -> a.x; a.y -> b.x; b.y -> y; }
+        }
+    )YDSP");
+    write ("Main.ydsp", R"YDSP(
+        import lib.Note as note;
+        import lib.Outer as lib;
+        processor Scale { input stream x; output stream y; process { y = x * note.velocity; } }
+        graph Main {
+            input stream x; output stream y;
+            node a = lib.Chain;
+            node b = Scale;
+            connection { x -> a.x; a.y -> b.x; b.y -> y; }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), (0.25f + 0.25f * 2.0f + 1.0f + 100.0f) * 100.0f);
+}
+
+TEST_F (YdspProjectTests, EventShapesMayArriveByTwoImports)
+{
+    const String receiver = R"YDSP(
+        processor Receiver {
+            input event bus; output stream y;
+            state float held;
+            event bus (e: Pulse) { held = e.level; }
+            process { y = held; }
+        }
+    )YDSP";
+    project ("Main", "[Main.ydsp, lib/Shapes.ydsp, lib/Sender.ydsp, lib/Receiver.ydsp]");
+    write ("lib/Shapes.ydsp", "event Pulse { float level; }");
+    write ("lib/Sender.ydsp", "import Shapes; processor Sender { input stream x; output event bus; process { emit Pulse (level: x) -> bus; } }");
+    write ("lib/Receiver.ydsp", "import Shapes; " + receiver);
+    write ("Main.ydsp", R"YDSP(
+        import lib.Sender as from;
+        import lib.Receiver as to;
+        graph Main {
+            input stream x; output stream y;
+            node a = from.Sender;
+            node b = to.Receiver;
+            connection { x -> a.x; a.bus -> b.bus; b.y -> y; }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    auto compiled = compiler.compileProject (manifest);
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    expectOutput (*compiled.getReference(), 0.25f);
+
+    // Another shape of that name, at the same place of its own file.
+    write ("lib/Receiver.ydsp", "event Pulse { float level; } " + receiver);
+    EXPECT_TRUE (compiler.compileProject (manifest).failed());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("Duplicate or reserved event shape 'Pulse'"));
+}
+
 TEST_F (YdspProjectTests, BundlesCarryVerifiedSampleBytesInSlotOrder)
 {
     write ("test.ydsp-project", "formatVersion: 1\nmain: P\nsources: [P.ydsp]\nsamples:\n"

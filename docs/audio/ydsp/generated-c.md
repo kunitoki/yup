@@ -178,7 +178,7 @@ events, MPE and latency behave as for a JIT-compiled patch.
 | `input event` endpoints | All receive the MIDI of the host. |
 | `output event` endpoints of the graph | The MIDI output, sample accurate. |
 | `input parameter` endpoints | Parameters, with their qualified name as ID: `cutoff` for one of the graph, `filter.cutoff` for one of a node. |
-| `output parameter` endpoints | Read-only meter parameters, from 0 to 1. |
+| `output parameter` endpoints | Read-only meter parameters, of any type but limited to 0 to 1. For other values read the graph: `processor.getGraph()->getIntOutputValue ("steps")`. |
 | [Host transport](language.md#host-transport) | Tempo, play/record/loop flags, loop points, meter, PPQ, bar start and timeline samples from `AudioProcessContext::playHead`, read once even across chunks. Check the `hostHas…` flags for missing data. |
 
 For mid-block changes call `YdspProcessor::processBlock (context, changes)`
@@ -246,17 +246,19 @@ SIMD intrinsics: SSE2, NEON or WebAssembly SIMD, four lanes by default. The
 C compiler then optimizes that, whatever the configuration of the build: a Debug
 application runs the kernels it will ship.
 
-For an x86-64 deployment with AVX2, enable eight-lane loops and voice batches:
+For an x86-64 deployment with AVX2 and FMA, enable eight-lane loops and voice
+batches:
 
 ```cmake
 yup_add_ydsp_patch (my_synth_patch PATCH "patch/MySynth.ydsp" C11_TARGET avx2)
 ```
 
 This sets `generate --c11-target avx2` and compiles only the kernels with
-`-mavx2` or `/arch:AVX2`. In C++, set `options.target = yup::YdspGenerateTarget::avx2`
-and supply the corresponding flag when compiling the generated C. The generator
-can run on any host. AVX2 does not require hardware FMA. There is no runtime
-dispatch: keep `portable` for universal binaries or unknown CPUs.
+`-mavx2 -mfma`, or `/arch:AVX2` with MSVC. In C++, set
+`options.target = yup::YdspGenerateTarget::avx2` and supply the same flags when
+compiling the generated C. Compiled with `-mavx2` alone, it also runs on CPUs
+without FMA. The generator can run on any host. There is no runtime dispatch:
+keep `portable` for universal binaries or unknown CPUs.
 
 The C compiler is given no license to change a result. The kernels are compiled without
 contraction or fast math, and call the C library where the patch does: without
@@ -292,8 +294,9 @@ generated code itself.
 
 ## Limits
 
-- The generated graph's execution report is empty at runtime. The compiler
-  collects it only on request during generation and does not export it.
+- The kernel and event handler lists of the generated graph's execution report
+  are empty at runtime. The compiler collects them only on request during
+  generation and does not export them.
 - Two patches generated as a class of the same name can't be linked in one
   binary.
 - With the Visual C++ compiler, Debug builds optimize the kernels through

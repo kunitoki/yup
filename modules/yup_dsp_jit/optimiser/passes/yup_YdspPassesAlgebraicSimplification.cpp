@@ -209,6 +209,12 @@ private:
         return isConstantOp (definition->op) ? definition : nullptr;
     }
 
+    /** Reads a bool literal, which a variable keeps as an integer. */
+    static bool isTrue (const YdspIrInst& literal) noexcept
+    {
+        return literal.op == YdspIrOp::constI ? literal.ivalue != 0 : literal.bvalue;
+    }
+
     void simplifyRotation (const YdspIrBlock& block, YdspIrInst& inst, const YdspIrInst*& previous)
     {
         const auto* prior = previous;
@@ -722,7 +728,7 @@ private:
 
     void simplifyAndB (YdspIrBlock& block, YdspIrInst& inst)
     {
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::movB;
@@ -730,7 +736,7 @@ private:
             return;
         }
 
-        if (const auto* lit = literalOf (block, inst.a); lit != nullptr && lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.a); lit != nullptr && isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::movB;
@@ -739,7 +745,7 @@ private:
             return;
         }
 
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && ! lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && ! isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::constB;
@@ -751,7 +757,7 @@ private:
 
     void simplifyOrB (YdspIrBlock& block, YdspIrInst& inst)
     {
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && ! lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && ! isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::movB;
@@ -759,7 +765,7 @@ private:
             return;
         }
 
-        if (const auto* lit = literalOf (block, inst.a); lit != nullptr && ! lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.a); lit != nullptr && ! isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::movB;
@@ -768,7 +774,7 @@ private:
             return;
         }
 
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::constB;

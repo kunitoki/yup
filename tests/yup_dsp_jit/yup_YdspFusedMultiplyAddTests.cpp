@@ -988,6 +988,36 @@ TEST (YdspFusedMultiplyAddTests, AttackReleasePreservesSelectedUpdateAcrossTrans
     }
 }
 
+TEST (YdspFusedMultiplyAddTests, ParallelEnvelopeUpdatesStayOptionalContractions)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    for (const bool contraction : { false, true })
+    {
+        // 0: input, 1: level, 2: attack, 3: release, 4: one, 5: the input is above the level
+        YdspIrFunction fn;
+        fn.valueTypes.resize (10, YdspValueType::float32Type);
+        fn.valueTypes[5] = YdspValueType::boolType;
+        auto& ops = fn.blocks.emplace_back().insts;
+        ops = {
+            { Op::gtF, 5, 0, 1 },
+            { Op::selectB, 6, 5, 2, 3 },
+            { Op::subF, 7, 4, 6 },
+            { Op::mulF, 8, 0, 7 },
+            { Op::fmaF, 9, 1, 6, 8 }
+        };
+        ops.back().isContraction = contraction;
+        optimizer.parallelizeEnvelope (fn);
+        ASSERT_EQ (8u, ops.size());
+        for (const auto update : { 3u, 6u })
+        {
+            EXPECT_EQ (Op::fmaF, ops[update].op);
+            EXPECT_EQ (contraction, ops[update].isContraction);
+        }
+    }
+}
+
 TEST (YdspFusedMultiplyAddTests, DelaysFeedbackUntilTheCoefficientIsAvailableUnlessTheAddendChanges)
 {
     YdspDiagnostics diagnostics;

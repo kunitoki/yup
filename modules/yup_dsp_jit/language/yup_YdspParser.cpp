@@ -212,6 +212,9 @@ YdspParser::YdspParser (std::vector<YdspToken> tokens, YdspDiagnostics& diagnost
     : tokens (std::move (tokens))
     , diagnostics (diagnostics)
 {
+    for (size_t i = 1; i < this->tokens.size(); ++i)
+        if (this->tokens[i - 1].type == YdspTokenType::kwFunc)
+            functionNames.insert (this->tokens[i].text);
 }
 
 const YdspToken& YdspParser::current() const noexcept
@@ -1093,7 +1096,21 @@ std::vector<std::pair<String, String>> YdspParser::parseAnnotations()
             break;
     }
 
-    expect (YdspTokenType::rAnnotation, "']]' to close the annotation block");
+    // The lexer keeps every ']' single: 'table[order[i]]' closes two indices with the same characters.
+    const auto& first = current().range;
+    const auto& second = peekNext().range;
+
+    if (at (YdspTokenType::rBracket) && peekNext().type == YdspTokenType::rBracket
+        && first.endLine == second.startLine && first.endColumn == second.startColumn)
+    {
+        advance();
+        advance();
+    }
+    else
+    {
+        errorCurrent ("Expected ']]' to close the annotation block");
+        synchronize();
+    }
 
     return annotations;
 }
@@ -1498,6 +1515,7 @@ YdspStmtPtr YdspParser::parseMatchStatement()
     YdspStmtPtr chain;
     auto* next = &chain;
     int patternCount = 0;
+    int boolPatterns = 0;
     bool fallback = false;
     while (! at (YdspTokenType::rBrace) && ! at (YdspTokenType::endOfFile))
     {
@@ -1555,10 +1573,15 @@ YdspStmtPtr YdspParser::parseMatchStatement()
             arm->location = location;
             auto selectorValue = YdspExprFactory::makeIdentifier (location, name);
             if (pattern->kind == YdspExprKind::boolLiteral)
+            {
+                boolPatterns |= pattern->flag ? 1 : 2;
                 arm->cond = pattern->flag ? std::move (selectorValue)
                                           : YdspExprFactory::makeUnary (location, YdspOperator::notL, std::move (selectorValue));
+            }
             else
+            {
                 arm->cond = YdspExprFactory::makeBinary (location, YdspOperator::eq, std::move (selectorValue), std::move (pattern));
+            }
             arm->thenStmt = std::move (body);
             *next = std::move (arm);
             next = &(*next)->elseStmt;
@@ -1566,6 +1589,10 @@ YdspStmtPtr YdspParser::parseMatchStatement()
         if (! match (YdspTokenType::comma))
             break;
     }
+    // `true` and `false` arms cover every value: the second one is a plain else.
+    if (boolPatterns == 3 && patternCount == 2 && ! fallback && chain->elseStmt != nullptr)
+        chain->elseStmt = std::move (chain->elseStmt->thenStmt);
+
     if (chain == nullptr)
         errorCurrent ("A match block requires at least one arm");
     else
@@ -1742,6 +1769,14 @@ YdspStmtPtr YdspParser::parseEmitStatement()
     return stmt;
 }
 
+bool YdspParser::callsFunction (const YdspExpr& expr) const
+{
+    // A dotted name is a function of an imported file.
+    bool found = expr.kind == YdspExprKind::call && (functionNames.contains (expr.text) || expr.text.containsChar ('.'));
+    ydspForEachSubExpr (expr, [&] (const YdspExpr& child) { found = found || callsFunction (child); });
+    return found;
+}
+
 YdspStmtPtr YdspParser::parseAssignment()
 {
     auto stmt = std::make_unique<YdspStmt>();
@@ -1818,15 +1853,41 @@ YdspStmtPtr YdspParser::parseAssignment()
 
     stmt->value = parseExpression();
 
+    std::vector<YdspStmtPtr> indexLocals;
     if (compoundOp != YdspOperator::none)
     {
+        // The target is both read and written: an index calling a function goes to a local, to call it once.
+        for (auto* node = stmt->target.get(); ! node->children.empty(); node = node->children[0].get())
+        {
+            if (node->kind != YdspExprKind::index || ! callsFunction (*node->children[1]))
+                continue;
+
+            const auto location = node->children[1]->location;
+            auto local = std::make_unique<YdspStmt>();
+            local->kind = YdspStmtKind::localDecl;
+            local->location = location;
+            local->isLet = true;
+            // '$' cannot occur in a source identifier.
+            local->name = "$index" + String (location.startLine) + "_" + String (location.startColumn);
+            local->value = std::exchange (node->children[1], YdspExprFactory::makeIdentifier (location, local->name));
+            indexLocals.insert (indexLocals.begin(), std::move (local));
+        }
+
         auto targetExpr = YdspExprFactory::clone (*stmt->target);
         stmt->value = YdspExprFactory::makeBinary (stmt->location, compoundOp, std::move (targetExpr), std::move (stmt->value));
     }
 
     expect (YdspTokenType::semi, "';' after the assignment");
 
-    return stmt;
+    if (indexLocals.empty())
+        return stmt;
+
+    auto block = std::make_unique<YdspStmt>();
+    block->kind = YdspStmtKind::block;
+    block->location = stmt->location;
+    block->children = std::move (indexLocals);
+    block->children.push_back (std::move (stmt));
+    return block;
 }
 
 //==============================================================================

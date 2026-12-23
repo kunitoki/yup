@@ -98,7 +98,14 @@ processor PluckedString {
         float pitchFactor = bendFactor
             * (1.0 + 0.02888113 * smooth (modWheel, 0.05) * sin (vibratoPhase * 2.0 * pi));
 
-        float loopLength = clamp (sampleRate / max (freq * pitchFactor, 1.0), 2.0, 2040.0);
+        float hz = max (freq * pitchFactor, 1.0);
+        float d = clamp (damping, 0.0, 0.9);
+
+        // The damping filter delays the loop too: its phase delay at the played pitch comes off the tap.
+        float w = 2.0 * pi * hz * samplePeriod;
+        float filterDelay = atan (d * sin (w) / (1.0 - d * cos (w))) / w;
+
+        float loopLength = clamp (sampleRate / hz - filterDelay, 2.0, 2040.0);
 
         float readPos = float (writePos) - loopLength;
         if (readPos < 0.0) { readPos = readPos + float (ringSize); }
@@ -109,7 +116,7 @@ processor PluckedString {
 
         float sample = lerp (buf[i0], buf[i1], readPos - float (i0));
 
-        lp = lp + (1.0 - clamp (damping, 0.0, 0.9)) * (sample - lp);
+        lp = lp + (1.0 - d) * (sample - lp);
         buf[writePos] = lp * loopGain;
 
         writePos = writePos + 1;

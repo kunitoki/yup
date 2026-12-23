@@ -447,6 +447,7 @@ struct YdspIrFunction
     bool directFloatState = false;
     bool isInit = false; // one-shot init kernel (no sample/block loop)
     bool hasGuardedControlFlow = false; // preserve conditional evaluation and memory guards
+    bool readsOverwrittenInputs = false; // a sample reads an input after writing the output of the same index
 
     // Event-handler functions (lowered `event <input> (<param>: <shape>) { ... }`).
     bool isEventHandler = false;

@@ -494,6 +494,93 @@ TEST (YdspFusionTests, FusesMembersCarryingStateInitializersAndFunctions)
     }
 }
 
+TEST (YdspFusionTests, AHelperParameterDoesNotHideTheFusedInput)
+{
+    // The fused kernel calls its own input `in`, like the parameter of the helper that reads `x`.
+    YdspCompiler compiler;
+
+    auto graphOwner = fusionCompile (R"YDSP(
+        processor Scale {
+            input stream x;
+            output stream y;
+            func scaled (in: float) : float { return x * in; }
+            process { y = scaled (3.0); }
+        }
+
+        processor Offset {
+            input stream x;
+            output stream y;
+            process { y = x + 1.0; }
+        }
+
+        graph G {
+            input stream x;
+            output stream y;
+            node s = Scale;
+            node o = Offset;
+            connection { x -> s.x; s.y -> o.x; o.y -> y; }
+        }
+    )YDSP",
+                                compiler);
+
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
+    EXPECT_TRUE (fusionHappened (graph));
+
+    graph.prepare (44100.0, 2);
+
+    const float input[2] { 1.0f, 2.0f };
+    float output[2] {};
+    fusionRun (graph, input, output, 2);
+
+    EXPECT_FLOAT_EQ (4.0f, output[0]);
+    EXPECT_FLOAT_EQ (7.0f, output[1]);
+
+    fusionDumpOnFailure (graph);
+}
+
+TEST (YdspFusionTests, FusesAFeedbackLoopWhoseLocalsShareFunctionNames)
+{
+    // Calls resolve apart from values, so renaming a local must not rename them.
+    YdspCompiler compiler;
+
+    auto graphOwner = fusionCompile (R"YDSP(
+        processor Tone {
+            input stream in, fb;
+            output stream out;
+            func tone (v: float) : float { return v * 0.5; }
+            process {
+                let tone = tone (fb);
+                let min = min (tone, 1.0);
+                out = in + min;
+            }
+        }
+
+        graph G {
+            input stream x;
+            output stream y;
+            node t = Tone;
+            connection { x -> t.in; t.out -> [1] -> t.fb; t.out -> y; }
+        }
+    )YDSP",
+                                compiler);
+
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
+    EXPECT_TRUE (fusionHappened (graph));
+
+    graph.prepare (44100.0, 4);
+
+    const float input[4] { 1.0f };
+    float output[4] {};
+    fusionRun (graph, input, output, 4);
+
+    for (int i = 0; i < 4; ++i)
+        EXPECT_FLOAT_EQ (std::ldexp (1.0f, -i), output[i]) << "sample " << i;
+
+    fusionDumpOnFailure (graph);
+}
+
 TEST (YdspFusionTests, MeterNamesSurviveFusion)
 {
     // Three meters over two members, and three values that are pairwise

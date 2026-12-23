@@ -25,6 +25,12 @@
 #include <iostream>
 #include <limits>
 
+#if YUP_WINDOWS
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 using namespace yup;
 
 static String readLine()
@@ -240,9 +246,17 @@ static const YdspLocation* findLocal (const std::vector<YdspToken>& tokens, size
         if (! token.is (Token::identifier) || token.text != name)
             continue;
         const auto& next = tokens[i + 1];
-        if (previous.is (Token::kwLet) || ((header || i == cursor) && previous.is (Token::kwFor))
+        // let (a, b) = ...
+        auto group = i - 1;
+        while (group > 1 && tokens[group].is (Token::comma))
+            group -= 2;
+        const bool destructured = group > 0 && tokens[group].is (Token::lParen) && tokens[group - 1].is (Token::kwLet);
+        // `cancel gate;` and `after hold;` only use the name, and the type of `float<4> v` ends in '>'.
+        const bool typed = (previous.is (Token::identifier) && previous.text != "cancel" && previous.text != "after")
+                        || (i > 3 && previous.is (Token::greater) && tokens[i - 3].is (Token::less));
+        if (previous.is (Token::kwLet) || destructured || ((header || i == cursor) && previous.is (Token::kwFor))
             || ((header || i == cursor) && next.is (Token::colon) && (previous.is (Token::lParen) || previous.is (Token::comma)))
-            || (previous.is (Token::identifier) && (next.is (Token::assign) || next.is (Token::semi))))
+            || (typed && (next.is (Token::assign) || next.is (Token::semi))))
             return &token.range;
     }
     return nullptr;
@@ -1000,6 +1014,12 @@ static String navigate (const File& file, const String& uri, const var& params, 
 
 int runYdspLspCommand()
 {
+#if YUP_WINDOWS
+    // Text mode rewrites line endings, which breaks the length of each message.
+    _setmode (_fileno (stdin), _O_BINARY);
+    _setmode (_fileno (stdout), _O_BINARY);
+#endif
+
     YdspCompileOptions options;
     std::unordered_set<String> published;
     const auto validate = [&]
@@ -1015,7 +1035,7 @@ int runYdspLspCommand()
                 continue;
             YdspCompiler compiler;
             if (project != File())
-                compiler.compileProject (project, options);
+                compiler.validateProject (project, options);
             else
                 compiler.validate (source, options, path);
             const auto& diagnostics = compiler.getDiagnostics();

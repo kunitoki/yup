@@ -157,6 +157,7 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
 
     runtimeNode.kernel = kernels[static_cast<size_t> (kernelInfo->function)];
     runtimeNode.overwritesOutputs = kernelInfo->overwritesOutputs;
+    runtimeNode.readsOverwrittenInputs = kernelInfo->readsOverwrittenInputs;
     runtimeNode.numInputs = kernelInfo->numInputs;
     runtimeNode.numOutputs = kernelInfo->numOutputs;
     runtimeNode.numParams = kernelInfo->numParams;
@@ -693,15 +694,23 @@ void YdspAudioGraph::buildMeters (const YdspGraphDescription& description)
 
             const auto slot = parameterBank.addMeter (endpoint.type, detail::publicEndpointName (publicNames, meterIndex, node, endpoint));
 
-            // A meter routed to a graph-scope `output parameter` is seen by a
-            // host under that graph-level name, which replaces the qualified one.
+            // A meter routed to graph-scope `output parameter`s is seen by a host
+            // under those graph-level names, which replace the qualified one.
+            bool renamed = false;
+
             for (const auto& meterEdge : description.meterEdges)
             {
-                if (meterEdge.srcNode == static_cast<int> (n) && meterEdge.srcMeter == meterIndex)
-                {
-                    parameterBank.setMeterName (description.outputValueNames[static_cast<size_t> (meterEdge.dstMeter)], slot);
-                    break;
-                }
+                if (meterEdge.srcNode != static_cast<int> (n) || meterEdge.srcMeter != meterIndex)
+                    continue;
+
+                const auto& name = description.outputValueNames[static_cast<size_t> (meterEdge.dstMeter)];
+
+                if (renamed)
+                    parameterBank.addMeterAlias (name, slot);
+                else
+                    parameterBank.setMeterName (name, slot);
+
+                renamed = true;
             }
 
             ++meterIndex;

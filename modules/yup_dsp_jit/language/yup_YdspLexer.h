@@ -81,7 +81,6 @@ enum class YdspTokenType
     arrow,       // ->
     range,       // ..
     lAnnotation, // [[
-    rAnnotation, // ]]
     question,    // ?
     at,          // @
 

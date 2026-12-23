@@ -32,14 +32,22 @@ bool exceedsSourceLimit (const String& text) noexcept
 
 struct LibraryNames
 {
+    String sourceId;
     std::unordered_set<String> functions;
     std::unordered_set<String> processors;
     std::unordered_set<String> enums;
     std::unordered_set<String> constants;
 
-    void qualifyGraphInteger (String& name, const String& nsPrefix) const
+    /** Whether a name used at a location is one of those declared. What the library imports is already
+        qualified here, and does not see the unqualified names of the library. */
+    bool contains (const std::unordered_set<String>& declared, const String& name, const YdspLocation& location) const
     {
-        if (name.isNotEmpty() && (constants.contains (name) || enums.contains (name.upToLastOccurrenceOf (".", false, false))))
+        return declared.contains (name) && (location.sourceId == sourceId || name.containsChar ('.'));
+    }
+
+    void qualifyGraphInteger (String& name, const YdspLocation& location, const String& nsPrefix) const
+    {
+        if (name.isNotEmpty() && (contains (constants, name, location) || contains (enums, name.upToLastOccurrenceOf (".", false, false), location)))
             name = nsPrefix + "." + name;
     }
 
@@ -48,7 +56,7 @@ struct LibraryNames
         auto name = dottedPathOf (expr);
         if (name.isNotEmpty())
         {
-            qualifyGraphInteger (name, nsPrefix);
+            qualifyGraphInteger (name, expr.location, nsPrefix);
             expr.kind = YdspExprKind::identifier;
             expr.text = std::move (name);
             expr.children.clear();
@@ -72,8 +80,10 @@ struct LibraryNames
 
 void qualifyLibraryNames (YdspExpr& expr, const LibraryNames& names, const String& nsPrefix)
 {
-    if ((expr.kind == YdspExprKind::call && names.functions.contains (expr.text))
-        || (expr.kind == YdspExprKind::identifier && names.constants.contains (expr.text)))
+    // A function named like an intrinsic replaces it in its own source only.
+    if ((expr.kind == YdspExprKind::call && names.functions.contains (expr.text)
+         && (! isIntrinsicName (expr.text) || expr.location.sourceId == names.sourceId))
+        || (expr.kind == YdspExprKind::identifier && names.contains (names.constants, expr.text, expr.location)))
         expr.text = nsPrefix + "." + expr.text;
 
     if (expr.kind == YdspExprKind::graphLeaf)
@@ -84,13 +94,25 @@ void qualifyLibraryNames (YdspExpr& expr, const LibraryNames& names, const Strin
             expr.text = nsPrefix + "." + expr.text;
     }
 
-    if (expr.kind == YdspExprKind::member && ! names.enums.empty())
+    if (expr.kind == YdspExprKind::member)
     {
         auto& base = expr.children.front();
         const auto path = dottedPathOf (*base);
-        if (names.enums.contains (path))
+
+        // The library spells what it imports 'alias.name'. In another source that is a struct field,
+        // unless it is already qualified as one identifier.
+        const bool isOwnSource = expr.location.sourceId == names.sourceId;
+        if (names.enums.contains (path) && (isOwnSource || base->text.containsChar ('.')))
         {
             base = YdspExprFactory::makeIdentifier (base->location, nsPrefix + "." + path);
+            return;
+        }
+
+        if (isOwnSource && names.constants.contains (path + "." + expr.text))
+        {
+            expr.kind = YdspExprKind::identifier;
+            expr.text = nsPrefix + "." + path + "." + expr.text;
+            expr.children.clear();
             return;
         }
     }
@@ -339,14 +361,26 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
 /** Merges an imported program's constants, functions, processors and graphs
     into `prog` under the namespace prefix. Calls inside library
     function bodies follow the rename, so `wrap` calling `scale (x)` becomes
-    `nsPrefix.scale (x)` once the declarations are prefixed. */
-void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const String& nsPrefix)
+    `nsPrefix.scale (x)` once the declarations are prefixed. `sourceId` is the
+    source of the imported program, without those it imports. */
+void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const String& nsPrefix, const String& sourceId)
 {
-    // Shapes are shared by producers and consumers across the entire program.
+    // Shapes are shared by producers and consumers across the entire program:
+    // the one of a file that several imports lead to is the same shape.
     for (auto& shape : importedProg.eventShapes)
-        prog.eventShapes.push_back (std::move (shape));
+    {
+        const auto isSameShape = [&] (const YdspStructDecl& other)
+        {
+            return other.location.sourceId == shape.location.sourceId
+                && other.location.startLine == shape.location.startLine
+                && other.location.startColumn == shape.location.startColumn;
+        };
+        if (std::none_of (prog.eventShapes.begin(), prog.eventShapes.end(), isSameShape))
+            prog.eventShapes.push_back (std::move (shape));
+    }
 
     LibraryNames names;
+    names.sourceId = sourceId;
     for (auto& decl : importedProg.enums)
     {
         names.enums.insert (decl.name);
@@ -354,22 +388,24 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
         prog.enums.push_back (std::move (decl));
     }
 
-    // Imported program constants come first: the importing file's own
-    // declarations may refer to them (e.g. `state float buf[fx.maxDelay];`).
     for (auto& importedConstant : importedProg.constants)
     {
         names.constants.insert (importedConstant.name);
         importedConstant.name = nsPrefix + "." + importedConstant.name;
         if (importedConstant.value != nullptr)
             qualifyLibraryNames (*importedConstant.value, names, nsPrefix);
-        prog.constants.push_back (std::move (importedConstant));
     }
 
+    // Constants are evaluated in order, and the importing file's own (the only
+    // unqualified ones) may refer to the imported ones: `let half = fx.maxDelay / 2;`.
+    const auto firstOwn = std::find_if (prog.constants.begin(), prog.constants.end(),
+                                        [] (const YdspLetDecl& decl) { return ! decl.name.containsChar ('.'); });
+    prog.constants.insert (firstOwn, std::make_move_iterator (importedProg.constants.begin()), std::make_move_iterator (importedProg.constants.end()));
+
     // Include functions from nested imports: their qualified calls gain the
-    // same outer prefix as their declarations. Intrinsics remain unchanged.
+    // same outer prefix as their declarations.
     for (const auto& importedFunction : importedProg.functions)
-        if (! isIntrinsicName (importedFunction.name))
-            names.functions.insert (importedFunction.name);
+        names.functions.insert (importedFunction.name);
 
     for (auto& importedFunction : importedProg.functions)
     {
@@ -398,7 +434,7 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
 
         for (auto& state : importedProcessor.states)
         {
-            names.qualifyGraphInteger (state.arraySizeName, nsPrefix);
+            names.qualifyGraphInteger (state.arraySizeName, state.location, nsPrefix);
             for (auto& initializer : state.initializers)
                 if (initializer != nullptr)
                     qualifyLibraryNames (*initializer, localNames, nsPrefix);
@@ -1357,6 +1393,7 @@ YdspGraphDescription::Kernel describeKernel (const YdspIrFunction& kernel)
     YdspGraphDescription::Kernel info;
     info.processorName = kernel.name;
     info.isInit = kernel.isInit;
+    info.readsOverwrittenInputs = kernel.readsOverwrittenInputs;
     info.numInputs = kernel.numInputs;
     info.numOutputs = kernel.numOutputs;
     info.numParams = kernel.numParams;
@@ -1555,6 +1592,8 @@ public:
             put ("kernel.batchInt32Scalars = " + String (kernel.batchInt32Scalars) + ";");
             put ("kernel.isInit = " + boolean (kernel.isInit) + ";");
             put ("kernel.overwritesOutputs = " + boolean (kernel.overwritesOutputs) + ";");
+            if (kernel.readsOverwrittenInputs)
+                put ("kernel.readsOverwrittenInputs = true;");
             put ("kernel.numInputs = " + String (kernel.numInputs) + ";");
             put ("kernel.numOutputs = " + String (kernel.numOutputs) + ";");
             put ("kernel.numParams = " + String (kernel.numParams) + ";");
@@ -2104,6 +2143,17 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
 
 ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProject (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
+    return compileProjectInternal (projectFile, options, mainOverride, threadPool, false);
+}
+
+Result YdspCompiler::validateProject (const File& projectFile, const YdspCompileOptions& options)
+{
+    const auto result = compileProjectInternal (projectFile, options, {}, nullptr, true);
+    return result.wasOk() ? Result::ok() : Result::fail (result.getErrorMessage());
+}
+
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProjectInternal (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool, bool validationOnly)
+{
     pimpl->reset();
     const auto overlay = options.sourceOverrides.find (projectFile.getFullPathName());
     auto project = overlay != options.sourceOverrides.end()
@@ -2112,7 +2162,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProject (const
     if (! project.wasOk())
         return makeResultValueFail (project.getErrorMessage());
     auto result = compileInternal ({}, options, projectFile.getFullPathName(), threadPool, nullptr, nullptr, nullptr,
-                                   &project.getReference(), mainOverride);
+                                   &project.getReference(), mainOverride, validationOnly);
     if (! result.wasOk() && pimpl->diagnostics.hasErrors())
         return makeResultValueFail (pimpl->diagnostics.toString());
     return result;
@@ -2462,7 +2512,7 @@ private:
             resolveImports (*workingProg, resolvedPath, nestedSeenCombos);
             resolvingPaths.erase (resolvedPath);
 
-            mergeImportedDecls (prog, *workingProg, nsPrefix);
+            mergeImportedDecls (prog, *workingProg, nsPrefix, resolvedPath);
 
             // The file is fully merged; record its namespace so a later
             // import resolving to the same namespace is flagged above.
@@ -2560,11 +2610,15 @@ public:
         if (const auto loaded = runStages ({ &Compilation::parseProgram, &Compilation::resolveImports, &Compilation::selectProjectMain, &Compilation::analyze }); loaded.failed())
             return makeResultValueFail (loaded.getErrorMessage());
 
-        if (validationOnly)
+        // A library has no graph to lower. A project has one, and some errors are only found there.
+        if (validationOnly && project == nullptr)
             return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
 
         if (const auto optimized = optimize(); optimized.failed())
             return makeResultValueFail (optimized.getErrorMessage());
+
+        if (validationOnly)
+            return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
 
         if (bundleOutput != nullptr)
             return withoutGraph (emitBundle());

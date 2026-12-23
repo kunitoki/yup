@@ -72,8 +72,21 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
                 }
                 break;
             }
-            if (stmt.returnExpr != nullptr)
-                analyzeExpr (*stmt.returnExpr, proc);
+            if (currentFunction == nullptr)
+            {
+                error (stmt.location, "return is only allowed inside a function");
+                break;
+            }
+            const auto expected = toValueType (currentFunction->returnType);
+            if (stmt.returnExpr == nullptr)
+            {
+                if (currentFunction->hasReturnType)
+                    error (stmt.location, "Expected a return value of type '" + typeName (expected) + "'");
+                break;
+            }
+            const auto actual = analyzeExpr (*stmt.returnExpr, proc);
+            if (currentFunction->hasReturnType && ! canCoerce (actual, expected) && ! isAdaptableTo (*stmt.returnExpr, expected) && ! isImplicitlyConvertibleTo (actual, expected))
+                error (stmt.returnExpr->location, "Cannot return a '" + typeName (actual) + "' value from a function of type '" + typeName (expected) + "' (use an explicit cast)");
             break;
         }
 
@@ -235,6 +248,11 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
         case YdspStmtKind::assign:
         {
             YdspSymbolInfo info;
+            const auto* root = stmt.target.get();
+            while (! root->children.empty())
+                root = root->children.front().get();
+            functionHasSideEffects |= findSymbol (root->text, info) && info.kind != YdspSymbolKind::local;
+
             if (stmt.target->kind == YdspExprKind::identifier && findSymbol (stmt.target->text, info) && info.vectorWidth != 0)
             {
                 if (info.isLet)
@@ -331,9 +349,11 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
                     error (stmt.endExpr->location,
                            "Loop bound must be statically provable: an integer literal, blockSize, or blockSize +/- an integer literal");
                 }
-                else if (isEventHandlerMode && bound.kind != YdspLoopBoundKind::constant)
+                else if (bound.kind != YdspLoopBoundKind::constant)
                 {
-                    error (stmt.endExpr->location, "Loop bounds in an event handler must be compile-time constants");
+                    functionLoopsOverBlock = true;
+                    if (isEventHandlerMode)
+                        error (stmt.endExpr->location, "Loop bounds in an event handler must be compile-time constants");
                 }
             }
 
@@ -355,6 +375,7 @@ void YdspSemanticAnalyzer::analyzeStatement (const YdspStmt& stmt, YdspAnalyzedP
         case YdspStmtKind::cancelStmt:
         case YdspStmtKind::emitStmt:
         {
+            functionHasSideEffects = true;
             if (isInitMode || isBlockMode)
             {
                 error (stmt.location, "emit is not allowed in init or block-mode process (only in the per-sample process body or an event handler)");
@@ -810,6 +831,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
             if (expr.text == "mem")
             {
+                functionUsesHiddenState = true;
                 if (isBlockMode || isInitMode || isEventHandlerMode || loopDepth > 0)
                 {
                     if (isEventHandlerMode)
@@ -829,6 +851,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
             if (expr.text == "smooth")
             {
+                functionUsesHiddenState = true;
                 if (isBlockMode || isInitMode || isEventHandlerMode || loopDepth > 0)
                 {
                     if (isEventHandlerMode)
@@ -1079,6 +1102,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
         case YdspExprKind::prev:
         {
+            functionUsesHiddenState = true;
             if (isBlockMode || isInitMode || isEventHandlerMode || loopDepth > 0)
             {
                 if (isEventHandlerMode)
@@ -1098,6 +1122,7 @@ YdspValueType YdspSemanticAnalyzer::analyzeValue (YdspExpr& expr, YdspAnalyzedPr
 
         case YdspExprKind::delay:
         {
+            functionUsesHiddenState = true;
             if (isBlockMode || isInitMode || isEventHandlerMode || loopDepth > 0)
             {
                 if (isEventHandlerMode)

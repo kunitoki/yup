@@ -199,7 +199,7 @@ void YdspAudioGraph::resolveGroupMemberInputs (Node& node, Span<const YdspInputB
             auto& connection = node.inputConnections[static_cast<size_t> (first)];
 
             const auto* data = connection.readsVoiceScratch
-                                 ? connection.applyDelay (connectionSourceAtVoice (connection, inputs, voice), blockSize, voice)
+                                 ? connection.applyDelay (connectionSourceAtVoice (connection, inputs, voice), blockSize, voice, node.pendingAllSoundOffOffsets)
                                  : connection.blockSource;
 
             node.runtimeInputs[static_cast<size_t> (s)] = const_cast<void*> (data);
@@ -212,7 +212,7 @@ void YdspAudioGraph::resolveGroupMemberInputs (Node& node, Span<const YdspInputB
         const auto resolveSource = [&] (StreamConnection& connection)
         {
             return connection.readsVoiceScratch
-                     ? connection.applyDelay (connectionSourceAtVoice (connection, inputs, voice), blockSize, voice)
+                     ? connection.applyDelay (connectionSourceAtVoice (connection, inputs, voice), blockSize, voice, node.pendingAllSoundOffOffsets)
                      : connection.blockSource;
         };
 
@@ -322,7 +322,7 @@ void YdspAudioGraph::processFeedbackRegion (Span<const int> region, YdspKernelCo
             const bool lastTick = tick && blockSize - frame <= node.rateDivider;
             if (silence)
                 for (auto& wire : node.inputConnections)
-                    if (wire.readsVoiceScratch || wire.srcNode == index)
+                    if (wire.srcNode >= 0 && nodes[static_cast<size_t> (wire.srcNode)].groupIndex == node.groupIndex)
                         wire.clearDelay();
 
             for (size_t v = 0; v < node.feedbackVoices.size(); ++v)
@@ -636,16 +636,6 @@ void YdspAudioGraph::prepareOutputIsolation (int maxBlockSize)
     if (inputStreamTypes.empty() || outputStreamTypes.empty())
         return;
 
-    // One single-voice node that writes every output itself is one kernel
-    // call. Any other shape reads an input after some output was written.
-    bool isSingleKernel = nodes.size() == 1 && nodes.front().voiceCount == 1 && nodes.front().feedbackRegion < 0;
-
-    for (const bool direct : graphOutputDirect)
-        isSingleKernel = isSingleKernel && direct;
-
-    if (isSingleKernel)
-        return;
-
     const auto numElements = static_cast<size_t> (maxBlockSize);
     std::vector<size_t> offsets;
     size_t totalBytes = 0;
@@ -685,7 +675,7 @@ void YdspAudioGraph::prepareOutputIsolation (int maxBlockSize)
     }
 }
 
-bool YdspAudioGraph::outputsOverlapInputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept
+bool YdspAudioGraph::needsOutputIsolation (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept
 {
     const auto numElements = static_cast<size_t> (blockSize);
 
@@ -699,7 +689,19 @@ bool YdspAudioGraph::outputsOverlapInputs (Span<const YdspInputBuffer> inputs, S
             const auto inputBegin = reinterpret_cast<std::uintptr_t> (detail::getStreamBufferView (inputs[i]).data);
             const auto inputEnd = inputBegin + numElements * static_cast<size_t> (elementSizeBytes (inputStreamTypes[i]));
 
-            if (inputBegin < outputEnd && outputBegin < inputEnd)
+            if (inputBegin >= outputEnd || outputBegin >= inputEnd)
+                continue;
+
+            if (! isSingleKernel)
+                return true;
+
+            // One kernel goes through its samples in order, so buffers that
+            // only overlap keep that meaning. Buffers that start together must
+            // not hide an input the kernel has yet to read.
+            const bool sharesOneChannel = directStreamOrder && o == i && outputStreamTypes[o] == inputStreamTypes[i]
+                                       && ! nodes.front().readsOverwrittenInputs;
+
+            if (inputBegin == outputBegin && ! sharesOneChannel)
                 return true;
         }
     }

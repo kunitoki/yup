@@ -1409,6 +1409,56 @@ TEST (YdspSemanticAnalyzerTests, RejectsInvalidMultipleReturnsAndBindings)
         check ("return (x, 1);", call);
 }
 
+TEST (YdspSemanticAnalyzerTests, ChecksScalarReturnsAgainstTheDeclaredType)
+{
+    const auto check = [] (String function, StringRef expected)
+    {
+        SCOPED_TRACE (function.toStdString());
+        YdspDiagnostics diagnostics;
+        const auto source = function + " processor P { output stream out; process { out = 0.0; } } graph G { node p = P; output p.out; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.toString().contains (expected)) << diagnostics.toString();
+    };
+    check ("func f (x: float): int { return x; }", "Cannot return a 'float32' value from a function of type 'int32'");
+    check ("func f (x: float): int { return 1.5; }", "Cannot return a 'float32' value from a function of type 'int32'");
+    check ("func f (x: float): bool { return 1; }", "Cannot return a 'int32' value from a function of type 'bool'");
+    check ("func f (x: float): float { if (x > 0.5) { return; } return x; }", "Expected a return value of type 'float32'");
+    check ("func f (x: float): float { if (x > 0.5) { return x; } }", "must return a value on every path");
+    check ("func f (x: float): float { let y = x; }", "must return a value on every path");
+}
+
+TEST (YdspSemanticAnalyzerTests, ABooleanMatchWithBothArmsReturnsOnEveryPath)
+{
+    for (const auto* arms : { "true => { return 1.0; }, false => { return 2.0; }",
+                              "false => { return 2.0; }, true => { return 1.0; }" })
+    {
+        SCOPED_TRACE (arms);
+        YdspDiagnostics diagnostics;
+        EXPECT_NE (nullptr, analyze (String (R"YDSP(
+            func pick (x: float): float { match (x > 0.5) { ARMS } }
+            processor P { output stream out; process { out = pick (0.0); } }
+            graph G { node p = P; output p.out; }
+        )YDSP").replace ("ARMS", arms), diagnostics)) << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsReturnOutsideFunctions)
+{
+    for (const auto* body : { "process { out = 0.0; return; }",
+                              "process { if (level > 0.5) { return; } out = 0.0; }",
+                              "init { return; } process { out = 0.0; }",
+                              "event midi (e: noteOn) { return; } process { out = 0.0; }" })
+    {
+        SCOPED_TRACE (body);
+        YdspDiagnostics diagnostics;
+        analyze (String (R"YDSP(
+            processor P { input event midi; output stream out; state float level; BODY }
+            graph G { node p = P; output p.out; }
+        )YDSP").replace ("BODY", body), diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("return is only allowed inside a function")) << diagnostics.toString();
+    }
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorSizes)
 {
     for (const auto* argument : { "N = 2.5", "N = true", "N = blockSize", "N = 0", "N = -1", "N = 2, N = 3", "N = 1000001", "N = 2147483648", "K = 4" })
@@ -1524,6 +1574,25 @@ TEST (YdspSemanticAnalyzerTests, RejectsMutuallyRecursiveTopLevelFunctions)
             sawMutual = true;
 
     EXPECT_TRUE (sawMutual) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, BoundsTheInstructionsOfAnInlinedKernel)
+{
+    // Each function calls the one before it twice.
+    String source = "func f0 (x: float): float { return x * 0.5; } ";
+    for (int i = 1; i < 16; ++i)
+    {
+        const auto callee = "f" + String (i - 1);
+        source += "func f" + String (i) + " (x: float): float { return " + callee + " (x) + " + callee + " (x * 0.5); } ";
+    }
+    source += "processor P { input stream in; output stream out; process { out = f15 (in); } } "
+              "graph G { node p = P; input p.in; output p.out; }";
+
+    YdspCompiler compiler;
+    EXPECT_FALSE (compiler.compile (source).wasOk());
+    const auto& diagnostics = compiler.getDiagnostics();
+    EXPECT_EQ (1, diagnostics.getCount()) << diagnostics.toString();
+    EXPECT_TRUE (diagnostics.toString().contains ("maximum of 65536 instructions")) << diagnostics.toString();
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsAFunctionArgumentWhoseTypeDoesNotFit)
@@ -2944,6 +3013,42 @@ TEST (YdspSemanticAnalyzerTests, RejectsSmoothInBlockModeBody)
     EXPECT_TRUE (found) << diagnostics.toString();
 }
 
+TEST (YdspSemanticAnalyzerTests, RejectsHiddenStateThroughFunctionsWhereDirectUseIsRejected)
+{
+    const auto analyzeWith = [] (StringRef primitive, StringRef body, YdspDiagnostics& diagnostics)
+    {
+        return analyze (String (R"YDSP(
+            func inner (x: float): float { return PRIMITIVE; }
+            processor P {
+                output stream out;
+                state float level;
+                func outer (x: float): float { return inner (x); }
+                BODY
+            }
+            graph G { node p = P; output p.out; }
+        )YDSP").replace ("PRIMITIVE", primitive).replace ("BODY", body), diagnostics);
+    };
+
+    for (const auto* primitive : { "x'", "x @ 4", "mem (x)", "smooth (x, 0.01)" })
+    {
+        SCOPED_TRACE (primitive);
+        YdspDiagnostics accepted;
+        EXPECT_NE (nullptr, analyzeWith (primitive, "process { out = outer (0.5); }", accepted)) << accepted.toString();
+
+        for (const auto* body : { "init { level = outer (0.5); } process { out = level; }",
+                                  "input event midi; event midi (e: noteOn) { level = outer (e.velocity); } process { out = level; }",
+                                  "process { for i in 0..4 { level = outer (0.5); } out = level; }",
+                                  "func looped (): float { for i in 0..4 { level = outer (0.5); } return level; } process { out = looped(); }",
+                                  "process block { out[0] = outer (0.5); }" })
+        {
+            SCOPED_TRACE (body);
+            YdspDiagnostics rejected;
+            EXPECT_EQ (nullptr, analyzeWith (primitive, body, rejected));
+            EXPECT_TRUE (rejected.toString().contains ("uses hidden state")) << rejected.toString();
+        }
+    }
+}
+
 TEST (YdspSemanticAnalyzerTests, FixedArityDiagnosticNamesSingleArgumentOnce)
 {
     YdspDiagnostics diagnostics;
@@ -3255,6 +3360,30 @@ TEST (YdspSemanticAnalyzerTests, RejectsNonConstantLoopBoundInEventHandler)
             found = true;
 
     EXPECT_TRUE (found);
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsBlockSizeLoopsThroughFunctionsInEventHandlers)
+{
+    YdspDiagnostics diagnostics;
+
+    analyze (R"YDSP(
+        processor P {
+            input event midi;
+            output stream out;
+            state float table[64];
+            func clear (): float {
+                for i in 0..blockSize { table[wrapIndex (i, 64)] = 0.0; }
+                return 0.0;
+            }
+            func restart (): float { return clear(); }
+            event midi (e: noteOn) { table[0] = restart(); }
+            process { out = table[0]; }
+        }
+        graph G { input event midi; output stream y; node p = P; connection { midi -> p.midi; p.out -> y; } }
+    )YDSP",
+             diagnostics);
+
+    EXPECT_TRUE (diagnostics.toString().contains ("Function 'restart' loops over blockSize")) << diagnostics.toString();
 }
 
 TEST (YdspSemanticAnalyzerTests, AcceptsConstantLoopInEventHandler)

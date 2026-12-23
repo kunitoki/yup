@@ -39,13 +39,14 @@ struct YdspStreamConnection
     void clearDelay() noexcept;
 
     /** Returns a block of the source delayed by delaySamples, or the source itself
-        without a delay. A voice of -1 is the one line of a connection outside a bank. */
-    const void* applyDelay (const void* source, int blockSize, int voice = -1) noexcept
+        without a delay. A voice of -1 is the one line of a connection outside a bank.
+        The line is emptied at each of the silence offsets, given in increasing order. */
+    const void* applyDelay (const void* source, int blockSize, int voice = -1, Span<const int> silenceOffsets = {}) noexcept
     {
         if (delaySamples <= 0 || delayData.empty())
             return source;
 
-        return runDelay (source, blockSize, voice);
+        return runDelay (source, blockSize, voice, silenceOffsets);
     }
 
     int srcNode = -1;               // node index, or -1 for a graph input
@@ -72,7 +73,7 @@ struct YdspStreamConnection
     const void* blockSource = nullptr;
 
 private:
-    const void* runDelay (const void* source, int blockSize, int voice) noexcept;
+    const void* runDelay (const void* source, int blockSize, int voice, Span<const int> silenceOffsets) noexcept;
 };
 
 //==============================================================================

@@ -212,6 +212,7 @@ struct YdspGraphNode
 
     bool accumulatesToRuntimeOutputs = true;
     bool overwritesOutputs = false;
+    bool readsOverwrittenInputs = false;
     bool hasAccumulatedThisBlock = false;
 
     std::vector<int> paramByteOffsets;

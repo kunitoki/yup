@@ -29,11 +29,19 @@ namespace yup
 {
 
 //==============================================================================
-/** Maps one identifier to another during a deep clone (subgraph inlining). */
-using YdspRenameMap = std::unordered_map<String, String>;
+/** Maps identifiers to new ones during a deep clone (subgraph fusion). Functions
+    and struct types have a namespace of their own, so a value can share a name
+    with one of them. */
+struct YdspRenameMap
+{
+    using Names = std::unordered_map<String, String>;
+
+    Names values;  // endpoints, states and locals
+    Names callees; // functions and struct types
+};
 
 /** Applies `renames` to `name`, or returns `name` unchanged. */
-inline String ydspRenamedTo (const YdspRenameMap& renames, const String& name)
+inline String ydspRenamedTo (const YdspRenameMap::Names& renames, const String& name)
 {
     const auto entry = renames.find (name);
     return entry == renames.end() ? name : entry->second;
@@ -46,8 +54,8 @@ inline String ydspRenamedTo (const YdspRenameMap& renames, const String& name)
 // live here now, parameterised by an optional rename map (nullptr = verbatim).
 //
 // A rename applies to identifier spellings only - expression text except the
-// head of a `member` access (`a.b` keeps `a`, renames `b` through the child
-// expression), and a statement's declared/assigned name.
+// field of a `member` access (`a.b` renames `a` through the child expression,
+// keeps `b`), and a statement's declared/assigned name.
 
 YdspExprPtr ydspCloneExpr (const YdspExpr& source, const YdspRenameMap* renames = nullptr);
 YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* renames = nullptr);
@@ -65,7 +73,7 @@ inline YdspExprPtr ydspCloneExpr (const YdspExpr& source, const YdspRenameMap* r
     copy->vectorWidth = source.functionIndex < 0 ? source.vectorWidth : 0;
 
     copy->text = renames != nullptr && source.kind != YdspExprKind::member
-                   ? ydspRenamedTo (*renames, source.text)
+                   ? ydspRenamedTo (source.kind == YdspExprKind::call ? renames->callees : renames->values, source.text)
                    : source.text;
 
     for (const auto& child : source.children)
@@ -83,15 +91,15 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
 
     copy->kind = source.kind;
     copy->location = source.location;
-    copy->name = renames != nullptr ? ydspRenamedTo (*renames, source.name) : source.name;
+    copy->name = renames != nullptr ? ydspRenamedTo (renames->values, source.name) : source.name;
     copy->isLet = source.isLet;
     copy->hasDeclType = source.hasDeclType;
     copy->declType = source.declType;
     copy->vectorWidth = source.vectorWidth;
-    copy->structName = renames != nullptr ? ydspRenamedTo (*renames, source.structName) : source.structName;
+    copy->structName = renames != nullptr ? ydspRenamedTo (renames->callees, source.structName) : source.structName;
     copy->isMatchSelector = source.isMatchSelector;
     for (const auto& name : source.tupleNames)
-        copy->tupleNames.push_back (renames != nullptr ? ydspRenamedTo (*renames, name) : name);
+        copy->tupleNames.push_back (renames != nullptr ? ydspRenamedTo (renames->values, name) : name);
 
     const auto expr = [renames] (const YdspExprPtr& e)
     {
@@ -145,7 +153,7 @@ inline YdspFuncDecl ydspCloneFunction (const YdspFuncDecl& func, const YdspRenam
     copy.inferredParams = func.inferredParams;
     copy.paramWidths = func.paramWidths;
     copy.returnType = func.returnType;
-    copy.returnStruct = renames != nullptr ? ydspRenamedTo (*renames, func.returnStruct) : func.returnStruct;
+    copy.returnStruct = renames != nullptr ? ydspRenamedTo (renames->callees, func.returnStruct) : func.returnStruct;
     copy.returnWidth = func.returnWidth;
     copy.tupleTypes = func.tupleTypes;
     copy.hasReturnType = func.hasReturnType;
@@ -153,12 +161,18 @@ inline YdspFuncDecl ydspCloneFunction (const YdspFuncDecl& func, const YdspRenam
     YdspRenameMap bodyRenames;
     if (renames != nullptr)
     {
-        copy.name = ydspRenamedTo (*renames, func.name);
+        copy.name = ydspRenamedTo (renames->callees, func.name);
         for (auto& [index, name] : copy.paramStructs)
-            name = ydspRenamedTo (*renames, name);
+            name = ydspRenamedTo (renames->callees, name);
         bodyRenames = *renames;
-        for (const auto& param : func.params)
-            bodyRenames.erase (param.first);
+
+        // A parameter hides the value it is named after, but must not hide one renamed to its name.
+        for (auto& param : copy.params)
+        {
+            const auto name = "_p_" + param.first;
+            bodyRenames.values[param.first] = name;
+            param.first = name;
+        }
     }
     for (const auto& statement : func.body)
         copy.body.push_back (statement != nullptr ? ydspCloneStmt (*statement, renames != nullptr ? &bodyRenames : nullptr) : nullptr);

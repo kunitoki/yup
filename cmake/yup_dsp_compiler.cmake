@@ -62,7 +62,7 @@ endfunction()
 #       PATCH        <file.ydsp | file.ydsp-project>
 #       [CLASS_NAME  <name>]       # default: the name of the patch file
 #       [MAIN        <name>]       # of a project: the processor or graph to run, in the place of its `main`
-#       [C11_TARGET  portable|avx2] # default: portable. avx2 requires x86-64 with AVX2.
+#       [C11_TARGET  portable|avx2] # default: portable. avx2 requires x86-64 with AVX2 and FMA.
 #       [OPTIONS     <option>...]) # of `yup_dsp_compiler generate`: --no-fast-math, --trace, --no-line-directives
 #
 # Link <library_name> and include "<CLASS_NAME>.h": it defines the class of that
@@ -189,7 +189,7 @@ function (yup_add_ydsp_patch library_name)
         if (MSVC)
             target_compile_options (${kernels_target} PRIVATE /arch:AVX2)
         else()
-            target_compile_options (${kernels_target} PRIVATE -mavx2)
+            target_compile_options (${kernels_target} PRIVATE -mavx2 -mfma)
         endif()
     endif()
 

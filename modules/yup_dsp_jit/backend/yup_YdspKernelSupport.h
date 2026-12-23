@@ -65,7 +65,8 @@
 #include <immintrin.h>
 #endif
 
-#if defined(__FMA__)
+// MSVC has neither an option nor a macro for FMA: /arch:AVX2 stands for both.
+#if defined(__FMA__) || (defined(_MSC_VER) && ! defined(__clang__) && defined(__AVX2__))
 #define YDSP_KERNEL_HAS_FMA 1
 #endif
 
@@ -360,6 +361,8 @@ static inline float ydsp_fma_f32 (float a, float b, float c)
 {
 #if YDSP_KERNEL_HAS_FMA && (defined(__GNUC__) || defined(__clang__))
     return __builtin_fmaf (a, b, c);
+#elif YDSP_KERNEL_HAS_FMA && YDSP_KERNEL_SIMD_SSE2
+    return _mm_cvtss_f32 (_mm_fmadd_ss (_mm_set_ss (a), _mm_set_ss (b), _mm_set_ss (c)));
 #else
     return fmaf (a, b, c);
 #endif
@@ -1012,7 +1015,8 @@ YDSP_KERNEL_F32_LANES_1 (ydsp_f32x4_exp10_u10, powf (10.0f, x[k]))
 #undef YDSP_KERNEL_I32_LANES_2
 
 //==============================================================================
-// Eight lanes are an explicit deployment choice. AVX2 alone does not imply FMA.
+// Eight lanes are an explicit deployment choice. AVX2 alone does not imply FMA,
+// except for MSVC.
 
 #if YDSP_KERNEL_SIMD_SSE2 && defined(__AVX2__)
 

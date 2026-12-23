@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <iostream>
 #include <limits>
 #include <vector>
@@ -1139,6 +1140,37 @@ TEST_F (YdspExamplePatchTests, ZitaReverbProducesStereoTailAcrossBlockBoundaries
     EXPECT_GT (decayDifference, 1.0e-8);
 }
 
+TEST_F (YdspExamplePatchTests, ZitaReverbKeepsItsDelaysAtHighSampleRates)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (exampleSynthsFolder().getChildFile ("ZitaReverb.ydsp"), compiler);
+    ASSERT_NE (nullptr, graph);
+
+    // The shortest feedback delay is 18477 samples at this rate. Until then
+    // only the echoes of the four all-pass filters on the left are heard.
+    constexpr int frames = 18000;
+    ASSERT_TRUE (graph->prepare (192000.0, frames).wasOk());
+    graph->setParameter ("fx.predelay", 20.0f);
+    graph->setParameter ("fx.mix", 100.0f);
+
+    std::vector<float> impulse (frames, 0.0f), silence (frames, 0.0f), left (frames), right (frames);
+    impulse[0] = 1.0f;
+    YdspInputBuffer inputs[] { Span<const float> (impulse.data(), impulse.size()), Span<const float> (silence.data(), silence.size()) };
+    YdspOutputBuffer outputs[] { Span<float> (left.data(), left.size()), Span<float> (right.data(), right.size()) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, frames }));
+
+    EXPECT_GT (std::abs (left[3906]), 0.1f);
+    for (int i = 1; i < frames; ++i)
+    {
+        if (i % 3906 == 0 || i % 4689 == 0 || i % 5248 == 0 || i % 6068 == 0)
+            continue;
+
+        const auto index = static_cast<size_t> (i);
+        ASSERT_NEAR (0.0f, left[index], 1.0e-6f) << i;
+        ASSERT_NEAR (0.0f, right[index], 1.0e-6f) << i;
+    }
+}
+
 TEST_F (YdspExamplePatchTests, AnalogSawCompilesAndRenders)
 {
     testPatch ("AnalogSaw.ydsp");
@@ -1147,6 +1179,61 @@ TEST_F (YdspExamplePatchTests, AnalogSawCompilesAndRenders)
 TEST_F (YdspExamplePatchTests, ControlRateWahCompilesAndRenders)
 {
     testPatch ("ControlRateWah.ydsp");
+}
+
+TEST_F (YdspExamplePatchTests, ControlRateWahResonatesAtItsCutoff)
+{
+    const auto source = R"YDSP(
+        import ControlRateWah as patch;
+        graph Main {
+            input stream x;
+            input stream cv;
+            output stream y;
+            node wah = patch.Wah (baseCutoff = 500.0, sweep = 8000.0, resonance = 0.95);
+            connection { x -> wah.in; cv -> wah.cv; wah.out -> y; }
+        }
+    )YDSP";
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+
+    for (const double rate : { 16000.0, 48000.0, 192000.0 })
+        for (const float cv : { 0.0f, 1.0f })
+        {
+            SCOPED_TRACE (::testing::Message() << rate << " Hz, cv=" << cv);
+            const auto frames = static_cast<size_t> (rate * 0.2);
+            std::vector<float> impulse (frames, 0.0f), control (frames, cv), audio (frames);
+            impulse[0] = 1.0f;
+            const YdspInputBuffer inputs[] { Span<const float> (impulse.data(), frames), Span<const float> (control.data(), frames) };
+            YdspOutputBuffer outputs[] { Span<float> (audio.data(), frames) };
+            ASSERT_TRUE (graph.prepare (rate, static_cast<int> (frames)).wasOk());
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, static_cast<int> (frames) }));
+
+            float peak = 0.0f, tail = 0.0f;
+            for (size_t i = 0; i < frames; ++i)
+            {
+                ASSERT_TRUE (std::isfinite (audio[i])) << i;
+                auto& loudest = i < frames / 2 ? peak : tail;
+                loudest = std::max (loudest, std::abs (audio[i]));
+            }
+            EXPECT_LT (tail, 1.0e-4f * peak);
+            if (cv > 0.0f)
+                continue;
+
+            const auto gain = [&] (double hz)
+            {
+                double re = 0.0, im = 0.0;
+                for (size_t i = 0; i < frames; ++i)
+                {
+                    const auto angle = MathConstants<double>::twoPi * hz * static_cast<double> (i) / rate;
+                    re += audio[i] * std::cos (angle);
+                    im += audio[i] * std::sin (angle);
+                }
+                return std::hypot (re, im);
+            };
+            EXPECT_GT (gain (500.0), 2.0 * gain (62.5));
+        }
 }
 
 TEST_F (YdspExamplePatchTests, PluckedStringRecirculatesAndResetsAcrossBlocks)
@@ -1191,14 +1278,18 @@ TEST_F (YdspExamplePatchTests, PluckedStringRecirculatesAndResetsAcrossBlocks)
                 ASSERT_FLOAT_EQ (reference[i], audio[i]) << i;
     }
 
+    // The tap comes early by the delay of the damping filter, so it reads between two filtered samples.
     const auto gain = std::pow (0.001, 1.0 / 440.0);
-    double filtered = 0.0;
+    const auto omega = MathConstants<double>::twoPi / period;
+    const auto filterDelay = std::atan (0.5 * std::sin (omega) / (1.0 - 0.5 * std::cos (omega))) / omega;
+    double filtered = 0.5 * reference[0];
     float peak = 0.0f;
     for (int i = 0; i < frames - period; ++i)
     {
         peak = std::max (peak, std::abs (reference[i]));
-        filtered = (filtered + reference[i]) * 0.5;
-        ASSERT_NEAR (filtered * gain, reference[i + period], 1.0e-5) << i;
+        const auto next = (filtered + reference[i + 1]) * 0.5;
+        ASSERT_NEAR ((filtered + (next - filtered) * filterDelay) * gain, reference[i + period], 1.0e-4) << i;
+        filtered = next;
     }
     EXPECT_GT (peak, 0.4f);
     EXPECT_LE (peak, 0.6f);
@@ -1254,6 +1345,47 @@ TEST_F (YdspExamplePatchTests, PluckedStringLimitsExtremePeriodsAndMutes)
             }
         }
         EXPECT_GT (attack, 0.001f);
+    }
+}
+
+TEST_F (YdspExamplePatchTests, PluckedStringStaysInTuneWhateverTheDamping)
+{
+    for (const auto* damping : { "0.0", "0.5", "0.9" })
+    {
+        SCOPED_TRACE (damping);
+        const auto source = String (R"YDSP(
+            import std.synth.PluckedString as strings;
+            graph Main {
+                node voice = strings.PluckedString (damping = DAMPING, decay = 8.0);
+                input voice.midi;
+                output voice.out;
+            }
+        )YDSP").replace ("DAMPING", damping);
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (source);
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        auto& graph = *compiled.getReference();
+
+        // A4 takes exactly 100 samples at this rate, so in tune its phase never drifts.
+        constexpr int frames = 3000;
+        ASSERT_TRUE (graph.prepare (44000.0, frames).wasOk());
+        float audio[frames] {};
+        YdspOutputBuffer outputs[] { Span<float> (audio) };
+        MidiBuffer midi;
+        const MidiBuffer* events[] { &midi };
+        midi.addEvent (MidiMessage::noteOn (1, 69, 1.0f), 0);
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, frames, events, {} }));
+
+        const auto fundamental = [&] (int start)
+        {
+            std::complex<double> sum;
+            for (int i = start; i < start + 1000; ++i)
+                sum += static_cast<double> (audio[i]) * std::polar (1.0, -MathConstants<double>::twoPi * i / 100.0);
+            return sum;
+        };
+
+        // 0.2 radians over 1000 samples is under 6 cents.
+        EXPECT_NEAR (0.0, std::arg (fundamental (2000) * std::conj (fundamental (1000))), 0.2);
     }
 }
 
@@ -1447,6 +1579,68 @@ TEST_F (YdspExamplePatchTests, PolySineArpCompilesAndRenders)
     testPatch ("PolySineArp.ydsp");
 }
 
+TEST_F (YdspExamplePatchTests, TransposeReleasesHeldNotesWithTheirOwnShift)
+{
+    const auto source = R"YDSP(
+        import midi.Transpose as xposeLib;
+        processor BendProbe {
+            input event midi;
+            output stream out;
+            state float bend;
+            event midi (e: noteOn) { bend = e.bendSemitones; }
+            process { out = bend; }
+        }
+        graph Main {
+            input event midiIn;
+            output event midiOut;
+            output stream bend;
+            node xpose = xposeLib.Transpose;
+            node probe = BendProbe;
+            connection {
+                midiIn -> xpose.xposeIn;
+                xpose.midiOut -> midiOut;
+                xpose.midiOut -> probe.midi;
+                probe.out -> bend;
+            }
+        }
+    )YDSP";
+    YdspCompiler compiler;
+    auto compiled = compiler.compile (source, exampleSynthsFolder().getChildFile ("Probe.ydsp").getFullPathName());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+
+    constexpr int frames = 64;
+    ASSERT_TRUE (graph.prepare (48000.0, frames).wasOk());
+    float bend[frames] {};
+    YdspOutputBuffer outputs[] { Span<float> (bend) };
+
+    // Returns the emitted note numbers, negative for note offs.
+    const auto send = [&] (float semitones, std::initializer_list<MidiMessage> messages)
+    {
+        graph.setParameter ("xpose.semitones", semitones);
+        MidiBuffer midi, midiOut;
+        for (const auto& message : messages)
+            midi.addEvent (message, 0);
+        const MidiBuffer* events[] { &midi };
+        EXPECT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, frames, events, {}, &midiOut }));
+
+        std::vector<int> notes;
+        for (const MidiMessageMetadata metadata : midiOut)
+        {
+            const auto message = metadata.getMessage();
+            notes.push_back (message.isNoteOn() ? message.getNoteNumber() : -message.getNoteNumber());
+        }
+        return notes;
+    };
+
+    EXPECT_EQ (std::vector<int> { 63 }, send (3.0f, { MidiMessage::pitchWheel (1, 16383), MidiMessage::noteOn (1, 60, 1.0f) }));
+    EXPECT_NEAR (2.0f, bend[frames - 1], 1.0e-3f);
+    EXPECT_EQ (std::vector<int> { -63 }, send (7.0f, { MidiMessage::noteOff (1, 60) }));
+
+    EXPECT_EQ (std::vector<int> { 69 }, send (7.0f, { MidiMessage::noteOn (1, 62, 1.0f) }));
+    EXPECT_EQ (std::vector<int> { -69 }, send (7.0f, { MidiMessage::allSoundOff (1) }));
+}
+
 TEST_F (YdspExamplePatchTests, PulseBassCompilesAndRenders)
 {
     testPatch ("PulseBass.ydsp");
@@ -1506,6 +1700,56 @@ TEST_F (YdspExamplePatchTests, SubtractOneCompilesAndRenders)
     testPatch ("SubtractOne.ydsp");
 }
 
+TEST_F (YdspExamplePatchTests, SubtractOneRampsSuppressTheFoldedThirdHarmonic)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (exampleSynthsFolder().getChildFile ("SubtractOne.ydsp"), compiler);
+    ASSERT_NE (nullptr, graph);
+
+    // The note sits at 3/16 of this rate, so its third harmonic folds to 7/16.
+    constexpr int frames = 1024;
+    ASSERT_TRUE (graph->prepare (7040.0 * 16.0 / 3.0, frames).wasOk());
+
+    for (const float shape : { 3.0f, 4.0f })
+    {
+        SCOPED_TRACE (shape);
+        graph->reset();
+        graph->setParameter ("voice.vco1Level", 0.1f); // too quiet to saturate the filter
+        graph->setParameter ("voice.vco1Detune", 0.0f);
+        graph->setParameter ("voice.vco1Shape", shape);
+        graph->setParameter ("voice.vco2Level", 0.0f);
+        graph->setParameter ("voice.vco3Level", 0.0f);
+        graph->setParameter ("voice.filterCutoff", 20000.0f);
+        graph->setParameter ("voice.filterResonance", 0.0f);
+        graph->setParameter ("voice.filterEgInt", 0.0f);
+        graph->setParameter ("voice.ampAttack", 0.001f);
+        graph->setParameter ("voice.ampSustain", 1.0f);
+
+        float audio[frames] {};
+        YdspOutputBuffer outputs[] { Span<float> (audio) };
+        MidiBuffer midi;
+        midi.addEvent (MidiMessage::noteOn (1, 117, 1.0f), 0);
+        const MidiBuffer* events[] { &midi };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, frames, events, {} }));
+
+        const auto amplitude = [&] (double cyclesPerSample)
+        {
+            double re = 0.0, im = 0.0;
+            for (int i = frames - 256; i < frames; ++i)
+            {
+                const auto angle = MathConstants<double>::twoPi * cyclesPerSample * i;
+                re += audio[i] * std::cos (angle);
+                im += audio[i] * std::sin (angle);
+            }
+            return std::hypot (re, im) / 128.0;
+        };
+
+        const auto fundamental = amplitude (3.0 / 16.0);
+        EXPECT_GT (fundamental, 0.01);
+        EXPECT_LT (amplitude (7.0 / 16.0), 0.18 * fundamental);
+    }
+}
+
 TEST_F (YdspExamplePatchTests, TX81ZCompilesAndRenders)
 {
     testPatch ("TX81Z.ydsp");
@@ -1545,6 +1789,80 @@ TEST_F (YdspExamplePatchTests, TX81ZRespondsToVelocityAndModulatorLevel)
     EXPECT_GT (softPeak, 0.001f);
     EXPECT_GT (loudPeak, softPeak * 2.0f);
     EXPECT_GT (difference, 0.01f);
+}
+
+TEST_F (YdspExamplePatchTests, TX81ZRoutesItsOperatorsLikeTheAlgorithmChart)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (exampleSynthsFolder().getChildFile ("TX81Z.ydsp"), compiler);
+    ASSERT_NE (nullptr, graph);
+    constexpr int frames = 512;
+    ASSERT_TRUE (graph->prepare (48000.0, frames).wasOk());
+
+    // The operators modulating operators 1 to 3, then the carriers, one bit each.
+    constexpr int chart[8][4] {
+        { 0b0010, 0b0100, 0b1000, 0b0001 },
+        { 0b0010, 0b1100, 0b0000, 0b0001 },
+        { 0b1010, 0b0100, 0b0000, 0b0001 },
+        { 0b0110, 0b0000, 0b1000, 0b0001 },
+        { 0b0010, 0b0000, 0b1000, 0b0101 },
+        { 0b1000, 0b1000, 0b1000, 0b0111 },
+        { 0b0000, 0b0000, 0b1000, 0b0111 },
+        { 0b0000, 0b0000, 0b0000, 0b1111 }
+    };
+
+    for (int algorithm = 1; algorithm <= 8; ++algorithm)
+    {
+        SCOPED_TRACE (algorithm);
+        graph->reset();
+        graph->setParameter ("voices.algorithmParam", static_cast<float> (algorithm));
+        graph->setParameter ("voices.pitchOffset", 0.0f);
+        graph->setParameter ("voices.volume", 0.0f);
+        graph->setParameter ("dc.volume", 0.0f);
+        for (int op = 1; op <= 4; ++op)
+        {
+            const auto prefix = "voices.osc" + String (op);
+            graph->setParameter (prefix + "Waveshape", 1.0f);
+            graph->setParameter (prefix + "Level", 70.0f);
+            graph->setParameter (prefix + "FreqMult", static_cast<float> (op));
+            graph->setParameter (prefix + "Feedback", 0.0f);
+            graph->setParameter (prefix + "Decay1", 0.0f);
+        }
+
+        float audio[frames] {};
+        YdspOutputBuffer outputs[] { Span<float> (audio) };
+        MidiBuffer midi;
+        midi.addEvent (MidiMessage::noteOn (1, 69, 1.0f), 0);
+        const MidiBuffer* events[] { &midi };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, frames, events, {} }));
+
+        // Modulators run after the operator they drive, so they arrive one sample late.
+        const auto& routing = chart[algorithm - 1];
+        const auto gain = std::pow (10.0, (0.74 * 71.0 - 73.26) * 0.05);
+        double previous[4] {};
+        double dcInput = 0.0, expected = 0.0;
+        for (int i = 0; i < frames; ++i)
+        {
+            const auto envelope = std::min (1.0, (i + 1) * 4096.0 / 48000.0);
+            double sum = 0.0;
+            for (int op = 0; op < 4; ++op)
+            {
+                double modulation = 0.0;
+                for (int source = 0; op < 3 && source < 4; ++source)
+                    if (((routing[op] >> source) & 1) != 0)
+                        modulation += previous[source];
+
+                const auto phase = (op + 1) * 440.0 * (i + 1) / 48000.0 + 4.0 * modulation;
+                previous[op] = gain * envelope * std::sin (MathConstants<double>::twoPi * phase);
+                if (((routing[3] >> op) & 1) != 0)
+                    sum += previous[op];
+            }
+
+            expected = sum - dcInput + 0.995 * expected;
+            dcInput = sum;
+            ASSERT_NEAR (expected, audio[i], 1.0e-3) << i;
+        }
+    }
 }
 
 //==============================================================================

@@ -810,6 +810,32 @@ TEST (YdspVectorizerTests, WidensEveryStreamLoopInAKernel)
     EXPECT_EQ (4u, fn.loops.size());
 }
 
+TEST (YdspVectorizerTests, WidensTheRemainingLoopsAfterADeadOneIsRemoved)
+{
+    // The first loop never runs and is removed: the ids of the two others have
+    // to follow, since widening looks a loop up by its id.
+    YdspDiagnostics diagnostics;
+    auto ir = vectorizerBuildIr (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float z[8];
+            process block {
+                if (false) { for k in 0..8 { z[k] = 0.0; } }
+                for i in 0..blockSize { out[i] = in[i] * 0.5; }
+                for j in 0..blockSize { out[j] = out[j] + 1.0; }
+            }
+        }
+    )YDSP"), diagnostics);
+
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, ir);
+    ASSERT_FALSE (ir->kernels.empty());
+
+    // Each widened loop appended exactly one scalar tail.
+    EXPECT_EQ (4u, ir->kernels[0]->loops.size());
+}
+
 TEST (YdspVectorizerTests, RejectsControlFlowInsideTheLoop)
 {
     EXPECT_FALSE (vectorizerWidens (R"YDSP(
@@ -1314,6 +1340,104 @@ TEST (YdspVectorizerTests, FixedIndexArrayReadsObserveEarlierIterations)
         vectorizerRunBlock (graph, input.data(), output.data(), 8);
         for (int i = 0; i < 8; ++i)
             EXPECT_FLOAT_EQ (static_cast<float> (block * 8 + i + 2), output[static_cast<size_t> (i)]);
+    }
+}
+
+TEST (YdspVectorizerTests, LoopsWithDifferentStartsKeepTheirOwnRange)
+{
+    YdspCompiler compiler;
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float z[8];
+            state float w[8];
+            process block {
+                let sample = in[0];
+                for i in 2..8 { z[i] = z[i] * 0.5 + sample; }
+                for j in 0..8 { w[j] = w[j] * 0.5 + 0.02; }
+                out[0] = z[2] + w[0];
+            }
+        }
+    )YDSP"), compiler);
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
+    graph.prepare (44100.0, 8);
+    const float input = 0.25f;
+    float output = 0.0f;
+    vectorizerRunBlock (graph, &input, &output, 1);
+    EXPECT_FLOAT_EQ (0.25f + 0.02f, output);
+}
+
+TEST (YdspVectorizerTests, LoopReadsTheFinalValuesOfThePreviousLoop)
+{
+    YdspCompiler compiler;
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float a[8];
+            state float b[8];
+            state float c[8];
+            process block {
+                let sample = in[0];
+                float last = 0.0;
+                float other = 0.0;
+                for i in 0..8 { last = a[i]; other = c[i]; }
+                for j in 0..8 { b[j] = last + other; }
+                a[7] = sample;
+                c[7] = sample * 0.5;
+                out[0] = b[0];
+            }
+        }
+    )YDSP"), compiler);
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
+    graph.prepare (44100.0, 8);
+    const float input = 1.0f;
+
+    // The second block reads what the first one left in the last elements.
+    for (const float expected : { 0.0f, 1.5f })
+    {
+        float output = -1.0f;
+        vectorizerRunBlock (graph, &input, &output, 1);
+        EXPECT_FLOAT_EQ (expected, output);
+    }
+}
+
+TEST (YdspVectorizerTests, ParameterReadBeforeAStoreKeepsItsValueAfterCalls)
+{
+    // Without fast math tanh() stays a call, which is what makes the optimizer
+    // consider reading the parameter again after it.
+    YdspCompileOptions options;
+    options.fastMath = false;
+
+    YdspCompiler compiler;
+    auto graphOwner = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float gain = 0.5;
+            process block {
+                let before = gain;
+                gain = in[0];
+                float y = 0.0;
+                for i in 0..blockSize { y = tanh (in[i] + y) * before; out[i] = y; }
+            }
+        }
+    )YDSP"), compiler, options);
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
+    graph.prepare (44100.0, 4);
+    const std::vector<float> input { 0.9f, -0.3f, 0.6f, 0.2f };
+    std::vector<float> output (4);
+    vectorizerRunBlock (graph, input.data(), output.data(), 4);
+
+    float y = 0.0f;
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        y = std::tanh (input[i] + y) * 0.5f;
+        EXPECT_NEAR (y, output[i], 1.0e-5f) << "sample " << i;
     }
 }
 

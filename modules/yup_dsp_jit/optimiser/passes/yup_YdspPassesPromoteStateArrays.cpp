@@ -654,8 +654,16 @@ void YdspOptimizer::mergePrivateHistories (YdspIrFunction& fn)
             if (op.op == Op::constI && counts.definedOnce (op.result) && op.ivalue >= 0 && op.ivalue <= std::numeric_limits<int>::max())
                 index[op.result] = static_cast<int> (op.ivalue);
 
-    for (const auto& loop : fn.loops)
+    // Arrays of float64 use the same opcodes, and number their bases from 0 too.
+    const auto accessesFloat32Array = [&fn] (const YdspIrInst& op)
     {
+        return (op.op == Op::loadStateArrayF || op.op == Op::storeStateArrayF)
+            && fn.valueTypes[op.result >= 0 ? op.result : op.b] == YdspValueType::float32Type;
+    };
+
+    for (size_t loopIndex = 0; loopIndex < fn.loops.size(); ++loopIndex)
+    {
+        const auto& loop = fn.loops[loopIndex];
         if (loop.unrolled || loop.bound.kind != YdspLoopBoundKind::blockSize || loop.headerBlock < 0
             || loop.headerBlock + 1 >= static_cast<int> (fn.blocks.size()))
             continue;
@@ -667,7 +675,7 @@ void YdspOptimizer::mergePrivateHistories (YdspIrFunction& fn)
                 bases.emplace (array.base, array.length);
         for (const auto& other : fn.blocks)
             for (const auto& op : other.insts)
-                if (op.op == Op::loadStateArrayF || op.op == Op::storeStateArrayF)
+                if (accessesFloat32Array (op))
                     if (const auto it = bases.find (op.memIndex); it != bases.end()
                         && (&other != &block || index[op.a] < 0 || index[op.a] >= it->second
                             || fn.laneCountOf (op.result >= 0 ? op.result : op.b) != 1))
@@ -689,7 +697,7 @@ void YdspOptimizer::mergePrivateHistories (YdspIrFunction& fn)
             const auto& op = ops[i];
             if (op.result >= 0)
                 version[op.result] = op.op == Op::movF ? version[op.a] : i;
-            if ((op.op != Op::loadStateArrayF && op.op != Op::storeStateArrayF) || ! bases.count (op.memIndex))
+            if (! accessesFloat32Array (op) || ! bases.count (op.memIndex))
                 continue;
             auto& cell = cells[op.memIndex + index[op.a]];
             if (op.op == Op::loadStateArrayF)
@@ -748,7 +756,9 @@ void YdspOptimizer::mergePrivateHistories (YdspIrFunction& fn)
                 }
             ops.resize (write);
             ops.insert (ops.begin(), indices.begin(), indices.end());
-            return;
+
+            // Look again: histories fed by the merged ones may receive identical updates now.
+            --loopIndex;
         }
     }
 }
