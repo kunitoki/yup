@@ -1274,7 +1274,7 @@ TEST (YdspAsmJitCodegenTests, ConstantVectorArrayOffsetsRespectEncodingLimits)
             ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
             const auto listing = diagnostics.toString();
             if (architecture == YdspTargetArchitecture::arm64)
-                EXPECT_EQ (index == 5 || index == 16384, listing.contains ("lsl ")) << listing;
+                EXPECT_EQ (index == 5, listing.contains ("lsl ")) << listing;
             else
                 EXPECT_FALSE (listing.contains ("*4")) << listing;
         }
@@ -1311,8 +1311,15 @@ TEST (YdspAsmJitCodegenTests, ConstantArrayIndicesUseByteDisplacementsOnBothTarg
                 ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
                 ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
                 if (architecture == YdspTargetArchitecture::arm64)
-                    EXPECT_EQ (index == 8192, diagnostics.toString().contains ("lsl 2") || diagnostics.toString().contains ("lsl 3"))
-                        << diagnostics.toString();
+                {
+                    // Past the offset field, the load and the store share one base.
+                    int bases = 0;
+                    for (const auto& line : StringArray::fromLines (diagnostics.toString()))
+                        if (line.trimStart().startsWith ("add "))
+                            ++bases;
+                    EXPECT_EQ (index == 8192 ? 1 : 0, bases) << diagnostics.toString();
+                    EXPECT_FALSE (diagnostics.toString().contains ("lsl ")) << diagnostics.toString();
+                }
                 else
                 {
                     EXPECT_FALSE (diagnostics.toString().contains ("*4")) << diagnostics.toString();
@@ -5080,6 +5087,70 @@ TEST (YdspAsmJitCodegenTests, VectorInsertAndExtractAllLanesAndCoalescing)
         EXPECT_FLOAT_EQ (9.25f, state[2]);
         EXPECT_FLOAT_EQ (0.0f, state[3]);
     }
+}
+
+TEST (YdspAsmJitCodegenTests, LoopPointersStartAtLiteralOffsets)
+{
+    YdspDiagnostics diagnostics;
+    const auto kernel = compileKernel (R"YDSP(
+        processor Bank
+        {
+            input stream in;
+            output stream out;
+            state float taps[32];
+
+            process block
+            {
+                for n in 0..blockSize
+                {
+                    for i in 0..16 { taps[i + 16] = taps[i + 16] * 0.5 + in[n]; }
+                    out[n] = taps[16];
+                }
+            }
+        }
+        graph G { input stream x; output stream y; node b = Bank; connection { x -> b.in; b.out -> y; } }
+    )YDSP",
+                                       "Bank",
+                                       diagnostics);
+    ASSERT_NE (nullptr, kernel.fn) << diagnostics.toString();
+
+    const std::vector<float> expected { 1.0f, 0.5f, 0.25f, 2.125f };
+    EXPECT_EQ (expected, runKernel (kernel, { 1.0f, 0.0f, 0.0f, 2.0f }, 4)) << kernel.asmText;
+}
+
+TEST (YdspAsmJitCodegenTests, ConstantElementsKeepTheirValuesPastALongArray)
+{
+    YdspDiagnostics diagnostics;
+    const auto kernel = compileKernel (R"YDSP(
+        processor Far
+        {
+            input stream in;
+            output stream out;
+            state float line[5000];
+            state float f[9];
+            state int i[9];
+            state float64 d[9];
+            state int64 l[9];
+
+            process
+            {
+                line[i[8]] = in;
+                f[0] = f[0] * 0.5 + in;
+                f[8] = f[0] + 1.0;
+                i[8] = i[8] + 1;
+                d[4] = d[4] + float64 (f[8]);
+                l[2] = l[2] + 2;
+                out = f[8] + float (d[4]) + float (l[2]) + line[0];
+            }
+        }
+        graph G { input stream x; output stream y; node f = Far; connection { x -> f.in; f.out -> y; } }
+    )YDSP",
+                                       "Far",
+                                       diagnostics);
+    ASSERT_NE (nullptr, kernel.fn) << diagnostics.toString();
+
+    const std::vector<float> expected { 7.0f, 10.0f, 13.0f, 20.0f };
+    EXPECT_EQ (expected, runKernel (kernel, { 1.0f, 0.0f, 0.0f, 2.0f }, 4)) << kernel.asmText;
 }
 
 TEST (YdspAsmJitCodegenTests, AdvancingLoopPointersEliminateIndexScalingInRolledLoops)

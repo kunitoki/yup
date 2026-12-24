@@ -578,6 +578,24 @@ YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitStateMem (YdspValueT
     return asmjit::a64::ptr (addr, gp (indexValue), shift);
 }
 
+YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitArrayElementMem (int32_t offset, int accessBytes)
+{
+    if (offset <= aarch64ImmediateLimit * accessBytes)
+        return asmjit::a64::ptr (stateArraysReg, offset);
+
+    // Elements past the reach of a load or store share one base per 16 KB.
+    const int32_t window = offset & ~0x3FFF;
+
+    if (lastArrayWindow != window)
+    {
+        lastArrayWindow = window;
+        lastArrayWindowReg = cc->new_gp64 ("arrayWindow");
+        addGpImm (*cc, lastArrayWindowReg, stateArraysReg, window);
+    }
+
+    return asmjit::a64::ptr (lastArrayWindowReg, offset - window);
+}
+
 YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitVectorStateMem (int base, int indexValue)
 {
     auto scaled = vectorIndexRegs.find (indexValue);
@@ -626,6 +644,7 @@ void YdspAsmJitCodegenARM64::beginBlock (int blockIndex)
     vectorIndexRegs.clear();
     lastUnhoistedArrayBase = -1;
     lastUnhoistedArrayBaseReg.reset();
+    lastArrayWindow = -1;
 }
 
 void YdspAsmJitCodegenARM64::onValueRedefined (int value)

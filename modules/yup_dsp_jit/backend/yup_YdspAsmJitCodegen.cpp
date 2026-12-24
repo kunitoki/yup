@@ -956,7 +956,7 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                 {
                     const int64_t offset = static_cast<int64_t> (stateArrayBase (type, inst.memIndex)) + index->second * bytes;
                     const bool encodable = Traits::isX64 ? offset >= 0 && offset <= std::numeric_limits<int32_t>::max()
-                                                        : offset >= 0 && offset <= 4095 * accessBytes && offset % accessBytes == 0;
+                                                        : offset >= 0 && offset <= 0xFFFFFF && offset % accessBytes == 0;
                     if (encodable)
                     {
                         arrayDisplacements.emplace (position, static_cast<int32_t> (offset));
@@ -2438,6 +2438,9 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
             for (const int offVal : cand.replacedOffsetValues)
                 ++replacedOffsetUseCount[offVal];
 
+            // The preheader reads the offset from its register, even a literal the add folds.
+            elidedIntegerConstants.erase (cand.pointer.offsetValue);
+
             plan.pointers.push_back (cand.pointer);
         }
 
@@ -2872,7 +2875,8 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
     {
         const bool load = inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI;
         const int value = load ? inst.result : inst.b;
-        const auto mem = memPtr (stateArraysReg, displacement->second);
+        const int accessBytes = isVectorValue (value) ? 16 : (is64BitValueType (valueTypes[static_cast<size_t> (value)]) ? 8 : 4);
+        const auto mem = emitArrayElementMem (displacement->second, accessBytes);
 
         if (isVectorValue (value))
         {

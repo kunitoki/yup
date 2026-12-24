@@ -137,6 +137,13 @@ protected:
         indexValue < 0, array element otherwise). */
     virtual YdspMem emitStateMem (YdspValueType type, int base, int indexValue) = 0;
 
+    /** Builds the effective address of a state-array element at a constant byte offset. */
+    virtual YdspMem emitArrayElementMem (int32_t offset, int accessBytes)
+    {
+        (void) accessBytes;
+        return memPtr (stateArraysReg, offset);
+    }
+
     /** Builds the effective address of a packed float32 state-array access.
 
         Separate from emitStateMem() because a 16-byte access cannot always use

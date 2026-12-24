@@ -384,11 +384,17 @@ A few consequences are worth knowing when you write a patch:
    could not.
 3. Keep the per-sample body branch-free where you can. Small branches become
    selects and stay vectorizable; branches around large blocks do not.
-4. Bound your array indices visibly, so the checks fold away.
-5. Prefer the plain arithmetic operators over transcendentals in the inner
+4. Keep expensive stateless math apart from per-sample state. A filter memory
+   or a phase usually keeps its whole sample loop scalar, and
+   [fusion](language.md#35-automatic-kernel-fusion) puts connected per-sample
+   nodes in one loop. A node written as a `process block` that loops over
+   `blockSize` is not fused, so its `tanh` or `pow` can run on several samples
+   at a time.
+5. Bound your array indices visibly, so the checks fold away.
+6. Prefer the plain arithmetic operators over transcendentals in the inner
    loop, and lift anything that does not change per sample into an `init`
    block.
-6. Leave `fastMath` on unless you have a reason not to.
+7. Leave `fastMath` on unless you have a reason not to.
 
 ## Measuring callback latency
 

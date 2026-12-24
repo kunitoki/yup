@@ -52,6 +52,10 @@ public:
     /** Writes the value a parameter starts with. */
     void setParameterDefault (int slot, const YdspConstValue& value) noexcept;
 
+    /** Adds the bytes of a node parameter that a graph parameter drives, with the value it
+        starts with. It has no slot: a host reaches it through the graph parameter. */
+    void addDrivenParameter (YdspValueType type, const YdspConstValue& value);
+
     /** Adds the description of a parameter as a host sees it. */
     void addParameterInfo (YdspParameterInfo info);
 
@@ -87,9 +91,6 @@ public:
     size_t getParameterSize (int slot) const noexcept { return static_cast<size_t> (elementSizeBytes (parameters.types[static_cast<size_t> (slot)])); }
 
     //==============================================================================
-    /** Returns the number of parameter slots, those a graph parameter drives included. */
-    int getNumParameterSlots() const noexcept { return static_cast<int> (parameters.types.size()); }
-
     /** Returns the slot of a parameter, or -1. */
     int findParameter (StringRef name) const noexcept { return parameters.find (name); }
 

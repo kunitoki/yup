@@ -6771,6 +6771,54 @@ TEST (YdspJitGraphTests, ExposesParamMetadataForUi)
     dumpAsmOnFailure (graph);
 }
 
+TEST (YdspJitGraphTests, ParameterInfoIsIndexedBySlotAfterDrivenParameters)
+{
+    YdspCompiler compiler;
+
+    auto graphOwner = compilePatch (R"YDSP(
+        processor Scale {
+            input stream in;
+            output stream out;
+            input parameter float drive = 1.0;
+            input parameter float amount = 2.0;
+            process { out = in * drive * amount; }
+        }
+        graph G {
+            input stream x;
+            output stream y;
+            input parameter float master = 1.0;
+            node a = Scale;
+            node b = Scale;
+            connection { x -> a.in; a.out -> b.in; b.out -> y; master -> a.drive; master -> b.drive; }
+        }
+    )YDSP",
+                                    compiler);
+
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
+    ASSERT_TRUE (graph.prepare (44100.0, 16).wasOk());
+
+    ASSERT_EQ (3, graph.getParameterCount());
+
+    for (int slot = 0; slot < graph.getParameterCount(); ++slot)
+        EXPECT_EQ (slot, graph.getParameterSlot (graph.getParameterInfo (slot).name));
+
+    graph.setParameterBySlot (1, 3.0f);
+    graph.setParameterBySlot (2, 5.0f);
+
+    std::vector<float> input (16, 1.0f);
+    std::vector<float> output (16, 0.0f);
+    const float* inPtrs[] = { input.data() };
+    float* outPtrs[] = { output.data() };
+
+    runProcess32 (graph, inPtrs, outPtrs, 16);
+
+    for (const auto sample : output)
+        EXPECT_FLOAT_EQ (15.0f, sample);
+
+    dumpAsmOnFailure (graph);
+}
+
 TEST (YdspJitGraphTests, ExposesUnitStepAndStyleForUi)
 {
     YdspCompiler compiler;

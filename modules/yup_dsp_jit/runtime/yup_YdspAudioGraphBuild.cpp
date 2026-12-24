@@ -600,7 +600,6 @@ void YdspAudioGraph::buildParameters (const YdspGraphDescription& description)
         auto& node = nodes[n];
         node.paramOffset = parameterBank.getParameterBlockSize();
         node.paramByteOffsets.clear();
-        node.paramGlobalSlots.clear();
 
         const auto* processor = &description.processors[static_cast<size_t> (description.nodes[n].processor)];
 
@@ -620,14 +619,6 @@ void YdspAudioGraph::buildParameters (const YdspGraphDescription& description)
             const auto name = detail::publicEndpointName (publicNames, paramIndex, node, endpoint);
 
             node.paramByteOffsets.push_back (parameterBank.getParameterBlockSize() - node.paramOffset);
-
-            const auto slot = parameterBank.addParameter (endpoint.type);
-            parameterBank.setParameterDefault (slot, defaultValue);
-            node.paramGlobalSlots.push_back (slot);
-
-            // The node's own private slot maps straight to its local param
-            // (the audio-thread automation path writes into the node block).
-            paramSlotToNode.push_back ({ { static_cast<int> (n), paramIndex } });
 
             // Is this parameter connected from a graph parameter?
             bool connected = false;
@@ -653,11 +644,22 @@ void YdspAudioGraph::buildParameters (const YdspGraphDescription& description)
 
             // A connected node parameter is *aliased* by its graph parameter:
             // it shares the graph slot, so only the graph parameter appears in
-            // the host-UI enumeration (no separate phantom entry).
-            if (! connected)
+            // the host-UI enumeration (no separate phantom entry). A slot of its
+            // own would shift the ones after it away from that enumeration.
+            if (connected)
             {
+                parameterBank.addDrivenParameter (endpoint.type, defaultValue);
+            }
+            else
+            {
+                const auto slot = parameterBank.addParameter (endpoint.type);
+
                 parameterBank.addParameterInfo (detail::makeParameterInfo (endpoint, name, defaultValue));
                 parameterBank.setParameterName (name, slot);
+                parameterBank.setParameterDefault (slot, defaultValue);
+
+                // The audio-thread automation path writes into the node block.
+                paramSlotToNode.push_back ({ { static_cast<int> (n), paramIndex } });
             }
 
             ++paramIndex;

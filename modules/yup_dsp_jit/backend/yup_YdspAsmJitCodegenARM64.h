@@ -50,6 +50,7 @@ protected:
     YdspMem memPtrIndexed (const YdspGp& base, const YdspGp& index, uint32_t scaleLog2, int32_t offset) const override;
 
     YdspMem emitStateMem (YdspValueType type, int base, int indexValue) override;
+    YdspMem emitArrayElementMem (int32_t offset, int accessBytes) override;
     YdspMem emitVectorStateMem (int base, int indexValue) override;
     YdspMem emitVectorStreamMem (const YdspGp& base, int indexValue) override;
 
@@ -137,6 +138,8 @@ private:
     std::unordered_map<int32_t, YdspGp> wrapLastRegs;
     int lastUnhoistedArrayBase = -1;
     YdspGp lastUnhoistedArrayBaseReg;
+    int32_t lastArrayWindow = -1;
+    YdspGp lastArrayWindowReg;
 };
 
 } // namespace yup

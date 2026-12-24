@@ -93,10 +93,8 @@ void YdspParameterBank::setParameterName (const String& name, int slot)
     parameters.slotsByName[name] = slot;
 }
 
-void YdspParameterBank::setParameterDefault (int slot, const YdspConstValue& value) noexcept
+static void writeConstant (uint8* destination, const YdspConstValue& value) noexcept
 {
-    auto* destination = getParameterData (slot);
-
     switch (value.type)
     {
         case YdspValueType::float32Type:
@@ -128,6 +126,19 @@ void YdspParameterBank::setParameterDefault (int slot, const YdspConstValue& val
             break;
         }
     }
+}
+
+void YdspParameterBank::setParameterDefault (int slot, const YdspConstValue& value) noexcept
+{
+    writeConstant (getParameterData (slot), value);
+}
+
+void YdspParameterBank::addDrivenParameter (YdspValueType type, const YdspConstValue& value)
+{
+    const auto offset = parameters.bytes.size();
+
+    parameters.bytes.resize (offset + static_cast<size_t> (elementSizeBytes (type)), 0);
+    writeConstant (parameters.bytes.data() + offset, value);
 }
 
 void YdspParameterBank::addParameterInfo (YdspParameterInfo info)

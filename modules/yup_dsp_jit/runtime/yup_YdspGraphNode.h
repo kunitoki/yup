@@ -216,7 +216,6 @@ struct YdspGraphNode
     bool hasAccumulatedThisBlock = false;
 
     std::vector<int> paramByteOffsets;
-    std::vector<int> paramGlobalSlots;
 
     std::vector<YdspStreamConnection> inputConnections;
     std::vector<int> inputConnectionStart;
