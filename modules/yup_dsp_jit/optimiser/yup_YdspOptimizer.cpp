@@ -72,7 +72,7 @@ String vectorizationReasonText (YdspVectorizationReason reason)
             return "the loop variable is used as a value instead of only as an array/stream index";
 
         case YdspVectorizationReason::indirectAccess:
-            return "an element is reached through an index other than the loop variable";
+            return "an element is reached through an index that does not follow the loop variable, or that another iteration writes";
 
         case YdspVectorizationReason::unrecognizedAccumulation:
             return "a value carried across iterations is not of the form `acc = acc + x`";
@@ -813,12 +813,17 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
             deadCodeElimination (fn);
         if (fn.directFloatState)
             specializeControlArrays (fn);
+        if (fastMath && targetHasPackedFusedMultiplyAdd && foldFixedMixes (fn))
+            deadCodeElimination (fn);
 
         const int effectiveWidth = (fn.vectorMathEnabled && vectorWidth > 4 && functionUsesSleefVectorMath (fn))
                                      ? 4
                                      : vectorWidth;
 
         if (YdspVectorizer::run (fn, effectiveWidth, contractionEnabled && ! targetHasPackedFusedMultiplyAdd))
+            deadCodeElimination (fn);
+
+        if (vectorWidth >= 4 && staggerCascades (fn))
             deadCodeElimination (fn);
     }
 

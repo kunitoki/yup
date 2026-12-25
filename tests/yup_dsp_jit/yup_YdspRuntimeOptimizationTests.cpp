@@ -2968,7 +2968,7 @@ TEST_F (YdspRuntimeOptimizationTests, PromotedStateArraysPreserveRoundTripSemant
     }
 }
 
-TEST_F (YdspRuntimeOptimizationTests, WideInt64LcgAndReassignedLocalsProveOverflowFreeAndMatchReference)
+TEST_F (YdspRuntimeOptimizationTests, WideInt64LcgAndReassignedLocalsStepInInt32AndMatchReference)
 {
     const auto singleExprSource = R"YDSP(
         processor P {
@@ -3017,25 +3017,16 @@ TEST_F (YdspRuntimeOptimizationTests, WideInt64LcgAndReassignedLocalsProveOverfl
 
         const auto& fn = *ir->kernels[0];
         int mulCount = 0;
-        int addCount = 0;
         for (const auto& block : fn.blocks)
             for (const auto& inst : block.insts)
-            {
-                if (inst.op == YdspIrOp::mulI && fn.valueTypes[static_cast<size_t> (inst.result)] == YdspValueType::int64Type)
+                if (inst.op == YdspIrOp::mulI || inst.op == YdspIrOp::addI)
                 {
-                    ++mulCount;
-                    EXPECT_TRUE (inst.overflowFreeIntegerArithmetic);
+                    // Only the low 32 bits are kept, so the step wraps in int32.
+                    mulCount += inst.op == YdspIrOp::mulI ? 1 : 0;
+                    EXPECT_EQ (YdspValueType::int32Type, fn.valueTypes[static_cast<size_t> (inst.result)]);
                     EXPECT_FALSE (inst.saturatingIntegerArithmetic);
                 }
-                if (inst.op == YdspIrOp::addI && fn.valueTypes[static_cast<size_t> (inst.result)] == YdspValueType::int64Type)
-                {
-                    ++addCount;
-                    EXPECT_TRUE (inst.overflowFreeIntegerArithmetic);
-                    EXPECT_FALSE (inst.saturatingIntegerArithmetic);
-                }
-            }
         EXPECT_EQ (1, mulCount);
-        EXPECT_EQ (1, addCount);
 
         for (const auto tier : { YdspOptimizationTier::baseline, YdspOptimizationTier::automatic, YdspOptimizationTier::aggressive })
             for (const bool fastMath : { false, true })

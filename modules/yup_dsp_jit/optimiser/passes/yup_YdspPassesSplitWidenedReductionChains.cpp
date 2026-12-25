@@ -511,7 +511,7 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
         for (size_t start = 0; start < insts.size(); ++start)
         {
             // Explicit fma() chains must retain their addends even under fast math.
-            if (insts[start].op != YdspIrOp::addF || insts[start].result >= initialValueCount
+            if (insts[start].op != YdspIrOp::addF || insts[start].keepsOrder || insts[start].result >= initialValueCount
                 || insts[start].a == insts[start].b)
                 continue;
 

@@ -43,58 +43,6 @@ void forEachValueOperand (const YdspIrInst& inst, Callback&& callback)
         callback (inst.c);
 }
 
-bool isPackedFloatOp (YdspIrOp op, bool allowVectorMath, bool allowPackedFma, bool allowFastMath) noexcept
-{
-    switch (op)
-    {
-        case YdspIrOp::addF:
-        case YdspIrOp::subF:
-        case YdspIrOp::mulF:
-        case YdspIrOp::divF:
-        case YdspIrOp::minF:
-        case YdspIrOp::maxF:
-        case YdspIrOp::negF:
-        case YdspIrOp::absF:
-        case YdspIrOp::sqrtF:
-        case YdspIrOp::floorF:
-        case YdspIrOp::ceilF:
-        case YdspIrOp::rintF:
-        case YdspIrOp::clampF:
-        case YdspIrOp::lerpF:
-        case YdspIrOp::movF:
-            return true;
-
-        default:
-            break;
-    }
-
-    // A spelled fma()/fmsub() may widen only when the target actually has a
-    // packed fused multiply-add: x86's vector FMA lowering emits vfmadd213ps
-    // unconditionally, so an SSE2 target would fault on the widened loop (the
-    // contraction pass forms widened fmaF under the same flag).
-    if (allowPackedFma)
-    {
-        switch (op)
-        {
-            case YdspIrOp::fmaF:
-            case YdspIrOp::fmsubF:
-                return true;
-
-            default:
-                break;
-        }
-    }
-
-    // The SLEEF-backed transcendental family: only reachable once the target
-    // reported vector math (native builds link sleef_library). Under fastMath,
-    // the 9 IR-lowered transcendentals run inline without SLEEF on every
-    // SIMD target (including AVX2 8-lane and WASM SIMD128).
-    if (allowFastMath && isInlineFastMathTranscendental (op))
-        return true;
-
-    return allowVectorMath && isTranscendental (op);
-}
-
 bool isPackedIntOp (YdspIrOp op) noexcept
 {
     switch (op)
@@ -364,7 +312,7 @@ private:
             return fail (YdspVectorizationReason::unrecognizedInductionUpdate);
 
         findInductionRamps();
-        findStreamIndexOffsets();
+        findIndexOffsets();
 
         if (! checkInductionUses())
             return fail (YdspVectorizationReason::inductionUsedAsValue);
@@ -375,22 +323,16 @@ private:
         if (! classifyBody())
             return false; // rejectionReason was set by the failing case
 
+        if (! keepsArrayAccessOrder())
+            return fail (YdspVectorizationReason::indirectAccess);
+
         for (const auto& read : fn.blocks[static_cast<size_t> (body)].insts)
         {
-            const bool isOffsetOutputRead = read.op == YdspIrOp::loadOutput
-                                         && read.a >= 0
-                                         && isStreamOffsetValue[static_cast<size_t> (read.a)];
-
-            if ((read.op != YdspIrOp::loadStateArrayF && read.op != YdspIrOp::loadStateArrayI && read.op != YdspIrOp::loadOutput)
-                || read.a == loop.induction
-                || isOffsetOutputRead)
+            if (read.op != YdspIrOp::loadOutput || isElementIndex (read.a))
                 continue;
 
-            const auto store = read.op == YdspIrOp::loadOutput ? YdspIrOp::storeOutput
-                             : read.op == YdspIrOp::loadStateArrayF ? YdspIrOp::storeStateArrayF
-                                                                     : YdspIrOp::storeStateArrayI;
             for (const auto& write : fn.blocks[static_cast<size_t> (body)].insts)
-                if (write.op == store && write.memIndex == read.memIndex)
+                if (write.op == YdspIrOp::storeOutput && write.memIndex == read.memIndex)
                     return fail (YdspVectorizationReason::indirectAccess);
         }
 
@@ -570,7 +512,7 @@ private:
                 continue;
 
             const StreamRef stream { inst.op == YdspIrOp::loadInput, inst.memIndex };
-            const bool isOffset = inst.a >= 0 && isStreamOffsetValue[static_cast<size_t> (inst.a)];
+            const bool isOffset = inst.a >= 0 && isIndexOffsetValue[static_cast<size_t> (inst.a)];
 
             if (inst.a != loop.induction && ! isOffset)
             {
@@ -578,7 +520,7 @@ private:
                 continue;
             }
 
-            const int accessBase = isOffset ? streamOffsetBase[static_cast<size_t> (inst.a)] : -1;
+            const int accessBase = isOffset ? indexOffsetBase[static_cast<size_t> (inst.a)] : -1;
 
             if (commonStreamBase == -2)
                 commonStreamBase = accessBase;
@@ -760,7 +702,7 @@ private:
                 if (static_cast<int> (b) != body)
                     return false;
 
-                if (static_cast<int> (j) == incrementIndex || isRamp[j] || isRampOffset[j] || isStreamOffset[j])
+                if (static_cast<int> (j) == incrementIndex || isRamp[j] || isRampOffset[j] || isIndexOffset[j])
                     continue;
 
                 const bool indexOnly = (isStateArrayAccess (inst.op) || isStreamAccess (inst.op))
@@ -858,15 +800,17 @@ private:
     }
 
     /** Recognizes `idx = base + induction` (with loop-invariant `base`) used
-        exclusively as the element index of stream loads/stores inside the
-        loop body, so constant-chunk distributed loops can widen stream ops. */
-    void findStreamIndexOffsets()
+        exclusively as the element index of stream and state array accesses
+        inside the loop body: those widen like accesses at the loop variable.
+        So do state array accesses at `idx = induction - constant`. */
+    void findIndexOffsets()
     {
         const auto& insts = fn.blocks[static_cast<size_t> (body)].insts;
 
-        isStreamOffset.assign (insts.size(), false);
-        isStreamOffsetValue.assign (static_cast<size_t> (numValues), false);
-        streamOffsetBase.assign (static_cast<size_t> (numValues), -1);
+        isIndexOffset.assign (insts.size(), false);
+        isIndexOffsetValue.assign (static_cast<size_t> (numValues), false);
+        indexOffsetBase.assign (static_cast<size_t> (numValues), -1);
+        constantIndexOffset.assign (static_cast<size_t> (numValues), std::nullopt);
 
         for (size_t j = 0; j < insts.size(); ++j)
         {
@@ -875,7 +819,9 @@ private:
             if (static_cast<int> (j) == incrementIndex || inst.result < 0)
                 continue;
 
-            if (inst.op != YdspIrOp::addI || inst.saturatingIntegerArithmetic)
+            const bool subtracts = inst.op == YdspIrOp::subI;
+
+            if ((inst.op != YdspIrOp::addI && ! subtracts) || inst.saturatingIntegerArithmetic)
                 continue;
 
             if (fn.valueTypes[static_cast<size_t> (inst.result)] != YdspValueType::int32Type)
@@ -885,10 +831,13 @@ private:
 
             if (inst.a == loop.induction && isLoopInvariant (inst.b))
                 base = inst.b;
-            else if (inst.b == loop.induction && isLoopInvariant (inst.a))
+            else if (! subtracts && inst.b == loop.induction && isLoopInvariant (inst.a))
                 base = inst.a;
 
-            if (base < 0)
+            int constant = 0;
+            const bool isConstant = readConstantInt (base, constant);
+
+            if (base < 0 || (subtracts && ! isConstant))
                 continue;
 
             const auto value = static_cast<size_t> (inst.result);
@@ -899,7 +848,7 @@ private:
             if (fn.blocks[static_cast<size_t> (body)].termCond == inst.result)
                 continue;
 
-            bool onlyStreamIndexes = false;
+            bool onlyIndexes = false;
 
             for (size_t k = 0; k < insts.size(); ++k)
             {
@@ -916,25 +865,79 @@ private:
                     continue;
 
                 if (k <= j
-                    || ! isStreamAccess (use.op)
+                    || ! (isStateArrayAccess (use.op) || (isStreamAccess (use.op) && ! subtracts))
                     || use.a != inst.result
                     || use.b == inst.result
                     || use.c == inst.result)
                 {
-                    onlyStreamIndexes = false;
+                    onlyIndexes = false;
                     break;
                 }
 
-                onlyStreamIndexes = true;
+                onlyIndexes = true;
             }
 
-            if (! onlyStreamIndexes)
+            if (! onlyIndexes)
                 continue;
 
-            isStreamOffset[j] = true;
-            isStreamOffsetValue[value] = true;
-            streamOffsetBase[value] = base;
+            isIndexOffset[j] = true;
+            isIndexOffsetValue[value] = true;
+            indexOffsetBase[value] = base;
+
+            if (isConstant)
+                constantIndexOffset[value] = subtracts ? -static_cast<int64> (constant) : constant;
         }
+    }
+
+    /** Whether a value moves by one element per iteration, so that one packed
+        access at it covers what the iterations of a vector access. */
+    bool isElementIndex (int value) const
+    {
+        return value >= 0 && (value == loop.induction || isIndexOffsetValue[static_cast<size_t> (value)]);
+    }
+
+    /** Whether the widened body still reaches the elements of every array it
+        writes in the order the scalar loop does.
+
+        Each instruction runs all of its lanes before the next one starts, so an
+        access may not touch what an instruction before it only reaches in one of
+        the following `lanes - 1` iterations: `a[i] = a[i + 1]` can be widened,
+        `a[i + 1] = a[i]` cannot. */
+    bool keepsArrayAccessOrder() const
+    {
+        const auto& insts = fn.blocks[static_cast<size_t> (body)].insts;
+
+        const auto keepsOrder = [this] (const YdspIrInst& first, const YdspIrInst& second)
+        {
+            const auto isFloat = [] (const YdspIrInst& inst)
+            {
+                return inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::storeStateArrayF;
+            };
+
+            const bool onlyReads = first.result >= 0 && second.result >= 0;
+
+            if (first.memIndex != second.memIndex || isFloat (first) != isFloat (second) || onlyReads)
+                return true;
+
+            if (! isElementIndex (first.a) || ! isElementIndex (second.a))
+                return false;
+
+            if (first.a == second.a)
+                return true;
+
+            const auto from = first.a == loop.induction ? 0 : constantIndexOffset[static_cast<size_t> (first.a)];
+            const auto to = second.a == loop.induction ? 0 : constantIndexOffset[static_cast<size_t> (second.a)];
+
+            return from.has_value() && to.has_value() && (*to <= *from || *to - *from >= lanes);
+        };
+
+        for (size_t second = 0; second < insts.size(); ++second)
+            if (isStateArrayAccess (insts[second].op))
+                for (size_t first = 0; first < second; ++first)
+                    if (isStateArrayAccess (insts[first].op) && ! keepsOrder (insts[first], insts[second]))
+                        return false;
+
+        return true;
     }
 
     bool findReductions()
@@ -1036,7 +1039,7 @@ private:
                 continue;
             }
 
-            if (isStreamOffset[j])
+            if (isIndexOffset[j])
                 continue;
 
             switch (inst.op)
@@ -1190,7 +1193,7 @@ private:
 
                 case YdspIrOp::loadStateArrayF:
                 {
-                    if (inst.a == loop.induction)
+                    if (isElementIndex (inst.a))
                     {
                         if (fn.valueTypes[static_cast<size_t> (inst.result)] != YdspValueType::float32Type)
                             return fail (YdspVectorizationReason::unsupportedWidenedType);
@@ -1209,7 +1212,7 @@ private:
 
                 case YdspIrOp::storeStateArrayF:
                 {
-                    if (inst.a != loop.induction)
+                    if (! isElementIndex (inst.a))
                         return fail (YdspVectorizationReason::indirectAccess);
 
                     if (inst.b < 0 || fn.valueTypes[static_cast<size_t> (inst.b)] != YdspValueType::float32Type)
@@ -1222,7 +1225,7 @@ private:
 
                 case YdspIrOp::loadStateArrayI:
                 {
-                    if (inst.a == loop.induction)
+                    if (isElementIndex (inst.a))
                     {
                         if (fn.valueTypes[static_cast<size_t> (inst.result)] != YdspValueType::int32Type)
                             return fail (YdspVectorizationReason::unsupportedWidenedType);
@@ -1241,7 +1244,7 @@ private:
 
                 case YdspIrOp::storeStateArrayI:
                 {
-                    if (inst.a != loop.induction)
+                    if (! isElementIndex (inst.a))
                         return fail (YdspVectorizationReason::indirectAccess);
 
                     if (inst.b < 0 || fn.valueTypes[static_cast<size_t> (inst.b)] != YdspValueType::int32Type)
@@ -1255,9 +1258,7 @@ private:
                 case YdspIrOp::loadInput:
                 case YdspIrOp::loadOutput:
                 {
-                    const bool isOffset = inst.a >= 0 && isStreamOffsetValue[static_cast<size_t> (inst.a)];
-
-                    if (inst.a == loop.induction || isOffset)
+                    if (isElementIndex (inst.a))
                     {
                         if (fn.valueTypes[static_cast<size_t> (inst.result)] != YdspValueType::float32Type)
                             return fail (YdspVectorizationReason::unsupportedWidenedType);
@@ -1277,9 +1278,7 @@ private:
 
                 case YdspIrOp::storeOutput:
                 {
-                    const bool isOffset = inst.a >= 0 && isStreamOffsetValue[static_cast<size_t> (inst.a)];
-
-                    if (inst.a != loop.induction && ! isOffset)
+                    if (! isElementIndex (inst.a))
                         return fail (YdspVectorizationReason::invariantStreamStore);
 
                     if (inst.b < 0 || fn.valueTypes[static_cast<size_t> (inst.b)] != YdspValueType::float32Type)
@@ -2117,9 +2116,10 @@ private:
     std::vector<bool> widened;
     std::vector<bool> isRamp;
     std::vector<bool> isRampOffset;
-    std::vector<bool> isStreamOffset;
-    std::vector<bool> isStreamOffsetValue;
-    std::vector<int> streamOffsetBase;
+    std::vector<bool> isIndexOffset;
+    std::vector<bool> isIndexOffsetValue;
+    std::vector<int> indexOffsetBase;
+    std::vector<std::optional<int64>> constantIndexOffset;
     std::vector<bool> hoistToPreheader;
     std::vector<bool> valueHoisted;
     std::vector<int> tailRemap;

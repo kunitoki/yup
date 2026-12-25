@@ -2362,6 +2362,14 @@ bool scheduleAndEmitTree (YdspIrFunction& fn,
 
                 vecInst.saturatingIntegerArithmetic = inst0.saturatingIntegerArithmetic;
                 vecInst.overflowFreeIntegerArithmetic = inst0.overflowFreeIntegerArithmetic;
+                vecInst.isContraction = inst0.isContraction;
+
+                for (const int packed : node.insts)
+                {
+                    vecInst.keepsSeparateRounding |= blockInsts[static_cast<size_t> (packed)].keepsSeparateRounding;
+                    vecInst.keepsOrder |= blockInsts[static_cast<size_t> (packed)].keepsOrder;
+                }
+
                 newInsts.push_back (vecInst);
 
                 for (int k = 0; k < W; ++k)
@@ -2507,8 +2515,7 @@ std::vector<std::pair<int, int>> buildStructuralBuckets (const SlpBlockContext& 
 bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
                                SlpFunctionInfo& fnInfo,
                                int blockIndex,
-                               int lanes,
-                               bool dryRunFirstOnly)
+                               int lanes)
 {
     bool changed = false;
 
@@ -2608,9 +2615,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                     if (builder.buildForContiguousStores (window))
                     {
-                        if (dryRunFirstOnly)
-                            return true;
-
                         if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                         {
                             stepChanged = true;
@@ -2686,9 +2690,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                         if (builder.buildForScatterStores (window))
                         {
-                            if (dryRunFirstOnly)
-                                return true;
-
                             if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                             {
                                 stepChanged = true;
@@ -2733,7 +2734,7 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
             {
                 const auto& rootInst = block.insts[static_cast<size_t> (i)];
 
-                if (rootInst.op != YdspIrOp::addF || consumed[static_cast<size_t> (i)]
+                if (rootInst.op != YdspIrOp::addF || rootInst.keepsOrder || consumed[static_cast<size_t> (i)]
                     || usedInParentAdd[static_cast<size_t> (i)]
                     || rootInst.result < 0 || fn.valueTypes[static_cast<size_t> (rootInst.result)] != YdspValueType::float32Type
                     || fn.laneCountOf (rootInst.result) != 1)
@@ -2790,9 +2791,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                     if (builder.buildForReduction (i, internalAdds, window, remaining))
                     {
-                        if (dryRunFirstOnly)
-                            return true;
-
                         if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                         {
                             stepChanged = true;
@@ -2868,9 +2866,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                         if (builder.buildForScatterMoves (window))
                         {
-                            if (dryRunFirstOnly)
-                                return true;
-
                             if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                             {
                                 stepChanged = true;
@@ -2925,8 +2920,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
                 SlpTreeBuilder builder (ctx, consumed);
                 if (! ctx.areMutuallyIndependent (roots) || ! builder.buildForResults (roots))
                     continue;
-                if (dryRunFirstOnly)
-                    return true;
                 if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                 {
                     stepChanged = true;
@@ -2984,15 +2977,10 @@ bool YdspOptimizer::slpVectorize (YdspIrFunction& fn)
     if (vectorWidth < 4 || fn.blocks.empty())
         return false;
 
-    int targetLanes = 0;
+    if (fn.vectorized && fn.vectorWidth != 4 && fn.vectorWidth != 8)
+        return false;
 
-    if (fn.vectorized)
-    {
-        if (fn.vectorWidth != 4 && fn.vectorWidth != 8)
-            return false;
-
-        targetLanes = fn.vectorWidth;
-    }
+    const int widestLanes = fn.vectorized ? fn.vectorWidth : (vectorWidth >= 8 ? 8 : 4);
 
     const auto types = resolveValueTypes (fn);
 
@@ -3003,33 +2991,12 @@ bool YdspOptimizer::slpVectorize (YdspIrFunction& fn)
 
     SlpFunctionInfo fnInfo (fn);
 
-    if (targetLanes == 0)
-    {
-        if (vectorWidth >= 8)
-        {
-            bool hasEightLaneTree = false;
-
-            for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
-            {
-                if (tryVectorizeBlockAtWidth (fn, fnInfo, b, 8, true))
-                {
-                    hasEightLaneTree = true;
-                    break;
-                }
-            }
-
-            targetLanes = hasEightLaneTree ? 8 : 4;
-        }
-        else
-        {
-            targetLanes = 4;
-        }
-    }
-
     bool changed = false;
 
+    // What cannot fill the widest registers still packs four at a time.
     for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
-        changed |= tryVectorizeBlockAtWidth (fn, fnInfo, b, targetLanes, false);
+        for (int lanes = widestLanes; lanes >= 4; lanes /= 2)
+            changed |= tryVectorizeBlockAtWidth (fn, fnInfo, b, lanes);
 
     if (changed)
     {

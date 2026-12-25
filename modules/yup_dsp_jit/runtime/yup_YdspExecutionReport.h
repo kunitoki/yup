@@ -46,7 +46,7 @@ enum class YdspVectorizationReason
     missingHeaderCompare,        //!< the header does not hold exactly one `i < bound`
     unrecognizedInductionUpdate, //!< the body does not end with `next = i + 1; i = next`
     inductionUsedAsValue,        //!< the loop variable is used outside an array/stream index
-    indirectAccess,              //!< an element is reached through a non-loop-variable index
+    indirectAccess,              //!< an element is reached through an index that does not follow the loop variable, or that another iteration writes
     unrecognizedAccumulation,    //!< a carried value is not of the form `acc = acc + x`
     loopCarriedValue,            //!< the body writes a value that escapes the loop
     unsupportedWidenedOp,        //!< a select, comparison, transcendental or rounding consumes a widened value

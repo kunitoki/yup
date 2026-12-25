@@ -1306,6 +1306,10 @@ private:
                     assign (inst, call (f32x (inst.result) + "_insert", inst.a >= 0 ? a : f32x (inst.result) + "_zero()", String (inst.memIndex), b));
 
                 return true;
+
+            case YdspIrOp::vslideF:
+                assign (inst, call (f32x (inst.result) + "_slide", a, b));
+                return true;
             default:
                 return false;
         }

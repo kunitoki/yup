@@ -217,6 +217,7 @@ enum class YdspIrOp
     vreduceAddF, // scalar result = sum of a's lanes (reassociates - see the vectorizer)
     vinsertF,    // vector result = vector a (or zero if < 0) with lane memIndex set to scalar b
     vextractF,   // scalar result = lane memIndex of vector a
+    vslideF,     // vector result = the last lane of vector a, then all lanes of vector b but its last
     bitcastFtoI, // bitwise float32 -> int32 reinterpretation (scalar or packed)
     bitcastItoF, // bitwise int32 -> float32 reinterpretation (scalar or packed)
     ltUI,       // unsigned integer comparison; bounds checks reject negative indices
@@ -293,6 +294,7 @@ inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
         case YdspIrOp::vreduceAddF:
         case YdspIrOp::vinsertF:
         case YdspIrOp::vextractF:
+        case YdspIrOp::vslideF:
         case YdspIrOp::bitcastItoF:
             return YdspValueType::float32Type;
 
@@ -386,6 +388,7 @@ struct YdspIrInst
     bool overflowFreeIntegerArithmetic = false; // source add/sub/mul proven to stay in range, so left to wrap
     bool keepsSeparateRounding = false; // add/sub never fused with its multiply: the scalar twin of a lane that rounds twice
     bool isContraction = false; // compiler-formed FMA, not an explicit fma()
+    bool keepsOrder = false; // never reassociated, not even under fast math: another copy of the code has to give the same bits
     uint8 vectorPowerBase = 0; // powF with a proven splat of 2 or 10
     int distributedStage = -1; // stage of a distributed sample loop: on the stage's own loop and on its copy in the scalar remainder
 

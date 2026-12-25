@@ -105,6 +105,8 @@
 #include "optimiser/passes/yup_YdspPassesContractMultiplyAdd.cpp"
 #include "optimiser/passes/yup_YdspPassesLowerFusedMultiplyAdd.cpp"
 #include "optimiser/passes/yup_YdspPassesSchedule.cpp"
+#include "optimiser/passes/yup_YdspPassesStaggerCascade.cpp"
+#include "optimiser/passes/yup_YdspPassesFoldFixedMixes.cpp"
 
 // Optimization: vectorization
 #include "optimiser/yup_YdspVectorizer.cpp"

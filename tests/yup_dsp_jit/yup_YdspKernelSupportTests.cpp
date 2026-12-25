@@ -210,8 +210,8 @@ TEST_F (YdspKernelSupportTests, FusedMultiplyAddPreservesMidpointResidual)
 TEST_F (YdspKernelSupportTests, FmodPreservesWrapBoundariesAndFallbacks)
 {
     const auto inf = std::numeric_limits<float>::infinity();
-    for (const auto x : { -6.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, 5.0f, std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, 67108864.0f, inf, std::numeric_limits<float>::quiet_NaN() })
-        for (const auto y : { 3.0f, 3.25f, -3.25f, 0.0f, inf })
+    for (const auto x : { -6.5f, -3.25f, -1.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, 5.0f, std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, 67108864.0f, inf, std::numeric_limits<float>::quiet_NaN() })
+        for (const auto y : { 3.0f, 3.25f, -3.25f, 0.0f, inf, std::numeric_limits<float>::quiet_NaN() })
             for (const auto fast : { 0, 1 })
             {
                 const auto expected = std::fmod (x, y);
@@ -281,6 +281,7 @@ TEST_F (YdspKernelSupportTests, FloatLanesComputeEachValue)
     EXPECT_EQ (3.5f, ydsp_f32x4_extract (a, 2));
     EXPECT_EQ ((std::array<float, 4> { 3.5f, 3.5f, 3.5f, 3.5f }), floatLanesOf (ydsp_f32x4_splat_lane (a, 2)));
     EXPECT_EQ ((std::array<float, 4> { 1.0f, 9.0f, 3.5f, -0.0f }), floatLanesOf (ydsp_f32x4_insert (a, 1, 9.0f)));
+    EXPECT_EQ ((std::array<float, 4> { 2.0f, 1.0f, -2.0f, 3.5f }), floatLanesOf (ydsp_f32x4_slide (b, a)));
     EXPECT_EQ (10.0f, ydsp_f32x4_reduce_add (floats (1.0f, 2.0f, 3.0f, 4.0f)));
 }
 

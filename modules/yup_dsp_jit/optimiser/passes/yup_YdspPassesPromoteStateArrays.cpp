@@ -781,10 +781,20 @@ bool YdspOptimizer::combineInvariantFactors (YdspIrFunction& fn)
 
     const YdspValueUseCounts counts (fn);
     std::vector<char> definedInEntry (fn.valueTypes.size(), 0);
+    std::unordered_set<int> literals, exponents;
 
     for (const auto& inst : fn.blocks.front().insts)
         if (counts.definedOnce (inst.result))
+        {
             definedInEntry[static_cast<size_t> (inst.result)] = 1;
+            if (inst.op == YdspIrOp::constF)
+                literals.insert (inst.result);
+        }
+
+    for (const auto& block : fn.blocks)
+        for (const auto& inst : block.insts)
+            if (inst.op == YdspIrOp::expF)
+                exponents.insert (inst.a);
 
     // Values this pass creates lie past the end and are never candidates.
     const auto isInvariant = [&] (int value)
@@ -828,6 +838,10 @@ bool YdspOptimizer::combineInvariantFactors (YdspIrFunction& fn)
                 const auto innerFactor = isInvariant (inner->a) ? inner->a : inner->b;
                 const auto varying = isInvariant (inner->a) ? inner->b : inner->a;
                 const auto type = fn.valueTypes[static_cast<size_t> (outer.result)];
+
+                // exp (x * literal) reduces x by the literal itself.
+                if (exponents.count (outer.result) != 0 && literals.count (outerFactor) != 0 && literals.count (innerFactor) == 0)
+                    continue;
 
                 if (! isInvariant (innerFactor) || isInvariant (varying) || varying < 0
                     || fn.valueTypes[static_cast<size_t> (innerFactor)] != type

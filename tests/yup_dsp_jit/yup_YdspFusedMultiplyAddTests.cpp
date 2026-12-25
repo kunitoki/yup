@@ -1063,7 +1063,7 @@ TEST (YdspFusedMultiplyAddTests, CombinesHistoriesOnlyWhileLateInputIsAvailable)
             { Op::mulF, 4, 0, 1 },
             { Op::addF, 5, 4, 2 },
             { Op::fmaF, 6, 5, 1, 3 },
-            { Op::movF, overwrite ? 5 : 7, 0 },
+            { Op::movF, overwrite ? 5 : 7, 9 },
             { Op::fmsubF, 8, 0, 1, 2 },
             { Op::addF, 9, 6, 8 }
         };
@@ -1078,6 +1078,58 @@ TEST (YdspFusedMultiplyAddTests, CombinesHistoriesOnlyWhileLateInputIsAvailable)
             EXPECT_EQ (5, ops.back().a);
             EXPECT_EQ (ops[4].result, ops.back().c);
         }
+    }
+}
+
+TEST (YdspFusedMultiplyAddTests, SumsThatFeedAStateAddTheLatestTermLast)
+{
+    using Op = YdspIrOp;
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setFastMath (true);
+
+    // (late +- history) +- input in every operand order. Small integers add up
+    // exactly in any order, so only a wrong sign or operand changes the value.
+    for (int form = 0; form < 32; ++form)
+    {
+        const bool feedsState = (form & 16) != 0;
+        const auto combine = [] (bool subtracts, int result, int x, int y, bool swapped)
+        {
+            const auto op = subtracts ? Op::subF : Op::addF;
+            return swapped ? YdspIrInst { op, result, y, x } : YdspIrInst { op, result, x, y };
+        };
+
+        YdspIrFunction fn;
+        fn.fastMath = true;
+        fn.valueTypes.resize (6, YdspValueType::float32Type);
+        auto& ops = fn.blocks.emplace_back().insts;
+        ops = {
+            { Op::loadStateF, 1, 0 },
+            { Op::fmaF, 2, 0, 0, 0 },
+            { Op::fmaF, 3, 2, 0, 0 },
+            combine ((form & 1) != 0, 4, 3, 1, (form & 2) != 0),
+            combine ((form & 4) != 0, 5, 4, 0, (form & 8) != 0),
+            { Op::storeStateF, -1, 5 }
+        };
+        ops.back().memIndex = feedsState ? 0 : 1;
+
+        const auto evaluate = [&ops]
+        {
+            std::array<float, 6> values { 3.0f, 7.0f };
+            for (const auto& op : ops)
+                if (op.op == Op::fmaF)
+                    values[op.result] = values[op.a] * values[op.b] + values[op.c];
+                else if (op.op == Op::addF)
+                    values[op.result] = values[op.a] + values[op.b];
+                else if (op.op == Op::subF)
+                    values[op.result] = values[op.a] - values[op.b];
+            return values[5];
+        };
+
+        const auto expected = evaluate();
+        optimizer.rebalanceMultiplyAddChains (fn);
+        EXPECT_EQ (expected, evaluate()) << form;
+        EXPECT_EQ (feedsState, ops[4].a == 3 || ops[4].b == 3) << form;
     }
 }
 

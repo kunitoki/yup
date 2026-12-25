@@ -956,7 +956,7 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                 {
                     const int64_t offset = static_cast<int64_t> (stateArrayBase (type, inst.memIndex)) + index->second * bytes;
                     const bool encodable = Traits::isX64 ? offset >= 0 && offset <= std::numeric_limits<int32_t>::max()
-                                                        : offset >= 0 && offset <= 0xFFFFFF && offset % accessBytes == 0;
+                                                        : offset >= 0 && offset <= 0xFFFFFF && (offset % accessBytes == 0 || offset <= 255);
                     if (encodable)
                     {
                         arrayDisplacements.emplace (position, static_cast<int32_t> (offset));
@@ -2786,6 +2786,7 @@ template <typename Traits>
 void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, const YdspIrInst& inst, int blockIndex, int instIndex)
 {
     const YdspInstPosition position { blockIndex, instIndex };
+    const ScopedValueSetter<int> width (activeVectorWidth, vectorWidthOf (inst));
 
     if (emitPlannedLowering (fn, inst, position))
         return;
@@ -3851,6 +3852,10 @@ bool YdspAsmJitCodegenImpl<Traits>::emitLaneMovement (const YdspIrFunction&, con
         case YdspIrOp::vextractF:
             emitExtractFloat (fp (inst.result), fp (inst.a), inst.memIndex);
             return true;
+
+        case YdspIrOp::vslideF:
+            emitSlideFloat (fp (inst.result), fp (inst.a), fp (inst.b));
+            return true;
         default:
             return false;
     }
@@ -3882,10 +3887,17 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
         case YdspIrOp::fmodF:
             if (! isVectorValue (inst.result) && valueTypes[inst.result] == YdspValueType::float32Type)
             {
-                // For y <= x < 2*y, x-y is exact. Both comparisons must reject unordered inputs.
+                // For |x| < y the remainder is x, for y <= x < 2*y the exact x-y. All comparisons must reject unordered inputs.
+                const auto wrapped = cc->new_label();
                 const auto slow = cc->new_label();
                 const auto done = cc->new_label();
                 const auto remainder = newFp ("remainder");
+                floatUnary (YdspIrOp::absF, remainder, fp (inst.a), YdspValueType::float32Type);
+                emitFloatCompareToFlags (fp (inst.b), remainder);
+                branchOnFlags (Traits::isX64 ? YdspCond::kUnsignedGT : YdspCond::kSignedGT, false, wrapped);
+                moveFloat (fp (inst.result), fp (inst.a));
+                jump (done);
+                cc->bind (wrapped);
                 emitFloatCompareToFlags (fp (inst.a), fp (inst.b));
                 branchOnFlags (Traits::isX64 ? YdspCond::kUnsignedGE : YdspCond::kSignedGE, false, slow);
                 floatBinary (YdspIrOp::subF, remainder, fp (inst.a), fp (inst.b));
@@ -3947,6 +3959,16 @@ bool YdspAsmJitCodegenImpl<Traits>::isVectorValue (int value) const noexcept
 }
 
 template <typename Traits>
+int YdspAsmJitCodegenImpl<Traits>::vectorWidthOf (const YdspIrInst& inst) const noexcept
+{
+    for (const int value : { inst.result, inst.b, inst.a, inst.c })
+        if (isVectorValue (value))
+            return valueLanes[static_cast<size_t> (value)];
+
+    return activeVectorWidth;
+}
+
+template <typename Traits>
 typename YdspAsmJitCodegenImpl<Traits>::YdspFp YdspAsmJitCodegenImpl<Traits>::newFpOfType (YdspValueType type, const char* name)
 {
     return type == YdspValueType::float64Type ? newFp64 (name) : newFp (name);
@@ -3959,6 +3981,8 @@ asmjit::Reg YdspAsmJitCodegenImpl<Traits>::newRegFor (const std::vector<YdspValu
 
     if (isVectorValue (inst.result))
     {
+        const ScopedValueSetter<int> width (activeVectorWidth, vectorWidthOf (inst));
+
         if (type == YdspValueType::int32Type || type == YdspValueType::boolType)
             return newIntVector ("v");
 
@@ -4307,8 +4331,11 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
                 continue;
             }
 
-            const auto is64 = inst.a >= 0 && valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float64Type;
-            const bool useDouble = is64 || ! fn.fastMath;
+            // Asked for calls only: `a` is a slot, not a value, in a state or parameter access
+            const auto useDouble = [&]
+            {
+                return ! fn.fastMath || valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float64Type;
+            };
 
             void* fnPtr = nullptr;
 
@@ -4331,7 +4358,7 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
                 case YdspIrOp::log10F:
                 {
                     if (const auto* entry = sleefUnaryEntry (inst.op))
-                        fnPtr = useDouble ? reinterpret_cast<void*> (entry->libmF64) : reinterpret_cast<void*> (entry->libmF32);
+                        fnPtr = useDouble() ? reinterpret_cast<void*> (entry->libmF64) : reinterpret_cast<void*> (entry->libmF32);
                     break;
                 }
 
@@ -4340,13 +4367,13 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
                 case YdspIrOp::fmodF:
                 {
                     if (const auto* entry = sleefBinaryEntry (inst.op))
-                        fnPtr = useDouble ? reinterpret_cast<void*> (entry->libmF64) : reinterpret_cast<void*> (entry->libmF32);
+                        fnPtr = useDouble() ? reinterpret_cast<void*> (entry->libmF64) : reinterpret_cast<void*> (entry->libmF32);
                     break;
                 }
 
                 case YdspIrOp::roundF:
-                    fnPtr = useDouble ? reinterpret_cast<void*> (static_cast<double (*) (double)> (&::round))
-                                      : reinterpret_cast<void*> (&::roundf);
+                    fnPtr = useDouble() ? reinterpret_cast<void*> (static_cast<double (*) (double)> (&::round))
+                                        : reinterpret_cast<void*> (&::roundf);
                     break;
 
                 default:

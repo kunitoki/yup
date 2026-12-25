@@ -632,6 +632,8 @@ void YdspAudioGraph::prepareOutputIsolation (int maxBlockSize)
 
     isolatedOutputs.clear();
     isolatedOutputData.resize (0);
+    hostInputs.assign (inputStreamTypes.size(), nullptr);
+    hostOutputs.assign (outputStreamTypes.size(), nullptr);
 
     if (inputStreamTypes.empty() || outputStreamTypes.empty())
         return;
@@ -675,35 +677,50 @@ void YdspAudioGraph::prepareOutputIsolation (int maxBlockSize)
     }
 }
 
-bool YdspAudioGraph::needsOutputIsolation (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept
+bool YdspAudioGraph::needsOutputIsolation (int blockSize) const noexcept
 {
-    const auto numElements = static_cast<size_t> (blockSize);
+    const auto& inputs = directStreamOrder ? nodes.front().runtimeInputs : hostInputs;
+    const auto& outputs = directStreamOrder ? nodes.front().runtimeOutputs : hostOutputs;
+
+    const auto begin = [] (const void* buffer)
+    {
+        return reinterpret_cast<std::uintptr_t> (buffer);
+    };
+
+    const auto end = [blockSize] (const void* buffer, size_t elementSize)
+    {
+        return reinterpret_cast<std::uintptr_t> (buffer) + static_cast<size_t> (blockSize) * elementSize;
+    };
+
+    // Many hosts keep inputs and outputs in two separate groups
+    const auto [firstInput, lastInput] = std::minmax_element (inputs.begin(), inputs.end(), std::less<>());
+    const auto [firstOutput, lastOutput] = std::minmax_element (outputs.begin(), outputs.end(), std::less<>());
+
+    if (end (*lastInput, sizeof (int64)) <= begin (*firstOutput) || end (*lastOutput, sizeof (int64)) <= begin (*firstInput))
+        return false;
 
     for (size_t o = 0; o < outputs.size(); ++o)
     {
-        const auto outputBegin = reinterpret_cast<std::uintptr_t> (detail::getStreamBufferView (outputs[o]).data);
-        const auto outputEnd = outputBegin + numElements * static_cast<size_t> (elementSizeBytes (outputStreamTypes[o]));
-
-        for (size_t i = 0; i < inputs.size(); ++i)
+        if (isSingleKernel)
         {
-            const auto inputBegin = reinterpret_cast<std::uintptr_t> (detail::getStreamBufferView (inputs[i]).data);
-            const auto inputEnd = inputBegin + numElements * static_cast<size_t> (elementSizeBytes (inputStreamTypes[i]));
-
-            if (inputBegin >= outputEnd || outputBegin >= inputEnd)
-                continue;
-
-            if (! isSingleKernel)
-                return true;
-
             // One kernel goes through its samples in order, so buffers that
             // only overlap keep that meaning. Buffers that start together must
             // not hide an input the kernel has yet to read.
-            const bool sharesOneChannel = directStreamOrder && o == i && outputStreamTypes[o] == inputStreamTypes[i]
-                                       && ! nodes.front().readsOverwrittenInputs;
+            const bool sharesOneChannel = directStreamOrder && o < inputs.size() && inputs[o] == outputs[o]
+                                       && outputStreamTypes[o] == inputStreamTypes[o] && ! nodes.front().readsOverwrittenInputs;
 
-            if (inputBegin == outputBegin && ! sharesOneChannel)
+            if (std::count (inputs.begin(), inputs.end(), outputs[o]) > (sharesOneChannel ? 1 : 0))
                 return true;
+
+            continue;
         }
+
+        const auto outputBegin = begin (outputs[o]);
+        const auto outputEnd = end (outputs[o], static_cast<size_t> (elementSizeBytes (outputStreamTypes[o])));
+
+        for (size_t i = 0; i < inputs.size(); ++i)
+            if (begin (inputs[i]) < outputEnd && outputBegin < end (inputs[i], static_cast<size_t> (elementSizeBytes (inputStreamTypes[i]))))
+                return true;
     }
 
     return false;

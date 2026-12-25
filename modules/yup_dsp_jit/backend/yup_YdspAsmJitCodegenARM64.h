@@ -93,6 +93,7 @@ protected:
     void emitReduceAddFloat (const YdspFp& dst, const YdspFp& src) override;
     void emitInsertFloat (const YdspFp& dst, const YdspFp& srcVec, const YdspFp& srcScalar, int lane) override;
     void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) override;
+    void emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src) override;
     void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) override;
     void emitBitcastIntToFloat (const YdspFp& dst, const YdspGp& src) override;
     void emitAddPointerImm (const YdspGp& dst, const YdspGp& src, int32_t imm) override;

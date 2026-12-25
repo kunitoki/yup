@@ -345,6 +345,9 @@ static inline double ydsp_max_f64 (double a, double b)
 
 static inline float ydsp_fmod_f32 (float x, float y, int fastMath)
 {
+    if (fabsf (x) < y)
+        return x;
+
     // A phasor often wraps exactly once. For y <= x < 2*y, x-y is exact.
     if (x >= y && x - y < y)
         return x - y;
@@ -848,14 +851,17 @@ YDSP_KERNEL_I32_LANES_1 (ydsp_i32x4_abs, ydsp_abs_i32 (x[k]))
 #define ydsp_f32x4_extract(a, lane) vgetq_lane_f32 ((a), (lane))
 #define ydsp_f32x4_insert(a, lane, value) vsetq_lane_f32 ((value), (a), (lane))
 #define ydsp_f32x4_splat_lane(a, lane) vdupq_laneq_f32 ((a), (lane))
+#define ydsp_f32x4_slide(a, b) vextq_f32 ((a), (b), 3)
 #elif YDSP_KERNEL_SIMD_SSE41
 #define ydsp_f32x4_extract(a, lane) ydsp_f32_from_bits (_mm_extract_ps ((a), (lane)))
 #define ydsp_f32x4_insert(a, lane, value) _mm_insert_ps ((a), _mm_set_ss (value), (lane) << 4)
 #define ydsp_f32x4_splat_lane(a, lane) _mm_shuffle_ps ((a), (a), _MM_SHUFFLE (lane, lane, lane, lane))
+#define ydsp_f32x4_slide(a, b) _mm_castsi128_ps (_mm_alignr_epi8 (_mm_castps_si128 (b), _mm_castps_si128 (a), 12))
 #elif YDSP_KERNEL_SIMD_WASM
 #define ydsp_f32x4_extract(a, lane) wasm_f32x4_extract_lane ((a), (lane))
 #define ydsp_f32x4_insert(a, lane, value) wasm_f32x4_replace_lane ((a), (lane), (value))
 #define ydsp_f32x4_splat_lane(a, lane) wasm_f32x4_splat (ydsp_f32x4_extract (a, lane))
+#define ydsp_f32x4_slide(a, b) wasm_i32x4_shuffle ((a), (b), 3, 4, 5, 6)
 #else
 #define ydsp_f32x4_splat_lane(a, lane) ydsp_f32x4_splat (ydsp_f32x4_extract (a, lane))
 static inline float ydsp_f32x4_extract (ydsp_f32x4 a, int lane)
@@ -871,6 +877,14 @@ static inline ydsp_f32x4 ydsp_f32x4_insert (ydsp_f32x4 a, int lane, float value)
     ydsp_f32x4_store (x, a);
     x[lane] = value;
     return ydsp_f32x4_load (x);
+}
+
+static inline ydsp_f32x4 ydsp_f32x4_slide (ydsp_f32x4 a, ydsp_f32x4 b)
+{
+    float x[8];
+    ydsp_f32x4_store (x, a);
+    ydsp_f32x4_store (x + 4, b);
+    return ydsp_f32x4_load (x + 3);
 }
 #endif
 

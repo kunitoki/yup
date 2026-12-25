@@ -597,7 +597,7 @@ private:
     void resolveGroupMemberInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize, int voice);
     void mixGraphOutputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize);
 
-    bool needsOutputIsolation (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept;
+    bool needsOutputIsolation (int blockSize) const noexcept;
     void copyOutputs (Span<YdspOutputBuffer> destination, Span<YdspOutputBuffer> source, int blockSize) const noexcept;
 
     //==============================================================================
@@ -660,6 +660,11 @@ private:
     detail::YdspAlignedBytes state;
     std::vector<YdspPersistentState> persistentSlots;
     detail::YdspAlignedBytes scratch;
+
+    // The buffers of the last checked request, unless directStreamOrder is
+    // set: they are the runtimeInputs and runtimeOutputs of the node then.
+    std::vector<void*> hostInputs;
+    std::vector<void*> hostOutputs;
 
     // Stand-ins for the host output buffers, used for a block whose outputs
     // would overwrite inputs that are still to be read.

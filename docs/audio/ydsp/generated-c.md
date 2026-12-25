@@ -266,8 +266,8 @@ fast math a `float` call is evaluated in `double` and rounded once, as the JIT
 does. A patch generated with `--no-fast-math` renders the samples of the JIT
 bit for bit. With
 fast math, the default, it does so on ARM; on x86-64 the JIT at four lanes has
-no fused multiply-add, so some samples round differently by one unit in the last
-place.
+no fused multiply-add, so some operations round differently by one unit in the
+last place, which a filter with feedback can amplify.
 
 | | JIT | Compiled |
 | --- | --- | --- |

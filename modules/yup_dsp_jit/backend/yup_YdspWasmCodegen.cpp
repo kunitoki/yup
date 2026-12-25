@@ -2372,6 +2372,9 @@ private:
 
                 return {};
 
+            case YdspIrOp::vslideF:
+                return { inst.a, inst.b, false, false, false };
+
             case YdspIrOp::wrapI:
                 if (inst.result != inst.b)
                     return { inst.a, -1, false, false, false };
@@ -2421,7 +2424,6 @@ private:
             case YdspIrOp::clampF:
             case YdspIrOp::powF:
             case YdspIrOp::atan2F:
-            case YdspIrOp::fmodF:
             case YdspIrOp::copysignF:
                 return { inst.a, inst.b, false, false, false };
 
@@ -4008,6 +4010,20 @@ private:
                 const auto operandType = valueType (inst.a);
                 const auto name = std::string (libmBaseName (inst.op)) + (is64BitValueType (operandType) ? "" : "f");
 
+                // A phasor seldom leaves [0, y), where fmod (x, y) is x.
+                const bool isFloatRemainder = inst.op == YdspIrOp::fmodF && ! is64BitValueType (operandType);
+
+                if (isFloatRemainder)
+                {
+                    pushValue (inst.a);
+                    emitter.op (YdspWasmEmitter::opF32Abs);
+                    pushValue (inst.b);
+                    emitter.op (YdspWasmEmitter::opF32Lt);
+                    emitter.ifValue (ValType::f32);
+                    pushValue (inst.a);
+                    emitter.else_();
+                }
+
                 if (isLibmBinaryOp (inst.op))
                 {
                     pushValue (inst.a);
@@ -4019,6 +4035,10 @@ private:
                 }
 
                 emitter.call (static_cast<uint32_t> (libmFuncIndex[name]));
+
+                if (isFloatRemainder)
+                    emitter.end();
+
                 return true;
             }
             default:
@@ -4068,6 +4088,16 @@ private:
 
                 pushValue (inst.a);
                 emitter.f32x4ExtractLane (static_cast<uint32_t> (inst.memIndex));
+                return true;
+            }
+
+            case YdspIrOp::vslideF:
+            {
+                static const uint8_t slideMask[16] = { 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27 };
+
+                pushValue (inst.a);
+                pushValue (inst.b);
+                emitter.i8x16Shuffle (slideMask);
                 return true;
             }
 

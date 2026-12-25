@@ -2296,6 +2296,41 @@ TEST (YdspJitGraphTests, FloatingRemainderMatchesFoldedAndLiveOperands)
     }
 }
 
+TEST (YdspJitGraphTests, ScalarFloatRemainderMatchesEveryOperandPair)
+{
+    constexpr auto infinity = std::numeric_limits<float>::infinity();
+    const float values[] { 0.0f, -0.0f, std::numeric_limits<float>::denorm_min(), 1.5f, -1.5f, 3.0f, -3.0f, 4.5f, -4.5f, 9.75f, -9.75f, infinity, -infinity, std::numeric_limits<float>::quiet_NaN() };
+
+    for (bool fastMath : { false, true })
+    {
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        YdspCompiler compiler;
+        auto graph = compilePatch (R"YDSP(
+            processor P { input stream x, y; output stream out; process { out = fmod (x, y); } }
+            graph G { node p = P; input p.x; input p.y; output p.out; }
+        )YDSP", compiler, options);
+        ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graph->prepare (48000.0, 1).wasOk());
+
+        // One sample per block never enters the vector loop.
+        for (const auto x : values)
+            for (const auto y : values)
+            {
+                float out = 0.0f;
+                const YdspInputBuffer inputs[] { Span<const float> (&x, 1), Span<const float> (&y, 1) };
+                YdspOutputBuffer outputs[] { Span<float> (&out, 1) };
+                ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 1 }));
+
+                const auto expected = std::fmod (x, y);
+                if (std::isnan (expected))
+                    EXPECT_TRUE (std::isnan (out)) << x << " % " << y;
+                else
+                    EXPECT_EQ (std::bit_cast<uint32> (expected), std::bit_cast<uint32> (out)) << x << " % " << y;
+            }
+    }
+}
+
 TEST (YdspJitGraphTests, RoundDistinguishesHalfFromItsFloat64Neighbor)
 {
     YdspCompiler compiler;
@@ -13191,6 +13226,44 @@ TEST (YdspJitGraphTests, InPlaceBuffersKeepInputsIntactAcrossNodes)
     {
         EXPECT_EQ (originalRight[i] * 0.5f, left[i]) << i;
         EXPECT_EQ (originalLeft[i] * 0.5f, right[i]) << i;
+    }
+}
+
+TEST (YdspJitGraphTests, OverlappingBuffersKeepInputsIntactAcrossNodes)
+{
+    YdspCompiler compiler;
+
+    auto graph = compilePatch (R"YDSP(
+        processor Gain { input stream in; output stream out; process { out = in * 0.5; } }
+        graph G {
+            input stream l; input stream r; output stream outL; output stream outR;
+            node a = Gain; node b = Gain;
+            connection { l -> a.in; a.out -> outR; r -> b.in; b.out -> outL; }
+        }
+    )YDSP",
+                               compiler);
+
+    ASSERT_TRUE (graph != nullptr);
+    graph->prepare (44100.0, 64);
+
+    constexpr int frames = 37;
+
+    // The two outputs move over both inputs, from below them to above them
+    for (int start = 0; start <= 4 * frames; ++start)
+    {
+        std::vector<float> storage (6 * frames);
+        std::iota (storage.begin(), storage.end(), 1.0f);
+        const auto original = storage;
+
+        const float* inputs[] = { storage.data() + 2 * frames, storage.data() + 3 * frames };
+        float* outputs[] = { storage.data() + start, storage.data() + start + frames };
+        runProcess32 (*graph, inputs, outputs, frames);
+
+        for (int i = 0; i < frames; ++i)
+        {
+            ASSERT_EQ (original[static_cast<size_t> (3 * frames + i)] * 0.5f, storage[static_cast<size_t> (start + i)]) << start << " " << i;
+            ASSERT_EQ (original[static_cast<size_t> (2 * frames + i)] * 0.5f, storage[static_cast<size_t> (start + frames + i)]) << start << " " << i;
+        }
     }
 }
 

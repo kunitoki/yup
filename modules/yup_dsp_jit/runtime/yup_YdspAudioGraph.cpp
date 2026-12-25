@@ -90,7 +90,7 @@ template <size_t Index, typename BufferVariant>
 using YdspBufferElement = std::remove_cv_t<std::remove_pointer_t<decltype (std::declval<std::variant_alternative_t<Index, BufferVariant>>().data())>>;
 
 template <typename BufferVariant>
-YdspBufferView getStreamBufferView (const BufferVariant& buffer) noexcept
+forcedinline YdspBufferView getStreamBufferView (const BufferVariant& buffer) noexcept
 {
     static_assert (std::variant_size_v<BufferVariant> == 4);
     static_assert (std::is_same_v<YdspBufferElement<0, BufferVariant>, float>);
@@ -966,7 +966,7 @@ YdspProcessResult YdspAudioGraph::processInternal (const YdspProcessRequest& req
         return YdspProcessResult::notPrepared;
 #endif
 
-    const bool isolateOutputs = ! isolatedOutputs.empty() && needsOutputIsolation (inputs, outputs, blockSize);
+    const bool isolateOutputs = ! isolatedOutputs.empty() && needsOutputIsolation (blockSize);
     if (isolateOutputs)
     {
         copyOutputs (isolatedOutputs, outputs, blockSize);
@@ -1086,39 +1086,32 @@ YdspProcessResult YdspAudioGraph::checkRequest (const YdspProcessRequest& reques
         return YdspProcessResult::invalidBufferCount;
     }
 
-    for (size_t i = 0; i < inputs.size(); ++i)
+    const auto checkStreams = [blockSize] (auto buffers, const std::vector<YdspValueType>& types, std::vector<void*>& addresses)
     {
-        const auto view = detail::getStreamBufferView (inputs[i]);
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            const auto view = detail::getStreamBufferView (buffers[i]);
 
-        if (view.type != detail::toElementType (inputStreamTypes[i]))
-            return YdspProcessResult::bufferTypeMismatch;
+            if (view.type != detail::toElementType (types[i]))
+                return YdspProcessResult::bufferTypeMismatch;
 
-        if (view.numElements < static_cast<size_t> (blockSize))
-            return YdspProcessResult::bufferTooShort;
+            if (view.numElements < static_cast<size_t> (blockSize))
+                return YdspProcessResult::bufferTooShort;
 
-        if (blockSize > 0 && view.data == nullptr)
-            return YdspProcessResult::invalidArgument;
+            if (blockSize > 0 && view.data == nullptr)
+                return YdspProcessResult::invalidArgument;
 
-        if (directStreamOrder)
-            nodes.front().runtimeInputs[i] = const_cast<void*> (view.data);
-    }
+            addresses[i] = const_cast<void*> (view.data);
+        }
 
-    for (size_t i = 0; i < outputs.size(); ++i)
-    {
-        const auto view = detail::getStreamBufferView (outputs[i]);
+        return YdspProcessResult::ok;
+    };
 
-        if (view.type != detail::toElementType (outputStreamTypes[i]))
-            return YdspProcessResult::bufferTypeMismatch;
+    if (const auto checked = checkStreams (inputs, inputStreamTypes, directStreamOrder ? nodes.front().runtimeInputs : hostInputs); checked != YdspProcessResult::ok)
+        return checked;
 
-        if (view.numElements < static_cast<size_t> (blockSize))
-            return YdspProcessResult::bufferTooShort;
-
-        if (blockSize > 0 && view.data == nullptr)
-            return YdspProcessResult::invalidArgument;
-
-        if (directStreamOrder)
-            nodes.front().runtimeOutputs[i] = const_cast<void*> (view.data);
-    }
+    if (const auto checked = checkStreams (outputs, outputStreamTypes, directStreamOrder ? nodes.front().runtimeOutputs : hostOutputs); checked != YdspProcessResult::ok)
+        return checked;
 
     for (const auto& event : automation)
     {

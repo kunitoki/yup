@@ -857,6 +857,19 @@ void YdspAsmJitCodegenARM64::vectorFloatCompare (YdspIrOp op, const YdspFp& dst,
 
 void YdspAsmJitCodegenARM64::vectorSelectFloat (const YdspFp& mask, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
 {
+    // A result that shares the register of a value it selects keeps its own lanes.
+    if (dst == whenFalse)
+    {
+        cc->bit (dst.b16(), whenTrue.b16(), mask.b16());
+        return;
+    }
+
+    if (dst == whenTrue)
+    {
+        cc->bif (dst.b16(), whenFalse.b16(), mask.b16());
+        return;
+    }
+
     moveVector (dst, mask);
     cc->bsl (dst.b16(), whenTrue.b16(), whenFalse.b16());
 }
@@ -1064,6 +1077,11 @@ void YdspAsmJitCodegenARM64::emitExtractFloat (const YdspFp& dst, const YdspFp& 
     }
 
     cc->dup (dst.s(), srcVec.s (static_cast<uint32_t> (lane)));
+}
+
+void YdspAsmJitCodegenARM64::emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src)
+{
+    cc->ext (dst.b16(), before.b16(), src.b16(), asmjit::Imm (12));
 }
 
 void YdspAsmJitCodegenARM64::emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src)

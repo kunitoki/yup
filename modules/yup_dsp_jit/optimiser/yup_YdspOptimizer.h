@@ -592,8 +592,8 @@ public:
     */
     void contractMultiplyAdd (YdspIrFunction& fn);
 
-    /** Reorders a chain of fused multiply-adds so the product that arrives
-        last is added last.
+    /** Reorders a chain of fused multiply-adds so the term that arrives last
+        is added last.
 
         `a * b + c - d * e` contracts to two chained operations, and the order
         the source spells decides which product has to go through both. When
@@ -601,8 +601,8 @@ public:
         value fed back from the previous sample (the `y1` of a biquad), that
         order doubles the latency of the path the kernel is limited by. The
         pass estimates when each operand becomes available, counting a value
-        the block recomputes from itself as the latest of all, and swaps two
-        adjacent links when that shortens the chain.
+        the block recomputes from itself as the latest of all, and regroups
+        sums of three terms when that shortens the chain.
 
         Reordering additions changes the rounding, so this only runs under
         fastMath.
@@ -635,6 +635,20 @@ public:
         chunked loops so stateless feedforward stages can be widened.
     */
     bool distributeSampleLoop (YdspIrFunction& fn);
+
+    /** Runs the stages of a filter cascade next to each other, each on an earlier sample
+        than the one before it, four to a vector. */
+    bool staggerCascades (YdspIrFunction& fn);
+
+    /** Rewrites outputs that are sums and fixed multiples of the same signals, such as
+        `(x * a + y * b) * c`, as one multiply per signal: `x * (a * c) + y * (b * c)`.
+
+        The factors are worked out once in front of the loop. This changes the rounding, so
+        the optimizer only runs it under fastMath, and only where it saves enough of the work.
+
+        @returns true if the function was changed.
+    */
+    bool foldFixedMixes (YdspIrFunction& fn);
 
     /** Bypasses stationary per-channel controls after their first update. */
     void specializeControlArrays (YdspIrFunction& fn);

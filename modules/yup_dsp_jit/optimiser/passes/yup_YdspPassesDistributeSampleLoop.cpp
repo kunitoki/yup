@@ -153,11 +153,15 @@ public:
         if (! analyseBody (origLoop.induction, incInst.result, payloadIndices))
             return false;
 
-        if (specializeSettledControls (origLoop))
+        if (specializeSettledControls (origLoop, bodyIndex == 2 ? 2 : 1))
             return true;
 
-        if (bodyIndex != 2 || readsAfterOutput || accessesNonFloat32Stream || ! partitionStages())
+        if (bodyIndex != 2)
             return false;
+
+        // Distribution also helps while a control moves, so a single one is only checked without it.
+        if (readsAfterOutput || accessesNonFloat32Stream || ! partitionStages())
+            return specializeSettledControls (origLoop, 1);
 
         rewrite (origLoop, blockSizeVal);
         return true;
@@ -1134,7 +1138,8 @@ private:
         return true;
     }
 
-    bool specializeSettledControls (const YdspIrLoop& loop)
+    // A single control has to save a math call to pay for its check.
+    bool specializeSettledControls (const YdspIrLoop& loop, int minUpdates)
     {
         if (static_cast<int> (fn.blocks.size()) != loop.exitBlock + 1 || nodes.size() > 2048 || fn.blocks.back().termTarget >= 0 || fn.blocks.back().termTarget2 >= 0)
             return false;
@@ -1167,7 +1172,7 @@ private:
             if (node.writesCarried && inst.op == YdspIrOp::movF && node.opNode[0] < 0)
                 ++updates;
         }
-        if (updates < (bodyIndex == 2 ? 2 : 1))
+        if (updates < minUpdates)
             return false;
 
         // Keep coupled arithmetic (e.g. a quadrature oscillator) out of the guard.
@@ -1214,7 +1219,7 @@ private:
         } while (changed);
 
         const auto settled = [&] (const Node& node) { return node.inst.result >= 0 && fixed[node.inst.result]; };
-        if (bodyIndex != 2
+        if (minUpdates == 1
             && std::none_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return settled (n) && n.isVectorizableTranscendental; }))
             return false;
         if (std::count_if (nodes.begin(), nodes.end(), settled) < 8
@@ -1284,7 +1289,9 @@ private:
         }
 
         const int one = emitConstI (setup.insts, 1);
-        hot.insts.push_back ({ YdspIrOp::addI, other.induction, other.induction, one });
+        const int next = newValue (YdspValueType::int32Type);
+        hot.insts.push_back ({ YdspIrOp::addI, next, other.induction, one });
+        hot.insts.push_back ({ YdspIrOp::movI, other.induction, next });
         hot.term = YdspIrTerm::branch;
         const int offset = loop.exitBlock + 1;
         other.headerBlock = loop.headerBlock + offset;
@@ -1297,7 +1304,7 @@ private:
         auto exit = std::move (fn.blocks.back());
         fn.blocks.back() = {};
         fn.blocks.back().term = YdspIrTerm::branch;
-        fn.blocks.back().termTarget = other.exitBlock;
+        fn.blocks.back().termTarget = other.exitBlock + 1;
         fn.blocks.push_back (std::move (setup));
         auto header = fn.blocks[1];
         header.termCond = newValue (YdspValueType::boolType);
@@ -1316,6 +1323,7 @@ private:
             fn.blocks.push_back (std::move (prefix));
         }
         fn.blocks.push_back (std::move (hot));
+        fn.blocks.push_back ({}); // widening adds its totals here, which the original loop must not reach
         fn.blocks.push_back (std::move (exit));
         other.id = 1;
         other.settledFallback = fn.blocks.front().termTarget2;

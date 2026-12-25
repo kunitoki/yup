@@ -133,6 +133,7 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::bitcastItoF:
         case YdspIrOp::vinsertF:
         case YdspIrOp::vextractF:
+        case YdspIrOp::vslideF:
         case YdspIrOp::phi:
             return true;
 
@@ -152,6 +153,58 @@ bool hasValueResult (YdspIrOp op)
 bool isConstantOp (YdspIrOp op)
 {
     return op == YdspIrOp::constF || op == YdspIrOp::constI || op == YdspIrOp::constB;
+}
+
+bool isPackedFloatOp (YdspIrOp op, bool allowVectorMath, bool allowPackedFma, bool allowFastMath) noexcept
+{
+    switch (op)
+    {
+        case YdspIrOp::addF:
+        case YdspIrOp::subF:
+        case YdspIrOp::mulF:
+        case YdspIrOp::divF:
+        case YdspIrOp::minF:
+        case YdspIrOp::maxF:
+        case YdspIrOp::negF:
+        case YdspIrOp::absF:
+        case YdspIrOp::sqrtF:
+        case YdspIrOp::floorF:
+        case YdspIrOp::ceilF:
+        case YdspIrOp::rintF:
+        case YdspIrOp::clampF:
+        case YdspIrOp::lerpF:
+        case YdspIrOp::movF:
+            return true;
+
+        default:
+            break;
+    }
+
+    // A spelled fma()/fmsub() may widen only when the target actually has a
+    // packed fused multiply-add: x86's vector FMA lowering emits vfmadd213ps
+    // unconditionally, so an SSE2 target would fault on the widened loop (the
+    // contraction pass forms widened fmaF under the same flag).
+    if (allowPackedFma)
+    {
+        switch (op)
+        {
+            case YdspIrOp::fmaF:
+            case YdspIrOp::fmsubF:
+                return true;
+
+            default:
+                break;
+        }
+    }
+
+    // The SLEEF-backed transcendental family: only reachable once the target
+    // reported vector math (native builds link sleef_library). Under fastMath,
+    // the 9 IR-lowered transcendentals run inline without SLEEF on every
+    // SIMD target (including AVX2 8-lane and WASM SIMD128).
+    if (allowFastMath && isInlineFastMathTranscendental (op))
+        return true;
+
+    return allowVectorMath && isTranscendental (op);
 }
 
 } // namespace

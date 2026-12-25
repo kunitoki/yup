@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <numeric>
 #include <vector>
 
 using namespace yup;
@@ -827,6 +828,57 @@ TEST_F (YdspSlpVectorizerTests, RespectsExistingVectorWidthWhenAlreadyVectorized
     EXPECT_EQ (4, fn.vectorWidth);
     EXPECT_EQ (2, countWidenedOp (fn, YdspIrOp::loadStateArrayF, 4));
     EXPECT_EQ (2, countWidenedOp (fn, YdspIrOp::storeStateArrayF, 4));
+}
+
+//==============================================================================
+
+TEST_F (YdspSlpVectorizerTests, PacksTheRestOfAnEightLaneBlockInFours)
+{
+    YdspIrFunction fn;
+    fn.name = "MixedWidths";
+    fn.float32ArrayElements = 12;
+    fn.stateArrays.push_back ({ YdspValueType::float32Type, 0, 12, {} });
+    fn.blocks.resize (1);
+
+    const int factor = emitInst (fn, 0, YdspIrOp::constF, newValue (fn, YdspValueType::float32Type), -1, -1, -1, -1, 0.5);
+
+    for (int i = 0; i < 12; ++i)
+        scaleElement (fn, i, factor);
+
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setVectorWidth (8);
+
+    EXPECT_TRUE (optimizer.slpVectorize (fn));
+    EXPECT_EQ (8, fn.vectorWidth);
+    EXPECT_EQ (1, countWidenedOp (fn, YdspIrOp::mulF, 8));
+    EXPECT_EQ (1, countWidenedOp (fn, YdspIrOp::mulF, 4));
+
+    // Each instruction works at the width of its own values
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
+    ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+    const auto listing = diagnostics.toString();
+    EXPECT_TRUE (listing.contains ("vmulps ymm")) << listing;
+    EXPECT_TRUE (listing.contains ("vmulps xmm")) << listing;
+
+#if ASMJIT_ARCH_X86
+    if (! asmjit::CpuInfo::host().features().x86().has_avx2())
+        return;
+
+    asmjit::JitRuntime runtime;
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
+    ASSERT_NE (nullptr, compiled) << diagnostics.toString();
+
+    // A wider store than its value would run past the last element
+    std::vector<float> state (16);
+    std::iota (state.begin(), state.end(), 1.0f);
+    YdspKernelContext ctx;
+    ctx.stateArrays = state.data();
+    compiled (&ctx);
+
+    for (int i = 0; i < 16; ++i)
+        EXPECT_EQ (static_cast<float> (i + 1) * (i < 12 ? 0.5f : 1.0f), state[static_cast<size_t> (i)]) << i;
+#endif
 }
 
 //==============================================================================

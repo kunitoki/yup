@@ -28,6 +28,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 namespace yup::test
@@ -1252,7 +1253,7 @@ TEST (YdspAsmJitCodegenTests, ArrayLoadEliminationPreservesOverlappingVectorWrit
 
 TEST (YdspAsmJitCodegenTests, ConstantVectorArrayOffsetsRespectEncodingLimits)
 {
-    for (const int index : { 4, 5, 16380, 16384 })
+    for (const int index : { 4, 5, 63, 65, 16380, 16384 })
         for (const auto architecture : { YdspTargetArchitecture::arm64, YdspTargetArchitecture::x64 })
         {
             YdspIrFunction fn;
@@ -1274,7 +1275,7 @@ TEST (YdspAsmJitCodegenTests, ConstantVectorArrayOffsetsRespectEncodingLimits)
             ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
             const auto listing = diagnostics.toString();
             if (architecture == YdspTargetArchitecture::arm64)
-                EXPECT_EQ (index == 5, listing.contains ("lsl ")) << listing;
+                EXPECT_EQ (index == 65, listing.contains ("lsl ")) << listing;
             else
                 EXPECT_FALSE (listing.contains ("*4")) << listing;
         }
@@ -2505,7 +2506,8 @@ TEST (YdspAsmJitCodegenTests, FmodPreservesWrapBoundariesAndFallbacks)
         graph G { input stream x; output stream y; node f = Wrap; connection { x -> f.in; f.out -> y; } }
     )YDSP";
     const std::vector<float> input {
-        -6.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, std::nextafter (3.25f, 4.0f),
+        -6.5f, -5.0f, -3.25f, std::nextafter (-3.25f, 0.0f), -1.5f, -0.0f, 0.0f, std::numeric_limits<float>::denorm_min(),
+        std::nextafter (3.25f, 0.0f), 3.25f, std::nextafter (3.25f, 4.0f),
         std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, 5.0f, std::numeric_limits<float>::max(),
         std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), 4.0f
     };
@@ -5089,6 +5091,49 @@ TEST (YdspAsmJitCodegenTests, VectorInsertAndExtractAllLanesAndCoalescing)
     }
 }
 
+TEST (YdspAsmJitCodegenTests, VectorSelectsAndSlidesMayReplaceAnOperand)
+{
+    YdspIrFunction fn;
+    fn.name = "ReplacedOperands";
+    fn.vectorized = true;
+    fn.vectorWidth = 4;
+    fn.float32ArrayElements = 24;
+    fn.valueTypes.assign (6, YdspValueType::float32Type);
+    fn.valueTypes[0] = YdspValueType::int32Type;
+    fn.valueLanes = { 1, 4, 4, 4, 4, 4 };
+    fn.blocks.resize (1);
+    auto& insts = fn.blocks[0].insts;
+
+    fn.valueTypes[5] = YdspValueType::boolType;
+    insts.push_back ({ YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 });
+
+    for (const int value : { 1, 2, 3, 4 })
+        insts.push_back ({ YdspIrOp::loadStateArrayF, value, 0, -1, -1, value == 4 ? 4 : 0 });
+
+    insts.push_back ({ YdspIrOp::gtF, 5, 4, 1 });
+    insts.push_back ({ YdspIrOp::selectB, 1, 5, 4, 1 });
+    insts.push_back ({ YdspIrOp::selectB, 2, 5, 2, 4 });
+    insts.push_back ({ YdspIrOp::vslideF, 3, 4, 3 });
+    insts.push_back ({ YdspIrOp::vslideF, 4, 4, 1 });
+
+    for (const int value : { 1, 2, 3, 4 })
+        insts.push_back ({ YdspIrOp::storeStateArrayF, -1, 0, value, -1, 4 + 4 * value });
+
+    YdspDiagnostics diagnostics;
+    asmjit::JitRuntime runtime;
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
+    ASSERT_NE (nullptr, compiled) << diagnostics.toString();
+
+    std::vector<float> state { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 0.5f, 7.0f, 0.25f };
+    state.resize (24);
+    YdspKernelContext ctx;
+    ctx.stateArrays = state.data();
+    compiled (&ctx);
+
+    const std::vector<float> expected { 5.0f, 2.0f, 7.0f, 4.0f, 1.0f, 0.5f, 3.0f, 0.25f, 0.25f, 1.0f, 2.0f, 3.0f, 0.25f, 5.0f, 2.0f, 7.0f };
+    EXPECT_EQ (expected, std::vector<float> (state.begin() + 8, state.end())) << diagnostics.toString();
+}
+
 TEST (YdspAsmJitCodegenTests, LoopPointersStartAtLiteralOffsets)
 {
     YdspDiagnostics diagnostics;
@@ -5985,6 +6030,75 @@ TEST (YdspAsmJitCodegenTests, X64SpillsEightLaneVectorsAtFullWidth)
     for (const auto& line : StringArray::fromLines (listing))
         if (line.contains ("ymmword ptr [rsp"))
             EXPECT_TRUE (line.trimStart().startsWith ("v")) << line;
+}
+
+TEST (YdspAsmJitCodegenTests, X64ShiftsSpilledVectorsByARegisterCount)
+{
+    // Twenty vectors live at once leave some of them on the stack when they are shifted.
+    constexpr int numValues = 20;
+
+    YdspIrFunction fn;
+    fn.name = "SpilledShifts";
+    fn.isSampleMode = false;
+    fn.vectorized = true;
+    fn.vectorWidth = 4;
+    fn.packedFmaAvailable = true;
+    fn.int32ArrayElements = (numValues + 1) * 4;
+    fn.blocks.resize (1);
+    auto& insts = fn.blocks[0].insts;
+
+    const auto newValue = [&fn] (int laneCount)
+    {
+        fn.valueTypes.push_back (YdspValueType::int32Type);
+        fn.valueLanes.push_back (laneCount);
+        return static_cast<int> (fn.valueTypes.size()) - 1;
+    };
+
+    const int index = newValue (1), count = newValue (1);
+    insts.push_back ({ YdspIrOp::constI, index, -1, -1, -1, -1, 0.0, 0 });
+    insts.push_back ({ YdspIrOp::loadStateArrayI, count, index, -1, -1, numValues * 4 });
+
+    std::vector<int> values;
+
+    for (int i = 0; i < numValues; ++i)
+    {
+        values.push_back (newValue (4));
+        insts.push_back ({ YdspIrOp::loadStateArrayI, values.back(), index, -1, -1, i * 4 });
+    }
+
+    for (int i = 0; i < numValues; ++i)
+    {
+        const int shifted = newValue (4);
+        insts.push_back ({ i % 2 == 0 ? YdspIrOp::shlI : YdspIrOp::shrI, shifted, values[static_cast<size_t> (i)], count });
+        values[static_cast<size_t> (i)] = shifted;
+    }
+
+    for (int i = 0; i < numValues; ++i)
+        insts.push_back ({ YdspIrOp::storeStateArrayI, -1, index, values[static_cast<size_t> (i)], -1, i * 4 });
+
+    YdspDiagnostics diagnostics;
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::x64 }, fn, diagnostics, true);
+    ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+
+#if ASMJIT_ARCH_X86
+    if (const auto& features = asmjit::CpuInfo::host().features().x86(); ! features.has_avx2() || ! features.has_fma())
+        return;
+#endif
+
+    asmjit::JitRuntime runtime;
+    const auto compiled = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
+    ASSERT_NE (nullptr, compiled) << diagnostics.toString();
+
+    std::vector<int32> state (static_cast<size_t> (fn.int32ArrayElements));
+    std::iota (state.begin(), state.end(), 1000);
+    state[numValues * 4] = 3;
+
+    YdspKernelContext ctx;
+    ctx.stateArrays = state.data();
+    compiled (&ctx);
+
+    for (int i = 0; i < numValues * 4; ++i)
+        EXPECT_EQ (i / 4 % 2 == 0 ? (1000 + i) << 3 : (1000 + i) >> 3, state[static_cast<size_t> (i)]) << i;
 }
 
 TEST (YdspAsmJitCodegenTests, SpillsBeyondTheLoadStoreOffsetRangeAssemble)

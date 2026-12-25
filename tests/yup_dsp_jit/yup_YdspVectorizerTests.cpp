@@ -376,6 +376,65 @@ TEST (YdspVectorizerTests, RejectsAnIndirectIndex)
     )YDSP"));
 }
 
+TEST (YdspVectorizerTests, WidensOffsetArrayAccessesThatKeepTheScalarOrder)
+{
+    struct Loop
+    {
+        const char* body;
+        bool widens;
+    };
+
+    const Loop loops[] = {
+        { "z[i] = z[i + 1] * 0.5 + in;", true },
+        { "z[i - 2] = z[i - 1] * 0.5 + z[i] * 0.25 + in;", true },
+        { "z[i + 8] = z[i] * 0.5 + in;", true },
+        { "z[i + 8] = z[i + 8] * 0.5 + z[i]; z[i] = z[i] * 0.25 + in;", true },
+        { "z[i + 3] = in * 0.5; z[i] = in + 1.0;", true },
+        { "z[i + 1] = z[i] * 0.5 + in;", false },
+        { "z[i] = z[i - 2] * 0.5 + in;", false },
+        { "z[i] = in + 1.0; z[i + 3] = in * 0.5;", false },
+        { "z[i] = in + 1.0; w[i] = z[i + 1];", false },
+    };
+
+    for (const auto& loop : loops)
+    {
+        const auto processor = String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state float z[40];
+                state float w[40];
+                process {
+                    for i in 2..29 { BODY }
+                    float sum = 0.0;
+                    for j in 0..40 { sum = sum * 0.9 + z[j] - w[j] * 0.7; }
+                    out = sum;
+                }
+            }
+        )YDSP").replace ("BODY", loop.body);
+
+        EXPECT_EQ (loop.widens, vectorizerWidens (processor)) << loop.body;
+
+        YdspCompileOptions scalarOptions;
+        scalarOptions.optimizationTier = YdspOptimizationTier::baseline;
+
+        YdspCompiler compiler;
+        const auto scalar = vectorizerCompileGraph (vectorizerPatch (processor), compiler, scalarOptions);
+        const auto widened = vectorizerCompileGraph (vectorizerPatch (processor), compiler);
+        ASSERT_TRUE (scalar != nullptr && widened != nullptr);
+
+        const std::vector<float> input { 0.5f, -1.0f, 0.25f, 0.0f, 0.75f, 1.0f, -0.125f, 0.3f };
+        std::vector<float> expected (input.size()), output (input.size());
+
+        scalar->prepare (48000.0, 8);
+        widened->prepare (48000.0, 8);
+        vectorizerRunBlock (*scalar, input.data(), expected.data(), 8);
+        vectorizerRunBlock (*widened, input.data(), output.data(), 8);
+
+        EXPECT_EQ (expected, output) << loop.body;
+    }
+}
+
 TEST (YdspVectorizerTests, RejectsTheInductionVariableUsedAsAValue)
 {
     EXPECT_FALSE (vectorizerWidens (R"YDSP(
@@ -1317,6 +1376,66 @@ TEST (YdspVectorizerTests, IfConvertedStreamLoopsMatchScalarAcrossBlockSizes)
     }
 }
 
+TEST (YdspVectorizerTests, TernaryShaperIsWidenedAndPicksTheRightArm)
+{
+    // Fast math keeps a loop with a multiply-add scalar where only scalars can be fused.
+    YdspCompileOptions options;
+    options.fastMath = false;
+
+    YdspCompiler compiler;
+    auto graph = vectorizerCompileGraph (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            process { out = abs (in) > 1.0 ? in * 0.25 + 0.5 : in * (1.5 - 0.5 * in * in); }
+        }
+    )YDSP"), compiler, options);
+    ASSERT_TRUE (graph != nullptr);
+
+#if ! YUP_WASM || defined (__wasm_simd128__)
+    EXPECT_TRUE (graph->getExecutionReport().getKernels()[0].vectorized);
+#endif
+
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    const std::vector<float> input { -2.0f, 1.0f, -0.5f, inf, std::numeric_limits<float>::quiet_NaN(), 0.5f, 3.0f, -1.0f, -inf, 0.25f, 1.5f };
+    std::vector<float> output (input.size());
+
+    graph->prepare (48000.0, static_cast<int> (input.size()));
+    vectorizerRunBlock (*graph, input.data(), output.data(), static_cast<int> (input.size()));
+
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        const float x = input[i];
+
+        if (std::isnan (x))
+            EXPECT_TRUE (std::isnan (output[i]));
+        else
+            EXPECT_FLOAT_EQ (std::abs (x) > 1.0f ? x * 0.25f + 0.5f : x * (1.5f - 0.5f * x * x), output[i]) << x;
+    }
+}
+
+TEST (YdspVectorizerTests, TernaryThatFeedsAStateKeepsItsBranch)
+{
+    // Waiting for both arms on every sample costs more than a predicted branch.
+    YdspDiagnostics diagnostics;
+    auto ir = vectorizerBuildIr (vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float phase;
+            process {
+                let next = phase + 0.01;
+                phase = next >= 1.0 ? next - 1.0 : next;
+                out = phase * in;
+            }
+        }
+    )YDSP"), diagnostics);
+
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, ir);
+    EXPECT_EQ (0, vectorizerCountInst (*ir->kernels[0], YdspIrOp::selectB));
+}
+
 TEST (YdspVectorizerTests, FixedIndexArrayReadsObserveEarlierIterations)
 {
     YdspCompiler compiler;
@@ -1638,7 +1757,7 @@ TEST (YdspVectorizerTests, EmitsPackedStreamInstructions)
         << "expected packed stream loads/stores in the listing only with a packed fused multiply-add";
     EXPECT_EQ (packed, listing.contains ("vfmadd") || listing.contains ("vfmsub"))
         << "expected a packed fused multiply-add in the listing only when the host has one";
-    EXPECT_NE (packed, listing.contains ("cvtss2sd"))
+    EXPECT_NE (packed, listing.contains ("cvtss2sd") || listing.contains ("cvtps2pd"))
         << "expected the exact float64 expansion in the listing only without a fused multiply-add";
 #endif
 
@@ -2152,6 +2271,152 @@ TEST (YdspVectorizerTests, GuardsOnlyTheStreamPairsAWidenedStoreCanReorder)
     EXPECT_EQ (2, widenedLoops);
     EXPECT_EQ (1, vectorizerCountInst (fn, YdspIrOp::loadInputAddress));
     EXPECT_EQ (1, vectorizerCountInst (fn, YdspIrOp::loadOutputAddress));
+}
+
+//==============================================================================
+// A filter cascade runs four stages at once, each on an earlier sample than the
+// stage before it, which must not show in what comes out.
+
+namespace
+{
+
+String vectorizerCascadeSource (int stages)
+{
+    return vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+
+            state float gain[STAGES], pole[STAGES], z1[STAGES], z2[STAGES];
+
+            init {
+                for k in 0..STAGES {
+                    gain[k] = 0.4 + 0.02 * float (k);
+                    pole[k] = 0.1 - 0.03 * float (k);
+                }
+            }
+
+            process {
+                float x = in * 0.7;
+
+                for k in 0..STAGES {
+                    let y = gain[k] * x + z1[k];
+                    z1[k] = 0.3 * x - pole[k] * y + z2[k];
+                    z2[k] = gain[k] * x - 0.2 * y;
+                    x = y;
+                }
+
+                out = x + in * 0.1;
+            }
+        }
+    )YDSP").replace ("STAGES", String (stages));
+}
+
+} // namespace
+
+TEST (YdspVectorizerTests, StaggersOnlyStagesThatKeepTheirStateToThemselves)
+{
+    const auto countSlides = [] (const String& source)
+    {
+        YdspDiagnostics diagnostics;
+        auto ir = vectorizerBuildIr (source, diagnostics);
+        EXPECT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+
+        return ir != nullptr ? vectorizerCountInst (*ir->kernels[0], YdspIrOp::vslideF) : -1;
+    };
+
+    const auto cascade = vectorizerCascadeSource (6);
+
+    EXPECT_GT (countSlides (cascade), 0);
+    EXPECT_EQ (0, countSlides (cascade.replace ("+ z2[k]", "+ z2[0]")));
+    EXPECT_EQ (0, countSlides (cascade.replace ("in * 0.7", "in * 0.7 + z1[5]")));
+}
+
+TEST (YdspVectorizerTests, StaggeredCascadesMatchOneSampleAtATime)
+{
+    std::vector<float> input (480);
+
+    for (size_t i = 0; i < input.size(); ++i)
+        input[i] = std::sin (0.37f * static_cast<float> (i)) + 0.01f * static_cast<float> (i % 7);
+
+    for (const bool fastMath : { false, true })
+    {
+        for (const int stages : { 6, 7, 8, 13 })
+        {
+            SCOPED_TRACE (String (stages) + (fastMath ? " fast" : " strict"));
+
+            YdspCompileOptions options;
+            options.fastMath = fastMath;
+
+            YdspCompiler compiler;
+            const auto source = vectorizerCascadeSource (stages);
+            auto graph = vectorizerCompileGraph (source, compiler, options);
+
+            // Fast math may round a sample differently, but not depending on the block it is in
+            if (! fastMath)
+                options.optimizationTier = YdspOptimizationTier::baseline;
+
+            auto reference = vectorizerCompileGraph (source, compiler, options);
+            ASSERT_TRUE (graph != nullptr && reference != nullptr);
+
+#if ! YUP_WASM || defined (__wasm_simd128__)
+            EXPECT_TRUE (graph->getExecutionReport().getKernels()[0].vectorized);
+#endif
+
+            graph->prepare (48000.0, 128);
+            reference->prepare (48000.0, 128);
+
+            std::vector<float> expected (input.size()), output (input.size());
+
+            for (size_t i = 0; i < input.size(); ++i)
+                vectorizerRunBlock (*reference, &input[i], &expected[i], 1);
+
+            size_t start = 0;
+
+            for (const int size : { 7, 33, 64, 2, 21, 1, 12, 100, 8, 128, 24, 80 })
+            {
+                vectorizerRunBlock (*graph, &input[start], &output[start], size);
+                start += static_cast<size_t> (size);
+            }
+
+            ASSERT_EQ (input.size(), start);
+            EXPECT_EQ (expected, output);
+        }
+    }
+}
+
+TEST (YdspVectorizerTests, StaggeredCascadesMatchScalarOrderForOverlappingBuffers)
+{
+    // The first of six stages works ten samples ahead of the last one
+    for (const int offset : { 0, 1, 9, 10, 11, -1, -5 })
+    {
+        SCOPED_TRACE (offset);
+
+        YdspCompiler compiler;
+        const auto source = vectorizerCascadeSource (6);
+        auto graph = vectorizerCompileGraph (source, compiler);
+        auto reference = vectorizerCompileGraph (source, compiler);
+        ASSERT_TRUE (graph != nullptr && reference != nullptr);
+
+        graph->prepare (48000.0, 128);
+        reference->prepare (48000.0, 128);
+
+        auto expected = vectorizerOverlapStorage();
+
+        for (int i = 0; i < vectorizerOverlapSamples; ++i)
+        {
+            const auto* in = expected.data() + vectorizerOverlapPadding + i;
+            vectorizerRunBlock (*reference, in, expected.data() + vectorizerOverlapPadding + offset + i, 1);
+        }
+
+        auto actual = vectorizerOverlapStorage();
+        vectorizerRunBlock (*graph,
+                            actual.data() + vectorizerOverlapPadding,
+                            actual.data() + vectorizerOverlapPadding + offset,
+                            vectorizerOverlapSamples);
+
+        EXPECT_EQ (expected, actual);
+    }
 }
 
 TEST (YdspVectorizerTests, PeeledIterationsRoundLikeTheWidenedLanes)

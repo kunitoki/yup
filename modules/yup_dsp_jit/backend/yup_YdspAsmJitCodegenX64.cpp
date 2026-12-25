@@ -1090,10 +1090,15 @@ void YdspAsmJitCodegenX64::vectorIntShift (YdspIrOp op, const YdspFp& dst, const
     if (hasAvx)
     {
         cc->vmovd (shiftReg, masked);
+
+        // Shifted in place, right after the move: asmjit reads a spilled source
+        // from memory, which a shift by a register count cannot encode.
+        if (dst != srcA)
+            moveVector (dst, srcA);
         if (op == YdspIrOp::shlI)
-            cc->vpslld (dst, srcA, shiftReg);
+            cc->vpslld (dst, dst, shiftReg);
         else
-            cc->vpsrad (dst, srcA, shiftReg);
+            cc->vpsrad (dst, dst, shiftReg);
         return;
     }
 
@@ -1630,6 +1635,23 @@ void YdspAsmJitCodegenX64::emitFloatBits (const asmjit::Reg& dst, const asmjit::
         cc->emit (is64 ? Inst::kIdMovq : Inst::kIdMovd, dst, src);
 }
 
+void YdspAsmJitCodegenX64::emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src)
+{
+    jassert (activeVectorWidth == 4);
+
+    if (hasAvx)
+    {
+        cc->vpalignr (dst.xmm(), src.xmm(), before.xmm(), asmjit::Imm (12));
+        return;
+    }
+
+    YdspFp tmp = newFp128 ("slideTmp");
+    cc->movaps (tmp, before);
+    cc->shufps (tmp, src, asmjit::Imm (0x0F)); // [b3 b3 s0 s0]
+    cc->shufps (tmp, src, asmjit::Imm (0x98)); // [b3 s0 s1 s2]
+    moveVector (dst, tmp);
+}
+
 void YdspAsmJitCodegenX64::emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src)
 {
     emitFloatBits (dst, src);
@@ -2106,10 +2128,11 @@ void YdspAsmJitCodegenX64::emitTruncateInt (const YdspGp& dst, const YdspGp& src
 void YdspAsmJitCodegenX64::emitExtendFloat (const YdspFp& dst, const YdspFp& src)
 {
     // Under VEX the source doubles as the merge operand, so the result waits for nothing else.
+    // The scalar SSE conversion merges into its destination, the packed one replaces it.
     if (hasAvx)
         cc->vcvtss2sd (dst, src, src);
     else
-        cc->cvtss2sd (dst, src);
+        cc->cvtps2pd (dst, src);
 }
 
 void YdspAsmJitCodegenX64::emitTruncateFloat (const YdspFp& dst, const YdspFp& src)
@@ -2117,7 +2140,7 @@ void YdspAsmJitCodegenX64::emitTruncateFloat (const YdspFp& dst, const YdspFp& s
     if (hasAvx)
         cc->vcvtsd2ss (dst, src, src);
     else
-        cc->cvtsd2ss (dst, src);
+        cc->cvtpd2ps (dst, src);
 }
 
 //==============================================================================

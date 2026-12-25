@@ -197,7 +197,7 @@ constexpr auto loopDistCompressorSource = R"YDSP(
 
 TEST (YdspLoopDistributionTests, SettledCoefficientKeepsConditionalPhaseWrapRunning)
 {
-    const auto source = loopDistPatch (R"YDSP(
+    const auto patch = loopDistPatch (R"YDSP(
         processor P {
             input stream in;
             output stream out;
@@ -208,7 +208,7 @@ TEST (YdspLoopDistributionTests, SettledCoefficientKeepsConditionalPhaseWrapRunn
                 let next = phase + 3;
                 phase = next & 15;
                 let angle = float (phase) * 0.0625;
-                let wave = next > 15 ? angle * 0.5 + 1.0 : angle;
+                let wave = next > 15 ? WRAPPED : angle;
                 error = 0.5 * ((previous - gain) + error);
                 previous = gain;
                 let level = gain + error;
@@ -217,34 +217,66 @@ TEST (YdspLoopDistributionTests, SettledCoefficientKeepsConditionalPhaseWrapRunn
             }
         }
     )YDSP");
+
+    // A division stays behind its branch, a product becomes a select
+    for (const auto [wrapped, term] : { std::pair { "angle / 3.0 + 1.0", YdspIrTerm::branchIf }, { "angle * 0.5 + 1.0", YdspIrTerm::branch } })
+    {
+        SCOPED_TRACE (wrapped);
+        const auto source = patch.replace ("WRAPPED", wrapped);
+        YdspDiagnostics diagnostics;
+        const auto ir = loopDistBuildIr (source, diagnostics, true, false);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        const auto& fn = *ir->kernels.front();
+        ASSERT_EQ (2u, fn.loops.size());
+        for (const auto& loop : fn.loops)
+            EXPECT_EQ (term, fn.blocks[loop.headerBlock + 1].term);
+
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = false;
+        auto optimized = loopDistCompileGraph (source, compiler, options);
+        options.optimizationTier = YdspOptimizationTier::baseline;
+        auto baseline = loopDistCompileGraph (source, compiler, options);
+        ASSERT_NE (nullptr, optimized);
+        ASSERT_NE (nullptr, baseline);
+        ASSERT_TRUE (optimized->prepare (48000.0, 257).wasOk());
+        ASSERT_TRUE (baseline->prepare (48000.0, 257).wasOk());
+        const auto input = loopDistMakeSignal (257);
+        std::vector<float> actual (257), reference (257);
+        for (const auto [gain, frames] : { std::pair { 0.0f, 17 }, { 0.5f, 1 }, { 0.5f, 257 }, { 0.5f, 31 }, { -0.0f, 9 } })
+        {
+            optimized->setParameter ("p.gain", gain);
+            baseline->setParameter ("p.gain", gain);
+            loopDistRunBlock (*optimized, input.data(), actual.data(), frames);
+            loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+            EXPECT_EQ (0, std::memcmp (reference.data(), actual.data(), frames * sizeof (float)));
+        }
+    }
+}
+
+TEST (YdspLoopDistributionTests, SingleControlStaysVectorizedWhileItMoves)
+{
+    const auto source = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float cutoff = 0.0;
+            state float previous, error, z;
+            process {
+                error = 0.99 * ((previous - cutoff) + error);
+                previous = cutoff;
+                z = z + tan (0.1 + cutoff + error) * (in - z);
+                out = z;
+            }
+        }
+    )YDSP");
     YdspDiagnostics diagnostics;
     const auto ir = loopDistBuildIr (source, diagnostics, true, false);
     ASSERT_NE (nullptr, ir) << diagnostics.toString();
     const auto& fn = *ir->kernels.front();
-    ASSERT_EQ (2u, fn.loops.size());
+    EXPECT_GT (loopDistCountWidenedOp (fn, YdspIrOp::tanF), 0);
     for (const auto& loop : fn.loops)
-        EXPECT_EQ (YdspIrTerm::branchIf, fn.blocks[loop.headerBlock + 1].term);
-
-    YdspCompiler compiler;
-    YdspCompileOptions options;
-    options.fastMath = false;
-    auto optimized = loopDistCompileGraph (source, compiler, options);
-    options.optimizationTier = YdspOptimizationTier::baseline;
-    auto baseline = loopDistCompileGraph (source, compiler, options);
-    ASSERT_NE (nullptr, optimized);
-    ASSERT_NE (nullptr, baseline);
-    ASSERT_TRUE (optimized->prepare (48000.0, 257).wasOk());
-    ASSERT_TRUE (baseline->prepare (48000.0, 257).wasOk());
-    const auto input = loopDistMakeSignal (257);
-    std::vector<float> actual (257), reference (257);
-    for (const auto [gain, frames] : { std::pair { 0.0f, 17 }, { 0.5f, 1 }, { 0.5f, 257 }, { 0.5f, 31 }, { -0.0f, 9 } })
-    {
-        optimized->setParameter ("p.gain", gain);
-        baseline->setParameter ("p.gain", gain);
-        loopDistRunBlock (*optimized, input.data(), actual.data(), frames);
-        loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
-        EXPECT_EQ (0, std::memcmp (reference.data(), actual.data(), frames * sizeof (float)));
-    }
+        EXPECT_LT (loop.settledFallback, 0);
 }
 
 TEST (YdspLoopDistributionTests, SettledControlsResumeSmoothingOnParameterChanges)
@@ -1024,6 +1056,69 @@ TEST (YdspLoopDistributionTests, SettledCrossfadeResumesWhenTheTargetChanges)
             loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
             for (int i = 0; i < frames; ++i)
                 EXPECT_NEAR (reference[i], output[i], fastMath ? 1e-7f : 0.0f) << i;
+        }
+    }
+}
+
+TEST (YdspLoopDistributionTests, SettledLoopIsWidenedAndPassesItsSumOn)
+{
+    constexpr auto source = R"YDSP(
+        processor P {
+            input stream in;
+            input event midi;
+            output stream out, total;
+            input parameter float gain = 0.5, tone = 0.25;
+            state float lastGain, lastTone, gainError, toneError, sum, seen;
+            event midi (e: noteOn) { seen = sum; }
+            process {
+                gainError = 0.5 * (gainError + (lastGain - gain));
+                lastGain = gain;
+                toneError = 0.5 * (toneError + (lastTone - tone));
+                lastTone = tone;
+                let level = gain + gainError;
+                sum = sum + abs (in) * level;
+                out = in * level + in * in * (tone + toneError);
+                total = seen;
+            }
+        }
+        graph G {
+            input stream x; input event midi; output stream y, z; node p = P;
+            connection { x -> p.in; midi -> p.midi; p.out -> y; p.total -> z; }
+        }
+    )YDSP";
+    YdspDiagnostics diagnostics;
+    const auto ir = loopDistBuildIr (source, diagnostics, true, true, true);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    EXPECT_EQ (1, loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::absF));
+
+    YdspCompiler compiler;
+    auto graph = loopDistCompileGraph (source, compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 256).wasOk());
+    const std::vector<float> input (256, 0.25f);
+    std::vector<float> output (256), total (256);
+    MidiBuffer midi;
+    midi.addEvent (MidiMessage::noteOn (1, 60, 0.5f), 0);
+    double expected = 0.0, error = 0.0, lastGain = 0.0;
+
+    // The controls settle within a block, and move again halfway: the sum goes through both loops
+    for (int block = 0; block < 12; ++block)
+    {
+        const double gain = block < 6 ? 0.5 : 0.75;
+        const auto frames = static_cast<size_t> (block % 2 == 0 ? 256 : 255);
+        graph->setParameter ("p.gain", static_cast<float> (gain));
+
+        const YdspInputBuffer inputs[] { Span<const float> (input.data(), frames) };
+        YdspOutputBuffer outputs[] { Span<float> (output.data(), frames), Span<float> (total.data(), frames) };
+        const MidiBuffer* events[] { &midi };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, static_cast<int> (frames), Span<const MidiBuffer*> (events, 1), {} }));
+        EXPECT_NEAR (expected, total[0], 0.01) << block;
+
+        for (size_t i = 0; i < frames; ++i)
+        {
+            error = 0.5 * (error + (lastGain - gain));
+            lastGain = gain;
+            expected += 0.25 * (gain + error);
         }
     }
 }

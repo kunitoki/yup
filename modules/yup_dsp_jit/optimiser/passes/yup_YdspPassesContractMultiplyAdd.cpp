@@ -49,6 +49,9 @@ std::vector<char> contractionRecurrencePaths (const YdspIrFunction& fn, const st
             visit (static_cast<size_t> (inst.c));
     };
 
+    // A state with no register to live in is read from its slot and written back.
+    std::vector<int> readSlots;
+
     for (const auto& inst : insts)
     {
         forEachOperand (inst, [&] (size_t value)
@@ -56,6 +59,11 @@ std::vector<char> contractionRecurrencePaths (const YdspIrFunction& fn, const st
             if (! defined[value])
                 readFirst[value] = 1;
         });
+
+        if (inst.op == YdspIrOp::loadStateF)
+            readSlots.push_back (inst.a);
+        else if (inst.op == YdspIrOp::storeStateF && std::find (readSlots.begin(), readSlots.end(), inst.memIndex) != readSlots.end())
+            carried[static_cast<size_t> (inst.a)] = 1;
 
         if (inst.result < 0)
             continue;
@@ -463,6 +471,40 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
     const auto numValues = fn.valueTypes.size();
     const YdspValueUseCounts counts (fn);
 
+    // One term of a sum: a, or the product a * b.
+    struct Term
+    {
+        int a = -1, b = -1;
+        bool negative = false;
+
+        bool isProduct() const noexcept { return b >= 0; }
+    };
+
+    const auto isReorderable = [&] (const YdspIrInst& inst)
+    {
+        return (inst.op == Op::addF || inst.op == Op::subF || (isFusedOp (inst.op) && inst.isContraction))
+            && ! inst.keepsSeparateRounding && ! inst.keepsOrder && fn.laneCountOf (inst.result) == 1
+            && fn.valueTypes[static_cast<size_t> (inst.result)] == YdspValueType::float32Type;
+    };
+
+    const auto termsOf = [&] (const YdspIrInst& inst) -> std::array<Term, 2>
+    {
+        if (isFusedOp (inst.op))
+            return { Term { inst.c }, Term { inst.a, inst.b, inst.op == Op::fmsubF } };
+
+        return { Term { inst.a }, Term { inst.b, -1, inst.op == Op::subF } };
+    };
+
+    const auto makeSum = [] (int result, int plain, const Term& term)
+    {
+        if (! term.isProduct())
+            return YdspIrInst { term.negative ? Op::subF : Op::addF, result, plain, term.a };
+
+        YdspIrInst inst { term.negative ? Op::fmsubF : Op::fmaF, result, term.a, term.b, plain };
+        inst.isContraction = true;
+        return inst;
+    };
+
     for (auto& block : fn.blocks)
     {
         auto& insts = block.insts;
@@ -552,158 +594,115 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
             std::swap (second.c, sum.a);
         }
 
-        // Each swap moves a late product one multiply-add further down its
-        // chain, so a chain of n settles in at most n rounds.
+        // A sum of three terms adds the one that arrives last in its second step.
+        // Each change moves a late term one step further down its chain, so a
+        // chain of n settles in at most n rounds.
         for (int round = 0; round < 8; ++round)
         {
             bool changed = false;
             auto depth = entryDepth;
             std::vector<int> definedAt (numValues, -1);
 
+            const auto arrival = [&] (const Term& term)
+            {
+                return jmax (depth[static_cast<size_t> (term.a)], term.isProduct() ? depth[static_cast<size_t> (term.b)] : 0);
+            };
+
+            const auto readyAfter = [&] (int first, int second, bool fused)
+            {
+                return jmax (first, second) + latencyOf (fused ? Op::fmaF : Op::addF);
+            };
+
             for (size_t r = 0; r < insts.size(); ++r)
             {
-                auto& outer = insts[r];
+                const auto outer = insts[r];
+                const auto terms = termsOf (outer);
 
-                const auto sinkBeforeOuter = [&] (size_t pos)
+                for (size_t side = 0; side < 2 && onRecurrencePath[r] && isReorderable (outer); ++side)
                 {
-                    std::rotate (insts.begin() + pos, insts.begin() + pos + 1, insts.begin() + r);
-                    std::rotate (onRecurrencePath.begin() + pos, onRecurrencePath.begin() + pos + 1, onRecurrencePath.begin() + r);
-                    for (size_t j = pos; j < r; ++j)
-                        if (insts[j].result >= 0)
-                            definedAt[insts[j].result] = static_cast<int> (j);
-                };
+                    const auto& sum = terms[side];
+                    const auto& other = terms[1 - side];
+                    const auto pos = sum.isProduct() ? -1 : definedAt[static_cast<size_t> (sum.a)];
 
-                const auto recordDepth = [&]
-                {
-                    if (outer.result < 0)
-                        return;
+                    if (pos < 0 || ! isReorderable (insts[pos]) || ! counts.definedOnce (sum.a) || counts.useCount (sum.a) != 1)
+                        continue;
 
-                    int latest = 0;
+                    auto [early, late] = termsOf (insts[pos]);
+                    if (arrival (early) > arrival (late))
+                        std::swap (early, late);
 
-                    // A distributed input uses pos + k instead of k. Address arithmetic
-                    // must not change which feedback product rounds first in the tail.
-                    if (outer.op != Op::loadInput || outer.distributedStage < 0)
-                        forEachOperand (outer, [&] (int value)
-                        {
-                            latest = jmax (latest, depth[static_cast<size_t> (value)]);
-                        });
+                    // Two products cannot share the first step.
+                    if (early.isProduct() && other.isProduct())
+                        continue;
 
-                    depth[static_cast<size_t> (outer.result)] = latest + latencyOf (outer.op);
-                    definedAt[static_cast<size_t> (outer.result)] = static_cast<int> (r);
-                };
+                    const bool restIsFused = early.isProduct() || other.isProduct();
+                    const auto rest = readyAfter (arrival (early), arrival (other), restIsFused);
 
-                // Fold the two history terms first when the preceding section
-                // delivers its current sample later: (a*x + h) + k -> a*x + (h + k).
-                if (fastMath && ! fn.isSampleMode && outer.op == Op::addF && ! outer.keepsSeparateRounding
-                    && fn.laneCountOf (outer.result) == 1 && fn.valueTypes[outer.result] == YdspValueType::float32Type
-                    && definedAt[outer.a] >= 0 && definedAt[outer.b] >= 0 && counts.definedOnce (outer.a)
-                    && counts.useCount (outer.a) == 1 && insts[definedAt[outer.b]].op == Op::fmsubF)
-                {
-                    const auto pos = definedAt[outer.a];
-                    const auto mix = insts[pos];
-                    if (mix.op == Op::fmaF && mix.isContraction && ! mix.keepsSeparateRounding
-                        && definedAt[mix.a] < pos && definedAt[mix.b] < pos && definedAt[mix.c] < pos
-                        && jmax (depth[mix.a], depth[mix.b]) > jmax (depth[mix.c], depth[outer.b]))
+                    if (readyAfter (arrival (late), rest, late.isProduct()) >= readyAfter (arrival (other), depth[static_cast<size_t> (sum.a)], isFusedOp (outer.op)))
+                        continue;
+
+                    // The terms have to read the same values where they end up.
+                    const auto isRewritten = [&] (const Term& term)
                     {
-                        insts[pos] = { Op::addF, mix.result, mix.c, outer.b };
-                        depth[mix.result] = jmax (depth[mix.c], depth[outer.b]) + latencyOf (Op::addF);
-                        outer = { Op::fmaF, outer.result, mix.a, mix.b, mix.result };
-                        outer.isContraction = mix.isContraction;
-                        sinkBeforeOuter (pos);
-                        changed = true;
+                        return jmax (definedAt[static_cast<size_t> (term.a)], term.isProduct() ? definedAt[static_cast<size_t> (term.b)] : -1) > pos;
+                    };
+                    const bool sinks = isRewritten (other);
+
+                    if (isRewritten (late) || (sinks && isRewritten (early)))
+                        continue;
+
+                    early.negative ^= sum.negative;
+                    late.negative ^= sum.negative;
+
+                    // rest = plain + last, or its opposite when the plain term is subtracted.
+                    auto plain = early.isProduct() || (! other.isProduct() && early.negative) ? other : early;
+                    auto last = early.isProduct() || (! other.isProduct() && early.negative) ? early : other;
+                    const bool isOpposite = plain.negative;
+
+                    if (isOpposite && (late.negative || late.isProduct()))
+                        continue;
+
+                    last.negative ^= isOpposite;
+                    insts[pos] = makeSum (sum.a, plain.a, last);
+                    insts[r] = isOpposite ? makeSum (outer.result, late.a, { sum.a, -1, true }) : makeSum (outer.result, sum.a, late);
+                    depth[static_cast<size_t> (sum.a)] = rest;
+
+                    if (sinks)
+                    {
+                        std::rotate (insts.begin() + pos, insts.begin() + pos + 1, insts.begin() + r);
+                        std::rotate (onRecurrencePath.begin() + pos, onRecurrencePath.begin() + pos + 1, onRecurrencePath.begin() + r);
+                        for (size_t j = static_cast<size_t> (pos); j < r; ++j)
+                            if (insts[j].result >= 0)
+                                definedAt[static_cast<size_t> (insts[j].result)] = static_cast<int> (j);
                     }
-                }
 
-                const auto innerIndex = isFusedOp (outer.op) && outer.c >= 0 ? definedAt[static_cast<size_t> (outer.c)] : -1;
-
-                if (innerIndex < 0 || ! onRecurrencePath[r] || ! isFusedOp (insts[static_cast<size_t> (innerIndex)].op)
-                    || ! outer.isContraction || ! insts[static_cast<size_t> (innerIndex)].isContraction
-                    || outer.a == outer.c || outer.b == outer.c || outer.result < 0
-                    || ! counts.definedOnce (outer.c) || counts.uses[static_cast<size_t> (outer.c)] != 1
-                    || fn.laneCountOf (outer.result) != 1 || fn.laneCountOf (outer.c) != 1)
-                {
-                    recordDepth();
-                    continue;
-                }
-
-                auto& inner = insts[static_cast<size_t> (innerIndex)];
-
-                // If an outer factor arrives late, sink the single-use inner
-                // operation past its load. The original operands must survive.
-                bool movable = true;
-                bool delayInner = false;
-
-                for (size_t j = static_cast<size_t> (innerIndex); j < r && movable; ++j)
-                {
-                    const auto result = insts[j].result;
-
-                    if (result == outer.a || result == outer.b)
-                        delayInner = true;
-                    movable = result < 0 || j == static_cast<size_t> (innerIndex) || (result != inner.a && result != inner.b);
-                }
-
-                if (! movable || (delayInner && definedAt[inner.c] >= innerIndex))
-                {
-                    recordDepth();
-                    continue;
-                }
-
-                const auto depthOf = [&depth] (int value) { return depth[static_cast<size_t> (value)]; };
-                const auto innerFactors = jmax (depthOf (inner.a), depthOf (inner.b));
-                const auto outerFactors = jmax (depthOf (outer.a), depthOf (outer.b));
-                const auto addend = depthOf (inner.c);
-
-                const auto current = jmax (jmax (innerFactors, addend) + 4, outerFactors) + 4;
-                const auto swapped = jmax (jmax (outerFactors, addend) + 4, innerFactors) + 4;
-
-                if (swapped < current)
-                {
-                    const auto innerOp = inner.op;
-                    const auto innerA = inner.a;
-                    const auto innerB = inner.b;
-
-                    inner.op = outer.op;
-                    inner.a = outer.a;
-                    inner.b = outer.b;
-
-                    outer.op = innerOp;
-                    outer.a = innerA;
-                    outer.b = innerB;
-
-                    depth[static_cast<size_t> (inner.result)] = jmax (outerFactors, addend) + 4;
-                    if (delayInner)
-                        sinkBeforeOuter (innerIndex);
                     changed = true;
+                    break;
                 }
 
-                recordDepth();
+                const auto& inst = insts[r];
+
+                if (inst.result < 0)
+                    continue;
+
+                int latest = 0;
+
+                // A distributed input uses pos + k instead of k. Address arithmetic
+                // must not change which feedback product rounds first in the tail.
+                if (inst.op != Op::loadInput || inst.distributedStage < 0)
+                    forEachOperand (inst, [&] (int value)
+                    {
+                        latest = jmax (latest, depth[static_cast<size_t> (value)]);
+                    });
+
+                depth[static_cast<size_t> (inst.result)] = latest + latencyOf (inst.op);
+                definedAt[static_cast<size_t> (inst.result)] = static_cast<int> (r);
             }
 
             if (! changed)
                 break;
         }
     }
-
-    // Combine the independent history terms while the preceding section
-    // is still computing the new input.
-    if (fn.directFloatState)
-        for (auto& block : fn.blocks)
-            for (size_t i = 2; i < block.insts.size(); ++i)
-            {
-                auto& input = block.insts[i - 2];
-                auto& add = block.insts[i - 1];
-                auto& mix = block.insts[i];
-                if (add.op != YdspIrOp::addF || mix.op != YdspIrOp::fmaF || ! mix.isContraction || add.result != mix.c
-                    || input.result != add.b || (input.op != YdspIrOp::subF && input.op != YdspIrOp::fmaF)
-                    || ! counts.definedOnce (add.result) || counts.useCount (add.result) != 1
-                    || add.keepsSeparateRounding || mix.a == input.result || mix.b == input.result
-                    || fn.valueTypes[add.result] != YdspValueType::float32Type || fn.laneCountOf (add.result) != 1)
-                    continue;
-                const auto history = add.a;
-                add = { YdspIrOp::fmaF, add.result, mix.a, mix.b, history };
-                add.isContraction = mix.isContraction;
-                mix = { YdspIrOp::addF, mix.result, add.result, input.result };
-            }
 
     // Retiming w by one sample lets the two feedback paths run in parallel:
     // v' = (x - a*wPrevious) + (1 - a - b)*v, w = wPrevious + v.
@@ -716,9 +715,9 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
         auto& block = fn.blocks[loop.headerBlock + 1];
         auto& insts = block.insts;
         if (block.term != YdspIrTerm::branch || block.termTarget != loop.headerBlock
-            || preheader.term != YdspIrTerm::fallthrough || insts.size() != 10
+            || preheader.term != YdspIrTerm::fallthrough || insts.size() != 11
             || insts[0].op != Op::loadInput || insts[1].op != Op::mulF
-            || insts[6].op != Op::storeOutput || insts[9].op != Op::addI)
+            || insts[6].op != Op::storeOutput || insts[9].op != Op::addI || insts[10].op != Op::movI)
             continue;
         auto& x = insts[2];
         auto& y = insts[3];

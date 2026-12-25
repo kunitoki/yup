@@ -220,7 +220,9 @@ public:
         const auto useExp = cmpF (YdspIrOp::gtF, ax, constF (0.625f, lanes), lanes);
         const auto clampedAx = minF (ax, constF (9.5f, lanes), lanes);
         // The clamped argument is in [0, 19], so neither the exponent nor the result needs clipping.
-        const auto exp2x = emitNormalExp (mulF (constF (2.0f, lanes), clampedAx, lanes), lanes, true);
+        constexpr double octaves = 2.0 / MathConstants<double>::ln2;
+        const auto k = rintF (mulF (clampedAx, constF (static_cast<float> (octaves), lanes), lanes), lanes);
+        const auto exp2x = emitExp2 (k, subtractOctaves (clampedAx, k, octaves, lanes), octaves, lanes);
         const auto one = constF (1.0f, lanes);
         const auto largeMag = subF (one, divF (constF (2.0f, lanes), addF (exp2x, one, lanes), lanes), lanes);
 
@@ -440,49 +442,69 @@ public:
         emitBitcastItoF (resBits, lanes, dst);
     }
 
-    int emitNormalExp (int x, int lanes, bool bounded)
+    /** Returns x - k / octavesPerUnit, for |k| <= 127. */
+    int subtractOctaves (int x, int k, double octavesPerUnit, int lanes)
     {
-        // Keep the reconstructed scale in the normal float32 range.
-        const auto rawK = rintF (mulF (x, constF (1.4426950408889634f, lanes), lanes), lanes);
-        const auto k = bounded ? rawK : clampF (rawK, constF (-126.0f, lanes), constF (127.0f, lanes), lanes);
+        if (octavesPerUnit == 1.0)
+            return subF (x, k, lanes);
 
-        // The high part of ln(2) has 15 significant bits, so k * hi is exact.
-        auto r = subF (x, mulF (k, constF (0.693145751953125f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (1.428606765330187e-6f, lanes), lanes), lanes);
+        // The high part has 17 significant bits, so k * high is exact.
+        const double octave = 1.0 / octavesPerUnit;
+        const auto high = std::bit_cast<float> (std::bit_cast<uint32> (static_cast<float> (octave)) & 0xffffff80u);
+        const auto r = subF (x, mulF (k, constF (high, lanes), lanes), lanes);
+        return subF (r, mulF (k, constF (static_cast<float> (octave - high), lanes), lanes), lanes);
+    }
 
-        const auto r2 = mulF (r, r, lanes);
-        auto tail = addF (constF (0.0013888888889f, lanes),
-                          mulF (r, constF (0.0001984127f, lanes), lanes),
-                          lanes);
-        tail = addF (constF (0.0083333333333f, lanes), mulF (r, tail, lanes), lanes);
-        tail = addF (constF (0.04166666667f, lanes), mulF (r, tail, lanes), lanes);
-        tail = addF (constF (0.16666666667f, lanes), mulF (r, tail, lanes), lanes);
-        tail = addF (constF (0.5f, lanes), mulF (r, tail, lanes), lanes);
+    /** Returns 2^(k + r * octavesPerUnit), for an integer k in [-126, 127] and |r * octavesPerUnit| <= 0.5. */
+    int emitExp2 (int k, int r, double octavesPerUnit, int lanes)
+    {
+        // Minimax polynomial of (2^r - 1) / r, with a relative error of 2^-28.9.
+        constexpr double coefficients[] { 0.6931472029849, 0.24022647896896, 0.055503321630843, 0.009618438600153, 0.0013399003410393, 0.00015353258122618 };
+        float scaled[std::size (coefficients)];
+        double scale = 1.0;
+        for (size_t i = 0; i < std::size (coefficients); ++i)
+            scaled[i] = static_cast<float> (coefficients[i] * (scale *= octavesPerUnit));
 
-        const auto poly = addF (constF (1.0f, lanes), addF (r, mulF (r2, tail, lanes), lanes), lanes);
+        auto poly = constF (scaled[5], lanes);
+        for (int i = 4; i >= 0; --i)
+            poly = addF (constF (scaled[i], lanes), mulF (r, poly, lanes), lanes);
+        poly = addF (constF (1.0f, lanes), mulF (r, poly, lanes), lanes);
 
         // At 2^23 the float spacing is one. Extract k + 127 from the low
         // bits without a potentially trapping float-to-int conversion on NaN.
         const auto biased = emitBitcastFtoI (addF (k, constF (8388608.0f + 127.0f, lanes), lanes), lanes);
-        const auto pow2Bits = emitShift (YdspIrOp::shlI, biased, 23, lanes);
-        const auto pow2 = emitBitcastItoF (pow2Bits, lanes);
-
-        return mulF (poly, pow2, lanes);
+        return mulF (poly, emitBitcastItoF (emitShift (YdspIrOp::shlI, biased, 23, lanes), lanes), lanes);
     }
 
-    int emitExpCore (int x, int lanes, int dst = -1)
+    // Keeps the scale of the result in the normal float32 range.
+    int emitExponent (int octaves, int lanes)
     {
-        auto res = emitNormalExp (x, lanes, false);
+        return clampF (rintF (octaves, lanes), constF (-126.0f, lanes), constF (127.0f, lanes), lanes);
+    }
+
+    int clipExp2 (int res, int octaves, int lanes, int dst = -1)
+    {
         // Scalar x64 treats unordered as below, so use ordered greater-than
         // to let a NaN propagate through the polynomial instead of flushing it.
-        const auto underflow = cmpF (YdspIrOp::gtF, constF (-87.336548f, lanes), x, lanes);
+        const auto underflow = cmpF (YdspIrOp::gtF, constF (-126.0f, lanes), octaves, lanes);
         res = selectF (underflow, constF (0.0f, lanes), res, lanes);
 
-        const auto overflow = cmpF (YdspIrOp::geF, x, constF (88.722839f, lanes), lanes);
+        const auto overflow = cmpF (YdspIrOp::geF, octaves, constF (128.0f, lanes), lanes);
         return selectF (overflow, constF (std::numeric_limits<float>::infinity(), lanes), res, lanes, dst);
     }
 
-    int emitLogCore (int x, int lanes, bool clamped = false)
+    /** Emits exp (factor * x). Reducing x by the factor keeps the rounding error of
+        their product out of the result, which would multiply it by |factor * x|. */
+    void lowerExp (int x, double factor, int lanes, int dst)
+    {
+        const double octavesPerUnit = factor / MathConstants<double>::ln2;
+        const auto octaves = octavesPerUnit == 1.0 ? x : mulF (x, constF (static_cast<float> (octavesPerUnit), lanes), lanes);
+        const auto k = emitExponent (octaves, lanes);
+        clipExp2 (emitExp2 (k, subtractOctaves (x, k, octavesPerUnit, lanes), octavesPerUnit, lanes), octaves, lanes, dst);
+    }
+
+    /** Splits x > 0 into 2^exponent * m, with m around 1, and returns the exponent and (m - 1) / (m + 1). */
+    std::pair<int, int> splitForLog (int x, int lanes, bool clamped = false)
     {
         // Keep the fast path in the normal range.
         const auto safeX = clamped ? x : maxF (x, constF (1.17549435e-38f, lanes), lanes);
@@ -491,33 +513,31 @@ public:
         // Start each bin at the first float above 1/sqrt(2). The signed
         // distance in bins gives the exponent without a per-lane adjustment.
         const auto delta = subI (bits, constI (0x3f3504f4, lanes), lanes);
-        const auto exponent = emitShift (YdspIrOp::shrI, delta, 23, lanes);
-        const auto eAdj = emitItof (exponent, lanes);
+        const auto exponent = emitItof (emitShift (YdspIrOp::shrI, delta, 23, lanes), lanes);
         const auto scale = andI (delta, constI (-0x00800000, lanes), lanes);
-        const auto mAdj = emitBitcastItoF (subI (bits, scale, lanes), lanes);
+        const auto m = emitBitcastItoF (subI (bits, scale, lanes), lanes);
 
         const auto one = constF (1.0f, lanes);
-        const auto s = divF (subF (mAdj, one, lanes), addF (mAdj, one, lanes), lanes);
+        return { exponent, divF (subF (m, one, lanes), addF (m, one, lanes), lanes) };
+    }
+
+    /** Emits scale * log (m) for s = (m - 1) / (m + 1). */
+    int emitLogOfMantissa (int s, double scale, int lanes)
+    {
+        // Minimax polynomial of (log (m) - 2 s) / s^3, with a relative error of 2^-30 for log (m).
+        const auto coefficient = [&] (double value) { return constF (static_cast<float> (value * scale), lanes); };
         const auto s2 = mulF (s, s, lanes);
-        const auto s3 = mulF (s, s2, lanes);
-
-        auto tail = addF (constF (0.39973825216293335f, lanes),
-                          mulF (s2, constF (0.29956185817718506f, lanes), lanes),
-                          lanes);
-        tail = addF (constF (0.6666681170463562f, lanes), mulF (s2, tail, lanes), lanes);
-
-        const auto lm = addF (mulF (constF (2.0f, lanes), s, lanes), mulF (s3, tail, lanes), lanes);
-        const auto eHi = mulF (eAdj, constF (0.693115234375f, lanes), lanes);
-        const auto eLo = mulF (eAdj, constF (3.1946184426080435e-5f, lanes), lanes);
-        return addF (eHi, addF (eLo, lm, lanes), lanes);
+        auto tail = addF (coefficient (0.39977538), mulF (s2, coefficient (0.29871837), lanes), lanes);
+        tail = addF (coefficient (0.66666776), mulF (s2, tail, lanes), lanes);
+        return addF (mulF (coefficient (2.0), s, lanes), mulF (mulF (s, s2, lanes), tail, lanes), lanes);
     }
 
     void lowerLog (int x, bool base10, int lanes, int dst, bool clamped)
     {
-        auto logVal = emitLogCore (x, lanes, clamped);
-
-        if (base10)
-            logVal = mulF (logVal, constF (0.4342944819032518f, lanes), lanes);
+        const auto [exponent, s] = splitForLog (x, lanes, clamped);
+        const auto eHi = mulF (exponent, constF (base10 ? 0.301025390625f : 0.693115234375f, lanes), lanes);
+        const auto eLo = mulF (exponent, constF (base10 ? 4.605038981195214e-6f : 3.1946184426080435e-5f, lanes), lanes);
+        const auto logVal = addF (eHi, addF (eLo, emitLogOfMantissa (s, base10 ? 1.0 / MathConstants<double>::ln10 : 1.0, lanes), lanes), lanes);
 
         const auto belowInfinity = cmpF (YdspIrOp::ltF, x, constF (std::numeric_limits<float>::infinity(), lanes), lanes);
         if (clamped)
@@ -546,9 +566,20 @@ public:
 
         // The logarithm polynomial assumes normal inputs. Restore log(0),
         // log(+inf) and log(NaN) before applying the signed exponent.
-        auto logA = selectF (finite, emitLogCore (magnitude, lanes), magnitude, lanes);
-        logA = selectF (cmpF (YdspIrOp::eqF, magnitude, zero, lanes), constF (-std::numeric_limits<float>::infinity(), lanes), logA, lanes);
-        const auto res = emitExpCore (mulF (b, logA, lanes), lanes);
+        const auto [exponent, s] = splitForLog (magnitude, lanes);
+        auto log2M = selectF (finite, emitLogOfMantissa (s, 1.0 / MathConstants<double>::ln2, lanes), magnitude, lanes);
+        log2M = selectF (cmpF (YdspIrOp::eqF, magnitude, zero, lanes), constF (-std::numeric_limits<float>::infinity(), lanes), log2M, lanes);
+        const auto octaves = mulF (b, addF (exponent, log2M, lanes), lanes);
+        const auto k = emitExponent (octaves, lanes);
+
+        // Rounding b * exponent would multiply the error of the result by its
+        // size. The high part of b has 17 significant bits, so its product is exact.
+        const auto bHi = emitBitcastItoF (andI (emitBitcastFtoI (b, lanes), constI (-128, lanes), lanes), lanes);
+        const auto bLo = subF (b, bHi, lanes);
+        const auto r = addF (subF (mulF (bHi, exponent, lanes), k, lanes),
+                             addF (mulF (bLo, exponent, lanes), mulF (b, log2M, lanes), lanes),
+                             lanes);
+        const auto res = clipExp2 (emitExp2 (k, r, 1.0, lanes), octaves, lanes);
 
         // Test parity without narrowing the exponent to an integer. Beyond
         // 2^24 every finite float32 integer is even.
@@ -622,13 +653,13 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
         return false;
 
     int maxResultId = -1;
-    bool hasLog = false;
+    bool hasLogOrExp = false;
     bool hasSin = false;
 
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
         {
-            hasLog |= inst.op == YdspIrOp::logF || inst.op == YdspIrOp::log10F;
+            hasLogOrExp |= inst.op == YdspIrOp::logF || inst.op == YdspIrOp::log10F || inst.op == YdspIrOp::expF;
             hasSin |= inst.op == YdspIrOp::sinF;
             if (inst.result > maxResultId)
                 maxResultId = inst.result;
@@ -661,23 +692,38 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
         return true;
     };
 
-    // Level detectors often clamp to a positive floor before converting to dB.
+    // Level detectors often clamp to a positive floor before converting to dB, and
+    // gains come back from dB as exp (x * constant).
     std::unordered_set<int> positiveFloors;
-    if (hasLog)
+    std::unordered_map<int, std::pair<int, double>> scaledValues;
+    if (hasLogOrExp)
     {
         const YdspValueUseCounts counts (fn);
-        std::unordered_set<int> constants;
+        std::unordered_map<int, double> constants;
+        const auto isPositive = [&] (int id)
+        {
+            const auto it = constants.find (id);
+            return it != constants.end() && static_cast<float> (it->second) >= std::numeric_limits<float>::min();
+        };
+
         for (const auto& block : fn.blocks)
             for (const auto& inst : block.insts)
             {
                 if (! counts.definedOnce (inst.result))
                     continue;
 
-                if ((inst.op == YdspIrOp::constF && static_cast<float> (inst.fvalue) >= std::numeric_limits<float>::min())
-                    || (inst.op == YdspIrOp::vsplat && constants.count (inst.a)))
-                    constants.insert (inst.result);
-                else if (inst.op == YdspIrOp::maxF && (constants.count (inst.a) || constants.count (inst.b)))
+                if (inst.op == YdspIrOp::constF)
+                    constants.emplace (inst.result, inst.fvalue);
+                else if (inst.op == YdspIrOp::vsplat && constants.count (inst.a))
+                    constants.emplace (inst.result, constants.at (inst.a));
+                else if (inst.op == YdspIrOp::maxF && (isPositive (inst.a) || isPositive (inst.b)))
                     positiveFloors.insert (inst.result);
+                else if (inst.op == YdspIrOp::mulF)
+                    for (const auto& [value, factor] : { std::pair { inst.a, inst.b }, std::pair { inst.b, inst.a } })
+                        if (const auto it = constants.find (factor); it != constants.end() && counts.definedOnce (value)
+                            && valueTypeOf (value) == YdspValueType::float32Type
+                            && std::abs (it->second) > 1.0e-5 && std::abs (it->second) < 1.0e5)
+                            scaledValues[inst.result] = { value, it->second };
             }
     }
 
@@ -748,7 +794,10 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
                 }
 
                 case YdspIrOp::expF:
-                    builder.emitExpCore (a, lanes, inst.result);
+                    if (const auto it = scaledValues.find (inst.a); it != scaledValues.end())
+                        builder.lowerExp (builder.ensureLanes (it->second.first, lanes), it->second.second, lanes, inst.result);
+                    else
+                        builder.lowerExp (a, 1.0, lanes, inst.result);
                     break;
 
                 case YdspIrOp::logF:

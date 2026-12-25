@@ -301,6 +301,10 @@ protected:
         (YdspIrOp::vextractF). */
     virtual void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) = 0;
 
+    /** Four lanes of dst = the last lane of `before`, then the first three of
+        `src` (YdspIrOp::vslideF). */
+    virtual void emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src) = 0;
+
     /** Reinterprets a scalar float32 register's bits as int32 (YdspIrOp::bitcastFtoI). */
     virtual void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) = 0;
 
@@ -402,6 +406,9 @@ protected:
     // Shared helpers (architecture-independent)
 
     bool isVectorValue (int value) const noexcept;
+
+    /** The lanes of the vectors this instruction works on, or the active width if it has none. */
+    int vectorWidthOf (const YdspIrInst& inst) const noexcept;
     YdspFp newFpOfType (YdspValueType type, const char* name);
     asmjit::Reg newRegFor (const std::vector<YdspValueType>& types, const YdspIrInst& inst);
     YdspGp gp (int value) const;
@@ -547,6 +554,9 @@ protected:
     const YdspIrFunction* activeFn = nullptr;
 
     bool isEventHandler = false;
+
+    /** The width vectors are created and lowered at: the widest one of the
+        kernel, or that of the instruction while one is being emitted. */
     int activeVectorWidth = YdspVectorizer::vectorWidth;
 
     /** Scratch stack buffer (64 bytes) reused by every 4-lane SLEEF call site.

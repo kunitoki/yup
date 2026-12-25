@@ -991,6 +991,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
                 case YdspIrOp::vreduceAddF:
                 case YdspIrOp::vinsertF:
                 case YdspIrOp::vextractF:
+                case YdspIrOp::vslideF:
                 case YdspIrOp::bitcastFtoI:
                 case YdspIrOp::bitcastItoF:
                     return nullptr;

@@ -244,6 +244,65 @@ bool YdspOptimizer::ifConversion (YdspIrFunction& fn, bool speculateLoopInvarian
         return true;
     };
 
+    // Whether a value leaves the loop around `block` through the stream outputs
+    // alone. One that also feeds a state is better chosen by a predicted branch:
+    // a select makes every sample wait for both arms.
+    const auto reachesOnlyOutputs = [&fn] (int value, int block)
+    {
+        const auto loop = std::find_if (fn.loops.begin(), fn.loops.end(), [block] (const YdspIrLoop& candidate)
+        {
+            return candidate.headerBlock < block && block < candidate.exitBlock;
+        });
+
+        if (loop == fn.loops.end())
+            return false;
+
+        std::vector<bool> definedOutside (fn.valueTypes.size());
+        for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
+            if (b < loop->headerBlock || b >= loop->exitBlock)
+                for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
+                    if (inst.result >= 0)
+                        definedOutside[static_cast<size_t> (inst.result)] = true;
+
+        std::vector<bool> reached (fn.valueTypes.size());
+        reached[static_cast<size_t> (value)] = true;
+
+        for (bool grew = true; grew;)
+        {
+            grew = false;
+
+            for (int b = loop->headerBlock; b < loop->exitBlock; ++b)
+            {
+                const auto& body = fn.blocks[static_cast<size_t> (b)];
+
+                for (const auto& inst : body.insts)
+                {
+                    const int operands[] { inst.a, inst.b, inst.c };
+                    bool reads = false;
+                    for (int i = 0; i < 3; ++i)
+                        reads |= operands[i] >= 0 && isValueIdOperand (inst.op, i) && reached[static_cast<size_t> (operands[i])];
+
+                    if (! reads || inst.op == YdspIrOp::storeOutput)
+                        continue;
+
+                    if (inst.result < 0 || definedOutside[static_cast<size_t> (inst.result)])
+                        return false;
+
+                    if (! reached[static_cast<size_t> (inst.result)])
+                    {
+                        reached[static_cast<size_t> (inst.result)] = true;
+                        grew = true;
+                    }
+                }
+
+                if (body.termCond >= 0 && reached[static_cast<size_t> (body.termCond)])
+                    return false;
+            }
+        }
+
+        return true;
+    };
+
     // Two-sided: `if (cond) { y = a; } else { y = b; }` lowers to
     //   c:      branchIf cond -> then (c+1), else (c+2)
     //   then:   <pure temps...> mov y = a; branch -> join (c+3)
@@ -306,8 +365,24 @@ bool YdspOptimizer::ifConversion (YdspIrFunction& fn, bool speculateLoopInvarian
             });
         };
 
+        // Short enough to cost less than the branch around it: armMove() already
+        // refused whatever has a side effect or could read out of bounds.
+        const auto isShortArithmetic = [] (const YdspIrBlock& arm, size_t numTemporaries)
+        {
+            return numTemporaries <= maxSpeculatedInstructions
+                && std::none_of (arm.insts.begin(), arm.insts.begin() + static_cast<std::ptrdiff_t> (numTemporaries), [] (const YdspIrInst& inst)
+            {
+                return inst.op == YdspIrOp::divF || inst.op == YdspIrOp::sqrtF || inst.op == YdspIrOp::fmaF || inst.op == YdspIrOp::fmsubF;
+            });
+        };
+
         const bool namesValues = onlyNamesAValue (fn.blocks[thenIndex], std::get<2> (thenArm))
                               && onlyNamesAValue (fn.blocks[elseIndex], std::get<2> (elseArm));
+
+        const bool shapesTheOutput = ! speculateLoopInvariantArms && ! namesValues && condBlock.preservesConditionalEvaluation
+                                  && isShortArithmetic (fn.blocks[thenIndex], std::get<2> (thenArm))
+                                  && isShortArithmetic (fn.blocks[elseIndex], std::get<2> (elseArm))
+                                  && reachesOnlyOutputs (std::get<0> (thenArm), static_cast<int> (c));
 
         // The whole choice has to be fixed, condition included: one that the
         // signal decides keeps evaluating only the arm it picks.
@@ -320,7 +395,7 @@ bool YdspOptimizer::ifConversion (YdspIrFunction& fn, bool speculateLoopInvarian
 
         // This round only looks for the choices the hoist can now lift out.
         if (speculateLoopInvariantArms ? ! invariantChoice
-                                       : condBlock.preservesConditionalEvaluation && ! namesValues)
+                                       : condBlock.preservesConditionalEvaluation && ! namesValues && ! shapesTheOutput)
             continue;
 
         const auto reachedElsewhere = [&fn, c, thenIndex, elseIndex]

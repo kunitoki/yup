@@ -150,7 +150,7 @@ protected:
         }
     }
 
-    static std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagnostics, bool fastMath)
+    static std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagnostics, bool fastMath, bool transformLoops = false, bool packedFma = false)
     {
         YdspLexer lexer (source, diagnostics);
         auto tokens = lexer.tokenize();
@@ -167,6 +167,9 @@ protected:
 
         YdspOptimizer optimizer (diagnostics);
         optimizer.setFastMath (fastMath);
+        optimizer.setVectorizationEnabled (transformLoops);
+        optimizer.setVectorWidth (1);
+        optimizer.setTargetHasPackedFusedMultiplyAdd (packedFma);
 
         return optimizer.build (*analyzed);
     }
@@ -541,6 +544,112 @@ TEST_F (YdspFastMathTests, FloorKeepsTheRoundedProductAcrossASplitSum)
     EXPECT_EQ (zeros, runBinary ("floor ((a * 0.99999988079071044921875 - 1.0) + b + b + b + b)", input, zeros, hostFastMathOptions()));
 }
 
+TEST_F (YdspFastMathTests, FixedMixesMultiplyEachSignalOnce)
+{
+    struct Mix
+    {
+        const char* process;
+        int operations, folded; // per sample
+    };
+
+    const Mix mixes[] {
+        // Mixes a, b, c and held. Not `last`, which is a new value by the time the outputs are written.
+        { R"YDSP(
+            let mid = (a + b) * gain;
+            let side = (a - b) * width / gain;
+            let held = last * width;
+            last = a;
+            let near = (mid - side * 0.5) * width;
+            let far = (side - held) / gain + near;
+            left = (far - near * gain) * gain + c;
+            right = c - (far - held) * width;
+        )YDSP", 19, 13 },
+        // One gain on a long sum: not worth taking apart.
+        { "left = (a * 0.1 + b * 0.2 + c * 0.3 + a * b * 0.4 + b * c * 0.5) * gain; right = c;", 12, 12 },
+        // The gain on the sum moves.
+        { "last = last + 0.01 * (gain - last); left = ((a * gain + b) * width + b * gain) * last; right = c;", 9, 9 }
+    };
+
+    for (const auto& mix : mixes)
+    {
+        SCOPED_TRACE (mix.process);
+
+        const auto source = String (R"YDSP(
+            processor P {
+                input stream a; input stream b; input stream c;
+                output stream left; output stream right;
+                input parameter float gain = 0.7;
+                input parameter float width = 0.3;
+                state float last;
+                process { )YDSP") + mix.process + R"YDSP( }
+            }
+            graph G {
+                input stream a; input stream b; input stream c;
+                output stream left; output stream right;
+                node p = P;
+                connection { a -> p.a; b -> p.b; c -> p.c; p.left -> left; p.right -> right; }
+            }
+        )YDSP";
+
+        const auto operationsPerSample = [&source] (bool fastMath, bool packedFma)
+        {
+            YdspDiagnostics diagnostics;
+            const auto ir = buildIr (source, diagnostics, fastMath, true, packedFma);
+            EXPECT_NE (nullptr, ir) << diagnostics.toString();
+            int count = 0;
+
+            if (ir == nullptr)
+                return count;
+
+            // The last loop does a whole sample: `last` can split off another one.
+            const auto& fn = *ir->kernels[0];
+
+            for (const auto& inst : fn.blocks[fn.loops.back().headerBlock + 1].insts)
+                count += inst.op == YdspIrOp::addF || inst.op == YdspIrOp::subF || inst.op == YdspIrOp::mulF || inst.op == YdspIrOp::divF;
+
+            return count;
+        };
+
+        EXPECT_EQ (mix.operations, operationsPerSample (false, true));
+        EXPECT_EQ (mix.operations, operationsPerSample (true, false));
+        EXPECT_EQ (mix.folded, operationsPerSample (true, true));
+
+        constexpr int numSamples = 37;
+        std::vector<float> in[3], out[2][2];
+
+        for (int channel = 0; channel < 3; ++channel)
+            for (int i = 0; i < numSamples; ++i)
+                in[channel].push_back (std::sin (static_cast<float> (i * (channel + 2)) * 0.37f + 0.5f));
+
+        for (const bool fastMath : { false, true })
+        {
+            YdspCompiler compiler;
+            auto result = compiler.compile (source, fastMath ? hostFastMathOptions() : hostStrictOptions());
+            ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+            auto graph = std::move (result).getValue();
+            ASSERT_TRUE (graph->prepare (48000.0, numSamples).wasOk());
+
+            std::vector<YdspInputBuffer> inputs;
+            std::vector<YdspOutputBuffer> outputs;
+
+            for (const auto& channel : in)
+                inputs.emplace_back (Span<const float> (channel));
+
+            for (auto& channel : out[fastMath])
+            {
+                channel.resize (numSamples);
+                outputs.emplace_back (Span<float> (channel));
+            }
+
+            ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, numSamples }));
+        }
+
+        for (int channel = 0; channel < 2; ++channel)
+            for (int i = 0; i < numSamples; ++i)
+                EXPECT_NEAR (out[0][channel][i], out[1][channel][i], 2.0e-6f) << channel << " " << i;
+    }
+}
+
 TEST_F (YdspFastMathTests, LargeAnglesKeepWrappedAndClampedIndicesInRange)
 {
     const std::vector<float> input { 1.0e9f, -1.0e9f, 0.0f };
@@ -796,6 +905,39 @@ TEST_F (YdspFastMathTests, PowMatchesLibmAndHandlesZeroBase)
             EXPECT_NEAR (ref, out[i], std::max (1.0e-6f, std::abs (ref) * 1.0e-5f))
                 << "a=" << bases[i] << ", b=" << exps[i];
         }
+    }
+}
+
+TEST_F (YdspFastMathTests, PowersAndScaledExponentialsStayWithinAFewUlp)
+{
+    std::vector<float> bases, exponents, wide;
+    for (int i = 0; i <= 4000; ++i)
+    {
+        bases.push_back (std::exp2 (static_cast<float> (i * 37 % 4001) * 0.005f - 10.0f));
+        exponents.push_back (static_cast<float> (i) * 0.002f - 4.0f);
+        wide.push_back (9.0f * exponents.back());
+    }
+
+    const auto expectWithin = [] (double maxUlps, const std::vector<float>& out, auto&& exact)
+    {
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            const double expected = exact (i);
+            const auto rounded = static_cast<float> (expected);
+            const double ulp = std::nextafter (rounded, std::numeric_limits<float>::infinity()) - rounded;
+            ASSERT_NEAR (expected, out[i], maxUlps * ulp) << "index " << i;
+        }
+    };
+
+    for (const auto& options : { scalarFastMathOptions(), hostFastMathOptions() })
+    {
+        expectWithin (4.0, runBinary ("pow (a, b)", bases, exponents, options), [&] (size_t i) { return std::pow (static_cast<double> (bases[i]), static_cast<double> (exponents[i])); });
+        expectWithin (1.5, runUnary ("pow (2.0, in)", wide, options), [&] (size_t i) { return std::exp2 (static_cast<double> (wide[i])); });
+        expectWithin (1.5, runUnary ("exp (0.75 * in)", wide, options), [&] (size_t i) { return std::exp (0.75 * wide[i]); });
+
+        // A factor fixed for the block must not be merged into the base.
+        const auto scaled = runUnary ("sampleRate * 0.00002 * in", wide, options);
+        expectWithin (1.5, runUnary ("pow (10.0, sampleRate * 0.00002 * in)", wide, options), [&] (size_t i) { return std::pow (10.0, static_cast<double> (scaled[i])); });
     }
 }
 

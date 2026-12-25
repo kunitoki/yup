@@ -193,6 +193,10 @@ private:
                 simplifyPowF (block, inst);
                 break;
 
+            case YdspIrOp::truncI:
+                simplifyTruncI (block, inst);
+                break;
+
             default:
                 break;
         }
@@ -365,6 +369,69 @@ private:
             inst.b = -1;
             return;
         }
+    }
+
+    void simplifyTruncI (YdspIrBlock& block, YdspIrInst& inst)
+    {
+        // The low 32 bits of a wrapping sum or product depend only on those of
+        // its operands: a noise generator that multiplies in int64 stays in int32.
+        std::vector<YdspIrInst> narrow;
+        if (fn.laneCountOf (inst.result) != 1 || narrowed (block, inst.a, inst, narrow) < 0
+            || narrow.empty() || narrow.back().op == YdspIrOp::constI)
+            return;
+
+        const int result = inst.result;
+        inst = narrow.back();
+        inst.result = result;
+        narrow.pop_back();
+        fn.valueTypes.resize (fn.valueTypes.size() + narrow.size(), YdspValueType::int32Type);
+        if (! fn.valueLanes.empty())
+            fn.valueLanes.resize (fn.valueTypes.size(), 1);
+        insertedOperands.push_back ({ &block, static_cast<size_t> (&inst - block.insts.data()), std::move (narrow) });
+        changed = true;
+    }
+
+    /** Appends int32 instructions computing the low half of an int64 value ahead of `reader`, and returns their result or -1. */
+    int narrowed (const YdspIrBlock& block, int value, const YdspIrInst& reader, std::vector<YdspIrInst>& narrow) const
+    {
+        if (! counts.definedOnce (value) || definitionBlocks[static_cast<size_t> (value)] != &block
+            || definitions[static_cast<size_t> (value)] >= &reader)
+            return -1;
+
+        const auto& definition = *definitions[static_cast<size_t> (value)];
+        auto inst = definition;
+
+        if (definition.op == YdspIrOp::extI)
+        {
+            const bool stillHeld = fn.valueTypes[static_cast<size_t> (definition.a)] == YdspValueType::int32Type
+                                && std::none_of (&definition, &reader, [&definition] (const YdspIrInst& between)
+            {
+                return between.result == definition.a;
+            });
+            return stillHeld ? definition.a : -1;
+        }
+
+        if (definition.op == YdspIrOp::constI)
+        {
+            inst.ivalue = static_cast<int32_t> (definition.ivalue);
+        }
+        else
+        {
+            if ((definition.op != YdspIrOp::addI && definition.op != YdspIrOp::subI && definition.op != YdspIrOp::mulI)
+                || definition.saturatingIntegerArithmetic || counts.useCount (value) != 1)
+                return -1;
+
+            inst.a = narrowed (block, definition.a, reader, narrow);
+            inst.b = inst.a < 0 ? -1 : narrowed (block, definition.b, reader, narrow);
+            if (inst.b < 0)
+                return -1;
+
+            inst.overflowFreeIntegerArithmetic = false;
+        }
+
+        inst.result = static_cast<int> (fn.valueTypes.size() + narrow.size());
+        narrow.push_back (inst);
+        return inst.result;
     }
 
     void simplifyMaxI (YdspIrBlock& block, YdspIrInst& inst)

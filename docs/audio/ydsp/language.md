@@ -924,9 +924,12 @@ when **all** of the following hold:
   on a test that varies per element (`if (x > 0.0) { y = a; } else { y = b; }`).
   An `if` that touches an output or a `state` array, or calls a transcendental
   or `fmod`, keeps the loop scalar;
-- every array or stream element is reached through the loop variable itself
-  (`z[i]`, `in[i]`, `out[i]`, not `z[j]` or `z[wp]`). An array the loop does not
-  write can also be read at an index that stays the same (`table[k]`);
+- every array or stream element is reached through the loop variable itself or,
+  in an array, at a constant distance from it (`z[i]`, `in[i]`, `z[i + 16]`, not
+  `z[j]` or `z[wp]`). An array the loop does not write can also be read at an
+  index that stays the same (`table[k]`);
+- no iteration uses an array element that one less than a vector before it
+  wrote: `z[i] = z[i + 1]` qualifies, `z[i + 1] = z[i]` does not;
 - a loop that writes a stream reads none at an index that stays the same, and
   uses no other stream when its trip count is constant: the buffers may overlap;
 - the loop variable is used for nothing else, except as `float (i)` or
@@ -942,9 +945,10 @@ when **all** of the following hold:
   `blockSize` loop has no multiply that feeds an addition or a subtraction
   (`a * b + c`): it stays scalar so that the result rounds once;
 - the widened values are `float32` or `int32`, and the body applies only the
-  operations below to them. A `?:` that computes something in a branch, or a
-  `&&`, `||`, `round`, `sign`, `copysign` or integer `/` or `%` applied to a
-  widened value leaves the loop scalar - but work that is *invariant* across the
+  operations below to them. A `?:` that computes something in a branch (unless
+  it only shapes an output, see [2.7](#27-expressions)), or a `&&`, `||`,
+  `round`, `sign`, `copysign` or integer `/` or `%` applied to a widened value
+  leaves the loop scalar - but work that is *invariant* across the
   loop (a shared `exp`-derived coefficient, say) has already been hoisted into
   the loop's preheader by then, so it stays scalar and is broadcast once.
   - Both types: `+ - *`, `min`, `max`, `abs`, `clamp`, comparisons, `!`,
@@ -1037,10 +1041,12 @@ vector_constructor = vector_type "(" expression { "," expression } ")" ;
   `&&` evaluates its right operand only when the left is true; `||` only
   when the left is false. A ternary evaluates only its selected branch.
   `select(cond,a,b)` evaluates both arguments. These rules also hold with
-  `fastMath` enabled. The one exception is a ternary inside the sample loop
-  whose condition and branches are all fixed for the block and free of side
-  effects - a coefficient chosen from a parameter: it is computed once per
-  block ahead of the loop, with both branches evaluated. Short-circuit and memory-guard branches retain conditional
+  `fastMath` enabled. Two ternaries inside the sample loop are exceptions and
+  evaluate both branches, when these are free of side effects: one whose
+  condition and branches are all fixed for the block - a coefficient chosen from
+  a parameter - is computed once per block ahead of the loop, and one that only
+  shapes an output with a few additions and multiplications - a clipper - lets
+  the loop run on several samples at once. Short-circuit and memory-guard branches retain conditional
   evaluation. Unrelated branches may still optimize, and unconditional
   loop-invariant work can move out of the sample loop; optimization reports
   describe the remaining restrictions.
@@ -1298,6 +1304,9 @@ sequence:
 rng = int32 (int64 (rng) * 1664525 + 1013904223);
 ```
 
+The kernel computes this step with 32-bit instructions, so the wider
+intermediate costs nothing.
+
 Integer kernel shifts use the low five bits of the count for `int32`, or the
 low six bits for `int64`, including negative counts. Left shifts discard bits
 beyond the operand width; right shifts preserve the sign. Constant folding
@@ -1331,10 +1340,10 @@ because the scalar exact fallback cannot preserve the vector loop shape.
 In v1 the arithmetic intrinsics (`sqrt`, `abs`, `min`, `max`, `floor`,
 `ceil`) lower to native instructions. Floating `x % y` is equivalent to
 `fmod (x, y)`: the remainder has the sign of `x`, including for zero.
-For scalar `float32` phasors, the JIT
-and generated C11 evaluate `fmod (x, y)` as an exact subtraction when
-`0 < y <= x < 2*y`. Other scalar cases use `libm`. This shortcut works in
-both strict and fast math. Transcendentals (`sin`, `tanh`, `pow`, ...) use
+A scalar `float32` phasor needs no call: every backend returns `x` itself when
+`abs (x) < y`, and the JIT and generated C11 also use an exact subtraction when
+`0 < y <= x < 2*y`. Other scalar cases use `libm`. Both shortcuts are exact, in
+strict and fast math. Transcendentals (`sin`, `tanh`, `pow`, ...) use
 `libm` in scalar code and [SLEEF](https://sleef.org/) in widened native loops,
 unless [fast math](optimization.md#fast-math) computes them inline.
 

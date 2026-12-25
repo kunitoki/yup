@@ -64,6 +64,9 @@ which it was.
   chain of multiplies. For finite negative bases, integral exponents keep
   the sign for odd powers and return a positive magnitude for even powers.
   Fractional powers of negative bases return NaN.
+  `exp`, `tanh` and powers of a constant base, such as `pow(10, db * 0.05)`,
+  stay within 2 float32 steps of the exact result. `pow(x, y)` stays within 4
+  steps for `y` between -4 and 4, plus about one step per unit of `y` beyond.
 - **Contraction.** A multiply followed by an add may be fused into a single
   rounded operation. For phase wraps and delay taps, the compiler keeps
   multiply-adds separate along chains of `+`, `-`, `*` and `/` feeding
@@ -74,11 +77,16 @@ which it was.
   operations round separately. An explicit `fma()` rounds once in either mode.
 - **Order of operations.** Where a contracted chain such as
   `a * b + c - d * e` computes state the next sample waits for, its additions
-  may be reordered so the product that arrives last - a value fed back from the
+  may be reordered so the term that arrives last - a value fed back from the
   previous sample, or the output of the stage before - is added last. A chain
   that feeds no state keeps its order, so it rounds the same in a short block
   as in a long one. `x * k1 * k2` multiplies by `k1 * k2` once when both are
-  fixed for the block. A sum built one term at a time over many statements -
+  fixed for the block. On targets with packed FMA, the fixed gains of a mixer,
+  a mid/side stage or an Ambisonic decoder can likewise become one gain per
+  input and output. Gains driven by a [settled
+  control](#what-the-compiler-does-on-its-own) are fixed too, so the last bits
+  can change when a fade ends.
+  A sum built one term at a time over many statements -
   `acc = acc + c[i] * h[i]` across the taps of a FIR - may be added up in a
   few partial sums side by side. This also applies to long channel mixes
   vectorized across samples. With `fastMath` off, channel sums and loop
@@ -290,6 +298,12 @@ A few consequences are worth knowing when you write a patch:
   reuse the output buffer, so they need no extra scratch space. Strict mode
   keeps the separate rounding of each multiply and add. When a write would
   replace a later input sample, all stages finish that frame before advancing.
+- **Filter cascades.** A loop over the stages of an equalizer, such as
+  `for k in 0..10 { ... x = y; }`, can run four stages at once, each on an
+  earlier sample than the stage before it. Strict mode produces the same bits
+  as the scalar loop. A stage may read and write its own state, and read
+  coefficients that are computed ahead of the sample loop. Blocks of a few
+  samples and partly overlapping buffers use the original loop.
 - **Attack and release.** A one-pole envelope can evaluate both updates in
   parallel and select the result with the original comparison. Strict mode
   preserves the order and rounding of the selected calculation.
@@ -308,9 +322,9 @@ A few consequences are worth knowing when you write a patch:
   gains can share their common terms and add or subtract the terms whose
   gains have opposite signs. Strict mode can reuse a product by subtracting
   it instead of adding its opposite, without reordering the sum.
-- **Settled controls.** In either mode a sample loop can check whether a
-  group of input-independent smoothers or crossfade controls would leave
-  every state bit unchanged. If so, their coefficients and fixed delay taps
+- **Settled controls.** In either mode a sample loop can check whether its
+  input-independent smoothers or crossfade controls would leave every state
+  bit unchanged. If so, their coefficients and fixed delay taps
   are computed once for that span. Delay heads, buffer accesses and decisions
   based on audio input still run in sample order. A new target or a fade in
   progress keeps the per-sample updates.

@@ -391,6 +391,7 @@ TEST_F (YdspCCodegenTests, LanesAreMovedByTheSupport)
         { inst (YdspIrOp::vextractF, 1, 0, -1, -1, 2), { f32, f32 }, "v1 = ydsp_f32x4_extract (v0, 2);", { 4, 1 } },
         { inst (YdspIrOp::vinsertF, 2, 0, 1, -1, 1), { f32, f32, f32 }, "v2 = ydsp_f32x4_insert (v0, 1, v1);", { 4, 1, 4 } },
         { inst (YdspIrOp::vinsertF, 2, -1, 1, -1, 3), { f32, f32, f32 }, "v2 = ydsp_f32x4_insert (ydsp_f32x4_zero(), 3, v1);", { 1, 1, 4 } },
+        { inst (YdspIrOp::vslideF, 2, 0, 1), { f32, f32, f32 }, "v2 = ydsp_f32x4_slide (v0, v1);", { 4, 4, 4 } },
     });
 }
 
