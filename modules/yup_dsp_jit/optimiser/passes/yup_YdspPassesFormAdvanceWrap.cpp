@@ -184,7 +184,7 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
     const auto& header = fn.blocks[1];
     const auto& body = fn.blocks[2].insts;
     const auto& exit = fn.blocks[3].insts;
-    const size_t stride = fn.fastMath ? 5 : 7;
+    const size_t stride = contractionEnabled ? 5 : 7;
     if (loop.unrolled || loop.headerBlock != 1 || loop.exitBlock != 3 || loop.bound.kind != YdspLoopBoundKind::blockSize
         || fn.blocks[0].term != YdspIrTerm::fallthrough || fn.blocks[3].term != YdspIrTerm::fallthrough
         || header.insts.size() != 1 || header.insts.front().op != YdspIrOp::ltI || header.insts.front().a != loop.induction
@@ -209,9 +209,9 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
         const auto& load = entry[firstLoad + i];
         const auto start = stride * i;
         const auto& read = body[start + 1];
-        const auto& update = body[start + (fn.fastMath ? 2 : 3)];
-        const auto& write = body[start + (fn.fastMath ? 3 : 4)];
-        const auto& advance = body[start + (fn.fastMath ? 4 : 5)];
+        const auto& update = body[start + (contractionEnabled ? 2 : 3)];
+        const auto& write = body[start + (contractionEnabled ? 3 : 4)];
+        const auto& advance = body[start + (contractionEnabled ? 4 : 5)];
         const auto& mix = body[start + stride];
         const int index = load.result;
 
@@ -227,7 +227,7 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
             || uses.useCount (read.result) != 2 || uses.useCount (update.result) != 2 || uses.useCount (signal) != 1)
             return;
 
-        if (fn.fastMath)
+        if (contractionEnabled)
         {
             if (update.op != YdspIrOp::fmsubF || update.b != read.result || update.c != signal
                 || mix.op != YdspIrOp::fmaF || mix.a != update.a || mix.b != update.result || mix.c != read.result)
@@ -321,7 +321,7 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
         hot.termTarget = stage.headerBlock;
         hot.insts.push_back ({ start == 0 ? YdspIrOp::loadInput : YdspIrOp::loadOutput, newId (YdspValueType::float32Type), stage.induction, -1, -1, 0 });
         hot.insts.insert (hot.insts.end(), body.begin() + stride * start + 1, body.begin() + stride * end + 1);
-        if (fn.fastMath)
+        if (contractionEnabled)
             hot.insts[2].c = hot.insts.front().result;
         else
             hot.insts[3].a = hot.insts.front().result;

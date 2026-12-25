@@ -73,8 +73,8 @@ protected:
         return options;
     }
 
-    // A generated program fuses multiply-adds wherever it is compiled. The JIT does so at four lanes on ARM
-    // only, so that is where a fast math patch gives the same samples: elsewhere it rounds some of them twice.
+    // A generated program is always optimized for a fused multiply-add. The JIT only has one at four lanes on
+    // ARM, so that is where a fast math patch gives the same samples: elsewhere the two round differently.
     static bool fastMathMatchesTheJit()
     {
 #if YUP_ARM

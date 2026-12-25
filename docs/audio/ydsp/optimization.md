@@ -67,14 +67,15 @@ which it was.
   `exp`, `tanh` and powers of a constant base, such as `pow(10, db * 0.05)`,
   stay within 2 float32 steps of the exact result. `pow(x, y)` stays within 4
   steps for `y` between -4 and 4, plus about one step per unit of `y` beyond.
-- **Contraction.** A multiply followed by an add may be fused into a single
-  rounded operation. For phase wraps and delay taps, the compiler keeps
+- **Contraction.** Where the target has a fused multiply-add, a multiply
+  followed by an add may be fused into a single rounded operation.
+  For phase wraps and delay taps, the compiler keeps
   multiply-adds separate along chains of `+`, `-`, `*` and `/` feeding
   `floor`, as in `floor (scale * (tap * decay + bias) - 0.25)`.
   This reduces the risk of crossing an integer boundary a sample early.
-  Without hardware FMA a contraction may round through float64, changing
-  the last bit near a float32 midpoint. With `fastMath` off, separate
-  operations round separately. An explicit `fma()` rounds once in either mode.
+  On WebAssembly, x86-64 without FMA and the `scalar` target, which bundles
+  use, and everywhere with `fastMath` off, separate operations round
+  separately. An explicit `fma()` always rounds once.
 - **Order of operations.** Where a contracted chain such as
   `a * b + c - d * e` computes state the next sample waits for, its additions
   may be reordered so the term that arrives last - a value fed back from the
@@ -128,8 +129,7 @@ That does not fuse separate operations in your patch.
 ```{admonition} Determinism
 :class: tip
 Do not assume bit-identical output across targets. SIMD width, math library
-and available instructions can change rounding. The double-precision fallback
-for optional multiply-add contractions can also round differently near a float32 midpoint.
+and available instructions, such as a fused multiply-add, can change rounding.
 Compare representative renders on the targets you ship.
 ```
 
@@ -233,7 +233,7 @@ if (graph)
 | `vectorizationEnabled` | Whether the kernels were widened at all. |
 | `unrollingEnabled` | Whether bounded loops were fully unrolled. |
 | `reductionSplittingEnabled` | Whether accumulation chains were split so lanes accumulate independently. |
-| `contractionEnabled` | Whether multiply-add contraction was applied. |
+| `contractionEnabled` | Whether multiplies and adds may be fused: `fastMath` is on and the target has a fused multiply-add. |
 | `rejectedTransforms` | Every transform the compiler considered and declined, with its reason. This is the field to read when a patch is slower than expected. |
 | `generatedCodeSize` | Size of the emitted machine code, in bytes. |
 | `compileTimeMilliseconds` | How long the compile took - useful when a hot-reload cycle starts to feel slow. |

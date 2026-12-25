@@ -2898,7 +2898,9 @@ private:
 
         // Only fast-math compilation may change an expression's evaluation order.
         // An explicit YDSP fma() remains a one-rounding operation in every tier.
-        optimizer.setContractionEnabled (fastMath);
+        // Emulated, a contraction would cost more than the multiply and add it replaces.
+        const bool enableContraction = fastMath && target.supportsFusedMultiplyAdd;
+        optimizer.setContractionEnabled (enableContraction);
         optimizer.setFastMath (fastMath);
         optimizer.setTracingEnabled (options.enableTracing);
         optimizer.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
@@ -2922,7 +2924,7 @@ private:
             optimizationReport.vectorizationEnabled = enableVectorization;
             optimizationReport.unrollingEnabled = enableUnrolling;
             optimizationReport.reductionSplittingEnabled = enableReductionSplitting;
-            optimizationReport.contractionEnabled = fastMath;
+            optimizationReport.contractionEnabled = enableContraction;
 
             if (useNativeTier && ! target.hasLoopTransforms)
                 optimizationReport.rejectedTransforms.add ("WASM SIMD lowering requires compiling with -msimd128");

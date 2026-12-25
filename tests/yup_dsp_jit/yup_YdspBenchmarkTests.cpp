@@ -1464,6 +1464,30 @@ void benchmarkReportVariants (const char* name,
               << benchmarkLine ("ratio", ratio (a.best, b.best), ratio (a.worst, b.worst), ratio (a.average, b.average)) << "\n";
 }
 
+// Node does not pass its environment on to getenv.
+String measurementEnvironment (const String& name, const String& fallback)
+{
+#if YUP_EMSCRIPTEN
+    auto* value = reinterpret_cast<char*> (EM_ASM_PTR ({
+        var key = UTF8ToString ($0);
+        var value = typeof process !== 'undefined' && process.env ? process.env[key] : undefined;
+        if (typeof value !== 'string')
+            return 0;
+        var length = lengthBytesUTF8 (value) + 1;
+        var pointer = _malloc (length);
+        stringToUTF8 (value, pointer, length);
+        return pointer;
+    }, name.toRawUTF8()));
+    if (value != nullptr)
+    {
+        const String result (value);
+        std::free (value);
+        return result;
+    }
+#endif
+    return SystemStats::getEnvironmentVariable (name, fallback);
+}
+
 void benchmarkReportPolicies (const char* name,
                               const std::array<const char*, 4>& labels,
                               const std::array<BenchmarkTiming, 4>& timings,
@@ -1499,7 +1523,7 @@ void benchmarkReportPolicies (const char* name,
     std::cout << benchmarkLine ("c++", perSample (native.best), perSample (native.worst), perSample (native.average)) << "\n";
 
     if (timings.back().best / native.best > limit
-        && SystemStats::getEnvironmentVariable ("ACTION_RUNNER", {}) == "github-actions")
+        && measurementEnvironment ("ACTION_RUNNER", {}) == "github-actions")
     {
         std::cerr << "  WARNING - " << name << ": JIT kernel is more than "
                   << limit << "x slower than the equivalent compiled routine\n";
@@ -1660,29 +1684,6 @@ protected:
         return std::chrono::duration<double> (MeasurementClock::now() - start).count();
     }
 
-    static String measurementEnvironment (const String& name, const String& fallback)
-    {
-#if YUP_EMSCRIPTEN
-        auto* value = reinterpret_cast<char*> (EM_ASM_PTR ({
-            var key = UTF8ToString ($0);
-            var value = typeof process !== 'undefined' && process.env ? process.env[key] : undefined;
-            if (typeof value !== 'string')
-                return 0;
-            var length = lengthBytesUTF8 (value) + 1;
-            var pointer = _malloc (length);
-            stringToUTF8 (value, pointer, length);
-            return pointer;
-        }, name.toRawUTF8()));
-        if (value != nullptr)
-        {
-            const String result (value);
-            std::free (value);
-            return result;
-        }
-#endif
-        return SystemStats::getEnvironmentVariable (name, fallback);
-    }
-
     static constexpr std::array irregularCallbacks { 127, 255, 113, 17 };
 
     struct PreparedRun
@@ -1815,7 +1816,7 @@ protected:
 
         if (jit.best / native.best > limit)
         {
-            if (SystemStats::getEnvironmentVariable ("ACTION_RUNNER", {}) == "github-actions")
+            if (measurementEnvironment ("ACTION_RUNNER", {}) == "github-actions")
             {
                 std::cerr << "  WARNING - " << name << ": JIT kernel is more than "
                           << limit << "x slower than the equivalent compiled routine\n";
@@ -3869,7 +3870,12 @@ TEST_F (YdspBenchmarkTests, AutomaticTierAgainstBaseline)
         benchmarkRunGraph (baseline, input, baselineOutput);
     });
 
-    EXPECT_EQ (automaticOutput, baselineOutput);
+    // The scalar baseline rounds a * b + c twice, a host that fuses it only once.
+    const float tolerance = automaticReport.contractionEnabled ? 1.0e-5f : 0.0f;
+
+    for (size_t i = 0; i < baselineOutput.size(); ++i)
+        ASSERT_NEAR (baselineOutput[i], automaticOutput[i], tolerance) << "sample " << i;
+
     EXPECT_TRUE (automaticReport.vectorizationEnabled);
 #if ! YUP_WASM || defined (__wasm_simd128__)
     // Loop unrolling is part of the automatic tier on native and on a wasm

@@ -179,6 +179,23 @@ constexpr auto fmsubContractedSource = R"(
     }
 )";
 
+/** What a fast math kernel makes of `a * b + c` on this host: one rounding where the target
+    has the instruction, the multiply and the add it was written as anywhere else. */
+float fmaContracted (float a, float b, float c)
+{
+    static const bool fuses = []
+    {
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.emitOptimizationReport = true;
+        EXPECT_TRUE (compiler.compile (fmaPatch (fmaIntrinsicSource), options).wasOk());
+        return compiler.getOptimizationReport().contractionEnabled;
+    }();
+
+    const volatile float product = a * b;
+    return fuses ? std::fma (a, b, c) : product + c;
+}
+
 constexpr auto fmaVectorBankSource = R"(
     processor P {
         input stream in;
@@ -351,17 +368,6 @@ TEST (YdspFusedMultiplyAddTests, ContractionFusesAMultiplyFeedingAnAdd)
     EXPECT_EQ (0, fmaCountInst (*kernel, YdspIrOp::mulF));
 }
 
-TEST (YdspFusedMultiplyAddTests, OptionalContractionsSkipTheMidpointCorrection)
-{
-    YdspDiagnostics diagnostics;
-    const auto ir = fmaBuildIr (fmaPatch (fmsubContractedSource), diagnostics, true, false);
-    ASSERT_NE (nullptr, ir) << diagnostics.toString();
-    const auto* kernel = fmaKernel (*ir);
-    ASSERT_NE (nullptr, kernel);
-    EXPECT_EQ (1, fmaCountInst (*kernel, YdspIrOp::truncF));
-    EXPECT_EQ (0, fmaCountInst (*kernel, YdspIrOp::selectB));
-}
-
 TEST (YdspFusedMultiplyAddTests, ContractionFusesTheMultiplyOnTheRecurrence)
 {
     YdspDiagnostics diagnostics;
@@ -462,7 +468,7 @@ TEST (YdspFusedMultiplyAddTests, ContractionFollowsIndirectFeedbackDependencies)
     {
         const float differenceValue = input[i] - state;
         const float direct = 0.37f * state;
-        state = std::fma (0.63f, differenceValue, direct);
+        state = fmaContracted (0.63f, differenceValue, direct);
         EXPECT_EQ (state, output[i]) << i;
     }
 }
@@ -491,7 +497,7 @@ TEST (YdspFusedMultiplyAddTests, ContractionFusesTheRightProductOfADifference)
     {
         const float left = input[i] * 0.3f;
         const float right = input[i] + 0.1f;
-        EXPECT_EQ (std::fma (-right, 0.7f, left), output[i]);
+        EXPECT_EQ (fmaContracted (-right, 0.7f, left), output[i]);
     }
 }
 
@@ -708,9 +714,8 @@ TEST (YdspFusedMultiplyAddTests, TheExpansionMatchesTheInstruction)
 // The fused multiply-subtract. There is no `fmsub()` to spell in a patch, so
 // the only way to reach `fmsubF` is contraction of `c - a * b` - which is
 // exactly why its rounding needs pinning: on AArch64 the operation has a
-// hardware instruction (`fmsub d, n, m, a` = a - n * m, one rounding), while a
-// target without one reaches it through lowerFusedMultiplyAdd()'s float64
-// expansion. These inputs have no intermediate midpoint ambiguity.
+// hardware instruction (`fmsub d, n, m, a` = a - n * m, one rounding), where
+// `fmul` + `fsub` would round twice.
 
 TEST (YdspFusedMultiplyAddTests, TheFmsubOperandsMakeFusingObservable)
 {
@@ -763,8 +768,8 @@ TEST (YdspFusedMultiplyAddTests, ContractionFusesAProductMinusAnAddend)
     ASSERT_EQ (input.size(), output.size());
 
     for (size_t i = 0; i < input.size(); ++i)
-        EXPECT_EQ (std::fma (input[i], 0.7f, -0.21f), output[i]) << std::endl
-                                                                << listing.toRawUTF8();
+        EXPECT_EQ (fmaContracted (input[i], 0.7f, -0.21f), output[i]) << std::endl
+                                                                     << listing.toRawUTF8();
 }
 
 TEST (YdspFusedMultiplyAddTests, FusedProductSubtractPreservesTheOldStateAddend)
@@ -798,32 +803,39 @@ TEST (YdspFusedMultiplyAddTests, FusedSubtractWriteBackPreservesEitherOldStateFa
         float state = 0.0f;
         for (size_t i = 0; i < input.size(); ++i)
         {
-            state = std::fma (-state, 0.7f, input[i]);
+            state = fmaContracted (-state, 0.7f, input[i]);
             EXPECT_EQ (state, output[i]);
         }
     }
 }
 
-TEST (YdspFusedMultiplyAddTests, TheContractedSubtractRoundsOnce)
+TEST (YdspFusedMultiplyAddTests, TheContractedSubtractRoundsOnceWhereItIsFused)
 {
     // `c - a * b` fused is `fma (-a, b, c)`: the product is formed exactly and
     // the subtraction rounds once. Exact equality, not EXPECT_FLOAT_EQ - the
     // whole difference under test is a single ULP.
-    //
-    // This is what the AArch64 lowering of fmsubF has to deliver. Emitting
-    // `fmul` + `fsub` there would round twice and fail here, while every
-    // target *without* the instruction already rounds once through the float64
-    // expansion - so this pins the two together rather than letting the
-    // FMA-capable target be the less accurate one.
     const std::vector<float> input (8, fmsubAwkwardA);
     const auto output = fmaRun (fmaPatch (fmsubContractedSource), input);
 
     ASSERT_EQ (input.size(), output.size());
 
-    const auto expected = std::fma (-fmsubAwkwardA, fmsubAwkwardB, fmsubAwkwardC);
+    const auto expected = fmaContracted (-fmsubAwkwardA, fmsubAwkwardB, fmsubAwkwardC);
 
     for (const auto sample : output)
         EXPECT_EQ (expected, sample);
+}
+
+TEST (YdspFusedMultiplyAddTests, WithoutTheInstructionOnlyAnExplicitFmaRoundsOnce)
+{
+    // The scalar baseline has no fused multiply-add on any host. Emulating one costs
+    // more than the multiply and the add, so fast math leaves those as they are.
+    const auto source = fmaPatch ("processor P { input stream in; output stream out; process { out = in * 0.6 + 1.0; } }");
+    const std::vector<float> input (8, fmaAwkwardA);
+
+    EXPECT_EQ (fmaRun (source, input, nullptr, false, YdspTargetPolicy::baseline),
+               fmaRun (source, input, nullptr, true, YdspTargetPolicy::baseline));
+    EXPECT_EQ (std::vector<float> (8, std::fma (fmaAwkwardA, fmaAwkwardB, fmaAwkwardC)),
+               fmaRun (fmaPatch (fmaIntrinsicSource), input, nullptr, true, YdspTargetPolicy::baseline));
 }
 
 //==============================================================================
@@ -978,7 +990,7 @@ TEST (YdspFusedMultiplyAddTests, AttackReleasePreservesSelectedUpdateAcrossTrans
     for (size_t i = 0; i < input.size(); ++i)
     {
         const float pole = input[i] > level ? 0.27f : 0.873f;
-        level = std::fma (input[i], 1.0f - pole, level * pole);
+        level = fmaContracted (input[i], 1.0f - pole, level * pole);
         EXPECT_EQ (level, output[i]);
         const float strictPole = input[i] > strictLevel ? 0.27f : 0.873f;
         const volatile float signal = input[i] * (1.0f - strictPole);
@@ -1156,7 +1168,7 @@ TEST (YdspFusedMultiplyAddTests, RotatingFeedbackFusesTheMostRecentSample)
     float z1 = 0.0f, z2 = 0.0f;
     for (size_t i = 0; i < input.size(); ++i)
     {
-        const float y = input[i] + std::fma (1.53f, z1, -0.72f * z2);
+        const float y = input[i] + fmaContracted (1.53f, z1, -0.72f * z2);
         EXPECT_EQ (y, output[i]) << i;
         z2 = z1;
         z1 = y;
@@ -1186,7 +1198,7 @@ TEST (YdspFusedMultiplyAddTests, BinaryGateFusesTheReturningLevel)
     for (size_t i = 0; i < input.size(); ++i)
     {
         const bool open = input[i] > 0.5f || input[i] < 0.0f;
-        level = std::fma (level, open ? 0.27f : 0.873f, open ? 1.0f - 0.27f : 0.0f);
+        level = fmaContracted (level, open ? 0.27f : 0.873f, open ? 1.0f - 0.27f : 0.0f);
         EXPECT_EQ (level, output[i]);
     }
 }

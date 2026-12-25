@@ -3743,17 +3743,14 @@ TEST (YdspOptimizerTests, HalvesAWidenedAccumulator)
     ASSERT_TRUE (singleFn.vectorized) << "the split only ever applies to a widened accumulator";
     ASSERT_TRUE (splitFn.vectorized);
 
-    // The balanced tree over a 4-link chain adds nine vector values: the
-    // pre-chain accumulator snapshot, four per-link addend snapshots (loop
-    // splitting conservatively snapshots each addend at its original link)
-    // and four internal pair sums (leaves = 5, depth 2).
-    ASSERT_EQ (singleFn.valueTypes.size() + 9, splitFn.valueTypes.size());
+    // The balanced tree over a 4-link chain adds five vector values: the
+    // pre-chain accumulator snapshot and four internal pair sums (leaves = 5,
+    // depth 2). No addend is written again, so none needs a snapshot.
+    ASSERT_EQ (singleFn.valueTypes.size() + 5, splitFn.valueTypes.size());
     EXPECT_EQ (YdspVectorizer::vectorWidth, splitFn.laneCountOf (static_cast<int> (splitFn.valueTypes.size()) - 1));
 
     // The add count is unchanged: the four serial chain adds become the four
-    // tree adds. The serial form's per-link accumulator moves are dropped, but
-    // the per-link addend snapshots the tree needs replace them, so the move
-    // count is no longer a meaningful comparison between the two forms.
+    // tree adds.
     EXPECT_EQ (countInst (singleFn, YdspIrOp::addF), countInst (splitFn, YdspIrOp::addF));
 
     // Still one horizontal fold: the tree is built before it, not beside it.
@@ -3765,10 +3762,9 @@ TEST (YdspOptimizerTests, HalvesALongAccumulatorRepeatedly)
 {
     YdspDiagnostics singleDiagnostics, splitDiagnostics;
 
-    // 32 modes over four lanes is eight links. The balanced tree adds
-    // seventeen vector values for that chain: the pre-chain accumulator
-    // snapshot, eight per-link addend snapshots (one per unrolled copy, see
-    // HalvesAWidenedAccumulator) and eight internal pair sums (leaves = 9).
+    // 32 modes over four lanes is eight links. The balanced tree adds nine
+    // vector values for that chain: the pre-chain accumulator snapshot and
+    // eight internal pair sums (leaves = 9).
     constexpr auto source = R"YDSP(
         processor P {
             input stream in;
@@ -3796,7 +3792,7 @@ TEST (YdspOptimizerTests, HalvesALongAccumulatorRepeatedly)
 
     ASSERT_TRUE (single->kernels[0]->vectorized);
 
-    EXPECT_EQ (single->kernels[0]->valueTypes.size() + 17, split->kernels[0]->valueTypes.size());
+    EXPECT_EQ (single->kernels[0]->valueTypes.size() + 9, split->kernels[0]->valueTypes.size());
 
     EXPECT_EQ (1, countInst (*split->kernels[0], YdspIrOp::vreduceAddF));
 }

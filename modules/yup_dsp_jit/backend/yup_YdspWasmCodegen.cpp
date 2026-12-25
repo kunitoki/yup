@@ -2931,6 +2931,19 @@ private:
                     emitter.simdOp (packedFloatUnarySimdOp (inst.op));
                     return true;
                 }
+
+                const bool rounds = inst.op == YdspIrOp::floorF || inst.op == YdspIrOp::ceilF || inst.op == YdspIrOp::rintF;
+
+                // On x64, V8 rounds a scalar with a roundss that also waits for the old value of its
+                // destination, which can chain every sample to the one before. The packed form doesn't.
+                if (rounds && ! is64BitValueType (type))
+                {
+                    pushValue (inst.a);
+                    emitter.simdOp (YdspWasmEmitter::opF32x4Splat);
+                    emitter.simdOp (packedFloatUnarySimdOp (inst.op));
+                    emitter.f32x4ExtractLane (0);
+                    return true;
+                }
 #endif
 
                 pushValue (inst.a);

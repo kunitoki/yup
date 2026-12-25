@@ -107,8 +107,8 @@ String vectorizationReasonText (YdspVectorizationReason reason)
         case YdspVectorizationReason::streamOverlapUnprovable:
             return "a stream store may overlap another stream the loop reads at a fixed index, or the loop has no scalar remainder to fall back to";
 
-        case YdspVectorizationReason::keptScalarForContraction:
-            return "the body has a fused multiply-add chain that must stay scalar to round once";
+        case YdspVectorizationReason::keptScalarForFolding:
+            return "the calls of the body fold to constants once the loop is unrolled";
 
         default:
             break;
@@ -791,13 +791,6 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // coefficients) into the preheader, where it stays scalar and is broadcast
     // once, and the scalar algebraic passes do not preserve lanes - constant
     // folding a `vsplat` of a literal, say, would silently drop its width.
-    //
-    // On a target that contracts but has no packed fused multiply-add, an
-    // implicit per-sample stream loop holding a fusable mul->add/sub chain is
-    // kept scalar (see the vectorizer docs): the chain is fused here
-    // afterwards and lowered through the exact float64 expansion, whereas a
-    // widened chain would round twice. Constant-bound bank loops are
-    // unaffected.
     if (vectorizationEnabled && ! fn.isEventHandler)
     {
         removeUnreachableBlocks (fn);
@@ -820,7 +813,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
                                      ? 4
                                      : vectorWidth;
 
-        if (YdspVectorizer::run (fn, effectiveWidth, contractionEnabled && ! targetHasPackedFusedMultiplyAdd))
+        if (YdspVectorizer::run (fn, effectiveWidth))
             deadCodeElimination (fn);
 
         if (vectorWidth >= 4 && staggerCascades (fn))
@@ -938,8 +931,7 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
                     load.a = store.a;
                 }
             }
-    if (! fastMath || targetHasFusedMultiplyAdd)
-        splitAllpassCascade (fn);
+    splitAllpassCascade (fn);
 
     // Split constants used in one interval between calls, and parameter loads
     // used only after the last call, out of the calls' live ranges.

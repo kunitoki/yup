@@ -60,10 +60,11 @@ enum class YdspNativeTarget
 /** Options controlling one YdspCompiler::compile() call.
 
     The default `automatic` tier enables `fastMath`. This permits inline
-    float32 approximations in scalar and SIMD code, multiply-add contraction
-    and reassociation of arithmetic chains. Set `fastMath` to false to disable
-    these fast-math transformations. Neither mode guarantees identical rounding
-    across instruction sets and math libraries.
+    float32 approximations in scalar and SIMD code, reassociation of arithmetic
+    chains and, on targets with a fused multiply-add instruction, multiply-add
+    contraction. Set `fastMath` to false to disable these fast-math
+    transformations. Neither mode guarantees identical rounding across
+    instruction sets and math libraries.
 */
 struct YdspCompileOptions
 {

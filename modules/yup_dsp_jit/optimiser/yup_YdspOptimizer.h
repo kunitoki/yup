@@ -111,9 +111,9 @@ public:
     /** Enables rewriting `a * b + c` into a single fused multiply-add (off by
         default).
 
-        Contraction changes rounding. Without a fused instruction the fast
-        expansion rounds through float64, which can differ by one float32
-        step from the fused result near a midpoint.
+        Contraction changes rounding, and it only pays on a target with a fused
+        instruction: anywhere else lowerFusedMultiplyAdd() expands it into
+        float64 arithmetic that costs more than the multiply and the add.
 
         Runs after the vectorizer and the unroller. It forms a widened FMA only
         when setTargetHasPackedFusedMultiplyAdd() permits it; otherwise it
@@ -154,9 +154,8 @@ public:
     /** Tells the optimizer whether the target lowers `fmaF` natively (true by
         default).
 
-        When false, scalar fused operations expand into float64 arithmetic.
-        Explicit `fma()` corrects midpoint rounding; optional contractions
-        skip the correction. Native kernels inherit the host's subnormal
+        When false, scalar fused operations expand into float64 arithmetic
+        that still rounds once. Native kernels inherit the host's subnormal
         handling while wasm never flushes to zero.
 
         @see lowerFusedMultiplyAdd
@@ -612,7 +611,7 @@ public:
     void rebalanceMultiplyAddChains (YdspIrFunction& fn);
 
     /** Expands scalar fused operations for targets without FMA, preserving
-        single rounding for explicit `fma()` calls.
+        their single rounding.
 
         @see setTargetHasFusedMultiplyAdd
     */

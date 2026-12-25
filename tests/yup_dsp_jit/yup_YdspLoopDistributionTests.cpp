@@ -65,7 +65,7 @@ std::unique_ptr<YdspIrProgram> loopDistBuildIr (StringRef source,
 
     YdspOptimizer optimizer (diagnostics);
     optimizer.setFastMath (fastMath);
-    optimizer.setContractionEnabled (fastMath);
+    optimizer.setContractionEnabled (fastMath && packedFma);
     optimizer.setTargetHasPackedFusedMultiplyAdd (packedFma);
     optimizer.setReductionSplittingEnabled (splitReductions);
     optimizer.setLargeStateLocalityEnabled (packedFma);

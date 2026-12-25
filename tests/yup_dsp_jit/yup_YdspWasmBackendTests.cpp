@@ -398,6 +398,40 @@ TEST (YdspWasmBackendTests, SinIntrinsicMatchesHostMath)
         EXPECT_NEAR (std::sin (input[static_cast<size_t> (i)]), output[static_cast<size_t> (i)], 1e-6f);
 }
 
+TEST (YdspWasmBackendTests, ScalarRoundingMatchesHostMath)
+{
+    YdspCompileOptions options;
+    options.optimizationTier = YdspOptimizationTier::baseline;
+
+    const std::vector<float> input { -2.5f, -1.5f, -0.5f, -0.25f, -0.0f, 0.0f, 0.49999997f, 0.5f, 1.5f, 2.5f, 8388607.5f, -1.0e30f, std::numeric_limits<float>::infinity() };
+
+    const auto check = [&] (const String& name, float (*reference) (float))
+    {
+        YdspCompiler compiler;
+        auto graph = compilePatch ("processor P { input stream in; output stream out; process { out = " + name + " (in); } }"
+                                   "graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }",
+                                   compiler,
+                                   options);
+        ASSERT_TRUE (graph != nullptr);
+
+        const auto numSamples = static_cast<int> (input.size());
+        graph->prepare (44100.0, numSamples);
+
+        std::vector<float> output (input.size());
+        const float* inPtrs[] = { input.data() };
+        float* outPtrs[] = { output.data() };
+
+        runWasmProcess (*graph, inPtrs, 1, outPtrs, 1, numSamples);
+
+        for (size_t i = 0; i < input.size(); ++i)
+            EXPECT_EQ (std::bit_cast<uint32> (reference (input[i])), std::bit_cast<uint32> (output[i])) << name << " (" << input[i] << ")";
+    };
+
+    check ("floor", [] (float x) { return std::floor (x); });
+    check ("ceil", [] (float x) { return std::ceil (x); });
+    check ("rint", [] (float x) { return std::rint (x); });
+}
+
 TEST (YdspWasmBackendTests, PolyphonicVoiceBankWithMidiEvents)
 {
     YdspCompiler compiler;
@@ -842,9 +876,8 @@ TEST (YdspWasmBackendTests, StackForwardingAndLocalTeeReduceLocalsInArithmeticCh
 
     for (size_t i = 0; i < input.size(); ++i)
     {
-        // The default compile contracts each multiply-add, which rounds once.
-        const float t = std::fma (input[i], 0.5f, 0.25f);
-        const float expected = std::fma (std::fma (t, t, t), 1.5f, -0.125f);
+        const float t = input[i] * 0.5f + 0.25f;
+        const float expected = (t * t + t) * 1.5f - 0.125f;
         EXPECT_FLOAT_EQ (expected, output[i]) << "at " << i;
     }
 }

@@ -86,31 +86,27 @@ void YdspOptimizer::lowerFusedMultiplyAdd (YdspIrFunction& fn)
             const auto wideC = emit (Op::extF, inst.c);
             const auto product = emit (Op::mulF, wideA, wideB);
             const auto sum = inst.op == Op::fmaF ? emit (Op::addF, product, wideC) : emit (Op::subF, wideC, product);
-            auto result = sum;
 
-            if (! inst.isContraction)
-            {
-                // The product is exact. TwoSum recovers the bits the addition lost.
-                const auto term = inst.op == Op::fmaF ? product : emit (Op::negF, product);
-                const auto cPart = emit (Op::subF, sum, term);
-                const auto productPart = emit (Op::subF, sum, cPart);
-                const auto productError = emit (Op::subF, term, productPart);
-                const auto error = emit (Op::addF, productError, emit (Op::subF, wideC, cPart));
+            // The product is exact. TwoSum recovers the bits the addition lost.
+            const auto term = inst.op == Op::fmaF ? product : emit (Op::negF, product);
+            const auto cPart = emit (Op::subF, sum, term);
+            const auto productPart = emit (Op::subF, sum, cPart);
+            const auto productError = emit (Op::subF, term, productPart);
+            const auto error = emit (Op::addF, productError, emit (Op::subF, wideC, cPart));
 
-                // Drop at least 26 low bits. Every float32 midpoint survives
-                // (at most 25 significant bits), and all other survivors are
-                // far enough from a midpoint that a tiny nudge cannot cross it.
-                const auto scaled = emit (Op::mulF, sum, constant (0x1p26));
-                const auto high = emit (Op::subF, emit (Op::addF, scaled, sum), scaled);
-                const auto magnitude = emit (Op::absF, sum);
-                const auto step = emit (Op::mulF, magnitude, constant (0x1p-52));
-                const auto zero = constant (0.0);
-                const auto below = emit (Op::subF, sum, step);
-                const auto above = emit (Op::addF, sum, step);
-                const auto down = emit (Op::selectB, emit (Op::gtF, zero, error), below, sum);
-                const auto adjusted = emit (Op::selectB, emit (Op::gtF, error, zero), above, down);
-                result = emit (Op::selectB, emit (Op::eqF, high, sum), adjusted, sum);
-            }
+            // Drop at least 26 low bits. Every float32 midpoint survives
+            // (at most 25 significant bits), and all other survivors are
+            // far enough from a midpoint that a tiny nudge cannot cross it.
+            const auto scaled = emit (Op::mulF, sum, constant (0x1p26));
+            const auto high = emit (Op::subF, emit (Op::addF, scaled, sum), scaled);
+            const auto magnitude = emit (Op::absF, sum);
+            const auto step = emit (Op::mulF, magnitude, constant (0x1p-52));
+            const auto zero = constant (0.0);
+            const auto below = emit (Op::subF, sum, step);
+            const auto above = emit (Op::addF, sum, step);
+            const auto down = emit (Op::selectB, emit (Op::gtF, zero, error), below, sum);
+            const auto adjusted = emit (Op::selectB, emit (Op::gtF, error, zero), above, down);
+            const auto result = emit (Op::selectB, emit (Op::eqF, high, sum), adjusted, sum);
 
             lowered.push_back ({ Op::truncF, inst.result, result });
         }

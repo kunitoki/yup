@@ -358,8 +358,8 @@ static inline float ydsp_fmod_f32 (float x, float y, int fastMath)
 static inline float ydsp_sign_f32 (float x) { return (float) ((x > 0.0f) - (x < 0.0f)); }
 static inline double ydsp_sign_f64 (double x) { return (double) ((x > 0.0) - (x < 0.0)); }
 
-// A float64 sum can round to a float32 midpoint. Only optional contractions
-// may use that shortcut when the target lacks a fused instruction.
+// fma() rounds once everywhere. A contraction is optional, so without a fused
+// instruction it stays the multiply and the add it was formed from.
 static inline float ydsp_fma_f32 (float a, float b, float c)
 {
 #if YDSP_KERNEL_HAS_FMA && (defined(__GNUC__) || defined(__clang__))
@@ -377,8 +377,8 @@ static inline float ydsp_fmsub_f32 (float a, float b, float c) { return ydsp_fma
 #define ydsp_contract_fma_f32 ydsp_fma_f32
 #define ydsp_contract_fmsub_f32 ydsp_fmsub_f32
 #else
-static inline float ydsp_contract_fma_f32 (float a, float b, float c) { return (float) ((double) a * (double) b + (double) c); }
-static inline float ydsp_contract_fmsub_f32 (float a, float b, float c) { return ydsp_contract_fma_f32 (-a, b, c); }
+static inline float ydsp_contract_fma_f32 (float a, float b, float c) { return a * b + c; }
+static inline float ydsp_contract_fmsub_f32 (float a, float b, float c) { return c - a * b; }
 #endif
 
 // exp() of a fast math kernel. The AArch64 JIT inlines this polynomial on
@@ -828,8 +828,8 @@ YDSP_KERNEL_F32_LANES_1 (ydsp_f32x4_rint, rintf (x[k]))
 #if defined(YDSP_KERNEL_LANEWISE_FMA)
 YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_fma, ydsp_fma_f32 (x[k], y[k], z[k]))
 YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_fmsub, ydsp_fmsub_f32 (x[k], y[k], z[k]))
-YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_contract_fma, ydsp_contract_fma_f32 (x[k], y[k], z[k]))
-YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_contract_fmsub, ydsp_contract_fmsub_f32 (x[k], y[k], z[k]))
+#define ydsp_f32x4_contract_fma(a, b, c) ydsp_f32x4_add (ydsp_f32x4_mul ((a), (b)), (c))
+#define ydsp_f32x4_contract_fmsub(a, b, c) ydsp_f32x4_sub ((c), ydsp_f32x4_mul ((a), (b)))
 #else
 #define ydsp_f32x4_contract_fma ydsp_f32x4_fma
 #define ydsp_f32x4_contract_fmsub ydsp_f32x4_fmsub
@@ -1170,9 +1170,9 @@ static inline float ydsp_f32x8_reduce_add (ydsp_f32x8 a)
     }
 YDSP_KERNEL_FMA_8 (fma)
 YDSP_KERNEL_FMA_8 (fmsub)
-YDSP_KERNEL_FMA_8 (contract_fma)
-YDSP_KERNEL_FMA_8 (contract_fmsub)
 #undef YDSP_KERNEL_FMA_8
+#define ydsp_f32x8_contract_fma(a, b, c) ydsp_f32x8_add (ydsp_f32x8_mul ((a), (b)), (c))
+#define ydsp_f32x8_contract_fmsub(a, b, c) ydsp_f32x8_sub ((c), ydsp_f32x8_mul ((a), (b)))
 #endif
 
 #define YDSP_KERNEL_MATH_8_1(op)                                                   \

@@ -107,11 +107,10 @@ bool isStreamAccess (YdspIrOp op) noexcept
 class LoopWidener
 {
 public:
-    LoopWidener (YdspIrFunction& functionToWiden, const YdspIrLoop& loopToWiden, int width, bool scalarOnlyContractionToWiden)
+    LoopWidener (YdspIrFunction& functionToWiden, const YdspIrLoop& loopToWiden, int width)
         : fn (functionToWiden)
         , loop (loopToWiden)
         , lanes (width)
-        , scalarOnlyContraction (scalarOnlyContractionToWiden)
     {
     }
 
@@ -133,89 +132,6 @@ private:
     bool fail (YdspVectorizationReason reason) noexcept
     {
         rejectionReason = reason;
-        return false;
-    }
-
-    /** True when the loop body holds a multiply whose only use is one add or
-        subtract - exactly the chain contractMultiplyAdd fuses into
-        fmaF/fmsubF if the loop stays scalar (same single-block scan, see
-        yup_YdspPassesContractMultiplyAdd.cpp).
-
-        The caller applies this only to an implicit per-sample (runtime
-        blockSize-bound) stream loop: a target that contracts without a packed
-        fused multiply-add cannot fuse the widened form of such a chain, so
-        widening the loop would make it round twice. Keeping it scalar lets the
-        contraction pass fuse it and lower it through the exact float64
-        expansion that rounds once. Constant-bound bank loops are exempt - on
-        such a target they stay widened and unfused by design.
-    */
-    bool hasContractionFusableChain() const
-    {
-        const auto& insts = fn.blocks[static_cast<size_t> (body)].insts;
-
-        const auto isF32 = [this] (int value)
-        {
-            return value >= 0
-                && static_cast<size_t> (value) < fn.valueTypes.size()
-                && fn.valueTypes[static_cast<size_t> (value)] == YdspValueType::float32Type;
-        };
-
-        const auto findDef = [&insts] (int value, size_t upTo) -> size_t
-        {
-            for (size_t j = upTo; j-- > 0;)
-                if (insts[j].result == value)
-                    return j;
-
-            return static_cast<size_t> (-1);
-        };
-
-        for (size_t i = 0; i < insts.size(); ++i)
-        {
-            const auto& add = insts[i];
-
-            if ((add.op != YdspIrOp::addF && add.op != YdspIrOp::subF) || ! isF32 (add.result))
-                continue;
-
-            for (const auto operand : { add.a, add.b })
-            {
-                // Both `a*b + c` and `a*b - c` fuse: contractMultiplyAdd turns a
-                // multiply on either side of a subF into fmaF, negating the
-                // addend for `a*b - c`, so a multiply feeding a subF is a fusable
-                // chain from either operand position.
-                if (operand < 0 || ! isF32 (operand)
-                    || defsInBody[static_cast<size_t> (operand)] != 1
-                    || defsElsewhere[static_cast<size_t> (operand)] != 0
-                    || usesInBody[static_cast<size_t> (operand)] != 1
-                    || usesElsewhere[static_cast<size_t> (operand)] != 0)
-                    continue;
-
-                const auto mulIndex = findDef (operand, i);
-                if (mulIndex == static_cast<size_t> (-1))
-                    continue;
-
-                const auto& mul = insts[mulIndex];
-
-                if (mul.op != YdspIrOp::mulF || ! isF32 (mul.a) || ! isF32 (mul.b))
-                    continue;
-
-                // Nothing between the multiply and the add may redefine a factor.
-                bool interference = false;
-
-                for (size_t k = mulIndex + 1; k < i; ++k)
-                    if (insts[k].result == mul.a || insts[k].result == mul.b)
-                    {
-                        interference = true;
-                        break;
-                    }
-
-                if (interference)
-                    continue;
-
-                if (isF32 (operand == add.a ? add.b : add.a))
-                    return true;
-            }
-        }
-
         return false;
     }
 
@@ -348,19 +264,6 @@ private:
         if (widenedAccessCount == 0)
             return fail (YdspVectorizationReason::nothingToWiden);
 
-        // Only the implicit per-sample stream loop - a runtime blockSize bound
-        // - is kept scalar when it holds a fusable mul->add/sub chain and the
-        // target contracts without a packed fused multiply-add: that chain is
-        // the language-level expression the contraction pass fuses, so it must
-        // round once. A constant-bound bank `for i in 0..N` loop stays a SIMD
-        // shape: it is widened and left unfused on such a target (see
-        // hasContractionFusableChain), with per-lane mul/add rounding twice by
-        // design.
-        if (scalarOnlyContraction
-            && loop.bound.kind != YdspLoopBoundKind::constant
-            && hasContractionFusableChain())
-            return fail (YdspVectorizationReason::keptScalarForContraction);
-
         // A constant-bound loop whose transcendentals depend solely on the
         // induction variable, constants, and compile-time-constant arrays will
         // unroll and fold all of those calls away at compile time; widening it
@@ -411,7 +314,7 @@ private:
                 }
 
                 if (allCallsFoldable)
-                    return fail (YdspVectorizationReason::keptScalarForContraction);
+                    return fail (YdspVectorizationReason::keptScalarForFolding);
             }
         }
 
@@ -1683,8 +1586,6 @@ private:
             foldBlock = emitRuntimeEpilogue (oldBody);
         }
 
-        keepLaneRoundingInDistributedRemainder (oldBody);
-
         if (! fn.fastMath)
             return;
 
@@ -1723,36 +1624,6 @@ private:
             slot = newValue (fn.valueTypes[v], 1);
 
         return slot;
-    }
-
-    /** A scalar copy of the body has to round like the lanes it stands in for:
-        where they stay a separate multiply and add, so does it.
-    */
-    void keepLaneRounding (YdspIrInst& inst) const noexcept
-    {
-        // Every instruction, not only the adds: what a later lowering expands
-        // it into - the polynomial of a transcendental - inherits the mark.
-        if (scalarOnlyContraction)
-            inst.keepsSeparateRounding = true;
-    }
-
-    /** The scalar remainder of a distributed sample loop holds a copy of each
-        stage: the copy of the one widened here rounds like its lanes too.
-    */
-    void keepLaneRoundingInDistributedRemainder (const std::vector<YdspIrInst>& oldBody)
-    {
-        if (! scalarOnlyContraction)
-            return;
-
-        const auto staged = std::find_if (oldBody.begin(), oldBody.end(), [] (const YdspIrInst& inst) { return inst.distributedStage >= 0; });
-
-        if (staged == oldBody.end())
-            return;
-
-        for (auto& block : fn.blocks)
-            for (auto& inst : block.insts)
-                if (inst.distributedStage == staged->distributedStage)
-                    keepLaneRounding (inst);
     }
 
     void emitPeel (const std::vector<YdspIrInst>& oldBody)
@@ -1821,7 +1692,6 @@ private:
                 inst.a = replaceOperand (inst.a);
                 inst.b = replaceOperand (inst.b);
                 inst.c = replaceOperand (inst.c);
-                keepLaneRounding (inst);
 
                 preheaderInsts.push_back (inst);
             }
@@ -2061,7 +1931,6 @@ private:
             copy.a = tailId (copy.a);
             copy.b = tailId (copy.b);
             copy.c = tailId (copy.c);
-            keepLaneRounding (copy);
 
             tailBodyInsts.push_back (copy);
         }
@@ -2086,12 +1955,6 @@ private:
     YdspIrFunction& fn;
     const YdspIrLoop loop;
     const int lanes;
-
-    // When the target contracts fused multiply-add without a packed fused
-    // instruction, an implicit per-sample stream loop whose body holds a
-    // fusable mul->add/sub chain is kept scalar so the chain still rounds once
-    // (see analyze). Constant-bound bank loops widen and stay unfused.
-    const bool scalarOnlyContraction = false;
 
     YdspVectorizationReason rejectionReason = YdspVectorizationReason::notVectorizable;
 
@@ -2136,13 +1999,13 @@ bool YdspVectorizer::run (YdspIrFunction& fn)
     return run (fn, vectorWidth);
 }
 
-bool YdspVectorizer::run (YdspIrFunction& fn, int targetVectorWidth, bool scalarOnlyContraction)
+bool YdspVectorizer::run (YdspIrFunction& fn, int targetVectorWidth)
 {
     YdspVectorizationReport report;
-    return run (fn, targetVectorWidth, report, scalarOnlyContraction);
+    return run (fn, targetVectorWidth, report);
 }
 
-bool YdspVectorizer::run (YdspIrFunction& fn, int targetVectorWidth, YdspVectorizationReport& report, bool scalarOnlyContraction)
+bool YdspVectorizer::run (YdspIrFunction& fn, int targetVectorWidth, YdspVectorizationReport& report)
 {
     if (targetVectorWidth != 4 && targetVectorWidth != 8 && targetVectorWidth != 16)
         return false;
@@ -2218,7 +2081,7 @@ bool YdspVectorizer::run (YdspIrFunction& fn, int targetVectorWidth, YdspVectori
     {
         YdspVectorizationReason reason = YdspVectorizationReason::notVectorizable;
 
-        if (LoopWidener (fn, fn.loops[i], targetVectorWidth, scalarOnlyContraction).tryWiden (reason))
+        if (LoopWidener (fn, fn.loops[i], targetVectorWidth).tryWiden (reason))
         {
             changed = true;
             widened = true;

@@ -941,9 +941,6 @@ when **all** of the following hold:
   no `'`, `@` or `smooth` slot, and neither emits events nor records traces. A
   stream store anywhere but through the loop variable disqualifies the loop
   (it would write the same element every iteration);
-- with `fastMath` on a JIT target without packed FMA (SSE2, WebAssembly), a
-  `blockSize` loop has no multiply that feeds an addition or a subtraction
-  (`a * b + c`): it stays scalar so that the result rounds once;
 - the widened values are `float32` or `int32`, and the body applies only the
   operations below to them. A `?:` that computes something in a branch (unless
   it only shapes an output, see [2.7](#27-expressions)), or a `&&`, `||`,
@@ -1325,17 +1322,15 @@ plain multiply and add. `fma` rejects float64 operands.
 
 With `YdspCompileOptions::fastMath` enabled, the compiler may also contract
 `a * b + c` and `c - a * b` when the float32 multiply feeds only the addition
-or subtraction. Without a fused instruction these optional contractions use
-the faster float64 calculation, which can differ by one float32 step at a
-midpoint. Write `fma` when that rounding matters. Strict mode keeps separate
-operations separate, and float64 arithmetic is never contracted.
+or subtraction, on targets with a fused instruction. WebAssembly, x86-64
+without FMA and the `scalar` target, which bundles use, round the product and
+the sum separately, which is faster there. Write `fma` when the single rounding
+matters. Strict mode keeps separate operations separate, and float64 arithmetic
+is never contracted.
 
 Where it pays is a per-sample recurrence, in which the multiply and the add are
 consecutive links of the loop-carried chain and fusing them removes one - a
-one-pole `y = y * a + x * b`, or a ladder stage `z = z + g * (x - z)`. A widened
-bank loop can contract only on a target with packed FMA support (AArch64 ASIMD
-or AVX2 with FMA). A target without it retains the packed multiply and add,
-because the scalar exact fallback cannot preserve the vector loop shape.
+one-pole `y = y * a + x * b`, or a ladder stage `z = z + g * (x - z)`.
 
 In v1 the arithmetic intrinsics (`sqrt`, `abs`, `min`, `max`, `floor`,
 `ceil`) lower to native instructions. Floating `x % y` is equivalent to
@@ -3170,9 +3165,10 @@ if (result.wasOk())
   `YdspOptimizationTier::automatic` uses the host target; use
   `YdspTargetPolicy::baseline` with `baselineTarget` for deterministic
   portability checks. `fastMath` defaults to true on every target,
-  WebAssembly included. The compiler then contracts `a * b + c` and computes
-  the common `float32` transcendentals (`sin`, `cos`, `tan`, `atan`, `atan2`,
-  `tanh`, `exp`, `log`, `log10`, `pow`) inline, in scalar and widened code.
+  WebAssembly included. The compiler then contracts `a * b + c` where the
+  target has a fused multiply-add, and computes the common `float32`
+  transcendentals (`sin`, `cos`, `tan`, `atan`, `atan2`, `tanh`, `exp`, `log`,
+  `log10`, `pow`) inline, in scalar and widened code.
   The others call SLEEF in widened native code and `libm` in scalar code. Set
   it to false for strict 1-ULP behavior: no contraction, `libm` in scalar code
   and SLEEF `u10` in widened code (see

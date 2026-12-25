@@ -1838,12 +1838,6 @@ private:
             newBlocks.push_back (std::move (tailHdr));
 
             auto tailBdy = std::move (fn.blocks[2]);
-
-            // The remainder runs every stage in scalar form: each instruction is named
-            // after its stage, so the copy of a stage that gets widened can round like it.
-            for (size_t i = 0; i < n; ++i)
-                tailBdy.insts[nodes[i].bodyIndex].distributedStage = inStage0[i] ? 0 : inStage2[i] ? 2 : 1;
-
             tailBdy.term = YdspIrTerm::branch;
             tailBdy.termTarget = tailHeaderBlock;
             newBlocks.push_back (std::move (tailBdy));

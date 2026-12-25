@@ -143,7 +143,10 @@ TEST (YdspCompilerOptionsTests, FastMathIsExplicitAndReported)
 
     const auto& optimizationReport = compiler.getOptimizationReport();
     EXPECT_TRUE (optimizationReport.fastMath);
-    EXPECT_TRUE (optimizationReport.contractionEnabled);
+
+    const auto isa = optimizationReport.selectedIsa;
+    const bool hasFusedMultiplyAdd = isa == YdspNativeTarget::avx2 || isa == YdspNativeTarget::asimd;
+    EXPECT_EQ (hasFusedMultiplyAdd, optimizationReport.contractionEnabled);
     EXPECT_GT (optimizationReport.generatedCodeSize, 0u);
 }
 

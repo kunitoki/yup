@@ -186,8 +186,8 @@ enum class YdspIrOp
     lerpF,
     selectB, // a = cond (bool), b, c
 
-    // Float32 only. Explicit fma() rounds once; optional contractions may
-    // round the sum to float64 before narrowing on targets without FMA.
+    // Float32 only, rounded once. Scalar ones expand into float64 arithmetic
+    // on targets without FMA.
     //
     // @see YdspOptimizer::lowerFusedMultiplyAdd, YdspOptimizer::contractMultiplyAdd
     fmaF, // a * b + c
@@ -386,11 +386,11 @@ struct YdspIrInst
     bool boundedFloatToInt = false; // ftoi operand is finite and representable
     bool saturatingIntegerArithmetic = false; // source add/sub/mul; internal address arithmetic wraps
     bool overflowFreeIntegerArithmetic = false; // source add/sub/mul proven to stay in range, so left to wrap
-    bool keepsSeparateRounding = false; // add/sub never fused with its multiply: the scalar twin of a lane that rounds twice
+    bool keepsSeparateRounding = false; // add/sub never fused with its multiply: another copy of the code has to give the same bits
     bool isContraction = false; // compiler-formed FMA, not an explicit fma()
     bool keepsOrder = false; // never reassociated, not even under fast math: another copy of the code has to give the same bits
     uint8 vectorPowerBase = 0; // powF with a proven splat of 2 or 10
-    int distributedStage = -1; // stage of a distributed sample loop: on the stage's own loop and on its copy in the scalar remainder
+    int distributedStage = -1; // stage of a distributed sample loop, on the stage's own loop
 
     // Incoming (predecessor block, value id) pairs for YdspIrOp::phi.
     std::vector<std::pair<int, int>> phiIncoming;

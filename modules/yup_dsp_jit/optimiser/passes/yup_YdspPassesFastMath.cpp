@@ -138,13 +138,8 @@ public:
     {
         const auto id = dst >= 0 ? dst : newValue (type, lanes);
         out.push_back ({ op, id, a, b });
-        out.back().keepsSeparateRounding = keepsSeparateRounding && (op == YdspIrOp::addF || op == YdspIrOp::subF);
         return id;
     }
-
-    /** Set while lowering the scalar twin of a lane that rounds twice: the adds
-        of its polynomial then stay apart from their multiplies too. */
-    bool keepsSeparateRounding = false;
 
     int emitTernary (YdspIrOp op, YdspValueType type, int a, int b, int c, int lanes, int dst = -1)
     {
@@ -239,7 +234,6 @@ public:
         int odd = -1;
         int sine = -1;
         int cosine = -1;
-        bool separateRounding = false;
     };
 
     SinCosPair scalarPair, vectorPair;
@@ -342,13 +336,13 @@ public:
         const auto quadrant = emitFtoi (k, lanes, false);
         const auto parity = andI (quadrant, constI (1, lanes), lanes);
         const auto odd = cmpI (YdspIrOp::neI, parity, constI (0, lanes), lanes);
-        return { x, quadrant, odd, sinPoly, cosPoly, keepsSeparateRounding };
+        return { x, quadrant, odd, sinPoly, cosPoly };
     }
 
     void lowerSinCos (int x, bool isCos, int lanes, int dst)
     {
         auto& lastPair = lanes == 1 ? scalarPair : vectorPair;
-        if (lastPair.input != x || lastPair.separateRounding != keepsSeparateRounding)
+        if (lastPair.input != x)
             lastPair = reduceSinCos (x, lanes);
 
         const auto q = isCos ? addI (lastPair.quadrant, constI (1, lanes), lanes) : lastPair.quadrant;
@@ -759,7 +753,6 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
             changed = true;
             const int lanes = fn.laneCountOf (inst.result);
             const int a = builder.ensureLanes (inst.a, lanes);
-            builder.keepsSeparateRounding = inst.keepsSeparateRounding;
 
             switch (inst.op)
             {

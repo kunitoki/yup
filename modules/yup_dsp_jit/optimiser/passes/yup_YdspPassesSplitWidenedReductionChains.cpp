@@ -395,7 +395,7 @@ void YdspOptimizer::splitWidenedReductionChains (YdspIrFunction& fn)
             for (size_t n = 0; n < links.size(); ++n)
             {
                 const auto addend = linkAddends[n];
-                if (partials.empty() && contractionEnabled && addend != targetRegister
+                if (partials.empty() && addend != targetRegister
                     && std::none_of (insts.begin() + links[n].addIndex, insts.begin() + chainEnd + 1,
                                      [addend] (const auto& inst) { return inst.result == addend; }))
                 {
