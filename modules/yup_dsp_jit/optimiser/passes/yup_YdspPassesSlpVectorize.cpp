@@ -1773,12 +1773,12 @@ private:
                 if (absorbedMovInsts.count (sIdx) == 0)
                     newCost += 1; // vextractF for store operand
         }
-        else if (tree.isScatterMovSeed)
+        else if (tree.isScatterMovSeed && ctx.fn.packedFmaAvailable)
         {
-            // Scalar feedback moves fold into the producer; extracting lanes does not.
-            if (! ctx.fn.packedFmaAvailable || ! ctx.fn.fastMath)
-                oldCost += W;
-            newCost += W; // each movF replaced 1-for-1 by vextractF
+            // A scalar use can share the extraction with the state update. Keep the full
+            // margin in fast math, where the scalar chain can still contract to FMAs.
+            const auto& extracted = tree.nodes[static_cast<size_t> (tree.rootNode)].needsExtract;
+            newCost += ctx.fn.fastMath ? W : static_cast<int> (std::count (extracted.begin(), extracted.end(), false));
         }
 
         tree.oldCost = oldCost;
@@ -1872,8 +1872,10 @@ bool scheduleAndEmitTree (YdspIrFunction& fn,
     }
     else if (tree.isScatterMovSeed)
     {
+        const auto& extracted = tree.nodes[static_cast<size_t> (tree.rootNode)].needsExtract;
         for (int k = 0; k < W; ++k)
-            movRewrite[tree.scatterInsts[static_cast<size_t> (k)]] = { tree.rootNode, k };
+            if (! extracted[static_cast<size_t> (k)])
+                movRewrite[tree.scatterInsts[static_cast<size_t> (k)]] = { tree.rootNode, k };
     }
 
     for (size_t ni = 0; ni < tree.nodes.size(); ++ni)

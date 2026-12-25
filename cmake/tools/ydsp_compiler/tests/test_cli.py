@@ -194,6 +194,41 @@ class CompilerCliTests(unittest.TestCase):
         (self.root / "probe.json").write_text(json.dumps(request))
         return self.invoke("render", source, "--request", "probe.json", *args)
 
+    def test_tune_replays_the_probe_and_reports_a_reusable_schedule(self):
+        request = dict(sampleRate=44100, blocks=[1, 17, 3], inputs=[[0.125] * 21],
+                       reference=[[0.25] * 21], absTolerance=0, relTolerance=0)
+        (self.root / "probe.json").write_text(json.dumps(request))
+        args = ("tune", "Patch.ydsp-project", "--main", "Main", "--request", "probe.json")
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["sampleRate"], 44100)
+        self.assertEqual(report["frames"], 21)
+        self.assertFalse(report["fastMath"])
+        times = {item["schedule"]: item["nsPerSample"] for item in report["candidates"] if "nsPerSample" in item}
+        self.assertIn("automatic", times)
+        self.assertIn(report["schedule"], times)
+        self.assertLessEqual(times[report["schedule"]], times["automatic"])
+        generated = self.invoke("generate", "Patch.ydsp-project", "--output", "gen", "--no-fast-math",
+                                "--loop-schedule", report["schedule"], "--optimization-report")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        self.assertEqual(json.loads(generated.stdout)["loopSchedule"], report["schedule"])
+
+        request["reference"][0][-1] = 0
+        (self.root / "probe.json").write_text(json.dumps(request))
+        rejected = self.invoke(*args)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertIn("differs from reference", rejected.stderr)
+        self.assertFalse(rejected.stdout)
+
+    def test_tune_fast_math_and_reject_unknown_schedule(self):
+        result = self.invoke("tune", "Main.ydsp", "--fast-math")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["fastMath"])
+        invalid = self.invoke("generate", "Main.ydsp", "--output", "gen", "--loop-schedule", "unknown")
+        self.assertEqual(invalid.returncode, 2)
+        self.assertFalse((self.root / "gen").exists())
+
     def test_render_replays_irregular_blocks_and_compares_reference(self):
         request = dict(sampleRate=48000, blocks=[1, 3, 2], inputs=[[0, 1, -1, 0.25, 2, 0]])
         result = self.render(request)

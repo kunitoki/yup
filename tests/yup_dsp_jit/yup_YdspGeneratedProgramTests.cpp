@@ -33,6 +33,8 @@
 #if __has_include("YdspGeneratedPatches.h")
 #include "YdspGeneratedPatches.h"
 #include "YdspConvolutionPatch.h"
+#include "YdspDelayBank.h"
+#include "YdspDelayBankStrict.h"
 #include "YdspFftPatch.h"
 #include "YdspInverseFftPatch.h"
 #include "YdspNeuralPatch.h"
@@ -537,6 +539,73 @@ TEST_F (YdspGeneratedProgramTests, KeepsGainEventsAndMetersAlignedAcrossIrregula
     if (const auto& features = asmjit::CpuInfo::host().features().x86(); features.has_avx2() && features.has_fma())
         checkGeneratedGain (YdspPatch::fromGenerated<YdspAvx2Gain>());
 #endif
+}
+
+TEST_F (YdspGeneratedProgramTests, DelayBanksWrapAtTheFirstBoundaryWithoutReorderingSamples)
+{
+#if YUP_EMSCRIPTEN
+    const File file ("/data/ydsp/YdspDelayBank.ydsp");
+#else
+    const auto file = File (__FILE__).getSiblingFile ("patch").getChildFile ("YdspDelayBank.ydsp");
+#endif
+    const auto source = file.loadFileAsString();
+    YdspCompiler compiler;
+    for (const bool fastMath : { false, true })
+    {
+        SCOPED_TRACE (fastMath);
+        YdspGenerateOptions options;
+        options.className = "Bank";
+        options.fastMath = fastMath;
+        options.emitOptimizationReport = true;
+        const auto generated = compiler.generateSource (source, options);
+        ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+        EXPECT_TRUE (generated.getReference().kernelSource.contains (" = ydsp_wrap_i32 ("));
+        const auto& kernels = compiler.getOptimizationReport().executionReport.getKernels();
+        ASSERT_FALSE (kernels.empty());
+        EXPECT_EQ ("blockSize", kernels.front().iterationExpression);
+
+        for (const auto& fallback : { source.replace ("out = y;", "out = y + float (i);"),
+                                     source.replace ("l = 127;", "l = -2147483648;"),
+                                     source.replace ("l = 127;", "l = 2147483647;") })
+        {
+            const auto scalar = compiler.generateSource (fallback, options);
+            ASSERT_TRUE (scalar.wasOk()) << scalar.getErrorMessage();
+            EXPECT_FALSE (scalar.getReference().kernelSource.contains (" = ydsp_wrap_i32 ("));
+        }
+
+        auto baseline = referenceOptions (fastMath);
+        baseline.optimizationTier = YdspOptimizationTier::baseline;
+        auto reference = compiler.compile (source, baseline);
+        ASSERT_TRUE (reference.wasOk()) << compiler.getDiagnostics().toString();
+        const auto patch = fastMath ? YdspPatch::fromGenerated<YdspDelayBank>() : YdspPatch::fromGenerated<YdspDelayBankStrict>();
+        EXPECT_TRUE (patch.description.kernels.front().overwritesOutputs);
+        auto bank = patch.instantiate();
+        ASSERT_TRUE (bank.wasOk()) << bank.getErrorMessage();
+        Rendering actual (std::move (bank).getValue()), expected (std::move (reference).getValue());
+        ASSERT_TRUE (actual.graph.prepare (48000.0, blockSize).wasOk());
+        ASSERT_TRUE (expected.graph.prepare (48000.0, blockSize).wasOk());
+        Noise noise;
+        for (const int frames : { 1, 63, 0, 2, 127, 128, 67, 128 })
+        {
+            fill (actual.inputs.front(), noise);
+            expected.inputs = actual.inputs;
+            ASSERT_EQ (YdspProcessResult::ok, expected.render ({}, frames));
+            ASSERT_EQ (YdspProcessResult::ok, actual.render ({}, frames));
+            EXPECT_EQ (expected.outputs, actual.outputs) << frames;
+        }
+
+        const auto renderShifted = [] (YdspAudioGraph& graph, std::vector<float>& samples)
+        {
+            YdspInputBuffer input[] { Span<const float> (samples.data(), blockSize) };
+            YdspOutputBuffer output[] { Span<float> (samples.data() + 1, blockSize) };
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ input, output, blockSize }));
+        };
+        auto shifted = test::patches::makeRamp (blockSize + 1);
+        auto scalar = shifted;
+        renderShifted (expected.graph, scalar);
+        renderShifted (actual.graph, shifted);
+        EXPECT_EQ (scalar, shifted);
+    }
 }
 
 TEST_F (YdspGeneratedProgramTests, RendersPowersAndFeedbackAcrossBlockBoundaries)

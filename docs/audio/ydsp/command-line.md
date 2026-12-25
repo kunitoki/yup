@@ -1,7 +1,7 @@
 # YDSP compiler and player
 
 `yup_dsp_compiler` builds and inspects bundles, generates C11, inspects graphs,
-renders offline, provides language-server support and plays patches through
+renders and tunes offline, provides language-server support and plays patches through
 the computer's audio and MIDI devices. Run `yup_dsp_compiler --help` for usage.
 
 ## Compatibility
@@ -189,6 +189,29 @@ per block, 65536 frames total, 4096 events subject to runtime queue limits,
 and up to 16 streams per direction and 16 event inputs. Only float32 audio
 is returned.
 
+## Offline tuning
+
+```sh
+yup_dsp_compiler tune Main.ydsp
+yup_dsp_compiler tune Patch.ydsp-project --main AlternateMain --request probe.json --fast-math
+```
+
+`tune` measures the host JIT with four instruction schedules. It defaults to
+strict math and 64 blocks of 256 frames at 48 kHz with deterministic noise
+on the inputs. Use a [render request](#offline-render) for real block sizes,
+MIDI, automation or samples. Use `--fast-math` to match default playback.
+
+The JSON lists each candidate's median `nsPerSample` over nine timed rounds
+or its rejection reason. MIDI must match `automatic` exactly. So must the audio,
+unless you supply both `--fast-math` and a reference with tolerances. All
+candidates, including `automatic`, must pass any supplied reference.
+
+The selected `schedule` stays `automatic` unless another takes more than 5%
+less time. To use the result, set `YdspCompileOptions::loopSchedule` or pass
+`--loop-schedule` to `generate`. Nothing is saved to the patch. Remeasure on
+the deployment CPU and check generated C11 separately: the C compiler can
+schedule instructions differently.
+
 ## Generated C
 
 ```sh
@@ -208,6 +231,7 @@ runs them; `yup_add_ydsp_patch` invokes this mode when building.
 | --- | --- |
 | `--main NAME` | Of a project: the processor or graph to generate, in the place of its `main`. |
 | `--c11-target portable\|avx2` | Four lanes by default. `avx2` allows eight lanes and requires compiling the C file for x86-64 with `-mavx2 -mfma` (`-mavx2` alone for CPUs without FMA) or `/arch:AVX2`. No runtime CPU detection. |
+| `--loop-schedule automatic\|natural\|latency\|pressure` | Pin the [instruction schedule](optimization.md#compile-options) before generating C11. Defaults to `automatic`. |
 | `--no-fast-math` | Strict numerics, as `fastMath = false` for the JIT. Fast math is on by default, as it is for playback. |
 | `--trace` | Keeps `trace` statements recording. |
 | `--no-vector-math` | Keeps loops calling a transcendental scalar, for targets built without `sleef_library` (WebAssembly, iOS). |

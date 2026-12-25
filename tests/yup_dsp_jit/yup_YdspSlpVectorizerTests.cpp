@@ -358,9 +358,45 @@ TEST_F (YdspSlpVectorizerTests, KeepsShortGatheredFeedbackInScalarRegistersWithF
     YdspDiagnostics diagnostics;
     YdspOptimizer optimizer (diagnostics);
     optimizer.setVectorWidth (4);
-    EXPECT_FALSE (optimizer.slpVectorize (fn));
+    ASSERT_FALSE (optimizer.slpVectorize (fn));
+    fn.fastMath = false;
+    ASSERT_FALSE (optimizer.slpVectorize (fn));
+    fn.fastMath = true;
     fn.packedFmaAvailable = false;
     EXPECT_TRUE (optimizer.slpVectorize (fn));
+}
+
+TEST_F (YdspSlpVectorizerTests, SharesExtractedLanesBetweenOutputAndStateUpdates)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIrFromSource (R"YDSP(
+        processor P {
+            input stream a, b, c, d;
+            output stream out;
+            state float pa, pb, pc, pd;
+            process {
+                let x = a * 0.5 + 0.1; let xa = x * x;
+                let y = b * 0.5 + 0.1; let xb = y * y;
+                let z = c * 0.5 + 0.1; let xc = z * z;
+                let w = d * 0.5 + 0.1; let xd = w * w;
+                out = (xa - pa) - (xb - pb) + (xc - pc) - (xd - pd);
+                pa = xa; pb = xb; pc = xc; pd = xd;
+            }
+        }
+        graph G { node p = P; input p.a; input p.b; input p.c; input p.d; output p.out; }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    ASSERT_FALSE (ir->kernels.empty());
+    auto& fn = *ir->kernels.front();
+    fn.packedFmaAvailable = true;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setVectorWidth (4);
+    fn.fastMath = true;
+    ASSERT_FALSE (optimizer.slpVectorize (fn));
+    fn.fastMath = false;
+    ASSERT_TRUE (optimizer.slpVectorize (fn));
+    EXPECT_EQ (2, countWidenedOp (fn, YdspIrOp::mulF, 4));
+    EXPECT_EQ (4, countOp (fn, YdspIrOp::vextractF));
 }
 
 TEST_F (YdspSlpVectorizerTests, VectorizesReverbStyleEightParallelCombs)

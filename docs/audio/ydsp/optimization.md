@@ -32,6 +32,7 @@ if (! graph)
 | `targetPolicy` | `YdspTargetPolicy::host` | `host` compiles for the CPU the code is running on. `baseline` compiles for `baselineTarget` instead, so the same instructions are emitted everywhere. |
 | `baselineTarget` | `YdspNativeTarget::scalar` | The instruction set used when the policy is `baseline`: `scalar`, `sse2`, `avx2`, `avx512` or `asimd`. Ignored under the `host` policy. |
 | `optimizationTier` | `YdspOptimizationTier::automatic` | `baseline` turns every loop transform off and keeps the kernels scalar. `automatic` enables vectorization, unrolling and reduction splitting. `aggressive` currently behaves like `automatic` and notes in the report what it would additionally need. |
+| `loopSchedule` | `YdspLoopSchedule::automatic` | Balance dependency latency and register pressure. `natural` keeps the order produced by earlier passes, `latency` prioritizes the critical path and `pressure` favors freeing registers early. |
 | `fastMath` | `true` | See [Fast math](#fast-math) below. |
 | `emitOptimizationReport` | `false` | Fills in the report described in [Reading the report](#reading-the-report). It costs a little compile time, nothing at runtime. |
 | `emitAssemblyListing` | `false` | Adds the assembly of every kernel to the diagnostics, as info items. Writing it out takes about a third of a compilation, so it is for inspecting what the compiler made, not for a host. |
@@ -44,6 +45,11 @@ instruction set the CPU actually has, and only applies a transform it finds
 profitable, so what you asked for and what you get can differ. The report says
 which it was.
 ```
+
+Use [offline tuning](command-line.md#offline-tuning) to compare schedules
+on the target CPU. Set `options.loopSchedule = yup::YdspLoopSchedule::pressure;`
+if `pressure` wins, for example. `YdspGenerateOptions` has the same setting.
+Neither compilation nor playback runs a benchmark.
 
 ## Fast math
 
@@ -123,7 +129,8 @@ as vector `pow`. The last bit can differ. Scalar calls keep the original `pow`.
 Extracting a lane from a vector of wrapped phases preserves its known range.
 This lets strict SIMD `sin` and `cos` use the bounded 1 ULP implementation
 even when the oscillator and its output run in separate loops. On targets
-with packed FMA, this implementation uses fused operations internally.
+with packed FMA, a bounded sine alone needs only one polynomial. Both this
+path and strict SIMD `tanh` can use fused operations internally.
 That does not fuse separate operations in your patch.
 
 ```{admonition} Determinism
@@ -238,7 +245,7 @@ if (graph)
 | `generatedCodeSize` | Size of the emitted machine code, in bytes. |
 | `compileTimeMilliseconds` | How long the compile took - useful when a hot-reload cycle starts to feel slow. |
 | `cacheHit`, `cacheDecision` | Whether the compiled code came from the cache, and why. |
-| `benchmarkDecision` | The outcome of the cost measurements that choose between candidate targets. |
+| `loopSchedule`, `benchmarkDecision` | The scheduling policy and whether the caller pinned it. The baseline tier keeps `automatic`. |
 
 A report requested on one compile describes that compile only;
 `getOptimizationReport()` always returns the most recent one. When the last
@@ -292,7 +299,9 @@ A few consequences are worth knowing when you write a patch:
   and written back once, so a recurrence written inside a
   `for n in 0..blockSize` loop does not go through memory on every sample.
   In either mode, adjacent filter stages can also share a private history
-  when both cells start at zero and always receive the same sample.
+  when both cells start at zero and always receive the same sample. In
+  strict mode, an output mix and a state update can reuse the same value
+  from a SIMD lane without changing the order of the mix.
 - **Long allpass cascades.** In both modes, a mono chain of independent delay
   lines can run in batches that keep the write heads in registers. The batches
   reuse the output buffer, so they need no extra scratch space. Strict mode
@@ -361,8 +370,10 @@ A few consequences are worth knowing when you write a patch:
   512 extra bytes per voice per eligible kernel. In fast mode, native and
   C11 kernels with four-lane FMA can also reverse groups of read-only
   coefficients once per block and sum four adjacent taps at a time.
-  Strict JIT and C11 can multiply four taps at a time but add the rounded
-  products in the original tap order, starting from the original accumulator.
+  Strict JIT and C11 can compute four consecutive outputs together for
+  16 to 64 taps. Short tails, unaligned write positions and unsafe buffer
+  overlap use the one-sample loop. Both paths add the rounded products in
+  the original tap order, starting from the original accumulator.
 
 - **Bounds checks disappear when they can be proven redundant.** Integer
   `min` and `max` disappear when the operand ranges prove which argument
@@ -382,8 +393,13 @@ A few consequences are worth knowing when you write a patch:
   is still needed, the JIT folds the sign shift into the overflow limit calculation.
 - **Generated C11.** Four consecutive single-use gain broadcasts can share
   a vector. On ARM64, a bounded conversion such as `int (clamp (x, 0.0, 127.0))`
-  can fold the NaN guard into the conversion. Ring counters can test the last
-  position before incrementing, without changing the wrap point.
+  can fold the NaN guard into the conversion. Scalar `float` min and max
+  can use a single ARM64 instruction while still propagating NaNs and
+  ordering `-0.0` below `+0.0`. Ring counters can test the last
+  position before incrementing, without changing the wrap point. For banks
+  of four or more long delay lines, C11 can advance the indices together
+  until the next wrap or the end of the block. This keeps sample order and
+  works in both math modes, even when the delays have different lengths.
 - **A kernel calling SLEEF widens its loops to four lanes at most**, because the
   SLEEF routines come in four-lane form. On AVX2, one using `asin`, `sinh` or
   `fmod`, or any transcendental with `fastMath` off, gets four lanes instead of

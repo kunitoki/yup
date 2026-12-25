@@ -37,7 +37,7 @@ namespace
 
 //==============================================================================
 
-std::unique_ptr<YdspIrProgram> vectorizerBuildIr (StringRef source, YdspDiagnostics& diagnostics)
+std::unique_ptr<YdspIrProgram> vectorizerBuildIr (StringRef source, YdspDiagnostics& diagnostics, bool vectorRamp = false)
 {
     YdspLexer lexer (source, diagnostics);
     auto tokens = lexer.tokenize();
@@ -54,6 +54,7 @@ std::unique_ptr<YdspIrProgram> vectorizerBuildIr (StringRef source, YdspDiagnost
 
     YdspOptimizer optimizer (diagnostics);
     optimizer.setVectorizationEnabled (true);
+    optimizer.setTargetHasVectorRamp (vectorRamp);
 
     return optimizer.build (*analyzed);
 }
@@ -2475,6 +2476,49 @@ TEST (YdspVectorizerTests, PeeledIterationsReuseTheHoistedLoopInvariantWork)
 }
 
 #if ! YUP_WASM
+TEST (YdspVectorizerTests, CountsOffsetRampsFromTheFirstUnpeeledElement)
+{
+    const auto source = vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float z[67];
+            process {
+                float sum = 0.0;
+                for i in 0..67 {
+                    z[i] += in * float (i - 13);
+                    sum += z[i] * float (i + 1);
+                }
+                out = sum;
+            }
+        }
+    )YDSP");
+    YdspDiagnostics diagnostics;
+    const auto ir = vectorizerBuildIr (source, diagnostics, true);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    ASSERT_TRUE (fn.vectorized);
+    const auto& loop = fn.loops.front();
+    for (const auto& op : fn.blocks[loop.headerBlock + 1].insts)
+        EXPECT_NE (YdspIrOp::itof, op.op);
+
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    options.fastMath = false;
+    auto graph = vectorizerCompileGraph (source, compiler, options);
+    options.optimizationTier = YdspOptimizationTier::baseline;
+    auto baseline = vectorizerCompileGraph (source, compiler, options);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_NE (nullptr, baseline);
+    ASSERT_TRUE (graph->prepare (48000.0, 5).wasOk());
+    ASSERT_TRUE (baseline->prepare (48000.0, 5).wasOk());
+    const float input[] { 0.3f, -0.75f, 0.125f, 0.61f, -0.19f };
+    float actual[5], expected[5];
+    vectorizerRunBlock (*graph, input, actual, 5);
+    vectorizerRunBlock (*baseline, input, expected, 5);
+    EXPECT_EQ (0, std::memcmp (actual, expected, sizeof (actual)));
+}
+
 TEST (YdspVectorizerTests, WidensALoopThatConvertsItsVariableToFloat)
 {
     // `float (i + 1)` is the harmonic number of an additive bank. Widened, it

@@ -193,24 +193,24 @@ public:
 
     //==============================================================================
 
+    int multiplyAdd (int a, int b, int c, int lanes)
+    {
+        if (! fn.fastMath && fn.packedFmaAvailable)
+            return emitTernary (YdspIrOp::fmaF, YdspValueType::float32Type, a, b, c, lanes);
+        return addF (c, mulF (a, b, lanes), lanes);
+    }
+
     void lowerTanh (int x, int lanes, int dst)
     {
-        // Hybrid <= 1 ULP across float32:
-        //   |x| <= 0.625: ax - (ax * x^2) * P(x^2) / Q(x^2) (Pade [7/6])
-        //   |x| >  0.625: 1 - 2 / (exp(2 * min(|x|, 9.5)) + 1)
-        // Sign bit is reapplied at the end so -0.0 and NaN propagate cleanly.
         const auto ax = absF (x, lanes);
         const auto x2 = mulF (x, x, lanes);
 
-        auto p = addF (constF (2772.0f, lanes), mulF (constF (27.0f, lanes), x2, lanes), lanes);
-        p = addF (constF (45045.0f, lanes), mulF (x2, p, lanes), lanes);
-
-        auto q = addF (constF (3150.0f, lanes), mulF (constF (28.0f, lanes), x2, lanes), lanes);
-        q = addF (constF (62370.0f, lanes), mulF (x2, q, lanes), lanes);
-        q = addF (constF (135135.0f, lanes), mulF (x2, q, lanes), lanes);
-
-        const auto corr = mulF (mulF (ax, x2, lanes), divF (p, q, lanes), lanes);
-        const auto smallMag = subF (ax, corr, lanes);
+        // Interpolate (tanh(x) - x) / x^3 at six Chebyshev nodes in x^2 on
+        // [0, (5/8)^2]. Only the large-argument path needs a division.
+        auto p = constF (0.0022927448162f, lanes);
+        for (const float c : { -0.0083439455158f, 0.021768918651f, -0.053959259577f, 0.13333303557f, -0.33333333172f })
+            p = multiplyAdd (x2, p, constF (c, lanes), lanes);
+        const auto smallMag = multiplyAdd (mulF (ax, x2, lanes), p, ax, lanes);
 
         const auto useExp = cmpF (YdspIrOp::gtF, ax, constF (0.625f, lanes), lanes);
         const auto clampedAx = minF (ax, constF (9.5f, lanes), lanes);
@@ -246,13 +246,6 @@ public:
             vectorPair.input = -1;
     }
 
-    int trigMultiplyAdd (int a, int b, int c, int lanes)
-    {
-        if (! fn.fastMath && fn.packedFmaAvailable)
-            return emitTernary (YdspIrOp::fmaF, YdspValueType::float32Type, a, b, c, lanes);
-        return addF (c, mulF (a, b, lanes), lanes);
-    }
-
     std::pair<int, int> reduceAngle (int x, int lanes, float scale)
     {
         // Cody-Waite reduction by pi/2 or pi. Scaling by two is exact.
@@ -277,13 +270,24 @@ public:
         return { k, subtract (subtract (r, middle), static_cast<float> (tail - middle)) };
     }
 
-    int emitSinPoly11 (int r, int r2, int r3, int lanes)
+    int emitSinPoly (int r, int r2, int lanes, bool strictHalfTurn = false)
     {
-        auto tail = trigMultiplyAdd (r2, constF (-2.505210838544172e-8f, lanes), constF (2.755731922398589e-6f, lanes), lanes);
-        tail = trigMultiplyAdd (r2, tail, constF (-1.984126984126984e-4f, lanes), lanes);
-        tail = trigMultiplyAdd (r2, tail, constF (0.008333333333333333f, lanes), lanes);
-        tail = trigMultiplyAdd (r2, tail, constF (-0.16666666666666666f, lanes), lanes);
-        return trigMultiplyAdd (r3, tail, r, lanes);
+        auto tail = constF (-2.505210838544172e-8f, lanes);
+        if (strictHalfTurn)
+            tail = multiplyAdd (r2, constF (1.6059043836821613e-10f, lanes), tail, lanes);
+        tail = multiplyAdd (r2, tail, constF (2.755731922398589e-6f, lanes), lanes);
+        tail = multiplyAdd (r2, tail, constF (-1.984126984126984e-4f, lanes), lanes);
+        tail = multiplyAdd (r2, tail, constF (0.008333333333333333f, lanes), lanes);
+        if (strictHalfTurn)
+        {
+            // Over [-pi/2, pi/2], split 1/6 into 1/8 + 1/24 so the large part
+            // scales exactly and neither the cubic nor its correction rounds early.
+            tail = multiplyAdd (r2, tail, constF (-1.0f / 24.0f, lanes), lanes);
+            tail = multiplyAdd (r2, tail, mulF (r2, constF (-0.125f, lanes), lanes), lanes);
+            return multiplyAdd (r, tail, r, lanes);
+        }
+        tail = multiplyAdd (r2, tail, constF (-0.16666666666666666f, lanes), lanes);
+        return multiplyAdd (mulF (r, r2, lanes), tail, r, lanes);
     }
 
     void lowerBoundedSine (int x, int lanes, int dst)
@@ -291,7 +295,7 @@ public:
         // sin(k*pi + r) = (-1)^k sin(r). The wider interval needs only one polynomial.
         const auto [k, r] = reduceAngle (x, lanes, 2.0f);
         const auto r2 = mulF (r, r, lanes);
-        const auto sine = emitSinPoly11 (r, r2, mulF (r, r2, lanes), lanes);
+        const auto sine = emitSinPoly (r, r2, lanes, ! fn.fastMath);
         const auto sign = emitShift (YdspIrOp::shlI, emitFtoi (k, lanes, false), 31, lanes);
         emitBitcastItoF (xorI (emitBitcastFtoI (sine, lanes), sign, lanes), lanes, dst);
     }
@@ -300,7 +304,6 @@ public:
     {
         const auto [k, r] = reduceAngle (x, lanes, 1.0f);
         const auto r2 = mulF (r, r, lanes);
-        const auto r3 = mulF (r, r2, lanes);
 
         int sinPoly = -1;
         int cosPoly = -1;
@@ -308,16 +311,17 @@ public:
         if (! fn.fastMath)
         {
             // Degree-11 sin / degree-10 cos gives <= 1 ULP across |x| <= 128.
-            sinPoly = emitSinPoly11 (r, r2, r3, lanes);
+            sinPoly = emitSinPoly (r, r2, lanes);
 
-            auto cosTail = trigMultiplyAdd (r2, constF (-2.755731922398589e-7f, lanes), constF (2.48015873015873e-5f, lanes), lanes);
-            cosTail = trigMultiplyAdd (r2, cosTail, constF (-0.001388888888888889f, lanes), lanes);
-            cosTail = trigMultiplyAdd (r2, cosTail, constF (0.041666666666666664f, lanes), lanes);
-            cosTail = trigMultiplyAdd (r2, cosTail, constF (-0.5f, lanes), lanes);
-            cosPoly = trigMultiplyAdd (r2, cosTail, constF (1.0f, lanes), lanes);
+            auto cosTail = multiplyAdd (r2, constF (-2.755731922398589e-7f, lanes), constF (2.48015873015873e-5f, lanes), lanes);
+            cosTail = multiplyAdd (r2, cosTail, constF (-0.001388888888888889f, lanes), lanes);
+            cosTail = multiplyAdd (r2, cosTail, constF (0.041666666666666664f, lanes), lanes);
+            cosTail = multiplyAdd (r2, cosTail, constF (-0.5f, lanes), lanes);
+            cosPoly = multiplyAdd (r2, cosTail, constF (1.0f, lanes), lanes);
         }
         else
         {
+            const auto r3 = mulF (r, r2, lanes);
             const auto r4 = mulF (r2, r2, lanes);
             auto sinTail = addF (constF (0.008331988006830215f, lanes),
                                  mulF (r2, constF (-0.0001949660509126261f, lanes), lanes),
@@ -461,8 +465,8 @@ public:
 
         auto poly = constF (scaled[5], lanes);
         for (int i = 4; i >= 0; --i)
-            poly = addF (constF (scaled[i], lanes), mulF (r, poly, lanes), lanes);
-        poly = addF (constF (1.0f, lanes), mulF (r, poly, lanes), lanes);
+            poly = multiplyAdd (r, poly, constF (scaled[i], lanes), lanes);
+        poly = multiplyAdd (r, poly, constF (1.0f, lanes), lanes);
 
         // At 2^23 the float spacing is one. Extract k + 127 from the low
         // bits without a potentially trapping float-to-int conversion on NaN.
@@ -635,7 +639,9 @@ int findConstPreheader (const YdspIrFunction& fn, int blockIndex, const auto& is
     return best;
 }
 
-std::vector<bool> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed);
+enum class TrigReduction : uint8 { general, quadrant, halfTurn };
+
+std::vector<TrigReduction> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed);
 
 } // namespace
 
@@ -722,9 +728,9 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
     }
 
     bool changed = false;
-    std::vector<bool> boundedAngles;
+    std::vector<TrigReduction> angles;
     if (hasSin)
-        boundedAngles = analyzeTranscendentalInputs (fn, changed);
+        angles = analyzeTranscendentalInputs (fn, changed);
 
     for (size_t blockIndex = 0; blockIndex < fn.blocks.size(); ++blockIndex)
     {
@@ -761,7 +767,7 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
                     break;
 
                 case YdspIrOp::sinF:
-                    if (boundedAngles[inst.a])
+                    if (angles[inst.a] == TrigReduction::halfTurn)
                         builder.lowerBoundedSine (a, lanes, inst.result);
                     else
                         builder.lowerSinCos (a, false, lanes, inst.result);
@@ -827,7 +833,7 @@ namespace
 {
 
 // Identify angles in [-128, 128] and annotate strict vector powers with known bases.
-std::vector<bool> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed)
+std::vector<TrigReduction> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed)
 {
     std::vector<std::optional<double>> maxAbs (fn.valueTypes.size(), std::nullopt);
     std::unordered_map<int, std::optional<double>> arrayMaxAbs;
@@ -968,18 +974,20 @@ std::vector<bool> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed
         }
     }
 
-    std::vector<bool> bounded (maxAbs.size());
+    const bool singleSine = fn.fastMath || fn.packedFmaAvailable;
+    std::vector<TrigReduction> angles (maxAbs.size(), TrigReduction::general);
     for (size_t i = 0; i < maxAbs.size(); ++i)
-        bounded[i] = maxAbs[i].has_value() && *maxAbs[i] <= 128.0;
+        if (maxAbs[i].has_value() && *maxAbs[i] <= 128.0)
+            angles[i] = singleSine ? TrigReduction::halfTurn : TrigReduction::quadrant;
 
     // Keep both results on the shared quadrant reduction, in either call order.
-    if (fn.fastMath)
+    if (singleSine)
         for (const auto& block : fn.blocks)
             for (const auto& inst : block.insts)
-                if (inst.op == YdspIrOp::cosF && static_cast<size_t> (inst.a) < bounded.size())
-                    bounded[inst.a] = false;
+                if (inst.op == YdspIrOp::cosF && static_cast<size_t> (inst.a) < angles.size() && angles[inst.a] == TrigReduction::halfTurn)
+                    angles[inst.a] = TrigReduction::quadrant;
 
-    return bounded;
+    return angles;
 }
 
 } // namespace
@@ -1007,8 +1015,8 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
     };
 
     bool changed = false;
-    const auto boundedAngles = analyzeTranscendentalInputs (fn, changed);
-    const auto isEligible = [&fn, &valueTypeOf, &boundedAngles] (const YdspIrInst& inst) noexcept -> bool
+    const auto angles = analyzeTranscendentalInputs (fn, changed);
+    const auto isEligible = [&fn, &valueTypeOf, &angles] (const YdspIrInst& inst) noexcept -> bool
     {
         if (inst.result < 0 || fn.laneCountOf (inst.result) <= 1)
             return false;
@@ -1021,7 +1029,7 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
             return true;
 
         if (inst.op == YdspIrOp::sinF || inst.op == YdspIrOp::cosF)
-            return boundedAngles[inst.a];
+            return angles[inst.a] != TrigReduction::general;
 
         return false;
     };
@@ -1080,6 +1088,8 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
 
             if (inst.op == YdspIrOp::tanhF)
                 builder.lowerTanh (a, lanes, inst.result);
+            else if (angles[inst.a] == TrigReduction::halfTurn)
+                builder.lowerBoundedSine (a, lanes, inst.result);
             else
                 builder.lowerSinCos (a, inst.op == YdspIrOp::cosF, lanes, inst.result);
         }

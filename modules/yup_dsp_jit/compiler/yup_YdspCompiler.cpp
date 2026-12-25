@@ -834,7 +834,8 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
                                                         const YdspIrFunction& scalarKernel,
                                                         const YdspTargetSelection& target,
                                                         bool fastMath,
-                                                        bool enableUnrolling)
+                                                        bool enableUnrolling,
+                                                        YdspLoopSchedule schedule)
 {
     const int batchVectorWidth = std::min (target.vectorWidth, 8);
 
@@ -882,6 +883,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     batchOpt.setTargetHasVectorMath (target.hasVectorMath);
     batchOpt.setTargetHasVectorRamp (false);
     batchOpt.setVectorizationEnabled (false);
+    batchOpt.setLoopSchedule (schedule);
     batchOpt.setUnrollingEnabled (enableUnrolling);
     batchOpt.setReductionSplittingEnabled (false);
     batchOpt.setContractionEnabled (false);
@@ -1881,7 +1883,7 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
             if (processor != analyzed.processors.end())
             {
                 // A processor that can't run its voices together runs them one by one.
-                if (const auto batchIr = buildCrossVoiceBatchIr (*processor, analyzed.functions, *kernel, target, fastMath, enableUnrolling))
+                if (const auto batchIr = buildCrossVoiceBatchIr (*processor, analyzed.functions, *kernel, target, fastMath, enableUnrolling, options.loopSchedule))
                 {
                     YdspDiagnostics batchDiagnostics;
                     info.batchFunction = emitFunction (*batchIr, false, batchDiagnostics);
@@ -2066,6 +2068,7 @@ ResultValue<YdspBundle> YdspCompiler::compileBundle (StringRef source, const Yds
 ResultValue<YdspGeneratedSource> YdspCompiler::generateSource (StringRef source, const YdspGenerateOptions& options, StringRef importBasePath, ThreadPool* threadPool)
 {
     YdspCompileOptions compileOptions;
+    compileOptions.loopSchedule = options.loopSchedule;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
     compileOptions.emitOptimizationReport = options.emitOptimizationReport;
@@ -2087,6 +2090,7 @@ ResultValue<YdspGeneratedSource> YdspCompiler::generateProjectSource (const File
         return makeResultValueFail (project.getErrorMessage());
 
     YdspCompileOptions compileOptions;
+    compileOptions.loopSchedule = options.loopSchedule;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
     compileOptions.emitOptimizationReport = options.emitOptimizationReport;
@@ -2893,6 +2897,7 @@ private:
         useNativeTier = options.optimizationTier != YdspOptimizationTier::baseline;
 
         const bool enableVectorization = useNativeTier && target.hasLoopTransforms && target.vectorWidth > 1;
+        const auto schedule = enableVectorization ? options.loopSchedule : YdspLoopSchedule::automatic;
         enableUnrolling = useNativeTier && target.hasLoopTransforms;
         const bool enableReductionSplitting = fastMath && useNativeTier && target.hasLoopTransforms;
 
@@ -2911,6 +2916,7 @@ private:
 
         optimizer.setVectorizationEnabled (enableVectorization);
         optimizer.setVectorWidth (target.vectorWidth);
+        optimizer.setLoopSchedule (schedule);
         optimizer.setUnrollingEnabled (enableUnrolling);
         optimizer.setTapMirroringEnabled (generatedOutput != nullptr);
         optimizer.setLargeStateLocalityEnabled ((generatedOutput != nullptr && enableVectorization)
@@ -2921,6 +2927,9 @@ private:
 
         if (options.emitOptimizationReport)
         {
+            optimizationReport.loopSchedule = schedule;
+            if (schedule != YdspLoopSchedule::automatic)
+                optimizationReport.benchmarkDecision = "Loop schedule pinned by the caller";
             optimizationReport.vectorizationEnabled = enableVectorization;
             optimizationReport.unrollingEnabled = enableUnrolling;
             optimizationReport.reductionSplittingEnabled = enableReductionSplitting;
@@ -3173,7 +3182,7 @@ private:
 
                 if (procIt != analyzed->processors.end())
                 {
-                    if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling))
+                    if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling, options.loopSchedule))
                     {
                         YdspDiagnostics batchDiagnostics;
 #if YUP_WASM

@@ -396,6 +396,58 @@ TEST (YdspLoopDistributionTests, SettledAnglesKeepTableReadsAndIntegerPhaseInSam
     }
 }
 
+TEST (YdspLoopDistributionTests, PairedSineVectorsKeepThePhaseOfEveryPartial)
+{
+    for (int count : { 18, 22 })
+    {
+        const auto source = loopDistPatch (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state float phase[N], rate[N];
+                init { for i in 0..N { rate[i] = float (i + 1) / 32.0; } }
+                process {
+                    float sum = 0.0;
+                    for i in 0..N {
+                        float p = phase[i] + rate[i] * in;
+                        p -= floor (p);
+                        phase[i] = p;
+                        sum += sin (2.0 * pi * p);
+                    }
+                    out = sum;
+                }
+            }
+        )YDSP").replace ("N", String (count));
+        const auto input = loopDistMakeSignal (65);
+        for (bool fastMath : { false, true })
+        {
+            YdspDiagnostics diagnostics;
+            const auto ir = loopDistBuildIr (source, diagnostics, true, fastMath, true, fastMath);
+            ASSERT_NE (nullptr, ir) << diagnostics.toString();
+            EXPECT_EQ (count == 18 ? 2 : 1, loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::floorF));
+
+            YdspCompiler compiler;
+            YdspCompileOptions options;
+            options.fastMath = fastMath;
+            auto graph = loopDistCompileGraph (source, compiler, options);
+            options.optimizationTier = YdspOptimizationTier::baseline;
+            auto baseline = loopDistCompileGraph (source, compiler, options);
+            ASSERT_NE (nullptr, graph);
+            ASSERT_NE (nullptr, baseline);
+            ASSERT_TRUE (graph->prepare (48000.0, 65).wasOk());
+            ASSERT_TRUE (baseline->prepare (48000.0, 65).wasOk());
+            float actual[65], expected[65];
+            for (int frames : { 65, 3, 17 })
+            {
+                loopDistRunBlock (*graph, input.data(), actual, frames);
+                loopDistRunBlock (*baseline, input.data(), expected, frames);
+                for (int i = 0; i < frames; ++i)
+                    EXPECT_NEAR (expected[i], actual[i], 5.0e-6f) << count << ", " << fastMath << ", " << i;
+            }
+        }
+    }
+}
+
 TEST (YdspLoopDistributionTests, PackedFirKeepsTapOrderAcrossWrapsAndReset)
 {
     const auto source = loopDistPatch (R"YDSP(
@@ -425,8 +477,7 @@ TEST (YdspLoopDistributionTests, PackedFirKeepsTapOrderAcrossWrapsAndReset)
         EXPECT_EQ (initialized ? 0 : 8, loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::loadStateArrayF));
         const auto strict = loopDistBuildIr (patch, diagnostics, true, false, true);
         ASSERT_NE (nullptr, strict) << diagnostics.toString();
-        EXPECT_EQ (initialized ? 0 : 8, loopDistCountWidenedOp (*strict->kernels.front(), YdspIrOp::mulF));
-        EXPECT_EQ (0, loopDistCountWidenedOp (*strict->kernels.front(), YdspIrOp::addF));
+        EXPECT_EQ (initialized ? 0 : 32, loopDistCountWidenedOp (*strict->kernels.front(), YdspIrOp::addF));
     }
 
     YdspCompiler compiler;
@@ -445,7 +496,7 @@ TEST (YdspLoopDistributionTests, PackedFirKeepsTapOrderAcrossWrapsAndReset)
         graph->reset();
         strict->reset();
         int time = 0;
-        for (int frames : { 1, 30, 2, 65, 13 })
+        for (int frames : { 65, 1, 30, 2, 13 })
         {
             loopDistRunBlock (*graph, input.data() + time, output, frames);
             loopDistRunBlock (*strict, input.data() + time, ordered, frames);
@@ -462,6 +513,23 @@ TEST (YdspLoopDistributionTests, PackedFirKeepsTapOrderAcrossWrapsAndReset)
                 EXPECT_EQ (std::bit_cast<uint32> (serial), std::bit_cast<uint32> (ordered[i])) << time;
                 EXPECT_NEAR (expected, output[i], 2.0e-6) << time;
             }
+        }
+    }
+
+    options.optimizationTier = YdspOptimizationTier::baseline;
+    auto reference = loopDistCompileGraph (source, compiler, options);
+    ASSERT_NE (nullptr, reference);
+    ASSERT_TRUE (reference->prepare (48000.0, 65).wasOk());
+    for (int offset : { 0, 1, 3, 4, -1 })
+    {
+        reference->reset();
+        strict->reset();
+        auto expected = input, actual = input;
+        for (int frames : { 31, 65, 4, 3 })
+        {
+            loopDistRunBlock (*reference, expected.data() + 4, expected.data() + 4 + offset, frames);
+            loopDistRunBlock (*strict, actual.data() + 4, actual.data() + 4 + offset, frames);
+            EXPECT_EQ (0, std::memcmp (expected.data(), actual.data(), actual.size() * sizeof (float))) << offset << ", " << frames;
         }
     }
 }

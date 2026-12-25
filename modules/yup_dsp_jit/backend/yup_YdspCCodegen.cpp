@@ -300,9 +300,74 @@ private:
                  : storageType (fallback);
     }
 
+    // A C compiler can turn several linear indices into pointers with a common offset.
+    void findRingBank (const YdspValueUseCounts& counts)
+    {
+        using Op = YdspIrOp;
+        if (! fn.isSampleMode || fn.isInit || fn.isEventHandler || fn.int32Scalars < 4 || valueTypes.size() != counts.definitions.size()
+            || fn.loops.size() != 1 || fn.blocks.size() != 4)
+            return;
+
+        const auto& loop = fn.loops.front();
+        const auto& entry = fn.blocks[0];
+        const auto& head = fn.blocks[1];
+        const auto& body = fn.blocks[2];
+        const int frame = loop.induction;
+        if (loop.unrolled || loop.headerBlock != 1 || loop.exitBlock != 3 || loop.bound.kind != YdspLoopBoundKind::blockSize
+            || entry.term != YdspIrTerm::fallthrough || fn.blocks[3].term != YdspIrTerm::fallthrough
+            || head.term != YdspIrTerm::branchIf || head.termTarget != 2 || head.termTarget2 != 3
+            || head.insts.size() != 1 || head.insts.front().op != Op::ltI || head.insts.front().a != frame
+            || head.termCond != head.insts.front().result || body.term != YdspIrTerm::branch || body.termTarget != 1)
+            return;
+
+        const auto fromEntry = [&] (int id, Op opcode, int literal = 0)
+        {
+            return counts.definedOnce (id) && std::any_of (entry.insts.begin(), entry.insts.end(), [=] (const auto& op)
+            { return op.result == id && op.op == opcode && (opcode != Op::constI || op.ivalue == literal); });
+        };
+        const auto setsFrame = [frame] (const auto& op) { return op.result == frame; };
+        const auto start = std::find_if (entry.insts.begin(), entry.insts.end(), setsFrame);
+        const auto step = std::find_if (body.insts.begin(), body.insts.end(), setsFrame);
+        if (typeOf (frame) != YdspValueType::int32Type || isVector (frame) || counts.definitions[frame] != 2 || ! fromEntry (head.insts.front().b, Op::loadBlockSize)
+            || start == entry.insts.end() || start->op != Op::movI || ! fromEntry (start->a, Op::constI, 0)
+            || step == body.insts.end() || step->op != Op::addI || step->a != frame || ! fromEntry (step->b, Op::constI, 1))
+            return;
+
+        // A direct array index is already proven in range, but may start past the wrap point.
+        // A read after the step would see the unwrapped position on the last sample of a span.
+        std::vector<bool> indexed (valueTypes.size());
+        std::vector<const YdspIrInst*> lastUse (valueTypes.size());
+        forEachValueUse (fn, [&] (int block, int index, int operand, int value)
+        {
+            if (block != 2 || static_cast<size_t> (value) >= valueTypes.size())
+                return;
+
+            const auto& op = body.insts[index];
+            lastUse[value] = &op;
+            if (operand == 0 && (op.op == Op::loadStateArrayF || op.op == Op::loadStateArrayI))
+                indexed[value] = true;
+        });
+
+        for (const auto& load : entry.insts)
+        {
+            const int id = load.result;
+            if (load.op != Op::loadStateI || typeOf (id) != YdspValueType::int32Type || isVector (id) || counts.definitions[id] != 2 || ! indexed[id])
+                continue;
+
+            const auto& advance = *lastUse[id];
+            if (advance.op == Op::advanceWrapI && advance.result == id && advance.a == id
+                && advance.ivalue >= 64 && advance.ivalue <= std::numeric_limits<int32>::max())
+                ringLengths.emplace (id, static_cast<int> (advance.ivalue));
+        }
+
+        if (ringLengths.size() < 4)
+            ringLengths.clear();
+    }
+
     void analyze()
     {
         const YdspValueUseCounts counts (fn);
+        findRingBank (counts);
         std::set<int> floatZeros, gainOperands;
 
         const auto useValue = [this] (int value)
@@ -497,6 +562,9 @@ private:
         if (usage.blockSize)
             statement ("const int32_t numSamples = ctx->numSamples");
 
+        if (! ringLengths.empty())
+            statement ("int64_t ringSpan");
+
         if (usage.outputEvents)
             statement ("void* const outputEvents = ctx->outputEvents");
 
@@ -542,6 +610,17 @@ private:
         if (branchTargets.count (blockIndex) != 0)
             write ("L" + String (blockIndex) + ": ;");
 
+        const bool ringBank = blockIndex == 2 && ! ringLengths.empty();
+        if (ringBank)
+        {
+            resetLocation();
+            const auto& test = fn.blocks[1].insts.front();
+            statement ("ringSpan = " + v (test.b) + " - " + v (test.a));
+            for (const auto& [id, length] : ringLengths)
+                statement ("ringSpan = ydsp_min_i64 (ringSpan, (int64_t) " + String (length) + " - " + v (id) + ")");
+            write ("Lspan: ;");
+        }
+
         bool isFirst = true;
 
         for (size_t i = 0; i < block.insts.size(); ++i)
@@ -567,6 +646,15 @@ private:
             }
             else
                 emitInstruction (inst);
+        }
+
+        if (ringBank)
+        {
+            // An initializer can start beyond the wrap point. Always run the first sample.
+            resetLocation();
+            statement ("if (--ringSpan > 0) goto Lspan");
+            for (const auto& [id, length] : ringLengths)
+                statement (v (id) + " = ydsp_wrap_i32 (" + v (id) + ", " + String (length) + ")");
         }
 
         switch (block.term)
@@ -1027,7 +1115,10 @@ private:
                 return true;
 
             case YdspIrOp::advanceWrapI:
-                assign (inst, call ("ydsp_advance_wrap_" + String (suffix (resultType)), a, intLiteral (inst.ivalue, storageType (resultType))));
+                if (ringLengths.contains (inst.result))
+                    statement ("++" + a);
+                else
+                    assign (inst, call ("ydsp_advance_wrap_" + String (suffix (resultType)), a, intLiteral (inst.ivalue, storageType (resultType))));
                 return true;
 
             case YdspIrOp::minI:
@@ -1328,6 +1419,7 @@ private:
     std::set<int> usedValues;
     std::set<int> guardedCasts;
     std::map<int, std::pair<int, int>> gainLanes;
+    std::map<int, int> ringLengths;
     std::set<int> branchTargets;
     std::map<int, YdspValueType> inputStreams;
     std::map<int, YdspValueType> outputStreams;

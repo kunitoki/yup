@@ -605,7 +605,7 @@ private:
                 if (static_cast<int> (b) != body)
                     return false;
 
-                if (static_cast<int> (j) == incrementIndex || isRamp[j] || isRampOffset[j] || isIndexOffset[j])
+                if (static_cast<int> (j) == incrementIndex || rampOffset[j] || isRampOffset[j] || isIndexOffset[j])
                     continue;
 
                 const bool indexOnly = (isStateArrayAccess (inst.op) || isStreamAccess (inst.op))
@@ -635,12 +635,13 @@ private:
     {
         const auto& insts = fn.blocks[static_cast<size_t> (body)].insts;
 
-        isRamp.assign (insts.size(), false);
+        rampOffset.resize (insts.size());
         isRampOffset.assign (insts.size(), false);
 
         constexpr int largestExactCount = 1 << 20;
 
-        if (! fn.vectorRampAvailable || loop.bound.kind != YdspLoopBoundKind::constant || loop.bound.constant > largestExactCount)
+        if (! fn.vectorRampAvailable || loop.bound.kind != YdspLoopBoundKind::constant
+            || start < -largestExactCount || loop.bound.constant > largestExactCount)
             return;
 
         const auto isFloat32Conversion = [&] (const YdspIrInst& inst, int source)
@@ -681,7 +682,7 @@ private:
 
             if (isFloat32Conversion (inst, loop.induction))
             {
-                isRamp[j] = true;
+                rampOffset[j] = 0;
                 continue;
             }
 
@@ -691,14 +692,14 @@ private:
                                        || (inst.op == YdspIrOp::addI && inst.b == loop.induction && readConstantInt (inst.a, offset))
                                        || (inst.op == YdspIrOp::subI && inst.a == loop.induction && readConstantInt (inst.b, offset));
 
-            if (! offsetsInduction || std::abs (offset) > largestExactCount || ! convertsOnly (inst.result, j))
+            if (! offsetsInduction || offset < -largestExactCount || offset > largestExactCount || ! convertsOnly (inst.result, j))
                 continue;
 
             isRampOffset[j] = true;
 
             for (size_t k = j + 1; k < insts.size(); ++k)
                 if (isFloat32Conversion (insts[k], inst.result))
-                    isRamp[k] = true;
+                    rampOffset[k] = inst.op == YdspIrOp::subI ? -offset : offset;
         }
     }
 
@@ -935,7 +936,7 @@ private:
                 continue;
             }
 
-            if (isRamp[j])
+            if (rampOffset[j])
             {
                 widened[j] = true;
                 isVector[static_cast<size_t> (inst.result)] = true;
@@ -1426,6 +1427,7 @@ private:
 
         std::vector<YdspIrInst> newBody;
         newBody.reserve (oldBody.size() + 4);
+        int rampStep = -1;
 
         std::map<int, int> preheaderSplats;
         std::map<int, int> bodySplats;
@@ -1469,6 +1471,9 @@ private:
         for (size_t j = 0; j < oldBody.size(); ++j)
         {
             auto inst = oldBody[j];
+
+            if (isRampOffset[j])
+                continue;
 
             if (hoistToPreheader[j])
             {
@@ -1522,12 +1527,22 @@ private:
                 continue;
             }
 
-            if (isRamp[j])
+            if (rampOffset[j])
             {
-                // The scalar conversion gives the first lane; the rest count up.
+                if (rampStep < 0)
+                {
+                    const auto stride = newValue (YdspValueType::float32Type, 1);
+                    preheaderInsts.push_back ({ YdspIrOp::constF, stride, -1, -1, -1, -1, static_cast<double> (lanes) });
+                    rampStep = newValue (YdspValueType::float32Type, lanes);
+                    preheaderInsts.push_back ({ YdspIrOp::vsplat, rampStep, stride });
+                }
+
+                // Seed one vector early so the first add lands just past the scalar peel.
                 const auto first = newValue (YdspValueType::float32Type, 1);
-                newBody.push_back ({ YdspIrOp::itof, first, inst.a });
-                newBody.push_back ({ YdspIrOp::vrampF, inst.result, first });
+                const int seed = start + tail + *rampOffset[j] - lanes;
+                preheaderInsts.push_back ({ YdspIrOp::constF, first, -1, -1, -1, -1, static_cast<double> (seed) });
+                preheaderInsts.push_back ({ YdspIrOp::vrampF, inst.result, first });
+                newBody.push_back ({ YdspIrOp::addF, inst.result, inst.result, rampStep });
                 fn.valueLanes[static_cast<size_t> (inst.result)] = lanes;
                 continue;
             }
@@ -1977,7 +1992,7 @@ private:
     std::vector<bool> definedInHeader;
     std::vector<bool> isVector;
     std::vector<bool> widened;
-    std::vector<bool> isRamp;
+    std::vector<std::optional<int>> rampOffset;
     std::vector<bool> isRampOffset;
     std::vector<bool> isIndexOffset;
     std::vector<bool> isIndexOffsetValue;

@@ -20,8 +20,9 @@ browser. A `.ydsp` file declares `processor` kernels and composes them into
 | [Bundle](bundle-format.md) | Stored native or Wasm kernels | The compiler reconstructs the graph from packaged sources. Include the matching native target explicitly. |
 | [Generated C11](generated-c.md) | Compiled C kernels and generated graph metadata | Supports compiler-free applications, including iOS. Portable by default; opt into AVX2 only for a known x86-64 target. |
 
-Live compilation and C11 generation default to fast math. Bundles and offline
-`render` default to strict math. Check [compatibility](command-line.md#compatibility)
+Live compilation and C11 generation default to fast math. Bundles, `render`
+and [offline tuning](command-line.md#offline-tuning) default to strict math.
+Check [compatibility](command-line.md#compatibility)
 before reusing artifacts. A successful Wasm build does not establish
 AudioWorklet latency, and an execution report is not a deadline guarantee.
 

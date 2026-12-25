@@ -555,6 +555,39 @@ TEST (YdspFusedMultiplyAddTests, ContractionLeavesAMultiplyWithASecondReader)
     EXPECT_EQ (1, fmaCountInst (*kernel, YdspIrOp::mulF));
 }
 
+TEST (YdspFusedMultiplyAddTests, FeedbackFusesTheStageButKeepsItsRoundedStateIncrement)
+{
+    const auto source = fmaPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float z, last;
+            process {
+                let delta = (in - z) * 0.6;
+                let stage = z + delta;
+                z += 2.0 * delta;
+                out = last;
+                last = stage;
+            }
+        }
+    )YDSP");
+    const std::vector<float> input { 0.1f, 0.3f, -0.5f, 0.7f, -1.0f, 0.25f, -0.125f, 0.0f };
+    for (const bool fastMath : { false, true })
+    {
+        const auto output = fmaRun (source, input, nullptr, fastMath);
+        ASSERT_EQ (input.size(), output.size());
+        float z = 0.0f, last = 0.0f;
+        for (size_t i = 0; i < input.size(); ++i)
+        {
+            EXPECT_EQ (last, output[i]) << i << ", fastMath=" << fastMath;
+            const float error = input[i] - z;
+            const volatile float delta = error * 0.6f;
+            last = fastMath ? fmaContracted (error, 0.6f, z) : z + delta;
+            z += 2.0f * delta;
+        }
+    }
+}
+
 TEST (YdspFusedMultiplyAddTests, ContractionLeavesABankLoopUnfusedWithoutPackedFma)
 {
     YdspDiagnostics diagnostics;

@@ -185,6 +185,7 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
         const auto onRecurrencePath = contractionRecurrencePaths (fn, insts);
 
         std::vector<int> recurrenceDepth (insts.size(), -1);
+        std::vector<bool> scaledForFeedback (fn.valueTypes.size());
         for (size_t i = 0; i < insts.size(); ++i)
         {
             const auto& inst = insts[i];
@@ -200,6 +201,8 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             const auto resultDepth = inputDepth < 0 ? -1 : inputDepth + (inst.op == YdspIrOp::movF ? 0 : 1);
             depth[static_cast<size_t> (inst.result)] = resultDepth;
             recurrenceDepth[i] = resultDepth;
+            if (inst.op == YdspIrOp::mulF && onRecurrencePath[i])
+                scaledForFeedback[inst.a] = scaledForFeedback[inst.b] = true;
         }
 
         // Track the product and both factors without rescanning the block for each add.
@@ -215,7 +218,7 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
 
             const auto findMultiply = [&] (int operand) -> std::optional<size_t>
             {
-                if (! isFusableFloat32 (operand) || ! counts.definedOnce (operand) || counts.useCount (operand) != 1)
+                if (! isFusableFloat32 (operand) || ! counts.definedOnce (operand))
                     return std::nullopt;
 
                 const auto j = lastWrite[operand];
@@ -224,6 +227,18 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
 
                 if (lastWrite[insts[j].a] > j || lastWrite[insts[j].b] > j)
                     return std::nullopt;
+
+                // For stage = z + delta; z += k * delta, the next stage can
+                // use an FMA while the state update still reads the rounded delta.
+                if (counts.useCount (operand) != 1)
+                {
+                    const int state = insts[i].a == operand ? insts[i].b : insts[i].a;
+                    if (! fastMath || ! targetHasFusedMultiplyAdd || fn.laneCountOf (operand) != 1
+                        || counts.useCount (operand) != 2 || ! scaledForFeedback[operand] || ! onRecurrencePath[i]
+                        || insts[i].op != YdspIrOp::addF || insts[j].keepsSeparateRounding || feedsFloor[operand]
+                        || recurrenceDepth[j] < 2 || ! isFusableFloat32 (state) || counts.definedOnce (state) || lastWrite[state] >= 0)
+                        return std::nullopt;
+                }
 
                 return static_cast<size_t> (j);
             };

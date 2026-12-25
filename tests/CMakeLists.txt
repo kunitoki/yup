@@ -294,6 +294,11 @@ inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
     yup_add_ydsp_patch (ydsp_power_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspPowerPatch.ydsp")
     list (APPEND target_modules ydsp_power_patch)
 
+    yup_add_ydsp_patch (ydsp_delay_bank PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspDelayBank.ydsp")
+    yup_add_ydsp_patch (ydsp_delay_bank_strict PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspDelayBank.ydsp"
+        CLASS_NAME YdspDelayBankStrict OPTIONS --no-fast-math)
+    list (APPEND target_modules ydsp_delay_bank ydsp_delay_bank_strict)
+
     yup_add_ydsp_patch (ydsp_sampler_patch PATCH "${ydsp_patches_dir}/samples/StereoSampler.ydsp" CLASS_NAME YdspSamplerPatch)
     list (APPEND target_modules ydsp_sampler_patch)
 

@@ -57,6 +57,20 @@ enum class YdspNativeTarget
 };
 
 //==============================================================================
+/** Instruction scheduling policy for optimized kernels.
+
+    Use `yup_dsp_compiler tune` offline to compare schedules on a deployment
+    CPU. None of these changes the math policy, ISA or baseline tier.
+*/
+enum class YdspLoopSchedule
+{
+    automatic, /**< Balance dependency latency and register pressure. */
+    natural,   /**< Keep the order produced by the preceding optimizations. */
+    latency,   /**< Schedule critical paths first, even under register pressure. */
+    pressure   /**< Prefer instructions that release registers early. */
+};
+
+//==============================================================================
 /** Options controlling one YdspCompiler::compile() call.
 
     The default `automatic` tier enables `fastMath`. This permits inline
@@ -101,6 +115,9 @@ struct YdspCompileOptions
         before code generation. The graph and its pointers are borrowed only for
         the duration of this synchronous call. Do not reenter the compiler. */
     std::function<void (const YdspAnalyzedGraph&)> onGraphAnalyzed;
+
+    /** Pin a schedule chosen offline. Compilation and playback never run a benchmark. */
+    YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
 };
 
 //==============================================================================
@@ -131,6 +148,9 @@ struct YdspOptimizationReport
     /** Kernel, handler and graph structure for C11 generation only.
         For live compilation use YdspAudioGraph::getExecutionReport() instead. */
     YdspExecutionReport executionReport;
+
+    /** Schedule used for this compilation, before per-loop legality checks. */
+    YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
 };
 
 //==============================================================================
@@ -174,6 +194,9 @@ struct YdspGenerateOptions
     /** Select the instruction set required by the generated kernels. There is
         no runtime dispatch; use portable for mixed or unknown CPUs. */
     YdspGenerateTarget target = YdspGenerateTarget::portable;
+
+    /** Pin the loop schedule for the generated kernels. Measure on the deployment CPU. */
+    YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
 };
 
 //==============================================================================

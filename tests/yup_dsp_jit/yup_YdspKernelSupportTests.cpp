@@ -238,6 +238,22 @@ TEST_F (YdspKernelSupportTests, FloatHelpersFollowTheLanguage)
     EXPECT_EQ (std::exp (3.0f), ydsp_exp_fast_f32 (3.0f));
 }
 
+#if YDSP_KERNEL_SIMD_NEON
+TEST_F (YdspKernelSupportTests, ScalarMinMaxPropagateNaNsAndOrderSignedZeros)
+{
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_TRUE (std::isnan (ydsp_min_f32 (nan, 1.0f)));
+    EXPECT_TRUE (std::isnan (ydsp_min_f32 (1.0f, nan)));
+    EXPECT_TRUE (std::isnan (ydsp_max_f32 (nan, 1.0f)));
+    EXPECT_TRUE (std::isnan (ydsp_max_f32 (1.0f, nan)));
+    for (const float zero : { -0.0f, 0.0f })
+    {
+        EXPECT_TRUE (std::signbit (ydsp_min_f32 (zero, -zero)));
+        EXPECT_FALSE (std::signbit (ydsp_max_f32 (zero, -zero)));
+    }
+}
+#endif
+
 TEST_F (YdspKernelSupportTests, UnalignedMemoryIsReadAndWritten)
 {
     uint8_t bytes[24] = {};

@@ -250,7 +250,20 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
         };
 
         const auto callCount = std::count_if (bodyBlock.insts.begin(), bodyBlock.insts.end(), isUnfoldedNativeCall);
-        if (callCount != 0)
+        // Overlap two phase updates and sine polynomials, not the whole bank.
+        const auto hasPacked = [&] (YdspIrOp op)
+        {
+            return std::any_of (bodyBlock.insts.begin(), bodyBlock.insts.end(), [&] (const auto& inst)
+            { return inst.op == op && fn.laneCountOf (inst.result) == 4; });
+        };
+        const bool pairVectors = callCount == 1 && fn.vectorMathEnabled && fn.packedFmaAvailable
+                              && tripCount >= 4 && tripCount % 2 == 0 && *step == 4 && bodySize <= 24
+                              && moveIndex == bodySize - 1 && headerBlock.insts.size() == 1
+                              && headerBlock.insts[0].op == YdspIrOp::ltI && headerBlock.insts[0].a == loop.induction
+                              && headerBlock.insts[0].result == headerBlock.termCond
+                              && constantIntValue (fn, headerBlock.insts[0].b) == loop.bound.constant
+                              && hasPacked (YdspIrOp::floorF) && hasPacked (YdspIrOp::sinF);
+        if (callCount != 0 && ! pairVectors)
         {
             // Four-lane native math needs one call per copy. Wider calls may
             // split, and scalar/WASM calls retain the original conservative path.
@@ -329,15 +342,9 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
         const auto instructionBudget = hasWidenedValue ? maxUnrolledInstructions
                                      : (onlyAccumulates ? maxAccumulationUnrolledInstructions : scalarBudget);
 
-        if (tripCount * effectiveBodySize > instructionBudget)
+        const auto copies = pairVectors ? 1 : tripCount;
+        if (copies * effectiveBodySize > instructionBudget)
             continue;
-
-        preheaderBlock.insts.insert (preheaderBlock.insts.end(),
-                                     headerBlock.insts.begin(),
-                                     headerBlock.insts.end());
-
-        preheaderBlock.insts.reserve (preheaderBlock.insts.size()
-                                      + static_cast<size_t> (tripCount * bodySize));
 
         // Only rename values confined to one iteration. Reads before a local
         // definition and uses outside the body identify carried or escaping values.
@@ -389,13 +396,29 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
                 break;
             }
         }
-        for (int k = 0; k < tripCount; ++k)
+
+        std::vector<YdspIrInst> second;
+        auto& target = pairVectors ? second : preheaderBlock.insts;
+        if (pairVectors)
+        {
+            if (! constantIndices || ! local[move.a])
+                continue;
+        }
+        else
+        {
+            target.insert (target.end(), headerBlock.insts.begin(), headerBlock.insts.end());
+        }
+
+        target.reserve (target.size() + static_cast<size_t> (copies * bodySize));
+        for (int k = 0; k < copies; ++k)
         {
             std::vector<int> replacements (valueCount, -1);
-            if (constantIndices)
+            if (pairVectors)
+                replacements[loop.induction] = move.a;
+            else if (constantIndices)
             {
                 const int index = newValue (loop.induction);
-                preheaderBlock.insts.push_back ({ YdspIrOp::constI, index, -1, -1, -1, -1, 0.0, start + static_cast<int64_t> (k) * *step });
+                target.push_back ({ YdspIrOp::constI, index, -1, -1, -1, -1, 0.0, start + static_cast<int64> (k) * *step });
                 replacements[static_cast<size_t> (loop.induction)] = index;
             }
             for (size_t i = 0; i < bodyBlock.insts.size(); ++i)
@@ -415,10 +438,17 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
                     inst.result = newValue (original);
                     replacements[static_cast<size_t> (original)] = inst.result;
                 }
-                if (constantIndices && i == static_cast<size_t> (incrementIndex))
-                    inst = { YdspIrOp::constI, inst.result, -1, -1, -1, -1, 0.0, start + static_cast<int64_t> (k + 1) * *step };
-                preheaderBlock.insts.push_back (inst);
+                if (! pairVectors && constantIndices && i == static_cast<size_t> (incrementIndex))
+                    inst = { YdspIrOp::constI, inst.result, -1, -1, -1, -1, 0.0, start + static_cast<int64> (k + 1) * *step };
+                target.push_back (inst);
             }
+        }
+
+        if (pairVectors)
+        {
+            bodyBlock.insts.pop_back();
+            bodyBlock.insts.insert (bodyBlock.insts.end(), second.begin(), second.end());
+            continue;
         }
 
         headerBlock.insts.clear();

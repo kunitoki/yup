@@ -20,9 +20,9 @@
 */
 
 #include "yup_YdspCommands.h"
-#include <yup_dsp_jit/yup_dsp_jit.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -115,7 +115,15 @@ BlockSizes readBlocks (const var& blocks)
     return sizes;
 }
 
-Result render (YdspAudioGraph& graph, const var& request, BlockSizes sizes, size_t requiredSamples, var& response)
+struct Trial
+{
+    std::vector<uint32> samples;
+    String midi;
+    double nanoseconds = 0;
+};
+
+Result render (YdspAudioGraph& graph, const var& request, BlockSizes sizes, size_t requiredSamples, var& response,
+               Trial* trial = nullptr, bool prepare = true)
 {
     const auto& blocks = request["blocks"];
     const auto [frames, maxBlock] = sizes;
@@ -178,8 +186,9 @@ Result render (YdspAudioGraph& graph, const var& request, BlockSizes sizes, size
         if (auto bound = bindSamples (graph, request["samples"], requiredSamples); bound.failed())
             return bound;
 
-    if (auto prepared = graph.prepare (static_cast<double> (request["sampleRate"]), maxBlock); prepared.failed())
-        return prepared;
+    if (prepare)
+        if (auto prepared = graph.prepare (static_cast<double> (request["sampleRate"]), maxBlock); prepared.failed())
+            return prepared;
 
     Channels outputs (numOutputs, std::vector<float> (frames));
     std::vector<YdspInputBuffer> sources (numInputs);
@@ -244,8 +253,12 @@ Result render (YdspAudioGraph& graph, const var& request, BlockSizes sizes, size
         }
 
         midiOut.clear();
+        using Clock = std::chrono::steady_clock;
+        const auto before = trial != nullptr ? Clock::now() : Clock::time_point {};
         const auto result = graph.process ({ sources, destinations, size, ports, automation, &midiOut,
                                             hasTransport ? &position : nullptr, hasTransport ? start : 0, quantize });
+        if (trial != nullptr)
+            trial->nanoseconds += std::chrono::duration<double, std::nano> (Clock::now() - before).count();
         if (result == YdspProcessResult::unsupportedAutomation)
             return Result::fail ("Undersampled automation requires allowQuantizedAutomation: true");
         if (result != YdspProcessResult::ok || graph.getDroppedEventCount() || graph.getDroppedOutputEventCount())
@@ -263,18 +276,27 @@ Result render (YdspAudioGraph& graph, const var& request, BlockSizes sizes, size
     }
 
     Array<var> rows;
+    if (trial != nullptr)
+    {
+        trial->midi = JSON::toString (var (emitted), true);
+        trial->samples.reserve (static_cast<size_t> (frames) * numOutputs);
+    }
     double maxError = 0;
     var mismatch;
     for (int i = 0; i < numOutputs; ++i)
     {
         Array<var> row;
-        row.ensureStorageAllocated (frames);
+        if (trial == nullptr)
+            row.ensureStorageAllocated (frames);
         for (int j = 0; j < frames; ++j)
         {
             const double actual = outputs[i][j];
             if (! std::isfinite (actual))
                 return Result::fail ("Non-finite output at sample " + String (j));
-            row.add (actual);
+            if (trial != nullptr)
+                trial->samples.push_back (std::bit_cast<uint32> (outputs[i][j]));
+            else
+                row.add (actual);
             if (! compare)
                 continue;
             const double expected = reference[i][j];
@@ -285,13 +307,125 @@ Result render (YdspAudioGraph& graph, const var& request, BlockSizes sizes, size
                 mismatch = var::object ({ { "channel", i }, { "sample", j }, { "expected", expected }, { "actual", actual },
                                           { "absoluteError", error }, { "allowedError", allowed } });
         }
-        rows.add (std::move (row));
+        if (trial == nullptr)
+            rows.add (std::move (row));
     }
-    response = var::object ({ { "sampleRate", request["sampleRate"] }, { "blocks", blocks }, { "outputs", std::move (rows) }, { "midiOut", std::move (emitted) } });
-    if (compare)
-        response.getDynamicObject()->setProperty ("comparison", var::object ({ { "passed", mismatch.isVoid() }, { "maxAbsoluteError", maxError }, { "firstMismatch", mismatch } }));
+    if (trial == nullptr)
+    {
+        response = var::object ({ { "sampleRate", request["sampleRate"] }, { "blocks", blocks }, { "outputs", std::move (rows) }, { "midiOut", std::move (emitted) } });
+        if (compare)
+            response.getDynamicObject()->setProperty ("comparison", var::object ({ { "passed", mismatch.isVoid() }, { "maxAbsoluteError", maxError }, { "firstMismatch", mismatch } }));
+    }
     if (! mismatch.isVoid())
         return Result::fail ("Render differs from reference at channel " + mismatch["channel"].toString() + ", sample " + mismatch["sample"].toString());
+    return Result::ok();
+}
+
+var defaultProbe (int channels)
+{
+    Array<var> blocks, inputs;
+    for (int block = 0; block < 64; ++block)
+        blocks.add (256);
+    Random noise (22222);
+    for (int i = 0; i < channels; ++i)
+    {
+        Array<var> input;
+        input.ensureStorageAllocated (64 * 256);
+        for (int sample = 0; sample < 64 * 256; ++sample)
+            input.add (noise.nextFloat() - 0.5f);
+        inputs.add (std::move (input));
+    }
+    return var::object ({ { "sampleRate", 48000 }, { "blocks", std::move (blocks) }, { "inputs", std::move (inputs) } });
+}
+
+Result tune (YdspCompiler& compiler, const auto& compile, bool fastMath, var request, var& response)
+{
+    constexpr int rounds = 9;
+    struct Candidate
+    {
+        std::unique_ptr<YdspAudioGraph> graph;
+        std::array<double, rounds> times {};
+        String rejected;
+    };
+    std::array<Candidate, std::size (ydspSchedules)> candidates;
+    const bool synthetic = request.isVoid();
+    const int warmup = synthetic ? 12 : 1;
+    BlockSizes sizes;
+
+    for (int round = -warmup; round < rounds; ++round)
+    {
+        std::array<Trial, std::size (ydspSchedules)> trials;
+        for (size_t k = 0; k < candidates.size(); ++k)
+        {
+            const size_t i = (k + static_cast<size_t> (round + warmup)) % candidates.size();
+            auto& candidate = candidates[i];
+            if (candidate.rejected.isNotEmpty())
+                continue;
+
+            // prepare() retains parameter changes, so replay automation on a fresh graph.
+            if (! candidate.graph || request.hasProperty ("events") || request.hasProperty ("samples"))
+            {
+                auto built = compile (ydspSchedules[i].schedule);
+                if (! built)
+                {
+                    candidate.rejected = built.getErrorMessage();
+                    if (i == 0)
+                        return Result::fail (candidate.rejected);
+                    continue;
+                }
+                candidate.graph = std::move (built).getValue();
+            }
+            if (round == -warmup && i == 0)
+            {
+                if (synthetic)
+                    request = defaultProbe (std::min (16, candidate.graph->getInputStreamCount()));
+                sizes = readBlocks (request["blocks"]);
+            }
+
+            var unused;
+            const auto result = render (*candidate.graph, request, sizes, compiler.getProjectSamples().size(), unused,
+                                        &trials[i], ! synthetic || round == -warmup);
+            if (result.failed())
+            {
+                if (i == 0)
+                    return result;
+                candidate.rejected = result.getErrorMessage();
+            }
+            else if (round >= 0)
+                candidate.times[static_cast<size_t> (round)] = trials[i].nanoseconds / sizes.frames;
+        }
+
+        const bool exact = ! fastMath || ! request.hasProperty ("reference");
+        for (size_t i = 1; i < candidates.size(); ++i)
+            if (candidates[i].rejected.isEmpty()
+                && (trials[i].midi != trials[0].midi || (exact && trials[i].samples != trials[0].samples)))
+                candidates[i].rejected = "Output differs from automatic";
+    }
+
+    Array<var> measurements;
+    size_t best = 0;
+    for (size_t i = 0; i < candidates.size(); ++i)
+    {
+        auto& candidate = candidates[i];
+        const auto* name = ydspSchedules[i].name;
+        if (candidate.rejected.isNotEmpty())
+        {
+            measurements.add (var::object ({ { "schedule", name }, { "rejected", candidate.rejected } }));
+            continue;
+        }
+        std::sort (candidate.times.begin(), candidate.times.end());
+        const auto median = candidate.times[rounds / 2];
+        measurements.add (var::object ({ { "schedule", name }, { "nsPerSample", median } }));
+        if (median < candidates[best].times[rounds / 2])
+            best = i;
+    }
+    if (candidates[best].times[rounds / 2] >= 0.95 * candidates[0].times[rounds / 2])
+        best = 0;
+
+    response = var::object ({ { "schedule", ydspSchedules[best].name }, { "fastMath", fastMath },
+                              { "cpu", SystemStats::getCpuModel() }, { "codegenRevision", YdspBundle::codegenRevision },
+                              { "sampleRate", request["sampleRate"] }, { "frames", sizes.frames },
+                              { "candidates", std::move (measurements) } });
     return Result::ok();
 }
 } // namespace
@@ -299,13 +433,15 @@ Result render (YdspAudioGraph& graph, const var& request, BlockSizes sizes, size
 int runYdspRenderCommand (int argc, char** argv)
 {
     using namespace yup;
-    const auto usage = []
+    const bool tuning = String (argv[1]) == "tune";
+    const auto usage = [tuning]
     {
-        std::cerr << "Usage: yup_dsp_compiler render <input.ydsp|input.ydsp-project> --request FILE [--main NAME] [--reference FILE]\n"
+        std::cerr << "Usage: yup_dsp_compiler " << (tuning ? "tune" : "render") << " <input.ydsp|input.ydsp-project> "
+                  << (tuning ? "[--request FILE] [--fast-math]" : "--request FILE") << " [--main NAME] [--reference FILE]\n"
                   << "  --reference reads a previous render JSON; specify absTolerance and relTolerance in the request\n";
         return 2;
     };
-    if ((argc != 5 && argc != 7 && argc != 9) || argv[2][0] == '-')
+    if (argc < 3 || argv[2][0] == '-')
         return usage();
 
     const auto cwd = File::getCurrentWorkingDirectory();
@@ -314,37 +450,43 @@ int runYdspRenderCommand (int argc, char** argv)
     if (! project && ! file.hasFileExtension ("ydsp"))
         return usage();
     String path, mainOverride, referencePath;
-    for (int i = 3; i < argc; i += 2)
+    bool fastMath = false;
+    for (int i = 3; i < argc; ++i)
     {
         const String option (argv[i]);
-        if (argv[i + 1][0] == '-' || argv[i + 1][0] == '\0')
+        if (tuning && option == "--fast-math" && ! fastMath)
+        {
+            fastMath = true;
+            continue;
+        }
+        if (++i >= argc || argv[i][0] == '-' || argv[i][0] == '\0')
             return usage();
         if (option == "--request" && path.isEmpty())
-            path = argv[i + 1];
+            path = argv[i];
         else if (option == "--main" && project && mainOverride.isEmpty())
-            mainOverride = argv[i + 1];
+            mainOverride = argv[i];
         else if (option == "--reference" && referencePath.isEmpty())
-            referencePath = argv[i + 1];
+            referencePath = argv[i];
         else
             return usage();
     }
-    if (path.isEmpty())
+    if (path.isEmpty() && (! tuning || referencePath.isNotEmpty()))
         return usage();
 
     const auto probe = cwd.getChildFile (path);
-    if (! file.existsAsFile() || ! probe.existsAsFile() || probe.getSize() > 4 * 1024 * 1024)
+    if (! file.existsAsFile() || (path.isNotEmpty() && (! probe.existsAsFile() || probe.getSize() > 4 * 1024 * 1024)))
     {
         std::cerr << "Expected an existing patch and a JSON request file up to 4 MiB\n";
         return 1;
     }
-    auto request = JSON::parse (probe);
-    if (! request.isObject())
+    auto request = path.isNotEmpty() ? JSON::parse (probe) : var();
+    if (path.isNotEmpty() && ! request.isObject())
     {
         std::cerr << "Expected a JSON request object\n";
         return 1;
     }
     const auto sizes = readBlocks (request["blocks"]);
-    if (! integerIn (request["sampleRate"], 1, 384000) || sizes.frames == 0)
+    if (path.isNotEmpty() && (! integerIn (request["sampleRate"], 1, 384000) || sizes.frames == 0))
     {
         std::cerr << "Expected sampleRate (1..384000) and nonempty blocks of 1..4096 samples, at most 65536 samples total\n";
         return 1;
@@ -381,19 +523,29 @@ int runYdspRenderCommand (int argc, char** argv)
         request.getDynamicObject()->setProperty ("reference", previous["outputs"]);
     }
 
-    YdspCompileOptions options;
-    options.fastMath = false;
     YdspCompiler compiler;
-    auto graph = project ? compiler.compileProject (file, options, mainOverride)
-                         : compiler.compile (file.loadFileAsString(), options, file.getFullPathName());
-    if (graph.failed())
+    const auto source = project ? String() : file.loadFileAsString();
+    const auto compile = [&] (YdspLoopSchedule schedule)
     {
-        const auto& diagnostics = compiler.getDiagnostics();
-        std::cerr << (diagnostics.hasErrors() ? diagnostics.toString() : graph.getErrorMessage()) << "\n";
-        return 1;
-    }
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        options.loopSchedule = schedule;
+        return project ? compiler.compileProject (file, options, mainOverride)
+                       : compiler.compile (source, options, file.getFullPathName());
+    };
     var response;
-    const auto result = render (*graph.getReference(), request, sizes, compiler.getProjectSamples().size(), response);
+    const auto result = [&]() -> Result
+    {
+        if (tuning)
+            return tune (compiler, compile, fastMath, request, response);
+        auto graph = compile (YdspLoopSchedule::automatic);
+        if (graph.failed())
+        {
+            const auto& diagnostics = compiler.getDiagnostics();
+            return Result::fail (diagnostics.hasErrors() ? diagnostics.toString() : graph.getErrorMessage());
+        }
+        return render (*graph.getReference(), request, sizes, compiler.getProjectSamples().size(), response);
+    }();
     if (! response.isVoid())
         std::cout << JSON::toString (response, true, 17).toStdString() << "\n";
     if (result.failed())

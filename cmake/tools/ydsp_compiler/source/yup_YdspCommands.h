@@ -21,13 +21,20 @@
 
 #pragma once
 
-namespace yup
+#include <yup_dsp_jit/yup_dsp_jit.h>
+
+struct YdspScheduleChoice
 {
-class File;
-class var;
-class YdspCompiler;
-class YdspExecutionReport;
-} // namespace yup
+    const char* name;
+    yup::YdspLoopSchedule schedule;
+};
+
+inline constexpr YdspScheduleChoice ydspSchedules[] {
+    { "automatic", yup::YdspLoopSchedule::automatic },
+    { "natural", yup::YdspLoopSchedule::natural },
+    { "latency", yup::YdspLoopSchedule::latency },
+    { "pressure", yup::YdspLoopSchedule::pressure }
+};
 
 /** Serializes the optimized kernels for graph inspection and C11 generation. */
 yup::var describeYdspExecution (const yup::YdspExecutionReport& report);

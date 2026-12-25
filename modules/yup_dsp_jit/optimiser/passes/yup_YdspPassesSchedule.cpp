@@ -429,6 +429,7 @@ bool scheduleRegion (YdspIrFunction& fn,
                      const std::vector<std::optional<int64_t>>& globalIntConstants,
                      const std::vector<char>& usedInOtherBlock,
                      const std::vector<char>& nonUnrolledInductions,
+                     YdspLoopSchedule policy,
                      ScheduleWorkspace& ws)
 {
     if (regionEnd <= regionStart + 1)
@@ -834,8 +835,8 @@ bool scheduleRegion (YdspIrFunction& fn,
         if (! anyReadyNow)
             currentCycle = minEarliest;
 
-        const bool fpHigh = liveFp >= softFpLimit;
-        const bool gpHigh = liveGp >= softGpLimit;
+        const bool fpHigh = policy == YdspLoopSchedule::pressure || (policy != YdspLoopSchedule::latency && liveFp >= softFpLimit);
+        const bool gpHigh = policy == YdspLoopSchedule::pressure || (policy != YdspLoopSchedule::latency && liveGp >= softGpLimit);
         const bool highPressure = fpHigh || gpHigh;
 
         struct CandidateScore
@@ -1003,7 +1004,7 @@ bool scheduleRegion (YdspIrFunction& fn,
 
 bool YdspOptimizer::scheduleInstructions (YdspIrFunction& fn)
 {
-    if (fn.blocks.empty())
+    if (fn.blocks.empty() || loopSchedule == YdspLoopSchedule::natural)
         return false;
 
     const auto valueTypes = resolveValueTypes (fn);
@@ -1271,6 +1272,7 @@ bool YdspOptimizer::scheduleInstructions (YdspIrFunction& fn)
                                            globalIntConstants,
                                            usedInOtherBlock,
                                            nonUnrolledInductions,
+                                           loopSchedule,
                                            workspace);
             }
 

@@ -20,7 +20,6 @@
 */
 
 #include "yup_YdspCommands.h"
-#include <yup_dsp_jit/yup_dsp_jit.h>
 
 #include <iostream>
 
@@ -53,6 +52,7 @@ int runYdspGenerateCommand (int argc, char** argv)
     File dependencyFile;
     String mainOverride;
     YdspGenerateOptions options;
+    const auto* schedule = std::begin (ydspSchedules);
 
     for (int i = 2; i < argc; ++i)
     {
@@ -69,6 +69,17 @@ int runYdspGenerateCommand (int argc, char** argv)
             options.lineDirectives = false;
         else if (argument == "--optimization-report")
             options.emitOptimizationReport = true;
+        else if (argument == "--loop-schedule")
+        {
+            const String name = hasValue ? argv[++i] : "";
+            schedule = std::find_if (std::begin (ydspSchedules), std::end (ydspSchedules), [&] (const auto& item) { return name == item.name; });
+            if (schedule == std::end (ydspSchedules))
+            {
+                std::cerr << "Unknown --loop-schedule: " << name << "\n";
+                return 2;
+            }
+            options.loopSchedule = schedule->schedule;
+        }
         else if (argument == "--c11-target")
         {
             const String target = hasValue ? argv[++i] : "";
@@ -148,6 +159,7 @@ int runYdspGenerateCommand (int argc, char** argv)
         for (const auto& reason : report.rejectedTransforms)
             rejected.add (reason);
         const auto output = var::object ({ { "target", report.selectedMicroarchitecture },
+                                          { "loopSchedule", schedule->name },
                                           { "fastMath", report.fastMath },
                                           { "vectorWidth", report.vectorWidth },
                                           { "vectorizationEnabled", report.vectorizationEnabled },

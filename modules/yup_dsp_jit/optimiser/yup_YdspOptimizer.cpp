@@ -516,8 +516,105 @@ bool mirrorTapHistory (YdspIrFunction& fn)
     return true;
 }
 
+// Four consecutive outputs can share a tap without changing the order of
+// any sum. Leave short tails, unaligned cursors and forward overlap to the
+// original one-sample loop.
+void widenFirSamples (YdspIrFunction& fn, const std::vector<YdspIrInst>& taps, int n)
+{
+    using Op = YdspIrOp;
+    if (fn.blocks.size() != 6 || fn.loops.size() != 2 || ! fn.loops[0].unrolled
+        || fn.loops[1].headerBlock != 1 || fn.loops[1].exitBlock != 5 || fn.loops[1].bound.kind != YdspLoopBoundKind::blockSize
+        || fn.blocks[0].term != YdspIrTerm::fallthrough || fn.blocks[2].term != YdspIrTerm::fallthrough
+        || ! fn.blocks[3].insts.empty() || fn.blocks[3].term != YdspIrTerm::fallthrough
+        || fn.blocks[4].term != YdspIrTerm::branch || fn.blocks[4].termTarget != 1)
+        return;
+
+    auto& entry = fn.blocks[0].insts;
+    auto& header = fn.blocks[1];
+    const auto& step = fn.blocks[4].insts;
+    const int index = fn.loops[1].induction, cursor = taps[1].a;
+    if (header.term != YdspIrTerm::branchIf || header.termTarget != 2 || header.termTarget2 != 5
+        || header.insts.size() != 1 || header.insts[0].op != Op::ltI || header.insts[0].a != index
+        || header.termCond != header.insts[0].result || fn.blocks[5].term != YdspIrTerm::fallthrough
+        || fn.valueTypes[cursor] != YdspValueType::int32Type || taps[0].a != index
+        || step.size() != 6 || step[0].op != Op::addI || step[0].a != cursor
+        || step[1].op != Op::andI || step[1].a != step[0].result || step[1].b != taps[6].b
+        || step[2].op != Op::storeOutput || step[2].a != index || step[2].b != taps[2].result
+        || step[3].op != Op::addI || step[3].a != index || step[3].b != step[0].b
+        || step[4].op != Op::movI || step[4].a != step[1].result || step[4].result != cursor
+        || step[5].op != Op::movI || step[5].a != step[3].result || step[5].result != index
+        || fn.blocks[5].insts.size() != 1 || fn.blocks[5].insts[0].op != Op::storeStateI || fn.blocks[5].insts[0].a != cursor
+        || std::none_of (entry.begin(), entry.end(), [&] (const auto& op)
+        { return op.op == Op::constI && op.result == step[0].b && op.ivalue == 1; }))
+        return;
+
+    constexpr auto integer = YdspValueType::int32Type;
+    constexpr auto address = YdspValueType::int64Type;
+    constexpr auto flag = YdspValueType::boolType;
+    constexpr auto real = YdspValueType::float32Type;
+    const auto emit = [&] (auto& out, Op op, YdspValueType type, int a = -1, int b = -1, int slot = -1, int literal = 0)
+    {
+        const int result = static_cast<int> (fn.valueTypes.size());
+        fn.valueTypes.push_back (type);
+        fn.valueLanes.push_back (type == real ? 4 : 1);
+        out.push_back (YdspIrInst { op, result, a, b, -1, slot, 0.0, literal });
+        return result;
+    };
+    const int input = emit (entry, Op::loadInputAddress, address, -1, -1, taps[0].memIndex);
+    const int output = emit (entry, Op::loadOutputAddress, address, -1, -1, step[2].memIndex);
+    const int distance = emit (entry, Op::subI, address, output, input);
+    const int lastByte = emit (entry, Op::constI, address, -1, -1, -1, 4 * sizeof (float) - 1);
+    const int safe = emit (entry, Op::orB, flag, emit (entry, Op::eqI, flag, input, output), emit (entry, Op::ltUI, flag, lastByte, distance));
+    const int four = emit (entry, Op::constI, integer, -1, -1, -1, 4);
+    const int three = emit (entry, Op::constI, integer, -1, -1, -1, 3);
+    const int zero = emit (entry, Op::constI, integer);
+    const int aligned = emit (entry, Op::eqI, flag, emit (entry, Op::andI, integer, cursor, three), zero);
+    const int limit = emit (entry, Op::subI, integer, header.insts[0].b, three);
+    const int end = emit (entry, Op::selectB, integer, emit (entry, Op::andB, flag, aligned, safe), limit);
+    entry.back().c = zero;
+
+    YdspIrBlock check, body;
+    check.term = YdspIrTerm::branchIf;
+    check.termCond = emit (check.insts, Op::ltI, flag, index, end);
+    check.termTarget = 2;
+    check.termTarget2 = 3;
+    auto& hot = body.insts;
+    const int base = taps[1].memIndex;
+    const int samples = emit (hot, Op::loadInput, real, index, -1, taps[0].memIndex);
+    // Write only the upper copy until the oldest taps have read the lower one.
+    hot.push_back ({ Op::storeStateArrayF, -1, cursor, samples, -1, base + n });
+    int sum = emit (entry, Op::vsplat, real, taps[2].a);
+    for (int i = 0; i < n; ++i)
+    {
+        const int weight = emit (entry, Op::vsplat, real, taps[4 + 8 * i].result);
+        const int window = i == 0 ? samples : emit (hot, Op::loadStateArrayF, real, cursor, -1, base + n - i);
+        const int product = emit (hot, Op::mulF, real, weight, window);
+        sum = emit (hot, Op::addF, real, sum, product);
+    }
+    hot.push_back ({ Op::storeStateArrayF, -1, cursor, samples, -1, base });
+    hot.push_back ({ Op::storeOutput, -1, index, sum, -1, step[2].memIndex });
+    const int next = emit (hot, Op::addI, integer, cursor, four);
+    hot.push_back ({ Op::andI, cursor, next, step[1].b });
+    hot.push_back ({ Op::addI, index, index, four });
+    body.term = YdspIrTerm::branch;
+    body.termTarget = 1;
+
+    header.termTarget += 2;
+    header.termTarget2 += 2;
+    fn.blocks[4].termTarget += 2;
+    for (auto& loop : fn.loops)
+    {
+        loop.headerBlock += 2;
+        loop.exitBlock += 2;
+    }
+    fn.blocks.insert (fn.blocks.begin() + 1, 2, YdspIrBlock {});
+    fn.blocks[1] = std::move (check);
+    fn.blocks[2] = std::move (body);
+    fn.loops.push_back ({ 2, 1, 3, index, { YdspLoopBoundKind::blockSize, 0 } });
+}
+
 // Reverse each group of weights once, then read the mirrored history in
-// ascending address order. Only the taps are parallel, never the samples.
+// ascending address order.
 bool packFirTaps (YdspIrFunction& fn)
 {
     using Op = YdspIrOp;
@@ -635,10 +732,12 @@ bool packFirTaps (YdspIrFunction& fn)
         else
             hot.push_back ({ Op::movF, acc, ordered });
         hot.insert (hot.end(), ops.begin() + 3 + 8 * n, ops.end());
-        ops = std::move (hot);
+        ops.swap (hot);
         fn.float32ArrayElements += n;
         fn.vectorized = true;
         fn.vectorWidth = 4;
+        if (! fn.fastMath && fn.blocks.size() > 2 && &block == &fn.blocks[2] && hot.size() == static_cast<size_t> (3 + 8 * n))
+            widenFirSamples (fn, hot, n);
         return true;
     }
     return false;

@@ -1268,8 +1268,15 @@ TEST_F (YdspFastMathTests, StrictBoundedTrigUsesPackedFmaOnlyWhenAvailable)
             { Op::sinF, 3, 2 },
             { Op::cosF, 4, 2 }
         };
+        auto sineOnly = fn;
+        sineOnly.blocks.front().insts.pop_back();
+        ASSERT_TRUE (optimizer.lowerStrictVectorTranscendentals (sineOnly));
+        EXPECT_EQ (packedFma ? 0 : 1, countInst (sineOnly, Op::selectB));
+        verifyVectorLanesWellFormed (sineOnly, 4);
+
         ASSERT_TRUE (optimizer.lowerStrictVectorTranscendentals (fn));
         EXPECT_EQ (1, countInst (fn, Op::rintF));
+        EXPECT_EQ (2, countInst (fn, Op::selectB));
         EXPECT_EQ (packedFma, countInst (fn, Op::fmaF) > 0);
         EXPECT_EQ (packedFma, countInst (fn, Op::fmsubF) > 0);
         verifyVectorLanesWellFormed (fn, 4);
@@ -1281,6 +1288,8 @@ TEST_F (YdspFastMathTests, StrictWrappedTrigKeepsOneUlpAcrossQuadrants)
     std::vector<float> input;
     for (int i = 0; i < 65536; ++i)
         input.push_back (static_cast<float> (i) / 65536.0f);
+    for (uint32 bits = std::bit_cast<uint32> (0x1p-22f); bits < std::bit_cast<uint32> (1.0f); bits += 8191)
+        input.push_back (std::bit_cast<float> (bits));
     for (int i = 1; i <= 81; ++i)
     {
         const auto phase = static_cast<float> (i * MathConstants<double>::pi / 256.0);
@@ -1307,12 +1316,16 @@ TEST_F (YdspFastMathTests, LowerStrictVectorTranscendentalsPreservesOneUlpOnTanh
     YdspOptimizer optimizer (diagnostics);
     optimizer.setTargetHasVectorMath (true);
 
-    // 1. Widened strict tanh lowers unconditionally (<= 1 ULP across all float32).
+    // 1. The small-argument correction needs no division.
+    for (const bool packedFma : { false, true })
     {
         auto fn = makeUnaryFunction (YdspIrOp::tanhF, YdspValueType::float32Type, 4, false);
         fn.vectorMathEnabled = true;
+        fn.packedFmaAvailable = packedFma;
         EXPECT_TRUE (optimizer.lowerStrictVectorTranscendentals (fn));
         EXPECT_EQ (0, countInst (fn, YdspIrOp::tanhF));
+        EXPECT_EQ (1, countInst (fn, YdspIrOp::divF));
+        EXPECT_EQ (packedFma, countInst (fn, YdspIrOp::fmaF) > 0);
         verifyVectorLanesWellFormed (fn, 4);
     }
 
@@ -1400,10 +1413,20 @@ TEST_F (YdspFastMathTests, LowerStrictVectorTranscendentalsPreservesOneUlpOnTanh
     auto& graph = *graphOwner;
 
     std::vector<float> input;
-    for (int i = -1200; i <= 1200; ++i)
-        input.push_back (static_cast<float> (i) * 0.01f);
     input.push_back (-0.0f);
     input.push_back (std::numeric_limits<float>::quiet_NaN());
+    input.push_back (std::numeric_limits<float>::infinity());
+    input.push_back (-std::numeric_limits<float>::infinity());
+    for (const float edge : { -9.5f, -0.625f, 0.625f, 9.5f })
+    {
+        input.push_back (std::nextafter (edge, 0.0f));
+        input.push_back (edge);
+        input.push_back (std::nextafter (edge, 2.0f * edge));
+    }
+    for (uint32 bits = std::bit_cast<uint32> (0x1p-14f); bits < std::bit_cast<uint32> (9.5f); bits += 8191)
+        input.push_back (std::bit_cast<float> (bits));
+    for (int i = -1200; i <= 1200; ++i)
+        input.push_back (static_cast<float> (i) * 0.01f);
 
     ASSERT_TRUE (graph.prepare (48000.0, static_cast<int> (input.size())).wasOk());
     std::vector<float> output (input.size(), 0.0f);

@@ -75,6 +75,12 @@
 #define YDSP_KERNEL_HAS_FMA 1
 #include <arm_neon.h>
 
+#if defined(__has_builtin)
+#if __has_builtin (__builtin_elementwise_minimum) && __has_builtin (__builtin_elementwise_maximum)
+#define YDSP_KERNEL_HAS_IEEE_MINMAX 1
+#endif
+#endif
+
 #elif defined(__wasm_simd128__)
 #define YDSP_KERNEL_SIMD_WASM 1
 #include <wasm_simd128.h>
@@ -316,8 +322,13 @@ static inline double ydsp_min_f64 (double a, double b) { return a < b ? a : b; }
 static inline double ydsp_max_f64 (double a, double b) { return a > b ? a : b; }
 #elif YDSP_KERNEL_SIMD_NEON
 // As fmin / fmax: a NaN when either is one, and -0 below +0.
+#if defined(YDSP_KERNEL_HAS_IEEE_MINMAX)
+static inline float ydsp_min_f32 (float a, float b) { return __builtin_elementwise_minimum (a, b); }
+static inline float ydsp_max_f32 (float a, float b) { return __builtin_elementwise_maximum (a, b); }
+#else
 static inline float ydsp_min_f32 (float a, float b) { return vget_lane_f32 (vmin_f32 (vdup_n_f32 (a), vdup_n_f32 (b)), 0); }
 static inline float ydsp_max_f32 (float a, float b) { return vget_lane_f32 (vmax_f32 (vdup_n_f32 (a), vdup_n_f32 (b)), 0); }
+#endif
 static inline double ydsp_min_f64 (double a, double b) { return vget_lane_f64 (vmin_f64 (vdup_n_f64 (a), vdup_n_f64 (b)), 0); }
 static inline double ydsp_max_f64 (double a, double b) { return vget_lane_f64 (vmax_f64 (vdup_n_f64 (a), vdup_n_f64 (b)), 0); }
 #else

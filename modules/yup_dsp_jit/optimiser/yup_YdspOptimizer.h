@@ -77,6 +77,9 @@ public:
     */
     void setVectorWidth (int width) noexcept { vectorWidth = width; }
 
+    /** Select the loop schedule within the transforms enabled for this target. */
+    void setLoopSchedule (YdspLoopSchedule schedule) noexcept { loopSchedule = schedule; }
+
     /** Enables the constant-trip-count loop unroller (off by default).
 
         Trading code size for branches is only the right trade where the code is
@@ -548,6 +551,8 @@ public:
         native call per iteration and 64 copied instructions. A conservative
         liveness estimate permits at most two vectors and eight scalar values
         across the call. Scalar calls and targets without vector math stay rolled.
+        Short four-lane phase and sine bodies on packed FMA targets can instead
+        run two iterations per branch, keeping the original accumulation order.
     */
     void fullyUnrollBoundedLoops (YdspIrFunction& fn);
 
@@ -577,9 +582,10 @@ public:
 
     /** Rewrites `t = a * b; r = t + c` into `r = fma (a, b, c)`.
 
-        Only where the multiply is read by nothing but the add, is defined
-        exactly once, and can be moved down to the add's position without any
-        of its operands having changed in between. Handles scalar float32 and
+        The product must be defined once and both factors must still be
+        available at the add. Normally the add is the only reader. In fast
+        math a scalar feedback stage can also fuse a product read by a
+        second scaling operation, which retains the rounded product. Handles
         packed float32 when the target has a packed FMA instruction.
 
         When both of the add's operands are such multiplies, only one can be
@@ -676,6 +682,7 @@ private:
     bool tracingEnabled = false;
     bool vectorizationEnabled = false;
     int vectorWidth = YdspVectorizer::vectorWidth;
+    YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
     bool unrollingEnabled = false;
     bool tapMirroringEnabled = false;
     bool largeStateLocalityEnabled = false;
