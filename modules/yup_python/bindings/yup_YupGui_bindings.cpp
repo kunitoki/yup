@@ -471,7 +471,9 @@ void registerYupGuiBindings (py::module_& m)
         .value ("left", FocusMove::left)
         .value ("right", FocusMove::right)
         .value ("up", FocusMove::up)
-        .value ("down", FocusMove::down);
+        .value ("down", FocusMove::down)
+        .value ("first", FocusMove::first)
+        .value ("last", FocusMove::last);
 
     py::enum_<FocusDirection> (m, "FocusDirection")
         .value ("inherit", FocusDirection::inherit)
@@ -835,7 +837,6 @@ void registerYupGuiBindings (py::module_& m)
         .def ("setSpatialNavigationEnabled", &Component::setSpatialNavigationEnabled)
         .def ("isSpatialNavigationEnabled", &Component::isSpatialNavigationEnabled)
         .def ("moveKeyboardFocus", &Component::moveKeyboardFocus)
-        .def ("enterKeyboardFocus", &Component::enterKeyboardFocus, "backwards"_a = false)
         .def ("setClickingGrabFocus", &Component::setClickingGrabFocus)
         .def ("getClickingGrabFocus", &Component::getClickingGrabFocus)
         .def ("takeKeyboardFocus", py::overload_cast<>(&Component::takeKeyboardFocus))

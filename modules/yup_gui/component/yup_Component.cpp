@@ -1894,20 +1894,6 @@ bool Component::isFocusBoundary() const
     return parentComponent == nullptr || (peer != nullptr && &peer->getFocusBoundary() == this);
 }
 
-bool Component::enterKeyboardFocus (bool backwards)
-{
-    if (getNativeComponent() == nullptr)
-        return false;
-
-    if (auto* target = findKeyboardFocusEntry (backwards))
-    {
-        target->takeKeyboardFocus (FocusChangeType::focusChangedByTraversal);
-        return true;
-    }
-
-    return false;
-}
-
 bool Component::moveKeyboardFocus (FocusMove move)
 {
     auto* peer = getNativeComponent();
@@ -1921,18 +1907,21 @@ bool Component::moveKeyboardFocus (FocusMove move)
     auto* root = getTopLevelComponent();
     const bool handOff = sequential && peer->isEmbedded() && root == &boundary;
 
-    if (! focusIsWithin (this, focused) || ! focusIsWithin (&boundary, focused))
+    const bool entry = move == FocusMove::first || move == FocusMove::last;
+    auto* anchor = entry ? this : focused;
+    if (! entry && (! focusIsWithin (this, focused) || ! focusIsWithin (&boundary, focused)))
     {
         if (! sequential)
             return false;
 
-        if (enterKeyboardFocus (backwards))
-            return true;
+        anchor = this;
+        move = backwards ? FocusMove::last : FocusMove::first;
     }
-    else if (auto* target = focused->findKeyboardFocusTarget (move, ! handOff))
+
+    if (auto* target = anchor->findKeyboardFocusTarget (move, ! handOff))
     {
-        if (target != focused)
-            target->takeKeyboardFocus (sequential ? FocusChangeType::focusChangedByTraversal : FocusChangeType::focusChangedByDirection);
+        if (target != focused || entry)
+            target->takeKeyboardFocus (sequential || entry ? FocusChangeType::focusChangedByTraversal : FocusChangeType::focusChangedByDirection);
 
         return true;
     }

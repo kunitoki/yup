@@ -72,7 +72,7 @@ struct Search
             std::vector<Stop> children;
             if (child->isFocusGroup() && ! focusIsWithin (child, anchor))
             {
-                target = child->findKeyboardFocusEntry (backwards);
+                target = child->findKeyboardFocusTarget (backwards ? FocusMove::last : FocusMove::first);
             }
             else
             {
@@ -133,7 +133,7 @@ struct Search
             if (replacing && i > 0)
             {
                 const auto& previous = stops[i - 1];
-                return previous.visual->isFocusGroup() ? previous.visual->findKeyboardFocusEntry (true) : previous.target;
+                return previous.visual->isFocusGroup() ? previous.visual->findKeyboardFocusTarget (FocusMove::last) : previous.target;
             }
 
             if (wrap && stops.size() > 1)
@@ -207,6 +207,9 @@ Component* Component::findKeyboardFocusEntry (bool backwards) const
 
 Component* Component::findKeyboardFocusTarget (FocusMove move, bool wrap) const
 {
+    if (move == FocusMove::first || move == FocusMove::last)
+        return findKeyboardFocusEntry (move == FocusMove::last);
+
     if (! isShowing() || ! isEnabled())
         return nullptr;
 

@@ -484,7 +484,7 @@ private:
                     return;
                 resized();
             }
-            if (! stale() && hadFocus && ! enterKeyboardFocus() && ! stale() && getParentComponent() != nullptr)
+            if (! stale() && hadFocus && ! moveKeyboardFocus (FocusMove::first) && ! stale() && getParentComponent() != nullptr)
                 getParentComponent()->takeKeyboardFocus();
             if (stale())
                 return;

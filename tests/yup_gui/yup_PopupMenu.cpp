@@ -1218,7 +1218,7 @@ TEST_F (PopupMenuTest, TabReachesCustomControlsWithoutSelectingAMenuItem)
     menu->show ([] (int) {});
 
     EXPECT_FALSE (menu->keyDown (KeyPress (KeyPress::tabKey), {}));
-    EXPECT_EQ (target, menu->findKeyboardFocusEntry());
+    EXPECT_EQ (target, menu->findKeyboardFocusTarget (FocusMove::first));
     EXPECT_TRUE (menu->isBeingShown());
     menu->dismiss();
 }

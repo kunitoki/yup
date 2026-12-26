@@ -532,7 +532,7 @@ void DialogWindow::close()
     if (auto* focus = std::exchange (focusToRestore, {}).get(); focus != nullptr && focus->isShowing() && focus->isEnabled() && focus->getWantsKeyboardFocus())
         focus->takeKeyboardFocus (FocusChangeType::focusRestored);
     else if (restoreParent != nullptr)
-        restoreParent->enterKeyboardFocus();
+        restoreParent->moveKeyboardFocus (FocusMove::first);
 
     std::erase_if (activeDialogWindows, [this] (const Ptr& dialog)
     {

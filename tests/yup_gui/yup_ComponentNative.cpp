@@ -1027,7 +1027,7 @@ TEST_F (ComponentNativeFocusTests, GroupRemembersTheLastMemberUntilItBecomesUnav
     EXPECT_TRUE (recorder.moveKeyboardFocus (FocusMove::next));
     EXPECT_TRUE (second.hasKeyboardFocus());
     second.setVisible (false);
-    EXPECT_EQ (&first, group.findKeyboardFocusEntry());
+    EXPECT_EQ (&first, group.findKeyboardFocusTarget (FocusMove::first));
 }
 
 TEST_F (ComponentNativeFocusTests, ReentrantFocusRequestWinsAndNotifiesOnce)

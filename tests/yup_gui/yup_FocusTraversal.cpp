@@ -49,7 +49,7 @@ protected:
         for (const bool backwards : { false, true })
         {
             const auto move = backwards ? FocusMove::previous : FocusMove::next;
-            auto* first = root.findKeyboardFocusEntry (backwards);
+            auto* first = root.findKeyboardFocusTarget (backwards ? FocusMove::last : FocusMove::first);
             auto* current = first;
             for (size_t i = 0; i < order.size(); ++i)
             {
@@ -155,8 +155,8 @@ TEST_F (FocusTraversalTests, ReplacementPrefersNextThenPreviousWithoutLeavingMod
     add (modal, after, 60, 0);
     ComponentTestHelper<Component>::attachMockNative (root);
     root.getNativeComponent()->setFocusBoundary (modal, true);
-    EXPECT_EQ (&before, root.findKeyboardFocusEntry());
-    EXPECT_EQ (&after, root.findKeyboardFocusEntry (true));
+    EXPECT_EQ (&before, root.findKeyboardFocusTarget (FocusMove::first));
+    EXPECT_EQ (&after, root.findKeyboardFocusTarget (FocusMove::last));
     EXPECT_EQ (nullptr, outside.findKeyboardFocusTarget (FocusMove::next));
     EXPECT_EQ (&before, after.findKeyboardFocusTarget (FocusMove::next, true));
 
@@ -230,10 +230,14 @@ TEST_F (FocusTraversalTests, EmbeddedBoundariesOfferBothDirectionsWithoutWrappin
         return backwards;
     };
 
-    EXPECT_TRUE (root.enterKeyboardFocus (true));
+    root.takeKeyboardFocus();
+    EXPECT_TRUE (root.hasKeyboardFocus());
+    EXPECT_TRUE (root.moveKeyboardFocus (FocusMove::first));
+    EXPECT_TRUE (first.hasKeyboardFocus());
+    EXPECT_TRUE (root.moveKeyboardFocus (FocusMove::last));
     EXPECT_FALSE (root.moveKeyboardFocus (FocusMove::next));
     EXPECT_TRUE (last.hasKeyboardFocus());
-    EXPECT_TRUE (root.enterKeyboardFocus());
+    EXPECT_TRUE (root.moveKeyboardFocus (FocusMove::first));
     EXPECT_TRUE (first.hasKeyboardFocus());
     EXPECT_TRUE (root.moveKeyboardFocus (FocusMove::previous));
     EXPECT_EQ ((std::vector<bool> { false, true }), exits);

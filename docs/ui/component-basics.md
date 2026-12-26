@@ -948,10 +948,19 @@ the top down. The direction within a row is inherited from the container
 and defaults to left to right. Setting the order on a container moves its
 whole subtree; skipping the container itself does not skip its children.
 
-`moveKeyboardFocus` starts at the focused member of the subtree, or enters
-it if focus is elsewhere. To preview a move without taking focus, call
-`findKeyboardFocusTarget` on the starting control, or `findKeyboardFocusEntry`
-on a container to find its first or last stop.
+Use `nameField.takeKeyboardFocus()` to focus that exact control. It never
+chooses a child. Use `form.moveKeyboardFocus(...)` to navigate instead:
+
+- `FocusMove::first` or `last` starts at the corresponding Tab stop inside
+  the form, regardless of where focus is now. Groups remember their last member.
+- `FocusMove::next` or `previous` moves from the focused control in Tab order.
+  If focus is outside the form, navigation starts at its first or last stop.
+- `FocusMove::left`, `right`, `up` or `down` requires focus inside the form.
+
+To look up a destination without changing focus, call
+`form.findKeyboardFocusTarget (yup::FocusMove::first)` for the first stop,
+or `nameField.findKeyboardFocusTarget (yup::FocusMove::next)` for the stop
+after `nameField`. Relative lookups start at the caller, not the focused control.
 
 ```cpp
 toolbar.setFocusGroup (true);
@@ -990,9 +999,11 @@ embedded.onFocusTraversalExit = [&host] (bool backwards)
 ```
 
 Return `true` only if the host accepted the transfer. Otherwise focus stays
-put. When the host tabs back into the embedded window, call
-`embedded.enterKeyboardFocus (backwards)` with `false` to enter at the
-first stop or `true` to enter at the last.
+put. When the host tabs back into the embedded window, use:
+
+```cpp
+embedded.moveKeyboardFocus (backwards ? yup::FocusMove::last : yup::FocusMove::first);
+```
 
 ### Observing keyboard focus
 
