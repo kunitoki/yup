@@ -30,15 +30,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed negative duration labels, empty time-format output and explicit empty translations.
 - Fixed case-sensitive property copies, circular fallbacks, duplicate string-pair comparisons and oversized `StringArray` ranges.
 - Fixed container range overflow, removal by stored reference, ownership errors in `OwnedArray` and `ReferenceCountedArray`, and `NamedValueSet` equality with repeated names.
+- CMake: `bundledResources` in module declarations embeds files and folders in a generated header. YDSP uses it for its standard library and C11 support headers.
 - Fixed `SystemStats::setEnvironmentVariable` and `removeEnvironmentVariable` returning `false` on success and `true` on failure on POSIX.
 - Fixed failed stream writes and truncated binary archives reporting success, UTF-8 input truncation, negative subregion seeks and negative `SparseSet` indices.
 - Fixed stalled stream skips and ZIP searches on non-archive input, ignored nested binary write failures and stale values when loading optionals, maps and sets.
 - Fixed failed file replacements overwriting existing data, short stream reads, invalid seeks and buffering of non-seekable sources.
 - Fixed `MemoryBlock` moves, range clipping and hex parsing, and corrected fixed-array and JSON `var` deserialization.
-
-### DSP
-
-- `FFTProcessor` now supports power-of-two transforms up to 1,048,576 samples.
 
 ### Graphics
 
@@ -51,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed `Graphics::SavedState` losing restores on move assignment or popping an unsaved state when constructed directly. Fixed singular clip queries, empty fitted draws, invalid layer sizes and false success from `commitToImage()`.
 - Fixed recursive `Scene` destruction callbacks releasing entities twice and attachment callbacks invalidating node references.
 - **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.
+- The YDSP demo pairs 13 instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
 
 ### UI
 
@@ -83,9 +81,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed lost seeks and loop position overflow in `MemoryAudioSource`, and dropped samples when `ResamplingAudioSource` grows its buffer.
 - Fixed `Synthesiser` dispatching MIDI outside the render region, releasing held notes on sostenuto release and clearing sustain on unrelated channels.
 
+### DSP
+
+- `FFTProcessor` now supports power-of-two transforms up to 1,048,576 samples.
+- YDSP: import built-in `std.*` modules for math, synthesis, MIDI and convolution without copying example files or editing project manifests.
+- YDSP: retain explicitly marked scalar and array state across compatible hot reloads in the player, graphics editor and embedded hosts.
+- YDSP: regenerate bundles and C11 patches for language 5, runtime and native ABI 3, kernel ABI 2 and codegen revision 15. Check compatibility with `yup_dsp_compiler --version` and `--inspect`. Saving to the same path now replaces the previous bundle.
+- YDSP: use scoped integer enums in `match`, fixed float vectors with `dot`, `wrapIndex` and `clampIndex`, generic floating-point functions, overloads, nested structs and tuple results, `static if` and bounded `static for`. Specialize processors and graphs by primitive type, integer dimensions and routing expressions.
+- YDSP: pass scalar-field structs by value and fixed state arrays or slices as read-only views. Build causal feedback across subgraphs, per voice or after mixing, with `~` or delayed stream connections. The sample library adds range mapping, peak following, soft-knee compression, wavetable playback and adjustable sampler loop regions. The Shaker instrument demonstrates seeded noise, slew limiting, saturation and equal-power panning.
+- YDSP: expose node ports directly and use parallel `_` pass-throughs in graph algebra. Nest compatible voice banks, combine voice meters with `peak` or `sum`, track voice identity, bind sample banks from planar channel pointers or `AudioBuffer` through `YdspAudioGraph` or `YdspProcessor` and route custom typed events. Read host tempo, playback and recording state, loop points, time signature, bar count and sample-accurate timeline and bar positions. Use `fft` and `ifft` on real frames with prepared `FFTProcessor` plans.
+- YDSP: schedule and cancel events from patches and hosts, handle bounded SysEx and UMP packets, target overlapping notes by `noteId`, change transport mid-block and use mixed-rate voice banks and feedback. Automate oversampled nodes at host-frame offsets, package project samples in version 4 bundles, apply short FIR responses, inspect graphs and C11 generation reports, replay offline renders with transport and use definitions, references and signature help in the editor. Browser hosts must prepare kernels in the rendering realm before playback.
+- YDSP: corrected explicit `fma` rounding without hardware FMA, fixed processor selection in imported graph algebra, and initialized every repeated processor instance. Corrected fast `pow` on negative bases with integral exponents and extended multiplication chains through the tenth power.
+- YDSP: opt into eight-lane C11 kernels with `C11_TARGET avx2` for x86-64 CPUs with AVX2 and FMA. Native and Wasm kernels inline `copysign`. Faster strict SIMD `sin` and `cos` for wrapped phases and paired scalar calls in the native JIT. On ARM64, state array elements at constant indices cost less after long delay lines. Both math modes skip per-sample updates for settled crossfade controls, including on Wasm. With `fastMath`, JIT and generated C11 use a faster bounded sine, reuse interleaved scalar and SIMD `sin`/`cos` pairs, and preserve rounding through scaled delay calculations feeding `floor`. Fixed imported constants and block-dependent feedback rounding.
+- YDSP: filter cascades run four stages at once, loops over `array[i + N]` and `?:` expressions that only shape an output vectorize, and `float` phasors wrapped with `fmod` skip the library call. Under `fastMath`, powers stay within a few float32 steps, and the fixed gains of mixers and decoders are combined, which can change the last bits. Fixed vector integer shifts that could fail to compile on AVX2.
+- YDSP: tune combinations of instruction scheduling, output grouping, loop fusion, unrolling and sample versus voice SIMD offline with `yup_dsp_compiler tune`. Adjacent loops can forward intermediate array elements. SIMD handles paired interleaved reads and writes and subtractive dot products. Guarded accesses avoid redundant checks, and unfused chains can reuse intermediate buffers. Faster SIMD FIR filters, and faster strict wrapped sine banks and `tanh`. Smoothed gains can use SIMD while controls move, even before a feedback filter. Native JIT and generated C11 advance delay banks together up to the next wrap. Delay matrices and fixed mixes also use SIMD on WebAssembly and on x86-64 without FMA, and WebAssembly kernels call the math functions of the C library.
+- **Breaking**: YDSP rejects patches whose mistakes it used to ignore. Rename streams, parameters and states named like a built-in constant, such as `e` or `voiceIndex`. Return a value of the declared type on every path of a function. Call functions that use `'`, `mem`, `@` or `smooth` only from the per-sample body, outside loops. Give a declared node its overrides in the declaration, not in `process =`. Remove event connections between the nodes of a voice bank and inline delays on parameter connections.
+- **Behavior change**: YDSP functions without a declared type always return `float`, so `f() / 2` is never an integer division. Graphs compensate and report the latency of processors used inline in `process =`.
+- **Behavior change**: with `fastMath`, YDSP fuses `a * b + c` only on targets that have a fused multiply-add. WebAssembly, x86-64 without FMA and `.ydsb` bundles now round the product and the sum separately, and run faster.
+- **Behavior change**: with `fastMath` off, YDSP also leaves products with a constant zero gain out of sums. This speeds up decoders, and an infinity or NaN in such an input no longer reaches the output through them.
+- YDSP: fixed wrong results with shared input and output buffers, early returns, outputs read back after a branch or loop, delay taps in branches, missing array bounds checks, calls that change a state read in the same expression, boolean constants, adjacent loops, automation of the parameters listed after one that a graph parameter drives, packed SIMD lanes, vector selections and NaN comparisons on ARM64. All-sound-off also silences the audio delayed between the nodes of a voice, `getIntOutputValue()` and `YdspProcessor` read `int` and `bool` meters, and `table[order[i]]` parses. Fixed the language server on Windows and the TX81Z, SubtractOne, ZitaReverb, ControlRateWah and Transpose examples.
+- YDSP: `YdspCompiler::validateProject()` checks a project, unsaved files included, without generating code.
+
 ### Python Bindings
 
 - Fixed script scopes and tracebacks, failed runtime replacements, lost 64-bit integers and empty arrays, and a deadlock when stopping an MCP server during a Python callback.
+
+### Build System
+
+- CI: the YUI and YDSP tools and the YUI VS Code extension are tested as jobs of Continuous Integration, so `CI result` fails when they do.
 
 ---
 

@@ -641,6 +641,128 @@ private:
 
 //==============================================================================
 
+void YdspOptimizer::mergePrivateHistories (YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    if (fn.stateArrays.size() < 2)
+        return;
+
+    const YdspValueUseCounts counts (fn);
+    std::vector<int> index (fn.valueTypes.size(), -1);
+    for (const auto& block : fn.blocks)
+        for (const auto& op : block.insts)
+            if (op.op == Op::constI && counts.definedOnce (op.result) && op.ivalue >= 0 && op.ivalue <= std::numeric_limits<int>::max())
+                index[op.result] = static_cast<int> (op.ivalue);
+
+    // Arrays of float64 use the same opcodes, and number their bases from 0 too.
+    const auto accessesFloat32Array = [&fn] (const YdspIrInst& op)
+    {
+        return (op.op == Op::loadStateArrayF || op.op == Op::storeStateArrayF)
+            && fn.valueTypes[op.result >= 0 ? op.result : op.b] == YdspValueType::float32Type;
+    };
+
+    for (size_t loopIndex = 0; loopIndex < fn.loops.size(); ++loopIndex)
+    {
+        const auto& loop = fn.loops[loopIndex];
+        if (loop.unrolled || loop.bound.kind != YdspLoopBoundKind::blockSize || loop.headerBlock < 0
+            || loop.headerBlock + 1 >= static_cast<int> (fn.blocks.size()))
+            continue;
+        auto& block = fn.blocks[loop.headerBlock + 1];
+        auto& ops = block.insts;
+        std::map<int, int> bases;
+        for (const auto& array : fn.stateArrays)
+            if (array.privateToProcess && array.startsCleared && array.type == YdspValueType::float32Type)
+                bases.emplace (array.base, array.length);
+        for (const auto& other : fn.blocks)
+            for (const auto& op : other.insts)
+                if (accessesFloat32Array (op))
+                    if (const auto it = bases.find (op.memIndex); it != bases.end()
+                        && (&other != &block || index[op.a] < 0 || index[op.a] >= it->second
+                            || fn.laneCountOf (op.result >= 0 ? op.result : op.b) != 1))
+                        bases.erase (it);
+        if (bases.size() < 2)
+            continue;
+
+        struct History
+        {
+            int load = -1, store = -1, update = -1;
+            bool valid = true;
+        };
+        std::map<int, History> cells;
+        std::vector<int> version (fn.valueTypes.size(), -1);
+        // A move copies the current definition, not the virtual register:
+        // unrolled sections can overwrite that register several times.
+        for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+        {
+            const auto& op = ops[i];
+            if (op.result >= 0)
+                version[op.result] = op.op == Op::movF ? version[op.a] : i;
+            if (! accessesFloat32Array (op) || ! bases.count (op.memIndex))
+                continue;
+            auto& cell = cells[op.memIndex + index[op.a]];
+            if (op.op == Op::loadStateArrayF)
+            {
+                cell.valid &= cell.load < 0 && cell.store < 0 && counts.definedOnce (op.result);
+                cell.load = i;
+            }
+            else
+            {
+                cell.valid &= cell.store < 0;
+                cell.store = i;
+                cell.update = version[op.b];
+            }
+        }
+
+        std::map<int, History> first;
+        std::vector<YdspIrInst> indices;
+        std::vector<bool> remove (ops.size());
+        bool changed = false;
+        for (const auto& [slot, cell] : cells)
+        {
+            if (! cell.valid || cell.load < 0 || cell.store < 0 || cell.update < 0)
+                continue;
+            auto [it, fresh] = first.emplace (cell.update, cell);
+            if (fresh)
+                continue;
+            // Keep the lowest address for promotion, but read it at the
+            // earliest use, before either history is overwritten.
+            auto& earlier = ops[jmin (it->second.load, cell.load)];
+            auto& later = ops[jmax (it->second.load, cell.load)];
+            if (cell.load < it->second.load)
+            {
+                const int id = static_cast<int> (fn.valueTypes.size());
+                fn.valueLanes.resize (fn.valueTypes.size(), 1);
+                fn.valueTypes.push_back (YdspValueType::int32Type);
+                fn.valueLanes.push_back (1);
+                indices.push_back ({ Op::constI, id, -1, -1, -1, -1, 0.0, index[later.a] });
+                index.push_back (index[later.a]);
+                earlier.a = id;
+                earlier.memIndex = later.memIndex;
+                it->second.load = cell.load;
+            }
+            later = { Op::movF, later.result, earlier.result };
+            remove[cell.store] = true;
+            changed = true;
+        }
+        if (changed)
+        {
+            size_t write = 0;
+            for (size_t i = 0; i < ops.size(); ++i)
+                if (! remove[i])
+                {
+                    if (write != i)
+                        ops[write] = std::move (ops[i]);
+                    ++write;
+                }
+            ops.resize (write);
+            ops.insert (ops.begin(), indices.begin(), indices.end());
+
+            // Look again: histories fed by the merged ones may receive identical updates now.
+            --loopIndex;
+        }
+    }
+}
+
 bool YdspOptimizer::promoteStateArrays (YdspIrFunction& fn)
 {
     // AArch64 provides 32 FP + 30 GP registers (8 callee-saved FP across calls).
@@ -659,10 +781,20 @@ bool YdspOptimizer::combineInvariantFactors (YdspIrFunction& fn)
 
     const YdspValueUseCounts counts (fn);
     std::vector<char> definedInEntry (fn.valueTypes.size(), 0);
+    std::unordered_set<int> literals, exponents;
 
     for (const auto& inst : fn.blocks.front().insts)
         if (counts.definedOnce (inst.result))
+        {
             definedInEntry[static_cast<size_t> (inst.result)] = 1;
+            if (inst.op == YdspIrOp::constF)
+                literals.insert (inst.result);
+        }
+
+    for (const auto& block : fn.blocks)
+        for (const auto& inst : block.insts)
+            if (inst.op == YdspIrOp::expF)
+                exponents.insert (inst.a);
 
     // Values this pass creates lie past the end and are never candidates.
     const auto isInvariant = [&] (int value)
@@ -706,6 +838,10 @@ bool YdspOptimizer::combineInvariantFactors (YdspIrFunction& fn)
                 const auto innerFactor = isInvariant (inner->a) ? inner->a : inner->b;
                 const auto varying = isInvariant (inner->a) ? inner->b : inner->a;
                 const auto type = fn.valueTypes[static_cast<size_t> (outer.result)];
+
+                // exp (x * literal) reduces x by the literal itself.
+                if (exponents.count (outer.result) != 0 && literals.count (outerFactor) != 0 && literals.count (innerFactor) == 0)
+                    continue;
 
                 if (! isInvariant (innerFactor) || isInvariant (varying) || varying < 0
                     || fn.valueTypes[static_cast<size_t> (innerFactor)] != type

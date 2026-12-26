@@ -1,7 +1,8 @@
 /*
   The simplest event-only processor in the corpus: takes MIDI in, shifts every
   note's pitch by a fixed number of semitones, and re-emits it directly from
-  inside the handler - no state, no process-tick logic at all.
+  inside the handler - no process-tick logic at all. A held note keeps the
+  shift it started with, so its note-off matches after the parameter moved.
 */
 
 processor Transpose {
@@ -10,12 +11,23 @@ processor Transpose {
 
     input parameter float semitones = 0.0 [[ name: "Semitones", min: -24.0, max: 24.0 ]];
 
+    // The shift of each held note, by channel and key.
+    state float heldShift[2048];
+    state int held[2048];
+
     event xposeIn (e: noteOn) {
-        emit noteOn (pitch: e.pitch + semitones, velocity: e.velocity) -> midiOut;
+        int key = e.channel * 128 + int (round (e.pitch));
+        heldShift[key] = semitones;
+        held[key] = 1;
+        emit noteOn (pitch: e.pitch + semitones, velocity: e.velocity, bendSemitones: e.bendSemitones) -> midiOut;
     }
 
     event xposeIn (e: noteOff) {
-        emit noteOff (pitch: e.pitch + semitones, velocity: e.velocity) -> midiOut;
+        int key = e.channel * 128 + int (round (e.pitch));
+        // All-sound-off clears the state before it releases the held notes: they use the current shift.
+        float shift = select (held[key] == 1, heldShift[key], semitones);
+        held[key] = 0;
+        emit noteOff (pitch: e.pitch + shift, velocity: e.velocity) -> midiOut;
     }
 
     process { }

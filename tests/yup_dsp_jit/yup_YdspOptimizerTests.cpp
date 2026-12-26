@@ -33,7 +33,7 @@ using namespace yup;
 namespace
 {
 
-std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagnostics, bool fastMath)
+std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagnostics, bool fastMath, bool vectorize = false)
 {
     YdspLexer lexer (source, diagnostics);
     auto tokens = lexer.tokenize();
@@ -50,6 +50,7 @@ std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagn
 
     YdspOptimizer optimizer (diagnostics);
     optimizer.setFastMath (fastMath);
+    optimizer.setVectorizationEnabled (vectorize);
 
     return optimizer.build (*analyzed);
 }
@@ -59,7 +60,7 @@ std::unique_ptr<YdspIrProgram> buildIr (StringRef source, YdspDiagnostics& diagn
     return buildIr (source, diagnostics, false);
 }
 
-std::unique_ptr<YdspIrProgram> buildIrWithLoopTransforms (StringRef source, YdspDiagnostics& diagnostics)
+std::unique_ptr<YdspIrProgram> buildIrWithLoopTransforms (StringRef source, YdspDiagnostics& diagnostics, bool mirrorTaps = false)
 {
     YdspLexer lexer (source, diagnostics);
     auto tokens = lexer.tokenize();
@@ -80,6 +81,7 @@ std::unique_ptr<YdspIrProgram> buildIrWithLoopTransforms (StringRef source, Ydsp
     optimizer.setVectorizationEnabled (true);
     optimizer.setVectorWidth (4);
     optimizer.setUnrollingEnabled (true);
+    optimizer.setTapMirroringEnabled (mirrorTaps);
 
     return optimizer.build (*analyzed);
 }
@@ -144,6 +146,59 @@ TEST (YdspOptimizerTests, BuildsSampleLoopIR)
     EXPECT_EQ (YdspLoopBoundKind::blockSize, fn.loops[0].bound.kind);
     EXPECT_EQ (1, countInst (fn, YdspIrOp::loadInput));
     EXPECT_EQ (1, countInst (fn, YdspIrOp::storeOutput));
+}
+
+TEST (YdspOptimizerTests, VerifierRejectsBrokenLoopsValuesAndLanes)
+{
+    YdspDiagnostics diagnostics;
+    auto program = buildIr (R"YDSP(
+        processor P { input stream x; output stream y; process { y = x * 0.5; } }
+        graph G { node p = P; input p.x; output p.y; }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    auto fn = *program->kernels.front();
+    ASSERT_TRUE (YdspOptimizer::verifyIr (fn).wasOk());
+    ASSERT_FALSE (fn.loops.empty());
+    fn.loops.front().exitBlock = fn.loops.front().headerBlock;
+    EXPECT_TRUE (YdspOptimizer::verifyIr (fn).failed());
+
+    fn = *program->kernels.front();
+    for (auto& block : fn.blocks)
+        for (auto& inst : block.insts)
+            if (inst.op == YdspIrOp::mulF)
+            {
+                fn.valueLanes.resize (fn.valueTypes.size(), 1);
+                fn.valueLanes[inst.a] = 4;
+                EXPECT_TRUE (YdspOptimizer::verifyIr (fn).failed());
+                fn.valueLanes.clear();
+                inst.a = fn.loops.front().induction;
+                EXPECT_TRUE (YdspOptimizer::verifyIr (fn).failed());
+                inst.a = static_cast<int> (fn.valueTypes.size());
+                EXPECT_TRUE (YdspOptimizer::verifyIr (fn).failed());
+                return;
+            }
+    FAIL() << "Expected a multiply in the sample loop";
+}
+
+TEST (YdspOptimizerTests, ChecksTargetCapabilitiesBeforeLowering)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.setVectorizationEnabled (true);
+    optimizer.setVectorWidth (4);
+    YdspIrFunction fn;
+    fn.valueTypes.assign (3, YdspValueType::float32Type);
+    fn.valueLanes.assign (3, 8);
+    fn.blocks.emplace_back().insts.push_back ({ YdspIrOp::mulF, 2, 0, 1 });
+    EXPECT_TRUE (optimizer.checkTarget (fn).failed());
+    optimizer.setVectorWidth (8);
+    EXPECT_TRUE (optimizer.checkTarget (fn).wasOk());
+    fn.blocks.front().insts.front().op = YdspIrOp::fmaF;
+    fn.blocks.front().insts.front().c = 0;
+    optimizer.setTargetHasPackedFusedMultiplyAdd (false);
+    EXPECT_TRUE (optimizer.checkTarget (fn).failed());
+    optimizer.setTargetHasPackedFusedMultiplyAdd (true);
+    EXPECT_TRUE (optimizer.checkTarget (fn).wasOk());
 }
 
 TEST (YdspOptimizerTests, BuildsBlockModeLoop)
@@ -458,6 +513,31 @@ TEST (YdspOptimizerTests, HoistsALoopInvariantTernaryOutOfTheSampleLoop)
     EXPECT_EQ (1, countBefore (YdspIrOp::sqrtF));
 }
 
+TEST (YdspOptimizerTests, RematerializesOnlySingleRegionBroadcasts)
+{
+    using Op = YdspIrOp;
+    YdspIrFunction fn;
+    fn.valueTypes.resize (6, YdspValueType::float32Type);
+    fn.valueLanes = { 1, 4, 4, 4, 4, 4 };
+    fn.blocks.resize (4);
+    fn.loops.resize (1);
+    fn.loops.front().headerBlock = 1;
+    fn.loops.front().exitBlock = 3;
+    fn.blocks[0].insts = { { Op::loadParam, 0, 0 }, { Op::vsplat, 1, 0 }, { Op::vsplat, 2, 0 } };
+    auto& body = fn.blocks[2];
+    body.term = YdspIrTerm::branch;
+    body.termTarget = 1;
+    body.insts = { { Op::sinF, 3, 1 }, { Op::mulF, 4, 3, 2 }, { Op::addF, 5, 4, 1 } };
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    optimizer.rematerializePostCallLeaves (fn);
+    ASSERT_EQ (4u, body.insts.size());
+    EXPECT_EQ (Op::vsplat, body.insts[1].op);
+    EXPECT_EQ (4, fn.laneCountOf (body.insts[1].result));
+    EXPECT_EQ (body.insts[1].result, body.insts[2].b);
+    EXPECT_EQ (1, body.insts.back().b);
+}
+
 TEST (YdspOptimizerTests, RematerializesConstantsBetweenCallsAndAfterTheLastCall)
 {
     YdspDiagnostics diagnostics;
@@ -641,10 +721,8 @@ TEST (YdspOptimizerTests, LoopFusionMergesAdjacentDisjointLoops)
     EXPECT_EQ (1u, fn.loops.size()) << "the two loops should have fused into one";
 }
 
-TEST (YdspOptimizerTests, LoopFusionSkipsLoopsSharingMemory)
+TEST (YdspOptimizerTests, LoopFusionForwardsTheCurrentElementButKeepsTheHistory)
 {
-    // Loop 2 reads the array loop 1 writes, so fusing would change which
-    // values it sees; the pass must leave them apart.
     YdspDiagnostics diagnostics;
 
     auto ir = buildIrWithLoopTransforms (R"YDSP(
@@ -669,7 +747,78 @@ TEST (YdspOptimizerTests, LoopFusionSkipsLoopsSharingMemory)
     ASSERT_EQ (1u, ir->kernels.size());
 
     const auto& fn = *ir->kernels[0];
-    EXPECT_EQ (2u, fn.loops.size()) << "a read-after-write dependency must block fusion";
+    EXPECT_EQ (1u, fn.loops.size());
+}
+
+TEST (YdspOptimizerTests, LoopFusionRemovesOnlyUnobservableIntermediateTraffic)
+{
+    const String patch = R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float temp[64] ATTR;
+            state float result[64];
+            process block {
+                let x = in[0];
+                for i in 0..64 { temp[i] = x; }
+                for j in 0..64 { result[j] = temp[j] + 0.25; }
+                out[0] = result[17];
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+    for (const bool persistent : { false, true })
+    {
+        YdspDiagnostics diagnostics;
+        auto ir = buildIrWithLoopTransforms (patch.replace ("ATTR", persistent ? "[[ role: persistent ]]" : ""), diagnostics);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        const auto& fn = *ir->kernels.front();
+        ASSERT_EQ (1u, fn.loops.size());
+        bool storesTemp = false;
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
+                if (inst.memIndex == 0)
+                {
+                    EXPECT_NE (YdspIrOp::loadStateArrayF, inst.op);
+                    storesTemp |= inst.op == YdspIrOp::storeStateArrayF;
+                }
+        EXPECT_EQ (persistent, storesTemp);
+    }
+}
+
+TEST (YdspOptimizerTests, LoopFusionRequiresIndependentAffineIterations)
+{
+    const String patch = R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float z[64];
+            state float w[16];
+            process block {
+                let x = in[0];
+                for i in 0..16 { z[2 * i + 1] = x + float (i); }
+                for j in 0..16 { w[j] = z[INDEX]; }
+                out[0] = w[0];
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+    for (const auto [index, expected] : { std::pair { "j * 2 + 1", 1u },
+                                          { "2 * j", 1u },
+                                          { "4 * j + 2", 1u },
+                                          { "2 * j + 33", 1u },
+                                          { "2 * j + 31", 2u },
+                                          { "4 * j + 1", 2u },
+                                          { "4 * j + 3", 2u },
+                                          { "2 * j + 3", 2u },
+                                          { "3", 2u } })
+    {
+        SCOPED_TRACE (index);
+        YdspDiagnostics diagnostics;
+        auto ir = buildIrWithLoopTransforms (patch.replace ("INDEX", index), diagnostics);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        EXPECT_EQ (expected, ir->kernels.front()->loops.size());
+    }
 }
 
 TEST (YdspOptimizerTests, LoopFusionExitsIntoItsRecordedExitBlock)
@@ -763,6 +912,96 @@ TEST (YdspOptimizerTests, LoopFusionSkipsALoopWhoseInductionDoesNotStartAtZero)
 
     const auto& fn = *ir->kernels[0];
     EXPECT_EQ (2u, fn.loops.size()) << "a non-zero second start must block fusion";
+}
+
+TEST (YdspOptimizerTests, LoopFusionKeepsStateSlotsAndTheValuesReadAfterTheLoops)
+{
+    for (const auto kind : { YdspLoopBoundKind::blockSize, YdspLoopBoundKind::blockSizeMinusConst })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+
+        YdspIrFunction fn;
+        fn.isSampleMode = false;
+        fn.valueTypes = {
+            YdspValueType::int32Type,   // 0: zero
+            YdspValueType::int32Type,   // 1: the bound of both loops
+            YdspValueType::int32Type,   // 2: one
+            YdspValueType::int32Type,   // 3: the first induction, its test and its next value
+            YdspValueType::boolType,    // 4
+            YdspValueType::int32Type,   // 5
+            YdspValueType::int32Type,   // 6: the second induction, its test and its next value
+            YdspValueType::boolType,    // 7
+            YdspValueType::int32Type,   // 8
+            YdspValueType::float32Type, // 9: the level, computed between the loops
+            YdspValueType::float32Type, // 10: what the first loop stores
+            YdspValueType::float32Type, // 11: the state the second loop reads
+            YdspValueType::float32Type  // 12: and writes back
+        };
+
+        // The state slot has the number of the second induction
+        constexpr int slot = 6;
+
+        // Entry, then header, body and exit of each loop
+        fn.blocks.resize (7);
+        fn.blocks[0].insts = {
+            { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+            { YdspIrOp::constI, 1, -1, -1, -1, -1, 0.0, 8 },
+            { YdspIrOp::constI, 2, -1, -1, -1, -1, 0.0, 1 },
+            { YdspIrOp::movI, 3, 0 }
+        };
+        fn.blocks[1].insts = { { YdspIrOp::ltI, 4, 3, 1 } };
+        fn.blocks[2].insts = {
+            { YdspIrOp::itof, 10, 3 },
+            { YdspIrOp::storeStateArrayF, -1, 3, 10, -1, 0 },
+            { YdspIrOp::addI, 5, 3, 2 },
+            { YdspIrOp::movI, 3, 5 }
+        };
+        fn.blocks[3].insts = {
+            { YdspIrOp::constF, 9, -1, -1, -1, -1, 0.5 },
+            { YdspIrOp::movI, 6, 0 }
+        };
+        fn.blocks[4].insts = { { YdspIrOp::ltI, 7, 6, 1 } };
+        fn.blocks[5].insts = {
+            { YdspIrOp::loadStateF, 11, slot },
+            { YdspIrOp::addF, 12, 11, 9 },
+            { YdspIrOp::storeStateF, -1, 12, -1, -1, slot },
+            { YdspIrOp::addI, 8, 6, 2 },
+            { YdspIrOp::movI, 6, 8 }
+        };
+        fn.blocks[6].insts = { { YdspIrOp::storeOutput, -1, 0, 9, -1, 0 } };
+
+        for (const int header : { 1, 4 })
+        {
+            auto& test = fn.blocks[static_cast<size_t> (header)];
+            test.term = YdspIrTerm::branchIf;
+            test.termCond = test.insts[0].result;
+            test.termTarget = header + 1;
+            test.termTarget2 = header + 2;
+
+            auto& body = fn.blocks[static_cast<size_t> (header + 1)];
+            body.term = YdspIrTerm::branch;
+            body.termTarget = header;
+
+            YdspIrLoop loop;
+            loop.id = static_cast<int> (fn.loops.size());
+            loop.headerBlock = header;
+            loop.exitBlock = header + 2;
+            loop.induction = test.insts[0].a;
+            loop.bound = { kind, kind == YdspLoopBoundKind::blockSize ? 0 : 4 };
+            fn.loops.push_back (loop);
+        }
+
+        optimizer.loopFusion (fn);
+
+        // `blockSize - 4` iterations may be none, and the exit still reads the level
+        EXPECT_EQ (kind == YdspLoopBoundKind::blockSize ? 1u : 2u, fn.loops.size());
+
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
+                if (inst.op == YdspIrOp::loadStateF)
+                    EXPECT_EQ (slot, inst.a);
+    }
 }
 
 //==============================================================================
@@ -950,6 +1189,160 @@ TEST (YdspOptimizerTests, ReusesIdenticalPureExpressions)
     const auto& fn = *ir->kernels[0];
     EXPECT_EQ (1, countInst (fn, YdspIrOp::mulF));
     EXPECT_EQ (1, countInst (fn, YdspIrOp::addF));
+}
+
+TEST (YdspOptimizerTests, InlinesReadOnlyArrayViewsWithTheCallersBounds)
+{
+    const auto source = R"YDSP(
+        func get (a: float[], i: int): float { return a[i]; }
+        func get (a: float, i: int): float { return a; }
+        processor P {
+            input stream in;
+            output stream out;
+            state float a[2] = { 1.0, 2.0 }, b[3] = { 4.0, 5.0, 6.0 };
+            func read (a: float[], i: int): float {
+                return get (a, i) + float (size (a));
+            }
+            process {
+                let i = int (in);
+                out = read (a, i) + read (b, i);
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (source, diagnostics);
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (2u, fn.stateArrays.size());
+    EXPECT_EQ (2, countInst (fn, YdspIrOp::loadStateArrayF));
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::storeStateArrayF));
+    YdspCCodegen::Options options;
+    options.functionName = "readViews";
+    EXPECT_TRUE (YdspCCodegen::compile (fn, options, diagnostics).isNotEmpty()) << diagnostics.toString();
+
+    YdspCompiler compiler;
+    auto result = compiler.compile (source);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    graph->prepare (48000.0, 5);
+    const float input[] { -1, 0, 1, 2, 3 };
+    float output[5] {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 5 }));
+    const float expected[] { 5, 10, 12, 11, 5 };
+    for (size_t i = 0; i < std::size (expected); ++i)
+        EXPECT_FLOAT_EQ (expected[i], output[i]) << "index " << input[i];
+}
+
+TEST (YdspOptimizerTests, AcceptsViewSizeAsAStaticLoopBound)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        func sum (a: int[]): int {
+            int total = 0;
+            for i in 0..size (a) { total += a[i]; }
+            return total;
+        }
+        processor P {
+            input stream in; output stream out;
+            state int table[8];
+            process { out = in + float (sum (table) + sum (slice (table, 2, 4))); }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_GT (countInst (fn, YdspIrOp::loadStateArrayI), 0);
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::ltUI));
+}
+
+TEST (YdspOptimizerTests, ChecksForwardedSlicesRelativeToTheirOwnBounds)
+{
+    const auto source = R"YDSP(
+        func get (a: float[], i: int): float { return a[i] + float (size (a)); }
+        func read (a: float[], i: int): float { return get (a, i); }
+        func middle (a: float[], i: int): float { return read (slice (a, 1, 2), i); }
+        processor P {
+            input stream in; output stream out;
+            state float table[] = { 1.0, 2.0, 3.0, 4.0, 5.0 };
+            process {
+                table[2] = in;
+                out = middle (slice (table, 1, 4), int (in)) + float (size (slice (table, 0, 1)));
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (1u, fn.stateArrays.size());
+    YdspCCodegen::Options options;
+    options.functionName = "readSlice";
+    EXPECT_TRUE (YdspCCodegen::compile (fn, options, diagnostics).isNotEmpty()) << diagnostics.toString();
+
+    YdspCompiler compiler;
+    auto result = compiler.compile (source);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    graph->prepare (48000.0, 4);
+    const float input[] { -1, 0.5f, 1, 2 };
+    float output[4] {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 4 }));
+    const float expected[] { 3, 3.5f, 7, 3 };
+    for (size_t i = 0; i < std::size (expected); ++i)
+        EXPECT_FLOAT_EQ (expected[i], output[i]) << "index " << input[i];
+}
+
+TEST (YdspOptimizerTests, RejectsInvalidSliceRanges)
+{
+    for (const auto* range : { "-1, 1", "0, 0", "1, 2", "2147483647, 2", "i, 1", "0, 1.0" })
+    {
+        YdspDiagnostics diagnostics;
+        buildIr (String (R"YDSP(
+            func first (a: float[]): float { return a[0]; }
+            func read (a: float[], i: int): float { return first (slice (a, )YDSP") + range + R"YDSP()); }
+            processor P {
+                input stream in; output stream out;
+                state float table[8];
+                process { out = read (slice (table, 1, 2), int (in)); }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << range;
+        EXPECT_TRUE (diagnostics.toString().containsIgnoreCase ("slice")) << diagnostics.toString();
+    }
+}
+
+TEST (YdspOptimizerTests, RejectsViewWritesAndMismatchedArguments)
+{
+    for (const auto* body : { "a[0] = 1.0; return a[0];", "return a;", "return take (a[0]);", "return take (ints);", "return scalar (a);" })
+    {
+        YdspDiagnostics diagnostics;
+        buildIr (String (R"YDSP(
+            processor P {
+                input stream in; output stream out;
+                state int ints[2];
+                state float table[2];
+                func take (x: float[]): float { return x[0]; }
+                func scalar (x: float): float { return x; }
+                func bad (a: float[]): float { )YDSP") + body + R"YDSP( }
+                process { out = in + bad (table); }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << body;
+    }
 }
 
 TEST (YdspOptimizerTests, CopyPropagatesFunctionParameterCopies)
@@ -1175,6 +1568,30 @@ TEST (YdspOptimizerTests, ProvesPersistentRingCounterAndWrappedClampedTaps)
                 EXPECT_FALSE (inst.saturatingIntegerArithmetic);
 }
 
+TEST (YdspOptimizerTests, RemovesOnlyRedundantIntegerTapClamps)
+{
+    YdspDiagnostics diagnostics;
+    const auto ir = buildIr (R"YDSP(
+        processor P {
+            input stream in; output stream out;
+            state float data[16];
+            process {
+                let tap = int (min (15.0, max (0.0, in)));
+                let a = min (15, max (0, tap));
+                let b = max (min (tap + 1, 15), 0);
+                let c = clamp (tap, 0, 15);
+                let d = clamp (tap + 1, 0, 15);
+                out = data[a] + data[b] + data[c] + data[d];
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    EXPECT_EQ (0, countInst (*ir->kernels.front(), YdspIrOp::maxI));
+    EXPECT_EQ (1, countInst (*ir->kernels.front(), YdspIrOp::minI));
+    EXPECT_EQ (1, countInst (*ir->kernels.front(), YdspIrOp::clampI));
+}
+
 TEST (YdspOptimizerTests, RingProofAuditsInitializationEventsAndEveryUpdate)
 {
     for (const auto* change : { "init { wp = 3; }", "init { wp = 8; }",
@@ -1263,9 +1680,129 @@ TEST (YdspOptimizerTests, RingProofRetainsChecksForIncompleteTapBounds)
     }
 }
 
+TEST (YdspOptimizerTests, IndexHelpersNormalizeSignedExtremesBeforeNarrowing)
+{
+    const auto source = R"YDSP(
+        let length = 2147483647;
+        processor P {
+            input stream int64 in;
+            output stream int32 wrapped, clipped, narrow;
+            process {
+                wrapped = wrapIndex (in, length);
+                clipped = clampIndex (in, length);
+                narrow = wrapIndex (int32 (in), length);
+            }
+        }
+        graph G {
+            input stream int64 x;
+            output stream int32 a, b, c;
+            node p = P;
+            connection { x -> p.in; p.wrapped -> a; p.clipped -> b; p.narrow -> c; }
+        }
+    )YDSP";
+    YdspCompiler compiler;
+    auto result = compiler.compile (source);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    const int64_t input[] { std::numeric_limits<int64_t>::min(), -2147483648LL, -1, 0, 2147483646, 2147483647, std::numeric_limits<int64_t>::max() };
+    constexpr int count = static_cast<int> (std::size (input));
+    ASSERT_TRUE (graph->prepare (48000.0, count).wasOk());
+    int32_t wrapped[count] {}, clipped[count] {}, narrow[count] {};
+    const YdspInputBuffer inputs[] { Span<const int64_t> (input) };
+    YdspOutputBuffer outputs[] { Span<int32_t> (wrapped), Span<int32_t> (clipped), Span<int32_t> (narrow) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, count }));
+    for (int i = 0; i < count; ++i)
+    {
+        constexpr int64_t length = 2147483647;
+        EXPECT_EQ ((input[i] % length + length) % length, wrapped[i]);
+        EXPECT_EQ (std::clamp<int64_t> (input[i], 0, length - 1), clipped[i]);
+        EXPECT_EQ ((static_cast<int32_t> (input[i]) % length + length) % length, narrow[i]);
+    }
+}
+
+TEST (YdspOptimizerTests, IndexHelpersRespectInlinedViewLengths)
+{
+    const auto source = R"YDSP(
+        func read (a: float[], i: int): float {
+            return a[wrapIndex (i, size (a))] + a[clampIndex (i, size (a))];
+        }
+        processor P {
+            input stream in; output stream out;
+            state float data[4] = { 1.0, 2.0, 4.0, 8.0 };
+            process {
+                let i = int (in);
+                out = read (data, i) + read (slice (data, 1, 3), i) + read (slice (data, 1, 1), i);
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::ltUI));
+    EXPECT_EQ (1, countInst (fn, YdspIrOp::andI));
+    EXPECT_EQ (1, countInst (fn, YdspIrOp::modI));
+
+    YdspCompiler compiler;
+    auto result = compiler.compile (source);
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    const float input[] { -1, 0, 3, 4 };
+    float output[4] {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 4 }));
+    const float expected[] { 23, 10, 30, 25 };
+    for (size_t i = 0; i < std::size (expected); ++i)
+        EXPECT_FLOAT_EQ (expected[i], output[i]);
+}
+
+TEST (YdspOptimizerTests, IndexHelpersReuseProvenRingBounds)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor P {
+            input stream in; output stream out;
+            state int cursor;
+            state float data[7];
+            process {
+                out = data[wrapIndex (cursor, 7)];
+                data[clampIndex (cursor, 7)] = in;
+                cursor = wrapIndex (int (in), 7);
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::ltUI));
+    EXPECT_EQ (0, countInst (fn, YdspIrOp::clampI));
+    EXPECT_EQ (1, countInst (fn, YdspIrOp::modI));
+}
+
+TEST (YdspOptimizerTests, IndexHelpersRejectInvalidOperands)
+{
+    for (const auto* expression : { "wrapIndex (in, 8)", "clampIndex (true, 8)", "wrapIndex (0, 0)", "clampIndex (0, -1)",
+                                   "wrapIndex (0, 1.0)", "clampIndex (0, blockSize)", "wrapIndex (0, 2147483648)" })
+    {
+        YdspDiagnostics diagnostics;
+        buildIr (String (R"YDSP(
+            processor P {
+                input stream in; output stream out;
+                process { out = float (EXPRESSION); }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("EXPRESSION", expression), diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << expression;
+    }
+}
+
 TEST (YdspOptimizerTests, RemovesBoundsChecksForProvenIntegerRanges)
 {
     for (const auto* expression : { "raw & 7", "clamp (raw, 0, 7)", "min (max (raw, 0), 7)",
+                                   "wrapIndex (raw, size (data) - 1)", "clampIndex (raw, size (data))",
                                    "(raw & 3) + 4", "(raw & 3) - 0", "select (raw < 0, int32 (0), int32 (7))" })
     {
         YdspDiagnostics diagnostics;
@@ -1288,9 +1825,35 @@ TEST (YdspOptimizerTests, RemovesBoundsChecksForProvenIntegerRanges)
     }
 }
 
+TEST (YdspOptimizerTests, UsesBranchGuardsOnlyInsideTheGuardedArm)
+{
+    for (const auto* guard : { "i >= 0 && i < 64", "0 <= i && n > i" })
+    {
+        YdspDiagnostics diagnostics;
+        auto ir = buildIr (String (R"YDSP(
+            processor P {
+                input stream in; output stream out;
+                state float data[64];
+                process {
+                    let i = int32 (in);
+                    let n = int32 (64);
+                    if (GUARD) {
+                        data[i] = in;
+                    }
+                    out = data[i];
+                }
+            }
+            graph G { node p = P; input p.in; output p.out; }
+        )YDSP").replace ("GUARD", guard), diagnostics);
+        ASSERT_NE (nullptr, ir) << guard << diagnostics.toString();
+        EXPECT_EQ (1, countInst (*ir->kernels[0], YdspIrOp::ltUI)) << guard;
+    }
+}
+
 TEST (YdspOptimizerTests, RetainsBoundsChecksForNegativeAndOversizedRanges)
 {
-    for (const auto* expression : { "raw & 15", "clamp (raw, -1, 7)", "(raw & 7) - 1", "raw + 1" })
+    for (const auto* expression : { "raw & 15", "clamp (raw, -1, 7)", "(raw & 7) - 1", "raw + 1",
+                                   "wrapIndex (raw, 9)", "clampIndex (raw, 9)" })
     {
         YdspDiagnostics diagnostics;
         auto ir = buildIr (String (R"YDSP(
@@ -1645,6 +2208,38 @@ TEST (YdspOptimizerTests, LowersPrevIntoHiddenState)
     EXPECT_EQ (0, fn.float64Scalars);
 }
 
+TEST (YdspOptimizerTests, MirrorsOnlyZeroInitializedPrivateTapHistory)
+{
+    for (const bool initialized : { false, true })
+    {
+        YdspDiagnostics diagnostics;
+        const String source = String (R"YDSP(
+            processor Filter {
+                input stream in;
+                output stream out;
+                state float history[32];
+                state int cursor;
+        )YDSP") + (initialized ? "init { history[3] = 1.0; }" : "") + R"YDSP(
+                process {
+                    history[cursor] = in;
+                    float sum = 0.0;
+                    for i in 0..32 { sum += history[(cursor - i) & 31]; }
+                    cursor = (cursor + 1) & 31;
+                    out = sum;
+                }
+            }
+            graph G { input stream x; output stream y; node f = Filter; connection { x -> f.in; f.out -> y; } }
+        )YDSP";
+        const auto ir = buildIrWithLoopTransforms (source, diagnostics, true);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        const auto& fn = *ir->kernels.front();
+        EXPECT_EQ (initialized ? 32 : 64, fn.float32ArrayElements);
+        EXPECT_EQ (initialized ? 1 : 2, countInst (fn, YdspIrOp::storeStateArrayF));
+        if (! initialized)
+            EXPECT_LE (countInst (fn, YdspIrOp::andI), 2);
+    }
+}
+
 TEST (YdspOptimizerTests, LowersDelayIntoRingBuffer)
 {
     YdspDiagnostics diagnostics;
@@ -1764,9 +2359,88 @@ TEST (YdspOptimizerTests, BuildsExecutionReport)
     EXPECT_GT (kernel.instructionCount, 0);
     EXPECT_EQ (16, kernel.boundedIterationCount);
     EXPECT_TRUE (kernel.provenRealtimeSafe);
+    EXPECT_TRUE (kernel.transforms.empty());
     ASSERT_EQ (1u, kernel.loopBounds.size());
     EXPECT_EQ ("16", kernel.loopBounds[0]);
     EXPECT_TRUE (report.isProvenRealtimeSafe());
+}
+
+TEST (YdspOptimizerTests, ReportsPreparedTransformsSeparatelyFromLoopCounts)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Spectrum {
+            output stream out;
+            state float samples[64], bins[128], frame[128], spectrum[256];
+            process block {
+                fft (samples, bins);
+                for i in 0..3 { ifft (bins, samples); }
+                for n in 0..blockSize {
+                    fft (frame, spectrum);
+                    out[n] = spectrum[0] + samples[0];
+                }
+                fft (samples, bins);
+            }
+        }
+        graph G { output stream y; node s = Spectrum; connection { s.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+
+    YdspExecutionReport report;
+    YdspOptimizer::buildReport (*ir, report);
+    ASSERT_EQ (1u, report.getKernels().size());
+    const auto& kernel = report.getKernels()[0];
+    EXPECT_TRUE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (3, report.getTotalBoundedIterations());
+    EXPECT_EQ ("3 + blockSize", kernel.iterationExpression);
+    ASSERT_EQ (4u, kernel.transforms.size());
+    EXPECT_EQ (64, kernel.transforms[0].size);
+    EXPECT_FALSE (kernel.transforms[0].inverse);
+    EXPECT_TRUE (kernel.transforms[0].bounded);
+    EXPECT_EQ ("1", kernel.transforms[0].iterationExpression);
+    EXPECT_EQ (64, kernel.transforms[1].size);
+    EXPECT_TRUE (kernel.transforms[1].inverse);
+    EXPECT_EQ ("3", kernel.transforms[1].iterationExpression);
+    EXPECT_EQ (128, kernel.transforms[2].size);
+    EXPECT_FALSE (kernel.transforms[2].inverse);
+    EXPECT_EQ ("blockSize", kernel.transforms[2].iterationExpression);
+    EXPECT_EQ ("1", kernel.transforms[3].iterationExpression);
+}
+
+TEST (YdspOptimizerTests, DoesNotProveTransformWorkWithInvalidOrMissingPlans)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Spectrum {
+            output stream out;
+            state float samples[64], bins[128];
+            process block { fft (samples, bins); out[0] = bins[0]; }
+        }
+        graph G { output stream y; node s = Spectrum; connection { s.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    auto& plans = ir->kernels[0]->transforms;
+    ASSERT_EQ (1u, plans.size());
+
+    YdspExecutionReport report;
+    plans[0].size = 63;
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (1, report.getTotalBoundedIterations());
+
+    plans[0].size = 64;
+    plans[0].inverse = true;
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+
+    plans.clear();
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    ASSERT_EQ (1u, report.getKernels()[0].transforms.size());
+    EXPECT_EQ (0, report.getKernels()[0].transforms[0].size);
+    EXPECT_FALSE (report.getKernels()[0].transforms[0].bounded);
 }
 
 TEST (YdspOptimizerTests, RecordsEachNestedLoopsOwnBound)
@@ -1776,7 +2450,7 @@ TEST (YdspOptimizerTests, RecordsEachNestedLoopsOwnBound)
     // The outer loop's bound is resolved before its body is lowered, but only
     // recorded afterwards - so lowering the inner loop in between must not
     // clobber it. With the bound held in a builder member both loops reported
-    // the inner bound, and the worst-case iteration count came out as 5 x 5.
+    // the inner bound, and the structural count came out as 5 x 5.
     auto ir = buildIr (R"YDSP(
         processor Nested {
             input stream in;
@@ -1810,6 +2484,102 @@ TEST (YdspOptimizerTests, RecordsEachNestedLoopsOwnBound)
     EXPECT_EQ ("5", bounds[0]);
     EXPECT_EQ ("7", bounds[1]);
     EXPECT_EQ (35, kernel.boundedIterationCount);
+}
+
+TEST (YdspOptimizerTests, AddsSiblingLoopBoundsWithinEachEnclosingIteration)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Mixed {
+            output stream out;
+            state float acc;
+            process block {
+                for i in 0..7 {
+                    for j in 0..5 { acc = acc + 1.0; }
+                    for k in 0..3 { acc = acc * 0.5; }
+                }
+                for l in 0..2 { acc = acc - 1.0; }
+                out[0] = acc;
+            }
+        }
+        graph G { output stream y; node n = Mixed; connection { n.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    YdspExecutionReport report;
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_TRUE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (7 * (5 + 3) + 2, report.getTotalBoundedIterations());
+}
+
+TEST (YdspOptimizerTests, PreservesBlockDependentNestingAlongsideTheConstantCount)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Mixed {
+            output stream out;
+            state float acc;
+            process block {
+                for i in 0..blockSize {
+                    for j in 0..5 { acc = acc + 1.0; }
+                    for k in 0..3 { acc = acc * 0.5; }
+                }
+                for l in 0..blockSize - 1 { acc = acc - 1.0; }
+                out[0] = acc;
+            }
+        }
+        graph G { output stream y; node n = Mixed; connection { n.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    YdspExecutionReport report;
+    YdspOptimizer::buildReport (*ir, report);
+    ASSERT_EQ (1u, report.getKernels().size());
+    EXPECT_EQ ("blockSize * (5 + 3) + max(0, blockSize - 1)", report.getKernels()[0].iterationExpression);
+    EXPECT_EQ (8, report.getTotalBoundedIterations());
+    EXPECT_TRUE (report.isProvenRealtimeSafe());
+
+    auto& loops = ir->kernels[0]->loops;
+    ASSERT_FALSE (loops.empty());
+    loops.back().exitBlock = loops.back().headerBlock;
+    YdspOptimizer::buildReport (*ir, report);
+    EXPECT_TRUE (report.getKernels()[0].iterationExpression.isEmpty());
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+}
+
+TEST (YdspOptimizerTests, RejectsExecutionCountsThatOverflowTheReport)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor Nested {
+            output stream out;
+            state float acc;
+            process block {
+                for i in 0..2048 {
+                    for j in 0..2048 {
+                        for k in 0..1024 { acc = acc + 1.0; }
+                    }
+                }
+                out[0] = acc;
+            }
+        }
+        graph G { output stream y; node n = Nested; connection { n.out -> y; } }
+    )YDSP",
+                       diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    YdspExecutionReport report;
+    YdspOptimizer::buildReport (*ir, report);
+    ASSERT_EQ (1u, report.getKernels().size());
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (0, report.getTotalBoundedIterations());
+    EXPECT_EQ (3u, report.getKernels()[0].loopBounds.size());
+    EXPECT_EQ ("2048 * (2048 * (1024))", report.getKernels()[0].iterationExpression);
+
+    report.getKernels().assign (2, YdspKernelReport {});
+    report.getKernels()[0].boundedIterationCount = std::numeric_limits<int>::max();
+    report.getKernels()[1].boundedIterationCount = 1;
+    EXPECT_FALSE (report.isProvenRealtimeSafe());
+    EXPECT_EQ (0, report.getTotalBoundedIterations());
 }
 
 TEST (YdspOptimizerTests, LowersDelayWrapWithoutAnIntegerDivision)
@@ -1958,6 +2728,39 @@ TEST (YdspOptimizerTests, DoesNotIfConvertABodyThatTouchesMemory)
 
     // The sample-loop header and source condition remain branchy.
     EXPECT_EQ (2, branches);
+}
+
+TEST (YdspOptimizerTests, DoesNotIfConvertABodyThatOverwritesItsConditionFirst)
+{
+    // `if (gate) { gate = false; level = 1.0; }`, and the same with the two assignments swapped
+    for (const bool clearsFirst : { true, false })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+
+        YdspIrFunction fn;
+        fn.valueTypes = {
+            YdspValueType::boolType,    // 0: the gate, which is the condition too
+            YdspValueType::float32Type, // 1: the level
+            YdspValueType::boolType,    // 2: false
+            YdspValueType::float32Type  // 3: one
+        };
+
+        fn.blocks.resize (3);
+        fn.blocks[0].term = YdspIrTerm::branchIf;
+        fn.blocks[0].termCond = 0;
+        fn.blocks[0].termTarget = 1;
+        fn.blocks[0].termTarget2 = 2;
+
+        fn.blocks[1].insts = { { YdspIrOp::movB, 0, 2 }, { YdspIrOp::movF, 1, 3 } };
+        if (! clearsFirst)
+            std::swap (fn.blocks[1].insts[0], fn.blocks[1].insts[1]);
+
+        // The level's select would read the gate that the body has just cleared
+        EXPECT_EQ (! clearsFirst, optimizer.ifConversion (fn));
+        EXPECT_EQ (clearsFirst ? YdspIrTerm::branchIf : YdspIrTerm::fallthrough, fn.blocks[0].term);
+        EXPECT_EQ (clearsFirst ? 2u : 0u, fn.blocks[1].insts.size());
+    }
 }
 
 TEST (YdspOptimizerTests, HoistsInnerLoopInvariantWorkIntoItsOwnPreheader)
@@ -2620,11 +3423,9 @@ TEST (YdspOptimizerTests, EmitZeroFillsFieldsOmittedFromTheEmitCall)
 
     const auto& fn = *ir->kernels[0];
 
-    // noteOn declares 5 fields (pitch, velocity, bendSemitones, isLegato,
-    // channel); only `pitch` is given, so all 5 must still be staged - the
-    // other 4 zero-filled.
+    // Only pitch is given. Every other field must still be staged as zero.
     EXPECT_EQ (3, countInst (fn, YdspIrOp::storeEventFieldF));
-    EXPECT_EQ (2, countInst (fn, YdspIrOp::storeEventFieldI));
+    EXPECT_EQ (3, countInst (fn, YdspIrOp::storeEventFieldI));
     EXPECT_EQ (1, countInst (fn, YdspIrOp::emitEvent));
 
     const auto pitchOffset = static_cast<int> (offsetof (YdspEventContext, pitch));
@@ -2632,6 +3433,9 @@ TEST (YdspOptimizerTests, EmitZeroFillsFieldsOmittedFromTheEmitCall)
     const auto bendOffset = static_cast<int> (offsetof (YdspEventContext, bend));
     const auto flagsOffset = static_cast<int> (offsetof (YdspEventContext, flags));
     const auto channelOffset = static_cast<int> (offsetof (YdspEventContext, channel));
+    const auto noteIdValue = storeEventFieldValueFor (fn, YdspIrOp::storeEventFieldI, offsetof (YdspEventContext, index));
+    ASSERT_GE (noteIdValue, 0);
+    EXPECT_TRUE (isZeroConst (fn, noteIdValue));
 
     const auto pitchValue = storeEventFieldValueFor (fn, YdspIrOp::storeEventFieldF, pitchOffset);
     ASSERT_GE (pitchValue, 0);
@@ -2989,6 +3793,7 @@ std::unique_ptr<YdspIrProgram> buildNativeIr (StringRef source, YdspDiagnostics&
     YdspOptimizer optimizer (diagnostics);
     optimizer.setVectorizationEnabled (true);
     optimizer.setUnrollingEnabled (true);
+    optimizer.setFastMath (true);
     optimizer.setReductionSplittingEnabled (splitReductions);
 
     return optimizer.build (*analyzed);
@@ -3085,17 +3890,14 @@ TEST (YdspOptimizerTests, HalvesAWidenedAccumulator)
     ASSERT_TRUE (singleFn.vectorized) << "the split only ever applies to a widened accumulator";
     ASSERT_TRUE (splitFn.vectorized);
 
-    // The balanced tree over a 4-link chain adds nine vector values: the
-    // pre-chain accumulator snapshot, four per-link addend snapshots (loop
-    // splitting conservatively snapshots each addend at its original link)
-    // and four internal pair sums (leaves = 5, depth 2).
-    ASSERT_EQ (singleFn.valueTypes.size() + 9, splitFn.valueTypes.size());
+    // The balanced tree over a 4-link chain adds five vector values: the
+    // pre-chain accumulator snapshot and four internal pair sums (leaves = 5,
+    // depth 2). No addend is written again, so none needs a snapshot.
+    ASSERT_EQ (singleFn.valueTypes.size() + 5, splitFn.valueTypes.size());
     EXPECT_EQ (YdspVectorizer::vectorWidth, splitFn.laneCountOf (static_cast<int> (splitFn.valueTypes.size()) - 1));
 
     // The add count is unchanged: the four serial chain adds become the four
-    // tree adds. The serial form's per-link accumulator moves are dropped, but
-    // the per-link addend snapshots the tree needs replace them, so the move
-    // count is no longer a meaningful comparison between the two forms.
+    // tree adds.
     EXPECT_EQ (countInst (singleFn, YdspIrOp::addF), countInst (splitFn, YdspIrOp::addF));
 
     // Still one horizontal fold: the tree is built before it, not beside it.
@@ -3107,10 +3909,9 @@ TEST (YdspOptimizerTests, HalvesALongAccumulatorRepeatedly)
 {
     YdspDiagnostics singleDiagnostics, splitDiagnostics;
 
-    // 32 modes over four lanes is eight links. The balanced tree adds
-    // seventeen vector values for that chain: the pre-chain accumulator
-    // snapshot, eight per-link addend snapshots (one per unrolled copy, see
-    // HalvesAWidenedAccumulator) and eight internal pair sums (leaves = 9).
+    // 32 modes over four lanes is eight links. The balanced tree adds nine
+    // vector values for that chain: the pre-chain accumulator snapshot and
+    // eight internal pair sums (leaves = 9).
     constexpr auto source = R"YDSP(
         processor P {
             input stream in;
@@ -3138,7 +3939,7 @@ TEST (YdspOptimizerTests, HalvesALongAccumulatorRepeatedly)
 
     ASSERT_TRUE (single->kernels[0]->vectorized);
 
-    EXPECT_EQ (single->kernels[0]->valueTypes.size() + 17, split->kernels[0]->valueTypes.size());
+    EXPECT_EQ (single->kernels[0]->valueTypes.size() + 9, split->kernels[0]->valueTypes.size());
 
     EXPECT_EQ (1, countInst (*split->kernels[0], YdspIrOp::vreduceAddF));
 }
@@ -3561,6 +4362,59 @@ TEST (YdspOptimizerTests, BoundsProofRejectsRedefinedValuesAndOverflow)
     }
 }
 
+TEST (YdspOptimizerTests, ShortCircuitBoundsProofRequiresBothComparisonsOnTheSameValue)
+{
+    enum class Guard { valid, oversized, redefined, bypass, wrongArm, overflow };
+    for (const auto guard : { Guard::valid, Guard::oversized, Guard::redefined, Guard::bypass, Guard::wrongArm, Guard::overflow })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        YdspIrFunction fn;
+        fn.valueTypes.assign (9, YdspValueType::boolType);
+        std::fill_n (fn.valueTypes.begin(), 4, YdspValueType::int32Type);
+        fn.blocks.resize (6);
+        auto& entry = fn.blocks[0];
+        entry.insts = { ydspInst (YdspIrOp::loadParam, 0), ydspInst (YdspIrOp::constI, 1),
+                        ydspInst (YdspIrOp::constI, 2), ydspInst (YdspIrOp::constI, 3),
+                        ydspInst (YdspIrOp::geI, 4, 0, 1) };
+        entry.insts[2].ivalue = guard == Guard::oversized ? 65 : 64;
+        entry.insts[3].ivalue = 64;
+        entry.term = YdspIrTerm::branchIf;
+        entry.termCond = 4;
+        entry.termTarget = 1;
+        entry.termTarget2 = 2;
+        fn.blocks[1].insts = { ydspInst (YdspIrOp::ltI, 5, 0, 2), ydspInst (YdspIrOp::movB, 6, 5) };
+        fn.blocks[1].term = YdspIrTerm::branch;
+        fn.blocks[1].termTarget = 3;
+        fn.blocks[2].insts = { ydspInst (YdspIrOp::constB, 6) };
+        fn.blocks[2].insts.back().bvalue = guard == Guard::wrongArm;
+        fn.blocks[2].term = YdspIrTerm::branch;
+        fn.blocks[2].termTarget = guard == Guard::bypass ? 4 : 3;
+        fn.blocks[3].term = YdspIrTerm::branchIf;
+        fn.blocks[3].termCond = 6;
+        fn.blocks[3].termTarget = 4;
+        fn.blocks[3].termTarget2 = 5;
+        if (guard == Guard::redefined)
+            fn.blocks[4].insts.push_back (ydspInst (YdspIrOp::loadParam, 0));
+        int index = 0;
+        if (guard == Guard::overflow)
+        {
+            fn.valueTypes.insert (fn.valueTypes.end(), 2, YdspValueType::int32Type);
+            fn.blocks[4].insts.push_back (ydspInst (YdspIrOp::constI, 9));
+            fn.blocks[4].insts.back().ivalue = std::numeric_limits<int32_t>::max();
+            fn.blocks[4].insts.push_back (ydspInst (YdspIrOp::addI, 10, 0, 9));
+            fn.blocks[4].insts.back().saturatingIntegerArithmetic = true;
+            index = 10;
+        }
+        fn.blocks[4].insts.push_back (ydspInst (YdspIrOp::ltUI, 7, index, 3));
+        fn.blocks[5].insts.push_back (ydspInst (YdspIrOp::ltUI, 8, 0, 3));
+
+        EXPECT_EQ (guard == Guard::valid, optimizer.eliminateProvenBoundsChecks (fn));
+        EXPECT_EQ (guard == Guard::valid ? YdspIrOp::constB : YdspIrOp::ltUI, fn.blocks[4].insts.back().op);
+        EXPECT_EQ (YdspIrOp::ltUI, fn.blocks[5].insts.back().op);
+    }
+}
+
 TEST (YdspOptimizerTests, BoundsProofHandlesSignedProductsAndRetainsOverflowChecks)
 {
     struct Case
@@ -3669,7 +4523,7 @@ TEST (YdspOptimizerTests, ConstantFoldingSignExtendsInt32Constants)
 
 TEST (YdspOptimizerTests, BoundsUnrollingAroundFourLaneMathCalls)
 {
-    for (const int modes : { 8, 16 })
+    for (const int modes : { 4, 8, 16 })
         for (const int calls : { 1, 2 })
         {
             SCOPED_TRACE (::testing::Message() << "modes=" << modes << ", calls=" << calls);
@@ -3714,7 +4568,7 @@ TEST (YdspOptimizerTests, BoundsUnrollingAroundFourLaneMathCalls)
             for (const auto& result : fn.vectorizationResults)
                 vectorizationDecisions.add (result.describe());
             ASSERT_TRUE (fn.vectorized) << vectorizationDecisions.joinIntoString ("\n");
-            if (modes == 8 && calls == 1)
+            if (modes <= 8 && calls == 1)
             {
                 auto unsupported = fn;
                 unsupported.vectorMathEnabled = false;
@@ -3742,13 +4596,13 @@ TEST (YdspOptimizerTests, BoundsUnrollingAroundFourLaneMathCalls)
                 }
                 ASSERT_LE (body.size() * 2, 64u);
                 optimizer.fullyUnrollBoundedLoops (pressured);
-                EXPECT_FALSE (innerLoop (pressured)->unrolled);
+                EXPECT_EQ (modes == 4, innerLoop (pressured)->unrolled);
             }
             optimizer.fullyUnrollBoundedLoops (fn);
             ASSERT_NE (nullptr, innerLoop (fn));
-            const bool expected = modes == 8 && calls == 1;
+            const bool expected = modes <= 8 && calls == 1;
             EXPECT_EQ (expected, innerLoop (fn)->unrolled);
-            EXPECT_EQ (expected ? 2 : 1, countInst (fn, YdspIrOp::sinhF));
+            EXPECT_EQ (expected ? modes / 4 : 1, countInst (fn, YdspIrOp::sinhF));
             EXPECT_TRUE (ydspEveryUseIsDefined (fn));
             for (const auto& block : fn.blocks)
                 for (const auto& inst : block.insts)
@@ -3891,6 +4745,58 @@ TEST (YdspOptimizerTests, SharedConstantDivisorsKeepTheirOtherUses)
             EXPECT_EQ (4.0, fn.blocks[0].insts[1].fvalue);
             EXPECT_EQ (1, fn.blocks[0].insts.back().b);
         }
+}
+
+TEST (YdspOptimizerTests, RemovesOnlyStrictlyWeakerOuterFloatLimits)
+{
+    for (const auto op : { YdspIrOp::minF, YdspIrOp::maxF })
+        for (const double limit : { -1.0, -0.0, 1.0 })
+        {
+            YdspDiagnostics diagnostics;
+            YdspOptimizer optimizer (diagnostics);
+            YdspIrFunction fn;
+            fn.valueTypes.assign (5, YdspValueType::float32Type);
+            fn.blocks.resize (1);
+            auto& ops = fn.blocks.front().insts;
+            ops = {
+                ydspInst (YdspIrOp::loadParam, 0, 0),
+                ydspInst (YdspIrOp::constF, 1),
+                ydspInst (op, 2, 1, 0),
+                ydspInst (YdspIrOp::constF, 3),
+                ydspInst (op, 4, 3, 2)
+            };
+            ops[3].fvalue = limit;
+            const bool redundant = op == YdspIrOp::maxF ? limit < 0.0 : limit > 0.0;
+            EXPECT_EQ (redundant, optimizer.algebraicSimplification (fn));
+            EXPECT_EQ (redundant ? YdspIrOp::movF : op, ops.back().op);
+            if (redundant)
+                EXPECT_EQ (2, ops.back().a);
+        }
+}
+
+TEST (YdspOptimizerTests, SmallPowersShareIntermediateProducts)
+{
+    const int multiplies[] { 1, 2, 2, 3, 3, 4, 3, 4, 4 };
+    for (int power = 2; power <= 10; ++power)
+    {
+        SCOPED_TRACE (power);
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        YdspIrFunction fn;
+        fn.fastMath = true;
+        fn.valueTypes.assign (3, YdspValueType::float32Type);
+        fn.blocks.resize (1);
+        fn.blocks[0].insts = {
+            ydspInst (YdspIrOp::loadParam, 0, 0),
+            ydspInst (YdspIrOp::constF, 1),
+            ydspInst (YdspIrOp::powF, 2, 0, 1)
+        };
+        fn.blocks[0].insts[1].fvalue = power;
+        EXPECT_TRUE (optimizer.algebraicSimplification (fn));
+        EXPECT_EQ (0, countInst (fn, YdspIrOp::powF));
+        EXPECT_EQ (multiplies[power - 2], countInst (fn, YdspIrOp::mulF));
+        EXPECT_EQ (2, fn.blocks[0].insts.back().result);
+    }
 }
 
 TEST (YdspOptimizerTests, ConstantBasePowerSpecializationRespectsMathPolicyAndDomain)
@@ -4488,6 +5394,7 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesFloatFunctionsOfSeveralConstan
         double c;
         int numOperands;
         double expected;
+        YdspValueType type = YdspValueType::float64Type;
     };
 
     const Case cases[] {
@@ -4495,9 +5402,12 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesFloatFunctionsOfSeveralConstan
         { YdspIrOp::minF, 3.0, -1.0, 0.0, 2, -1.0 },
         { YdspIrOp::maxF, 3.0, -1.0, 0.0, 2, 3.0 },
         { YdspIrOp::fmodF, 7.5, 2.0, 0.0, 2, 1.5 },
+        { YdspIrOp::fmodF, 16777217.0, 3.0, 0.0, 2, 1.0, YdspValueType::float32Type },
+        { YdspIrOp::fmodF, 16777217.0, 3.0, 0.0, 2, 2.0 },
         { YdspIrOp::atan2F, 1.0, 1.0, 0.0, 2, 0.7853981633974483 },
         { YdspIrOp::clampF, 5.0, 0.0, 2.0, 3, 2.0 },
         { YdspIrOp::lerpF, 2.0, 6.0, 0.25, 3, 3.0 },
+        { YdspIrOp::lerpF, 67108864.0, 1.0, 1.0, 3, 0.0, YdspValueType::float32Type },
         { YdspIrOp::fmaF, 2.0, 3.0, 4.0, 3, 10.0 },
     };
 
@@ -4506,7 +5416,7 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesFloatFunctionsOfSeveralConstan
         YdspDiagnostics diagnostics;
         YdspOptimizer optimizer (diagnostics);
         YdspIrFunction fn;
-        fn.valueTypes = { YdspValueType::float64Type, YdspValueType::float64Type, YdspValueType::float64Type, YdspValueType::float64Type };
+        fn.valueTypes.assign (4, item.type);
         YdspIrBlock block;
         block.insts = {
             ydspInst (YdspIrOp::constF, 0),
@@ -4597,6 +5507,35 @@ TEST (YdspOptimizerTests, DeadCodeEliminationRemovesUnusedRoundingAndInverseHype
         EXPECT_TRUE (optimizer.deadCodeElimination (fn)) << static_cast<int> (op);
         EXPECT_TRUE (fn.blocks[0].insts.empty()) << static_cast<int> (op);
     }
+}
+
+TEST (YdspOptimizerTests, DeadCodeEliminationRemovesUnusedConversionsSignCopiesAndWraps)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    YdspIrFunction fn;
+    fn.valueTypes = {
+        YdspValueType::float32Type, // 0 to 3: what the instructions read
+        YdspValueType::float64Type,
+        YdspValueType::int32Type,
+        YdspValueType::int64Type,
+        YdspValueType::float64Type, // 4 to 8: their unused results
+        YdspValueType::float32Type,
+        YdspValueType::int32Type,
+        YdspValueType::float32Type,
+        YdspValueType::int32Type
+    };
+    fn.blocks.resize (1);
+    fn.blocks[0].insts = {
+        ydspInst (YdspIrOp::extF, 4, 0),
+        ydspInst (YdspIrOp::truncF, 5, 1),
+        ydspInst (YdspIrOp::truncI, 6, 3),
+        ydspInst (YdspIrOp::copysignF, 7, 0, 0),
+        ydspInst (YdspIrOp::wrapI, 8, 2, 2)
+    };
+
+    EXPECT_TRUE (optimizer.deadCodeElimination (fn));
+    EXPECT_TRUE (fn.blocks[0].insts.empty());
 }
 
 TEST (YdspOptimizerTests, DeadCodeWorklistPreservesAllDefinitionsOfATerminatorCondition)
@@ -5729,6 +6668,7 @@ TEST (YdspOptimizerTests, ConstantFoldingFoldsLiteralStateArraysAndRespectsWrite
                 state float eventWritten[4] = { 1.0, 2.0, 3.0, 4.0 };
                 state float eventHelperWritten[4] = { 1.0, 2.0, 3.0, 4.0 };
 
+                func writeHelper (idx: int) : int { return idx; }
                 func writeHelper (idx: int, v: float) : float {
                     eventHelperWritten[idx] = v;
                     return v;
@@ -6068,10 +7008,10 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
                 0.25, -0.25, 0.0, 0.0,
                 0.25, 0.0,  0.25, 0.0,
                 0.25, 0.0, -0.25, 0.0,
-                0.25, 0.15, 0.15, 0.0,
+                0.25, 0.15, 0.15, 0.125,
                 0.25, -0.15, 0.15, 0.0,
                 0.25, 0.15, -0.15, 0.0,
-                0.25, -0.15, -0.15, 0.0,
+                0.25, -0.15, -0.15, 0.125,
                 0.25, 0.0,  0.15, 0.15,
                 0.25, 0.0,  0.15, -0.15,
                 0.25, 0.0, -0.15, 0.15,
@@ -6138,6 +7078,13 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
         const auto& hoaFn = processKernelOf (*hoaIr);
         EXPECT_EQ (0, countInst (hoaFn, YdspIrOp::loadStateArrayF));
         EXPECT_LE (countInst (hoaFn, YdspIrOp::mulF), 36);
+
+        auto packed = buildIr (hoaDecoderSource, diagnostics, true, true);
+        ASSERT_NE (nullptr, packed) << diagnostics.toString();
+        EXPECT_GT (countInst (processKernelOf (*packed), YdspIrOp::subF), 0);
+        auto strict = buildIr (hoaDecoderSource, diagnostics, false, true);
+        ASSERT_NE (nullptr, strict) << diagnostics.toString();
+        EXPECT_GT (countInst (processKernelOf (*strict), YdspIrOp::subF), 0);
     }
 
     YdspCompileOptions baselineOptions;
@@ -6196,7 +7143,9 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
     }
 
     // End-to-end HoaDecoder execution equivalence
+    for (const bool fastMath : { false, true })
     {
+        fastOptions.fastMath = fastMath;
         YdspCompiler compiler;
         auto refResult = compiler.compile (hoaDecoderSource, baselineOptions);
         ASSERT_TRUE (refResult.wasOk()) << compiler.getDiagnostics().toString();
@@ -6234,6 +7183,10 @@ TEST (YdspOptimizerTests, Mixer16AndHoaDecoderEndToEndNumericalEquivalence)
 
         ASSERT_EQ (YdspProcessResult::ok, refGraph.process ({ inputBuffers, refOutputs, numSamples }));
         ASSERT_EQ (YdspProcessResult::ok, optGraph.process ({ inputBuffers, optOutputs, numSamples }));
+
+        if (! fastMath)
+            for (int ch = 0; ch < 14; ++ch)
+                EXPECT_EQ (0, std::memcmp (refOut[ch].data(), optOut[ch].data(), numSamples * sizeof (float))) << ch;
 
         for (int ch = 0; ch < 14; ++ch)
             for (int n = 0; n < numSamples; ++n)
@@ -6478,6 +7431,37 @@ TEST (YdspOptimizerTests, RemainderByAPowerOfTwoIsMaskedOnlyForAProvenNonNegativ
     }
 }
 
+TEST (YdspOptimizerTests, OppositeRotationsShareOnlyStableFastMathAngles)
+{
+    for (const bool fast : { false, true })
+        for (const bool overwrite : { false, true })
+        {
+            YdspDiagnostics diagnostics;
+            YdspOptimizer optimizer (diagnostics);
+            YdspIrFunction fn;
+            fn.fastMath = fast;
+            fn.valueTypes.assign (9, YdspValueType::float32Type);
+            fn.blocks.resize (1);
+            auto& insts = fn.blocks[0].insts;
+            using Op = YdspIrOp;
+            insts = {
+                { Op::loadParam, 0 }, { Op::constF, 1, -1, -1, -1, -1, 0.5 },
+                { Op::constF, 2, -1, -1, -1, -1, -0.5 },
+                { Op::mulF, 3, 1, 0 }, { Op::cosF, 4, 3 }, { Op::sinF, 5, 3 },
+                { Op::mulF, 6, 2, 0 }, { Op::cosF, 7, 6 }, { Op::sinF, 8, 6 }
+            };
+            if (overwrite)
+                insts.insert (insts.begin() + 6, YdspIrInst { Op::loadParam, 0 });
+
+            const bool shared = fast && ! overwrite;
+            EXPECT_EQ (shared, optimizer.algebraicSimplification (fn));
+            EXPECT_EQ (shared ? Op::movF : Op::cosF, insts[insts.size() - 2].op);
+            EXPECT_EQ (shared ? 4 : 6, insts[insts.size() - 2].a);
+            EXPECT_EQ (shared ? Op::negF : Op::sinF, insts.back().op);
+            EXPECT_EQ (shared ? 5 : 6, insts.back().a);
+        }
+}
+
 TEST (YdspOptimizerTests, ConstantProductsAreNotCombinedAcrossTypesOrOutOfRange)
 {
     for (const bool mixedTypes : { false, true })
@@ -6530,18 +7514,18 @@ TEST (YdspOptimizerTests, ConstantExponentPowerOfAScalarBaseIsSplatToTheLanesOfT
         instructions[1].fvalue = exponent;
 
         EXPECT_TRUE (optimizer.algebraicSimplification (fn)) << exponent;
-        ASSERT_EQ (4u, instructions.size()) << exponent;
-        ASSERT_EQ (4u, fn.valueTypes.size()) << exponent;
+        ASSERT_GE (instructions.size(), 4u) << exponent;
+        ASSERT_EQ (instructions.size(), fn.valueTypes.size()) << exponent;
 
         const auto& inserted = instructions[2];
-        const auto& result = instructions[3];
+        const auto& result = instructions.back();
         EXPECT_EQ (3, inserted.result) << exponent;
         EXPECT_EQ (2, result.result) << exponent;
-        EXPECT_EQ (3, result.a) << exponent;
 
         if (exponent == 0.0)
         {
             // One, on every lane
+            EXPECT_EQ (3, result.a);
             EXPECT_EQ (YdspIrOp::constF, inserted.op);
             EXPECT_EQ (1.0, inserted.fvalue);
             EXPECT_EQ (1, fn.laneCountOf (3));
@@ -6552,8 +7536,23 @@ TEST (YdspOptimizerTests, ConstantExponentPowerOfAScalarBaseIsSplatToTheLanesOfT
         EXPECT_EQ (YdspIrOp::vsplat, inserted.op) << exponent;
         EXPECT_EQ (0, inserted.a) << exponent;
         EXPECT_EQ (4, fn.laneCountOf (3)) << exponent;
-        EXPECT_EQ (exponent == 2.0 ? YdspIrOp::mulF : YdspIrOp::sqrtF, result.op) << exponent;
-        EXPECT_EQ (exponent == 2.0 ? 3 : -1, result.b) << exponent;
+        if (exponent == 0.5)
+        {
+            const auto& argument = instructions[instructions.size() - 3];
+            const auto& root = instructions[instructions.size() - 2];
+            EXPECT_EQ (YdspIrOp::selectB, argument.op);
+            EXPECT_EQ (inserted.result, argument.c);
+            EXPECT_EQ (YdspIrOp::sqrtF, root.op);
+            EXPECT_EQ (argument.result, root.a);
+            EXPECT_EQ (4, fn.laneCountOf (root.result));
+            EXPECT_EQ (YdspIrOp::absF, result.op);
+            EXPECT_EQ (root.result, result.a);
+            continue;
+        }
+
+        EXPECT_EQ (YdspIrOp::mulF, result.op);
+        EXPECT_EQ (3, result.a);
+        EXPECT_EQ (3, result.b);
     }
 }
 
@@ -6653,6 +7652,85 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesComparisonsAndLogic)
     }
 }
 
+TEST (YdspOptimizerTests, ConstantFoldingReadsBoolsStoredAsIntegers)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    YdspIrFunction fn;
+    fn.valueTypes = {
+        YdspValueType::boolType,    // 0: true
+        YdspValueType::boolType,    // 1: false
+        YdspValueType::int32Type,   // 2: the variable holding true
+        YdspValueType::int32Type,   // 3: the variable holding false
+        YdspValueType::boolType,    // 4: ! true
+        YdspValueType::boolType,    // 5: true && true
+        YdspValueType::boolType,    // 6: false || true
+        YdspValueType::float32Type, // 7: 1.0
+        YdspValueType::float32Type, // 8: 2.0
+        YdspValueType::float32Type  // 9: true ? 1.0 : 2.0
+    };
+    fn.blocks.resize (1);
+
+    auto& instructions = fn.blocks[0].insts;
+    instructions = {
+        ydspInst (YdspIrOp::constB, 0),
+        ydspInst (YdspIrOp::constB, 1),
+        ydspInst (YdspIrOp::movI, 2, 0),
+        ydspInst (YdspIrOp::movI, 3, 1),
+        ydspInst (YdspIrOp::notB, 4, 2),
+        ydspInst (YdspIrOp::andB, 5, 2, 2),
+        ydspInst (YdspIrOp::orB, 6, 3, 2),
+        ydspInst (YdspIrOp::constF, 7),
+        ydspInst (YdspIrOp::constF, 8),
+        ydspInst (YdspIrOp::selectB, 9, 2, 7, 8)
+    };
+    instructions[0].bvalue = true;
+    instructions[7].fvalue = 1.0;
+    instructions[8].fvalue = 2.0;
+
+    ASSERT_TRUE (optimizer.constantFolding (fn));
+    EXPECT_EQ (YdspIrOp::constB, instructions[4].op);
+    EXPECT_FALSE (instructions[4].bvalue);
+    EXPECT_EQ (YdspIrOp::constB, instructions[5].op);
+    EXPECT_TRUE (instructions[5].bvalue);
+    EXPECT_EQ (YdspIrOp::constB, instructions[6].op);
+    EXPECT_TRUE (instructions[6].bvalue);
+    EXPECT_EQ (YdspIrOp::constF, instructions[9].op);
+    EXPECT_EQ (1.0, instructions[9].fvalue);
+}
+
+TEST (YdspOptimizerTests, AlgebraicSimplificationReadsBoolsStoredAsIntegers)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+    YdspIrFunction fn;
+    fn.valueTypes.assign (8, YdspValueType::boolType);
+    fn.blocks.resize (1);
+
+    // 0 is unknown, 1 and 2 are variables holding true and false.
+    auto& instructions = fn.blocks[0].insts;
+    instructions = {
+        ydspInst (YdspIrOp::loadParam, 0, 0),
+        ydspInst (YdspIrOp::constI, 1),
+        ydspInst (YdspIrOp::constI, 2),
+        ydspInst (YdspIrOp::andB, 3, 0, 1),
+        ydspInst (YdspIrOp::andB, 4, 0, 2),
+        ydspInst (YdspIrOp::orB, 5, 0, 1),
+        ydspInst (YdspIrOp::orB, 6, 0, 2),
+        ydspInst (YdspIrOp::orB, 7, 1, 0)
+    };
+    instructions[1].ivalue = 1;
+
+    ASSERT_TRUE (optimizer.algebraicSimplification (fn));
+    EXPECT_EQ (YdspIrOp::movB, instructions[3].op);
+    EXPECT_EQ (YdspIrOp::constB, instructions[4].op);
+    EXPECT_FALSE (instructions[4].bvalue);
+    EXPECT_EQ (YdspIrOp::constB, instructions[5].op);
+    EXPECT_TRUE (instructions[5].bvalue);
+    EXPECT_EQ (YdspIrOp::movB, instructions[6].op);
+    EXPECT_EQ (YdspIrOp::orB, instructions[7].op);
+}
+
 TEST (YdspOptimizerTests, ConstantFoldingEvaluatesRemainderClampAndSign)
 {
     YdspDiagnostics diagnostics;
@@ -6666,7 +7744,7 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesRemainderClampAndSign)
     instructions = {
         ydspInst (YdspIrOp::constF, 0),
         ydspInst (YdspIrOp::constF, 1),
-        ydspInst (YdspIrOp::modF, 2, 0, 1),
+        ydspInst (YdspIrOp::fmodF, 2, 0, 1),
         ydspInst (YdspIrOp::constI, 3),
         ydspInst (YdspIrOp::constI, 4),
         ydspInst (YdspIrOp::constI, 5),
@@ -6675,8 +7753,8 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesRemainderClampAndSign)
         ydspInst (YdspIrOp::signI, 8, 4),
         ydspInst (YdspIrOp::signI, 9, 5)
     };
-    instructions[0].fvalue = 7.5;
-    instructions[1].fvalue = 2.0;
+    instructions[0].fvalue = -0x1p56;
+    instructions[1].fvalue = 3.0;
     instructions[3].ivalue = -15;
     instructions[4].ivalue = 0;
     instructions[5].ivalue = 10;
@@ -6684,7 +7762,7 @@ TEST (YdspOptimizerTests, ConstantFoldingEvaluatesRemainderClampAndSign)
     ASSERT_TRUE (optimizer.constantFolding (fn));
 
     EXPECT_EQ (YdspIrOp::constF, instructions[2].op);
-    EXPECT_EQ (1.5, instructions[2].fvalue);
+    EXPECT_EQ (-1.0, instructions[2].fvalue);
     EXPECT_EQ (YdspIrOp::constI, instructions[6].op);
     EXPECT_EQ (-15, instructions[6].ivalue);
     EXPECT_EQ (YdspIrOp::constI, instructions[7].op);
@@ -7022,6 +8100,103 @@ TEST (YdspOptimizerTests, StateArraysOfABlockKernelArePromotedPastTheBlocksNothi
     EXPECT_EQ (YdspIrOp::storeStateArrayF, fn.blocks[6].insts[0].op);
     EXPECT_TRUE (fn.blocks[1].insts.empty());
     EXPECT_TRUE (fn.blocks[5].insts.empty());
+}
+
+TEST (YdspOptimizerTests, MergesHistoriesFedByMergedHistories)
+{
+    YdspDiagnostics diagnostics;
+    YdspOptimizer optimizer (diagnostics);
+
+    YdspIrFunction fn;
+    fn.isSampleMode = false;
+
+    // Two histories of two samples, private to the process and starting cleared
+    for (const int base : { 0, 2 })
+        fn.stateArrays.push_back ({ YdspValueType::float32Type, base, 2, {}, {}, false, false, true, true });
+
+    fn.valueTypes = {
+        YdspValueType::int32Type,   // 0: the index of the last sample
+        YdspValueType::int32Type,   // 1: the index of the one before
+        YdspValueType::float32Type, // 2: the input
+        YdspValueType::float32Type, // 3: the last sample of the first history
+        YdspValueType::float32Type, // 4: and the one before
+        YdspValueType::float32Type, // 5: the last sample of the second history
+        YdspValueType::float32Type  // 6: and the one before
+    };
+
+    // Entry, header, body and exit
+    fn.blocks.resize (4);
+    fn.blocks[0].insts = {
+        { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 },
+        { YdspIrOp::constI, 1, -1, -1, -1, -1, 0.0, 1 }
+    };
+    fn.blocks[2].insts = {
+        { YdspIrOp::loadInput, 2, 0, -1, -1, 0 },
+        { YdspIrOp::loadStateArrayF, 3, 0, -1, -1, 0 },
+        { YdspIrOp::loadStateArrayF, 4, 1, -1, -1, 0 },
+        { YdspIrOp::storeStateArrayF, -1, 0, 2, -1, 0 },
+        { YdspIrOp::storeStateArrayF, -1, 1, 3, -1, 0 },
+        { YdspIrOp::loadStateArrayF, 5, 0, -1, -1, 2 },
+        { YdspIrOp::loadStateArrayF, 6, 1, -1, -1, 2 },
+        { YdspIrOp::storeStateArrayF, -1, 0, 2, -1, 2 },
+        { YdspIrOp::storeStateArrayF, -1, 1, 5, -1, 2 }
+    };
+
+    YdspIrLoop loop;
+    loop.id = 0;
+    loop.headerBlock = 1;
+    loop.exitBlock = 3;
+    loop.bound = { YdspLoopBoundKind::blockSize, 0 };
+    fn.loops.push_back (loop);
+
+    optimizer.mergePrivateHistories (fn);
+
+    // The older samples are known to be the same only once the last ones are shared
+    EXPECT_EQ (2, countInst (fn, YdspIrOp::loadStateArrayF));
+    EXPECT_EQ (2, countInst (fn, YdspIrOp::storeStateArrayF));
+}
+
+TEST (YdspOptimizerTests, KeepsHistoriesOfOtherElementTypesSeparate)
+{
+    // Both types number their elements from 0, but only the float32 arrays are private and start cleared
+    for (const auto type : { YdspValueType::float32Type, YdspValueType::float64Type })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+
+        YdspIrFunction fn;
+        fn.isSampleMode = false;
+
+        for (const int base : { 0, 1 })
+        {
+            fn.stateArrays.push_back ({ YdspValueType::float32Type, base, 1, {}, {}, false, false, true, true });
+            fn.stateArrays.push_back ({ YdspValueType::float64Type, base, 1, {} });
+        }
+
+        fn.valueTypes = { YdspValueType::int32Type, type, type, type };
+
+        // Entry, header, body and exit: the body writes the same value to both elements of the type
+        fn.blocks.resize (4);
+        fn.blocks[0].insts = { { YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 } };
+        fn.blocks[2].insts = {
+            { YdspIrOp::constF, 1, -1, -1, -1, -1, 1.0 },
+            { YdspIrOp::loadStateArrayF, 2, 0, -1, -1, 0 },
+            { YdspIrOp::storeStateArrayF, -1, 0, 1, -1, 0 },
+            { YdspIrOp::loadStateArrayF, 3, 0, -1, -1, 1 },
+            { YdspIrOp::storeStateArrayF, -1, 0, 1, -1, 1 }
+        };
+
+        YdspIrLoop loop;
+        loop.id = 0;
+        loop.headerBlock = 1;
+        loop.exitBlock = 3;
+        loop.bound = { YdspLoopBoundKind::blockSize, 0 };
+        fn.loops.push_back (loop);
+
+        optimizer.mergePrivateHistories (fn);
+
+        EXPECT_EQ (type == YdspValueType::float32Type ? 1 : 2, countInst (fn, YdspIrOp::storeStateArrayF));
+    }
 }
 
 TEST (YdspOptimizerTests, PromotesIntegerStateArraysAndTheMostAccessedArrayFirst)

@@ -56,6 +56,12 @@ protected:
         return lanes;
     }
 
+    // Keep v128 inside Wasm: the caller's Random destructor can require a JS exception trampoline in Debug.
+    static std::array<float, 4> fusedLanes (const float* a, const float* b, const float* c)
+    {
+        return floatLanesOf (ydsp_f32x4_fma (ydsp_f32x4_load (a), ydsp_f32x4_load (b), ydsp_f32x4_load (c)));
+    }
+
     static std::array<int32_t, 4> intLanesOf (ydsp_i32x4 value)
     {
         std::array<int32_t, 4> lanes {};
@@ -129,7 +135,10 @@ TEST_F (YdspKernelSupportTests, RingPositionsWrapToZero)
     EXPECT_EQ (7, ydsp_wrap_i32 (7, 8));
     EXPECT_EQ (0, ydsp_advance_wrap_i32 (7, 8));
     EXPECT_EQ (4, ydsp_advance_wrap_i32 (3, 8));
+    EXPECT_EQ (0, ydsp_advance_wrap_i32 (0, 1));
+    EXPECT_EQ (0, ydsp_advance_wrap_i32 (maxInt32 - 1, maxInt32));
     EXPECT_EQ (int64_t (0), ydsp_advance_wrap_i64 (7, 8));
+    EXPECT_EQ (maxInt64 - 1, ydsp_advance_wrap_i64 (maxInt64 - 2, maxInt64));
 }
 
 TEST_F (YdspKernelSupportTests, FloatsOutOfRangeSaturateAndNanIsZero)
@@ -138,9 +147,14 @@ TEST_F (YdspKernelSupportTests, FloatsOutOfRangeSaturateAndNanIsZero)
     const auto infinity = std::numeric_limits<float>::infinity();
 
     EXPECT_EQ (0, ydsp_f32_to_i32 (nan));
+    EXPECT_EQ (0, ydsp_nonnegative_f32_to_i32 (nan));
+    EXPECT_EQ (0, ydsp_nonnegative_f32_to_i32 (-2.75f));
+    EXPECT_EQ (2, ydsp_nonnegative_f32_to_i32 (2.75f));
     EXPECT_EQ (maxInt32, ydsp_f32_to_i32 (infinity));
     EXPECT_EQ (minInt32, ydsp_f32_to_i32 (-infinity));
     EXPECT_EQ (maxInt32, ydsp_f32_to_i32 (2147483648.0f));
+    EXPECT_EQ (2147483520, ydsp_f32_to_i32 (std::nextafter (2147483648.0f, 0.0f)));
+    EXPECT_EQ (minInt32, ydsp_f32_to_i32 (std::nextafter (-2147483648.0f, -infinity)));
     EXPECT_EQ (minInt32, ydsp_f32_to_i32 (-2147483648.0f));
     EXPECT_EQ (-2, ydsp_f32_to_i32 (-2.75f));
 
@@ -183,10 +197,78 @@ TEST_F (YdspKernelSupportTests, FusedMultiplyAddRoundsOnce)
     EXPECT_EQ (0.0f, subtracted[3]);
 }
 
+TEST_F (YdspKernelSupportTests, FusedMultiplyAddPreservesMidpointResidual)
+{
+    const float a = 1.5f;
+    const float b = 0x1.000002p0f;
+    const float tiny = 1.0e-30f;
+    const float below = 0x1.800002p0f;
+    const float above = 0x1.800004p0f;
+    EXPECT_EQ (below, ydsp_fma_f32 (a, b, -tiny));
+    EXPECT_EQ (-below, ydsp_fmsub_f32 (a, b, tiny));
+    const auto lanes = floatLanesOf (ydsp_f32x4_fma (floats (a, a, -a, -a), floats (b, b, b, b), floats (-tiny, tiny, tiny, -tiny)));
+    EXPECT_EQ (below, lanes[0]);
+    EXPECT_EQ (above, lanes[1]);
+    EXPECT_EQ (-below, lanes[2]);
+    EXPECT_EQ (-above, lanes[3]);
+}
+
+TEST_F (YdspKernelSupportTests, FusedLanesAreThoseOfTheLibraryForAnyBits)
+{
+    Random random (1);
+
+    for (int round = 0; round < 20000; ++round)
+    {
+        float a[4], b[4], c[4];
+
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            a[lane] = std::bit_cast<float> (random.nextInt());
+            b[lane] = std::bit_cast<float> (random.nextInt());
+            c[lane] = std::bit_cast<float> (random.nextInt());
+
+            // Odd products of 25 bits are halfway between two floats, before an addend that can be tiny.
+            if (random.nextBool())
+            {
+                a[lane] = std::ldexp (4097.0f + 2.0f * static_cast<float> (random.nextInt (2048)), random.nextInt (250) - 150);
+                b[lane] = 4097.0f + 2.0f * static_cast<float> (random.nextInt (2048));
+                c[lane] = std::ldexp (static_cast<float> (random.nextInt (3) - 1), random.nextInt (200) - 149);
+            }
+        }
+
+        const auto fused = fusedLanes (a, b, c);
+
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            const auto expected = std::fma (a[lane], b[lane], c[lane]);
+
+            if (std::isnan (expected))
+                ASSERT_TRUE (std::isnan (fused[static_cast<size_t> (lane)]));
+            else
+                ASSERT_EQ (std::bit_cast<uint32> (expected), std::bit_cast<uint32> (fused[static_cast<size_t> (lane)]))
+                    << a[lane] << " * " << b[lane] << " + " << c[lane];
+        }
+    }
+}
+
+TEST_F (YdspKernelSupportTests, FmodPreservesWrapBoundariesAndFallbacks)
+{
+    const auto inf = std::numeric_limits<float>::infinity();
+    for (const auto x : { -6.5f, -3.25f, -1.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, 5.0f, std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, 67108864.0f, inf, std::numeric_limits<float>::quiet_NaN() })
+        for (const auto y : { 3.0f, 3.25f, -3.25f, 0.0f, inf, std::numeric_limits<float>::quiet_NaN() })
+            for (const auto fast : { 0, 1 })
+            {
+                const auto expected = std::fmod (x, y);
+                const auto actual = ydsp_fmod_f32 (x, y, fast);
+                if (std::isnan (expected))
+                    EXPECT_TRUE (std::isnan (actual));
+                else
+                    EXPECT_EQ (std::bit_cast<uint32> (expected), std::bit_cast<uint32> (actual));
+            }
+}
+
 TEST_F (YdspKernelSupportTests, FloatHelpersFollowTheLanguage)
 {
-    EXPECT_EQ (1.5f, ydsp_mod_f32 (7.5f, 2.0f));
-    EXPECT_EQ (-1.5f, ydsp_mod_f32 (-7.5f, 2.0f));
     EXPECT_EQ (1.0f, ydsp_sign_f32 (3.0f));
     EXPECT_EQ (-1.0f, ydsp_sign_f32 (-3.0f));
     EXPECT_EQ (0.0f, ydsp_sign_f32 (0.0f));
@@ -199,6 +281,22 @@ TEST_F (YdspKernelSupportTests, FloatHelpersFollowTheLanguage)
     EXPECT_NEAR (std::exp (0.25f), ydsp_exp_fast_f32 (0.25f), 1.0e-6f);
     EXPECT_EQ (std::exp (3.0f), ydsp_exp_fast_f32 (3.0f));
 }
+
+#if YDSP_KERNEL_SIMD_NEON
+TEST_F (YdspKernelSupportTests, ScalarMinMaxPropagateNaNsAndOrderSignedZeros)
+{
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_TRUE (std::isnan (ydsp_min_f32 (nan, 1.0f)));
+    EXPECT_TRUE (std::isnan (ydsp_min_f32 (1.0f, nan)));
+    EXPECT_TRUE (std::isnan (ydsp_max_f32 (nan, 1.0f)));
+    EXPECT_TRUE (std::isnan (ydsp_max_f32 (1.0f, nan)));
+    for (const float zero : { -0.0f, 0.0f })
+    {
+        EXPECT_TRUE (std::signbit (ydsp_min_f32 (zero, -zero)));
+        EXPECT_FALSE (std::signbit (ydsp_max_f32 (zero, -zero)));
+    }
+}
+#endif
 
 TEST_F (YdspKernelSupportTests, UnalignedMemoryIsReadAndWritten)
 {
@@ -241,7 +339,9 @@ TEST_F (YdspKernelSupportTests, FloatLanesComputeEachValue)
     EXPECT_EQ ((std::array<float, 4> { 10.0f, 11.0f, 12.0f, 13.0f }), floatLanesOf (ydsp_f32x4_ramp (10.0f)));
     EXPECT_EQ ((std::array<float, 4> { 0.0f, 0.0f, 0.0f, 0.0f }), floatLanesOf (ydsp_f32x4_zero()));
     EXPECT_EQ (3.5f, ydsp_f32x4_extract (a, 2));
+    EXPECT_EQ ((std::array<float, 4> { 3.5f, 3.5f, 3.5f, 3.5f }), floatLanesOf (ydsp_f32x4_splat_lane (a, 2)));
     EXPECT_EQ ((std::array<float, 4> { 1.0f, 9.0f, 3.5f, -0.0f }), floatLanesOf (ydsp_f32x4_insert (a, 1, 9.0f)));
+    EXPECT_EQ ((std::array<float, 4> { 2.0f, 1.0f, -2.0f, 3.5f }), floatLanesOf (ydsp_f32x4_slide (b, a)));
     EXPECT_EQ (10.0f, ydsp_f32x4_reduce_add (floats (1.0f, 2.0f, 3.0f, 4.0f)));
 }
 
@@ -321,3 +421,65 @@ TEST_F (YdspKernelSupportTests, LaneTranscendentalsAreThoseOfEachValue)
         EXPECT_NEAR (value * value, powers[lane], 1.0e-5f);
     }
 }
+
+#if YDSP_KERNEL_SIMD_SSE2 && defined(__AVX2__)
+TEST_F (YdspKernelSupportTests, Avx2UsesBothHalvesAndTheJitReductionOrder)
+{
+    const float input[] = { 0.0f, 1.0e30f, 1.0f, 2.0f, 3.0f, -1.0e30f, 4.0f, 5.0f, 6.0f };
+    const auto values = ydsp_f32x8_load (input + 1);
+    EXPECT_EQ (21.0f, ydsp_f32x8_reduce_add (values));
+
+    const auto ramp = ydsp_f32x8_insert (ydsp_f32x8_ramp (-2.0f), 7, -7.0f);
+    EXPECT_EQ (-7.0f, ydsp_f32x8_extract (ramp, 7));
+    const auto mask = ydsp_f32x8_lt (ramp, ydsp_f32x8_zero());
+    std::array<float, 10> output {};
+    ydsp_f32x8_store (output.data() + 1, ydsp_f32x8_select (mask, ydsp_f32x8_neg (ramp), ramp));
+    EXPECT_EQ ((std::array<float, 10> { 0, 2, 1, 0, 1, 2, 3, 4, 7, 0 }), output);
+}
+
+TEST_F (YdspKernelSupportTests, Avx2SaturatesConversionsAndMasksEachShift)
+{
+    const float infinity = std::numeric_limits<float>::infinity();
+    const float input[] = { 1.5f, -2.5f, 3.0f, 4.0f, infinity, -infinity, std::numeric_limits<float>::quiet_NaN(), 7.0f };
+    const auto values = ydsp_i32x8_from_f32x8 (ydsp_f32x8_load (input));
+    std::array<int32_t, 8> output {};
+    ydsp_i32x8_store (output.data(), values);
+    EXPECT_EQ ((std::array<int32_t, 8> { 1, -2, 3, 4, maxInt32, minInt32, 0, 7 }), output);
+    ydsp_i32x8_store (output.data(), ydsp_i32x8_mul_sat (values, ydsp_i32x8_splat (-2)));
+    EXPECT_EQ ((std::array<int32_t, 8> { -2, 4, -6, -8, minInt32, maxInt32, 0, -14 }), output);
+    ydsp_i32x8_store (output.data(), ydsp_i32x8_shl_lanes (ydsp_i32x8_splat (1), values));
+    EXPECT_EQ ((std::array<int32_t, 8> { 2, 1 << 30, 8, 16, minInt32, 1, 1, 128 }), output);
+}
+
+TEST_F (YdspKernelSupportTests, Avx2MathKeepsLaneOrderAndExplicitFmaRoundsOnce)
+{
+    const auto ramp = ydsp_f32x8_ramp (1.0f);
+    float sines[8], powers[8], fused[8];
+    ydsp_f32x8_store (sines, ydsp_f32x8_sin_u10 (ramp));
+    ydsp_f32x8_store (powers, ydsp_f32x8_pow_u10 (ramp, ydsp_f32x8_splat (2.0f)));
+    const auto residual = ydsp_f32x8_mul (ydsp_f32x8_ramp (-3.5f), ydsp_f32x8_splat (1.0e-30f));
+    ydsp_f32x8_store (fused, ydsp_f32x8_fma (ydsp_f32x8_splat (1.5f), ydsp_f32x8_splat (0x1.000002p0f), residual));
+
+    for (int lane = 0; lane < 8; ++lane)
+    {
+        const auto value = static_cast<float> (lane + 1);
+        EXPECT_NEAR (std::sin (value), sines[lane], 1.0e-6f);
+        EXPECT_NEAR (value * value, powers[lane], 1.0e-5f);
+        EXPECT_EQ (lane < 4 ? 0x1.800002p0f : 0x1.800004p0f, fused[lane]);
+    }
+}
+
+#if defined(__FMA__) || defined(_MSC_VER)
+TEST_F (YdspKernelSupportTests, Avx2ContractionsRoundOnceWithFma)
+{
+    // The product ends halfway between two floats, and float64 loses the addend that breaks the tie.
+    const float a = 1.5f, b = 0x1.000002p0f, c = -1.0e-30f;
+    std::array<float, 8> lanes {};
+    ydsp_f32x8_store (lanes.data(), ydsp_f32x8_contract_fma (ydsp_f32x8_splat (a), ydsp_f32x8_splat (b), ydsp_f32x8_splat (c)));
+
+    EXPECT_EQ (0x1.800002p0f, ydsp_contract_fma_f32 (a, b, c));
+    for (const auto lane : lanes)
+        EXPECT_EQ (0x1.800002p0f, lane);
+}
+#endif
+#endif

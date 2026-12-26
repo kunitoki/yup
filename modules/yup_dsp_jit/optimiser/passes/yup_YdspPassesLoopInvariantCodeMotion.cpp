@@ -287,6 +287,13 @@ void YdspOptimizer::loopInvariantCodeMotion (YdspIrFunction& fn)
         {
             for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
             {
+                if (isFourierTransform (inst.op))
+                {
+                    const auto& plan = fn.transforms[static_cast<size_t> (inst.memIndex)];
+                    writtenArrayRegions.insert ({ true, false, plan.outputOffset / static_cast<int> (sizeof (float)) });
+                    continue;
+                }
+
                 if (inst.op != YdspIrOp::storeStateArrayF && inst.op != YdspIrOp::storeStateArrayI)
                     continue;
 
@@ -429,6 +436,7 @@ void YdspOptimizer::loopInvariantCodeMotion (YdspIrFunction& fn)
                         continue;
 
                     if (inst.op == YdspIrOp::phi
+                        || inst.op == YdspIrOp::loadSample
                         || inst.op == YdspIrOp::loadInput
                         || inst.op == YdspIrOp::loadOutput
                         || inst.op == YdspIrOp::loadParamOut

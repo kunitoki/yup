@@ -23,6 +23,7 @@
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -201,6 +202,39 @@ TEST (YdspLatencyTests, AlignsAnImpulseAcrossTwoGraphOutputs)
     EXPECT_EQ (latencyOversamplerDelay, peakIndex (out[1]));
 }
 
+TEST (YdspLatencyTests, AlignsGeneratedImpulsesWithADryInputAtBothRates)
+{
+    YdspCompiler compiler;
+    auto graph = latencyCompile (R"YDSP(
+        processor Pulse {
+            output stream out;
+            state float value;
+            init { value = 1.0; }
+            process { out = value; value = 0.0; }
+        }
+        graph G {
+            input stream x;
+            output stream dry, fast, slow;
+            node up = Pulse * 4;
+            node down = Pulse / 4;
+            connection { x -> dry; up.out -> fast; down.out -> slow; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    constexpr int latency = ydspOversamplerSincRadius * 4 + 3;
+    EXPECT_EQ (latency, graph->getLatencySamples());
+    ASSERT_TRUE (graph->prepare (48000.0, 128).wasOk());
+
+    std::vector<float> impulse (128, 0.0f);
+    impulse[0] = 1.0f;
+    for (const auto& channel : latencyRunOnce (*graph, impulse, 3))
+    {
+        const auto peak = std::max_element (channel.begin(), channel.end());
+        EXPECT_GT (*peak, 0.0f);
+        EXPECT_EQ (latency, peak - channel.begin());
+    }
+}
+
 //==============================================================================
 
 TEST (YdspLatencyTests, PreservesAHaasSkewAndReportsNoLatency)
@@ -308,6 +342,39 @@ TEST (YdspLatencyTests, ReportsADeclaredProcessorLatency)
     ASSERT_TRUE (graphOwner != nullptr);
     auto& graph = *graphOwner;
     EXPECT_EQ (64, graph.getLatencySamples());
+}
+
+TEST (YdspLatencyTests, CompensatesAnInlineProcessorInTheAlgebraForm)
+{
+    YdspCompiler compiler;
+
+    auto graphOwner = latencyCompile (R"YDSP(
+        processor Look [[ latency: 8 ]] {
+            input stream in;
+            output stream out;
+            process { out = in @ 8; }
+        }
+        graph G {
+            input stream x;
+            output stream y;
+            process = x <: (Look, _) :> y;
+        }
+    )YDSP",
+                                 compiler);
+
+    ASSERT_TRUE (graphOwner != nullptr);
+    auto& graph = *graphOwner;
+    EXPECT_EQ (8, graph.getLatencySamples());
+
+    graph.prepare (48000.0, 16);
+
+    std::vector<float> impulse (16, 0.0f);
+    impulse[0] = 1.0f;
+
+    const auto out = latencyRunOnce (graph, impulse, 1);
+
+    for (size_t i = 0; i < impulse.size(); ++i)
+        EXPECT_EQ (i == 8 ? 2.0f : 0.0f, out[0][i]) << "sample " << i;
 }
 
 TEST (YdspLatencyTests, DividesADeclaredLatencyByTheOversamplingFactor)
@@ -723,6 +790,240 @@ TEST (YdspLatencyTests, ARateChangedKernelReportsItsOwnSampleRate)
 
     EXPECT_NEAR (sampleRate / 4.0, out[1][static_cast<size_t> (blockSize - 1)], sampleRate * 0.02)
         << "an undersampled kernel should see a quarter of the graph rate";
+}
+
+TEST (YdspLatencyTests, RateChangedEventsUseHostFramesAndKeepEmissionOrderAcrossSplits)
+{
+    for (const int factor : { 2, 4, 8 })
+    {
+        for (const bool fast : { false, true })
+        {
+            YdspCompiler compiler;
+            const auto source = String (R"YDSP(
+                processor Clock {
+                    input event midi;
+                    output event notes;
+                    state float rate;
+                    state float pitch;
+                    state int tick;
+                    init { rate = sampleRate; }
+                    event midi (e: programChange) {
+                        pitch = float (e.program);
+                        emit noteOn (pitch: rate == sampleRate ? pitch : 0.0, velocity: 1.0) -> notes;
+                    }
+                    process {
+                        emit noteOn (pitch: pitch + float (hostTimeInSamples) + float (tick), velocity: 1.0) -> notes;
+                        tick = tick + 1;
+                    }
+                }
+                graph G {
+                    input event midi;
+                    output event notes;
+                    node clock = Clock
+            )YDSP") + (fast ? "* " : "/ ") + String (factor) + "; connection { midi -> clock.midi; clock.notes -> notes; } }";
+            auto graph = latencyCompile (source, compiler);
+            ASSERT_NE (nullptr, graph);
+            ASSERT_TRUE (graph->prepare (48000.0, 12, 32, 32, 128).wasOk());
+
+            using Event = std::pair<int, int>;
+            const Event changes[] { { 1, 10 }, { 1, 11 }, { 3, 12 }, { 8, 13 } };
+            std::vector<Event> expected;
+            int pitch = 0, tick = 0;
+            for (int frame = 0; frame < 12; ++frame)
+            {
+                for (const auto& change : changes)
+                    if (change.first == frame)
+                    {
+                        expected.push_back (change);
+                        pitch = change.second;
+                    }
+
+                const auto count = fast ? factor : (frame + 1) % factor == 0 ? 1 : 0;
+                for (int i = 0; i < count; ++i)
+                    expected.emplace_back (frame, pitch + frame + tick++);
+            }
+
+            for (const int blockSize : { 12, 5, 1 })
+            {
+                graph->reset();
+                std::vector<Event> actual;
+                for (int start = 0; start < 12; start += blockSize)
+                {
+                    const auto length = std::min (blockSize, 12 - start);
+                    MidiBuffer input, output;
+                    for (const auto& [frame, value] : changes)
+                        if (frame >= start && frame < start + length)
+                            input.addEvent (MidiMessage::programChange (1, value), frame - start);
+
+                    const MidiBuffer* events[] { &input };
+                    AudioPlayHead::PositionInfo position;
+                    position.setTimeInSamples (start);
+                    position.setIsPlaying (true);
+                    YdspProcessRequest request { {}, {}, length, events, {}, &output };
+                    request.transport = &position;
+                    ASSERT_EQ (YdspProcessResult::ok, graph->process (request));
+                    for (const auto metadata : output)
+                        actual.emplace_back (start + metadata.samplePosition, metadata.getMessage().getNoteNumber());
+                }
+                EXPECT_EQ (expected, actual) << "factor " << factor << ", fast " << fast << ", block " << blockSize;
+            }
+        }
+    }
+}
+
+TEST (YdspLatencyTests, RateChangedAudioRetainsPartialGroupsAcrossHandlerAndHostSplits)
+{
+    YdspCompiler compiler;
+    auto graph = latencyCompile (R"YDSP(
+        processor Gain {
+            input event midi;
+            input stream in;
+            output stream out;
+            state float gain;
+            event midi (e: programChange) { gain = float (e.program) * sampleRate / 6000.0; }
+            process { out = gain * in; }
+        }
+        graph G {
+            input event midi;
+            input stream x;
+            output stream y;
+            node g = Gain / 8;
+            connection { midi -> g.midi; x -> g.in; g.out -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    constexpr int size = 512;
+    ASSERT_TRUE (graph->prepare (48000.0, size).wasOk());
+    constexpr int silence = 403;
+    const std::vector<float> input (size, 1.0f);
+    std::vector<float> reference (size), split (size);
+    for (const int blockSize : { size, 1 })
+    {
+        graph->reset();
+        auto& output = blockSize == size ? reference : split;
+        for (int start = 0; start < size; start += blockSize)
+        {
+            MidiBuffer midi;
+            for (const int frame : { 1, 2, 4, 7 })
+                if (frame >= start && frame < start + blockSize)
+                    midi.addEvent (MidiMessage::programChange (1, frame), frame - start);
+
+            if (silence >= start && silence < start + blockSize)
+                midi.addEvent (MidiMessage::allSoundOff (1), silence - start);
+
+            const MidiBuffer* events[] { &midi };
+            const YdspInputBuffer in[] { Span<const float> (input.data(), static_cast<size_t> (blockSize)) };
+            YdspOutputBuffer out[] { Span<float> (output.data() + start, static_cast<size_t> (blockSize)) };
+            ASSERT_EQ (YdspProcessResult::ok, graph->process ({ in, out, blockSize, events }));
+        }
+    }
+    EXPECT_NEAR (7.0f, reference[silence - 1], 0.02f);
+    EXPECT_EQ (0.0f, reference[silence]);
+    EXPECT_EQ (reference, split);
+}
+
+TEST (YdspLatencyTests, RateChangedOutputReadsStartFromSilenceOnEveryBlock)
+{
+    YdspCompiler compiler;
+    auto graph = latencyCompile (R"YDSP(
+        processor Add { input stream in; output stream out; process { out = out + in; } }
+        graph G {
+            input stream x;
+            output stream fast, slow;
+            node up = Add * 2;
+            node down = Add / 2;
+            connection { x -> up.in; x -> down.in; up.out -> fast; down.out -> slow; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 128).wasOk());
+    const std::vector<float> input (3 * 128, 1.0f);
+    for (const auto& channel : latencyRunBlocks (*graph, input, 128, 3, 2))
+        EXPECT_NEAR (1.0f, channel.back(), 0.01f);
+}
+
+TEST (YdspLatencyTests, RateChangedVoicesSilenceUnwrittenSamplesAfterReleaseAndAllSoundOff)
+{
+    const String source = R"YDSP(
+        processor Voice {
+            input event midi;
+            input stream in;
+            output stream out;
+            state int active;
+            event midi (e: noteOn) { active = 1; }
+            event midi (e: noteOff) { active = 0; }
+            process block {
+                for i in 0..blockSize {
+                    if (active != 0) { out[i] = in[i]; }
+                }
+            }
+        }
+        graph G {
+            input event midi;
+            input stream x;
+            output stream y;
+            node v = Voice[2] / 4;
+            connection { midi -> v.midi; x -> v.in; v.out -> y; }
+        }
+    )YDSP";
+
+    for (const auto* rate : { "/ 4", "* 4" })
+    {
+        SCOPED_TRACE (rate);
+        YdspCompiler compiler;
+        auto graph = latencyCompile (source.replace ("/ 4", rate), compiler);
+        ASSERT_NE (nullptr, graph);
+        constexpr int size = 512;
+        ASSERT_TRUE (graph->prepare (48000.0, size).wasOk());
+        MidiBuffer midi;
+        midi.addEvent (MidiMessage::noteOn (1, 60, 1.0f), 0);
+        midi.addEvent (MidiMessage::noteOff (1, 60), 128);
+        midi.addEvent (MidiMessage::noteOn (1, 64, 1.0f), 256);
+        midi.addEvent (MidiMessage::allSoundOff (1), 387);
+
+        const MidiBuffer* events[] { &midi };
+        const std::vector<float> input (size, 1.0f);
+        float output[size] {};
+        const YdspInputBuffer in[] { Span<const float> (input.data(), input.size()) };
+        YdspOutputBuffer out[] { Span<float> (output) };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ in, out, size, events }));
+        EXPECT_NEAR (1.0f, output[127], 0.01f);
+        EXPECT_EQ (0.0f, output[255]);
+        EXPECT_NEAR (1.0f, output[386], 0.01f);
+        for (int i = 387; i < size; ++i)
+            ASSERT_EQ (0.0f, output[i]) << "frame " << i;
+    }
+}
+
+TEST (YdspLatencyTests, RejectsAnUnsupportedOversamplingFactor)
+{
+    const auto errors = latencyCompileError (R"YDSP(
+        graph G {
+            input stream x;
+            output stream y;
+            node fast = Ident * 3;
+            connection { x -> fast.in; fast.out -> y; }
+        }
+    )YDSP");
+
+    EXPECT_TRUE (errors.contains ("oversampling (*N) supports a factor of 2, 4 or 8"));
+}
+
+TEST (YdspLatencyTests, RejectsLatencyThatOverflowsAfterRateConversion)
+{
+    const auto errors = latencyCompileError (R"YDSP(
+        processor Control [[ latency: 300000000 ]] {
+            output stream out;
+            process { out = 0.0; }
+        }
+        graph G {
+            output stream y;
+            node slow = Control / 8;
+            connection { slow.out -> y; }
+        }
+    )YDSP");
+
+    EXPECT_TRUE (errors.contains ("exceeds the graph-rate latency range"));
 }
 
 TEST (YdspLatencyTests, RejectsAnUnsupportedUndersamplingFactor)

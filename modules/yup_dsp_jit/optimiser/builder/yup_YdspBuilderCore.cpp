@@ -135,7 +135,7 @@ YdspStateLayout computeStateLayout (const YdspAnalyzedProcessor& processor, Ydsp
     for (const auto* state : processor.states)
     {
         const auto instances = static_cast<uint64_t> (jmax (1, state->arraySize));
-        uint64_t fields = 1;
+        uint64_t fields = static_cast<uint64_t> (jmax (1, state->vectorWidth));
         if (const auto it = structDecls.find (state->structName); it != structDecls.end())
         {
             fields = 0;
@@ -201,7 +201,8 @@ YdspStateLayout computeStateLayout (const YdspAnalyzedProcessor& processor, Ydsp
             switch (type)
             {
                 case YdspValueType::float32Type:
-                    layout.float32ScalarSlots[state] = layout.float32ScalarCount++;
+                    layout.float32ScalarSlots[state] = layout.float32ScalarCount;
+                    layout.float32ScalarCount += jmax (1, state->vectorWidth);
                     break;
                 case YdspValueType::float64Type:
                     layout.float64ScalarSlots[state] = layout.float64ScalarCount++;
@@ -260,8 +261,24 @@ bool assignsElementOf (const YdspStmt& stmt, const String& array)
         && stmt.target->children[0]->kind == YdspExprKind::identifier && stmt.target->children[0]->text == array;
 }
 
+// The whole variable, one of its elements or one of its fields.
+bool assignsVariable (const YdspStmt& stmt, const String& name)
+{
+    if (stmt.kind != YdspStmtKind::assign || stmt.target == nullptr)
+        return false;
+
+    const auto* root = stmt.target.get();
+    while (! root->children.empty())
+        root = root->children.front().get();
+
+    return root->text == name;
+}
+
 bool writesArray (const YdspStmt& stmt, const String& array)
 {
+    if (stmt.kind == YdspStmtKind::fftStmt || stmt.kind == YdspStmtKind::ifftStmt)
+        return stmt.target->text == array;
+
     if (assignsElementOf (stmt, array))
         return true;
 
@@ -284,24 +301,17 @@ bool writesArray (const std::vector<YdspStmtPtr>& body, const String& array)
 bool bodyWritesArrayThroughCalls (const std::vector<YdspStmtPtr>& body,
                                   const String& array,
                                   const std::vector<YdspFuncDecl>& functions,
-                                  std::unordered_set<String>& visited);
+                                  std::unordered_set<int>& visited);
 
 bool exprCallsWritingFunction (const YdspExpr& expr,
                                  const String& array,
                                  const std::vector<YdspFuncDecl>& functions,
-                                 std::unordered_set<String>& visited)
+                                 std::unordered_set<int>& visited)
 {
-    if (expr.kind == YdspExprKind::call)
-    {
-        for (const auto& fnDecl : functions)
-        {
-            if (fnDecl.name == expr.text && visited.insert (fnDecl.name).second)
-            {
-                if (bodyWritesArrayThroughCalls (fnDecl.body, array, functions, visited))
-                    return true;
-            }
-        }
-    }
+    if (expr.kind == YdspExprKind::call && ! expr.programFunction && expr.functionIndex >= 0
+        && static_cast<size_t> (expr.functionIndex) < functions.size() && visited.insert (expr.functionIndex).second
+        && bodyWritesArrayThroughCalls (functions[expr.functionIndex].body, array, functions, visited))
+        return true;
 
     bool found = false;
 
@@ -317,9 +327,9 @@ bool exprCallsWritingFunction (const YdspExpr& expr,
 bool stmtWritesArrayThroughCalls (const YdspStmt& stmt,
                                   const String& array,
                                   const std::vector<YdspFuncDecl>& functions,
-                                  std::unordered_set<String>& visited)
+                                  std::unordered_set<int>& visited)
 {
-    if (assignsElementOf (stmt, array))
+    if (assignsVariable (stmt, array))
         return true;
 
     bool found = false;
@@ -345,7 +355,7 @@ bool stmtWritesArrayThroughCalls (const YdspStmt& stmt,
 bool bodyWritesArrayThroughCalls (const std::vector<YdspStmtPtr>& body,
                                   const String& array,
                                   const std::vector<YdspFuncDecl>& functions,
-                                  std::unordered_set<String>& visited)
+                                  std::unordered_set<int>& visited)
 {
     return std::any_of (body.begin(), body.end(), [&] (const YdspStmtPtr& stmt)
     {
@@ -440,14 +450,17 @@ std::unique_ptr<YdspIrFunction> YdspIrBuilder::buildProcessKernel (const YdspAna
                                                                    const detail::YdspStateLayout& layout,
                                                                    const std::vector<YdspAnalyzedFunc>* programFunctions,
                                                                    std::vector<YdspTraceSite>* traceSites,
-                                                                   YdspDiagnostics& diagnostics)
+                                                                   YdspDiagnostics& diagnostics,
+                                                                   bool directFloatState)
 {
     auto function = std::make_unique<YdspIrFunction>();
+    function->directFloatState = directFloatState;
 
     detail::YdspRingBoundsProof ringProof (processor);
     Config config;
     config.provenArrayAccesses = &ringProof.accesses;
     config.boundedFloatCasts = &ringProof.casts;
+    config.selectedArgument = &ringProof.selectedArgument;
     config.boundedIntegerArithmetic = &ringProof.arithmetic;
     config.programFunctions = programFunctions;
     config.traceSites = traceSites;
@@ -467,6 +480,7 @@ YdspIrBuilder::YdspIrBuilder (YdspIrFunction& fn, const YdspAnalyzedProcessor& p
     , layout (layout)
     , provenArrayAccesses (config.provenArrayAccesses)
     , boundedFloatCasts (config.boundedFloatCasts)
+    , selectedArgument (config.selectedArgument)
     , boundedIntegerArithmetic (config.boundedIntegerArithmetic)
     , traceSites (config.traceSites)
     , isInit (config.isInit)
@@ -537,11 +551,7 @@ void YdspIrBuilder::build()
         loadScalarStateRegisters();
         lowerStatements (processor.decl->process->body);
 
-        for (const auto& [slot, reg, captureExpr] : pendingPrevStores)
-        {
-            const auto resolved = coerceTo (captureValue (*captureExpr), YdspValueType::float32Type);
-            writeHiddenSlot (slot, reg, resolved, YdspValueType::float32Type);
-        }
+        flushPreviousStores (0);
 
         storeScalarStateRegisters();
     }
@@ -559,6 +569,16 @@ void YdspIrBuilder::build()
     // ordinary writes and reads.
     for (const auto* state : processor.states)
     {
+        if (! isInit && ! isEventHandler && state->isPersistent())
+        {
+            const auto storage = toStorageType (state->type);
+            const auto offset = state->arraySize > 0
+                                  ? fn.stateScalarSize() + static_cast<size_t> (fn.stateArrayByteOffset (storage, stateArrayBase (state)))
+                                  : static_cast<size_t> (fn.stateScalarByteOffset (storage, stateScalarSlot (state)));
+            const auto type = state->type == YdspPrimitiveType::boolType ? YdspValueType::boolType : storage;
+            fn.persistentState.push_back ({ state->name, type, state->arraySize, offset });
+        }
+
         if (state->arraySize <= 0 || ! state->structName.isEmpty())
             continue;
 
@@ -567,7 +587,19 @@ void YdspIrBuilder::build()
         const bool isFloat = isFloatValueType (type);
         const bool is64 = is64BitValueType (type);
 
-        bool readOnlyInProcess = ! isInit && ! isEventHandler;
+        bool transformInput = false;
+        bool transformOutput = false;
+        if (type == YdspValueType::float32Type)
+        {
+            const auto offset = fn.stateArrayByteOffset (type, base);
+            for (const auto& transform : fn.transforms)
+            {
+                transformInput |= transform.inputOffset == offset;
+                transformOutput |= transform.outputOffset == offset;
+            }
+        }
+
+        bool readOnlyInProcess = ! isInit && ! isEventHandler && ! transformOutput;
 
         if (readOnlyInProcess)
         {
@@ -597,7 +629,7 @@ void YdspIrBuilder::build()
 
         if (readOnlyInProcess)
         {
-            std::unordered_set<String> visitedFuncs;
+            std::unordered_set<int> visitedFuncs;
 
             for (const auto& handler : processor.eventHandlers)
             {
@@ -615,9 +647,16 @@ void YdspIrBuilder::build()
         entry.base = base;
         entry.length = state->arraySize;
         entry.readOnlyInProcess = readOnlyInProcess;
-        entry.privateToProcess = ! isInit && ! isEventHandler && processor.eventHandlers.empty();
+        entry.privateToProcess = ! isInit && ! isEventHandler && processor.eventHandlers.empty() && ! state->isPersistent()
+                              && ! transformInput && ! transformOutput;
+        if (entry.privateToProcess && ! readOnlyInProcess && type == YdspValueType::float32Type)
+        {
+            std::unordered_set<int> visited;
+            entry.startsCleared = processor.decl->init == nullptr
+                               || ! detail::bodyWritesArrayThroughCalls (processor.decl->init->body, state->name, processor.decl->functions, visited);
+        }
 
-        if (! isInit)
+        if (! isInit && ! state->isPersistent())
             detail::populateConstantElements (processor, *state, entry);
 
         fn.stateArrays.push_back (std::move (entry));
@@ -644,7 +683,10 @@ void YdspIrBuilder::loadScalarStateRegisters()
 {
     for (const auto* state : processor.states)
     {
-        if (state->arraySize > 0 || ! state->structName.isEmpty())
+        if (state->arraySize > 0 || state->vectorWidth != 0 || ! state->structName.isEmpty())
+            continue;
+
+        if (fn.directFloatState && toStorageType (state->type) == YdspValueType::float32Type)
             continue;
 
         stateRegs[state] = emitInst ({ stateIsInt (state) ? YdspIrOp::loadStateI : YdspIrOp::loadStateF,
@@ -657,12 +699,13 @@ void YdspIrBuilder::storeScalarStateRegisters()
 {
     for (const auto* state : processor.states)
     {
-        if (state->arraySize > 0 || ! state->structName.isEmpty())
+        const auto held = stateRegs.find (state);
+        if (held == stateRegs.end())
             continue;
 
         emitInst ({ stateIsInt (state) ? YdspIrOp::storeStateI : YdspIrOp::storeStateF,
                     -1,
-                    stateRegs[state],
+                    held->second,
                     -1,
                     -1,
                     stateScalarSlot (state) });
@@ -675,6 +718,7 @@ void YdspIrBuilder::buildSampleLoop()
 {
     collectSharedInputDelays();
     sampleIndex = emitConstI (0);
+    intConstPayloads.erase (sampleIndex); // The induction register is mutable, not a literal zero.
     const auto one = emitConstI (1);
 
     loadScalarStateRegisters();
@@ -689,13 +733,14 @@ void YdspIrBuilder::buildSampleLoop()
     setTerminator (YdspIrTerm::branchIf, cond, bodyStart, -1);
     currentBlock = bodyStart;
 
+    // The first tap stores the input: one in a branch would miss samples, so lower it up front. Its read is dead code.
+    for (const auto& history : sharedInputDelays)
+        if (history.conditionalTap != nullptr)
+            lowerExpr (*history.conditionalTap);
+
     lowerStatements (processor.decl->process->body);
 
-    for (const auto& [slot, reg, captureExpr] : pendingPrevStores)
-    {
-        const auto resolved = coerceTo (captureValue (*captureExpr), YdspValueType::float32Type);
-        writeHiddenSlot (slot, reg, resolved, YdspValueType::float32Type);
-    }
+    flushPreviousStores (bodyStart);
 
     for (const auto& history : sharedInputDelays)
     {
@@ -744,6 +789,7 @@ void YdspIrBuilder::collectSharedInputDelays()
     for (const auto* input : processor.inputStreams)
     {
         std::vector<const YdspExpr*> taps;
+        const YdspExpr* conditionalTap = nullptr;
         int maxDelay = 0;
 
         for (const auto& statement : processor.decl->process->body)
@@ -754,13 +800,13 @@ void YdspIrBuilder::collectSharedInputDelays()
             if (statement->kind == YdspStmtKind::localDecl && statement->name == input->name)
                 break;
 
-            std::vector<const YdspExpr*> pending;
+            std::vector<std::pair<const YdspExpr*, bool>> pending;
             if (statement->value != nullptr)
-                pending.push_back (statement->value.get());
+                pending.emplace_back (statement->value.get(), false);
 
             while (! pending.empty())
             {
-                const auto* expr = pending.back();
+                const auto [expr, conditional] = pending.back();
                 pending.pop_back();
 
                 if (expr->kind != YdspExprKind::unary && expr->kind != YdspExprKind::binary
@@ -774,13 +820,17 @@ void YdspIrBuilder::collectSharedInputDelays()
                     const auto amount = expr->children[1]->integer;
                     if (amount > 0 && amount <= 65536)
                     {
+                        if (taps.empty() && conditional)
+                            conditionalTap = expr;
                         taps.push_back (expr);
                         maxDelay = std::max (maxDelay, static_cast<int> (amount));
                     }
                 }
 
-                for (const auto& child : expr->children)
-                    pending.push_back (child.get());
+                // In the order they are lowered, since the first tap is the one that stores the input.
+                const bool branches = expr->kind == YdspExprKind::ternary || expr->op == YdspOperator::andL || expr->op == YdspOperator::orL;
+                for (size_t i = expr->children.size(); i-- > 0;)
+                    pending.emplace_back (expr->children[i].get(), conditional || (branches && i > 0));
             }
         }
 
@@ -788,7 +838,7 @@ void YdspIrBuilder::collectSharedInputDelays()
             continue;
 
         const auto index = sharedInputDelays.size();
-        sharedInputDelays.push_back ({ static_cast<int> (std::bit_ceil (static_cast<unsigned> (maxDelay + 1))) });
+        sharedInputDelays.push_back ({ static_cast<int> (std::bit_ceil (static_cast<unsigned> (maxDelay + 1))), -1, -1, conditionalTap });
         for (const auto* tap : taps)
             sharedInputDelayTaps.emplace (tap, index);
     }
@@ -878,6 +928,7 @@ void YdspIrBuilder::writeHiddenSlot (int slot, int reg, int value, YdspValueType
     if (fn.isSampleMode)
     {
         emitInst ({ moveOpcodeFor (type), reg, value });
+        forgetOutputsHeldIn (reg);
         return;
     }
 

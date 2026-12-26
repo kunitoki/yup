@@ -154,7 +154,7 @@ bool YdspOptimizer::storeToLoadForwarding (YdspIrFunction& fn)
                     break;
                 }
 
-                if (previous.op == YdspIrOp::emitEvent)
+                if (previous.op == YdspIrOp::emitEvent || isFourierTransform (previous.op))
                 {
                     blockedLocal = true;
                     break;
@@ -239,7 +239,7 @@ bool YdspOptimizer::storeToLoadForwarding (YdspIrFunction& fn)
             {
                 exactMatch = false;
 
-                if (prev.op == YdspIrOp::emitEvent)
+                if (prev.op == YdspIrOp::emitEvent || isFourierTransform (prev.op))
                     return false;
 
                 if (! isStateArrayStore (prev.op))

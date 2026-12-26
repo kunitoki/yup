@@ -53,7 +53,7 @@ void YdspStreamConnection::clearDelay() noexcept
     std::fill (delayWritePos.begin(), delayWritePos.end(), 0);
 }
 
-const void* YdspStreamConnection::runDelay (const void* source, int blockSize, int voice) noexcept
+const void* YdspStreamConnection::runDelay (const void* source, int blockSize, int voice, Span<const int> silenceOffsets) noexcept
 {
     const auto lane = voice >= 0 ? voice : 0;
     const auto numLanes = static_cast<int> (delayWritePos.size());
@@ -68,15 +68,27 @@ const void* YdspStreamConnection::runDelay (const void* source, int blockSize, i
     if (readPos < 0)
         readPos += stride;
 
-    for (int i = 0; i < blockSize; ++i)
+    int i = 0;
+    const auto delayUntil = [&] (int end)
     {
-        ring[static_cast<size_t> (writePos)] = src[i];
-        delayed[i] = ring[static_cast<size_t> (readPos)];
-        if (++writePos == stride)
-            writePos = 0;
-        if (++readPos == stride)
-            readPos = 0;
+        for (; i < end; ++i)
+        {
+            ring[static_cast<size_t> (writePos)] = src[i];
+            delayed[i] = ring[static_cast<size_t> (readPos)];
+            if (++writePos == stride)
+                writePos = 0;
+            if (++readPos == stride)
+                readPos = 0;
+        }
+    };
+
+    for (const int offset : silenceOffsets)
+    {
+        delayUntil (offset);
+        std::fill_n (ring, stride, 0.0f);
     }
+
+    delayUntil (blockSize);
 
     return delayed;
 }

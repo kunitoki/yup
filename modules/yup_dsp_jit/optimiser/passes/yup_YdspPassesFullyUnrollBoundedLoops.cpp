@@ -184,6 +184,9 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
             continue;
 
         const auto tripCount = span / *step;
+        if (tripCount < 1 || tripCount > maxTripCount)
+            continue;
+
         const auto bodySize = static_cast<int> (bodyBlock.insts.size());
 
         // Calls whose arguments depend solely on the induction variable,
@@ -207,53 +210,9 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
             if (loop.induction >= 0 && static_cast<size_t> (loop.induction) < foldableFromInduction.size())
                 foldableFromInduction[static_cast<size_t> (loop.induction)] = 1;
 
-            auto isPureFoldableOp = [&] (const YdspIrInst& inst) -> bool
-            {
-                if (inst.result < 0 || static_cast<size_t> (inst.result) >= fn.valueTypes.size() || fn.laneCountOf (inst.result) != 1)
-                    return false;
-
-                if (inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI)
-                {
-                    const auto type = fn.valueTypes[static_cast<size_t> (inst.result)];
-                    return std::any_of (fn.stateArrays.begin(), fn.stateArrays.end(), [&] (const YdspIrFunction::StateArray& array)
-                    {
-                        return array.compileTimeConstant && array.base == inst.memIndex && array.type == type;
-                    });
-                }
-
-                if (isLibraryCall (inst.op))
-                    return true;
-
-                switch (inst.op)
-                {
-                    case YdspIrOp::addF:
-                    case YdspIrOp::subF:
-                    case YdspIrOp::mulF:
-                    case YdspIrOp::divF:
-                    case YdspIrOp::negF:
-                    case YdspIrOp::absF:
-                    case YdspIrOp::minF:
-                    case YdspIrOp::maxF:
-                    case YdspIrOp::sqrtF:
-                    case YdspIrOp::floorF:
-                    case YdspIrOp::ceilF:
-                    case YdspIrOp::rintF:
-                    case YdspIrOp::itof:
-                    case YdspIrOp::extI:
-                    case YdspIrOp::addI:
-                    case YdspIrOp::subI:
-                    case YdspIrOp::mulI:
-                    case YdspIrOp::movF:
-                    case YdspIrOp::movI:
-                        return true;
-                    default:
-                        return false;
-                }
-            };
-
             for (const auto& inst : bodyBlock.insts)
             {
-                if (! isPureFoldableOp (inst))
+                if (! isFoldableAfterUnrolling (fn, inst) || fn.laneCountOf (inst.result) != 1)
                     continue;
 
                 bool allFoldable = true;
@@ -291,7 +250,20 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
         };
 
         const auto callCount = std::count_if (bodyBlock.insts.begin(), bodyBlock.insts.end(), isUnfoldedNativeCall);
-        if (callCount != 0)
+        // Overlap two phase updates and sine polynomials, not the whole bank.
+        const auto hasPacked = [&] (YdspIrOp op)
+        {
+            return std::any_of (bodyBlock.insts.begin(), bodyBlock.insts.end(), [&] (const auto& inst)
+            { return inst.op == op && fn.laneCountOf (inst.result) == 4; });
+        };
+        const bool pairVectors = callCount == 1 && fn.vectorMathEnabled && fn.packedFmaAvailable
+                              && tripCount >= 4 && tripCount % 2 == 0 && *step == 4 && bodySize <= 24
+                              && moveIndex == bodySize - 1 && headerBlock.insts.size() == 1
+                              && headerBlock.insts[0].op == YdspIrOp::ltI && headerBlock.insts[0].a == loop.induction
+                              && headerBlock.insts[0].result == headerBlock.termCond
+                              && constantIntValue (fn, headerBlock.insts[0].b) == loop.bound.constant
+                              && hasPacked (YdspIrOp::floorF) && hasPacked (YdspIrOp::sinF);
+        if (callCount != 0 && ! pairVectors)
         {
             // Four-lane native math needs one call per copy. Wider calls may
             // split, and scalar/WASM calls retain the original conservative path.
@@ -346,7 +318,7 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
                     if (isValueIdOperand (it->op, operand) && operands[operand] >= 0)
                         live.insert (operands[operand]);
             }
-            if (! pressureFits)
+            if (! pressureFits && tripCount > 1)
                 continue;
         }
 
@@ -370,15 +342,9 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
         const auto instructionBudget = hasWidenedValue ? maxUnrolledInstructions
                                      : (onlyAccumulates ? maxAccumulationUnrolledInstructions : scalarBudget);
 
-        if (tripCount < 1 || tripCount > maxTripCount || tripCount * effectiveBodySize > instructionBudget)
+        const auto copies = pairVectors ? 1 : tripCount;
+        if (copies * effectiveBodySize > instructionBudget)
             continue;
-
-        preheaderBlock.insts.insert (preheaderBlock.insts.end(),
-                                     headerBlock.insts.begin(),
-                                     headerBlock.insts.end());
-
-        preheaderBlock.insts.reserve (preheaderBlock.insts.size()
-                                      + static_cast<size_t> (tripCount * bodySize));
 
         // Only rename values confined to one iteration. Reads before a local
         // definition and uses outside the body identify carried or escaping values.
@@ -430,13 +396,29 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
                 break;
             }
         }
-        for (int k = 0; k < tripCount; ++k)
+
+        std::vector<YdspIrInst> second;
+        auto& target = pairVectors ? second : preheaderBlock.insts;
+        if (pairVectors)
+        {
+            if (! constantIndices || ! local[move.a])
+                continue;
+        }
+        else
+        {
+            target.insert (target.end(), headerBlock.insts.begin(), headerBlock.insts.end());
+        }
+
+        target.reserve (target.size() + static_cast<size_t> (copies * bodySize));
+        for (int k = 0; k < copies; ++k)
         {
             std::vector<int> replacements (valueCount, -1);
-            if (constantIndices)
+            if (pairVectors)
+                replacements[loop.induction] = move.a;
+            else if (constantIndices)
             {
                 const int index = newValue (loop.induction);
-                preheaderBlock.insts.push_back ({ YdspIrOp::constI, index, -1, -1, -1, -1, 0.0, start + static_cast<int64_t> (k) * *step });
+                target.push_back ({ YdspIrOp::constI, index, -1, -1, -1, -1, 0.0, start + static_cast<int64> (k) * *step });
                 replacements[static_cast<size_t> (loop.induction)] = index;
             }
             for (size_t i = 0; i < bodyBlock.insts.size(); ++i)
@@ -456,10 +438,17 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
                     inst.result = newValue (original);
                     replacements[static_cast<size_t> (original)] = inst.result;
                 }
-                if (constantIndices && i == static_cast<size_t> (incrementIndex))
-                    inst = { YdspIrOp::constI, inst.result, -1, -1, -1, -1, 0.0, start + static_cast<int64_t> (k + 1) * *step };
-                preheaderBlock.insts.push_back (inst);
+                if (! pairVectors && constantIndices && i == static_cast<size_t> (incrementIndex))
+                    inst = { YdspIrOp::constI, inst.result, -1, -1, -1, -1, 0.0, start + static_cast<int64> (k + 1) * *step };
+                target.push_back (inst);
             }
+        }
+
+        if (pairVectors)
+        {
+            bodyBlock.insts.pop_back();
+            bodyBlock.insts.insert (bodyBlock.insts.end(), second.begin(), second.end());
+            continue;
         }
 
         headerBlock.insts.clear();

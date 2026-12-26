@@ -1,0 +1,54 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Dense 1 -> 4 -> 1: input weights, hidden biases, output weights, output bias.
+processor DenseTanh {
+    input stream in;
+    output stream out;
+    input parameter int slot = 0;
+
+    process block {
+        bool valid = sampleChannels (slot) == 1 && sampleFrames (slot) == 13;
+        for i in 0..13 {
+            valid = valid && abs (readSample (slot, 0, i)) <= 3.402823466e38;
+        }
+
+        if (valid) {
+            for n in 0..blockSize {
+                float sum = readSample (slot, 0, 12);
+                for i in 0..4 {
+                    let hidden = tanh (in[n] * readSample (slot, 0, i) + readSample (slot, 0, 4 + i));
+                    sum += hidden * readSample (slot, 0, 8 + i);
+                }
+                out[n] = tanh (sum);
+            }
+        } else {
+            for n in 0..blockSize { out[n] = in[n]; }
+        }
+    }
+}
+
+graph NeuralEffect {
+    node model = DenseTanh;
+    input model.in;
+    input model.slot;
+    output model.out;
+}

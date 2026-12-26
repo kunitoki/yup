@@ -83,6 +83,7 @@ public:
     {
         const std::unordered_set<const YdspExpr*>* provenArrayAccesses = nullptr;
         const std::unordered_set<const YdspExpr*>* boundedFloatCasts = nullptr;
+        const std::unordered_map<const YdspExpr*, int>* selectedArgument = nullptr;
         const std::unordered_set<const YdspExpr*>* boundedIntegerArithmetic = nullptr;
         std::vector<YdspTraceSite>* traceSites = nullptr;
         bool isInit = false;
@@ -100,7 +101,8 @@ public:
                                                               const detail::YdspStateLayout& layout,
                                                               const std::vector<YdspAnalyzedFunc>* programFunctions,
                                                               std::vector<YdspTraceSite>* traceSites,
-                                                              YdspDiagnostics& diagnostics);
+                                                              YdspDiagnostics& diagnostics,
+                                                              bool directFloatState = false);
 
     void build();
 
@@ -235,18 +237,46 @@ private:
     int emitLoopBound (const YdspStmt& stmt, YdspLoopBound& outBound);
     bool resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound& out) const;
     void lowerAssignment (const YdspStmt& stmt);
+    using VectorLanes = std::array<int, YdspExpr::maxVectorWidth>;
+    VectorLanes lowerVector (const YdspExpr& expr);
+    void bindVector (std::unordered_map<String, int>& destination, const String& name, int width, const YdspExpr* value);
+    int lowerVectorLane (const YdspExpr& base, int lane, int value = -1);
+    std::vector<int> lowerStruct (const YdspStructDecl& structure, const YdspExpr* value);
+    void bindStruct (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value);
+    void assignLocal (int slot, int value);
+
+    /** Makes the outputs held in `reg`, which is about to change, be read back from their buffer. */
+    void forgetOutputsHeldIn (int reg);
+
+    /** Does the same for every output that `stmt` writes or whose held value it changes. */
+    void forgetOutputsWrittenBy (const YdspStmt& stmt);
 
     //==============================================================================
     // Expressions
 
     int captureValue (const YdspExpr& expr);
+    int deferPrevious (const YdspExpr& operand);
+    void flushPreviousStores (int bodyStart);
+
+    /** Zeroes at the top of the sample body the locals `operand` reads from a block a sample can skip. */
+    void zeroSkippedLocals (const YdspExpr& operand, int bodyStart);
+    bool canSkipBlock (int index, int bodyStart) const;
 
     int lowerExpr (const YdspExpr& expr);
+
+    /** Lowers `expr.children[index]` for use after the children that follow it. */
+    int lowerOperand (const YdspExpr& expr, size_t index);
+
+    /** Returns `value`, or a copy when it is a state register that a function called by `later` writes. */
+    int holdAcross (int value, const YdspExpr& later);
+
     int lowerIdentifier (const String& name, const YdspLocation& location);
+    int lowerContext (int offset, YdspValueType type);
+    int lowerSampleField (const String& name, int slot);
     int lowerEventField (const YdspExpr& expr);
     int lowerBinary (const YdspExpr& expr);
     int lowerConditional (const YdspExpr& condition, const YdspExpr* thenExpr, const YdspExpr* elseExpr);
-    int emitCheckedMemory (YdspIrOp op, YdspValueType type, int base, int index, int length, int value = -1, int instanceIndex = -1, int instanceCount = 0, int stride = 0, bool proven = false);
+    int emitCheckedMemory (YdspIrOp op, YdspValueType type, int base, int index, int length, int value = -1, int instanceIndex = -1, int instanceCount = 0, int stride = 0, bool proven = false, int offset = 0);
     int lowerCall (const YdspExpr& expr);
 
     // Returns true when the expression is a source literal (or a negated
@@ -350,6 +380,34 @@ private:
         return nullptr;
     }
 
+    struct ArrayView
+    {
+        const YdspStateDecl* state;
+        int offset, length;
+    };
+
+    ArrayView resolveArrayView (const YdspExpr& expr) const
+    {
+        if (expr.kind == YdspExprKind::call)
+        {
+            const auto source = resolveArrayView (*expr.children[0]);
+            const auto offset = static_cast<int> (expr.children[1]->integer);
+            const auto length = static_cast<int> (expr.children[2]->integer);
+            if (offset > source.length - length)
+            {
+                diagnostics.addError (expr.location, "Slice range is out of bounds for view of length " + String (source.length));
+                return source;
+            }
+            return { source.state, source.offset + offset, length };
+        }
+
+        if (const auto it = arrayViews.find (expr.text); it != arrayViews.end())
+            return it->second;
+
+        const auto* state = findState (expr.text);
+        return { state, 0, state != nullptr ? state->arraySize : 0 };
+    }
+
     bool resolveStructFieldLayout (const YdspExpr& memberExpr, int& outBase, int& outStride, int& outInstanceIndex, YdspValueType& outType, int& outFieldLength, int& outInstanceCount);
 
     int endpointStreamIndex (const YdspEndpointDecl* endpoint) const
@@ -393,7 +451,7 @@ private:
     //==============================================================================
     // Function inlining
 
-    int lowerFunctionCall (const YdspAnalyzedFunc& func, const YdspExpr& expr);
+    int lowerFunctionCall (const YdspExpr& expr, std::vector<int>* results = nullptr);
     void lowerFunctionBody (const std::vector<std::unique_ptr<YdspStmt>>& body);
 
     //==============================================================================
@@ -402,6 +460,7 @@ private:
 
     bool lowerFunctionReturns = false;
     int returnSlot = -1;
+    std::vector<int>* resultSlots = nullptr;
     std::vector<int> returnBlocks;
 
     YdspIrFunction& fn;
@@ -413,6 +472,7 @@ private:
 
     const std::unordered_set<const YdspExpr*>* provenArrayAccesses = nullptr;
     const std::unordered_set<const YdspExpr*>* boundedFloatCasts = nullptr;
+    const std::unordered_map<const YdspExpr*, int>* selectedArgument = nullptr;
     const std::unordered_set<const YdspExpr*>* boundedIntegerArithmetic = nullptr;
     std::vector<YdspTraceSite>* traceSites = nullptr;
     bool isInit = false;
@@ -434,12 +494,13 @@ private:
 
     std::vector<YdspValueType> valueTypes;
     std::unordered_map<String, int> locals;
+    std::unordered_map<String, ArrayView> arrayViews;
     std::unordered_map<int, int> indexUpperBounds;
     std::unordered_map<const YdspStateDecl*, int> stateRegs;
     std::unordered_map<size_t, int> lastOutputValue;
 
     // Functions currently being inlined, direct or indirect caller to callee.
-    std::unordered_set<String> functionsBeingInlined;
+    std::unordered_set<const YdspFuncDecl*> functionsBeingInlined;
 
     // Struct-typed state declarations (used by resolveStructFieldLayout).
     std::unordered_map<String, const YdspStructDecl*> structDecls;
@@ -449,7 +510,15 @@ private:
 
     std::vector<int> paramValues;
 
-    std::vector<std::tuple<int, int, const YdspExpr*>> pendingPrevStores;
+    struct PreviousStore
+    {
+        int slot, reg, block;
+        const YdspExpr* operand;
+        decltype (arrayViews) views;
+        std::optional<decltype (locals)> scopedLocals;
+    };
+    std::vector<PreviousStore> pendingPrevStores;
+    bool captureLocals = false;
 
     std::vector<PromotedSlot> promotedHiddenSlots;
 
@@ -458,6 +527,7 @@ private:
         int size = 0;
         int ringBase = -1;
         int writePosition = -1;
+        const YdspExpr* conditionalTap = nullptr; // the first tap, when a sample can skip it
     };
 
     std::vector<SharedInputDelay> sharedInputDelays;

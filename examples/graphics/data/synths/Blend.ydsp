@@ -1,0 +1,72 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+import std.math.Units as units;
+import std.synth.Oscillators as osc;
+import std.synth.Envelopes as env;
+
+declare name "Blend";
+declare description "A saw and pulse sharing one phase and a linear ADSR.";
+
+processor BlendVoice {
+    input event midi;
+    output stream out;
+    input parameter float blend = 0.5 [[ name: "Pulse Mix", min: 0.0, max: 1.0, smoothing: 0.02 ]];
+
+    state float phase, increment, velocity, level;
+    state bool gate, decaying;
+    state int active [[ role: voiceActivity ]];
+
+    event midi (e: noteOn) {
+        increment = min (0.5, units.midiToHz (e.pitch) * samplePeriod);
+        velocity = e.velocity;
+        gate = true;
+        decaying = false;
+        active = 1;
+    }
+
+    event midi (e: noteOff) {
+        gate = false;
+    }
+
+    process {
+        let (gain, afterPeak) = env.adsr (level, decaying, gate, 0.01 * sampleRate,
+                                         0.15 * sampleRate, 0.6, 0.3 * sampleRate);
+        level = gain;
+        decaying = afterPeak;
+        active = select (gate || gain > 0.0, 1, 0);
+
+        let saw = osc.saw (phase, increment);
+        let pulse = osc.pulse (phase, increment, 0.5);
+        out = 0.25 * velocity * gain * (saw + blend * (pulse - saw));
+        phase = osc.advance (phase, increment);
+    }
+}
+
+graph Blend {
+    input event midi;
+    output stream out;
+    node voices = BlendVoice[8] [[ mode: poly, stealing: oldest ]];
+    connection {
+        midi -> voices.midi;
+        voices.out -> out;
+    }
+}

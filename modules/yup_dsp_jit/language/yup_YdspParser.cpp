@@ -38,6 +38,9 @@ StringRef toString (YdspPrimitiveType type) noexcept
             return "int64";
         case YdspPrimitiveType::boolType:
             return "bool";
+        case YdspPrimitiveType::functionType:
+        case YdspPrimitiveType::processorType:
+            return "type";
     }
 
     return "?";
@@ -92,27 +95,35 @@ double parseFloatLiteralText (StringRef textRef)
 
 //==============================================================================
 
+static std::optional<YdspPrimitiveType> primitiveTypeNamed (const String& name) noexcept
+{
+    if (name == "float" || name == "float32")
+        return YdspPrimitiveType::float32Type;
+
+    if (name == "float64")
+        return YdspPrimitiveType::float64Type;
+
+    if (name == "int" || name == "int32")
+        return YdspPrimitiveType::int32Type;
+
+    if (name == "int64")
+        return YdspPrimitiveType::int64Type;
+
+    if (name == "bool")
+        return YdspPrimitiveType::boolType;
+
+    return std::nullopt;
+}
+
 std::optional<YdspPrimitiveType> YdspParser::parsePrimitiveType (const YdspToken& token) const noexcept
 {
     if (token.type != YdspTokenType::identifier)
         return std::nullopt;
-
-    if (token.text == "float" || token.text == "float32")
-        return YdspPrimitiveType::float32Type;
-
-    if (token.text == "float64")
-        return YdspPrimitiveType::float64Type;
-
-    if (token.text == "int" || token.text == "int32")
-        return YdspPrimitiveType::int32Type;
-
-    if (token.text == "int64")
-        return YdspPrimitiveType::int64Type;
-
-    if (token.text == "bool")
-        return YdspPrimitiveType::boolType;
-
-    return std::nullopt;
+    if (declarationTypeName.isNotEmpty() && token.text == declarationTypeName)
+        return YdspPrimitiveType::processorType;
+    if (functionTypeName.isNotEmpty() && token.text == functionTypeName)
+        return YdspPrimitiveType::functionType;
+    return primitiveTypeNamed (token.text);
 }
 
 //==============================================================================
@@ -201,6 +212,9 @@ YdspParser::YdspParser (std::vector<YdspToken> tokens, YdspDiagnostics& diagnost
     : tokens (std::move (tokens))
     , diagnostics (diagnostics)
 {
+    for (size_t i = 1; i < this->tokens.size(); ++i)
+        if (this->tokens[i - 1].type == YdspTokenType::kwFunc)
+            functionNames.insert (this->tokens[i].text);
 }
 
 const YdspToken& YdspParser::current() const noexcept
@@ -369,9 +383,21 @@ std::unique_ptr<YdspProgram> YdspParser::parseProgramBody()
             continue;
         }
 
+        if (matchIdentifier ("enum"))
+        {
+            program->enums.push_back (parseEnum());
+            continue;
+        }
+
         if (match (YdspTokenType::kwFunc))
         {
-            program->functions.push_back (parseFunction());
+            parseFunction (program->functions);
+            continue;
+        }
+
+        if (match (YdspTokenType::kwEvent))
+        {
+            program->eventShapes.push_back (parseStruct());
             continue;
         }
 
@@ -387,7 +413,7 @@ std::unique_ptr<YdspProgram> YdspParser::parseProgramBody()
             continue;
         }
 
-        errorCurrent ("Expected 'declare', 'import', 'let', 'func', 'processor' or 'graph'");
+        errorCurrent ("Expected 'declare', 'import', 'let', 'enum', 'func', 'event', 'processor' or 'graph'");
         synchronize();
     }
 
@@ -468,7 +494,78 @@ void YdspParser::parseProgramConstant (YdspProgram& program)
     program.constants.push_back (std::move (constant));
 }
 
+YdspEnumDecl YdspParser::parseEnum()
+{
+    const auto& name = expectIdentifier ("an enum name");
+    YdspEnumDecl decl { name.text, name.range, {} };
+    expect (YdspTokenType::lBrace, "'{' after enum name");
+
+    int64 next = 0;
+    constexpr int64 maximum = std::numeric_limits<int32>::max();
+    while (at (YdspTokenType::identifier))
+    {
+        const auto& member = expectIdentifier ("an enum member");
+        if (match (YdspTokenType::assign))
+        {
+            const bool negative = match (YdspTokenType::minus);
+            const auto& literal = expect (YdspTokenType::intLiteral, "an integer enum value");
+            const auto magnitude = parseIntegerToken (literal, maximum + (negative ? 1 : 0));
+            next = negative ? -magnitude : magnitude;
+        }
+
+        if (next > maximum)
+            error (member, "Enum value exceeds the int32 range");
+        else
+            decl.members.push_back ({ member.text, member.range, static_cast<int32> (next++) });
+
+        if (! match (YdspTokenType::comma))
+            break;
+    }
+
+    if (decl.members.empty())
+        error (name, "An enum requires at least one member");
+    expect (YdspTokenType::rBrace, "'}' after enum members");
+    return decl;
+}
+
 //==============================================================================
+
+template <typename Declaration>
+void YdspParser::parseParameters (Declaration& declaration)
+{
+    constexpr bool isGraph = std::is_same_v<Declaration, YdspGraphDecl>;
+    if (match (YdspTokenType::lParen))
+    {
+        do
+        {
+            const auto& parameter = expectIdentifier ("a compile-time parameter name");
+            expect (YdspTokenType::colon, "':' after the parameter name");
+            const auto& type = expectIdentifier ("'int' or 'type'");
+            if (type.text == "type")
+            {
+                if (declaration.typeParameter.isNotEmpty())
+                    error (parameter, isGraph ? "A graph can declare only one type parameter" : "A processor can declare only one type parameter");
+                if (primitiveTypeNamed (parameter.text) || isIntrinsicName (parameter.text))
+                    error (parameter, "A type parameter cannot shadow a primitive or intrinsic");
+                declaration.typeParameter = parameter.text;
+                expect (YdspTokenType::assign, "'=' before the default type");
+                const auto& value = expectIdentifier ("a primitive default type");
+                if (const auto defaultType = primitiveTypeNamed (value.text))
+                    declaration.typeArgument = *defaultType;
+                else
+                    error (value, "Expected a primitive default type");
+                continue;
+            }
+            if (parsePrimitiveType (type) != YdspPrimitiveType::int32Type)
+                error (type, isGraph ? "Graph constants require type 'int' or 'int32'" : "Processor constants require type 'int' or 'int32'");
+            expect (YdspTokenType::assign, "'=' before the constant default");
+            const auto& value = expect (YdspTokenType::intLiteral, "a non-negative integer default");
+            declaration.constants.emplace_back (parameter.text, static_cast<int> (parseIntegerToken (value, std::numeric_limits<int32>::max())));
+        } while (match (YdspTokenType::comma));
+        expect (YdspTokenType::rParen, "')' after compile-time parameters");
+    }
+    declarationTypeName = declaration.typeParameter;
+}
 
 std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
 {
@@ -477,6 +574,8 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
     const auto& nameToken = expectIdentifier ("a processor name");
     processor->name = nameToken.text;
     processor->location = nameToken.range;
+
+    parseParameters (*processor);
 
     // Optional latency declaration: [[ latency: N ]]
     processor->annotations = parseAnnotations();
@@ -523,7 +622,7 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
 
         if (match (YdspTokenType::kwFunc))
         {
-            processor->functions.push_back (parseFunction());
+            parseFunction (processor->functions);
             continue;
         }
 
@@ -559,6 +658,7 @@ std::unique_ptr<YdspProcessorDecl> YdspParser::parseProcessor()
     }
 
     expect (YdspTokenType::rBrace, "'}' to close the processor");
+    declarationTypeName.clear();
 
     return processor;
 }
@@ -669,8 +769,14 @@ YdspEndpointDecl YdspParser::parseEndpoint (YdspEndpointKind kind, const YdspLoc
 
     if (match (YdspTokenType::lBracket))
     {
-        const auto& countToken = expect (YdspTokenType::intLiteral, "a channel count");
-        endpoint.channelCount = static_cast<int> (parseIntegerToken (countToken, std::numeric_limits<int32_t>::max()));
+        if ((kind == YdspEndpointKind::inputStream || kind == YdspEndpointKind::outputStream)
+            && ! (at (YdspTokenType::intLiteral) && peekNext().type == YdspTokenType::rBracket))
+            endpoint.channelCountExpr = parseExpression();
+        else
+        {
+            const auto& countToken = expect (YdspTokenType::intLiteral, "a channel count");
+            endpoint.channelCount = static_cast<int> (parseIntegerToken (countToken, std::numeric_limits<int32>::max()));
+        }
 
         expect (YdspTokenType::rBracket, "']' after channel count");
     }
@@ -683,16 +789,27 @@ YdspEndpointDecl YdspParser::parseEndpoint (YdspEndpointKind kind, const YdspLoc
     return endpoint;
 }
 
+String YdspParser::parseConstantName()
+{
+    auto name = current().text;
+    advance();
+    while (match (YdspTokenType::dot))
+        name += "." + expectIdentifier ("a constant name after '.'").text;
+    return name;
+}
+
 std::vector<YdspStateDecl> YdspParser::parseStateList()
 {
     std::vector<YdspStateDecl> states;
 
     const auto& typeToken = expectIdentifier ("a type (float, int, float64, int64, bool) or a struct name");
     const auto sharedType = parsePrimitiveType (typeToken);
+    const auto vectorWidth = at (YdspTokenType::less) ? parseVectorWidth (typeToken) : 0;
 
     for (;;)
     {
         YdspStateDecl state;
+        state.vectorWidth = vectorWidth;
 
         if (sharedType.has_value())
             state.type = *sharedType;
@@ -716,6 +833,9 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
 
         if (match (YdspTokenType::lBracket))
         {
+            if (vectorWidth != 0)
+                error (nameToken, "Arrays of vectors are not supported");
+
             if (at (YdspTokenType::rBracket))
             {
                 // `[]` without a size: the element count comes from the
@@ -724,11 +844,7 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
             }
             else if (at (YdspTokenType::identifier))
             {
-                state.arraySizeName = current().text;
-                advance();
-
-                while (match (YdspTokenType::dot))
-                    state.arraySizeName += "." + expectIdentifier ("a constant name after '.'").text;
+                state.arraySizeName = parseConstantName();
             }
             else
             {
@@ -743,6 +859,9 @@ std::vector<YdspStateDecl> YdspParser::parseStateList()
         {
             if (match (YdspTokenType::lBrace))
             {
+                if (vectorWidth != 0)
+                    error (nameToken, "Use a vector expression to initialize vector state");
+
                 if (! at (YdspTokenType::rBrace))
                 {
                     for (;;)
@@ -793,20 +912,16 @@ YdspStructDecl YdspParser::parseStruct()
 
     while (! at (YdspTokenType::rBrace) && ! at (YdspTokenType::endOfFile))
     {
-        const auto& typeToken = expectIdentifier ("a field type (float, int, float64, int64 or bool)");
+        const auto& typeToken = expectIdentifier ("a field type");
         const auto type = parsePrimitiveType (typeToken);
 
         YdspStructField field;
         field.location = typeToken.range;
 
         if (type.has_value())
-        {
             field.type = *type;
-        }
         else
-        {
-            error (typeToken, "Unknown type '" + typeToken.text + "' (expected float, int, float64, int64 or bool)");
-        }
+            field.structName = typeToken.text;
 
         const auto& fieldNameToken = expectIdentifier ("a field name");
         field.name = fieldNameToken.text;
@@ -815,6 +930,8 @@ YdspStructDecl YdspParser::parseStruct()
         {
             const auto& sizeToken = expect (YdspTokenType::intLiteral, "a constant field array size");
             field.arraySize = static_cast<int> (parseIntegerToken (sizeToken, std::numeric_limits<int32_t>::max()));
+            if (field.arraySize == 0)
+                error (sizeToken, "Field array size must be positive");
 
             expect (YdspTokenType::rBracket, "']' after the field array size");
         }
@@ -979,7 +1096,21 @@ std::vector<std::pair<String, String>> YdspParser::parseAnnotations()
             break;
     }
 
-    expect (YdspTokenType::rAnnotation, "']]' to close the annotation block");
+    // The lexer keeps every ']' single: 'table[order[i]]' closes two indices with the same characters.
+    const auto& first = current().range;
+    const auto& second = peekNext().range;
+
+    if (at (YdspTokenType::rBracket) && peekNext().type == YdspTokenType::rBracket
+        && first.endLine == second.startLine && first.endColumn == second.startColumn)
+    {
+        advance();
+        advance();
+    }
+    else
+    {
+        errorCurrent ("Expected ']]' to close the annotation block");
+        synchronize();
+    }
 
     return annotations;
 }
@@ -994,6 +1125,7 @@ std::unique_ptr<YdspGraphDecl> YdspParser::parseGraph()
     graph->name = nameToken.text;
     graph->location = nameToken.range;
 
+    parseParameters (*graph);
     graph->annotations = parseAnnotations();
 
     expect (YdspTokenType::lBrace, "'{' after graph name");
@@ -1002,8 +1134,28 @@ std::unique_ptr<YdspGraphDecl> YdspParser::parseGraph()
     {
         if (at (YdspTokenType::kwInput) || at (YdspTokenType::kwOutput))
         {
-            for (auto& ep : parseEndpointWithKind())
-                graph->endpoints.push_back (std::move (ep));
+            if (peekNext().type == YdspTokenType::identifier && peekNext().text != "value")
+            {
+                if (graph->bodyKind == YdspGraphBodyKind::algebra)
+                    errorCurrent ("A graph cannot have both exposed ports and a 'process =' definition");
+
+                const auto location = current().range;
+                const bool input = at (YdspTokenType::kwInput);
+                advance();
+                YdspConnection::Indices indices;
+                const auto path = parseConnectionPath ("a node name", indices);
+                if (! path.containsChar ('.'))
+                    errorCurrent ("Expected a node.endpoint path after 'input' or 'output'");
+                const auto alias = matchIdentifier ("as") ? expectIdentifier ("an exposed port name").text
+                                                         : path.fromFirstOccurrenceOf (".", false, false);
+                expect (YdspTokenType::semi, "';' after the exposed port");
+                graph->expose (input, path, alias, location, std::move (indices));
+            }
+            else
+            {
+                for (auto& ep : parseEndpointWithKind())
+                    graph->endpoints.push_back (std::move (ep));
+            }
             continue;
         }
 
@@ -1038,6 +1190,7 @@ std::unique_ptr<YdspGraphDecl> YdspParser::parseGraph()
     }
 
     expect (YdspTokenType::rBrace, "'}' to close the graph");
+    declarationTypeName.clear();
 
     return graph;
 }
@@ -1049,6 +1202,8 @@ YdspNodeDecl YdspParser::parseNode()
     const auto& instanceToken = expectIdentifier ("a node instance name");
     node.instanceName = instanceToken.text;
     node.location = instanceToken.range;
+
+    node.arraySizeExpr = parseGraphIndex();
 
     expect (YdspTokenType::assign, "'=' after the node instance name");
 
@@ -1109,6 +1264,30 @@ YdspNodeDecl YdspParser::parseNode()
     return node;
 }
 
+YdspExprPtr YdspParser::parseGraphIndex()
+{
+    if (! match (YdspTokenType::lBracket))
+        return nullptr;
+
+    auto index = parseExpression();
+    expect (YdspTokenType::rBracket, "']' after the graph index");
+    return index;
+}
+
+String YdspParser::parseConnectionPath (StringRef what, YdspConnection::Indices& indices)
+{
+    auto path = expectIdentifier (what).text;
+    indices.channel = parseGraphIndex();
+    if (match (YdspTokenType::dot))
+    {
+        indices.node = std::move (indices.channel);
+        path += "." + expectIdentifier ("an endpoint name after '.'").text;
+        indices.channel = parseGraphIndex();
+    }
+
+    return path;
+}
+
 void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
 {
     expect (YdspTokenType::lBrace, "'{' after 'connection'");
@@ -1117,15 +1296,8 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
     {
         YdspConnection connection;
 
-        const auto& sourceToken = expectIdentifier ("a connection source");
-        connection.sourcePath = sourceToken.text;
-        connection.location = sourceToken.range;
-
-        if (match (YdspTokenType::dot))
-        {
-            const auto& memberToken = expectIdentifier ("an endpoint name after '.'");
-            connection.sourcePath += "." + memberToken.text;
-        }
+        connection.location = current().range;
+        connection.sourcePath = parseConnectionPath ("a connection source", connection.sourceIndices);
 
         expect (YdspTokenType::arrow, "'->' in connection");
 
@@ -1139,14 +1311,7 @@ void YdspParser::parseConnectionBlock (YdspGraphDecl& graph)
             expect (YdspTokenType::arrow, "'->' after inline delay");
         }
 
-        const auto& destToken = expectIdentifier ("a connection destination");
-        connection.destPath = destToken.text;
-
-        if (match (YdspTokenType::dot))
-        {
-            const auto& memberToken = expectIdentifier ("an endpoint name after '.'");
-            connection.destPath += "." + memberToken.text;
-        }
+        connection.destPath = parseConnectionPath ("a connection destination", connection.destIndices);
 
         expect (YdspTokenType::semi, "';' after connection");
 
@@ -1187,10 +1352,11 @@ YdspStmtPtr YdspParser::parseStatement()
     if (at (YdspTokenType::kwMatch))
         return parseMatchStatement();
 
-    if (at (YdspTokenType::kwIf))
+    const auto isStatic = at (YdspTokenType::identifier) && current().text == "static";
+    if (at (YdspTokenType::kwIf) || (isStatic && peekNext().type == YdspTokenType::kwIf))
         return parseIfStatement();
 
-    if (at (YdspTokenType::kwFor))
+    if (at (YdspTokenType::kwFor) || (isStatic && peekNext().type == YdspTokenType::kwFor))
         return parseForStatement();
 
     if (at (YdspTokenType::kwReturn))
@@ -1202,9 +1368,35 @@ YdspStmtPtr YdspParser::parseStatement()
     if (at (YdspTokenType::kwEmit))
         return parseEmitStatement();
 
+    if (at (YdspTokenType::identifier) && current().text == "cancel" && peekNext().type == YdspTokenType::identifier)
+    {
+        auto stmt = std::make_unique<YdspStmt>();
+        stmt->kind = YdspStmtKind::cancelStmt;
+        stmt->location = current().range;
+        advance();
+        stmt->endpointName = expectIdentifier ("an endpoint name after 'cancel'").text;
+        expect (YdspTokenType::semi, "';' after the cancel statement");
+        return stmt;
+    }
+
     if (at (YdspTokenType::identifier))
     {
-        if (peekNext().type == YdspTokenType::identifier)
+        if ((current().text == "fft" || current().text == "ifft") && peekNext().type == YdspTokenType::lParen)
+        {
+            auto stmt = std::make_unique<YdspStmt>();
+            stmt->kind = current().text == "fft" ? YdspStmtKind::fftStmt : YdspStmtKind::ifftStmt;
+            stmt->location = current().range;
+            advance();
+            advance();
+            stmt->value = parseExpression();
+            expect (YdspTokenType::comma, "',' between transform buffers");
+            stmt->target = parseExpression();
+            expect (YdspTokenType::rParen, "')' after transform buffers");
+            expect (YdspTokenType::semi, "';' after the transform");
+            return stmt;
+        }
+
+        if (peekNext().type == YdspTokenType::identifier || (peekNext().type == YdspTokenType::less && parsePrimitiveType (current()).has_value()))
             return parseLocalDeclaration();
 
         return parseAssignment();
@@ -1322,7 +1514,8 @@ YdspStmtPtr YdspParser::parseMatchStatement()
 
     YdspStmtPtr chain;
     auto* next = &chain;
-    std::vector<int64_t> patterns;
+    int patternCount = 0;
+    int boolPatterns = 0;
     bool fallback = false;
     while (! at (YdspTokenType::rBrace) && ! at (YdspTokenType::endOfFile))
     {
@@ -1333,18 +1526,18 @@ YdspStmtPtr YdspParser::parseMatchStatement()
             break;
         }
         fallback = match (YdspTokenType::underscore);
-        if (! fallback && patterns.size() >= 128)
+        if (! fallback && ++patternCount > 128)
         {
-            errorCurrent ("A match block supports at most 128 literal arms");
+            errorCurrent ("A match block supports at most 128 pattern arms");
             break;
         }
         YdspExprPtr pattern;
         if (! fallback)
         {
             if (! at (YdspTokenType::intLiteral) && ! at (YdspTokenType::minus)
-                && ! at (YdspTokenType::kwTrue) && ! at (YdspTokenType::kwFalse))
+                && ! at (YdspTokenType::kwTrue) && ! at (YdspTokenType::kwFalse) && ! at (YdspTokenType::identifier))
             {
-                errorCurrent ("Expected an integer or boolean literal, or '_' in a match arm");
+                errorCurrent ("Expected an integer or boolean literal, integer constant or '_' in a match arm");
                 break;
             }
             if (at (YdspTokenType::minus) && peekNext().type != YdspTokenType::intLiteral)
@@ -1356,15 +1549,11 @@ YdspStmtPtr YdspParser::parseMatchStatement()
             if (pattern->kind == YdspExprKind::unary && pattern->op == YdspOperator::neg
                 && pattern->children[0]->kind == YdspExprKind::intLiteral)
                 pattern = YdspExprFactory::makeInt (location, -pattern->children[0]->integer);
-            if (pattern->kind != YdspExprKind::intLiteral && pattern->kind != YdspExprKind::boolLiteral)
+            if (pattern->kind != YdspExprKind::intLiteral && pattern->kind != YdspExprKind::boolLiteral && dottedPathOf (*pattern).isEmpty())
             {
-                errorCurrent ("Match patterns must be integer or boolean literals");
+                errorCurrent ("Match patterns must be integer or boolean literals or integer constants");
                 break;
             }
-            const auto key = pattern->kind == YdspExprKind::boolLiteral ? static_cast<int64_t> (pattern->flag) : pattern->integer;
-            if (std::find (patterns.begin(), patterns.end(), key) != patterns.end())
-                diagnostics.addError (location, "Duplicate match pattern");
-            patterns.push_back (key);
         }
         expect (YdspTokenType::matchArrow, "'=>' after a match pattern");
         if (! at (YdspTokenType::lBrace))
@@ -1384,10 +1573,15 @@ YdspStmtPtr YdspParser::parseMatchStatement()
             arm->location = location;
             auto selectorValue = YdspExprFactory::makeIdentifier (location, name);
             if (pattern->kind == YdspExprKind::boolLiteral)
+            {
+                boolPatterns |= pattern->flag ? 1 : 2;
                 arm->cond = pattern->flag ? std::move (selectorValue)
                                           : YdspExprFactory::makeUnary (location, YdspOperator::notL, std::move (selectorValue));
+            }
             else
+            {
                 arm->cond = YdspExprFactory::makeBinary (location, YdspOperator::eq, std::move (selectorValue), std::move (pattern));
+            }
             arm->thenStmt = std::move (body);
             *next = std::move (arm);
             next = &(*next)->elseStmt;
@@ -1395,6 +1589,10 @@ YdspStmtPtr YdspParser::parseMatchStatement()
         if (! match (YdspTokenType::comma))
             break;
     }
+    // `true` and `false` arms cover every value: the second one is a plain else.
+    if (boolPatterns == 3 && patternCount == 2 && ! fallback && chain->elseStmt != nullptr)
+        chain->elseStmt = std::move (chain->elseStmt->thenStmt);
+
     if (chain == nullptr)
         errorCurrent ("A match block requires at least one arm");
     else
@@ -1408,6 +1606,7 @@ YdspStmtPtr YdspParser::parseIfStatement()
     auto stmt = std::make_unique<YdspStmt>();
     stmt->kind = YdspStmtKind::ifStmt;
     stmt->location = current().range;
+    stmt->isStaticIf = match (YdspTokenType::identifier);
 
     advance(); // 'if'
 
@@ -1430,6 +1629,7 @@ YdspStmtPtr YdspParser::parseForStatement()
     auto stmt = std::make_unique<YdspStmt>();
     stmt->kind = YdspStmtKind::forStmt;
     stmt->location = current().range;
+    stmt->isStaticFor = match (YdspTokenType::identifier);
 
     advance(); // 'for'
 
@@ -1450,6 +1650,23 @@ YdspStmtPtr YdspParser::parseForStatement()
     return stmt;
 }
 
+int YdspParser::parseVectorWidth (const YdspToken& type)
+{
+    if (parsePrimitiveType (type) != YdspPrimitiveType::float32Type)
+        error (type, "Only float32 vectors are supported");
+
+    expect (YdspTokenType::less, "'<' before the vector width");
+    const auto& token = expect (YdspTokenType::intLiteral, "an integer literal vector width");
+    const auto width = parseIntegerToken (token, std::numeric_limits<int64_t>::max());
+    expect (YdspTokenType::greater, "'>' after the vector width");
+    if (width < 2 || width > YdspExpr::maxVectorWidth)
+    {
+        error (token, "Vector width must be between 2 and " + String (YdspExpr::maxVectorWidth));
+        return 0;
+    }
+    return static_cast<int> (width);
+}
+
 YdspStmtPtr YdspParser::parseLocalDeclaration()
 {
     auto stmt = std::make_unique<YdspStmt>();
@@ -1460,8 +1677,18 @@ YdspStmtPtr YdspParser::parseLocalDeclaration()
     {
         stmt->isLet = true;
 
-        const auto& nameToken = expectIdentifier ("a variable name after 'let'");
-        stmt->name = nameToken.text;
+        if (match (YdspTokenType::lParen))
+        {
+            do
+            {
+                stmt->tupleNames.push_back (expectIdentifier ("a result name").text);
+            } while (match (YdspTokenType::comma));
+            expect (YdspTokenType::rParen, "')' after result names");
+            if (stmt->tupleNames.size() < 2)
+                errorCurrent ("Destructuring requires at least two result names");
+        }
+        else
+            stmt->name = expectIdentifier ("a variable name after 'let'").text;
 
         expect (YdspTokenType::assign, "'=' after the variable name");
 
@@ -1475,9 +1702,12 @@ YdspStmtPtr YdspParser::parseLocalDeclaration()
         if (type.has_value())
             stmt->declType = *type;
         else
-            error (typeToken, "Unknown type '" + typeToken.text + "' (expected float, int, float64, int64 or bool)");
+            stmt->structName = typeToken.text;
 
         stmt->hasDeclType = true;
+
+        if (at (YdspTokenType::less))
+            stmt->vectorWidth = parseVectorWidth (typeToken);
 
         const auto& nameToken = expectIdentifier ("a variable name");
         stmt->name = nameToken.text;
@@ -1528,9 +1758,23 @@ YdspStmtPtr YdspParser::parseEmitStatement()
     const auto& endpointToken = expectIdentifier ("an endpoint name after '->'");
     stmt->endpointName = endpointToken.text;
 
+    if (at (YdspTokenType::identifier) && current().text == "after")
+    {
+        advance();
+        stmt->value = parseExpression();
+    }
+
     expect (YdspTokenType::semi, "';' after the emit statement");
 
     return stmt;
+}
+
+bool YdspParser::callsFunction (const YdspExpr& expr) const
+{
+    // A dotted name is a function of an imported file.
+    bool found = expr.kind == YdspExprKind::call && (functionNames.contains (expr.text) || expr.text.containsChar ('.'));
+    ydspForEachSubExpr (expr, [&] (const YdspExpr& child) { found = found || callsFunction (child); });
+    return found;
 }
 
 YdspStmtPtr YdspParser::parseAssignment()
@@ -1609,15 +1853,41 @@ YdspStmtPtr YdspParser::parseAssignment()
 
     stmt->value = parseExpression();
 
+    std::vector<YdspStmtPtr> indexLocals;
     if (compoundOp != YdspOperator::none)
     {
+        // The target is both read and written: an index calling a function goes to a local, to call it once.
+        for (auto* node = stmt->target.get(); ! node->children.empty(); node = node->children[0].get())
+        {
+            if (node->kind != YdspExprKind::index || ! callsFunction (*node->children[1]))
+                continue;
+
+            const auto location = node->children[1]->location;
+            auto local = std::make_unique<YdspStmt>();
+            local->kind = YdspStmtKind::localDecl;
+            local->location = location;
+            local->isLet = true;
+            // '$' cannot occur in a source identifier.
+            local->name = "$index" + String (location.startLine) + "_" + String (location.startColumn);
+            local->value = std::exchange (node->children[1], YdspExprFactory::makeIdentifier (location, local->name));
+            indexLocals.insert (indexLocals.begin(), std::move (local));
+        }
+
         auto targetExpr = YdspExprFactory::clone (*stmt->target);
         stmt->value = YdspExprFactory::makeBinary (stmt->location, compoundOp, std::move (targetExpr), std::move (stmt->value));
     }
 
     expect (YdspTokenType::semi, "';' after the assignment");
 
-    return stmt;
+    if (indexLocals.empty())
+        return stmt;
+
+    auto block = std::make_unique<YdspStmt>();
+    block->kind = YdspStmtKind::block;
+    block->location = stmt->location;
+    block->children = std::move (indexLocals);
+    block->children.push_back (std::move (stmt));
+    return block;
 }
 
 //==============================================================================
@@ -1630,7 +1900,15 @@ YdspStmtPtr YdspParser::parseReturnStatement()
 
     advance(); // 'return'
 
-    if (! at (YdspTokenType::semi))
+    if (parsingTupleFunction && match (YdspTokenType::lParen))
+    {
+        do
+        {
+            stmt->tupleValues.push_back (parseExpression());
+        } while (match (YdspTokenType::comma));
+        expect (YdspTokenType::rParen, "')' after return values");
+    }
+    else if (! at (YdspTokenType::semi))
         stmt->returnExpr = parseExpression();
 
     expect (YdspTokenType::semi, "';' after the return statement");
@@ -1638,13 +1916,51 @@ YdspStmtPtr YdspParser::parseReturnStatement()
     return stmt;
 }
 
-YdspFuncDecl YdspParser::parseFunction()
+static void specializeFunction (YdspFuncDecl& func, const String& typeName, YdspPrimitiveType type)
+{
+    const auto resolve = [type] (YdspPrimitiveType& t)
+    {
+        if (t == YdspPrimitiveType::functionType)
+            t = type;
+    };
+    for (auto index : func.inferredParams)
+        func.params[index].second = type;
+    resolve (func.returnType);
+    for (auto& result : func.tupleTypes)
+        resolve (result);
+
+    const auto visitExpr = [&] (auto&& self, YdspExpr& expr) -> void
+    {
+        if (expr.kind == YdspExprKind::call && expr.text == typeName)
+            expr.text = toString (type);
+        ydspForEachSubExpr (expr, [&] (YdspExpr& child) { self (self, child); });
+    };
+    const auto visitStmt = [&] (auto&& self, YdspStmt& stmt) -> void
+    {
+        resolve (stmt.declType);
+        ydspForEachSubExpr (stmt, [&] (YdspExpr& expr) { visitExpr (visitExpr, expr); });
+        ydspForEachSubStmt (stmt, [&] (YdspStmt& child) { self (self, child); });
+    };
+    for (auto& stmt : func.body)
+        visitStmt (visitStmt, *stmt);
+}
+
+void YdspParser::parseFunction (std::vector<YdspFuncDecl>& functions)
 {
     YdspFuncDecl func;
 
     const auto& nameToken = expectIdentifier ("a function name");
     func.name = nameToken.text;
     func.location = nameToken.range;
+
+    if (match (YdspTokenType::less))
+    {
+        const auto& parameter = expectIdentifier ("a function type parameter");
+        if (parsePrimitiveType (parameter) || isIntrinsicName (parameter.text) || parameter.text == func.name)
+            error (parameter, "A function type parameter cannot shadow a type, intrinsic or its function");
+        functionTypeName = parameter.text;
+        expect (YdspTokenType::greater, "'>' after the single function type parameter");
+    }
 
     expect (YdspTokenType::lParen, "'(' after function name");
 
@@ -1664,8 +1980,25 @@ YdspFuncDecl YdspParser::parseFunction()
             if (type.has_value())
                 paramType = *type;
             else
-                error (typeToken, "Unknown type '" + typeToken.text + "' (expected float, int, float64, int64 or bool)");
+                func.paramStructs.emplace (func.params.size(), typeToken.text);
 
+            if (at (YdspTokenType::less))
+            {
+                func.paramWidths.resize (func.params.size() + 1);
+                func.paramWidths.back() = parseVectorWidth (typeToken);
+            }
+            else if (match (YdspTokenType::lBracket))
+            {
+                if (! type.has_value())
+                    error (typeToken, "Array views require a primitive element type");
+                expect (YdspTokenType::rBracket, "']' after '[' in an array view parameter");
+                func.viewParams.insert (func.params.size());
+            }
+
+            if (paramType == YdspPrimitiveType::functionType)
+                func.inferredParams.insert (func.params.size());
+            if (functionTypeName.isNotEmpty() && nameToken.text == functionTypeName)
+                error (nameToken, "A parameter cannot shadow the function type parameter");
             func.params.emplace_back (nameToken.text, paramType);
 
             if (! match (YdspTokenType::comma))
@@ -1677,18 +2010,38 @@ YdspFuncDecl YdspParser::parseFunction()
 
     if (match (YdspTokenType::colon))
     {
-        const auto& retTypeToken = expectIdentifier ("a return type (float, int, float64, int64 or bool)");
-        const auto retType = parsePrimitiveType (retTypeToken);
-
-        func.hasReturnType = true;
-
-        if (retType.has_value())
-            func.returnType = *retType;
+        const auto resultType = [&] (bool tuple)
+        {
+            const auto& token = expectIdentifier ("a return type");
+            const auto type = parsePrimitiveType (token);
+            if (! type && ! tuple)
+                func.returnStruct = token.text;
+            else if (! type)
+                error (token, "Unknown type '" + token.text + "' (expected float, int, float64, int64 or bool)");
+            return type.value_or (YdspPrimitiveType::float32Type);
+        };
+        if (match (YdspTokenType::lParen))
+        {
+            do
+            {
+                func.tupleTypes.push_back (resultType (true));
+            } while (match (YdspTokenType::comma));
+            expect (YdspTokenType::rParen, "')' after return types");
+            if (func.tupleTypes.size() < 2)
+                errorCurrent ("A tuple requires at least two return types");
+        }
         else
-            error (retTypeToken, "Unknown type '" + retTypeToken.text + "' (expected float, int, float64, int64 or bool)");
+        {
+            func.hasReturnType = true;
+            const auto& token = current();
+            func.returnType = resultType (false);
+            if (at (YdspTokenType::less))
+                func.returnWidth = parseVectorWidth (token);
+        }
     }
 
     expect (YdspTokenType::lBrace, "'{' to start the function body");
+    parsingTupleFunction = ! func.tupleTypes.empty();
 
     while (! at (YdspTokenType::rBrace) && ! at (YdspTokenType::endOfFile))
     {
@@ -1699,8 +2052,21 @@ YdspFuncDecl YdspParser::parseFunction()
     }
 
     expect (YdspTokenType::rBrace, "'}' to close the function body");
+    parsingTupleFunction = false;
 
-    return func;
+    if (functionTypeName.isNotEmpty())
+    {
+        if (func.inferredParams.empty())
+            error (nameToken, "Cannot infer '" + functionTypeName + "' without a parameter of that type");
+
+        // Exactly two concrete overloads per declaration, independent of call count.
+        auto single = ydspCloneFunction (func);
+        specializeFunction (single, functionTypeName, YdspPrimitiveType::float32Type);
+        specializeFunction (func, functionTypeName, YdspPrimitiveType::float64Type);
+        functionTypeName.clear();
+        functions.push_back (std::move (single));
+    }
+    functions.push_back (std::move (func));
 }
 
 //==============================================================================
@@ -1983,7 +2349,8 @@ YdspExprPtr YdspParser::parsePostfix()
 
                     expect (YdspTokenType::rParen, "')' to close the call");
 
-                    return YdspExprFactory::makeCall (expr->location, dottedName, std::move (args));
+                    expr = YdspExprFactory::makeCall (expr->location, dottedName, std::move (args));
+                    continue;
                 }
             }
 
@@ -2040,6 +2407,11 @@ YdspExprPtr YdspParser::parsePrimary()
         if (token.text == "inf" || token.text == "nan")
             error (token, "Nonfinite source constants are not allowed");
 
+        int vectorWidth = 0;
+        if (at (YdspTokenType::less) && parsePrimitiveType (token).has_value()
+            && index + 3 < tokens.size() && tokens[index + 2].type == YdspTokenType::greater && tokens[index + 3].type == YdspTokenType::lParen)
+            vectorWidth = parseVectorWidth (token);
+
         if (at (YdspTokenType::lParen))
         {
             advance();
@@ -2059,7 +2431,11 @@ YdspExprPtr YdspParser::parsePrimary()
 
             expect (YdspTokenType::rParen, "')' to close the call");
 
-            return YdspExprFactory::makeCall (token.range, token.text, std::move (args));
+            auto call = YdspExprFactory::makeCall (token.range, token.text, std::move (args));
+            if (vectorWidth != 0)
+                call->text += "<" + String (vectorWidth) + ">";
+            call->vectorWidth = vectorWidth;
+            return call;
         }
 
         return YdspExprFactory::makeIdentifier (token.range, token.text);
@@ -2221,6 +2597,12 @@ YdspExprPtr YdspParser::parseAlgebraPrimary()
 
             const auto& partToken = expectIdentifier ("a processor name after '.'");
             expr->text += "." + partToken.text;
+        }
+
+        if (auto index = parseGraphIndex())
+        {
+            expr->children.push_back (std::move (index));
+            return expr;
         }
 
         if (at (YdspTokenType::lParen))

@@ -44,28 +44,17 @@ processor PlainChannel {
 }
 
 graph YdspTestPatch {
-    input stream inL, inR;
-    output stream outL, outR;
-    input event notes;
-    output event thru;
-
-    input parameter float gain = 0.5 [[ name: "Gain", min: 0.0, max: 2.0, unit: "x" ]];
-    output parameter float level;
+    input left.in as inL;
+    input right.in as inR;
+    output left.out as outL;
+    output right.out as outR;
+    input left.notes;
+    output left.thru;
+    input left.gain;
+    output left.level;
 
     node left = Channel;
     node right = PlainChannel;
 
-    connection {
-        inL -> left.in;
-        inR -> right.in;
-        left.out -> outL;
-        right.out -> outR;
-
-        notes -> left.notes;
-        left.thru -> thru;
-
-        gain -> left.gain;
-        gain -> right.gain;
-        left.level -> level;
-    }
+    connection { gain -> right.gain; }
 }

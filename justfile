@@ -36,8 +36,8 @@ ninja PROFILING="OFF" VULKAN="OFF":
 [doc("execute unit tests using cmake and ctest (MODULE selects a single module, e.g. yup_core)")]
 [macos]
 [linux]
-test CONFIG="Debug" GTEST_FILTER="*" MODULE="":
-  cmake -G "{{host_generator}}" -B build/{{host_platform}}
+test CONFIG="Debug" GTEST_FILTER="*" MODULE="" *CMAKE_ARGS:
+  cmake -G "{{host_generator}}" -B build/{{host_platform}} {{CMAKE_ARGS}}
   cmake --build build/{{host_platform}} --target yup_tests --config {{CONFIG}}
   GTEST_FILTER="{{GTEST_FILTER}}" ctest --test-dir build/{{host_platform}}/tests -C {{CONFIG}} --output-on-failure -R "^{{MODULE}}"
 
@@ -183,6 +183,21 @@ perf_2d ACTION="run" CONFIG="Release" FILTER="PaintBenchmarkTests.DISABLED_*":
 # YDSP tooling
 #==================================================================================================
 
+[doc("compare YDSP JIT and C11 in an external audio-dsl-bench checkout (quick, focused or full)")]
+[positional-arguments]
+[macos]
+[linux]
+perf_ydsp BENCH PROFILE="quick" *ARGS:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  runner="$1/tools/ydsp/run.py"
+  if [[ ! -f "$runner" ]]; then
+      echo "Expected an audio-dsl-bench checkout with the YDSP C11 runner at $runner" >&2
+      exit 1
+  fi
+  shift
+  uv run --no-project python "$runner" --yup "$PWD" "$@"
+
 [doc("compile and invoke yup_dsp_compiler tool")]
 [working-directory: 'cmake/tools/ydsp_compiler']
 dsp_compiler *COMPILE_ARGS:
@@ -190,9 +205,11 @@ dsp_compiler *COMPILE_ARGS:
   cmake --build build --config Release -j4
   build/yup_dsp_compiler {{COMPILE_ARGS}}
 
-[doc("embed the C files YDSP kernels are generated with into modules/yup_dsp_jit/backend/yup_YdspKernelSources.inc")]
-ydsp_kernel_sources:
-  uv run python tools/embed_ydsp_kernel.py
+[doc("compile yup_dsp_compiler and run its command line and language server tests")]
+[working-directory: 'cmake/tools/ydsp_compiler']
+dsp_compiler_test:
+  @just dsp_compiler --help
+  uv run python tests/test_cli.py build/yup_dsp_compiler
 
 [doc("build and install the YDSP VSCode extension")]
 [working-directory: 'modules/yup_dsp_jit/tools/vscode-ydsp']

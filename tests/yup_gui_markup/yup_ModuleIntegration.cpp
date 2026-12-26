@@ -23,6 +23,10 @@
 #include <yup_gui_markup/yup_gui_markup.h>
 #include <yup_gui_theme/yup_gui_theme.h>
 
+#if YUP_MODULE_AVAILABLE_yup_dsp_jit
+#include "../../examples/graphics/source/examples/YdspPanel.h"
+#endif
+
 #include <gtest/gtest.h>
 
 using namespace yup;
@@ -126,6 +130,72 @@ protected:
     ApplicationTheme::Ptr theme;
     ApplicationTheme::Ptr oldTheme;
 };
+
+#if YUP_MODULE_AVAILABLE_yup_dsp_jit && YUP_DSP_JIT_ENABLE_COMPILER
+TEST_F (GuiMarkupModuleIntegrationTests, YdspPanelsMatchTheShippedGraphs)
+{
+    const auto folder = File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory()
+                            .getChildFile ("examples/graphics/data/synths");
+    ASSERT_TRUE (folder.isDirectory());
+
+    for (const auto& entry : RangedDirectoryIterator (folder, false, "*.ydsp", File::findFiles))
+    {
+        const auto file = entry.getFile();
+        SCOPED_TRACE (file.getFileName().toStdString());
+        YdspCompiler compiler;
+        auto compiled = compiler.compile (file.loadFileAsString(), file.getFullPathName());
+        ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+        std::shared_ptr<YdspAudioGraph> graph = std::move (compiled).getValue();
+        ASSERT_TRUE (graph->prepare (48000.0, 128).wasOk());
+
+        YdspPanel panel (graph);
+        const auto loaded = panel.load (folder.getChildFile ("ui").getChildFile (file.getFileNameWithoutExtension() + ".yui"));
+        ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+        panel.getView().setBounds (0.0f, 0.0f, 900.0f, 480.0f);
+        auto& document = panel.getView().getDocument();
+        document.applyPendingChanges();
+        document.getRoot()->getStyleContext()->restyleNow();
+
+        for (int i = 0; i < graph->getParameterCount(); ++i)
+        {
+            const auto& info = graph->getParameterInfo (i);
+            auto* slider = document.findById<Slider> (info.name.replaceCharacter ('.', '_'));
+            ASSERT_NE (nullptr, slider) << info.name;
+            EXPECT_FLOAT_EQ (graph->getParameter (info.name), static_cast<float> (slider->getValue())) << info.name;
+            EXPECT_FLOAT_EQ (static_cast<float> (info.defaultValue), static_cast<float> (slider->getDefaultValue()));
+        }
+
+        EXPECT_TRUE (document.getDiagnostics().empty()) << DataTreeDiagnostic::join (document.getDiagnostics());
+
+        if (file.getFileName() != "DigitalDrums.ydsp")
+            continue;
+
+        auto* kit = document.findById<Slider> ("kit");
+        auto* clean = document.findById<Slider> ("clean_level");
+        ASSERT_NE (nullptr, kit);
+        ASSERT_NE (nullptr, clean);
+        const auto drive = graph->getParameter ("drive.level");
+        kit->setValue (2.2);
+        clean->setValue (0.25);
+        float audio[128] {};
+        YdspOutputBuffer outputs[] { Span<float> (audio) };
+        MidiBuffer midi;
+        const MidiBuffer* events[] { &midi };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 128, events, {} }));
+        EXPECT_FLOAT_EQ (2.0f, graph->getParameter ("kit"));
+        EXPECT_FLOAT_EQ (0.25f, graph->getParameter ("clean.level"));
+        EXPECT_FLOAT_EQ (drive, graph->getParameter ("drive.level"));
+
+        graph->setParameter ("clean.level", 0.75f);
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 128, events, {} }));
+        panel.refresh();
+        EXPECT_DOUBLE_EQ (0.75, clean->getValue());
+
+        YdspPanel incompatible (graph);
+        EXPECT_TRUE (incompatible.load (folder.getChildFile ("ui/StereoDelay.yui")).failed());
+    }
+}
+#endif
 
 //==============================================================================
 TEST_F (GuiMarkupModuleIntegrationTests, ADrawingJoinsTheTurnsOfARepeatIntoCurves)

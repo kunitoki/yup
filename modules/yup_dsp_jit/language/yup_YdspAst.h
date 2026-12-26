@@ -36,7 +36,9 @@ enum class YdspPrimitiveType
     float64Type,
     int32Type,
     int64Type,
-    boolType
+    boolType,
+    processorType, // Processor or graph type parameter, resolved before type checking.
+    functionType   // Resolved before leaving the parser.
 };
 
 /** Returns the type keyword ("float32", "float64", "int32", "int64", "bool"). */
@@ -108,7 +110,15 @@ struct YdspExpr
 
     String text; // identifier name / callee name / graph leaf name
 
-    int64_t integer = 0; // intLiteral value
+    // Bound by semantic analysis before any kernel is lowered.
+    int functionIndex = -1;
+    bool programFunction = false;
+    bool viewSize = false; // size(view) folds when the call is inlined
+    String structName; // nominal type of a by-value struct expression
+    static constexpr int maxVectorWidth = 16;
+    int vectorWidth = 0; // constructor or resolved vector expression; zero for scalars
+
+    int64_t integer = 0; // intLiteral value or resolved vector lane / struct field index
     double number = 0; // floatLiteral value
     bool flag = false; // boolLiteral value
 
@@ -123,6 +133,7 @@ struct YdspExpr
     // prev:       children[0]
     // delay:      children[0] = signal, children[1] = delay amount
     // graphOp:    children[0], children[1]
+    // graphLeaf:  optional index expression before specialization
     std::vector<std::unique_ptr<YdspExpr>> children;
 
     // graphLeaf node instances: parameter overrides (name = value)
@@ -150,6 +161,9 @@ inline String dottedPathOf (const YdspExpr& expr)
 
 using YdspExprPtr = std::unique_ptr<YdspExpr>;
 
+/** Graph specializations share the expression but resolve its value independently. */
+using YdspRoutingExpr = std::shared_ptr<const YdspExpr>;
+
 //==============================================================================
 /** The kinds of statement nodes. */
 enum class YdspStmtKind
@@ -161,7 +175,10 @@ enum class YdspStmtKind
     returnStmt, // return [value] ;
     block,      // { children }
     traceStmt,  // trace ("text {variable}");
-    emitStmt    // emit <shape> (field: expr, ...) -> <endpointName> ;
+    fftStmt,    // fft (value, target);
+    ifftStmt,   // ifft (value, target);
+    emitStmt,   // emit <shape> (field: expr, ...) -> <endpointName> [after value] ;
+    cancelStmt  // cancel <endpointName> ;
 };
 
 /** A YDSP statement node (compact single node type, see field comments). */
@@ -174,17 +191,19 @@ struct YdspStmt
     std::vector<std::unique_ptr<YdspStmt>> children;
 
     // ifStmt
+    bool isStaticIf = false;
     std::unique_ptr<YdspExpr> cond;
     std::unique_ptr<YdspStmt> thenStmt;
     std::unique_ptr<YdspStmt> elseStmt;
 
     // forStmt
+    bool isStaticFor = false;
     String name;
     std::unique_ptr<YdspExpr> startExpr;
     std::unique_ptr<YdspExpr> endExpr;
     std::unique_ptr<YdspStmt> body;
 
-    // assign
+    // assign, fftStmt, ifftStmt; emitStmt uses value for the optional delay
     std::unique_ptr<YdspExpr> target;
     std::unique_ptr<YdspExpr> value;
 
@@ -193,9 +212,13 @@ struct YdspStmt
     bool isLet = false;
     bool hasDeclType = false;
     YdspPrimitiveType declType = YdspPrimitiveType::float32Type;
+    int vectorWidth = 0;
+    String structName;
+    std::vector<String> tupleNames;
 
     // returnStmt
     std::unique_ptr<YdspExpr> returnExpr;
+    std::vector<YdspExprPtr> tupleValues;
 
     // traceStmt: literal segments interleaved with scalar expressions
     std::vector<String> traceParts;
@@ -221,7 +244,13 @@ struct YdspEndpointDecl
     YdspPrimitiveType type = YdspPrimitiveType::float32Type;
     String name;
     int channelCount = 1; // >1 for multi-channel endpoints
+    YdspRoutingExpr channelCountExpr;
     YdspLocation location;
+
+    bool isInput() const noexcept
+    {
+        return kind == YdspEndpointKind::inputStream || kind == YdspEndpointKind::inputParameter || kind == YdspEndpointKind::inputEvent;
+    }
 
     // inputParameter only: the default expression (usually a literal)
     YdspExprPtr defaultValue;
@@ -241,6 +270,7 @@ struct YdspStateDecl
 
     YdspPrimitiveType type = YdspPrimitiveType::float32Type;
     String name;
+    int vectorWidth = 0;
     int arraySize = 0;    // 0 = scalar, otherwise compile-time constant size; -1 while parsing means the size must be inferred from the `{ ... }` initializer list
     String arraySizeName; // non-empty when the size was written as a program constant
     String structName;    // non-empty when the state is a struct instance/array
@@ -251,9 +281,12 @@ struct YdspStateDecl
     // processor's `init` kernel by the semantic analyzer.
     std::vector<YdspExprPtr> initializers;
 
-    // [[ key: value, ... ]] annotations. The only recognized key is
-    // `role: voiceActivity`, which marks the per-voice activity flag the
-    // runtime reads to skip an idle released voice.
+    /** Whether this slot participates in explicit hot-reload migration. */
+    bool isPersistent() const noexcept
+    {
+        return annotations.size() == 1 && annotations.front().first == "role" && annotations.front().second == "persistent";
+    }
+
     std::vector<std::pair<String, String>> annotations;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspStateDecl)
@@ -266,6 +299,7 @@ struct YdspStructField
     String name;
     int arraySize = 0; // 0 = scalar field, otherwise fixed-size array field
     YdspLocation location;
+    String structName; // non-empty for a nested value
 };
 
 /** A `struct Name { ... }` declaration inside a processor. */
@@ -332,9 +366,19 @@ struct YdspFuncDecl
 
     // Parameter: (name, type)
     std::vector<std::pair<String, YdspPrimitiveType>> params;
+    std::unordered_map<size_t, String> paramStructs;
+    std::unordered_set<size_t> viewParams; // element types are stored in params
+    std::unordered_set<size_t> inferredParams; // require an exact type match
+    std::vector<int> paramWidths;
+
+    /** Returns the lane count of a vector parameter, or zero otherwise. */
+    int paramWidth (size_t index) const noexcept { return index < paramWidths.size() ? paramWidths[index] : 0; }
 
     YdspPrimitiveType returnType = YdspPrimitiveType::float32Type;
+    String returnStruct;
+    int returnWidth = 0;
     bool hasReturnType = false;
+    std::vector<YdspPrimitiveType> tupleTypes;
 
     std::vector<std::unique_ptr<YdspStmt>> body;
 
@@ -348,8 +392,18 @@ struct YdspProcessorDecl
     YdspProcessorDecl (YdspProcessorDecl&&) = default;
     YdspProcessorDecl& operator= (YdspProcessorDecl&&) = default;
 
+    /** Copies the parsed declaration before substituting instance constants. */
+    std::unique_ptr<YdspProcessorDecl> clone() const;
+
     String name;
     YdspLocation location;
+
+    std::vector<std::pair<String, int>> constants;
+    String typeParameter;
+    YdspPrimitiveType typeArgument = YdspPrimitiveType::float32Type;
+
+    /** Whether nodes can specialize this processor before type checking. */
+    bool isParameterized() const noexcept { return ! constants.empty() || typeParameter.isNotEmpty(); }
 
     std::vector<YdspEndpointDecl> endpoints;
     std::vector<YdspStructDecl> structs;
@@ -381,12 +435,22 @@ struct YdspNodeDecl
     String processorName;
     YdspLocation location;
 
+    int arraySize = 0;      // node name[N] = ... (static replication)
+    YdspRoutingExpr arraySizeExpr;
     int voiceCount = 1;     // >1 = a voice bank (pure runtime replication)
     int rateMultiplier = 1; // >1 = oversampling, 1 = normal
     int rateDivider = 1;    // >1 = undersampling, 1 = normal
 
     // parameter overrides: (paramName, valueExpr)
     std::vector<std::pair<String, YdspExprPtr>> overrides;
+
+    const YdspExpr* defaultFor (const YdspEndpointDecl& endpoint) const noexcept
+    {
+        for (const auto& [name, value] : overrides)
+            if (name == endpoint.name && value != nullptr)
+                return value.get();
+        return endpoint.defaultValue.get();
+    }
 
     // [[ mode: ..., stealing: ..., priority: ... ]] voice-behavior annotations
     std::vector<std::pair<String, String>> annotations;
@@ -402,6 +466,18 @@ struct YdspConnection
     String sourcePath;    // "sat.in", "dry", "master"
     String destPath;      // "dly.in", "wet", "sat.drive"
     int delaySamples = 0; // inline delay between source and destination
+    int sourceIndex = -1;
+    int destIndex = -1;
+    int sourceChannel = -1;
+    int destChannel = -1;
+    int exposedEndpoint = -1;
+
+    /** Optional indices resolved during graph specialization. */
+    struct Indices
+    {
+        YdspRoutingExpr node, channel;
+    };
+    Indices sourceIndices, destIndices;
 };
 
 /** The two mutually exclusive graph body forms. */
@@ -424,11 +500,22 @@ struct YdspGraphDecl
     YdspGraphDecl (YdspGraphDecl&&) = default;
     YdspGraphDecl& operator= (YdspGraphDecl&&) = default;
 
+    /** Copies the parsed graph before binding its child nodes. */
+    YdspGraphDecl clone() const;
+
     String name;
     YdspLocation location;
 
+    std::vector<std::pair<String, int>> constants;
+    String typeParameter;
+    YdspPrimitiveType typeArgument = YdspPrimitiveType::float32Type;
+
+    /** Whether nodes can specialize this graph before inlining. */
+    bool isParameterized() const noexcept { return ! constants.empty() || typeParameter.isNotEmpty(); }
+
     std::vector<YdspEndpointDecl> endpoints;
     std::vector<YdspNodeDecl> nodes;
+    std::unordered_map<String, int> streamWidths; // Original buses after expansion to mono endpoints.
 
     // [[ main ]] entry-point annotation.
     std::vector<std::pair<String, String>> annotations;
@@ -440,6 +527,22 @@ struct YdspGraphDecl
     YdspGraphBodyKind bodyKind = YdspGraphBodyKind::none;
     std::vector<YdspConnection> connections; // connections form
     YdspExprPtr algebraRoot;                 // algebra form (process = expr;)
+
+    /** Reserve the public endpoint in declaration order. Its type is resolved after specialization. */
+    void expose (bool input, const String& path, const String& alias, const YdspLocation& loc, YdspConnection::Indices indices = {})
+    {
+        bodyKind = YdspGraphBodyKind::connections;
+        auto& edge = connections.emplace_back();
+        edge.location = loc;
+        edge.exposedEndpoint = static_cast<int> (endpoints.size());
+        edge.sourcePath = input ? alias : path;
+        edge.destPath = input ? path : alias;
+        (input ? edge.destIndices : edge.sourceIndices) = std::move (indices);
+
+        auto& endpoint = endpoints.emplace_back();
+        endpoint.name = alias;
+        endpoint.location = loc;
+    }
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspGraphDecl)
 };
@@ -483,6 +586,21 @@ struct YdspImportDecl
     YdspLocation location;
 };
 
+/** A namespace of compile-time int32 values. */
+struct YdspEnumDecl
+{
+    struct Member
+    {
+        String name;
+        YdspLocation location;
+        int32 value;
+    };
+
+    String name;
+    YdspLocation location;
+    std::vector<Member> members;
+};
+
 /** A whole YDSP program: metadata + processors + one or more graphs. */
 struct YdspProgram
 {
@@ -492,6 +610,8 @@ struct YdspProgram
 
     std::vector<YdspDeclare> declares;
     std::vector<YdspImportDecl> imports;
+    std::vector<YdspStructDecl> eventShapes;
+    std::vector<YdspEnumDecl> enums;
     std::vector<YdspLetDecl> constants;
     std::vector<YdspFuncDecl> functions;
     std::vector<YdspProcessorDecl> processors;

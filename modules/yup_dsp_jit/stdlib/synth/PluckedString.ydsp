@@ -1,0 +1,134 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+import std.synth.Noise as random;
+
+let ringSize = 2048;
+
+// Karplus-Strong: circulate a noise burst through a lossy, low-pass delay.
+processor PluckedString {
+    output stream out;
+
+    input parameter float damping = 0.5 [[ name: "Damping", min: 0.0, max: 0.9, smoothing: 0.02 ]];
+    input parameter float decay = 1.6 [[ name: "Decay", min: 0.1, max: 8.0, unit: "s" ]];
+    input parameter float mute = 0.2 [[ name: "Mute Time", min: 0.02, max: 1.0, unit: "s" ]];
+
+    input event midi;
+
+    state float bendFactor = 1.0;
+    state float modWheel;
+    state float vibratoPhase;
+
+    state float buf[ringSize];
+    state int writePos;
+    state float freq;
+    state float loopGain;
+    state float lp;
+
+    state float amp;
+    state float ampCoeff;
+
+    state float loudness;
+
+    state int active [[ role: voiceActivity ]];
+
+    state int rng;
+
+    event midi (e: noteOn) {
+        freq = 440.0 * pow (2.0, (e.pitch - 69.0) / 12.0);
+
+        let period = clamp (sampleRate / freq, 2.0, 2040.0);
+        loopGain = min (0.9995, pow (0.001, period / (clamp (decay, 0.1, 8.0) * sampleRate)));
+
+        writePos = 0;
+        lp       = 0.0;
+        amp      = 1.0;
+        ampCoeff = 1.0;
+        loudness = 1.0;
+        active   = 1;
+
+        bendFactor = pow (2.0, e.bendSemitones / 12.0);
+        vibratoPhase = 0.0;
+
+        rng = rng ^ int (int64 (int (e.pitch)) * 1103515245);
+
+        let strength = clamp (e.velocity, 0.0, 1.0);
+
+        for i in 0..ringSize {
+            let (noise, nextSeed) = random.white (rng);
+            rng = nextSeed;
+            buf[i] = noise * strength;
+        }
+    }
+
+    event midi (e: pitchBend) {
+        bendFactor = pow (2.0, e.bendSemitones / 12.0);
+    }
+
+    event midi (e: controlChange) {
+        if (e.control == 1) { modWheel = e.value; }
+    }
+
+    event midi (e: noteOff) {
+        ampCoeff = pow (0.001, 1.0 / (clamp (mute, 0.02, 1.0) * sampleRate));
+    }
+
+    process {
+        vibratoPhase = vibratoPhase + 5.5 * samplePeriod;
+        vibratoPhase = vibratoPhase - floor (vibratoPhase);
+
+        float pitchFactor = bendFactor
+            * (1.0 + 0.02888113 * smooth (modWheel, 0.05) * sin (vibratoPhase * 2.0 * pi));
+
+        float hz = max (freq * pitchFactor, 1.0);
+        float d = clamp (damping, 0.0, 0.9);
+
+        // The damping filter delays the loop too: its phase delay at the played pitch comes off the tap.
+        float w = 2.0 * pi * hz * samplePeriod;
+        float filterDelay = atan (d * sin (w) / (1.0 - d * cos (w))) / w;
+
+        float loopLength = clamp (sampleRate / hz - filterDelay, 2.0, 2040.0);
+
+        float readPos = float (writePos) - loopLength;
+        if (readPos < 0.0) { readPos = readPos + float (ringSize); }
+
+        int i0 = int (readPos);
+        int i1 = i0 + 1;
+        if (i1 >= ringSize) { i1 = 0; }
+
+        float sample = lerp (buf[i0], buf[i1], readPos - float (i0));
+
+        lp = lp + (1.0 - d) * (sample - lp);
+        buf[writePos] = lp * loopGain;
+
+        writePos = writePos + 1;
+        if (writePos >= ringSize) { writePos = 0; }
+
+        amp = amp * ampCoeff;
+
+        float y = sample * amp * 0.6;
+
+        loudness = max (abs (y), loudness * 0.9995);
+        active = select (loudness < 0.000001, 0, 1);
+
+        out = y;
+    }
+}

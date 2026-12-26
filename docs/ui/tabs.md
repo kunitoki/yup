@@ -130,8 +130,8 @@ tabs.setTabBarPlacement (yup::TabComponent::Placement::left);
 tabs.getTabBar().setVariant (yup::TabBar::Variant::underline);
 ```
 
-- A page passed as `std::unique_ptr` is deleted with its tab. A page passed by
-  reference must outlive its tab.
+- A page passed as `std::unique_ptr` is deleted with its tab. If you pass a page
+  by reference, destroying the page removes its tab.
 - `getTabBar()` gives access to every other setting, and pages follow changes
   made there: removing a tab from the bar also drops its page.
 - `setTabBarPlacement` (`top`, `bottom`, `left`, `right`) also sets the bar

@@ -60,6 +60,234 @@ protected:
     }
 };
 
+TEST_F (YdspRuntimeOptimizationTests, SampleLoopPlaysPrefixAndWrapsInterpolationTapsInsideRegion)
+{
+    auto compiled = compiler.compile (R"YDSP(
+        import std.math.SamplePlayback as player;
+        processor Probe {
+            output stream line, curve, single, invalid;
+            state float64 position, once;
+            process {
+                line = player.linearLoop (0, 0, position, 1, 4);
+                curve = player.cubicLoop (0, 0, position, 1, 4);
+                single = player.cubicLoop (0, 0, float64 (2.5), 2, 3);
+                invalid = player.linearLoop (0, 0, once, 2, 2);
+                position = player.advanceLoop (0, position, position < 1.0 ? 1.0 : 13.0, 1, 4);
+                once = player.advanceLoop (0, once, 2.0, 1, 6);
+            }
+        }
+        graph G {
+            node p = Probe;
+            output p.line;
+            output p.curve;
+            output p.single;
+            output p.invalid;
+        }
+    )YDSP");
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 10).wasOk());
+    AudioBuffer<float> source (1, 5);
+    for (int i = 0; i < 5; ++i)
+        source.setSample (0, i, static_cast<float> (i * i));
+
+    ASSERT_TRUE (graph.bindSample (source, 24000.0).wasOk());
+    std::array<float, 10> line {}, curve {}, single {}, invalid {};
+    YdspOutputBuffer outputs[] { Span<float> (line), Span<float> (curve), Span<float> (single), Span<float> (invalid) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 10 }));
+
+    // After the prefix, each step skips two loops plus half a frame.
+    // Half-frame Hermite weights are (-1, 9, 9, -1) / 16.
+    EXPECT_EQ ((std::array<float, 10> { 0, 0.5f, 1, 2.5f, 4, 6.5f, 9, 5, 1, 2.5f }), line);
+    EXPECT_EQ ((std::array<float, 10> { 0, 0.3125f, 1, 1.6875f, 4, 7.1875f, 9, 5.125f, 1, 1.6875f }), curve);
+    for (const auto sample : single)
+        EXPECT_EQ (4.0f, sample);
+    EXPECT_EQ ((std::array<float, 10> { 0, 1, 4, 9, 16 }), invalid);
+}
+
+TEST_F (YdspRuntimeOptimizationTests, ConvolutionTruncatesAndPadsBoundImpulsesAndResetsHistory)
+{
+    auto compiled = compiler.compile (R"YDSP(
+        import std.fx.Convolution as fx;
+        graph G {
+            input stream x;
+            output stream y;
+            node fir = fx.Convolution (Taps = 3, slot = 1, channel = 1);
+            connection { x -> fir.in; fir.out -> y; }
+        }
+    )YDSP");
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 2).wasOk());
+
+    using Block = std::array<float, 2>;
+    const auto check = [&] (Block input, Block expected)
+    {
+        Block output {};
+        const YdspInputBuffer inputs[] { Span<const float> (input) };
+        YdspOutputBuffer outputs[] { Span<float> (output) };
+        ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, 2 }));
+        EXPECT_EQ (expected, output);
+    };
+
+    const float left[] { 2, 2, 2, 2 };
+    const float right[] { 1, -0.5f, 0.25f, 8 };
+    const float* channels[] { left, right };
+    ASSERT_TRUE (graph.bindSample (0, channels, 2, 48000.0).wasOk());
+    check ({ 1, 0 }, { 0, 0 });
+
+    ASSERT_TRUE (graph.bindSample (1, channels, 4, 48000.0).wasOk());
+    graph.reset();
+    check ({ 1, 0 }, { 1, -0.5f });
+    check ({ 0, 0 }, { 0.25f, 0 });
+    check ({ 1, 2 }, { 1, 1.5f });
+    graph.reset();
+    check ({ 0, 1 }, { 0, 1 });
+
+    ASSERT_TRUE (graph.bindSample (1, channels, 2, 48000.0).wasOk());
+    graph.reset();
+    check ({ 1, 0 }, { 1, -0.5f });
+    check ({ 0, 0 }, { 0, 0 });
+}
+
+TEST_F (YdspRuntimeOptimizationTests, SaturationMatchesHardAndCubicCurvesAtBothWidths)
+{
+    auto compiled = compiler.compile (R"YDSP(
+        import std.math.Saturation as sat;
+        processor Probe {
+            input stream float64 x;
+            output stream float32 hard, soft;
+            output stream float64 hard64, soft64;
+            process {
+                hard = sat.hardClip (float32 (x));
+                soft = sat.softClip (float32 (x));
+                hard64 = sat.hardClip (x);
+                soft64 = sat.softClip (x);
+            }
+        }
+        graph G {
+            node p = Probe;
+            input p.x;
+            output p.hard;
+            output p.soft;
+            output p.hard64;
+            output p.soft64;
+        }
+    )YDSP");
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    constexpr std::array<double, 10> x { -8, -1, -0.999, -0.5, 0, 0.123456789, 0.5, 0.999, 1, 8 };
+    ASSERT_TRUE (graph.prepare (48000.0, x.size()).wasOk());
+    std::array<float, x.size()> hard {}, soft {};
+    std::array<double, x.size()> hard64 {}, soft64 {};
+    const YdspInputBuffer inputs[] { Span<const double> (x) };
+    YdspOutputBuffer outputs[] { Span<float> (hard), Span<float> (soft), Span<double> (hard64), Span<double> (soft64) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, x.size() }));
+
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const auto v = x[i];
+        const auto clipped = std::clamp (v, -1.0, 1.0);
+        const auto cubic = std::abs (v) >= 1.0 ? clipped : (3 * v - v * v * v) / 2;
+        EXPECT_EQ (static_cast<float> (clipped), hard[i]);
+        EXPECT_FLOAT_EQ (static_cast<float> (cubic), soft[i]);
+        EXPECT_EQ (clipped, hard64[i]);
+        EXPECT_DOUBLE_EQ (cubic, soft64[i]);
+    }
+}
+
+TEST_F (YdspRuntimeOptimizationTests, HorizontalAmbisonicsMatchesCardinalAxesAndStereoCardioids)
+{
+    auto compiled = compiler.compile (R"YDSP(
+        import std.math.Ambisonics as ambi;
+        processor Probe {
+            input stream mono, azimuth;
+            output stream omni, lateral, forward, left, right;
+            process {
+                let (w, y, x) = ambi.encodeHorizontal (mono, azimuth);
+                let (l, r) = ambi.decodeStereo (w, y, x);
+                omni = w;
+                lateral = y;
+                forward = x;
+                left = l;
+                right = r;
+            }
+        }
+        graph G {
+            node p = Probe;
+            input p.mono;
+            input p.azimuth;
+            output p.omni;
+            output p.lateral;
+            output p.forward;
+            output p.left;
+            output p.right;
+        }
+    )YDSP", strictOptions());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    auto& graph = *compiled.getReference();
+    constexpr auto q = MathConstants<float>::pi / 4;
+    constexpr std::array<float, 8> angles { 0, 2 * q, -2 * q, 4 * q, q, -q, 3 * q, -3 * q };
+    constexpr std::array<float, 8> mono { 1, 1, 1, 1, -0.5f, -0.5f, 1, 1 };
+    ASSERT_TRUE (graph.prepare (48000.0, angles.size()).wasOk());
+    std::array<float, angles.size()> w {}, y {}, x {}, left {}, right {};
+    const YdspInputBuffer inputs[] { Span<const float> (mono), Span<const float> (angles) };
+    YdspOutputBuffer outputs[] { Span<float> (w), Span<float> (y), Span<float> (x), Span<float> (left), Span<float> (right) };
+    ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, angles.size() }));
+
+    EXPECT_EQ (mono, w);
+    constexpr std::array<float, 4> lateral { 0, 1, -1, 0 };
+    constexpr std::array<float, 4> forward { 1, 0, 0, -1 };
+    for (size_t i = 0; i < lateral.size(); ++i)
+    {
+        EXPECT_NEAR (lateral[i], y[i], 1e-6f);
+        EXPECT_NEAR (forward[i], x[i], 1e-6f);
+    }
+
+    // On axis, perpendicular and opposite each virtual microphone.
+    constexpr std::array<float, 4> expectedLeft { -0.5f, -0.25f, 0.5f, 0 };
+    constexpr std::array<float, 4> expectedRight { -0.25f, -0.5f, 0, 0.5f };
+    for (size_t i = 0; i < expectedLeft.size(); ++i)
+    {
+        EXPECT_NEAR (expectedLeft[i], left[i + 4], 1e-6f);
+        EXPECT_NEAR (expectedRight[i], right[i + 4], 1e-6f);
+    }
+}
+
+TEST_F (YdspRuntimeOptimizationTests, LargeScalarBankPreservesUpdatesAcrossSamplesAndReset)
+{
+    String source = "processor Bank { output stream out; state int count = 0; ";
+    for (int i = 0; i < 128; ++i)
+        source << "state float s" << i << " = " << i << ".0; ";
+
+    source << "process { count = count + 1; s0 = s0 + 1.0; ";
+    for (int i = 1; i < 128; ++i)
+        source << "s" << i << " = 0.25 * (s" << i << " + s" << i << ") + 0.5 * s" << (i - 1) << " + 1.0; ";
+
+    source << "out = s127 + float(count); } } graph G { output stream y; node p = Bank; connection { p.out -> y; } }";
+    for (const bool fastMath : { false, true })
+    {
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        auto graph = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_NE (graph, nullptr);
+        ASSERT_TRUE (graph->prepare (48000.0, 9).wasOk());
+        std::array<float, 9> output {};
+        YdspOutputBuffer outputs[] { Span<float> (output) };
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            graph->reset();
+            int sample = 0;
+            for (const int frames : { 3, 9, 1 })
+            {
+                ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, frames }));
+                for (int i = 0; i < frames; ++i)
+                    EXPECT_EQ (127 + 2 * ++sample, output[static_cast<size_t> (i)]);
+            }
+        }
+    }
+}
+
 TEST_F (YdspRuntimeOptimizationTests, IntegerLiteralsRemainExactThroughDefaultsStateAndConstantSubstitution)
 {
     const auto source = R"YDSP(
@@ -1323,19 +1551,32 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesIntermediateBuffersAndSupportsRepeat
         ASSERT_TRUE (graph.prepare (48000.0, size).wasOk());
 
         const auto regionBytes = ydspAlignStateBytes (static_cast<size_t> (size) * sizeof (float));
-        EXPECT_EQ (2 * regionBytes, graph.getScratchMemorySizeBytes());
+        EXPECT_EQ (regionBytes, graph.getScratchMemorySizeBytes());
+        const auto& costs = graph.getExecutionReport().getPrepared();
+        ASSERT_TRUE (costs);
+        EXPECT_EQ (static_cast<int64> (regionBytes), costs->streamScratchBytes);
+        EXPECT_EQ (static_cast<int64> (regionBytes), costs->isolationBytes);
+        EXPECT_EQ (0, costs->feedbackVoiceFrames);
 
-        std::vector<float> input (static_cast<size_t> (size), 2.0f);
+        std::vector<float> input (static_cast<size_t> (size));
         std::vector<float> output (static_cast<size_t> (size));
         const YdspInputBuffer inputs[] { Span<const float> (input) };
         YdspOutputBuffer outputs[] { Span<float> (output) };
 
         for (int block = 0; block < 3; ++block)
         {
-            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, size }));
+            for (size_t i = 0; i < input.size(); ++i)
+                input[i] = static_cast<float> (i) + static_cast<float> (block);
 
-            for (const auto sample : output)
-                EXPECT_FLOAT_EQ (6.0f, sample);
+            const auto original = input;
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, size }));
+            EXPECT_EQ (original, input);
+
+            YdspOutputBuffer shared[] { Span<float> (input) };
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, shared, size }));
+            EXPECT_EQ (output, input);
+            for (size_t i = 0; i < output.size(); ++i)
+                EXPECT_FLOAT_EQ (original[i] + 4.0f, output[i]);
         }
     }
 }
@@ -1347,7 +1588,7 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesFloat64RegionsAtOddBlockSizes)
     ASSERT_TRUE (graphOwner != nullptr);
     auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
-    EXPECT_EQ (2u * ydspAlignStateBytes (17u * sizeof (double)), graph.getScratchMemorySizeBytes());
+    EXPECT_EQ (ydspAlignStateBytes (17u * sizeof (double)), graph.getScratchMemorySizeBytes());
 
     std::array<double, 17> input {}, output {};
     input.fill (0.25);
@@ -1370,19 +1611,68 @@ TEST_F (YdspRuntimeOptimizationTests, PinsOutputStorageWhenKernelsReadItsPreviou
     EXPECT_EQ (3u * 16u * sizeof (float), graph.getScratchMemorySizeBytes());
 }
 
+TEST_F (YdspRuntimeOptimizationTests, KeepsScratchSeparateWhenInputIsReadAfterOutput)
+{
+    auto graph = yup::test::patches::compilePatch (R"YDSP(
+        processor Step {
+            input stream in; output stream out; output event ev;
+            process { out = in + 1.0; }
+        }
+        processor Hold {
+            input stream in; output stream out; state float held;
+            process { out = held; held = in; }
+        }
+        graph G {
+            input stream x; output stream y; output event ev0; output event ev1;
+            node a = Step; node b = Hold; node c = Step;
+            connection {
+                x -> a.in; a.out -> b.in; b.out -> c.in; c.out -> y;
+                a.ev -> ev0; c.ev -> ev1;
+            }
+        }
+    )YDSP", compiler, strictOptions());
+
+    ASSERT_TRUE (graph != nullptr);
+    ASSERT_TRUE (graph->prepare (48000.0, 17).wasOk());
+    EXPECT_EQ (2u * ydspAlignStateBytes (17u * sizeof (float)), graph->getScratchMemorySizeBytes());
+
+    std::array<float, 17> input {}, output {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    float held = 0.0f;
+    for (const int frames : { 17, 1, 9 })
+    {
+        for (size_t i = 0; i < input.size(); ++i)
+            input[i] = static_cast<float> (i) + static_cast<float> (frames);
+
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, frames }));
+        for (size_t i = 0; i < static_cast<size_t> (frames); ++i)
+        {
+            EXPECT_FLOAT_EQ (held + 1.0f, output[i]);
+            held = input[i] + 1.0f;
+        }
+    }
+}
+
 TEST_F (YdspRuntimeOptimizationTests, FanOutKeepsSourcesAliveUntilTheirFinalConsumer)
 {
     auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor Step {
-            input stream in; output stream out;
+            input stream in; output stream out; output event ev;
             process { out = in + 1.0; }
+        }
+        processor Sum {
+            input stream l; input stream r; output stream out;
+            process { out = l + r + 1.0; }
         }
         graph G {
             input stream x; output stream y;
-            node a = Step; node b = Step; node c = Step; node d = Step;
+            output event ev0; output event ev1; output event ev2;
+            node a = Step; node b = Step; node c = Step; node d = Sum;
             connection {
                 x -> a.in; a.out -> b.in; a.out -> c.in;
-                b.out -> d.in; c.out -> d.in; d.out -> y;
+                b.out -> d.l; c.out -> d.r; d.out -> y;
+                a.ev -> ev0; b.ev -> ev1; c.ev -> ev2;
             }
         }
     )YDSP", compiler, strictOptions());
@@ -1390,6 +1680,7 @@ TEST_F (YdspRuntimeOptimizationTests, FanOutKeepsSourcesAliveUntilTheirFinalCons
     ASSERT_TRUE (graphOwner != nullptr);
     auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
+    EXPECT_EQ (3u * ydspAlignStateBytes (17u * sizeof (float)), graph.getScratchMemorySizeBytes());
 
     std::array<float, 17> input {}, output {};
     input.fill (2.0f);
@@ -1486,9 +1777,11 @@ TEST_F (YdspRuntimeOptimizationTests, AllocationInstrumentationDetectsCppAndHeap
 #else
     yup::test::YdspAllocationCounter allocations;
     std::vector<int> values;
+    // An opaque call keeps Release builds from eliding allocation or its hook side effects.
+    void (*volatile grow) (std::vector<int>&) = [] (std::vector<int>& v) { v.resize (256); };
 
     allocations.start();
-    values.resize (256);
+    grow (values);
     const auto cppCount = allocations.stop();
 
     EXPECT_GT (cppCount, 0u);
@@ -1560,6 +1853,44 @@ TEST_F (YdspRuntimeOptimizationTests, TraceCapturesScalarsInOrderAndCanBeDisable
             ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 2 }));
             EXPECT_EQ (enabled ? 3 : 0, graph.drainTraceMessages().size());
         }
+}
+
+TEST_F (YdspRuntimeOptimizationTests, VoiceAutomationKeepsPerVoiceTraceOrder)
+{
+    YdspCompileOptions options;
+    options.enableTracing = true;
+    auto graph = yup::test::patches::compilePatch (R"YDSP(
+        processor Voice {
+            input event notes;
+            input parameter float gain = 1.0;
+            output stream out;
+            state int key;
+            event notes (e: noteOn) { key = int (e.pitch); }
+            process { trace("{key}"); out = gain * float (key); }
+        }
+        graph G {
+            node v = Voice[4];
+            input event notes;
+            output stream y;
+            connection { notes -> v.notes; v.out -> y; }
+        }
+    )YDSP", compiler, options);
+    ASSERT_NE (graph, nullptr);
+    ASSERT_TRUE (graph->prepare (48000.0, 2).wasOk());
+    MidiBuffer notes;
+    for (int i = 0; i < 4; ++i)
+        notes.addEvent (MidiMessage::noteOn (1, 60 + i, 1.0f), 0);
+    const MidiBuffer* ports[] { &notes };
+    float samples[2] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 1, ports }));
+    ASSERT_EQ (4, graph->drainTraceMessages().size());
+    const YdspAutomationEvent steps[] { { graph->getParameterSlot ("v.gain"), 1, 2.0f } };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 2, {}, steps }));
+    const auto records = graph->drainTraceMessages();
+    ASSERT_EQ (8, records.size());
+    for (int i = 0; i < 8; ++i)
+        EXPECT_EQ (String (60 + i / 2), records[i]);
 }
 
 TEST_F (YdspRuntimeOptimizationTests, TraceQueueDropsWholeMessagesAndReusesDrainedSlots)
@@ -1846,6 +2177,59 @@ TEST_F (YdspRuntimeOptimizationTests, MatchPreservesWidePatternsAndFunctionRetur
     EXPECT_EQ (1.0f, samples[0]);
     EXPECT_EQ (2.0f, samples[1]);
     EXPECT_EQ (3.0f, samples[2]);
+}
+
+TEST_F (YdspRuntimeOptimizationTests, ScopedEnumValuesDriveDefaultsComparisonsAndMatchArms)
+{
+    auto graph = yup::test::patches::compilePatch (R"YDSP(
+        enum Mode { mute, invert = -2, bypass, boost = 7 }
+        enum Other { bypass }
+        let start = Mode.invert;
+        processor P {
+            output stream out;
+            state int mode = start;
+            process {
+                match (mode) {
+                    Mode.invert => { out = -1.0; },
+                    Mode.bypass => { out = 1.0; },
+                    Mode.mute => { out = float (Other.bypass); },
+                    _ => { out = float (Mode.boost); }
+                }
+                mode = mode + 1;
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 4).wasOk());
+    float samples[4] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples, 4) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 4 }));
+    EXPECT_EQ (-1.0f, samples[0]);
+    EXPECT_EQ (1.0f, samples[1]);
+    EXPECT_EQ (0.0f, samples[2]);
+    EXPECT_EQ (7.0f, samples[3]);
+}
+
+TEST_F (YdspRuntimeOptimizationTests, RejectsInvalidEnumsAndDuplicateResolvedPatterns)
+{
+    for (const auto* declaration : { "enum Mode {}", "enum Mode { a, a }", "enum Mode { a, b = 0 }",
+                                     "enum Mode { a } enum Mode { b }", "enum Mode { a = 2147483647, b }",
+                                     "enum Mode { a = -2147483649 }", "enum Mode { a } let Mode = 1;" })
+    {
+        SCOPED_TRACE (declaration);
+        EXPECT_FALSE (compiler.compile (String (declaration) + " graph G { input stream x; output stream y; process = x : y; }").wasOk());
+    }
+    const auto result = compiler.compile (R"YDSP(
+        enum Mode { a, b }
+        processor P {
+            output stream out;
+            process { out = 0.0; match (1) { Mode.b => {}, 1 => {} } }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP");
+    EXPECT_FALSE (result.wasOk());
+    EXPECT_TRUE (compiler.getDiagnostics().toString().contains ("Duplicate match pattern"));
 }
 
 TEST_F (YdspRuntimeOptimizationTests, MatchRejectsInvalidPatternsSelectorsAndArmSyntax)
@@ -2642,7 +3026,7 @@ TEST_F (YdspRuntimeOptimizationTests, PromotedStateArraysPreserveRoundTripSemant
     }
 }
 
-TEST_F (YdspRuntimeOptimizationTests, WideInt64LcgAndReassignedLocalsProveOverflowFreeAndMatchReference)
+TEST_F (YdspRuntimeOptimizationTests, WideInt64LcgAndReassignedLocalsStepInInt32AndMatchReference)
 {
     const auto singleExprSource = R"YDSP(
         processor P {
@@ -2691,25 +3075,16 @@ TEST_F (YdspRuntimeOptimizationTests, WideInt64LcgAndReassignedLocalsProveOverfl
 
         const auto& fn = *ir->kernels[0];
         int mulCount = 0;
-        int addCount = 0;
         for (const auto& block : fn.blocks)
             for (const auto& inst : block.insts)
-            {
-                if (inst.op == YdspIrOp::mulI && fn.valueTypes[static_cast<size_t> (inst.result)] == YdspValueType::int64Type)
+                if (inst.op == YdspIrOp::mulI || inst.op == YdspIrOp::addI)
                 {
-                    ++mulCount;
-                    EXPECT_TRUE (inst.overflowFreeIntegerArithmetic);
+                    // Only the low 32 bits are kept, so the step wraps in int32.
+                    mulCount += inst.op == YdspIrOp::mulI ? 1 : 0;
+                    EXPECT_EQ (YdspValueType::int32Type, fn.valueTypes[static_cast<size_t> (inst.result)]);
                     EXPECT_FALSE (inst.saturatingIntegerArithmetic);
                 }
-                if (inst.op == YdspIrOp::addI && fn.valueTypes[static_cast<size_t> (inst.result)] == YdspValueType::int64Type)
-                {
-                    ++addCount;
-                    EXPECT_TRUE (inst.overflowFreeIntegerArithmetic);
-                    EXPECT_FALSE (inst.saturatingIntegerArithmetic);
-                }
-            }
         EXPECT_EQ (1, mulCount);
-        EXPECT_EQ (1, addCount);
 
         for (const auto tier : { YdspOptimizationTier::baseline, YdspOptimizationTier::automatic, YdspOptimizationTier::aggressive })
             for (const bool fastMath : { false, true })
@@ -3040,7 +3415,7 @@ TEST_F (YdspRuntimeOptimizationTests, FoldsUnrolledConstantTableTranscendentalsO
         processor P {
             input stream in0, in1, in2, in3;
             output stream outL, outR;
-            state float gain[4] = { -6.0, -3.0, -9.0, 0.0 };
+            state int gain[4] = { -6, -3, -9, 0 };
             state float pan[4] = { 0.0, 0.25, 0.75, 1.0 };
             state float xs[4];
             process {
@@ -3048,7 +3423,7 @@ TEST_F (YdspRuntimeOptimizationTests, FoldsUnrolledConstantTableTranscendentalsO
                 float l = 0.0;
                 float r = 0.0;
                 for i in 0..4 {
-                    let x = xs[i] * pow (10.0, gain[i] / 20.0);
+                    let x = xs[i] * pow (10.0, float (gain[i]) / 20.0);
                     l = l + x * cos (pan[i] * pi * 0.5);
                     r = r + x * sin (pan[i] * pi * 0.5);
                 }
@@ -3089,6 +3464,7 @@ TEST_F (YdspRuntimeOptimizationTests, FoldsUnrolledConstantTableTranscendentalsO
         for (const auto& block : fn.blocks)
             for (const auto& inst : block.insts)
             {
+                EXPECT_NE (YdspIrOp::loadStateArrayI, inst.op);
                 EXPECT_NE (YdspIrOp::powF, inst.op) << "unrolled=" << (int) fn.loops[0].unrolled << " ctc0=" << (int) fn.stateArrays[0].compileTimeConstant << " ctc1=" << (int) fn.stateArrays[1].compileTimeConstant;
                 EXPECT_NE (YdspIrOp::cosF, inst.op);
                 EXPECT_NE (YdspIrOp::sinF, inst.op);

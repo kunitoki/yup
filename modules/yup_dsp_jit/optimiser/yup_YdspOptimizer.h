@@ -43,7 +43,7 @@ struct YdspIrProgram
     (params loaded once per block) and lowering the delay primitives (' and
     @) into hidden state. The optimizer then runs constant folding, algebraic
     simplification, copy propagation, dead-code elimination and loop-invariant
-    code motion, and can produce a worst-case execution report.
+    code motion, and can produce a structural execution report.
 */
 class YdspOptimizer
 {
@@ -56,15 +56,21 @@ public:
     /** Builds and optimizes the IR for the given analyzed program. */
     std::unique_ptr<YdspIrProgram> build (const YdspAnalyzedProgram& program);
 
+    /** Checks the structural invariants of typed optimizer IR, including intermediate SSA.
+        Returns the first invalid loop, branch, value or operand. Does not modify the IR. */
+    static Result verifyIr (const YdspIrFunction& fn);
+
+    /** Checks the final IR against the configured target before backend lowering.
+        A failed SIMD check permits rebuilding at a smaller width, never relabelling lanes. */
+    Result checkTarget (const YdspIrFunction& fn) const;
+
     //==============================================================================
     /** Enables trace recording in generated kernels (disabled by default). */
     void setTracingEnabled (bool enabled) noexcept { tracingEnabled = enabled; }
 
     /** Enables the bounded-loop vectorizer (off by default).
 
-        Only the native backends lower `lanes > 1`, so the caller enables this
-        for a target that has a packed float unit. YdspWasmCodegen has no
-        `0xFD`-prefix opcode family at all and rejects a widened function.
+        Enable only for a native, generated C or Wasm SIMD target with packed floats.
 
         @see YdspVectorizer
     */
@@ -76,6 +82,13 @@ public:
         leave the function scalar rather than producing malformed IR.
     */
     void setVectorWidth (int width) noexcept { vectorWidth = width; }
+
+    /** Select the loop schedule within the transforms enabled for this target. */
+    void setLoopSchedule (YdspLoopSchedule schedule) noexcept
+    {
+        keepLoopsSeparate = hasBitValueSet (schedule, YdspLoopSchedule::separate);
+        loopSchedule = withBitValueCleared (schedule, YdspLoopSchedule::separate | YdspLoopSchedule::rolled | YdspLoopSchedule::samples);
+    }
 
     /** Enables the constant-trip-count loop unroller (off by default).
 
@@ -89,7 +102,13 @@ public:
     */
     void setUnrollingEnabled (bool shouldUnroll) noexcept { unrollingEnabled = shouldUnroll; }
 
-    /** Enables splitting a widened accumulator in two (off by default).
+    /** Allow an extra copy of a small private ring for contiguous tap addressing. */
+    void setTapMirroringEnabled (bool enabled) noexcept { tapMirroringEnabled = enabled; }
+
+    /** Keep large scalar banks in state memory rather than spilling loop-carried registers. */
+    void setLargeStateLocalityEnabled (bool enabled) noexcept { largeStateLocalityEnabled = enabled; }
+
+    /** Enables splitting fast-math accumulation chains (off by default).
 
         Kept separate from the unroller it depends on for two reasons: it
         re-associates a sum a second time, so a caller that wants exactly the
@@ -105,13 +124,10 @@ public:
     /** Enables rewriting `a * b + c` into a single fused multiply-add (off by
         default).
 
-        This is the one switch here that changes the samples a patch produces:
-        it removes a rounding. It changes them *identically on every backend* -
-        `fmaF` has one defined value and a target without the instruction
-        reaches it by computing one width up (see lowerFusedMultiplyAdd) - so
-        turning it on does not make the native and wasm outputs disagree. It
-        makes both disagree with the unfused build, which is why it is opt-in
-        rather than the default.
+        Contraction changes rounding, and fusing needs the instruction. On a
+        target without it, fast math runs the pass whatever this is set to, to
+        regroup the sums of feedback paths: lowerFusedMultiplyAdd() then splits
+        the operations again.
 
         Runs after the vectorizer and the unroller. It forms a widened FMA only
         when setTargetHasPackedFusedMultiplyAdd() permits it; otherwise it
@@ -152,19 +168,10 @@ public:
     /** Tells the optimizer whether the target lowers `fmaF` natively (true by
         default).
 
-        When false, every `fmaF` - whether written as `fma()` in the patch or
-        produced by contraction - is expanded into float64 arithmetic that
-        rounds once, which is the same value the instruction would have
-        produced. Set it from the actual target: AArch64 always has `fmadd`,
-        x86-64 only with FMA3, and wasm has no fused form at all.
-
-        One caveat, and it is pre-existing rather than introduced here: the
-        expansion is exact for normal results, but where the result is subnormal
-        the second rounding is not provably innocuous. yup_dsp_jit sets no
-        flush-to-zero mode of its own, so a native kernel inherits the host's
-        (AudioGraphProcessor's process callbacks run under ScopedNoDenormals)
-        while wasm mandates full IEEE with no flush at all - so those two
-        targets already disagree in the subnormal range regardless of this.
+        When false, an explicit fma() expands into float64 arithmetic that
+        still rounds once, and what contraction fused becomes a multiply and an
+        add again. Native kernels inherit the host's subnormal handling while
+        wasm never flushes to zero.
 
         @see lowerFusedMultiplyAdd
     */
@@ -190,6 +197,10 @@ public:
     void setTargetHasVectorRamp (bool isSupported) noexcept { targetHasVectorRamp = isSupported; }
 
     //==============================================================================
+    /** Applies target flags, scalar simplification and SSA optimization, returning
+        to non-SSA form before sample-loop or cross-voice transforms diverge. */
+    void runScalarPasses (YdspIrFunction& fn);
+
     /** Converts the function into pruned SSA form using Cytron-style iterated
         dominance frontiers and `YdspIrOp::phi` join nodes.
 
@@ -252,7 +263,8 @@ public:
 
         Applies identity/annihilator peepholes (x + 0, x * 1, x * 0, x / 1,
         x & 0, ...) for instructions whose operands are literal constants in
-        the same block.
+        the same block. Sums leave out products with a constant zero factor in
+        both math modes, so a NaN or an infinity in the other factor is ignored.
 
         @returns true if the function was changed.
     */
@@ -326,6 +338,24 @@ public:
         have no reader between the add and the select other than the wrap test.
     */
     void formAdvanceWrap (YdspIrFunction& fn);
+
+    /** Splits a long mono cascade of independent allpass rings into consecutive
+        sample loops so their write heads and base pointers fit in registers.
+        Each loop passes its result to the next through the output stream.
+    */
+    void splitAllpassCascade (YdspIrFunction& fn);
+
+    /** Evaluates both attack/release candidates before selecting the result,
+        preserving the original arithmetic and rounding of each candidate. */
+    void parallelizeEnvelope (YdspIrFunction& fn);
+
+    /** Widens independent samples when a delay matrix's read and write
+        windows are contiguous and disjoint for the entire parameter span. */
+    bool widenDelayedMix (YdspIrFunction& fn);
+
+    /** Packs independent scalar filter sections across lanes, keeping each
+        group of corresponding states in a vector between samples. */
+    void packStateSections (YdspIrFunction& fn);
 
     /** Rematerializes scalar leaf values that would otherwise be parked around
         a libm call.
@@ -493,14 +523,12 @@ public:
 
     /** Fuses adjacent loops with identical bounds into one.
 
-        Two consecutive single-block loops that run over the same bound and
-        touch disjoint memory are merged into a single loop whose body runs
-        both original bodies per iteration, halving the header-compare and
-        back-edge overhead. Conservative by design: the loops must be laid out
-        back to back, both bodies must be single blocks, the second loop's
-        induction must provably start at 0, and nothing one body writes may be
-        read or written by the other (see the pass source for the exact
-        preconditions).
+        Both loops must start at zero and step by one. Memory must be disjoint
+        except for a second loop reading state array elements the first writes
+        at the same or an earlier iteration. Only matching positive strides and
+        offsets allow forwarding. Index arithmetic must not overflow. Producer-consumer
+        loops stay separate if only one can use SIMD. Forwarded reads can
+        leave a private intermediate array with no observable stores.
 
         Runs after loop-invariant code motion and before the vectorizer, so a
         fused loop is widened and unrolled as one.
@@ -534,6 +562,8 @@ public:
         native call per iteration and 64 copied instructions. A conservative
         liveness estimate permits at most two vectors and eight scalar values
         across the call. Scalar calls and targets without vector math stay rolled.
+        Short four-lane phase and sine bodies on packed FMA targets can instead
+        run two iterations per branch, keeping the original accumulation order.
     */
     void fullyUnrollBoundedLoops (YdspIrFunction& fn);
 
@@ -547,35 +577,26 @@ public:
         bank-loop is sensitive to. Kept behind the unroller: only an unrolled
         loop exposes the addends as separate values.
 
-        Unrolling a widened bank loop leaves `acc = acc + x` repeated once per
-        copy, and each add waits on the one before it. Sending the odd links to
-        a second accumulator and adding the two at the end halves that serial
-        depth for the cost of a single instruction.
-
-        Halving can fire more than once, because the scan resumes just inside
-        the chain it rewrote and finds the suffix still on the accumulator: an
-        eight-link chain halves twice and ends at depth four. That is not the
-        depth a balanced tree would reach - restarting the block scan after
-        each split would go further, and has not been measured.
-
-        A *widened* accumulator is always eligible. Its association has already
-        been changed by the vectorizer - lane j sums elements j, j+4, j+8 … and
-        the lanes are then folded pairwise - and that is documented as not
-        bit-exact, so this stays inside a licence the language already takes.
-
-        A scalar chain carries no such licence and is only touched under
-        `fastMath`: the `acc = acc + x` an unrolled FIR or dot product repeats
-        once per tap. A long one (more than eight links) is not balanced into
+        Only plain additions under `fastMath` are reassociated. Explicit
+        `fma()` calls retain their original addends. A long fast chain (more
+        than eight links) is not balanced into
         a tree, which would hold every addend at once, but summed into four
         running partials that take the addends in turn.
     */
     void splitWidenedReductionChains (YdspIrFunction& fn);
 
+    /** Replaces complete signed Walsh-Hadamard sums with shared butterflies in fast mode. */
+    bool factorHadamardSums (YdspIrFunction& fn);
+
+    /** Shares the common and opposite contributions of constant output mixes. */
+    bool factorOppositeMixRows (YdspIrFunction& fn);
+
     /** Rewrites `t = a * b; r = t + c` into `r = fma (a, b, c)`.
 
-        Only where the multiply is read by nothing but the add, is defined
-        exactly once, and can be moved down to the add's position without any
-        of its operands having changed in between. Handles scalar float32 and
+        The product must be defined once and both factors must still be
+        available at the add. Normally the add is the only reader. In fast
+        math a scalar feedback stage can also fuse a product read by a
+        second scaling operation, which retains the rounded product. Handles
         packed float32 when the target has a packed FMA instruction.
 
         When both of the add's operands are such multiplies, only one can be
@@ -587,8 +608,8 @@ public:
     */
     void contractMultiplyAdd (YdspIrFunction& fn);
 
-    /** Reorders a chain of fused multiply-adds so the product that arrives
-        last is added last.
+    /** Reorders a chain of fused multiply-adds so the term that arrives last
+        is added last.
 
         `a * b + c - d * e` contracts to two chained operations, and the order
         the source spells decides which product has to go through both. When
@@ -596,22 +617,19 @@ public:
         value fed back from the previous sample (the `y1` of a biquad), that
         order doubles the latency of the path the kernel is limited by. The
         pass estimates when each operand becomes available, counting a value
-        the block recomputes from itself as the latest of all, and swaps two
-        adjacent links when that shortens the chain.
+        the block recomputes from itself as the latest of all, and regroups
+        sums of three terms when that shortens the chain.
 
         Reordering additions changes the rounding, so this only runs under
-        fastMath. Like contraction it is an IR rewrite, so every backend
-        produces the same samples.
+        fastMath.
 
         @see setFastMath, contractMultiplyAdd
     */
     void rebalanceMultiplyAddChains (YdspIrFunction& fn);
 
-    /** Expands every `fmaF` into float64 arithmetic that rounds once.
-
-        For targets with no fused multiply-add instruction. The result is the
-        value the instruction would have produced, not an approximation of it,
-        which is what lets `fma()` mean the same thing on every backend.
+    /** Expands scalar fused operations for targets without FMA. An explicit
+        fma() keeps its single rounding, one formed by contraction becomes a
+        multiply and an add.
 
         @see setTargetHasFusedMultiplyAdd
     */
@@ -635,6 +653,26 @@ public:
     */
     bool distributeSampleLoop (YdspIrFunction& fn);
 
+    /** Runs the stages of a filter cascade next to each other, each on an earlier sample
+        than the one before it, four to a vector. */
+    bool staggerCascades (YdspIrFunction& fn);
+
+    /** Rewrites outputs that are sums and fixed multiples of the same signals, such as
+        `(x * a + y * b) * c`, as one multiply per signal: `x * (a * c) + y * (b * c)`.
+
+        The factors are worked out once in front of the loop. This changes the rounding, so
+        the optimizer only runs it under fastMath, and only where it saves enough of the work.
+
+        @returns true if the function was changed.
+    */
+    bool foldFixedMixes (YdspIrFunction& fn);
+
+    /** Bypasses stationary per-channel controls after their first update. */
+    void specializeControlArrays (YdspIrFunction& fn);
+
+    /** Shares cleared private history cells that receive identical updates. */
+    void mergePrivateHistories (YdspIrFunction& fn);
+
     /** Packs isomorphic parallel scalar chains in basic blocks into 4- or
         8-lane vector operations (Superword-Level Parallelism).
     */
@@ -651,12 +689,17 @@ public:
 
 private:
     void runPasses (YdspIrFunction& fn);
+    bool hasMixedVectorization (YdspIrFunction& fn, const YdspIrLoop& first, const YdspIrLoop& second) const;
 
     YdspDiagnostics& diagnostics;
     bool tracingEnabled = false;
     bool vectorizationEnabled = false;
     int vectorWidth = YdspVectorizer::vectorWidth;
+    YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
+    bool keepLoopsSeparate = false;
     bool unrollingEnabled = false;
+    bool tapMirroringEnabled = false;
+    bool largeStateLocalityEnabled = false;
     bool reductionSplittingEnabled = false;
     bool contractionEnabled = false;
     bool fastMath = false;

@@ -46,7 +46,7 @@ enum class YdspVectorizationReason
     missingHeaderCompare,        //!< the header does not hold exactly one `i < bound`
     unrecognizedInductionUpdate, //!< the body does not end with `next = i + 1; i = next`
     inductionUsedAsValue,        //!< the loop variable is used outside an array/stream index
-    indirectAccess,              //!< an element is reached through a non-loop-variable index
+    indirectAccess,              //!< an element is reached through an index that does not follow the loop variable, or that another iteration writes
     unrecognizedAccumulation,    //!< a carried value is not of the form `acc = acc + x`
     loopCarriedValue,            //!< the body writes a value that escapes the loop
     unsupportedWidenedOp,        //!< a select, comparison, transcendental or rounding consumes a widened value
@@ -58,7 +58,7 @@ enum class YdspVectorizationReason
     nothingToWiden,              //!< the body has no array or stream access
     runtimeBoundWithoutStreams,  //!< a blockSize loop needs a stream access at the loop variable
     streamOverlapUnprovable,     //!< widening would reorder a stream store against another stream that no run time check can clear
-    keptScalarForContraction     //!< an implicit per-sample stream loop holds a fusable mul->add/sub chain and the target contracts without a packed fused multiply-add
+    keptScalarForFolding         //!< the library calls of a short loop fold to constants once it is unrolled
 };
 
 //==============================================================================
@@ -100,13 +100,28 @@ struct YdspVectorizationReport
 };
 
 //==============================================================================
-/** The optimizer's worst-case execution analysis for one generated kernel.
+/** One prepared real FFT call site in the optimized kernel. */
+struct YdspTransformReport
+{
+    /** Real sample count N, or zero if the referenced plan is missing. */
+    int size = 0;
 
-    After optimization the compiler proves that every loop in the kernel is
-    statically bounded (constant or blockSize-derived). boundedIterationCount
-    is the product of all loop bounds - the maximum number of times the
-    kernel's loop bodies can execute per block - and provenRealtimeSafe is
-    true only when every bound is statically known.
+    /** True for ifft, false for fft. */
+    bool inverse = false;
+
+    /** Whether the instruction references a supported fixed size and matching direction. */
+    bool bounded = false;
+
+    /** Structural product of enclosing loop endpoints, not a dynamic call count.
+        "1" outside loops, empty for invalid loop nesting. */
+    String iterationExpression;
+};
+
+//==============================================================================
+/** The optimizer's structural loop and transform analysis for one generated kernel.
+
+    Constant loop bounds are multiplied across nesting and summed across
+    siblings. Block-dependent bounds remain symbolic.
 */
 struct YdspKernelReport
 {
@@ -116,11 +131,13 @@ struct YdspKernelReport
     /** The number of instructions in the kernel's IR after optimization. */
     int instructionCount = 0;
 
-    /** The product of all statically-known loop bounds in the kernel. If any
-        loop is unbounded, this is 0 and provenRealtimeSafe is false. */
+    /** Structural count after omitting block-dependent loops, one without
+        constant loops, or zero if the count cannot be represented. This is
+        not a bound on iterations per audio block. */
     int boundedIterationCount = 0;
 
-    /** True when every loop bound is statically known. */
+    /** True when the constant loop count fits in an int, loop nesting is valid
+        and all transform calls have bounded plans. Not a deadline guarantee. */
     bool provenRealtimeSafe = true;
 
     /** Rendered loop bounds ("16", "blockSize", "blockSize - 1"), one per loop. */
@@ -139,11 +156,8 @@ struct YdspKernelReport
         not reported). Empty when the vectorizer did not run for this kernel. */
     yup::YdspVectorizationReport loopVectorization;
 
-    /** True when at least one loop was fully unrolled. `boundedIterationCount`
-        above is unaffected - it still answers "how many iterations could this
-        run", which is the same number whether they are written out or looped -
-        so this is the only way to tell the two forms apart from outside. An
-        unrolled loop is bit-identical to the rolled one. */
+    /** True when at least one loop was fully unrolled. Unrolling retains the
+        original loop bound for the structural count. */
     bool unrolled = false;
 
     /** True when a widened accumulator was halved. Separate from `vectorized`
@@ -151,33 +165,120 @@ struct YdspKernelReport
         `unrolled` because it only fires on chains long enough to be worth it -
         so neither of those answers "did this kernel's reduction get shortened". */
     bool reductionSplit = false;
+
+    /** Structural estimate using all reported loop bounds, including synthetic
+        loops. Nested bounds multiply and siblings add, e.g. `blockSize * (5 + 3)`.
+        Uses loop endpoints rather than exact trip counts. Returns "1" for a
+        loop-free kernel and is empty for invalid loop nesting. */
+    String iterationExpression;
+
+    /** One entry per fft or ifft instruction in IR order. Transform work is
+        separate from boundedIterationCount and iterationExpression. */
+    std::vector<YdspTransformReport> transforms;
+
+    /** One-shot setup rather than a process kernel. */
+    bool isInit = false;
+
+    /** Local input endpoint for a handler, empty for process and init kernels. */
+    String eventInput;
 };
 
 //==============================================================================
-/** The worst-case execution report of a compiled YDSP patch.
+/** One scheduled instance, after graph inlining and fusion. */
+struct YdspNodeReport
+{
+    String name;
+    String processor; /**< Matches the process kernel name. */
+    int voiceCount = 1; /**< Per member, not a count of distinct notes. */
+    int rateMultiplier = 1;
+    int rateDivider = 1;
+    int feedbackRegion = -1; /**< Non-negative regions run one host frame at a time. */
+    bool eventDriven = false;
+    int stateBytesPerVoice = 0;
+    int voiceScratchChannels = 0; /**< Float channels, each holding one block or one frame across feedback voices. */
 
-    Exposed through YdspAudioGraph::getExecutionReport() so a host can verify,
-    before starting audio, that the patch fits its realtime CPU budget.
+    /** Maximum process samples across the voices, including any carried
+        fractional tick. Empty for invalid arguments or overflow. */
+    std::optional<int64> maxVoiceFrames (int hostFrames) const noexcept;
+};
+
+/** Limits requested at prepare(), actual queue slots and selected live buffer sizes.
+    Slots are summed across nodes and voices, not a bound on host input traffic.
+    Byte counts exclude allocator overhead, DSP library internals and unused capacity. */
+struct YdspPreparedReport
+{
+    double sampleRate = 0.0;
+    int maxBlockSize = 0;
+    int maxEventsPerVoicePerBlock = 0;
+    int maxAutomationPerNodePerBlock = 0;
+    int maxOutputEventsPerBlock = 0;
+    int maxScheduledEvents = 0;
+
+    int64 scheduledSlots = 0;
+    int64 handlerSlots = 0; /**< Pending calls, including queues reserved for nodes without handlers. */
+    int64 automationSlots = 0;
+    int64 outputEventSlots = 0;
+    int64 carrySlots = 0;
+    int midiOutputBytes = 0; /**< Conservative host MidiBuffer reservation for one block. */
+    int64 stateBytes = 0; /**< Graph state including inter-node alignment. */
+    int64 streamScratchBytes = 0; /**< Shared scratch after buffer reuse. */
+    int64 isolationBytes = 0;
+    int64 voiceScratchBytes = 0;
+    int64 batchScratchBytes = 0; /**< Batch state and output scratch. */
+    int64 delayBytes = 0; /**< Delay rings and block outputs. */
+    int64 rateBufferBytes = 0; /**< Converter sample buffers, excluding resampler internals. */
+
+    /** Maximum process samples across all node voices, empty on overflow. */
+    std::optional<int64> maxVoiceFrames;
+    /** Host-frame visits to feedback node voices before idle skipping, empty on overflow. */
+    std::optional<int64> feedbackVoiceFrames;
+};
+
+//==============================================================================
+/** Kernel structure, scheduled instances and prepared graph resources.
+
+    These do not prove that an audio callback will meet its deadline.
 */
 class YdspExecutionReport
 {
 public:
-    /** Returns the per-kernel worst-case analyzes (const). */
+    /** Returns the per-kernel structural estimates. */
     const std::vector<YdspKernelReport>& getKernels() const noexcept;
 
-    /** Returns the per-kernel worst-case analyzes (mutable, for the optimizer). */
+    /** Returns mutable structural estimates for the optimizer. */
     std::vector<YdspKernelReport>& getKernels() noexcept;
 
-    /** Returns the total worst-case loop iterations across all kernels. */
+    /** Per-call handler structure, separate from process/init totals. */
+    const std::vector<YdspKernelReport>& getEventHandlers() const noexcept { return handlers; }
+
+    /** Scheduled instances in graph description order. */
+    const std::vector<YdspNodeReport>& getNodes() const noexcept { return nodes; }
+
+    /** Absent before preparation and for offline generation. */
+    const std::optional<YdspPreparedReport>& getPrepared() const noexcept { return prepared; }
+
+    /** Costs not measured or bounded by this report. */
+    const StringArray& getUnknownCosts() const noexcept { return unknownCosts; }
+
+    /** Sums the constant-only kernel counts, or returns zero if the sum is out of range. */
     int getTotalBoundedIterations() const noexcept;
 
-    /** Returns true if every kernel is proven realtime-safe. */
+    /** Returns true when kernel structural checks pass and the constant-only sum fits.
+        This does not check block-dependent costs or guarantee realtime safety. */
     bool isProvenRealtimeSafe() const noexcept;
 
 private:
     friend class YdspAudioGraph;
+    friend class YdspCompiler;
+    friend class YdspOptimizer;
+
+    void describeGraph (const struct YdspGraphDescription& description);
 
     std::vector<YdspKernelReport> kernels;
+    std::vector<YdspKernelReport> handlers;
+    std::vector<YdspNodeReport> nodes;
+    std::optional<YdspPreparedReport> prepared;
+    StringArray unknownCosts;
 };
 
 } // namespace yup

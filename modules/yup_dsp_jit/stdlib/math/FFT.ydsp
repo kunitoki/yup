@@ -1,0 +1,77 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Emit the previous 64 samples' unscaled forward transform, one bin per sample.
+processor FFT64 {
+    input stream in;
+    output stream re, im;
+    state int cursor;
+    state float frame[64], bins[128];
+
+    process {
+        re = bins[2 * cursor];
+        im = bins[2 * cursor + 1];
+        frame[cursor] = in;
+        cursor = wrapIndex (cursor + 1, 64);
+
+        if (cursor == 0)
+            fft (frame, bins);
+    }
+}
+
+// Sine-windowed identity with a 32-sample hop and 64 samples of latency.
+processor STFT64 [[ latency: 64 ]] {
+    input stream in;
+    output stream out;
+    state int cursor;
+    state float window[64], frame[64], bins[128];
+    state float history[32], tail[32];
+
+    init {
+        for i in 0..64 {
+            window[i] = sin (pi * (float (i) + 0.5) / 64.0);
+        }
+    }
+
+    process {
+        // Consume both halves of the inverse frame before reusing their slots.
+        out = tail[cursor] + frame[cursor] * window[cursor];
+        tail[cursor] = frame[cursor + 32] * window[cursor + 32];
+
+        frame[cursor] = history[cursor] * window[cursor];
+        frame[cursor + 32] = in * window[cursor + 32];
+        history[cursor] = in;
+        cursor = wrapIndex (cursor + 1, 32);
+
+        if (cursor == 0) {
+            fft (frame, bins);
+            // Edit bins here for spectral effects.
+            ifft (bins, frame);
+        }
+    }
+}
+
+graph Spectrum {
+    node analysis = FFT64;
+    input analysis.in;
+    output analysis.re;
+    output analysis.im;
+}

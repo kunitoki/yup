@@ -476,7 +476,7 @@ private:
 
                                 snd_midi_event_reset_decode (midiParser);
 
-                                concatenator.pushMidiData (buffer.data(), (int) numBytes, Time::getMillisecondCounter() * 0.001, inputEvent, client);
+                                concatenator.pushMidiData (buffer.data(), (int) numBytes, Time::getMillisecondCounterHiRes() * 0.001, inputEvent, client);
                             }
                         } while (snd_seq_event_input_pending (seqHandle, 0) > 0);
                     }

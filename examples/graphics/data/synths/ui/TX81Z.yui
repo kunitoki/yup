@@ -1,0 +1,145 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #111921, #7bfad4, #a8b3bf, #f1f5fa, #304659;
+    background: #111921;
+    surface: #1b2936;
+    surfaceRaised: #304659;
+    outline: #495364;
+    accent: #7bfad4;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "TX  /  81Z";
+    engine: "FOUR OPERATOR PHASE MODULATION";
+    TabComponent {
+        flexGrow: 1;
+        Column {
+            id: globalPage;
+            title: "Global";
+            gap: 8;
+            Label { class: heading; preferredHeight: 22; justification: center; text: params.voices_algorithmParam < 4.5 ? "CARRIER   1" : (params.voices_algorithmParam < 5.5 ? "CARRIERS   1 + 3" : (params.voices_algorithmParam < 7.5 ? "CARRIERS   1 + 2 + 3" : "CARRIERS   1 + 2 + 3 + 4")); }
+            Rack {
+                Bank {
+                    heading: "ALGORITHM";
+                    Dial { id: voices_algorithmParam; caption: "Routing"; value <=> params.voices_algorithmParam; reading: display.voices_algorithmParam; }
+                    Dial { id: voices_pitchOffset; caption: "Pitch"; value <=> params.voices_pitchOffset; reading: display.voices_pitchOffset; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "OUTPUT";
+                    Dial { id: voices_volume; caption: "Voice"; value <=> params.voices_volume; reading: display.voices_volume; }
+                    Dial { id: dc_volume; caption: "Master"; value <=> params.dc_volume; reading: display.dc_volume; }
+                }
+            }
+        }
+        Column {
+            id: op1;
+            title: "OP 1";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "OSCILLATOR";
+                    Dial { id: voices_osc1Waveshape; caption: "Wave"; value <=> params.voices_osc1Waveshape; reading: display.voices_osc1Waveshape; }
+                    Dial { id: voices_osc1Level; caption: "Level"; value <=> params.voices_osc1Level; reading: display.voices_osc1Level; }
+                    Dial { id: voices_osc1Fixed; caption: "Fixed Hz"; value <=> params.voices_osc1Fixed; reading: display.voices_osc1Fixed; }
+                    Dial { id: voices_osc1FreqMult; caption: "Ratio"; value <=> params.voices_osc1FreqMult; reading: display.voices_osc1FreqMult; }
+                    Dial { id: voices_osc1Feedback; caption: "Feedback"; value <=> params.voices_osc1Feedback; reading: display.voices_osc1Feedback; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "ENVELOPE";
+                    Dial { id: voices_osc1Attack; caption: "Attack"; value <=> params.voices_osc1Attack; reading: display.voices_osc1Attack; }
+                    Dial { id: voices_osc1Decay1; caption: "Decay 1"; value <=> params.voices_osc1Decay1; reading: display.voices_osc1Decay1; }
+                    Dial { id: voices_osc1DecayLevel; caption: "Level"; value <=> params.voices_osc1DecayLevel; reading: display.voices_osc1DecayLevel; }
+                    Dial { id: voices_osc1Decay2; caption: "Decay 2"; value <=> params.voices_osc1Decay2; reading: display.voices_osc1Decay2; }
+                    Dial { id: voices_osc1Release; caption: "Release"; value <=> params.voices_osc1Release; reading: display.voices_osc1Release; }
+                }
+            }
+        }
+        Column {
+            id: op2;
+            title: "OP 2";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "OSCILLATOR";
+                    Dial { id: voices_osc2Waveshape; caption: "Wave"; value <=> params.voices_osc2Waveshape; reading: display.voices_osc2Waveshape; }
+                    Dial { id: voices_osc2Level; caption: "Level"; value <=> params.voices_osc2Level; reading: display.voices_osc2Level; }
+                    Dial { id: voices_osc2Fixed; caption: "Fixed Hz"; value <=> params.voices_osc2Fixed; reading: display.voices_osc2Fixed; }
+                    Dial { id: voices_osc2FreqMult; caption: "Ratio"; value <=> params.voices_osc2FreqMult; reading: display.voices_osc2FreqMult; }
+                    Dial { id: voices_osc2Feedback; caption: "Feedback"; value <=> params.voices_osc2Feedback; reading: display.voices_osc2Feedback; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "ENVELOPE";
+                    Dial { id: voices_osc2Attack; caption: "Attack"; value <=> params.voices_osc2Attack; reading: display.voices_osc2Attack; }
+                    Dial { id: voices_osc2Decay1; caption: "Decay 1"; value <=> params.voices_osc2Decay1; reading: display.voices_osc2Decay1; }
+                    Dial { id: voices_osc2DecayLevel; caption: "Level"; value <=> params.voices_osc2DecayLevel; reading: display.voices_osc2DecayLevel; }
+                    Dial { id: voices_osc2Decay2; caption: "Decay 2"; value <=> params.voices_osc2Decay2; reading: display.voices_osc2Decay2; }
+                    Dial { id: voices_osc2Release; caption: "Release"; value <=> params.voices_osc2Release; reading: display.voices_osc2Release; }
+                }
+            }
+        }
+        Column {
+            id: op3;
+            title: "OP 3";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "OSCILLATOR";
+                    Dial { id: voices_osc3Waveshape; caption: "Wave"; value <=> params.voices_osc3Waveshape; reading: display.voices_osc3Waveshape; }
+                    Dial { id: voices_osc3Level; caption: "Level"; value <=> params.voices_osc3Level; reading: display.voices_osc3Level; }
+                    Dial { id: voices_osc3Fixed; caption: "Fixed Hz"; value <=> params.voices_osc3Fixed; reading: display.voices_osc3Fixed; }
+                    Dial { id: voices_osc3FreqMult; caption: "Ratio"; value <=> params.voices_osc3FreqMult; reading: display.voices_osc3FreqMult; }
+                    Dial { id: voices_osc3Feedback; caption: "Feedback"; value <=> params.voices_osc3Feedback; reading: display.voices_osc3Feedback; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "ENVELOPE";
+                    Dial { id: voices_osc3Attack; caption: "Attack"; value <=> params.voices_osc3Attack; reading: display.voices_osc3Attack; }
+                    Dial { id: voices_osc3Decay1; caption: "Decay 1"; value <=> params.voices_osc3Decay1; reading: display.voices_osc3Decay1; }
+                    Dial { id: voices_osc3DecayLevel; caption: "Level"; value <=> params.voices_osc3DecayLevel; reading: display.voices_osc3DecayLevel; }
+                    Dial { id: voices_osc3Decay2; caption: "Decay 2"; value <=> params.voices_osc3Decay2; reading: display.voices_osc3Decay2; }
+                    Dial { id: voices_osc3Release; caption: "Release"; value <=> params.voices_osc3Release; reading: display.voices_osc3Release; }
+                }
+            }
+        }
+        Column {
+            id: op4;
+            title: "OP 4";
+            gap: 8;
+            Rack {
+                Bank {
+                    heading: "OSCILLATOR";
+                    Dial { id: voices_osc4Waveshape; caption: "Wave"; value <=> params.voices_osc4Waveshape; reading: display.voices_osc4Waveshape; }
+                    Dial { id: voices_osc4Level; caption: "Level"; value <=> params.voices_osc4Level; reading: display.voices_osc4Level; }
+                    Dial { id: voices_osc4Fixed; caption: "Fixed Hz"; value <=> params.voices_osc4Fixed; reading: display.voices_osc4Fixed; }
+                    Dial { id: voices_osc4FreqMult; caption: "Ratio"; value <=> params.voices_osc4FreqMult; reading: display.voices_osc4FreqMult; }
+                    Dial { id: voices_osc4Feedback; caption: "Feedback"; value <=> params.voices_osc4Feedback; reading: display.voices_osc4Feedback; }
+                }
+            }
+            Rack {
+                Bank {
+                    heading: "ENVELOPE";
+                    Dial { id: voices_osc4Attack; caption: "Attack"; value <=> params.voices_osc4Attack; reading: display.voices_osc4Attack; }
+                    Dial { id: voices_osc4Decay1; caption: "Decay 1"; value <=> params.voices_osc4Decay1; reading: display.voices_osc4Decay1; }
+                    Dial { id: voices_osc4DecayLevel; caption: "Level"; value <=> params.voices_osc4DecayLevel; reading: display.voices_osc4DecayLevel; }
+                    Dial { id: voices_osc4Decay2; caption: "Decay 2"; value <=> params.voices_osc4Decay2; reading: display.voices_osc4Decay2; }
+                    Dial { id: voices_osc4Release; caption: "Release"; value <=> params.voices_osc4Release; reading: display.voices_osc4Release; }
+                }
+            }
+        }
+    }
+}

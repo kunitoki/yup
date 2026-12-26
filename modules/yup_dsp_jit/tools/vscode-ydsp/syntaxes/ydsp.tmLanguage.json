@@ -71,7 +71,7 @@
       "patterns": [
         {
           "name": "meta.definition.type.ydsp",
-          "match": "\\b(processor|graph|struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(processor|graph|struct|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.declaration.ydsp" },
             "2": { "name": "entity.name.type.ydsp" }
@@ -79,7 +79,7 @@
         },
         {
           "name": "meta.definition.function.ydsp",
-          "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[<(])",
           "captures": {
             "1": { "name": "keyword.declaration.ydsp" },
             "2": { "name": "entity.name.function.ydsp" }
@@ -109,7 +109,7 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.ydsp", "match": "\\b(?:if|else|for|return)\\b" },
+        { "name": "keyword.control.ydsp", "match": "\\b(?:static(?=\\s+(?:if|for)\\b)|if|else|for|return|match|emit|cancel(?=\\s+\\w+\\s*;)|after(?=\\s+[^;]+;))\\b" },
         {
           "name": "keyword.declaration.ydsp",
           "match": "\\b(?:processor|graph|node|input|output|connection|process|event|func|init|struct|state|import|declare|as|let)\\b"
@@ -121,7 +121,7 @@
         { "name": "constant.language.ydsp", "match": "\\b(?:true|false)\\b" },
         {
           "name": "constant.language.ydsp",
-          "match": "\\b(?:blockSize|e|pi|samplePeriod|sampleRate)\\b"
+          "match": "\\b(?:blockSize|e|host(?:BarCount|BarStart|Denominator|LoopEnd|Looping|LoopStart|Numerator|Playing|Ppq|Recording|Tempo|TimeInSamples|Has(?:BarCount|BarStart|LoopPoints|Position|Ppq|Tempo|TimeInSamples|TimeSignature))|pi|sample(?:Channels|Count|Frames|Period|Rate|SourceRate)|voiceIndex)\\b"
         }
       ]
     },
@@ -129,7 +129,7 @@
       "patterns": [
         {
           "name": "support.type.event.ydsp",
-          "match": "(?<!\\.)\\b(?:noteOff|noteOn|pitchBend|pressure|controlChange|programChange|slide)\\b"
+          "match": "(?<!\\.)\\b(?:noteOff|noteOn|pitchBend|pressure|controlChange|programChange|slide|sysEx|ump)\\b"
         }
       ]
     },
@@ -137,7 +137,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.ydsp",
-          "match": "\\b(?:abs|acos|asin|atan|atan2|ceil|clamp|cos|cosh|exp|floor|fma|fmod|lerp|log|log10|max|mem|min|pow|rint|select|sign|sin|sinh|smooth|sqrt|size|tan|tanh)\\b"
+          "match": "\\b(?:abs|acos|asin|atan|atan2|ceil|clamp|cos|cosh|dot|exp|floor|fma|fmod|lerp|log|log10|max|mem|min|pow|readSample|rint|select|sign|sin|sinh|smooth|sqrt|size|tan|tanh)\\b"
         }
       ]
     },

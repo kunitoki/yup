@@ -39,19 +39,32 @@ class YdspRateConverter
 {
 public:
     //==============================================================================
-    /** Returns true for the rates and the stream counts of a node a converter runs:
-        the others run at the rate of the graph. */
-    static bool canConvert (int multiplier, int divider, int numInputs, int numOutputs) noexcept;
+    /** Returns true for a supported non-unity rate change. */
+    static bool canConvert (int multiplier, int divider) noexcept;
 
-    /** Creates the converter of a node canConvert() accepts. */
-    YdspRateConverter (int multiplier, int divider, int numInputs, int numOutputs) noexcept;
+    /** Creates the converter of a node canConvert() accepts. Set overwritesOutputs
+        only for kernels that write every sample without reading output buffers. */
+    YdspRateConverter (int multiplier, int divider, int numInputs, int numOutputs, bool overwritesOutputs) noexcept;
+    YdspRateConverter (YdspRateConverter&&) noexcept = default;
 
     //==============================================================================
     /** Allocates the resamplers and the buffers for blocks of up to maxBlockSize. */
     void prepare (double sampleRate, int maxBlockSize);
 
+    /** Sample storage owned directly by the converter, not by the resamplers. */
+    size_t getBufferBytes() const noexcept
+    {
+        return (inputData.size() + outputData.size() + pendingInputs.size() + pendingOutputs.size()) * sizeof (float);
+    }
+
     /** Clears the history of the resamplers and the samples waiting for the next block. */
     void reset() noexcept;
+
+    /** Silences buffered audio without moving the next low-rate tick. */
+    void clearHistory() noexcept;
+
+    /** Whether processing one more graph frame will run the kernel. */
+    bool ticksNextFrame() const noexcept { return numPendingOutputs == 0; }
 
     /** Runs the kernel on a block: ctx gives its inputs at the rate of the graph, and
         outputs is where its outputs go at that rate. */
@@ -96,16 +109,17 @@ private:
     void prepareStage (Stage<Factor>& stage, double sampleRate, int maxBlockSize);
 
     template <int Factor>
-    void oversample (Resampler<Factor>& oversampler, const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* outputs, int blockSize) noexcept;
+    void oversample (Stage<Factor>& stage, const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* outputs, int blockSize) noexcept;
 
     template <int Factor>
-    void undersample (Resampler<Factor>& decimator, Resampler<Factor>& interpolator, const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* outputs, int blockSize) noexcept;
+    void undersample (Stage<Factor>& stage, const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* outputs, int blockSize) noexcept;
 
-    static void runKernel (const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* inputs, void* const* outputs, int numSamples, float sampleRate) noexcept;
+    void runKernel (const YdspCompiledKernel& kernel, YdspKernelContext& ctx, int numSamples) noexcept;
 
     //==============================================================================
     const int factor;
     const bool isOversampling;
+    const bool overwritesOutputs;
     const int numInputs;
     const int numOutputs;
 
@@ -116,7 +130,6 @@ private:
     // What the kernel reads and writes at its own rate
     std::vector<float> inputData, outputData;
     std::vector<float*> inputPointers, outputPointers;
-    std::vector<const float*> silentInputPointers; // of a kernel without inputs, at a multiple of the rate
 
     // At a fraction of the rate: what waits for the next block
     std::vector<float> pendingInputs, pendingOutputs;

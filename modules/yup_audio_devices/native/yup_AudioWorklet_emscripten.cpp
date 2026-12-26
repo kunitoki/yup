@@ -240,6 +240,7 @@ public:
                     context);
 
             audioWorkletNode = {};
+            pendingTasks.clear();
 
             isDeviceOpen = false;
             callback.store (nullptr, std::memory_order_release);
@@ -342,6 +343,26 @@ public:
 
     int getXRunCount() const noexcept override { return underruns; }
 
+    bool postTask (std::function<void()> task)
+    {
+        if (! isDeviceOpen || ! task)
+            return false;
+
+        if (workletState != WorkletState::ready)
+        {
+            pendingTasks.push_back (std::move (task));
+            return true;
+        }
+
+        auto message = std::make_unique<std::function<void()>> (std::move (task));
+        emscripten_audio_worklet_post_function_vi (context, [] (int address)
+        {
+            std::unique_ptr<std::function<void()>> callback (reinterpret_cast<std::function<void()>*> (address));
+            (*callback)();
+        }, reinterpret_cast<int> (message.release()));
+        return true;
+    }
+
     //==============================================================================
     static const char* const audioWorkletTypeName;
 
@@ -361,6 +382,10 @@ private:
     void audioWorkletProcessorCreated()
     {
         workletState = WorkletState::ready;
+
+        for (auto& task : pendingTasks)
+            postTask (std::move (task));
+        pendingTasks.clear();
 
         if (isDeviceOpen)
             createWorkletNode();
@@ -542,6 +567,7 @@ private:
     EMSCRIPTEN_AUDIO_WORKLET_NODE_T audioWorkletNode {};
 
     WorkletState workletState = WorkletState::idle;
+    std::vector<std::function<void()>> pendingTasks;
     std::vector<std::unique_ptr<RenderTarget>> renderTargets;
     uint32 nodeGeneration = 0;
     std::atomic<uint32> activeNodeGeneration { 0 };
@@ -571,6 +597,12 @@ private:
 };
 
 const char* const AudioWorkletAudioIODevice::audioWorkletTypeName = "Audio Worklet";
+
+bool postToAudioWorklet (AudioIODevice& device, std::function<void()> task)
+{
+    auto* worklet = dynamic_cast<AudioWorkletAudioIODevice*> (&device);
+    return worklet != nullptr && worklet->postTask (std::move (task));
+}
 
 //==============================================================================
 struct AudioWorkletAudioIODeviceType final : public AudioIODeviceType

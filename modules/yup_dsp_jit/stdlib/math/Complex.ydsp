@@ -1,0 +1,52 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Complex values are pairs (real, imaginary). Division by (0, 0) returns (0, 0).
+func multiply<T> (a: T, b: T, c: T, d: T): (T, T) {
+    return (a * c - b * d, a * d + b * c);
+}
+
+func conjugate<T> (a: T, b: T): (T, T) {
+    return (a, -b);
+}
+
+func magnitudeSquared<T> (a: T, b: T): T {
+    return a * a + b * b;
+}
+
+// Normalize before squaring so the norm stays in [1, 2]. Combine a small
+// scale with the norm before dividing, but never double a large scale.
+func divide (a: float64, b: float64, c: float64, d: float64): (float64, float64) {
+    let scale = max (abs (c), abs (d));
+    if (scale == 0.0) { return (0.0, 0.0); }
+
+    let x = c / scale;
+    let y = d / scale;
+    let norm = x * x + y * y;
+    let u = scale < 1.0 ? a / (scale * norm) : (a / scale) / norm;
+    let v = scale < 1.0 ? b / (scale * norm) : (b / scale) / norm;
+    return (u * x + v * y, v * x - u * y);
+}
+
+func divide (a: float32, b: float32, c: float32, d: float32): (float32, float32) {
+    let (re, im) = divide (float64 (a), float64 (b), float64 (c), float64 (d));
+    return (float32 (re), float32 (im));
+}

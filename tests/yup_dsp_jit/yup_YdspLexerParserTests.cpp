@@ -88,6 +88,44 @@ TEST (YdspLexerTests, RejectsMalformedExponentsAndBaseDigitsAtTheirRange)
     }
 }
 
+TEST (YdspAstVisitorTests, MutableAndConstWalksVisitTheSameChildrenInOrder)
+{
+    YdspStmt stmt;
+    stmt.cond = std::make_unique<YdspExpr>();
+    stmt.tupleValues.push_back (nullptr);
+    stmt.traceValues.push_back (std::make_unique<YdspExpr>());
+    stmt.emitFields.emplace_back ("level", std::make_unique<YdspExpr>());
+    stmt.cond->children.push_back (std::make_unique<YdspExpr>());
+    stmt.cond->overrides.emplace_back ("gain", std::make_unique<YdspExpr>());
+    stmt.elseStmt = std::make_unique<YdspStmt>();
+    stmt.children.push_back (std::make_unique<YdspStmt>());
+
+    const auto check = []<typename Child> (auto& node, auto walk, std::initializer_list<Child*> expected)
+    {
+        const auto collect = [&] (auto& parent)
+        {
+            std::vector<const Child*> visited;
+            walk (parent, [&] (auto& child)
+            {
+                static_assert (std::is_const_v<std::remove_reference_t<decltype (child)>>
+                               == std::is_const_v<std::remove_reference_t<decltype (parent)>>);
+                visited.push_back (&child);
+            });
+            return visited;
+        };
+
+        const std::vector<const Child*> order (expected.begin(), expected.end());
+        EXPECT_EQ (order, collect (node));
+        EXPECT_EQ (order, collect (std::as_const (node)));
+    };
+
+    const auto expressions = [] (auto& node, auto visit) { ydspForEachSubExpr (node, visit); };
+    const auto statements = [] (auto& node, auto visit) { ydspForEachSubStmt (node, visit); };
+    check (stmt, expressions, { stmt.cond.get(), stmt.traceValues.front().get(), stmt.emitFields.front().second.get() });
+    check (*stmt.cond, expressions, { stmt.cond->children.front().get(), stmt.cond->overrides.front().second.get() });
+    check (stmt, statements, { stmt.elseStmt.get(), stmt.children.front().get() });
+}
+
 TEST (YdspParserTests, MissingSemicolonPreservesClosingBracesAndReportsFoundToken)
 {
     YdspDiagnostics diagnostics;
@@ -227,7 +265,8 @@ TEST (YdspLexerTests, TokenizesSpecialOperators)
                    YdspTokenType::apostrophe,
                    YdspTokenType::arrow,
                    YdspTokenType::lAnnotation,
-                   YdspTokenType::rAnnotation,
+                   YdspTokenType::rBracket,
+                   YdspTokenType::rBracket,
                    YdspTokenType::range,
                    YdspTokenType::underscore,
                    YdspTokenType::question,
@@ -858,6 +897,41 @@ TEST (YdspParserTests, ParsesBooleanAnnotationValue)
     EXPECT_EQ ("false", depthAnnotations[0].second);
 }
 
+TEST (YdspParserTests, ParsesNestedIndicesNextToAnnotations)
+{
+    YdspDiagnostics diagnostics;
+
+    auto program = parse (R"YDSP(
+        processor P {
+            output stream out;
+            state float table[4] [[ role: whatever ]];
+            state int order[4];
+            process {
+                table[order[0]] = 1.0;
+                out = table[order[order[1]]];
+            }
+        }
+    )YDSP",
+                          diagnostics);
+
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, program);
+
+    const auto& processor = program->processors[0];
+    EXPECT_EQ (1u, processor.states[0].annotations.size());
+    ASSERT_EQ (2u, processor.process->body.size());
+
+    for (const auto* expr : { processor.process->body[0]->target.get(), processor.process->body[1]->value.get() })
+    {
+        ASSERT_EQ (YdspExprKind::index, expr->kind);
+        EXPECT_EQ (YdspExprKind::index, expr->children[1]->kind);
+    }
+
+    YdspDiagnostics splitDiagnostics;
+    parse ("processor P { state float x [[ role: whatever ] ]; }", splitDiagnostics);
+    EXPECT_TRUE (splitDiagnostics.toString().contains ("Expected ']]' to close the annotation block; found ']'")) << splitDiagnostics.toString();
+}
+
 TEST (YdspParserTests, DoesNotPushANullStatementIntoTheProcessBody)
 {
     YdspDiagnostics diagnostics;
@@ -930,12 +1004,7 @@ TEST (YdspParserTests, ReportsLongOperatorChainsInsteadOfOverflowingTheStack)
     {
         YdspDiagnostics diagnostics;
 
-        String source = "processor P { output stream out; process { out = a";
-
-        for (int i = 0; i < 200000; ++i)
-            source += link;
-
-        source += "; } }";
+        const auto source = "processor P { output stream out; process { out = a" + String::repeatedString (link, 200000) + "; } }";
 
         auto program = parse (source, diagnostics);
 
@@ -964,12 +1033,7 @@ TEST (YdspParserTests, ReportsLongGraphChainsInsteadOfOverflowingTheStack)
 {
     YdspDiagnostics diagnostics;
 
-    String source = "graph G { input stream x; output stream y; node a = P; process = x";
-
-    for (int i = 0; i < 200000; ++i)
-        source += " : a";
-
-    source += " : y; }";
+    const auto source = "graph G { input stream x; output stream y; node a = P; process = x" + String::repeatedString (" : a", 200000) + " : y; }";
 
     auto program = parse (source, diagnostics);
 
@@ -1066,6 +1130,52 @@ TEST (YdspParserTests, DesugarsCompoundAssignmentOnIndexedAndMemberTargets)
     ASSERT_EQ (YdspExprKind::member, memberAssign.value->children[0]->kind);
     EXPECT_EQ ("phase", memberAssign.value->children[0]->text);
     EXPECT_EQ ("v", memberAssign.value->children[0]->children[0]->text);
+}
+
+TEST (YdspParserTests, CompoundAssignmentCallsTheFunctionsOfItsIndicesOnce)
+{
+    const auto parseAssignment = [] (const String& assignment)
+    {
+        YdspDiagnostics diagnostics;
+        auto program = parse ("processor P { struct S { float f[8]; } S s; S a[8]; state float buf[8]; process block { " + assignment
+                                  + " } func next () : int { return 1; } }",
+                              diagnostics);
+        EXPECT_FALSE (diagnostics.hasErrors()) << assignment << diagnostics.toString();
+        return std::move (program->processors[0].process->body.front());
+    };
+
+    const std::function<int (const YdspExpr&)> callsIn = [&] (const YdspExpr& expr)
+    {
+        int calls = expr.kind == YdspExprKind::call ? 1 : 0;
+        ydspForEachSubExpr (expr, [&] (const YdspExpr& child) { calls += callsIn (child); });
+        return calls;
+    };
+
+    for (const auto* op : { "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" })
+    {
+        for (const auto* target : { "buf[next ()]", "s.f[next () + 1]", "a[next ()].f[0]" })
+        {
+            SCOPED_TRACE (String (target) + " " + op);
+            const auto block = parseAssignment (String (target) + " " + op + " 1;");
+            ASSERT_EQ (YdspStmtKind::block, block->kind);
+            ASSERT_EQ (2u, block->children.size());
+
+            const auto& local = *block->children[0];
+            ASSERT_EQ (YdspStmtKind::localDecl, local.kind);
+            EXPECT_EQ (1, callsIn (*local.value));
+
+            const auto& assign = *block->children[1];
+            ASSERT_EQ (YdspStmtKind::assign, assign.kind);
+            EXPECT_EQ (0, callsIn (*assign.target) + callsIn (*assign.value));
+        }
+    }
+
+    const auto both = parseAssignment ("a[next ()].f[next () + 1] += 1.0;");
+    ASSERT_EQ (3u, both->children.size());
+    EXPECT_EQ (YdspExprKind::call, both->children[0]->value->kind);
+    EXPECT_EQ (YdspExprKind::binary, both->children[1]->value->kind);
+
+    EXPECT_EQ (YdspStmtKind::assign, parseAssignment ("buf[int (0.5)] += 1.0;")->kind);
 }
 
 TEST (YdspParserTests, ParsesDivideAndModuloCompoundAssignment)

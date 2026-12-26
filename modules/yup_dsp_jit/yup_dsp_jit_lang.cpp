@@ -43,6 +43,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <string>
 #include <tuple>
@@ -105,9 +106,11 @@
 #include "optimiser/passes/yup_YdspPassesContractMultiplyAdd.cpp"
 #include "optimiser/passes/yup_YdspPassesLowerFusedMultiplyAdd.cpp"
 #include "optimiser/passes/yup_YdspPassesSchedule.cpp"
+#include "optimiser/passes/yup_YdspPassesStaggerCascade.cpp"
+#include "optimiser/passes/yup_YdspPassesFoldFixedMixes.cpp"
 
 // Optimization: vectorization
 #include "optimiser/yup_YdspVectorizer.cpp"
 #include "optimiser/yup_YdspOptimizer.cpp"
 
-#endif // YUP_DSP_JIT_ENABLE_COMPILER
+#endif

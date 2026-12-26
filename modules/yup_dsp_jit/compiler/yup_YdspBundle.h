@@ -109,6 +109,26 @@ struct YdspBundleCompileOptions
 class YUP_API YdspBundle final
 {
 public:
+    /** Supported RIFF container versions. These are independent of the project manifest format. */
+    static constexpr int patchFormatVersion = 2;
+    static constexpr int projectFormatVersion = 3; /**< Project without encoded samples. */
+    static constexpr int sampleFormatVersion = 4;  /**< Project with encoded samples. */
+
+    /** Required META revisions. A mismatch requires recompiling the bundle from source. */
+    static constexpr int languageVersion = 5;
+    static constexpr int runtimeAbiVersion = 3; /**< Graph reconstruction and runtime layout. */
+    static constexpr int nativeAbiVersion = 3;  /**< Native kernel calling convention. */
+    static constexpr int codegenRevision = 15;  /**< Compatibility of stored code with reconstructed metadata. */
+
+    /** Returns the container version used when saving this bundle. */
+    int getFormatVersion() const noexcept
+    {
+        if (! samples.empty())
+            return sampleFormatVersion;
+
+        return projectMain.isEmpty() ? patchFormatVersion : projectFormatVersion;
+    }
+
     //==============================================================================
     /** Kernels for one OS/architecture, in compiler kernel/handler order.
         Bundles use the architecture's baseline instruction set.
@@ -125,6 +145,14 @@ public:
         String id;
         String source;
         bool isRoot = false;
+    };
+
+    /** An encoded file, not decoded PCM. The path identifies the format and
+        resource; use the bytes directly rather than opening the path on disk. */
+    struct Sample
+    {
+        String path;
+        std::vector<uint8> bytes;
     };
 
     /** Import edge for a YdspBundle. */
@@ -225,13 +253,19 @@ public:
     /** Returns the packaged root and imported source files. */
     const std::vector<SourceFile>& getSources() const noexcept { return sources; }
 
+    /** Returns packaged files in sample slot order. Decode and bind them to the
+        instantiated graph on the control thread before calling prepare(). */
+    const std::vector<Sample>& getSamples() const noexcept { return samples; }
+
 private:
     friend class YdspCompiler;
 
     YdspBundle() = default;
+    Result packageSamples (const YdspProject& project);
 
     String projectMain;
     var projectMetadata;
+    std::vector<Sample> samples;
     std::vector<SourceFile> sources;
     std::vector<ImportEdge> importEdges;
     YdspDiagnostics diagnostics;

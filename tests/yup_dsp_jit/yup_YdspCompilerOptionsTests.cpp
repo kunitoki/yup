@@ -143,8 +143,82 @@ TEST (YdspCompilerOptionsTests, FastMathIsExplicitAndReported)
 
     const auto& optimizationReport = compiler.getOptimizationReport();
     EXPECT_TRUE (optimizationReport.fastMath);
-    EXPECT_TRUE (optimizationReport.contractionEnabled);
+
+    const auto isa = optimizationReport.selectedIsa;
+    const bool hasFusedMultiplyAdd = isa == YdspNativeTarget::avx2 || isa == YdspNativeTarget::asimd;
+    EXPECT_EQ (hasFusedMultiplyAdd, optimizationReport.contractionEnabled);
     EXPECT_GT (optimizationReport.generatedCodeSize, 0u);
+}
+
+TEST (YdspCompilerOptionsTests, PinningASchedulePreservesVectorizationAndMathPolicy)
+{
+    YdspGenerateOptions options;
+    options.className = "Bank";
+    options.fastMath = false;
+    options.emitOptimizationReport = true;
+    YdspCompiler compiler;
+    const auto combined = YdspLoopSchedule::mix2 | YdspLoopSchedule::rolled | YdspLoopSchedule::separate;
+    for (const auto schedule : { YdspLoopSchedule::natural, YdspLoopSchedule::automatic, YdspLoopSchedule::rolled, combined })
+    {
+        options.loopSchedule = schedule;
+        ASSERT_TRUE (compiler.generateSource (compilerOptionsSource, options).wasOk()) << compiler.getDiagnostics().toString();
+        const auto& report = compiler.getOptimizationReport();
+        EXPECT_EQ (schedule, report.loopSchedule);
+        EXPECT_FALSE (report.contractionEnabled);
+        ASSERT_FALSE (report.executionReport.getKernels().empty());
+        const auto& kernel = report.executionReport.getKernels().front();
+        EXPECT_TRUE (kernel.vectorized);
+        EXPECT_EQ (! hasBitValueSet (schedule, YdspLoopSchedule::rolled), kernel.unrolled);
+    }
+}
+
+TEST (YdspCompilerOptionsTests, SchedulesPreserveOrderedSumsAndPhaseAcrossParameterSteps)
+{
+    constexpr auto source = R"YDSP(
+        processor Bank {
+            input parameter float frequency = 110.0;
+            output stream out;
+            state float phase[64];
+            process {
+                let increment = frequency / sampleRate;
+                float sum = 0.0;
+                for k in 0..64 {
+                    float p = phase[k] + increment * float (k + 1);
+                    p -= floor (p);
+                    phase[k] = p;
+                    sum += sin (2.0 * pi * p);
+                }
+                out = sum;
+            }
+        }
+        graph G { node bank = Bank; output bank.out; }
+    )YDSP";
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    options.fastMath = false;
+    auto reference = compiler.compile (source, options);
+    ASSERT_TRUE (reference.wasOk()) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (reference.getReference()->prepare (48000.0, 257).wasOk());
+    for (const auto schedule : { YdspLoopSchedule::natural, YdspLoopSchedule::latency, YdspLoopSchedule::pressure,
+                                 YdspLoopSchedule::separate, YdspLoopSchedule::rolled, YdspLoopSchedule::samples,
+                                 YdspLoopSchedule::mix4 | YdspLoopSchedule::rolled | YdspLoopSchedule::samples })
+    {
+        reference.getReference()->reset();
+        options.loopSchedule = schedule;
+        auto candidate = compiler.compile (source, options);
+        ASSERT_TRUE (candidate.wasOk()) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (candidate.getReference()->prepare (48000.0, 257).wasOk());
+        std::array<float, 257> expected {}, actual {};
+        YdspOutputBuffer a[] { Span<float> (expected) }, b[] { Span<float> (actual) };
+        for (int frames : { 1, 3, 256, 17, 257 })
+        {
+            for (auto* graph : { reference.getReference().get(), candidate.getReference().get() })
+                graph->setParameter ("bank.frequency", 90.0f + frames);
+            ASSERT_EQ (YdspProcessResult::ok, reference.getReference()->process ({ {}, a, frames }));
+            ASSERT_EQ (YdspProcessResult::ok, candidate.getReference()->process ({ {}, b, frames }));
+            EXPECT_EQ (0, std::memcmp (expected.data(), actual.data(), static_cast<size_t> (frames) * sizeof (float)));
+        }
+    }
 }
 
 TEST (YdspCompilerOptionsTests, DisablingTheReportAvoidsReportCollection)
@@ -160,6 +234,46 @@ TEST (YdspCompilerOptionsTests, DisablingTheReportAvoidsReportCollection)
     EXPECT_EQ (0u, optimizationReport.generatedCodeSize);
     EXPECT_EQ (0.0, optimizationReport.compileTimeMilliseconds);
     EXPECT_TRUE (optimizationReport.cacheDecision.isEmpty());
+}
+
+TEST (YdspCompilerOptionsTests, C11GenerationReportsTransformSitesOnlyWhenRequested)
+{
+    const auto source = R"YDSP(
+        processor Spectrum {
+            output stream out;
+            state float samples[64], bins[128];
+            process block {
+                fft (samples, bins);
+                for n in 0..blockSize {
+                    ifft (bins, samples);
+                    out[n] = samples[0];
+                }
+            }
+        }
+        graph G { output stream y; node s = Spectrum; connection { s.out -> y; } }
+    )YDSP";
+
+    YdspCompiler compiler;
+    YdspGenerateOptions options;
+    options.className = "SpectrumProgram";
+    options.emitOptimizationReport = true;
+    ASSERT_TRUE (compiler.generateSource (source, options).wasOk()) << compiler.getDiagnostics().toString();
+
+    const auto& kernels = compiler.getOptimizationReport().executionReport.getKernels();
+    ASSERT_EQ (1u, kernels.size());
+    EXPECT_EQ ("blockSize", kernels[0].iterationExpression);
+    const auto& transforms = kernels[0].transforms;
+    ASSERT_EQ (2u, transforms.size());
+    EXPECT_EQ (64, transforms[0].size);
+    EXPECT_FALSE (transforms[0].inverse);
+    EXPECT_EQ ("1", transforms[0].iterationExpression);
+    EXPECT_EQ (64, transforms[1].size);
+    EXPECT_TRUE (transforms[1].inverse);
+    EXPECT_EQ ("blockSize", transforms[1].iterationExpression);
+
+    options.emitOptimizationReport = false;
+    ASSERT_TRUE (compiler.generateSource (source, options).wasOk()) << compiler.getDiagnostics().toString();
+    EXPECT_TRUE (compiler.getOptimizationReport().executionReport.getKernels().empty());
 }
 
 TEST (YdspCompilerOptionsTests, ScalarFloat32ExpInlinePathIsUsedUnderFastMathOnAArch64)

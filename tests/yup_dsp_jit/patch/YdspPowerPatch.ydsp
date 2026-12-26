@@ -1,0 +1,173 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+func powerOf<T> (x: T, n: T): T { return pow (x, n); }
+func powerOf (x: float): float { return powerOf (x, 7.0); }
+func powers (x: float, n: float): (float, float) {
+    return (powerOf (x, n), powerOf (x));
+}
+
+processor Powers {
+    input stream base;
+    input stream exponent;
+    output stream dynamicPower;
+    output stream feedback;
+    output stream exponential;
+    output stream logarithm;
+    state float<2> previous;
+
+    process {
+        let (dynamicValue, seventh) = powers (base, exponent);
+        previous = float<2>(dynamicValue, seventh + 0.5 * previous[1]);
+        dynamicPower = previous[0];
+        feedback = previous[1];
+        exponential = exp (base);
+        logarithm = log (base);
+    }
+
+}
+
+processor Filter (Taps: int = 8, Sample: type = float64) {
+    input stream Sample in;
+    output stream Sample out;
+    state Sample weights[Taps], history[Taps] [[ role: persistent ]];
+    state int cursor [[ role: persistent ]];
+
+    struct Position { int index; }
+    struct Window { Position head; int offset; }
+    func windowAt (offset: int): Window { return Window (Position (cursor), offset); }
+    func convolve (w: Window, coeff: Sample[], samples: Sample[]): Sample {
+        Sample sum = 0.0;
+        for i in 0..size (coeff) { sum += coeff[i] * samples[wrapIndex (w.head.index - w.offset - i, size (samples))]; }
+        return sum;
+    }
+
+    init {
+        static for i in 0..Taps { weights[i] = Sample (i + 1); }
+    }
+
+    process {
+        history[cursor] = in;
+        let head = windowAt (0);
+        static if (Taps > 4) {
+            out = convolve (head, slice (weights, 0, 4), history)
+                + convolve (windowAt (4), slice (weights, 4, Taps - 4), history);
+        } else {
+            out = convolve (head, weights, history);
+        }
+        cursor = wrapIndex (cursor + 1, Taps);
+    }
+}
+
+processor Echo {
+    input stream dry, previous;
+    output stream wet;
+    func weight (v: float<2>): float<2> { return v * float<2>(1.0, 0.5); }
+    process {
+        let taps = weight (float<2>(dry, previous));
+        wet = dot (taps, float<2>(1.0));
+    }
+}
+
+enum Factor { inverted = -3, normal = 1 }
+event Level { float value; int factor; bool enabled; }
+
+processor Trigger {
+    input stream in;
+    output event changes;
+    process {
+        if (in != 0.0) { emit Level (enabled: in > 0.0, factor: Factor.inverted, value: in) -> changes; }
+    }
+}
+
+processor Hold {
+    input event changes;
+    output stream out;
+    state float held;
+    event changes (e: Level) {
+        match (e.factor) {
+            Factor.inverted => { held = e.enabled ? e.value * float (e.factor) : 0.0; },
+            _ => { held = e.value; }
+        }
+    }
+    process { out = held; }
+}
+
+graph FilterPair (Length: int = 8, Channels: int = 2, Scalar: type = float64) {
+    input stream Scalar in[Channels];
+    output stream Scalar out[Channels];
+    node filter[Channels] = Filter (Taps = Length, Sample = Scalar);
+    process = in : (filter[0], _) : (_, filter[Channels - 1]) : out;
+}
+
+graph EchoStage {
+    node echo = Echo;
+    input echo.dry;
+    input stream previous;
+    output echo.wet;
+    connection { previous -> [2] -> echo.previous; }
+}
+
+processor NoteLevel {
+    input event midi;
+    output stream out;
+    output parameter float total [[ aggregate: sum ]];
+    state float level;
+    event midi (e: noteOn) { level = (e.pitch - 59.0) * readSample (voiceIndex, 0, 0); }
+    process { total = level; out = level * float (voiceIndex + 1); }
+}
+
+graph EchoVoice {
+    node note = NoteLevel;
+    node echo = Echo;
+    input note.midi;
+    output echo.wet;
+    connection { note.out -> echo.dry; echo.wet -> [1] -> echo.previous; }
+}
+
+graph YdspPowerPatch (Width: int = 2, RightChannel: int = 1) [[ main ]] {
+    input stream signals[Width];
+    output stream y, z, expOut, logOut, echoOut, filtered[Width], held;
+    node powers = Powers;
+    node filter = FilterPair (Length = 16, Channels = Width, Scalar = float32);
+    node echo = EchoStage;
+    node trigger = Trigger;
+    node hold = Hold;
+    node voices = EchoVoice[4];
+    input voices.midi;
+    output voices.wet;
+    connection {
+        signals[0] -> powers.base;
+        signals[RightChannel] -> powers.exponent;
+        powers.dynamicPower -> y;
+        powers.feedback -> z;
+        powers.exponential -> expOut;
+        powers.logarithm -> logOut;
+        signals[0] -> echo.dry;
+        echo.wet -> [1] -> echo.previous;
+        echo.wet -> echoOut;
+        signals -> filter.in;
+        filter.out -> filtered;
+        signals[RightChannel] -> trigger.in;
+        trigger.changes -> hold.changes;
+        hold.out -> held;
+    }
+}

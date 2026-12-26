@@ -1,0 +1,46 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Keep the returned peak as state. Nonpositive time constants respond immediately.
+func envelopeFollower<T> (level: T, x: T, attackSamples: T, releaseSamples: T): T {
+    let peak = abs (x);
+    let samples = peak > level ? attackSamples : releaseSamples;
+    if (samples <= T (0)) {
+        return peak;
+    }
+    let coeff = T (float64 (1) - exp (float64 (-1) / float64 (samples)));
+    return level + coeff * (peak - level);
+}
+
+// Signed gain in dB. The quadratic knee spans kneeDb around the threshold.
+func compressorGainDb<T> (levelDb: T, thresholdDb: T, ratio: T, kneeDb: T): T {
+    let over = levelDb - thresholdDb;
+    let halfWidth = max (T (0), kneeDb) / T (2);
+    if (over <= -halfWidth) {
+        return T (0);
+    }
+    let slope = T (1) / max (T (1), ratio) - T (1);
+    if (over >= halfWidth) {
+        return slope * over;
+    }
+    let offset = over + halfWidth;
+    return slope * offset * offset / (T (2) * kneeDb);
+}

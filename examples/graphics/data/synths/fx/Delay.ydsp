@@ -5,8 +5,7 @@
   The read tap is a linear interpolation between the two ring samples either
   side of the requested (fractional) delay, and `time` itself is smoothed, so
   changing the delay time while a note is playing glides the tap instead of
-  clicking. One delay per voice is cheap enough to put inside a banked chain
-  (see `../PerVoiceEcho.ydsp`).
+  clicking. `../PolySineArp.ydsp` shares one delay across the voice bank.
 */
 
 processor Delay {

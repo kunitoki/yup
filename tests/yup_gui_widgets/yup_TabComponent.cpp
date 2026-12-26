@@ -126,6 +126,19 @@ TEST_F (TabComponentTests, UnownedPageSurvivesItsTab)
     EXPECT_EQ (nullptr, tabs->getTabContent ("first"));
 }
 
+TEST_F (TabComponentTests, DestroyingAnUnownedPageRemovesItsTab)
+{
+    {
+        Component page;
+        tabs->addTab ("first", "First", page);
+        tabs->addTab ("second", "Second", secondPage);
+    }
+
+    EXPECT_EQ (nullptr, tabs->getTabContent ("first"));
+    EXPECT_EQ (1, tabs->getTabBar().getNumTabs());
+    EXPECT_TRUE (secondPage.isVisible());
+}
+
 TEST_F (TabComponentTests, RemovingThroughTheBarDropsThePage)
 {
     bool deleted = false;

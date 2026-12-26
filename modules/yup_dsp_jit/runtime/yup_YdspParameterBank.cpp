@@ -62,6 +62,17 @@ void YdspParameterBank::Table::publish() noexcept
 {
     static_assert (std::atomic<uint64>::is_always_lock_free, "Value snapshots require lock-free 64-bit atomics");
 
+    if (! hasAliases && bytes.size() == types.size() * sizeof (uint32))
+    {
+        for (size_t slot = 0; slot < types.size(); ++slot)
+        {
+            uint64 bits = 0;
+            std::memcpy (&bits, bytes.data() + slot * sizeof (uint32), sizeof (uint32));
+            snapshots[slot].store (bits, std::memory_order_relaxed);
+        }
+        return;
+    }
+
     for (size_t slot = 0; slot < types.size(); ++slot)
     {
         uint64 bits = 0;
@@ -82,10 +93,8 @@ void YdspParameterBank::setParameterName (const String& name, int slot)
     parameters.slotsByName[name] = slot;
 }
 
-void YdspParameterBank::setParameterDefault (int slot, const YdspConstValue& value) noexcept
+static void writeConstant (uint8* destination, const YdspConstValue& value) noexcept
 {
-    auto* destination = getParameterData (slot);
-
     switch (value.type)
     {
         case YdspValueType::float32Type:
@@ -119,6 +128,19 @@ void YdspParameterBank::setParameterDefault (int slot, const YdspConstValue& val
     }
 }
 
+void YdspParameterBank::setParameterDefault (int slot, const YdspConstValue& value) noexcept
+{
+    writeConstant (getParameterData (slot), value);
+}
+
+void YdspParameterBank::addDrivenParameter (YdspValueType type, const YdspConstValue& value)
+{
+    const auto offset = parameters.bytes.size();
+
+    parameters.bytes.resize (offset + static_cast<size_t> (elementSizeBytes (type)), 0);
+    writeConstant (parameters.bytes.data() + offset, value);
+}
+
 void YdspParameterBank::addParameterInfo (YdspParameterInfo info)
 {
     parameterInfos.push_back (std::move (info));
@@ -137,6 +159,15 @@ void YdspParameterBank::setMeterName (const String& name, int slot)
 {
     meters.slotsByName[name] = slot;
     meterNames[static_cast<size_t> (slot)] = name;
+}
+
+void YdspParameterBank::addMeterAlias (const String& name, int slot)
+{
+    meters.slotsByName[name] = static_cast<int> (meters.types.size());
+    meters.offsets.push_back (meters.offsets[static_cast<size_t> (slot)]);
+    meters.types.push_back (meters.types[static_cast<size_t> (slot)]);
+    meters.hasAliases = true;
+    meterNames.push_back (name);
 }
 
 void YdspParameterBank::finishBuilding()
@@ -164,8 +195,10 @@ void YdspParameterBank::applyUpdates() noexcept
 {
     auto tail = queueTail.load (std::memory_order_relaxed);
     const auto head = queueHead.load (std::memory_order_acquire);
+    if (tail == head)
+        return;
 
-    while (tail != head)
+    do
     {
         const auto& update = queue[static_cast<size_t> (tail % queueCapacity)];
 
@@ -173,7 +206,7 @@ void YdspParameterBank::applyUpdates() noexcept
             std::memcpy (getParameterData (update.slot), &update.bits, getParameterSize (update.slot));
 
         ++tail;
-    }
+    } while (tail != head);
 
     queueTail.store (tail, std::memory_order_release);
 }

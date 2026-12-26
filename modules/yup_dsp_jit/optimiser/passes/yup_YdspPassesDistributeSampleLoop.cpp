@@ -28,8 +28,9 @@ namespace
 class SampleLoopDistributor
 {
 public:
-    explicit SampleLoopDistributor (YdspIrFunction& functionToDistribute)
+    SampleLoopDistributor (YdspIrFunction& functionToDistribute, int targetWidth)
         : fn (functionToDistribute)
+        , vectorWidth (targetWidth)
     {
     }
 
@@ -46,23 +47,41 @@ public:
         if (origLoop.unrolled
             || origLoop.bound.kind != YdspLoopBoundKind::blockSize
             || origLoop.headerBlock != 1
-            || origLoop.exitBlock != 3
+            || origLoop.exitBlock < 3 || origLoop.exitBlock >= static_cast<int> (fn.blocks.size())
             || origLoop.induction < 0)
             return false;
 
         const auto& preheader = fn.blocks[0];
         const auto& header = fn.blocks[1];
-        const auto& body = fn.blocks[2];
+        bodyIndex = origLoop.exitBlock - 1;
+        const auto& body = fn.blocks[bodyIndex];
 
         const bool validPreheaderTerm = preheader.term == YdspIrTerm::fallthrough
                                      || (preheader.term == YdspIrTerm::branch && preheader.termTarget == 1);
 
         if (! validPreheaderTerm
-            || header.term != YdspIrTerm::branchIf || header.termTarget != 2 || header.termTarget2 != 3
+            || header.term != YdspIrTerm::branchIf || header.termTarget != 2 || header.termTarget2 != origLoop.exitBlock
             || body.term != YdspIrTerm::branch || body.termTarget != 1)
             return false;
 
-        for (size_t b = 3; b < fn.blocks.size(); ++b)
+        // A forward-only conditional prefix stays intact on both paths. Only
+        // the unconditional suffix can contribute to the fixed-point proof.
+        if (bodyIndex != 2 && (fn.fastMath || bodyIndex > 5 || fn.getInstructionCount() > 256))
+            return false;
+        for (int b = 2; b < bodyIndex; ++b)
+        {
+            const auto& prefix = fn.blocks[b];
+            const auto forward = [&] (int target) { return target > b && target <= bodyIndex; };
+            if (prefix.term != YdspIrTerm::fallthrough
+                && ! (prefix.term == YdspIrTerm::branch && forward (prefix.termTarget))
+                && ! (prefix.term == YdspIrTerm::branchIf && forward (prefix.termTarget) && forward (prefix.termTarget2)))
+                return false;
+            for (const auto& op : prefix.insts)
+                if (op.result < 0 || op.op == YdspIrOp::phi || op.result == origLoop.induction)
+                    return false;
+        }
+
+        for (size_t b = origLoop.exitBlock; b < fn.blocks.size(); ++b)
         {
             const auto& block = fn.blocks[b];
 
@@ -135,15 +154,30 @@ public:
         if (! analyseBody (origLoop.induction, incInst.result, payloadIndices))
             return false;
 
-        if (! partitionStages())
+        if (! hasAnyStateful)
+            return specializeOutputSelect (origLoop, blockSizeVal);
+
+        if (specializeSettledControls (origLoop, bodyIndex == 2 ? 2 : 1))
+            return true;
+
+        if (bodyIndex != 2)
             return false;
+
+        // Distribution also helps while a control moves, so a single one is only checked without it.
+        if (! partitionStages())
+            return specializeSettledControls (origLoop, 1);
 
         rewrite (origLoop, blockSizeVal);
         return true;
     }
 
 private:
-    static constexpr int chunkSize = 64;
+    int bodyIndex = 2;
+    bool hasAnyStateful = false;
+    bool readsAfterOutput = false;
+    bool accessesNonFloat32Stream = false;
+    static constexpr int maxChunkSize = 64;
+    int chunkSize = maxChunkSize;
     static constexpr int minVectorizableFloatOps = 4;
     static constexpr size_t maxBoundaryScalarsPerStage = 2;
     static constexpr size_t maxHeavyTranscendentalBoundary = 4;
@@ -391,7 +425,7 @@ private:
 
     bool analyseBody (int induction, int incResult, const std::vector<size_t>& payloadIndices)
     {
-        const auto& bodyInsts = fn.blocks[2].insts;
+        const auto& bodyInsts = fn.blocks[bodyIndex].insts;
         const size_t payloadCount = payloadIndices.size();
 
         std::vector<int> defsOutside (static_cast<size_t> (numValues), 0);
@@ -402,7 +436,7 @@ private:
         {
             const auto& block = fn.blocks[b];
 
-            if (b == 2)
+            if (b == static_cast<size_t> (bodyIndex))
             {
                 for (const size_t idx : payloadIndices)
                 {
@@ -480,6 +514,8 @@ private:
                 case YdspIrOp::traceInt:
                 case YdspIrOp::traceFloat:
                 case YdspIrOp::traceCommit:
+                case YdspIrOp::fft:
+                case YdspIrOp::ifft:
                 case YdspIrOp::emitEvent:
                 case YdspIrOp::storeParam:
                 case YdspIrOp::storeParamOut:
@@ -493,8 +529,7 @@ private:
                     return false;
 
                 case YdspIrOp::loadInput:
-                    if (sawStoreOutput)
-                        return false;
+                    readsAfterOutput |= sawStoreOutput;
                     break;
 
                 case YdspIrOp::storeOutput:
@@ -540,13 +575,12 @@ private:
             }
         }
 
-        if (fn.blocks[2].termCond == induction || fn.blocks[2].termCond == incResult)
+        if (fn.blocks[bodyIndex].termCond == induction || fn.blocks[bodyIndex].termCond == incResult)
             return false;
 
         // Build per-iteration versioned DAG nodes.
         nodes.resize (payloadCount);
         std::vector<int> currentDef (static_cast<size_t> (numValues), -1);
-        bool hasAnyStateful = false;
 
         for (size_t i = 0; i < payloadCount; ++i)
         {
@@ -580,6 +614,10 @@ private:
 
             classifyVectorizability (node, induction);
 
+            // The stage loops only re-index the float32 streams.
+            if (isValueIdOperand (node.inst.op, 0) && node.inst.a == induction && ! node.isLoadInput && ! node.isStoreOutput)
+                accessesNonFloat32Stream = true;
+
             const bool isMemoryStateful = node.inst.op == YdspIrOp::loadStateF
                                        || node.inst.op == YdspIrOp::storeStateF
                                        || node.inst.op == YdspIrOp::loadStateI
@@ -601,7 +639,7 @@ private:
         }
 
         if (! hasAnyStateful)
-            return false;
+            return true;
 
         // Forward pass: dependsOnStateful & dependsOnPerSample.
         for (size_t i = 0; i < payloadCount; ++i)
@@ -645,8 +683,111 @@ private:
         return true;
     }
 
-    bool partitionStages()
+    // A scalar condition cannot serve as a SIMD mask. Dispatch once and give
+    // each arm its own preheader for the vectorizer's stream overlap check.
+    bool specializeOutputSelect (const YdspIrLoop& loop, int blockSize)
     {
+        constexpr size_t maxNodes = 32;
+        if (bodyIndex != 2 || fn.blocks.size() != 4 || ! fn.transforms.empty()
+            || nodes.size() > maxNodes || nodes.size() < 3 || ! nodes.back().isStoreOutput
+            || fn.getInstructionCount() > 256
+            || fn.blocks.back().termTarget >= 0 || fn.blocks.back().termTarget2 >= 0)
+            return false;
+
+        const auto& choice = nodes[nodes.size() - 2];
+        if (choice.inst.op != YdspIrOp::selectB || choice.inst.result != nodes.back().inst.b
+            || choice.opNode[0] >= 0 || choice.opNode[1] < 0 || choice.opNode[2] < 0
+            || std::none_of (fn.blocks.front().insts.begin(), fn.blocks.front().insts.end(),
+                             [&] (const auto& inst) { return inst.result == choice.inst.a; }))
+            return false;
+
+        // Trace both output slices together. Only duplicate the shared input
+        // and a bounded amount of arithmetic, never a state update or a call.
+        std::array<int, maxNodes> arms {};
+        arms[choice.opNode[1]] = 1;
+        arms[choice.opNode[2]] |= 2;
+        int exclusive[3] {};
+        int inputs = 0;
+        for (size_t i = nodes.size() - 2; i-- > 0;)
+        {
+            const auto& node = nodes[i];
+            if (node.isLoadInput)
+            {
+                if (++inputs > 1 || arms[i] != 3)
+                    return false;
+            }
+            else if (node.inst.op != YdspIrOp::addF && node.inst.op != YdspIrOp::subF && node.inst.op != YdspIrOp::mulF)
+                return false;
+            else if (arms[i] == 1 || arms[i] == 2)
+                ++exclusive[arms[i]];
+
+            for (const int dep : node.opNode)
+                if (dep >= 0)
+                    arms[dep] |= arms[i];
+        }
+        if (inputs != 1 || exclusive[1] < minVectorizableFloatOps || exclusive[2] < minVectorizableFloatOps)
+            return false;
+
+        auto exit = std::move (fn.blocks.back());
+        fn.blocks.resize (1);
+        fn.loops.clear();
+        fn.blocks.front().term = YdspIrTerm::branchIf;
+        fn.blocks.front().termCond = choice.inst.a;
+        std::array<int, maxNodes> values {};
+        for (int arm = 1; arm <= 2; ++arm)
+        {
+            const int start = static_cast<int> (fn.blocks.size());
+            fn.blocks.resize (start + 4);
+            auto& entry = fn.blocks.front();
+            (arm == 1 ? entry.termTarget : entry.termTarget2) = start;
+            auto& setup = fn.blocks[start].insts;
+            auto& header = fn.blocks[start + 1];
+            auto& body = fn.blocks[start + 2];
+            const int induction = emitConstI (setup, 0);
+            const int one = emitConstI (setup, 1);
+            header.term = YdspIrTerm::branchIf;
+            header.termCond = newValue (YdspValueType::boolType);
+            header.insts.push_back ({ YdspIrOp::ltI, header.termCond, induction, blockSize });
+            header.termTarget = start + 2;
+            header.termTarget2 = start + 3;
+            for (size_t i = 0; i < nodes.size() - 2; ++i)
+            {
+                if ((arms[i] & arm) == 0)
+                    continue;
+                auto inst = nodes[i].inst;
+                if (nodes[i].isLoadInput)
+                    inst.a = induction;
+                for (int operand = 0; operand < 2; ++operand)
+                    if (const int dep = nodes[i].opNode[operand]; dep >= 0)
+                        setOperand (inst, operand, values[dep]);
+                inst.result = newValue (YdspValueType::float32Type);
+                values[i] = inst.result;
+                body.insts.push_back (inst);
+            }
+            auto store = nodes.back().inst;
+            store.a = induction;
+            store.b = values[choice.opNode[arm]];
+            body.insts.push_back (store);
+            const int next = newValue (YdspValueType::int32Type);
+            body.insts.push_back ({ YdspIrOp::addI, next, induction, one });
+            body.insts.push_back ({ YdspIrOp::movI, induction, next });
+            body.term = YdspIrTerm::branch;
+            body.termTarget = start + 1;
+            fn.loops.push_back ({ arm - 1, start + 1, start + 3, induction, loop.bound });
+        }
+
+        auto& skip = fn.blocks[fn.loops.front().exitBlock];
+        skip.term = YdspIrTerm::branch;
+        skip.termTarget = static_cast<int> (fn.blocks.size());
+        fn.blocks.push_back (std::move (exit));
+        return true;
+    }
+
+    bool partitionStages (bool movingControls = false)
+    {
+        if (readsAfterOutput || accessesNonFloat32Stream)
+            return false;
+
         const size_t n = nodes.size();
         inStage0.assign (n, false);
         inStage2.assign (n, false);
@@ -764,8 +905,14 @@ private:
             if (importedToStage2[i])
                 stage2Imports.push_back (static_cast<int> (i));
 
+        // A substantial nonlinear output stage can amortize a third scratch stream.
+        const bool heavyOutput = stage2Imports.size() == 3
+                              && stage2Transcendentals > 0 && stage2FloatOps >= 2 * minVectorizableFloatOps;
+        const bool controlBank = movingControls && ! useStage0
+                              && stage2Imports.size() > maxTotalScratchBuffers && stage2Imports.size() <= 2 * maxTotalScratchBuffers
+                              && stage2Transcendentals >= 2 * static_cast<int> (stage2Imports.size());
         useStage2 = allStoresInStage2
-                 && boundaryFits (stage2Imports.size(), stage2Transcendentals, stage2FloatOps);
+                 && (controlBank || heavyOutput || boundaryFits (stage2Imports.size(), stage2Transcendentals, stage2FloatOps));
 
         if (! useStage2)
         {
@@ -775,17 +922,33 @@ private:
 
         if (! useStage0 && ! useStage2)
         {
-            if (! partitionDecoupledThreeStage())
+            if (! partitionDecoupledThreeStage (movingControls))
                 return false;
         }
 
-        if (stage0Exports.size() + stage2Imports.size() > maxTotalScratchBuffers)
-            return false;
+        // Halve the span for large control banks to keep the same scratch budget.
+        if (chunkSize * (stage0Exports.size() + stage2Imports.size()) > maxChunkSize * maxTotalScratchBuffers)
+        {
+            if (! controlBank)
+                return false;
+            chunkSize /= 2;
+        }
 
-        return true;
+        // Both partitions spill their boundary values to float32 scratch.
+        const auto allF32 = [&] (const std::vector<int>& ids)
+        {
+            return std::all_of (ids.begin(), ids.end(), [&] (int idx)
+            {
+                const int r = nodes[static_cast<size_t> (idx)].inst.result;
+                return r >= 0 && static_cast<size_t> (r) < fn.valueTypes.size()
+                    && fn.valueTypes[static_cast<size_t> (r)] == YdspValueType::float32Type;
+            });
+        };
+
+        return allF32 (stage0Exports) && allF32 (stage2Imports);
     }
 
-    bool partitionDecoupledThreeStage()
+    bool partitionDecoupledThreeStage (bool movingControls)
     {
         // Split [StagePre (decoupled scalar state, e.g. LFO phase)]
         //   ->  [StageMid (vectorizable stateless work, e.g. sin/pow/tan)]
@@ -913,7 +1076,7 @@ private:
         if (! hasPreStateful)
             return false;
 
-        // StageMid = untainted vectorizable stateless nodes that depend on StagePre.
+        // StageMid can shape the input with moving coefficients before the feedback loop.
         std::vector<bool> inMid (n, false);
         std::vector<bool> dependsOnPre (n, false);
 
@@ -932,7 +1095,7 @@ private:
                     dependsOnPre[i] = true;
             }
 
-            if (! taintedForPre[i] && dependsOnPre[i] && nodes[i].isVectorizableOp && ! nodes[i].isStatefulOp && ! nodes[i].isStoreOutput)
+            if ((movingControls || ! taintedForPre[i]) && dependsOnPre[i] && nodes[i].isVectorizableOp && ! nodes[i].isStatefulOp && ! nodes[i].isStoreOutput)
                 inMid[i] = true;
         }
 
@@ -953,6 +1116,8 @@ private:
                         continue;
 
                     const auto d = static_cast<size_t> (dep);
+                    if (movingControls && nodes[d].isLoadInput)
+                        continue;
                     if (! inPre[d] && ! inMid[d] && (nodes[d].dependsOnPerSample || nodes[d].isStatefulOp))
                     {
                         inMid[i] = false;
@@ -1066,20 +1231,11 @@ private:
             }
         }
 
-        const auto allF32 = [&] (const std::vector<int>& ids)
-        {
-            return std::all_of (ids.begin(), ids.end(), [&] (int idx)
-            {
-                const int r = nodes[static_cast<size_t> (idx)].inst.result;
-                return r >= 0 && static_cast<size_t> (r) < fn.valueTypes.size()
-                    && fn.valueTypes[static_cast<size_t> (r)] == YdspValueType::float32Type;
-            });
-        };
-
-        if (preExports.empty() || preExports.size() > maxBoundaryScalarsPerStage || ! allF32 (preExports))
+        const bool heavyControls = movingControls && ! fn.fastMath && preExports.size() > maxBoundaryScalarsPerStage && midTranscendentals >= 3;
+        if (preExports.empty() || preExports.size() > (heavyControls ? maxHeavyTranscendentalBoundary : maxBoundaryScalarsPerStage))
             return false;
 
-        if (midExports.empty() || midExports.size() > maxBoundaryScalarsPerStage || ! allF32 (midExports))
+        if (midExports.empty() || midExports.size() > maxBoundaryScalarsPerStage)
             return false;
 
         if (totalStores == 0 || postStores != totalStores)
@@ -1088,12 +1244,217 @@ private:
         if (midTranscendentals < 1 && midFloatOps < minVectorizableFloatOps)
             return false;
 
+        // Amortize the stage transitions for expensive control chains.
+        if (heavyControls || (! movingControls && ! fn.fastMath && midTranscendentals >= 2))
+            chunkSize = maxChunkSize / 2;
+        else if (movingControls)
+            chunkSize = fn.fastMath && (vectorWidth == 8 || vectorWidth == 16) ? vectorWidth : 4;
+
         inStage0 = std::move (inPre);
         inStage2 = std::move (inPost);
         stage0Exports = std::move (preExports);
         stage2Imports = std::move (midExports);
         useStage0 = true;
         useStage2 = true;
+        return true;
+    }
+
+    // A single control has to save a math call to pay for its check.
+    bool specializeSettledControls (const YdspIrLoop& loop, int minUpdates)
+    {
+        if (static_cast<int> (fn.blocks.size()) != loop.exitBlock + 1 || nodes.size() > 2048 || fn.blocks.back().termTarget >= 0 || fn.blocks.back().termTarget2 >= 0)
+            return false;
+
+        // Find input-independent control recurrences, including dependencies
+        // through the back edge. Keep integer delay heads and all memory accesses in the loop.
+        std::vector<bool> fixed (fn.valueTypes.size());
+        std::vector<bool> defined (fn.valueTypes.size());
+        for (const auto& inst : fn.blocks.front().insts)
+            if (inst.result >= 0)
+                fixed[static_cast<size_t> (inst.result)] = true;
+        for (int b = 2; b < bodyIndex; ++b)
+            for (const auto& op : fn.blocks[b].insts)
+                fixed[op.result] = false;
+
+        int updates = 0;
+        for (const auto& node : nodes)
+        {
+            const auto& inst = node.inst;
+            if (inst.result < 0)
+                continue;
+            const auto dst = static_cast<size_t> (inst.result);
+            if (defined[dst] || (node.writesCarried && (! fixed[dst] || (inst.op != YdspIrOp::movF && inst.op != YdspIrOp::movI))))
+                return false;
+            defined[dst] = true;
+            fixed[dst] = (node.isVectorizableOp && ! node.isLoadInput)
+                      || (inst.op == YdspIrOp::selectB && fn.valueTypes[dst] == YdspValueType::boolType)
+                      || inst.op == YdspIrOp::ftoi || inst.op == YdspIrOp::addI
+                      || inst.op == YdspIrOp::minI || inst.op == YdspIrOp::maxI;
+            if (node.writesCarried && inst.op == YdspIrOp::movF && node.opNode[0] < 0)
+                ++updates;
+        }
+        if (updates < minUpdates)
+            return false;
+
+        // Keep coupled arithmetic (e.g. a quadrature oscillator) out of the guard.
+        // A select can stop a crossfade, so break the coupling heuristic there.
+        // The fixed-point proof below still checks the condition and both arms.
+        std::vector<int> source (fixed.size(), -1);
+        for (const auto& node : nodes)
+            if (node.writesCarried && node.opNode[0] >= 0)
+                source[node.inst.result] = node.inst.result;
+        for (const auto& node : nodes)
+        {
+            const auto& inst = node.inst;
+            if (inst.result < 0 || ! fixed[inst.result] || inst.op == YdspIrOp::selectB)
+                continue;
+            const int operands[] { inst.a, inst.b, inst.c };
+            auto& origin = source[inst.result];
+            for (int i = 0; i < 3; ++i)
+                if (isValueIdOperand (inst.op, i) && operands[i] >= 0 && source[operands[i]] != -1)
+                    origin = origin == -1 || origin == source[operands[i]] ? source[operands[i]] : -2;
+            if (node.writesCarried && origin == -2)
+                fixed[inst.result] = false;
+        }
+
+        bool changed;
+        do
+        {
+            changed = false;
+            for (const auto& node : nodes)
+            {
+                const auto& inst = node.inst;
+                if (inst.result < 0 || ! fixed[inst.result])
+                    continue;
+                const int operands[] { inst.a, inst.b, inst.c };
+                for (int i = 0; i < 3; ++i)
+                {
+                    if (isValueIdOperand (inst.op, i) && operands[i] >= 0 && ! fixed[operands[i]])
+                    {
+                        fixed[inst.result] = false;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        } while (changed);
+
+        const auto settled = [&] (const Node& node) { return node.inst.result >= 0 && fixed[node.inst.result]; };
+        const bool hasControlMath = std::any_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return settled (n) && n.isVectorizableTranscendental; });
+        if (minUpdates == 1 && ! hasControlMath)
+            return false;
+        if (std::count_if (nodes.begin(), nodes.end(), settled) < 8
+            || std::none_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return n.writesCarried && settled (n); }))
+            return false;
+
+        // Only evaluate the guard's dependencies when smoothing is still active.
+        std::vector<bool> guard (fixed.size());
+        for (auto it = nodes.rbegin(); it != nodes.rend(); ++it)
+        {
+            if (! settled (*it) || (! it->writesCarried && ! guard[it->inst.result]))
+                continue;
+            for (const auto producer : it->opNode)
+                if (producer >= 0)
+                    guard[nodes[producer].inst.result] = true;
+        }
+
+        // Keep the settled copy, but let the moving path widen expensive control math.
+        auto header = fn.blocks[1];
+        if (minUpdates > 1 && fn.vectorMathEnabled && hasControlMath
+            && (! fn.fastMath || std::any_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return settled (n) && n.inst.op == YdspIrOp::expF; }))
+            && partitionStages (true))
+            rewrite (loop, header.insts.front().b, true);
+
+        auto& entry = fn.blocks[0];
+        YdspIrBlock setup;
+        YdspIrBlock hot;
+        auto other = loop;
+        other.induction = emitConstI (setup.insts, 0);
+        std::vector<int> remap (fixed.size(), -1);
+        int condition = -1;
+        for (const auto& node : nodes)
+        {
+            auto inst = node.inst;
+            if ((inst.op == YdspIrOp::loadInput || inst.op == YdspIrOp::storeOutput) && inst.a == loop.induction)
+                inst.a = other.induction;
+            for (int i = 0; i < 3; ++i)
+                if (node.opNode[i] >= 0)
+                {
+                    const int id = nodes[node.opNode[i]].inst.result;
+                    if (remap[id] >= 0)
+                        setOperand (inst, i, remap[id]);
+                }
+
+            if (node.writesCarried && settled (node))
+            {
+                // A bitwise fixed point preserves signed zero and denormals.
+                const int before = newValue (YdspValueType::int32Type);
+                const int after = newValue (YdspValueType::int32Type);
+                const int equal = newValue (YdspValueType::boolType);
+                entry.insts.push_back ({ YdspIrOp::bitcastFtoI, before, inst.result });
+                entry.insts.push_back ({ YdspIrOp::bitcastFtoI, after, inst.a });
+                entry.insts.push_back ({ YdspIrOp::eqI, equal, before, after });
+                if (condition < 0)
+                    condition = equal;
+                else
+                {
+                    const int both = newValue (YdspValueType::boolType);
+                    entry.insts.push_back ({ YdspIrOp::andB, both, condition, equal });
+                    condition = both;
+                }
+                continue;
+            }
+
+            const bool hoist = settled (node);
+            auto& destination = ! hoist ? hot : guard[inst.result] ? entry : setup;
+            if (inst.result >= 0 && ! node.writesCarried)
+            {
+                const auto id = static_cast<size_t> (inst.result);
+                inst.result = newValue (fn.valueTypes[id]);
+                remap[id] = inst.result;
+            }
+            destination.insts.push_back (inst);
+        }
+
+        const int one = emitConstI (setup.insts, 1);
+        const int next = newValue (YdspValueType::int32Type);
+        hot.insts.push_back ({ YdspIrOp::addI, next, other.induction, one });
+        hot.insts.push_back ({ YdspIrOp::movI, other.induction, next });
+        hot.term = YdspIrTerm::branch;
+        const int offset = static_cast<int> (fn.blocks.size());
+        other.headerBlock = loop.headerBlock + offset;
+        other.exitBlock = loop.exitBlock + offset;
+        hot.termTarget = other.headerBlock;
+        entry.term = YdspIrTerm::branchIf;
+        entry.termCond = condition;
+        entry.termTarget = offset;
+        entry.termTarget2 = 1;
+        auto exit = std::move (fn.blocks.back());
+        fn.blocks.back() = {};
+        fn.blocks.back().term = YdspIrTerm::branch;
+        fn.blocks.back().termTarget = other.exitBlock + 1;
+        fn.blocks.push_back (std::move (setup));
+        header.termCond = newValue (YdspValueType::boolType);
+        header.insts.front().result = header.termCond;
+        header.insts.front().a = other.induction;
+        header.termTarget += offset;
+        header.termTarget2 += offset;
+        fn.blocks.push_back (std::move (header));
+        for (int b = 2; b < bodyIndex; ++b)
+        {
+            auto prefix = fn.blocks[b];
+            if (prefix.termTarget >= 0)
+                prefix.termTarget += offset;
+            if (prefix.termTarget2 >= 0)
+                prefix.termTarget2 += offset;
+            fn.blocks.push_back (std::move (prefix));
+        }
+        fn.blocks.push_back (std::move (hot));
+        fn.blocks.push_back ({}); // widening adds its totals here, which the original loop must not reach
+        fn.blocks.push_back (std::move (exit));
+        other.id = static_cast<int> (fn.loops.size());
+        other.settledFallback = fn.blocks.front().termTarget2;
+        fn.loops.push_back (other);
         return true;
     }
 
@@ -1125,11 +1486,12 @@ private:
         return id;
     }
 
-    void rewrite (const YdspIrLoop& origLoop, int blockSizeVal)
+    void rewrite (const YdspIrLoop& origLoop, int blockSizeVal, bool movingControls = false)
     {
         const size_t n = nodes.size();
+        const int oldInt32Offset = fn.int32ArrayRegionOffset();
 
-        // Allocate scratch buffers (64 float32 elements each, 16-element aligned base).
+        // Align the first scratch buffer to 16 elements.
         if (fn.float32ArrayElements % 16 != 0)
             fn.float32ArrayElements += 16 - (fn.float32ArrayElements % 16);
 
@@ -1147,8 +1509,15 @@ private:
             fn.float32ArrayElements += chunkSize;
         }
 
-        // Preheader (block 0): compute chunkEnd, optional stream overlap guard, and pos = 0.
-        auto& preInsts = fn.blocks[0].insts;
+        // All array regions after f32 shift by the same aligned byte count.
+        const auto shift = static_cast<size_t> (fn.int32ArrayRegionOffset() - oldInt32Offset);
+        for (auto& slot : fn.persistentState)
+            if (slot.arraySize > 0 && slot.type != YdspValueType::float32Type)
+                slot.byteOffset += shift;
+
+        // Skip chunk setup and stream overlap checks when the controls have settled.
+        std::vector<YdspIrBlock> newBlocks;
+        auto& preInsts = movingControls ? newBlocks.emplace_back().insts : fn.blocks[0].insts;
         fn.blocks[0].term = YdspIrTerm::fallthrough;
         fn.blocks[0].termTarget = -1;
         fn.blocks[0].termTarget2 = -1;
@@ -1156,10 +1525,10 @@ private:
         const int zeroI = emitConstI (preInsts, 0);
         const int oneI = emitConstI (preInsts, 1);
         const int chunkConst = emitConstI (preInsts, chunkSize);
-        const int mask63 = emitConstI (preInsts, chunkSize - 1);
+        const int chunkMask = emitConstI (preInsts, chunkSize - 1);
 
         const int rem = newValue (YdspValueType::int32Type);
-        preInsts.push_back ({ YdspIrOp::andI, rem, blockSizeVal, mask63 });
+        preInsts.push_back ({ YdspIrOp::andI, rem, blockSizeVal, chunkMask });
 
         const int aligned = newValue (YdspValueType::int32Type);
         preInsts.push_back ({ YdspIrOp::subI, aligned, blockSizeVal, rem });
@@ -1218,7 +1587,7 @@ private:
                 return val;
             };
 
-            constexpr int64_t chunkBytes = static_cast<int64_t> (chunkSize) * 4;
+            const int64 chunkBytes = static_cast<int64> (chunkSize) * 4;
             const int zero64 = emitConstI (preInsts, 0, YdspValueType::int64Type);
             const int bias64 = emitConstI (preInsts, chunkBytes - 1, YdspValueType::int64Type);
             const int window64 = emitConstI (preInsts, 2 * chunkBytes - 1, YdspValueType::int64Type);
@@ -1262,11 +1631,10 @@ private:
         preInsts.push_back ({ YdspIrOp::movI, pos, zeroI });
 
         // Build replacement blocks starting at block index 1.
-        std::vector<YdspIrBlock> newBlocks;
         std::vector<YdspIrLoop> newLoops;
 
-        const int outerHeaderBlock = 1;
-        newBlocks.emplace_back(); // placeholder for outerHeader (block 1)
+        const int outerHeaderBlock = 1 + static_cast<int> (newBlocks.size());
+        newBlocks.emplace_back(); // placeholder for outerHeader
 
         newLoops.push_back ({ 0, outerHeaderBlock, -1, pos, { YdspLoopBoundKind::blockSize, 0 }, false });
 
@@ -1400,9 +1768,20 @@ private:
             addStageLoop (k0, insts);
         }
 
-        // ---- Stage 1 (stateful core loop) ----
+        // Stage 1 is the stateful core, stage 2 the optional stateless output loop.
+        for (int stage = 1; stage <= (useStage2 ? 2 : 1); ++stage)
         {
-            const int k1 = newValue (YdspValueType::int32Type);
+            const auto inStage = [&] (size_t i) -> bool
+            {
+                return stage == 1 ? ! inStage0[i] && ! inStage2[i] : inStage2[i];
+            };
+
+            const auto needsInputReload = [&] (size_t i)
+            {
+                return nodes[i].isLoadInput && ! inStage (i);
+            };
+
+            const int k = newValue (YdspValueType::int32Type);
             std::vector<YdspIrInst> insts;
             std::vector<int> valMap (n, -1);
 
@@ -1410,7 +1789,7 @@ private:
 
             for (size_t i = 0; i < n; ++i)
             {
-                if (inStage0[i] || inStage2[i])
+                if (! inStage (i))
                     continue;
 
                 if (nodes[i].isLoadInput || nodes[i].isStoreOutput)
@@ -1423,7 +1802,7 @@ private:
                 {
                     const int dep = nodes[i].opNode[operand];
 
-                    if (dep >= 0 && inStage0[static_cast<size_t> (dep)] && nodes[static_cast<size_t> (dep)].isLoadInput)
+                    if (dep >= 0 && needsInputReload (static_cast<size_t> (dep)))
                         needsStreamIdx = true;
                 }
             }
@@ -1433,165 +1812,73 @@ private:
             if (needsStreamIdx)
             {
                 streamIdx = newValue (YdspValueType::int32Type);
-                insts.push_back ({ YdspIrOp::addI, streamIdx, pos, k1 });
+                insts.push_back ({ YdspIrOp::addI, streamIdx, pos, k });
             }
 
-            // Load Stage 0 exports needed by Stage 1.
-            for (const int expIdx : stage0Exports)
-            {
-                bool usedInStage1 = false;
-
-                for (size_t i = 0; i < n && ! usedInStage1; ++i)
-                {
-                    if (inStage0[i] || inStage2[i])
-                        continue;
-
-                    for (int operand = 0; operand < 3; ++operand)
-                        if (nodes[i].opNode[operand] == expIdx)
-                            usedInStage1 = true;
-                }
-
-                if (usedInStage1)
-                {
-                    const int loaded = newValue (YdspValueType::float32Type);
-                    insts.push_back ({ YdspIrOp::loadStateArrayF, loaded, k1, -1, -1, scratchBase[static_cast<size_t> (expIdx)] });
-                    valMap[static_cast<size_t> (expIdx)] = loaded;
-                }
-            }
-
-            for (size_t i = 0; i < n; ++i)
-            {
-                if (inStage0[i] || inStage2[i])
-                    continue;
-
-                auto copy = nodes[i].inst;
-                copy.distributedStage = 1;
-
-                if (nodes[i].isLoadInput)
-                {
-                    copy.a = streamIdx;
-                }
-                else
-                {
-                    if (nodes[i].isStoreOutput)
-                        copy.a = streamIdx;
-
-                    for (int operand = 0; operand < 3; ++operand)
-                    {
-                        const int dep = nodes[i].opNode[operand];
-
-                        if (dep < 0)
-                            continue;
-
-                        const auto depIdx = static_cast<size_t> (dep);
-
-                        if (valMap[depIdx] < 0)
-                        {
-                            if (inStage0[depIdx] && nodes[depIdx].isLoadInput)
-                            {
-                                auto loadCopy = nodes[depIdx].inst;
-                                loadCopy.a = streamIdx;
-                                loadCopy.result = newValue (YdspValueType::float32Type);
-                                insts.push_back (loadCopy);
-                                valMap[depIdx] = loadCopy.result;
-                            }
-                            else
-                            {
-                                cloneConstantNode (dep, insts, valMap);
-                            }
-                        }
-
-                        setOperand (copy, operand, valMap[depIdx]);
-                    }
-                }
-
-                if (copy.result >= 0 && ! nodes[i].writesCarried)
-                    copy.result = newValue (fn.valueTypes[static_cast<size_t> (copy.result)]);
-
-                valMap[i] = copy.result;
-                insts.push_back (copy);
-
-                if (scratchBase[i] >= 0)
-                    insts.push_back ({ YdspIrOp::storeStateArrayF, -1, k1, copy.result, -1, scratchBase[i] });
-            }
-
-            addStageLoop (k1, insts);
-        }
-
-        // ---- Stage 2 (optional post-stateful stateless loop) ----
-        if (useStage2)
-        {
-            const int k2 = newValue (YdspValueType::int32Type);
-            std::vector<YdspIrInst> insts;
-            std::vector<int> valMap (n, -1);
-
-            bool needsStreamIdx = false;
-
-            for (size_t i = 0; i < n; ++i)
-            {
-                if (! inStage2[i])
-                    continue;
-
-                if (nodes[i].isLoadInput || nodes[i].isStoreOutput)
-                {
-                    needsStreamIdx = true;
-                    break;
-                }
-
-                for (int operand = 0; operand < 3; ++operand)
-                {
-                    const int dep = nodes[i].opNode[operand];
-
-                    if (dep >= 0 && ! inStage2[static_cast<size_t> (dep)] && nodes[static_cast<size_t> (dep)].isLoadInput)
-                        needsStreamIdx = true;
-                }
-            }
-
-            int streamIdx = -1;
-
-            if (needsStreamIdx)
-            {
-                streamIdx = newValue (YdspValueType::int32Type);
-                insts.push_back ({ YdspIrOp::addI, streamIdx, pos, k2 });
-            }
-
-            // Load Stage 0 exports needed by Stage 2, and Stage 2 imports from Stage 1.
-            for (const int expIdx : stage0Exports)
-            {
-                bool usedInStage2 = false;
-
-                for (size_t i = 0; i < n && ! usedInStage2; ++i)
-                {
-                    if (! inStage2[i])
-                        continue;
-
-                    for (int operand = 0; operand < 3; ++operand)
-                        if (nodes[i].opNode[operand] == expIdx)
-                            usedInStage2 = true;
-                }
-
-                if (usedInStage2)
-                {
-                    const int loaded = newValue (YdspValueType::float32Type);
-                    insts.push_back ({ YdspIrOp::loadStateArrayF, loaded, k2, -1, -1, scratchBase[static_cast<size_t> (expIdx)] });
-                    valMap[static_cast<size_t> (expIdx)] = loaded;
-                }
-            }
-
-            for (const int impIdx : stage2Imports)
+            const auto loadScratch = [&] (size_t index)
             {
                 const int loaded = newValue (YdspValueType::float32Type);
-                insts.push_back ({ YdspIrOp::loadStateArrayF, loaded, k2, -1, -1, scratchBase[static_cast<size_t> (impIdx)] });
-                valMap[static_cast<size_t> (impIdx)] = loaded;
+                insts.push_back ({ YdspIrOp::loadStateArrayF, loaded, k, -1, -1, scratchBase[index] });
+                valMap[index] = loaded;
+            };
+
+            for (const int expIdx : stage0Exports)
+            {
+                bool used = false;
+
+                for (size_t i = 0; i < n && ! used; ++i)
+                {
+                    if (! inStage (i))
+                        continue;
+
+                    for (int operand = 0; operand < 3; ++operand)
+                        if (nodes[i].opNode[operand] == expIdx)
+                            used = true;
+                }
+
+                if (used)
+                    loadScratch (static_cast<size_t> (expIdx));
             }
+
+            if (stage == 2)
+                for (const int impIdx : stage2Imports)
+                    loadScratch (static_cast<size_t> (impIdx));
+
+            const auto reloadInput = [&] (size_t index)
+            {
+                auto load = nodes[index].inst;
+                load.a = streamIdx;
+                load.result = newValue (YdspValueType::float32Type);
+                insts.push_back (load);
+                valMap[index] = load.result;
+            };
+
+            // The host may pass one buffer for an input and the output of the
+            // same index, so the reads left in this stage go before the write.
+            const auto reloadInputsBeforeStore = [&] (size_t store)
+            {
+                for (size_t i = store + 1; i < n; ++i)
+                {
+                    if (! inStage (i))
+                        continue;
+
+                    for (const int dep : nodes[i].opNode)
+                        if (dep >= 0 && valMap[static_cast<size_t> (dep)] < 0 && needsInputReload (static_cast<size_t> (dep))
+                            && nodes[static_cast<size_t> (dep)].inst.memIndex == nodes[store].inst.memIndex)
+                            reloadInput (static_cast<size_t> (dep));
+                }
+            };
 
             for (size_t i = 0; i < n; ++i)
             {
-                if (! inStage2[i])
+                if (! inStage (i))
                     continue;
 
+                if (nodes[i].isStoreOutput)
+                    reloadInputsBeforeStore (i);
+
                 auto copy = nodes[i].inst;
-                copy.distributedStage = 2;
+                copy.distributedStage = stage;
 
                 if (nodes[i].isLoadInput)
                 {
@@ -1613,18 +1900,10 @@ private:
 
                         if (valMap[depIdx] < 0)
                         {
-                            if (! inStage2[depIdx] && nodes[depIdx].isLoadInput)
-                            {
-                                auto loadCopy = nodes[depIdx].inst;
-                                loadCopy.a = streamIdx;
-                                loadCopy.result = newValue (YdspValueType::float32Type);
-                                insts.push_back (loadCopy);
-                                valMap[depIdx] = loadCopy.result;
-                            }
+                            if (needsInputReload (depIdx))
+                                reloadInput (depIdx);
                             else
-                            {
                                 cloneConstantNode (dep, insts, valMap);
-                            }
                         }
 
                         setOperand (copy, operand, valMap[depIdx]);
@@ -1636,9 +1915,12 @@ private:
 
                 valMap[i] = copy.result;
                 insts.push_back (copy);
+
+                if (stage == 1 && scratchBase[i] >= 0)
+                    insts.push_back ({ YdspIrOp::storeStateArrayF, -1, k, copy.result, -1, scratchBase[i] });
             }
 
-            addStageLoop (k2, insts);
+            addStageLoop (k, insts);
         }
 
         // ---- Outer latch ----
@@ -1661,7 +1943,7 @@ private:
         // Fill outerHeader now that tailPreheaderBlock is known.
         newLoops[0].exitBlock = tailPreheaderBlock;
         {
-            auto& outerHdr = newBlocks[0];
+            auto& outerHdr = newBlocks[outerHeaderBlock - 1];
             const int outerCond = newValue (YdspValueType::boolType);
             outerHdr.insts.push_back ({ YdspIrOp::ltI, outerCond, pos, effectiveEnd });
             outerHdr.term = YdspIrTerm::branchIf;
@@ -1683,12 +1965,6 @@ private:
             newBlocks.push_back (std::move (tailHdr));
 
             auto tailBdy = std::move (fn.blocks[2]);
-
-            // The remainder runs every stage in scalar form: each instruction is named
-            // after its stage, so the copy of a stage that gets widened can round like it.
-            for (size_t i = 0; i < n; ++i)
-                tailBdy.insts[nodes[i].bodyIndex].distributedStage = inStage0[i] ? 0 : inStage2[i] ? 2 : 1;
-
             tailBdy.term = YdspIrTerm::branch;
             tailBdy.termTarget = tailHeaderBlock;
             newBlocks.push_back (std::move (tailBdy));
@@ -1725,6 +2001,7 @@ private:
     }
 
     YdspIrFunction& fn;
+    const int vectorWidth;
     int numValues = 0;
 
     std::vector<bool> isCarried;
@@ -1743,7 +2020,7 @@ private:
 
 bool YdspOptimizer::distributeSampleLoop (YdspIrFunction& fn)
 {
-    return SampleLoopDistributor (fn).run();
+    return SampleLoopDistributor (fn, vectorWidth).run();
 }
 
 } // namespace yup

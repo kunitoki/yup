@@ -6,8 +6,10 @@ the realtime JIT-compiled audio DSP language of the
 
 Platform packages launch the bundled `yup_dsp_compiler`. During development, set
 `ydsp.server.path` to an absolute compiler path. The same binary supplies live
-diagnostics over stdio (`--lsp`) and owns playback (`run`); syntax highlighting
-remains available if the binary cannot be started.
+diagnostics, **Go to Symbol in Editor**, **Go to Definition** and **Find All
+References** over stdio (`--lsp`) and owns
+playback (`run`); syntax highlighting remains available if the binary cannot
+be started.
 
 YDSP is a small language for audio signal processing that compiles ahead of the
 audio callback into machine code (AsmJit x86-64/AArch64 or WebAssembly). It
@@ -25,9 +27,9 @@ sample-accurate events and statically bounded loops.
   - All primitive types (`float`, `float32`, `float64`, `int`, `int32`,
     `int64`, `bool`)
   - Builtin constants (`pi`, `e`, `sampleRate`,
-    `samplePeriod`, `blockSize`, `true`, `false`)
+    `samplePeriod`, `blockSize`, host transport values and availability flags, `true`, `false`)
   - Intrinsics (`sin`, `tanh`, `pow`, `smooth`, `clamp`, `fma`, `select`,
-    `mem`, …) and the seven event shapes
+    `mem`, …) and the built-in event shapes
   - Graph operators (`->`, `<:`, `:>`, `~`, `@`, `'`, `..`) and endpoint
     annotation blocks (`[[ name: "…", min: 0, max: 1 ]]`)
 - **Snippets** for processor / graph skeletons (both the `connection` block and
@@ -41,6 +43,16 @@ sample-accurate events and statically bounded loops.
   `yup_dsp_compiler run`, with hot reload of the entry file and everything it
   imports, a status-bar control and one pinned player per window
 - **Diagnostics** from `yup_dsp_compiler --lsp` over stdio
+- **Outline and Go to Symbol in Editor** (`Ctrl+Shift+O` or `Cmd+Shift+O`)
+  list declarations in the current `.ydsp` buffer, including processor and
+  graph endpoints, state, functions, graph nodes, constants and enum members.
+- **Go to Definition** (F12) for local names, graph nodes and endpoints, and
+  qualified imports. Navigation uses unsaved edits in both the current file
+  and open libraries. Project imports must be listed in `sources`.
+- **Find All References** (Shift+F12) searches project sources and open `.ydsp`
+  files using unsaved edits. Shadowed names and comments are excluded.
+  Both navigation commands narrow overloads by argument count and known
+  scalar types. Ambiguous calls appear under each matching overload.
 
 ## Installing
 

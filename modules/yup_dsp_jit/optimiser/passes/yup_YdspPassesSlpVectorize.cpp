@@ -162,6 +162,7 @@ int slpValueOperandCount (YdspIrOp op) noexcept
 bool isMemoryBarrierOp (YdspIrOp op) noexcept
 {
     return op == YdspIrOp::emitEvent
+        || isFourierTransform (op)
         || op == YdspIrOp::traceInt
         || op == YdspIrOp::traceFloat
         || op == YdspIrOp::traceCommit;
@@ -207,7 +208,6 @@ struct SlpMemAddr
 
     Kind kind = Kind::none;
     bool isStore = false;
-    bool isInput = false;
     YdspValueType elemType = YdspValueType::float32Type;
     int memIndex = -1;
     int baseReg = -1;
@@ -251,9 +251,7 @@ bool mayAliasMemory (const YdspIrFunction& fn, const SlpMemAddr& a, const SlpMem
 
     if (a.kind == SlpMemAddr::Kind::stream)
     {
-        if (a.isInput || b.isInput)
-            return false;
-
+        // The host may pass one buffer for input k and output k.
         if (a.memIndex != b.memIndex)
             return false;
 
@@ -387,7 +385,7 @@ struct SlpBlockContext
     std::vector<std::vector<uint64_t>> reach;
 
     std::vector<ExistingGather> existingGathers;
-    std::vector<std::pair<int, int>> existingSplats; // (scalarValue, vectorValue) when globalDefCount == 1
+    std::vector<std::pair<int, int>> existingSplats; // (scalarValue, vsplat instruction index) when globalDefCount == 1
     std::unordered_map<int, int> preheaderSplats;
 
     SlpBlockContext (YdspIrFunction& function, const SlpFunctionInfo& info, int bIdx, int width)
@@ -586,7 +584,6 @@ struct SlpBlockContext
 
             value = src;
             rDef = srcDef;
-            atInst = rDef >= 0 ? rDef : atInst;
         }
 
         return { value, rDef };
@@ -719,7 +716,6 @@ struct SlpBlockContext
         {
             addr.kind = SlpMemAddr::Kind::stream;
             addr.isStore = inst.op == YdspIrOp::storeOutput;
-            addr.isInput = inst.op == YdspIrOp::loadInput;
             const int valId = addr.isStore ? inst.b : inst.result;
             addr.elemType = (valId >= 0 && valId < numValues) ? fn.valueTypes[static_cast<size_t> (valId)] : YdspValueType::float32Type;
             addr.memIndex = inst.memIndex;
@@ -787,7 +783,7 @@ struct SlpBlockContext
             if (inst.op == YdspIrOp::vsplat && inst.result >= 0 && fn.laneCountOf (inst.result) == lanes
                 && inst.a >= 0 && inst.a < numValues && fnInfo.globalDefCount[static_cast<size_t> (inst.a)] == 1)
             {
-                existingSplats.emplace_back (inst.a, inst.result);
+                existingSplats.emplace_back (inst.a, i);
             }
 
             if (inst.op == YdspIrOp::vinsertF && inst.memIndex == lanes - 1 && inst.result >= 0
@@ -1056,6 +1052,16 @@ public:
         return finalizeAndCheckProfitability();
     }
 
+    bool buildForResults (const std::vector<int>& roots)
+    {
+        std::vector<int> scalars;
+        for (const int root : roots)
+            scalars.push_back (ctx.fn.blocks[ctx.blockIndex].insts[root].result);
+        tree.rootNode = buildNode (scalars, roots, YdspValueType::float32Type, 0);
+        return tree.rootNode >= 0 && tree.nodes[tree.rootNode].kind == SlpNodeKind::vectorOp
+            && finalizeAndCheckProfitability();
+    }
+
     bool buildForScatterMoves (const std::vector<int>& movInsts)
     {
         const auto& blockInsts = ctx.fn.blocks[static_cast<size_t> (ctx.blockIndex)].insts;
@@ -1227,8 +1233,8 @@ private:
         for (int k = 0; k < W; ++k)
         {
             const int d = defs[static_cast<size_t> (k)];
-            const auto [ua, da] = ctx.unwrapCopy (insts[static_cast<size_t> (d)].a, ctx.reachingDef[static_cast<size_t> (d)][0], d);
-            const auto [ub, db] = ctx.unwrapCopy (insts[static_cast<size_t> (d)].b, ctx.reachingDef[static_cast<size_t> (d)][1], d);
+            const auto [ua, da] = ctx.unwrapCopy (insts[static_cast<size_t> (d)].a, ctx.reachingDef[static_cast<size_t> (d)][0], ctx.numInsts);
+            const auto [ub, db] = ctx.unwrapCopy (insts[static_cast<size_t> (d)].b, ctx.reachingDef[static_cast<size_t> (d)][1], ctx.numInsts);
             opA[static_cast<size_t> (k)] = ua;
             defA[static_cast<size_t> (k)] = da;
             opB[static_cast<size_t> (k)] = ub;
@@ -1584,6 +1590,20 @@ private:
         std::set<std::pair<int, int>> hoistedSplats;
         std::unordered_set<int> absorbedMovInsts;
 
+        // Gathers, splats and leftover reduction leaves still read these scalars, listed by defining instruction.
+        std::unordered_set<int> scalarReads;
+
+        for (const auto& node : tree.nodes)
+        {
+            if (node.kind == SlpNodeKind::gather)
+                scalarReads.insert (node.gatherReachingDefs.begin(), node.gatherReachingDefs.end());
+            else if (node.kind == SlpNodeKind::splat)
+                scalarReads.insert (node.splatReachingDef);
+
+            for (const auto& leaf : node.remainingReduceLeaves)
+                scalarReads.insert (leaf.second);
+        }
+
         for (auto& node : tree.nodes)
         {
             if (node.kind == SlpNodeKind::splat)
@@ -1601,7 +1621,7 @@ private:
 
                     if (node.splatReachingDef < 0 && ctx.fnInfo.globalDefCount[static_cast<size_t> (node.splatScalar)] == 1)
                     {
-                        for (const auto& [sv, vv] : ctx.existingSplats)
+                        for (const auto& [sv, splatInst] : ctx.existingSplats)
                         {
                             if (sv == node.splatScalar)
                             {
@@ -1638,7 +1658,7 @@ private:
                             extUses.push_back (useInst);
                     }
 
-                    const bool liveOut = ctx.isLiveOutAfter (u);
+                    const bool liveOut = ctx.isLiveOutAfter (u) || scalarReads.count (u) != 0;
 
                     if (extUses.empty() && ! liveOut)
                         continue;
@@ -1753,10 +1773,12 @@ private:
                 if (absorbedMovInsts.count (sIdx) == 0)
                     newCost += 1; // vextractF for store operand
         }
-        else if (tree.isScatterMovSeed)
+        else if (tree.isScatterMovSeed && ctx.fn.packedFmaAvailable)
         {
-            oldCost += W;
-            newCost += W; // each movF replaced 1-for-1 by vextractF
+            // A scalar use can share the extraction with the state update. Keep the full
+            // margin in fast math, where the scalar chain can still contract to FMAs.
+            const auto& extracted = tree.nodes[static_cast<size_t> (tree.rootNode)].needsExtract;
+            newCost += ctx.fn.fastMath ? W : static_cast<int> (std::count (extracted.begin(), extracted.end(), false));
         }
 
         tree.oldCost = oldCost;
@@ -1850,8 +1872,10 @@ bool scheduleAndEmitTree (YdspIrFunction& fn,
     }
     else if (tree.isScatterMovSeed)
     {
+        const auto& extracted = tree.nodes[static_cast<size_t> (tree.rootNode)].needsExtract;
         for (int k = 0; k < W; ++k)
-            movRewrite[tree.scatterInsts[static_cast<size_t> (k)]] = { tree.rootNode, k };
+            if (! extracted[static_cast<size_t> (k)])
+                movRewrite[tree.scatterInsts[static_cast<size_t> (k)]] = { tree.rootNode, k };
     }
 
     for (size_t ni = 0; ni < tree.nodes.size(); ++ni)
@@ -1920,10 +1944,11 @@ bool scheduleAndEmitTree (YdspIrFunction& fn,
 
             if (node.splatReachingDef < 0 && fnInfo.globalDefCount[static_cast<size_t> (node.splatScalar)] == 1)
             {
-                for (const auto& [sv, vv] : ctx.existingSplats)
+                for (const auto& [sv, splatInst] : ctx.existingSplats)
                 {
                     if (sv == node.splatScalar)
                     {
+                        nodeToQ[ni] = instToQ[static_cast<size_t> (splatInst)];
                         alreadyInBlock = true;
                         break;
                     }
@@ -2148,11 +2173,11 @@ bool scheduleAndEmitTree (YdspIrFunction& fn,
 
             if (node.splatReachingDef < 0 && fnInfo.globalDefCount[static_cast<size_t> (node.splatScalar)] == 1)
             {
-                for (const auto& [sv, vv] : ctx.existingSplats)
+                for (const auto& [sv, splatInst] : ctx.existingSplats)
                 {
                     if (sv == node.splatScalar)
                     {
-                        nodeVecId[ni] = vv;
+                        nodeVecId[ni] = blockInsts[static_cast<size_t> (splatInst)].result;
                         break;
                     }
                 }
@@ -2339,6 +2364,14 @@ bool scheduleAndEmitTree (YdspIrFunction& fn,
 
                 vecInst.saturatingIntegerArithmetic = inst0.saturatingIntegerArithmetic;
                 vecInst.overflowFreeIntegerArithmetic = inst0.overflowFreeIntegerArithmetic;
+                vecInst.isContraction = inst0.isContraction;
+
+                for (const int packed : node.insts)
+                {
+                    vecInst.keepsSeparateRounding |= blockInsts[static_cast<size_t> (packed)].keepsSeparateRounding;
+                    vecInst.keepsOrder |= blockInsts[static_cast<size_t> (packed)].keepsOrder;
+                }
+
                 newInsts.push_back (vecInst);
 
                 for (int k = 0; k < W; ++k)
@@ -2484,8 +2517,7 @@ std::vector<std::pair<int, int>> buildStructuralBuckets (const SlpBlockContext& 
 bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
                                SlpFunctionInfo& fnInfo,
                                int blockIndex,
-                               int lanes,
-                               bool dryRunFirstOnly)
+                               int lanes)
 {
     bool changed = false;
 
@@ -2585,9 +2617,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                     if (builder.buildForContiguousStores (window))
                     {
-                        if (dryRunFirstOnly)
-                            return true;
-
                         if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                         {
                             stepChanged = true;
@@ -2663,9 +2692,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                         if (builder.buildForScatterStores (window))
                         {
-                            if (dryRunFirstOnly)
-                                return true;
-
                             if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                             {
                                 stepChanged = true;
@@ -2681,7 +2707,7 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
         }
 
         // 3. Horizontal addF reduction trees.
-        if (! stepChanged)
+        if (! stepChanged && fn.fastMath)
         {
             std::vector<bool> usedInParentAdd (static_cast<size_t> (N), false);
 
@@ -2710,7 +2736,7 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
             {
                 const auto& rootInst = block.insts[static_cast<size_t> (i)];
 
-                if (rootInst.op != YdspIrOp::addF || consumed[static_cast<size_t> (i)]
+                if (rootInst.op != YdspIrOp::addF || rootInst.keepsOrder || consumed[static_cast<size_t> (i)]
                     || usedInParentAdd[static_cast<size_t> (i)]
                     || rootInst.result < 0 || fn.valueTypes[static_cast<size_t> (rootInst.result)] != YdspValueType::float32Type
                     || fn.laneCountOf (rootInst.result) != 1)
@@ -2767,9 +2793,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                     if (builder.buildForReduction (i, internalAdds, window, remaining))
                     {
-                        if (dryRunFirstOnly)
-                            return true;
-
                         if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                         {
                             stepChanged = true;
@@ -2845,9 +2868,6 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                         if (builder.buildForScatterMoves (window))
                         {
-                            if (dryRunFirstOnly)
-                                return true;
-
                             if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
                             {
                                 stepChanged = true;
@@ -2858,6 +2878,54 @@ bool tryVectorizeBlockAtWidth (YdspIrFunction& fn,
 
                     if (stepChanged)
                         break;
+                }
+            }
+        }
+
+        // A serial consumer can hide independent coefficient chains from store seeds.
+        if (! stepChanged && fn.vectorized)
+        {
+            for (const auto& group : ctx.existingGathers)
+            {
+                if (block.insts[group.instIndex].op != YdspIrOp::vextractF || fnInfo.globalDefCount[group.vectorValue] != 1)
+                    continue;
+
+                std::vector<int> roots;
+                for (int extract : group.reachingDefs)
+                    for (const auto& [index, operand] : ctx.resultUsesInBlock[extract])
+                        if (operand == 1 && block.insts[index].op == YdspIrOp::divF)
+                        {
+                            roots.push_back (index);
+                            break;
+                        }
+                if (static_cast<int> (roots.size()) != lanes)
+                    continue;
+                for (int depth = 0; depth < 2; ++depth)
+                {
+                    std::vector<int> next;
+                    for (int root : roots)
+                    {
+                        const auto& uses = ctx.resultUsesInBlock[root];
+                        if (uses.size() != 1)
+                            break;
+                        const int index = uses.front().first;
+                        const auto op = block.insts[index].op;
+                        if ((op != YdspIrOp::minF && op != YdspIrOp::maxF && op != YdspIrOp::mulF)
+                            || (! next.empty() && block.insts[next.front()].op != op))
+                            break;
+                        next.push_back (index);
+                    }
+                    if (next.size() != roots.size())
+                        break;
+                    roots = std::move (next);
+                }
+                SlpTreeBuilder builder (ctx, consumed);
+                if (! ctx.areMutuallyIndependent (roots) || ! builder.buildForResults (roots))
+                    continue;
+                if (scheduleAndEmitTree (fn, fnInfo, ctx, builder.getTree(), consumed))
+                {
+                    stepChanged = true;
+                    break;
                 }
             }
         }
@@ -2911,15 +2979,10 @@ bool YdspOptimizer::slpVectorize (YdspIrFunction& fn)
     if (vectorWidth < 4 || fn.blocks.empty())
         return false;
 
-    int targetLanes = 0;
+    if (fn.vectorized && fn.vectorWidth != 4 && fn.vectorWidth != 8)
+        return false;
 
-    if (fn.vectorized)
-    {
-        if (fn.vectorWidth != 4 && fn.vectorWidth != 8)
-            return false;
-
-        targetLanes = fn.vectorWidth;
-    }
+    const int widestLanes = fn.vectorized ? fn.vectorWidth : (vectorWidth >= 8 ? 8 : 4);
 
     const auto types = resolveValueTypes (fn);
 
@@ -2930,33 +2993,12 @@ bool YdspOptimizer::slpVectorize (YdspIrFunction& fn)
 
     SlpFunctionInfo fnInfo (fn);
 
-    if (targetLanes == 0)
-    {
-        if (vectorWidth >= 8)
-        {
-            bool hasEightLaneTree = false;
-
-            for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
-            {
-                if (tryVectorizeBlockAtWidth (fn, fnInfo, b, 8, true))
-                {
-                    hasEightLaneTree = true;
-                    break;
-                }
-            }
-
-            targetLanes = hasEightLaneTree ? 8 : 4;
-        }
-        else
-        {
-            targetLanes = 4;
-        }
-    }
-
     bool changed = false;
 
+    // What cannot fill the widest registers still packs four at a time.
     for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
-        changed |= tryVectorizeBlockAtWidth (fn, fnInfo, b, targetLanes, false);
+        for (int lanes = widestLanes; lanes >= 4; lanes /= 2)
+            changed |= tryVectorizeBlockAtWidth (fn, fnInfo, b, lanes);
 
     if (changed)
     {
@@ -2965,6 +3007,246 @@ bool YdspOptimizer::slpVectorize (YdspIrFunction& fn)
     }
 
     return changed;
+}
+
+void YdspOptimizer::packStateSections (YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    if (! fn.isSampleMode || fn.isInit || fn.isEventHandler || fn.blocks.size() < 4 || fn.blocks[0].term != YdspIrTerm::fallthrough
+        || fn.blocks[1].term != YdspIrTerm::branchIf || fn.blocks[1].termTarget != 2
+        || fn.blocks[1].termTarget2 != static_cast<int> (fn.blocks.size()) - 1)
+        return;
+
+    for (size_t b = 2; b < fn.blocks.size(); ++b)
+        if (fn.blocks[b].termTarget == 0 || fn.blocks[b].termTarget2 == 0
+            || fn.blocks[b].termTarget == 2 || fn.blocks[b].termTarget2 == 2)
+            return;
+
+    const YdspValueUseCounts counts (fn);
+    std::vector<int> accesses (fn.float32Scalars);
+    for (const auto& block : fn.blocks)
+        for (const auto& op : block.insts)
+            if (op.op == Op::loadStateF || op.op == Op::storeStateF)
+            {
+                const int slot = op.op == Op::loadStateF ? op.a : op.memIndex;
+                if (slot < 0 || slot >= fn.float32Scalars || fn.laneCountOf (op.op == Op::loadStateF ? op.result : op.a) != 1)
+                    return;
+                ++accesses[slot];
+            }
+
+    auto& ops = fn.blocks[2].insts;
+    auto& entry = fn.blocks.front().insts;
+    auto& exit = fn.blocks.back().insts;
+    std::vector<int> def (fn.valueTypes.size(), -2);
+    for (const auto& op : entry)
+        if (op.result >= 0)
+            def[op.result] = -1;
+    for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+        if (ops[i].result >= 0)
+            def[ops[i].result] = i;
+
+    // A section owns two private states. Only move it across other
+    // independent sections, and only when all its inputs are available.
+    struct Section
+    {
+        int start, end;
+        bool packed = false;
+    };
+    std::vector<Section> sections;
+    for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+    {
+        if (ops[i].op != Op::loadStateF)
+            continue;
+        int slots[2] {};
+        int loads = 0, stores = 0;
+        for (int j = i; j < static_cast<int> (ops.size()) && j < i + 48; ++j)
+        {
+            const auto& op = ops[j];
+            if (op.keepsSeparateRounding || (op.result >= 0 && (! counts.definedOnce (op.result) || fn.laneCountOf (op.result) != 1
+                                   || fn.valueTypes[op.result] != YdspValueType::float32Type)))
+                break;
+            if (op.op == Op::loadStateF && loads < 2 && accesses[op.a] == 2)
+                slots[loads++] = op.a;
+            else if (op.op == Op::storeStateF && loads == 2 && op.memIndex == slots[stores]
+                     && def[op.a] >= i && ops[def[op.a]].op != Op::loadStateF)
+                ++stores;
+            else if (op.op != Op::addF && op.op != Op::subF && op.op != Op::mulF)
+                break;
+
+            const auto available = [&] (int v)
+            {
+                return v < 0 || (def[v] >= -1 && def[v] < j && counts.definedOnce (v)
+                                 && fn.valueTypes[v] == YdspValueType::float32Type && fn.laneCountOf (v) == 1);
+            };
+            if (op.op != Op::loadStateF && (! available (op.a) || ! available (op.b)))
+                break;
+            if (stores == 2)
+            {
+                if (j >= i + 12)
+                    sections.push_back ({ i, j });
+                i = j;
+                break;
+            }
+        }
+    }
+
+    fn.valueLanes.resize (fn.valueTypes.size(), 1);
+    const auto id = [&] (int lanes)
+    {
+        fn.valueTypes.push_back (YdspValueType::float32Type);
+        fn.valueLanes.push_back (lanes);
+        return static_cast<int> (fn.valueTypes.size()) - 1;
+    };
+    std::vector<YdspIrInst> out, writeback;
+    std::map<std::array<int, 4>, int> packs;
+    int cursor = 0;
+    for (auto& first : sections)
+    {
+        if (first.packed)
+        {
+            out.insert (out.end(), ops.begin() + cursor, ops.begin() + first.start);
+            cursor = first.end + 1;
+            continue;
+        }
+        Section* group[4] {};
+        int n = 0;
+        for (auto& s : sections)
+        {
+            if (s.packed || s.start < first.start || s.end - s.start != first.end - first.start)
+                continue;
+            bool same = true;
+            for (int k = 0; k <= s.end - s.start && same; ++k)
+            {
+                const auto& a = ops[first.start + k];
+                const auto& b = ops[s.start + k];
+                const auto matches = [&] (int x, int y)
+                {
+                    if (x < 0 || y < 0)
+                        return x == y;
+                    return def[x] < first.start ? def[y] < first.start
+                                                : def[x] - first.start == def[y] - s.start;
+                };
+                same = a.op == b.op
+                    && (a.op == Op::loadStateF || (matches (a.a, b.a) && matches (a.b, b.b)));
+            }
+            if (same)
+                group[n++] = &s;
+            if (n == 4)
+                break;
+        }
+        if (n < 2)
+            continue;
+
+        out.insert (out.end(), ops.begin() + cursor, ops.begin() + first.start);
+        cursor = first.end + 1;
+        std::vector<int> values (first.end - first.start + 1, -1);
+        int state[2] {}, loads = 0;
+        std::vector<YdspIrInst> updates;
+        for (int k = 0; k <= first.end - first.start; ++k)
+        {
+            const auto& op = ops[first.start + k];
+            const auto operand = [&] (int YdspIrInst::* field)
+            {
+                const int v = op.*field;
+                if (def[v] >= first.start)
+                    return values[def[v] - first.start];
+                std::array<int, 4> key { -1, -1, -1, -1 };
+                for (int lane = 0; lane < n; ++lane)
+                    key[lane] = ops[group[lane]->start + k].*field;
+
+                // Missing lanes sort before any value, so a shorter cascade can
+                // reuse a wider result with the same active lanes.
+                const auto matchingPack = [&] (int lanes)
+                {
+                    auto prefix = key;
+                    std::fill (prefix.begin() + lanes, prefix.end(), -1);
+                    const auto it = packs.lower_bound (prefix);
+                    return it != packs.end() && std::equal (key.begin(), key.begin() + lanes, it->first.begin()) ? it->second : -1;
+                };
+                if (const int r = matchingPack (n); r >= 0)
+                    return r;
+
+                if (std::all_of (key.begin(), key.begin() + n, [v] (int x) { return x == v; }))
+                {
+                    const int r = id (4);
+                    out.push_back ({ Op::vsplat, r, v });
+                    return packs[key] = r;
+                }
+                const bool invariant = std::all_of (key.begin(), key.begin() + n, [&] (int x) { return def[x] < 0; });
+                auto& target = invariant ? entry : out;
+                int r = n == 4 && ! invariant ? matchingPack (3) : -1;
+                for (int lane = r >= 0 ? 3 : 0; lane < n; ++lane)
+                {
+                    const int next = id (4);
+                    target.push_back ({ Op::vinsertF, next, r, key[lane], -1, lane });
+                    r = next;
+                }
+                return packs[key] = r;
+            };
+            if (op.op == Op::loadStateF)
+            {
+                int r = -1;
+                state[loads++] = k;
+                for (int lane = 0; lane < n; ++lane)
+                {
+                    const int scalar = id (1), next = id (4);
+                    entry.push_back ({ Op::loadStateF, scalar, ops[group[lane]->start + k].a });
+                    entry.push_back ({ Op::vinsertF, next, r, scalar, -1, lane });
+                    r = next;
+                }
+                values[k] = r;
+            }
+            else if (op.op == Op::storeStateF)
+            {
+                const int index = ops[first.start + state[0]].a == op.memIndex ? state[0] : state[1];
+                const int r = values[index];
+                const int next = operand (&YdspIrInst::a);
+                updates.push_back ({ Op::movF, r, next });
+                for (int lane = 0; lane < n; ++lane)
+                {
+                    const int scalar = id (1);
+                    writeback.push_back ({ Op::vextractF, scalar, r, -1, -1, lane });
+                    writeback.push_back ({ Op::storeStateF, -1, scalar, -1, -1, ops[group[lane]->start + index].a });
+                }
+            }
+            else
+            {
+                values[k] = id (4);
+                const bool swap = fn.fastMath && op.op == Op::mulF && def[op.a] < 0;
+                const int a = operand (swap ? &YdspIrInst::b : &YdspIrInst::a);
+                const int b = operand (swap ? &YdspIrInst::a : &YdspIrInst::b);
+                out.push_back ({ op.op, values[k], a, b });
+            }
+            if (op.result >= 0)
+            {
+                std::array<int, 4> key { -1, -1, -1, -1 };
+                for (int lane = 0; lane < n; ++lane)
+                {
+                    key[lane] = ops[group[lane]->start + k].result;
+                    out.push_back ({ Op::vextractF, ops[group[lane]->start + k].result, values[k], -1, -1, lane });
+                }
+                if (op.op != Op::loadStateF)
+                    packs[key] = values[k];
+            }
+        }
+        out.insert (out.end(), updates.begin(), updates.end());
+        for (int lane = 0; lane < n; ++lane)
+        {
+            auto* s = group[lane];
+            s->packed = true;
+            for (int j = s->start; j <= s->end; ++j)
+                if (ops[j].result >= 0)
+                    def[ops[j].result] = first.start;
+        }
+    }
+    if (writeback.empty())
+        return;
+    out.insert (out.end(), ops.begin() + cursor, ops.end());
+    ops = std::move (out);
+    exit.insert (exit.begin(), writeback.begin(), writeback.end());
+    fn.vectorized = true;
+    fn.vectorWidth = 4;
+    deadCodeElimination (fn);
 }
 
 } // namespace yup

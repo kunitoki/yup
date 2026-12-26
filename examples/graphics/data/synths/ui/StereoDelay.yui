@@ -1,0 +1,63 @@
+import "Controls.yui";
+
+palette Studio {
+    mode: dark;
+    colors: #0d1d2b, #78dafa, #a8b3bf, #f1f5fa, #26485d;
+    background: #0d1d2b;
+    surface: #162f40;
+    surfaceRaised: #26485d;
+    outline: #495364;
+    accent: #78dafa;
+    text: #f1f5fa;
+    textMuted: #a8b3bf;
+}
+
+component Taps : Component {
+    property amount: number = 0;
+    property alternating: boolean = false;
+}
+
+drawing Echo {
+    let slot: bounds.width / 12;
+    repeat i in 0 .. 12 {
+        let height: bounds.height * 0.45 * (i == 0 ? 1 : pow (amount, i));
+        let x: bounds.x + (i + 0.5) * slot;
+        let y: bounds.center.y;
+        line { from: point (x, y); to: point (x, y - height); stroke: palette.accent; strokeWidth: 5; visible: ! alternating || i % 2 == 0; }
+        line { from: point (x, y); to: point (x, y + height); stroke: palette.text; strokeWidth: 5; visible: ! alternating || i % 2 == 1; }
+    }
+    line { from: point (bounds.x, bounds.center.y); to: point (bounds.right, bounds.center.y); stroke: palette.outline; strokeWidth: 1; }
+}
+
+style { Taps { drawing: Echo; } }
+
+style {
+    Panel { palette: Studio; }
+}
+
+Panel {
+    product: "RELAY  /  L + R";
+    engine: "STEREO DELAY";
+    Rack {
+        Bank {
+            heading: "CLOCK";
+            Dial { id: fx_syncMode; caption: "Sync"; value <=> params.fx_syncMode; reading: display.fx_syncMode; }
+            Dial { id: fx_delayTimeMs; caption: "Time"; value <=> params.fx_delayTimeMs; reading: display.fx_delayTimeMs; enabled: params.fx_syncMode == 0; }
+            Dial { id: fx_syncNote; caption: "Division"; value <=> params.fx_syncNote; reading: display.fx_syncNote; enabled: params.fx_syncMode > 0; }
+            Dial { id: fx_tempo; caption: "Tempo"; value <=> params.fx_tempo; reading: display.fx_tempo; enabled: params.fx_syncMode > 0; }
+        }
+    }
+    Taps { amount: params.fx_feedback / 100; alternating: params.fx_pingPong > 0; preferredHeight: 68; }
+    Rack {
+        Bank {
+            heading: "REGENERATION";
+            Dial { id: fx_feedback; caption: "Feedback"; value <=> params.fx_feedback; reading: display.fx_feedback; }
+            Dial { id: fx_damping; caption: "Damping"; value <=> params.fx_damping; reading: display.fx_damping; }
+        }
+        Bank {
+            heading: "STEREO";
+            Dial { id: fx_pingPong; caption: "Ping pong"; value <=> params.fx_pingPong; reading: display.fx_pingPong; }
+            Dial { id: fx_mix; caption: "Mix"; value <=> params.fx_mix; reading: display.fx_mix; }
+        }
+    }
+}

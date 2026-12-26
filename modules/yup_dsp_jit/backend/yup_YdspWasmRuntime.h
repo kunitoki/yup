@@ -69,29 +69,14 @@ public:
     */
     static YdspWasmKernelHandle registerKernel (const uint8_t* bytes, size_t numBytes, String& errorMessage);
 
-    /** Invokes a registered kernel on the given context.
+    /** Checks every handle in the current realm before a block, without registering any. */
+    static bool beginBlock (const std::vector<YdspWasmKernelHandle>& kernelIds) noexcept;
 
-        The module is registered lazily in the calling realm on first use:
-        each JS realm (the main thread, or the audio-worklet Wasm Worker, which
-        has its own realm) instantiates its own copy from `bytes`, so the same
-        handle is valid on every thread that runs the graph. `bytes`/`numBytes`
-        must remain valid for the kernel's lifetime (the graph owns them).
-    
-        @param handle The kernel handle returned by `registerKernel`.
-        @param bytes The wasm module bytes (must remain valid for the kernel's lifetime).
-        @param numBytes The number of bytes in `bytes`.
-        @param ctx The kernel context to run the kernel on.
-    */
-    static void callKernel (YdspWasmKernelHandle handle, const uint8_t* bytes, size_t numBytes, YdspKernelContext* ctx);
+    /** Invokes an already registered kernel or event handler. Never compiles or logs. */
+    static void callKernel (YdspWasmKernelHandle handle, void* ctx) noexcept;
 
-    /** Invokes a registered event handler on the given context (see callKernel).
-    
-        @param handle The kernel handle returned by `registerKernel`.
-        @param bytes The wasm module bytes (must remain valid for the kernel's lifetime).
-        @param numBytes The number of bytes in `bytes`.
-        @param ctx The event context to run the handler on.
-    */
-    static void callEventHandler (YdspWasmKernelHandle handle, const uint8_t* bytes, size_t numBytes, YdspEventContext* ctx);
+    /** Returns whether a kernel trapped or was unavailable since beginBlock(). */
+    static bool blockFailed() noexcept;
 
     /** Releases a registered kernel in the calling realm.
     
@@ -102,15 +87,13 @@ public:
     /** Registers every kernel in `kernelIds`/`modules` in the calling realm.
         
         Call from a realm before it runs the graph - e.g. post a function to the
-        audio-worklet thread - to avoid the one-time instantiation cost on the
-        first audio block.
-
-        @warning This is only a performance hint for WASM, it is a no-op on native asmjit.
+        audio-worklet thread - outside the audio callback. Already registered
+        modules are reused. Returns the first registration error, if any.
 
         @param kernelIds The handles returned by `registerKernel` for each module.
         @param modules The wasm module bytes for each kernel (must remain valid for the kernel's lifetime).
     */
-    static void prewarmInCurrentRealm (const std::vector<YdspWasmKernelHandle>& kernelIds, const std::vector<std::vector<uint8_t>>& modules);
+    static Result prewarmInCurrentRealm (const std::vector<YdspWasmKernelHandle>& kernelIds, const std::vector<std::vector<uint8_t>>& modules);
 };
 
 //==============================================================================
@@ -150,14 +133,9 @@ public:
         `kernelId` is the unique per-kernel registry key: it is minted from a
         counter in the module's own memory, which every pthread worker shares,
         rather than a per-realm one, so no other graph, on this thread or any
-        other, can be holding the same key. `wasmModules` is the owning graph's
-        byte storage and `wasmIndex` the position of this kernel within it; the
-        bytes let other realms (e.g. the audio worklet) lazily instantiate
-        their own copy on first use. */
-    explicit YdspCompiledKernel (YdspWasmKernelHandle kernelId, const std::vector<std::vector<uint8_t>>* wasmModules, size_t wasmIndex) noexcept
+        other, can be holding the same key. */
+    explicit YdspCompiledKernel (YdspWasmKernelHandle kernelId) noexcept
         : kernelId (kernelId)
-        , wasmModules (wasmModules)
-        , wasmIndex (wasmIndex)
     {
     }
 #endif
@@ -179,7 +157,7 @@ public:
 #if YUP_WASM
         if (kernelId >= 0)
         {
-            YdspWasmRuntime::callKernel (kernelId, wasmBytes(), wasmSize(), ctx);
+            YdspWasmRuntime::callKernel (kernelId, ctx);
             return;
         }
 #endif
@@ -194,7 +172,7 @@ public:
 #if YUP_WASM
         if (kernelId >= 0)
         {
-            YdspWasmRuntime::callEventHandler (kernelId, wasmBytes(), wasmSize(), ctx);
+            YdspWasmRuntime::callKernel (kernelId, ctx);
             return;
         }
 #endif
@@ -204,26 +182,10 @@ public:
     }
 
 private:
-#if YUP_WASM
-    const uint8_t* wasmBytes() const noexcept
-    {
-        return wasmModules != nullptr && wasmIndex < wasmModules->size()
-            ? (*wasmModules)[wasmIndex].data()
-            : nullptr;
-    }
-
-    size_t wasmSize() const noexcept
-    {
-        return wasmModules != nullptr && wasmIndex < wasmModules->size()
-            ? (*wasmModules)[wasmIndex].size()
-            : 0;
-    }
-#endif
-
     void (*nativeFn) (void*) = nullptr;
+#if YUP_WASM
     YdspWasmKernelHandle kernelId = -1;
-    const std::vector<std::vector<uint8_t>>* wasmModules = nullptr;
-    size_t wasmIndex = 0;
+#endif
 };
 
 } // namespace yup

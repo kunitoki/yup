@@ -57,21 +57,38 @@ enum class YdspNativeTarget
 };
 
 //==============================================================================
+/** Loop transformation and instruction scheduling policy for optimized kernels.
+
+    Use `yup_dsp_compiler tune` offline to compare schedules on a deployment
+    CPU. Combine one instruction policy with any of the `separate`, `rolled`
+    and `samples` flags using `|`, e.g. `YdspLoopSchedule::mix2 | YdspLoopSchedule::rolled`.
+    None of these changes the math policy, ISA or baseline tier.
+*/
+enum class YdspLoopSchedule
+{
+    automatic, /**< Balance dependency latency and register pressure. */
+    natural,   /**< Keep the order produced by the preceding optimizations. */
+    latency,   /**< Schedule critical paths first, even under register pressure. */
+    pressure,  /**< Prefer instructions that release registers early. */
+    mix2,      /**< Schedule shared-input dot products in groups of two outputs. */
+    mix4,      /**< Schedule shared-input dot products in groups of four outputs. */
+
+    separate = 1 << 3, /**< Keep adjacent loops separate. */
+    rolled = 1 << 4,   /**< Keep bounded loops rolled, retaining SIMD. */
+    samples = 1 << 5   /**< Prefer sample SIMD to voice batching when the sample loop widened. */
+};
+
+YUP_DECLARE_SCOPED_ENUM_BITWISE_OPERATORS (YdspLoopSchedule)
+
+//==============================================================================
 /** Options controlling one YdspCompiler::compile() call.
 
-    The default is the host-selected `automatic` tier, with `fastMath` enabled:
-    native targets lower widened transcendentals to SLEEF's `u35` 4-lane set
-    and fused multiply-add contraction is allowed (scalar float32 values always
-    stay on the platform libm), as is reordering the additions of a contracted
-    chain and multiplying by the product of two factors that are fixed for the
-    block. The WebAssembly backend never widens
-    transcendentals (it does not link sleef_library), but it otherwise honors
-    `fastMath`: scalar float32 contraction is fused there too, and a target
-    without a fused multiply-add instruction (wasm included) expands the fused
-    op through the exact float64 sequence, so it rounds once and stays
-    bit-stable with the native default. Set `fastMath` to false for strict
-    1-ULP behavior: widened transcendentals then use SLEEF's `u10` tier on
-    native and nothing contracts or is reordered anywhere.
+    The default `automatic` tier enables `fastMath`. This permits inline
+    float32 approximations in scalar and SIMD code, reassociation of arithmetic
+    chains and, on targets with a fused multiply-add instruction, multiply-add
+    contraction. Set `fastMath` to false to disable these fast-math
+    transformations. Neither mode guarantees identical rounding across
+    instruction sets and math libraries.
 */
 struct YdspCompileOptions
 {
@@ -103,13 +120,21 @@ struct YdspCompileOptions
         The map must not be modified while compilation is in progress.
     */
     std::unordered_map<String, String> sourceOverrides;
+
+    /** Optionally inspects the resolved topology after successful semantic analysis,
+        before code generation. The graph and its pointers are borrowed only for
+        the duration of this synchronous call. Do not reenter the compiler. */
+    std::function<void (const YdspAnalyzedGraph&)> onGraphAnalyzed;
+
+    /** Pin a schedule chosen offline. Compilation and playback never run a benchmark. */
+    YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
 };
 
 //==============================================================================
-/** The native-code decisions made by the most recent compilation.
+/** The code generation decisions made by the most recent compilation.
 
-    The report is populated when YdspCompileOptions::emitOptimizationReport
-    is true. It records the target actually emitted after capability and
+    The report is populated when the compile or generation options enable
+    `emitOptimizationReport`. It records the target actually emitted after capability and
     profitability checks, rather than merely echoing the requested target.
 */
 struct YdspOptimizationReport
@@ -129,9 +154,23 @@ struct YdspOptimizationReport
     bool cacheHit = false;
     String cacheDecision;
     String benchmarkDecision;
+
+    /** Kernel, handler and graph structure for C11 generation only.
+        For live compilation use YdspAudioGraph::getExecutionReport() instead. */
+    YdspExecutionReport executionReport;
+
+    /** Schedule used for this compilation, before per-loop legality checks. */
+    YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
 };
 
 //==============================================================================
+/** Deployment target for generated C11, independent of the generator CPU. */
+enum class YdspGenerateTarget
+{
+    portable, /**< Four lanes using the C compiler's platform SIMD support. */
+    avx2      /**< Up to eight lanes. Requires x86-64 with AVX2, and FMA when built with -mfma or by MSVC. */
+};
+
 /** Options controlling one YdspCompiler::generateSource() call. */
 struct YdspGenerateOptions
 {
@@ -145,9 +184,9 @@ struct YdspGenerateOptions
     /** Emit bounded trace recording, as YdspCompileOptions::enableTracing. */
     bool enableTracing = false;
 
-    /** Whether loops calling a transcendental are given four lanes. Set it for
-        the targets the kernels are compiled with sleef_library for: those the
-        JIT runs on. Without it, they stay scalar, as in a WebAssembly build. */
+    /** Whether loops and voice batches may use four-lane transcendental math.
+        Enable this when the generated C will link sleef_library, regardless
+        of the platform running the generator. */
     bool vectorMath = true;
 
     /** Whether `#line` directives map the kernels to the statements of the
@@ -157,6 +196,17 @@ struct YdspGenerateOptions
     /** The path the kernels will be saved at, which the directives give to
         what belongs to no statement. Empty for the class name with `.c`. */
     String kernelSourcePath;
+
+    /** Populate YdspCompiler::getOptimizationReport() for this generation.
+        generatedCodeSize counts UTF-8 kernel source bytes, excluding the header. */
+    bool emitOptimizationReport = false;
+
+    /** Select the instruction set required by the generated kernels. There is
+        no runtime dispatch; use portable for mixed or unknown CPUs. */
+    YdspGenerateTarget target = YdspGenerateTarget::portable;
+
+    /** Pin the loop schedule for the generated kernels. Measure on the deployment CPU. */
+    YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
 };
 
 //==============================================================================

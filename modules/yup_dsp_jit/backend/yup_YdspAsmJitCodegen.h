@@ -137,6 +137,13 @@ protected:
         indexValue < 0, array element otherwise). */
     virtual YdspMem emitStateMem (YdspValueType type, int base, int indexValue) = 0;
 
+    /** Builds the effective address of a state-array element at a constant byte offset. */
+    virtual YdspMem emitArrayElementMem (int32_t offset, int accessBytes)
+    {
+        (void) accessBytes;
+        return memPtr (stateArraysReg, offset);
+    }
+
     /** Builds the effective address of a packed float32 state-array access.
 
         Separate from emitStateMem() because a 16-byte access cannot always use
@@ -294,6 +301,16 @@ protected:
         (YdspIrOp::vextractF). */
     virtual void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) = 0;
 
+    /** Four lanes of dst = the last lane of `before`, then the first three of
+        `src` (YdspIrOp::vslideF). */
+    virtual void emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src) = 0;
+
+    /** Selects the even or odd lanes of two consecutive vectors. */
+    virtual void emitDeinterleaveFloat (const YdspFp& dst, const YdspFp& low, const YdspFp& high, bool odd) = 0;
+
+    /** Interleaves the low or high halves of the even and odd channels. */
+    virtual void emitInterleaveFloat (const YdspFp& dst, const YdspFp& even, const YdspFp& odd, bool high) = 0;
+
     /** Reinterprets a scalar float32 register's bits as int32 (YdspIrOp::bitcastFtoI). */
     virtual void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) = 0;
 
@@ -302,7 +319,6 @@ protected:
 
     /** Adds a compile-time byte offset to a 64-bit GP pointer: dst = src + imm. */
     virtual void emitAddPointerImm (const YdspGp& dst, const YdspGp& src, int32_t imm) = 0;
-    virtual void roundFloat (const YdspFp& reg, int mode) = 0;
     virtual void intBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) = 0;
     virtual void emitSaturatingIntBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) = 0;
     YdspGp integerSaturationLimit (const YdspGp& a, const YdspGp& b, bool multiply);
@@ -323,6 +339,11 @@ protected:
         nothing else - so the matching emitSelect*OnFlags() can consume them
         directly instead of going through a 0/1 general-purpose register. */
     virtual void emitFloatCompareToFlags (const YdspFp& a, const YdspFp& b) = 0;
+    virtual YdspCond emitFloatPredicate (YdspCond cond, const YdspFp& a, const YdspFp& b)
+    {
+        emitFloatCompareToFlags (a, b);
+        return cond;
+    }
     virtual void emitIntCompareToFlags (const YdspGp& a, const YdspGp& b) = 0;
 
     /** dst = <flags match cond> ? whenTrue : whenFalse. Must be emitted
@@ -391,6 +412,9 @@ protected:
     // Shared helpers (architecture-independent)
 
     bool isVectorValue (int value) const noexcept;
+
+    /** The lanes of the vectors this instruction works on, or the active width if it has none. */
+    int vectorWidthOf (const YdspIrInst& inst) const noexcept;
     YdspFp newFpOfType (YdspValueType type, const char* name);
     asmjit::Reg newRegFor (const std::vector<YdspValueType>& types, const YdspIrInst& inst);
     YdspGp gp (int value) const;
@@ -402,8 +426,8 @@ protected:
     YdspMem vectorConstMem (uint32_t bits);
     YdspMem rampConstMem();
 
-    void computeLoopScopes (const YdspIrFunction& fn);
-    void prepareRampConsts (const YdspIrFunction& fn);
+    std::vector<bool> computeLoopScopes (const YdspIrFunction& fn);
+    void prepareRampConsts (const YdspIrFunction& fn, const std::vector<bool>& rampEligible);
 
     /** The channel pointer of a stream for an access in the given block. */
     YdspGp streamBase (int blockIndex, bool isInput, int slot) const;
@@ -536,6 +560,9 @@ protected:
     const YdspIrFunction* activeFn = nullptr;
 
     bool isEventHandler = false;
+
+    /** The width vectors are created and lowered at: the widest one of the
+        kernel, or that of the instruction while one is being emitted. */
     int activeVectorWidth = YdspVectorizer::vectorWidth;
 
     /** Scratch stack buffer (64 bytes) reused by every 4-lane SLEEF call site.
@@ -545,7 +572,7 @@ protected:
     YdspMem sleefScratch;
     bool sleefScratchReady = false;
 
-    YdspGp eventCtxReg;
+    YdspGp ctxReg;
 
     std::vector<int> paramOffsets;
     std::vector<int> paramOutOffsets;
@@ -569,7 +596,9 @@ protected:
     std::map<int, int64_t> integerCompareImmediates;
     std::set<int> elidedIntegerConstants;
     std::set<int> elidedFloatConstants;
+    std::map<int, int> unsignedConversionSources;
     std::set<YdspInstPosition> zeroVectorSplats;
+    std::map<int, std::pair<int, int>> packedGainLanes;
     std::map<YdspInstPosition, int> fusedProductSubtracts;
     std::set<YdspInstPosition> elidedNegations;
     std::map<YdspInstPosition, std::vector<int>> gatherChains; // last insert -> the scalar of each lane

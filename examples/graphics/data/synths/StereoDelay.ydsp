@@ -1,7 +1,7 @@
 /*
   A stereo delay whose two channels share one ring so ping-pong cross-feedback
   happens within the same sample. Delay time changes crossfade between two read
-  taps (equal-power) instead of zipper-clicking, feedback is damped by a one-pole
+  taps (constant gain) instead of zipper-clicking, feedback is damped by a one-pole
   low pass, and when tempo sync is on the delay time follows a note value at the
   set tempo.
 */
@@ -16,9 +16,9 @@ processor StereoDelayEffect {
     output stream outR;
 
     input parameter float delayTimeMs = 375.0 [[ name: "Delay Time", min: 10.0, max: 2000.0, unit: "ms" ]];
-    input parameter float feedback = 40.0 [[ name: "Feedback", min: 0.0, max: 95.0, unit: "%", smoothing: 0.05 ]];
-    input parameter float damping = 8000.0 [[ name: "Damping", min: 1000.0, max: 20000.0, unit: "Hz", smoothing: 0.05 ]];
-    input parameter float mix = 35.0 [[ name: "Mix", min: 0.0, max: 100.0, unit: "%", smoothing: 0.05 ]];
+    input parameter float feedback = 36.0 [[ name: "Feedback", min: 0.0, max: 95.0, unit: "%", smoothing: 0.05 ]];
+    input parameter float damping = 6800.0 [[ name: "Damping", min: 1000.0, max: 20000.0, unit: "Hz", smoothing: 0.05 ]];
+    input parameter float mix = 30.0 [[ name: "Mix", min: 0.0, max: 100.0, unit: "%", smoothing: 0.05 ]];
     input parameter float pingPong = 1.0 [[ name: "Ping Pong", min: 0.0, max: 1.0, values: { "Off", "On" } ]];
     input parameter float syncMode = 0.0 [[ name: "Tempo Sync", min: 0.0, max: 1.0, values: { "Off", "On" } ]];
     input parameter float syncNote = 2.0 [[ name: "Note Value", min: 0.0, max: 7.0, step: 1.0, values: { "1/16", "1/8", "Dotted 1/8", "1/4", "Dotted 1/4", "1/2", "3/4", "1 Bar" } ]];
@@ -79,9 +79,9 @@ processor StereoDelayEffect {
         float wetR = bufferR[readAR];
 
         if (crossfadeActive == 1) {
-            float angle = crossfadePos * pi * 0.5;
-            float gainA = cos (angle);
-            float gainB = sin (angle);
+            // Correlated taps must not boost the feedback loop during a sweep.
+            float gainB = 0.5 - 0.5 * cos (crossfadePos * pi);
+            float gainA = 1.0 - gainB;
 
             int readBL = writePos - tapB;
             if (readBL < 0) { readBL = readBL + 384000; }
@@ -111,23 +111,16 @@ processor StereoDelayEffect {
         dampL = dampL + dampCoeff * (wetL - dampL);
         dampR = dampR + dampCoeff * (wetR - dampR);
 
-        float fbL;
-        float fbR;
-        if (pingPong >= 0.5) {
-            fbL = dampR * fb;
-            fbR = dampL * fb;
-        } else {
-            fbL = dampL * fb;
-            fbR = dampR * fb;
-        }
+        float echoL = select (pingPong >= 0.5, dampR, dampL);
+        float echoR = select (pingPong >= 0.5, dampL, dampR);
 
-        bufferL[writePos] = inL + fbL;
-        bufferR[writePos] = inR + fbR;
+        bufferL[writePos] = inL + echoL * fb;
+        bufferR[writePos] = inR + echoR * fb;
         writePos = writePos + 1;
         if (writePos >= 384000) { writePos = 0; }
 
-        outL = inL * (1.0 - wet) + fbL * wet;
-        outR = inR * (1.0 - wet) + fbR * wet;
+        outL = inL * (1.0 - wet) + echoL * wet;
+        outR = inR * (1.0 - wet) + echoR * wet;
     }
 
     func noteBeats (index: int) : float {

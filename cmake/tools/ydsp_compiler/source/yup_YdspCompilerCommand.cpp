@@ -152,7 +152,7 @@ int runYdspCompilerCommand (int argc, char** argv)
         return 3;
     }
 
-    if (dependencyFile != File() && ! writeYdspDependencyFile (dependencyFile, output, input, compiler.getDiagnostics().getSourceIds()))
+    if (dependencyFile != File() && ! writeYdspDependencyFile (dependencyFile, output, input, compiler))
     {
         std::cerr << "Failed to write " << dependencyFile.getFullPathName().toStdString() << "\n";
         return 3;

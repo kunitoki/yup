@@ -80,7 +80,11 @@ private:
     void parseDeclare (YdspProgram& program);
     void parseImport (YdspProgram& program);
     void parseProgramConstant (YdspProgram& program);
+    String parseConstantName();
+    YdspEnumDecl parseEnum();
     std::unique_ptr<YdspProcessorDecl> parseProcessor();
+    template <typename Declaration>
+    void parseParameters (Declaration& declaration);
     std::unique_ptr<YdspGraphDecl> parseGraph();
 
     //==============================================================================
@@ -107,13 +111,15 @@ private:
     //==============================================================================
     // Graph body forms
 
+    YdspExprPtr parseGraphIndex();
+    String parseConnectionPath (StringRef what, YdspConnection::Indices& indices);
     void parseConnectionBlock (YdspGraphDecl& graph);
     void parseAlgebraDefinition (YdspGraphDecl& graph);
 
     //==============================================================================
     // Functions
 
-    YdspFuncDecl parseFunction();
+    void parseFunction (std::vector<YdspFuncDecl>& functions);
 
     //==============================================================================
     // Statements
@@ -125,7 +131,9 @@ private:
     YdspStmtPtr parseTraceStatement();
     YdspStmtPtr parseForStatement();
     YdspStmtPtr parseLocalDeclaration();
+    int parseVectorWidth (const YdspToken& type);
     YdspStmtPtr parseEmitStatement();
+    [[nodiscard]] bool callsFunction (const YdspExpr& expr) const;
     YdspStmtPtr parseAssignment();
     YdspStmtPtr parseReturnStatement();
 
@@ -149,6 +157,10 @@ private:
 
     //==============================================================================
 
+    String declarationTypeName;
+    String functionTypeName;
+    std::unordered_set<String> functionNames; // all that the source declares, wherever it does
+    bool parsingTupleFunction = false;
     std::vector<YdspToken> tokens;
     YdspDiagnostics& diagnostics;
     size_t index = 0;

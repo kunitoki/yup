@@ -7,6 +7,28 @@ of the compiler in the binary.
 
 **Module:** `yup_dsp_jit`, with the `yup_add_ydsp_patch` CMake function.
 
+When upgrading, check `yup_dsp_compiler --version` and [regenerate the C11
+kernels and metadata together](bundle-format.md#upgrading-bundles).
+`YdspPatch::fromGenerated` checks the generated header's kernel ABI at
+compile time. It cannot detect a stale `.c` file paired with a new header.
+
+Generated C11 calls `fft` and `ifft` through the kernel context. The graph
+prepares one `FFTProcessor<float>` per transform size per node, just as for
+live patches. No compiler or C++ FFT headers are needed in the C source.
+
+Set `YdspGenerateOptions::emitOptimizationReport` before generation, then read
+`compiler.getOptimizationReport().executionReport.getKernels()`. Each kernel
+reports a structural `iterationExpression`. Its `transforms` list gives each
+FFT's real sample count (`size`), direction (`inverse` is true for `ifft`)
+and enclosing loop expression (`1` outside loops). These expressions describe
+loop bounds, not measured call counts or processing time.
+
+The generation report also lists scheduled nodes and event handlers. An
+instantiated generated patch exposes node metadata and, after `prepare()`,
+[buffer sizes and queue limits](language.md#7-realtime-safety-and-the-execution-report).
+It does not embed optimizer IR: kernel and handler lists are empty at runtime
+and a graph with nodes cannot pass the IR safety check there.
+
 ## How it works
 
 ```mermaid
@@ -87,9 +109,43 @@ named after it. CMake stops when two patches share one.
 
 `YUP_DSP_JIT_ENABLE_COMPILER=0` builds `yup_dsp_jit` without the language, the
 optimizer, the JIT and bundles. `YdspPatch`, `YdspProcessor` and
-`YdspAudioGraph` remain, which is all a compiled patch needs. It is always 0 on
-iOS, where an application can't make code while running: compiled patches are
-how YDSP runs there.
+`YdspAudioGraph` remain, which is all a compiled patch needs. On iOS the module
+enforces `YUP_DSP_JIT_ENABLE_COMPILER=0`. Ship generated C there.
+
+### Could iOS run interpreted WebAssembly instead?
+
+**No-go for release.** An interpreter-only prototype using bundled, host-built
+kernels is plausible, but YDSP has no iOS Wasm runtime. The [WAMR 2.4.6 iOS configuration](https://github.com/bytecodealliance/wasm-micro-runtime/blob/WAMR-2.4.6/product-mini/platforms/ios/CMakeLists.txt)
+enables the interpreter with AOT and both JITs off. Keep those settings
+and exclude LLVM and `wamrc`. Avoiding [executable-memory restrictions](https://support.apple.com/guide/security/security-of-runtime-process-sec15bfe098e/web)
+does not establish App Store eligibility. Review [guideline 2.5.2](https://developer.apple.com/app-store/review/guidelines/#software-requirements)
+separately before considering downloaded or user-authored patches.
+
+The browser backend is not a drop-in replacement:
+
+- `YdspWasmCodegen` exports `ydsp_kernel(i32) -> void` for both processing and
+  events. The argument is a wasm32 context offset into shared `env.memory`
+  (1 to 65,536 pages, not a required 4 GiB allocation). Emscripten already
+  lives in that memory. An arm64 host cannot cast its pointers to `i32`.
+  Provide bounded linear memory, marshal both context layouts and nested
+  offsets for channels, state, parameters and samples, preserve state across
+  calls and copy results back. Account for transfers between kernel instances.
+- Replace the Emscripten registry with [WAMR embedding calls](https://github.com/bytecodealliance/wasm-micro-runtime/blob/WAMR-2.4.6/core/iwasm/include/wasm_export.h).
+  Bind the requested `env` math functions with matching `f32`/`f64` signatures
+  and bridge `ydspCommitOutputEvent` and `ydspTrace*` to bounded host queues.
+  [WAMR build options](https://github.com/bytecodealliance/wasm-micro-runtime/blob/WAMR-2.4.6/doc/build_wamr.md)
+  default shared memory off. Test the actual import or emit private memory;
+  start scalar, then check SIMD with the fast interpreter and SIMDe.
+
+No iOS size, memory, startup or callback measurements are available. Before
+reconsidering, compare signed Release builds against generated C on the oldest
+supported iPhone and a current device. Measure binary size delta, peak resident
+memory and cold load time. Instantiate and warm off the audio thread. At 48 kHz
+and 64/128 frames, stress a polyphonic patch with events and sample playback
+under sustained load. Verify sample and event parity, silence on traps, no
+callback allocations, locks or memory growth, and zero underruns. Record p99
+and worst callback times including copies; require headroom within the
+1.33/2.67 ms deadlines.
 
 ## Running a patch
 
@@ -122,16 +178,58 @@ events, MPE and latency behave as for a JIT-compiled patch.
 | `input event` endpoints | All receive the MIDI of the host. |
 | `output event` endpoints of the graph | The MIDI output, sample accurate. |
 | `input parameter` endpoints | Parameters, with their qualified name as ID: `cutoff` for one of the graph, `filter.cutoff` for one of a node. |
-| `output parameter` endpoints | Read-only meter parameters, from 0 to 1. |
+| `output parameter` endpoints | Read-only meter parameters, of any type but limited to 0 to 1. For other values read the graph: `processor.getGraph()->getIntOutputValue ("steps")`. |
+| [Host transport](language.md#host-transport) | Tempo, play/record/loop flags, loop points, meter, PPQ, bar start and timeline samples from `AudioProcessContext::playHead`, read once even across chunks. Check the `hostHas…` flags for missing data. |
+
+For mid-block changes call `YdspProcessor::processBlock (context, changes)`
+with a span of `YdspTransportChange` snapshots. Use strictly increasing
+offsets from the start of the entire callback. The processor rebases changes
+and carries the latest position across its internal chunks. Invalid changes
+silence the whole callback and clear MIDI.
+
+MIDI offsets also refer to the full callback. The processor reads the host
+buffer directly, even across chunks, and replaces its contents with the
+patch's output. For allocation-free MIDI storage, prepare for the largest
+callback and reserve `processor.getGraph()->getMidiOutputBufferSizeBytes()`
+bytes in the host `MidiBuffer` after successful preparation. A larger callback
+can accumulate more output than one prepared block and grow either buffer.
 
 A parameter takes its name from `name`, its range from `min`, `max` and `step`,
 its skew from `mid`, its unit from `unit`, and becomes an enumerated one with
 `values`. The parameters of a node are grouped under its name. Each gets a host
 ID hashed from its ID, so automation survives parameters being added or
 reordered; renaming one makes it another parameter.
+The processor sends up to 64 changed parameters per host callback. If it hits
+the limit, the next callback resumes at the next parameter so continuous
+automation cannot indefinitely delay later controls.
 
 Parameter values are sent to the patch at the start of each block, and are the
 state saved in a session. The latency of the patch is reported to the host.
+
+For a live patch, pass the graph returned by `YdspCompiler::compile` to
+`YdspProcessor` with `std::move`. The processor takes ownership of the graph,
+including any samples already bound to it.
+
+For either kind of patch, call `processor.bindSample (slot, buffer, sourceRate)`
+on the control thread with processing stopped. Start at slot zero and append
+without gaps, or replace an existing slot. The graph copies the audio, so you
+can release the buffer. Bind before `prepareToPlay()` or `flush()` if `init`
+reads the sample or its metadata. Both calls keep the bank. Saved processor
+state does not include samples, so bind them again for a new instance.
+For host-decoded audio, `processor.bindSample (slot, channels, frames, sourceRate)`
+accepts a span of channel pointers without requiring a file format library.
+
+For a complete example, build `examples/graphics/data/synths/samples/StereoSampler.ydsp`
+with `yup_add_ydsp_patch`. Bind a mono or stereo recording in slot zero before
+preparation. The patch duplicates mono input to both outputs. By default it
+plays once at the recording's original speed. Set `speed` to `2` to play an
+octave higher or `0` to hold the current frame. Set `loopStart` and `loopEnd`
+in integer source frames with `setIntParameter`. The prefix plays once, then
+the region repeats up to but excluding the end frame. Invalid regions play
+the recording once. For example,
+`[12000, 36000)` repeats half a second of a 48 kHz recording at normal speed.
+The example limits these controls to `2^24` frames so each integer is exactly
+representable by a float host parameter. See [prepared samples](language.md#prepared-samples).
 
 Without an editor of its own, a `YdspProcessor` opens the
 [generic editor](../audio-gui.md#generic-editor) when `yup_audio_gui` is part of
@@ -144,22 +242,36 @@ to `params.<id>`, meters included.
 The kernels are optimized twice. The YDSP optimizer does what it does for the
 JIT - it vectorizes loops, runs the voices of a bank together, fuses
 multiply-adds and removes the checks it can prove - and writes the result with
-SIMD intrinsics: SSE2, NEON or WebAssembly SIMD, four lanes on every target. The
+SIMD intrinsics: SSE2, NEON or WebAssembly SIMD, four lanes by default. The
 C compiler then optimizes that, whatever the configuration of the build: a Debug
 application runs the kernels it will ship.
 
-It is given no license to change a result. The kernels are compiled without
+For an x86-64 deployment with AVX2 and FMA, enable eight-lane loops and voice
+batches:
+
+```cmake
+yup_add_ydsp_patch (my_synth_patch PATCH "patch/MySynth.ydsp" C11_TARGET avx2)
+```
+
+This sets `generate --c11-target avx2` and compiles only the kernels with
+`-mavx2 -mfma`, or `/arch:AVX2` with MSVC. In C++, set
+`options.target = yup::YdspGenerateTarget::avx2` and supply the same flags when
+compiling the generated C. Compiled with `-mavx2` alone, it also runs on CPUs
+without FMA. The generator can run on any host. There is no runtime dispatch:
+keep `portable` for universal binaries or unknown CPUs.
+
+The C compiler is given no license to change a result. The kernels are compiled without
 contraction or fast math, and call the C library where the patch does: without
 fast math a `float` call is evaluated in `double` and rounded once, as the JIT
 does. A patch generated with `--no-fast-math` renders the samples of the JIT
 bit for bit. With
 fast math, the default, it does so on ARM; on x86-64 the JIT at four lanes has
-no fused multiply-add, so some samples round differently by one unit in the last
-place.
+no fused multiply-add, so some operations round differently by one unit in the
+last place, which a filter with feedback can amplify.
 
 | | JIT | Compiled |
 | --- | --- | --- |
-| Lanes | 4, or 8 with AVX2 | 4 |
+| Lanes | 4, or 8 with AVX2 | 4, or up to 8 with `C11_TARGET avx2` |
 | Transcendentals of a vectorized loop | `sleef_library` | `sleef_library`, and the C library on WebAssembly and iOS |
 | Optimized for | The CPU it runs on | The flags the application is built with |
 
@@ -182,9 +294,9 @@ generated code itself.
 
 ## Limits
 
-- Four lanes: an AVX2 host runs bank loops at half the width the JIT gives them.
-- The optimization report of a graph is empty: it describes decisions of the
-  compiler, which is not there.
+- The kernel and event handler lists of the generated graph's execution report
+  are empty at runtime. The compiler collects them only on request during
+  generation and does not export them.
 - Two patches generated as a class of the same name can't be linked in one
   binary.
 - With the Visual C++ compiler, Debug builds optimize the kernels through

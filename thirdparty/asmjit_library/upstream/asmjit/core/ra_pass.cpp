@@ -1669,13 +1669,14 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::bin_pack(RegGroup group) noexcept {
   // that must survive every per-sample call is left in a caller-saved one -
   // which then parks on the stack at each call. The order inside each group
   // stays priority-sorted, so this only changes which values claim the
-  // preserved pool, not how the pool is shared. Local change over upstream
-  // AsmJit.
+  // preserved pool, not how the pool is shared. A value of the highest weight
+  // keeps its place at the front: it must not spill in its loop for one that
+  // only crosses a call before that loop. Local change over upstream AsmJit.
   if (num_work_regs > 1) {
     size_t first = 0;
 
     for (size_t index = 0; index < num_work_regs; index++) {
-      if (!work_regs[index]->clobber_survival_mask()) {
+      if (!work_regs[index]->clobber_survival_mask() && work_regs[index]->virt_reg()->weight() < 255) {
         continue;
       }
 

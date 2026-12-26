@@ -157,6 +157,25 @@
         "app": "app",
         "graphics": "graphics"
       }
+    },
+    "yui_tooling": {
+      "paths": [
+        "^\\.github/workflows/yui_tooling\\.yml$",
+        "^cmake/tools/yui_tool/",
+        "^modules/yup_(audio_gui|data_model|gui|gui_code|gui_dialogs|gui_markup|gui_theme|gui_widgets|renderer)/"
+      ],
+      "tests": false,
+      "skip": ["^(cmake/tools/ydsp_compiler|tests)/"]
+    },
+    "ydsp_tooling": {
+      "owns": ["^cmake/tools/ydsp_compiler/tests/"],
+      "paths": [
+        "^\\.github/workflows/ydsp_tooling\\.yml$",
+        "^cmake/tools/ydsp_compiler/",
+        "^modules/yup_dsp_jit/(?!tools/vscode-ydsp/)"
+      ],
+      "tests": false,
+      "skip": ["^tests/"]
     }
   }
 }

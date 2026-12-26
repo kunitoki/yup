@@ -26,6 +26,15 @@ namespace
 {
 
 //==============================================================================
+uint32 allocateYdspHostID (StringRef name, std::unordered_set<uint32>& usedIDs)
+{
+    auto id = AudioParameter::makeHostParameterID (name);
+    while (! usedIDs.insert (id).second)
+        id = (id + 1) & AudioParameter::maximumHostParameterID;
+
+    return id;
+}
+
 AudioParameter::Ptr makeYdspParameter (const YdspParameterInfo& info, std::unordered_set<uint32>& hostParameterIDs)
 {
     const auto isBoolean = info.type == YdspElementType::boolean;
@@ -53,15 +62,10 @@ AudioParameter::Ptr makeYdspParameter (const YdspParameterInfo& info, std::unord
     if (const auto middle = static_cast<float> (info.midValue.value_or (info.minValue)); middle > minimum && middle < maximum)
         range.setSkewForCentre (middle);
 
-    // Two IDs hashing alike is unlikely: the one built later takes the next free ID
-    auto hostParameterID = AudioParameter::makeHostParameterID (info.name);
-    while (! hostParameterIDs.insert (hostParameterID).second)
-        hostParameterID = (hostParameterID + 1) & AudioParameter::maximumHostParameterID;
-
     AudioParameterBuilder builder;
     builder.withID (info.name)
         .withName (info.displayName.isNotEmpty() ? info.displayName : info.name)
-        .withHostID (hostParameterID)
+        .withHostID (allocateYdspHostID (info.name, hostParameterIDs))
         .withRange (range)
         .withDefault (jlimit (minimum, maximum, static_cast<float> (info.defaultValue)))
         .withModulePath (info.name.containsChar ('.') ? info.name.upToLastOccurrenceOf (".", false, false) : String())
@@ -91,14 +95,10 @@ AudioParameter::Ptr makeYdspParameter (const YdspParameterInfo& info, std::unord
 
 AudioParameter::Ptr makeYdspMeter (const String& name, std::unordered_set<uint32>& hostParameterIDs)
 {
-    auto hostParameterID = AudioParameter::makeHostParameterID (name);
-    while (! hostParameterIDs.insert (hostParameterID).second)
-        hostParameterID = (hostParameterID + 1) & AudioParameter::maximumHostParameterID;
-
     AudioParameterBuilder builder;
     builder.withID (name)
         .withName (name)
-        .withHostID (hostParameterID)
+        .withHostID (allocateYdspHostID (name, hostParameterIDs))
         .withRange (NormalisableRange<float> (0.0f, 1.0f))
         .withDefault (0.0f)
         .withModulePath (name.containsChar ('.') ? name.upToLastOccurrenceOf (".", false, false) : String())
@@ -114,15 +114,16 @@ AudioParameter::Ptr makeYdspMeter (const String& name, std::unordered_set<uint32
 class YdspProcessor::Engine
 {
 public:
-    Engine (const YdspPatch& patch, const String& nameToUse);
+    Engine (std::unique_ptr<YdspAudioGraph> graphToUse, const String& nameToUse);
 
     void prepare (double sampleRate, int maxBlockSizeToUse);
-    void process (AudioProcessContext<float>& context);
+    void process (AudioProcessContext<float>& context, Span<const YdspTransportChange> changes);
 
     String name;
     AudioBusLayout busLayout;
     std::vector<AudioParameter::Ptr> parameters;
     std::unique_ptr<YdspAudioGraph> graph; // null for a patch that failed to instantiate
+    bool isPrepared = false;
 
 private:
     // The queue of the graph takes a bounded number of values a block: the others wait for the next one
@@ -147,10 +148,11 @@ private:
     static Samples makeSamples (YdspElementType type, int numSamples);
 
     void sendParameters();
-    void render (AudioProcessContext<float>& context, int position, int numFrames, const MidiBuffer& midiInput);
+    YdspProcessResult render (AudioProcessContext<float>& context, const YdspAudioGraph::MidiWindow& window, YdspProcessRequest& request);
     void readMeters();
 
     std::vector<Input> inputs;
+    size_t nextInput = 0;
     std::vector<Meter> meters;
 
     // What a stream reads or writes when it is no float32 channel of the host: zeros, or its own type
@@ -159,20 +161,18 @@ private:
     std::vector<YdspOutputBuffer> outputViews;
     std::vector<const MidiBuffer*> eventInputs;
 
-    MidiBuffer chunkMidiInput, chunkMidiOutput, midiOutput;
+    bool floatOutputs = true;
+    MidiBuffer midiOutput;
+    std::vector<YdspTransportChange> chunkChanges;
     int maxBlockSize = 0;
-    bool isPrepared = false;
 };
 
 //==============================================================================
 
-YdspProcessor::Engine::Engine (const YdspPatch& patch, const String& nameToUse)
+YdspProcessor::Engine::Engine (std::unique_ptr<YdspAudioGraph> graphToUse, const String& nameToUse)
     : name (nameToUse)
+    , graph (std::move (graphToUse))
 {
-    // A patch that doesn't match its kernels has no graph: the processor renders silence
-    if (auto instantiated = patch.instantiate())
-        graph = std::move (instantiated).getValue();
-
     std::vector<AudioBus> inputBuses, outputBuses;
     std::unordered_set<uint32> hostParameterIDs;
 
@@ -191,8 +191,7 @@ YdspProcessor::Engine::Engine (const YdspPatch& patch, const String& nameToUse)
     if (numEventInputs > 0)
         inputBuses.emplace_back ("MIDI In", AudioBus::Type::Midi, AudioBus::Direction::Input, 0);
 
-    const auto& eventEdges = patch.description.eventEdges;
-    if (std::any_of (eventEdges.begin(), eventEdges.end(), [] (const auto& edge) { return edge.dstNode < 0; }))
+    if (graph != nullptr && graph->hasEventOutput())
         outputBuses.emplace_back ("MIDI Out", AudioBus::Type::Midi, AudioBus::Direction::Output, 0);
 
     busLayout = AudioBusLayout (std::move (inputBuses), std::move (outputBuses));
@@ -265,64 +264,120 @@ void YdspProcessor::Engine::prepare (double sampleRate, int maxBlockSizeToUse)
     for (size_t stream = 0; stream < outputViews.size(); ++stream)
         outputSamples.push_back (makeSamples (graph->getOutputStreamType (static_cast<int> (stream)), maxBlockSize));
 
-    const auto midiSize = jmax (size_t (2048), isPrepared ? graph->getMidiOutputBufferSizeBytes() : size_t (0));
-    chunkMidiInput.ensureSize (midiSize);
-    chunkMidiOutput.ensureSize (midiSize);
-    midiOutput.ensureSize (midiSize);
+    floatOutputs = std::all_of (outputSamples.begin(), outputSamples.end(), [] (const auto& samples)
+    {
+        return std::holds_alternative<std::vector<float>> (samples);
+    });
+
+    if (isPrepared && graph->hasEventOutput())
+        midiOutput.ensureSize (jmax (size_t (2048), graph->getMidiOutputBufferSizeBytes()));
+
+    chunkChanges.reserve (static_cast<size_t> (maxBlockSize));
 
     // The values the graph had are sent again, whatever preparing it did with them
+    nextInput = 0;
     for (auto& input : inputs)
         input.sentValue = std::numeric_limits<float>::quiet_NaN();
 }
 
-void YdspProcessor::Engine::process (AudioProcessContext<float>& context)
+void YdspProcessor::Engine::process (AudioProcessContext<float>& context, Span<const YdspTransportChange> changes)
 {
     const auto numSamples = context.audio.getNumSamples();
 
-    if (! isPrepared)
+    const auto discardBlock = [&]
     {
         context.audio.clear();
+        for (const auto& bus : context.outputs)
+            for (int channel = 0; channel < bus.getNumChannels(); ++channel)
+                if (auto* data = bus.getWritePointer (channel))
+                    std::fill_n (data, numSamples, 0.0f);
+
         context.midi.clear();
-        return;
-    }
+    };
+
+    if (! isPrepared || ! detail::validTransportChanges (changes, numSamples))
+        return discardBlock();
 
     sendParameters();
     midiOutput.clear();
 
+    const auto transport = context.playHead != nullptr ? context.playHead->getPosition() : std::nullopt;
+    const auto* snapshot = transport ? &*transport : nullptr;
+    int origin = 0;
+    size_t cursor = 0;
+    const bool chunked = numSamples > maxBlockSize;
+    const bool hasMidi = ! eventInputs.empty() && ! context.midi.isEmpty();
+    auto midi = chunked && hasMidi ? context.midi.findNextSamplePosition (0) : context.midi.end();
+    if (! chunked && hasMidi)
+        std::fill (eventInputs.begin(), eventInputs.end(), &context.midi);
+
     // A block longer than the one prepared for is rendered in chunks, each with its own events
-    for (int position = 0; position < numSamples; position += maxBlockSize)
+    for (int position = 0; position < numSamples;)
     {
         const auto numFrames = jmin (numSamples - position, maxBlockSize);
-        const bool isWholeBlock = numFrames == numSamples;
+        YdspProcessRequest request;
+        request.numSamples = numFrames;
+        request.transport = snapshot;
+        request.transportSampleOffset = position - origin;
+        request.transportChanges = changes;
+        request.midiOut = graph->hasEventOutput() ? &midiOutput : nullptr;
 
-        if (! isWholeBlock)
+        YdspAudioGraph::MidiWindow window;
+        if (chunked)
         {
-            chunkMidiInput.clear();
-            chunkMidiInput.addEvents (context.midi, position, numFrames, -position);
+            window.origin = position;
+            window.first = midi;
+            while (midi != context.midi.end() && (*midi).samplePosition < position + numFrames)
+                ++midi;
+            window.last = midi;
+
+            chunkChanges.clear();
+            while (cursor < changes.size() && changes[cursor].sampleOffset < position + numFrames)
+            {
+                const auto& change = changes[cursor++];
+                snapshot = change.position;
+                origin = change.sampleOffset;
+                chunkChanges.push_back ({ origin - position, snapshot });
+            }
+            request.transportChanges = chunkChanges;
+        }
+        else if (hasMidi)
+        {
+            request.eventInputs = eventInputs;
         }
 
-        render (context, position, numFrames, isWholeBlock ? context.midi : chunkMidiInput);
-        midiOutput.addEvents (chunkMidiOutput, 0, numFrames, position);
+        if (const auto result = render (context, window, request); result != YdspProcessResult::ok)
+        {
+            if (result == YdspProcessResult::kernelFailed)
+                isPrepared = false;
+
+            return discardBlock();
+        }
+
+        position += numFrames;
     }
 
     readMeters();
 
     context.midi.clear();
-    context.midi.addEvents (midiOutput, 0, numSamples, 0);
+    // Keep both buffers' prepared capacity; swapping would hand our storage to the host.
+    if (! midiOutput.isEmpty())
+        context.midi.data.addArray (midiOutput.data.begin(), midiOutput.data.size());
 }
 
 void YdspProcessor::Engine::sendParameters()
 {
     int numSent = 0;
 
-    for (auto& input : inputs)
+    for (size_t remaining = inputs.size(); remaining != 0; --remaining)
     {
+        auto& input = inputs[nextInput];
+        if (++nextInput == inputs.size())
+            nextInput = 0;
+
         const auto value = input.parameter->getValue();
         if (value == input.sentValue)
             continue;
-
-        if (++numSent > maxParameterUpdatesPerBlock)
-            break;
 
         switch (input.type)
         {
@@ -342,11 +397,15 @@ void YdspProcessor::Engine::sendParameters()
         }
 
         input.sentValue = value;
+        if (++numSent == maxParameterUpdatesPerBlock)
+            break;
     }
 }
 
-void YdspProcessor::Engine::render (AudioProcessContext<float>& context, int position, int numFrames, const MidiBuffer& midiInput)
+YdspProcessResult YdspProcessor::Engine::render (AudioProcessContext<float>& context, const YdspAudioGraph::MidiWindow& window, YdspProcessRequest& request)
 {
+    const auto position = window.origin;
+    const auto numFrames = request.numSamples;
     const auto frames = static_cast<size_t> (numFrames);
 
     // A bus is read from its view when the host gives them, and from the flat buffer otherwise
@@ -408,24 +467,15 @@ void YdspProcessor::Engine::render (AudioProcessContext<float>& context, int pos
             outputViews[stream] = Span<int64_t> (longIntegers->data(), frames);
     }
 
-    std::fill (eventInputs.begin(), eventInputs.end(), &midiInput);
-    chunkMidiOutput.clear();
-
-    YdspProcessRequest request;
-    request.numSamples = numFrames;
-    request.midiOut = &chunkMidiOutput;
-
     if (! inputViews.empty())
         request.inputs = Span<const YdspInputBuffer> (inputViews.data(), inputViews.size());
 
     if (! outputViews.empty())
         request.outputs = Span<YdspOutputBuffer> (outputViews.data(), outputViews.size());
 
-    if (! eventInputs.empty())
-        request.eventInputs = Span<const MidiBuffer*> (eventInputs.data(), eventInputs.size());
-
-    const auto rendered = graph->process (request) == YdspProcessResult::ok;
-    jassert (rendered);
+    const auto result = graph->processInternal (request, window);
+    if (result != YdspProcessResult::ok || floatOutputs)
+        return result;
 
     for (size_t stream = 0; stream < outputViews.size(); ++stream)
     {
@@ -433,11 +483,7 @@ void YdspProcessor::Engine::render (AudioProcessContext<float>& context, int pos
         if (destination == nullptr)
             continue;
 
-        if (! rendered)
-        {
-            std::fill (destination, destination + frames, 0.0f);
-        }
-        else if (const auto* doubles = std::get_if<std::vector<double>> (&outputSamples[stream]))
+        if (const auto* doubles = std::get_if<std::vector<double>> (&outputSamples[stream]))
         {
             for (size_t frame = 0; frame < frames; ++frame)
                 destination[frame] = static_cast<float> ((*doubles)[frame]);
@@ -447,6 +493,8 @@ void YdspProcessor::Engine::render (AudioProcessContext<float>& context, int pos
             std::fill (destination, destination + frames, 0.0f);
         }
     }
+
+    return result;
 }
 
 void YdspProcessor::Engine::readMeters()
@@ -469,7 +517,12 @@ void YdspProcessor::Engine::readMeters()
 //==============================================================================
 
 YdspProcessor::YdspProcessor (const YdspPatch& patch, const String& name)
-    : YdspProcessor (std::make_unique<Engine> (patch, name))
+    : YdspProcessor (patch.instantiate().valueOr (nullptr), name)
+{
+}
+
+YdspProcessor::YdspProcessor (std::unique_ptr<YdspAudioGraph> graph, const String& name)
+    : YdspProcessor (std::make_unique<Engine> (std::move (graph), name))
 {
 }
 
@@ -490,6 +543,26 @@ const YdspAudioGraph* YdspProcessor::getGraph() const noexcept
     return engine->graph.get();
 }
 
+bool YdspProcessor::transferPersistentStateFrom (const YdspProcessor& source) noexcept
+{
+    return engine->isPrepared && source.engine->isPrepared
+        && engine->graph->transferPersistentStateFrom (*source.engine->graph);
+}
+
+Result YdspProcessor::bindSample (int slot, const AudioBuffer<float>& source, double sourceRate)
+{
+    return bindSample (slot, { source.getArrayOfReadPointers(), static_cast<size_t> (source.getNumChannels()) },
+                       source.getNumSamples(), sourceRate);
+}
+
+Result YdspProcessor::bindSample (int slot, std::span<const float* const> channels, int frames, double sourceRate)
+{
+    if (engine->graph == nullptr)
+        return Result::fail ("Cannot bind a sample without a YDSP graph");
+
+    return engine->graph->bindSample (slot, channels, frames, sourceRate);
+}
+
 //==============================================================================
 
 void YdspProcessor::prepareToPlay (const AudioSpec& spec)
@@ -503,7 +576,12 @@ void YdspProcessor::releaseResources()
 
 void YdspProcessor::processBlock (AudioProcessContext<float>& context)
 {
-    engine->process (context);
+    engine->process (context, {});
+}
+
+void YdspProcessor::processBlock (AudioProcessContext<float>& context, Span<const YdspTransportChange> changes)
+{
+    engine->process (context, changes);
 }
 
 void YdspProcessor::flush()

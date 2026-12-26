@@ -34,6 +34,10 @@
 #include <yup_audio_gui/yup_audio_gui.h>
 #endif
 
+#if YUP_DSP_JIT_ENABLE_COMPILER
+#include <yup_module_resources/yup_dsp_jit.h>
+#endif
+
 //==============================================================================
 
 #if YUP_EMSCRIPTEN

@@ -1,0 +1,48 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Finite inputs and representable intermediates only. No clipping or rounding.
+// Equal temperament, including fractional pitches. Hz must be positive.
+func midiToHz<T> (pitch: T): T {
+    return T (440) * pow (T (2), (pitch - T (69)) / T (12));
+}
+
+func hzToMidi<T> (hz: T): T {
+    return T (69) + T (12) * log (hz / T (440)) / log (T (2));
+}
+
+// Amplitude ratios, not power. The logarithm requires a positive ratio.
+func dbToAmplitude<T> (db: T): T {
+    return pow (T (10), db / T (20));
+}
+
+func amplitudeToDb<T> (amplitude: T): T {
+    return T (20) * log10 (amplitude);
+}
+
+// Signed offsets at a positive rate in Hz. Fractional samples are preserved.
+func secondsToSamples<T> (seconds: T, rate: T): T {
+    return seconds * rate;
+}
+
+func samplesToSeconds<T> (samples: T, rate: T): T {
+    return samples / rate;
+}

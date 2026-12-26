@@ -138,13 +138,8 @@ public:
     {
         const auto id = dst >= 0 ? dst : newValue (type, lanes);
         out.push_back ({ op, id, a, b });
-        out.back().keepsSeparateRounding = keepsSeparateRounding && (op == YdspIrOp::addF || op == YdspIrOp::subF);
         return id;
     }
-
-    /** Set while lowering the scalar twin of a lane that rounds twice: the adds
-        of its polynomial then stay apart from their multiplies too. */
-    bool keepsSeparateRounding = false;
 
     int emitTernary (YdspIrOp op, YdspValueType type, int a, int b, int c, int lanes, int dst = -1)
     {
@@ -198,28 +193,31 @@ public:
 
     //==============================================================================
 
+    int multiplyAdd (int a, int b, int c, int lanes)
+    {
+        if (! fn.fastMath && fn.packedFmaAvailable)
+            return emitTernary (YdspIrOp::fmaF, YdspValueType::float32Type, a, b, c, lanes);
+        return addF (c, mulF (a, b, lanes), lanes);
+    }
+
     void lowerTanh (int x, int lanes, int dst)
     {
-        // Hybrid <= 1 ULP across float32:
-        //   |x| <= 0.625: ax - (ax * x^2) * P(x^2) / Q(x^2) (Pade [7/6])
-        //   |x| >  0.625: 1 - 2 / (exp(2 * min(|x|, 9.5)) + 1)
-        // Sign bit is reapplied at the end so -0.0 and NaN propagate cleanly.
         const auto ax = absF (x, lanes);
         const auto x2 = mulF (x, x, lanes);
 
-        auto p = addF (constF (2772.0f, lanes), mulF (constF (27.0f, lanes), x2, lanes), lanes);
-        p = addF (constF (45045.0f, lanes), mulF (x2, p, lanes), lanes);
-
-        auto q = addF (constF (3150.0f, lanes), mulF (constF (28.0f, lanes), x2, lanes), lanes);
-        q = addF (constF (62370.0f, lanes), mulF (x2, q, lanes), lanes);
-        q = addF (constF (135135.0f, lanes), mulF (x2, q, lanes), lanes);
-
-        const auto corr = mulF (mulF (ax, x2, lanes), divF (p, q, lanes), lanes);
-        const auto smallMag = subF (ax, corr, lanes);
+        // Interpolate (tanh(x) - x) / x^3 at six Chebyshev nodes in x^2 on
+        // [0, (5/8)^2]. Only the large-argument path needs a division.
+        auto p = constF (0.0022927448162f, lanes);
+        for (const float c : { -0.0083439455158f, 0.021768918651f, -0.053959259577f, 0.13333303557f, -0.33333333172f })
+            p = multiplyAdd (x2, p, constF (c, lanes), lanes);
+        const auto smallMag = multiplyAdd (mulF (ax, x2, lanes), p, ax, lanes);
 
         const auto useExp = cmpF (YdspIrOp::gtF, ax, constF (0.625f, lanes), lanes);
         const auto clampedAx = minF (ax, constF (9.5f, lanes), lanes);
-        const auto exp2x = emitExpCore (mulF (constF (2.0f, lanes), clampedAx, lanes), lanes);
+        // The clamped argument is in [0, 19], so neither the exponent nor the result needs clipping.
+        constexpr double octaves = 2.0 / MathConstants<double>::ln2;
+        const auto k = rintF (mulF (clampedAx, constF (static_cast<float> (octaves), lanes), lanes), lanes);
+        const auto exp2x = emitExp2 (k, subtractOctaves (clampedAx, k, octaves, lanes), octaves, lanes);
         const auto one = constF (1.0f, lanes);
         const auto largeMag = subF (one, divF (constF (2.0f, lanes), addF (exp2x, one, lanes), lanes), lanes);
 
@@ -229,44 +227,102 @@ public:
         emitBitcastItoF (orI (emitBitcastFtoI (mag, lanes), signBit, lanes), lanes, dst);
     }
 
-    void lowerSinCos (int x, bool isCos, int lanes, int dst, bool highPrecision = false)
+    struct SinCosPair
     {
-        // Quadrant reduction modulo pi/2 using 3-part Cody-Waite constants
-        // (12-bit hi/mid are exact products up to |k| <= 4096).
-        const auto k = rintF (mulF (x, constF (0.63661977236758134308f, lanes), lanes), lanes);
+        int input = -1;
+        int quadrant = -1;
+        int odd = -1;
+        int sine = -1;
+        int cosine = -1;
+    };
 
-        auto r = subF (x, mulF (k, constF (1.5703125f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (4.837512969970703e-4f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (7.549789948768648e-8f, lanes), lanes), lanes);
+    SinCosPair scalarPair, vectorPair;
 
+    void invalidateSinCos (int result)
+    {
+        if (scalarPair.input == result)
+            scalarPair.input = -1;
+        if (vectorPair.input == result)
+            vectorPair.input = -1;
+    }
+
+    std::pair<int, int> reduceAngle (int x, int lanes, float scale)
+    {
+        // Cody-Waite reduction by pi/2 or pi. Scaling by two is exact.
+        const auto k = rintF (mulF (x, constF (0.63661977236758134308f / scale, lanes), lanes), lanes);
+        const bool fused = ! fn.fastMath && fn.packedFmaAvailable;
+        const auto subtract = [&] (int v, float part)
+        {
+            const auto c = constF (part * scale, lanes);
+            if (fused)
+                return emitTernary (YdspIrOp::fmsubF, YdspValueType::float32Type, k, c, v, lanes);
+            return subF (v, mulF (k, c, lanes), lanes);
+        };
+
+        const auto r = fused ? subtract (x, 1.5707962512969970703125f)
+                             : subtract (subtract (x, 1.5703125f), 4.837512969970703e-4f);
+        constexpr double tail = 7.549789954891882e-8;
+        if (fn.fastMath)
+            return { k, subtract (r, static_cast<float> (tail)) };
+
+        // Keep the residual near zeros of sin/cos. Without FMA, k * middle must be exact for |k| <= 81.
+        const auto middle = fused ? static_cast<float> (tail) : 0x1.4442p-24f;
+        return { k, subtract (subtract (r, middle), static_cast<float> (tail - middle)) };
+    }
+
+    int emitSinPoly (int r, int r2, int lanes, bool strictHalfTurn = false)
+    {
+        auto tail = constF (-2.505210838544172e-8f, lanes);
+        if (strictHalfTurn)
+            tail = multiplyAdd (r2, constF (1.6059043836821613e-10f, lanes), tail, lanes);
+        tail = multiplyAdd (r2, tail, constF (2.755731922398589e-6f, lanes), lanes);
+        tail = multiplyAdd (r2, tail, constF (-1.984126984126984e-4f, lanes), lanes);
+        tail = multiplyAdd (r2, tail, constF (0.008333333333333333f, lanes), lanes);
+        if (strictHalfTurn)
+        {
+            // Over [-pi/2, pi/2], split 1/6 into 1/8 + 1/24 so the large part
+            // scales exactly and neither the cubic nor its correction rounds early.
+            tail = multiplyAdd (r2, tail, constF (-1.0f / 24.0f, lanes), lanes);
+            tail = multiplyAdd (r2, tail, mulF (r2, constF (-0.125f, lanes), lanes), lanes);
+            return multiplyAdd (r, tail, r, lanes);
+        }
+        tail = multiplyAdd (r2, tail, constF (-0.16666666666666666f, lanes), lanes);
+        return multiplyAdd (mulF (r, r2, lanes), tail, r, lanes);
+    }
+
+    void lowerBoundedSine (int x, int lanes, int dst)
+    {
+        // sin(k*pi + r) = (-1)^k sin(r). The wider interval needs only one polynomial.
+        const auto [k, r] = reduceAngle (x, lanes, 2.0f);
         const auto r2 = mulF (r, r, lanes);
-        const auto r3 = mulF (r, r2, lanes);
-        const auto r4 = mulF (r2, r2, lanes);
+        const auto sine = emitSinPoly (r, r2, lanes, ! fn.fastMath);
+        const auto sign = emitShift (YdspIrOp::shlI, emitFtoi (k, lanes, false), 31, lanes);
+        emitBitcastItoF (xorI (emitBitcastFtoI (sine, lanes), sign, lanes), lanes, dst);
+    }
+
+    SinCosPair reduceSinCos (int x, int lanes)
+    {
+        const auto [k, r] = reduceAngle (x, lanes, 1.0f);
+        const auto r2 = mulF (r, r, lanes);
 
         int sinPoly = -1;
         int cosPoly = -1;
 
-        if (highPrecision)
+        if (! fn.fastMath)
         {
             // Degree-11 sin / degree-10 cos gives <= 1 ULP across |x| <= 128.
-            auto sinTail = addF (constF (2.755731922398589e-6f, lanes),
-                                 mulF (r2, constF (-2.505210838544172e-8f, lanes), lanes),
-                                 lanes);
-            sinTail = addF (constF (-1.984126984126984e-4f, lanes), mulF (r2, sinTail, lanes), lanes);
-            sinTail = addF (constF (0.008333333333333333f, lanes), mulF (r2, sinTail, lanes), lanes);
-            sinTail = addF (constF (-0.16666666666666666f, lanes), mulF (r2, sinTail, lanes), lanes);
-            sinPoly = addF (r, mulF (r3, sinTail, lanes), lanes);
+            sinPoly = emitSinPoly (r, r2, lanes);
 
-            auto cosTail = addF (constF (2.48015873015873e-5f, lanes),
-                                 mulF (r2, constF (-2.755731922398589e-7f, lanes), lanes),
-                                 lanes);
-            cosTail = addF (constF (-0.001388888888888889f, lanes), mulF (r2, cosTail, lanes), lanes);
-            cosTail = addF (constF (0.041666666666666664f, lanes), mulF (r2, cosTail, lanes), lanes);
-            const auto cosBase = subF (constF (1.0f, lanes), mulF (constF (0.5f, lanes), r2, lanes), lanes);
-            cosPoly = addF (cosBase, mulF (r4, cosTail, lanes), lanes);
+            auto cosTail = multiplyAdd (r2, constF (-2.755731922398589e-7f, lanes), constF (2.48015873015873e-5f, lanes), lanes);
+            cosTail = multiplyAdd (r2, cosTail, constF (-0.001388888888888889f, lanes), lanes);
+            cosTail = multiplyAdd (r2, cosTail, constF (0.041666666666666664f, lanes), lanes);
+            cosTail = multiplyAdd (r2, cosTail, constF (-0.5f, lanes), lanes);
+            cosPoly = multiplyAdd (r2, cosTail, constF (1.0f, lanes), lanes);
         }
         else
         {
+            const auto r3 = mulF (r, r2, lanes);
+            const auto r4 = mulF (r2, r2, lanes);
             auto sinTail = addF (constF (0.008331988006830215f, lanes),
                                  mulF (r2, constF (-0.0001949660509126261f, lanes), lanes),
                                  lanes);
@@ -281,29 +337,35 @@ public:
             cosPoly = addF (cosBase, mulF (r4, cosTail, lanes), lanes);
         }
 
-        const auto ki = emitFtoi (k, lanes, false);
-        const auto q = isCos ? addI (ki, constI (1, lanes), lanes) : ki;
+        const auto quadrant = emitFtoi (k, lanes, false);
+        const auto parity = andI (quadrant, constI (1, lanes), lanes);
+        const auto odd = cmpI (YdspIrOp::neI, parity, constI (0, lanes), lanes);
+        return { x, quadrant, odd, sinPoly, cosPoly };
+    }
 
-        const auto qBit0 = andI (q, constI (1, lanes), lanes);
-        const auto useCos = cmpI (YdspIrOp::neI, qBit0, constI (0, lanes), lanes);
-        const auto mag = selectF (useCos, cosPoly, sinPoly, lanes);
+    void lowerSinCos (int x, bool isCos, int lanes, int dst)
+    {
+        auto& lastPair = lanes == 1 ? scalarPair : vectorPair;
+        if (lastPair.input != x)
+            lastPair = reduceSinCos (x, lanes);
+
+        const auto q = isCos ? addI (lastPair.quadrant, constI (1, lanes), lanes) : lastPair.quadrant;
+
+        const auto mag = isCos ? selectF (lastPair.odd, lastPair.sine, lastPair.cosine, lanes)
+                               : selectF (lastPair.odd, lastPair.cosine, lastPair.sine, lanes);
 
         const auto qBit1 = andI (q, constI (2, lanes), lanes);
         const auto signBit = emitShift (YdspIrOp::shlI, qBit1, 30, lanes);
         const auto magBits = emitBitcastFtoI (mag, lanes);
         const auto resBits = xorI (magBits, signBit, lanes);
         emitBitcastItoF (resBits, lanes, dst);
+        if (dst == x)
+            lastPair.input = -1;
     }
 
     void lowerTan (int x, int lanes, int dst)
     {
-        // Quadrant reduction modulo pi/2 using the 3-part Cody-Waite constants.
-        const auto k = rintF (mulF (x, constF (0.63661977236758134308f, lanes), lanes), lanes);
-
-        auto r = subF (x, mulF (k, constF (1.5703125f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (4.837512969970703e-4f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (7.549789948768648e-8f, lanes), lanes), lanes);
-
+        const auto [k, r] = reduceAngle (x, lanes, 1.0f);
         const auto r2 = mulF (r, r, lanes);
         const auto r3 = mulF (r, r2, lanes);
 
@@ -378,109 +440,160 @@ public:
         emitBitcastItoF (resBits, lanes, dst);
     }
 
-    int emitExpCore (int x, int lanes, int dst = -1)
+    /** Returns x - k / octavesPerUnit, for |k| <= 127. */
+    int subtractOctaves (int x, int k, double octavesPerUnit, int lanes)
     {
-        // k clamped to [-126, 127] before ftoi so the integer shift stays in normal range.
-        const auto rawK = rintF (mulF (x, constF (1.4426950408889634f, lanes), lanes), lanes);
-        const auto k = clampF (rawK, constF (-126.0f, lanes), constF (127.0f, lanes), lanes);
+        if (octavesPerUnit == 1.0)
+            return subF (x, k, lanes);
 
-        auto r = subF (x, mulF (k, constF (0.693115234375f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (3.193318843841553e-5f, lanes), lanes), lanes);
-        r = subF (r, mulF (k, constF (1.2996506981721723e-8f, lanes), lanes), lanes);
+        // The high part has 17 significant bits, so k * high is exact.
+        const double octave = 1.0 / octavesPerUnit;
+        const auto high = std::bit_cast<float> (std::bit_cast<uint32> (static_cast<float> (octave)) & 0xffffff80u);
+        const auto r = subF (x, mulF (k, constF (high, lanes), lanes), lanes);
+        return subF (r, mulF (k, constF (static_cast<float> (octave - high), lanes), lanes), lanes);
+    }
 
-        const auto r2 = mulF (r, r, lanes);
-        const auto r4 = mulF (r2, r2, lanes);
-        auto tail = addF (constF (0.0013888888889f, lanes),
-                          mulF (r, constF (0.0001984127f, lanes), lanes),
-                          lanes);
-        tail = addF (constF (0.0083333333333f, lanes), mulF (r, tail, lanes), lanes);
-        tail = addF (constF (0.04166666667f, lanes), mulF (r, tail, lanes), lanes);
-        tail = addF (constF (0.16666666667f, lanes), mulF (r, tail, lanes), lanes);
-        tail = addF (constF (0.5f, lanes), mulF (r, tail, lanes), lanes);
-        (void) r4;
+    /** Returns 2^(k + r * octavesPerUnit), for an integer k in [-126, 127] and |r * octavesPerUnit| <= 0.5. */
+    int emitExp2 (int k, int r, double octavesPerUnit, int lanes)
+    {
+        // Minimax polynomial of (2^r - 1) / r, with a relative error of 2^-28.9.
+        constexpr double coefficients[] { 0.6931472029849, 0.24022647896896, 0.055503321630843, 0.009618438600153, 0.0013399003410393, 0.00015353258122618 };
+        float scaled[std::size (coefficients)];
+        double scale = 1.0;
+        for (size_t i = 0; i < std::size (coefficients); ++i)
+            scaled[i] = static_cast<float> (coefficients[i] * (scale *= octavesPerUnit));
 
-        const auto poly = addF (constF (1.0f, lanes), addF (r, mulF (r2, tail, lanes), lanes), lanes);
+        auto poly = constF (scaled[5], lanes);
+        for (int i = 4; i >= 0; --i)
+            poly = multiplyAdd (r, poly, constF (scaled[i], lanes), lanes);
+        poly = multiplyAdd (r, poly, constF (1.0f, lanes), lanes);
 
-        const auto ki = emitFtoi (k, lanes, true);
-        const auto biased = addI (ki, constI (127, lanes), lanes);
-        const auto pow2Bits = emitShift (YdspIrOp::shlI, biased, 23, lanes);
-        const auto pow2 = emitBitcastItoF (pow2Bits, lanes);
+        // At 2^23 the float spacing is one. Extract k + 127 from the low
+        // bits without a potentially trapping float-to-int conversion on NaN.
+        const auto biased = emitBitcastFtoI (addF (k, constF (8388608.0f + 127.0f, lanes), lanes), lanes);
+        return mulF (poly, emitBitcastItoF (emitShift (YdspIrOp::shlI, biased, 23, lanes), lanes), lanes);
+    }
 
-        auto res = mulF (poly, pow2, lanes);
-        const auto underflow = cmpF (YdspIrOp::ltF, x, constF (-87.336548f, lanes), lanes);
+    // Keeps the scale of the result in the normal float32 range.
+    int emitExponent (int octaves, int lanes)
+    {
+        return clampF (rintF (octaves, lanes), constF (-126.0f, lanes), constF (127.0f, lanes), lanes);
+    }
+
+    int clipExp2 (int res, int octaves, int lanes, int dst = -1)
+    {
+        // Scalar x64 treats unordered as below, so use ordered greater-than
+        // to let a NaN propagate through the polynomial instead of flushing it.
+        const auto underflow = cmpF (YdspIrOp::gtF, constF (-126.0f, lanes), octaves, lanes);
         res = selectF (underflow, constF (0.0f, lanes), res, lanes);
 
-        const auto overflow = cmpF (YdspIrOp::gtF, x, constF (88.722839f, lanes), lanes);
+        const auto overflow = cmpF (YdspIrOp::geF, octaves, constF (128.0f, lanes), lanes);
         return selectF (overflow, constF (std::numeric_limits<float>::infinity(), lanes), res, lanes, dst);
     }
 
-    int emitLogCore (int x, int lanes)
+    /** Emits exp (factor * x). Reducing x by the factor keeps the rounding error of
+        their product out of the result, which would multiply it by |factor * x|. */
+    void lowerExp (int x, double factor, int lanes, int dst)
     {
-        // Clamp to FLT_MIN so the sign bit is 0 and shrI acts as logical shift.
-        const auto safeX = maxF (x, constF (1.17549435e-38f, lanes), lanes);
-        const auto bits = emitBitcastFtoI (safeX, lanes);
-
-        const auto expBiased = emitShift (YdspIrOp::shrI, bits, 23, lanes);
-        const auto expInt = subI (expBiased, constI (127, lanes), lanes);
-        const auto expFloat = emitItof (expInt, lanes);
-
-        const auto mantMasked = andI (bits, constI (0x007fffff, lanes), lanes);
-        const auto mantBits = orI (mantMasked, constI (0x3f800000, lanes), lanes);
-        const auto m = emitBitcastItoF (mantBits, lanes);
-
-        const auto needAdjust = cmpF (YdspIrOp::gtF, m, constF (1.4142135623730951f, lanes), lanes);
-        const auto mAdj = selectF (needAdjust, mulF (m, constF (0.5f, lanes), lanes), m, lanes);
-        const auto eAdj = selectF (needAdjust, addF (expFloat, constF (1.0f, lanes), lanes), expFloat, lanes);
-
-        const auto one = constF (1.0f, lanes);
-        const auto s = divF (subF (mAdj, one, lanes), addF (mAdj, one, lanes), lanes);
-        const auto s2 = mulF (s, s, lanes);
-        const auto s3 = mulF (s, s2, lanes);
-
-        auto tail = addF (constF (0.39973825216293335f, lanes),
-                          mulF (s2, constF (0.29956185817718506f, lanes), lanes),
-                          lanes);
-        tail = addF (constF (0.6666681170463562f, lanes), mulF (s2, tail, lanes), lanes);
-
-        const auto lm = addF (mulF (constF (2.0f, lanes), s, lanes), mulF (s3, tail, lanes), lanes);
-        const auto eHi = mulF (eAdj, constF (0.693115234375f, lanes), lanes);
-        const auto eLo = mulF (eAdj, constF (3.1946184426080435e-5f, lanes), lanes);
-        return addF (eHi, addF (eLo, lm, lanes), lanes);
+        const double octavesPerUnit = factor / MathConstants<double>::ln2;
+        const auto octaves = octavesPerUnit == 1.0 ? x : mulF (x, constF (static_cast<float> (octavesPerUnit), lanes), lanes);
+        const auto k = emitExponent (octaves, lanes);
+        clipExp2 (emitExp2 (k, subtractOctaves (x, k, octavesPerUnit, lanes), octavesPerUnit, lanes), octaves, lanes, dst);
     }
 
-    void lowerLog (int x, bool base10, int lanes, int dst)
+    /** Splits x > 0 into 2^exponent * m, with m around 1, and returns the exponent and (m - 1) / (m + 1). */
+    std::pair<int, int> splitForLog (int x, int lanes, bool clamped = false)
     {
-        auto logVal = emitLogCore (x, lanes);
+        // Keep the fast path in the normal range.
+        const auto safeX = clamped ? x : maxF (x, constF (1.17549435e-38f, lanes), lanes);
+        const auto bits = emitBitcastFtoI (safeX, lanes);
 
-        if (base10)
-            logVal = mulF (logVal, constF (0.4342944819032518f, lanes), lanes);
+        // Start each bin at the first float above 1/sqrt(2). The signed
+        // distance in bins gives the exponent without a per-lane adjustment.
+        const auto delta = subI (bits, constI (0x3f3504f4, lanes), lanes);
+        const auto exponent = emitItof (emitShift (YdspIrOp::shrI, delta, 23, lanes), lanes);
+        const auto scale = andI (delta, constI (-0x00800000, lanes), lanes);
+        const auto m = emitBitcastItoF (subI (bits, scale, lanes), lanes);
+
+        const auto one = constF (1.0f, lanes);
+        return { exponent, divF (subF (m, one, lanes), addF (m, one, lanes), lanes) };
+    }
+
+    /** Emits scale * log (m) for s = (m - 1) / (m + 1). */
+    int emitLogOfMantissa (int s, double scale, int lanes)
+    {
+        // Minimax polynomial of (log (m) - 2 s) / s^3, with a relative error of 2^-30 for log (m).
+        const auto coefficient = [&] (double value) { return constF (static_cast<float> (value * scale), lanes); };
+        const auto s2 = mulF (s, s, lanes);
+        auto tail = addF (coefficient (0.39977538), mulF (s2, coefficient (0.29871837), lanes), lanes);
+        tail = addF (coefficient (0.66666776), mulF (s2, tail, lanes), lanes);
+        return addF (mulF (coefficient (2.0), s, lanes), mulF (mulF (s, s2, lanes), tail, lanes), lanes);
+    }
+
+    void lowerLog (int x, bool base10, int lanes, int dst, bool clamped)
+    {
+        const auto [exponent, s] = splitForLog (x, lanes, clamped);
+        const auto eHi = mulF (exponent, constF (base10 ? 0.301025390625f : 0.693115234375f, lanes), lanes);
+        const auto eLo = mulF (exponent, constF (base10 ? 4.605038981195214e-6f : 3.1946184426080435e-5f, lanes), lanes);
+        const auto logVal = addF (eHi, addF (eLo, emitLogOfMantissa (s, base10 ? 1.0 / MathConstants<double>::ln10 : 1.0, lanes), lanes), lanes);
+
+        const auto belowInfinity = cmpF (YdspIrOp::ltF, x, constF (std::numeric_limits<float>::infinity(), lanes), lanes);
+        if (clamped)
+        {
+            selectF (belowInfinity, logVal, x, lanes, dst);
+            return;
+        }
 
         const auto zero = constF (0.0f, lanes);
         const auto isZero = cmpF (YdspIrOp::eqF, x, zero, lanes);
         const auto isNeg = cmpF (YdspIrOp::ltF, x, zero, lanes);
 
         const auto zeroHandled = selectF (isZero, constF (-std::numeric_limits<float>::infinity(), lanes), logVal, lanes);
-        selectF (isNeg, constF (std::numeric_limits<float>::quiet_NaN(), lanes), zeroHandled, lanes, dst);
+        const auto positiveHandled = selectF (belowInfinity, zeroHandled, x, lanes);
+        selectF (isNeg, constF (std::numeric_limits<float>::quiet_NaN(), lanes), positiveHandled, lanes, dst);
     }
 
     void lowerPow (int a, int b, int lanes, int dst)
     {
-        const auto logA = emitLogCore (a, lanes);
-        const auto prod = mulF (b, logA, lanes);
-        const auto expVal = emitExpCore (prod, lanes);
-
         const auto zero = constF (0.0f, lanes);
-        const auto aZero = cmpF (YdspIrOp::eqF, a, zero, lanes);
-        const auto bPos = cmpF (YdspIrOp::gtF, b, zero, lanes);
-        const auto bNeg = cmpF (YdspIrOp::ltF, b, zero, lanes);
-        const auto bZero = cmpF (YdspIrOp::eqF, b, zero, lanes);
-        const auto aNeg = cmpF (YdspIrOp::ltF, a, zero, lanes);
+        const auto one = constF (1.0f, lanes);
+        const auto infinity = constF (std::numeric_limits<float>::infinity(), lanes);
+        const auto magnitude = absF (a, lanes);
+        const auto finite = cmpF (YdspIrOp::ltF, magnitude, infinity, lanes);
+        const auto negative = andB (finite, cmpF (YdspIrOp::ltF, a, zero, lanes), lanes);
 
-        auto res = selectF (andB (aZero, bPos, lanes), zero, expVal, lanes);
-        res = selectF (andB (aZero, bNeg, lanes), constF (std::numeric_limits<float>::infinity(), lanes), res, lanes);
+        // The logarithm polynomial assumes normal inputs. Restore log(0),
+        // log(+inf) and log(NaN) before applying the signed exponent.
+        const auto [exponent, s] = splitForLog (magnitude, lanes);
+        auto log2M = selectF (finite, emitLogOfMantissa (s, 1.0 / MathConstants<double>::ln2, lanes), magnitude, lanes);
+        log2M = selectF (cmpF (YdspIrOp::eqF, magnitude, zero, lanes), constF (-std::numeric_limits<float>::infinity(), lanes), log2M, lanes);
+        const auto octaves = mulF (b, addF (exponent, log2M, lanes), lanes);
+        const auto k = emitExponent (octaves, lanes);
 
-        const auto negBase = selectF (bZero, constF (1.0f, lanes), constF (std::numeric_limits<float>::quiet_NaN(), lanes), lanes);
-        selectF (aNeg, negBase, res, lanes, dst);
+        // Rounding b * exponent would multiply the error of the result by its
+        // size. The high part of b has 17 significant bits, so its product is exact.
+        const auto bHi = emitBitcastItoF (andI (emitBitcastFtoI (b, lanes), constI (-128, lanes), lanes), lanes);
+        const auto bLo = subF (b, bHi, lanes);
+        const auto r = addF (subF (mulF (bHi, exponent, lanes), k, lanes),
+                             addF (mulF (bLo, exponent, lanes), mulF (b, log2M, lanes), lanes),
+                             lanes);
+        const auto res = clipExp2 (emitExp2 (k, r, 1.0, lanes), octaves, lanes);
+
+        // Test parity without narrowing the exponent to an integer. Beyond
+        // 2^24 every finite float32 integer is even.
+        const auto half = mulF (b, constF (0.5f, lanes), lanes);
+        const auto integral = cmpF (YdspIrOp::eqF, b, rintF (b, lanes), lanes);
+        const auto even = cmpF (YdspIrOp::eqF, half, rintF (half, lanes), lanes);
+        const auto sign = andI (emitBitcastFtoI (a, lanes), constI (std::numeric_limits<int32>::min(), lanes), lanes);
+        const auto signedResult = emitBitcastItoF (orI (emitBitcastFtoI (res, lanes), sign, lanes), lanes);
+        const auto integerPower = selectF (even, res, signedResult, lanes);
+        const auto fractionalPower = selectF (negative, constF (std::numeric_limits<float>::quiet_NaN(), lanes), res, lanes);
+        auto power = selectF (integral, integerPower, fractionalPower, lanes);
+        const auto unitLimit = andB (cmpF (YdspIrOp::eqF, magnitude, one, lanes),
+                                     cmpF (YdspIrOp::eqF, absF (b, lanes), infinity, lanes), lanes);
+        power = selectF (unitLimit, one, power, lanes);
+        power = selectF (cmpF (YdspIrOp::eqF, a, one, lanes), one, power, lanes);
+        selectF (cmpF (YdspIrOp::eqF, b, zero, lanes), one, power, lanes, dst);
     }
 
 private:
@@ -493,6 +606,43 @@ private:
     std::unordered_map<uint64_t, int> vectorIntConsts;
 };
 
+int findConstPreheader (const YdspIrFunction& fn, int blockIndex, const auto& isEligible)
+{
+    int best = -1;
+
+    for (const auto& loop : fn.loops)
+    {
+        if (loop.unrolled || loop.headerBlock < 1 || blockIndex < loop.headerBlock || blockIndex >= loop.exitBlock)
+            continue;
+
+        const int preheader = loop.headerBlock - 1;
+        const auto& pre = fn.blocks[static_cast<size_t> (preheader)];
+        if (pre.term != YdspIrTerm::fallthrough && ! (pre.term == YdspIrTerm::branch && pre.termTarget == loop.headerBlock))
+            continue;
+
+        bool hasRemainingCall = false;
+        for (int b = loop.headerBlock; b < loop.exitBlock && b < static_cast<int> (fn.blocks.size()); ++b)
+        {
+            const auto& insts = fn.blocks[static_cast<size_t> (b)].insts;
+            hasRemainingCall = std::any_of (insts.begin(), insts.end(), [&] (const auto& inst)
+            {
+                return isLibraryCall (inst.op) && ! isEligible (inst);
+            });
+            if (hasRemainingCall)
+                break;
+        }
+
+        if (! hasRemainingCall && (best < 0 || preheader < best))
+            best = preheader;
+    }
+
+    return best;
+}
+
+enum class TrigReduction : uint8 { general, quadrant, halfTurn };
+
+std::vector<TrigReduction> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed);
+
 } // namespace
 
 //==============================================================================
@@ -503,11 +653,17 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
         return false;
 
     int maxResultId = -1;
+    bool hasLogOrExp = false;
+    bool hasSin = false;
 
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
+        {
+            hasLogOrExp |= inst.op == YdspIrOp::logF || inst.op == YdspIrOp::log10F || inst.op == YdspIrOp::expF;
+            hasSin |= inst.op == YdspIrOp::sinF;
             if (inst.result > maxResultId)
                 maxResultId = inst.result;
+        }
 
     if (maxResultId >= 0 && static_cast<size_t> (maxResultId) >= fn.valueTypes.size())
         fn.valueTypes = resolveValueTypes (fn);
@@ -536,48 +692,45 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
         return true;
     };
 
-    const auto findConstPreheader = [&fn, &isEligible] (int blockIndex) -> int
+    // Level detectors often clamp to a positive floor before converting to dB, and
+    // gains come back from dB as exp (x * constant).
+    std::unordered_set<int> positiveFloors;
+    std::unordered_map<int, std::pair<int, double>> scaledValues;
+    if (hasLogOrExp)
     {
-        int bestPreheader = -1;
-
-        for (const auto& loop : fn.loops)
+        const YdspValueUseCounts counts (fn);
+        std::unordered_map<int, double> constants;
+        const auto isPositive = [&] (int id)
         {
-            if (loop.unrolled || loop.headerBlock < 1 || loop.exitBlock <= loop.headerBlock)
-                continue;
+            const auto it = constants.find (id);
+            return it != constants.end() && static_cast<float> (it->second) >= std::numeric_limits<float>::min();
+        };
 
-            if (blockIndex < loop.headerBlock || blockIndex >= loop.exitBlock)
-                continue;
-
-            const int preheader = loop.headerBlock - 1;
-            const auto& preBlock = fn.blocks[static_cast<size_t> (preheader)];
-            const bool validPreheader = preBlock.term == YdspIrTerm::fallthrough
-                                     || (preBlock.term == YdspIrTerm::branch && preBlock.termTarget == loop.headerBlock);
-            if (! validPreheader)
-                continue;
-
-            bool hasRemainingCall = false;
-            for (int b = loop.headerBlock; b < loop.exitBlock && b < static_cast<int> (fn.blocks.size()); ++b)
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
             {
-                for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
-                {
-                    if ((isCallBoundary (inst.op) || inst.op == YdspIrOp::expF) && ! isEligible (inst))
-                    {
-                        hasRemainingCall = true;
-                        break;
-                    }
-                }
-                if (hasRemainingCall)
-                    break;
+                if (! counts.definedOnce (inst.result))
+                    continue;
+
+                if (inst.op == YdspIrOp::constF)
+                    constants.emplace (inst.result, inst.fvalue);
+                else if (inst.op == YdspIrOp::vsplat && constants.count (inst.a))
+                    constants.emplace (inst.result, constants.at (inst.a));
+                else if (inst.op == YdspIrOp::maxF && (isPositive (inst.a) || isPositive (inst.b)))
+                    positiveFloors.insert (inst.result);
+                else if (inst.op == YdspIrOp::mulF)
+                    for (const auto& [value, factor] : { std::pair { inst.a, inst.b }, std::pair { inst.b, inst.a } })
+                        if (const auto it = constants.find (factor); it != constants.end() && counts.definedOnce (value)
+                            && valueTypeOf (value) == YdspValueType::float32Type
+                            && std::abs (it->second) > 1.0e-5 && std::abs (it->second) < 1.0e5)
+                            scaledValues[inst.result] = { value, it->second };
             }
-
-            if (! hasRemainingCall && (bestPreheader < 0 || preheader < bestPreheader))
-                bestPreheader = preheader;
-        }
-
-        return bestPreheader;
-    };
+    }
 
     bool changed = false;
+    std::vector<TrigReduction> angles;
+    if (hasSin)
+        angles = analyzeTranscendentalInputs (fn, changed);
 
     for (size_t blockIndex = 0; blockIndex < fn.blocks.size(); ++blockIndex)
     {
@@ -586,7 +739,7 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
         if (std::none_of (block.insts.begin(), block.insts.end(), isEligible))
             continue;
 
-        const int preheader = findConstPreheader (static_cast<int> (blockIndex));
+        const int preheader = findConstPreheader (fn, static_cast<int> (blockIndex), isEligible);
         std::vector<YdspIrInst> lowered;
         std::vector<YdspIrInst> hoistedConsts;
         lowered.reserve (block.insts.size() * 8);
@@ -595,6 +748,8 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
 
         for (const auto& inst : block.insts)
         {
+            builder.invalidateSinCos (inst.result);
+
             if (! isEligible (inst))
             {
                 lowered.push_back (inst);
@@ -604,7 +759,6 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
             changed = true;
             const int lanes = fn.laneCountOf (inst.result);
             const int a = builder.ensureLanes (inst.a, lanes);
-            builder.keepsSeparateRounding = inst.keepsSeparateRounding;
 
             switch (inst.op)
             {
@@ -613,7 +767,10 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
                     break;
 
                 case YdspIrOp::sinF:
-                    builder.lowerSinCos (a, false, lanes, inst.result);
+                    if (angles[inst.a] == TrigReduction::halfTurn)
+                        builder.lowerBoundedSine (a, lanes, inst.result);
+                    else
+                        builder.lowerSinCos (a, false, lanes, inst.result);
                     break;
 
                 case YdspIrOp::cosF:
@@ -636,15 +793,15 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
                 }
 
                 case YdspIrOp::expF:
-                    builder.emitExpCore (a, lanes, inst.result);
+                    if (const auto it = scaledValues.find (inst.a); it != scaledValues.end())
+                        builder.lowerExp (builder.ensureLanes (it->second.first, lanes), it->second.second, lanes, inst.result);
+                    else
+                        builder.lowerExp (a, 1.0, lanes, inst.result);
                     break;
 
                 case YdspIrOp::logF:
-                    builder.lowerLog (a, false, lanes, inst.result);
-                    break;
-
                 case YdspIrOp::log10F:
-                    builder.lowerLog (a, true, lanes, inst.result);
+                    builder.lowerLog (a, inst.op == YdspIrOp::log10F, lanes, inst.result, positiveFloors.count (inst.a) != 0);
                     break;
 
                 case YdspIrOp::powF:
@@ -672,34 +829,17 @@ bool YdspOptimizer::lowerFastMathTranscendentals (YdspIrFunction& fn)
     return changed;
 }
 
-bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
+namespace
 {
-    if (fn.fastMath || ! fn.vectorMathEnabled)
-        return false;
 
-    int maxResultId = -1;
-    for (const auto& block : fn.blocks)
-        for (const auto& inst : block.insts)
-            if (inst.result > maxResultId)
-                maxResultId = inst.result;
-
-    if (maxResultId >= 0 && static_cast<size_t> (maxResultId) >= fn.valueTypes.size())
-        fn.valueTypes = resolveValueTypes (fn);
-
-    const auto valueTypeOf = [&fn] (int id) noexcept -> YdspValueType
-    {
-        if (id < 0 || static_cast<size_t> (id) >= fn.valueTypes.size())
-            return YdspValueType::boolType;
-
-        return fn.valueTypes[static_cast<size_t> (id)];
-    };
-
-    // Track provable |x| upper bounds across the function so 4-lane sin/cos
-    // inside [-128, 128] can lower to the <= 1 ULP degree-11/10 SIMD polynomial.
+// Identify angles in [-128, 128] and annotate strict vector powers with known bases.
+std::vector<TrigReduction> analyzeTranscendentalInputs (YdspIrFunction& fn, bool& changed)
+{
     std::vector<std::optional<double>> maxAbs (fn.valueTypes.size(), std::nullopt);
     std::unordered_map<int, std::optional<double>> arrayMaxAbs;
     std::vector<int> defCount (fn.valueTypes.size(), 0);
     std::unordered_map<int, int> floorInputs;
+    std::vector<uint8> powerBase (fn.valueTypes.size());
 
     for (const auto& block : fn.blocks)
         for (const auto& inst : block.insts)
@@ -729,9 +869,9 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
 
     for (int pass = 0; pass < 3; ++pass)
     {
-        for (const auto& block : fn.blocks)
+        for (auto& block : fn.blocks)
         {
-            for (const auto& inst : block.insts)
+            for (auto& inst : block.insts)
             {
                 if (inst.op == YdspIrOp::storeStateArrayF)
                 {
@@ -758,15 +898,30 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
                 {
                     case YdspIrOp::constF:
                         b = std::abs (inst.fvalue);
+                        if (inst.fvalue == 2.0 || inst.fvalue == 10.0)
+                            powerBase[inst.result] = static_cast<uint8> (inst.fvalue);
                         break;
                     case YdspIrOp::vsplat:
+                        powerBase[inst.result] = powerBase[inst.a];
+                        [[fallthrough]];
+                    case YdspIrOp::vextractF:
                     case YdspIrOp::movF:
                     case YdspIrOp::negF:
                     case YdspIrOp::absF:
                         b = boundOf (inst.a);
                         break;
+                    case YdspIrOp::powF:
+                        if (! fn.fastMath && fn.laneCountOf (inst.result) > 1 && powerBase[inst.a] != 0 && inst.vectorPowerBase == 0)
+                        {
+                            inst.vectorPowerBase = powerBase[inst.a];
+                            changed = true;
+                        }
+                        break;
                     case YdspIrOp::sinF:
                     case YdspIrOp::cosF:
+                        if (fn.fastMath)
+                            break;
+                        [[fallthrough]];
                     case YdspIrOp::tanhF:
                         b = 1.0;
                         break;
@@ -788,7 +943,8 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
                     }
                     case YdspIrOp::subF:
                     {
-                        if (const auto fl = floorInputs.find (inst.b); fl != floorInputs.end() && fl->second == inst.a)
+                        if (const auto fl = floorInputs.find (inst.b); fl != floorInputs.end() && fl->second == inst.a
+                            && defCount[inst.a] == 1 && defCount[inst.b] == 1)
                         {
                             b = 1.0;
                         }
@@ -818,7 +974,49 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
         }
     }
 
-    const auto isEligible = [&fn, &valueTypeOf, &boundOf] (const YdspIrInst& inst) noexcept -> bool
+    const bool singleSine = fn.fastMath || fn.packedFmaAvailable;
+    std::vector<TrigReduction> angles (maxAbs.size(), TrigReduction::general);
+    for (size_t i = 0; i < maxAbs.size(); ++i)
+        if (maxAbs[i].has_value() && *maxAbs[i] <= 128.0)
+            angles[i] = singleSine ? TrigReduction::halfTurn : TrigReduction::quadrant;
+
+    // Keep both results on the shared quadrant reduction, in either call order.
+    if (singleSine)
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
+                if (inst.op == YdspIrOp::cosF && static_cast<size_t> (inst.a) < angles.size() && angles[inst.a] == TrigReduction::halfTurn)
+                    angles[inst.a] = TrigReduction::quadrant;
+
+    return angles;
+}
+
+} // namespace
+
+bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
+{
+    if (fn.fastMath || ! fn.vectorMathEnabled)
+        return false;
+
+    int maxResultId = -1;
+    for (const auto& block : fn.blocks)
+        for (const auto& inst : block.insts)
+            if (inst.result > maxResultId)
+                maxResultId = inst.result;
+
+    if (maxResultId >= 0 && static_cast<size_t> (maxResultId) >= fn.valueTypes.size())
+        fn.valueTypes = resolveValueTypes (fn);
+
+    const auto valueTypeOf = [&fn] (int id) noexcept -> YdspValueType
+    {
+        if (id < 0 || static_cast<size_t> (id) >= fn.valueTypes.size())
+            return YdspValueType::boolType;
+
+        return fn.valueTypes[static_cast<size_t> (id)];
+    };
+
+    bool changed = false;
+    const auto angles = analyzeTranscendentalInputs (fn, changed);
+    const auto isEligible = [&fn, &valueTypeOf, &angles] (const YdspIrInst& inst) noexcept -> bool
     {
         if (inst.result < 0 || fn.laneCountOf (inst.result) <= 1)
             return false;
@@ -831,56 +1029,10 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
             return true;
 
         if (inst.op == YdspIrOp::sinF || inst.op == YdspIrOp::cosF)
-        {
-            const auto b = boundOf (inst.a);
-            return b.has_value() && *b <= 128.0;
-        }
+            return angles[inst.a] != TrigReduction::general;
 
         return false;
     };
-
-    const auto findConstPreheader = [&fn, &isEligible] (int blockIndex) -> int
-    {
-        int bestPreheader = -1;
-
-        for (const auto& loop : fn.loops)
-        {
-            if (loop.unrolled || loop.headerBlock < 1 || loop.exitBlock <= loop.headerBlock)
-                continue;
-
-            if (blockIndex < loop.headerBlock || blockIndex >= loop.exitBlock)
-                continue;
-
-            const int preheader = loop.headerBlock - 1;
-            const auto& preBlock = fn.blocks[static_cast<size_t> (preheader)];
-            const bool validPreheader = preBlock.term == YdspIrTerm::fallthrough
-                                     || (preBlock.term == YdspIrTerm::branch && preBlock.termTarget == loop.headerBlock);
-            if (! validPreheader)
-                continue;
-
-            bool hasRemainingCall = false;
-            for (int b = loop.headerBlock; b < loop.exitBlock && b < static_cast<int> (fn.blocks.size()); ++b)
-            {
-                for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
-                {
-                    if ((isCallBoundary (inst.op) || inst.op == YdspIrOp::expF) && ! isEligible (inst))
-                    {
-                        hasRemainingCall = true;
-                        break;
-                    }
-                }
-                if (hasRemainingCall)
-                    break;
-            }
-
-            if (! hasRemainingCall && (bestPreheader < 0 || preheader < bestPreheader))
-                bestPreheader = preheader;
-        }
-
-        return bestPreheader;
-    };
-
-    bool changed = false;
 
     for (size_t blockIndex = 0; blockIndex < fn.blocks.size(); ++blockIndex)
     {
@@ -889,7 +1041,31 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
         if (std::none_of (block.insts.begin(), block.insts.end(), isEligible))
             continue;
 
-        const int preheader = findConstPreheader (static_cast<int> (blockIndex));
+        const int preheader = findConstPreheader (fn, static_cast<int> (blockIndex), isEligible);
+        // Delay independent shapers so their shared polynomial constants need not survive a call.
+        auto& ops = block.insts;
+        for (size_t i = ops.size(); preheader < 0 && i-- > 0;)
+        {
+            const auto& shaper = ops[i];
+            if (shaper.op != YdspIrOp::tanhF || ! isEligible (shaper))
+                continue;
+
+            size_t lastCall = i;
+            for (size_t j = i + 1; j < ops.size() && j <= i + 32; ++j)
+            {
+                const auto& next = ops[j];
+                if (next.result < 0 || next.op == YdspIrOp::phi || next.result == shaper.a || next.result == shaper.result
+                    || (isValueIdOperand (next.op, 0) && next.a == shaper.result) || next.b == shaper.result || next.c == shaper.result)
+                    break;
+
+                if (isLibraryCall (next.op) && ! isEligible (next))
+                    lastCall = j;
+            }
+
+            if (lastCall > i)
+                std::rotate (ops.begin() + i, ops.begin() + i + 1, ops.begin() + lastCall + 1);
+        }
+
         std::vector<YdspIrInst> lowered;
         std::vector<YdspIrInst> hoistedConsts;
         lowered.reserve (block.insts.size() * 8);
@@ -898,6 +1074,8 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
 
         for (const auto& inst : block.insts)
         {
+            builder.invalidateSinCos (inst.result);
+
             if (! isEligible (inst))
             {
                 lowered.push_back (inst);
@@ -910,10 +1088,10 @@ bool YdspOptimizer::lowerStrictVectorTranscendentals (YdspIrFunction& fn)
 
             if (inst.op == YdspIrOp::tanhF)
                 builder.lowerTanh (a, lanes, inst.result);
-            else if (inst.op == YdspIrOp::sinF)
-                builder.lowerSinCos (a, false, lanes, inst.result, true);
-            else if (inst.op == YdspIrOp::cosF)
-                builder.lowerSinCos (a, true, lanes, inst.result, true);
+            else if (angles[inst.a] == TrigReduction::halfTurn)
+                builder.lowerBoundedSine (a, lanes, inst.result);
+            else
+                builder.lowerSinCos (a, inst.op == YdspIrOp::cosF, lanes, inst.result);
         }
 
         block.insts = std::move (lowered);

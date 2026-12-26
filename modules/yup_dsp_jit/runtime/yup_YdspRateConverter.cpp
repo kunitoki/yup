@@ -27,22 +27,22 @@ namespace detail
 
 //==============================================================================
 
-bool YdspRateConverter::canConvert (int multiplier, int divider, int numInputs, int numOutputs) noexcept
+bool YdspRateConverter::canConvert (int multiplier, int divider) noexcept
 {
     const auto factor = multiplier > 1 ? multiplier : divider;
 
     return (factor == 2 || factor == 4 || factor == 8)
-        && numOutputs > 0
-        && (numInputs == numOutputs || numInputs == 0);
+        && (multiplier == 1 || divider == 1);
 }
 
-YdspRateConverter::YdspRateConverter (int multiplier, int divider, int numInputsToUse, int numOutputsToUse) noexcept
+YdspRateConverter::YdspRateConverter (int multiplier, int divider, int numInputsToUse, int numOutputsToUse, bool kernelOverwritesOutputs) noexcept
     : factor (multiplier > 1 ? multiplier : divider)
     , isOversampling (multiplier > 1)
+    , overwritesOutputs (kernelOverwritesOutputs)
     , numInputs (numInputsToUse)
     , numOutputs (numOutputsToUse)
 {
-    jassert (canConvert (multiplier, divider, numInputs, numOutputs));
+    jassert (canConvert (multiplier, divider));
 }
 
 //==============================================================================
@@ -67,22 +67,20 @@ void YdspRateConverter::prepareStage (Stage<Factor>& stage, double sampleRate, i
     {
         const auto kernelBlockSize = static_cast<size_t> (maxBlockSize * Factor);
 
-        inputData.assign (static_cast<size_t> (numInputs > 0 ? numInputs : numOutputs) * kernelBlockSize, 0.0f);
-        silentInputPointers.clear();
+        inputData.assign (static_cast<size_t> (numInputs) * kernelBlockSize, 0.0f);
 
-        if (numInputs == 0)
-            for (int channel = 0; channel < numOutputs; ++channel)
-                silentInputPointers.push_back (inputData.data() + static_cast<size_t> (channel) * kernelBlockSize);
-
-        stage.resampler = std::make_unique<Resampler<Factor>>();
-        stage.resampler->prepare (sampleRate, channels, maxBlockSize);
+        if (channels > 0)
+        {
+            stage.resampler = std::make_unique<Resampler<Factor>>();
+            stage.resampler->prepare (sampleRate, channels, maxBlockSize);
+        }
         return;
     }
 
     const auto kernelBlockSize = (maxBlockSize + Factor - 1) / Factor;
 
-    inputData.assign (static_cast<size_t> (channels * kernelBlockSize), 0.0f);
-    outputData.assign (static_cast<size_t> (channels * kernelBlockSize), 0.0f);
+    inputData.assign (static_cast<size_t> (numInputs * kernelBlockSize), 0.0f);
+    outputData.assign (static_cast<size_t> (numOutputs * kernelBlockSize), 0.0f);
 
     for (int channel = 0; channel < numInputs; ++channel)
         inputPointers[static_cast<size_t> (channel)] = inputData.data() + static_cast<size_t> (channel) * static_cast<size_t> (kernelBlockSize);
@@ -95,14 +93,27 @@ void YdspRateConverter::prepareStage (Stage<Factor>& stage, double sampleRate, i
     numPendingInputs = 0;
     numPendingOutputs = Factor - 1;
 
-    stage.resampler = std::make_unique<Resampler<Factor>>();
-    stage.resampler->prepare (sampleRate / Factor, channels, kernelBlockSize);
+    if (numInputs > 0)
+    {
+        stage.resampler = std::make_unique<Resampler<Factor>>();
+        stage.resampler->prepare (sampleRate / Factor, numInputs, kernelBlockSize);
+    }
 
-    stage.interpolator = std::make_unique<Resampler<Factor>>();
-    stage.interpolator->prepare (sampleRate / Factor, channels, kernelBlockSize);
+    if (numOutputs > 0)
+    {
+        stage.interpolator = std::make_unique<Resampler<Factor>>();
+        stage.interpolator->prepare (sampleRate / Factor, numOutputs, kernelBlockSize);
+    }
 }
 
 void YdspRateConverter::reset() noexcept
+{
+    clearHistory();
+    numPendingInputs = 0;
+    numPendingOutputs = isOversampling ? 0 : factor - 1;
+}
+
+void YdspRateConverter::clearHistory() noexcept
 {
     withStage ([] (auto& stage)
     {
@@ -113,13 +124,8 @@ void YdspRateConverter::reset() noexcept
             stage.interpolator->reset();
     });
 
-    if (isOversampling)
-        return;
-
     std::fill (pendingInputs.begin(), pendingInputs.end(), 0.0f);
     std::fill (pendingOutputs.begin(), pendingOutputs.end(), 0.0f);
-    numPendingInputs = 0;
-    numPendingOutputs = factor - 1;
 }
 
 //==============================================================================
@@ -129,69 +135,75 @@ void YdspRateConverter::process (const YdspCompiledKernel& kernel, YdspKernelCon
     withStage ([&] (auto& stage)
     {
         if (isOversampling)
-            oversample (*stage.resampler, kernel, ctx, outputs, blockSize);
+            oversample (stage, kernel, ctx, outputs, blockSize);
         else
-            undersample (*stage.resampler, *stage.interpolator, kernel, ctx, outputs, blockSize);
+            undersample (stage, kernel, ctx, outputs, blockSize);
     });
 }
 
-void YdspRateConverter::runKernel (const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* inputs, void* const* outputs, int numSamples, float sampleRate) noexcept
+void YdspRateConverter::runKernel (const YdspCompiledKernel& kernel, YdspKernelContext& ctx, int numSamples) noexcept
 {
-    const auto savedInputs = ctx.inputs;
-    const auto savedOutputs = ctx.outputs;
-    const auto savedNumSamples = ctx.numSamples;
-    const auto savedSampleRate = ctx.sampleRate;
+    // Partial writes and output reads must not expose a prior block or the upsampled input.
+    if (! overwritesOutputs)
+        for (auto* output : outputPointers)
+            std::fill_n (output, numSamples, 0.0f);
 
-    ctx.inputs = inputs;
-    ctx.outputs = outputs;
-    ctx.numSamples = numSamples;
-    ctx.sampleRate = sampleRate;
+    const ScopedValueSetter inputs (ctx.inputs, reinterpret_cast<void* const*> (inputPointers.data()));
+    const ScopedValueSetter outputs (ctx.outputs, reinterpret_cast<void* const*> (outputPointers.data()));
+    const ScopedValueSetter size (ctx.numSamples, numSamples);
+    const auto scale = static_cast<float> (factor);
+    const ScopedValueSetter rate (ctx.sampleRate, isOversampling ? ctx.sampleRate * scale : ctx.sampleRate / scale);
+    const ScopedValueSetter stride (ctx.transport.sampleStride, isOversampling ? 1.0 / factor : factor);
+
+    // A low-rate tick belongs to the host frame completing its group, even across splits.
+    const ScopedValueSetter offset (ctx.transport.sampleOffset, ctx.transport.sampleOffset + numPendingOutputs);
+    auto* queue = static_cast<YdspOutputEventQueue*> (ctx.outputEvents);
+    const auto first = queue != nullptr ? queue->entries.size() : 0;
 
     kernel (&ctx);
 
-    ctx.inputs = savedInputs;
-    ctx.outputs = savedOutputs;
-    ctx.numSamples = savedNumSamples;
-    ctx.sampleRate = savedSampleRate;
+    if (queue == nullptr)
+        return;
+
+    for (size_t i = first; i < queue->entries.size(); ++i)
+    {
+        auto& tick = queue->entries[i].sampleOffset;
+        tick = isOversampling ? tick / factor : numPendingOutputs + tick * factor;
+    }
 }
 
 template <int Factor>
-void YdspRateConverter::oversample (Resampler<Factor>& oversampler, const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* outputs, int blockSize) noexcept
+void YdspRateConverter::oversample (Stage<Factor>& stage, const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* outputs, int blockSize) noexcept
 {
     const auto kernelBlockSize = blockSize * Factor;
 
     if (numInputs > 0)
     {
-        oversampler.upsample (reinterpret_cast<const float* const*> (ctx.inputs), numInputs, blockSize);
+        stage.resampler->upsample (reinterpret_cast<const float* const*> (ctx.inputs), numInputs, blockSize);
 
         for (int channel = 0; channel < numInputs; ++channel)
         {
-            const auto* source = oversampler.getOversampledChannelData (channel);
+            const auto* source = stage.resampler->getOversampledChannelData (channel);
             auto* destination = inputData.data() + static_cast<size_t> (channel) * static_cast<size_t> (kernelBlockSize);
             std::copy (source, source + kernelBlockSize, destination);
             inputPointers[static_cast<size_t> (channel)] = destination;
         }
     }
-    else
-    {
-        oversampler.upsample (silentInputPointers.data(), numOutputs, blockSize);
-    }
+
+    if (numOutputs > 0 && numInputs != numOutputs)
+        stage.resampler->beginGeneration (numOutputs, blockSize);
 
     for (int channel = 0; channel < numOutputs; ++channel)
-        outputPointers[static_cast<size_t> (channel)] = oversampler.getOversampledChannelData (channel);
+        outputPointers[static_cast<size_t> (channel)] = stage.resampler->getOversampledChannelData (channel);
 
-    runKernel (kernel,
-               ctx,
-               reinterpret_cast<void* const*> (inputPointers.data()),
-               reinterpret_cast<void* const*> (outputPointers.data()),
-               kernelBlockSize,
-               ctx.sampleRate * static_cast<float> (Factor));
+    runKernel (kernel, ctx, kernelBlockSize);
 
-    oversampler.downsample (reinterpret_cast<float* const*> (outputs), numOutputs, blockSize);
+    if (numOutputs > 0)
+        stage.resampler->downsample (reinterpret_cast<float* const*> (outputs), numOutputs, blockSize);
 }
 
 template <int Factor>
-void YdspRateConverter::undersample (Resampler<Factor>& decimator, Resampler<Factor>& interpolator, const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* outputs, int blockSize) noexcept
+void YdspRateConverter::undersample (Stage<Factor>& stage, const YdspCompiledKernel& kernel, YdspKernelContext& ctx, void* const* outputs, int blockSize) noexcept
 {
     constexpr int carry = Factor - 1;
 
@@ -201,7 +213,7 @@ void YdspRateConverter::undersample (Resampler<Factor>& decimator, Resampler<Fac
 
     for (int channel = 0; channel < numInputs; ++channel)
     {
-        auto* highRate = decimator.getOversampledChannelData (channel);
+        auto* highRate = stage.resampler->getOversampledChannelData (channel);
         const auto* source = static_cast<const float*> (ctx.inputs[channel]);
         auto* pending = pendingInputs.data() + static_cast<size_t> (channel) * static_cast<size_t> (carry);
 
@@ -211,7 +223,7 @@ void YdspRateConverter::undersample (Resampler<Factor>& decimator, Resampler<Fac
         for (int i = numPendingInputs; i < consumed; ++i)
             highRate[i] = source[i - numPendingInputs];
 
-        for (int i = consumed; i < available; ++i)
+        for (int i = std::max (consumed, numPendingInputs); i < available; ++i)
             pending[i - consumed] = source[i - numPendingInputs];
     }
 
@@ -219,23 +231,19 @@ void YdspRateConverter::undersample (Resampler<Factor>& decimator, Resampler<Fac
     {
         // A kernel without inputs has nothing to decimate: it just runs at the lower rate
         if (numInputs > 0)
-            decimator.downsample (inputPointers.data(), numInputs, kernelBlockSize);
+            stage.resampler->downsample (inputPointers.data(), numInputs, kernelBlockSize);
 
-        runKernel (kernel,
-                   ctx,
-                   reinterpret_cast<void* const*> (inputPointers.data()),
-                   reinterpret_cast<void* const*> (outputPointers.data()),
-                   kernelBlockSize,
-                   ctx.sampleRate / static_cast<float> (Factor));
+        runKernel (kernel, ctx, kernelBlockSize);
 
-        interpolator.upsample (const_cast<const float* const*> (outputPointers.data()), numOutputs, kernelBlockSize);
+        if (numOutputs > 0)
+            stage.interpolator->upsample (const_cast<const float* const*> (outputPointers.data()), numOutputs, kernelBlockSize);
     }
 
     for (int channel = 0; channel < numOutputs; ++channel)
     {
         auto* destination = static_cast<float*> (outputs[channel]);
         auto* pending = pendingOutputs.data() + static_cast<size_t> (channel) * static_cast<size_t> (carry);
-        const auto* fresh = kernelBlockSize > 0 ? interpolator.getOversampledChannelData (channel) : nullptr;
+        const auto* fresh = kernelBlockSize > 0 ? stage.interpolator->getOversampledChannelData (channel) : nullptr;
 
         const auto fromPending = std::min (numPendingOutputs, blockSize);
 

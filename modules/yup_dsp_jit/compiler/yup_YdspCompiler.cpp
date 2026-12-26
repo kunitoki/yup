@@ -30,35 +30,117 @@ bool exceedsSourceLimit (const String& text) noexcept
     return text.getNumBytesAsUTF8() > static_cast<size_t> (YdspInputLimits::maxSourceBytes);
 }
 
-void renameLibraryCalls (YdspExpr& expr, const std::unordered_set<String>& names, const String& nsPrefix)
+struct LibraryNames
 {
-    if (expr.kind == YdspExprKind::call && names.find (expr.text) != names.end())
+    String sourceId;
+    std::unordered_set<String> functions;
+    std::unordered_set<String> processors;
+    std::unordered_set<String> enums;
+    std::unordered_set<String> constants;
+
+    /** Whether a name used at a location is one of those declared. What the library imports is already
+        qualified here, and does not see the unqualified names of the library. */
+    bool contains (const std::unordered_set<String>& declared, const String& name, const YdspLocation& location) const
+    {
+        return declared.contains (name) && (location.sourceId == sourceId || name.containsChar ('.'));
+    }
+
+    void qualifyGraphInteger (String& name, const YdspLocation& location, const String& nsPrefix) const
+    {
+        if (name.isNotEmpty() && (contains (constants, name, location) || contains (enums, name.upToLastOccurrenceOf (".", false, false), location)))
+            name = nsPrefix + "." + name;
+    }
+
+    void qualifyRouting (YdspExpr& expr, const String& nsPrefix) const
+    {
+        auto name = dottedPathOf (expr);
+        if (name.isNotEmpty())
+        {
+            qualifyGraphInteger (name, expr.location, nsPrefix);
+            expr.kind = YdspExprKind::identifier;
+            expr.text = std::move (name);
+            expr.children.clear();
+            return;
+        }
+
+        for (auto& child : expr.children)
+            qualifyRouting (*child, nsPrefix);
+    }
+
+    void qualifyRouting (YdspRoutingExpr& expr, const String& nsPrefix) const
+    {
+        if (expr == nullptr)
+            return;
+
+        auto copy = YdspExprFactory::clone (*expr);
+        qualifyRouting (*copy, nsPrefix);
+        expr = std::move (copy);
+    }
+};
+
+void qualifyLibraryNames (YdspExpr& expr, const LibraryNames& names, const String& nsPrefix)
+{
+    // A function named like an intrinsic replaces it in its own source only.
+    if ((expr.kind == YdspExprKind::call && names.functions.contains (expr.text)
+         && (! isIntrinsicName (expr.text) || expr.location.sourceId == names.sourceId))
+        || (expr.kind == YdspExprKind::identifier && names.contains (names.constants, expr.text, expr.location)))
         expr.text = nsPrefix + "." + expr.text;
+
+    if (expr.kind == YdspExprKind::graphLeaf)
+    {
+        if (! expr.children.empty())
+            return names.qualifyRouting (*expr.children.front(), nsPrefix);
+        if (names.processors.contains (expr.text))
+            expr.text = nsPrefix + "." + expr.text;
+    }
+
+    if (expr.kind == YdspExprKind::member)
+    {
+        auto& base = expr.children.front();
+        const auto path = dottedPathOf (*base);
+
+        // The library spells what it imports 'alias.name'. In another source that is a struct field,
+        // unless it is already qualified as one identifier.
+        const bool isOwnSource = expr.location.sourceId == names.sourceId;
+        if (names.enums.contains (path) && (isOwnSource || base->text.containsChar ('.')))
+        {
+            base = YdspExprFactory::makeIdentifier (base->location, nsPrefix + "." + path);
+            return;
+        }
+
+        if (isOwnSource && names.constants.contains (path + "." + expr.text))
+        {
+            expr.kind = YdspExprKind::identifier;
+            expr.text = nsPrefix + "." + path + "." + expr.text;
+            expr.children.clear();
+            return;
+        }
+    }
 
     ydspForEachSubExpr (expr, [&] (YdspExpr& child)
                         {
-        renameLibraryCalls (child, names, nsPrefix);
+        qualifyLibraryNames (child, names, nsPrefix);
     });
 }
 
-void renameLibraryCalls (YdspStmt& stmt, const std::unordered_set<String>& names, const String& nsPrefix)
+void qualifyLibraryNames (YdspStmt& stmt, const LibraryNames& names, const String& nsPrefix)
 {
     ydspForEachSubExpr (stmt, [&] (YdspExpr& expr)
                         {
-        renameLibraryCalls (expr, names, nsPrefix);
+        qualifyLibraryNames (expr, names, nsPrefix);
     });
 
     ydspForEachSubStmt (stmt, [&] (YdspStmt& child)
                         {
-        renameLibraryCalls (child, names, nsPrefix);
+        qualifyLibraryNames (child, names, nsPrefix);
     });
 }
 
-void renameLibraryCalls (const std::vector<std::unique_ptr<YdspStmt>>& body, const std::unordered_set<String>& names, const String& nsPrefix)
+void qualifyLibraryNames (const std::vector<std::unique_ptr<YdspStmt>>& body, const LibraryNames& names, const String& nsPrefix)
 {
     for (const auto& stmt : body)
         if (stmt != nullptr)
-            renameLibraryCalls (*stmt, names, nsPrefix);
+            qualifyLibraryNames (*stmt, names, nsPrefix);
 }
 
 /** Maps a dotted import path and the importing file's resolved path to the
@@ -89,16 +171,10 @@ String resolveImportPath (StringRef dottedPath, const String& parentPath)
 //==============================================================================
 // Deep clone of the parsed AST
 
-YdspStmtPtr cloneStmt (const YdspStmt& stmt)
-{
-    // Single AST clone pair lives in yup_YdspAstVisitor.h.
-    return ydspCloneStmt (stmt);
-}
-
 void cloneBody (const std::vector<YdspStmtPtr>& source, std::vector<YdspStmtPtr>& target)
 {
     for (const auto& stmt : source)
-        target.push_back (stmt != nullptr ? cloneStmt (*stmt) : nullptr);
+        target.push_back (stmt != nullptr ? ydspCloneStmt (*stmt) : nullptr);
 }
 
 YdspEndpointDecl cloneEndpoint (const YdspEndpointDecl& endpoint)
@@ -108,6 +184,7 @@ YdspEndpointDecl cloneEndpoint (const YdspEndpointDecl& endpoint)
     copy.type = endpoint.type;
     copy.name = endpoint.name;
     copy.channelCount = endpoint.channelCount;
+    copy.channelCountExpr = endpoint.channelCountExpr;
     copy.location = endpoint.location;
     copy.defaultValue = endpoint.defaultValue != nullptr ? YdspExprFactory::clone (*endpoint.defaultValue) : nullptr;
     copy.annotations = endpoint.annotations;
@@ -119,6 +196,7 @@ YdspStateDecl cloneState (const YdspStateDecl& state)
     YdspStateDecl copy;
     copy.type = state.type;
     copy.name = state.name;
+    copy.vectorWidth = state.vectorWidth;
     copy.arraySize = state.arraySize;
     copy.arraySizeName = state.arraySizeName;
     copy.structName = state.structName;
@@ -160,45 +238,41 @@ YdspEventHandlerDecl cloneEventHandler (const YdspEventHandlerDecl& handler)
     return copy;
 }
 
-YdspFuncDecl cloneFunc (const YdspFuncDecl& func)
-{
-    YdspFuncDecl copy;
-    copy.name = func.name;
-    copy.location = func.location;
-    copy.params = func.params;
-    copy.returnType = func.returnType;
-    copy.hasReturnType = func.hasReturnType;
-    cloneBody (func.body, copy.body);
-    return copy;
-}
+} // namespace
 
-std::unique_ptr<YdspProcessorDecl> cloneProcessor (const YdspProcessorDecl& processor)
+std::unique_ptr<YdspProcessorDecl> YdspProcessorDecl::clone() const
 {
     auto copy = std::make_unique<YdspProcessorDecl>();
-    copy->name = processor.name;
-    copy->location = processor.location;
+    copy->name = name;
+    copy->location = location;
+    copy->constants = constants;
+    copy->typeParameter = typeParameter;
+    copy->typeArgument = typeArgument;
 
-    for (const auto& endpoint : processor.endpoints)
+    for (const auto& endpoint : endpoints)
         copy->endpoints.push_back (cloneEndpoint (endpoint));
 
-    for (const auto& decl : processor.structs)
+    for (const auto& decl : structs)
         copy->structs.push_back (cloneStruct (decl));
 
-    for (const auto& state : processor.states)
+    for (const auto& state : states)
         copy->states.push_back (cloneState (state));
 
-    for (const auto& func : processor.functions)
-        copy->functions.push_back (cloneFunc (func));
+    for (const auto& func : functions)
+        copy->functions.push_back (ydspCloneFunction (func));
 
-    for (const auto& handler : processor.eventHandlers)
+    for (const auto& handler : eventHandlers)
         copy->eventHandlers.push_back (cloneEventHandler (handler));
 
-    copy->process = processor.process != nullptr ? std::make_unique<YdspProcessDecl> (cloneProcess (*processor.process)) : nullptr;
-    copy->init = processor.init != nullptr ? std::make_unique<YdspProcessDecl> (cloneProcess (*processor.init)) : nullptr;
-    copy->annotations = processor.annotations;
+    copy->process = process != nullptr ? std::make_unique<YdspProcessDecl> (cloneProcess (*process)) : nullptr;
+    copy->init = init != nullptr ? std::make_unique<YdspProcessDecl> (cloneProcess (*init)) : nullptr;
+    copy->annotations = annotations;
 
     return copy;
 }
+
+namespace
+{
 
 YdspNodeDecl cloneNode (const YdspNodeDecl& node)
 {
@@ -206,6 +280,8 @@ YdspNodeDecl cloneNode (const YdspNodeDecl& node)
     copy.instanceName = node.instanceName;
     copy.processorName = node.processorName;
     copy.location = node.location;
+    copy.arraySize = node.arraySize;
+    copy.arraySizeExpr = node.arraySizeExpr;
     copy.voiceCount = node.voiceCount;
     copy.rateMultiplier = node.rateMultiplier;
     copy.rateDivider = node.rateDivider;
@@ -217,26 +293,35 @@ YdspNodeDecl cloneNode (const YdspNodeDecl& node)
     return copy;
 }
 
-YdspGraphDecl cloneGraph (const YdspGraphDecl& graph)
+} // namespace
+
+YdspGraphDecl YdspGraphDecl::clone() const
 {
     YdspGraphDecl copy;
-    copy.name = graph.name;
-    copy.location = graph.location;
+    copy.name = name;
+    copy.location = location;
+    copy.constants = constants;
+    copy.typeParameter = typeParameter;
+    copy.typeArgument = typeArgument;
+    copy.streamWidths = streamWidths;
 
-    for (const auto& endpoint : graph.endpoints)
+    for (const auto& endpoint : endpoints)
         copy.endpoints.push_back (cloneEndpoint (endpoint));
 
-    for (const auto& node : graph.nodes)
+    for (const auto& node : nodes)
         copy.nodes.push_back (cloneNode (node));
 
-    copy.annotations = graph.annotations;
-    copy.isImported = graph.isImported;
-    copy.bodyKind = graph.bodyKind;
-    copy.connections = graph.connections;
-    copy.algebraRoot = graph.algebraRoot != nullptr ? YdspExprFactory::clone (*graph.algebraRoot) : nullptr;
+    copy.annotations = annotations;
+    copy.isImported = isImported;
+    copy.bodyKind = bodyKind;
+    copy.connections = connections;
+    copy.algebraRoot = algebraRoot != nullptr ? YdspExprFactory::clone (*algebraRoot) : nullptr;
 
     return copy;
 }
+
+namespace
+{
 
 YdspLetDecl cloneLet (const YdspLetDecl& decl)
 {
@@ -252,21 +337,23 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
     auto copy = std::make_unique<YdspProgram>();
     copy->declares = program.declares;
     copy->imports = program.imports;
+    copy->eventShapes = program.eventShapes;
+    copy->enums = program.enums;
 
     for (const auto& constant : program.constants)
         copy->constants.push_back (cloneLet (constant));
 
     for (const auto& func : program.functions)
-        copy->functions.push_back (cloneFunc (func));
+        copy->functions.push_back (ydspCloneFunction (func));
 
     for (const auto& processor : program.processors)
-        copy->processors.push_back (std::move (*cloneProcessor (processor)));
+        copy->processors.push_back (std::move (*processor.clone()));
 
     for (const auto& graph : program.graphs)
-        copy->graphs.push_back (cloneGraph (graph));
+        copy->graphs.push_back (graph.clone());
 
     for (const auto& processor : program.synthesizedProcessors)
-        copy->synthesizedProcessors.push_back (cloneProcessor (*processor));
+        copy->synthesizedProcessors.push_back (processor->clone());
 
     return copy;
 }
@@ -274,28 +361,55 @@ std::unique_ptr<YdspProgram> cloneProgram (const YdspProgram& program)
 /** Merges an imported program's constants, functions, processors and graphs
     into `prog` under the namespace prefix. Calls inside library
     function bodies follow the rename, so `wrap` calling `scale (x)` becomes
-    `nsPrefix.scale (x)` once the declarations are prefixed. */
-void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const String& nsPrefix)
+    `nsPrefix.scale (x)` once the declarations are prefixed. `sourceId` is the
+    source of the imported program, without those it imports. */
+void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const String& nsPrefix, const String& sourceId)
 {
-    // Imported program constants come first: the importing file's own
-    // declarations may refer to them (e.g. `state float buf[fx.maxDelay];`).
-    for (auto& importedConstant : importedProg.constants)
+    // Shapes are shared by producers and consumers across the entire program:
+    // the one of a file that several imports lead to is the same shape.
+    for (auto& shape : importedProg.eventShapes)
     {
-        importedConstant.name = nsPrefix + "." + importedConstant.name;
-        prog.constants.push_back (std::move (importedConstant));
+        const auto isSameShape = [&] (const YdspStructDecl& other)
+        {
+            return other.location.sourceId == shape.location.sourceId
+                && other.location.startLine == shape.location.startLine
+                && other.location.startColumn == shape.location.startColumn;
+        };
+        if (std::none_of (prog.eventShapes.begin(), prog.eventShapes.end(), isSameShape))
+            prog.eventShapes.push_back (std::move (shape));
     }
 
-    // Include functions from nested imports: their qualified calls gain the
-    // same outer prefix as their declarations. Intrinsics remain unchanged.
-    std::unordered_set<String> libraryFunctionNames;
+    LibraryNames names;
+    names.sourceId = sourceId;
+    for (auto& decl : importedProg.enums)
+    {
+        names.enums.insert (decl.name);
+        decl.name = nsPrefix + "." + decl.name;
+        prog.enums.push_back (std::move (decl));
+    }
 
+    for (auto& importedConstant : importedProg.constants)
+    {
+        names.constants.insert (importedConstant.name);
+        importedConstant.name = nsPrefix + "." + importedConstant.name;
+        if (importedConstant.value != nullptr)
+            qualifyLibraryNames (*importedConstant.value, names, nsPrefix);
+    }
+
+    // Constants are evaluated in order, and the importing file's own (the only
+    // unqualified ones) may refer to the imported ones: `let half = fx.maxDelay / 2;`.
+    const auto firstOwn = std::find_if (prog.constants.begin(), prog.constants.end(),
+                                        [] (const YdspLetDecl& decl) { return ! decl.name.containsChar ('.'); });
+    prog.constants.insert (firstOwn, std::make_move_iterator (importedProg.constants.begin()), std::make_move_iterator (importedProg.constants.end()));
+
+    // Include functions from nested imports: their qualified calls gain the
+    // same outer prefix as their declarations.
     for (const auto& importedFunction : importedProg.functions)
-        if (! isIntrinsicName (importedFunction.name))
-            libraryFunctionNames.insert (importedFunction.name);
+        names.functions.insert (importedFunction.name);
 
     for (auto& importedFunction : importedProg.functions)
     {
-        renameLibraryCalls (importedFunction.body, libraryFunctionNames, nsPrefix);
+        qualifyLibraryNames (importedFunction.body, names, nsPrefix);
         importedFunction.name = nsPrefix + "." + importedFunction.name;
         prog.functions.push_back (std::move (importedFunction));
     }
@@ -305,36 +419,41 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     // (those keep resolving locally and must stay plain).
     for (auto& importedProcessor : importedProg.processors)
     {
-        auto localNames = libraryFunctionNames;
+        auto localNames = names;
+        localNames.functions.erase (importedProcessor.typeParameter);
 
         for (const auto& localFunc : importedProcessor.functions)
-            localNames.erase (localFunc.name);
+            localNames.functions.erase (localFunc.name);
 
         for (auto& localFunc : importedProcessor.functions)
-            renameLibraryCalls (localFunc.body, localNames, nsPrefix);
+            qualifyLibraryNames (localFunc.body, localNames, nsPrefix);
 
         for (auto& endpoint : importedProcessor.endpoints)
             if (endpoint.defaultValue != nullptr)
-                renameLibraryCalls (*endpoint.defaultValue, localNames, nsPrefix);
+                qualifyLibraryNames (*endpoint.defaultValue, localNames, nsPrefix);
 
         for (auto& state : importedProcessor.states)
+        {
+            names.qualifyGraphInteger (state.arraySizeName, state.location, nsPrefix);
             for (auto& initializer : state.initializers)
                 if (initializer != nullptr)
-                    renameLibraryCalls (*initializer, localNames, nsPrefix);
+                    qualifyLibraryNames (*initializer, localNames, nsPrefix);
+        }
 
         if (importedProcessor.process != nullptr)
-            renameLibraryCalls (importedProcessor.process->body, localNames, nsPrefix);
+            qualifyLibraryNames (importedProcessor.process->body, localNames, nsPrefix);
 
         if (importedProcessor.init != nullptr)
-            renameLibraryCalls (importedProcessor.init->body, localNames, nsPrefix);
+            qualifyLibraryNames (importedProcessor.init->body, localNames, nsPrefix);
 
         for (auto& handler : importedProcessor.eventHandlers)
-            renameLibraryCalls (handler.body, localNames, nsPrefix);
+            qualifyLibraryNames (handler.body, localNames, nsPrefix);
     }
 
     // Imported processors.
     for (auto& importedProcessor : importedProg.processors)
     {
+        names.processors.insert (importedProcessor.name);
         importedProcessor.name = nsPrefix + "." + importedProcessor.name;
         prog.processors.push_back (std::move (importedProcessor));
     }
@@ -347,13 +466,36 @@ void mergeImportedDecls (YdspProgram& prog, YdspProgram& importedProg, const Str
     {
         importedGraph.name = nsPrefix + "." + importedGraph.name;
 
+        for (auto& endpoint : importedGraph.endpoints)
+        {
+            names.qualifyRouting (endpoint.channelCountExpr, nsPrefix);
+            if (endpoint.defaultValue != nullptr)
+                qualifyLibraryNames (*endpoint.defaultValue, names, nsPrefix);
+        }
+        for (auto& edge : importedGraph.connections)
+            for (auto* indices : { &edge.sourceIndices, &edge.destIndices })
+            {
+                names.qualifyRouting (indices->node, nsPrefix);
+                names.qualifyRouting (indices->channel, nsPrefix);
+            }
+        if (importedGraph.algebraRoot != nullptr)
+        {
+            auto localNames = names;
+            for (const auto& node : importedGraph.nodes)
+                localNames.processors.erase (node.instanceName);
+            for (const auto& endpoint : importedGraph.endpoints)
+                localNames.processors.erase (endpoint.name);
+            qualifyLibraryNames (*importedGraph.algebraRoot, localNames, nsPrefix);
+        }
+
         for (auto& node : importedGraph.nodes)
         {
             node.processorName = nsPrefix + "." + node.processorName;
+            names.qualifyRouting (node.arraySizeExpr, nsPrefix);
 
             for (auto& [paramName, valueExpr] : node.overrides)
                 if (valueExpr != nullptr)
-                    renameLibraryCalls (*valueExpr, libraryFunctionNames, nsPrefix);
+                    qualifyLibraryNames (*valueExpr, names, nsPrefix);
         }
 
         // An imported graph is a library component: it may well be its own
@@ -396,6 +538,8 @@ struct YdspTargetSelection
     YdspNativeTarget target = YdspNativeTarget::scalar;
     int vectorWidth = 1;
     bool supportsFusedMultiplyAdd = false;
+    bool hasVectorMath = false;
+    bool hasLoopTransforms = true;
     StringArray rejectedTransforms;
 };
 
@@ -561,12 +705,16 @@ YdspTargetSelection selectTarget (const YdspCompileOptions& options, const YdspH
     if (requested == YdspNativeTarget::asimd)
         result.supportsFusedMultiplyAdd = true;
 
-#if YUP_WASM && defined(__wasm_simd128__)
+#if ! YUP_WASM
+    result.hasVectorMath = true;
+#elif defined(__wasm_simd128__)
     // wasm has no native-target tiers; -msimd128 enables the portable f32x4
     // lowering, a four-lane width. The scalar baseline tier stays scalar so
     // its report keeps vectorWidth 1.
     if (options.optimizationTier != YdspOptimizationTier::baseline)
         result.vectorWidth = 4;
+#else
+    result.hasLoopTransforms = false;
 #endif
 
     return result;
@@ -664,6 +812,7 @@ bool isScalarOnlyProducer (YdspIrOp op) noexcept
         case YdspIrOp::constB:
         case YdspIrOp::loadParam:
         case YdspIrOp::loadSampleRate:
+        case YdspIrOp::loadContext:
         case YdspIrOp::loadBlockSize:
         case YdspIrOp::loadInput:
             return true;
@@ -686,7 +835,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
                                                         const YdspTargetSelection& target,
                                                         bool fastMath,
                                                         bool enableUnrolling,
-                                                        bool hasVectorMath)
+                                                        YdspLoopSchedule schedule)
 {
     const int batchVectorWidth = std::min (target.vectorWidth, 8);
 
@@ -698,6 +847,18 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
 
     if (processor.outputStreams.empty())
         return nullptr;
+
+    if (hasBitValueSet (schedule, YdspLoopSchedule::samples))
+        for (const auto& result : scalarKernel.vectorizationResults)
+            if (result.widened() && isPositiveAndBelow (result.loopId, static_cast<int> (scalarKernel.loops.size()))
+                && scalarKernel.loops[result.loopId].bound.kind == YdspLoopBoundKind::blockSize)
+                return nullptr;
+
+    // Batch IR is rebuilt without tracing and cannot preserve voice-major trace order.
+    for (const auto& block : scalarKernel.blocks)
+        for (const auto& inst : block.insts)
+            if (inst.op == YdspIrOp::traceCommit)
+                return nullptr;
 
     for (const auto* endpoint : processor.outputStreams)
         if (toStorageType (endpoint->type) != YdspValueType::float32Type)
@@ -718,87 +879,22 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     if (localDiagnostics.hasErrors())
         return nullptr;
 
-#if ! YUP_WASM
-    const bool allowFma = target.supportsFusedMultiplyAdd && batchVectorWidth > 1;
-    const bool allowVectorMath = hasVectorMath;
-#else
-    const bool allowFma = false;
-    const bool allowVectorMath = false;
-#endif
-
     fn->name = processor.decl->name + ".batch";
-    fn->fastMath = fastMath;
-    fn->vectorMathEnabled = allowVectorMath;
-    fn->packedFmaAvailable = allowFma;
-    fn->vectorRampAvailable = false;
 
     YdspOptimizer batchOpt (localDiagnostics);
     batchOpt.setFastMath (fastMath);
     batchOpt.setTracingEnabled (false);
     batchOpt.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
-    batchOpt.setTargetHasPackedFusedMultiplyAdd (allowFma);
-    batchOpt.setTargetHasVectorMath (allowVectorMath);
+    batchOpt.setTargetHasPackedFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
+    batchOpt.setTargetHasVectorMath (target.hasVectorMath);
     batchOpt.setTargetHasVectorRamp (false);
     batchOpt.setVectorizationEnabled (false);
+    batchOpt.setLoopSchedule (schedule);
     batchOpt.setUnrollingEnabled (enableUnrolling);
     batchOpt.setReductionSplittingEnabled (false);
     batchOpt.setContractionEnabled (false);
 
-    const auto simplify = [&]
-    {
-        for (int i = 0; i < 4; ++i)
-        {
-            bool changed = batchOpt.constantFolding (*fn);
-            changed |= batchOpt.algebraicSimplification (*fn);
-            changed |= batchOpt.ifConversion (*fn);
-            changed |= batchOpt.storeToLoadForwarding (*fn);
-            changed |= batchOpt.copyPropagation (*fn);
-            changed |= batchOpt.eliminateProvenBoundsChecks (*fn);
-            changed |= batchOpt.commonSubexpressionElimination (*fn);
-            changed |= batchOpt.deadCodeElimination (*fn);
-
-            if (! changed)
-                break;
-        }
-    };
-
-    simplify();
-
-    if (batchOpt.promoteStateArrays (*fn))
-        simplify();
-
-    batchOpt.constructSsa (*fn);
-
-    for (int i = 0; i < 4; ++i)
-    {
-        bool changed = batchOpt.constantFolding (*fn);
-        changed |= batchOpt.globalValueNumbering (*fn);
-        changed |= batchOpt.storeToLoadForwarding (*fn);
-        changed |= batchOpt.copyPropagation (*fn);
-
-        while (batchOpt.deadCodeElimination (*fn))
-            changed = true;
-
-        if (! changed)
-            break;
-    }
-
-    batchOpt.loopInvariantCodeMotion (*fn);
-    batchOpt.globalValueNumbering (*fn);
-
-    while (batchOpt.deadCodeElimination (*fn)) {}
-
-    batchOpt.destructSsa (*fn);
-
-    if (batchOpt.ifConversion (*fn, true))
-    {
-        batchOpt.loopInvariantCodeMotion (*fn);
-        batchOpt.commonSubexpressionElimination (*fn);
-        batchOpt.deadCodeElimination (*fn);
-    }
-
-    if (fastMath && batchOpt.combineInvariantFactors (*fn))
-        batchOpt.deadCodeElimination (*fn);
+    batchOpt.runScalarPasses (*fn);
 
     if (enableUnrolling)
     {
@@ -814,7 +910,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     if (localDiagnostics.hasErrors())
         return nullptr;
 
-    if (! fn->isSampleMode || fn->isInit || fn->isEventHandler || fn->numOutputs <= 0)
+    if (! fn->isSampleMode || fn->isInit || fn->isEventHandler || fn->numOutputs <= 0 || ! fn->transforms.empty())
         return nullptr;
 
     if (fn->float64Scalars != 0 || fn->int64Scalars != 0
@@ -903,6 +999,9 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
                 case YdspIrOp::vreduceAddF:
                 case YdspIrOp::vinsertF:
                 case YdspIrOp::vextractF:
+                case YdspIrOp::vslideF:
+                case YdspIrOp::vdeinterleaveF:
+                case YdspIrOp::vinterleaveF:
                 case YdspIrOp::bitcastFtoI:
                 case YdspIrOp::bitcastItoF:
                     return nullptr;
@@ -958,8 +1057,13 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
 
     for (size_t b = 0; b < fn->blocks.size(); ++b)
     {
-        for (const auto& inst : fn->blocks[b].insts)
+        for (auto& inst : fn->blocks[b].insts)
         {
+            // The last packed integer row holds the actual slot of each active
+            // lane. Unlike host transport, it cannot be broadcast across voices.
+            if (inst.op == YdspIrOp::loadContext && inst.memIndex == YdspContextField::voiceIndex)
+                inst = { YdspIrOp::loadStateI, inst.result, fn->int32Scalars };
+
             if (inst.result >= 0)
             {
                 ++defCount[static_cast<size_t> (inst.result)];
@@ -1018,7 +1122,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
             if (inst.op == YdspIrOp::loadStateF || inst.op == YdspIrOp::loadStateI || isScalarOnlyProducer (inst.op))
                 continue;
 
-            if (! isCrossVoiceBatchableOp (inst.op, allowFma, allowVectorMath))
+            if (! isCrossVoiceBatchableOp (inst.op, target.supportsFusedMultiplyAdd, target.hasVectorMath))
                 return nullptr;
 
             for (const int operand : { inst.a, inst.b, inst.c })
@@ -1045,8 +1149,8 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     batchFn->paramTypes = fn->paramTypes;
     batchFn->paramOutTypes = fn->paramOutTypes;
     batchFn->fastMath = fn->fastMath;
-    batchFn->vectorMathEnabled = allowVectorMath;
-    batchFn->packedFmaAvailable = allowFma;
+    batchFn->vectorMathEnabled = target.hasVectorMath;
+    batchFn->packedFmaAvailable = target.supportsFusedMultiplyAdd;
     batchFn->vectorRampAvailable = false;
     batchFn->vectorized = true;
     batchFn->vectorWidth = batchVectorWidth;
@@ -1056,7 +1160,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     batchFn->float64Scalars = 0;
     batchFn->int64Scalars = 0;
     batchFn->float32ArrayElements = (fn->float32Scalars + 1) * batchVectorWidth;
-    batchFn->int32ArrayElements = fn->int32Scalars * batchVectorWidth;
+    batchFn->int32ArrayElements = (fn->int32Scalars + 1) * batchVectorWidth;
     batchFn->float64ArrayElements = 0;
     batchFn->int64ArrayElements = 0;
 
@@ -1237,7 +1341,7 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
         }
     }
 
-    if (fastMath && allowFma)
+    if (fastMath && target.supportsFusedMultiplyAdd)
     {
         batchOpt.setContractionEnabled (true);
         batchOpt.contractMultiplyAdd (*batchFn);
@@ -1265,14 +1369,23 @@ struct YdspCompiledKernelOwner final : detail::YdspKernelOwner
 {
     ~YdspCompiledKernelOwner() override
     {
+        releaseInCurrentRealm();
+    }
+
+    void releaseInCurrentRealm() const noexcept override
+    {
         for (const auto handle : wasmHandles)
             YdspWasmRuntime::freeKernel (handle);
     }
 
-    void prewarm() override
+    Result prewarm() const override
     {
-        if (! wasmModules.empty())
-            YdspWasmRuntime::prewarmInCurrentRealm (wasmHandles, wasmModules);
+        return YdspWasmRuntime::prewarmInCurrentRealm (wasmHandles, wasmModules);
+    }
+
+    bool beginBlock() const noexcept override
+    {
+        return YdspWasmRuntime::beginBlock (wasmHandles);
     }
 
     std::vector<std::vector<uint8_t>> wasmModules;
@@ -1291,13 +1404,16 @@ YdspGraphDescription::Kernel describeKernel (const YdspIrFunction& kernel)
     YdspGraphDescription::Kernel info;
     info.processorName = kernel.name;
     info.isInit = kernel.isInit;
+    info.readsOverwrittenInputs = kernel.readsOverwrittenInputs;
     info.numInputs = kernel.numInputs;
     info.numOutputs = kernel.numOutputs;
     info.numParams = kernel.numParams;
     info.numParamOuts = kernel.numParamsOut;
     info.stateSize = kernel.stateSize();
     info.stateScalarSize = kernel.stateScalarSize();
+    info.transforms = kernel.transforms;
     info.activityByteOffset = kernel.activityByteOffset;
+    info.persistentState = kernel.persistentState;
 
     if (kernel.isSampleMode && kernel.loops.size() == 1
         && kernel.loops.front().bound.kind == YdspLoopBoundKind::blockSize)
@@ -1341,7 +1457,9 @@ YdspGraphDescription describeGraph (const YdspAnalyzedGraph& graph)
     {
         YdspGraphDescription::Endpoint described;
         described.kind = endpoint.kind;
-        described.type = toStorageType (endpoint.type);
+        described.type = endpoint.kind == YdspEndpointKind::inputParameter && endpoint.type == YdspPrimitiveType::boolType
+                           ? YdspValueType::boolType
+                           : toStorageType (endpoint.type);
         described.name = endpoint.name;
         described.annotations = endpoint.annotations;
         return described;
@@ -1355,6 +1473,8 @@ YdspGraphDescription describeGraph (const YdspAnalyzedGraph& graph)
         described.instanceName = node.instanceName;
         described.voiceCount = node.voiceCount;
         described.voiceGroupIndex = node.voiceGroupIndex;
+        if (! graph.feedbackRegion.empty())
+            described.feedbackRegion = graph.feedbackRegion[description.nodes.size()];
         described.isEventDriven = node.isEventDriven;
         described.isMidiOnly = node.isMidiOnly;
         described.voiceMode = node.voiceMode;
@@ -1410,7 +1530,7 @@ YdspGraphDescription describeGraph (const YdspAnalyzedGraph& graph)
     // analyzed graph so the fusion predicate keeps its meaning and the pass
     // stays idempotent; the ring does not care which is which.
     for (const auto& edge : graph.edges)
-        description.edges.push_back ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples + edge.compensationSamples });
+        description.edges.push_back ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples + edge.compensationSamples, edge.fromVoiceMix });
 
     for (const auto& edge : graph.valueEdges)
         description.valueEdges.push_back ({ edge.srcParam, edge.dstNode, edge.dstParam });
@@ -1477,10 +1597,14 @@ public:
             put ("kernel.function = " + String (kernel.function) + ";");
             put ("kernel.batchFunction = " + String (kernel.batchFunction) + ";");
             put ("kernel.batchVoiceWidth = " + String (kernel.batchVoiceWidth) + ";");
+            if (kernel.batchAutomation)
+                put ("kernel.batchAutomation = true;");
             put ("kernel.batchFloat32Scalars = " + String (kernel.batchFloat32Scalars) + ";");
             put ("kernel.batchInt32Scalars = " + String (kernel.batchInt32Scalars) + ";");
             put ("kernel.isInit = " + boolean (kernel.isInit) + ";");
             put ("kernel.overwritesOutputs = " + boolean (kernel.overwritesOutputs) + ";");
+            if (kernel.readsOverwrittenInputs)
+                put ("kernel.readsOverwrittenInputs = true;");
             put ("kernel.numInputs = " + String (kernel.numInputs) + ";");
             put ("kernel.numOutputs = " + String (kernel.numOutputs) + ";");
             put ("kernel.numParams = " + String (kernel.numParams) + ";");
@@ -1488,6 +1612,14 @@ public:
             put ("kernel.stateSize = " + String (static_cast<int64> (kernel.stateSize)) + ";");
             put ("kernel.stateScalarSize = " + String (static_cast<int64> (kernel.stateScalarSize)) + ";");
             put ("kernel.activityByteOffset = " + String (kernel.activityByteOffset) + ";");
+
+            for (const auto& plan : kernel.transforms)
+                put ("kernel.transforms.push_back ({ " + String (plan.size) + ", " + String (plan.inputOffset)
+                     + ", " + String (plan.outputOffset) + ", " + boolean (plan.inverse) + " });");
+
+            for (const auto& slot : kernel.persistentState)
+                put ("kernel.persistentState.push_back ({ " + text (slot.name) + ", " + enumeration ("ValueType", static_cast<int> (slot.type))
+                     + ", " + String (slot.arraySize) + ", " + String (static_cast<int64> (slot.byteOffset)) + " });");
 
             for (const auto& table : kernel.eventHandlerTables)
             {
@@ -1511,6 +1643,8 @@ public:
             put ("node.processor = " + String (node.processor) + ";");
             put ("node.voiceCount = " + String (node.voiceCount) + ";");
             put ("node.voiceGroupIndex = " + String (node.voiceGroupIndex) + ";");
+            if (node.feedbackRegion >= 0)
+                put ("node.feedbackRegion = " + String (node.feedbackRegion) + ";");
             put ("node.isEventDriven = " + boolean (node.isEventDriven) + ";");
             put ("node.isMidiOnly = " + boolean (node.isMidiOnly) + ";");
             put ("node.voiceMode = " + enumeration ("VoiceMode", static_cast<int> (node.voiceMode)) + ";");
@@ -1550,7 +1684,7 @@ public:
             put ("description.outputValueNames.push_back (" + text (name) + ");");
 
         for (const auto& edge : description.edges)
-            put ("description.edges.push_back ({ " + list ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples }) + " });");
+            put ("description.edges.push_back ({ " + list ({ edge.srcNode, edge.srcStream, edge.dstNode, edge.dstStream, edge.delaySamples }) + ", " + boolean (edge.fromVoiceMix) + " });");
 
         for (const auto& edge : description.valueEdges)
             put ("description.valueEdges.push_back ({ " + list ({ edge.srcParam, edge.dstNode, edge.dstParam }) + " });");
@@ -1654,18 +1788,36 @@ private:
     int depth = 2;
 };
 
+void registerEventHandler (YdspGraphDescription& description, const YdspIrFunction& handler, int shapeIndex, int function)
+{
+    for (auto& kernel : description.kernels)
+    {
+        if (kernel.processorName != handler.ownerProcessorName)
+            continue;
+
+        auto& tables = kernel.eventHandlerTables;
+        const auto table = std::find_if (tables.begin(), tables.end(), [&] (const auto& candidate)
+        {
+            return candidate.inputName == handler.eventInputName;
+        });
+
+        auto& input = table != tables.end() ? *table : tables.emplace_back (YdspGraphDescription::EventHandlerTable { handler.eventInputName });
+        input.handlers[static_cast<size_t> (shapeIndex)] = function;
+        return;
+    }
+}
+
 //==============================================================================
 // Writes the kernels of a program as C, and the class describing it as C++.
 
 Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
                               const YdspIrProgram& ir,
-                              YdspGraphDescription description,
+                              YdspGraphDescription& description,
                               const std::unordered_set<String>& polyphonicProcessors,
                               const YdspGenerateOptions& options,
                               const YdspTargetSelection& target,
                               bool fastMath,
                               bool enableUnrolling,
-                              bool hasVectorMath,
                               YdspDiagnostics& diagnostics,
                               YdspGeneratedSource& output)
 {
@@ -1686,9 +1838,14 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
 
     // The kernels come after what they are written with, so the source is compiled as it is
     String source;
-    source << "/* Generated by yup_dsp_compiler from a YDSP patch: do not edit. */\n"
-           << "\n"
-           << YdspCCodegen::getSupportSource()
+    source << "/* Generated by yup_dsp_compiler from a YDSP patch: do not edit. */\n\n";
+
+    if (options.target == YdspGenerateTarget::avx2)
+        source << "#if !defined(__AVX2__) || (!defined(__x86_64__) && !defined(_M_X64))\n"
+               << "#error \"This YDSP patch requires AVX2 on x86-64 (-mavx2 or /arch:AVX2)\"\n"
+               << "#endif\n\n";
+
+    source << YdspCCodegen::getSupportSource()
            << "\n"
            << "/* The kernels of the patch. */\n"
            << "\n";
@@ -1734,7 +1891,7 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
             if (processor != analyzed.processors.end())
             {
                 // A processor that can't run its voices together runs them one by one.
-                if (const auto batchIr = buildCrossVoiceBatchIr (*processor, analyzed.functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
+                if (const auto batchIr = buildCrossVoiceBatchIr (*processor, analyzed.functions, *kernel, target, fastMath, enableUnrolling, options.loopSchedule))
                 {
                     YdspDiagnostics batchDiagnostics;
                     info.batchFunction = emitFunction (*batchIr, false, batchDiagnostics);
@@ -1742,6 +1899,7 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
                     if (info.batchFunction >= 0)
                     {
                         info.batchVoiceWidth = batchIr->vectorWidth;
+                        info.batchAutomation = fastMath;
                         info.batchFloat32Scalars = kernel->float32Scalars;
                         info.batchInt32Scalars = kernel->int32Scalars;
                     }
@@ -1764,26 +1922,11 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
         if (function < 0)
             return Result::fail ("Failed to generate an event handler of '" + handler->ownerProcessorName + "'");
 
-        for (auto& info : description.kernels)
-        {
-            if (info.processorName != handler->ownerProcessorName)
-                continue;
-
-            auto table = std::find_if (info.eventHandlerTables.begin(), info.eventHandlerTables.end(), [&] (const YdspGraphDescription::EventHandlerTable& candidate)
-            {
-                return candidate.inputName == handler->eventInputName;
-            });
-
-            if (table == info.eventHandlerTables.end())
-            {
-                info.eventHandlerTables.push_back ({ handler->eventInputName });
-                table = info.eventHandlerTables.end() - 1;
-            }
-
-            table->handlers[static_cast<size_t> (shapeIndex)] = function;
-            break;
-        }
+        registerEventHandler (description, *handler, shapeIndex, function);
     }
+
+    if (const auto validated = description.validate(); validated.failed())
+        return validated;
 
     // The class names nothing but its own kernels, so it is included without a header of YUP
     String header;
@@ -1805,7 +1948,7 @@ Result generateProgramSource (const YdspAnalyzedProgram& analyzed,
            << "class " << className << "\n"
            << "{\n"
            << "public:\n"
-           << "    static constexpr int kernelAbiRevision = " << String (YDSP_KERNEL_ABI_REVISION) << ";\n"
+           << "    static constexpr int kernelAbiVersion = " << String (YDSP_KERNEL_ABI_REVISION) << ";\n"
            << "\n"
            << "    template <typename Program>\n"
            << "    static void describe (Program& program)\n"
@@ -1834,12 +1977,46 @@ struct YdspCompiler::Pimpl
     {
     }
 
+    void reset()
+    {
+        diagnostics = YdspDiagnostics();
+        optimizationReport = YdspOptimizationReport {};
+        projectSamples.clear();
+    }
+
     YdspDiagnostics diagnostics;
     YdspOptimizationReport optimizationReport;
+    std::vector<YdspProject::SampleResource> projectSamples;
     YdspHostTargetInfo hostTarget;
 };
 
 //==============================================================================
+
+StringArray YdspCompiler::getStandardLibraryModules()
+{
+    StringArray names;
+    for (const auto& file : bundled::yup_dsp_jit::files)
+    {
+        const String path (file.path);
+        if (path.startsWith ("stdlib/") && path.endsWith (".ydsp"))
+            names.add ("std." + path.substring (7, path.length() - 5).replaceCharacter ('/', '.'));
+    }
+    return names;
+}
+
+String YdspCompiler::getStandardLibrarySource (StringRef name)
+{
+    const String module (name);
+    if (! module.startsWith ("std.") || module.containsAnyOf ("/\\"))
+        return {};
+
+    const auto path = "stdlib/" + module.substring (4).replaceCharacter ('.', '/') + ".ydsp";
+    for (const auto& file : bundled::yup_dsp_jit::files)
+        if (path == file.path)
+            return String::createStringFromData (file.data, static_cast<int> (file.size)).replace ("\r\n", "\n");
+
+    return {};
+}
 
 YdspCompiler::YdspCompiler()
     : pimpl (std::make_unique<Pimpl>())
@@ -1853,6 +2030,11 @@ YdspCompiler::~YdspCompiler() = default;
 const YdspDiagnostics& YdspCompiler::getDiagnostics() const noexcept
 {
     return pimpl->diagnostics;
+}
+
+const std::vector<YdspProject::SampleResource>& YdspCompiler::getProjectSamples() const noexcept
+{
+    return pimpl->projectSamples;
 }
 
 //==============================================================================
@@ -1894,8 +2076,10 @@ ResultValue<YdspBundle> YdspCompiler::compileBundle (StringRef source, const Yds
 ResultValue<YdspGeneratedSource> YdspCompiler::generateSource (StringRef source, const YdspGenerateOptions& options, StringRef importBasePath, ThreadPool* threadPool)
 {
     YdspCompileOptions compileOptions;
+    compileOptions.loopSchedule = options.loopSchedule;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
+    compileOptions.emitOptimizationReport = options.emitOptimizationReport;
 
     YdspGeneratedSource generated;
     const auto result = compileInternal (source, compileOptions, importBasePath, threadPool, nullptr, nullptr, nullptr, nullptr, {}, false, &generated, &options);
@@ -1908,16 +2092,16 @@ ResultValue<YdspGeneratedSource> YdspCompiler::generateSource (StringRef source,
 
 ResultValue<YdspGeneratedSource> YdspCompiler::generateProjectSource (const File& projectFile, const YdspGenerateOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
-
+    pimpl->reset();
     auto project = YdspProject::load (projectFile, pimpl->diagnostics);
     if (! project.wasOk())
         return makeResultValueFail (project.getErrorMessage());
 
     YdspCompileOptions compileOptions;
+    compileOptions.loopSchedule = options.loopSchedule;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
+    compileOptions.emitOptimizationReport = options.emitOptimizationReport;
 
     YdspGeneratedSource generated;
     const auto result = compileInternal ({}, compileOptions, projectFile.getFullPathName(), threadPool, nullptr, nullptr, nullptr,
@@ -1944,8 +2128,7 @@ Result YdspCompiler::validate (StringRef source, const YdspCompileOptions& optio
 
 ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectFile, const YdspBundleCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
+    pimpl->reset();
     auto project = YdspProject::load (projectFile, pimpl->diagnostics);
     if (! project.wasOk())
         return makeResultValueFail (project.getErrorMessage());
@@ -1953,6 +2136,8 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
     YdspBundle bundle;
     bundle.projectMain = String (mainOverride).isNotEmpty() ? String (mainOverride) : project.getReference().getMain();
     bundle.projectMetadata = project.getReference().getMetadata();
+    if (const auto packaged = bundle.packageSamples (project.getReference()); packaged.failed())
+        return makeResultValueFail (packaged.getErrorMessage());
     YdspCompileOptions compileOptions;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
@@ -1971,8 +2156,18 @@ ResultValue<YdspBundle> YdspCompiler::compileProjectBundle (const File& projectF
 
 ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProject (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool)
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
+    return compileProjectInternal (projectFile, options, mainOverride, threadPool, false);
+}
+
+Result YdspCompiler::validateProject (const File& projectFile, const YdspCompileOptions& options)
+{
+    const auto result = compileProjectInternal (projectFile, options, {}, nullptr, true);
+    return result.wasOk() ? Result::ok() : Result::fail (result.getErrorMessage());
+}
+
+ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProjectInternal (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool, bool validationOnly)
+{
+    pimpl->reset();
     const auto overlay = options.sourceOverrides.find (projectFile.getFullPathName());
     auto project = overlay != options.sourceOverrides.end()
                      ? YdspProject::parse (overlay->second, projectFile, pimpl->diagnostics)
@@ -1980,7 +2175,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileProject (const
     if (! project.wasOk())
         return makeResultValueFail (project.getErrorMessage());
     auto result = compileInternal ({}, options, projectFile.getFullPathName(), threadPool, nullptr, nullptr, nullptr,
-                                   &project.getReference(), mainOverride);
+                                   &project.getReference(), mainOverride, validationOnly);
     if (! result.wasOk() && pimpl->diagnostics.hasErrors())
         return makeResultValueFail (pimpl->diagnostics.toString());
     return result;
@@ -2051,7 +2246,7 @@ private:
     {
         std::unique_ptr<YdspProgram> program;
         String source;
-        bool found = false; // the file exists on disk
+        bool found = false;
         std::vector<YdspDiagnostic> errors;
     };
 
@@ -2122,6 +2317,11 @@ private:
                     parsed.source = file.source;
                     break;
                 }
+        }
+        else if (resolvedPath.startsWith ("std."))
+        {
+            parsed.source = getStandardLibrarySource (resolvedPath);
+            parsed.found = parsed.source.isNotEmpty();
         }
         else if (const auto overlay = options.sourceOverrides.find (resolvedPath); overlay != options.sourceOverrides.end())
         {
@@ -2230,7 +2430,8 @@ private:
         for (const auto& importDecl : prog.imports)
         {
             const auto resolvedPath = resolvePath (importDecl.path, importParent (importDecl, parentPath));
-            if (project != nullptr)
+            const bool standardModule = resolvedPath.startsWith ("std.");
+            if (project != nullptr && ! standardModule)
             {
                 const auto listed = std::any_of (project->getSources().begin(), project->getSources().end(),
                                                  [&] (const auto& path)
@@ -2286,7 +2487,9 @@ private:
                 // here so diagnostics keep the traversal order.
                 if (parsedIt != parsedImports.end())
                 {
-                    if (! parsedIt->second.found)
+                    if (! parsedIt->second.found && standardModule)
+                        diagnostics.addError (importDecl.location, "Unknown standard library module '" + importDecl.path + "'");
+                    else if (! parsedIt->second.found)
                         diagnostics.addError (importDecl.location, "Imported file not found: '" + resolvedPath + "'");
                     else
                         for (const auto& diagnostic : parsedIt->second.errors)
@@ -2322,7 +2525,7 @@ private:
             resolveImports (*workingProg, resolvedPath, nestedSeenCombos);
             resolvingPaths.erase (resolvedPath);
 
-            mergeImportedDecls (prog, *workingProg, nsPrefix);
+            mergeImportedDecls (prog, *workingProg, nsPrefix, resolvedPath);
 
             // The file is fully merged; record its namespace so a later
             // import resolving to the same namespace is flagged above.
@@ -2341,7 +2544,7 @@ private:
                     return edge.importedSourceId;
             return String();
         }
-        return resolveImportPath (spelling, parent);
+        return spelling.startsWith ("std.") ? spelling : resolveImportPath (spelling, parent);
     }
 
     /** Returns what the path of an import is relative to. */
@@ -2420,11 +2623,15 @@ public:
         if (const auto loaded = runStages ({ &Compilation::parseProgram, &Compilation::resolveImports, &Compilation::selectProjectMain, &Compilation::analyze }); loaded.failed())
             return makeResultValueFail (loaded.getErrorMessage());
 
-        if (validationOnly)
+        // A library has no graph to lower. A project has one, and some errors are only found there.
+        if (validationOnly && project == nullptr)
             return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
 
         if (const auto optimized = optimize(); optimized.failed())
             return makeResultValueFail (optimized.getErrorMessage());
+
+        if (validationOnly)
+            return makeResultValueOk (std::unique_ptr<YdspAudioGraph>());
 
         if (bundleOutput != nullptr)
             return withoutGraph (emitBundle());
@@ -2466,25 +2673,18 @@ private:
     //==============================================================================
     void chooseTarget()
     {
-        target = selectTarget (options, hostTarget);
-
-        // A generated program is one source for every target: four lanes, which
-        // SSE2, ASIMD and WebAssembly SIMD all have, and a fused multiply-add its
-        // helpers round once wherever it is compiled.
         if (generatedOutput != nullptr)
         {
-            target = {};
-            target.vectorWidth = 4;
+            const bool avx2 = generateOptions->target == YdspGenerateTarget::avx2;
+            target.target = avx2 ? YdspNativeTarget::avx2 : YdspNativeTarget::scalar;
+            target.vectorWidth = avx2 ? 8 : 4;
+            // C11 helpers implement fused operations even without hardware FMA.
             target.supportsFusedMultiplyAdd = true;
+            target.hasVectorMath = generateOptions->vectorMath;
         }
+        else
+            target = selectTarget (options, hostTarget);
 
-        // fastMath is the default everywhere, wasm included. The wasm backend
-        // neither links sleef_library nor widens transcendentals (vector math is
-        // off there), so on wasm the flag's practical effects are scalar float32
-        // contraction - a target without a fused multiply-add instruction expands
-        // the fused op through the exact float64 sequence, so it still rounds once
-        // and stays bit-stable with the native default - plus the usual fast-math
-        // algebraic rewrites.
         fastMath = options.fastMath;
 
         if (options.emitOptimizationReport)
@@ -2492,7 +2692,9 @@ private:
             optimizationReport.optimizationTier = options.optimizationTier;
             optimizationReport.fastMath = fastMath;
             optimizationReport.selectedIsa = target.target;
-            optimizationReport.selectedMicroarchitecture = hostTarget.microarchitecture;
+            optimizationReport.selectedMicroarchitecture = generatedOutput == nullptr
+                                                             ? hostTarget.microarchitecture
+                                                             : String (target.target == YdspNativeTarget::avx2 ? "AVX2 C11" : "Portable C11");
             optimizationReport.vectorWidth = target.vectorWidth;
             optimizationReport.rejectedTransforms = target.rejectedTransforms;
             optimizationReport.cacheDecision = "No persistent native-code cache is configured";
@@ -2650,19 +2852,7 @@ private:
                     node.location = processor->location;
                     graph.nodes.push_back (std::move (node));
                     for (const auto& endpoint : processor->endpoints)
-                    {
-                        auto exposed = cloneEndpoint (endpoint);
-                        std::erase_if (exposed.annotations, [] (const auto& item) { return item.first == "smoothing"; });
-                        graph.endpoints.push_back (std::move (exposed));
-                        const bool input = endpoint.kind == YdspEndpointKind::inputStream
-                                        || endpoint.kind == YdspEndpointKind::inputParameter
-                                        || endpoint.kind == YdspEndpointKind::inputEvent;
-                        YdspConnection connection;
-                        connection.location = endpoint.location;
-                        connection.sourcePath = input ? endpoint.name : "main." + endpoint.name;
-                        connection.destPath = input ? "main." + endpoint.name : endpoint.name;
-                        graph.connections.push_back (std::move (connection));
-                    }
+                        graph.expose (endpoint.isInput(), "main." + endpoint.name, endpoint.name, endpoint.location);
                     program->graphs.push_back (std::move (graph));
                     selected = &program->graphs.back();
                 }
@@ -2701,6 +2891,9 @@ private:
         if (analyzed == nullptr || diagnostics.hasErrors())
             return Result::fail (diagnostics.getItem (0).message);
 
+        if (options.onGraphAnalyzed)
+            options.onGraphAnalyzed (analyzed->graph);
+
         return Result::ok();
     }
 
@@ -2711,71 +2904,84 @@ private:
 
         useNativeTier = options.optimizationTier != YdspOptimizationTier::baseline;
 
-#if YUP_WASM && ! defined(__wasm_simd128__)
-        // A scalar wasm build (no -msimd128) keeps every loop transform off, but
-        // for the C it generates: that is compiled for another target.
-        hasLoopTransforms = generatedOutput != nullptr;
-#else
-        hasLoopTransforms = true;
-#endif
-
-        // The wasm SIMD backend (compiled with -msimd128, the emscripten default)
-        // applies the same automatic-tier transform set as native: vectorization
-        // at four f32x4 lanes, unrolling of the widened loops, and splitting of
-        // the widened reduction chains the unrolled copies expose. All three are
-        // pure IR passes that run before codegen, so the wasm backend consumes
-        // exactly the IR the native suite already validates.
-        const bool enableVectorization = useNativeTier && hasLoopTransforms && target.vectorWidth > 1;
-        enableUnrolling = useNativeTier && hasLoopTransforms;
-        const bool enableReductionSplitting = useNativeTier && hasLoopTransforms;
+        const bool enableVectorization = useNativeTier && target.hasLoopTransforms && target.vectorWidth > 1;
+        const auto schedule = enableVectorization ? options.loopSchedule : YdspLoopSchedule::automatic;
+        enableUnrolling = useNativeTier && target.hasLoopTransforms && ! hasBitValueSet (schedule, YdspLoopSchedule::rolled);
+        const bool enableReductionSplitting = fastMath && useNativeTier && target.hasLoopTransforms;
 
         // Only fast-math compilation may change an expression's evaluation order.
-        // An explicit YDSP fma() remains a one-rounding operation in every tier;
-        // targetHasFusedMultiplyAdd selects its native or exact float64 lowering.
-        optimizer.setContractionEnabled (fastMath);
+        // An explicit YDSP fma() remains a one-rounding operation in every tier.
+        // Emulated, a contraction would cost more than the multiply and add it replaces.
+        const bool enableContraction = fastMath && target.supportsFusedMultiplyAdd;
+        optimizer.setContractionEnabled (enableContraction);
         optimizer.setFastMath (fastMath);
         optimizer.setTracingEnabled (options.enableTracing);
         optimizer.setTargetHasFusedMultiplyAdd (target.supportsFusedMultiplyAdd);
         optimizer.setTargetHasPackedFusedMultiplyAdd (target.supportsFusedMultiplyAdd && target.vectorWidth > 1);
 
-        // Native builds link sleef_library, so a widened transcendental lowers to
-        // 4-lane SLEEF calls (u35 under fastMath, u10 <= 1 ULP under strict mode);
-        // wasm keeps strict libm-only numerics and must not widen transcendental
-        // loops (the wasm backend imports libm per call).
-        // A generated program widens them when the target it is compiled for
-        // links sleef_library, which is for who generates it to say.
-#if ! YUP_WASM
-        hasVectorMath = generatedOutput == nullptr || generateOptions->vectorMath;
-#else
-        hasVectorMath = generatedOutput != nullptr && generateOptions->vectorMath;
-#endif
-        optimizer.setTargetHasVectorMath (hasVectorMath);
-        optimizer.setTargetHasVectorRamp (hasVectorMath);
+        optimizer.setTargetHasVectorMath (target.hasVectorMath);
+        optimizer.setTargetHasVectorRamp (target.hasVectorMath);
 
         optimizer.setVectorizationEnabled (enableVectorization);
         optimizer.setVectorWidth (target.vectorWidth);
+        optimizer.setLoopSchedule (schedule);
         optimizer.setUnrollingEnabled (enableUnrolling);
+        optimizer.setTapMirroringEnabled (generatedOutput != nullptr);
+        optimizer.setLargeStateLocalityEnabled ((generatedOutput != nullptr && enableVectorization)
+                                                || target.target == YdspNativeTarget::asimd
+                                                || target.target == YdspNativeTarget::sse2
+                                                || target.target == YdspNativeTarget::avx2);
         optimizer.setReductionSplittingEnabled (enableReductionSplitting);
 
         if (options.emitOptimizationReport)
         {
+            optimizationReport.loopSchedule = schedule;
+            if (schedule != YdspLoopSchedule::automatic)
+                optimizationReport.benchmarkDecision = "Loop schedule pinned by the caller";
             optimizationReport.vectorizationEnabled = enableVectorization;
             optimizationReport.unrollingEnabled = enableUnrolling;
             optimizationReport.reductionSplittingEnabled = enableReductionSplitting;
-            optimizationReport.contractionEnabled = fastMath;
+            optimizationReport.contractionEnabled = enableContraction;
 
-#if YUP_WASM && ! defined(__wasm_simd128__)
-            if (useNativeTier)
+            if (useNativeTier && ! target.hasLoopTransforms)
                 optimizationReport.rejectedTransforms.add ("WASM SIMD lowering requires compiling with -msimd128");
-#endif
 
             if (options.optimizationTier == YdspOptimizationTier::aggressive)
-                optimizationReport.rejectedTransforms.add ("Advanced loop versioning, masked tails and e-graph rewrites require benchmark validation and are not enabled");
+                optimizationReport.rejectedTransforms.add ("General loop versioning beyond settled controls and block-stable output selects, masked tails and e-graph rewrites require benchmark validation and are not enabled");
         }
 
-        ir = optimizer.build (*analyzed);
-        if (ir == nullptr || diagnostics.hasErrors())
-            return Result::fail (diagnostics.getItem (0).message);
+        // Rebuild from the analyzed program: changing lane metadata in place
+        // would leave the loop stride, peeled iterations and shuffles unchanged.
+        for (int width = enableVectorization ? target.vectorWidth : 1;;)
+        {
+            ir = optimizer.build (*analyzed);
+            if (ir == nullptr || diagnostics.hasErrors())
+                return Result::fail (diagnostics.getItem (0).message);
+
+            auto legal = Result::ok();
+            for (const auto* functions : { &ir->kernels, &ir->eventHandlers })
+                for (const auto& function : *functions)
+                    if (legal.wasOk())
+                        legal = optimizer.checkTarget (*function);
+
+            if (legal.wasOk())
+                break;
+            if (width == 1)
+            {
+                diagnostics.addError ({}, legal.getErrorMessage());
+                return legal;
+            }
+
+            width = width > 4 ? width / 2 : 1;
+            optimizer.setVectorWidth (width);
+            optimizer.setVectorizationEnabled (width > 1);
+            optimizer.setTargetHasPackedFusedMultiplyAdd (width > 1 && target.supportsFusedMultiplyAdd);
+            if (options.emitOptimizationReport)
+            {
+                optimizationReport.rejectedTransforms.add (legal.getErrorMessage() + "; retrying at width " + String (width));
+                optimizationReport.vectorizationEnabled = width > 1;
+            }
+        }
 
         if (options.emitOptimizationReport)
         {
@@ -2916,7 +3122,7 @@ private:
         description.traceSites = std::move (ir->traceSites);
 
         // ---- Compile one kernel per analyzed processor (node) ----
-        if (useNativeTier && hasLoopTransforms && target.vectorWidth > 1 && bundleInput == nullptr)
+        if (useNativeTier && target.hasLoopTransforms && target.vectorWidth > 1 && bundleInput == nullptr)
         {
             for (const auto& node : analyzed->graph.nodes)
                 if (node.voiceCount >= 4 && node.rateMultiplier == 1 && node.rateDivider == 1 && node.processor != nullptr)
@@ -2928,11 +3134,21 @@ private:
 
     Result generateSource()
     {
-        const auto generated = generateProgramSource (*analyzed, *ir, std::move (description), polyphonicProcessors, *generateOptions,
-                                                      target, fastMath, enableUnrolling, hasVectorMath, diagnostics, *generatedOutput);
+        const auto generated = generateProgramSource (*analyzed, *ir, description, polyphonicProcessors, *generateOptions,
+                                                      target, fastMath, enableUnrolling, diagnostics, *generatedOutput);
 
         if (generated.failed())
             return Result::fail (diagnostics.hasErrors() ? diagnostics.getItem (0).message : generated.getErrorMessage());
+
+        if (options.emitOptimizationReport)
+        {
+            optimizationReport.generatedCodeSize = generatedOutput->kernelSource.getNumBytesAsUTF8();
+            for (const auto& kernel : description.kernels)
+                optimizationReport.vectorWidth = std::max (optimizationReport.vectorWidth, kernel.batchVoiceWidth);
+
+            YdspOptimizer::buildReport (*ir, optimizationReport.executionReport);
+            optimizationReport.executionReport.describeGraph (description);
+        }
 
         return Result::ok();
     }
@@ -2963,10 +3179,7 @@ private:
         kernelOwner->wasmModules.push_back (std::move (bytes));
         kernelOwner->wasmHandles.push_back (handle);
 
-        // The wrapper carries the unique registry key and the position of the
-        // bytes in wasmModules, so other realms (e.g. the audio worklet) can
-        // lazily instantiate their own copy on first use.
-        return YdspCompiledKernel (handle, &kernelOwner->wasmModules, kernelOwner->wasmModules.size() - 1);
+        return YdspCompiledKernel (handle);
     }
 #endif
 
@@ -3006,7 +3219,7 @@ private:
 
                 if (procIt != analyzed->processors.end())
                 {
-                    if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling, hasVectorMath))
+                    if (auto batchIr = buildCrossVoiceBatchIr (*procIt, analyzed->functions, *kernel, target, fastMath, enableUnrolling, options.loopSchedule))
                     {
                         YdspDiagnostics batchDiagnostics;
 #if YUP_WASM
@@ -3024,6 +3237,7 @@ private:
                             info.batchFunction = static_cast<int> (kernelTable.size());
                             kernelTable.push_back (batchKernel);
                             info.batchVoiceWidth = batchIr->vectorWidth;
+                            info.batchAutomation = fastMath;
                             info.batchFloat32Scalars = kernel->float32Scalars;
                             info.batchInt32Scalars = kernel->int32Scalars;
                         }
@@ -3065,27 +3279,7 @@ private:
             const auto handlerIndex = static_cast<int> (kernelTable.size());
             kernelTable.push_back (handlerFn);
 
-            for (auto& info : description.kernels)
-            {
-                if (info.processorName == handler->ownerProcessorName)
-                {
-                    auto table = std::find_if (info.eventHandlerTables.begin(),
-                                               info.eventHandlerTables.end(),
-                                               [&] (const YdspGraphDescription::EventHandlerTable& candidate)
-                                               {
-                        return candidate.inputName == handler->eventInputName;
-                    });
-
-                    if (table == info.eventHandlerTables.end())
-                    {
-                        info.eventHandlerTables.push_back ({ handler->eventInputName });
-                        table = info.eventHandlerTables.end() - 1;
-                    }
-
-                    table->handlers[static_cast<size_t> (shapeIndex)] = handlerIndex;
-                    break;
-                }
-            }
+            registerEventHandler (description, *handler, shapeIndex, handlerIndex);
         }
 
         return Result::ok();
@@ -3134,9 +3328,7 @@ private:
     std::unique_ptr<YdspAnalyzedProgram> analyzed;
 
     bool useNativeTier = false;
-    bool hasLoopTransforms = true;
     bool enableUnrolling = false;
-    bool hasVectorMath = false;
     std::unique_ptr<YdspIrProgram> ir;
 
     size_t artifactIndex = 0;
@@ -3153,8 +3345,9 @@ private:
 
 ResultValue<std::unique_ptr<YdspAudioGraph>> YdspCompiler::compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project, StringRef mainOverride, bool validationOnly, YdspGeneratedSource* generatedOutput, const YdspGenerateOptions* generateOptions)
 {
-    pimpl->diagnostics = YdspDiagnostics();
-    pimpl->optimizationReport = YdspOptimizationReport {};
+    pimpl->reset();
+    if (project != nullptr)
+        pimpl->projectSamples = project->getSamples();
 
     return Compilation (*pimpl, source, options, importBasePath, threadPool, bundleOutput, bundleInput, bundleOptions,
                         project, mainOverride, validationOnly, generatedOutput, generateOptions)

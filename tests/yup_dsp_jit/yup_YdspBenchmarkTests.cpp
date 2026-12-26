@@ -1464,6 +1464,30 @@ void benchmarkReportVariants (const char* name,
               << benchmarkLine ("ratio", ratio (a.best, b.best), ratio (a.worst, b.worst), ratio (a.average, b.average)) << "\n";
 }
 
+// Node does not pass its environment on to getenv.
+String measurementEnvironment (const String& name, const String& fallback)
+{
+#if YUP_EMSCRIPTEN
+    auto* value = reinterpret_cast<char*> (EM_ASM_PTR ({
+        var key = UTF8ToString ($0);
+        var value = typeof process !== 'undefined' && process.env ? process.env[key] : undefined;
+        if (typeof value !== 'string')
+            return 0;
+        var length = lengthBytesUTF8 (value) + 1;
+        var pointer = _malloc (length);
+        stringToUTF8 (value, pointer, length);
+        return pointer;
+    }, name.toRawUTF8()));
+    if (value != nullptr)
+    {
+        const String result (value);
+        std::free (value);
+        return result;
+    }
+#endif
+    return SystemStats::getEnvironmentVariable (name, fallback);
+}
+
 void benchmarkReportPolicies (const char* name,
                               const std::array<const char*, 4>& labels,
                               const std::array<BenchmarkTiming, 4>& timings,
@@ -1499,7 +1523,7 @@ void benchmarkReportPolicies (const char* name,
     std::cout << benchmarkLine ("c++", perSample (native.best), perSample (native.worst), perSample (native.average)) << "\n";
 
     if (timings.back().best / native.best > limit
-        && SystemStats::getEnvironmentVariable ("ACTION_RUNNER", {}) == "github-actions")
+        && measurementEnvironment ("ACTION_RUNNER", {}) == "github-actions")
     {
         std::cerr << "  WARNING - " << name << ": JIT kernel is more than "
                   << limit << "x slower than the equivalent compiled routine\n";
@@ -1660,28 +1684,7 @@ protected:
         return std::chrono::duration<double> (MeasurementClock::now() - start).count();
     }
 
-    static String measurementEnvironment (const String& name, const String& fallback)
-    {
-#if YUP_EMSCRIPTEN
-        auto* value = reinterpret_cast<char*> (EM_ASM_PTR ({
-            var key = UTF8ToString ($0);
-            var value = typeof process !== 'undefined' && process.env ? process.env[key] : undefined;
-            if (typeof value !== 'string')
-                return 0;
-            var length = lengthBytesUTF8 (value) + 1;
-            var pointer = _malloc (length);
-            stringToUTF8 (value, pointer, length);
-            return pointer;
-        }, name.toRawUTF8()));
-        if (value != nullptr)
-        {
-            const String result (value);
-            std::free (value);
-            return result;
-        }
-#endif
-        return SystemStats::getEnvironmentVariable (name, fallback);
-    }
+    static constexpr std::array irregularCallbacks { 127, 255, 113, 17 };
 
     struct PreparedRun
     {
@@ -1691,14 +1694,25 @@ protected:
 
         void prepare (bool hasInput, const std::vector<float>& input, std::vector<float>& output, int blockSize)
         {
-            const auto blocks = static_cast<size_t> (benchmarkTotalSamples / blockSize);
+            prepare (hasInput, input, output, std::array { blockSize });
+        }
+
+        template <size_t N>
+        void prepare (bool hasInput, const std::vector<float>& input, std::vector<float>& output, const std::array<int, N>& sizes)
+        {
+            int cycle = 0;
+            for (const auto size : sizes)
+                cycle += size;
+            jassert (benchmarkTotalSamples % cycle == 0);
+            const auto blocks = static_cast<size_t> (benchmarkTotalSamples / cycle) * N;
             inputs.resize (hasInput ? blocks : 0);
             outputs.resize (blocks);
             requests.resize (blocks);
 
+            size_t offset = 0;
             for (size_t block = 0; block < blocks; ++block)
             {
-                const auto offset = block * static_cast<size_t> (blockSize);
+                const auto blockSize = sizes[block % N];
                 const auto length = static_cast<size_t> (blockSize);
                 if (hasInput)
                     inputs[block] = Span<const float> (input.data() + offset, length);
@@ -1706,6 +1720,7 @@ protected:
                 outputs[block] = Span<float> (output.data() + offset, length);
                 requests[block] = { hasInput ? Span<const YdspInputBuffer> (&inputs[block], 1) : Span<const YdspInputBuffer> {},
                                     Span<YdspOutputBuffer> (&outputs[block], 1), blockSize };
+                offset += length;
             }
         }
 
@@ -1801,7 +1816,7 @@ protected:
 
         if (jit.best / native.best > limit)
         {
-            if (SystemStats::getEnvironmentVariable ("ACTION_RUNNER", {}) == "github-actions")
+            if (measurementEnvironment ("ACTION_RUNNER", {}) == "github-actions")
             {
                 std::cerr << "  WARNING - " << name << ": JIT kernel is more than "
                           << limit << "x slower than the equivalent compiled routine\n";
@@ -3407,6 +3422,20 @@ TEST_F (YdspBenchmarkTests, SvfAgainstNative)
     benchmarkReportPolicies ("state-variable low-pass (TPT)", { "baseline (strict)", "baseline + fastMath", "host (strict)", "host + fastMath (default)" }, benchmarkPolicies (benchmarkSvfSource), nativeTiming);
 }
 
+TEST_F (YdspBenchmarkTests, PhaserKeepsFeedbackIdenticalAcrossDistributedAndScalarBlocks)
+{
+    auto graph = compilePatch (benchmarkPhaserSource, compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (benchmarkSampleRate, benchmarkBlockSize).wasOk());
+    benchmarkRunGraph (*graph, input, nativeOutput);
+    for (const int frames : { 32, 80 })
+    {
+        graph->reset();
+        benchmarkRunGraph (*graph, input, jitOutput, frames);
+        ASSERT_EQ (nativeOutput, jitOutput) << frames;
+    }
+}
+
 TEST_F (YdspBenchmarkTests, PhaserAgainstNative)
 {
     auto graphOwner = compilePatch (benchmarkPhaserSource, compiler, allOptimizations());
@@ -3536,6 +3565,19 @@ TEST_F (YdspBenchmarkTests, MeasurementSummaryUsesMedianAndInterquartileRange)
     EXPECT_DOUBLE_EQ (0.0, constant.interquartileRange);
 }
 
+TEST_F (YdspBenchmarkTests, CallbackSummaryUsesNearestRankAndExcludesOnTimeBlocks)
+{
+    std::vector<double> seconds (1001);
+    for (size_t i = 0; i < seconds.size(); ++i)
+        seconds[i] = static_cast<double> (seconds.size() - i);
+
+    const auto summary = yup::test::patches::callbackStats (seconds, 999.0);
+    EXPECT_DOUBLE_EQ (991.0, summary.p99);
+    EXPECT_DOUBLE_EQ (1000.0, summary.p999);
+    EXPECT_DOUBLE_EQ (1001.0, summary.maximum);
+    EXPECT_EQ (2u, summary.misses);
+}
+
 TEST_F (YdspBenchmarkTests, PreparedRequestsMatchExistingRunnerWithAndWithoutInput)
 {
     for (const auto* source : { benchmarkDelaySource, benchmarkSineBankSource })
@@ -3556,23 +3598,37 @@ TEST_F (YdspBenchmarkTests, PreparedRequestsMatchExistingRunnerWithAndWithoutInp
             ASSERT_EQ (YdspProcessResult::ok, prepared.run (graph));
             EXPECT_EQ (nativeOutput, jitOutput) << "block size " << blockSize;
         }
+
+        prepared.prepare (graph.getInputStreamCount() > 0, input, jitOutput, irregularCallbacks);
+        std::fill (jitOutput.begin(), jitOutput.end(), std::numeric_limits<float>::quiet_NaN());
+        graph.reset();
+        ASSERT_EQ (YdspProcessResult::ok, prepared.run (graph));
+        EXPECT_EQ (nativeOutput, jitOutput);
     }
 }
 
 TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
 {
-    const std::array<const char*, 19> sources {
+    constexpr auto stftSource = R"YDSP(
+        import std.math.FFT as fft;
+        graph Streaming {
+            node transform = fft.STFT64;
+            input transform.in;
+            output transform.out;
+        }
+    )YDSP";
+    const std::array<const char*, 20> sources {
         benchmarkDelaySource, benchmarkLadderSource, benchmarkBiquadSource,
         benchmarkBankSource, benchmarkSineBankSource, benchmarkTanhShaperSource,
         benchmarkExpEnvelopeSource, benchmarkShaperSource, benchmarkModalSource,
         benchmarkFolderSource, benchmarkEchoSource, benchmarkChorusSource,
         benchmarkReverbSource, benchmarkCompressorSource, benchmarkDistortionSource,
-        benchmarkSvfSource, benchmarkPhaserSource, benchmarkKarplusSource, benchmarkLoFiSource
+        benchmarkSvfSource, benchmarkPhaserSource, benchmarkKarplusSource, benchmarkLoFiSource, stftSource
     };
-    const std::array<const char*, 19> labels {
+    const std::array<const char*, 20> labels {
         "delay", "ladder", "biquad", "harmonic", "sine", "tanh", "exp",
         "shaper", "modal", "folder", "echo", "chorus", "reverb", "compressor",
-        "distortion", "svf", "phaser", "karplus", "lo-fi"
+        "distortion", "svf", "phaser", "karplus", "lo-fi", "stft64"
     };
     constexpr std::array<int, 4> blockSizes { 32, 128, 512, 2048 };
 
@@ -3599,6 +3655,10 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
     metadata ("samples-per-pass", String (benchmarkTotalSamples));
     metadata ("batches", String (static_cast<int> (measurementRepeats)));
     metadata ("minimum-batch-ms", "20");
+    StringArray schedule;
+    for (const auto size : irregularCallbacks)
+        schedule.add (String (size));
+    metadata ("irregular-callbacks", schedule.joinIntoString (","));
 #if defined (__clang__)
     metadata ("compiler", "clang " __clang_version__);
 #elif defined (__GNUC__)
@@ -3613,6 +3673,7 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
 
     std::cout << "YDSP_COLUMNS\tpatch\tblock\tphase\tmedian-ns/sample\tbest-ns/sample\tworst-ns/sample\tiqr-ns/sample\n";
     std::cout << "YDSP_SETUP_COLUMNS\tpatch\tcompile-ms\tprepare-ms\tprewarm-ms\tcode-bytes\n";
+    std::cout << "YDSP_CALLBACK_COLUMNS\tpatch\tblock\tcalls\tp99-us\tp99.9-us\tworst-us\tdeadline-misses\n";
 
     for (size_t shape = 0; shape < sources.size(); ++shape)
     {
@@ -3620,6 +3681,7 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
         YdspCompiler measurementCompiler;
         YdspCompileOptions options;
         options.emitOptimizationReport = true;
+        const auto isStft = sources[shape] == stftSource;
         auto start = MeasurementClock::now();
         auto result = measurementCompiler.compile (sources[shape], options);
         const auto compileSeconds = elapsed (start);
@@ -3644,6 +3706,13 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
 
         graph.reset();
         benchmarkRunGraph (graph, input, nativeOutput);
+        if (isStft)
+        {
+            constexpr size_t latency = 64;
+            ASSERT_EQ (graph.getLatencySamples(), static_cast<int> (latency));
+            for (size_t i = 0; i < nativeOutput.size(); ++i)
+                ASSERT_NEAR (nativeOutput[i], i < latency ? 0.0f : input[i - latency], 1.0e-5f) << i;
+        }
         std::array<PreparedRun, blockSizes.size()> runs;
         std::array<std::array<Measurements, 2>, blockSizes.size()> times {};
         std::array<Measurements, blockSizes.size()> resetTimes {};
@@ -3707,12 +3776,127 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
             }
         }
 
+        // Time whole streams, then report each callback size against its own deadline.
+        const auto measureCallbacks = [&]<size_t N> (const PreparedRun& run, const std::array<int, N>& sizes)
+        {
+            const auto callsPerSize = run.requests.size() / N;
+            const auto passes = (1000 + callsPerSize - 1) / callsPerSize;
+            std::array<std::vector<double>, N> durations;
+            for (auto& timesForSize : durations)
+                timesForSize.resize (passes * callsPerSize);
+            size_t call = 0;
+            for (size_t pass = 0; pass < passes; ++pass)
+            {
+                graph.reset();
+                for (const auto& request : run.requests)
+                {
+                    start = MeasurementClock::now();
+                    const auto processed = graph.process (request);
+                    durations[call % N][call / N] = elapsed (start);
+                    ++call;
+                    ASSERT_EQ (YdspProcessResult::ok, processed);
+                }
+                ASSERT_EQ (nativeOutput, jitOutput);
+            }
+
+            for (size_t i = 0; i < sizes.size(); ++i)
+            {
+                const auto summary = patches::callbackStats (durations[i], sizes[i] / benchmarkSampleRate);
+                std::cout << "YDSP_CALLBACK\t" << labels[shape] << '\t' << sizes[i] << '\t' << durations[i].size()
+                          << '\t' << String (summary.p99 * 1.0e6, 6)
+                          << '\t' << String (summary.p999 * 1.0e6, 6)
+                          << '\t' << String (summary.maximum * 1.0e6, 6)
+                          << '\t' << summary.misses << '\n';
+            }
+        };
+
         for (size_t index = 0; index < blockSizes.size(); ++index)
         {
             reportMeasurement (labels[shape], blockSizes[index], "process", times[index][0]);
             reportMeasurement (labels[shape], blockSizes[index], "end-to-end", times[index][1]);
             reportMeasurement (labels[shape], blockSizes[index], "reset-init", resetTimes[index]);
             reportMeasurement (labels[shape], blockSizes[index], "views", viewTimes[index]);
+            ASSERT_NO_FATAL_FAILURE (measureCallbacks (runs[index], std::array { blockSizes[index] }));
+        }
+
+        PreparedRun irregular;
+        irregular.prepare (graph.getInputStreamCount() > 0, input, jitOutput, irregularCallbacks);
+        measureCallbacks (irregular, irregularCallbacks);
+    }
+}
+
+TEST_F (YdspBenchmarkTests, BlockModeSwitchAgainstSpecializedArms)
+{
+    const String source = R"YDSP(
+        processor Shaper {
+            input stream in;
+            output stream out;
+            input parameter int mode = 0;
+            process {
+                float x = in;
+                float y = 0.0;
+                BODY
+                out = y;
+            }
+        }
+        graph G { input stream x; output stream y; node p = Shaper; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+
+    const String first = "y = x * (0.9 + x * (0.3 - x * (0.2 + x * (0.1 - x * 0.05))));";
+    const String second = "y = x * (0.7 - x * (0.4 + x * (0.3 - x * (0.2 + x * 0.01))));";
+    const std::array bodies { first, second, "if (mode == 0) { " + first + " } else { " + second + " }" };
+    const std::array labels { "arm0", "arm1", "switch" };
+
+    for (const bool fastMath : { false, true })
+    {
+        auto options = allOptimizations();
+        options.fastMath = fastMath;
+        options.emitOptimizationReport = true;
+        std::array<std::unique_ptr<YdspAudioGraph>, 3> graphs;
+        const String label = fastMath ? "mode-fast-" : "mode-strict-";
+
+        for (size_t i = 0; i < graphs.size(); ++i)
+        {
+            graphs[i] = compilePatch (source.replace ("BODY", bodies[i]), compiler, options);
+            ASSERT_NE (graphs[i], nullptr);
+            ASSERT_TRUE (graphs[i]->prepare (benchmarkSampleRate, benchmarkBlockSize).wasOk());
+            graphs[i]->prewarmKernels();
+            const auto& stats = compiler.getOptimizationReport();
+            std::cout << label << labels[i] << ": width " << stats.vectorWidth << ", " << stats.generatedCodeSize << " bytes, "
+                      << stats.compileTimeMilliseconds << " ms compile\n";
+            benchmarkDumpListingIfRequested (label + labels[i], *graphs[i]);
+        }
+
+        for (const int size : { 32, benchmarkBlockSize })
+        {
+            PreparedRun switched, specialized;
+            switched.prepare (true, input, jitOutput, size);
+            specialized.prepare (true, input, nativeOutput, size);
+
+            for (size_t mode = 0; mode < 2; ++mode)
+            {
+                graphs[2]->setIntParameter ("p.mode", static_cast<int> (mode));
+                ASSERT_EQ (switched.run (*graphs[2]), YdspProcessResult::ok);
+                ASSERT_EQ (specialized.run (*graphs[mode]), YdspProcessResult::ok);
+                for (size_t i = 0; i < jitOutput.size(); ++i)
+                    ASSERT_NEAR (jitOutput[i], nativeOutput[i], 1.0e-6f) << i;
+
+                Measurements branchTimes, armTimes;
+                for (size_t i = 0; i < measurementRepeats; ++i)
+                {
+                    for (const bool branch : { i % 2 == 0, i % 2 != 0 })
+                    {
+                        const auto start = MeasurementClock::now();
+                        const auto result = branch ? switched.run (*graphs[2]) : specialized.run (*graphs[mode]);
+                        (branch ? branchTimes : armTimes)[i] = elapsed (start);
+                        ASSERT_EQ (result, YdspProcessResult::ok);
+                    }
+                }
+
+                const auto name = label + labels[mode];
+                reportMeasurement (name.toRawUTF8(), size, "switch", branchTimes);
+                reportMeasurement (name.toRawUTF8(), size, "specialized", armTimes);
+            }
         }
     }
 }
@@ -3762,7 +3946,12 @@ TEST_F (YdspBenchmarkTests, AutomaticTierAgainstBaseline)
         benchmarkRunGraph (baseline, input, baselineOutput);
     });
 
-    EXPECT_EQ (automaticOutput, baselineOutput);
+    // The scalar baseline rounds a * b + c twice, a host that fuses it only once.
+    const float tolerance = automaticReport.contractionEnabled ? 1.0e-5f : 0.0f;
+
+    for (size_t i = 0; i < baselineOutput.size(); ++i)
+        ASSERT_NEAR (baselineOutput[i], automaticOutput[i], tolerance) << "sample " << i;
+
     EXPECT_TRUE (automaticReport.vectorizationEnabled);
 #if ! YUP_WASM || defined (__wasm_simd128__)
     // Loop unrolling is part of the automatic tier on native and on a wasm
@@ -3978,6 +4167,61 @@ TEST_F (YdspBenchmarkTests, IdleVoiceSkippingAgainstEveryVoiceRunning)
 
     EXPECT_LT (skippingTiming.best / everyVoiceTiming.best, benchmarkVoiceSkippingLimit)
         << "voice skipping collapsed: the two held voices cost close to what all sixteen do";
+}
+
+TEST_F (YdspBenchmarkTests, DenseAutomationAcrossAnIdleBank)
+{
+    auto graph = compilePatch (R"YDSP(
+        processor Voice {
+            input event midi;
+            input parameter float gain = 0.0;
+            output stream out;
+            state int active [[ role: voiceActivity ]];
+            event midi (e: noteOn) { active = 1; }
+            process { out = float (active) * gain; }
+        }
+        graph G {
+            input event midi; output stream y;
+            node v = Voice[64];
+            connection { midi -> v.midi; v.out -> y; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (graph, nullptr);
+    ASSERT_TRUE (graph->prepare (benchmarkSampleRate, benchmarkBlockSize, 8, 64).wasOk());
+    const auto slot = graph->getParameterSlot ("v.gain");
+    ASSERT_GE (slot, 0);
+    std::array<YdspAutomationEvent, 64> steps;
+    for (int i = 0; i < 64; ++i)
+        steps[static_cast<size_t> (i)] = { slot, i * 8, static_cast<float> (i) / 64.0f };
+    float samples[benchmarkBlockSize] {};
+    YdspOutputBuffer outputs[] { Span<float> (samples) };
+    YdspProcessRequest request { {}, outputs, benchmarkBlockSize };
+    const auto render = [&]
+    {
+        for (int i = 0; i < benchmarkBlockCount; ++i)
+            if (graph->process (request) != YdspProcessResult::ok)
+                FAIL() << "Processing failed";
+    };
+    const auto plain = benchmarkTimeRepeats (render);
+    request.automation = Span<const YdspAutomationEvent> (steps.data(), steps.size());
+    const auto automated = benchmarkTimeRepeats (render);
+    EXPECT_EQ (0u, graph->getDroppedEventCount());
+    EXPECT_EQ (steps.back().value, graph->getParameterBySlot (slot));
+    EXPECT_TRUE (std::all_of (std::begin (samples), std::end (samples), [] (float s) { return s == 0.0f; }));
+    benchmarkReportVariants ("idle 64-voice bank", "no steps", plain, "64 steps", automated);
+
+    MidiBuffer chord;
+    for (int note = 36; note < 100; ++note)
+        chord.addEvent (MidiMessage::noteOn (1, note, 1.0f), 0);
+    const MidiBuffer* ports[] { &chord };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, benchmarkBlockSize, ports }));
+    ASSERT_EQ (64, graph->getActiveVoiceCount ("v"));
+    const auto held = benchmarkTimeRepeats (render);
+    for (int i = 0; i < benchmarkBlockSize; ++i)
+        ASSERT_EQ (static_cast<float> (i / 8), samples[i]);
+    request.automation = {};
+    const auto steady = benchmarkTimeRepeats (render);
+    benchmarkReportVariants ("held 64-voice bank", "no steps", steady, "64 steps", held);
 }
 
 TEST_F (YdspBenchmarkTests, GraphLevelDryWetAgainstAnInlinedDryWet)

@@ -1,0 +1,41 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Equally spaced samples at -1, 0, 1, 2. Supply t in [0, 1] from b to c.
+// Catmull-Rom uses centered differences for the two endpoint slopes.
+func hermite<T> (a: T, b: T, c: T, d: T, t: T): T {
+    let delta = c - b;
+    let left = (c - a) / T (2);
+    let right = (d - b) / T (2);
+    let quadratic = T (3) * delta - T (2) * left - right;
+    let cubic = left + right - T (2) * delta;
+    return b + t * (left + t * (quadratic + t * cubic));
+}
+
+// The unique cubic through all four samples.
+func lagrange<T> (a: T, b: T, c: T, d: T, t: T): T {
+    let delta = c - b;
+    let second = delta - (b - a);
+    let quadratic = second / T (2);
+    let cubic = ((d - c) - delta - second) / T (6);
+    let linear = delta - quadratic - cubic;
+    return b + t * (linear + t * (quadratic + t * cubic));
+}

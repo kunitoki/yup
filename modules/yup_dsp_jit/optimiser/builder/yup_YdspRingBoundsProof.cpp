@@ -217,6 +217,14 @@ class YdspRingBoundsProof
         return r.integer && r.iLower == value && r.iUpper == value;
     }
 
+    static int64_t indexLength (const YdspExpr* expr)
+    {
+        if (expr != nullptr && expr->kind == YdspExprKind::call && expr->children.size() == 2
+            && (expr->text == "wrapIndex" || expr->text == "clampIndex") && expr->children[1]->kind == YdspExprKind::intLiteral)
+            return expr->children[1]->integer;
+        return 0;
+    }
+
     /** The mask of `value & mask` (either way round), or -1. */
     static int64_t maskOf (const YdspExpr* expr)
     {
@@ -249,8 +257,8 @@ class YdspRingBoundsProof
     /** Walks every write to a state and widens `bound` so that [0, bound) holds
         them all. Returns false for a write no rule covers.
 
-        Three writes keep a state inside a range whatever it held before: a
-        literal, a masked value (`s = expr & mask`), and an increment that the
+        Recognized writes are a literal, a masked value (`s = expr & mask`),
+        a wrapIndex or clampIndex result, and an increment that the
         very next statement wraps (`s = s + 1; if (s >= n) { s = 0; }`). Between
         those two statements the state is one past the range, which is why they
         have to be neighbors: nothing else can then observe it.
@@ -273,6 +281,8 @@ class YdspRingBoundsProof
 
     static bool boundWrites (const YdspStmt& stmt, const YdspStmt* next, const String& name, int64_t& bound, bool& wrappedByNext)
     {
+        if (std::find (stmt.tupleNames.begin(), stmt.tupleNames.end(), name) != stmt.tupleNames.end())
+            return false;
         if ((stmt.kind == YdspStmtKind::localDecl || stmt.kind == YdspStmtKind::forStmt) && stmt.name == name)
             return false;
 
@@ -290,6 +300,8 @@ class YdspRingBoundsProof
                 bound = std::max (bound, value.iUpper + 1);
             else if (mask >= 0 && mask < std::numeric_limits<int64_t>::max())
                 bound = std::max (bound, mask + 1);
+            else if (const auto length = indexLength (stmt.value.get()); length > 0)
+                bound = std::max (bound, length);
             else if (increments && limit > 0)
                 bound = std::max (bound, limit);
             else
@@ -328,6 +340,13 @@ class YdspRingBoundsProof
                 collectAssigned (*child, names);
     }
 
+    /** Records that a call always returns one of its arguments. */
+    void selectArgument (const YdspExpr& call, int argument)
+    {
+        if (recordsProofs)
+            selectedArgument[&call] = argument;
+    }
+
     Range evaluate (const YdspExpr& expr, const Environment& env)
     {
         if (expr.kind == YdspExprKind::ternary && expr.children.size() == 3)
@@ -340,12 +359,22 @@ class YdspRingBoundsProof
         }
         if (expr.kind == YdspExprKind::call && expr.text == "select" && expr.children.size() == 3)
         {
-            evaluate (*expr.children[0], env);
+            // Both arguments are computed whatever the condition says: it only
+            // bounds the one that becomes the result.
+            if (recordsProofs)
+                for (const auto& child : expr.children)
+                    evaluate (*child, env);
+
+            const ScopedValueSetter resultOnly (recordsProofs, false);
             auto yes = env, no = env;
             refine (yes, *expr.children[0], true);
             refine (no, *expr.children[0], false);
             return mergeRanges (evaluate (*expr.children[1], yes), evaluate (*expr.children[2], no));
         }
+
+        // The operand runs at the end of the sample, when its variables may have changed.
+        if (expr.kind == YdspExprKind::prev || (expr.kind == YdspExprKind::call && expr.text == "mem"))
+            return {};
 
         std::vector<Range> args;
         for (const auto& child : expr.children)
@@ -371,7 +400,7 @@ class YdspRingBoundsProof
         if (expr.kind == YdspExprKind::index && args.size() == 2 && expr.children[0]->kind == YdspExprKind::identifier)
         {
             const auto array = arrays.find (expr.children[0]->text);
-            if (array != arrays.end() && args[1].integer && args[1].iLower >= 0 && args[1].iUpper < array->second)
+            if (recordsProofs && array != arrays.end() && args[1].integer && args[1].iLower >= 0 && args[1].iUpper < array->second)
                 accesses.insert (&expr);
 
             const auto elemRange = arrayElementRanges.find (expr.children[0]->text);
@@ -454,7 +483,8 @@ class YdspRingBoundsProof
 
                     if (ok && resLo >= typeMin && resHi <= typeMax)
                     {
-                        arithmetic.insert (&expr);
+                        if (recordsProofs)
+                            arithmetic.insert (&expr);
                         return intRange (resLo, resHi, isWide);
                     }
 
@@ -507,11 +537,24 @@ class YdspRingBoundsProof
                 return anyFloat (isWide);
             }
         }
+        if (const auto length = indexLength (&expr); length > 0)
+        {
+            if (args[0].integer && args[0].iLower >= 0 && args[0].iUpper < length)
+            {
+                selectArgument (expr, 0);
+                return intRange (args[0].iLower, args[0].iUpper);
+            }
+            return intRange (0, length - 1);
+        }
         if (expr.kind == YdspExprKind::call && args.size() == 2 && (expr.text == "min" || expr.text == "max"))
         {
             if (args[0].integer && args[1].integer)
             {
                 const bool isWide = args[0].wide || args[1].wide;
+                if (args[0].iUpper <= args[1].iLower)
+                    selectArgument (expr, expr.text == "min" ? 0 : 1);
+                else if (args[1].iUpper <= args[0].iLower)
+                    selectArgument (expr, expr.text == "min" ? 1 : 0);
                 return expr.text == "min"
                            ? intRange (std::min (args[0].iLower, args[1].iLower), std::min (args[0].iUpper, args[1].iUpper), isWide)
                            : intRange (std::max (args[0].iLower, args[1].iLower), std::max (args[0].iUpper, args[1].iUpper), isWide);
@@ -532,6 +575,8 @@ class YdspRingBoundsProof
             if (args[0].integer && args[1].integer && args[2].integer)
             {
                 const bool isWide = args[0].wide || args[1].wide || args[2].wide;
+                if (args[1].iUpper <= args[0].iLower && args[0].iUpper <= args[2].iLower)
+                    selectArgument (expr, 0);
                 return intRange (std::min (std::max (args[0].iLower, args[1].iLower), args[2].iLower),
                                  std::min (std::max (args[0].iUpper, args[1].iUpper), args[2].iUpper),
                                  isWide);
@@ -606,7 +651,13 @@ class YdspRingBoundsProof
                 return anyFloat (isWide);
             }
             if (expr.text == "sin" || expr.text == "cos")
-                return floatRange (-1.0001, 1.0001, ! args[0].integer && args[0].wide);
+            {
+                // Fast float32 range reduction can leave the polynomial's domain for large angles.
+                const bool isWide = ! args[0].integer && args[0].wide;
+                if (isWide || (floatLower (args[0]) >= -128.0 && floatUpper (args[0]) <= 128.0))
+                    return floatRange (-1.0001, 1.0001, isWide);
+                return anyFloat();
+            }
             if (expr.text == "tanh")
                 return floatRange (-1.0, 1.0, ! args[0].integer && args[0].wide);
 
@@ -628,7 +679,8 @@ class YdspRingBoundsProof
                 // can safely use `boundedFloatToInt`.
                 if (args[0].fLower >= 0.0 && args[0].fUpper <= maxSafe)
                 {
-                    casts.insert (&expr);
+                    if (recordsProofs)
+                        casts.insert (&expr);
                     return intRange (0, static_cast<int64_t> (std::trunc (args[0].fUpper)), false);
                 }
 
@@ -862,6 +914,12 @@ class YdspRingBoundsProof
                 evaluate (*stmt.target, env);
             if (stmt.kind == YdspStmtKind::localDecl)
             {
+                if (! stmt.tupleNames.empty())
+                {
+                    for (const auto& name : stmt.tupleNames)
+                        env[name] = {};
+                    return;
+                }
                 if (stmt.hasDeclType)
                 {
                     switch (stmt.declType)
@@ -898,6 +956,8 @@ class YdspRingBoundsProof
                             }
                             break;
 
+                        case YdspPrimitiveType::functionType:
+                        case YdspPrimitiveType::processorType:
                         case YdspPrimitiveType::boolType:
                             value = {};
                             break;
@@ -998,6 +1058,8 @@ class YdspRingBoundsProof
             case YdspPrimitiveType::int64Type: return anyInt64();
             case YdspPrimitiveType::float32Type: return anyFloat (false);
             case YdspPrimitiveType::float64Type: return anyFloat (true);
+            case YdspPrimitiveType::functionType:
+            case YdspPrimitiveType::processorType:
             case YdspPrimitiveType::boolType: return {};
         }
         return {};
@@ -1015,6 +1077,15 @@ public:
         stateRanges["e"] = floatRange (2.7182817459106445, 2.7182819843292236, false);
         stateRanges["sampleRate"] = anyFloat (false);
         stateRanges["samplePeriod"] = anyFloat (false);
+        for (const auto& field : contextBuiltins)
+        {
+            if (isFloatValueType (field.type))
+                stateRanges[field.name] = anyFloat (field.type == YdspValueType::float64Type);
+            else if (field.type == YdspValueType::boolType)
+                stateRanges[field.name] = intRange (0, 1, false);
+            else
+                stateRanges[field.name] = field.type == YdspValueType::int64Type ? anyInt64() : anyInt32();
+        }
 
         for (const auto& endpoint : decl.endpoints)
         {
@@ -1073,12 +1144,14 @@ public:
 
     std::unordered_set<const YdspExpr*> accesses;
     std::unordered_set<const YdspExpr*> casts;
+    std::unordered_map<const YdspExpr*, int> selectedArgument;
     std::unordered_set<const YdspExpr*> arithmetic;
 
 private:
     Environment stateRanges;
     std::unordered_map<String, int> arrays;
     std::unordered_map<String, Range> arrayElementRanges;
+    bool recordsProofs = true;
 };
 
 } // namespace detail

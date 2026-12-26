@@ -3,7 +3,7 @@
 `.ydsp` is editable source. `.ydsb` is a little-endian RIFF container produced
 by `YdspCompiler::compileBundle()` or the `yup_dsp_compiler` host tool.
 
-Version 2 stores the root source, its complete import closure, and compiled
+All supported formats store the root source, its complete import closure, and compiled
 native and/or WebAssembly kernels. The compiler can emit ARM64 and x64
 for macOS, Linux and Windows regardless of its own architecture or OS.
 Compilation does not install or execute the emitted kernels. WebAssembly
@@ -70,6 +70,8 @@ outer `RIFF` payload begins with form type `YDSP`.
 ```text
 RIFF 'YDSP'
   VERS
+  PROJ           project bundles only
+  SAMP ...       one per declared sample, in slot order
   META
   LIST 'SOUR'
     SRCF ...
@@ -81,17 +83,31 @@ RIFF 'YDSP'
 
 ### VERS
 
-One `int32`, currently **2**. The loader requires an exact match. Version 1
-source-only bundles must be regenerated.
+One `int32`: **2** for a plain patch, **3** for a project without samples,
+**4** for a project with embedded samples. Version 1 source-only bundles
+must be regenerated.
+
+### PROJ and SAMP
+
+`PROJ` contains the selected main name and the JSON project metadata as
+two strings. Each `SAMP` contains the 32 raw SHA-256 digest bytes followed
+by one nonempty length-prefixed blob of the original encoded file. The
+declarations in `PROJ` map slots to relative paths. Loading checks the
+declarations, count and file digests. These checks detect corruption, not
+authenticity. The RIFF payload including all assets is limited to 256 MiB.
+
+`bundle.getSamples()` returns the encoded bytes in slot order. Decode them
+in the host and bind the PCM to the instantiated graph before preparation.
+No file lookup or decoder is needed to load the bundle itself.
 
 ### META
 
 | Field | Encoding | Current value |
 |---|---|---|
-| Language version | int32 | 4 |
-| Graph/runtime ABI | int32 | 2 |
-| Native ABI | int32 | 2 |
-| Codegen revision | int32 | 14 |
+| Language version | int32 | 5 |
+| Graph/runtime ABI | int32 | 3 |
+| Native ABI | int32 | 3 |
+| Codegen revision | int32 | 15 |
 | Fast math | byte | 0 or 1 |
 | Tracing enabled | byte | 0 or 1 |
 | Has WebAssembly | byte | 0 or 1 |
@@ -102,6 +118,29 @@ source-only bundles must be regenerated.
 loader. Target strings must match the actual native artifacts, and
 `hasWasm` must match the presence of WebAssembly modules. Changes to graph
 reconstruction or emitted-code contracts require a revision bump.
+
+### Upgrading bundles
+
+Rebuild `yup_dsp_compiler` and regenerate `.ydsb` files from source, including
+any made with development builds. Keep `formatVersion: 1` in `.ydsp-project`
+files. A matching container version alone does not imply compatible kernels.
+Use [the CLI](command-line.md#compatibility) to check the tool and artifacts.
+
+- **Language 5** adds overloads, generics, nested structs, tuples, enums,
+  fixed vectors, slices, static specialization and iteration, graph routing
+  expressions, causal feedback, `fft`/`ifft`, typed and scheduled events,
+  `noteId`, SysEx and UMP.
+- **Runtime and native ABI 3** cover feedback regions, handler tables, event
+  staging, host transport, voice indices, sample banks and prepared transforms.
+- **Codegen revision 15** covers graph reconstruction, scratch and delay
+  layouts, paired math helpers, index normalization and numerical fixes
+  including `fma`, `pow`, `copysign` and feedback rounding.
+
+The **C11 kernel ABI (2)** is separate from `META`. Regenerate both the `.c`
+and `.h` files and rebuild them together. Portable and AVX2 kernels use the
+same ABI; AVX2 still requires an AVX2 deployment.
+
+### Earlier revisions
 
 Codegen revision 14 keeps the source value of a float literal that adapts to a
 `float64` context, instead of rounding the constant through `float32` on the way.
@@ -185,8 +224,8 @@ Foreign code can be inspected and serialized without being executed.
 An `int32` module count followed by length-prefixed wasm32 module blobs, in
 the same process/init/event-handler order. Each blob includes the standard
 WebAssembly magic and version header. The runtime registers these stored
-modules in the current realm; `prewarmKernels()` is still available for
-preparing an audio-worklet realm.
+modules in the current realm. Before rendering in a different AudioWorklet
+realm, call `prewarmKernels()` in that realm and check the result.
 
 Event payload offsets are translated from the compiler host's pointer width
 to the wasm32 ABI, including emitted-event staging.
