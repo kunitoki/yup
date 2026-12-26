@@ -1388,7 +1388,7 @@ TEST_F (StyleContextTests, PlaysKeyframeAnimations)
 TEST_F (StyleContextTests, AnimationsFillingForwardsHoldUntilRemoved)
 {
     Component root ("root");
-    attach (root, "style { .pulsing { animation: pulse 1s forwards; } @keyframes pulse { from { glow: 0; } to { glow: 10; } } }");
+    attach (root, "style { .pulsing { animation: pulse 1s AnimationFillMode.forwards; } @keyframes pulse { from { glow: 0; } to { glow: 10; } } }");
 
     root.addStyleClass (Identifier ("pulsing"));
     advance (root, 0.0);
@@ -1405,7 +1405,7 @@ TEST_F (StyleContextTests, ReportsOnlyNaturalCompletionsOnceAfterSamplingAllTrac
     Component root ("root");
     attach (root, R"yui(
         style {
-            .on { animation: fade 1s 1.5 forwards; }
+            .on { animation: fade 1s 1.5 AnimationFillMode.forwards; }
             @keyframes fade {
                 from { glow: 0; opacity: 1; }
                 to { glow: 10; opacity: 0; }
@@ -1557,7 +1557,7 @@ TEST_F (StyleContextTests, StylesAndRestoresTheMouseCursor)
     Component root ("root");
     root.setMouseCursor (MouseCursor::Crosshair);
 
-    attach (root, "style { .link { cursor: hand; } }");
+    attach (root, "style { .link { cursor: MouseCursor.hand; } }");
     EXPECT_EQ (root.getMouseCursor().getType(), MouseCursor::Crosshair);
 
     root.addStyleClass (Identifier ("link"));

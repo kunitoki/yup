@@ -49,7 +49,7 @@ machine transport {
 style {
     #wave { drawing: Waveform; tone: palette.textMuted; beats: 0; progress: 0; transition: tone 200ms; }
     :root[transport=counting] #wave { tone: #e8a23b; animation: countIn 1.5s linear; }
-    :root[transport=recording] #wave { tone: #f2516a; animation: sweep 4s linear forwards; }
+    :root[transport=recording] #wave { tone: #f2516a; animation: sweep 4s linear AnimationFillMode.forwards; }
     :root[transport=playing] #wave { tone: #2eb88a; animation: sweep 4s linear infinite; }
 
     @keyframes countIn {
@@ -81,7 +81,7 @@ drawing Waveform {
     let slot: plot.width / 64;
     let head: plot.x + progress * plot.width;
 
-    rect { bounds: bounds; cornerRadius: 12; fill: palette.surface; stroke: tone; strokePosition: inside; }
+    rect { bounds: bounds; cornerRadius: 12; fill: palette.surface; stroke: tone; strokePosition: StrokePosition.inside; }
     repeat i in 0 .. 64 {
         let x: plot.x + (i + 0.5) * slot;
         let level: 0.1 + 0.8 * abs (sin (i * 0.28) * cos (i * 1.17));
@@ -93,7 +93,7 @@ drawing Waveform {
     text { bounds: plot; text: format ("%.0f", ceil (beats)); font: defaultFont.withHeight (plot.height * 0.7);
            fill: tone; visible: beats > 0; }
     line { from: point (head, plot.y); to: point (head, plot.bottom); stroke: tone; strokeWidth: 2;
-           cap: round; visible: progress > 0; }
+           cap: StrokeCap.round; visible: progress > 0; }
 }
 
 Column {
@@ -103,12 +103,12 @@ Column {
     Row {
         preferredHeight: 28;
         Label { text: "Simulated looper"; textHeightProportion: 0.7; flexGrow: 1; }
-        Label { text: upper (root.transport); justification: centerRight; }
+        Label { text: upper (root.transport); justification: Justification.centerRight; }
     }
 
     Component { id: wave; flexGrow: 1; }
     Label {
-        class: caption; justification: center;
+        class: caption; justification: Justification.center;
         text: root.transport == "idle" ? "Press Record for a three-beat count-in."
             : root.transport == "counting" ? "Recording starts after 1.5 seconds."
             : root.transport == "playing" ? "The sweep repeats until you press Stop."
@@ -124,7 +124,7 @@ Column {
 
     Row {
         Label { text: "Jump to a state"; flexGrow: 1; }
-        Label { class: caption; text: format ("demo.mode = %d", demo.mode); justification: centerRight; }
+        Label { class: caption; text: format ("demo.mode = %d", demo.mode); justification: Justification.centerRight; }
     }
     Row {
         class: states; gap: 6; preferredHeight: 32;

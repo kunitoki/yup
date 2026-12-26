@@ -45,14 +45,14 @@ style {
     .rig   { animation: turn 48s linear infinite; }
     .orbit { animation: turn 7s linear infinite; }
 
-    .gem   { animation: turn 11s linear infinite, bob 3.1s easeInOut infinite alternate; }
-    .block { animation: turn 19s linear infinite, bob 4.3s easeInOut infinite alternate; }
-    .wedge { animation: tumble 9s linear infinite, bob 2.6s easeInOut infinite alternate; }
+    .gem   { animation: turn 11s linear infinite, bob 3.1s easeInOut infinite AnimationDirection.alternate; }
+    .block { animation: turn 19s linear infinite, bob 4.3s easeInOut infinite AnimationDirection.alternate; }
+    .wedge { animation: tumble 9s linear infinite, bob 2.6s easeInOut infinite AnimationDirection.alternate; }
 
     // What an animation moves has the value of its rule until its first frame
     .sun {
         position: [1.5, 2.3, 0]; color: #ff6a3d;
-        animation: rise 5s easeInOut infinite alternate, hue 9s linear infinite;
+        animation: rise 5s easeInOut infinite AnimationDirection.alternate, hue 9s linear infinite;
     }
 
     // A cube, and a pyramid that holds it: the pointer stays over the shape while it changes. Each vertex has a
@@ -90,7 +90,7 @@ Stack {
     Component { class: aurora; strength: veil.value; }
 
     Scene3D {
-        background: colors.transparentBlack; ambient: #3a4160; toneMapping: aces;
+        background: colors.transparentBlack; ambient: #3a4160; toneMapping: ToneMapping.aces;
 
         Node3D {
             class: rig;
@@ -99,14 +99,14 @@ Stack {
         }
 
         // A wide emitter softens the shadows the solids cast on the stage
-        Light3D { type: directional; position: [-3, 6, 3.5]; lookAt: [0, 0, 0]; intensity: 2.2; radius: 0.03; castsShadows: true; }
+        Light3D { type: LightType.directional; position: [-3, 6, 3.5]; lookAt: [0, 0, 0]; intensity: 2.2; radius: 0.03; castsShadows: true; }
 
         // The light turns with the node it is in, rises and falls by itself, and carries a spark to be seen
         Node3D {
             class: orbit;
 
             Light3D {
-                class: sun; type: point; intensity: spark.value * 24; range: 9;
+                class: sun; type: LightType.point; intensity: spark.value * 24; range: 9;
 
                 Octahedron { scale: 0.07; Material3D { baseColor: #000000; metallic: 0; emissive: #ffffff; emissiveStrength: 6; } }
             }

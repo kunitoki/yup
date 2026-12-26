@@ -13,7 +13,7 @@ component LabeledKnob : Column {
     Slider {
         id: knob;
         class: knob;
-        sliderType: rotaryVerticalDrag;
+        sliderType: SliderType.rotaryVerticalDrag;
         minimum: 0;
         maximum: 1;
         flexGrow: 1;
@@ -24,7 +24,7 @@ component LabeledKnob : Column {
         id: readout;
         class: readout;
         text: format ("%.0f %%", knob.value * 100);
-        justification: center;
+        justification: Justification.center;
         textHeightProportion: 0.8;
         preferredHeight: rowHeight;
         opacity: knob.pressed ? 1 : 0.65;

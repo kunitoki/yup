@@ -249,7 +249,7 @@ const ComponentTypeInfo& MenuComponent::getClassTypeInfo()
                                        { "toLeft", Placement::toLeft } },
                                      &MenuComponent::getPlacement,
                                      &MenuComponent::setPlacement,
-                                     "Where the popup opens: at the pointer, or beside the component holding the menu.")
+                                     "Where the popup opens: at the pointer, or beside the component holding the menu.", "MenuPlacement")
                                  .build();
 
     return info;

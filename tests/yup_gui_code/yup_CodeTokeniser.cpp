@@ -1718,7 +1718,7 @@ TEST_F (CodeTokeniserRuleTests, BuiltInYuiScopes)
                       "    width: 150ms; fill: #ff8800;\n"
                       "    .knob:hover { color: rgba(0, 0, 0, 0.5); }\n"
                       "    ComboBox:hover:enabled,\n"
-                      "    .open { cursor: hand; }\n"
+                      "    .open { cursor: MouseCursor.hand; }\n"
                       "    tint: palette.accent.darker (0.1),\n"
                       "    .row:nth-child(2n+1):not(.selected) + Label { opacity: 1; }\n"
                       "    onPress: (e) => if (e.right) { take (); }\n");

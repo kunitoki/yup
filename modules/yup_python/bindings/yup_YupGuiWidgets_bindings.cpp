@@ -946,6 +946,8 @@ void registerYupGuiWidgetsBindings (py::module_& m)
 
         .def ("isMultiLine", &TextEditor::isMultiLine)
         .def ("setMultiLine", &TextEditor::setMultiLine, "shouldBeMultiLine"_a)
+        .def ("getTabKeySpaces", &TextEditor::getTabKeySpaces)
+        .def ("setTabKeySpaces", &TextEditor::setTabKeySpaces, "numSpaces"_a)
         .def ("isReadOnly", &TextEditor::isReadOnly)
         .def ("setReadOnly", &TextEditor::setReadOnly, "shouldBeReadOnly"_a)
 

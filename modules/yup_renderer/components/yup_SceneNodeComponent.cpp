@@ -859,7 +859,7 @@ const ComponentTypeInfo& SceneNodeComponent::getClassTypeInfo()
                                        { "baseColor", SurfaceSlot::baseColor } },
                                      &SceneNodeComponent::getSurfaceSlot,
                                      &SceneNodeComponent::setSurfaceSlot,
-                                     "How the components inside the node are shown on its mesh: glowing like a screen whatever the light (emissive), or lit as the rest of the object (baseColor).")
+                                     "How the components inside the node are shown on its mesh: glowing like a screen whatever the light (emissive), or lit as the rest of the object (baseColor).", "SurfaceSlot")
                                  .signal ("onClick", &SceneNodeComponent::onClick, "Emitted when the node is clicked: pressed, then released over it.")
                                  .addProperty (transformProperty (SceneNodeComponentIds::position, Type::array, &SceneNodeComponent::position, makeSceneVector (0.0, 0.0, 0.0), "The position of the node relative to its parent, as [x, y, z]."))
                                  .addProperty (transformProperty (SceneNodeComponentIds::rotation, Type::array, &SceneNodeComponent::rotation, makeSceneVector (0.0, 0.0, 0.0), "The rotation of the node relative to its parent, as Euler angles in radians [x, y, z]: the turn around z is applied first, then the one around x, then the one around y."))

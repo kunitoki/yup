@@ -1481,7 +1481,7 @@ const ComponentTypeInfo& SceneComponent::getClassTypeInfo()
                                        { "full", RenderSettings::TierPreference::full } },
                                      [] (const SceneComponent& view) { return view.renderer.getRenderSettings().tier; },
                                      [] (SceneComponent& view, RenderSettings::TierPreference tier) { view.setRenderSetting (&RenderSettings::tier, tier, SceneComponentIds::tier); },
-                                     "The tier of the renderer drawing the scene: the full one on the desktop GPUs that can run it and the raster one elsewhere (automatic), the raster one everywhere (raster), or the full one wherever the device can run it (full).")
+                                     "The tier of the renderer drawing the scene: the full one on the desktop GPUs that can run it and the raster one elsewhere (automatic), the raster one everywhere (raster), or the full one wherever the device can run it (full).", "RenderTier")
                                  .property (
                                      SceneComponentIds::samples,
                                      [] (const SceneComponent& view) { return view.renderer.getSampleCount(); },
@@ -1502,7 +1502,7 @@ const ComponentTypeInfo& SceneComponent::getClassTypeInfo()
                                        { "temporal", RenderSettings::Upscaling::temporal } },
                                      get (&RenderSettings::upscaling),
                                      set (&RenderSettings::upscaling, SceneComponentIds::upscaling),
-                                     "Whether the full tier shades the scene at renderScale of its size and rebuilds the picture from the frames it accumulates (temporal).")
+                                     "Whether the full tier shades the scene at renderScale of its size and rebuilds the picture from the frames it accumulates (temporal).", "RenderUpscaling")
                                  .property (SceneComponentIds::renderScale, get (&RenderSettings::renderScale), set (&RenderSettings::renderScale, SceneComponentIds::renderScale), RenderSettings().renderScale, "The share of the width and height the scene is shaded at with upscaling, from 0.5 to 1.")
                                  .property (SceneComponentIds::bloom, [] (const SceneComponent& view) { return view.renderer.getRenderSettings().bloom; }, [] (SceneComponent& view, bool bloom) { view.setRenderSetting (&RenderSettings::bloom, bloom, SceneComponentIds::bloom); }, RenderSettings().bloom, "Whether the bright highlights glow, where the device can draw it.")
                                  .property (SceneComponentIds::bloomThreshold, get (&RenderSettings::bloomThreshold), set (&RenderSettings::bloomThreshold, SceneComponentIds::bloomThreshold), RenderSettings().bloomThreshold, "The exposed radiance above which a pixel glows.")
@@ -1535,7 +1535,7 @@ const ComponentTypeInfo& SceneComponent::getClassTypeInfo()
                                        { "metallic", RenderSettings::DebugView::metallic } },
                                      get (&RenderSettings::debugView),
                                      set (&RenderSettings::debugView, SceneComponentIds::debugView),
-                                     "An intermediate picture of the full tier shown in place of the final one.")
+                                     "An intermediate picture of the full tier shown in place of the final one.", "RenderDebugView")
                                  .property (SceneComponentIds::wireframe, get (&RenderSettings::wireframe), set (&RenderSettings::wireframe, SceneComponentIds::wireframe), RenderSettings().wireframe, "Whether the edges of the triangles of every mesh are drawn over the picture.")
                                  .property (SceneComponentIds::environment, &SceneComponent::getEnvironment, &SceneComponent::setEnvironment, String(), "The path of a panorama lighting the scene, twice as wide as it is high: the surfaces reflect it and receive its diffuse light.")
                                  .styleableProperty (

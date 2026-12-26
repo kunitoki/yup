@@ -27,7 +27,7 @@ SIMPLE = "Component { Slider { id: knob; } }"
 PANEL = """
     Component {
         id: panel; width: 200; height: 100;
-        Slider { id: knob; class: "knob big"; sliderType: rotaryVerticalDrag;
+        Slider { id: knob; class: "knob big"; sliderType: SliderType.rotaryVerticalDrag;
                  x: parent.width / 4; width: parent.width / 2; height: 50; value: 0.25; }
         Label { id: caption; text: "Volume"; }
     }"""

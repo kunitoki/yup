@@ -32,6 +32,7 @@ struct TextEditorIds
     static inline const Identifier text { "text" };
     static inline const Identifier readOnly { "readOnly" };
     static inline const Identifier multiLine { "multiLine" };
+    static inline const Identifier tabKeySpaces { "tabKeySpaces" };
     static inline const Identifier textBounds { "textBounds" };
     static inline const Identifier caretBounds { "caretBounds" };
     static inline const Identifier caretVisible { "caretVisible" };
@@ -73,6 +74,7 @@ const ComponentTypeInfo& TextEditor::getClassTypeInfo()
                                  .property (TextEditorIds::text, &TextEditor::getText, [] (TextEditor& e, const String& v) { e.setText (v); })
                                  .property (TextEditorIds::readOnly, &TextEditor::isReadOnly, &TextEditor::setReadOnly)
                                  .property (TextEditorIds::multiLine, &TextEditor::isMultiLine, &TextEditor::setMultiLine)
+                                 .property (TextEditorIds::tabKeySpaces, &TextEditor::getTabKeySpaces, &TextEditor::setTabKeySpaces, 0, "Spaces inserted by Tab in multiline text, or zero for focus navigation.")
                                  .signal ("onTextChange", &TextEditor::onTextChange, "Emitted when the text is edited")
                                  .signal ("onReturnKey", &TextEditor::onReturnKey, "Emitted when Return is pressed in a single line editor, which keeps the key while this is handled")
                                  .signal ("onEscapeKey", &TextEditor::onEscapeKey, "Emitted when Escape is pressed, which the editor keeps while this is handled")
@@ -183,6 +185,18 @@ void TextEditor::setMultiLine (bool shouldBeMultiLine)
         notifyPropertyChanged (TextEditorIds::multiLine);
         repaint();
     }
+}
+
+//==============================================================================
+
+void TextEditor::setTabKeySpaces (int numSpaces)
+{
+    const auto clamped = jlimit (0, 32, numSpaces);
+    if (tabKeySpaces == clamped)
+        return;
+
+    tabKeySpaces = clamped;
+    notifyPropertyChanged (TextEditorIds::tabKeySpaces);
 }
 
 //==============================================================================
@@ -548,6 +562,15 @@ bool TextEditor::keyDown (const KeyPress& key, const Point<float>& position)
     bool shiftDown = key.getModifiers().isShiftDown();
     bool ctrlDown = key.getModifiers().isControlDown() || key.getModifiers().isCommandDown();
 
+    if (key.getKey() == KeyPress::tabKey)
+    {
+        if (! multiLine || readOnly || tabKeySpaces == 0 || shiftDown || ctrlDown || key.getModifiers().isAltDown() || key.getModifiers().isSuperDown())
+            return false;
+
+        insertText (String::repeatedString (" ", tabKeySpaces));
+        return true;
+    }
+
     if (key.getKey() == KeyPress::leftKey)
     {
         if (ctrlDown)
@@ -604,12 +627,11 @@ bool TextEditor::keyDown (const KeyPress& key, const Point<float>& position)
         else
             handleDelete();
     }
-    else if (key.getKey() == KeyPress::enterKey || key.getKey() == KeyPress::tabKey)
+    else if (key.getKey() == KeyPress::enterKey)
     {
         if (! multiLine)
         {
-            // A single line editor has no use for them, so they go to the components around, unless Return is asked for
-            if (key.getKey() != KeyPress::enterKey || onReturnKey == nullptr)
+            if (onReturnKey == nullptr)
                 return false;
 
             // Held, and nothing of the editor is touched after it: it may hide or remove the editor
@@ -618,7 +640,7 @@ bool TextEditor::keyDown (const KeyPress& key, const Point<float>& position)
             return true;
         }
 
-        insertText (key.getKey() == KeyPress::enterKey ? "\n" : "\t");
+        insertText ("\n");
     }
     else if (ctrlDown)
     {
@@ -709,7 +731,8 @@ void TextEditor::updateStyledTextIfNeeded()
         modifier.setWrap (multiLine ? StyledText::wrap : StyledText::noWrap);
         modifier.setOverflow (StyledText::visible);
 
-        modifier.appendText (text, getEffectiveFont());
+        // Keep one character per tab so caret and selection offsets still match the source.
+        modifier.appendText (text.replaceCharacter ('\t', ' '), getEffectiveFont());
     }
 
     needsUpdate = false;

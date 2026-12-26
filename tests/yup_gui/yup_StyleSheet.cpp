@@ -87,7 +87,7 @@ TEST_F (StyleSheetTests, AppliesTheDefaultsOfDeclaredProperties)
 TEST_F (StyleSheetTests, ReadsPalettesWithRoleOverrides)
 {
     auto sheet = build (DataTree ("style",
-                                  { DataTree ("palette", { { "name", "Ember" }, { "colors", "#100b00-#85cb33-#efffc8-#a5cbc3-#3b341f" }, { "mode", "dark" }, { "accent", "#ff9a1f" } }) }));
+                                  { DataTree ("palette", { { "name", "Ember" }, { "colors", "#100b00-#85cb33-#efffc8-#a5cbc3-#3b341f" }, { "mode", "PaletteMode.dark" }, { "accent", "#ff9a1f" } }) }));
 
     ASSERT_NE (sheet, nullptr);
 
@@ -131,8 +131,8 @@ TEST_F (StyleSheetTests, KeepsADarkAndALightVersionOfAPalette)
 {
     auto sheet = build (DataTree ("style",
                                   { DataTree ("palette", { { "name", "Skin" }, { "colors", "#100b00-#85cb33" }, { "accent", "#ff0000" } }),
-                                    DataTree ("palette", { { "name", "Skin" }, { "colors", "#efffc8-#85cb33" }, { "mode", "light" }, { "accent", "#0000ff" } }),
-                                    DataTree ("palette", { { "name", "Plain" }, { "colors", "#efffc8-#85cb33" }, { "mode", "light" } }) }));
+                                    DataTree ("palette", { { "name", "Skin" }, { "colors", "#efffc8-#85cb33" }, { "mode", "PaletteMode.light" }, { "accent", "#0000ff" } }),
+                                    DataTree ("palette", { { "name", "Plain" }, { "colors", "#efffc8-#85cb33" }, { "mode", "PaletteMode.light" } }) }));
 
     ASSERT_NE (sheet, nullptr);
     EXPECT_EQ (sheet->getPaletteNames(), StringArray ({ "Plain", "Skin" }));
@@ -450,7 +450,7 @@ TEST_F (StyleSheetTests, ExpandsCommaSeparatedSelectorBlocksWithPerBranchSpecifi
         style {
             TextButton,
             ComboBox:open {
-                cursor: hand;
+                cursor: MouseCursor.hand;
             }
             Slider, #special {
                 opacity: 0.4;

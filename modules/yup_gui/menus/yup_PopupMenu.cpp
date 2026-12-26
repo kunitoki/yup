@@ -917,6 +917,8 @@ void PopupMenu::showCustom (const Options& options, bool isSubmenu, std::functio
     scrollTickedItemUnderMouse();
 
     setVisible (true);
+    if (auto* peer = getNativeComponent())
+        peer->setFocusBoundary (*this, true);
     toFront (true);
 
     YUP_MODULE_DBG (GUI_POPUPMENU, "showCustom EXIT: visible=" << (isVisible() ? 1 : 0) << " size=" << getWidth() << "x" << getHeight() << " screenBounds=" << getScreenBounds().toString() << " [popup=" << String::toHexString (reinterpret_cast<pointer_sized_uint> (this)) << "]");
@@ -1135,6 +1137,8 @@ void PopupMenu::dismiss (int itemID)
     hideSubmenus();
 
     setVisible (false);
+    if (auto* peer = getNativeComponent())
+        peer->setFocusBoundary (*this, false);
 
     if (getParentComponent() == nullptr && isOnDesktop())
         removeFromDesktop();
@@ -1191,7 +1195,7 @@ void PopupMenu::restoreFocusAfterDismissal()
         return;
 
     if (auto* nativeToRestore = focusToRestore->getNativeComponent())
-        nativeToRestore->setFocusedComponent (focusToRestore.get());
+        nativeToRestore->setFocusedComponent (focusToRestore.get(), FocusChangeType::focusRestored);
 }
 
 //==============================================================================
@@ -1404,6 +1408,9 @@ bool PopupMenu::mouseWheel (const MouseEvent& event, const MouseWheelData& wheel
 bool PopupMenu::keyDown (const KeyPress& key, const Point<float>& position)
 {
     auto keyCode = key.getKey();
+
+    if (keyCode == KeyPress::tabKey)
+        return false;
 
     if (keyCode == KeyPress::escapeKey)
         dismissAllPopups();
@@ -1618,6 +1625,8 @@ void PopupMenu::cleanupSubmenu (PopupMenu::Ptr submenu)
 
     submenu->hideSubmenus();
     submenu->setVisible (false);
+    if (auto* peer = submenu->getNativeComponent())
+        peer->setFocusBoundary (*submenu, false);
 
     removeActivePopup (submenu.get());
 

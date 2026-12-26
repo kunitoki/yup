@@ -31,10 +31,10 @@ Column {
         gap: spacing;
         flexGrow: 1;
 
-        Slider { id: cutoff; sliderType: rotaryVerticalDrag; }
-        Slider { id: res;    sliderType: rotaryVerticalDrag; }
-        Slider { id: env;    sliderType: rotaryVerticalDrag; }
-        Slider { id: drive;  sliderType: rotaryVerticalDrag; }
+        Slider { id: cutoff; sliderType: SliderType.rotaryVerticalDrag; }
+        Slider { id: res;    sliderType: SliderType.rotaryVerticalDrag; }
+        Slider { id: env;    sliderType: SliderType.rotaryVerticalDrag; }
+        Slider { id: drive;  sliderType: SliderType.rotaryVerticalDrag; }
     }
 }
 ```
@@ -48,8 +48,8 @@ Column {
 
 | `.yui` type | C++ class | Layout model |
 |---|---|---|
-| `Row` | `RowComponent` | Horizontal `FlexBox` (`direction: row`) |
-| `Column` | `ColumnComponent` | Vertical `FlexBox` (`direction: column`) |
+| `Row` | `RowComponent` | Horizontal `FlexBox` (`direction: FlexDirection.row`) |
+| `Column` | `ColumnComponent` | Vertical `FlexBox` (`direction: FlexDirection.column`) |
 | `FlexBox` | `FlexBoxComponent` | Configurable `FlexBox` |
 | `Grid` | `GridComponent` | Two-dimensional track `Grid` |
 | `Stack` | `StackComponent` | Overlapping `StackLayout` |
@@ -62,11 +62,11 @@ component LabeledKnob : Column {
     property label: string = "VALUE";
     property alias value <=> dial.value;
 
-    align: stretch;
+    align: LayoutAlignment.stretch;
     gap: 4;
 
-    Slider { id: dial; sliderType: rotaryVerticalDrag; flexGrow: 1; }
-    Label  { text: root.label; justification: center; preferredHeight: 18; }
+    Slider { id: dial; sliderType: SliderType.rotaryVerticalDrag; flexGrow: 1; }
+    Label  { text: root.label; justification: Justification.center; preferredHeight: 18; }
 }
 ```
 
@@ -136,10 +136,10 @@ An item given no size takes the size of its content, when it has one:
 
 | Property | Values | Default |
 |---|---|---|
-| `direction` | `row`, `rowReverse`, `column`, `columnReverse` | `row` (`column` on `Column`) |
-| `wrap` | `noWrap`, `wrap`, `wrapReverse` | `noWrap` |
-| `justify` | `start`, `end`, `center`, `spaceBetween`, `spaceAround`, `spaceEvenly` | `start` |
-| `align` | `start`, `end`, `center`, `stretch`, `baseline` | `stretch` |
+| `direction` | `FlexDirection.row`, `FlexDirection.rowReverse`, `FlexDirection.column`, `FlexDirection.columnReverse` | `FlexDirection.row` (`FlexDirection.column` on `Column`) |
+| `wrap` | `FlexWrap.noWrap`, `FlexWrap.wrap`, `FlexWrap.wrapReverse` | `FlexWrap.noWrap` |
+| `justify` | `LayoutJustification.start`, `LayoutJustification.end`, `LayoutJustification.center`, `LayoutJustification.spaceBetween`, `LayoutJustification.spaceAround`, `LayoutJustification.spaceEvenly` | `LayoutJustification.start` |
+| `align` | `LayoutAlignment.start`, `LayoutAlignment.end`, `LayoutAlignment.center`, `LayoutAlignment.stretch`, `LayoutAlignment.baseline` | `LayoutAlignment.stretch` |
 
 `justify` places the items along the direction of the container, in the room
 they leave:
@@ -158,10 +158,10 @@ component Strip : Row {
 Column {
     gap: 8;
 
-    Strip { name: "start";        justify: start; }
-    Strip { name: "center";       justify: center; }
-    Strip { name: "end";          justify: end; }
-    Strip { name: "spaceBetween"; justify: spaceBetween; }
+    Strip { name: "start";        justify: LayoutJustification.start; }
+    Strip { name: "center";       justify: LayoutJustification.center; }
+    Strip { name: "end";          justify: LayoutJustification.end; }
+    Strip { name: "spaceBetween"; justify: LayoutJustification.spaceBetween; }
 }
 ```
 
@@ -189,10 +189,10 @@ component Tray : Row {
 Row {
     gap: 20;
 
-    Tray { name: "start";   align: start;  tall: 56; }
-    Tray { name: "center";  align: center; tall: 56; }
-    Tray { name: "end";     align: end;    tall: 56; }
-    Tray { name: "stretch"; align: stretch; }
+    Tray { name: "start";   align: LayoutAlignment.start;  tall: 56; }
+    Tray { name: "center";  align: LayoutAlignment.center; tall: 56; }
+    Tray { name: "end";     align: LayoutAlignment.end;    tall: 56; }
+    Tray { name: "stretch"; align: LayoutAlignment.stretch; }
 }
 ```
 
@@ -201,13 +201,13 @@ Row {
   <img class="dark-only rounded" src="../../_static/images/ui/yui/layout_align_dark.jpg#gh-dark-mode-only" alt="Four rows of three items of different heights, aligned to the start, the center and the end, and stretched" width="640">
 </p>
 
-With `wrap: wrap` the items that don't fit go on a new line. Here a
+With `wrap: FlexWrap.wrap` the items that don't fit go on a new line. Here a
 [`repeat`](documents.md#repeating-components) makes them, each as wide as its
 index says:
 
 ```yui
 FlexBox {
-    wrap: wrap;
+    wrap: FlexWrap.wrap;
     gap: 6;
 
     repeat i in 0 .. 10 {
@@ -228,8 +228,8 @@ FlexBox {
 | `columns` | Integer count (`3` -> three `1fr` tracks) or CSS track list (`"180px 1fr 2fr"`, `"repeat(auto-fill, 96px)"`, `"minmax(80px, 1fr)"`) | empty |
 | `rows` | Integer count or CSS track list | empty |
 | `areas` | Comma-separated template rows (`"header header, nav content"`) | empty |
-| `justify` | `start`, `end`, `center`, `stretch` | `stretch` |
-| `align` | `start`, `end`, `center`, `stretch` | `stretch` |
+| `justify` | `LayoutJustification.start`, `LayoutJustification.end`, `LayoutJustification.center`, `LayoutJustification.stretch` | `LayoutJustification.stretch` |
+| `align` | `LayoutAlignment.start`, `LayoutAlignment.end`, `LayoutAlignment.center`, `LayoutAlignment.stretch` | `LayoutAlignment.stretch` |
 
 `areas` names the cells of the tracks, a row of names for each row of the grid,
 and an item takes the area its `gridArea` names, as a string:
@@ -291,8 +291,8 @@ style {
 
 Stack {
     TextButton { text: "content"; }
-    TextButton { text: "3"; class: over; alignSelf: start; justifySelf: end; margin: 8; preferredWidth: 28; preferredHeight: 28; }
-    TextButton { text: "saved"; class: over; alignSelf: end; justifySelf: center; margin: 10; preferredWidth: 120; preferredHeight: 28; }
+    TextButton { text: "3"; class: over; alignSelf: ItemAlignment.start; justifySelf: ItemJustification.end; margin: 8; preferredWidth: 28; preferredHeight: 28; }
+    TextButton { text: "saved"; class: over; alignSelf: ItemAlignment.end; justifySelf: ItemJustification.center; margin: 10; preferredWidth: 120; preferredHeight: 28; }
 }
 ```
 
@@ -312,7 +312,7 @@ bindings, C++, or stylesheets:
 | `preferredWidth`, `preferredHeight` | All | Requested item size (`-1` for `auto`) |
 | `minWidth`, `maxWidth`, `minHeight`, `maxHeight` | `FlexBox`, `Grid` | Size constraints (`-1` for none) |
 | `margin` | All | Outer spacing around the item (`8` or `"4 8 4 8"`) |
-| `alignSelf`, `justifySelf` | All | Per-item alignment override (`auto`, `start`, `end`, `center`, `stretch`, `baseline`) |
+| `alignSelf`, `justifySelf` | All | Per-item alignment override. Prefix `auto`, `start`, `end`, `center`, `stretch` or `baseline` with `ItemAlignment.` or `ItemJustification.` respectively. |
 | `flexGrow`, `flexShrink`, `flexBasis` | `FlexBox`, `Row`, `Column` | Flex factor and initial main size (`-1` for `auto`) |
 | `order` | `FlexBox`, `Row`, `Column` | Visual/layout order within a flex container (`0` default) |
 | `gridArea` | `Grid` | Named template area from `Grid.areas` |
@@ -335,7 +335,7 @@ Row {
 
     TextButton { text: "order: 1"; order: 1; preferredWidth: 80; }
     TextButton { text: "margin"; margin: "0 20"; preferredWidth: 80; }
-    TextButton { text: "alignSelf: end"; alignSelf: end; preferredWidth: 120; preferredHeight: 24; }
+    TextButton { text: "alignSelf: end"; alignSelf: ItemAlignment.end; preferredWidth: 120; preferredHeight: 24; }
     TextButton { text: "flexGrow: 1"; flexGrow: 1; }
 }
 ```

@@ -33,8 +33,8 @@ drawing Fader {
     let y: trackBounds.centerY;
     let x: trackBounds.x + normalized * trackBounds.width;
 
-    line { from: point (trackBounds.x, y); to: point (trackBounds.right, y); stroke: palette.outline; strokeWidth: 4; cap: round; }
-    line { from: point (trackBounds.x, y); to: point (x, y); stroke: palette.accent; strokeWidth: 4; cap: round; }
+    line { from: point (trackBounds.x, y); to: point (trackBounds.right, y); stroke: palette.outline; strokeWidth: 4; cap: StrokeCap.round; }
+    line { from: point (trackBounds.x, y); to: point (x, y); stroke: palette.accent; strokeWidth: 4; cap: StrokeCap.round; }
     circle { center: point (x, y); radius: dragging ? 9 : 7; fill: palette.text; }
 }
 
@@ -96,9 +96,12 @@ drawing Field {
 
 | Widget | Properties a drawing reads | Parts |
 | --- | --- | --- |
-| `TextEditor` | `text`, `readOnly`, `multiLine`, `textBounds`, `caretBounds`, `caretVisible`, `hasSelection`, `scrollOffset` | `selection`, `text`, `caret` |
+| `TextEditor` | `text`, `readOnly`, `multiLine`, `tabKeySpaces`, `textBounds`, `caretBounds`, `caretVisible`, `hasSelection`, `scrollOffset` | `selection`, `text`, `caret` |
 | `CodeEditor` | `gutterWidth`, `textBounds`, and its settings | `content` |
 
+- `TextEditor { multiLine: true; tabKeySpaces: 4; }` inserts four spaces
+  with Tab. The default (`0`) leaves Tab for navigation. Shift+Tab always
+  moves backwards.
 - The parts of a `TextEditor` are where the editor puts them. `caret` paints
   nothing while the caret is hidden, so it needs no `visible`.
 - A `CodeEditor` is one part, `content`: the editor as the theme paints it,
@@ -114,7 +117,7 @@ where its icon and its text go.
 drawing ListRow {
     rect { bounds: bounds; fill: selected ? palette.accent : (hovered ? palette.text.withAlpha (0.06) : #00000000); }
     part icon { }
-    text { bounds: textBounds; text: text; justification: centerLeft; fill: selected ? palette.onAccent : palette.text; }
+    text { bounds: textBounds; text: text; justification: Justification.centerLeft; fill: selected ? palette.onAccent : palette.text; }
 }
 
 style {
@@ -151,10 +154,10 @@ drawing Menu {
         line { from: point (itemBounds[i].x + 8, itemBounds[i].centerY); to: point (itemBounds[i].right - 8, itemBounds[i].centerY);
                stroke: palette.outline; visible: itemSeparator[i]; }
 
-        text { bounds: itemBounds[i].reduced (12, 2); text: itemTexts[i]; justification: centerLeft;
+        text { bounds: itemBounds[i].reduced (12, 2); text: itemTexts[i]; justification: Justification.centerLeft;
                fill: itemEnabled[i] ? palette.text : palette.textMuted; visible: ! itemSeparator[i] && ! itemCustom[i]; }
 
-        text { bounds: itemBounds[i].reduced (12, 2); text: itemShortcuts[i]; justification: centerRight;
+        text { bounds: itemBounds[i].reduced (12, 2); text: itemShortcuts[i]; justification: Justification.centerRight;
                fill: palette.textMuted; visible: ! itemSeparator[i]; }
     }
 }

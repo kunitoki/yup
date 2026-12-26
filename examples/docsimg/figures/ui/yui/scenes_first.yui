@@ -1,9 +1,9 @@
 // size: 560 368
 Scene3D {
-    background: #101116; ambient: #2a3040; toneMapping: aces;
+    background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
     Camera3D { position: [0.4, 2.4, 4.8]; lookAt: [0.4, 0.45, 0]; fov: 32deg; }
-    Light3D  { type: directional; position: [-4, 3, 2]; lookAt: [0, 0, 0]; intensity: 2; castsShadows: true; }
+    Light3D  { type: LightType.directional; position: [-4, 3, 2]; lookAt: [0, 0, 0]; intensity: 2; castsShadows: true; }
 
     // The floor: two triangles, counter-clockwise seen from above
     Mesh3D {

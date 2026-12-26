@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 
 #include "yup_YuiTestHelpers.h"
+#include "../mocks/yup_gui.h"
 
 using namespace yup;
 
@@ -307,7 +308,7 @@ TEST_F (YuiDocumentTests, FollowsAnimationCompletionAndFrameDeadlines)
             state idle {}
         }
         style {
-            :root[job=running] #lamp { animation: pulse 1s forwards; }
+            :root[job=running] #lamp { animation: pulse 1s AnimationFillMode.forwards; }
             @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
         }
         Row { Label { id: lamp; } })yui").wasOk());
@@ -495,6 +496,66 @@ TEST_F (YuiDocumentTests, RejectsInvalidMachineDefinitionsWithoutReplacingTheInt
         EXPECT_TRUE (document.loadFromString (invalid + " Label {}").failed()) << invalid;
         EXPECT_EQ (document.getRoot(), kept);
     }
+}
+
+TEST_F (YuiDocumentTests, FocusActionsResolveInsideTheCurrentPageAfterReplacement)
+{
+    YuiView host;
+    host.setSize (200, 100);
+    auto& document = host.getDocument();
+    document.setAssetReader ([] (const String&) -> std::optional<MemoryBlock>
+    {
+        return bytesOf (R"yui(
+            Component {
+                onKeyPress: (e) => if (e.key == "up") { field.focus (); take (); }
+                                   else if (e.key == "left") { root.moveFocus (FocusMove.first); take (); }
+                                   else if (e.key == "right") { root.moveFocus (FocusMove.last); take (); }
+                                   else { root.moveFocus (FocusMove.next); pass (); }
+                Component { id: field; wantsKeyboardFocus: true; width: 50; height: 30; }
+                Component { id: other; wantsKeyboardFocus: true; x: 60; width: 50; height: 30; }
+            })yui");
+    });
+    ASSERT_TRUE (document.loadFromString (R"yui(
+        Component {
+            PageSlot { id: pages; source: "first.yui"; width: 200; height: 60; }
+            TextButton { id: field; y: 60; width: 100; height: 30; onClick: pages.push ("second.yui"); }
+        })yui").wasOk());
+    auto* pages = document.findById ("pages");
+    auto* opener = document.findById<TextButton> ("field");
+    ASSERT_NE (pages, nullptr);
+    ASSERT_NE (opener, nullptr);
+    ComponentTestHelper<Component>::attachMockNative (host);
+    host.setVisible (true);
+    opener->takeKeyboardFocus();
+    ASSERT_TRUE (opener->hasKeyboardFocus());
+
+    using Input = ComponentTestHelper<YuiBuilder>;
+    for (const String path : { "first.yui", "second.yui" })
+    {
+        if (path == "second.yui")
+        {
+            opener->onClick();
+            document.applyPendingChanges();
+        }
+        ASSERT_EQ (pages->getProperty ("currentSource").toString(), path);
+        auto* page = dynamic_cast<YuiView*> (pages->getChildComponent (0));
+        ASSERT_NE (page, nullptr);
+        auto* root = page->getDocument().getRoot();
+        auto* field = page->getDocument().findById ("field");
+        auto* other = page->getDocument().findById ("other");
+        ASSERT_NE (root, nullptr);
+        ASSERT_NE (field, nullptr);
+        ASSERT_NE (other, nullptr);
+        EXPECT_TRUE (Input::triggerKeyDown (*root, KeyPress (KeyPress::upKey)));
+        EXPECT_TRUE (field->hasKeyboardFocus());
+        EXPECT_FALSE (Input::triggerKeyDown (*field, KeyPress (KeyPress::downKey)));
+        EXPECT_TRUE (other->hasKeyboardFocus());
+        EXPECT_TRUE (Input::triggerKeyDown (*other, KeyPress (KeyPress::leftKey)));
+        EXPECT_TRUE (field->hasKeyboardFocus());
+        EXPECT_TRUE (Input::triggerKeyDown (*field, KeyPress (KeyPress::rightKey)));
+        EXPECT_TRUE (other->hasKeyboardFocus());
+    }
+    ComponentTestHelper<Component>::detachMockNative (host);
 }
 
 TEST_F (YuiDocumentTests, NavigatesFreshPagesWithSharedDataAndRetriesAFailedPush)
@@ -786,7 +847,7 @@ TEST_F (YuiDocumentTests, APaletteWithADarkAndALightVersionFollowsTheTheme)
     YuiDocument document;
     const auto result = document.loadFromString (R"yui(
         palette Skin { colors: "#101418 #ff8800 #f2efe9"; }
-        palette Skin { mode: light; colors: "#f4f1ea #0066ff #202020"; }
+        palette Skin { mode: PaletteMode.light; colors: "#f4f1ea #0066ff #202020"; }
 
         style {
             #styled { palette: Skin; }
@@ -2494,7 +2555,7 @@ TEST_F (YuiDocumentTests, TheSchemaDescribesTheGrammarAndTheComponentTypes)
     EXPECT_EQ (propertyOf ("palette", "name").description, "Palette name.");
     EXPECT_EQ (propertyOf ("palette", "colors").type, "string");
     EXPECT_FALSE (propertyOf ("palette", "mode").required);
-    EXPECT_EQ (propertyOf ("palette", "mode").description, "Palette mode (dark or light).");
+    EXPECT_EQ (propertyOf ("palette", "mode").description, "Palette mode (PaletteMode.dark or PaletteMode.light).");
     EXPECT_EQ (childrenOf ("palette").maxCount, 0);
 
     const auto at = propertyOf ("keyframe", "at");

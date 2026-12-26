@@ -1,17 +1,17 @@
 // size: 560 368
 style {
-    .control { cursor: hand; }
+    .control { cursor: MouseCursor.hand; }
 }
 
 Column {
     gap: 12;
 
     Scene3D {
-        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: aces;
+        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
         Camera3D { position: [0.9, 2.3, 2.9]; lookAt: [0.15, 0.2, 0.1]; fov: 34deg; }
-        Light3D  { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-        Light3D  { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+        Light3D  { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+        Light3D  { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
         Model3D { source: "../../../data/stage.glb"; }
 

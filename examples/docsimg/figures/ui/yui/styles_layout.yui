@@ -2,7 +2,7 @@
 style {
     Row.toolbar        { gap: 6; }
     .toolbar > .spacer { flexGrow: 1; }
-    Row.compact        { gap: 2; justify: center; }
+    Row.compact        { gap: 2; justify: LayoutJustification.center; }
     .compact > .spacer { flexGrow: 0; preferredWidth: 24; }
 }
 

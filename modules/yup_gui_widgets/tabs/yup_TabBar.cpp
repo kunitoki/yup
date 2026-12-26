@@ -81,10 +81,10 @@ const ComponentTypeInfo& TabBar::getClassTypeInfo()
                                  .color ("indicatorColor", Style::indicatorColorId)
                                  .color ("underlineColor", Style::underlineColorId)
                                  .color ("focusOutlineColor", Style::focusOutlineColorId)
-                                 .enumeration (TabBarIds::orientation, { "horizontal", "vertical" }, &TabBar::getOrientation, &TabBar::setOrientation, "The direction the tabs are laid out in.")
-                                 .enumeration (TabBarIds::variant, { "pill", "underline" }, &TabBar::getVariant, &TabBar::setVariant, "How the selected tab is marked.")
-                                 .enumeration (TabBarIds::layout, { "natural", "fill" }, &TabBar::getLayout, &TabBar::setLayout, "How the length of the bar is shared between tabs.")
-                                 .enumeration (TabBarIds::overflow, { "menu", "scroll", "shrink" }, &TabBar::getOverflow, &TabBar::setOverflow, "What happens to tabs that do not fit in the bar.")
+                                 .enumeration (TabBarIds::orientation, { "horizontal", "vertical" }, &TabBar::getOrientation, &TabBar::setOrientation, "The direction the tabs are laid out in.", "TabBarOrientation")
+                                 .enumeration (TabBarIds::variant, { "pill", "underline" }, &TabBar::getVariant, &TabBar::setVariant, "How the selected tab is marked.", "TabBarVariant")
+                                 .enumeration (TabBarIds::layout, { "natural", "fill" }, &TabBar::getLayout, &TabBar::setLayout, "How the length of the bar is shared between tabs.", "TabBarLayout")
+                                 .enumeration (TabBarIds::overflow, { "menu", "scroll", "shrink" }, &TabBar::getOverflow, &TabBar::setOverflow, "What happens to tabs that do not fit in the bar.", "TabBarOverflow")
                                  .property (TabBarIds::flipped, &TabBar::isFlipped, &TabBar::setFlipped, false, "Whether the underline sits on the opposite edge.")
                                  .property (TabBarIds::reorderable, &TabBar::isReorderable, &TabBar::setReorderable, false, "Whether the user can drag tabs to reorder them.")
                                  .property (TabBarIds::overflowText, &TabBar::getOverflowText, &TabBar::setOverflowText, String ("More"), "The text shown by the overflow button.")
@@ -578,6 +578,12 @@ bool TabBar::mouseWheel (const MouseEvent& event, const MouseWheelData& wheelDat
     scrollOffset -= delta * tabBarWheelStep;
     updateLayout (false, false);
     return scrollOffset != previousOffset;
+}
+
+void TabBar::focusGained()
+{
+    keyboardNavigated = true;
+    repaint();
 }
 
 void TabBar::focusLost()

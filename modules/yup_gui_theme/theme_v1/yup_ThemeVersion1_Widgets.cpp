@@ -26,6 +26,16 @@ namespace
 
 //==============================================================================
 
+void paintFocusOutline (Graphics& g, const ApplicationTheme& theme, const Component& component, Rectangle<float> bounds, float radius)
+{
+    if (! component.hasKeyboardFocus())
+        return;
+
+    g.setStrokeColor (theme.getPalette (component).getColor (PaletteRole::accent));
+    g.setStrokeWidth (2.0f);
+    g.strokeRoundedRect (bounds.reduced (1.0f), radius);
+}
+
 struct SliderColors
 {
     Color background;
@@ -298,6 +308,8 @@ void paintSlider (Graphics& g, const ApplicationTheme& theme, const Slider& s)
             break;
         }
     }
+
+    paintFocusOutline (g, theme, s, s.getLocalBounds(), widgetCornerRadius);
 }
 
 //==============================================================================
@@ -460,10 +472,13 @@ void paintToggleButton (Graphics& g, const ApplicationTheme& theme, const Toggle
     g.setFillColor (bgColor);
     g.fillRoundedRect (bounds, cornerRadius);
 
-    // Draw border
+    const bool focused = b.hasKeyboardFocus();
+    if (focused)
+        borderColor = palette.getColor (b.getToggleState() ? PaletteRole::onAccent : PaletteRole::accent);
+
     g.setStrokeColor (borderColor);
-    g.setStrokeWidth (CuratedGeometry::getOutlineWidth (b, b.hasKeyboardFocus()));
-    g.strokeRoundedRect (bounds.reduced (0.5f), cornerRadius);
+    g.setStrokeWidth (CuratedGeometry::getOutlineWidth (b, focused));
+    g.strokeRoundedRect (bounds.reduced (focused ? 1.0f : 0.5f), cornerRadius);
 
     // Draw text
     g.setFillColor (textColor);
@@ -480,7 +495,8 @@ void paintSwitchButton (Graphics& g, const ApplicationTheme& theme, const Switch
     constexpr float thicknessOfWholeInset = 28.0f;
     const auto insetScale = jmin (1.0f, (s.isVertical() ? switchBounds.getWidth() : switchBounds.getHeight()) / thicknessOfWholeInset);
 
-    auto bounds = switchBounds.reduced (4.0f * insetScale);
+    const auto inset = 4.0f * insetScale;
+    auto bounds = switchBounds.reduced (inset);
     auto cornerSize = CuratedGeometry::getCornerRadius (s, s.isVertical() ? bounds.getWidth() : bounds.getHeight());
 
     // Draw shadow/outline
@@ -509,6 +525,8 @@ void paintSwitchButton (Graphics& g, const ApplicationTheme& theme, const Switch
     g.setStrokeColor (Colors::black.withAlpha (0.2f));
     g.setStrokeWidth (1.0f);
     g.strokeRoundedRect (circleBounds.reduced (0.5f), cornerSize - 0.5f);
+
+    paintFocusOutline (g, theme, s, switchBounds, jmax (0.0f, cornerSize + inset - 1.0f));
 }
 
 //==============================================================================

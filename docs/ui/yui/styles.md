@@ -73,7 +73,7 @@ Slider { id: cutoff; class: "knob large"; }
 | `:hover` (or `:hovered`), `:pressed` (or `:active`), `:focus` (or `:focused`), `:focus-within`, `:disabled`, `:enabled` | Interaction states |
 | `:checked`, `:dragging`, ... | Any boolean state property of the component's type |
 | `[label]` | Components having the property |
-| `[sliderType=rotary]`, `[text!="Off"]` | Components whose property has, or hasn't, the value |
+| `[sliderType=SliderType.rotary]`, `[text!="Off"]` | Components whose property has, or hasn't, the value |
 | `[width>600]`, `[value<=0.5]` | Components whose property is a number less (`<`, `<=`) or more (`>`, `>=`) than the one written |
 | `:first-child`, `:last-child`, `:only-child` | The first, the last or the only child of its parent |
 | `:nth-child(3)`, `:nth-child(odd)`, `:nth-child(even)`, `:nth-child(3n+1)`, `:nth-last-child(2)` | The children at the places `a * n + b` of their parent (`n` is 0, 1, 2, ...), counted from 1, from the first or from the last |
@@ -300,7 +300,7 @@ few source colors, with the roles derived from them:
 ```yui
 palette Ember {
     colors: "#1b1b1e #ff8800 #f2efe9";   // any format ThemePalette::fromString accepts
-    mode: dark;                           // or light, dark by default
+    mode: PaletteMode.dark;              // default, or PaletteMode.light
     accent: #ff9a1f;                      // override single roles
     onAccent: colors.white;               // or name one of the Colors constants
 }
@@ -342,7 +342,7 @@ palette Walnut {
 
 palette Maple {
     colors: "#ece9e1 #3086c6 #23241f";
-    mode: light;
+    mode: PaletteMode.light;
     wood: #a8784a;
     needle: #b3261e;
 }
@@ -365,13 +365,13 @@ application theme, again when that changes.
 
 ```yui
 palette Skin {
-    colors: "#1b1b1b #3086c6 #d9dbd4";      // mode: dark, the default
+    colors: "#1b1b1b #3086c6 #d9dbd4";      // mode: PaletteMode.dark, the default
     wood: #1e0e06;
 }
 
 palette Skin {
     colors: "#ece9e1 #3086c6 #23241f";
-    mode: light;
+    mode: PaletteMode.light;
     wood: #a8784a;
 }
 
@@ -455,7 +455,7 @@ The same toolbar twice, the second one with one more class:
 style {
     Row.toolbar        { gap: 6; }
     .toolbar > .spacer { flexGrow: 1; }
-    Row.compact        { gap: 2; justify: center; }
+    Row.compact        { gap: 2; justify: LayoutJustification.center; }
     .compact > .spacer { flexGrow: 0; preferredWidth: 24; }
 }
 
@@ -514,7 +514,7 @@ An `animation:` declaration plays `@keyframes`:
 
 ```yui
 style {
-    .alert { animation: pulse 1s easeInOut infinite alternate; }
+    .alert { animation: pulse 1s easeInOut infinite AnimationDirection.alternate; }
 
     @keyframes pulse {
         from { glow: 0; }
@@ -528,8 +528,8 @@ Keyframes can use decimal percentages such as `33.3333333%`. Saving with
 
 Besides the name, the duration, the easing (applied between each pair of
 keyframes) and the delay, an entry takes an iteration count (a number or
-`infinite`), a direction (`normal`, `reverse`, `alternate`, `alternateReverse`)
-and a fill mode (`none`, `forwards`, `backwards`, `both`).
+`infinite`), a direction (`AnimationDirection.normal`, `AnimationDirection.reverse`, `AnimationDirection.alternate`, `AnimationDirection.alternateReverse`)
+and a fill mode (`AnimationFillMode.none`, `AnimationFillMode.forwards`, `AnimationFillMode.backwards`, `AnimationFillMode.both`).
 
 - A component styled for the first time (the sheet attached, the document
   built, a child added) shows its values at once. Only later restyles
@@ -571,7 +571,7 @@ style {
         cornerRadius: 8;
         shadow: 0 4 12 #00000060;
         glow: 10 2 palette.accent.withAlpha (0.4);
-        cursor: hand;
+        cursor: MouseCursor.hand;
     }
     .card:hover    { filter: brightness(108%) drop-shadow(0 6 10 #00000050); }
     .card:disabled { filter: grayscale(100%) opacity(60%); effect: customHalftone; }
@@ -630,10 +630,10 @@ style {
   });
   ```
 
-- `cursor:` sets the mouse cursor: `none`, `default`, `arrow`, `text`, `wait`,
-  `waitArrow`, `hand`, `crosshair`, `crossbones`, `resizeLeftRight`,
-  `resizeUpDown`, `resizeTopLeftRightBottom`, `resizeBottomLeftRightTop` and
-  `resizeAll`.
+- `cursor:` sets the mouse cursor: `MouseCursor.none`, `MouseCursor.default`, `MouseCursor.arrow`, `MouseCursor.text`, `MouseCursor.wait`,
+  `MouseCursor.waitArrow`, `MouseCursor.hand`, `MouseCursor.crosshair`, `MouseCursor.crossbones`, `MouseCursor.resizeLeftRight`,
+  `MouseCursor.resizeUpDown`, `MouseCursor.resizeTopLeftRightBottom`, `MouseCursor.resizeBottomLeftRightTop` and
+  `MouseCursor.resizeAll`.
 
 The functions of `filter:` on the same button:
 
@@ -700,7 +700,7 @@ style {
 }
 
 Row {
-    gap: 96; justify: center; align: center;
+    gap: 96; justify: LayoutJustification.center; align: LayoutAlignment.center;
 
     Component { class: lamp; preferredWidth: 40; preferredHeight: 40; }
     Component { class: "lamp room"; preferredWidth: 40; preferredHeight: 40; }

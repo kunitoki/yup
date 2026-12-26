@@ -47,6 +47,17 @@ protected:
     }
 };
 
+TEST_F (YuiWriterTests, RoundTripsFocusNavigationAndHandlerCalls)
+{
+    expectRoundTrip (R"yui(
+        Component {
+            focusGroup: true; focusDirection: FocusDirection.rtl; spatialNavigation: true;
+            onKeyPress: (e) => if (e.key == "up") { take (); root.moveFocus (FocusMove.previous); }
+            Component { id: field; wantsKeyboardFocus: true; focusOrder: 2; tabStop: false; }
+            TextButton { onClick: field.focus (); }
+        })yui");
+}
+
 TEST_F (YuiWriterTests, PreservesMachineMappingsAndOrderedTransitions)
 {
     expectRoundTrip (R"yui(
@@ -161,7 +172,7 @@ TEST_F (YuiWriterTests, RoundTripsPalettesAndStyles)
 {
     expectRoundTrip (R"yui(
         palette Porcelain {
-            mode: light;
+            mode: PaletteMode.light;
             colors: "#ece9e1 #9aa3c0 #8d8b85";
             accent: #9aa3c0;
             label: "a; b";

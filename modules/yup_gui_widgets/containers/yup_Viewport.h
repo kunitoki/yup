@@ -88,6 +88,9 @@ public:
     */
     void scrollToShow (Rectangle<float> area);
 
+    /** Reveals a newly focused descendant, scrolling only as far as necessary. */
+    void focusOfChildComponentChanged (Component* child, FocusChangeType cause) override;
+
     /** Sets the wheel distance, in pixels, for each unit of wheel movement.
 
         @param pixels  The non-negative distance per wheel unit.

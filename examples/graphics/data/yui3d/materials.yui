@@ -63,8 +63,8 @@ style {
 
     // The knot turns, the computer shows one side then the other, and the sphere rises and falls through its lava
     .spin  { animation: turn 20s linear infinite; }
-    .sway  { rotation: [0, -24deg, 0]; animation: sway 9s easeInOut infinite alternate; }
-    .drift { animation: bob 5s easeInOut infinite alternate; }
+    .sway  { rotation: [0, -24deg, 0]; animation: sway 9s easeInOut infinite AnimationDirection.alternate; }
+    .drift { animation: bob 5s easeInOut infinite AnimationDirection.alternate; }
 
     @keyframes turn { from { rotation: [0, 0, 0]; } to { rotation: [0, 360deg, 0]; } }
     @keyframes sway { from { rotation: [0, -24deg, 0]; } to { rotation: [0, 24deg, 0]; } }
@@ -77,7 +77,7 @@ style {
 }
 
 Scene3D {
-    background: #101116; ambient: #2a3040; toneMapping: aces;
+    background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
     // Read by every material inside the scene that has no value of its own
     flow: rate.value; amount: strength.value;
@@ -88,8 +88,8 @@ Scene3D {
     Camera3D { }
 
     // The stage is lit as usual. A material function is not: it shows the color it returns
-    Light3D { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-    Light3D { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+    Light3D { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+    Light3D { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
     Model3D { source: "../gltf/stage.glb"; }
 
@@ -111,7 +111,7 @@ Scene3D {
         Model3D {
             class: "subject sway"; source: "../gltf/computer.glb"; scale: 0.72; clip: "Open"; time: 2;
 
-            Material3D { shader: Hologram; tint: hsl (hue.value, 0.9, 0.6); alphaMode: blend; doubleSided: true; }
+            Material3D { shader: Hologram; tint: hsl (hue.value, 0.9, 0.6); alphaMode: MaterialAlphaMode.blend; doubleSided: true; }
         }
     }
 
@@ -135,10 +135,10 @@ Scene3D {
     Row {
         class: panel; x: 12; y: parent.height - 80; width: parent.width - 24; height: 68; padding: "8 14"; gap: 10;
 
-        ToggleButton { text: "All"; radioGroup: 1; checked: true; preferredWidth: 44; preferredHeight: 32; alignSelf: center; }
-        ToggleButton { id: shotKnot; text: "Knot"; radioGroup: 1; preferredWidth: 52; preferredHeight: 32; alignSelf: center; }
-        ToggleButton { id: shotComputer; text: "Computer"; radioGroup: 1; preferredWidth: 78; preferredHeight: 32; alignSelf: center; }
-        ToggleButton { id: shotSphere; text: "Sphere"; radioGroup: 1; preferredWidth: 62; preferredHeight: 32; alignSelf: center; }
+        ToggleButton { text: "All"; radioGroup: 1; checked: true; preferredWidth: 44; preferredHeight: 32; alignSelf: ItemAlignment.center; }
+        ToggleButton { id: shotKnot; text: "Knot"; radioGroup: 1; preferredWidth: 52; preferredHeight: 32; alignSelf: ItemAlignment.center; }
+        ToggleButton { id: shotComputer; text: "Computer"; radioGroup: 1; preferredWidth: 78; preferredHeight: 32; alignSelf: ItemAlignment.center; }
+        ToggleButton { id: shotSphere; text: "Sphere"; radioGroup: 1; preferredWidth: 62; preferredHeight: 32; alignSelf: ItemAlignment.center; }
 
         Column { flexGrow: 1; gap: 2; Label { class: caption; text: "Hue"; }    Slider { id: hue; value: 0.47; flexGrow: 1; } }
         Column { flexGrow: 1; gap: 2; Label { class: caption; text: "Flow"; }   Slider { id: rate; maximum: 3; value: 1; flexGrow: 1; } }

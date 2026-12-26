@@ -40,6 +40,20 @@ class StyleContext;
 class StyleSheet;
 class StyleState;
 
+/** A destination for keyboard focus navigation. */
+enum class FocusMove
+{
+    next, previous,
+    left, right, up, down,
+    first, last
+};
+
+/** Reading order within a visual row. The window defaults to left-to-right. */
+enum class FocusDirection
+{
+    inherit, ltr, rtl
+};
+
 //==============================================================================
 
 /**
@@ -101,35 +115,6 @@ public:
         inherit the type info of their nearest registered base.
     */
     virtual const ComponentTypeInfo& getDefaultTypeInfo() const { return getClassTypeInfo(); }
-
-    /**
-        Paints a part of what the component shows, where the component puts it.
-
-        A part is what the type of the component declares it shows beside its shapes, such as the
-        text it laid out or its caret (see ComponentPart). The global theme paints it, with the paint
-        set on the Graphics (see ApplicationTheme::setComponentPart): a style written in C++ places
-        a part with this, as a `.yui` drawing does with a `part` element.
-
-        @param g          The Graphics to paint with.
-        @param partName   The name of the part.
-
-        @returns False, having painted nothing, when the type declares no part of this name or the
-                 theme doesn't paint it.
-    */
-    bool paintPart (Graphics& g, const Identifier& partName) const;
-
-    /**
-        Paints a part of what the component shows in an area.
-
-        @param g          The Graphics to paint with.
-        @param partName   The name of the part.
-        @param area       Where to paint it, in the coordinates of the component. A part the component
-                          lays out itself is painted where the component puts it instead.
-
-        @returns False, having painted nothing, when the type declares no part of this name or the
-                 theme doesn't paint it.
-    */
-    bool paintPart (Graphics& g, const Identifier& partName, const Rectangle<float>& area) const;
 
     /** Returns the static type info describing the Component base type. */
     static const ComponentTypeInfo& getClassTypeInfo();
@@ -1017,6 +1002,36 @@ public:
 
     //==============================================================================
     /**
+        Paints a part of what the component shows, where the component puts it.
+
+        A part is what the type of the component declares it shows beside its shapes, such as the
+        text it laid out or its caret (see ComponentPart). The global theme paints it, with the paint
+        set on the Graphics (see ApplicationTheme::setComponentPart): a style written in C++ places
+        a part with this, as a `.yui` drawing does with a `part` element.
+
+        @param g          The Graphics to paint with.
+        @param partName   The name of the part.
+
+        @returns False, having painted nothing, when the type declares no part of this name or the
+                 theme doesn't paint it.
+    */
+    bool paintPart (Graphics& g, const Identifier& partName) const;
+
+    /**
+        Paints a part of what the component shows in an area.
+
+        @param g          The Graphics to paint with.
+        @param partName   The name of the part.
+        @param area       Where to paint it, in the coordinates of the component. A part the component
+                          lays out itself is painted where the component puts it instead.
+
+        @returns False, having painted nothing, when the type declares no part of this name or the
+                 theme doesn't paint it.
+    */
+    bool paintPart (Graphics& g, const Identifier& partName, const Rectangle<float>& area) const;
+
+    //==============================================================================
+    /**
         Get the native handle of the component.
 
         @return The native handle of the component.
@@ -1186,6 +1201,78 @@ public:
      */
     bool getWantsKeyboardFocus() const;
 
+    /** Includes this control in navigation if it accepts keyboard focus (default true).
+        Turning this off still permits clicks and direct requests, and does not exclude children.
+    */
+    void setTabStop (bool enabled);
+
+    /** Returns the local navigation preference, independent of visibility and eligibility. */
+    bool isTabStop() const noexcept { return ! flags.skipTab; }
+
+    /** Sets the sibling priority. Positive values come first, lowest first; zero uses visual order. */
+    void setFocusOrder (int order);
+
+    /** Returns the sibling priority, or zero for automatic ordering. */
+    int getFocusOrder() const noexcept { return focusOrder; }
+
+    /** Sets the reading order of children, without changing physical arrow directions. */
+    void setFocusDirection (FocusDirection direction);
+
+    /** Returns the local preference, which defaults to inherit. */
+    FocusDirection getFocusDirection() const noexcept { return focusDirection; }
+
+    /** Makes this subtree a single Tab stop. Arrows navigate inside and re-entry remembers the last member. */
+    void setFocusGroup (bool enabled);
+
+    /** Returns whether the subtree is a single stop. */
+    bool isFocusGroup() const noexcept { return flags.focusGroup; }
+
+    /** Returns the group's last focused member, if still present. */
+    Component* getRememberedFocus() const;
+
+    /** Enables unhandled arrow keys to navigate among descendants without collapsing their Tab stops. */
+    void setSpatialNavigationEnabled (bool enabled);
+
+    /** Returns the explicit spatial preference. Focus groups also support arrows implicitly. */
+    bool isSpatialNavigationEnabled() const noexcept { return flags.spatialNavigation; }
+
+    /** Returns true for a window root or an active modal navigation boundary. */
+    bool isFocusBoundary() const;
+
+    /** Requests focus for this component only, even if it is not a Tab stop.
+        The component must want keyboard focus and be enabled. To focus a
+        descendant instead, use moveKeyboardFocus (FocusMove::first).
+    */
+    void takeKeyboardFocus();
+
+    /** Requests focus for this component with an explicit cause, e.g. accessibility. */
+    void takeKeyboardFocus (FocusChangeType cause);
+
+    /** Clears focus only if this component itself holds it. */
+    void leaveKeyboardFocus();
+
+    /** Returns whether this component itself holds focus. See also hasFocusWithin(). */
+    bool hasKeyboardFocus() const;
+
+    /** Finds a destination without changing focus. Relative moves use this component
+        as the starting point, not the currently focused control. Only next and
+        previous can wrap. First and last search this component's descendants.
+    */
+    Component* findKeyboardFocusTarget (FocusMove move, bool wrap = true) const;
+
+    /** Navigates from the focused control in this subtree.
+        First and last always enter the subtree, respecting remembered group focus.
+        Next and previous follow Tab order, entering at first or last if focus is
+        outside. Arrow moves require a focused control and never wrap.
+        Returns whether a destination or an accepting host was found.
+    */
+    bool moveKeyboardFocus (FocusMove move);
+
+    /** Called on an embedded root at a Tab boundary. Return true if the host accepted focus.
+        The argument is true for backwards traversal.
+    */
+    std::function<bool (bool backwards)> onFocusTraversalExit;
+
     /**
         Set whether clicking this component can make it grab keyboard focus.
 
@@ -1204,23 +1291,6 @@ public:
         @return True if mouse clicks can grab keyboard focus.
      */
     bool getClickingGrabFocus() const;
-
-    /**
-        Take the focus.
-     */
-    void takeKeyboardFocus();
-
-    /**
-        Leave the focus.
-     */
-    void leaveKeyboardFocus();
-
-    /**
-        Check if the component has focus.
-
-        @return True if the component has focus, false otherwise.
-     */
-    bool hasKeyboardFocus() const;
 
     /**
         Called when the component gains focus.
@@ -1923,9 +1993,9 @@ public:
         Called when a key is pressed.
 
         The key goes to the component with the keyboard focus first. When that one does not
-        handle it, it goes to its parent, and so on up to the top-level component, so a
-        focused control never swallows the keys meant for what is around it, such as
-        shortcuts or an on-screen keyboard. Invisible components are skipped, and so are
+        handle it, it goes up the parents to the active modal boundary or window root.
+        Unhandled Tab and Shift+Tab move focus, as do unmodified arrows in a focus group
+        or spatial navigation container. Invisible components are skipped, and so are
         disabled ones and everything inside a disabled parent (see isEnabled()).
 
         @param keys The key press.
@@ -2506,7 +2576,9 @@ private:
     void internalAttachedToNative();
     void internalDetachedFromNative();
 
-    void takeKeyboardFocus (FocusChangeType cause);
+    Component* findKeyboardFocusEntry (bool backwards) const;
+    Component* findFocusReplacement (bool excludeSubtree) const;
+    void relinquishFocus (bool excludeSubtree);
     void handleKeyboardFocusFromClick();
 
     bool dispatchKey (const KeyPress& keys, const Point<float>& position, bool isDown);
@@ -2622,6 +2694,9 @@ private:
     EdgeSpacing<float> paintMargin;
     Point<float> offscreenOrigin;
     ComponentNative::Ptr native;
+    WeakReference<Component> rememberedFocus;
+    int focusOrder = 0;
+    FocusDirection focusDirection = FocusDirection::inherit;
     WeakReference<Component>::Master masterReference;
     MouseListenerList mouseListeners;
     MouseListenerList nestedMouseListeners;
@@ -2672,6 +2747,11 @@ private:
         bool isTransparent : 1;
         bool unclippedRendering : 1;
         bool wantsKeyboardFocus : 1;
+        bool skipTab : 1;
+        bool focusGroup : 1;
+        bool spatialNavigation : 1;
+        bool relinquishingFocus : 1;
+        bool relinquishingSubtree : 1;
         bool clickingDoesNotGrabFocus : 1;
         bool blockSelfMouseEvents : 1;
         bool blockChildrenMouseEvents : 1;

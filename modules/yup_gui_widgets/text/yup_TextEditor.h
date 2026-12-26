@@ -91,6 +91,18 @@ public:
     */
     void setMultiLine (bool shouldBeMultiLine);
 
+    /** Returns the number of spaces inserted by Tab, or zero for focus navigation. */
+    int getTabKeySpaces() const noexcept { return tabKeySpaces; }
+
+    /** Sets how many spaces a plain Tab inserts in an editable multiline editor.
+
+        Zero (the default) leaves Tab for focus navigation. Shift+Tab always navigates
+        backwards. This setting does not change tab characters already in the text.
+
+        @param numSpaces    Number of spaces to insert, clamped to 0 through 32.
+    */
+    void setTabKeySpaces (int numSpaces);
+
     //==============================================================================
     /** Returns the horizontal justification of text that fits the editor. */
     Justification getJustification() const noexcept { return justification; }
@@ -413,6 +425,7 @@ private:
     int selectionEnd = 0;
 
     bool multiLine = false;
+    int tabKeySpaces = 0;
     Justification justification = Justification::left;
     bool selectAllWhenFocused = false;
     bool deselectWhenUnfocused = false;

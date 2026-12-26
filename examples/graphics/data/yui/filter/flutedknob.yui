@@ -71,7 +71,7 @@ drawing FlutedKnob {
     circle { id: base; center: c; radius: knobRadius;
              fillGradient: linearGradient (backgroundColor.brighter (0.02), c.translated (0, -knobRadius),
                                            backgroundColor.darker (0.015), c.translated (0, knobRadius));
-             stroke: rgba (0, 0, 0, 0.6); strokeWidth: max (1.0, knobRadius * 0.015); strokePosition: inside; }
+             stroke: rgba (0, 0, 0, 0.6); strokeWidth: max (1.0, knobRadius * 0.015); strokePosition: StrokePosition.inside; }
 
     circle { id: bevel; center: c; radius: knobRadius * 0.95; feather: knobRadius * 0.02;
              strokeGradient: linearGradient (rgba (255, 255, 255, 0.2), c.translated (0, -knobRadius),
@@ -79,7 +79,7 @@ drawing FlutedKnob {
              strokeWidth: knobRadius * 0.07; }
 
     arc { id: glint; center: c; radius: knobRadius * 0.955; from: 228deg; to: 258deg;
-          stroke: rgba (255, 255, 255, 0.45); strokeWidth: max (1.0, knobRadius * 0.012); cap: round;
+          stroke: rgba (255, 255, 255, 0.45); strokeWidth: max (1.0, knobRadius * 0.012); cap: StrokeCap.round;
           feather: knobRadius * 0.012; }
 
     // The grip, raised over the base where its shadow falls
@@ -104,10 +104,10 @@ drawing FlutedKnob {
         let a: av + lobeAngle * (i + 0.5);
 
         arc { center: polar (c, knobRadius, a); radius: notchRadius; from: a + 180deg - notchArc; to: a + 180deg + notchArc;
-              strokeGradient: rim; strokeWidth: rimWidth; cap: round; }
+              strokeGradient: rim; strokeWidth: rimWidth; cap: StrokeCap.round; }
 
         arc { center: c; radius: gripRadius; from: a + notchAngle; to: a + lobeAngle - notchAngle;
-              strokeGradient: rim; strokeWidth: rimWidth; cap: round; }
+              strokeGradient: rim; strokeWidth: rimWidth; cap: StrokeCap.round; }
     }
 
     // The cap in its groove
@@ -116,7 +116,7 @@ drawing FlutedKnob {
     circle { id: cap; center: c; radius: capRadius;
              fillGradient: linearGradient (backgroundColor.brighter (0.065), c.translated (0, -capRadius),
                                            backgroundColor.brighter (0.025), c.translated (0, capRadius));
-             strokeGradient: rim.withMultipliedAlpha (0.6); strokeWidth: rimWidth; strokePosition: inside; }
+             strokeGradient: rim.withMultipliedAlpha (0.6); strokeWidth: rimWidth; strokePosition: StrokePosition.inside; }
 
     // The pointer: a silver line inlaid in a dark slot, on the lobe at the value
     let pointerFrom: polar (c, knobRadius * 0.6, av);
@@ -124,8 +124,8 @@ drawing FlutedKnob {
     let pointerWidth: max (1.5, knobRadius * 0.042);
 
     line { id: slot; from: pointerFrom; to: pointerTo;
-           stroke: rgba (0, 0, 0, 0.6); strokeWidth: pointerWidth + knobRadius * 0.025; cap: round; }
+           stroke: rgba (0, 0, 0, 0.6); strokeWidth: pointerWidth + knobRadius * 0.025; cap: StrokeCap.round; }
 
     line { id: pointer; from: pointerFrom; to: pointerTo;
-           strokeGradient: linearGradient (lit.darker (0.3), pointerFrom, lit, pointerTo); strokeWidth: pointerWidth; cap: round; }
+           strokeGradient: linearGradient (lit.darker (0.3), pointerFrom, lit, pointerTo); strokeWidth: pointerWidth; cap: StrokeCap.round; }
 }

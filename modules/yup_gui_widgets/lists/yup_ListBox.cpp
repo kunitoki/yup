@@ -147,7 +147,7 @@ const ComponentTypeInfo& ListBox::getClassTypeInfo()
                                      else
                                          listBox.selectRow (row);
                                  }, {}, "The index of the selected row, or -1 when nothing is selected.")
-                                 .enumeration (ListBoxIds::orientation, { "vertical", "horizontal" }, &ListBox::getOrientation, &ListBox::setOrientation, "The direction the rows are laid out in.")
+                                 .enumeration (ListBoxIds::orientation, { "vertical", "horizontal" }, &ListBox::getOrientation, &ListBox::setOrientation, "The direction the rows are laid out in.", "ListOrientation")
                                  .styleableProperty (ListBoxIds::rowSize, &ListBox::getRowSize, &ListBox::setRowSize, 24.0, "How long a row is along the list, when the row does not tell.")
                                  .styleableProperty (ListBoxIds::rowSpacing, &ListBox::getRowSpacing, &ListBox::setRowSpacing, 0.0, "The space kept between the rows.")
                                  .readOnly (ListBoxIds::scrollPosition, &ListBox::getScrollPosition, 0.0, "How far the content is scrolled from its start, negative while it is pulled past it.")

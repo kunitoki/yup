@@ -23,6 +23,8 @@
 
 #include <gtest/gtest.h>
 
+#include "yup_YuiTestHelpers.h"
+
 using namespace yup;
 
 class YuiViewTests : public ::testing::Test
@@ -86,6 +88,32 @@ TEST_F (YuiViewTests, HostsTheRootReplacingThePreviousOne)
     EXPECT_EQ (view.getNumChildComponents(), 1);
     EXPECT_EQ (root->getParentComponent(), &view);
     EXPECT_EQ (root->getBounds(), view.getLocalBounds());
+}
+
+TEST_F (YuiViewTests, ReconnectsFocusActionsOnReloadWithoutChangingKeyConsumption)
+{
+    YuiView view;
+    view.setSize (200, 100);
+    view.setVisible (true);
+    const String source = R"yui(
+        Component {
+            repeat i in 0 .. 2 {
+                Component { id: field; wantsKeyboardFocus: true; onKeyPress: { field.focus (); take (); } }
+            }
+        })yui";
+    ASSERT_TRUE (view.getLoader().reloadFromString (source).wasOk());
+    ASSERT_TRUE (view.getDocument().getDiagnostics().empty()) << DataTreeDiagnostic::join (view.getDocument().getDiagnostics());
+    auto* root = view.getDocument().getRoot();
+    ASSERT_NE (root, nullptr);
+    ASSERT_EQ (root->getNumChildComponents(), 2);
+    using Input = ComponentTestHelper<YuiBuilder>;
+    EXPECT_TRUE (Input::triggerKeyDown (*root->getChildComponent (1), KeyPress (KeyPress::upKey)));
+
+    ASSERT_TRUE (view.getLoader().reloadFromString (source.replace ("field", "replacement").replace ("take ()", "pass ()")).wasOk());
+    ASSERT_EQ (view.getDocument().getRoot(), root);
+    ASSERT_TRUE (view.getDocument().getDiagnostics().empty()) << DataTreeDiagnostic::join (view.getDocument().getDiagnostics());
+    ASSERT_EQ (root->getNumChildComponents(), 2);
+    EXPECT_FALSE (Input::triggerKeyDown (*root->getChildComponent (1), KeyPress (KeyPress::upKey)));
 }
 
 TEST_F (YuiViewTests, TheInterfaceFollowsTheEnabledStateOfTheView)

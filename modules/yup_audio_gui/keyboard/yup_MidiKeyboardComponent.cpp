@@ -83,7 +83,7 @@ const ComponentTypeInfo& MidiKeyboardComponent::getClassTypeInfo()
                                        { "verticalFacingRight", verticalKeyboardFacingRight } },
                                      &K::getOrientation,
                                      &K::setOrientation,
-                                     "Where the keys hang from: the top edge, the right edge with the low notes at the top, or the left edge with the low notes at the bottom.")
+                                     "Where the keys hang from: the top edge, the right edge with the low notes at the top, or the left edge with the low notes at the bottom.", "KeyboardOrientation")
                                  .property (MidiKeyboardComponentIds::velocity, &K::getVelocity, &K::setVelocity, 1.0f, "The velocity of the notes played, from 0 to 1: the one of a press at the front edge of a key when the keyboard is velocity sensitive.")
                                  .property (MidiKeyboardComponentIds::velocitySensitive, &K::isMidiVelocitySensitive, &K::setMidiVelocitySensitive, true, "Whether the position of a press on a key sets its velocity.")
                                  .property (MidiKeyboardComponentIds::midiChannel, &K::getMidiChannel, [] (K& k, int v) { k.setMidiChannel (jlimit (1, 16, v)); }, 1, "The midi channel of the notes played, from 1 to 16.")

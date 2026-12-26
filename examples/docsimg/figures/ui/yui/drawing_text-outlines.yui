@@ -11,14 +11,14 @@ drawing Lettering {
     // A box sized to a text placed from its anchor
     let tag: small.textBounds ("sized to its text", point (255, 38), middle);
     rect { bounds: tag.enlarged (10, 4); cornerRadius: 12; fill: palette.accent.withAlpha (0.2); stroke: palette.accent; }
-    text { anchor: point (255, 38); textAnchor: middle; text: "sized to its text"; font: small; fill: palette.text; }
+    text { anchor: point (255, 38); textAnchor: TextAnchor.middle; text: "sized to its text"; font: small; fill: palette.text; }
 
     // A pattern cut to the glyphs of a text
     pattern Stripes { tile: rect (0, 0, 6, 6); transform: transform.rotation (45deg);
                       rect { bounds: rect (0, 0, 6, 3); fill: palette.accent; } rect { bounds: rect (0, 3, 6, 3); fill: palette.text; } }
 
     clip {
-        clipPath { text { anchor: point (432, 42); textAnchor: middle; text: "clipped"; font: big; } }
+        clipPath { text { anchor: point (432, 42); textAnchor: TextAnchor.middle; text: "clipped"; font: big; } }
         rect { bounds: rect (356, 4, 152, 56); fillPattern: Stripes; }
     }
 

@@ -182,7 +182,7 @@ TEST_F (YuiBuilderTests, BuildsTheComponentTree)
     const auto result = builder.build (parse (R"yui(
         Component {
             id: panel; width: 200; height: 100;
-            Slider { id: knob; class: "knob big"; sliderType: rotaryVerticalDrag;
+            Slider { id: knob; class: "knob big"; sliderType: SliderType.rotaryVerticalDrag;
                      x: parent.width / 4; width: parent.width / 2; height: 50; value: 0.25; }
             Label { id: caption; text: "Volume"; }
         })yui"));
@@ -780,7 +780,7 @@ TEST_F (YuiBuilderTests, AContainerFitsItsContentAndTheOneAroundItFollows)
     YuiBuilder builder;
     const auto result = builder.build (parse (R"yui(
         Column {
-            id: panel; width: 200; height: 100; align: start;
+            id: panel; width: 200; height: 100; align: LayoutAlignment.start;
             Row {
                 id: bar; fitContent: true; padding: 4; gap: 8;
                 Label { preferredWidth: 56; preferredHeight: 24; }
@@ -861,7 +861,7 @@ TEST_F (YuiBuilderTests, FollowsTheInteractionStatesOfAnotherElement)
     const auto result = builder.build (parse (R"yui(
         Column {
             width: 200; height: 100;
-            Slider { id: volume; sliderType: rotaryVerticalDrag; flexGrow: 1; }
+            Slider { id: volume; sliderType: SliderType.rotaryVerticalDrag; flexGrow: 1; }
             Label { id: readout; preferredHeight: 24; opacity: volume.pressed ? 1 : 0.5; }
         })yui"));
 
@@ -2809,7 +2809,7 @@ TEST_F (YuiBuilderTests, ADoubleClickRunsTheHandlerOfAnyComponentInPlaceOfWhatIt
         Component {
             width: 200; height: 100;
 
-            Slider { id: dial; x: 0; y: 0; width: 200; height: 60; sliderType: rotaryVerticalDrag; defaultValue: 0.25; value: 0.75;
+            Slider { id: dial; x: 0; y: 0; width: 200; height: 60; sliderType: SliderType.rotaryVerticalDrag; defaultValue: 0.25; value: 0.75;
                      onDoubleClick: action ("clicked", "dial"); }
             Label { id: caption; x: 0; y: 60; width: 200; height: 20; onDoubleClick: action ("clicked", "caption"); }
             Component { id: plain; x: 0; y: 80; width: 200; height: 20; }
@@ -2882,7 +2882,7 @@ TEST_F (YuiBuilderTests, AHandlerReadsTheEventOfAPointerSignalAndChoosesWhatToRu
         Component {
             width: 200; height: 100;
 
-            Slider { id: dial; x: 0; y: 0; width: 200; height: 40; sliderType: linearHorizontal; value: 0.75;
+            Slider { id: dial; x: 0; y: 0; width: 200; height: 40; sliderType: SliderType.linearHorizontal; value: 0.75;
                      onPress: (e) => if (e.right) { take (); action ("menu", e.x); } else if (! e.shift) action ("plain", 1); }
 
             Component { id: pad; x: 0; y: 50; width: 200; height: 50;
@@ -2937,6 +2937,77 @@ TEST_F (YuiBuilderTests, AHandlerReadsTheEventOfAPointerSignalAndChoosesWhatToRu
     ASSERT_NE (clickEvent.getDynamicObject(), nullptr);
     EXPECT_EQ (static_cast<int> (clickEvent["clicks"]), 1);
     EXPECT_TRUE (static_cast<bool> (clickEvent["left"]));
+}
+
+TEST_F (YuiBuilderTests, BindsFocusOrderAndTabParticipation)
+{
+    DataTree tree ("settings");
+    tree.beginTransaction().setProperty ("priority", 2);
+    DataTreeBindingProvider settings (tree, nullptr);
+    YuiBuilder builder;
+    builder.setModel ("params", settings);
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            focusDirection: FocusDirection.rtl;
+            focusGroup: true;
+            spatialNavigation: true;
+            focusOrder: params.priority;
+            tabStop: params.priority > 0;
+            TextButton { id: change; onClick: set (root.focusDirection, FocusDirection.ltr); }
+        })yui")).wasOk());
+    EXPECT_TRUE (builder.getDiagnostics().empty()) << DataTreeDiagnostic::join (builder.getDiagnostics());
+
+    auto* root = builder.getRoot();
+    EXPECT_EQ (root->getFocusDirection(), FocusDirection::rtl);
+    builder.findById<TextButton> ("change")->onClick();
+    EXPECT_EQ (root->getFocusDirection(), FocusDirection::ltr);
+    EXPECT_TRUE (root->isFocusGroup());
+    EXPECT_TRUE (root->isSpatialNavigationEnabled());
+    EXPECT_EQ (root->getFocusOrder(), 2);
+    EXPECT_TRUE (root->isTabStop());
+
+    tree.beginTransaction().setProperty ("priority", -1);
+    EXPECT_EQ (root->getFocusOrder(), 2);
+    EXPECT_FALSE (root->isTabStop());
+
+    tree.beginTransaction().setProperty ("priority", 0);
+    EXPECT_EQ (root->getFocusOrder(), 0);
+    EXPECT_FALSE (root->isTabStop());
+}
+
+TEST_F (YuiBuilderTests, ReportsInvalidFocusPropertiesAndCalls)
+{
+    RecordingProvider provider;
+    YuiBuilder builder;
+    builder.setModel ("params", provider);
+    ASSERT_TRUE (builder.build (parse (R"yui(
+        Component {
+            focusOrder: 1 - 2;
+            focusDirection: rtl;
+            Component { focusDirection: "FocusDirection.rtl"; }
+            Component { focusDirection: Direction.rtl; }
+            Component { focusDirection: FocusDirection.sideways; }
+            Component { onClick: set (root.focusDirection, "ltr"); }
+            focused: true;
+            Component { onClick: set (self.focusOrder, -1); }
+            Component { onClick: params.focus (); }
+            Component { onClick: self.focus (1); }
+            Component { onClick: root.moveFocus (); }
+            Component { onClick: root.moveFocus ("next"); }
+            Component { onClick: root.moveFocus (first); }
+            Component { onClick: root.moveFocus ("FocusMove.last"); }
+            Component { onClick: root.moveFocus (other.next); }
+            Component { onClick: root.moveFocus (FocusMove.back); }
+            Component { onClick: root.moveFocus (42); }
+        })yui")).wasOk());
+    const auto diagnostics = DataTreeDiagnostic::join (builder.getDiagnostics());
+    ASSERT_EQ (builder.getDiagnostics().size(), 17u) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("focusOrder must be non-negative")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("expected one of FocusDirection.inherit, FocusDirection.ltr, FocusDirection.rtl")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("read-only")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("params.focus")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("self.focus expects no arguments")) << diagnostics;
+    EXPECT_TRUE (diagnostics.contains ("root.moveFocus expects FocusMove.")) << diagnostics;
 }
 
 TEST_F (YuiBuilderTests, ReportsTheCallsAHandlerOfAPointerSignalCantMake)
@@ -3146,7 +3217,7 @@ TEST_F (YuiBuilderTests, AGestureOfAModelStaysOneThroughABuildOfTheDocument)
         Component {
             width: 200; height: 400;
 
-            Slider { id: fader; sliderType: linearHorizontal; x: 0; y: 0; width: 200; height: 40; value <=> synth.gain; }
+            Slider { id: fader; sliderType: SliderType.linearHorizontal; x: 0; y: 0; width: 200; height: 40; value <=> synth.gain; }
 
             if (synth.gain > 0.6) { Label { x: 0; y: 300; width: 100; height: 20; text: "high"; } }
         })yui"))
@@ -3381,7 +3452,7 @@ TEST_F (YuiBuilderTests, AnEditHandlerEditsAPropertyAsTextOverTheComponentItIsGi
         Component {
             width: 200; height: 100;
 
-            Slider { id: dial; x: 0; y: 0; width: 200; height: 60; sliderType: rotaryVerticalDrag; maximum: 10; interval: 0.5; value: 2.5;
+            Slider { id: dial; x: 0; y: 0; width: 200; height: 60; sliderType: SliderType.rotaryVerticalDrag; maximum: 10; interval: 0.5; value: 2.5;
                      onDoubleClick: readout.edit (dial.value); }
             Label { id: readout; x: 20; y: 60; width: 160; height: 20; onDoubleClick: edit (dial.value); }
             Label { id: name; x: 0; y: 80; width: 200; height: 20; text: "init"; onDoubleClick: edit (self.text); }
@@ -3483,7 +3554,7 @@ TEST_F (YuiBuilderTests, AnEditShowsTheTextOfTheModelAndWritesWhatItReadsAsAGest
         component Knob : Component {
             property alias value <=> dial.value;
 
-            Slider { id: dial; x: 0; y: 0; width: 100; height: 60; sliderType: rotaryVerticalDrag; onDoubleClick: readout.edit (dial.value); }
+            Slider { id: dial; x: 0; y: 0; width: 100; height: 60; sliderType: SliderType.rotaryVerticalDrag; onDoubleClick: readout.edit (dial.value); }
             Label { id: readout; x: 0; y: 60; width: 100; height: 20; }
         }
 
@@ -3539,7 +3610,7 @@ TEST_F (YuiBuilderTests, AnEditShowsAndReadsItsTextWithTheExpressionsItIsGiven)
             property scale: number = 1;
             property alias value <=> dial.value;
 
-            Slider { id: dial; x: 0; y: 0; width: 100; height: 60; sliderType: rotaryVerticalDrag;
+            Slider { id: dial; x: 0; y: 0; width: 100; height: 60; sliderType: SliderType.rotaryVerticalDrag;
                      onDoubleClick: readout.edit (dial.value, dial.value * root.scale, input / root.scale); }
             Label { id: readout; x: 0; y: 60; width: 100; height: 20;
                     onDoubleClick: edit (dial.value, format ("%.1f %%", dial.value * root.scale), input / root.scale); }
@@ -3831,7 +3902,7 @@ TEST_F (YuiBuilderTests, TurnsTheChildrenOfATabComponentIntoTabs)
     const auto result = builder.build (parse (R"yui(
         TabComponent {
             id: tabs;
-            placement: bottom;
+            placement: TabBarPlacement.bottom;
             selectedTab: "second";
 
             Column { id: first; title: "First"; }
@@ -3920,15 +3991,15 @@ TEST_F (YuiBuilderTests, BuildsWindowImageAndAdditionalGuiWidgets)
 
             Image {
                 id: backdrop;
-                fitting: scaleToFill;
-                justification: topLeft;
+                fitting: ContentFit.scaleToFill;
+                justification: Justification.topLeft;
                 imageOpacity: 0.75;
             }
 
             CodeEditor {
                 id: editor;
-                syntax: cpp;
-                scheme: oneDark;
+                syntax: CodeSyntax.cpp;
+                scheme: EditorColorScheme.oneDark;
                 text: "int x = 1;";
                 minimapVisible: true;
             }
@@ -3974,7 +4045,7 @@ TEST_F (YuiBuilderTests, SupportsFontAndDrawingPropertiesPlusInstancePaletteAndD
     auto document = parse (R"yui(
         palette Ember {
             colors: "#18181b, #ff7a18";
-            mode: dark;
+            mode: PaletteMode.dark;
             accent: #ff9933;
         }
 

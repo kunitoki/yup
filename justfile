@@ -2,6 +2,7 @@ alias c := clean
 
 host_platform := if os() == "macos" { "mac" } else if os() == "linux" { "linux" } else if os() == "windows" { "win" } else { "ninja" }
 host_generator := if os() == "macos" { "Xcode" } else { "Ninja Multi-Config" }
+concurrency := "8"
 
 [doc("list available recipes")]
 default:
@@ -27,7 +28,7 @@ cleanall:
 
 [doc("build project using cmake")]
 build PLATFORM=host_platform CONFIG="Debug" TARGET="yup_tests":
-  cmake --build build/{{PLATFORM}} --config {{CONFIG}} --target {{TARGET}}
+  cmake --build build/{{PLATFORM}} --config {{CONFIG}} --target {{TARGET}} -j{{concurrency}}
 
 [doc("generate and open project using Ninja multi config")]
 ninja PROFILING="OFF" VULKAN="OFF":
@@ -38,14 +39,14 @@ ninja PROFILING="OFF" VULKAN="OFF":
 [linux]
 test CONFIG="Debug" GTEST_FILTER="*" MODULE="":
   cmake -G "{{host_generator}}" -B build/{{host_platform}}
-  cmake --build build/{{host_platform}} --target yup_tests --config {{CONFIG}}
+  cmake --build build/{{host_platform}} --target yup_tests --config {{CONFIG}} -j{{concurrency}}
   GTEST_FILTER="{{GTEST_FILTER}}" ctest --test-dir build/{{host_platform}}/tests -C {{CONFIG}} --output-on-failure -R "^{{MODULE}}"
 
 [doc("execute unit tests as x86_64 through Rosetta: AVX=1 advertises AVX2 and FMA, AVX=0 leaves SSE4.2 (temporary, for the YDSP x64 work)")]
 [macos]
 test_x64 CONFIG="Debug" GTEST_FILTER="*" MODULE="yup_dsp_jit" AVX="1" *CTEST_ARGS:
   cmake -G Xcode -B build/mac_x64 -DCMAKE_OSX_ARCHITECTURES=x86_64 -DYUP_TEST_MODULES={{MODULE}}
-  cmake --build build/mac_x64 --target yup_tests --config {{CONFIG}}
+  cmake --build build/mac_x64 --target yup_tests --config {{CONFIG}} -j{{concurrency}}
   {{ if AVX == "1" { "ROSETTA_ADVERTISE_AVX=1" } else { "" } }} ACTION_RUNNER=github-actions GTEST_FILTER="{{GTEST_FILTER}}" ctest --test-dir build/mac_x64/tests -C {{CONFIG}} --output-on-failure -R "^{{MODULE}}" {{CTEST_ARGS}}
 
 #==================================================================================================
@@ -159,14 +160,14 @@ python_test *TEST_OPTS:
 [working-directory: 'cmake/tools/shader_bundler']
 shader_bundler *COMPILE_ARGS:
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=
-  cmake --build build --config Release -j4
+  cmake --build build --config Release -j{{concurrency}}
   build/yup_shader_bundler {{COMPILE_ARGS}}
 
 [doc("fit the yup_renderer GGX area light tables into modules/yup_renderer/core/yup_LtcTables.inc")]
 [working-directory: 'cmake/tools/ltc_fitter']
 ltc_tables:
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=
-  cmake --build build --config Release -j4
+  cmake --build build --config Release -j{{concurrency}}
   build/yup_ltc_fitter --output "{{justfile_directory()}}/modules/yup_renderer/core/yup_LtcTables.inc"
 
 [doc("time the Scene3D target benchmarks on the GPU: ACTION is run, record (the baseline) or compare (with it)")]
@@ -187,7 +188,7 @@ perf_2d ACTION="run" CONFIG="Release" FILTER="PaintBenchmarkTests.DISABLED_*":
 [working-directory: 'cmake/tools/ydsp_compiler']
 dsp_compiler *COMPILE_ARGS:
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=
-  cmake --build build --config Release -j4
+  cmake --build build --config Release -j{{concurrency}}
   build/yup_dsp_compiler {{COMPILE_ARGS}}
 
 [doc("embed the C files YDSP kernels are generated with into modules/yup_dsp_jit/backend/yup_YdspKernelSources.inc")]
@@ -213,7 +214,7 @@ vscode_ydsp:
 [working-directory: 'cmake/tools/yui_tool']
 yui_tool *COMPILE_ARGS:
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=
-  cmake --build build --config Release -j4
+  cmake --build build --config Release -j{{concurrency}}
   build/yup_yui_tool {{COMPILE_ARGS}}
 
 [doc("compile yup_yui_tool and run its command line tests")]
@@ -226,7 +227,7 @@ yui_tool_test:
 [working-directory: 'cmake/tools/yui_tool']
 yui_tool_wasm CONFIG="Release" *CMAKE_ARGS:
   emcmake cmake -G Ninja -S . -B build_wasm -DCMAKE_BUILD_TYPE={{CONFIG}} {{CMAKE_ARGS}}
-  cmake --build build_wasm
+  cmake --build build_wasm -j{{concurrency}}
 
 [doc("compile yup_yui_tool for the web and run its tests")]
 [working-directory: 'cmake/tools/yui_tool']
@@ -265,7 +266,7 @@ fetch_coverage PR:
 build_stats CONFIG="Debug" TARGET="yup_tests" NAME="last" BASELINE="" FLAGS="" *CMAKE_ARGS:
   cmake -G "Ninja Multi-Config" -B build/stats -DCMAKE_CXX_FLAGS="{{FLAGS}}" -DCMAKE_OBJCXX_FLAGS="{{FLAGS}}" {{CMAKE_ARGS}}
   touch build/stats/.build_stats_start
-  cmake --build build/stats --config {{CONFIG}} --target {{TARGET}}
+  cmake --build build/stats --config {{CONFIG}} --target {{TARGET}} -j{{concurrency}}
   uv run python tools/build_stats.py build/stats --name "{{NAME}}" {{ if BASELINE != "" { "--baseline " + BASELINE } else { "" } }}
 
 [doc("sample a running process (example_graphics by default) and print the call graph")]
@@ -354,7 +355,7 @@ update_emscripten_examples DEMOPATH="../yup-demos/demos":
 [macos]
 docs_images FIGURE="*" CONFIG="Release":
   @[ build/mac/examples/docsimg/example_docsimg.xcodeproj/project.pbxproj -nt examples/docsimg/CMakeLists.txt ] || cmake -G Xcode -B build/mac
-  cmake --build build/mac --config {{CONFIG}} --target example_docsimg -- -quiet
+  cmake --build build/mac --config {{CONFIG}} --target example_docsimg -j{{concurrency}} -- -quiet
   build/mac/examples/docsimg/{{CONFIG}}/example_docsimg.app/Contents/MacOS/example_docsimg --out docs/_static/images --figure "{{FIGURE}}"
 
 [doc("build the documentation into build/docs")]
