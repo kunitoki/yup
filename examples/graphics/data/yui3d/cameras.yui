@@ -35,7 +35,7 @@ style {
     .hint    { textFillColor: palette.textMuted; textHeightProportion: 0.8; preferredHeight: 16; }
     .display { palette: Display; drawing: Glass; }
     .rec     { textFillColor: #ff4a3d; }
-    .dot     { drawing: Dot; animation: blink 900ms easeInOut infinite alternate; }
+    .dot     { drawing: Dot; animation: blink 900ms easeInOut infinite AnimationDirection.alternate; }
 
     @keyframes blink { from { opacity: 1; } to { opacity: 0.2; } }
 
@@ -55,7 +55,7 @@ style {
     // The easing runs between each pair of keyframes: this one slows the camera down at every stop of the tour
     // without halting it. The dolly zoom spaces its keyframes instead, so it goes straight from one to the next
     Scene3D[shot=tour] Camera3D  { animation: tour 42s cubicBezier (0.3, 0.15, 0.7, 0.85) infinite; }
-    Scene3D[shot=dolly] Camera3D { animation: dolly 7s linear infinite alternate; }
+    Scene3D[shot=dolly] Camera3D { animation: dolly 7s linear infinite AnimationDirection.alternate; }
 
     @keyframes tour {
         0%   { position: [3.3, 2.9, 5.2]; }
@@ -82,7 +82,7 @@ style {
 }
 
 Scene3D {
-    background: #101116; ambient: #2a3040; toneMapping: aces; depthOfField: true;
+    background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces; depthOfField: true;
 
     // The toggles name the shot, and the rules of that name place the camera
     shot: shotTop.checked ? "top" : shotScreen.checked ? "screen" : shotPads.checked ? "pads" : shotBack.checked ? "back"
@@ -90,8 +90,8 @@ Scene3D {
 
     Camera3D { id: eye; }
 
-    Light3D { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-    Light3D { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+    Light3D { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+    Light3D { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
     Model3D { source: "../gltf/stage.glb"; }
 
@@ -103,7 +103,7 @@ Scene3D {
 
         // A viewfinder on the screen: the shot, and the field of view as the transitions and the keyframes move it
         Node3D {
-            node: "Screen"; surface: emissive;
+            node: "Screen"; surface: SurfaceSlot.emissive;
 
             Column {
                 class: display; width: 416; height: 260; padding: "26 30"; gap: 4;
@@ -113,10 +113,10 @@ Scene3D {
 
                     Component { class: dot; preferredWidth: 22; }
                     Label     { class: rec; text: "REC"; preferredWidth: 70; textHeightProportion: 0.75; }
-                    Label     { text: format ("fov %.0f", deg (eye.fov)); flexGrow: 1; justification: centerRight; textHeightProportion: 0.75; }
+                    Label     { text: format ("fov %.0f", deg (eye.fov)); flexGrow: 1; justification: Justification.centerRight; textHeightProportion: 0.75; }
                 }
 
-                Label { text: shot; flexGrow: 1; justification: center; textHeightProportion: 0.5; }
+                Label { text: shot; flexGrow: 1; justification: Justification.center; textHeightProportion: 0.5; }
             }
         }
     }
@@ -128,7 +128,7 @@ Scene3D {
         Node3D {
             node: "LampHead";
 
-            Light3D { type: spot; color: #ffd9a8; intensity: 32; range: 9; innerCone: 22deg; outerCone: 46deg; castsShadows: true; }
+            Light3D { type: LightType.spot; color: #ffd9a8; intensity: 32; range: 9; innerCone: 22deg; outerCone: 46deg; castsShadows: true; }
         }
     }
 

@@ -224,7 +224,7 @@ const ComponentTypeInfo& SceneCameraComponent::getClassTypeInfo()
                   { "orthographic", CameraNode::Projection::orthographic } },
                 &SceneCameraComponent::getProjection,
                 &SceneCameraComponent::setProjection,
-                "Whether what is far looks smaller (perspective) or keeps its size (orthographic).")
+                "Whether what is far looks smaller (perspective) or keeps its size (orthographic).", "CameraProjection")
             .styleableProperty (SceneCameraComponentIds::orthographicSize, &SceneCameraComponent::getOrthographicSize, &SceneCameraComponent::setOrthographicSize, defaults.yMag, "Half the height of what an orthographic camera sees, in world units. The width follows the shape of the scene.")
             .styleableProperty (SceneCameraComponentIds::fStop, &SceneCameraComponent::getFStop, &SceneCameraComponent::setFStop, defaults.fStop, "The f-number of the aperture of the depth of field: smaller blurs more, and 0 blurs nothing.")
             .styleableProperty (SceneCameraComponentIds::focusDistance, &SceneCameraComponent::getFocusDistance, &SceneCameraComponent::setFocusDistance, defaults.focusDistance, "The distance along the view that the depth of field leaves sharp, in world units read as meters.")

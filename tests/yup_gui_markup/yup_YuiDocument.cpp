@@ -308,7 +308,7 @@ TEST_F (YuiDocumentTests, FollowsAnimationCompletionAndFrameDeadlines)
             state idle {}
         }
         style {
-            :root[job=running] #lamp { animation: pulse 1s forwards; }
+            :root[job=running] #lamp { animation: pulse 1s AnimationFillMode.forwards; }
             @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
         }
         Row { Label { id: lamp; } })yui").wasOk());
@@ -508,7 +508,9 @@ TEST_F (YuiDocumentTests, FocusActionsResolveInsideTheCurrentPageAfterReplacemen
         return bytesOf (R"yui(
             Component {
                 onKeyPress: (e) => if (e.key == "up") { field.focus (); take (); }
-                                   else { root.moveFocus ("next"); pass (); }
+                                   else if (e.key == "left") { root.moveFocus (FocusMove.first); take (); }
+                                   else if (e.key == "right") { root.moveFocus (FocusMove.last); take (); }
+                                   else { root.moveFocus (FocusMove.next); pass (); }
                 Component { id: field; wantsKeyboardFocus: true; width: 50; height: 30; }
                 Component { id: other; wantsKeyboardFocus: true; x: 60; width: 50; height: 30; }
             })yui");
@@ -547,6 +549,10 @@ TEST_F (YuiDocumentTests, FocusActionsResolveInsideTheCurrentPageAfterReplacemen
         EXPECT_TRUE (Input::triggerKeyDown (*root, KeyPress (KeyPress::upKey)));
         EXPECT_TRUE (field->hasKeyboardFocus());
         EXPECT_FALSE (Input::triggerKeyDown (*field, KeyPress (KeyPress::downKey)));
+        EXPECT_TRUE (other->hasKeyboardFocus());
+        EXPECT_TRUE (Input::triggerKeyDown (*other, KeyPress (KeyPress::leftKey)));
+        EXPECT_TRUE (field->hasKeyboardFocus());
+        EXPECT_TRUE (Input::triggerKeyDown (*field, KeyPress (KeyPress::rightKey)));
         EXPECT_TRUE (other->hasKeyboardFocus());
     }
     ComponentTestHelper<Component>::detachMockNative (host);
@@ -841,7 +847,7 @@ TEST_F (YuiDocumentTests, APaletteWithADarkAndALightVersionFollowsTheTheme)
     YuiDocument document;
     const auto result = document.loadFromString (R"yui(
         palette Skin { colors: "#101418 #ff8800 #f2efe9"; }
-        palette Skin { mode: light; colors: "#f4f1ea #0066ff #202020"; }
+        palette Skin { mode: PaletteMode.light; colors: "#f4f1ea #0066ff #202020"; }
 
         style {
             #styled { palette: Skin; }
@@ -2549,7 +2555,7 @@ TEST_F (YuiDocumentTests, TheSchemaDescribesTheGrammarAndTheComponentTypes)
     EXPECT_EQ (propertyOf ("palette", "name").description, "Palette name.");
     EXPECT_EQ (propertyOf ("palette", "colors").type, "string");
     EXPECT_FALSE (propertyOf ("palette", "mode").required);
-    EXPECT_EQ (propertyOf ("palette", "mode").description, "Palette mode (dark or light).");
+    EXPECT_EQ (propertyOf ("palette", "mode").description, "Palette mode (PaletteMode.dark or PaletteMode.light).");
     EXPECT_EQ (childrenOf ("palette").maxCount, 0);
 
     const auto at = propertyOf ("keyframe", "at");

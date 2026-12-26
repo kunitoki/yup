@@ -269,8 +269,8 @@ TEST_F (YuiSvgImporterTests, WritesTheNameTheFittingAndARootWithoutFill)
 
     EXPECT_EQ (get (imported.drawing, "name"), "My_logo");
     EXPECT_EQ (get (imported.drawing, "viewBox"), "rect (0, 0, 20, 10)");
-    EXPECT_EQ (get (imported.drawing, "fitting"), "scaleToFill");
-    EXPECT_EQ (get (imported.drawing, "justification"), "bottomLeft");
+    EXPECT_EQ (get (imported.drawing, "fitting"), "ContentFit.scaleToFill");
+    EXPECT_EQ (get (imported.drawing, "justification"), "Justification.bottomLeft");
 
     EXPECT_EQ (get (find (imported.drawing, "group"), "fill"), "none");
 
@@ -408,7 +408,7 @@ TEST_F (YuiSvgImporterTests, GradientsAreSharedOrPlacedInTheShapesTheyFill)
 
     // In user space, the gradient is the same for every shape
     EXPECT_EQ (get (findLet (imported.drawing, "userGradient"), "value"),
-               "linearGradient (#ff0000, point (0, 0), #0000ff, point (50, 50)).withStop (#00ff00, 0.5).withSpread (reflect)");
+               "linearGradient (#ff0000, point (0, 0), #0000ff, point (50, 50)).withStop (#00ff00, 0.5).withSpread (GradientSpread.reflect)");
     EXPECT_EQ (get (find (imported.drawing, "rect", 1), "fillGradient"), "userGradient");
 
     // Otherwise it is placed in its shape the way Drawable does
@@ -608,7 +608,7 @@ TEST_F (YuiSvgImporterTests, PatternsBecomePatternPaints)
     const auto boxed = find (imported.drawing, "pattern", 1);
     EXPECT_EQ (get (boxed, "tile"), "rect (10, 20, 20, 20)");
     EXPECT_EQ (get (boxed, "viewBox"), "rect (0, 0, 4, 4)");
-    EXPECT_EQ (get (boxed, "fitting"), "fill");
+    EXPECT_EQ (get (boxed, "fitting"), "ContentFit.fill");
     EXPECT_EQ (get (find (boxed, "rect"), "fill"), "#000000");
 
     const auto group = find (imported.drawing, "group");
@@ -631,7 +631,7 @@ TEST_F (YuiSvgImporterTests, TextIsPlacedFromItsAnchor)
     EXPECT_EQ (get (text, "anchor"), "point (10, 20)");
     EXPECT_EQ (get (text, "text"), "\"Hello \\\"you\\\"\"");
     EXPECT_EQ (get (text, "font"), "defaultFont.withHeight (12)");
-    EXPECT_EQ (get (text, "textAnchor"), "middle");
+    EXPECT_EQ (get (text, "textAnchor"), "TextAnchor.middle");
     EXPECT_EQ (get (text, "fill"), "#ff0000");
     EXPECT_FALSE (text.hasProperty ("letterSpacing"));
 
@@ -665,7 +665,7 @@ TEST_F (YuiSvgImporterTests, NestedSvgsBecomeViewports)
     ASSERT_TRUE (viewport.isValid());
     EXPECT_EQ (get (viewport, "bounds"), "rect (10, 10, 40, 20)");
     EXPECT_EQ (get (viewport, "viewBox"), "rect (0, 0, 80, 40)");
-    EXPECT_EQ (get (viewport, "fitting"), "fill");
+    EXPECT_EQ (get (viewport, "fitting"), "ContentFit.fill");
     EXPECT_FALSE (viewport.hasProperty ("justification"));
     EXPECT_EQ (get (find (viewport, "rect"), "bounds"), "rect (0, 0, 80, 40)");
 
@@ -712,7 +712,7 @@ TEST_F (YuiSvgImporterTests, FiltersBecomeLayersDrawnThroughAFilter)
     ASSERT_TRUE (blurred.isValid()) << imported.toText();
     EXPECT_EQ (blurred.getParent().getType().toString(), "group");
     EXPECT_EQ (get (blurred.getParent(), "opacity"), "0.5");
-    EXPECT_EQ (get (blurred.getParent(), "blend"), "multiply");
+    EXPECT_EQ (get (blurred.getParent(), "blend"), "BlendMode.multiply");
     EXPECT_FALSE (blurred.hasProperty ("opacity"));
     EXPECT_FALSE (find (blurred, "rect").hasProperty ("feather"));
 
@@ -743,7 +743,7 @@ TEST_F (YuiSvgImporterTests, FiltersBecomeLayersDrawnThroughAFilter)
     EXPECT_EQ (get (ring.getChild (0), "result"), "thin_1");
     EXPECT_EQ (get (ring.getChild (1), "in"), "source");
     EXPECT_EQ (get (ring.getChild (1), "in2"), "thin_1");
-    EXPECT_EQ (get (ring.getChild (1), "operator"), "out");
+    EXPECT_EQ (get (ring.getChild (1), "operator"), "CompositeOperator.out");
     EXPECT_TRUE (get (ring.getChild (2), "color").startsWith ("#00ff00"));
     EXPECT_EQ (get (ring.getChild (2), "color").length(), 9);
 
@@ -756,9 +756,9 @@ TEST_F (YuiSvgImporterTests, FiltersBecomeLayersDrawnThroughAFilter)
     EXPECT_TRUE (get (ring.getChild (5), "matrix").startsWith ("\"0.213 0.715 0.072 0 0 "));
     EXPECT_EQ (get (ring.getChild (6), "scale"), "2");
     EXPECT_TRUE (ring.getChild (6).hasProperty ("azimuth"));
-    EXPECT_EQ (get (ring.getChild (7), "xChannel"), "red");
-    EXPECT_EQ (get (ring.getChild (7), "yChannel"), "alpha");
-    EXPECT_EQ (get (ring.getChild (8), "mode"), "multiply");
+    EXPECT_EQ (get (ring.getChild (7), "xChannel"), "ColorChannel.red");
+    EXPECT_EQ (get (ring.getChild (7), "yChannel"), "ColorChannel.alpha");
+    EXPECT_EQ (get (ring.getChild (8), "mode"), "BlendMode.multiply");
     EXPECT_EQ (get (ring.getChild (9), "offset"), "point (1, 2)");
 
     // The functions of CSS have the room they need around the element
@@ -882,8 +882,8 @@ TEST_F (YuiSvgImporterTests, StrokesKeepTheirDashesCapsAndJoins)
     EXPECT_EQ (get (first, "strokeWidth"), "1");
     EXPECT_EQ (get (first, "dash"), "\"5 3 2\"");
     EXPECT_EQ (get (first, "dashOffset"), "1");
-    EXPECT_EQ (get (first, "cap"), "round");
-    EXPECT_EQ (get (first, "join"), "bevel");
+    EXPECT_EQ (get (first, "cap"), "StrokeCap.round");
+    EXPECT_EQ (get (first, "join"), "StrokeJoin.bevel");
     EXPECT_EQ (get (first, "strokeMiterLimit"), "10");
 
     const auto second = find (imported.drawing, "path", 1);

@@ -13,10 +13,10 @@ exist in every application that links both, and need no code.
 
 ```yui
 Scene3D {
-    background: #101116; ambient: #2a3040; toneMapping: aces;
+    background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
     Camera3D { position: [0.4, 2.4, 4.8]; lookAt: [0.4, 0.45, 0]; fov: 32deg; }
-    Light3D  { type: directional; position: [-4, 3, 2]; lookAt: [0, 0, 0]; intensity: 2; castsShadows: true; }
+    Light3D  { type: LightType.directional; position: [-4, 3, 2]; lookAt: [0, 0, 0]; intensity: 2; castsShadows: true; }
 
     // The floor: two triangles, counter-clockwise seen from above
     Mesh3D {
@@ -69,7 +69,7 @@ Node3D {
     id: arm; position: [0, 1, 0]; rotation: [0, 0, lever.value * 90deg];
 
     Mesh3D  { vertices: [0, 0, 0,  1, 0, 0,  0, 1, 0]; }
-    Light3D { type: point; position: [1, 0, 0]; intensity: 20; }
+    Light3D { type: LightType.point; position: [1, 0, 0]; intensity: 20; }
 }
 ```
 
@@ -103,10 +103,10 @@ Every element also has the properties of a component: `id`, `class`,
 | `background` | color | `#1a1a2e` | The color the scene is cleared to. With an alpha below 1 what lies behind the scene shows through, see [Scenes over 2D](#scenes-over-2d). |
 | `ambient` | color | `#595959` | The flat light added to every surface. |
 | `exposure` | number | `1` | The multiplier applied to the lit scene before tone mapping. |
-| `toneMapping` | `reinhard`, `aces`, `agx` | `reinhard` | How the lit colors are brought into the range of the display. |
+| `toneMapping` | `ToneMapping.reinhard`, `ToneMapping.aces`, `ToneMapping.agx` | `ToneMapping.reinhard` | How the lit colors are brought into the range of the display. |
 | `defaultLight` | boolean | `true` | Whether a default directional light shines while the scene has no light. |
 | `continuous` | boolean | `false` | Updates and repaints the scene on every frame, instead of when something in it changes. |
-| `tier` | `automatic`, `raster`, `full` | `automatic` | The tier of the renderer drawing the scene, see below. |
+| `tier` | `RenderTier.automatic`, `RenderTier.raster`, `RenderTier.full` | `RenderTier.automatic` | The tier of the renderer drawing the scene, see below. |
 | `samples` | integer | `4` | The samples per pixel that smooth the edges on the raster tier, rounded down to a power of two the device supports. `1` turns it off. |
 | `bloom` | boolean | `false` | A glow around the bright highlights, where the device can draw it. |
 | `depthOfField` | boolean | `false` | Blurs what is nearer or further than the camera focuses at, see [Renderer settings](#renderer-settings). |
@@ -153,13 +153,13 @@ Scene3D {
 GPUs that can run it, and the raster tier elsewhere, as on phones, tablets and
 OpenGL. The full tier adds ambient occlusion, soft shadows and reflections,
 and refines the picture over 16 frames after each change. The raster tier
-draws each change once, its edges smoothed by `samples`. `tier: raster` asks
+draws each change once, its edges smoothed by `samples`. `tier: RenderTier.raster` asks
 for it on every device, which keeps a scene that is one part of an interface
 cheap:
 
 ```yui
 Scene3D {
-    tier: raster;
+    tier: RenderTier.raster;
 
     Camera3D { position: [0, 0.5, 4]; lookAt: [0, 0, 0]; }
     Model3D  { source: "models/computer.glb"; }
@@ -179,7 +179,7 @@ tier.
 
 ```yui
 Scene3D {
-    tier: raster; softShadows: on; ambientOcclusion: on; depthOfField: true;
+    tier: RenderTier.raster; softShadows: SoftShadows.on; ambientOcclusion: AmbientOcclusion.on; depthOfField: true;
 
     Camera3D { position: [0, 0.4, 1.2]; lookAt: [0, 0.1, 0]; fStop: 1.4; focusDistance: 1.24; }
     Model3D  { source: "models/computer.glb"; }
@@ -189,7 +189,7 @@ Scene3D {
 | Property | Type | Default |
 | --- | --- | --- |
 | `taaSamples` | integer | `16` |
-| `upscaling` | `off`, `temporal` | `off` |
+| `upscaling` | `RenderUpscaling.off`, `RenderUpscaling.temporal` | `RenderUpscaling.off` |
 | `renderScale` | number | `0.5` |
 | `bloomThreshold`, `bloomIntensity`, `bloomRadius` | number | `1`, `0.05`, `0.85` |
 | `depthOfFieldMaxSize` | number | `32` |
@@ -197,10 +197,10 @@ Scene3D {
 | `motionBlurShutter` | number | `0.5` |
 | `sunCascades` | integer | `0` |
 | `shadowResolution` | integer | `2048` |
-| `softShadows`, `ambientOcclusion`, `screenSpaceReflections`, `screenSpaceGI` | `automatic`, `on`, `off` | `automatic` |
+| `softShadows`, `ambientOcclusion`, `screenSpaceReflections`, `screenSpaceGI` | Prefix `automatic`, `on` or `off` with `SoftShadows.`, `AmbientOcclusion.`, `ScreenSpaceReflections.` or `ScreenSpaceGI.` respectively | `automatic` for each |
 | `contactShadows` | boolean | `true` |
 | `aoDistance` | number | `0.2` |
-| `debugView` | `none`, `ambientOcclusion`, `reflections`, `indirectDiffuse`, `circleOfConfusion`, `depth`, `normals`, `motionVectors`, `baseColor`, `roughness`, `metallic` | `none` |
+| `debugView` | `RenderDebugView.none`, `RenderDebugView.ambientOcclusion`, `RenderDebugView.reflections`, `RenderDebugView.indirectDiffuse`, `RenderDebugView.circleOfConfusion`, `RenderDebugView.depth`, `RenderDebugView.normals`, `RenderDebugView.motionVectors`, `RenderDebugView.baseColor`, `RenderDebugView.roughness`, `RenderDebugView.metallic` | `RenderDebugView.none` |
 | `wireframe` | boolean | `false` |
 
 - `automatic` leaves a setting to the tier: soft shadows, ambient occlusion
@@ -228,7 +228,7 @@ Scene3D {
 | `fineDragModifier` | `none`, `shift`, `ctrl`, `alt`, `command` | `shift` | The key that makes a drag fine while it is held. |
 | `unboundedDrag` | boolean | `false` | Whether a drag goes on past the edges of the screen, with the cursor hidden. |
 | `morphWeights` | number[] | not set | The weights of the morph targets of its mesh, see [Clips and morph weights](#clips-and-morph-weights). |
-| `surface` | `emissive`, `baseColor` | `emissive` | How the components written inside the node show on its mesh, see [Components on 3D objects](#components-on-3d-objects). |
+| `surface` | `SurfaceSlot.emissive`, `SurfaceSlot.baseColor` | `SurfaceSlot.emissive` | How the components written inside the node show on its mesh, see [Components on 3D objects](#components-on-3d-objects). |
 | `onClick` | signal | | The node was clicked, see [Interaction](#interaction). |
 
 A node paints nothing and takes no room in a layout: the 2D properties every
@@ -244,7 +244,7 @@ A `Node3D`, with:
 | `fov` | number | `0.8` | The vertical field of view of a perspective camera, in radians. |
 | `near` | number | `0.1` | The distance of the near clipping plane. |
 | `far` | number | `1000` | The distance of the far clipping plane, `0` for a perspective camera to see infinitely far. |
-| `projection` | `perspective`, `orthographic` | `perspective` | The kind of projection. |
+| `projection` | `CameraProjection.perspective`, `CameraProjection.orthographic` | `CameraProjection.perspective` | The kind of projection. |
 | `orthographicSize` | number | `1` | Half the height of what an orthographic camera sees. The width follows the shape of the `Scene3D`. |
 | `active` | boolean | `true` | Whether the camera may be the one of the scene. |
 | `fStop` | number | `2.8` | The f-number of the aperture of the [depth of field](../../3d/post-effects.md#depth-of-field): smaller blurs more, `0` blurs nothing. |
@@ -256,7 +256,7 @@ the elements are written. Switching cameras is switching `active`:
 
 ```yui
 Camera3D { position: [0, 2, 6]; lookAt: [0, 0.5, 0]; active: !overview.checked; }
-Camera3D { position: [0, 8, 2]; lookAt: [0, 0, 0]; projection: orthographic; orthographicSize: 3; active: overview.checked; }
+Camera3D { position: [0, 8, 2]; lookAt: [0, 0, 0]; projection: CameraProjection.orthographic; orthographicSize: 3; active: overview.checked; }
 ```
 
 Without an active `Camera3D` the scene is seen through a camera of one of its
@@ -272,7 +272,7 @@ A `Node3D`, with:
 
 | Property | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `type` | `directional`, `point`, `spot` | `directional` | Parallel rays down `-z`, rays from the position in every direction, or a cone around `-z`. |
+| `type` | `LightType.directional`, `LightType.point`, `LightType.spot` | `LightType.directional` | Parallel rays down `-z`, rays from the position in every direction, or a cone around `-z`. |
 | `color` | color | `#ffffff` | The color of the light. |
 | `intensity` | number | `1` | Its brightness: in lux for a directional light, in candela for a point or a spot light. |
 | `range` | number | `0` | The distance where a point or a spot light reaches zero, `0` for it to fade with the distance alone. |
@@ -345,7 +345,7 @@ whole model, and directly inside the `Scene3D` the one of the whole scene.
 | `occlusionTexture`, `occlusionStrength` | string, number | `""`, `1` | The image holding the ambient occlusion in red, and how much of it is applied. |
 | `emissive` | color | `#000000` | The color of the light the surface emits. |
 | `emissiveTexture`, `emissiveStrength` | string, number | `""`, `1` | The image of the emitted light, and its multiplier. |
-| `alphaMode` | `opaque`, `mask`, `blend` | `opaque` | Whether the alpha is ignored, cuts the surface out below `alphaCutoff`, or blends it over what is behind. |
+| `alphaMode` | `MaterialAlphaMode.opaque`, `MaterialAlphaMode.mask`, `MaterialAlphaMode.blend` | `MaterialAlphaMode.opaque` | Whether the alpha is ignored, cuts the surface out below `alphaCutoff`, or blends it over what is behind. |
 | `alphaCutoff` | number | `0.5` | The alpha below which a masked surface is cut out. |
 | `blendOrder` | integer | `0` | When a blended surface is drawn among the blended ones: lower values first. |
 | `doubleSided` | boolean | `false` | Whether the back faces are drawn too. |
@@ -377,11 +377,11 @@ Column {
     gap: 12;
 
     Scene3D {
-        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: aces;
+        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
         Camera3D { position: [3.3, 2.9, 5.2]; lookAt: [-0.25, 0.8, 0]; fov: 32deg; }
-        Light3D  { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-        Light3D  { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+        Light3D  { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+        Light3D  { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
         Model3D { source: "models/stage.glb"; }
 
@@ -438,7 +438,7 @@ style {
     Model3D             { scale: 1; transition: scale 150ms easeOut; }
     Model3D:hover       { scale: 1.1; }
 
-    .ghost > Material3D { baseColor: #8090a040; alphaMode: blend; }
+    .ghost > Material3D { baseColor: #8090a040; alphaMode: MaterialAlphaMode.blend; }
     .night              { background: #000010; exposure: 0.5; }
 
     .spinning           { animation: turn 8s linear infinite; }
@@ -493,11 +493,11 @@ Column {
     gap: 12;
 
     Scene3D {
-        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: aces;
+        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
         Camera3D { position: [3.3, 2.9, 5.2]; lookAt: [-0.25, 0.8, 0]; fov: 32deg; }
-        Light3D  { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-        Light3D  { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+        Light3D  { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+        Light3D  { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
         Model3D { source: "models/stage.glb"; }
         Model3D { source: "models/computer.glb"; clip: "Open"; time: 1.2; }
@@ -510,7 +510,7 @@ Column {
             Node3D {
                 node: "LampHead"; morphWeights: [1];
 
-                Light3D { type: spot; color: #ffd9a8; intensity: 30; range: 9; innerCone: 22deg; outerCone: 46deg; castsShadows: true; }
+                Light3D { type: LightType.spot; color: #ffd9a8; intensity: 30; range: 9; innerCone: 22deg; outerCone: 46deg; castsShadows: true; }
             }
         }
     }
@@ -577,7 +577,7 @@ with their event.
 style {
     Model3D:hover  { scale: 1.1; transition: scale 150ms easeOut; }
     Mesh3D:pressed { scale: 0.95; }
-    .knob          { cursor: hand; }
+    .knob          { cursor: MouseCursor.hand; }
 }
 
 Scene3D {
@@ -630,18 +630,18 @@ value, as the handle of a slider or a knob is dragged:
 
 ```yui
 style {
-    .control { cursor: hand; }
+    .control { cursor: MouseCursor.hand; }
 }
 
 Column {
     gap: 12;
 
     Scene3D {
-        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: aces;
+        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
         Camera3D { position: [0.9, 2.3, 2.9]; lookAt: [0.15, 0.2, 0.1]; fov: 34deg; }
-        Light3D  { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-        Light3D  { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+        Light3D  { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+        Light3D  { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
         Model3D { source: "models/stage.glb"; }
 
@@ -737,11 +737,11 @@ style {
 }
 
 Scene3D {
-    background: #101116; ambient: #2a3040; toneMapping: aces;
+    background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
     Camera3D { position: [3.3, 2.9, 5.2]; lookAt: [-0.25, 0.8, 0]; fov: 32deg; }
-    Light3D  { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-    Light3D  { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+    Light3D  { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+    Light3D  { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
     Model3D { source: "models/stage.glb"; }
 
@@ -821,7 +821,7 @@ style {
 }
 
 Scene3D {
-    background: #101116; toneMapping: aces;
+    background: #101116; toneMapping: ToneMapping.aces;
 
     Camera3D { position: [0, 0.4, 5]; lookAt: [0, 0, 0]; fov: 32deg; }
 
@@ -903,7 +903,7 @@ interface:
 drawing Backdrop {
     rect { bounds: bounds; cornerRadius: 12;
            fillGradient: linearGradient (palette.accent, point (0, 0), palette.surface, point (bounds.width, bounds.height)); }
-    text { bounds: bounds.reduced (24); text: "2D"; justification: centerLeft;
+    text { bounds: bounds.reduced (24); text: "2D"; justification: Justification.centerLeft;
            font: defaultFont.withHeight (bounds.height * 0.6); fill: palette.text.withAlpha (0.35); }
 }
 
@@ -911,10 +911,10 @@ Stack {
     Component { drawing: Backdrop; }
 
     Scene3D {
-        background: colors.transparentBlack; toneMapping: aces;
+        background: colors.transparentBlack; toneMapping: ToneMapping.aces;
 
         Camera3D { position: [-1.1, 0.4, 5]; lookAt: [-1.1, 0, 0]; fov: 32deg; }
-        Light3D  { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 2.5; }
+        Light3D  { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 2.5; }
 
         Model3D {
             source: "models/knot.glb"; rotation: [60deg, 30deg, 0]; scale: 0.6;
@@ -932,7 +932,7 @@ Stack {
 
 - The alpha is how much of the background is there: 0 for none of it, 0.2 for
   a tint over what is behind.
-- What is behind also shows through materials with `alphaMode: blend`, by what
+- What is behind also shows through materials with `alphaMode: MaterialAlphaMode.blend`, by what
   their alpha lets through, and along the antialiased edges of the objects.
 - What is behind the scene is painted again each time the scene is, which an
   opaque scene spares.
@@ -1072,7 +1072,7 @@ all of these before the application runs.
 
 - **A still scene costs nothing.** It is drawn when something in it changes.
   The full tier, which a desktop GPU draws with unless the scene asks for
-  `tier: raster`, then refines the picture over a few frames, and stops. See
+  `tier: RenderTier.raster`, then refines the picture over a few frames, and stops. See
   [Platform tiers](../../3d/platform-tiers.md).
 - **A repaint around a still scene shows the picture it has.** A label over
   the scene, a tooltip or a neighbor that repaints does not have the scene

@@ -65,7 +65,7 @@ TabComponent::~TabComponent()
 const ComponentTypeInfo& TabComponent::getClassTypeInfo()
 {
     static const auto info = ComponentTypeBuilder<TabComponent> (Identifier ("TabComponent"))
-                                 .enumeration (TabComponentIds::placement, { "top", "bottom", "left", "right" }, &TabComponent::getTabBarPlacement, &TabComponent::setTabBarPlacement, "Where the bar sits around the content.")
+                                 .enumeration (TabComponentIds::placement, { "top", "bottom", "left", "right" }, &TabComponent::getTabBarPlacement, &TabComponent::setTabBarPlacement, "Where the bar sits around the content.", "TabBarPlacement")
                                  .property (TabComponentIds::tabBarThickness, &TabComponent::getTabBarThickness, &TabComponent::setTabBarThickness, 36.0, "The thickness of the bar across its tabs.")
                                  .property (
                                      TabComponentIds::selectedTab,

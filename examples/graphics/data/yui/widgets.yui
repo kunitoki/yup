@@ -63,28 +63,28 @@ Row {
 
         Field {
             name: "Bar";
-            Slider { id: bar; sliderType: linearBarHorizontal; value: 0.6; flexGrow: 1; }
+            Slider { id: bar; sliderType: SliderType.linearBarHorizontal; value: 0.6; flexGrow: 1; }
             Label { class: readout; text: format ("%.0f %%", bar.value * 100); preferredWidth: 64; }
         }
 
         Field {
             name: "Two values";
-            Slider { id: span; sliderType: twoValueHorizontal; minValue: 0.2; maxValue: 0.8; flexGrow: 1; }
+            Slider { id: span; sliderType: SliderType.twoValueHorizontal; minValue: 0.2; maxValue: 0.8; flexGrow: 1; }
             Label { class: readout; text: format ("%.1f", span.minValue) + format (" - %.1f", span.maxValue); preferredWidth: 64; }
         }
 
         Field {
             name: "Steps";
-            Slider { id: steps; sliderType: incDecButtons; minimum: 0; maximum: 16; interval: 1; value: 8; flexGrow: 1; }
+            Slider { id: steps; sliderType: SliderType.incDecButtons; minimum: 0; maximum: 16; interval: 1; value: 8; flexGrow: 1; }
             Label { class: readout; text: format ("%.0f", steps.value); preferredWidth: 64; }
         }
 
         Field {
             name: "Rotary";
             flexGrow: 2;
-            Slider { id: knob; sliderType: rotaryVerticalDrag; value: 0.3; unboundedDrag: true; preferredWidth: 56; }
-            Slider { sliderType: rotaryHorizontalDrag; value <=> knob.value; unboundedDrag: true; preferredWidth: 56; }
-            Slider { sliderType: linearVertical; value <=> knob.value; preferredWidth: 28; }
+            Slider { id: knob; sliderType: SliderType.rotaryVerticalDrag; value: 0.3; unboundedDrag: true; preferredWidth: 56; }
+            Slider { sliderType: SliderType.rotaryHorizontalDrag; value <=> knob.value; unboundedDrag: true; preferredWidth: 56; }
+            Slider { sliderType: SliderType.linearVertical; value <=> knob.value; preferredWidth: 28; }
             Component { flexGrow: 1; }
             Label { class: readout; text: format ("%.2f", knob.value); preferredWidth: 64; }
         }
@@ -104,9 +104,9 @@ Row {
 
         Field {
             name: "Label";
-            Label { text: "left"; justification: centerLeft; flexGrow: 1; }
-            Label { text: "center"; justification: center; flexGrow: 1; }
-            Label { text: "right"; justification: centerRight; flexGrow: 1; }
+            Label { text: "left"; justification: Justification.centerLeft; flexGrow: 1; }
+            Label { text: "center"; justification: Justification.center; flexGrow: 1; }
+            Label { text: "right"; justification: Justification.centerRight; flexGrow: 1; }
         }
     }
 
@@ -133,7 +133,7 @@ Row {
             Column {
                 id: code;
                 title: "Code";
-                CodeEditor { syntax: yui; scheme: oneDark; text: "Slider { id: knob; value: 0.5; }"; minimapVisible: false; flexGrow: 1; }
+                CodeEditor { syntax: CodeSyntax.yui; scheme: EditorColorScheme.oneDark; text: "Slider { id: knob; value: 0.5; }"; minimapVisible: false; flexGrow: 1; }
             }
 
             Column {
@@ -164,7 +164,7 @@ Row {
             Column {
                 id: picture;
                 title: "Image";
-                Image { source: "../logo.png"; fitting: scaleToFit; flexGrow: 1; }
+                Image { source: "../logo.png"; fitting: ContentFit.scaleToFit; flexGrow: 1; }
             }
         }
     }

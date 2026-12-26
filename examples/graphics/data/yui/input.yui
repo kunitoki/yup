@@ -10,8 +10,8 @@ drawing KnobFace {
 
     circle { center: c; radius: r; fill: hovered ? palette.surfaceRaised : palette.surface;
              stroke: focused ? palette.accent : palette.outline; strokeWidth: 2; }
-    arc { center: c; radius: r - 6; from: 135deg; to: angle; stroke: palette.accent; strokeWidth: 3; cap: round; }
-    line { from: polar (c, r * 0.3, angle); to: polar (c, r * 0.65, angle); stroke: palette.text; strokeWidth: 2; cap: round; }
+    arc { center: c; radius: r - 6; from: 135deg; to: angle; stroke: palette.accent; strokeWidth: 3; cap: StrokeCap.round; }
+    line { from: polar (c, r * 0.3, angle); to: polar (c, r * 0.65, angle); stroke: palette.text; strokeWidth: 2; cap: StrokeCap.round; }
 }
 
 drawing PadFace {
@@ -30,7 +30,7 @@ drawing StarFace {
     ellipse { bounds: area; fill: none; stroke: palette.outline; dash: dash (4, 4); visible: hitShape == "ellipse"; }
 
     star { center: bounds.center; points: 5; innerRadius: r * 0.45; outerRadius: r; fill: hovered ? palette.accent : palette.surfaceRaised; }
-    text { bounds: rect (bounds.x + 14, bounds.y, 80, bounds.height); text: hitShape; justification: centerLeft;
+    text { bounds: rect (bounds.x + 14, bounds.y, 80, bounds.height); text: hitShape; justification: Justification.centerLeft;
            fill: hovered ? palette.accent : palette.textMuted; }
 }
 
@@ -51,7 +51,7 @@ component Knob : Component {
     property value: number = 0.5;
 
     drawing: KnobFace;
-    hitShape: ellipse;
+    hitShape: HitShape.ellipse;
     wantsKeyboardFocus: true;
 
     Menu {
@@ -143,15 +143,16 @@ Column {
     Label { class: caption; text: "A right press taken from a slider, which keeps the left one"; preferredHeight: 14; }
     Slider { id: guarded; value: 0.3; preferredHeight: 28; onPress: (e) => if (e.right) { take (); set (guarded.value, 0); } }
 
-    Label { class: caption; text: "Start, then Tab or Return: first by priority, then right to left. Use arrows inside the last stop."; preferredHeight: 14; }
+    Label { class: caption; text: "First or Last jumps to a stop. Tab or Return advances, arrows explore the group, Escape returns to 1."; preferredHeight: 14; }
     Row {
         id: panel; gap: 8; preferredHeight: 36; spatialNavigation: true;
-        TextButton { text: "Start"; tabStop: false; preferredWidth: 60; onClick: field.focus (); }
+        onKeyPress: (e) => if (e.key == "escape") { take (); field.focus (); }
+        TextButton { text: "First"; tabStop: false; preferredWidth: 54; onClick: panel.moveFocus (FocusMove.first); }
         Row {
-            gap: 6; flexGrow: 1; focusDirection: rtl;
-            TextEditor { text: "3"; alignSelf: end; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus ("next"); }
-            TextEditor { id: field; text: "1"; focusOrder: 1; alignSelf: start; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus ("next"); }
-            TextEditor { text: "2"; alignSelf: end; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus ("next"); }
+            gap: 6; flexGrow: 1; focusDirection: FocusDirection.rtl;
+            TextEditor { text: "3"; alignSelf: ItemAlignment.end; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus (FocusMove.next); }
+            TextEditor { id: field; text: "1"; focusOrder: 1; alignSelf: ItemAlignment.start; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus (FocusMove.next); }
+            TextEditor { text: "2"; alignSelf: ItemAlignment.end; preferredHeight: 30; flexGrow: 1; onReturnKey: panel.moveFocus (FocusMove.next); }
         }
         Row {
             gap: 6; preferredWidth: 180; focusGroup: true;
@@ -162,6 +163,7 @@ Column {
                 ToggleButton { text: "Clap"; flexGrow: 1; }
             }
         }
+        TextButton { text: "Last"; tabStop: false; preferredWidth: 54; onClick: panel.moveFocus (FocusMove.last); }
     }
 
     Row {
@@ -178,9 +180,9 @@ Column {
             gap: 8; flexGrow: 2;
 
             Label { class: caption; text: "Hit shapes: where a star takes the pointer"; preferredHeight: 14; }
-            Target { hitShape: bounds; flexGrow: 1; }
-            Target { hitShape: ellipse; flexGrow: 1; }
-            Target { hitShape: drawing; flexGrow: 1; }
+            Target { hitShape: HitShape.bounds; flexGrow: 1; }
+            Target { hitShape: HitShape.ellipse; flexGrow: 1; }
+            Target { hitShape: HitShape.drawing; flexGrow: 1; }
         }
     }
 

@@ -495,7 +495,7 @@ TEST_F (SceneMaterialComponentTests, PropertiesAreTheFactorsOfTheMaterial)
             occlusionStrength: 0.5;
             emissive: #ff0000;
             emissiveStrength: 3;
-            alphaMode: blend;
+            alphaMode: MaterialAlphaMode.blend;
             alphaCutoff: 0.3;
             blendOrder: -2;
             doubleSided: true;
@@ -887,7 +887,7 @@ TEST_F (SceneMaterialComponentTests, AStyleRuleRestylesTheMeshesOfTheMaterial)
 {
     YuiDocument document;
     load (document, "style {\n"
-                    "    .hot > Material3D { emissive: #ffffff; roughness: 0.1; alphaMode: mask; }\n"
+                    "    .hot > Material3D { emissive: #ffffff; roughness: 0.1; alphaMode: MaterialAlphaMode.mask; }\n"
                     "    .glow { transition: emissiveStrength 100ms; }\n"
                     "    .bright { emissiveStrength: 5; }\n"
                     "}\n"

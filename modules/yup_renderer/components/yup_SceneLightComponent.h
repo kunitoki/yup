@@ -33,8 +33,8 @@ namespace yup
 
     @code
     Scene3D {
-        Light3D { type: directional; rotation: [-45deg, 30deg, 0]; intensity: 3; castsShadows: true; }
-        Light3D { type: spot; position: [0, 2, 0]; lookAt: [0, 0, 0]; color: #ffd9a0; intensity: 8; outerCone: 35deg; }
+        Light3D { type: LightType.directional; rotation: [-45deg, 30deg, 0]; intensity: 3; castsShadows: true; }
+        Light3D { type: LightType.spot; position: [0, 2, 0]; lookAt: [0, 0, 0]; color: #ffd9a0; intensity: 8; outerCone: 35deg; }
     }
     @endcode
 

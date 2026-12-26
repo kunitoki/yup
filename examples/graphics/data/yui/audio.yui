@@ -119,7 +119,7 @@ Column {
         Column {
             gap: 4; preferredWidth: 72;
             Label { class: caption; text: "Made in C++"; preferredHeight: 14; }
-            Label { id: note; custom: NoteName; placeholder: Readout; justification: center; flexGrow: 1; }
+            Label { id: note; custom: NoteName; placeholder: Readout; justification: Justification.center; flexGrow: 1; }
         }
     }
 

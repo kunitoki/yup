@@ -18,7 +18,7 @@ drawing Dial {
              stroke: palette.accent; strokeWidth: 2; }
 
     line { from: c; to: polar (c, r * 0.8, 135deg + 270deg * value);
-           stroke: palette.text; strokeWidth: 3; cap: round; }
+           stroke: palette.text; strokeWidth: 3; cap: StrokeCap.round; }
 }
 
 style {
@@ -29,10 +29,10 @@ Column {
     padding: 10;
     gap: 10;
 
-    Slider { id: cutoff; class: knob; sliderType: rotaryVerticalDrag; value: 0.65; flexGrow: 1; }
+    Slider { id: cutoff; class: knob; sliderType: SliderType.rotaryVerticalDrag; value: 0.65; flexGrow: 1; }
 
     Label { text: format ("cutoff %.0f%%", cutoff.value * 100);
-            justification: center; preferredHeight: 28; }
+            justification: Justification.center; preferredHeight: 28; }
 }
 ```
 

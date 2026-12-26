@@ -15,12 +15,12 @@ palette Ember {
 }
 
 palette Porcelain {
-    mode: light;
+    mode: PaletteMode.light;
     colors: #ece9e1, #9aa3c0, #8d8b85, #3a3a3e, #fbfaf6;
 }
 
 drawing Panel {
-    rect { bounds: bounds; cornerRadius: 8; fill: palette.background; stroke: palette.outline; strokePosition: inside; }
+    rect { bounds: bounds; cornerRadius: 8; fill: palette.background; stroke: palette.outline; strokePosition: StrokePosition.inside; }
 }
 
 // A lamp whose glow is a property, animated by the keyframes of the stylesheet
@@ -61,14 +61,14 @@ style {
     .sized[width>=90]                 { backgroundColor: #2e9e5b; textColor: #ffffff; }
 
     // States with a transition between their values
-    .morph         { cursor: hand; cornerRadius: 4; backgroundColor: palette.surfaceRaised;
+    .morph         { cursor: MouseCursor.hand; cornerRadius: 4; backgroundColor: palette.surfaceRaised;
                      transition: cornerRadius 200ms easeOut, backgroundColor 200ms; }
     .morph:hover   { cornerRadius: 14; backgroundColor: palette.accent.withAlpha (0.4); }
     .morph:pressed { backgroundColor: palette.accent; }
 
     // An animation running for as long as the rule matches: the lamp is a toggle, lit while checked
-    .lamp         { drawing: Lamp; cursor: hand; }
-    .lamp:checked { animation: breathe 0.8s easeInOut infinite alternate; }
+    .lamp         { drawing: Lamp; cursor: MouseCursor.hand; }
+    .lamp:checked { animation: breathe 0.8s easeInOut infinite AnimationDirection.alternate; }
 
     @keyframes breathe {
         from { glow: 0.2; }

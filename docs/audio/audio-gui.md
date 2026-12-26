@@ -596,7 +596,7 @@ Row {
     KMeter { channel: 0; preferredWidth: 24; }
     KMeter { channel: 1; preferredWidth: 24; }
 
-    SpectrumAnalyzer { id: output; displayType: lines; minFrequency: 30; maxFrequency: 18000; flexGrow: 1; }
+    SpectrumAnalyzer { id: output; displayType: SpectrumDisplay.lines; minFrequency: 30; maxFrequency: 18000; flexGrow: 1; }
 }
 ```
 

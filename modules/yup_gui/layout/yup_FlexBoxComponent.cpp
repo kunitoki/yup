@@ -86,10 +86,10 @@ const ComponentTypeInfo& FlexBoxComponent::getClassTypeInfo()
     using LayoutEffect = ComponentProperty::LayoutEffect;
 
     static const auto info = ComponentTypeBuilder<FlexBoxComponent> (Identifier ("FlexBox"), LayoutComponent::getClassTypeInfo())
-                                 .layoutProperty (Properties::directionId, Type::enumeration, flexDirections.names[0], LayoutEffect::own, "The direction the children are laid out in.", flexDirections.names)
-                                 .layoutProperty (Properties::wrapId, Type::enumeration, flexWraps.names[0], LayoutEffect::own, "Whether the children wrap onto more lines.", flexWraps.names)
-                                 .layoutProperty (Properties::justifyId, Type::enumeration, flexJustifications.names[0], LayoutEffect::own, "How the children are distributed along the main axis.", flexJustifications.names)
-                                 .layoutProperty (Properties::alignId, Type::enumeration, flexAlignments.names[3], LayoutEffect::own, "How the children are placed on the cross axis.", flexAlignments.names)
+                                 .layoutProperty (Properties::directionId, Type::enumeration, flexDirections.names[0], LayoutEffect::own, "The direction the children are laid out in.", flexDirections.names, "FlexDirection")
+                                 .layoutProperty (Properties::wrapId, Type::enumeration, flexWraps.names[0], LayoutEffect::own, "Whether the children wrap onto more lines.", flexWraps.names, "FlexWrap")
+                                 .layoutProperty (Properties::justifyId, Type::enumeration, flexJustifications.names[0], LayoutEffect::own, "How the children are distributed along the main axis.", flexJustifications.names, "LayoutJustification")
+                                 .layoutProperty (Properties::alignId, Type::enumeration, flexAlignments.names[3], LayoutEffect::own, "How the children are placed on the cross axis.", flexAlignments.names, "LayoutAlignment")
                                  .build();
 
     return info;
@@ -162,7 +162,7 @@ const ComponentTypeInfo& RowComponent::getClassTypeInfo()
 const ComponentTypeInfo& ColumnComponent::getClassTypeInfo()
 {
     static const auto info = ComponentTypeBuilder<ColumnComponent> (Identifier ("Column"), FlexBoxComponent::getClassTypeInfo())
-                                 .layoutProperty (Properties::directionId, ComponentProperty::Type::enumeration, flexDirections.names[2], ComponentProperty::LayoutEffect::own, "The direction the children are laid out in.", flexDirections.names)
+                                 .layoutProperty (Properties::directionId, ComponentProperty::Type::enumeration, flexDirections.names[2], ComponentProperty::LayoutEffect::own, "The direction the children are laid out in.", flexDirections.names, "FlexDirection")
                                  .build();
 
     return info;

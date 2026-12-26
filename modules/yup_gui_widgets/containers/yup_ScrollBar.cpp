@@ -66,7 +66,7 @@ const ComponentTypeInfo& ScrollBar::getClassTypeInfo()
                                                                  { "alwaysHidden", VisibilityMode::alwaysHidden } },
                                                                &ScrollBar::getVisibilityMode,
                                                                &ScrollBar::setVisibilityMode,
-                                                               "When the bar is shown: always, only while there is something to scroll, or never.")
+                                                               "When the bar is shown: always, only while there is something to scroll, or never.", "ScrollBarVisibility")
                                  .build();
 
     return info;

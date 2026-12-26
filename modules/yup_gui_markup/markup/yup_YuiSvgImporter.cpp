@@ -224,6 +224,16 @@ private:
 
             auto written = properties;
 
+            for (auto& [name, value] : written)
+            {
+                if (name == "mode")
+                    value = "BlendMode." + value;
+                else if (name == "cap" || name == "join" || name == "blend" || name == "fitting" || name == "justification"
+                         || name == "textAnchor" || name == "units" || name == "operator" || name == "xChannel" || name == "yChannel"
+                         || (name == "orient" && value == "autoStartReverse"))
+                    value = PropertyExpression::getDrawingEnumPrefix (name) + value;
+            }
+
             if (transform && ! transform->isIdentity())
                 written.emplace_back ("transform", transformText (*transform));
 
@@ -847,9 +857,9 @@ private:
                 text << ".withStop (" << colorText (stops[i].color) << ", " << numberText (stops[i].delta) << ")";
 
         if (gradient.getSpread() == ColorGradient::Spread::Reflect)
-            text << ".withSpread (reflect)";
+            text << ".withSpread (GradientSpread.reflect)";
         else if (gradient.getSpread() == ColorGradient::Spread::Repeat)
-            text << ".withSpread (repeat)";
+            text << ".withSpread (GradientSpread.repeat)";
 
         if (! gradient.getTransform().isIdentity())
             text << ".withTransform (" << transformText (gradient.getTransform()) << ")";

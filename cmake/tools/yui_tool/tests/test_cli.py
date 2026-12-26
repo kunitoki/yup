@@ -19,9 +19,9 @@ SYNTAX_ERROR = "Component {\n    Slider { id: ; }\n}\n"
 UNKNOWN_TYPE = "Component { Slidr { id: knob; } }\n"
 # The audio components, which are shown with no state when nothing gives them one
 AUDIO = ('Column {\n'
-         '    SpectrumAnalyzer { displayType: lines; minFrequency: 30; maxFrequency: 18000; }\n'
-         '    Spectrogram { colorMap: viridis; }\n'
-         '    CartesianPlane { title: "Response"; xMin: 20; xMax: 20000; xScaleType: logarithmic; }\n'
+         '    SpectrumAnalyzer { displayType: SpectrumDisplay.lines; minFrequency: 30; maxFrequency: 18000; }\n'
+         '    Spectrogram { colorMap: SpectrogramColorMap.viridis; }\n'
+         '    CartesianPlane { title: "Response"; xMin: 20; xMax: 20000; xScaleType: AxisScale.logarithmic; }\n'
          '    AudioView { channelLabelsVisible: false; }\n'
          '    Row {\n'
          '        KMeter { channel: 0; }\n'
@@ -73,8 +73,8 @@ SELECTED = ('Component { width: 200; height: 60;\n'
 # A label whose double click edits a property of a model as text, and a slider whose double click is its own
 EDITED = ('Component { width: 200; height: 60;\n'
           '    Label { id: readout; x: 0; y: 0; width: 200; height: 30; onDoubleClick: edit (keys.octave); }\n'
-          '    Slider { id: dial; x: 0; y: 30; width: 200; height: 30; sliderType: rotaryVerticalDrag; fineDragScale: 0.2; fineDragModifier: command;\n'
-          '             resetModifier: none; defaultValue: 0.5; value <=> keys.level; }\n'
+          '    Slider { id: dial; x: 0; y: 30; width: 200; height: 30; sliderType: SliderType.rotaryVerticalDrag; fineDragScale: 0.2; fineDragModifier: FineDragModifier.command;\n'
+          '             resetModifier: ResetModifier.none; defaultValue: 0.5; value <=> keys.level; }\n'
           '}\n')
 COVERED = ('Component { width: 100; height: 100;\n'
            '    TextButton { id: under; x: 0; y: 0; width: 100; height: 100; onClick: action ("never"); }\n'
@@ -86,7 +86,7 @@ DRAWN = ('drawing Meter {\n'
          '    group { transform: transform.translation (10, 20);\n'
          '        circle { id: dot; center: point (5, 5); radius: 3; fill: #00ff00; }\n    }\n'
          '    repeat i in 0 .. 3 { rect { id: tick; bounds: rect (i * 10, 40, 4, 4); fill: #ffffff; } }\n'
-         '    text { id: caption; bounds: rect (0, 0, 60, 20); text: "Hi"; fill: #ffffff; justification: topLeft; }\n'
+         '    text { id: caption; bounds: rect (0, 0, 60, 20); text: "Hi"; fill: #ffffff; justification: Justification.topLeft; }\n'
          '    rect { bounds: bounds; fill: none; stroke: #ffffff; }\n'
          '}\n\n'
          'style {\n    #meter { drawing: Meter; }\n}\n\n'
@@ -106,7 +106,7 @@ USED = ('palette Signal {\n    colors: #ff0000, #00ff00;\n    background: #ff000
 # A document as it is while it is typed: its last component is not closed, so it does not load
 TYPED = ('import "parts.yui";\n\n'
          'tokens { gap: 8; }\n\n'
-         'palette Ember { mode: dark; colors: #1b1b1e, #ff8800; glow: #ffcc00; }\n\n'
+         'palette Ember { mode: PaletteMode.dark; colors: #1b1b1e, #ff8800; glow: #ffcc00; }\n\n'
          'drawing Knob {\n'
          '    property ring: color = palette.glow;\n'
          '    drawing Cap { circle { center: bounds.center; radius: 4; } }\n'
@@ -116,7 +116,7 @@ TYPED = ('import "parts.yui";\n\n'
          'component Dial : Slider {\n    property caption: string = "Dial";\n    signal turned (amount);\n}\n\n'
          'style {\n    #add, .knob { drawing: Knob; ring: #abc; }\n    .bar { drawing: Bar; }\n}\n\n'
          'Column {\n    id: panel;\n'
-         '    Dial { id: cutoff; sliderType: rotaryVerticalDrag; value <=> params.cutoff; }\n'
+         '    Dial { id: cutoff; sliderType: SliderType.rotaryVerticalDrag; value <=> params.cutoff; }\n'
          '    Dial {\n        id: other;\n        cap\n    }\n'
          '    Slider { wid\n')
 PARTS = 'drawing Bar { rect { bounds: bounds; fill: #ff0000; } }\ncomponent Toolbar : Row { }\n'
@@ -220,7 +220,7 @@ SHADERS = ('shader Crt {\n'
            '    .display { effect: Crt; intensity: 0.8; }\n'
            '}\n\n'
            'Scene3D {\n'
-           '    toneMapping: agx;\n'
+           '    toneMapping: ToneMapping.agx;\n'
            '    Mesh3D {\n'
            '        Material3D { shader: "Hologram"; }\n'
            '    }\n'
@@ -898,8 +898,8 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(fields["dx"], "number")
         self.assertEqual(fields["right"], "boolean")
         self.assertEqual(fields["position"], "point")
-        self.assertEqual(properties["fineDragModifier"]["values"], ["none", "shift", "ctrl", "alt", "command"])
-        self.assertEqual(properties["fineDragModifier"]["default"], "shift")
+        self.assertEqual(properties["fineDragModifier"]["values"], ["FineDragModifier." + key for key in ("none", "shift", "ctrl", "alt", "command")])
+        self.assertEqual(properties["fineDragModifier"]["default"], "FineDragModifier.shift")
         self.assertEqual(properties["resetModifier"]["default"], "alt")
 
         self.assertFalse(types["DocumentWindow"]["instantiable"])
@@ -930,7 +930,7 @@ class YuiToolCliTests(unittest.TestCase):
 
         keyboard = {entry["name"]: entry for entry in types["MidiKeyboard"]["properties"]}
         self.assertEqual(keyboard["lowestVisibleKey"]["type"], "integer")
-        self.assertIn("verticalFacingLeft", keyboard["orientation"]["values"])
+        self.assertIn("KeyboardOrientation.verticalFacingLeft", keyboard["orientation"]["values"])
 
         signals = {entry["name"]: entry for entry in types["PitchWheel"]["signals"]}
         self.assertEqual([argument["name"] for argument in signals["onValueChanged"]["arguments"]], ["value"])
@@ -1028,7 +1028,7 @@ class YuiToolCliTests(unittest.TestCase):
 
         model = {entry["name"]: entry for entry in types["Model3D"]["properties"]}
         self.assertEqual(model["source"]["type"], "string")
-        self.assertIn("agx", {entry["name"]: entry for entry in types["Scene3D"]["properties"]}["toneMapping"]["values"])
+        self.assertIn("ToneMapping.agx", {entry["name"]: entry for entry in types["Scene3D"]["properties"]}["toneMapping"]["values"])
         self.assertEqual({entry["name"]: entry for entry in types["Mesh3D"]["properties"]}["vertices"]["type"], "array")
 
         # A type tells what it is, when it says so
@@ -1499,7 +1499,9 @@ class YuiToolCliTests(unittest.TestCase):
 
         # The value of a property: the drawings declared, or what an enumeration takes
         self.assertTrue({"Knob", "Bar", "none"} <= set(self.labels(".knob { drawing: ")))
-        self.assertIn("rotaryVerticalDrag", self.labels("sliderType: "))
+        self.assertIn("SliderType.rotaryVerticalDrag", self.labels("sliderType: "))
+        self.assertEqual(set(self.labels("palette Ember { mode: ")), {"PaletteMode.light", "PaletteMode.dark"})
+        self.assertEqual(set(self.labels("mode: PaletteMode.")), {"light", "dark"})
 
         # At the top of a file: what it is made of
         self.assertTrue({"import", "style", "Slider"} <= set(self.labels('import "parts.yui";\n')))
@@ -1570,7 +1572,7 @@ class YuiToolCliTests(unittest.TestCase):
                 'component Panel : Column { property active: boolean; Label { visible: root.active; } }\n'
                 'drawing Face { let dialSize: 10; circle { radius: di; cap: ro; fill: palette.accent.withAlpha (1); } }\n'
                 'style { Slider { transition: value 120ms; } }\n'
-                'Column { Dial { id: cutoff; } Label { visible: tr; text: cutoff.caption; }\n'
+                'Column { direction: FlexDirection.column; Dial { id: cutoff; } Label { visible: tr; text: cutoff.caption; }\n'
                 '    Slider { value: scale (cutoff.value, 2); } }\n'
                 '// import "ignored"\n')
         self.write("ui.yui", text)
@@ -1587,7 +1589,8 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertIn("active", labels("root."))
         self.assertTrue({"true", "false"} <= labels("visible: tr"))
         self.assertIn("dialSize", labels("radius: di"))
-        self.assertTrue({"round", "square"} <= labels("cap: ro"))
+        self.assertTrue({"StrokeCap.round", "StrokeCap.square"} <= labels("cap: ro"))
+        self.assertTrue({"row", "column"} <= labels("FlexDirection."))
         self.assertNotIn("dialSize", labels("value: sc"))
         self.assertIn("scale", labels("value: sc"))
         self.assertIn("withAlpha", labels("palette.accent.w"))
@@ -1652,7 +1655,7 @@ class YuiToolCliTests(unittest.TestCase):
 
         told = self.ask("hover", "ui.yui", "--at", self.place(TYPED, "id: cutoff; sliderType", 1))
         self.assertEqual(told["code"], "sliderType: enumeration")
-        self.assertIn("rotaryVerticalDrag", told["values"])
+        self.assertIn("SliderType.rotaryVerticalDrag", told["values"])
         self.assertEqual(told["range"], [28, 24, 28, 34])
 
         # Only what a statement starts with is one
@@ -1703,7 +1706,7 @@ class YuiToolCliTests(unittest.TestCase):
                     '    Slider { onDrag: (e) => { action ("moved", e.); } }\n'
                     '    Slider { onValueChanged: (v) => action ("a", v.); }\n'
                     '    Slider { onPress: (e) => { } }\n'
-                    '    Component { onKeyPress: root.moveFocus ("next"); }\n'
+                    '    Component { onKeyPress: root.moveFocus (FocusMove.next); }\n'
                     '}\n')
         self.write("handlers.yui", handlers)
 
@@ -1724,6 +1727,8 @@ class YuiToolCliTests(unittest.TestCase):
         # In the block of a handler: what it can call
         self.assertTrue({"action", "set", "take", "drag", "if"} <= set(labels("(e) => { }", 2)))
         self.assertTrue({"focus", "moveFocus"} <= set(labels("onKeyPress: root.")))
+        self.assertTrue({"FocusMove.first", "FocusMove.last"} <= set(labels("moveFocus (")))
+        self.assertEqual(set(labels("moveFocus (FocusMove.")), {"first", "last", "next", "previous", "left", "right", "up", "down"})
 
     def test_complete_tells_the_shaders_and_what_they_take(self):
         self.write("fx.yui", SHADERS)
@@ -1770,11 +1775,11 @@ class YuiToolCliTests(unittest.TestCase):
         labels = {item["label"]: item for item in ask("complete", "Scene3D {\n")["items"]}
         self.assertEqual((labels["Mesh3D"]["kind"], labels["background"]["kind"], labels["background"]["detail"]), ("type", "property", "color"))
         self.assertTrue({"Camera3D", "Light3D", "Model3D", "Node3D", "Material3D", "toneMapping"} <= set(labels))
-        self.assertIn("agx", {item["label"] for item in ask("complete", "toneMapping: ")["items"]})
+        self.assertIn("ToneMapping.agx", {item["label"] for item in ask("complete", "toneMapping: ")["items"]})
 
         told = ask("hover", "    toneMapping", 1)
         self.assertEqual(told["code"], "toneMapping: enumeration")
-        self.assertIn("agx", told["values"])
+        self.assertIn("ToneMapping.agx", told["values"])
 
         # A type that tells what it is tells it where it is offered, and where a component of it starts
         self.assertIn("Node3D", labels["Mesh3D"]["documentation"])

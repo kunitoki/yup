@@ -645,6 +645,19 @@ TEST_F (CompiledExpressionTests, EnumValues)
     EXPECT_EQ (&ExpressionType::floatType(), resultType ("fill * 2"));
 }
 
+TEST_F (CompiledExpressionTests, QualifiedEnumsRequireThePrefixEvenWhenTheOutputTypeIsKnown)
+{
+    enum class Cap { round, square };
+    context.requireQualifiedEnumValues();
+    context.addEnum<Cap> ("cap", { { "round", Cap::round }, { "square", Cap::square } });
+    context.declareOutput<Cap> ("strokeCap");
+
+    EXPECT_TRUE (compile ("strokeCap = n > 0 ? Cap.round : Cap.square").getOutput<Cap> ("strokeCap").wasOk());
+    EXPECT_TRUE (compileError ("strokeCap = round").contains ("Cap.round"));
+    EXPECT_TRUE (compileError ("strokeCap = Join.round").isNotEmpty());
+    EXPECT_DOUBLE_EQ (2.0, (double) evaluate ("round (1.6)"));
+}
+
 TEST_F (CompiledExpressionTests, Arrays)
 {
     const float data[] = { 1.0f, 2.0f, 4.0f };

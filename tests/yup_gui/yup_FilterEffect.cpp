@@ -231,8 +231,8 @@ TEST_F (FilterEffectTests, StyleContextAppliesFilterWithoutOverwritingCustomComp
     root.setComponentEffect (userEffect);
 
     attachStyle (root, R"yui(
-        palette Dark { colors: "#101010-#eeeeee"; mode: dark; accent: #3388ff; }
-        palette Warm { colors: "#f0f0f0-#202020"; mode: light; accent: #ff8833; }
+        palette Dark { colors: "#101010-#eeeeee"; mode: PaletteMode.dark; accent: #3388ff; }
+        palette Warm { colors: "#f0f0f0-#202020"; mode: PaletteMode.light; accent: #ff8833; }
         style {
             #root { palette: Dark; }
             #root.filtered {
@@ -304,7 +304,7 @@ TEST_F (FilterEffectTests, StripsCommentsInDirectAndStylesheetFilters)
     knob.setValue (0.5, dontSendNotification);
 
     attachStyle (knob, R"yui(
-        palette Dark { colors: "#101010-#eeeeee"; mode: dark; accent: #3388ff; }
+        palette Dark { colors: "#101010-#eeeeee"; mode: PaletteMode.dark; accent: #3388ff; }
         style {
             Slider.knob {
                 palette: Dark;

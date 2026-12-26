@@ -12,8 +12,8 @@ component Strip : Row {
 Column {
     gap: 8;
 
-    Strip { name: "start";        justify: start; }
-    Strip { name: "center";       justify: center; }
-    Strip { name: "end";          justify: end; }
-    Strip { name: "spaceBetween"; justify: spaceBetween; }
+    Strip { name: "start";        justify: LayoutJustification.start; }
+    Strip { name: "center";       justify: LayoutJustification.center; }
+    Strip { name: "end";          justify: LayoutJustification.end; }
+    Strip { name: "spaceBetween"; justify: LayoutJustification.spaceBetween; }
 }

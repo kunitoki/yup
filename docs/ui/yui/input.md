@@ -10,7 +10,7 @@ component Knob : Component {
     property value: number = 0.5;
 
     drawing: KnobFace;
-    hitShape: ellipse;
+    hitShape: HitShape.ellipse;
     wantsKeyboardFocus: true;
 
     Menu {
@@ -90,9 +90,9 @@ Row {
     TextButton { text: "Start"; tabStop: false; onClick: field.focus (); }
     Row {
         id: panel;
-        focusDirection: rtl;
+        focusDirection: FocusDirection.rtl;
         TextEditor { text: "Third"; }
-        TextEditor { id: field; text: "First"; focusOrder: 1; onReturnKey: panel.moveFocus ("next"); }
+        TextEditor { id: field; text: "First"; focusOrder: 1; onReturnKey: panel.moveFocus (FocusMove.next); }
         TextEditor { text: "Second"; }
     }
 }
@@ -106,14 +106,21 @@ remaining fields in right-to-left order.
 |---|---|
 | `tabStop` | Defaults to `true`. Set it to `false` to skip this component, not its children. Clicks and direct requests can still focus it. It must want keyboard focus either way. |
 | `focusOrder` | Positive integers come first among siblings, lowest first. Equal priorities and the remaining siblings (`0`) follow visual order, row by row. |
-| `focusDirection` | Reading order for children: `inherit` (default), `ltr` or `rtl`. The root starts left to right. |
+| `focusDirection` | Reading order for children: `FocusDirection.inherit` (default), `FocusDirection.ltr` or `FocusDirection.rtl`. The root starts left to right. |
 | `focusGroup` | `true` makes the subtree one Tab stop. It remembers its last focused member, otherwise entering at the first or last member according to direction. Use arrows inside and Tab to leave. |
 | `spatialNavigation` | `true` enables unmodified arrows between controls without grouping their Tab stops. Groups already do this. Left and right stay physical in either reading order. |
 
-In handlers, `field.focus ()` requests focus directly. `panel.moveFocus ("next")`
-moves from the focused control inside `panel`, or enters the panel if focus
-is outside. Use a literal `"next"`, `"previous"`, `"left"`, `"right"`, `"up"`
-or `"down"`. Neither call replaces `take ()` or `pass ()`.
+Use `field.focus ()` to focus that exact control. For navigation, pass a
+qualified enum value to `panel.moveFocus (FocusMove.next)`, not `next` or `"next"`.
+
+- `FocusMove.first` and `FocusMove.last` jump to the first or last Tab stop
+  inside the panel, even when focus is already inside. Groups remember their last member.
+- `FocusMove.next` and `FocusMove.previous` follow Tab order from the focused
+  control. If focus is outside the panel they enter at the first or last stop.
+- `FocusMove.left`, `FocusMove.right`, `FocusMove.up` and `FocusMove.down`
+  move from a focused control in the given physical direction without wrapping.
+
+Neither call replaces `take ()` or `pass ()`.
 
 Read `focused` in a drawing, or use the [style selectors](styles.md#selectors)
 `:focus` on a control and `:focus-within` on its container. C++ and `.yui`
@@ -220,16 +227,16 @@ onPress: drag (root.value, clamp (start - dy * (shift ? 0.0005 : 0.005), 0, 1));
 
 | Value | The pointer is taken |
 |---|---|
-| `bounds` | Anywhere in the bounds, the default |
-| `ellipse` | In the ellipse fitting the bounds |
-| `drawing` | Where the shapes of the [drawing](drawing.md) of the component are painted |
-| `none` | Nowhere: the pointer goes to what is behind the component, or to what holds it |
+| `HitShape.bounds` | Anywhere in the bounds, the default |
+| `HitShape.ellipse` | In the ellipse fitting the bounds |
+| `HitShape.drawing` | Where the shapes of the [drawing](drawing.md) of the component are painted |
+| `HitShape.none` | Nowhere: the pointer goes to what is behind the component, or to what holds it |
 
 ```yui
 style {
-    .knob  { hitShape: ellipse; }
-    .gauge { drawing: Gauge; hitShape: drawing; }
-    .label { hitShape: none; }
+    .knob  { hitShape: HitShape.ellipse; }
+    .gauge { drawing: Gauge; hitShape: HitShape.drawing; }
+    .label { hitShape: HitShape.none; }
 }
 ```
 

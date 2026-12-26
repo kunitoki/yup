@@ -100,7 +100,7 @@ const ComponentTypeInfo& TreeView::getClassTypeInfo()
                                        { "multiple", ListBox::SelectionMode::multiple } },
                                      &TreeView::getSelectionMode,
                                      &TreeView::setSelectionMode,
-                                     "How many items can be selected at once.")
+                                     "How many items can be selected at once.", "TreeSelectionMode")
                                  .signal ("onSelectionChanged", &TreeView::onSelectionChanged, "Emitted when the selected items change.")
                                  .childAttacher ([] (Component& parent, Component& child)
                                  {

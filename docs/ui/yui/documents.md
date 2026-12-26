@@ -13,7 +13,7 @@ component LabeledKnob : Column {
     property alias value <=> knob.value;
     signal onChanged (value: number);
 
-    Slider { id: knob; sliderType: rotaryVerticalDrag; flexGrow: 1; onValueChanged: root.onChanged (value); }
+    Slider { id: knob; sliderType: SliderType.rotaryVerticalDrag; flexGrow: 1; onValueChanged: root.onChanged (value); }
     Label  { text: root.label; preferredHeight: 24; }
 }
 
@@ -392,7 +392,7 @@ Slider     { onValueChanged: (v) => if (v > 0.9) action ("hot"); else action ("f
   so a host records it and it is undone in one step.
 - `edit (element.property)` opens a text editor to type the value of a
   property, see [Editing a value as text](#editing-a-value-as-text).
-- `field.focus ()` and `panel.moveFocus ("next")` move the
+- `field.focus ()` and `panel.moveFocus (FocusMove.next)` move the
   [keyboard focus](input.md#keyboard-navigation).
 - `root.signal (arguments...)` or `id.signal (...)` emits a signal declared by
   a `component` block, converting the arguments to the types it declares.
@@ -585,7 +585,7 @@ machine job {
 }
 
 style {
-    :root[job=busy] #lamp { animation: pulse 400ms easeInOut 2 alternate; }
+    :root[job=busy] #lamp { animation: pulse 400ms easeInOut 2 AnimationDirection.alternate; }
     @keyframes pulse { from { opacity: 0.4; } to { opacity: 1; } }
 }
 
@@ -718,7 +718,7 @@ component Knob : Column {
     property alias value <=> dial.value;
 
     Label  { text: root.label; onDoubleClick: readout.edit (dial.value); }
-    Slider { id: dial; sliderType: rotaryVerticalDrag;
+    Slider { id: dial; sliderType: SliderType.rotaryVerticalDrag;
              onDoubleClick: readout.edit (dial.value, dial.value * root.scale, input / root.scale); }
     Label  { id: readout; text: format ("%.0f", dial.value * root.scale); onDoubleClick: edit (dial.value); }
 }
@@ -786,8 +786,8 @@ double click no longer does on a slider with an `onDoubleClick` handler. With
 goes on past the edges of the screen:
 
 ```yui
-Slider { sliderType: rotaryVerticalDrag; dragSensitivity: 0.3; fineDragScale: 0.1; fineDragModifier: shift;
-         resetModifier: alt; defaultValue: 0.5; unboundedDrag: true; }
+Slider { sliderType: SliderType.rotaryVerticalDrag; dragSensitivity: 0.3; fineDragScale: 0.1; fineDragModifier: FineDragModifier.shift;
+         resetModifier: ResetModifier.alt; defaultValue: 0.5; unboundedDrag: true; }
 ```
 
 ## Setting up components from C++
@@ -837,7 +837,7 @@ document.setInitializer<SpectrumAnalyzerComponent> ("output", [this] (SpectrumAn
 ```yui
 Row {
     SpectrumAnalyzer { id: input; }
-    SpectrumAnalyzer { id: output; displayType: lines; }
+    SpectrumAnalyzer { id: output; displayType: SpectrumDisplay.lines; }
 }
 ```
 
@@ -1000,7 +1000,7 @@ it:
 Column {
     gap: 10;
 
-    Slider { id: steps; sliderType: incDecButtons; minimum: 1; maximum: 8; interval: 1; value: 6; preferredHeight: 28; }
+    Slider { id: steps; sliderType: SliderType.incDecButtons; minimum: 1; maximum: 8; interval: 1; value: 6; preferredHeight: 28; }
 
     Row {
         gap: 4; flexGrow: 1;
@@ -1231,7 +1231,7 @@ wheel, and a drag up or down between the buttons, change it as on other
 sliders:
 
 ```yui
-Slider { sliderType: incDecButtons; minimum: 1; maximum: 16; interval: 1; value <=> seq.length; }
+Slider { sliderType: SliderType.incDecButtons; minimum: 1; maximum: 16; interval: 1; value <=> seq.length; }
 ```
 
 Both in a row, with no model:
@@ -1244,7 +1244,7 @@ Row {
     ToggleButton { text: "STEP"; radioGroup: 1; flexGrow: 1; }
     ToggleButton { text: "ENV";  radioGroup: 1; flexGrow: 1; }
 
-    Slider { sliderType: incDecButtons; minimum: 1; maximum: 16; interval: 1; value: 8; preferredWidth: 150; }
+    Slider { sliderType: SliderType.incDecButtons; minimum: 1; maximum: 16; interval: 1; value: 8; preferredWidth: 150; }
 }
 ```
 

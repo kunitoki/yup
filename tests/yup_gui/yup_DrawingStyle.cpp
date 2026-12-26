@@ -190,8 +190,8 @@ protected:
 
             layer {
                 opacity: 0.8;
-                arc { id: track; center: bounds.center; radius: r - 2; from: a0; to: a1; stroke: trackColor; strokeWidth: 3; cap: round; }
-                arc { id: value; center: bounds.center; radius: r - 2; from: a0; to: av; stroke: thumbColor; strokeWidth: 3; cap: round; }
+                arc { id: track; center: bounds.center; radius: r - 2; from: a0; to: a1; stroke: trackColor; strokeWidth: 3; cap: StrokeCap.round; }
+                arc { id: value; center: bounds.center; radius: r - 2; from: a0; to: av; stroke: thumbColor; strokeWidth: 3; cap: StrokeCap.round; }
 
                 repeat i in 0 .. 11 {
                     line { from: polar (bounds.center, r * 0.6, lerp (a0, a1, i / 10.0));
@@ -205,7 +205,7 @@ protected:
                 rect { bounds: rect (bounds.center.x - 1, 4, 2, r * 0.5); fill: thumbColor; cornerRadius: 1; }
             }
 
-            text { bounds: bounds.reduced (r * 0.5); text: format ("%.2f", value); fill: thumbColor; justification: center; }
+            text { bounds: bounds.reduced (r * 0.5); text: format ("%.2f", value); fill: thumbColor; justification: Justification.center; }
         })yui";
 
     ApplicationTheme::Ptr theme;
@@ -533,26 +533,26 @@ TEST_F (DrawingStyleTest, CompilesAndPaintsDashedStrokesClipLayerMasksImagesAndS
             }
             layer {
                 opacity: 0.9;
-                blend: screen;
+                blend: BlendMode.screen;
                 mask: rect (4, 4, 40, 40);
-                maskMode: alpha;
+                maskMode: LayerMaskMode.alpha;
                 rect { bounds: bounds; fill: #ff4422; }
                 mask {
-                    mode: luminance;
+                    mode: LayerMaskMode.luminance;
                     circle { center: bounds.center; radius: 16; fill: #ffffff; }
                 }
             }
             image {
                 bounds: rect (2, 2, 12, 12);
                 source: ")yui") + redPixelPng + R"yui(";
-                fitting: scaleToFit;
-                justification: center;
+                fitting: ContentFit.scaleToFit;
+                justification: Justification.center;
                 opacity: 0.85;
             }
             svg {
                 bounds: rect (16, 16, 16, 16);
                 data: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='#00ff88'/></svg>";
-                fitting: scaleToFit;
+                fitting: ContentFit.scaleToFit;
             }
         }
     )yui");
@@ -634,7 +634,7 @@ TEST_F (DrawingStyleLanguageTest, TextLimitsAreLocalExpressions)
     EXPECT_EQ (createYuiError (R"yui(
         drawing {
             repeat i in 0 .. 2 {
-                text { anchor: bounds.center; text: "abcdef"; maxLength: i + 2; maxWidth: bounds.width; ellipsis: enabled ? start : middle; }
+                text { anchor: bounds.center; text: "abcdef"; maxLength: i + 2; maxWidth: bounds.width; ellipsis: enabled ? TextEllipsis.start : TextEllipsis.middle; }
             }
         })yui"), String());
     EXPECT_TRUE (createYuiError (R"(drawing { text { bounds: bounds; text: "a"; ellipsis: left; } })").contains (".ellipsis:"));
@@ -693,16 +693,16 @@ TEST_F (DrawingStyleLanguageTest, MapsAViewBoxToTheBoundsAndToViewports)
     EXPECT_EQ (createYuiError (R"yui(
         drawing {
             viewBox: rect (0, 0, 24, 24);
-            fitting: scaleToFill;
-            justification: topLeft;
+            fitting: ContentFit.scaleToFill;
+            justification: Justification.topLeft;
             circle { center: bounds.center; radius: bounds.width / 2; fill: trackColor; }
-            viewport { bounds: rect (0, 0, 8, 8); viewBox: rect (0, 0, 100, 100); fitting: fill;
+            viewport { bounds: rect (0, 0, 8, 8); viewBox: rect (0, 0, 100, 100); fitting: ContentFit.fill;
                        rect { bounds: bounds.reduced (10); fill: thumbColor; } }
             viewport { rect { bounds: bounds; fill: thumbColor; } }
         })yui"),
                String());
 
-    EXPECT_EQ (createYuiError ("drawing { fitting: fill; }"), "drawing.fitting: needs a 'viewBox' to fit in the bounds");
+    EXPECT_EQ (createYuiError ("drawing { fitting: ContentFit.fill; }"), "drawing.fitting: needs a 'viewBox' to fit in the bounds");
     EXPECT_TRUE (createYuiError ("drawing { viewBox: 4; }").startsWith ("drawing.viewBox: "));
 }
 
@@ -712,8 +712,8 @@ TEST_F (DrawingStyleLanguageTest, GroupsSetThePaintOfTheShapesInsideThem)
         drawing {
             let accent: trackColor;
             group {
-                color: accent; fill: currentColor; fillOpacity: 0.5; stroke: thumbColor; strokeWidth: 2; dash: "4, 2"; cap: round;
-                opacity: 0.8; blend: screen; font: defaultFont.withHeight (10); textAnchor: middle; letterSpacing: 1;
+                color: accent; fill: currentColor; fillOpacity: 0.5; stroke: thumbColor; strokeWidth: 2; dash: "4, 2"; cap: StrokeCap.round;
+                opacity: 0.8; blend: BlendMode.screen; font: defaultFont.withHeight (10); textAnchor: TextAnchor.middle; letterSpacing: 1;
 
                 rect { bounds: bounds; }
                 circle { center: bounds.center; radius: 4; fill: none; }
@@ -735,7 +735,7 @@ TEST_F (DrawingStyleLanguageTest, ObjectBoundsIsOnlyReadByThePaintOfShapes)
 {
     EXPECT_EQ (createYuiError (R"yui(
         drawing {
-            let sky: linearGradient (#48f, point (0, 0), #fff, point (0, 1)).withSpread (reflect);
+            let sky: linearGradient (#48f, point (0, 0), #fff, point (0, 1)).withSpread (GradientSpread.reflect);
             group {
                 fillGradient: sky.mappedTo (objectBounds);
                 rect { bounds: bounds; }
@@ -756,7 +756,7 @@ TEST_F (DrawingStyleLanguageTest, ObjectBoundsIsOnlyReadByThePaintOfShapes)
 
     // A text placed from an anchor has the bounds its font lays it out in, whatever places it
     EXPECT_EQ (createYuiError ("drawing { text { anchor: bounds.center; text: \"a\"; fill: objectBounds.width > 4 ? #f00 : #00f; } }"), String());
-    EXPECT_EQ (createYuiError ("drawing { group { fill: objectBounds.width > 4 ? #f00 : #00f; text { anchor: bounds.center; text: \"a\"; textAnchor: enabled ? middle : end; letterSpacing: 1; font: defaultFont.withHeight (9); } } }"), String());
+    EXPECT_EQ (createYuiError ("drawing { group { fill: objectBounds.width > 4 ? #f00 : #00f; text { anchor: bounds.center; text: \"a\"; textAnchor: enabled ? TextAnchor.middle : TextAnchor.end; letterSpacing: 1; font: defaultFont.withHeight (9); } } }"), String());
 }
 
 TEST_F (DrawingStyleLanguageTest, UsePaintsDrawingsDefinedInsideOrFoundByName)
@@ -886,9 +886,9 @@ TEST_F (DrawingStyleLanguageTest, PatternsAndMarkersAreReferredToByName)
 {
     EXPECT_EQ (createYuiError (R"yui(
         drawing {
-            pattern Dots { tile: rect (0, 0, 4, 4); viewBox: rect (0, 0, 8, 8); fitting: fill; transform: transform.rotation (pi / 4);
+            pattern Dots { tile: rect (0, 0, 4, 4); viewBox: rect (0, 0, 8, 8); fitting: ContentFit.fill; transform: transform.rotation (pi / 4);
                            circle { center: bounds.center; radius: 2; fill: trackColor; } }
-            marker Arrow { size: size (6, 6); ref: point (3, 3); viewBox: rect (0, 0, 6, 6); orient: autoStartReverse; units: userSpace;
+            marker Arrow { size: size (6, 6); ref: point (3, 3); viewBox: rect (0, 0, 6, 6); orient: MarkerOrientation.autoStartReverse; units: MarkerUnits.userSpace;
                            path { data: "M 0 0 L 6 3 L 0 6 Z"; fill: thumbColor; } }
             marker Dot { orient: 45deg; circle { center: bounds.center; radius: 1; } }
 
@@ -907,7 +907,7 @@ TEST_F (DrawingStyleLanguageTest, PatternsAndMarkersAreReferredToByName)
     EXPECT_EQ (createYuiError ("drawing { rect { bounds: bounds; markerEnd: Arrow; } }"), "drawing/rect[0]: unknown property 'markerEnd'");
     EXPECT_EQ (createYuiError ("drawing { pattern Dots {} }"), "drawing/pattern[0]: missing the required property 'tile'");
     EXPECT_EQ (createYuiError ("drawing { pattern Dots { tile: bounds; } pattern Dots { tile: bounds; } }"), "drawing/pattern[1].name: the pattern 'Dots' is already defined");
-    EXPECT_EQ (createYuiError ("drawing { marker Arrow { units: pixels; } }"), "drawing/marker[0].units: expected 'strokeWidth' or 'userSpace'");
+    EXPECT_EQ (createYuiError ("drawing { marker Arrow { units: pixels; } }"), "drawing/marker[0].units: expected 'MarkerUnits.strokeWidth' or 'MarkerUnits.userSpace'");
 
     // A repeat whose shapes have markers is drawn turn after turn, as the ones holding containers are
     EXPECT_EQ (createYuiError ("drawing { marker Arrow {} repeat i in 0 .. 2 { line { from: point (i, 0); to: point (i, 8); markerEnd: Arrow; } } }"), String());
@@ -949,12 +949,12 @@ TEST_F (DrawingStyleLanguageTest, DrawsLayersThroughTheFilterTheyHold)
                     blur { deviation: 2 * amount; }
                     offset { offset: point (1, amount); result: moved; }
                     flood { color: palette.accent; result: tinted; }
-                    composite { in: tinted; in2: moved; operator: arithmetic; k1: 1; k2: 0.5; }
-                    blend { in: source; in2: fat; mode: multiply; }
+                    composite { in: tinted; in2: moved; operator: CompositeOperator.arithmetic; k1: 1; k2: 0.5; }
+                    blend { in: source; in2: fat; mode: BlendMode.multiply; }
                     colorMatrix { saturate: amount; }
                     colorMatrix { matrix: "1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"; }
                     lighting { scale: 2; constant: 1; specular: true; exponent: 4; color: #ffffff; position: point (10, 10); height: 5; }
-                    displacement { in2: moved; scale: 3; xChannel: red; yChannel: green; }
+                    displacement { in2: moved; scale: 3; xChannel: ColorChannel.red; yChannel: ColorChannel.green; }
                     dropShadow { offset: point (2, 2); deviation: 1; color: #000000; }
                 }
                 rect { bounds: rect (4, 4, 12, 12); fill: #ff0000; }
@@ -966,7 +966,7 @@ TEST_F (DrawingStyleLanguageTest, DrawsLayersThroughTheFilterTheyHold)
     EXPECT_TRUE (createYuiError ("drawing { layer { filter { rect { bounds: bounds; } } } }").contains ("is made of blur"));
     EXPECT_TRUE (createYuiError ("drawing { layer { filter { blur { radius: 2; } } } }").contains ("unknown property 'radius'"));
     EXPECT_TRUE (createYuiError ("drawing { layer { filter { offset { offset: 2; } } } }").contains ("expected a point"));
-    EXPECT_TRUE (createYuiError ("drawing { layer { filter { composite { operator: under; } } } }").contains ("expected over, in, out"));
+    EXPECT_TRUE (createYuiError ("drawing { layer { filter { composite { operator: under; } } } }").contains ("expected CompositeOperator.over, CompositeOperator.in, CompositeOperator.out"));
     EXPECT_TRUE (createYuiError ("drawing { layer { filter { morphology { radius: 1; dilate: maybe; } } } }").contains ("expected true or false"));
     EXPECT_TRUE (createYuiError ("drawing { layer { filter { colorMatrix { matrix: \"1 0 0\"; } } } }").contains ("20 numbers"));
     EXPECT_TRUE (createYuiError ("drawing { layer { filter { blur { deviation: 1; } } filter { blur { deviation: 1; } } } }").contains ("a single 'filter'"));
@@ -981,8 +981,8 @@ TEST_F (DrawingStyleLanguageTest, PlacesTextFromAnAnchorAndRoundsRectanglesEllip
     auto style = DrawingStyle::create (slider, parseYuiDrawing (R"yui(
         drawing {
             rect { bounds: bounds; cornerSize: size (12, 4); fill: trackColor; }
-            text { anchor: point (24, 30); text: format ("%.2f", value); textAnchor: middle; letterSpacing: 0.5; font: defaultFont.withHeight (12); fill: thumbColor; stroke: trackColor; }
-            text { anchor: bounds.center; text: "end"; textAnchor: end; }
+            text { anchor: point (24, 30); text: format ("%.2f", value); textAnchor: TextAnchor.middle; letterSpacing: 0.5; font: defaultFont.withHeight (12); fill: thumbColor; stroke: trackColor; }
+            text { anchor: bounds.center; text: "end"; textAnchor: TextAnchor.end; }
         })yui"));
     ASSERT_TRUE (style.wasOk()) << style.getErrorMessage();
 
@@ -990,8 +990,8 @@ TEST_F (DrawingStyleLanguageTest, PlacesTextFromAnAnchorAndRoundsRectanglesEllip
 
     EXPECT_EQ (createYuiError ("drawing { text { bounds: bounds; anchor: bounds.center; text: \"a\"; } }"), "drawing/text[0]: specify either 'bounds' or 'anchor', not both");
     EXPECT_EQ (createYuiError ("drawing { text { text: \"a\"; } }"), "drawing/text[0]: missing the required property 'bounds'");
-    EXPECT_EQ (createYuiError ("drawing { text { bounds: bounds; text: \"a\"; textAnchor: middle; } }"), "drawing/text[0]: unknown property 'textAnchor'");
-    EXPECT_EQ (createYuiError ("drawing { text { anchor: bounds.center; text: \"a\"; justification: center; } }"), "drawing/text[0]: unknown property 'justification'");
+    EXPECT_EQ (createYuiError ("drawing { text { bounds: bounds; text: \"a\"; textAnchor: TextAnchor.middle; } }"), "drawing/text[0]: unknown property 'textAnchor'");
+    EXPECT_EQ (createYuiError ("drawing { text { anchor: bounds.center; text: \"a\"; justification: Justification.center; } }"), "drawing/text[0]: unknown property 'justification'");
 }
 
 TEST_F (DrawingStyleLanguageTest, PaintsEveryNewElementHeadless)
@@ -1017,11 +1017,11 @@ TEST_F (DrawingStyleLanguageTest, PaintsEveryNewElementHeadless)
 
                 clip {
                     clipPath { circle { center: point (12, 12); radius: 8; } rect { bounds: rect (0, 0, 12, 24); } }
-                    layer { opacity: 0.5; mask: rect (0, 0, 12, 12); rect { bounds: bounds; fillGradient: linearGradient (#f00, point (0, 0), #00f, point (0.25, 0)).withSpread (repeat).mappedTo (objectBounds); } }
+                    layer { opacity: 0.5; mask: rect (0, 0, 12, 12); rect { bounds: bounds; fillGradient: linearGradient (#f00, point (0, 0), #00f, point (0.25, 0)).withSpread (GradientSpread.repeat).mappedTo (objectBounds); } }
                 }
 
-                viewport { bounds: rect (0, 0, 8, 8); viewBox: rect (0, 0, 100, 100); fitting: scaleToFill; circle { center: bounds.center; radius: 40; } }
-                text { anchor: point (12, 20); textAnchor: middle; text: "yup"; }
+                viewport { bounds: rect (0, 0, 8, 8); viewBox: rect (0, 0, 100, 100); fitting: ContentFit.scaleToFill; circle { center: bounds.center; radius: 40; } }
+                text { anchor: point (12, 20); textAnchor: TextAnchor.middle; text: "yup"; }
             }
         })yui"));
     ASSERT_TRUE (style.wasOk()) << style.getErrorMessage();
@@ -1186,7 +1186,7 @@ TEST_F (DrawingStyleGpuTest, ClipsShapesMasksLayersAndRendersInlineSvg)
             layer {
                 rect { bounds: bounds; fill: #ff0000; }
                 mask {
-                    mode: alpha;
+                    mode: LayerMaskMode.alpha;
                     rect { bounds: rect (6, 6, 4, 4); fill: #ffffff; }
                 }
             }
@@ -1347,7 +1347,7 @@ TEST_F (DrawingStyleGpuTest, GradientsFollowTheBoundsOfTheShapeAndRepeat)
     const auto image = render (R"yui(
         drawing {
             group {
-                fillGradient: linearGradient (#ff0000, point (0, 0), #0000ff, point (0.5, 0)).withSpread (repeat).mappedTo (objectBounds);
+                fillGradient: linearGradient (#ff0000, point (0, 0), #0000ff, point (0.5, 0)).withSpread (GradientSpread.repeat).mappedTo (objectBounds);
                 rect { bounds: rect (0, 0, 16, 8); }
                 rect { bounds: rect (8, 8, 8, 8); }
             }
@@ -1454,8 +1454,8 @@ TEST_F (DrawingStyleGpuTest, MarkersAreDrawnAtTheVerticesOfShapes)
 {
     const auto image = render (R"yui(
         drawing {
-            marker Square { size: size (4, 4); ref: point (2, 2); units: userSpace; rect { bounds: bounds; fill: #ff0000; } }
-            marker Bar { size: size (2, 6); ref: point (1, 3); units: userSpace; orient: 0; rect { bounds: bounds; fill: #00ff00; } }
+            marker Square { size: size (4, 4); ref: point (2, 2); units: MarkerUnits.userSpace; rect { bounds: bounds; fill: #ff0000; } }
+            marker Bar { size: size (2, 6); ref: point (1, 3); units: MarkerUnits.userSpace; orient: 0; rect { bounds: bounds; fill: #00ff00; } }
 
             path { data: "M 3 3 L 3 12 L 12 12"; fill: none; stroke: #0000ff; strokeWidth: 2; markerStart: Square; markerMid: Bar; markerEnd: Square; }
         })yui");
@@ -1651,7 +1651,7 @@ TEST_F (DrawingStyleGpuTest, PatternsAndMarkersDefinedInARepeatReadItsIndex)
         drawing {
             repeat i in 0 .. 2 {
                 pattern Tone { tile: rect (0, 0, 4, 4); rect { bounds: bounds; fill: i == 0 ? #ff0000 : #0000ff; } }
-                marker Dot { size: size (4, 4); ref: point (2, 2); units: userSpace; rect { bounds: bounds; fill: i == 0 ? #00ff00 : #ffffff; } }
+                marker Dot { size: size (4, 4); ref: point (2, 2); units: MarkerUnits.userSpace; rect { bounds: bounds; fill: i == 0 ? #00ff00 : #ffffff; } }
 
                 rect { bounds: rect (i * 8, 0, 8, 8); fillPattern: Tone; }
                 line { from: point (i * 8 + 1, 12); to: point (i * 8 + 5, 12); stroke: #ff00ff; strokeWidth: 2; markerEnd: Dot; }
@@ -1672,7 +1672,7 @@ TEST_F (DrawingStyleGpuTest, TheShapesOfARepeatAreDrawnWithTheirMarkers)
     // The lines name their marker, or take the one the group around the repeat sets
     const auto image = render (R"yui(
         drawing {
-            marker Dot { size: size (4, 4); ref: point (2, 2); units: userSpace; rect { bounds: bounds; fill: #ff0000; } }
+            marker Dot { size: size (4, 4); ref: point (2, 2); units: MarkerUnits.userSpace; rect { bounds: bounds; fill: #ff0000; } }
 
             repeat i in 0 .. 2 {
                 line { from: point (2, 3 + i * 4); to: point (6, 3 + i * 4); stroke: #0000ff; strokeWidth: 2; markerEnd: Dot; }
@@ -1702,7 +1702,7 @@ TEST_F (DrawingStyleGpuTest, AFilteredLayerInARepeatFollowsTheMarkersOfItsTurn)
     const auto image = render (R"yui(
         drawing {
             repeat i in 0 .. 2 {
-                marker Dot { size: size (4, 4); ref: point (2, 2); units: userSpace; rect { bounds: bounds; fill: i == 0 ? #ff0000 : #00ff00; } }
+                marker Dot { size: size (4, 4); ref: point (2, 2); units: MarkerUnits.userSpace; rect { bounds: bounds; fill: i == 0 ? #ff0000 : #00ff00; } }
 
                 group {
                     transform: transform.translation (0, i * 8);
@@ -1767,10 +1767,10 @@ TEST_F (DrawingStyleGpuTest, ATextClipsToItsGlyphsAndPaintsWithItsBounds)
     // The bounds a text placed from an anchor paints with are the ones its font tells for what places it
     const auto painted = renderWide (R"yui(
         drawing {
-            let placed: defaultFont.textBounds ("abcd", point (32, 40), textAnchor.middle, 1);
+            let placed: defaultFont.textBounds ("abcd", point (32, 40), TextAnchor.middle, 1);
 
             text {
-                anchor: point (32, 40); text: "abcdefgh"; maxLength: 4; textAnchor: middle; letterSpacing: 1;
+                anchor: point (32, 40); text: "abcdefgh"; maxLength: 4; textAnchor: TextAnchor.middle; letterSpacing: 1;
                 fill: objectBounds == placed ? #00ff00 : #0000ff;
             }
         })yui");
@@ -1811,16 +1811,16 @@ TEST_F (DrawingStyleGpuTest, TextLimitsMatchLiteralLabels)
 
     const auto marker = String::charToString (0x2026);
     check ("abcdef", "maxLength: 4.9;", "abcd");
-    check ("abcdef", "maxLength: 4; ellipsis: start;", marker + "def");
-    check ("abcdef", "maxLength: 4; ellipsis: middle;", "ab" + marker + "f");
-    check ("abcdef", "maxLength: 4; ellipsis: end;", "abc" + marker);
-    check ("abcdef", "maxLength: 1; ellipsis: end;", marker);
+    check ("abcdef", "maxLength: 4; ellipsis: TextEllipsis.start;", marker + "def");
+    check ("abcdef", "maxLength: 4; ellipsis: TextEllipsis.middle;", "ab" + marker + "f");
+    check ("abcdef", "maxLength: 4; ellipsis: TextEllipsis.end;", "abc" + marker);
+    check ("abcdef", "maxLength: 1; ellipsis: TextEllipsis.end;", marker);
     check ("abcdef", "maxLength: 0;", "");
     check ("abcdef", "maxWidth: -1;", "");
-    check ("abcdef", "maxLength: 6; ellipsis: start;", "abcdef");
-    check ("abcdef", "ellipsis: middle;", "abcdef");
-    check ("abc def ghi jkl mno pqr", "maxLength: 30; ellipsis: end;", "abc def ghi jkl mno pqr");
-    check (marker + "abcdef", "maxLength: 2; ellipsis: none;", marker + "a");
+    check ("abcdef", "maxLength: 6; ellipsis: TextEllipsis.start;", "abcdef");
+    check ("abcdef", "ellipsis: TextEllipsis.middle;", "abcdef");
+    check ("abc def ghi jkl mno pqr", "maxLength: 30; ellipsis: TextEllipsis.end;", "abc def ghi jkl mno pqr");
+    check (marker + "abcdef", "maxLength: 2; ellipsis: TextEllipsis.none;", marker + "a");
 
     const auto widthOf = [&] (const String& text)
     {
@@ -1829,13 +1829,13 @@ TEST_F (DrawingStyleGpuTest, TextLimitsMatchLiteralLabels)
     };
     check ("abcdef", "maxLength: 5; maxWidth: " + widthOf ("abc") + ";", "abc");
     check ("abcdef", "maxLength: 2; maxWidth: " + widthOf ("abc") + ";", "ab");
-    check ("abcdefghij", "maxWidth: " + widthOf ("a" + marker + "j") + "; ellipsis: middle;", "a" + marker + "j");
-    check ("abcdef", "maxWidth: 1; ellipsis: end;", "");
+    check ("abcdefghij", "maxWidth: " + widthOf ("a" + marker + "j") + "; ellipsis: TextEllipsis.middle;", "a" + marker + "j");
+    check ("abcdef", "maxWidth: 1; ellipsis: TextEllipsis.end;", "");
 
     DrawnComponent repeated (parseYui (String::fromUTF8 (R"yui(
         drawing {
             repeat i in 0 .. 2 {
-                text { anchor: point (2, 20 + i * 24); text: "abcdef"; maxLength: i + 2; ellipsis: i == 0 ? end : start;
+                text { anchor: point (2, 20 + i * 24); text: "abcdef"; maxLength: i + 2; ellipsis: i == 0 ? TextEllipsis.end : TextEllipsis.start;
                        fill: objectBounds == defaultFont.textBounds (i == 0 ? "a…" : "…ef", point (2, 20 + i * 24)) ? #00ff00 : #ff0000; }
             }
         })yui")));
@@ -1878,7 +1878,7 @@ TEST_F (DrawingStyleGpuTest, LayersAreDrawnThroughTheirFilter)
                     opacity: 0.5;
                     filter {
                         flood { color: #0000ff; result: blue; }
-                        composite { in: blue; in2: sourceAlpha; operator: in; }
+                        composite { in: blue; in2: sourceAlpha; operator: CompositeOperator.in; }
                     }
                     rect { bounds: rect (4, 4, 8, 8); }
                 }
@@ -1915,7 +1915,7 @@ TEST_F (DrawingStyleGpuTest, ImagesComeFromTheResolverBeforeTheFiles)
 {
     DrawnComponent component (parseYui (R"yui(
         drawing {
-            image { bounds: bounds; source: "memory:blue"; fitting: fill; }
+            image { bounds: bounds; source: "memory:blue"; fitting: ContentFit.fill; }
         })yui"));
 
     // Nothing is called that, among the files
@@ -2007,8 +2007,8 @@ TEST_F (DrawingStyleGpuTest, ImagesAndSvgFilesAreReadThroughTheDocumentOfTheComp
 
     DrawnComponent component (parseYui (R"yui(
         drawing {
-            image { bounds: rect (0, 0, 8, 16); source: "memory/pixel.png"; fitting: fill; }
-            svg { bounds: rect (8, 0, 8, 16); source: "memory/square.svg"; fitting: fill; }
+            image { bounds: rect (0, 0, 8, 16); source: "memory/pixel.png"; fitting: ContentFit.fill; }
+            svg { bounds: rect (8, 0, 8, 16); source: "memory/square.svg"; fitting: ContentFit.fill; }
         })yui"));
 
     // No file has these names, and the component is in no document
@@ -2178,7 +2178,7 @@ TEST_F (DrawingStyleTest, MeasuresWhereTheElementsLand)
                 rect { id: hidden; bounds: rect (0, 0, 4, 4); fill: #ffffff; }
             }
 
-            text { id: caption; bounds: rect (0, 0, 48, 20); text: "Hi"; fill: #ffffff; justification: topLeft; }
+            text { id: caption; bounds: rect (0, 0, 48, 20); text: "Hi"; fill: #ffffff; justification: Justification.topLeft; }
         })yui");
     ASSERT_TRUE (parsed.wasOk()) << parsed.diagnostics.front().toString();
 
@@ -2373,8 +2373,8 @@ TEST_F (DrawingStyleGpuTest, TiledImagesRepeatFromTheCornerOfTheirBounds)
 {
     DrawnComponent component (parseYui (R"yui(
         drawing {
-            image { bounds: rect (2, 0, 14, 16); source: "memory:halves"; fitting: tile; }
-            image { bounds: rect (268435456, 0, 40, 4); source: "memory:halves"; fitting: tile; }
+            image { bounds: rect (2, 0, 14, 16); source: "memory:halves"; fitting: ContentFit.tile; }
+            image { bounds: rect (268435456, 0, 40, 4); source: "memory:halves"; fitting: ContentFit.tile; }
         })yui"));
 
     auto* style = dynamic_cast<DrawingStyle*> (component.getStyle().get());
@@ -2857,7 +2857,7 @@ TEST_F (DrawingStyleShaderTest, ReportsTheShadersAUseCantPaint)
         return createShaderError (blocks + drawing, shaders);
     };
 
-    EXPECT_EQ (errorOf ("drawing { use Plasma { speed: 2; tint: #ff0000; opacity: 0.5; transform: transform.rotation (pi); visible: true; blend: screen; clip: bounds; } }"), String());
+    EXPECT_EQ (errorOf ("drawing { use Plasma { speed: 2; tint: #ff0000; opacity: 0.5; transform: transform.rotation (pi); visible: true; blend: BlendMode.screen; clip: bounds; } }"), String());
 
     // A property the shader does not declare, the paint of shapes included, and elements to hold
     EXPECT_EQ (errorOf ("drawing { use Plasma { gain: 2; } }"), "drawing/use[0]: unknown property 'gain'");

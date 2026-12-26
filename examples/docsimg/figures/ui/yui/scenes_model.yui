@@ -3,11 +3,11 @@ Column {
     gap: 12;
 
     Scene3D {
-        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: aces;
+        flexGrow: 1; background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
         Camera3D { position: [3.3, 2.9, 5.2]; lookAt: [-0.25, 0.8, 0]; fov: 32deg; }
-        Light3D  { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-        Light3D  { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+        Light3D  { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+        Light3D  { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
         Model3D { source: "../../../data/stage.glb"; }
 

@@ -42,9 +42,9 @@ drawing Knob {
         opacity: enabled ? 1 : 0.4;
 
         arc { id: track; center: bounds.center; radius: r - 2; from: a0; to: a1;
-              stroke: trackColor; strokeWidth: 3; cap: round; }
+              stroke: trackColor; strokeWidth: 3; cap: StrokeCap.round; }
         arc { id: value; center: bounds.center; radius: r - 2; from: a0; to: av;
-              stroke: thumbColor; strokeWidth: 3; cap: round; }
+              stroke: thumbColor; strokeWidth: 3; cap: StrokeCap.round; }
 
         repeat i in 0 .. 11 {
             line { from: polar (bounds.center, r * 0.6, lerp (a0, a1, i / 10.0));
@@ -54,7 +54,7 @@ drawing Knob {
         group {
             transform: transform.rotation (av, bounds.center.x, bounds.center.y);
             line { id: needle; from: polar (bounds.center, r * 0.5, 0); to: polar (bounds.center, r - 2, 0);
-                   stroke: thumbColor; strokeWidth: 3; cap: round; }
+                   stroke: thumbColor; strokeWidth: 3; cap: StrokeCap.round; }
         }
     }
 
@@ -111,10 +111,10 @@ the text and in the tree.
 | `svg`     | `source` or `data`, `bounds` (default `bounds`)              | An SVG from a file path (`source`) or inline SVG XML (`data` or `source`). |
 
 Geometry properties are required unless a default is listed. Shapes can't have
-children. `image` and `svg` also accept `fitting` (`scaleToFit` by default, or
-`none`, `fitWidth`, `fitHeight`, `scaleToFill`, `fill`, `centerCrop`,
-`centerInside`, `stretchWidth`, `stretchHeight`, `tile`) and `justification`
-(`center` by default).
+children. `image` and `svg` also accept `fitting` (`ContentFit.scaleToFit` by default, or
+`ContentFit.none`, `ContentFit.fitWidth`, `ContentFit.fitHeight`, `ContentFit.scaleToFill`,
+`ContentFit.fill`, `ContentFit.centerCrop`, `ContentFit.centerInside`, `ContentFit.stretchWidth`,
+`ContentFit.stretchHeight`, `ContentFit.tile`) and `justification` (`Justification.center` by default).
 
 What is made of numbers can be written as the array of them, which is what
 it is given to: `center: [214, 32]` is a point, `bounds: [8, 4, 68, 56]` a
@@ -146,9 +146,9 @@ Every shape accepts these optional properties:
 | `stroke`, `strokeGradient`, `strokePattern` | color, gradient, pattern name | Strokes the shape.            |
 | `fillOpacity`, `strokeOpacity`      | float         | Fades the fill or the stroke only.                  |
 | `strokeWidth`, `strokeMiterLimit`   | float         | Stroke geometry.                                    |
-| `strokePosition`                    | enum          | `center`, `inside` or `outside`.                    |
+| `strokePosition`                    | enum          | `StrokePosition.center`, `StrokePosition.inside` or `StrokePosition.outside`. |
 | `dash`, `dashOffset`                | dash, float   | Dashes the stroke (`dash (6, 3)`, `[6, 3]`, `"6, 3"`, `4` or a `number[]` property) and shifts the pattern start. |
-| `cap`, `join`                       | enum          | Stroke cap (`butt`, `round`, `square`) and join.    |
+| `cap`, `join`                       | enum          | `StrokeCap.butt`, `StrokeCap.round` or `StrokeCap.square`; `StrokeJoin.miter`, `StrokeJoin.round` or `StrokeJoin.bevel`. |
 | `feather`, `opacity`, `tint`        | float, float, color | Softens, fades or tints the shape.            |
 | `blend`                             | enum          | Blend mode.                                         |
 | `transform`                         | transform     | Transforms the shape.                               |
@@ -159,8 +159,8 @@ Every shape accepts these optional properties:
 
 A shape with neither a fill nor a stroke is filled with the current fill color.
 `fill: none` and `stroke: none` remove a paint instead, including one
-[set by a group](#paint-set-by-groups). Bare enumeration values like `round`
-resolve to the property they are assigned to.
+[set by a group](#paint-set-by-groups). Always qualify enum values, including
+inside expressions: `cap: StrokeCap.round; join: StrokeJoin.round;`.
 
 A gradient is written in the coordinates of the drawing, or for the unit
 square and placed in a rectangle with `mappedTo`: `objectBounds` is the box of
@@ -174,8 +174,8 @@ rect   { bounds: rect (8, 4, 68, 56); cornerRadius: 8; fill: palette.accent; }
 rect   { bounds: rect (94, 4, 68, 56); cornerRadius: 8; fillGradient: fade.mappedTo (objectBounds); }
 circle { center: point (214, 32); radius: 28;
          fillGradient: radialGradient (palette.accent.brighter (0.9), point (204, 22), palette.accent.darker (0.4), 40); }
-rect   { bounds: rect (268, 6, 64, 52); cornerRadius: 8; fill: none; stroke: palette.text; strokeWidth: 3; dash: dash (8, 6); cap: round; }
-rect   { bounds: rect (356, 6, 64, 52); fill: palette.accent.withAlpha (0.35); stroke: palette.text; strokeWidth: 8; strokePosition: inside; }
+rect   { bounds: rect (268, 6, 64, 52); cornerRadius: 8; fill: none; stroke: palette.text; strokeWidth: 3; dash: dash (8, 6); cap: StrokeCap.round; }
+rect   { bounds: rect (356, 6, 64, 52); fill: palette.accent.withAlpha (0.35); stroke: palette.text; strokeWidth: 8; strokePosition: StrokePosition.inside; }
 circle { center: point (472, 32); radius: 22; fill: palette.accent; feather: 10; }
 ```
 
@@ -192,18 +192,18 @@ corners with a horizontal and a vertical radius (`cornerSize: size (8, 4)`).
 without `font` it uses the theme's default font. It is placed in one of two ways:
 
 - fitted in `bounds` at the font height, aligned by `justification` (default
-  `center`), so size it from the geometry with
+  `Justification.center`), so size it from the geometry with
   `font: defaultFont.withHeight (bounds.height * 0.3)`;
 - starting from `anchor`, a point on its baseline, the way SVG places text.
-  `textAnchor` (`start` by default, `middle` or `end`) tells which part of the
+  `textAnchor` (`TextAnchor.start` by default, `TextAnchor.middle` or `TextAnchor.end`) tells which part of the
   text is on the point.
 
 ```yui
 let big: defaultFont.withHeight (20);
 
 text { bounds: rect (4, 4, 150, 56); text: "fitted"; font: big; fill: palette.text; }
-text { bounds: rect (180, 4, 150, 56).reduced (8); text: "justified"; justification: bottomRight; font: big; fill: palette.text; }
-text { anchor: point (432, 40); textAnchor: middle; letterSpacing: 3; text: "anchored"; font: big; fill: palette.text; }
+text { bounds: rect (180, 4, 150, 56).reduced (8); text: "justified"; justification: Justification.bottomRight; font: big; fill: palette.text; }
+text { anchor: point (432, 40); textAnchor: TextAnchor.middle; letterSpacing: 3; text: "anchored"; font: big; fill: palette.text; }
 ```
 
 <p align="center">
@@ -217,12 +217,12 @@ the label's font and `letterSpacing` before wrapping. Set `maxWidth` explicitly
 to shorten a label instead of relying on its `bounds` to wrap it.
 
 ```yui
-text { bounds: bounds; text: "Recording session"; maxLength: 10; ellipsis: end; }
-text { anchor: point (12, 40); text: "Recording session.wav"; maxWidth: 120; ellipsis: middle; }
+text { bounds: bounds; text: "Recording session"; maxLength: 10; ellipsis: TextEllipsis.end; }
+text { anchor: point (12, 40); text: "Recording session.wav"; maxWidth: 120; ellipsis: TextEllipsis.middle; }
 ```
 
-`ellipsis` marks what was removed: `start` keeps the ending, `middle` keeps
-both ends, and `end` keeps the beginning. The default, `none`, keeps the
+`ellipsis` marks what was removed: `TextEllipsis.start` keeps the ending, `TextEllipsis.middle` keeps
+both ends, and `TextEllipsis.end` keeps the beginning. The default, `TextEllipsis.none`, keeps the
 beginning without a marker. Text that fits stays unchanged. Both limits include
 the `…` and round down. A nonpositive limit or a marker that cannot fit leaves
 the label empty. A code-point limit can split a combined character or emoji.
@@ -240,10 +240,10 @@ path { data: big.textOutline ("gradient", point (79, 42), middle); fillGradient:
 
 let tag: small.textBounds ("sized to its text", point (255, 38), middle);
 rect { bounds: tag.enlarged (10, 4); cornerRadius: 12; fill: palette.accent.withAlpha (0.2); stroke: palette.accent; }
-text { anchor: point (255, 38); textAnchor: middle; text: "sized to its text"; font: small; fill: palette.text; }
+text { anchor: point (255, 38); textAnchor: TextAnchor.middle; text: "sized to its text"; font: small; fill: palette.text; }
 
 clip {
-    clipPath { text { anchor: point (432, 42); textAnchor: middle; text: "clipped"; font: big; } }
+    clipPath { text { anchor: point (432, 42); textAnchor: TextAnchor.middle; text: "clipped"; font: big; } }
     rect { bounds: rect (356, 4, 152, 56); fillPattern: Stripes; }
 }
 ```
@@ -298,7 +298,7 @@ overridden per component.
 |----------|------------------------------------|----------|----------------------------------------------------------|
 | `let`    | `name`, `value`                    | no       | Names a value for the elements that follow it.           |
 | `layer`  | `opacity`, `blend`, `clip`, `clipPath`, `mask`, `maskMode`, `visible` (optional) | yes (+ `mask`, `filter`) | Composites its children into a transparency layer with optional blend mode, clip and masks, or draws them through a [filter](#filters). |
-| `mask`   | `mode` (`alpha`, `invertedAlpha`, `luminance`, `invertedLuminance`), `visible` (optional) | yes | Draws a mask applied to the enclosing `layer`. |
+| `mask`   | `mode` (`LayerMaskMode.alpha`, `LayerMaskMode.invertedAlpha`, `LayerMaskMode.luminance`, `LayerMaskMode.invertedLuminance`), `visible` (optional) | yes | Draws a mask applied to the enclosing `layer`. |
 | `clip`   | `bounds`/`rect`, `path`/`clipPath`, `visible` (optional) | yes | Clips its children to a rectangle and/or path. |
 | `group`  | `transform`, `opacity`, `blend`, `color`, `visible` and [paint](#paint-set-by-groups) (optional) | yes | Applies a transform, an opacity, a blend mode and a paint to all its children. |
 | `viewport` | `bounds`, `viewBox`, `fitting`, `justification`, `visible` (optional) | yes | Draws its children in a [view box](#view-boxes-and-viewports) mapped into `bounds`, clipped to them. |
@@ -313,7 +313,7 @@ overridden per component.
   Names start with a letter and contain letters, digits and `_`; names starting
   with `_` are reserved.
 - `layer` composites its children as one image so overlapping children don't
-  show through each other, supports `blend` modes (`multiply`, `screen`, ...),
+  show through each other, supports `blend` modes (`BlendMode.multiply`, `BlendMode.screen`, ...),
   and accepts a `mask` path/rect property and/or child `mask { ... }` blocks.
   Children without their own paint inherit the solid fill and stroke of the
   caller, gradients are not inherited.
@@ -388,7 +388,7 @@ the bars of a meter are each a `layer` glowing through its own filter:
 ```yui
 repeat i in 0 .. 41 {
     line { from: point (4 + i * 5, bounds.height); to: point (4 + i * 5, bounds.height - (i % 5 == 0 ? 28 : 14));
-           stroke: i < 26 ? palette.accent : palette.outline; strokeWidth: 2; cap: round; }
+           stroke: i < 26 ? palette.accent : palette.outline; strokeWidth: 2; cap: StrokeCap.round; }
 }
 
 repeat i in 0 .. 8 {
@@ -418,15 +418,15 @@ component, like the `viewBox` and `preserveAspectRatio` of an SVG:
 ```yui
 drawing Icon {
     viewBox: rect (0, 0, 24, 24);           // inside the drawing, `bounds` is this rectangle
-    fitting: scaleToFit;                    // the default, see the fittings of `image`
-    justification: center;                  // the default
+    fitting: ContentFit.scaleToFit;                    // the default, see the fittings of `image`
+    justification: Justification.center;                  // the default
 
     circle { center: bounds.center; radius: 10; fill: palette.accent; }
 
     viewport {
         bounds: rect (14, 14, 8, 8);
         viewBox: rect (0, 0, 100, 100);
-        fitting: scaleToFill;
+        fitting: ContentFit.scaleToFill;
         rect { bounds: bounds; fill: palette.text; }
     }
 }
@@ -600,8 +600,8 @@ drawing Chart {
 | `size`          | The size of the marker, `size (3, 3)` by default.                    |
 | `ref`           | The point of the marker placed on the vertex, `point (0, 0)` by default. |
 | `viewBox`       | Optional: the coordinates the marker is drawn in, mapped into `size`. |
-| `orient`        | `auto` (the default) follows the direction of the path, `autoStartReverse` also turns the marker at the start around, an angle in radians is fixed. |
-| `units`         | `strokeWidth` (the default) scales the marker by the stroke width of the shape, `userSpace` doesn't. |
+| `orient`        | `MarkerOrientation.auto` (the default) follows the direction of the path, `MarkerOrientation.autoStartReverse` also turns the marker at the start around, an angle in radians is fixed. |
+| `units`         | `MarkerUnits.strokeWidth` (the default) scales the marker by the stroke width of the shape, `MarkerUnits.userSpace` doesn't. |
 
 - Both are definitions, like nested drawings: visible to the elements after
   them, and painted with the paint of where they are written.
@@ -668,11 +668,11 @@ layer {
 | `offset`       | `offset` (point)                                     | Its input moved.                                          |
 | `flood`        | `color`                                              | A fill of a color.                                        |
 | `colorMatrix`  | `saturate`, `hueRotate`, `luminanceToAlpha`, `matrix` | Its input with other colors: less or more saturated (1 leaves them), hues turned by an angle, black with the luminance as alpha, or a text of the 20 numbers of a matrix. |
-| `composite`    | `in2`, `operator`, `k1` ... `k4`                     | `in` combined with `in2`: `over` (default), `in`, `out`, `atop`, `xor`, `lighter`, or `arithmetic` (`k1 * in * in2 + k2 * in + k3 * in2 + k4`). |
-| `blend`        | `in2`, `mode`                                        | `in` blended over `in2` (`multiply`, `screen`, ...).      |
+| `composite`    | `in2`, `operator`, `k1` ... `k4`                     | `in` combined with `in2`: `CompositeOperator.over` (default), `CompositeOperator.in`, `CompositeOperator.out`, `CompositeOperator.atop`, `CompositeOperator.xor`, `CompositeOperator.lighter`, or `CompositeOperator.arithmetic` (`k1 * in * in2 + k2 * in + k3 * in2 + k4`). |
+| `blend`        | `in2`, `mode`                                        | `in` blended over `in2` (`BlendMode.multiply`, `BlendMode.screen`, ...). |
 | `morphology`   | `radius`, `dilate`                                   | Its input thinned by a radius, or fattened with `dilate: true`. |
 | `lighting`     | `scale`, `constant`, `specular`, `exponent`, `color`, `azimuth`, `elevation`, `position`, `height` | The alpha of its input lit as a surface `scale` high: matte, or its highlights with `specular: true`. The light is far away along `azimuth` and `elevation`, or at a `position` and a `height`. |
-| `displacement` | `in2`, `scale`, `xChannel`, `yChannel`               | Its input with every pixel moved by up to `scale`, following the `red`, `green`, `blue` or `alpha` of `in2`. |
+| `displacement` | `in2`, `scale`, `xChannel`, `yChannel`               | Its input with every pixel moved by up to `scale`, following a channel of `in2`. Both axes accept `ColorChannel.red`, `ColorChannel.green`, `ColorChannel.blue` or `ColorChannel.alpha`. |
 | `dropShadow`   | `offset` (point), `deviation`, `color`               | Its input over its shadow.                                |
 | `use Name`     | `in2` for a shader reading two pictures, and the properties the shader declares | What a [`shader`](shaders.md#in-a-filter) makes of its input, of two inputs, or alone. |
 
@@ -718,7 +718,7 @@ layer {
     filter {
         blur { in: sourceAlpha; deviation: 2; }
         lighting { scale: 6; specular: true; exponent: 30; azimuth: 225deg; elevation: 50deg; result: light; }
-        composite { in: light; in2: source; operator: atop; }
+        composite { in: light; in2: source; operator: CompositeOperator.atop; }
     }
 
     use Mark { bounds: rect (447, 4, 56, 56); }
@@ -841,7 +841,7 @@ drawing Knob {
     }
 
     line { from: bounds.center; to: polar (bounds.center, r * bezelSize * 0.62, lerp (135deg, 405deg, normalized));
-           stroke: palette.text; strokeWidth: 4; cap: round; }
+           stroke: palette.text; strokeWidth: 4; cap: StrokeCap.round; }
 }
 ```
 
@@ -1132,7 +1132,7 @@ style {
 }
 
 Component {
-    Slider { id: volume; class: knob; sliderType: rotaryVerticalDrag; width: parent.width; height: parent.height; }
+    Slider { id: volume; class: knob; sliderType: SliderType.rotaryVerticalDrag; width: parent.width; height: parent.height; }
 }
 ```
 

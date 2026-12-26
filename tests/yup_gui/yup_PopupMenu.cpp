@@ -193,10 +193,10 @@ TEST_F (PopupMenuTest, TellsItsItemsAsSeriesADrawingReadsWithOneIndex)
                 line { id: rule; from: point (itemBounds[i].x + 8, itemBounds[i].centerY); to: point (itemBounds[i].right - 8, itemBounds[i].centerY);
                        stroke: palette.outline; visible: itemSeparator[i]; }
 
-                text { id: label; bounds: itemBounds[i].reduced (12, 2); text: itemTexts[i]; justification: centerLeft;
+                text { id: label; bounds: itemBounds[i].reduced (12, 2); text: itemTexts[i]; justification: Justification.centerLeft;
                        fill: itemEnabled[i] ? palette.text : palette.textMuted; visible: ! itemSeparator[i] && ! itemCustom[i]; }
 
-                text { id: shortcut; bounds: itemBounds[i].reduced (12, 2); text: itemShortcuts[i]; justification: centerRight;
+                text { id: shortcut; bounds: itemBounds[i].reduced (12, 2); text: itemShortcuts[i]; justification: Justification.centerRight;
                        fill: palette.textMuted; visible: len (itemShortcuts[i]) > 0; }
             }
         })yui");

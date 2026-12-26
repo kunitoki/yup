@@ -81,16 +81,16 @@ TEST_F (AudioGuiModuleIntegrationTests, ADocumentBuildsTheAudioComponentsWithThe
 {
     const auto parsed = YuiParser::parse (R"yui(
         Column {
-            SpectrumAnalyzer { id: analyzer; displayType: lines; windowType: blackman; minFrequency: 30; maxFrequency: 18000; }
-            Spectrogram { id: spectrogram; colorMap: viridis; historyFrames: 64; }
-            CartesianPlane { id: plot; title: "Response"; xMin: 20; xMax: 20000; xScaleType: logarithmic; legendVisible: false; }
+            SpectrumAnalyzer { id: analyzer; displayType: SpectrumDisplay.lines; windowType: blackman; minFrequency: 30; maxFrequency: 18000; }
+            Spectrogram { id: spectrogram; colorMap: SpectrogramColorMap.viridis; historyFrames: 64; }
+            CartesianPlane { id: plot; title: "Response"; xMin: 20; xMax: 20000; xScaleType: AxisScale.logarithmic; legendVisible: false; }
             AudioView { id: waveform; channelLabelsVisible: false; }
 
             Row {
-                KMeter { id: left; channel: 0; scaleMapping: linear; }
+                KMeter { id: left; channel: 0; scaleMapping: MeterScale.linear; }
                 ModWheel { id: mod; value: 0.25; }
                 PitchWheel { id: pitch; resetOnRelease: false; }
-                MidiKeyboard { id: keys; orientation: verticalFacingLeft; midiChannel: 2; lowestVisibleKey: 100; highestVisibleKey: 110; }
+                MidiKeyboard { id: keys; orientation: KeyboardOrientation.verticalFacingLeft; midiChannel: 2; lowestVisibleKey: 100; highestVisibleKey: 110; }
             }
         })yui");
     ASSERT_TRUE (parsed.wasOk()) << DataTreeDiagnostic::join (parsed.diagnostics);

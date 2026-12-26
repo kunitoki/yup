@@ -11,7 +11,7 @@ style {
 }
 
 Scene3D {
-    background: #101116; toneMapping: aces;
+    background: #101116; toneMapping: ToneMapping.aces;
 
     Camera3D { position: [0, 0.4, 5]; lookAt: [0, 0, 0]; fov: 32deg; }
 

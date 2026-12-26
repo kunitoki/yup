@@ -42,18 +42,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Graphics
 
+- **Breaking**: `yup_image_formats` provides image I/O without graphics. C++ and Python readers return `ReadResult` with pixels and optional metadata instead of `Image`. Pass these separately to `writeImage()` or `Image::fromPixelData()`.
+- **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.
 - Fixed scene asset callbacks continuing after document teardown or model replacement, and reverse looping clips starting on the wrong pose.
 - Fixed animation exports ignoring the in-point, GIF timing and replacement, missed loop callbacks, ping-pong overshoot and completion, and progress exceeding 100%.
-- **Breaking**: `yup_image_formats` provides image I/O without graphics. C++ and Python readers return `ReadResult` with pixels and optional metadata instead of `Image`. Pass these separately to `writeImage()` or `Image::fromPixelData()`.
 - Fixed live render and compute passes losing their frame on moves. Passes without draws now honor secondary color clears, stencil clears and multisample resolves.
 - Fixed shader cache keys confusing separators in paths and defines with option boundaries. Shader bundles now reject duplicate stages at compile time, handle short reads and preserve existing files on failed saves.
 - Fixed `ShaderCache` reusing the wrong shader when reordering include paths changed which header was selected.
 - Fixed `Graphics::SavedState` losing restores on move assignment or popping an unsaved state when constructed directly. Fixed singular clip queries, empty fitted draws, invalid layer sizes and false success from `commitToImage()`.
 - Fixed recursive `Scene` destruction callbacks releasing entities twice and attachment callbacks invalidating node references.
-- **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.
 
 ### UI
 
+- **Breaking**: YUI requires unquoted enum literals with the full enum name, e.g. `type: LightType.point;`, `mode: PaletteMode.dark;`, `cap: StrokeCap.round;` and `panel.moveFocus (FocusMove.first)`.
+- **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
 - Tab and Shift+Tab navigate controls in visual or explicit order. C++ and `.yui` support nested focus groups and optional arrow navigation. A focused `ComboBox` accepts Up and Down to select items and Space or Return to open its menu.
 - Fixed dangling `CodeDocument` references in shared undo history and tokenizers, stale editor state after switching documents, read-only undo shortcuts and partial UTF-8 regex captures.
 - Fixed stepper readouts for fractional range starts and large whole values.
@@ -64,7 +66,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed `Component` callbacks accessing deleted parents or children, skipping siblings during enablement changes and losing captures in synchronous change notifications.
 - Fixed decorated windows drifting on bounds restore and overlapping desktop windows competing for the mouse cursor.
 - `yup_add_yui_resources` can `PRECOMPILE` `.yui` files and their imports into binary DataTrees for faster loading.
-- **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
 - YUI state machines drive styles and animations from model values, and `PageSlot` opens runtime `.yui` panels with Back history.
 - YUI drawing `text` supports `maxLength`, `maxWidth` and ellipses at the start, middle or end.
 - The YUI extension imports SVG files or clipboard text as editable drawings and reusable components. Embedded images can stay inline or be saved as assets. SVG image patterns now scale to the shapes they fill.

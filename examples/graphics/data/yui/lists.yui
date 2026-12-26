@@ -62,7 +62,7 @@ Column {
                     Label { class: place; text: format ("%d", place + 1); preferredWidth: 14; }
                     Component { class: level; level: track.volume; muted: track.muted; preferredWidth: 6; }
                     Label { text: track.name; preferredWidth: 56; }
-                    ToggleButton { text: "Mute"; checked <=> track.muted; alignSelf: center; }
+                    ToggleButton { text: "Mute"; checked <=> track.muted; alignSelf: ItemAlignment.center; }
                     Slider { value <=> track.volume; enabled: ! track.muted; flexGrow: 1; }
                     Label { class: readout; text: percent (track.volume); preferredWidth: 44; }
                 }

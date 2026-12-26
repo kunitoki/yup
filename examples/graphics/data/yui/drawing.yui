@@ -11,9 +11,9 @@ drawing Shapes {
     rect    { bounds: rect (20, 4, 88, 48); cornerRadius: 8; fill: palette.accent; }
     ellipse { bounds: rect (148, 4, 88, 48); fill: palette.accent; }
     circle  { center: point (320, 28); radius: 24; fill: palette.accent; }
-    arc     { center: point (448, 42); radius: 30; from: 180deg; to: 360deg; stroke: palette.accent; strokeWidth: 6; cap: round; }
+    arc     { center: point (448, 42); radius: 30; from: 180deg; to: 360deg; stroke: palette.accent; strokeWidth: 6; cap: StrokeCap.round; }
 
-    line    { from: point (24, 84); to: point (104, 116); stroke: palette.accent; strokeWidth: 4; cap: round; }
+    line    { from: point (24, 84); to: point (104, 116); stroke: palette.accent; strokeWidth: 4; cap: StrokeCap.round; }
     path    { data: "M 152 120 C 173 59, 211 146, 232 85"; stroke: palette.accent; strokeWidth: 4; }
     polygon { center: point (320, 100); sides: 6; radius: 24; fill: palette.accent; }
     star    { center: point (448, 100); points: 5; innerRadius: 10; outerRadius: 24; fill: palette.accent; }
@@ -38,8 +38,8 @@ drawing Paint {
     rect   { bounds: rect (94, 4, 68, 56); cornerRadius: 8; fillGradient: fade.mappedTo (objectBounds); }
     circle { center: point (214, 32); radius: 28;
              fillGradient: radialGradient (palette.accent.brighter (0.9), point (204, 22), palette.accent.darker (0.4), 40); }
-    rect   { bounds: rect (268, 6, 64, 52); cornerRadius: 8; fill: none; stroke: palette.text; strokeWidth: 3; dash: dash (8, 6); cap: round; }
-    rect   { bounds: rect (356, 6, 64, 52); fill: palette.accent.withAlpha (0.35); stroke: palette.text; strokeWidth: 8; strokePosition: inside; }
+    rect   { bounds: rect (268, 6, 64, 52); cornerRadius: 8; fill: none; stroke: palette.text; strokeWidth: 3; dash: dash (8, 6); cap: StrokeCap.round; }
+    rect   { bounds: rect (356, 6, 64, 52); fill: palette.accent.withAlpha (0.35); stroke: palette.text; strokeWidth: 8; strokePosition: StrokePosition.inside; }
     circle { center: point (472, 32); radius: 22; fill: palette.accent; feather: 10; }
 
     text { bounds: rect (0, 68, 84, 16);   text: "fill";           font: label; fill: palette.textMuted; }
@@ -64,11 +64,11 @@ drawing Texts {
         line { from: point (356, 40); to: point (508, 40); }
     }
 
-    text { bounds: rect (4, 4, 150, 56); text: "Recording session"; maxLength: 10; ellipsis: end; font: big; fill: palette.text; }
-    text { bounds: rect (180, 4, 150, 56).reduced (8); text: "Recording session"; maxWidth: 132; ellipsis: start; justification: bottomRight; font: big; fill: palette.text; }
+    text { bounds: rect (4, 4, 150, 56); text: "Recording session"; maxLength: 10; ellipsis: TextEllipsis.end; font: big; fill: palette.text; }
+    text { bounds: rect (180, 4, 150, 56).reduced (8); text: "Recording session"; maxWidth: 132; ellipsis: TextEllipsis.start; justification: Justification.bottomRight; font: big; fill: palette.text; }
 
     circle { center: point (432, 40); radius: 3; fill: palette.accent; }
-    text { anchor: point (432, 40); textAnchor: middle; letterSpacing: 3; text: "Recording session.wav"; maxWidth: 150; ellipsis: middle; font: big; fill: palette.text; }
+    text { anchor: point (432, 40); textAnchor: TextAnchor.middle; letterSpacing: 3; text: "Recording session.wav"; maxWidth: 150; ellipsis: TextEllipsis.middle; font: big; fill: palette.text; }
 
     text { bounds: rect (4, 64, 150, 16);   text: "maxLength, end";   font: label; fill: palette.textMuted; }
     text { bounds: rect (180, 64, 150, 16); text: "maxWidth, start";  font: label; fill: palette.textMuted; }
@@ -89,14 +89,14 @@ drawing Lettering {
     // A box sized to a text placed from its anchor
     let tag: small.textBounds ("sized to its text", point (255, 38), middle);
     rect { bounds: tag.enlarged (10, 4); cornerRadius: 12; fill: palette.accent.withAlpha (0.2); stroke: palette.accent; }
-    text { anchor: point (255, 38); textAnchor: middle; text: "sized to its text"; font: small; fill: palette.text; }
+    text { anchor: point (255, 38); textAnchor: TextAnchor.middle; text: "sized to its text"; font: small; fill: palette.text; }
 
     // A pattern cut to the glyphs of a text
     pattern Stripes { tile: rect (0, 0, 6, 6); transform: transform.rotation (45deg);
                       rect { bounds: rect (0, 0, 6, 3); fill: palette.accent; } rect { bounds: rect (0, 3, 6, 3); fill: palette.text; } }
 
     clip {
-        clipPath { text { anchor: point (432, 42); textAnchor: middle; text: "clipped"; font: big; } }
+        clipPath { text { anchor: point (432, 42); textAnchor: TextAnchor.middle; text: "clipped"; font: big; } }
         rect { bounds: rect (356, 4, 152, 56); fillPattern: Stripes; }
     }
 
@@ -151,7 +151,7 @@ drawing Filters {
     layer { filter { morphology { radius: 2; dilate: true; } } use Mark { bounds: rect (362, 4, 56, 56); } }
     layer { filter { blur { in: sourceAlpha; deviation: 2; }
                      lighting { scale: 6; specular: true; exponent: 30; azimuth: 225deg; elevation: 50deg; result: light; }
-                     composite { in: light; in2: source; operator: atop; } }
+                     composite { in: light; in2: source; operator: CompositeOperator.atop; } }
             use Mark { bounds: rect (447, 4, 56, 56); } }
 
     text { bounds: rect (8, 68, 84, 16);   text: "none";        font: label; fill: palette.textMuted; }
@@ -166,7 +166,7 @@ drawing Filters {
 drawing Scale {
     repeat i in 0 .. 41 {
         line { from: point (4 + i * 5, bounds.height); to: point (4 + i * 5, bounds.height - (i % 5 == 0 ? 28 : 14));
-               stroke: i < 26 ? palette.accent : palette.outline; strokeWidth: 2; cap: round; }
+               stroke: i < 26 ? palette.accent : palette.outline; strokeWidth: 2; cap: StrokeCap.round; }
     }
 }
 
@@ -274,7 +274,7 @@ drawing Icon {
     let imageSource: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
     pattern Cover {
         tile: rect (2, 2, 20, 20);
-        image { source: imageSource; bounds: bounds; fitting: fill; }
+        image { source: imageSource; bounds: bounds; fitting: ContentFit.fill; }
     }
 
     circle { center: bounds.center; radius: 10; fillPattern: Cover; }
@@ -282,7 +282,7 @@ drawing Icon {
     viewport {
         bounds: rect (14, 14, 8, 8);
         viewBox: rect (0, 0, 100, 100);
-        fitting: scaleToFill;
+        fitting: ContentFit.scaleToFill;
         rect { bounds: bounds; fill: palette.text; }
     }
 }
@@ -330,7 +330,7 @@ Column {
     Component { class: filters; flexGrow: 2; }
 
     Row {
-        gap: 16; justify: center; align: center; flexGrow: 3;
+        gap: 16; justify: LayoutJustification.center; align: LayoutAlignment.center; flexGrow: 3;
 
         Component { class: scale; preferredWidth: 212; preferredHeight: 44; }
         Component { class: ring; preferredWidth: 96; preferredHeight: 96; }
@@ -338,7 +338,7 @@ Column {
     }
 
     Row {
-        gap: 12; justify: center; align: center; flexGrow: 2;
+        gap: 12; justify: LayoutJustification.center; align: LayoutAlignment.center; flexGrow: 2;
 
         Component { class: chart; preferredWidth: 48; preferredHeight: 48; }
         Component { class: cut; preferredWidth: 48; preferredHeight: 48; }

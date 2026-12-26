@@ -496,12 +496,15 @@ public:
             .description = std::move (description) });
     }
 
+    /** Declares a layout property. For enumerations, enumName overrides the capitalized
+        property name in markup, e.g. FlexDirection for direction. */
     ComponentTypeBuilder& layoutProperty (Identifier name,
                                           ComponentProperty::Type type,
                                           var defaultValue = {},
                                           ComponentProperty::LayoutEffect layoutEffect = ComponentProperty::LayoutEffect::own,
                                           String description = {},
-                                          StringArray enumValues = {})
+                                          StringArray enumValues = {},
+                                          String enumName = {})
     {
         return addProperty (ComponentProperty {
             .name = std::move (name),
@@ -510,6 +513,7 @@ public:
             .isInherited = false,
             .layoutEffect = layoutEffect,
             .enumValues = std::move (enumValues),
+            .enumName = std::move (enumName),
             .description = std::move (description) });
     }
 
@@ -623,12 +627,15 @@ public:
             .description = std::move (description) });
     }
 
+    /** Maps values by ordinal. Supply enumName without a trailing dot when the markup
+        type differs from the capitalized property name. */
     template <class Getter, class Setter>
     ComponentTypeBuilder& enumeration (Identifier name,
                                        StringArray names,
                                        Getter getter,
                                        Setter setter,
-                                       String description = {})
+                                       String description = {},
+                                       String enumName = {})
     {
         using EnumType = std::decay_t<std::invoke_result_t<Getter, const T&>>;
         var defaultValue = names.isEmpty() ? var() : var (names[0]);
@@ -649,15 +656,19 @@ public:
             },
             .isStyleable = false,
             .enumValues = std::move (names),
+            .enumName = std::move (enumName),
             .description = std::move (description) });
     }
 
+    /** Maps explicit names to values. The optional enumName qualifies markup literals
+        without changing the names stored by the component. */
     template <class EnumType, class Getter, class Setter>
     ComponentTypeBuilder& enumeration (Identifier name,
                                        std::initializer_list<std::pair<const char*, EnumType>> entries,
                                        Getter getter,
                                        Setter setter,
-                                       String description = {})
+                                       String description = {},
+                                       String enumName = {})
     {
         StringArray names;
         std::vector<EnumType> values;
@@ -691,6 +702,7 @@ public:
             },
             .isStyleable = false,
             .enumValues = std::move (names),
+            .enumName = std::move (enumName),
             .description = std::move (description) });
     }
 
