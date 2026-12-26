@@ -32,7 +32,7 @@ if (! graph)
 | `targetPolicy` | `YdspTargetPolicy::host` | `host` compiles for the CPU the code is running on. `baseline` compiles for `baselineTarget` instead, so the same instructions are emitted everywhere. |
 | `baselineTarget` | `YdspNativeTarget::scalar` | The instruction set used when the policy is `baseline`: `scalar`, `sse2`, `avx2`, `avx512` or `asimd`. Ignored under the `host` policy. |
 | `optimizationTier` | `YdspOptimizationTier::automatic` | `baseline` turns every loop transform off and keeps the kernels scalar. `automatic` enables vectorization, unrolling and reduction splitting. `aggressive` currently behaves like `automatic` and notes in the report what it would additionally need. |
-| `loopSchedule` | `YdspLoopSchedule::automatic` | Balance dependency latency and register pressure. `natural` keeps the order produced by earlier passes, `latency` prioritizes the critical path and `pressure` favors freeing registers early. |
+| `loopSchedule` | `YdspLoopSchedule::automatic` | Balance dependency latency and register pressure. `natural` keeps the order produced by earlier passes, `latency` prioritizes the critical path and `pressure` favors freeing registers early. `mix2` and `mix4` group output calculations. Loop transforms can be combined with one instruction schedule (see below). |
 | `fastMath` | `true` | See [Fast math](#fast-math) below. |
 | `emitOptimizationReport` | `false` | Fills in the report described in [Reading the report](#reading-the-report). It costs a little compile time, nothing at runtime. |
 | `emitAssemblyListing` | `false` | Adds the assembly of every kernel to the diagnostics, as info items. Writing it out takes about a third of a compilation, so it is for inspecting what the compiler made, not for a host. |
@@ -49,7 +49,20 @@ which it was.
 Use [offline tuning](command-line.md#offline-tuning) to compare schedules
 on the target CPU. Set `options.loopSchedule = yup::YdspLoopSchedule::pressure;`
 if `pressure` wins, for example. `YdspGenerateOptions` has the same setting.
-Neither compilation nor playback runs a benchmark.
+Combine a schedule and a loop transform with `|`, for example
+`YdspLoopSchedule::mix2 | YdspLoopSchedule::rolled`. Neither compilation
+nor playback runs a benchmark.
+
+- `mix2` and `mix4` prioritize two or four outputs at a time in matrix mixes
+  that share inputs. They leave the order of operations within each sum
+  unchanged. Smaller groups can reduce register pressure but expose less
+  parallel work.
+- `separate` keeps adjacent loops separate if merging them puts too much
+  pressure on registers.
+- `rolled` disables full unrolling of bounded loops without disabling SIMD.
+- `samples` uses SIMD across samples instead of voices when the sample loop
+  widened. Recursive voices that cannot widen across time can still run in
+  batches. The tuner compares the cost of these choices on the whole patch.
 
 ## Fast math
 
@@ -82,13 +95,13 @@ Neither compilation nor playback runs a benchmark.
   On WebAssembly, x86-64 without FMA and the `scalar` target, which bundles
   use, and everywhere with `fastMath` off, separate operations round
   separately. An explicit `fma()` always rounds once.
-- **Order of operations.** Where a contracted chain such as
+- **Order of operations.** Where a chain such as
   `a * b + c - d * e` computes state the next sample waits for, its additions
   may be reordered so the term that arrives last - a value fed back from the
   previous sample, or the output of the stage before - is added last. A chain
   that feeds no state keeps its order, so it rounds the same in a short block
   as in a long one. `x * k1 * k2` multiplies by `k1 * k2` once when both are
-  fixed for the block. On targets with packed FMA, the fixed gains of a mixer,
+  fixed for the block. The fixed gains of a mixer,
   a mid/side stage or an Ambisonic decoder can likewise become one gain per
   input and output. Gains driven by a [settled
   control](#what-the-compiler-does-on-its-own) are fixed too, so the last bits
@@ -286,6 +299,26 @@ and contracts and reorders multiplies and adds where `fastMath` allows it.
 
 A few consequences are worth knowing when you write a patch:
 
+- **Intermediate arrays.** Adjacent loops can share a value when the first
+  writes `temp[i]` and the second reads `temp[j]` at the same iteration.
+  Matching indices such as `2 * i + 1` and `2 * j + 1` also allow fusion for
+  fixed bounds. Loops over separate ranges or interleaved channels of the
+  same array (such as `2 * i` and `2 * j + 1`) can also fuse when the compiler
+  proves they never touch the same element.
+  A consumer can also trail the producer: writing `temp[2 * i + 3]` and
+  reading `temp[2 * j + 1]` keeps the read from the previous iteration.
+  Fusion stops if a read needs a future write or only one of the two loops
+  sharing the array can use SIMD. The compiler can
+  remove the stores if no reads remain and the array is private to `process`.
+- **Interleaved pairs.** Fixed-bound loops can read or write stereo pairs
+  `a[2 * i]` and `a[2 * i + 1]` with two contiguous SIMD transfers on four-
+  and eight-lane targets. Both channels must be in bounds. Write each
+  channel once and use separate source and destination arrays. A loop
+  that also reads the destination keeps its original ordering.
+- **Mode switches.** When a block-stable parameter selects between two
+  arithmetic expressions on the same input stream, the compiler can choose
+  one loop per block and vectorize it. A sample-dependent condition still
+  selects the result per sample.
 - **Large filter banks.** For sample processors with at least 128 scalar
   `float` states, generated C11 and the ASIMD, SSE2 and AVX2 JIT backends
   access those states directly and keep each section's instructions together
@@ -331,16 +364,28 @@ A few consequences are worth knowing when you write a patch:
   gains can share their common terms and add or subtract the terms whose
   gains have opposite signs. Strict mode can reuse a product by subtracting
   it instead of adding its opposite, without reordering the sum.
+- **Zero gains.** In either mode a product with a constant zero factor, such
+  as an unused entry of a gain matrix, is left out of a sum. The result is
+  equal while the other factor is finite, though a zero can have the other
+  sign. An infinity or a NaN there does not reach the sum. Strict mode still
+  computes `x * 0.0` on its own.
 - **Settled controls.** In either mode a sample loop can check whether its
   input-independent smoothers or crossfade controls would leave every state
   bit unchanged. If so, their coefficients and fixed delay taps
   are computed once for that span. Delay heads, buffer accesses and decisions
   based on audio input still run in sample order. A new target or a fade in
-  progress keeps the per-sample updates.
+  progress keeps the per-sample updates. On targets with vector math, the
+  compiler can still apply a moving gain and shape several input samples
+  at once before running a feedback filter in sample order. In strict mode,
+  chains of expensive math calls can process up to four moving controls in
+  32-sample chunks without increasing the scratch budget. Short tails and
+  overlapping buffers that would overwrite unread samples use the scalar loop.
   In strict mode an oscillator's conditional phase wrap can keep running
   every sample while independent, settled filter coefficients are reused.
 - **Math calls.** Strict four-lane sine and cosine of the same angle
-  can share range reduction even for large angles. The native JIT can also
+  can share range reduction even for large angles. The scheduler can pair
+  separated calls when the angle is unchanged and moving the second result
+  earlier cannot overwrite a live value. The native JIT can also
   pair scalar float32 `sin` and `cos` across intervening vector calls
   when their input is unchanged. The scheduler delays
   independent input reads and broadcasts to reduce spills across math calls.
@@ -367,17 +412,21 @@ A few consequences are worth knowing when you write a patch:
   reading `history[(cursor - tap) & (size - 1)]`, a second copy of a private,
   initially zero power-of-two ring can replace repeated wrap calculations
   with constant offsets. This costs one extra store per sample and at most
-  512 extra bytes per voice per eligible kernel. In fast mode, native and
-  C11 kernels with four-lane FMA can also reverse groups of read-only
-  coefficients once per block and sum four adjacent taps at a time.
-  Strict JIT and C11 can compute four consecutive outputs together for
+  512 extra bytes per voice per eligible kernel. Kernels with four lanes can
+  also reverse groups of read-only coefficients once per block, multiply four
+  adjacent taps at a time and compute four consecutive outputs together, for
   16 to 64 taps. Short tails, unaligned write positions and unsafe buffer
-  overlap use the one-sample loop. Both paths add the rounded products in
-  the original tap order, starting from the original accumulator.
+  overlap use the one-sample loop. Strict mode, and fast mode without FMA, add
+  the rounded products in the original tap order, starting from the original
+  accumulator. Fast mode with FMA adds partial sums, so the last bits can
+  depend on the block size.
 
 - **Bounds checks disappear when they can be proven redundant.** Integer
   `min` and `max` disappear when the operand ranges prove which argument
   wins. An integer `clamp` disappears when the value is already in range.
+  For a 64-element array, `if (i >= 0 && i < 64)` can remove the second
+  check on `data[i]` inside the branch. The proof does not carry past a
+  reassignment of `i` or a join with an unguarded path.
   Nested floating-point limits such as `max (-1.0, max (0.0, x))` keep
   only the stricter limit. Equal limits are retained to preserve signed zero.
   For example, a tap in `[0, 15]` needs no clamp, but its
@@ -397,7 +446,7 @@ A few consequences are worth knowing when you write a patch:
   can use a single ARM64 instruction while still propagating NaNs and
   ordering `-0.0` below `+0.0`. Ring counters can test the last
   position before incrementing, without changing the wrap point. For banks
-  of four or more long delay lines, C11 can advance the indices together
+  of four or more long delay lines, the native JIT and generated C11 can advance the indices together
   until the next wrap or the end of the block. This keeps sample order and
   works in both math modes, even when the delays have different lengths.
 - **A kernel calling SLEEF widens its loops to four lanes at most**, because the
@@ -425,6 +474,17 @@ A few consequences are worth knowing when you write a patch:
    loop, and lift anything that does not change per sample into an `init`
    block.
 7. Leave `fastMath` on unless you have a reason not to.
+
+## Checking optimizer passes
+
+The compiler checks target capabilities before lowering and can rebuild at
+a narrower SIMD width or use scalar code. With `emitOptimizationReport`,
+`rejectedTransforms` records retries.
+
+For compiler debugging, build `yup_dsp_jit` with
+`YUP_DSP_JIT_VERIFY_PASSES=1`. The first failed structural check reports
+the kernel, pass and IR before and after the change. This copies the kernel
+at each pass, so leave it off when measuring compilation time.
 
 ## Measuring callback latency
 

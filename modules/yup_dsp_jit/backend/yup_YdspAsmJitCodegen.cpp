@@ -660,7 +660,17 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     planOperandLowering (fn);
     planGathers (fn);
     planFlagReuse (fn);
-    planEndRelativeLoops (fn);
+
+    std::map<int, int> ringLengths;
+    if (fn.int32Scalars >= 4)
+        ringLengths = findRingBank (fn, valueTypes, YdspValueUseCounts (fn));
+
+    // A span has its own latch test, so keep the frame relative to the block start.
+    if (ringLengths.empty())
+        planEndRelativeLoops (fn);
+    else
+        endRelativeLoops.clear();
+
     planLoopPointers (fn);
     prepareStateAddressing (fn);
     prepareWrapBounds (fn);
@@ -672,6 +682,30 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     {
         cc.bind (blockLabels[i]);
         currentBlock = static_cast<int> (i);
+
+        const bool ringBank = i == 2 && ! ringLengths.empty();
+        YdspGp spanEnd;
+        asmjit::Label span;
+        if (ringBank)
+        {
+            const auto& test = fn.blocks[1].insts.front();
+            spanEnd = cc.new_gp32 ("ringSpanEnd");
+            intBinary (YdspIrOp::subI, spanEnd, gp (test.b), gp (test.a));
+
+            for (const auto& [id, length] : ringLengths)
+            {
+                const auto distance = cc.new_gp32 ("ringDistance");
+                cc.mov (distance, asmjit::Imm (length));
+                intBinary (YdspIrOp::subI, distance, distance, gp (id));
+                emitIntCompareToFlags (distance, spanEnd);
+                emitSelectIntOnFlags (YdspCond::kSignedLT, spanEnd, distance, spanEnd);
+            }
+
+            intBinary (YdspIrOp::addI, spanEnd, spanEnd, gp (test.a));
+            span = cc.new_label();
+            cc.bind (span);
+        }
+
         beginBlock (static_cast<int> (i));
         const YdspIrInst* deferred = nullptr;
         YdspFp deferredResult;
@@ -680,7 +714,15 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         {
             const auto& inst = fn.blocks[i].insts[j];
 
-            if (&inst == deferred)
+            if (ringBank && inst.op == YdspIrOp::advanceWrapI && ringLengths.contains (inst.result))
+            {
+                const auto position = gp (inst.result);
+                if constexpr (Traits::isX64)
+                    cc.add (position, asmjit::Imm (1));
+                else
+                    cc.add (position, position, asmjit::Imm (1));
+            }
+            else if (&inst == deferred)
             {
                 moveFloat (fp (inst.result), deferredResult);
                 deferred = nullptr;
@@ -756,6 +798,21 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         emitEndRelativeLoopSetup (static_cast<int> (i));
         emitLoopPointerSetup (static_cast<int> (i));
         emitLoopPointerAdvance (static_cast<int> (i));
+
+        if (ringBank)
+        {
+            // An initializer past its wrap point still gets one sample before the reset.
+            emitIntCompareToFlags (gp (fn.loops.front().induction), spanEnd);
+            branchOnFlags (YdspCond::kSignedLT, true, span);
+
+            for (const auto& [id, length] : ringLengths)
+            {
+                const auto bound = cc.new_gp32 ("ringLength");
+                cc.mov (bound, asmjit::Imm (length));
+                emitWrapInt (gp (id), gp (id), bound);
+            }
+        }
+
         emitTerminator (fn.blocks[i], static_cast<int> (i));
     }
 
@@ -3855,6 +3912,13 @@ bool YdspAsmJitCodegenImpl<Traits>::emitLaneMovement (const YdspIrFunction&, con
 
         case YdspIrOp::vslideF:
             emitSlideFloat (fp (inst.result), fp (inst.a), fp (inst.b));
+            return true;
+
+        case YdspIrOp::vdeinterleaveF:
+            emitDeinterleaveFloat (fp (inst.result), fp (inst.a), fp (inst.b), inst.memIndex == 1);
+            return true;
+        case YdspIrOp::vinterleaveF:
+            emitInterleaveFloat (fp (inst.result), fp (inst.a), fp (inst.b), inst.memIndex == 1);
             return true;
         default:
             return false;

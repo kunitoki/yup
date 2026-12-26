@@ -392,6 +392,8 @@ TEST_F (YdspCCodegenTests, LanesAreMovedByTheSupport)
         { inst (YdspIrOp::vinsertF, 2, 0, 1, -1, 1), { f32, f32, f32 }, "v2 = ydsp_f32x4_insert (v0, 1, v1);", { 4, 1, 4 } },
         { inst (YdspIrOp::vinsertF, 2, -1, 1, -1, 3), { f32, f32, f32 }, "v2 = ydsp_f32x4_insert (ydsp_f32x4_zero(), 3, v1);", { 1, 1, 4 } },
         { inst (YdspIrOp::vslideF, 2, 0, 1), { f32, f32, f32 }, "v2 = ydsp_f32x4_slide (v0, v1);", { 4, 4, 4 } },
+        { inst (YdspIrOp::vdeinterleaveF, 2, 0, 1, -1, 1), { f32, f32, f32 }, "v2 = ydsp_f32x4_deinterleave (v0, v1, 1);", { 4, 4, 4 } },
+        { inst (YdspIrOp::vinterleaveF, 2, 0, 1, -1, 0), { f32, f32, f32 }, "v2 = ydsp_f32x4_interleave (v0, v1, 0);", { 4, 4, 4 } },
     });
 }
 
@@ -547,6 +549,26 @@ TEST_F (YdspCCodegenTests, StateArraysAreReachedInTheAlignedRegionOfTheirType)
     EXPECT_TRUE (hasStatement (code, "v2 = *((const int32_t*) (arrays + (68)) + (ptrdiff_t) v0)")) << code;
     EXPECT_TRUE (hasStatement (code, "*((int32_t*) (arrays + (64)) + (ptrdiff_t) v0) = v2")) << code;
     EXPECT_TRUE (hasStatement (code, "v3 = *((const double*) (arrays + (136)) + (ptrdiff_t) v0)")) << code;
+}
+
+TEST_F (YdspCCodegenTests, AnIndexThatReachesManyStateArraysGoesFirst)
+{
+    for (const int numArrays : { 15, 16 })
+    {
+        std::vector<YdspValueType> types { i32 };
+        std::vector<YdspIrInst> loads;
+
+        for (int i = 0; i < numArrays; ++i)
+        {
+            types.push_back (f32);
+            loads.push_back (inst (YdspIrOp::loadStateArrayF, i + 1, 0, -1, -1, 4 * i));
+        }
+
+        const auto code = compile (function (types, loads));
+
+        EXPECT_EQ (numArrays < 16, hasStatement (code, "v2 = *((const float*) (arrays + (16)) + (ptrdiff_t) v0)")) << code;
+        EXPECT_EQ (numArrays >= 16, hasStatement (code, "v2 = *((const float*) (arrays + 4 * (ptrdiff_t) v0 + (16)))")) << code;
+    }
 }
 
 TEST_F (YdspCCodegenTests, WidenedStateArraysAreLoadedAndStoredFourLanesAtOnce)
@@ -763,6 +785,7 @@ TEST_F (YdspCCodegenTests, EightLaneVoiceOperationsUseTheWidthOfTheVector)
 {
     expectCases ({
         { inst (YdspIrOp::vinsertF, 1, -1, 0, -1, 7), { f32, f32 }, "v1 = ydsp_f32x8_insert (ydsp_f32x8_zero(), 7, v0);", { 1, 8 } },
+        { inst (YdspIrOp::vinterleaveF, 2, 0, 1, -1, 1), { f32, f32, f32 }, "v2 = ydsp_f32x8_interleave (v0, v1, 1);", { 8, 8, 8 } },
         { inst (YdspIrOp::fmaF, 3, 0, 1, 2), { f32, f32, f32, f32 }, "v3 = ydsp_f32x8_fma (v0, v1, v2);", { 8, 8, 8, 8 } },
         { inst (YdspIrOp::geF, 2, 0, 1), { f32, f32, flag }, "v2 = ydsp_f32x8_ge (v0, v1);", { 8, 8, 8 } },
         { inst (YdspIrOp::selectB, 3, 0, 1, 2), { flag, f32, f32, f32 }, "v3 = ydsp_f32x8_select (v0, v1, v2);", { 8, 8, 8, 8 } },

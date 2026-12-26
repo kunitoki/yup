@@ -300,9 +300,38 @@ private:
         return false;
     }
 
+    /** Whether a value is a product with a constant zero factor, such as an unused gain of a matrix. */
+    bool isZeroProduct (int id, bool isFactor = false, int depth = 0) const
+    {
+        if (depth == 4 || ! counts.definedOnce (id))
+            return false;
+
+        const auto& value = *definitions[static_cast<size_t> (id)];
+        if (value.op == YdspIrOp::constF)
+            return isFactor && value.fvalue == 0.0;
+
+        if (value.op == YdspIrOp::movF)
+            return isZeroProduct (value.a, isFactor, depth + 1);
+
+        return value.op == YdspIrOp::mulF
+            && (isZeroProduct (value.a, true, depth + 1) || isZeroProduct (value.b, true, depth + 1));
+    }
+
     //==============================================================================
     void simplifyAddF (YdspIrBlock& block, YdspIrInst& inst)
     {
+        // Dropped in strict mode too: only a NaN, an infinity or the sign of a zero can tell.
+        if (isZeroProduct (inst.a))
+            std::swap (inst.a, inst.b);
+
+        if (isZeroProduct (inst.b))
+        {
+            changed = true;
+            inst.op = YdspIrOp::movF;
+            inst.b = -1;
+            return;
+        }
+
         // x + 0.0 -> x is not exact in strict mode: x = -0.0 gives
         // +0.0, so it is fast-math only (subtraction needs a positive zero).
         if (fn.fastMath)
@@ -350,13 +379,21 @@ private:
 
     void simplifySubF (YdspIrBlock& block, YdspIrInst& inst)
     {
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && lit->fvalue == 0.0
-            && (fn.fastMath || ! std::signbit (lit->fvalue)))
+        const auto* lit = literalOf (block, inst.b);
+        if (isZeroProduct (inst.b) || (lit != nullptr && lit->fvalue == 0.0 && (fn.fastMath || ! std::signbit (lit->fvalue))))
         {
             changed = true;
             inst.op = YdspIrOp::movF;
             inst.b = -1;
             return;
+        }
+
+        if (isZeroProduct (inst.a))
+        {
+            changed = true;
+            inst.op = YdspIrOp::negF;
+            inst.a = inst.b;
+            inst.b = -1;
         }
     }
 

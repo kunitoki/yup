@@ -218,6 +218,8 @@ enum class YdspIrOp
     vinsertF,    // vector result = vector a (or zero if < 0) with lane memIndex set to scalar b
     vextractF,   // scalar result = lane memIndex of vector a
     vslideF,     // vector result = the last lane of vector a, then all lanes of vector b but its last
+    vdeinterleaveF, // lane k = lane 2*k + memIndex (0 or 1) of a concatenated with b
+    vinterleaveF, // low (memIndex = 0) or high (1) half of a0,b0,a1,b1,...
     bitcastFtoI, // bitwise float32 -> int32 reinterpretation (scalar or packed)
     bitcastItoF, // bitwise int32 -> float32 reinterpretation (scalar or packed)
     ltUI,       // unsigned integer comparison; bounds checks reject negative indices
@@ -295,6 +297,8 @@ inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
         case YdspIrOp::vinsertF:
         case YdspIrOp::vextractF:
         case YdspIrOp::vslideF:
+        case YdspIrOp::vdeinterleaveF:
+        case YdspIrOp::vinterleaveF:
         case YdspIrOp::bitcastItoF:
             return YdspValueType::float32Type;
 
@@ -437,7 +441,7 @@ struct YdspIrLoop
     // but the header and body blocks are empty and fall through, so there is no
     // longer a region for a backend to recover around them.
     bool unrolled = false;
-    int settledFallback = -1; // original sample header for a fixed-control specialization
+    int settledFallback = -1; // entry to the moving path of a fixed-control specialization
 };
 
 //==============================================================================
@@ -567,10 +571,14 @@ struct YdspIrFunction
     /** True when consecutive strict four-lane calls can share their range reduction. */
     bool isStrictSinCosPair (const YdspIrBlock& block, size_t i) const noexcept
     {
-        if (fastMath || ! vectorMathEnabled || vectorWidth != 4 || i >= block.insts.size() || i + 1 >= block.insts.size())
+        return i < block.insts.size() && i + 1 < block.insts.size() && canPairSinCos (block.insts[i], block.insts[i + 1]);
+    }
+
+    /** The caller must ensure the angle is unchanged between the two calls. */
+    bool canPairSinCos (const YdspIrInst& a, const YdspIrInst& b) const noexcept
+    {
+        if (fastMath || ! vectorMathEnabled || vectorWidth != 4)
             return false;
-        const auto& a = block.insts[i];
-        const auto& b = block.insts[i + 1];
         return ((a.op == YdspIrOp::sinF && b.op == YdspIrOp::cosF)
                 || (a.op == YdspIrOp::cosF && b.op == YdspIrOp::sinF))
             && a.a == b.a && a.result != a.a && a.result != b.result && laneCountOf (a.a) == 4

@@ -230,6 +230,21 @@ TEST_F (YdspSourceGenerationTests, VoiceBatchesUseGeneratedTargetCapabilities)
     checkBatch ("sin (level * in)", false, false);
 }
 
+TEST_F (YdspSourceGenerationTests, SampleScheduleKeepsVoiceBatchingForRecursiveVoices)
+{
+    const auto voices = String (patch).replace ("node voice = Voice;", "node voice = Voice[4];");
+    auto settings = options();
+    settings.loopSchedule = YdspLoopSchedule::samples;
+    YdspCompiler compiler;
+    const auto independent = compiler.generateSource (voices, settings);
+    ASSERT_TRUE (independent.wasOk()) << independent.getErrorMessage();
+    EXPECT_FALSE (independent.getReference().programHeader.contains ("kernel.batchVoiceWidth = 4;"));
+
+    const auto recursive = compiler.generateSource (voices.replace ("out = in * gain * level;", "level = level * gain + in; out = level;"), settings);
+    ASSERT_TRUE (recursive.wasOk()) << recursive.getErrorMessage();
+    EXPECT_TRUE (recursive.getReference().programHeader.contains ("kernel.batchVoiceWidth = 4;"));
+}
+
 TEST_F (YdspSourceGenerationTests, RejectsAClassNameThatIsNoIdentifier)
 {
     for (const auto* name : { "", "1Patch", "Voice-Patch", "Voice Patch" })

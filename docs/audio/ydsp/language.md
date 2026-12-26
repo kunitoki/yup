@@ -936,7 +936,9 @@ when **all** of the following hold:
   `float (i + N)` in a loop with a constant trip count (not on WebAssembly and
   iOS);
 - the only value carried between iterations is a `float32` accumulation
-  (`sum = sum + x`), one per accumulator;
+  (`sum = sum + x` or `sum = sum - x`), one per accumulator. This includes
+  subtracting a dot product, as in `sum = sum - a[i] * b[i]`, but not
+  `sum = x - sum`, which changes the sign of the previous sum;
 - apart from that, the body writes no scalar `state` or output parameter, uses
   no `'`, `@` or `smooth` slot, and neither emits events nor records traces. A
   stream store anywhere but through the loop variable disqualifies the loop
@@ -961,7 +963,7 @@ when **all** of the following hold:
 **Accumulation order depends on `fastMath`.** With fast math, lane *j*
 accumulates elements *j*, *j+W*, *j+2W* … and the lanes are then added in a
 target-specific tree. In strict mode the independent terms can still be
-computed together, but each term is added to the original accumulator in
+computed together, but each term is added to or subtracted from the accumulator in
 source order, including the scalar remainder.
 
 **Why a loop stayed scalar is reported, per loop.** `YdspKernelReport` gained
@@ -1336,7 +1338,7 @@ In v1 the arithmetic intrinsics (`sqrt`, `abs`, `min`, `max`, `floor`,
 `ceil`) lower to native instructions. Floating `x % y` is equivalent to
 `fmod (x, y)`: the remainder has the sign of `x`, including for zero.
 A scalar `float32` phasor needs no call: every backend returns `x` itself when
-`abs (x) < y`, and the JIT and generated C11 also use an exact subtraction when
+`abs (x) < y`, and uses an exact subtraction when
 `0 < y <= x < 2*y`. Other scalar cases use `libm`. Both shortcuts are exact, in
 strict and fast math. Transcendentals (`sin`, `tanh`, `pow`, ...) use
 `libm` in scalar code and [SLEEF](https://sleef.org/) in widened native loops,
@@ -2834,10 +2836,14 @@ printing. Listings and instruction histograms are printed outside timed runs.
 
 Connected nodes are compiled into a **single kernel** where possible.
 `x : Osc : Filter : Gain : y` - or the same wiring written as a `connection`
-block - would otherwise be three kernel calls per block passing two `blockSize`
-scratch buffers between them; fused, it is one call that keeps both
+block - would otherwise be three kernel calls per block; fused, it is one call that keeps both
 intermediates in registers. Measured at **2.05x** on a three-stage chain
 (`YdspBenchmarkTests`).
+
+Even without fusion, an intermediate buffer can serve as both input and
+output when a single consumer reads the matching channel before overwriting
+it. Fan-out, feedback and delayed connections keep separate storage.
+Check `streamScratchBytes` in the prepared execution report for the actual size.
 
 Like vectorization this is an optimization, not a language feature: nothing in
 the patch selects it, and a chain that does not qualify simply keeps its
@@ -2877,7 +2883,9 @@ instantiated somewhere else in the graph is of course kept.
 With `fastMath` off, fusion is bit-exact: a feed-forward chain computes each
 stage's sample *n* before any stage's sample *n + 1*, which is the same order
 separate kernels produce, and the intermediate keeps the type it had in the
-scratch buffer.
+scratch buffer. The one exception is a stage that multiplies by a constant
+zero: a sum in the next stage can [leave it
+out](optimization.md#what-the-compiler-does-on-its-own).
 
 ### 3.6 Latency and delay compensation
 
@@ -3426,8 +3434,8 @@ counts. Measure the prepared graph with the actual host workload.
 - The wasm backend (emscripten/browser) emits a self-contained wasm module
   per kernel: it imports the host's shared linear memory as `env.memory`, so
   generated kernels address host buffers directly (no marshalling), and libm
-  intrinsics are imported from `env` backed by `Math.*` with C-exact
-  semantics for `round`/`copysign`/`fmod`. Kernels are instantiated per JS
+  intrinsics are imported from `env` as the C library functions linked into
+  the host, the same that generated C11 calls. Kernels are instantiated per JS
   realm (the main thread and the audio-worklet thread each get their own
   copy). `prepare()` installs kernels in its realm. Before rendering in
   another realm, call `prewarmKernels()` there and check the returned `Result`.

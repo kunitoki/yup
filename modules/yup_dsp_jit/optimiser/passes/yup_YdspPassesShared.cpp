@@ -134,6 +134,8 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::vinsertF:
         case YdspIrOp::vextractF:
         case YdspIrOp::vslideF:
+        case YdspIrOp::vdeinterleaveF:
+        case YdspIrOp::vinterleaveF:
         case YdspIrOp::phi:
             return true;
 

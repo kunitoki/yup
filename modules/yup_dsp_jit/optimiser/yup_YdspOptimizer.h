@@ -56,15 +56,21 @@ public:
     /** Builds and optimizes the IR for the given analyzed program. */
     std::unique_ptr<YdspIrProgram> build (const YdspAnalyzedProgram& program);
 
+    /** Checks the structural invariants of typed optimizer IR, including intermediate SSA.
+        Returns the first invalid loop, branch, value or operand. Does not modify the IR. */
+    static Result verifyIr (const YdspIrFunction& fn);
+
+    /** Checks the final IR against the configured target before backend lowering.
+        A failed SIMD check permits rebuilding at a smaller width, never relabelling lanes. */
+    Result checkTarget (const YdspIrFunction& fn) const;
+
     //==============================================================================
     /** Enables trace recording in generated kernels (disabled by default). */
     void setTracingEnabled (bool enabled) noexcept { tracingEnabled = enabled; }
 
     /** Enables the bounded-loop vectorizer (off by default).
 
-        Only the native backends lower `lanes > 1`, so the caller enables this
-        for a target that has a packed float unit. YdspWasmCodegen has no
-        `0xFD`-prefix opcode family at all and rejects a widened function.
+        Enable only for a native, generated C or Wasm SIMD target with packed floats.
 
         @see YdspVectorizer
     */
@@ -78,7 +84,11 @@ public:
     void setVectorWidth (int width) noexcept { vectorWidth = width; }
 
     /** Select the loop schedule within the transforms enabled for this target. */
-    void setLoopSchedule (YdspLoopSchedule schedule) noexcept { loopSchedule = schedule; }
+    void setLoopSchedule (YdspLoopSchedule schedule) noexcept
+    {
+        keepLoopsSeparate = hasBitValueSet (schedule, YdspLoopSchedule::separate);
+        loopSchedule = withBitValueCleared (schedule, YdspLoopSchedule::separate | YdspLoopSchedule::rolled | YdspLoopSchedule::samples);
+    }
 
     /** Enables the constant-trip-count loop unroller (off by default).
 
@@ -114,9 +124,10 @@ public:
     /** Enables rewriting `a * b + c` into a single fused multiply-add (off by
         default).
 
-        Contraction changes rounding, and it only pays on a target with a fused
-        instruction: anywhere else lowerFusedMultiplyAdd() expands it into
-        float64 arithmetic that costs more than the multiply and the add.
+        Contraction changes rounding, and fusing needs the instruction. On a
+        target without it, fast math runs the pass whatever this is set to, to
+        regroup the sums of feedback paths: lowerFusedMultiplyAdd() then splits
+        the operations again.
 
         Runs after the vectorizer and the unroller. It forms a widened FMA only
         when setTargetHasPackedFusedMultiplyAdd() permits it; otherwise it
@@ -157,9 +168,10 @@ public:
     /** Tells the optimizer whether the target lowers `fmaF` natively (true by
         default).
 
-        When false, scalar fused operations expand into float64 arithmetic
-        that still rounds once. Native kernels inherit the host's subnormal
-        handling while wasm never flushes to zero.
+        When false, an explicit fma() expands into float64 arithmetic that
+        still rounds once, and what contraction fused becomes a multiply and an
+        add again. Native kernels inherit the host's subnormal handling while
+        wasm never flushes to zero.
 
         @see lowerFusedMultiplyAdd
     */
@@ -251,7 +263,8 @@ public:
 
         Applies identity/annihilator peepholes (x + 0, x * 1, x * 0, x / 1,
         x & 0, ...) for instructions whose operands are literal constants in
-        the same block.
+        the same block. Sums leave out products with a constant zero factor in
+        both math modes, so a NaN or an infinity in the other factor is ignored.
 
         @returns true if the function was changed.
     */
@@ -510,14 +523,12 @@ public:
 
     /** Fuses adjacent loops with identical bounds into one.
 
-        Two consecutive single-block loops that run over the same bound and
-        touch disjoint memory are merged into a single loop whose body runs
-        both original bodies per iteration, halving the header-compare and
-        back-edge overhead. Conservative by design: the loops must be laid out
-        back to back, both bodies must be single blocks, the second loop's
-        induction must provably start at 0, and nothing one body writes may be
-        read or written by the other (see the pass source for the exact
-        preconditions).
+        Both loops must start at zero and step by one. Memory must be disjoint
+        except for a second loop reading state array elements the first writes
+        at the same or an earlier iteration. Only matching positive strides and
+        offsets allow forwarding. Index arithmetic must not overflow. Producer-consumer
+        loops stay separate if only one can use SIMD. Forwarded reads can
+        leave a private intermediate array with no observable stores.
 
         Runs after loop-invariant code motion and before the vectorizer, so a
         fused loop is widened and unrolled as one.
@@ -616,8 +627,9 @@ public:
     */
     void rebalanceMultiplyAddChains (YdspIrFunction& fn);
 
-    /** Expands scalar fused operations for targets without FMA, preserving
-        their single rounding.
+    /** Expands scalar fused operations for targets without FMA. An explicit
+        fma() keeps its single rounding, one formed by contraction becomes a
+        multiply and an add.
 
         @see setTargetHasFusedMultiplyAdd
     */
@@ -677,12 +689,14 @@ public:
 
 private:
     void runPasses (YdspIrFunction& fn);
+    bool hasMixedVectorization (YdspIrFunction& fn, const YdspIrLoop& first, const YdspIrLoop& second) const;
 
     YdspDiagnostics& diagnostics;
     bool tracingEnabled = false;
     bool vectorizationEnabled = false;
     int vectorWidth = YdspVectorizer::vectorWidth;
     YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
+    bool keepLoopsSeparate = false;
     bool unrollingEnabled = false;
     bool tapMirroringEnabled = false;
     bool largeStateLocalityEnabled = false;

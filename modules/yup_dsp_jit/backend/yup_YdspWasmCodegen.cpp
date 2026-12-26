@@ -423,10 +423,9 @@ uint8_t convertOpcode (YdspIrOp op, YdspValueType src, YdspValueType dst) noexce
 }
 
 //==============================================================================
-// libm intrinsics: names and signatures. f32 variants use the C `*f` name
-// ("sinf"), f64 variants the C name ("sin"). The JS glue provides them as
-// `env.<name>` imports backed by Math.* (with exact C semantics where the JS
-// built-in differs, e.g. round).
+// libm intrinsics: names and signatures. f64 variants use the C name ("sin"),
+// f32 variants the `*f` name ("sinf") unless promotesMathCall. They are
+// the functions of the host's C library, imported as `env.<name>` (see YdspWasmRuntime).
 
 const char* libmBaseName (YdspIrOp op) noexcept
 {
@@ -1723,7 +1722,7 @@ private:
                 if (isLibmOp (inst.op))
                 {
                     const bool is64 = inst.a >= 0 && is64BitValueType (inferOperandType (fn, inst, inst.a));
-                    const auto name = std::string (libmBaseName (inst.op)) + (is64 ? "" : "f");
+                    const auto name = libmName (fn, inst.op, is64);
 
                     libmNames.insert (name);
 
@@ -1796,6 +1795,17 @@ private:
     bool isLibmOp (YdspIrOp op) const noexcept
     {
         return libmBaseName (op)[0] != '\0';
+    }
+
+    // Strict math evaluates a float32 call in float64 and rounds it once, as the other backends do. A remainder is exact in both.
+    static bool promotesMathCall (const YdspIrFunction& fn, YdspIrOp op, bool is64)
+    {
+        return ! is64 && ! fn.fastMath && op != YdspIrOp::fmodF;
+    }
+
+    static std::string libmName (const YdspIrFunction& fn, YdspIrOp op, bool is64)
+    {
+        return std::string (libmBaseName (op)) + (is64 || promotesMathCall (fn, op, is64) ? "" : "f");
     }
 
     LibmSignature signatureOf (const std::string& name) const noexcept
@@ -2092,8 +2102,11 @@ private:
     // loop header (back edge), a recorded loop exit, or the join of an if/else
     // region. Each construct maps to wasm control as follows:
     //
-    //   loop region  ->  block(exit) { loop(header) { ... br_if exit ... br header } }
+    //   loop region  ->  block(exit) { <not cond>; br_if exit; loop { block(header) { ... br header }; <cond>; br_if loop } }
     //   if/else      ->  block(join) { <cond>; if { then...; br join } else { else...; br join } }
+    //   settled loop ->  block(join) { block(smoothing) { <not cond>; br_if smoothing; settled...; br join }; smoothing... }
+    //
+    // The settled arm comes first because it can have a second guard, which also branches to the smoothing arm.
     //
     // Labels are tracked on a stack; br depth = stack size - label index - 1.
 
@@ -2101,13 +2114,13 @@ private:
     {
         enum Kind
         {
-            block, // a join or loop-exit block
-            loop,  // a loop header (back-edge target)
+            block, // a join, a loop exit or the check at the end of a loop
+            loop,  // the start of a loop body
             if_
         };
 
         Kind kind = block;
-        int irBlock = -1; // IR block this label leads to (-1 for if)
+        int irBlock = -1; // IR block this label leads to (-1 for if and loop)
     };
 
     int pushLabel (Label::Kind kind, int irBlock)
@@ -2190,6 +2203,15 @@ private:
 
                 case YdspIrTerm::branchIf:
                 {
+                    // The second guard of a settled loop.
+                    if (block.termTarget == i + 1 && block.termCond >= 0)
+                    {
+                        emitter.localGet (localIndex (block.termCond));
+                        emitter.op (YdspWasmEmitter::opI32Eqz);
+                        emitBranchTo (block.termTarget2, true);
+                        break;
+                    }
+
                     // A conditional branch that is neither a loop header nor
                     // an if/else cond with a fallthrough arm - the IR is not
                     // structured as expected.
@@ -2209,38 +2231,42 @@ private:
         const auto& loop = fn->loops[static_cast<size_t> (loopByHeader[headerIndex])];
         const auto& header = fn->blocks[static_cast<size_t> (headerIndex)];
 
-        const int exitLabel = pushLabel (Label::block, loop.exitBlock);
-        emitter.block();
-
-        const int headerLabel = pushLabel (Label::loop, headerIndex);
-        emitter.loop();
-
-        // Header terminator: branchIf(cond, body, exit) -> br_if exit. The
-        // body immediately follows the header, so a false condition exits;
-        // br_if branches on nonzero, so invert the condition first.
-        const bool condValid = header.term == YdspIrTerm::branchIf && header.termTarget == headerIndex + 1;
-        const bool condOnStack = emitInstructions (header, condValid);
-
-        if (condValid)
-        {
-            if (! condOnStack && header.termCond >= 0)
-                emitter.localGet (localIndex (header.termCond));
-
-            emitter.op (YdspWasmEmitter::opI32Eqz);
-            emitter.brIf (depthOf (exitLabel));
-        }
-        else
+        if (header.term != YdspIrTerm::branchIf || header.termTarget != headerIndex + 1 || header.termCond < 0)
         {
             diagnostics->addError ({}, "Wasm codegen: a loop header must end with a conditional branch to the following block");
+            return loop.exitBlock;
         }
 
-        emitBlocks (headerIndex + 1, loop.exitBlock);
+        const auto emitHeader = [&]
+        {
+            if (! emitInstructions (header, true))
+                emitter.localGet (localIndex (header.termCond));
+        };
 
+        // Check before the loop and again at its end. V8 moves the work done before a loop into a body
+        // that the loop can exit without running.
+        const int exitLabel = pushLabel (Label::block, loop.exitBlock);
+        emitter.block();
+        emitHeader();
+        emitter.op (YdspWasmEmitter::opI32Eqz);
+        emitter.brIf (depthOf (exitLabel));
+
+        const int bodyLabel = pushLabel (Label::loop, -1);
+        emitter.loop();
+
+        const int headerLabel = pushLabel (Label::block, headerIndex);
+        emitter.block();
+        emitBlocks (headerIndex + 1, loop.exitBlock);
         popLabel (headerLabel);
-        emitter.end(); // loop end
+        emitter.end();
+
+        emitHeader();
+        emitter.brIf (depthOf (bodyLabel));
+        popLabel (bodyLabel);
+        emitter.end();
 
         popLabel (exitLabel);
-        emitter.end(); // block end
+        emitter.end();
 
         return loop.exitBlock;
     }
@@ -2271,6 +2297,12 @@ private:
         const int joinLabel = pushLabel (Label::block, join);
         emitter.block();
 
+        const bool settledGuard = inverted && elseIndex != -1;
+        const int smoothingLabel = settledGuard ? pushLabel (Label::block, thenStart) : -1;
+
+        if (settledGuard)
+            emitter.block();
+
         const bool condOnStack = emitInstructions (cond, cond.termCond >= 0);
 
         if (! condOnStack && cond.termCond >= 0)
@@ -2278,6 +2310,20 @@ private:
 
         if (inverted)
             emitter.op (YdspWasmEmitter::opI32Eqz);
+
+        if (settledGuard)
+        {
+            emitter.brIf (depthOf (smoothingLabel));
+            emitBlocks (elseIndex, join);
+            emitter.br (depthOf (joinLabel));
+            popLabel (smoothingLabel);
+            emitter.end();
+
+            emitBlocks (thenStart, elseIndex);
+            popLabel (joinLabel);
+            emitter.end();
+            return join;
+        }
 
         emitter.if_();
 
@@ -2373,6 +2419,8 @@ private:
                 return {};
 
             case YdspIrOp::vslideF:
+            case YdspIrOp::vdeinterleaveF:
+            case YdspIrOp::vinterleaveF:
                 return { inst.a, inst.b, false, false, false };
 
             case YdspIrOp::wrapI:
@@ -2422,9 +2470,15 @@ private:
             case YdspIrOp::divF:
             case YdspIrOp::ltUI:
             case YdspIrOp::clampF:
+            case YdspIrOp::copysignF:
+                return { inst.a, inst.b, false, false, false };
+
             case YdspIrOp::powF:
             case YdspIrOp::atan2F:
-            case YdspIrOp::copysignF:
+                // A promoted operand is converted before the next one is pushed
+                if (promotesMathCall (*fn, inst.op, is64BitValueType (valueType (inst.a))))
+                    return { inst.a, -1, false, false, false };
+
                 return { inst.a, inst.b, false, false, false };
 
             case YdspIrOp::addI:
@@ -4020,14 +4074,30 @@ private:
             case YdspIrOp::atan2F:
             case YdspIrOp::fmodF:
             {
-                const auto operandType = valueType (inst.a);
-                const auto name = std::string (libmBaseName (inst.op)) + (is64BitValueType (operandType) ? "" : "f");
+                const bool is64 = is64BitValueType (valueType (inst.a));
+                const auto name = libmName (*fn, inst.op, is64);
+                const bool isPromoted = promotesMathCall (*fn, inst.op, is64);
 
-                // A phasor seldom leaves [0, y), where fmod (x, y) is x.
-                const bool isFloatRemainder = inst.op == YdspIrOp::fmodF && ! is64BitValueType (operandType);
+                const auto pushArgument = [&] (int value)
+                {
+                    pushValue (value);
+
+                    if (isPromoted)
+                        emitter.op (YdspWasmEmitter::opF64PromoteF32);
+                };
+
+                // For |x| < y the remainder is x, for y <= x < 2*y the exact x-y. A phasor seldom needs more.
+                const bool isFloatRemainder = inst.op == YdspIrOp::fmodF && ! is64;
 
                 if (isFloatRemainder)
                 {
+                    const auto pushDifference = [&]
+                    {
+                        pushValue (inst.a);
+                        pushValue (inst.b);
+                        emitter.op (YdspWasmEmitter::opF32Sub);
+                    };
+
                     pushValue (inst.a);
                     emitter.op (YdspWasmEmitter::opF32Abs);
                     pushValue (inst.b);
@@ -4035,22 +4105,34 @@ private:
                     emitter.ifValue (ValType::f32);
                     pushValue (inst.a);
                     emitter.else_();
-                }
 
-                if (isLibmBinaryOp (inst.op))
-                {
                     pushValue (inst.a);
                     pushValue (inst.b);
+                    emitter.op (YdspWasmEmitter::opF32Ge);
+                    pushDifference();
+                    pushValue (inst.b);
+                    emitter.op (YdspWasmEmitter::opF32Lt);
+                    emitter.op (YdspWasmEmitter::opI32And);
+                    emitter.ifValue (ValType::f32);
+                    pushDifference();
+                    emitter.else_();
                 }
-                else
-                {
-                    pushValue (inst.a);
-                }
+
+                pushArgument (inst.a);
+
+                if (isLibmBinaryOp (inst.op))
+                    pushArgument (inst.b);
 
                 emitter.call (static_cast<uint32_t> (libmFuncIndex[name]));
 
+                if (isPromoted)
+                    emitter.op (YdspWasmEmitter::opF32DemoteF64);
+
                 if (isFloatRemainder)
+                {
                     emitter.end();
+                    emitter.end();
+                }
 
                 return true;
             }
@@ -4101,6 +4183,26 @@ private:
 
                 pushValue (inst.a);
                 emitter.f32x4ExtractLane (static_cast<uint32_t> (inst.memIndex));
+                return true;
+            }
+
+            case YdspIrOp::vdeinterleaveF:
+            {
+                static const uint8_t even[16] = { 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27 };
+                static const uint8_t odd[16] = { 4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31 };
+                pushValue (inst.a);
+                pushValue (inst.b);
+                emitter.i8x16Shuffle (inst.memIndex == 1 ? odd : even);
+                return true;
+            }
+
+            case YdspIrOp::vinterleaveF:
+            {
+                static const uint8_t low[16] = { 0, 1, 2, 3, 16, 17, 18, 19, 4, 5, 6, 7, 20, 21, 22, 23 };
+                static const uint8_t high[16] = { 8, 9, 10, 11, 24, 25, 26, 27, 12, 13, 14, 15, 28, 29, 30, 31 };
+                pushValue (inst.a);
+                pushValue (inst.b);
+                emitter.i8x16Shuffle (inst.memIndex == 1 ? high : low);
                 return true;
             }
 

@@ -167,7 +167,7 @@ constexpr auto vectorizerElementWiseSource = R"YDSP(
 // loop 1 trips on a rounding op consuming a widened value (transcendentals are only admitted to
 // the packed set when the target reports vector math, so this stays a
 // rejection on both native and wasm), loop 2 is shorter than one vector.
-// Loop 1 reads z[] which loop 0 writes, so loop fusion leaves them apart.
+// Fusing the producer with the scalar-only consumer would lose SIMD on loop 0.
 // (The state arrays avoid the built-in constant names `pi`, `e` and `inf`.)
 constexpr auto vectorizerMixedReasonsSource = R"YDSP(
     processor P {
@@ -375,6 +375,114 @@ TEST (YdspVectorizerTests, RejectsAnIndirectIndex)
             }
         }
     )YDSP"));
+}
+
+TEST (YdspVectorizerTests, DeinterleavesTwoPackedReadsWithANonzeroStartAndPeel)
+{
+    const auto source = vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float a[20] = { 0.0, 0.0, 1.0, 11.0, 2.0, 12.0, 3.0, 13.0, 4.0, 14.0,
+                                  5.0, 15.0, 6.0, 16.0, 7.0, 17.0, 8.0, 18.0, 9.0, 19.0 };
+            state float w[10];
+            state int pos = 1;
+            process {
+                for i in 1..10 { w[i] = a[2 * i + 1] - a[i * 2] * in; }
+                out = w[pos];
+                pos = pos + 1;
+            }
+        }
+    )YDSP");
+
+    YdspDiagnostics diagnostics;
+    auto ir = vectorizerBuildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_EQ (2, vectorizerCountInst (fn, YdspIrOp::vdeinterleaveF));
+    int loads = 0;
+    for (const auto& block : fn.blocks)
+        for (const auto& inst : block.insts)
+            if (inst.op == YdspIrOp::loadStateArrayF && fn.laneCountOf (inst.result) == 4)
+                ++loads;
+    EXPECT_EQ (2, loads);
+
+    YdspCompiler compiler;
+    auto graph = vectorizerCompileGraph (source, compiler);
+    ASSERT_NE (nullptr, graph);
+    graph->prepare (48000.0, 9);
+    std::vector<float> input (9, 3.0f), output (9);
+    vectorizerRunBlock (*graph, input.data(), output.data(), 9);
+    for (int i = 1; i <= 9; ++i)
+        EXPECT_FLOAT_EQ (10.0f - 2.0f * i, output[static_cast<size_t> (i - 1)]);
+}
+
+TEST (YdspVectorizerTests, InterleavesReversedStoresWithANonzeroStartAndPeel)
+{
+    const auto source = vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float src[10] = { 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0 };
+            state float dst[20];
+            state int pos = 0;
+            process {
+                for i in 1..10 {
+                    dst[2 * i + 1] = src[i] + in;
+                    dst[i * 2] = src[i] * in;
+                }
+                out = dst[pos];
+                pos = pos + 1;
+            }
+        }
+    )YDSP");
+
+    YdspDiagnostics diagnostics;
+    auto ir = vectorizerBuildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    EXPECT_EQ (2, vectorizerCountInst (*ir->kernels.front(), YdspIrOp::vinterleaveF));
+
+    YdspCompiler compiler;
+    auto graph = vectorizerCompileGraph (source, compiler);
+    ASSERT_NE (nullptr, graph);
+    graph->prepare (48000.0, 20);
+    std::vector<float> input (20, 10.0f), output (20);
+    vectorizerRunBlock (*graph, input.data(), output.data(), 20);
+    EXPECT_FLOAT_EQ (0.0f, output[0]);
+    EXPECT_FLOAT_EQ (0.0f, output[1]);
+    for (size_t i = 1; i < 10; ++i)
+    {
+        EXPECT_FLOAT_EQ (10.0f * i, output[2 * i]);
+        EXPECT_FLOAT_EQ (10.0f + i, output[2 * i + 1]);
+    }
+}
+
+TEST (YdspVectorizerTests, KeepsUnpairedAliasingAndEscapingScaledAccessesScalar)
+{
+    const String processor = R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float a[32], b[32], w[16];
+            process {
+                a[0] = in;
+                b[1] = in;
+                for i in 0..16 { BODY }
+                out = w[0] + a[0] + b[1];
+            }
+        }
+    )YDSP";
+    for (const auto* body : { "w[i] = a[2 * i];",
+                              "w[i] = a[2 * i] + b[2 * i + 1];",
+                              "w[i] = a[2 * i] + a[2 * i + 1]; a[i] = in;",
+                              "w[i] = a[2 * i] + a[2 * i + 1] + float (2 * i);",
+                              "w[i] = a[2 * i] + a[2 * i + 3];",
+                              "a[2 * i] = in;",
+                              "a[2 * i] = in; b[2 * i + 1] = in;",
+                              "a[2 * i] = in; a[2 * i + 1] = a[2 * i + 1] + in;",
+                              "a[2 * i] = in; a[2 * i + 1] = a[i];",
+                              "a[2 * i] = in; a[2 * i + 1] = in; a[i] = in;" })
+        EXPECT_FALSE (vectorizerWidens (processor.replace ("BODY", body))) << body;
 }
 
 TEST (YdspVectorizerTests, WidensOffsetArrayAccessesThatKeepTheScalarOrder)
@@ -807,6 +915,59 @@ TEST (YdspVectorizerTests, StrictReductionKeepsItsSeedAndLaneOrderBeforeTheTail)
     input[16] = 2.0f;
     vectorizerRunBlock (*graph, input.data(), output.data(), 17);
     EXPECT_EQ (2.0f, output[0]);
+}
+
+TEST (YdspVectorizerTests, SubtractiveDotProductKeepsTheSeedAndScalarTail)
+{
+    const auto source = vectorizerPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            process block {
+                float sum = 3.0;
+                for i in 0..blockSize { sum = sum - in[i] * in[i]; }
+                out[0] = sum;
+            }
+        }
+    )YDSP");
+    YdspDiagnostics diagnostics;
+    auto ir = vectorizerBuildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    EXPECT_TRUE (fn.vectorized);
+    EXPECT_EQ (fn.vectorWidth, vectorizerCountInst (fn, YdspIrOp::vextractF));
+
+    std::vector<float> input (17, 0.5f), output (17);
+    input.back() = 2.0f;
+    for (const bool fastMath : { false, true })
+    {
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        auto graph = vectorizerCompileGraph (source, compiler, options);
+        ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graph->prepare (48000.0, 17).wasOk());
+        for (int frames : { 1, 4, 8, 17 })
+        {
+            vectorizerRunBlock (*graph, input.data(), output.data(), frames);
+            EXPECT_EQ (frames == 17 ? -5.0f : 3.0f - 0.25f * frames, output.front());
+        }
+    }
+}
+
+TEST (YdspVectorizerTests, RejectsReversedSubtractionAsAReduction)
+{
+    EXPECT_FALSE (vectorizerWidens (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            process block {
+                float sum = 3.0;
+                for i in 0..blockSize { sum = in[i] * in[i] - sum; }
+                out[0] = sum;
+            }
+        }
+    )YDSP"));
 }
 
 TEST (YdspVectorizerTests, RejectsAStreamStoreAtANonInductionIndex)

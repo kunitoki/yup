@@ -32,6 +32,89 @@ int YdspIrFunction::getInstructionCount() const noexcept
     return count;
 }
 
+Result YdspOptimizer::verifyIr (const YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    const auto validBlock = [&] (int b) { return static_cast<size_t> (b) < fn.blocks.size(); };
+    const auto validValue = [&] (int v) { return static_cast<size_t> (v) < fn.valueTypes.size(); };
+    for (const auto& loop : fn.loops)
+        if (! loop.unrolled && (! validBlock (loop.headerBlock) || ! validBlock (loop.exitBlock)
+                                || loop.exitBlock <= loop.headerBlock || ! validValue (loop.induction)
+                                || fn.valueTypes[loop.induction] != YdspValueType::int32Type))
+            return Result::fail ("Invalid loop " + String (loop.id));
+
+    const YdspValueUseCounts counts (fn);
+    int missing = -1;
+    forEachValueUse (fn, [&] (int, int, int, int value)
+    {
+        if (missing < 0 && (! validValue (value) || counts.definitions[value] == 0))
+            missing = value;
+    });
+    if (missing >= 0)
+        return Result::fail ("Undefined value v" + String (missing));
+
+    for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
+    {
+        const auto& block = fn.blocks[b];
+        if ((block.term != YdspIrTerm::fallthrough && ! validBlock (block.termTarget))
+            || (block.term == YdspIrTerm::branchIf && (! validBlock (block.termTarget2) || ! validValue (block.termCond)
+                                                       || fn.laneCountOf (block.termCond) != 1)))
+            return Result::fail ("Invalid branch in block " + String (b));
+
+        for (const auto& inst : block.insts)
+        {
+            const int id = inst.result;
+            if (id == -1)
+                continue;
+            if (! validValue (id))
+                return Result::fail ("Invalid result in block " + String (b));
+            const int lanes = fn.laneCountOf (id);
+            if (lanes != 1 && ! LoopWidener::supportsWidth (lanes))
+                return Result::fail ("Invalid width for v" + String (id));
+            const auto matches = [&] (int v)
+            {
+                return validValue (v) && fn.valueTypes[v] == fn.valueTypes[id] && fn.laneCountOf (v) == lanes;
+            };
+            if (inst.op == Op::phi)
+                for (const auto& [pred, value] : inst.phiIncoming)
+                    if (! validBlock (pred) || ! matches (value))
+                        return Result::fail ("Invalid phi input for v" + String (id));
+
+            const bool fused = inst.op == Op::fmaF || inst.op == Op::fmsubF;
+            if (fused || inst.op == Op::addF || inst.op == Op::subF || inst.op == Op::mulF || inst.op == Op::divF)
+                if (! isFloatValueType (fn.valueTypes[id]) || ! matches (inst.a) || ! matches (inst.b) || (fused && ! matches (inst.c)))
+                    return Result::fail ("Invalid arithmetic operands for v" + String (id));
+            if ((inst.op == Op::vinterleaveF || inst.op == Op::vdeinterleaveF || inst.op == Op::vslideF)
+                && (lanes == 1 || ! matches (inst.a) || ! matches (inst.b)
+                    || (inst.op != Op::vslideF && inst.memIndex != 0 && inst.memIndex != 1)))
+                return Result::fail ("Invalid shuffle for v" + String (id));
+        }
+    }
+    return Result::ok();
+}
+
+Result YdspOptimizer::checkTarget (const YdspIrFunction& fn) const
+{
+    using Op = YdspIrOp;
+    const int limit = vectorizationEnabled ? vectorWidth : 1;
+    for (const auto& block : fn.blocks)
+        for (const auto& inst : block.insts)
+        {
+            if (inst.op == Op::phi)
+                return Result::fail ("Unlowered phi in " + fn.name);
+            const int lanes = fn.laneCountOf (inst.result);
+            if (lanes == 1)
+                continue;
+            if (lanes > limit || ! LoopWidener::supportsWidth (lanes)
+                || ((inst.op == Op::vinterleaveF || inst.op == Op::vdeinterleaveF) && lanes > 8)
+                || (inst.op == Op::vrampF && ! targetHasVectorRamp)
+                || ((inst.op == Op::fmaF || inst.op == Op::fmsubF) && ! targetHasPackedFusedMultiplyAdd)
+                || (isTranscendental (inst.op) && (! vectorMathEnabled || lanes != 4)))
+                return Result::fail ("Unsupported " + String (lanes) + "-lane operation at v" + String (inst.result) + " in " + fn.name);
+        }
+    return Result::ok();
+}
+
 //==============================================================================
 
 namespace
@@ -425,18 +508,16 @@ void YdspOptimizer::buildReport (const YdspIrProgram& program, YdspExecutionRepo
 namespace
 {
 
-/** True when the function holds a transcendental that a widened loop would
-    lower through the 4-lane SLEEF set (under `fastMath`, the 9 IR-lowered
-    ops run inline at full target width instead of calling SLEEF).
-*/
-bool functionUsesSleefVectorMath (const YdspIrFunction& fn)
+// SLEEF calls require four lanes. Inlined fast math can use the full width.
+int effectiveVectorWidth (const YdspIrFunction& fn, int width)
 {
-    for (const auto& block : fn.blocks)
-        for (const auto& inst : block.insts)
-            if (isTranscendental (inst.op) && ! (fn.fastMath && isInlineFastMathTranscendental (inst.op)))
-                return true;
+    if (fn.vectorMathEnabled && width > 4)
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
+                if (isTranscendental (inst.op) && ! (fn.fastMath && isInlineFastMathTranscendental (inst.op)))
+                    return 4;
 
-    return false;
+    return width;
 }
 
 // Mirror the last ring so (cursor - tap) & mask becomes a constant
@@ -588,7 +669,7 @@ void widenFirSamples (YdspIrFunction& fn, const std::vector<YdspIrInst>& taps, i
     {
         const int weight = emit (entry, Op::vsplat, real, taps[4 + 8 * i].result);
         const int window = i == 0 ? samples : emit (hot, Op::loadStateArrayF, real, cursor, -1, base + n - i);
-        const int product = emit (hot, Op::mulF, real, weight, window);
+        const int product = emit (hot, Op::mulF, real, window, weight);
         sum = emit (hot, Op::addF, real, sum, product);
     }
     hot.push_back ({ Op::storeStateArrayF, -1, cursor, samples, -1, base });
@@ -615,7 +696,7 @@ void widenFirSamples (YdspIrFunction& fn, const std::vector<YdspIrInst>& taps, i
 
 // Reverse each group of weights once, then read the mirrored history in
 // ascending address order.
-bool packFirTaps (YdspIrFunction& fn)
+bool packFirTaps (YdspIrFunction& fn, bool splitSums)
 {
     using Op = YdspIrOp;
     if (! fn.isSampleMode || fn.isInit || fn.isEventHandler || fn.vectorized || fn.stateArrays.size() != 2 || fn.blocks.empty()
@@ -700,7 +781,7 @@ bool packFirTaps (YdspIrFunction& fn)
             }
             const int samples = vector(), next = vector();
             hot.push_back ({ Op::loadStateArrayF, samples, cursor, -1, -1, ring.base + n - i - 3 });
-            if (! fn.fastMath)
+            if (! splitSums)
             {
                 // Only the products are independent. Replay the original sum from tap zero.
                 hot.push_back ({ Op::mulF, next, weights, samples });
@@ -718,7 +799,7 @@ bool packFirTaps (YdspIrFunction& fn)
             hot.back().isContraction = sum >= 0;
             sum = next;
         }
-        if (fn.fastMath)
+        if (splitSums)
         {
             for (int stride : { 2, 1 })
                 for (int i = 0; i < stride; ++i)
@@ -736,7 +817,7 @@ bool packFirTaps (YdspIrFunction& fn)
         fn.float32ArrayElements += n;
         fn.vectorized = true;
         fn.vectorWidth = 4;
-        if (! fn.fastMath && fn.blocks.size() > 2 && &block == &fn.blocks[2] && hot.size() == static_cast<size_t> (3 + 8 * n))
+        if (fn.blocks.size() > 2 && &block == &fn.blocks[2] && hot.size() == static_cast<size_t> (3 + 8 * n))
             widenFirSamples (fn, hot, n);
         return true;
     }
@@ -793,6 +874,72 @@ bool readsInputAfterOutput (const YdspIrFunction& fn)
 
 //==============================================================================
 
+bool YdspOptimizer::hasMixedVectorization (YdspIrFunction& fn, const YdspIrLoop& first, const YdspIrLoop& second) const
+{
+    if (! vectorizationEnabled || fn.isEventHandler)
+        return false;
+
+    const auto width = effectiveVectorWidth (fn, vectorWidth);
+    if (! LoopWidener::supportsWidth (width))
+        return false;
+
+    const bool producerWidens = LoopWidener (fn, first, width).analyze();
+    return producerWidens != LoopWidener (fn, second, width).analyze();
+}
+
+#if YUP_DSP_JIT_VERIFY_PASSES
+namespace
+{
+String describePassIr (const YdspIrFunction& fn)
+{
+    String text;
+    for (const auto& loop : fn.loops)
+        text << "loop " << loop.id << ": " << loop.headerBlock << " -> " << loop.exitBlock << " iv=" << loop.induction << "\n";
+    int b = 0;
+    for (const auto& block : fn.blocks)
+    {
+        text << "block " << b++ << ":\n";
+        for (const auto& inst : block.insts)
+        {
+            text << "  v" << inst.result << " x" << fn.laneCountOf (inst.result) << " = op" << static_cast<int> (inst.op)
+                 << " " << inst.a << " " << inst.b << " " << inst.c << " slot=" << inst.memIndex;
+            for (const auto& [pred, value] : inst.phiIncoming)
+                text << " [" << pred << ":v" << value << "]";
+            text << "\n";
+        }
+        text << "  term " << static_cast<int> (block.term) << " " << block.termCond << " " << block.termTarget << " " << block.termTarget2 << "\n";
+    }
+    return text;
+}
+
+template <typename Pass>
+bool checkedYdspPass (YdspIrFunction& fn, YdspDiagnostics& diagnostics, const char* name, Pass pass)
+{
+    if (diagnostics.hasErrors())
+        return false;
+
+    auto before = fn;
+    bool changed = true;
+    if constexpr (std::is_void_v<decltype (pass())>)
+        pass();
+    else
+        changed = pass();
+
+    if (const auto result = YdspOptimizer::verifyIr (fn); result.failed())
+    {
+        diagnostics.addError ({}, fn.name + ": " + name + ": " + result.getErrorMessage()
+                                      + "\nBefore:\n" + describePassIr (before) + "After:\n" + describePassIr (fn));
+        fn = std::move (before);
+        return false;
+    }
+    return changed;
+}
+} // namespace
+#define YDSP_PASS(call) checkedYdspPass (fn, diagnostics, #call, [&] { return call; })
+#else
+#define YDSP_PASS(call) call
+#endif
+
 void YdspOptimizer::runScalarPasses (YdspIrFunction& fn)
 {
     // Mirror the compile-mode flags onto the function so the codegen - which
@@ -807,14 +954,14 @@ void YdspOptimizer::runScalarPasses (YdspIrFunction& fn)
     {
         for (int i = 0; i < 4; ++i)
         {
-            bool changed = constantFolding (fn);
-            changed |= algebraicSimplification (fn);
-            changed |= ifConversion (fn);
-            changed |= storeToLoadForwarding (fn);
-            changed |= copyPropagation (fn);
-            changed |= eliminateProvenBoundsChecks (fn);
-            changed |= commonSubexpressionElimination (fn);
-            changed |= deadCodeElimination (fn);
+            bool changed = YDSP_PASS (constantFolding (fn));
+            changed |= YDSP_PASS (algebraicSimplification (fn));
+            changed |= YDSP_PASS (ifConversion (fn));
+            changed |= YDSP_PASS (storeToLoadForwarding (fn));
+            changed |= YDSP_PASS (copyPropagation (fn));
+            changed |= YDSP_PASS (eliminateProvenBoundsChecks (fn));
+            changed |= YDSP_PASS (commonSubexpressionElimination (fn));
+            changed |= YDSP_PASS (deadCodeElimination (fn));
 
             if (! changed)
                 break;
@@ -825,47 +972,47 @@ void YdspOptimizer::runScalarPasses (YdspIrFunction& fn)
 
     // Once the indices are folded: the moves this leaves behind are what the
     // second round and the write-back fold clean up.
-    if (promoteStateArrays (fn))
+    if (YDSP_PASS (promoteStateArrays (fn)))
         simplify();
 
     // Construct SSA, run dominator-tree GVN and cross-block scalar passes to a
     // fixed point, hoist loop invariants, then lower cleanly out of SSA before
     // structured loop transforms, vectorization and backend codegen.
-    constructSsa (fn);
+    YDSP_PASS (constructSsa (fn));
 
     for (int i = 0; i < 4; ++i)
     {
-        bool changed = constantFolding (fn);
-        changed |= globalValueNumbering (fn);
-        changed |= storeToLoadForwarding (fn);
-        changed |= copyPropagation (fn);
+        bool changed = YDSP_PASS (constantFolding (fn));
+        changed |= YDSP_PASS (globalValueNumbering (fn));
+        changed |= YDSP_PASS (storeToLoadForwarding (fn));
+        changed |= YDSP_PASS (copyPropagation (fn));
 
-        while (deadCodeElimination (fn))
+        while (YDSP_PASS (deadCodeElimination (fn)))
             changed = true;
 
         if (! changed)
             break;
     }
 
-    loopInvariantCodeMotion (fn);
-    globalValueNumbering (fn);
+    YDSP_PASS (loopInvariantCodeMotion (fn));
+    YDSP_PASS (globalValueNumbering (fn));
 
-    while (deadCodeElimination (fn)) {}
+    while (YDSP_PASS (deadCodeElimination (fn))) {}
 
-    destructSsa (fn);
+    YDSP_PASS (destructSsa (fn));
 
     // A `?:` whose arms the hoist has shown to be fixed for the block: as a
     // select it leaves the sample loop too, with everything computed from it.
-    if (ifConversion (fn, true))
+    if (YDSP_PASS (ifConversion (fn, true)))
     {
-        loopInvariantCodeMotion (fn);
-        commonSubexpressionElimination (fn);
-        deadCodeElimination (fn);
+        YDSP_PASS (loopInvariantCodeMotion (fn));
+        YDSP_PASS (commonSubexpressionElimination (fn));
+        YDSP_PASS (deadCodeElimination (fn));
     }
 
     // After the hoist, which is what puts a constant factor in the entry block.
-    if (fastMath && combineInvariantFactors (fn))
-        deadCodeElimination (fn);
+    if (fastMath && YDSP_PASS (combineInvariantFactors (fn)))
+        YDSP_PASS (deadCodeElimination (fn));
 }
 
 void YdspOptimizer::runPasses (YdspIrFunction& fn)
@@ -882,8 +1029,8 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // Fuse adjacent same-bound loops before the vectorizer so the merged loop
     // is widened and unrolled as one (the per-loop overhead it removes only
     // matters once loop transforms run, so the scalar baseline skips it).
-    if ((vectorizationEnabled || unrollingEnabled) && fn.transforms.empty())
-        loopFusion (fn);
+    if ((vectorizationEnabled || unrollingEnabled) && fn.transforms.empty() && ! keepLoopsSeparate)
+        YDSP_PASS (loopFusion (fn));
 
     // The vectorizer runs last, and deliberately so: it relies on LICM having
     // already hoisted the loop-invariant work (a bank's shared drive term, its
@@ -892,31 +1039,27 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // folding a `vsplat` of a literal, say, would silently drop its width.
     if (vectorizationEnabled && ! fn.isEventHandler)
     {
-        removeUnreachableBlocks (fn);
-        detail::mergeStraightLineBlocks (fn);
+        YDSP_PASS (removeUnreachableBlocks (fn));
+        YDSP_PASS (detail::mergeStraightLineBlocks (fn));
         if (fn.isSampleMode && fn.loops.size() == 1)
-            for (int round = 0; round < 4 && fn.blocks.size() > 4 && ifConversion (fn); ++round)
+            for (int round = 0; round < 4 && fn.blocks.size() > 4 && YDSP_PASS (ifConversion (fn)); ++round)
             {
-                removeUnreachableBlocks (fn);
-                detail::mergeStraightLineBlocks (fn);
+                YDSP_PASS (removeUnreachableBlocks (fn));
+                YDSP_PASS (detail::mergeStraightLineBlocks (fn));
             }
 
-        if (distributeSampleLoop (fn))
-            deadCodeElimination (fn);
+        if (YDSP_PASS (distributeSampleLoop (fn)))
+            YDSP_PASS (deadCodeElimination (fn));
         if (fn.directFloatState)
-            specializeControlArrays (fn);
-        if (fastMath && targetHasPackedFusedMultiplyAdd && foldFixedMixes (fn))
-            deadCodeElimination (fn);
+            YDSP_PASS (specializeControlArrays (fn));
+        if (fastMath && YDSP_PASS (foldFixedMixes (fn)))
+            YDSP_PASS (deadCodeElimination (fn));
 
-        const int effectiveWidth = (fn.vectorMathEnabled && vectorWidth > 4 && functionUsesSleefVectorMath (fn))
-                                     ? 4
-                                     : vectorWidth;
+        if (YDSP_PASS (YdspVectorizer::run (fn, effectiveVectorWidth (fn, vectorWidth))))
+            YDSP_PASS (deadCodeElimination (fn));
 
-        if (YdspVectorizer::run (fn, effectiveWidth))
-            deadCodeElimination (fn);
-
-        if (vectorWidth >= 4 && staggerCascades (fn))
-            deadCodeElimination (fn);
+        if (vectorWidth >= 4 && YDSP_PASS (staggerCascades (fn)))
+            YDSP_PASS (deadCodeElimination (fn));
     }
 
     // After the vectorizer, so a widened loop is unrolled at its widened trip
@@ -925,65 +1068,64 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // The DCE that follows collects the bound compare the unroll orphans.
     if (unrollingEnabled)
     {
-        fullyUnrollBoundedLoops (fn);
-        deadCodeElimination (fn);
+        YDSP_PASS (fullyUnrollBoundedLoops (fn));
+        YDSP_PASS (deadCodeElimination (fn));
 
         // Unrolling exposes constant indices into compile-time-constant arrays
         // (such as constant pan/gain tables); fold them before forwarding and SLP.
-        if (constantFolding (fn))
-            deadCodeElimination (fn);
+        if (YDSP_PASS (constantFolding (fn)))
+            YDSP_PASS (deadCodeElimination (fn));
     }
 
     // This cleanup compares full access ranges and preserves vector lane counts.
     // The scalar algebraic passes above must not run on the widened function.
-    if ((fn.vectorized || unrollingEnabled) && storeToLoadForwarding (fn))
+    if ((fn.vectorized || unrollingEnabled) && YDSP_PASS (storeToLoadForwarding (fn)))
     {
         if (unrollingEnabled)
-            eliminateDeadPrivateArrayStores (fn);
-        deadCodeElimination (fn);
+            YDSP_PASS (eliminateDeadPrivateArrayStores (fn));
+        YDSP_PASS (deadCodeElimination (fn));
     }
 
     // Coalesce duplicate histories before choosing which arrays fit in registers.
     if (! fn.isSampleMode && unrollingEnabled)
-        mergePrivateHistories (fn);
+        YDSP_PASS (mergePrivateHistories (fn));
 
     // Promote small constant-indexed state arrays exposed by loop unrolling
     // (for example, unrolled biquad cascades) before SLP vectorizes copies.
-    if (unrollingEnabled && promoteStateArrays (fn))
+    if (unrollingEnabled && YDSP_PASS (promoteStateArrays (fn)))
     {
-        copyPropagation (fn);
-        deadCodeElimination (fn);
+        YDSP_PASS (copyPropagation (fn));
+        YDSP_PASS (deadCodeElimination (fn));
     }
 
-    if (factorHadamardSums (fn) || factorOppositeMixRows (fn))
-        deadCodeElimination (fn);
+    if (YDSP_PASS (factorHadamardSums (fn)) || YDSP_PASS (factorOppositeMixRows (fn)))
+        YDSP_PASS (deadCodeElimination (fn));
 
     // Pack parallel unrolled / scalar chains (Reverb combs, parallel filters)
     // once unrolling has exposed them and before fast-math lowering expands
     // transcendentals into polynomial sequences.
-    const bool delayedMix = vectorizationEnabled && vectorWidth == 4
-                         && targetHasPackedFusedMultiplyAdd && widenDelayedMix (fn);
+    const bool delayedMix = vectorizationEnabled && vectorWidth == 4 && YDSP_PASS (widenDelayedMix (fn));
     if (fn.directFloatState && vectorizationEnabled && vectorWidth == 4 && targetHasPackedFusedMultiplyAdd)
-        packStateSections (fn);
-    if (vectorizationEnabled && ! fn.isEventHandler && slpVectorize (fn))
-        deadCodeElimination (fn);
+        YDSP_PASS (packStateSections (fn));
+    if (vectorizationEnabled && ! fn.isEventHandler && YDSP_PASS (slpVectorize (fn)))
+        YDSP_PASS (deadCodeElimination (fn));
 
-    const bool packedFir = (! fastMath || (contractionEnabled && reductionSplittingEnabled)) && vectorizationEnabled
-                        && vectorWidth == 4 && targetHasPackedFusedMultiplyAdd && packFirTaps (fn);
+    const bool packedFir = vectorizationEnabled && vectorWidth == 4
+                        && YDSP_PASS (packFirTaps (fn, contractionEnabled && reductionSplittingEnabled && targetHasPackedFusedMultiplyAdd));
 
     // Lower float32 fast-math transcendentals inline for both scalar and
     // widened loops/SLP trees before reduction splitting, FMA contraction, and
     // scheduling.
-    if (fastMath && lowerFastMathTranscendentals (fn))
-        deadCodeElimination (fn);
-    else if (! fastMath && fn.vectorMathEnabled && lowerStrictVectorTranscendentals (fn))
-        deadCodeElimination (fn);
+    if (fastMath && YDSP_PASS (lowerFastMathTranscendentals (fn)))
+        YDSP_PASS (deadCodeElimination (fn));
+    else if (! fastMath && fn.vectorMathEnabled && YDSP_PASS (lowerStrictVectorTranscendentals (fn)))
+        YDSP_PASS (deadCodeElimination (fn));
 
     // Only reachable once the copies exist: a rolled loop has one add into the
     // accumulator per body, so there is no chain in any single block to split.
     // Nothing downstream re-associates, so this runs last.
     if (reductionSplittingEnabled)
-        splitWidenedReductionChains (fn);
+        YDSP_PASS (splitWidenedReductionChains (fn));
 
     // After the loop transforms, deliberately: contraction forms a widened
     // operation only when the selected target supports packed FMA. Running it
@@ -991,21 +1133,25 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // then have to decline. The dead-code pass collects the multiplies it
     // orphans - without it the pass adds an instruction rather than removing
     // one.
-    if (contractionEnabled)
+    // Fast mode also runs it without a fused instruction, for the shorter feedback
+    // paths: lowerFusedMultiplyAdd() takes the operations apart again.
+    const bool regroupsSums = contractionEnabled || (fastMath && ! targetHasFusedMultiplyAdd);
+
+    if (regroupsSums)
     {
-        contractMultiplyAdd (fn);
-        deadCodeElimination (fn);
+        YDSP_PASS (contractMultiplyAdd (fn));
+        YDSP_PASS (deadCodeElimination (fn));
     }
 
-    parallelizeEnvelope (fn);
-    if (contractionEnabled && fastMath)
-        rebalanceMultiplyAddChains (fn);
+    YDSP_PASS (parallelizeEnvelope (fn));
+    if (regroupsSums && fastMath)
+        YDSP_PASS (rebalanceMultiplyAddChains (fn));
 
     // Last of all, and outside the switch above: a patch that spells `fma()`
     // out has an `fmaF` to lower whether or not anything was contracted, and
     // the wasm backend rejects the opcode outright rather than guessing.
     if (! targetHasFusedMultiplyAdd)
-        lowerFusedMultiplyAdd (fn);
+        YDSP_PASS (lowerFusedMultiplyAdd (fn));
 
     // After contraction: folds each scalar state write-back (`movF y = v`
     // where v is a fresh arithmetic result used only by that move) into the
@@ -1013,10 +1159,10 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
     // ladder filter's per-stage `fmov`s). Runs last so it sees the fused
     // `fmaF` links; safe for non-SSA redefinitions because nothing reads the
     // carried value between the producer and the move.
-    foldStateWriteBacks (fn);
+    YDSP_PASS (foldStateWriteBacks (fn));
 
     // After the fold, which leaves a carried counter incremented in place.
-    formAdvanceWrap (fn);
+    YDSP_PASS (formAdvanceWrap (fn));
     if (fn.directFloatState)
         for (auto& block : fn.blocks)
             for (size_t i = 1; i < block.insts.size(); ++i)
@@ -1030,26 +1176,28 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
                     load.a = store.a;
                 }
             }
-    splitAllpassCascade (fn);
+    YDSP_PASS (splitAllpassCascade (fn));
 
     // Split constants used in one interval between calls, and parameter loads
     // used only after the last call, out of the calls' live ranges.
-    rematerializePostCallLeaves (fn);
+    YDSP_PASS (rematerializePostCallLeaves (fn));
 
     // Last, so no pass has to see through the copies.
-    splitLiveRangesAtLoops (fn);
-    deadCodeElimination (fn);
+    YDSP_PASS (splitLiveRangesAtLoops (fn));
+    YDSP_PASS (deadCodeElimination (fn));
 
-    localizeHighPressureStateIndices (fn);
+    YDSP_PASS (localizeHighPressureStateIndices (fn));
 
     if (! fn.directFloatState && ! delayedMix && ! packedFir)
-        scheduleInstructions (fn);
+        YDSP_PASS (scheduleInstructions (fn));
 
-    if (tapMirroringEnabled && unrollingEnabled && mirrorTapHistory (fn))
-        deadCodeElimination (fn);
+    if (tapMirroringEnabled && unrollingEnabled && YDSP_PASS (mirrorTapHistory (fn)))
+        YDSP_PASS (deadCodeElimination (fn));
 
-    removeUnreachableBlocks (fn);
+    YDSP_PASS (removeUnreachableBlocks (fn));
 }
+
+#undef YDSP_PASS
 
 void YdspOptimizer::specializeControlArrays (YdspIrFunction& fn)
 {

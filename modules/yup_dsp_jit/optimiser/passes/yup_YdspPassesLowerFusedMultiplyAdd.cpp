@@ -26,14 +26,14 @@ namespace yup
 
 void YdspOptimizer::lowerFusedMultiplyAdd (YdspIrFunction& fn)
 {
-    const auto newValue = [&fn] (YdspValueType type)
+    const auto newValue = [&fn] (YdspValueType type, int lanes = 1)
     {
         const auto id = static_cast<int> (fn.valueTypes.size());
 
         fn.valueTypes.push_back (type);
 
         if (! fn.valueLanes.empty())
-            fn.valueLanes.push_back (1);
+            fn.valueLanes.push_back (lanes);
 
         return id;
     };
@@ -54,6 +54,17 @@ void YdspOptimizer::lowerFusedMultiplyAdd (YdspIrFunction& fn)
             if (inst.op != YdspIrOp::fmaF && inst.op != YdspIrOp::fmsubF)
             {
                 lowered.push_back (inst);
+                continue;
+            }
+
+            // The compiler formed this one, so it may round twice.
+            if (inst.isContraction)
+            {
+                const auto product = newValue (YdspValueType::float32Type, fn.laneCountOf (inst.result));
+                lowered.push_back ({ YdspIrOp::mulF, product, inst.a, inst.b });
+                lowered.back().distributedStage = inst.distributedStage;
+                lowered.push_back ({ inst.op == YdspIrOp::fmaF ? YdspIrOp::addF : YdspIrOp::subF, inst.result, inst.c, product });
+                lowered.back().distributedStage = inst.distributedStage;
                 continue;
             }
 

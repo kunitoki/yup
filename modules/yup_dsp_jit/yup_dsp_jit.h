@@ -77,6 +77,15 @@
 #endif
 #endif
 
+/** Config: YUP_DSP_JIT_VERIFY_PASSES
+
+    Check typed IR after each optimizer pass and diagnose the first failure
+    with before/after IR. Off by default because each check snapshots a kernel.
+*/
+#ifndef YUP_DSP_JIT_VERIFY_PASSES
+#define YUP_DSP_JIT_VERIFY_PASSES 0
+#endif
+
 #if YUP_IOS && YUP_DSP_JIT_ENABLE_COMPILER
 #error "The YDSP compiler is not supported on iOS targets: generate the patches when building"
 #endif

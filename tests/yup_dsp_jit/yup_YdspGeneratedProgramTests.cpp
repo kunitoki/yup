@@ -573,6 +573,11 @@ TEST_F (YdspGeneratedProgramTests, DelayBanksWrapAtTheFirstBoundaryWithoutReorde
             EXPECT_FALSE (scalar.getReference().kernelSource.contains (" = ydsp_wrap_i32 ("));
         }
 
+        auto optimized = compiler.compile (source, referenceOptions (fastMath));
+        ASSERT_TRUE (optimized.wasOk()) << compiler.getDiagnostics().toString();
+        Rendering jit (std::move (optimized).getValue());
+        ASSERT_TRUE (jit.graph.prepare (48000.0, blockSize).wasOk());
+
         auto baseline = referenceOptions (fastMath);
         baseline.optimizationTier = YdspOptimizationTier::baseline;
         auto reference = compiler.compile (source, baseline);
@@ -589,9 +594,12 @@ TEST_F (YdspGeneratedProgramTests, DelayBanksWrapAtTheFirstBoundaryWithoutReorde
         {
             fill (actual.inputs.front(), noise);
             expected.inputs = actual.inputs;
+            jit.inputs = actual.inputs;
             ASSERT_EQ (YdspProcessResult::ok, expected.render ({}, frames));
             ASSERT_EQ (YdspProcessResult::ok, actual.render ({}, frames));
+            ASSERT_EQ (YdspProcessResult::ok, jit.render ({}, frames));
             EXPECT_EQ (expected.outputs, actual.outputs) << frames;
+            EXPECT_EQ (expected.outputs, jit.outputs) << frames;
         }
 
         const auto renderShifted = [] (YdspAudioGraph& graph, std::vector<float>& samples)
@@ -602,9 +610,12 @@ TEST_F (YdspGeneratedProgramTests, DelayBanksWrapAtTheFirstBoundaryWithoutReorde
         };
         auto shifted = test::patches::makeRamp (blockSize + 1);
         auto scalar = shifted;
+        auto native = shifted;
         renderShifted (expected.graph, scalar);
         renderShifted (actual.graph, shifted);
+        renderShifted (jit.graph, native);
         EXPECT_EQ (scalar, shifted);
+        EXPECT_EQ (scalar, native);
     }
 }
 

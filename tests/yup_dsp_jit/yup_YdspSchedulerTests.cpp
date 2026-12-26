@@ -396,6 +396,26 @@ TEST_F (YdspSchedulerTests, PreservesAliasingAndAllowsDisjointStateArrayReorderi
 
 //==============================================================================
 
+TEST_F (YdspSchedulerTests, PairsSeparatedVectorCallsOnlyForUnchangedAngles)
+{
+    using Op = YdspIrOp;
+    for (const bool overwrite : { false, true })
+    {
+        YdspIrFunction fn;
+        fn.vectorized = fn.vectorMathEnabled = true;
+        fn.vectorWidth = 4;
+        const auto vec = [&] { return addValue (fn, YdspValueType::float32Type, 4); };
+        const int x = vec(), y = vec(), sine = vec(), cosine = vec();
+        auto& block = fn.blocks.emplace_back();
+        block.insts = { { Op::sinF, sine, x }, { Op::sinF, overwrite ? x : vec(), y }, { Op::cosF, cosine, x } };
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        optimizer.scheduleInstructions (fn);
+        EXPECT_EQ (! overwrite, fn.isStrictSinCosPair (block, 0));
+        EXPECT_EQ (overwrite ? 2 : 1, findInstIndex (block, Op::cosF, cosine));
+    }
+}
+
 TEST_F (YdspSchedulerTests, ClustersPairedCallsWithoutMovingMemoryReads)
 {
     using Op = YdspIrOp;
@@ -604,6 +624,50 @@ TEST_F (YdspSchedulerTests, PreservesMemorySlotsCallsAndLoopInductionTail)
 
 //==============================================================================
 
+TEST_F (YdspSchedulerTests, MixSchedulesFinishEachOutputGroupBeforeStartingTheNext)
+{
+    using Op = YdspIrOp;
+    YdspIrFunction fn;
+    const auto index = addValue (fn, YdspValueType::int32Type);
+    const auto fp = [&] { return addValue (fn, YdspValueType::float32Type); };
+    const auto x = fp(), y = fp();
+    auto& ops = fn.blocks.emplace_back().insts;
+    ops.push_back ({ Op::constI, index });
+    ops.push_back ({ Op::loadInput, x, index, -1, -1, 0 });
+    ops.push_back ({ Op::loadInput, y, index, -1, -1, 1 });
+    std::vector<int> products;
+    for (int row = 0; row < 6; ++row)
+    {
+        const auto gain = fp(), a = fp(), b = fp(), sum = fp();
+        ops.push_back ({ Op::constF, gain, -1, -1, -1, -1, row + 0.5 });
+        ops.push_back ({ Op::mulF, a, x, gain });
+        ops.push_back ({ Op::mulF, b, y, gain });
+        ops.push_back ({ Op::addF, sum, a, b });
+        ops.push_back ({ Op::storeOutput, -1, index, sum, -1, row });
+        products.push_back (a);
+    }
+
+    SimState state;
+    state.regs.resize (fn.valueTypes.size());
+    state.intRegs.resize (fn.valueTypes.size());
+    state.inputStream.assign (32, 0.25f);
+    state.outputStream.resize (96);
+    const auto expected = simulateBlock (fn.blocks.front(), state);
+    for (const auto policy : { YdspLoopSchedule::mix2, YdspLoopSchedule::mix4 })
+    {
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        optimizer.setLoopSchedule (policy);
+        auto scheduled = fn;
+        optimizer.scheduleInstructions (scheduled);
+        const auto& block = scheduled.blocks.front();
+        const int width = policy == YdspLoopSchedule::mix2 ? 2 : 4;
+        for (int row = 0; row < width; ++row)
+            EXPECT_LT (findInstIndex (block, Op::storeOutput, -1, row), findInstIndex (block, Op::mulF, products[width]));
+        EXPECT_EQ (expected.outputStream, simulateBlock (block, state).outputStream);
+    }
+}
+
 TEST_F (YdspSchedulerTests, InterleavesParallelChainsByCriticalPath)
 {
     // Reverb-like block with 4 independent delay taps laid out sequentially,
@@ -783,4 +847,56 @@ TEST_F (YdspSchedulerTests, LimitsRegisterPressureOnWideIndependentChains)
 
     ASSERT_EQ (2u, peaks.size());
     EXPECT_LT (peaks[1], peaks[0]);
+}
+
+TEST_F (YdspSchedulerTests, KeepsTheOrderWhenInterleavingChainsWouldSpill)
+{
+    // A chain grows to five live values before it shrinks. By critical path alone, all chains grow together.
+    const auto changesOrder = [] (int numChains, bool packedFma, YdspLoopSchedule policy)
+    {
+        YdspIrFunction fn;
+        const int idx = addValue (fn, YdspValueType::int32Type);
+
+        YdspIrBlock block;
+        block.insts.push_back ({ YdspIrOp::constI, idx, -1, -1, -1, -1, 0.0, 0 });
+
+        for (int chain = 0; chain < numChains; ++chain)
+        {
+            std::vector<int> powers { addValue (fn, YdspValueType::float32Type) };
+            block.insts.push_back ({ YdspIrOp::loadStateArrayF, powers[0], idx, -1, -1, chain * 4 });
+
+            for (int i = 1; i < 5; ++i)
+            {
+                const int power = addValue (fn, YdspValueType::float32Type);
+                block.insts.push_back ({ YdspIrOp::mulF, power, powers.back(), powers[0] });
+                powers.push_back (power);
+            }
+
+            int sum = powers[0];
+
+            for (int i = 1; i < 5; ++i)
+            {
+                const int next = addValue (fn, YdspValueType::float32Type);
+                block.insts.push_back ({ YdspIrOp::addF, next, sum, powers[static_cast<size_t> (i)] });
+                sum = next;
+            }
+
+            block.insts.push_back ({ YdspIrOp::storeStateArrayF, -1, idx, sum, -1, chain * 4 });
+        }
+
+        fn.blocks.push_back (std::move (block));
+
+        YdspDiagnostics diagnostics;
+        YdspOptimizer optimizer (diagnostics);
+        optimizer.setVectorWidth (4);
+        optimizer.setTargetHasPackedFusedMultiplyAdd (packedFma);
+        optimizer.setLoopSchedule (policy);
+        return optimizer.scheduleInstructions (fn);
+    };
+
+    // Of the four-lane targets, the one with packed FMA (AArch64) has twice the registers.
+    EXPECT_TRUE (changesOrder (14, true, YdspLoopSchedule::automatic));
+    EXPECT_FALSE (changesOrder (14, false, YdspLoopSchedule::automatic));
+    EXPECT_FALSE (changesOrder (24, true, YdspLoopSchedule::automatic));
+    EXPECT_TRUE (changesOrder (24, true, YdspLoopSchedule::latency));
 }

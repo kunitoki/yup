@@ -205,10 +205,21 @@ class CompilerCliTests(unittest.TestCase):
         self.assertEqual(report["sampleRate"], 44100)
         self.assertEqual(report["frames"], 21)
         self.assertFalse(report["fastMath"])
-        times = {item["schedule"]: item["nsPerSample"] for item in report["candidates"] if "nsPerSample" in item}
-        self.assertIn("automatic", times)
-        self.assertIn(report["schedule"], times)
-        self.assertLessEqual(times[report["schedule"]], times["automatic"])
+        ratios = {item["schedule"]: item["relativeToAutomatic"] for item in report["candidates"] if "nsPerSample" in item}
+        policies = ["automatic", "natural", "latency", "pressure", "mix2", "mix4"]
+        winner = min(policies, key=ratios.__getitem__)
+        prefix = "" if winner == "automatic" else winner + "+"
+        flags = ["separate", "rolled", "separate+rolled", "samples", "separate+samples",
+                 "rolled+samples", "separate+rolled+samples"]
+        self.assertCountEqual([item["schedule"] for item in report["candidates"]],
+                              policies + [prefix + flag for flag in flags])
+        self.assertEqual(len(ratios), 13)
+        self.assertEqual(ratios["automatic"], 1.0)
+        fastest = min(ratios.values())
+        if fastest >= 0.95:
+            self.assertEqual(report["schedule"], "automatic")
+        else:
+            self.assertEqual(ratios[report["schedule"]], fastest)
         generated = self.invoke("generate", "Patch.ydsp-project", "--output", "gen", "--no-fast-math",
                                 "--loop-schedule", report["schedule"], "--optimization-report")
         self.assertEqual(generated.returncode, 0, generated.stderr)
@@ -225,9 +236,19 @@ class CompilerCliTests(unittest.TestCase):
         result = self.invoke("tune", "Main.ydsp", "--fast-math")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["fastMath"])
-        invalid = self.invoke("generate", "Main.ydsp", "--output", "gen", "--loop-schedule", "unknown")
-        self.assertEqual(invalid.returncode, 2)
-        self.assertFalse((self.root / "gen").exists())
+        for name in ("unknown", "mix2+mix4", "rolled+rolled", "latency+", "pressure+unknown"):
+            invalid = self.invoke("generate", "Main.ydsp", "--output", "gen", "--loop-schedule", name)
+            self.assertEqual(invalid.returncode, 2, name)
+            self.assertFalse((self.root / "gen").exists())
+
+    def test_generate_pins_combined_schedule(self):
+        for name in ("rolled", "mix2+rolled", "mix4+separate+rolled+samples"):
+            result = self.invoke("generate", "Main.ydsp", "--output", "gen",
+                                 "--loop-schedule", name, "--optimization-report")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["loopSchedule"], name)
+            self.assertFalse(report["unrollingEnabled"])
 
     def test_render_replays_irregular_blocks_and_compares_reference(self):
         request = dict(sampleRate=48000, blocks=[1, 3, 2], inputs=[[0, 1, -1, 0.25, 2, 0]])

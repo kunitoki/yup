@@ -1275,10 +1275,79 @@ TEST (YdspAsmJitCodegenTests, ConstantVectorArrayOffsetsRespectEncodingLimits)
             ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
             const auto listing = diagnostics.toString();
             if (architecture == YdspTargetArchitecture::arm64)
-                EXPECT_EQ (index == 65, listing.contains ("lsl ")) << listing;
+                EXPECT_EQ (index == 65, listing.contains ("sxtw")) << listing;
             else
                 EXPECT_FALSE (listing.contains ("*4")) << listing;
         }
+}
+
+TEST (YdspAsmJitCodegenTests, VectorsReadWithOneIndexShareTheirAddress)
+{
+    // On arm64 the address of the first reaches all but 65 and 20000, and that of 20000 the store.
+    const int bases[] { 0, 1, 2, 3, 64, 65, 16380, 20000 };
+    constexpr int numElements = 24100;
+    constexpr int outputBase = 24000;
+
+    YdspIrFunction fn;
+    fn.name = "SharedAddress";
+    fn.float32ArrayElements = numElements;
+    fn.valueTypes = { YdspValueType::int32Type, YdspValueType::int32Type, YdspValueType::int32Type };
+    fn.valueLanes = { 1, 1, 1 };
+    fn.vectorized = true;
+    fn.vectorWidth = 4;
+    auto& insts = fn.blocks.emplace_back().insts;
+    insts = { { YdspIrOp::loadBlockSize, 0 }, { YdspIrOp::constI, 1, -1, -1, -1, -1, 0.0, 3 } };
+
+    const auto emit = [&] (YdspIrOp op, int a, int b, int base)
+    {
+        fn.valueTypes.push_back (YdspValueType::float32Type);
+        fn.valueLanes.push_back (4);
+        const int result = static_cast<int> (fn.valueTypes.size()) - 1;
+        insts.push_back ({ op, result, a, b, -1, base });
+        return result;
+    };
+
+    int sum = -1;
+
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (const int base : bases)
+        {
+            const int loaded = emit (YdspIrOp::loadStateArrayF, 0, -1, base);
+            sum = sum < 0 ? loaded : emit (YdspIrOp::addF, sum, loaded, -1);
+        }
+
+        insts.push_back ({ YdspIrOp::addI, 2, 0, 1 });
+        insts.push_back ({ YdspIrOp::movI, 0, 2 });
+    }
+
+    insts.push_back ({ YdspIrOp::storeStateArrayF, -1, 0, sum, -1, outputBase });
+
+    YdspDiagnostics diagnostics;
+    ASSERT_TRUE (YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true).wasOk()) << diagnostics.toString();
+
+    int addresses = 0;
+
+    for (const auto& line : StringArray::fromLines (diagnostics.toString()))
+        addresses += line.contains ("add ") && line.contains ("sxtw");
+
+    EXPECT_EQ (3 + 3 + 1, addresses) << diagnostics.toString();
+
+    asmjit::JitRuntime runtime;
+    const auto kernel = YdspAsmJitCodegen::compile (runtime, fn, diagnostics, nullptr, true);
+    ASSERT_NE (nullptr, kernel) << diagnostics.toString();
+
+    std::vector<float> arrays (numElements);
+    std::iota (arrays.begin(), arrays.end(), 0.0f);
+
+    YdspKernelContext context;
+    context.numSamples = 11;
+    context.stateArrays = arrays.data();
+    kernel (&context);
+
+    for (int lane = 0; lane < 4; ++lane)
+        EXPECT_EQ (static_cast<float> (2 * std::accumulate (std::begin (bases), std::end (bases), 0) + 8 * (11 + 14 + 2 * lane)),
+                   arrays[static_cast<size_t> (outputBase + 17 + lane)]);
 }
 
 TEST (YdspAsmJitCodegenTests, ConstantArrayIndicesUseByteDisplacementsOnBothTargets)
@@ -6099,6 +6168,136 @@ TEST (YdspAsmJitCodegenTests, X64ShiftsSpilledVectorsByARegisterCount)
 
     for (int i = 0; i < numValues * 4; ++i)
         EXPECT_EQ (i / 4 % 2 == 0 ? (1000 + i) << 3 : (1000 + i) >> 3, state[static_cast<size_t> (i)]) << i;
+}
+
+TEST (YdspAsmJitCodegenTests, Arm64ReloadsSpilledValuesIntoFreeRegisters)
+{
+    // The gains keep the first registers, and forty more values do not fit in the rest. By the time
+    // the spilled ones are added other registers are free, so no gain has to move out of the way.
+    constexpr int numGains = 4;
+    constexpr int numValues = 40;
+
+    YdspIrFunction fn;
+    fn.name = "Reloads";
+    fn.isSampleMode = false;
+    fn.float32ArrayElements = numGains + numValues + 1;
+    fn.valueTypes.push_back (YdspValueType::int32Type);
+    fn.blocks.resize (1);
+    auto& insts = fn.blocks[0].insts;
+    insts.push_back ({ YdspIrOp::constI, 0, -1, -1, -1, -1, 0.0, 0 });
+
+    const auto emit = [&] (YdspIrOp op, int a, int b, int element)
+    {
+        fn.valueTypes.push_back (YdspValueType::float32Type);
+        const int result = static_cast<int> (fn.valueTypes.size()) - 1;
+        insts.push_back ({ op, result, a, b, -1, element });
+        return result;
+    };
+
+    for (int i = 0; i < numGains + numValues; ++i)
+        emit (YdspIrOp::loadStateArrayF, 0, -1, i);
+
+    int sum = numGains + 1;
+
+    for (int i = 1; i < numValues; ++i)
+        sum = emit (YdspIrOp::addF, sum, numGains + 1 + i, -1);
+
+    for (int i = 0; i < 8 * numGains; ++i)
+        sum = emit (YdspIrOp::mulF, sum, 1 + i % numGains, -1);
+
+    insts.push_back ({ YdspIrOp::storeStateArrayF, -1, 0, sum, -1, numGains + numValues });
+
+    YdspDiagnostics diagnostics;
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
+    ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+
+    const auto listing = diagnostics.toString();
+    EXPECT_TRUE (listing.contains ("[sp")) << listing;
+
+    for (const auto& line : StringArray::fromLines (listing))
+        EXPECT_FALSE (line.trimStart().startsWith ("mov ") || line.trimStart().startsWith ("fmov ")) << line;
+}
+
+TEST (YdspAsmJitCodegenTests, Arm64LoopVectorsKeepRegistersOverScalarsThatCrossAnEarlierCall)
+{
+    // The scalars only have to survive the call before the loop and are not read until after it,
+    // so they are the ones to wait on the stack when the loop needs the registers.
+    constexpr int numScalars = 24;
+    constexpr int numVectors = 16;
+
+    YdspIrFunction fn;
+    fn.name = "EarlierCall";
+    fn.isSampleMode = false;
+    fn.vectorized = true;
+    fn.vectorWidth = 4;
+    fn.float32ArrayElements = numScalars + numVectors * 4 + 1;
+    fn.blocks.resize (4);
+
+    const auto emit = [&fn] (int block, YdspIrOp op, YdspValueType type, int lanes, int a = -1, int b = -1, int element = -1, int64 constant = 0)
+    {
+        fn.valueTypes.push_back (type);
+        fn.valueLanes.push_back (lanes);
+        const int result = static_cast<int> (fn.valueTypes.size()) - 1;
+        fn.blocks[static_cast<size_t> (block)].insts.push_back ({ op, result, a, b, -1, element, 0.0, constant });
+        return result;
+    };
+
+    const int zero = emit (0, YdspIrOp::constI, YdspValueType::int32Type, 1);
+    const int one = emit (0, YdspIrOp::constI, YdspValueType::int32Type, 1, -1, -1, -1, 1);
+    const int bound = emit (0, YdspIrOp::constI, YdspValueType::int32Type, 1, -1, -1, -1, 8);
+    const int index = emit (0, YdspIrOp::movI, YdspValueType::int32Type, 1, zero);
+
+    std::vector<int> scalars, vectors;
+
+    for (int i = 0; i < numScalars; ++i)
+        scalars.push_back (emit (0, YdspIrOp::loadStateArrayF, YdspValueType::float32Type, 1, zero, -1, i));
+
+    int sum = emit (0, YdspIrOp::sinF, YdspValueType::float32Type, 1, scalars[0]);
+
+    for (int i = 0; i < numVectors; ++i)
+        vectors.push_back (emit (0, YdspIrOp::loadStateArrayF, YdspValueType::float32Type, 4, zero, -1, numScalars + i * 4));
+
+    fn.blocks[1].termCond = emit (1, YdspIrOp::ltI, YdspValueType::boolType, 1, index, bound);
+    fn.blocks[1].term = YdspIrTerm::branchIf;
+    fn.blocks[1].termTarget = 2;
+    fn.blocks[1].termTarget2 = 3;
+
+    for (int i = 0; i < numVectors; ++i)
+    {
+        const int next = emit (2, YdspIrOp::addF, YdspValueType::float32Type, 4, vectors[static_cast<size_t> (i)], vectors[static_cast<size_t> ((i + 1) % numVectors)]);
+        fn.blocks[2].insts.push_back ({ YdspIrOp::movF, vectors[static_cast<size_t> (i)], next });
+    }
+
+    const int following = emit (2, YdspIrOp::addI, YdspValueType::int32Type, 1, index, one);
+    fn.blocks[2].insts.push_back ({ YdspIrOp::movI, index, following });
+    fn.blocks[2].term = YdspIrTerm::branch;
+    fn.blocks[2].termTarget = 1;
+
+    for (int i = 0; i < numVectors; ++i)
+        fn.blocks[3].insts.push_back ({ YdspIrOp::storeStateArrayF, -1, zero, vectors[static_cast<size_t> (i)], -1, numScalars + i * 4 });
+
+    for (const int scalar : scalars)
+        sum = emit (3, YdspIrOp::addF, YdspValueType::float32Type, 1, sum, scalar);
+
+    fn.blocks[3].insts.push_back ({ YdspIrOp::storeStateArrayF, -1, zero, sum, -1, numScalars + numVectors * 4 });
+
+    YdspIrLoop loop;
+    loop.id = 0;
+    loop.headerBlock = 1;
+    loop.exitBlock = 3;
+    loop.induction = index;
+    loop.bound.kind = YdspLoopBoundKind::constant;
+    loop.bound.constant = 8;
+    fn.loops.push_back (loop);
+
+    YdspDiagnostics diagnostics;
+    const auto artifact = YdspAsmJitCodegen::emit ({ YdspTargetOperatingSystem::linuxTarget, YdspTargetArchitecture::arm64 }, fn, diagnostics, true);
+    ASSERT_TRUE (artifact.wasOk()) << diagnostics.toString();
+
+    const auto listing = diagnostics.toString();
+    const auto body = listing.fromFirstOccurrenceOf ("cmp ", false, false).upToFirstOccurrenceOf ("b.lt ", false, false);
+    EXPECT_TRUE (body.contains ("fadd ")) << listing;
+    EXPECT_FALSE (body.contains ("[sp")) << listing;
 }
 
 TEST (YdspAsmJitCodegenTests, SpillsBeyondTheLoadStoreOffsetRangeAssemble)

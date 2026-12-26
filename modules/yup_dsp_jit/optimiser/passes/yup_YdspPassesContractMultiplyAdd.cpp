@@ -332,6 +332,11 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
             }
 
             const bool subtractAddend = insts[i].op == YdspIrOp::subF && insts[chosen].result == insts[i].a;
+
+            // Taken apart again, this would leave a negation behind.
+            if (subtractAddend && ! targetHasFusedMultiplyAdd)
+                continue;
+
             if (insts[i].op == YdspIrOp::addF)
                 lastContractedAdd = i;
             insts[i].op = insts[i].op == YdspIrOp::addF || subtractAddend ? YdspIrOp::fmaF : YdspIrOp::fmsubF;
@@ -723,7 +728,7 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
     // v' = (x - a*wPrevious) + (1 - a - b)*v, w = wPrevious + v.
     for (const auto& loop : fn.loops)
     {
-        if (loop.settledFallback < 0 || ! targetHasFusedMultiplyAdd || loop.unrolled
+        if (loop.settledFallback < 0 || loop.unrolled
             || loop.headerBlock < 1 || loop.exitBlock != loop.headerBlock + 2)
             continue;
         auto& preheader = fn.blocks[loop.headerBlock - 1];

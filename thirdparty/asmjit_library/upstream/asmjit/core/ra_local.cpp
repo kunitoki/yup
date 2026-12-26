@@ -1220,6 +1220,13 @@ uint32_t RALocalAllocator::decide_on_assignment(RegGroup group, RAWorkReg* work_
     }
   }
 
+  // Prefer a register that holds no other value. Upstream took the lowest one
+  // even when it was occupied, so loading a spilled value moved or spilled a
+  // live one while other registers were free. Local change over upstream AsmJit.
+  if (RegMask free_regs = allocable_regs & ~_cur_assignment.assigned(group)) {
+    allocable_regs = free_regs;
+  }
+
   // Prefer registers used upon block entries.
   RegMask previously_assigned_regs = work_reg->allocated_mask();
   if (allocable_regs & previously_assigned_regs) {

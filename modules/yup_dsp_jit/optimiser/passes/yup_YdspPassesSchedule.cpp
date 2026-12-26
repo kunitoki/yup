@@ -430,6 +430,7 @@ bool scheduleRegion (YdspIrFunction& fn,
                      const std::vector<char>& usedInOtherBlock,
                      const std::vector<char>& nonUnrolledInductions,
                      YdspLoopSchedule policy,
+                     int registers,
                      ScheduleWorkspace& ws)
 {
     if (regionEnd <= regionStart + 1)
@@ -760,6 +761,27 @@ bool scheduleRegion (YdspIrFunction& fn,
             if (srcInst >= n)
                 ++remainingUses[static_cast<size_t> (srcInst)];
 
+    // The most float values live at once if the region ran in the given order.
+    const auto peakLiveFp = [&, uses = remainingUses, live = liveFp] (const auto& instructionAt)
+    {
+        auto left = uses;
+        int now = live, peak = live;
+
+        for (int i = 0; i < n; ++i)
+        {
+            const auto u = static_cast<size_t> (instructionAt (i));
+
+            for (const int srcInst : rawInputs[u])
+                if (--left[static_cast<size_t> (srcInst)] == 0 && instanceIsFp[static_cast<size_t> (srcInst)])
+                    --now;
+
+            if (left[u] > 0 && instanceIsFp[u])
+                peak = std::max (peak, ++now);
+        }
+
+        return peak;
+    };
+
     // Reset touched workspace arrays before scheduling loop.
     ws.resetTouched();
 
@@ -774,6 +796,49 @@ bool scheduleRegion (YdspIrFunction& fn,
     for (int i = 0; i < n; ++i)
         if (inDegree[static_cast<size_t> (i)] == 0)
             ready.push_back (i);
+
+    // Walk the existing dependency graph back from the outputs. Shared products
+    // belong to their earliest consumer. Only prioritize ready instructions;
+    // store aliasing and each row's arithmetic order remain graph constraints.
+    std::vector<int> mixGroup;
+    if (policy == YdspLoopSchedule::mix2 || policy == YdspLoopSchedule::mix4)
+    {
+        using Op = YdspIrOp;
+        const int width = policy == YdspLoopSchedule::mix2 ? 2 : 4;
+        int rows = 0;
+        mixGroup.assign (numInstances, -1);
+        for (int i = 0; i < n; ++i)
+            if (insts[regionStart + i].op == Op::storeOutput)
+                mixGroup[i] = rows++;
+
+        int products = 0;
+        bool shared = false;
+        for (int i = n - 1; i >= 0 && rows > width; --i)
+        {
+            if (mixGroup[i] < 0)
+                continue;
+            const auto op = insts[regionStart + i].op;
+            if (op == Op::mulF || op == Op::fmaF || op == Op::fmsubF)
+                ++products;
+            else if (op != Op::addF && op != Op::subF && op != Op::storeOutput)
+                continue;
+
+            for (const auto input : rawInputs[i])
+            {
+                if (! instanceIsFp[input])
+                    continue;
+                auto& row = mixGroup[input];
+                shared |= row >= 0 && row != mixGroup[i];
+                if (row < 0 || row > mixGroup[i])
+                    row = mixGroup[i];
+            }
+        }
+        if (shared && products >= 2 * rows)
+            for (auto& row : mixGroup)
+                row = std::max (row, 0) / width;
+        else
+            mixGroup.clear();
+    }
 
     std::vector<int> schedule;
     schedule.reserve (static_cast<size_t> (n));
@@ -842,6 +907,7 @@ bool scheduleRegion (YdspIrFunction& fn,
         struct CandidateScore
         {
             int idx = -1;
+            int group = 0;
             int pressureDelta = 0;
             int netDelta = 0;
             bool unlocks = false;
@@ -861,6 +927,7 @@ bool scheduleRegion (YdspIrFunction& fn,
 
             CandidateScore s;
             s.idx = readyPos;
+            s.group = mixGroup.empty() ? 0 : mixGroup[u];
             s.pressureDelta = (fpHigh ? dFp : 0) + (gpHigh ? dGp : 0);
             s.netDelta = dFp + dGp;
             s.unlocks = highPressure && s.pressureDelta > 0 && unlocksReadyConsumer (u);
@@ -874,6 +941,9 @@ bool scheduleRegion (YdspIrFunction& fn,
 
         const auto isBetter = [highPressure] (const CandidateScore& a, const CandidateScore& b) noexcept -> bool
         {
+            if (a.group != b.group)
+                return a.group < b.group;
+
             if (highPressure)
             {
                 if (a.pressureDelta != b.pressureDelta)
@@ -984,6 +1054,12 @@ bool scheduleRegion (YdspIrFunction& fn,
     }
 
     if (! orderChanged)
+        return false;
+
+    // The new order advances independent chains together. When that takes a whole register
+    // file more, spilling costs more than the latency it hides.
+    if (policy == YdspLoopSchedule::automatic
+        && peakLiveFp ([&] (int i) { return schedule[static_cast<size_t> (i)]; }) > peakLiveFp ([] (int i) { return i; }) + registers)
         return false;
 
     std::vector<YdspIrInst> reordered;
@@ -1149,6 +1225,39 @@ bool YdspOptimizer::scheduleInstructions (YdspIrFunction& fn)
 
         auto& ops = fn.blocks[blockIndex].insts;
 
+        // Bring separated vector calls together so both backends can share range reduction.
+        if (! fn.fastMath && fn.vectorMathEnabled && fn.vectorWidth == 4)
+        {
+            for (size_t i = schedStart; i + 2 < schedEnd; ++i)
+            {
+                const auto& first = ops[i];
+                if (first.op != YdspIrOp::sinF && first.op != YdspIrOp::cosF)
+                    continue;
+                if (fn.isStrictSinCosPair (block, i))
+                {
+                    ++i;
+                    continue;
+                }
+                for (size_t j = i + 1; j < schedEnd && j <= i + 32; ++j)
+                {
+                    const auto& next = ops[j];
+                    if (next.result < 0 || next.result == first.a || (isScheduleBarrierOp (next.op) && ! isLibraryCall (next.op)))
+                        break;
+                    if (! fn.canPairSinCos (first, next))
+                        continue;
+                    if (defCount[next.result] == 1 && ! usedInOtherBlock[next.result]
+                        && std::none_of (ops.begin() + i, ops.begin() + j, [&] (const auto& op)
+                            { return op.a == next.result || op.b == next.result || op.c == next.result; }))
+                    {
+                        std::rotate (ops.begin() + i + 1, ops.begin() + j, ops.begin() + j + 1);
+                        changed = true;
+                        ++i;
+                    }
+                    break;
+                }
+            }
+        }
+
         // Cluster independent paired calls before the serial work that uses their results.
         size_t previousEnd = 0;
         for (size_t i = schedStart; induction >= 0 && i + 1 < schedEnd; ++i)
@@ -1273,6 +1382,7 @@ bool YdspOptimizer::scheduleInstructions (YdspIrFunction& fn)
                                            usedInOtherBlock,
                                            nonUnrolledInductions,
                                            loopSchedule,
+                                           vectorWidth == 4 && targetHasPackedFusedMultiplyAdd ? 32 : 16,
                                            workspace);
             }
 

@@ -300,74 +300,10 @@ private:
                  : storageType (fallback);
     }
 
-    // A C compiler can turn several linear indices into pointers with a common offset.
-    void findRingBank (const YdspValueUseCounts& counts)
-    {
-        using Op = YdspIrOp;
-        if (! fn.isSampleMode || fn.isInit || fn.isEventHandler || fn.int32Scalars < 4 || valueTypes.size() != counts.definitions.size()
-            || fn.loops.size() != 1 || fn.blocks.size() != 4)
-            return;
-
-        const auto& loop = fn.loops.front();
-        const auto& entry = fn.blocks[0];
-        const auto& head = fn.blocks[1];
-        const auto& body = fn.blocks[2];
-        const int frame = loop.induction;
-        if (loop.unrolled || loop.headerBlock != 1 || loop.exitBlock != 3 || loop.bound.kind != YdspLoopBoundKind::blockSize
-            || entry.term != YdspIrTerm::fallthrough || fn.blocks[3].term != YdspIrTerm::fallthrough
-            || head.term != YdspIrTerm::branchIf || head.termTarget != 2 || head.termTarget2 != 3
-            || head.insts.size() != 1 || head.insts.front().op != Op::ltI || head.insts.front().a != frame
-            || head.termCond != head.insts.front().result || body.term != YdspIrTerm::branch || body.termTarget != 1)
-            return;
-
-        const auto fromEntry = [&] (int id, Op opcode, int literal = 0)
-        {
-            return counts.definedOnce (id) && std::any_of (entry.insts.begin(), entry.insts.end(), [=] (const auto& op)
-            { return op.result == id && op.op == opcode && (opcode != Op::constI || op.ivalue == literal); });
-        };
-        const auto setsFrame = [frame] (const auto& op) { return op.result == frame; };
-        const auto start = std::find_if (entry.insts.begin(), entry.insts.end(), setsFrame);
-        const auto step = std::find_if (body.insts.begin(), body.insts.end(), setsFrame);
-        if (typeOf (frame) != YdspValueType::int32Type || isVector (frame) || counts.definitions[frame] != 2 || ! fromEntry (head.insts.front().b, Op::loadBlockSize)
-            || start == entry.insts.end() || start->op != Op::movI || ! fromEntry (start->a, Op::constI, 0)
-            || step == body.insts.end() || step->op != Op::addI || step->a != frame || ! fromEntry (step->b, Op::constI, 1))
-            return;
-
-        // A direct array index is already proven in range, but may start past the wrap point.
-        // A read after the step would see the unwrapped position on the last sample of a span.
-        std::vector<bool> indexed (valueTypes.size());
-        std::vector<const YdspIrInst*> lastUse (valueTypes.size());
-        forEachValueUse (fn, [&] (int block, int index, int operand, int value)
-        {
-            if (block != 2 || static_cast<size_t> (value) >= valueTypes.size())
-                return;
-
-            const auto& op = body.insts[index];
-            lastUse[value] = &op;
-            if (operand == 0 && (op.op == Op::loadStateArrayF || op.op == Op::loadStateArrayI))
-                indexed[value] = true;
-        });
-
-        for (const auto& load : entry.insts)
-        {
-            const int id = load.result;
-            if (load.op != Op::loadStateI || typeOf (id) != YdspValueType::int32Type || isVector (id) || counts.definitions[id] != 2 || ! indexed[id])
-                continue;
-
-            const auto& advance = *lastUse[id];
-            if (advance.op == Op::advanceWrapI && advance.result == id && advance.a == id
-                && advance.ivalue >= 64 && advance.ivalue <= std::numeric_limits<int32>::max())
-                ringLengths.emplace (id, static_cast<int> (advance.ivalue));
-        }
-
-        if (ringLengths.size() < 4)
-            ringLengths.clear();
-    }
-
     void analyze()
     {
         const YdspValueUseCounts counts (fn);
-        findRingBank (counts);
+        ringLengths = findRingBank (fn, valueTypes, counts);
         std::set<int> floatZeros, gainOperands;
 
         const auto useValue = [this] (int value)
@@ -392,6 +328,7 @@ private:
         {
             const auto& block = fn.blocks[b];
             const auto next = static_cast<int> (b) + 1;
+            std::map<int, std::set<int>> arraysOfIndex;
 
             for (const auto& inst : block.insts)
             {
@@ -417,6 +354,15 @@ private:
                         if (isVector (inst.result) && counts.definedOnce (inst.b) && counts.useCount (inst.b) == 1)
                             gainOperands.insert (inst.b);
                         break;
+
+                    case YdspIrOp::loadStateArrayF:
+                    {
+                        auto& arrays = arraysOfIndex[inst.a];
+                        arrays.insert (inst.memIndex);
+                        if (arrays.size() >= 16)
+                            sharedIndices.insert (inst.a);
+                        break;
+                    }
 
                     case YdspIrOp::loadInput:
                         useStream (true, inst.memIndex, typeOf (inst.result));
@@ -707,7 +653,14 @@ private:
     // The element of a state array an instruction addresses, as a pointer.
     String arrayPointer (YdspValueType type, int base, int indexValue, bool isConst) const
     {
-        return "((" + String (isConst ? "const " : "") + scalarType (type) + "*) (arrays + (" + String (fn.stateArrayByteOffset (type, base)) + ")) + " + index (indexValue) + ")";
+        const auto element = "((" + String (isConst ? "const " : "") + scalarType (type) + "*) (arrays + ";
+        const auto offset = "(" + String (fn.stateArrayByteOffset (type, base)) + ")";
+
+        // The index goes first when it reaches many arrays, so that a compiler keeps one address for all of them.
+        if (sharedIndices.contains (indexValue))
+            return element + String (is64BitValueType (type) ? 8 : 4) + " * " + index (indexValue) + " + " + offset + "))";
+
+        return element + offset + ") + " + index (indexValue) + ")";
     }
 
     String lanesLoad (int result, const String& pointer) const
@@ -1401,6 +1354,13 @@ private:
             case YdspIrOp::vslideF:
                 assign (inst, call (f32x (inst.result) + "_slide", a, b));
                 return true;
+
+            case YdspIrOp::vdeinterleaveF:
+                assign (inst, call (f32x (inst.result) + "_deinterleave", a, b, String (inst.memIndex)));
+                return true;
+            case YdspIrOp::vinterleaveF:
+                assign (inst, call (f32x (inst.result) + "_interleave", a, b, String (inst.memIndex)));
+                return true;
             default:
                 return false;
         }
@@ -1418,6 +1378,7 @@ private:
 
     std::set<int> usedValues;
     std::set<int> guardedCasts;
+    std::set<int> sharedIndices;
     std::map<int, std::pair<int, int>> gainLanes;
     std::map<int, int> ringLengths;
     std::set<int> branchTargets;

@@ -2190,6 +2190,89 @@ TEST (YdspJitGraphTests, FusedAdjacentLoopsComputeTheUnfusedResult)
     dumpAsmOnFailure (unfused);
 }
 
+TEST (YdspJitGraphTests, FusedProducerKeepsHistoryAcrossBlocks)
+{
+    constexpr auto source = R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float history[16], result[16];
+            process block {
+                let x = in[0];
+                for i in 0..16 { history[i] = history[i] * 0.5 + x; }
+                for j in 0..16 { result[j] = history[j] * 2.0; }
+                out[0] = result[15];
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+    for (const auto schedule : { YdspLoopSchedule::automatic, YdspLoopSchedule::separate })
+    {
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.loopSchedule = schedule;
+        options.fastMath = false;
+        options.emitOptimizationReport = true;
+        auto graph = compilePatch (source, compiler, options);
+        ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+        ASSERT_TRUE (graph->prepare (48000.0, 16).wasOk());
+        const auto& report = compiler.getOptimizationReport();
+        if (report.unrollingEnabled)
+        {
+            const auto& kernels = graph->getExecutionReport().getKernels();
+            ASSERT_FALSE (kernels.empty());
+            EXPECT_EQ (schedule == YdspLoopSchedule::separate ? 2 : 1, kernels.front().loopBounds.size());
+        }
+        float input[16] {}, output[16] {};
+        const float* inputs[] { input };
+        float* outputs[] { output };
+        input[0] = 0.5f;
+        runProcess32 (*graph, inputs, outputs, 16);
+        EXPECT_EQ (1.0f, output[0]);
+        input[0] = 0.0f;
+        runProcess32 (*graph, inputs, outputs, 16);
+        EXPECT_EQ (0.5f, output[0]);
+    }
+}
+
+TEST (YdspJitGraphTests, FusedLaggedReadUsesEarlierIterations)
+{
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    options.emitOptimizationReport = true;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            output stream out;
+            state float history[64], result[16];
+            process block {
+                for i in 0..16 { history[4 * i + 3] = float (i) + 1.0; }
+                for j in 0..16 { result[j] = history[2 * j + 1]; }
+                out[0] = result[0];
+                out[1] = result[1];
+                out[2] = result[15];
+                out[3] = result[2];
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", compiler, options);
+    ASSERT_NE (nullptr, graph) << compiler.getDiagnostics().toString();
+    ASSERT_TRUE (graph->prepare (48000.0, 16).wasOk());
+    if (compiler.getOptimizationReport().unrollingEnabled)
+    {
+        const auto& kernels = graph->getExecutionReport().getKernels();
+        ASSERT_FALSE (kernels.empty());
+        EXPECT_EQ (1u, kernels.front().loopBounds.size());
+    }
+
+    float output[16] {};
+    float* outputs[] { output };
+    runProcess32 (*graph, nullptr, outputs, 16);
+    EXPECT_EQ (0.0f, output[0]);
+    EXPECT_EQ (1.0f, output[1]);
+    EXPECT_EQ (8.0f, output[2]);
+    EXPECT_EQ (0.0f, output[3]);
+}
+
 TEST (YdspJitGraphTests, AdjacentLoopsRespectARuntimeStart)
 {
     YdspCompiler compiler;
@@ -2406,6 +2489,64 @@ TEST (YdspJitGraphTests, StrictAddZeroDoesNotEraseASignedZeroOperand)
     runProcess32 (graph, inPtrs, outPtrs, 32);
 
     EXPECT_FALSE (std::signbit (output[0])) << "-0.0 + 0.0 must round to +0.0, not fold to -0.0";
+
+    dumpAsmOnFailure (graph);
+}
+
+TEST (YdspJitGraphTests, StrictSumsLeaveOutProductsWithAConstantZeroFactor)
+{
+    // The unused entries of a gain matrix cost nothing, so an infinity or a NaN
+    // on the input they multiply must not reach the sum either.
+    YdspCompileOptions options;
+    options.fastMath = false;
+
+    YdspCompiler compiler;
+    auto graphOwner = compilePatch (R"YDSP(
+        processor P {
+            input stream in, muted;
+            output stream first, middle, last, subtracted, negated, nested;
+            input parameter float gain = 2.0;
+            state float m[4] = { 0.5, 0.0, -0.25, -0.0 };
+            process {
+                first = m[1] * muted + m[0] * in;
+                middle = m[0] * in + muted * m[1] + m[3] * muted + m[2] * in;
+                last = m[0] * in + m[2] * in + m[1] * muted;
+                subtracted = m[0] * in - muted * m[1];
+                negated = m[1] * muted - m[0] * in;
+                nested = m[0] * in + m[1] * gain * muted;
+            }
+        }
+        graph G {
+            node p = P;
+            input p.in; input p.muted;
+            output p.first; output p.middle; output p.last;
+            output p.subtracted; output p.negated; output p.nested;
+        }
+    )YDSP",
+                               compiler, options);
+
+    ASSERT_TRUE (graphOwner != nullptr) << compiler.getDiagnostics().toString();
+    auto& graph = *graphOwner;
+
+    constexpr int numSamples = 37;
+    ASSERT_TRUE (graph.prepare (44100.0, numSamples).wasOk());
+
+    const float specials[] { 1.0f, std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() };
+    const auto input = makeRamp (numSamples);
+    std::vector<float> muted (numSamples);
+    for (int i = 0; i < numSamples; ++i)
+        muted[static_cast<size_t> (i)] = specials[i % 4];
+
+    std::vector<std::vector<float>> outputs (6, std::vector<float> (numSamples));
+    const float* inPtrs[] = { input.data(), muted.data() };
+    float* outPtrs[] = { outputs[0].data(), outputs[1].data(), outputs[2].data(), outputs[3].data(), outputs[4].data(), outputs[5].data() };
+
+    runProcess32 (graph, inPtrs, outPtrs, numSamples);
+
+    const float expected[] { 0.5f, 0.25f, 0.25f, 0.5f, -0.5f, 0.5f };
+    for (size_t output = 0; output < outputs.size(); ++output)
+        for (size_t i = 0; i < input.size(); ++i)
+            EXPECT_EQ (expected[output] * input[i], outputs[output][i]) << "output " << output << ", sample " << i;
 
     dumpAsmOnFailure (graph);
 }

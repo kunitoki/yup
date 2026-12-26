@@ -700,15 +700,21 @@ void YdspAudioGraph::planScratch()
         return node.inputConnectionStart[static_cast<size_t> (slot) + 1] - node.inputConnectionStart[static_cast<size_t> (slot)] > 1;
     };
 
+    struct OutputLifetime
+    {
+        int lastUse;
+        int consumers = 0;
+    };
+
     const auto nodeCount = nodes.size();
     std::vector<int> starts (nodeCount), ends (nodeCount);
-    std::vector<std::vector<int>> lastUses (nodeCount);
+    std::vector<std::vector<OutputLifetime>> lifetimes (nodeCount);
 
     for (size_t position = 0; position < topoOrder.size(); ++position)
     {
         const auto n = static_cast<size_t> (topoOrder[position]);
         starts[n] = ends[n] = static_cast<int> (position);
-        lastUses[n].assign (static_cast<size_t> (nodes[n].numOutputs), static_cast<int> (position));
+        lifetimes[n].assign (static_cast<size_t> (nodes[n].numOutputs), { static_cast<int> (position) });
     }
 
     // Delayed sources remain live until every member has rendered the frame.
@@ -745,13 +751,14 @@ void YdspAudioGraph::planScratch()
         for (const auto& connection : nodes[n].inputConnections)
             if (connection.srcNode >= 0 && ! connection.readsVoiceScratch)
             {
-                auto& last = lastUses[static_cast<size_t> (connection.srcNode)][static_cast<size_t> (connection.srcIndex)];
-                last = std::max (last, ends[n]);
+                auto& source = lifetimes[static_cast<size_t> (connection.srcNode)][static_cast<size_t> (connection.srcIndex)];
+                source.lastUse = std::max (source.lastUse, ends[n]);
+                ++source.consumers;
             }
 
     for (const auto& connection : graphOutputSources)
         if (connection.srcNode >= 0)
-            lastUses[static_cast<size_t> (connection.srcNode)][static_cast<size_t> (connection.srcIndex)] = static_cast<int> (nodeCount);
+            lifetimes[static_cast<size_t> (connection.srcNode)][static_cast<size_t> (connection.srcIndex)].lastUse = static_cast<int> (nodeCount);
 
     struct ScratchRegion
     {
@@ -765,12 +772,13 @@ void YdspAudioGraph::planScratch()
     std::vector<std::vector<size_t>> mixOffsets (nodeCount);
     size_t scratchBytes = 0;
 
-    const auto allocateRegion = [&] (int first, int last, int elementSize)
+    const auto allocateRegion = [&] (int first, int last, int elementSize, int inputOffset = -1)
     {
         const auto bytes = ydspAlignStateBytes (static_cast<size_t> (maxBlockSize) * static_cast<size_t> (elementSize));
 
         for (auto& region : regions)
-            if (region.lastUse < first && region.bytes == bytes && region.elementSize == elementSize)
+            if (region.bytes == bytes && region.elementSize == elementSize
+                && (region.lastUse < first || (region.lastUse == first && inputOffset >= 0 && region.offset == static_cast<size_t> (inputOffset))))
             {
                 region.lastUse = last;
                 return region.offset;
@@ -780,6 +788,23 @@ void YdspAudioGraph::planScratch()
         regions.push_back ({ offset, bytes, last, elementSize });
         scratchBytes += bytes;
         return offset;
+    };
+
+    // The kernel's read-before-write proof covers only matching input/output slots.
+    const auto inputOffset = [&] (const Node& node, size_t slot)
+    {
+        if (node.readsOverwrittenInputs || slot >= node.inputElemTypes.size()
+            || node.inputElemTypes[slot] != node.outputElemTypes[slot]
+            || node.inputConnectionStart[slot + 1] - node.inputConnectionStart[slot] != 1)
+            return -1;
+
+        const auto& edge = node.inputConnections[static_cast<size_t> (node.inputConnectionStart[slot])];
+        if (edge.srcNode < 0 || edge.delaySamples != 0 || edge.readsVoiceScratch)
+            return -1;
+
+        const auto src = static_cast<size_t> (edge.srcNode);
+        const auto index = static_cast<size_t> (edge.srcIndex);
+        return lifetimes[src][index].consumers == 1 ? nodes[src].outputSlotScratch[index] : -1;
     };
 
     for (const int index : topoOrder)
@@ -793,16 +818,17 @@ void YdspAudioGraph::planScratch()
 
         for (int s = 0; s < node.numOutputs; ++s)
         {
-            if (node.outputSlotBuffer[static_cast<size_t> (s)] != -2)
+            const auto slot = static_cast<size_t> (s);
+            if (node.outputSlotBuffer[slot] != -2)
                 continue;
 
             const bool reusable = node.feedbackRegion < 0 && node.overwritesOutputs && ! node.isEventDriven && node.voiceCount == 1
                                && node.rateMultiplier == 1 && node.rateDivider == 1;
 
             const auto first = reusable ? starts[n] : -1;
-            const auto last = reusable ? std::max (ends[n], lastUses[n][static_cast<size_t> (s)]) : static_cast<int> (nodeCount);
+            const auto last = reusable ? std::max (ends[n], lifetimes[n][slot].lastUse) : static_cast<int> (nodeCount);
 
-            node.outputSlotScratch[static_cast<size_t> (s)] = static_cast<int> (allocateRegion (first, last, node.outputElemSizes[static_cast<size_t> (s)]));
+            node.outputSlotScratch[slot] = static_cast<int> (allocateRegion (first, last, node.outputElemSizes[slot], reusable ? inputOffset (node, slot) : -1));
         }
 
         for (int s = 0; s < node.numInputs; ++s)
@@ -1322,7 +1348,7 @@ void YdspAudioGraph::ingestEvents (const YdspProcessRequest& request, const Midi
         event.delay -= request.numSamples;
 }
 
-void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request, const MidiWindow& window)
+void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request, const MidiWindow& window) noexcept
 {
     const auto& automation = request.automation;
 
@@ -1373,7 +1399,7 @@ void YdspAudioGraph::queueBlockEvents (const YdspProcessRequest& request, const 
     }
 }
 
-void YdspAudioGraph::processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut)
+void YdspAudioGraph::processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut) noexcept
 {
     if (! directStreamOrder)
     {

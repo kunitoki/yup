@@ -29,42 +29,54 @@ extern "C" void EMSCRIPTEN_KEEPALIVE ydspTransformWasm (YdspKernelContext* ctx, 
     ctx->transform (ctx->transforms, ctx->stateArrays, planIndex, inverse);
 }
 
-EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes, int numBytes, char* errorBuffer, int errorBufferSize), {
-    function roundHalfAwayFromZero (x)
+namespace
+{
+    /** A function of the C library, and the name kernels import it by. */
+    struct YdspWasmMathFunction
     {
-        return Math.sign (x) * Math.round (Math.abs (x));
-    }
+        const char* name;
+        void (*function)();
+    };
 
-    function jsFmod (a, b)
-    {
-        return a % b; // JS % matches C fmod for finite values
-    }
+#define YUP_YDSP_WASM_MATH(function, ...) \
+    { #function, reinterpret_cast<void (*)()> (static_cast<double (*) (__VA_ARGS__)> (::function)) }, \
+    { #function "f", reinterpret_cast<void (*)()> (::function##f) }
 
-    function jsPow (a, b)
-    {
-        return a === 1 || (a === -1 && Math.abs (b) === Infinity) ? 1 : Math.pow (a, b);
-    }
+    const YdspWasmMathFunction ydspWasmMathFunctions[] = {
+        YUP_YDSP_WASM_MATH (sin, double),
+        YUP_YDSP_WASM_MATH (cos, double),
+        YUP_YDSP_WASM_MATH (tan, double),
+        YUP_YDSP_WASM_MATH (asin, double),
+        YUP_YDSP_WASM_MATH (acos, double),
+        YUP_YDSP_WASM_MATH (atan, double),
+        YUP_YDSP_WASM_MATH (sinh, double),
+        YUP_YDSP_WASM_MATH (cosh, double),
+        YUP_YDSP_WASM_MATH (tanh, double),
+        YUP_YDSP_WASM_MATH (asinh, double),
+        YUP_YDSP_WASM_MATH (acosh, double),
+        YUP_YDSP_WASM_MATH (atanh, double),
+        YUP_YDSP_WASM_MATH (exp, double),
+        YUP_YDSP_WASM_MATH (log, double),
+        YUP_YDSP_WASM_MATH (log10, double),
+        YUP_YDSP_WASM_MATH (round, double),
+        YUP_YDSP_WASM_MATH (pow, double, double),
+        YUP_YDSP_WASM_MATH (atan2, double, double),
+        YUP_YDSP_WASM_MATH (fmod, double, double),
+        { nullptr, nullptr }
+    };
 
+#undef YUP_YDSP_WASM_MATH
+}
+
+EM_JS_DEPS (yupDspWasm, "$UTF8ToString,$getWasmTableEntry,$stringToUTF8");
+
+EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes, int numBytes, const void* mathFunctions, char* errorBuffer, int errorBufferSize), {
     function buildEnv ()
     {
         var memory = (typeof Module !== 'undefined' && Module.wasmMemory) ? Module.wasmMemory : (typeof wasmMemory !== 'undefined' ? wasmMemory : null);
 
         if (! memory)
             throw new Error ('Module.wasmMemory is unavailable; export it with -sEXPORTED_RUNTIME_METHODS=wasmMemory');
-
-        var unary = {
-            sin: Math.sin, cos: Math.cos, tan: Math.tan,
-            asin: Math.asin, acos: Math.acos, atan: Math.atan,
-            sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
-            asinh: Math.asinh, acosh: Math.acosh, atanh: Math.atanh,
-            exp: Math.exp, log: Math.log, log10: Math.log10,
-            round: roundHalfAwayFromZero
-        };
-
-        var binary = {
-            pow: jsPow, atan2: Math.atan2,
-            fmod: jsFmod
-        };
 
         var env = { memory: memory };
 
@@ -74,17 +86,9 @@ EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes,
         env.ydspTraceFloat = Module._ydspTraceFloat;
         env.ydspTraceCommit = Module._ydspTraceCommit;
 
-        for (var key in unary)
-        {
-            env[key] = unary[key];
-            env[key + 'f'] = unary[key];
-        }
-
-        for (var binaryKey in binary)
-        {
-            env[binaryKey] = binary[binaryKey];
-            env[binaryKey + 'f'] = binary[binaryKey];
-        }
+        // Kernels call these without passing through JavaScript.
+        for (var i = mathFunctions >>> 2; HEAPU32[i] !== 0; i += 2)
+            env[UTF8ToString (HEAPU32[i])] = getWasmTableEntry (HEAPU32[i + 1]);
 
         return env;
     }
@@ -117,7 +121,7 @@ EM_JS (int, yupDspWasmRegisterKernelAt, (int targetHandle, const uint8_t* bytes,
     }
 });
 
-EM_JS (int, yupDspWasmBeginBlock, (const int* handles, size_t count), {
+EM_JS (__attribute__ ((nothrow)) int, yupDspWasmBeginBlock, (const int* handles, size_t count), {
     var registry = Module.yupDspKernelRegistry;
     if (registry)
         Module.yupDspKernelFailed = false;
@@ -128,7 +132,7 @@ EM_JS (int, yupDspWasmBeginBlock, (const int* handles, size_t count), {
     return 1;
 });
 
-EM_JS (void, yupDspWasmCallKernel, (int kernelId, void* ctxPtr), {
+EM_JS (__attribute__ ((nothrow)) void, yupDspWasmCallKernel, (int kernelId, void* ctxPtr), {
     if (Module.yupDspKernelFailed)
         return;
 
@@ -149,7 +153,7 @@ EM_JS (void, yupDspWasmCallKernel, (int kernelId, void* ctxPtr), {
     }
 });
 
-EM_JS (int, yupDspWasmBlockFailed, (), {
+EM_JS (__attribute__ ((nothrow)) int, yupDspWasmBlockFailed, (), {
     return Module.yupDspKernelFailed ? 1 : 0;
 });
 
@@ -205,7 +209,7 @@ YdspWasmKernelHandle YdspWasmRuntime::registerKernel (const uint8_t* bytes, size
         return -1;
     }
 
-    if (yupDspWasmRegisterKernelAt (handle, bytes, ydspWasmModuleSize (numBytes), errorBuffer, static_cast<int> (sizeof (errorBuffer))) != 0)
+    if (yupDspWasmRegisterKernelAt (handle, bytes, ydspWasmModuleSize (numBytes), ydspWasmMathFunctions, errorBuffer, static_cast<int> (sizeof (errorBuffer))) != 0)
     {
         errorMessage = errorBuffer;
         return -1;
@@ -249,7 +253,7 @@ Result YdspWasmRuntime::prewarmInCurrentRealm (const std::vector<YdspWasmKernelH
         if (kernelIds[i] <= 0 || size == 0)
             return Result::fail ("Invalid wasm kernel handle or module at index " + String (static_cast<int> (i)));
 
-        if (yupDspWasmRegisterKernelAt (kernelIds[i], modules[i].data(), size, errorBuffer, static_cast<int> (sizeof (errorBuffer))) != 0)
+        if (yupDspWasmRegisterKernelAt (kernelIds[i], modules[i].data(), size, ydspWasmMathFunctions, errorBuffer, static_cast<int> (sizeof (errorBuffer))) != 0)
             return Result::fail ("Cannot prepare wasm kernel " + String (kernelIds[i]) + ": " + String (errorBuffer));
     }
 

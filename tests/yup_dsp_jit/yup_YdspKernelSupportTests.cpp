@@ -207,6 +207,44 @@ TEST_F (YdspKernelSupportTests, FusedMultiplyAddPreservesMidpointResidual)
     EXPECT_EQ (-above, lanes[3]);
 }
 
+TEST_F (YdspKernelSupportTests, FusedLanesAreThoseOfTheLibraryForAnyBits)
+{
+    Random random (1);
+
+    for (int round = 0; round < 20000; ++round)
+    {
+        float a[4], b[4], c[4];
+
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            a[lane] = std::bit_cast<float> (random.nextInt());
+            b[lane] = std::bit_cast<float> (random.nextInt());
+            c[lane] = std::bit_cast<float> (random.nextInt());
+
+            // Odd products of 25 bits are halfway between two floats, before an addend that can be tiny.
+            if (random.nextBool())
+            {
+                a[lane] = std::ldexp (4097.0f + 2.0f * static_cast<float> (random.nextInt (2048)), random.nextInt (250) - 150);
+                b[lane] = 4097.0f + 2.0f * static_cast<float> (random.nextInt (2048));
+                c[lane] = std::ldexp (static_cast<float> (random.nextInt (3) - 1), random.nextInt (200) - 149);
+            }
+        }
+
+        const auto fused = floatLanesOf (ydsp_f32x4_fma (ydsp_f32x4_load (a), ydsp_f32x4_load (b), ydsp_f32x4_load (c)));
+
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            const auto expected = std::fma (a[lane], b[lane], c[lane]);
+
+            if (std::isnan (expected))
+                ASSERT_TRUE (std::isnan (fused[static_cast<size_t> (lane)]));
+            else
+                ASSERT_EQ (std::bit_cast<uint32> (expected), std::bit_cast<uint32> (fused[static_cast<size_t> (lane)]))
+                    << a[lane] << " * " << b[lane] << " + " << c[lane];
+        }
+    }
+}
+
 TEST_F (YdspKernelSupportTests, FmodPreservesWrapBoundariesAndFallbacks)
 {
     const auto inf = std::numeric_limits<float>::infinity();

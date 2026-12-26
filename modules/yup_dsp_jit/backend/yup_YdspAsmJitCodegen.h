@@ -305,6 +305,12 @@ protected:
         `src` (YdspIrOp::vslideF). */
     virtual void emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src) = 0;
 
+    /** Selects the even or odd lanes of two consecutive vectors. */
+    virtual void emitDeinterleaveFloat (const YdspFp& dst, const YdspFp& low, const YdspFp& high, bool odd) = 0;
+
+    /** Interleaves the low or high halves of the even and odd channels. */
+    virtual void emitInterleaveFloat (const YdspFp& dst, const YdspFp& even, const YdspFp& odd, bool high) = 0;
+
     /** Reinterprets a scalar float32 register's bits as int32 (YdspIrOp::bitcastFtoI). */
     virtual void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) = 0;
 

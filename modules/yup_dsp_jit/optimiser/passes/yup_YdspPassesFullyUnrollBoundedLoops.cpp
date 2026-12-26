@@ -318,7 +318,7 @@ void YdspOptimizer::fullyUnrollBoundedLoops (YdspIrFunction& fn)
                     if (isValueIdOperand (it->op, operand) && operands[operand] >= 0)
                         live.insert (operands[operand]);
             }
-            if (! pressureFits)
+            if (! pressureFits && tripCount > 1)
                 continue;
         }
 

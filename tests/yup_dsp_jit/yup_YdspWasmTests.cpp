@@ -558,6 +558,11 @@ constexpr const char* sinF32Source = R"YDSP(
     graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
 )YDSP";
 
+constexpr const char* asinF32Source = R"YDSP(
+    processor P { input stream in; output stream out; process { out = asin (in); } }
+    graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+)YDSP";
+
 constexpr const char* sinF64Source = R"YDSP(
     processor P { input stream float64 in; output stream float64 out; process { out = sin (in); } }
     graph G { input stream float64 x; output stream float64 y; node p = P; connection { x -> p.in; p.out -> y; } }
@@ -851,8 +856,8 @@ TEST (YdspWasmTests, ToTextIncludesLibmImportsAndCalls)
     ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
 
     const auto text = YdspWasmCodegen::toText (bytes);
-    EXPECT_TRUE (text.contains ("(import \"env\" \"sinf\""));
-    EXPECT_TRUE (text.contains ("call 0")); // sinf is function import 0
+    EXPECT_TRUE (text.contains ("(import \"env\" \"sin\""));
+    EXPECT_TRUE (text.contains ("call 0")); // sin is function import 0
 }
 
 TEST (YdspWasmTests, CompilesIfElseIfChainInsideInlinedFunction)
@@ -936,25 +941,33 @@ TEST (YdspWasmTests, CompilesElseIfEarlyReturnCascadeInInlinedFunction)
     EXPECT_TRUE (containsSubsequence (code, { YdspWasmEmitter::opBr }));
 }
 
-TEST (YdspWasmTests, SinF32IsImportedFromEnv)
+TEST (YdspWasmTests, AsinF32IsImportedFromEnv)
 {
-    YdspDiagnostics diagnostics;
-    auto bytes = compileWasm (sinF32Source, "P", diagnostics);
+    // Strict math evaluates the call in float64 and rounds it once
+    for (const bool fastMath : { false, true })
+    {
+        SCOPED_TRACE (fastMath);
 
-    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
-    const auto sections = parseSections (bytes);
+        YdspDiagnostics diagnostics;
+        auto bytes = compileWasm (asinF32Source, "P", diagnostics, false, false, fastMath);
 
-    const auto imports = parseImports (sections[1]);
-    ASSERT_EQ (2u, imports.size()); // memory + sinf
+        ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+        const auto sections = parseSections (bytes);
 
-    EXPECT_EQ ("env", imports[1].moduleName);
-    EXPECT_EQ ("sinf", imports[1].name);
-    EXPECT_EQ (YdspWasmEmitter::importKindFunc, imports[1].kind);
+        const auto imports = parseImports (sections[1]);
+        ASSERT_EQ (2u, imports.size()); // memory + the function
 
-    const auto types = parseFuncTypes (sections[0]);
-    ASSERT_LT (imports[1].typeIndex, types.size());
-    EXPECT_EQ ((std::vector<uint8_t> { 0x7D }), types[imports[1].typeIndex].params);
-    EXPECT_EQ ((std::vector<uint8_t> { 0x7D }), types[imports[1].typeIndex].results);
+        EXPECT_EQ ("env", imports[1].moduleName);
+        EXPECT_EQ (fastMath ? "asinf" : "asin", imports[1].name);
+        EXPECT_EQ (YdspWasmEmitter::importKindFunc, imports[1].kind);
+
+        const auto types = parseFuncTypes (sections[0]);
+        const std::vector<uint8_t> type { static_cast<uint8_t> (fastMath ? 0x7D : 0x7C) };
+        ASSERT_LT (imports[1].typeIndex, types.size());
+        EXPECT_EQ (type, types[imports[1].typeIndex].params);
+        EXPECT_EQ (type, types[imports[1].typeIndex].results);
+        EXPECT_EQ (! fastMath, YdspWasmCodegen::toText (bytes).contains ("f32.demote_f64"));
+    }
 }
 
 TEST (YdspWasmTests, SinF64IsImportedAsSin)
@@ -986,11 +999,11 @@ TEST (YdspWasmTests, PowIsABinaryFunctionImport)
     const auto imports = parseImports (sections[1]);
     ASSERT_EQ (2u, imports.size());
 
-    EXPECT_EQ ("powf", imports[1].name);
+    EXPECT_EQ ("pow", imports[1].name);
 
     const auto types = parseFuncTypes (sections[0]);
-    EXPECT_EQ ((std::vector<uint8_t> { 0x7D, 0x7D }), types[imports[1].typeIndex].params);
-    EXPECT_EQ ((std::vector<uint8_t> { 0x7D }), types[imports[1].typeIndex].results);
+    EXPECT_EQ ((std::vector<uint8_t> { 0x7C, 0x7C }), types[imports[1].typeIndex].params);
+    EXPECT_EQ ((std::vector<uint8_t> { 0x7C }), types[imports[1].typeIndex].results);
 }
 
 TEST (YdspWasmTests, EmitEventImportsTheCommitFunctionFromEnv)

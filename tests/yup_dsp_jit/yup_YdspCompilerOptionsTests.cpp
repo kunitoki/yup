@@ -157,7 +157,8 @@ TEST (YdspCompilerOptionsTests, PinningASchedulePreservesVectorizationAndMathPol
     options.fastMath = false;
     options.emitOptimizationReport = true;
     YdspCompiler compiler;
-    for (const auto schedule : { YdspLoopSchedule::natural, YdspLoopSchedule::automatic })
+    const auto combined = YdspLoopSchedule::mix2 | YdspLoopSchedule::rolled | YdspLoopSchedule::separate;
+    for (const auto schedule : { YdspLoopSchedule::natural, YdspLoopSchedule::automatic, YdspLoopSchedule::rolled, combined })
     {
         options.loopSchedule = schedule;
         ASSERT_TRUE (compiler.generateSource (compilerOptionsSource, options).wasOk()) << compiler.getDiagnostics().toString();
@@ -167,7 +168,7 @@ TEST (YdspCompilerOptionsTests, PinningASchedulePreservesVectorizationAndMathPol
         ASSERT_FALSE (report.executionReport.getKernels().empty());
         const auto& kernel = report.executionReport.getKernels().front();
         EXPECT_TRUE (kernel.vectorized);
-        EXPECT_TRUE (kernel.unrolled);
+        EXPECT_EQ (! hasBitValueSet (schedule, YdspLoopSchedule::rolled), kernel.unrolled);
     }
 }
 
@@ -198,7 +199,9 @@ TEST (YdspCompilerOptionsTests, SchedulesPreserveOrderedSumsAndPhaseAcrossParame
     auto reference = compiler.compile (source, options);
     ASSERT_TRUE (reference.wasOk()) << compiler.getDiagnostics().toString();
     ASSERT_TRUE (reference.getReference()->prepare (48000.0, 257).wasOk());
-    for (const auto schedule : { YdspLoopSchedule::natural, YdspLoopSchedule::latency, YdspLoopSchedule::pressure })
+    for (const auto schedule : { YdspLoopSchedule::natural, YdspLoopSchedule::latency, YdspLoopSchedule::pressure,
+                                 YdspLoopSchedule::separate, YdspLoopSchedule::rolled, YdspLoopSchedule::samples,
+                                 YdspLoopSchedule::mix4 | YdspLoopSchedule::rolled | YdspLoopSchedule::samples })
     {
         reference.getReference()->reset();
         options.loopSchedule = schedule;

@@ -1652,6 +1652,51 @@ void YdspAsmJitCodegenX64::emitSlideFloat (const YdspFp& dst, const YdspFp& befo
     moveVector (dst, tmp);
 }
 
+void YdspAsmJitCodegenX64::emitDeinterleaveFloat (const YdspFp& dst, const YdspFp& low, const YdspFp& high, bool odd)
+{
+    jassert (activeVectorWidth == 4 || activeVectorWidth == 8);
+    const auto mask = asmjit::Imm (odd ? 0xDD : 0x88);
+    if (hasAvx)
+    {
+        cc->vshufps (dst, low, high, mask);
+        if (activeVectorWidth == 8)
+            cc->vpermq (dst, dst, asmjit::Imm (0xD8)); // Undo the 128-bit lane split.
+        return;
+    }
+
+    auto tmp = newFp128 ("deinterleave");
+    cc->movaps (tmp, low);
+    cc->shufps (tmp, high, mask);
+    moveVector (dst, tmp);
+}
+
+void YdspAsmJitCodegenX64::emitInterleaveFloat (const YdspFp& dst, const YdspFp& even, const YdspFp& odd, bool high)
+{
+    namespace Inst = asmjit::x86::Inst;
+    jassert (activeVectorWidth == 4 || activeVectorWidth == 8);
+    if (activeVectorWidth == 8)
+    {
+        // Unpack works within 128-bit lanes. Join the matching halves.
+        auto lo = newFpVector ("zipLo");
+        auto hi = newFpVector ("zipHi");
+        cc->vunpcklps (lo, even, odd);
+        cc->vunpckhps (hi, even, odd);
+        cc->vperm2f128 (dst, lo, hi, asmjit::Imm (high ? 0x31 : 0x20));
+        return;
+    }
+
+    if (hasAvx)
+    {
+        cc->emit (high ? Inst::kIdVunpckhps : Inst::kIdVunpcklps, dst, even, odd);
+        return;
+    }
+
+    auto tmp = newFp128 ("interleave");
+    cc->movaps (tmp, even);
+    cc->emit (high ? Inst::kIdUnpckhps : Inst::kIdUnpcklps, tmp, odd);
+    moveVector (dst, tmp);
+}
+
 void YdspAsmJitCodegenX64::emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src)
 {
     emitFloatBits (dst, src);

@@ -848,6 +848,12 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
     if (processor.outputStreams.empty())
         return nullptr;
 
+    if (hasBitValueSet (schedule, YdspLoopSchedule::samples))
+        for (const auto& result : scalarKernel.vectorizationResults)
+            if (result.widened() && isPositiveAndBelow (result.loopId, static_cast<int> (scalarKernel.loops.size()))
+                && scalarKernel.loops[result.loopId].bound.kind == YdspLoopBoundKind::blockSize)
+                return nullptr;
+
     // Batch IR is rebuilt without tracing and cannot preserve voice-major trace order.
     for (const auto& block : scalarKernel.blocks)
         for (const auto& inst : block.insts)
@@ -994,6 +1000,8 @@ std::unique_ptr<YdspIrFunction> buildCrossVoiceBatchIr (const YdspAnalyzedProces
                 case YdspIrOp::vinsertF:
                 case YdspIrOp::vextractF:
                 case YdspIrOp::vslideF:
+                case YdspIrOp::vdeinterleaveF:
+                case YdspIrOp::vinterleaveF:
                 case YdspIrOp::bitcastFtoI:
                 case YdspIrOp::bitcastItoF:
                     return nullptr;
@@ -2898,7 +2906,7 @@ private:
 
         const bool enableVectorization = useNativeTier && target.hasLoopTransforms && target.vectorWidth > 1;
         const auto schedule = enableVectorization ? options.loopSchedule : YdspLoopSchedule::automatic;
-        enableUnrolling = useNativeTier && target.hasLoopTransforms;
+        enableUnrolling = useNativeTier && target.hasLoopTransforms && ! hasBitValueSet (schedule, YdspLoopSchedule::rolled);
         const bool enableReductionSplitting = fastMath && useNativeTier && target.hasLoopTransforms;
 
         // Only fast-math compilation may change an expression's evaluation order.
@@ -2939,12 +2947,41 @@ private:
                 optimizationReport.rejectedTransforms.add ("WASM SIMD lowering requires compiling with -msimd128");
 
             if (options.optimizationTier == YdspOptimizationTier::aggressive)
-                optimizationReport.rejectedTransforms.add ("Advanced loop versioning, masked tails and e-graph rewrites require benchmark validation and are not enabled");
+                optimizationReport.rejectedTransforms.add ("General loop versioning beyond settled controls and block-stable output selects, masked tails and e-graph rewrites require benchmark validation and are not enabled");
         }
 
-        ir = optimizer.build (*analyzed);
-        if (ir == nullptr || diagnostics.hasErrors())
-            return Result::fail (diagnostics.getItem (0).message);
+        // Rebuild from the analyzed program: changing lane metadata in place
+        // would leave the loop stride, peeled iterations and shuffles unchanged.
+        for (int width = enableVectorization ? target.vectorWidth : 1;;)
+        {
+            ir = optimizer.build (*analyzed);
+            if (ir == nullptr || diagnostics.hasErrors())
+                return Result::fail (diagnostics.getItem (0).message);
+
+            auto legal = Result::ok();
+            for (const auto* functions : { &ir->kernels, &ir->eventHandlers })
+                for (const auto& function : *functions)
+                    if (legal.wasOk())
+                        legal = optimizer.checkTarget (*function);
+
+            if (legal.wasOk())
+                break;
+            if (width == 1)
+            {
+                diagnostics.addError ({}, legal.getErrorMessage());
+                return legal;
+            }
+
+            width = width > 4 ? width / 2 : 1;
+            optimizer.setVectorWidth (width);
+            optimizer.setVectorizationEnabled (width > 1);
+            optimizer.setTargetHasPackedFusedMultiplyAdd (width > 1 && target.supportsFusedMultiplyAdd);
+            if (options.emitOptimizationReport)
+            {
+                optimizationReport.rejectedTransforms.add (legal.getErrorMessage() + "; retrying at width " + String (width));
+                optimizationReport.vectorizationEnabled = width > 1;
+            }
+        }
 
         if (options.emitOptimizationReport)
         {

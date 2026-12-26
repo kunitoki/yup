@@ -250,6 +250,8 @@ static inline int32_t ydsp_f32_to_i32 (float x)
 #if YDSP_KERNEL_SIMD_NEON
     // FCVTZS already saturates and maps NaN to zero, unlike a C cast.
     return vcvts_s32_f32 (x);
+#elif defined(__wasm_nontrapping_fptoint__)
+    return __builtin_wasm_trunc_saturate_s_i32_f32 (x);
 #else
     return x != x ? 0 : (x >= 2147483648.0f ? INT32_MAX : (x < -2147483648.0f ? INT32_MIN : (int32_t) x));
 #endif
@@ -331,6 +333,11 @@ static inline float ydsp_max_f32 (float a, float b) { return vget_lane_f32 (vmax
 #endif
 static inline double ydsp_min_f64 (double a, double b) { return vget_lane_f64 (vmin_f64 (vdup_n_f64 (a), vdup_n_f64 (b)), 0); }
 static inline double ydsp_max_f64 (double a, double b) { return vget_lane_f64 (vmax_f64 (vdup_n_f64 (a), vdup_n_f64 (b)), 0); }
+#elif defined(__wasm__)
+static inline float ydsp_min_f32 (float a, float b) { return __builtin_wasm_min_f32 (a, b); }
+static inline float ydsp_max_f32 (float a, float b) { return __builtin_wasm_max_f32 (a, b); }
+static inline double ydsp_min_f64 (double a, double b) { return __builtin_wasm_min_f64 (a, b); }
+static inline double ydsp_max_f64 (double a, double b) { return __builtin_wasm_max_f64 (a, b); }
 #else
 // As the WebAssembly min / max: a NaN when either is one, and -0 below +0.
 static inline float ydsp_min_f32 (float a, float b)
@@ -837,8 +844,32 @@ YDSP_KERNEL_F32_LANES_1 (ydsp_f32x4_rint, rintf (x[k]))
 #endif
 
 #if defined(YDSP_KERNEL_LANEWISE_FMA)
-YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_fma, ydsp_fma_f32 (x[k], y[k], z[k]))
-YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_fmsub, ydsp_fmsub_f32 (x[k], y[k], z[k]))
+YDSP_KERNEL_F32_LANES_3 (ydsp_f32x4_fma_lanes, ydsp_fma_f32 (x[k], y[k], z[k]))
+
+#if YDSP_KERNEL_SIMD_WASM
+// A product of floats is exact as a double. Rounding the sum to a double, then to a float, is rounding once
+// unless the double is halfway between two floats.
+// shortcut: that is not checked for subnormal results, until the fmaf of Emscripten does.
+static inline ydsp_f32x4 ydsp_f32x4_fma (ydsp_f32x4 a, ydsp_f32x4 b, ydsp_f32x4 c)
+{
+#define YDSP_KERNEL_LOW(x) wasm_f64x2_promote_low_f32x4 (x)
+#define YDSP_KERNEL_HIGH(x) wasm_f64x2_promote_low_f32x4 (wasm_i64x2_shuffle ((x), (x), 1, 1))
+    const v128_t low = wasm_f64x2_add (wasm_f64x2_mul (YDSP_KERNEL_LOW (a), YDSP_KERNEL_LOW (b)), YDSP_KERNEL_LOW (c));
+    const v128_t high = wasm_f64x2_add (wasm_f64x2_mul (YDSP_KERNEL_HIGH (a), YDSP_KERNEL_HIGH (b)), YDSP_KERNEL_HIGH (c));
+    const v128_t dropped = wasm_v128_and (wasm_i32x4_shuffle (low, high, 0, 2, 4, 6), wasm_i32x4_splat (0x1fffffff));
+#undef YDSP_KERNEL_LOW
+#undef YDSP_KERNEL_HIGH
+
+    if (wasm_v128_any_true (wasm_i32x4_eq (dropped, wasm_i32x4_splat (0x10000000))))
+        return ydsp_f32x4_fma_lanes (a, b, c);
+
+    return wasm_i64x2_shuffle (wasm_f32x4_demote_f64x2_zero (low), wasm_f32x4_demote_f64x2_zero (high), 0, 2);
+}
+#else
+#define ydsp_f32x4_fma ydsp_f32x4_fma_lanes
+#endif
+
+#define ydsp_f32x4_fmsub(a, b, c) ydsp_f32x4_fma (ydsp_f32x4_neg (a), (b), (c))
 #define ydsp_f32x4_contract_fma(a, b, c) ydsp_f32x4_add (ydsp_f32x4_mul ((a), (b)), (c))
 #define ydsp_f32x4_contract_fmsub(a, b, c) ydsp_f32x4_sub ((c), ydsp_f32x4_mul ((a), (b)))
 #else
@@ -896,6 +927,36 @@ static inline ydsp_f32x4 ydsp_f32x4_slide (ydsp_f32x4 a, ydsp_f32x4 b)
     ydsp_f32x4_store (x, a);
     ydsp_f32x4_store (x + 4, b);
     return ydsp_f32x4_load (x + 3);
+}
+#endif
+
+#if YDSP_KERNEL_SIMD_NEON
+#define ydsp_f32x4_deinterleave(a, b, odd) ((odd) ? vuzp2q_f32 ((a), (b)) : vuzp1q_f32 ((a), (b)))
+#define ydsp_f32x4_interleave(a, b, high) ((high) ? vzip2q_f32 ((a), (b)) : vzip1q_f32 ((a), (b)))
+#elif YDSP_KERNEL_SIMD_SSE2
+#define ydsp_f32x4_deinterleave(a, b, odd) _mm_shuffle_ps ((a), (b), (odd) ? 0xDD : 0x88)
+#define ydsp_f32x4_interleave(a, b, high) ((high) ? _mm_unpackhi_ps ((a), (b)) : _mm_unpacklo_ps ((a), (b)))
+#elif YDSP_KERNEL_SIMD_WASM
+#define ydsp_f32x4_deinterleave(a, b, odd) wasm_i32x4_shuffle ((a), (b), (odd), 2 + (odd), 4 + (odd), 6 + (odd))
+#define ydsp_f32x4_interleave(a, b, high) wasm_i32x4_shuffle ((a), (b), 2 * (high), 4 + 2 * (high), 1 + 2 * (high), 5 + 2 * (high))
+#else
+static inline ydsp_f32x4 ydsp_f32x4_deinterleave (ydsp_f32x4 a, ydsp_f32x4 b, int odd)
+{
+    float x[8];
+    ydsp_f32x4_store (x, a);
+    ydsp_f32x4_store (x + 4, b);
+    const float y[4] = { x[odd], x[2 + odd], x[4 + odd], x[6 + odd] };
+    return ydsp_f32x4_load (y);
+}
+
+static inline ydsp_f32x4 ydsp_f32x4_interleave (ydsp_f32x4 a, ydsp_f32x4 b, int high)
+{
+    float x[4], y[4];
+    ydsp_f32x4_store (x, a);
+    ydsp_f32x4_store (y, b);
+    const int i = 2 * high;
+    const float z[4] = { x[i], y[i], x[i + 1], y[i + 1] };
+    return ydsp_f32x4_load (z);
 }
 #endif
 
@@ -1049,6 +1110,8 @@ typedef __m256 ydsp_f32x8;
 typedef __m256i ydsp_i32x8;
 
 #define ydsp_f32x8_load(address) _mm256_loadu_ps (address)
+#define ydsp_f32x8_deinterleave(a, b, odd) _mm256_castpd_ps (_mm256_permute4x64_pd (_mm256_castps_pd (_mm256_shuffle_ps ((a), (b), (odd) ? 0xDD : 0x88)), 0xD8))
+#define ydsp_f32x8_interleave(a, b, high) _mm256_permute2f128_ps (_mm256_unpacklo_ps ((a), (b)), _mm256_unpackhi_ps ((a), (b)), (high) ? 0x31 : 0x20)
 #define ydsp_f32x8_store(address, a) _mm256_storeu_ps ((address), (a))
 #define ydsp_i32x8_load(address) _mm256_loadu_si256 ((const __m256i*) (address))
 #define ydsp_i32x8_store(address, a) _mm256_storeu_si256 ((__m256i*) (address), (a))

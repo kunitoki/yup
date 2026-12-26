@@ -893,9 +893,9 @@ TEST (YdspFusedMultiplyAddTests, FastMathFeedsTheCarriedValueThroughOneMultiplyA
         graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
     )YDSP";
 
-    for (const bool fastMath : { false, true })
+    for (const auto [fastMath, targetHasFma] : { std::pair { false, true }, { true, true }, { true, false } })
     {
-        SCOPED_TRACE (fastMath);
+        SCOPED_TRACE (::testing::Message() << fastMath << ", " << targetHasFma);
 
         YdspDiagnostics diagnostics;
         YdspLexer lexer (source, diagnostics);
@@ -908,7 +908,8 @@ TEST (YdspFusedMultiplyAddTests, FastMathFeedsTheCarriedValueThroughOneMultiplyA
         ASSERT_NE (nullptr, analyzed);
 
         YdspOptimizer optimizer (diagnostics);
-        optimizer.setContractionEnabled (true);
+        optimizer.setContractionEnabled (targetHasFma);
+        optimizer.setTargetHasFusedMultiplyAdd (targetHasFma);
         optimizer.setFastMath (fastMath);
         auto ir = optimizer.build (*analyzed);
         ASSERT_NE (nullptr, ir) << diagnostics.toString();
@@ -916,16 +917,26 @@ TEST (YdspFusedMultiplyAddTests, FastMathFeedsTheCarriedValueThroughOneMultiplyA
         // y1 is fed back from the previous sample, so the multiply-add it enters
         // is on the path every sample has to wait for. As written that is the
         // third of four chained operations; reordered, it is the last one, which
-        // then both reads and writes y1.
+        // then both reads and writes y1. Without the instruction it is a product
+        // and the sum that ends the chain.
         int carriedThroughOne = 0;
 
         for (const auto& block : ir->kernels[0]->blocks)
             for (const auto& inst : block.insts)
+            {
                 if ((inst.op == YdspIrOp::fmaF || inst.op == YdspIrOp::fmsubF)
                     && (inst.result == inst.a || inst.result == inst.b))
                     ++carriedThroughOne;
 
+                if (inst.op == YdspIrOp::mulF)
+                    for (const auto& sum : block.insts)
+                        if ((sum.op == YdspIrOp::addF || sum.op == YdspIrOp::subF) && sum.b == inst.result
+                            && (sum.result == inst.a || sum.result == inst.b))
+                            ++carriedThroughOne;
+            }
+
         EXPECT_EQ (fastMath ? 1 : 0, carriedThroughOne);
+        EXPECT_EQ (0, fmaCountInst (*ir->kernels[0], YdspIrOp::extF));
     }
 }
 

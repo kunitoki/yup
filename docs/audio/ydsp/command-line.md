@@ -196,19 +196,37 @@ yup_dsp_compiler tune Main.ydsp
 yup_dsp_compiler tune Patch.ydsp-project --main AlternateMain --request probe.json --fast-math
 ```
 
-`tune` measures the host JIT with four instruction schedules. It defaults to
+`tune` measures 13 schedules on the host JIT in two stages:
+
+1. Compare `automatic`, `natural`, `latency`, `pressure`, `mix2` and `mix4`.
+   The last two schedule shared-input dot products in groups of two or four
+   outputs respectively.
+2. With the fastest accepted instruction policy, try the seven nonempty
+   combinations of three flags. `separate` skips loop fusion, `rolled` skips
+   bounded-loop unrolling and `samples` prefers an already vectorized sample
+   loop to batching voices.
+
+Use a representative number of active voices and block sizes when comparing
+the two SIMD directions. The probe defaults to
 strict math and 64 blocks of 256 frames at 48 kHz with deterministic noise
 on the inputs. Use a [render request](#offline-render) for real block sizes,
 MIDI, automation or samples. Use `--fast-math` to match default playback.
 
 The JSON lists each candidate's median `nsPerSample` over nine timed rounds
-or its rejection reason. MIDI must match `automatic` exactly. So must the audio,
+or its rejection reason. `relativeToAutomatic` divides the median by the
+`automatic` median from the same stage. The tuner ranks these ratios so
+changes in machine load between stages have less influence.
+MIDI must match `automatic` exactly. So must the audio,
 unless you supply both `--fast-math` and a reference with tolerances. All
 candidates, including `automatic`, must pass any supplied reference.
 
 The selected `schedule` stays `automatic` unless another takes more than 5%
-less time. To use the result, set `YdspCompileOptions::loopSchedule` or pass
-`--loop-schedule` to `generate`. Nothing is saved to the patch. Remeasure on
+less time. Pass the returned name directly to `generate --loop-schedule`.
+For example, `mix2+separate+rolled` pins the two-output policy and disables
+fusion and unrolling. Append flags in the order `separate`, `rolled`, `samples`;
+omit the `automatic` prefix when using flags alone. In C++, set
+`YdspCompileOptions::loopSchedule` to `YdspLoopSchedule::mix2 | YdspLoopSchedule::separate | YdspLoopSchedule::rolled`
+for the same result. Nothing is saved to the patch. Remeasure on
 the deployment CPU and check generated C11 separately: the C compiler can
 schedule instructions differently.
 
@@ -231,7 +249,7 @@ runs them; `yup_add_ydsp_patch` invokes this mode when building.
 | --- | --- |
 | `--main NAME` | Of a project: the processor or graph to generate, in the place of its `main`. |
 | `--c11-target portable\|avx2` | Four lanes by default. `avx2` allows eight lanes and requires compiling the C file for x86-64 with `-mavx2 -mfma` (`-mavx2` alone for CPUs without FMA) or `/arch:AVX2`. No runtime CPU detection. |
-| `--loop-schedule automatic\|natural\|latency\|pressure` | Pin the [instruction schedule](optimization.md#compile-options) before generating C11. Defaults to `automatic`. |
+| `--loop-schedule NAME` | Pin a [schedule or combination](#offline-tuning) before generating C11. Defaults to `automatic`. |
 | `--no-fast-math` | Strict numerics, as `fastMath = false` for the JIT. Fast math is on by default, as it is for playback. |
 | `--trace` | Keeps `trace` statements recording. |
 | `--no-vector-math` | Keeps loops calling a transcendental scalar, for targets built without `sleef_library` (WebAssembly, iOS). |

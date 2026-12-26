@@ -611,7 +611,7 @@ TEST_F (YdspFastMathTests, FixedMixesMultiplyEachSignalOnce)
         };
 
         EXPECT_EQ (mix.operations, operationsPerSample (false, true));
-        EXPECT_EQ (mix.operations, operationsPerSample (true, false));
+        EXPECT_EQ (mix.folded, operationsPerSample (true, false));
         EXPECT_EQ (mix.folded, operationsPerSample (true, true));
 
         constexpr int numSamples = 37;

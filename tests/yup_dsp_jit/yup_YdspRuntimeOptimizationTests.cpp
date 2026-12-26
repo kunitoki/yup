@@ -1551,24 +1551,32 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesIntermediateBuffersAndSupportsRepeat
         ASSERT_TRUE (graph.prepare (48000.0, size).wasOk());
 
         const auto regionBytes = ydspAlignStateBytes (static_cast<size_t> (size) * sizeof (float));
-        EXPECT_EQ (2 * regionBytes, graph.getScratchMemorySizeBytes());
+        EXPECT_EQ (regionBytes, graph.getScratchMemorySizeBytes());
         const auto& costs = graph.getExecutionReport().getPrepared();
         ASSERT_TRUE (costs);
-        EXPECT_EQ (static_cast<int64> (2 * regionBytes), costs->streamScratchBytes);
+        EXPECT_EQ (static_cast<int64> (regionBytes), costs->streamScratchBytes);
         EXPECT_EQ (static_cast<int64> (regionBytes), costs->isolationBytes);
         EXPECT_EQ (0, costs->feedbackVoiceFrames);
 
-        std::vector<float> input (static_cast<size_t> (size), 2.0f);
+        std::vector<float> input (static_cast<size_t> (size));
         std::vector<float> output (static_cast<size_t> (size));
         const YdspInputBuffer inputs[] { Span<const float> (input) };
         YdspOutputBuffer outputs[] { Span<float> (output) };
 
         for (int block = 0; block < 3; ++block)
         {
-            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, size }));
+            for (size_t i = 0; i < input.size(); ++i)
+                input[i] = static_cast<float> (i) + static_cast<float> (block);
 
-            for (const auto sample : output)
-                EXPECT_FLOAT_EQ (6.0f, sample);
+            const auto original = input;
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, outputs, size }));
+            EXPECT_EQ (original, input);
+
+            YdspOutputBuffer shared[] { Span<float> (input) };
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ inputs, shared, size }));
+            EXPECT_EQ (output, input);
+            for (size_t i = 0; i < output.size(); ++i)
+                EXPECT_FLOAT_EQ (original[i] + 4.0f, output[i]);
         }
     }
 }
@@ -1580,7 +1588,7 @@ TEST_F (YdspRuntimeOptimizationTests, ReusesFloat64RegionsAtOddBlockSizes)
     ASSERT_TRUE (graphOwner != nullptr);
     auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
-    EXPECT_EQ (2u * ydspAlignStateBytes (17u * sizeof (double)), graph.getScratchMemorySizeBytes());
+    EXPECT_EQ (ydspAlignStateBytes (17u * sizeof (double)), graph.getScratchMemorySizeBytes());
 
     std::array<double, 17> input {}, output {};
     input.fill (0.25);
@@ -1603,19 +1611,68 @@ TEST_F (YdspRuntimeOptimizationTests, PinsOutputStorageWhenKernelsReadItsPreviou
     EXPECT_EQ (3u * 16u * sizeof (float), graph.getScratchMemorySizeBytes());
 }
 
+TEST_F (YdspRuntimeOptimizationTests, KeepsScratchSeparateWhenInputIsReadAfterOutput)
+{
+    auto graph = yup::test::patches::compilePatch (R"YDSP(
+        processor Step {
+            input stream in; output stream out; output event ev;
+            process { out = in + 1.0; }
+        }
+        processor Hold {
+            input stream in; output stream out; state float held;
+            process { out = held; held = in; }
+        }
+        graph G {
+            input stream x; output stream y; output event ev0; output event ev1;
+            node a = Step; node b = Hold; node c = Step;
+            connection {
+                x -> a.in; a.out -> b.in; b.out -> c.in; c.out -> y;
+                a.ev -> ev0; c.ev -> ev1;
+            }
+        }
+    )YDSP", compiler, strictOptions());
+
+    ASSERT_TRUE (graph != nullptr);
+    ASSERT_TRUE (graph->prepare (48000.0, 17).wasOk());
+    EXPECT_EQ (2u * ydspAlignStateBytes (17u * sizeof (float)), graph->getScratchMemorySizeBytes());
+
+    std::array<float, 17> input {}, output {};
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    float held = 0.0f;
+    for (const int frames : { 17, 1, 9 })
+    {
+        for (size_t i = 0; i < input.size(); ++i)
+            input[i] = static_cast<float> (i) + static_cast<float> (frames);
+
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, frames }));
+        for (size_t i = 0; i < static_cast<size_t> (frames); ++i)
+        {
+            EXPECT_FLOAT_EQ (held + 1.0f, output[i]);
+            held = input[i] + 1.0f;
+        }
+    }
+}
+
 TEST_F (YdspRuntimeOptimizationTests, FanOutKeepsSourcesAliveUntilTheirFinalConsumer)
 {
     auto graphOwner = yup::test::patches::compilePatch (R"YDSP(
         processor Step {
-            input stream in; output stream out;
+            input stream in; output stream out; output event ev;
             process { out = in + 1.0; }
+        }
+        processor Sum {
+            input stream l; input stream r; output stream out;
+            process { out = l + r + 1.0; }
         }
         graph G {
             input stream x; output stream y;
-            node a = Step; node b = Step; node c = Step; node d = Step;
+            output event ev0; output event ev1; output event ev2;
+            node a = Step; node b = Step; node c = Step; node d = Sum;
             connection {
                 x -> a.in; a.out -> b.in; a.out -> c.in;
-                b.out -> d.in; c.out -> d.in; d.out -> y;
+                b.out -> d.l; c.out -> d.r; d.out -> y;
+                a.ev -> ev0; b.ev -> ev1; c.ev -> ev2;
             }
         }
     )YDSP", compiler, strictOptions());
@@ -1623,6 +1680,7 @@ TEST_F (YdspRuntimeOptimizationTests, FanOutKeepsSourcesAliveUntilTheirFinalCons
     ASSERT_TRUE (graphOwner != nullptr);
     auto& graph = *graphOwner;
     ASSERT_TRUE (graph.prepare (48000.0, 17).wasOk());
+    EXPECT_EQ (3u * ydspAlignStateBytes (17u * sizeof (float)), graph.getScratchMemorySizeBytes());
 
     std::array<float, 17> input {}, output {};
     input.fill (2.0f);

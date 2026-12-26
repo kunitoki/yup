@@ -74,13 +74,15 @@ void YdspOptimizer::splitLiveRangesAtLoops (YdspIrFunction& fn)
 
         // Otherwise only worth it when a call ahead of the loop forces what is live
         // across it into the few registers a call preserves, and the loop
-        // itself has no call that would do the same to the copies.
+        // itself has no call that would do the same to the copies. The registers of
+        // settled controls must not depend on what fits in the loop they branch around.
+        const bool settled = loop.settledFallback >= 0;
         bool callBefore = false, callInside = false;
 
         for (int b = 0; b < exit; ++b)
             (inside (b) ? callInside : callBefore) |= mayCall (fn.blocks[static_cast<size_t> (b)]);
 
-        if ((! callBefore && ! distributed) || callInside)
+        if ((! callBefore && ! distributed && ! settled) || callInside)
             continue;
 
         // Entered from the preheader only and left through the header only,

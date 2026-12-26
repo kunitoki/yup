@@ -114,6 +114,11 @@ public:
     {
     }
 
+    static bool supportsWidth (int width) noexcept
+    {
+        return width == 4 || width == 8 || width == 16;
+    }
+
     bool tryWiden (YdspVectorizationReason& reason)
     {
         if (! analyze())
@@ -144,19 +149,18 @@ private:
         bool operator== (const StreamRef& other) const noexcept { return isInput == other.isInput && slot == other.slot; }
     };
 
-    /** One recognized `acc = acc + x` accumulation in the loop body. */
+    /** One recognized `acc = acc +/- x` accumulation in the loop body. */
     struct Reduction
     {
         int accumulator = -1; // the scalar the loop accumulates into
-        int addIndex = -1;    // body index of the accumulating addF
+        int addIndex = -1;    // body index of the accumulating addF or subF
         int moveIndex = -1;   // body index of the `movF acc, sum`
         int addend = -1;      // the add's non-accumulator operand
         int vectorAcc = -1;   // the vector accumulator (filled in by the rewrite)
     };
 
-    //==============================================================================
-    // Analysis
-
+public:
+    // Fusion probes eligibility without rewriting either loop.
     bool analyze()
     {
         if (loop.bound.kind != YdspLoopBoundKind::constant
@@ -229,6 +233,9 @@ private:
 
         findInductionRamps();
         findIndexOffsets();
+
+        if (! findInterleavedAccesses())
+            return fail (YdspVectorizationReason::indirectAccess);
 
         if (! checkInductionUses())
             return fail (YdspVectorizationReason::inductionUsedAsValue);
@@ -321,6 +328,7 @@ private:
         return true;
     }
 
+private:
     bool findLoopStart()
     {
         for (const auto& inst : fn.blocks[static_cast<size_t> (preheader)].insts)
@@ -793,6 +801,78 @@ private:
         }
     }
 
+    /** Recognize only complete pairs. The scaled indices stay scalar, so
+        every use must be an address or the +1 forming the other address. */
+    bool findInterleavedAccesses()
+    {
+        if (loop.bound.kind != YdspLoopBoundKind::constant || start < 0 || lanes > 8)
+            return true;
+
+        const auto& insts = fn.blocks[static_cast<size_t> (body)].insts;
+        std::map<int, int> channels;
+        const auto isOddIndex = [this] (int base, int offset)
+        {
+            const auto it = interleavedIndex.find (base);
+            int constant = 0;
+            return it != interleavedIndex.end() && it->second == 0 && readConstantInt (offset, constant) && constant == 1;
+        };
+
+        for (size_t j = 0; j < insts.size(); ++j)
+        {
+            const auto& inst = insts[j];
+            if (inst.op != YdspIrOp::mulI && inst.op != YdspIrOp::addI)
+                continue;
+
+            const auto result = static_cast<size_t> (inst.result);
+            if (inst.result < 0 || defsInBody[result] != 1 || defsElsewhere[result] != 0 || usesElsewhere[result] != 0
+                || fn.valueTypes[result] != YdspValueType::int32Type)
+                continue;
+
+            if (inst.op == YdspIrOp::mulI)
+            {
+                const auto scale = inst.a == loop.induction ? inst.b : inst.b == loop.induction ? inst.a : -1;
+                int constant = 0;
+                if (! readConstantInt (scale, constant) || constant != 2)
+                    continue;
+                interleavedIndex.emplace (inst.result, 0);
+            }
+            else if (isOddIndex (inst.a, inst.b) || isOddIndex (inst.b, inst.a))
+                interleavedIndex.emplace (inst.result, 1);
+            else
+                continue;
+
+            isIndexOffset[j] = true;
+        }
+
+        if (interleavedIndex.empty())
+            return true;
+
+        for (const auto& inst : insts)
+        {
+            if (interleavedIndex.contains (inst.result))
+                continue;
+
+            if (interleavedIndex.contains (inst.b) || interleavedIndex.contains (inst.c))
+                return false;
+
+            if (const auto it = interleavedIndex.find (inst.a); it != interleavedIndex.end())
+            {
+                if (inst.op != YdspIrOp::loadStateArrayF && inst.op != YdspIrOp::storeStateArrayF)
+                    return false;
+                channels[inst.memIndex] |= 1 << it->second;
+            }
+        }
+
+        for (const auto& [base, mask] : channels)
+            if (mask != 3 || ! std::any_of (fn.stateArrays.begin(), fn.stateArrays.end(), [&] (const auto& array)
+                {
+                    return array.type == YdspValueType::float32Type && array.base == base && loop.bound.constant <= array.length / 2;
+                }))
+                return false;
+
+        return ! channels.empty();
+    }
+
     /** Whether a value moves by one element per iteration, so that one packed
         access at it covers what the iterations of a vector access. */
     bool isElementIndex (int value) const
@@ -822,6 +902,11 @@ private:
 
             if (first.memIndex != second.memIndex || isFloat (first) != isFloat (second) || onlyReads)
                 return true;
+
+            // Delay the first store only when its partner is the sole other access.
+            if (interleavedIndex.contains (first.a) && interleavedIndex.contains (second.a))
+                return first.op == YdspIrOp::storeStateArrayF && second.op == YdspIrOp::storeStateArrayF
+                    && interleavedIndex.at (first.a) != interleavedIndex.at (second.a);
 
             if (! isElementIndex (first.a) || ! isElementIndex (second.a))
                 return false;
@@ -882,7 +967,9 @@ private:
 
             const auto& add = insts[static_cast<size_t> (addIndex)];
 
-            if (add.op != YdspIrOp::addF)
+            // A subtractive dot product accumulates negative terms. The
+            // reverse subtraction instead negates the seed on every iteration.
+            if (add.op != YdspIrOp::addF && ! (add.op == YdspIrOp::subF && add.a == move.result))
                 return false;
 
             const auto sum = static_cast<size_t> (add.result);
@@ -1097,7 +1184,7 @@ private:
 
                 case YdspIrOp::loadStateArrayF:
                 {
-                    if (isElementIndex (inst.a))
+                    if (isElementIndex (inst.a) || interleavedIndex.contains (inst.a))
                     {
                         if (fn.valueTypes[static_cast<size_t> (inst.result)] != YdspValueType::float32Type)
                             return fail (YdspVectorizationReason::unsupportedWidenedType);
@@ -1116,7 +1203,7 @@ private:
 
                 case YdspIrOp::storeStateArrayF:
                 {
-                    if (! isElementIndex (inst.a))
+                    if (! isElementIndex (inst.a) && ! interleavedIndex.contains (inst.a))
                         return fail (YdspVectorizationReason::indirectAccess);
 
                     if (inst.b < 0 || fn.valueTypes[static_cast<size_t> (inst.b)] != YdspValueType::float32Type)
@@ -1431,6 +1518,9 @@ private:
 
         std::map<int, int> preheaderSplats;
         std::map<int, int> bodySplats;
+        std::map<int, std::pair<int, int>> interleavedLoads;
+        std::map<int, int> pendingStores;
+        int packedBase = -1, packedNext = -1;
 
         const auto splatOf = [&] (int scalar)
         {
@@ -1472,7 +1562,7 @@ private:
         {
             auto inst = oldBody[j];
 
-            if (isRampOffset[j])
+            if (isRampOffset[j] || interleavedIndex.contains (inst.result))
                 continue;
 
             if (hoistToPreheader[j])
@@ -1495,14 +1585,14 @@ private:
                     const int addends = splatOf (reduction->addend);
                     if (! fn.fastMath)
                     {
-                        // Compute independent terms in parallel but add each to the scalar seed in order.
+                        // Apply each term to the scalar seed in the original order.
                         int sum = reduction->accumulator;
                         for (int lane = 0; lane < lanes; ++lane)
                         {
                             const int term = newValue (YdspValueType::float32Type, 1);
                             const int next = lane + 1 == lanes ? inst.result : newValue (YdspValueType::float32Type, 1);
                             newBody.push_back ({ YdspIrOp::vextractF, term, addends, -1, -1, lane });
-                            newBody.push_back ({ YdspIrOp::addF, next, sum, term });
+                            newBody.push_back ({ inst.op, next, sum, term });
                             sum = next;
                         }
                         continue;
@@ -1547,7 +1637,46 @@ private:
                 continue;
             }
 
-            if (inst.op == YdspIrOp::storeStateArrayF || inst.op == YdspIrOp::storeStateArrayI || inst.op == YdspIrOp::storeOutput)
+            if (const auto channel = interleavedIndex.find (inst.a); channel != interleavedIndex.end())
+            {
+                if (packedBase < 0)
+                {
+                    packedBase = newValue (YdspValueType::int32Type, 1);
+                    packedNext = newValue (YdspValueType::int32Type, 1);
+                    newBody.push_back ({ YdspIrOp::addI, packedBase, loop.induction, loop.induction });
+                    newBody.push_back ({ YdspIrOp::addI, packedNext, packedBase, step });
+                }
+
+                if (inst.op == YdspIrOp::storeStateArrayF)
+                {
+                    const auto value = splatOf (inst.b);
+                    const auto [pending, first] = pendingStores.try_emplace (inst.memIndex, value);
+                    if (first)
+                        continue;
+
+                    const auto even = channel->second == 0 ? value : pending->second;
+                    const auto odd = channel->second == 1 ? value : pending->second;
+                    for (int half = 0; half < 2; ++half)
+                    {
+                        const auto packed = newValue (YdspValueType::float32Type, lanes);
+                        newBody.push_back ({ YdspIrOp::vinterleaveF, packed, even, odd, -1, half });
+                        newBody.push_back ({ YdspIrOp::storeStateArrayF, -1, half == 0 ? packedBase : packedNext, packed, -1, inst.memIndex });
+                    }
+                    continue;
+                }
+
+                auto [it, first] = interleavedLoads.try_emplace (inst.memIndex);
+                auto& [low, high] = it->second;
+                if (first)
+                {
+                    low = newValue (YdspValueType::float32Type, lanes);
+                    high = newValue (YdspValueType::float32Type, lanes);
+                    newBody.push_back ({ YdspIrOp::loadStateArrayF, low, packedBase, -1, -1, inst.memIndex });
+                    newBody.push_back ({ YdspIrOp::loadStateArrayF, high, packedNext, -1, -1, inst.memIndex });
+                }
+                inst = { YdspIrOp::vdeinterleaveF, inst.result, low, high, -1, channel->second };
+            }
+            else if (inst.op == YdspIrOp::storeStateArrayF || inst.op == YdspIrOp::storeStateArrayI || inst.op == YdspIrOp::storeOutput)
             {
                 inst.b = splatOf (inst.b);
             }
@@ -1998,6 +2127,7 @@ private:
     std::vector<bool> isIndexOffsetValue;
     std::vector<int> indexOffsetBase;
     std::vector<std::optional<int64>> constantIndexOffset;
+    std::map<int, int> interleavedIndex;
     std::vector<bool> hoistToPreheader;
     std::vector<bool> valueHoisted;
     std::vector<int> tailRemap;
@@ -2022,7 +2152,7 @@ bool YdspVectorizer::run (YdspIrFunction& fn, int targetVectorWidth)
 
 bool YdspVectorizer::run (YdspIrFunction& fn, int targetVectorWidth, YdspVectorizationReport& report)
 {
-    if (targetVectorWidth != 4 && targetVectorWidth != 8 && targetVectorWidth != 16)
+    if (! LoopWidener::supportsWidth (targetVectorWidth))
         return false;
 
     bool changed = false;

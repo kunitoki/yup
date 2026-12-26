@@ -168,18 +168,127 @@ bool YdspOptimizer::eliminateProvenBoundsChecks (YdspIrFunction& fn)
             break;
     }
 
+    std::vector<std::vector<int>> predecessors;
+    const auto guardedRange = [&] (int index, int block, Range range)
+    {
+        if (definitions[static_cast<size_t> (index)] != 1 || ! isTracked (index) || block == 0)
+            return range;
+
+        if (predecessors.empty())
+        {
+            predecessors.resize (fn.blocks.size());
+            std::vector<int> successors;
+            for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
+            {
+                detail::collectCfgSuccessors (fn, b, successors);
+                for (const int successor : successors)
+                    predecessors[static_cast<size_t> (successor)].push_back (b);
+            }
+        }
+
+        const auto definition = [&] (int b, int value) -> const YdspIrInst*
+        {
+            const auto& insts = fn.blocks[static_cast<size_t> (b)].insts;
+            for (auto it = insts.rbegin(); it != insts.rend(); ++it)
+                if (it->result == value)
+                    return &*it;
+            return nullptr;
+        };
+        const auto predicate = [&] (int b, int value)
+        {
+            const auto* test = definition (b, value);
+            if (test != nullptr && test->op == YdspIrOp::movB && test->a >= 0 && definitions[static_cast<size_t> (test->a)] == 1)
+                return definition (b, test->a);
+            return test;
+        };
+
+        // Only follow unique forward edges. A join normally ends the proof.
+        while (block > 0 && predecessors[static_cast<size_t> (block)].size() == 1 && definition (block, index) == nullptr)
+        {
+            const int parent = predecessors[static_cast<size_t> (block)].front();
+            if (parent >= block)
+                break;
+            const auto& branch = fn.blocks[static_cast<size_t> (parent)];
+            const bool taken = branch.termTarget == block;
+            block = parent;
+            if (branch.term != YdspIrTerm::branchIf || branch.termTarget == branch.termTarget2 || branch.termCond < 0)
+                continue;
+
+            const auto condition = branch.termCond;
+            const auto* test = predicate (block, condition);
+            if (test == nullptr && block > 0 && definitions[static_cast<size_t> (condition)] == 2 && definition (block, index) == nullptr)
+            {
+                // For `a && b` the two arms write b and false. On the true
+                // edge only the b arm could have run (dual for `a || b`).
+                const auto& arms = predecessors[static_cast<size_t> (block)];
+                if (arms.size() != 2 || arms[0] >= block || arms[1] >= block)
+                    break;
+                for (int arm : arms)
+                {
+                    const auto* value = predicate (arm, condition);
+                    if (value != nullptr && value->op == YdspIrOp::constB && value->bvalue != taken)
+                    {
+                        const int other = arms[0] == arm ? arms[1] : arms[0];
+                        if (const auto* incoming = predicate (other, condition))
+                        {
+                            block = other;
+                            test = incoming;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (test == nullptr)
+                continue;
+
+            const auto refine = [&] (const YdspIrInst& comparison)
+            {
+                const auto op = comparison.op;
+                if (op != YdspIrOp::ltI && op != YdspIrOp::leI && op != YdspIrOp::gtI && op != YdspIrOp::geI)
+                    return;
+                const bool reversed = comparison.b == index;
+                if (! reversed && comparison.a != index)
+                    return;
+                const int limit = reversed ? comparison.a : comparison.b;
+                if (limit < 0 || fn.valueTypes[static_cast<size_t> (limit)] != YdspValueType::int32Type)
+                    return;
+
+                // Adjust strict int32 endpoints in int64, never in the index type.
+                const auto bound = rangeOf (limit);
+                const bool less = (op == YdspIrOp::ltI || op == YdspIrOp::leI) != reversed;
+                const bool strict = (op == YdspIrOp::ltI || op == YdspIrOp::gtI) == taken;
+                if (less == taken)
+                    range.upper = std::min (range.upper, bound.upper - strict);
+                else
+                    range.lower = std::max (range.lower, bound.lower + strict);
+            };
+            if ((taken && test->op == YdspIrOp::andB) || (! taken && test->op == YdspIrOp::orB))
+            {
+                for (int operand : { test->a, test->b })
+                    if (operand >= 0 && definitions[static_cast<size_t> (operand)] == 1)
+                        if (const auto* comparison = predicate (block, operand))
+                            refine (*comparison);
+            }
+            else
+                refine (*test);
+        }
+        return range;
+    };
+
     std::unordered_set<int> proven;
-    for (const auto& block : fn.blocks)
-        for (const auto& inst : block.insts)
+    for (size_t b = 0; b < fn.blocks.size(); ++b)
+        for (const auto& inst : fn.blocks[b].insts)
         {
             if (inst.op != YdspIrOp::ltUI || inst.result < 0
                 || definitions[static_cast<size_t> (inst.result)] != 1
                 || fn.valueTypes[static_cast<size_t> (inst.a)] != YdspValueType::int32Type
                 || fn.valueTypes[static_cast<size_t> (inst.b)] != YdspValueType::int32Type)
                 continue;
-            const auto index = rangeOf (inst.a);
+            auto index = rangeOf (inst.a);
             const auto bound = rangeOf (inst.b);
-            if (index.lower >= 0 && index.upper < bound.lower)
+            if (index.lower < 0 || index.upper >= bound.lower)
+                index = guardedRange (inst.a, static_cast<int> (b), index);
+            if (index.lower >= 0 && index.lower <= index.upper && index.upper < bound.lower)
                 proven.insert (inst.result);
         }
     if (proven.empty())

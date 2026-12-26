@@ -568,8 +568,8 @@ private:
     YdspProcessResult processInternal (const YdspProcessRequest& request, const MidiWindow& window);
     void ingestEvents (const YdspProcessRequest& request, const MidiWindow& window);
     YdspProcessResult checkRequest (const YdspProcessRequest& request);
-    void queueBlockEvents (const YdspProcessRequest& request, const MidiWindow& window);
-    void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
+    void queueBlockEvents (const YdspProcessRequest& request, const MidiWindow& window) noexcept;
+    void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut) noexcept;
     void processFeedbackRegion (Span<const int> region, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
 
     //==============================================================================

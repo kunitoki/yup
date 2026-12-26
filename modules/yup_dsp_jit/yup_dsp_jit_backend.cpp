@@ -59,6 +59,7 @@
 //==============================================================================
 
 #if YUP_DSP_JIT_ENABLE_COMPILER
+#include "backend/yup_YdspRingBank.cpp"
 #include "backend/yup_YdspAsmJitCodegen.cpp"
 #include "backend/yup_YdspAsmJitCodegenX64.cpp"
 #include "backend/yup_YdspAsmJitCodegenARM64.cpp"

@@ -3825,6 +3825,82 @@ TEST_F (YdspBenchmarkTests, DISABLED_AllPatchesAcrossBlockSizes)
     }
 }
 
+TEST_F (YdspBenchmarkTests, BlockModeSwitchAgainstSpecializedArms)
+{
+    const String source = R"YDSP(
+        processor Shaper {
+            input stream in;
+            output stream out;
+            input parameter int mode = 0;
+            process {
+                float x = in;
+                float y = 0.0;
+                BODY
+                out = y;
+            }
+        }
+        graph G { input stream x; output stream y; node p = Shaper; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+
+    const String first = "y = x * (0.9 + x * (0.3 - x * (0.2 + x * (0.1 - x * 0.05))));";
+    const String second = "y = x * (0.7 - x * (0.4 + x * (0.3 - x * (0.2 + x * 0.01))));";
+    const std::array bodies { first, second, "if (mode == 0) { " + first + " } else { " + second + " }" };
+    const std::array labels { "arm0", "arm1", "switch" };
+
+    for (const bool fastMath : { false, true })
+    {
+        auto options = allOptimizations();
+        options.fastMath = fastMath;
+        options.emitOptimizationReport = true;
+        std::array<std::unique_ptr<YdspAudioGraph>, 3> graphs;
+        const String label = fastMath ? "mode-fast-" : "mode-strict-";
+
+        for (size_t i = 0; i < graphs.size(); ++i)
+        {
+            graphs[i] = compilePatch (source.replace ("BODY", bodies[i]), compiler, options);
+            ASSERT_NE (graphs[i], nullptr);
+            ASSERT_TRUE (graphs[i]->prepare (benchmarkSampleRate, benchmarkBlockSize).wasOk());
+            graphs[i]->prewarmKernels();
+            const auto& stats = compiler.getOptimizationReport();
+            std::cout << label << labels[i] << ": width " << stats.vectorWidth << ", " << stats.generatedCodeSize << " bytes, "
+                      << stats.compileTimeMilliseconds << " ms compile\n";
+            benchmarkDumpListingIfRequested (label + labels[i], *graphs[i]);
+        }
+
+        for (const int size : { 32, benchmarkBlockSize })
+        {
+            PreparedRun switched, specialized;
+            switched.prepare (true, input, jitOutput, size);
+            specialized.prepare (true, input, nativeOutput, size);
+
+            for (size_t mode = 0; mode < 2; ++mode)
+            {
+                graphs[2]->setIntParameter ("p.mode", static_cast<int> (mode));
+                ASSERT_EQ (switched.run (*graphs[2]), YdspProcessResult::ok);
+                ASSERT_EQ (specialized.run (*graphs[mode]), YdspProcessResult::ok);
+                for (size_t i = 0; i < jitOutput.size(); ++i)
+                    ASSERT_NEAR (jitOutput[i], nativeOutput[i], 1.0e-6f) << i;
+
+                Measurements branchTimes, armTimes;
+                for (size_t i = 0; i < measurementRepeats; ++i)
+                {
+                    for (const bool branch : { i % 2 == 0, i % 2 != 0 })
+                    {
+                        const auto start = MeasurementClock::now();
+                        const auto result = branch ? switched.run (*graphs[2]) : specialized.run (*graphs[mode]);
+                        (branch ? branchTimes : armTimes)[i] = elapsed (start);
+                        ASSERT_EQ (result, YdspProcessResult::ok);
+                    }
+                }
+
+                const auto name = label + labels[mode];
+                reportMeasurement (name.toRawUTF8(), size, "switch", branchTimes);
+                reportMeasurement (name.toRawUTF8(), size, "specialized", armTimes);
+            }
+        }
+    }
+}
+
 TEST_F (YdspBenchmarkTests, AutomaticTierAgainstBaseline)
 {
     YdspCompileOptions automaticOptions;

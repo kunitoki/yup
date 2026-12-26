@@ -328,6 +328,7 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
 {
     stateArrayBaseRegs.clear();
     loopArrayBases.clear();
+    vectorAnchors.clear();
     lastUnhoistedArrayBase = -1;
     lastUnhoistedArrayBaseReg.reset();
 
@@ -341,16 +342,21 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
     // indices or base pointers to the stack; unhoisted bases use zero-temp
     // immediate `add` encoding via addGpImm().
     std::map<std::pair<int, int>, double> references;
+    std::map<std::pair<int, int>, std::vector<int>> vectorBases; // by block and index
     std::vector<int> ringHeads (fn.loops.size());
 
-    const auto record = [this, &references] (int value, int region, int block)
+    const auto record = [this, &references, &vectorBases] (int value, int region, int block, int index)
     {
         if (value < 0 || static_cast<size_t> (value) >= valueTypes.size())
             return;
 
         const auto scope = blockLoopScope[static_cast<size_t> (block)];
         const auto base = stateArrayBase (valueTypes[static_cast<size_t> (value)], region);
-        references[{ scope, base }] += referenceCost (block);
+
+        if (isVectorValue (value))
+            vectorBases[{ block, index }].push_back (base);
+        else
+            references[{ scope, base }] += referenceCost (block);
     };
 
     for (size_t b = 0; b < fn.blocks.size(); ++b)
@@ -375,17 +381,42 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
             {
                 case YdspIrOp::loadStateArrayF:
                 case YdspIrOp::loadStateArrayI:
-                    record (inst.result, inst.memIndex, static_cast<int> (b));
+                    record (inst.result, inst.memIndex, static_cast<int> (b), inst.a);
                     break;
 
                 case YdspIrOp::storeStateArrayF:
                 case YdspIrOp::storeStateArrayI:
-                    record (inst.b, inst.memIndex, static_cast<int> (b));
+                    record (inst.b, inst.memIndex, static_cast<int> (b), inst.a);
                     break;
 
                 default:
                     break;
             }
+        }
+    }
+
+    // Regions read with one index, like the taps of a filter, share the address of
+    // the first element if a load reaches the others from it.
+    for (auto& [key, bases] : vectorBases)
+    {
+        const auto [block, index] = key;
+        std::sort (bases.begin(), bases.end());
+
+        while (! bases.empty())
+        {
+            const int anchor = bases.front();
+            const auto rest = std::stable_partition (bases.begin(), bases.end(), [anchor] (int base)
+            {
+                const int distance = base - anchor;
+                return distance < 256 || (distance % 16 == 0 && distance <= 16 * aarch64ImmediateLimit);
+            });
+
+            if (rest - bases.begin() > 1)
+                for (auto base = bases.begin(); base != rest; ++base)
+                    vectorAnchors[{ block, index, *base }] = anchor;
+
+            references[{ blockLoopScope[static_cast<size_t> (block)], anchor }] += referenceCost (block);
+            bases.erase (bases.begin(), rest);
         }
     }
 
@@ -545,6 +576,21 @@ void YdspAsmJitCodegenARM64::prepareWrapBounds (const YdspIrFunction& fn)
     }
 }
 
+YdspAsmJitCodegenARM64::YdspGp YdspAsmJitCodegenARM64::arrayBaseReg (int base)
+{
+    if (const auto it = stateArrayBaseRegs.find ({ blockLoopScope[static_cast<size_t> (currentBlock)], base }); it != stateArrayBaseRegs.end())
+        return it->second;
+
+    if (lastUnhoistedArrayBase != base || ! lastUnhoistedArrayBaseReg.is_valid())
+    {
+        lastUnhoistedArrayBase = base;
+        lastUnhoistedArrayBaseReg = cc->new_gp64 ("addr");
+        addGpImm (*cc, lastUnhoistedArrayBaseReg, stateArraysReg, base);
+    }
+
+    return lastUnhoistedArrayBaseReg;
+}
+
 YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitStateMem (YdspValueType type, int base, int indexValue)
 {
     const uint32_t scale = is64BitValueType (type) ? 3u : 2u;
@@ -564,18 +610,7 @@ YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitStateMem (YdspValueT
     }
 
     const auto shift = asmjit::arm::Shift (asmjit::arm::ShiftOp::kLSL, static_cast<int> (scale));
-
-    if (const auto it = stateArrayBaseRegs.find ({ blockLoopScope[static_cast<size_t> (currentBlock)], base }); it != stateArrayBaseRegs.end())
-        return asmjit::a64::ptr (it->second, gp (indexValue), shift);
-
-    if (lastUnhoistedArrayBase == base && lastUnhoistedArrayBaseReg.is_valid())
-        return asmjit::a64::ptr (lastUnhoistedArrayBaseReg, gp (indexValue), shift);
-
-    YdspGp addr = cc->new_gp64 ("addr");
-    addGpImm (*cc, addr, stateArraysReg, base);
-    lastUnhoistedArrayBase = base;
-    lastUnhoistedArrayBaseReg = addr;
-    return asmjit::a64::ptr (addr, gp (indexValue), shift);
+    return asmjit::a64::ptr (arrayBaseReg (base), gp (indexValue), shift);
 }
 
 YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitArrayElementMem (int32_t offset, int accessBytes)
@@ -598,28 +633,21 @@ YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitArrayElementMem (int
 
 YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitVectorStateMem (int base, int indexValue)
 {
-    auto scaled = vectorIndexRegs.find (indexValue);
-
-    if (scaled == vectorIndexRegs.end())
+    if (const auto anchor = vectorAnchors.find ({ currentBlock, indexValue, base }); anchor != vectorAnchors.end())
     {
-        YdspGp offset = cc->new_gp64 ("vecIndex");
-        cc->sxtw (offset, gp (indexValue));
-        cc->lsl (offset, offset, asmjit::Imm (2));
+        auto& element = vectorElementRegs[{ indexValue, anchor->second }];
 
-        scaled = vectorIndexRegs.emplace (indexValue, offset).first;
+        if (! element.is_valid())
+        {
+            const auto anchorReg = arrayBaseReg (anchor->second);
+            element = cc->new_gp64 ("vecElement");
+            cc->add (element, anchorReg, gp (indexValue), asmjit::a64::sxtw (2));
+        }
+
+        return asmjit::a64::ptr (element, base - anchor->second);
     }
 
-    if (const auto region = stateArrayBaseRegs.find ({ blockLoopScope[static_cast<size_t> (currentBlock)], base }); region != stateArrayBaseRegs.end())
-        return asmjit::a64::ptr (region->second, scaled->second);
-
-    if (lastUnhoistedArrayBase == base && lastUnhoistedArrayBaseReg.is_valid())
-        return asmjit::a64::ptr (lastUnhoistedArrayBaseReg, scaled->second);
-
-    YdspGp addr = cc->new_gp64 ("addr");
-    addGpImm (*cc, addr, stateArraysReg, base);
-    lastUnhoistedArrayBase = base;
-    lastUnhoistedArrayBaseReg = addr;
-    return asmjit::a64::ptr (addr, scaled->second);
+    return emitVectorStreamMem (arrayBaseReg (base), indexValue);
 }
 
 YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitVectorStreamMem (const YdspGp& base, int indexValue)
@@ -642,6 +670,7 @@ void YdspAsmJitCodegenARM64::beginBlock (int blockIndex)
 {
     (void) blockIndex;
     vectorIndexRegs.clear();
+    vectorElementRegs.clear();
     lastUnhoistedArrayBase = -1;
     lastUnhoistedArrayBaseReg.reset();
     lastArrayWindow = -1;
@@ -650,6 +679,7 @@ void YdspAsmJitCodegenARM64::beginBlock (int blockIndex)
 void YdspAsmJitCodegenARM64::onValueRedefined (int value)
 {
     vectorIndexRegs.erase (value);
+    std::erase_if (vectorElementRegs, [value] (const auto& element) { return element.first.first == value; });
 }
 
 //==============================================================================
@@ -1082,6 +1112,22 @@ void YdspAsmJitCodegenARM64::emitExtractFloat (const YdspFp& dst, const YdspFp& 
 void YdspAsmJitCodegenARM64::emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src)
 {
     cc->ext (dst.b16(), before.b16(), src.b16(), asmjit::Imm (12));
+}
+
+void YdspAsmJitCodegenARM64::emitDeinterleaveFloat (const YdspFp& dst, const YdspFp& low, const YdspFp& high, bool odd)
+{
+    if (odd)
+        cc->uzp2 (dst.s4(), low.s4(), high.s4());
+    else
+        cc->uzp1 (dst.s4(), low.s4(), high.s4());
+}
+
+void YdspAsmJitCodegenARM64::emitInterleaveFloat (const YdspFp& dst, const YdspFp& even, const YdspFp& odd, bool high)
+{
+    if (high)
+        cc->zip2 (dst.s4(), even.s4(), odd.s4());
+    else
+        cc->zip1 (dst.s4(), even.s4(), odd.s4());
 }
 
 void YdspAsmJitCodegenARM64::emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src)

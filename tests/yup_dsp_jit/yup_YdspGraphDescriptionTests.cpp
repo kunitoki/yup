@@ -122,6 +122,50 @@ TEST_F (YdspGraphDescriptionTests, TransformsFillBothHalvesOfTheSpectrumAndNorma
     }
 }
 
+TEST_F (YdspGraphDescriptionTests, StateThatFitsInAPageNeverCrossesOne)
+{
+    YdspPatch program;
+    auto& d = program.description;
+    d.processors.emplace_back().name = "Probe";
+    d.processors.front().endpoints.emplace_back().kind = YdspEndpointKind::outputStream;
+    d.nodes.emplace_back().processor = 0;
+    d.topoOrder = { 0 };
+    d.outputStreamTypes = { YdspValueType::float32Type };
+    d.edges.push_back ({ 0, 0, -1, 0 });
+    auto& kernel = d.kernels.emplace_back();
+    kernel.processorName = "Probe";
+    kernel.function = 0;
+    kernel.numOutputs = 1;
+    kernel.stateScalarSize = 64;
+
+    static thread_local pointer_sized_uint state = 0;
+    program.kernels.emplace_back().function = [] (void* context)
+    {
+        state = reinterpret_cast<pointer_sized_uint> (static_cast<YdspKernelContext*> (context)->state);
+    };
+
+    constexpr size_t pageBytes = 16384;
+    std::vector<std::unique_ptr<YdspAudioGraph>> graphs; // all alive, so that each state has its own address
+
+    for (const size_t stateSize : { size_t (64), size_t (300), size_t (4160), size_t (12352), pageBytes })
+    {
+        kernel.stateSize = stateSize;
+        for (int i = 0; i < 8; ++i)
+        {
+            auto instance = program.instantiate();
+            ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+            auto& graph = *graphs.emplace_back (std::move (instance.getReference()));
+            ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
+
+            float sample = 0.0f;
+            YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
+            ASSERT_EQ (YdspProcessResult::ok, graph.process ({ {}, outputs, 1 }));
+            EXPECT_EQ (0u, state % static_cast<size_t> (ydspStateAlignmentBytes));
+            EXPECT_EQ (state / pageBytes, (state + stateSize - 1) / pageBytes) << stateSize << " bytes";
+        }
+    }
+}
+
 TEST_F (YdspGraphDescriptionTests, PersistentSlotsMustBeDisjointAndBounded)
 {
     auto description = patch.description;

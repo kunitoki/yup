@@ -94,6 +94,8 @@ protected:
     void emitInsertFloat (const YdspFp& dst, const YdspFp& srcVec, const YdspFp& srcScalar, int lane) override;
     void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) override;
     void emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src) override;
+    void emitDeinterleaveFloat (const YdspFp& dst, const YdspFp& low, const YdspFp& high, bool odd) override;
+    void emitInterleaveFloat (const YdspFp& dst, const YdspFp& even, const YdspFp& odd, bool high) override;
     void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) override;
     void emitBitcastIntToFloat (const YdspFp& dst, const YdspGp& src) override;
     void emitAddPointerImm (const YdspGp& dst, const YdspGp& src, int32_t imm) override;
@@ -131,11 +133,14 @@ protected:
 
 private:
     int estimateLiveGpRegs (const YdspIrFunction& fn, int scope) const;
+    YdspGp arrayBaseReg (int base);
 
     // Keyed by region base and loop scope (outermost loop or local ring bank, -1 outside).
     std::map<std::pair<int, int>, YdspGp> stateArrayBaseRegs;
     std::map<int, std::vector<std::pair<int, YdspGp>>> loopArrayBases; // by preheader block
     std::unordered_map<int, YdspGp> vectorIndexRegs;
+    std::map<std::tuple<int, int, int>, int> vectorAnchors;  // by block, index and region base: the base whose address it shares
+    std::map<std::pair<int, int>, YdspGp> vectorElementRegs; // by index and shared base
     std::unordered_map<int32_t, YdspGp> wrapLastRegs;
     int lastUnhoistedArrayBase = -1;
     YdspGp lastUnhoistedArrayBaseReg;

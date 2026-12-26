@@ -57,18 +57,28 @@ enum class YdspNativeTarget
 };
 
 //==============================================================================
-/** Instruction scheduling policy for optimized kernels.
+/** Loop transformation and instruction scheduling policy for optimized kernels.
 
     Use `yup_dsp_compiler tune` offline to compare schedules on a deployment
-    CPU. None of these changes the math policy, ISA or baseline tier.
+    CPU. Combine one instruction policy with any of the `separate`, `rolled`
+    and `samples` flags using `|`, e.g. `YdspLoopSchedule::mix2 | YdspLoopSchedule::rolled`.
+    None of these changes the math policy, ISA or baseline tier.
 */
 enum class YdspLoopSchedule
 {
     automatic, /**< Balance dependency latency and register pressure. */
     natural,   /**< Keep the order produced by the preceding optimizations. */
     latency,   /**< Schedule critical paths first, even under register pressure. */
-    pressure   /**< Prefer instructions that release registers early. */
+    pressure,  /**< Prefer instructions that release registers early. */
+    mix2,      /**< Schedule shared-input dot products in groups of two outputs. */
+    mix4,      /**< Schedule shared-input dot products in groups of four outputs. */
+
+    separate = 1 << 3, /**< Keep adjacent loops separate. */
+    rolled = 1 << 4,   /**< Keep bounded loops rolled, retaining SIMD. */
+    samples = 1 << 5   /**< Prefer sample SIMD to voice batching when the sample loop widened. */
 };
+
+YUP_DECLARE_SCOPED_ENUM_BITWISE_OPERATORS (YdspLoopSchedule)
 
 //==============================================================================
 /** Options controlling one YdspCompiler::compile() call.

@@ -338,7 +338,16 @@ var defaultProbe (int channels)
     return var::object ({ { "sampleRate", 48000 }, { "blocks", std::move (blocks) }, { "inputs", std::move (inputs) } });
 }
 
-Result tune (YdspCompiler& compiler, const auto& compile, bool fastMath, var request, var& response)
+struct TuningResults
+{
+    Array<var> measurements;
+    YdspScheduleChoice best = ydspSchedules[0];
+    double bestRatio = 1.0;
+    BlockSizes sizes;
+};
+
+Result measureSchedules (YdspCompiler& compiler, const auto& compile, bool fastMath, var& request, bool synthetic,
+                         const std::vector<YdspScheduleChoice>& schedules, TuningResults& results)
 {
     constexpr int rounds = 9;
     struct Candidate
@@ -347,14 +356,13 @@ Result tune (YdspCompiler& compiler, const auto& compile, bool fastMath, var req
         std::array<double, rounds> times {};
         String rejected;
     };
-    std::array<Candidate, std::size (ydspSchedules)> candidates;
-    const bool synthetic = request.isVoid();
+    std::vector<Candidate> candidates (schedules.size());
+    const bool firstStage = results.measurements.isEmpty();
     const int warmup = synthetic ? 12 : 1;
-    BlockSizes sizes;
 
     for (int round = -warmup; round < rounds; ++round)
     {
-        std::array<Trial, std::size (ydspSchedules)> trials;
+        std::vector<Trial> trials (schedules.size());
         for (size_t k = 0; k < candidates.size(); ++k)
         {
             const size_t i = (k + static_cast<size_t> (round + warmup)) % candidates.size();
@@ -365,7 +373,7 @@ Result tune (YdspCompiler& compiler, const auto& compile, bool fastMath, var req
             // prepare() retains parameter changes, so replay automation on a fresh graph.
             if (! candidate.graph || request.hasProperty ("events") || request.hasProperty ("samples"))
             {
-                auto built = compile (ydspSchedules[i].schedule);
+                auto built = compile (schedules[i].schedule);
                 if (! built)
                 {
                     candidate.rejected = built.getErrorMessage();
@@ -375,15 +383,15 @@ Result tune (YdspCompiler& compiler, const auto& compile, bool fastMath, var req
                 }
                 candidate.graph = std::move (built).getValue();
             }
-            if (round == -warmup && i == 0)
+            if (firstStage && round == -warmup && i == 0)
             {
                 if (synthetic)
                     request = defaultProbe (std::min (16, candidate.graph->getInputStreamCount()));
-                sizes = readBlocks (request["blocks"]);
+                results.sizes = readBlocks (request["blocks"]);
             }
 
             var unused;
-            const auto result = render (*candidate.graph, request, sizes, compiler.getProjectSamples().size(), unused,
+            const auto result = render (*candidate.graph, request, results.sizes, compiler.getProjectSamples().size(), unused,
                                         &trials[i], ! synthetic || round == -warmup);
             if (result.failed())
             {
@@ -392,7 +400,7 @@ Result tune (YdspCompiler& compiler, const auto& compile, bool fastMath, var req
                 candidate.rejected = result.getErrorMessage();
             }
             else if (round >= 0)
-                candidate.times[static_cast<size_t> (round)] = trials[i].nanoseconds / sizes.frames;
+                candidate.times[static_cast<size_t> (round)] = trials[i].nanoseconds / results.sizes.frames;
         }
 
         const bool exact = ! fastMath || ! request.hasProperty ("reference");
@@ -402,30 +410,56 @@ Result tune (YdspCompiler& compiler, const auto& compile, bool fastMath, var req
                 candidates[i].rejected = "Output differs from automatic";
     }
 
-    Array<var> measurements;
-    size_t best = 0;
+    // Compare each stage against its own control so clock drift cannot win a schedule.
+    double automaticTime = 0.0;
     for (size_t i = 0; i < candidates.size(); ++i)
     {
         auto& candidate = candidates[i];
-        const auto* name = ydspSchedules[i].name;
+        const auto& name = schedules[i].name;
         if (candidate.rejected.isNotEmpty())
         {
-            measurements.add (var::object ({ { "schedule", name }, { "rejected", candidate.rejected } }));
+            results.measurements.add (var::object ({ { "schedule", name }, { "rejected", candidate.rejected } }));
             continue;
         }
         std::sort (candidate.times.begin(), candidate.times.end());
         const auto median = candidate.times[rounds / 2];
-        measurements.add (var::object ({ { "schedule", name }, { "nsPerSample", median } }));
-        if (median < candidates[best].times[rounds / 2])
-            best = i;
+        if (i == 0)
+        {
+            automaticTime = median;
+            if (! firstStage)
+                continue;
+        }
+        const auto ratio = automaticTime > 0.0 ? median / automaticTime : 1.0;
+        results.measurements.add (var::object ({ { "schedule", name }, { "nsPerSample", median }, { "relativeToAutomatic", ratio } }));
+        if (ratio < results.bestRatio)
+        {
+            results.best = schedules[i];
+            results.bestRatio = ratio;
+        }
     }
-    if (candidates[best].times[rounds / 2] >= 0.95 * candidates[0].times[rounds / 2])
-        best = 0;
+    return Result::ok();
+}
 
-    response = var::object ({ { "schedule", ydspSchedules[best].name }, { "fastMath", fastMath },
+Result tune (YdspCompiler& compiler, const auto& compile, bool fastMath, var request, var& response)
+{
+    const bool synthetic = request.isVoid();
+    TuningResults results;
+    const std::vector<YdspScheduleChoice> policies (std::begin (ydspSchedules), std::end (ydspSchedules));
+    if (auto result = measureSchedules (compiler, compile, fastMath, request, synthetic, policies, results); result.failed())
+        return result;
+
+    auto combinations = ydspLoopChoices (results.best);
+    combinations.front() = ydspSchedules[0];
+    if (auto result = measureSchedules (compiler, compile, fastMath, request, synthetic, combinations, results); result.failed())
+        return result;
+
+    if (results.bestRatio >= 0.95)
+        results.best = ydspSchedules[0];
+
+    response = var::object ({ { "schedule", results.best.name }, { "fastMath", fastMath },
                               { "cpu", SystemStats::getCpuModel() }, { "codegenRevision", YdspBundle::codegenRevision },
-                              { "sampleRate", request["sampleRate"] }, { "frames", sizes.frames },
-                              { "candidates", std::move (measurements) } });
+                              { "sampleRate", request["sampleRate"] }, { "frames", results.sizes.frames },
+                              { "candidates", std::move (results.measurements) } });
     return Result::ok();
 }
 } // namespace

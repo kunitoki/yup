@@ -22,19 +22,42 @@
 #pragma once
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
+#include <vector>
 
 struct YdspScheduleChoice
 {
-    const char* name;
+    yup::String name;
     yup::YdspLoopSchedule schedule;
 };
 
-inline constexpr YdspScheduleChoice ydspSchedules[] {
+inline const YdspScheduleChoice ydspSchedules[] {
     { "automatic", yup::YdspLoopSchedule::automatic },
     { "natural", yup::YdspLoopSchedule::natural },
     { "latency", yup::YdspLoopSchedule::latency },
-    { "pressure", yup::YdspLoopSchedule::pressure }
+    { "pressure", yup::YdspLoopSchedule::pressure },
+    { "mix2", yup::YdspLoopSchedule::mix2 },
+    { "mix4", yup::YdspLoopSchedule::mix4 }
 };
+
+/** Enumerates the eight loop transform combinations for one instruction policy. */
+inline std::vector<YdspScheduleChoice> ydspLoopChoices (const YdspScheduleChoice& policy)
+{
+    using Schedule = yup::YdspLoopSchedule;
+    const YdspScheduleChoice flags[] { { "separate", Schedule::separate }, { "rolled", Schedule::rolled }, { "samples", Schedule::samples } };
+    std::vector<YdspScheduleChoice> choices { policy };
+    choices.reserve (1u << std::size (flags));
+    for (const auto& flag : flags)
+    {
+        const auto count = choices.size();
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto& choice = choices[i];
+            const auto name = choice.schedule == Schedule::automatic ? flag.name : choice.name + "+" + flag.name;
+            choices.push_back ({ name, choice.schedule | flag.schedule });
+        }
+    }
+    return choices;
+}
 
 /** Serializes the optimized kernels for graph inspection and C11 generation. */
 yup::var describeYdspExecution (const yup::YdspExecutionReport& report);
