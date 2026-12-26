@@ -56,6 +56,12 @@ protected:
         return lanes;
     }
 
+    // Keep v128 inside Wasm: the caller's Random destructor can require a JS exception trampoline in Debug.
+    static std::array<float, 4> fusedLanes (const float* a, const float* b, const float* c)
+    {
+        return floatLanesOf (ydsp_f32x4_fma (ydsp_f32x4_load (a), ydsp_f32x4_load (b), ydsp_f32x4_load (c)));
+    }
+
     static std::array<int32_t, 4> intLanesOf (ydsp_i32x4 value)
     {
         std::array<int32_t, 4> lanes {};
@@ -230,7 +236,7 @@ TEST_F (YdspKernelSupportTests, FusedLanesAreThoseOfTheLibraryForAnyBits)
             }
         }
 
-        const auto fused = floatLanesOf (ydsp_f32x4_fma (ydsp_f32x4_load (a), ydsp_f32x4_load (b), ydsp_f32x4_load (c)));
+        const auto fused = fusedLanes (a, b, c);
 
         for (int lane = 0; lane < 4; ++lane)
         {
